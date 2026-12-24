@@ -211,7 +211,6 @@ export function initializeMcpConnections(root: HTMLElement, csrfToken: string): 
           '<p role="alert">Could not load MCP connections.</p><button class="btn" type="button" data-retry>Try again</button>',
         );
       } catch (caught) {
-        // The section was removed while the request ran, for example by a sign-out.
         journalCaught(caught, "mcp-connections-settings.load.paint", null);
         return;
       }

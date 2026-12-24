@@ -21,10 +21,8 @@ import {
 
 type Access = { runnerId: string; runId: string; token: string };
 
-/** The one-time job, enqueued by a migration, that seals chunks stored before encryption. */
 export const RUNNER_TRANSCRIPT_ENCRYPT_JOB = "runner-transcripts.encrypt";
 
-/** Where a transcript's chunk objects live. Chunks stored before encryption keep this key. */
 export function transcriptPrefix(row: {
   workspaceId: string;
   commandId: string;
@@ -41,7 +39,6 @@ export function createRunnerTranscripts(options: {
   store: Db;
   work: RunnerWork;
   objects: RunFileObjects;
-  /** The 32-byte key from `loadRunnerTranscriptKey`. */
   key: Buffer;
 }) {
   const { store, work } = options;
@@ -101,10 +98,6 @@ export function createRunnerTranscripts(options: {
         };
       });
     },
-    /**
-     * Seals the transcript once its chunks add up to the finish. The URI names where its chunks
-     * live; the runner only checks that one is returned.
-     */
     async finish(access: Access, raw: RunnerTranscriptFinish) {
       const finish = RunnerTranscriptFinishSchema.parse(raw);
       if (finish.offset !== finish.sizeBytes) denied();

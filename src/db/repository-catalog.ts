@@ -82,7 +82,6 @@ export function teamRepositoryAllowedSql(
   return `(EXISTS (SELECT 1 FROM workspace_repository scope_link WHERE scope_link.workspace_id = ${workspaceSql} AND scope_link.team_id = ${teamSql} AND lower(scope_link.repository) = ${repositorySql}) OR (NOT EXISTS (SELECT 1 FROM workspace_repository scope_team WHERE scope_team.workspace_id = ${workspaceSql} AND scope_team.team_id = ${teamSql}) AND EXISTS (SELECT 1 FROM repository_catalog scope_catalog WHERE scope_catalog.repository = ${repositorySql})))`;
 }
 
-/** Whose team narrows the candidates: a tracker session's, else the one stored on the work item. */
 export type RepositorySource = { sessionKey: string | null; id?: string };
 
 export async function listRepositoryCandidates(
@@ -93,7 +92,6 @@ export async function listRepositoryCandidates(
   return store.run((q) => listRepositoryCandidatesSteps(q, source, configured));
 }
 
-/** The repositories linked to the team of the issue a source plugin started the item from. */
 function* listItemTeamRepositoriesSteps(q: Q, itemId: string): Steps<string[]> {
   const { workItem, workStart, workspaceRepository } = q.t;
   const rows = yield* q.all(
@@ -163,10 +161,6 @@ export function* listRepositoryCandidatesSteps(
     .map(({ owner, repo, remoteUrl }) => ({ owner, repo, remoteUrl }));
 }
 
-/**
- * Whether the team may use this repository (`owner/repo` in lower case): the team maps it, or the
- * team maps none and it is in the catalog.
- */
 export function* teamRepositoryAllowedSteps(
   q: Q,
   workspaceId: string,

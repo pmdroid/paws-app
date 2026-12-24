@@ -19,10 +19,6 @@ import type { DependencyReadiness, RunnerReleases, RunningDeploy } from "./depen
 
 type Target = { itemId: string; inputs?: ReadinessInputs };
 
-/**
- * The work item when its order comes from edges between work items: work that did not come from
- * Linear. Linear work keeps its order in the dependency snapshot and returns null.
- */
 export function* itemOrderTargetSteps(q: Q, target: Target): Steps<ItemDependencyTarget | null> {
   const known = target.inputs?.items.get(target.itemId);
   if (known && known.issueId !== null) return null;
@@ -31,7 +27,6 @@ export function* itemOrderTargetSteps(q: Q, target: Target): Steps<ItemDependenc
 
 export type ItemOrderBlocker = { node: DependencyNode; key: string };
 
-/** The blockers of `item` that are not met yet, in a stable order. */
 export function* itemOrderBlockersSteps(
   q: Q,
   item: ItemDependencyTarget,
@@ -43,7 +38,6 @@ export function* itemOrderBlockersSteps(
     const blocker = activeBlocker(found.get(dependencyNodeKey(node)) ?? []);
     const key = blocker?.key ?? node.ref;
     if (node.hold) {
-      // What met the hold came from the blocker's confirmed merge.
       if (
         node.holdMet &&
         (node.hold === "deploy" || (yield* itemRunnerOnReleaseSteps(q, item.id, node.holdMet)))
@@ -68,7 +62,6 @@ const HOLD_TEXT: Record<BlockerHold, (key: string) => string> = {
   deploy: (key) => `waiting for the ${key} fix to be deployed`,
 };
 
-/** Looks for the release or the deploy that has the merge of each labelled blocker of `itemId`. */
 export async function checkBlockerHolds(
   store: Db,
   itemId: string,
@@ -103,20 +96,12 @@ export async function checkBlockerHolds(
   }
 }
 
-/**
- * The newest work item behind a dependency end that is still meant to finish. A cancelled one
- * counts only when nothing newer holds the same end, so a cancelled blocker keeps holding its
- * dependents, as a cancelled Linear sibling does.
- */
+/* Why: The newest work item behind a dependency end that is still meant to finish. A cancelled one counts only when nothing newer holds the same end, so a cancelled blocker keeps holding its dependents, as a cancelled Linear sibling does. */
 function activeBlocker(items: readonly DependencyBlockerItem[]): DependencyBlockerItem | null {
   const active = items.filter((item) => item.state !== "cancelled" && !item.cancelRequested);
   return (active.length > 0 ? active : items).at(-1) ?? null;
 }
 
-/**
- * Readiness of work ordered by edges between work items. The item may start once every blocker
- * has merged, or has completed when it only answers. Saving refuses cycles, so none is held here.
- */
 export function* itemOrderReadinessSteps(
   q: Q,
   item: ItemDependencyTarget,

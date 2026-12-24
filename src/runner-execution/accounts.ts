@@ -848,11 +848,10 @@ export function shareAgentConfigFolders(
   }
 }
 
-/**
- * Creates the work root, or takes it as it is, the one way both its users need it: mode 0770 in
- * the agent group. The worker can get here before paws-runner does, and what it leaves has to be
- * something paws-runner can list. Only the owner can change the root, so a root owned by the other
- * user is left alone.
+/* Why: Creates the work root, or takes it as it is, the one way both its users need it: mode 0770
+ * in the agent group. The worker can get here before paws-runner does, and what it leaves has to
+ * be something paws-runner can list. Only the owner can change the root, so a root owned by the
+ * other user is left alone.
  */
 export function shareRunnerWorkRoot(
   workRoot: string,
@@ -886,12 +885,11 @@ function shareAndListRunnerWorkRoot(workRoot: string, owners: RunnerAccountOwner
   }
 }
 
-/**
- * Gives the agent group the access paws-runner has to the work root it may have created while
- * agents ran as paws-runner: the root itself and its runner-wide `.paws` state. A leftover
- * checkout of a run that starts over is removed, as the worker would remove it. A resumed
- * execution keeps the user it started as, so its checkout is left as it is. A root paws-runner
- * can't list fails the run, because going on would leave its `.paws` state unshared.
+/* Invariant: Gives the agent group the access paws-runner has to the work root it may have
+ * created while agents ran as paws-runner: the root itself and its runner-wide `.paws` state. A
+ * leftover checkout of a run that starts over is removed, as the worker would remove it. A
+ * resumed execution keeps the user it started as, so its checkout is left as it is. A root
+ * paws-runner can't list fails the run, because going on would leave its `.paws` state unshared.
  */
 export function prepareRunnerWorkRoot(
   workRoot: string,

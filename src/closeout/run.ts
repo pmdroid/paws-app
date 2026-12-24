@@ -70,18 +70,14 @@ export type EvaluateInput = {
   head: string;
   candidate: CandidateIdentity;
   reviewer: CodexReviewer;
-  /** `~/.paws` for the detached command worktree. */
   pawsHome?: string;
   progress?: CloseoutProgress;
   commandRunner?: CloseoutCommandPort;
   retryBaseline?: readonly string[];
   bypasses?: readonly CloseoutBypass[];
   reviewRetryDelaysMs?: readonly number[];
-  /** The task's videos and screenshots, read again for each evaluation. */
   published?: () => Promise<readonly PublishedEvidence[]>;
-  /** Visual reviews of those files, read again for each evaluation. */
   approvals?: () => readonly EvidenceApproval[] | Promise<readonly EvidenceApproval[]>;
-  /** Command checks taken from green CI at `head` instead of running. */
   fromCi?: readonly CiSource[];
   fromTurn?: readonly TurnPass[];
   onTurnReused?: (ids: readonly string[]) => void;
@@ -113,17 +109,13 @@ export type GateInput = {
   worktree: string;
   mirror?: CloseoutMirror;
   taskId: string;
-  /** The Linear identifier the summary names, such as `PAS-367`. Defaults to `taskId`. */
   taskLabel?: string;
   base: string;
-  /** Defaults to `git rev-parse HEAD` in the worktree. */
   head?: string;
-  /** Implementer identity for the review independence checks. */
   candidate: CandidateIdentity;
   reviewer: CodexReviewer;
   recorder?: VerdictRecorder;
   reportDir?: string;
-  /** `~/.paws` for the detached command worktree. */
   pawsHome?: string;
   progress?: CloseoutProgress;
   commandRunner?: CloseoutCommandPort;
@@ -132,7 +124,6 @@ export type GateInput = {
   reviewRetryDelaysMs?: readonly number[];
   published?: () => Promise<readonly PublishedEvidence[]>;
   approvals?: () => readonly EvidenceApproval[] | Promise<readonly EvidenceApproval[]>;
-  /** Command checks taken from green CI at `head` instead of running. */
   fromCi?: readonly CiSource[];
   fromTurn?: readonly TurnPass[];
   onTurnReused?: (ids: readonly string[]) => void;
@@ -143,12 +134,6 @@ export type GateInput = {
   route?: CloseoutRoute;
 };
 
-/**
- * One Closeout evaluation: native `run`, then Codex review evidence for any
- * review item that is missing or stale, then native `decision`.
- * Does not ask the implementer to fix anything.
- * Task id is the work item id.
- */
 const liveIdentity = new WeakMap<CloseoutProgress, CloseoutProgressIdentity>();
 
 type RunningSteps = Map<string, { identity: CloseoutProgressIdentity; step: CloseoutProgressStep }>;
@@ -416,10 +401,6 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
   return finish(judgedDecision, input.base, input.head, reviewFindings);
 }
 
-/**
- * Run the gate once. A rejection ends `exhausted` with the handoff: the host restarts the item.
- * Blocked, invalid, and exhausted results do not merge.
- */
 export async function runCloseoutGate(input: GateInput): Promise<GateResult> {
   let head = input.head;
   if (!head) {
@@ -446,11 +427,6 @@ export async function runCloseoutGate(input: GateInput): Promise<GateResult> {
   return finalResult(input, outcome, 0, 1, head, evaluation);
 }
 
-/**
- * Decide `head` from the evidence already recorded for it. Runs no command
- * and no review: an answered pending-human check completes the evaluation
- * the other checks finished. A rejection is final, as with no fix attempts.
- */
 export async function decideCloseoutGate(input: GateInput): Promise<GateResult> {
   let head = input.head;
   if (!head) {
@@ -600,7 +576,6 @@ export function snapshotRetryBaseline(taskId: string, pawsHome?: string): Promis
   return readRetryBaseline(evidencePath(taskId, pawsHome));
 }
 
-/** The task's review rounds since `baseline`: each commit, its finding count, and the open findings. */
 export async function readReviewRounds(
   taskId: string,
   baseline: readonly string[],
@@ -613,10 +588,6 @@ export async function readReviewRounds(
   );
 }
 
-/**
- * The independent review findings stored for a task, each marked `fixed` or `open` as the next
- * review round would read them. `order` places a head in history; a larger number is later.
- */
 export async function storedReviewFindings(
   taskId: string,
   order: (head: string) => number,
@@ -636,10 +607,6 @@ export async function storedReviewFindings(
   });
 }
 
-/**
- * The findings of each review round stored for `head`, with secrets scrubbed. The marks Closeout
- * gave them (pre-existing, `failOn`) are on the review steps of its progress record.
- */
 export async function reviewRecordsAt(
   taskId: string,
   head: string,
@@ -650,7 +617,6 @@ export async function reviewRecordsAt(
     .map(({ itemId, attempt, findings }) => ({ itemId, attempt, findings }));
 }
 
-/** Every review round stored for a task, at each head, with secrets scrubbed. Reads its file once. */
 export async function taskReviewRecords(
   taskId: string,
   pawsHome?: string,
@@ -669,16 +635,10 @@ export async function taskReviewRecords(
   }));
 }
 
-/** Checks an approved bypass waived on this evaluation. */
 function waivedIds(evaluation: Evaluation): Set<string> {
   return new Set(evaluation.bypasses?.flatMap((approval) => [...approval.checkIds]) ?? []);
 }
 
-/**
- * The failed rules of `evaluation` whose policy says `onFail: approve`, by id with their summary.
- * One whose attempts ran out still waits for a person: its failures were never the agent's to
- * fix. A bypass a person approved for this head no longer holds anything.
- */
 async function heldRules(input: GateInput, evaluation: Evaluation): Promise<Map<string, string>> {
   const failed = (evaluation.decision?.items ?? []).filter(
     (item) => item.kind === "rule" && (item.state === "failed" || item.state === "exhausted"),
@@ -699,7 +659,6 @@ async function heldRules(input: GateInput, evaluation: Evaluation): Promise<Map<
   );
 }
 
-/** Each held rule with the finding a send back hands the agent. */
 async function ruleApprovals(
   input: GateInput,
   evaluation: Evaluation,
@@ -720,7 +679,6 @@ async function ruleApprovals(
   return approvals;
 }
 
-/** The fix feedback for the failed checks `select` keeps, with the end of each check's log. */
 async function repairFeedback(
   input: GateInput,
   evaluation: Evaluation,
@@ -928,7 +886,6 @@ function withoutReviewPlan(
   };
 }
 
-/** origin/main could not be read for the policy because of a temporary git failure. */
 function throwIfPolicyFetchFailed(decision: DecisionDocument): void {
   const unreadable = decision.message;
   if (
@@ -993,8 +950,6 @@ async function addReviewEvidence(
         reviewer: {
           async review(request) {
             const result = await reviewWithRetries(input, async () =>
-              // The reviewer runs the agent's own review command. The policy skill and the
-              // diff stay out of it; the policy digest still records the skill.
               input.reviewer.review({
                 worktree: request.worktree,
                 taskId: input.taskId,
@@ -1201,7 +1156,6 @@ async function publishReviews(
   }
 }
 
-/** Indexes into the record's findings of those in pre-existing code. */
 function preExistingIndexes(review: ReviewFindings): number[] {
   return review.findings.flatMap((finding, index) =>
     review.preExisting?.includes(finding) ? [index] : [],
@@ -1395,7 +1349,6 @@ function exitOf(name: DecisionDocument["decision"]): 0 | 1 | 3 {
   return 3;
 }
 
-/** {@link readFixesLeft} for the checks `decision` failed, from this task's evidence. */
 async function fixesLeft(
   input: GateInput,
   head: string,
@@ -1427,7 +1380,6 @@ async function fixesLeft(
   }
 }
 
-/** Where Closeout stores a task's evidence records. */
 export function evidencePath(taskId: string, pawsHome: string | undefined): string {
   const safe = taskId.replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 200);
   return path.join(pawsHome ?? tmpdir(), "closeout", "evidence", safe);

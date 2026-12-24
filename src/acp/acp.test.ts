@@ -1629,14 +1629,12 @@ test("follow-up interrupts initialization without waiting for an agent response"
     command: process.execPath,
     args: fakeAgentArgs(files),
     env: agentEnv(),
-    // The agent exits on SIGTERM; the grace only matters when that is slow.
     cancelGraceMs: 1_000,
     signal: controller.signal,
     onEvent: (event) => {
       events.push(event);
     },
   });
-  // Wait for the agent to receive initialize; the test timeout bounds a loaded machine.
   while (
     !(await readResult(files.resultPath).catch(() => undefined))?.methods.includes("initialize")
   )

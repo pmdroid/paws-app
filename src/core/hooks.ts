@@ -1,4 +1,3 @@
-/** When a workspace hook runs. Paws maps each one onto every agent's own hook event. */
 export const HOOK_EVENTS = [
   "after_edit",
   "before_shell",
@@ -16,7 +15,6 @@ export const HOOK_EVENT_LABELS: Record<HookEvent, string> = {
   session_start: "When a session starts",
 };
 
-/** Agents with a hook system Paws can inject into. Grok has none, so it also runs without Closeout's hook. */
 export const HOOK_AGENTS = ["claude", "codex"] as const;
 export type HookAgent = (typeof HOOK_AGENTS)[number];
 
@@ -26,21 +24,16 @@ export const HOOK_TIMEOUT_DEFAULT_SECONDS = 60;
 export const HOOK_TIMEOUT_MAX_SECONDS = 600;
 export const WORKSPACE_HOOK_LIMIT = 20;
 
-/** A hook an admin registered for every run, next to Paws's own Closeout Stop hook. */
 export type WorkspaceHook = {
   id: string;
   event: HookEvent;
-  /** Tool name pattern, only for `before_tool`. Absent means every tool. */
   matcher: string | null;
-  /** Shell command. With `skill`, `$PAWS_SKILL_DIR` is that skill's installed folder. */
   command: string;
   timeoutSeconds: number;
   agents: HookAgent[];
-  /** A registered skill whose bundle holds the hook's script. */
   skill: string | null;
 };
 
-/** Why the hook cannot be saved, or null when it is valid. */
 export function workspaceHookProblem(hook: Omit<WorkspaceHook, "id">): string | null {
   if (!HOOK_EVENTS.includes(hook.event)) return "Choose when the hook runs.";
   const command = hook.command;

@@ -26,7 +26,6 @@ export type CommitResult = {
   handled: boolean;
 };
 
-/** An unhandled intake event and where it is on its retry schedule. */
 export type QueuedLinearEvent = {
   event: AcceptedLinearEvent;
   attempts: number;
@@ -44,7 +43,6 @@ export type InboxStore = {
   claim(dedupeKey: string, claim: InboxClaim): Promise<QueuedLinearEvent | null>;
   renew(dedupeKey: string, claim: InboxClaim): Promise<boolean>;
   release(dedupeKey: string, owner: string): Promise<void>;
-  /** Records a failed attempt. `counted: false` reschedules without spending an attempt. */
   markFailed(
     dedupeKey: string,
     failure: { error: string; nextAttemptAt: number; counted: boolean },
@@ -73,7 +71,7 @@ type InboxRow = {
   handled: number;
 };
 
-/** The inbox. `commit` resolves only after the row is committed. */
+// Invariant: The inbox. `commit` resolves only after the row is committed.
 export function createInboxStore(db: Db): InboxStore {
   return {
     async commit(event) {

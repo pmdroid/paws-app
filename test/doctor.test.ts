@@ -706,7 +706,6 @@ test("the real probe treats Linear as not connected only in GitHub sign-in with 
     const git = createFakeGitReader();
     const github = await realProbe({ ...env, PAWS_SIGN_IN: "github" }, db, git);
     expect(github.facts.linearConnected).toBe(false);
-    // A Linear OAuth client in the environment counts as Linear being connected, with no Linear call.
     const client = await realProbe(
       { ...env, PAWS_SIGN_IN: "github", LINEAR_CLIENT_ID: "id", LINEAR_CLIENT_SECRET: "secret" },
       db,
@@ -828,11 +827,11 @@ test("doctor reports the Linear client from the same source Paws resolves", asyn
   const secrets = await useDatabaseSecrets(db, join(home, "secrets"));
   try {
     const env = { HOME: home, PAWS_HOME: home, PATH: process.env.PATH ?? "" };
-    // No Linear credential in this home, so the probe never calls Linear and hides the row.
+    // Security: No Linear credential in this home, so the probe never calls Linear and hides the row.
     expect(
       doctorChecks(await realProbe(env, db)).some((item) => item.name === "linear-client"),
     ).toBe(false);
-    // Stand in for a held credential without reaching Linear.
+    // Security: Stand in for a held credential without reaching Linear.
     const clientCheck = async (extra: Record<string, string>) => {
       const probed = await realProbe({ ...env, ...extra }, db);
       probed.facts.linear = { ...probed.facts.linear, attempted: true };

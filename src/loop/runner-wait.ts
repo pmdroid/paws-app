@@ -6,7 +6,6 @@ import {
   type RunnerAvailability,
 } from "../db";
 
-/** A runner that has not reported for this long is offline, as in placement. */
 export const RUNNER_OFFLINE_MS = 60_000;
 export const RUNNER_WAIT_ASK_MS = 30 * 60_000;
 export const RUNNER_WAIT_POLL_MS = 5_000;
@@ -93,16 +92,10 @@ export type RunnerWaitQuestion = {
   cancel(): void | Promise<void>;
 };
 
-/**
- * Holds Closeout before it sends work to a paused, revoked or offline runner.
- * Waiting is not an attempt. The reason is shown once per change, and after
- * `askAfterMs` the team is asked whether to move the task or keep waiting.
- */
 export async function waitForRunner(input: {
   runner(): RunnerAvailability | null | Promise<RunnerAvailability | null>;
   now(): number;
   sleep(ms: number): Promise<void>;
-  /** The reason to show on the waiting step, or null once the wait ends. */
   waiting(reason: string | null): unknown;
   notify(reason: string): void;
   ask(runner: RunnerAvailability, reason: string): RunnerWaitQuestion | Promise<RunnerWaitQuestion>;

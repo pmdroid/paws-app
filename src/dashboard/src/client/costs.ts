@@ -47,7 +47,6 @@ export function allUnreported({ turns, unreported }: CostTotals["agent"]): boole
   return turns > 0 && turns === unreported;
 }
 
-/** Agent, runner and VM cost per currency; runners and VMs are priced in US dollars. */
 export function costSums({ agent, runner, vm }: CostTotals): Record<string, number> {
   const machines = runner.micros + vm.micros;
   const sums: Record<string, number> = {};
@@ -61,7 +60,7 @@ export function costSums({ agent, runner, vm }: CostTotals): Record<string, numb
   return sums;
 }
 
-/** Round axis values for a chart whose highest bar is `max` micros, never closer than a cent. */
+/* Invariant: Round axis values for a chart whose highest bar is `max` micros, never closer than a cent. */
 export function chartScale(max: number): { top: number; ticks: number[] } {
   const raw = Math.max(max / 4, 10_000);
   const power = 10 ** Math.floor(Math.log10(raw));

@@ -189,7 +189,6 @@ describe("issue VM runtime", () => {
         { id: "a1", startedAt: T0 + 20 * MIN, endedAt: T0 + 80 * MIN, hourlyUsd: 1 },
         { id: "a2", startedAt: T0 + 130 * MIN, endedAt: T0 + 140 * MIN, hourlyUsd: 1 },
       ]),
-      // The replacement boots while the first is still shutting down; that overlap counts once.
       vm("vm-2", [{ id: "b1", startedAt: T0 + 135 * MIN, endedAt: T0 + 200 * MIN, hourlyUsd: 2 }]),
     ];
     const model = timeCostFor([subject(events)], { ...none, vms }, T0 + DAY, issueVmRate);
@@ -201,13 +200,11 @@ describe("issue VM runtime", () => {
       ["running", 50],
       ["awaiting_input", 10],
       ["running", 60],
-      // The VM kept running for 10 minutes after the merge; the terminal snapshot holds it.
       ["merged", 10],
     ]);
     expect(item.intervals.reduce((sum, entry) => sum + entry.vmMs, 0)).toBe(
       model.issue.vm.runtimeMs,
     );
-    // Each VM is charged for its own time: 70 min at $1 plus 65 min at $2, all estimated.
     const micros = Math.round((70 / 60) * 1_000_000) + Math.round((65 / 60) * 2_000_000);
     expect(model.issue.vm.amounts).toEqual([{ currency: "USD", micros, estimatedMicros: micros }]);
     expect(model.issue.vm.status).toBe("estimated");
@@ -325,7 +322,6 @@ describe("issue VM runtime", () => {
       issueVmRate,
     );
     expect(host.issue.vm).toMatchObject({ runtimeMs: HOUR, unpricedMs: 0, status: "none" });
-    // A host VM is runner time, so it has no VM rate either.
     expect(host.issue.vm.rates).toEqual([]);
     expect(host.issue.runner).toEqual({
       amounts: [{ currency: "USD", micros: 500_000, estimatedMicros: 0 }],
@@ -345,7 +341,6 @@ describe("agent spend", () => {
   test("turns and amounts follow the state they were observed in", () => {
     const rows = [
       usage("u1", T0 + 15 * MIN),
-      // A second record of the same turn is one turn.
       usage("u1b", T0 + 16 * MIN, { commandId: "command-u1", costMicros: 500_000 }),
       usage("u2", T0 + 45 * MIN, { turn: false, costMicros: 250_000 }),
     ];
@@ -451,7 +446,7 @@ describe("scope", () => {
           shared,
           usage("old", T0 + 20 * MIN, { itemId: "item-0" }),
           usage("sib", T0 + 60 * MIN, { itemId: "item-2" }),
-          // A record for an item outside the scope never counts.
+          // Invariant: A record for an item outside the scope never counts.
           usage("foreign", T0 + 60 * MIN, { itemId: "other-workspace-item" }),
         ],
         vms: [],
@@ -464,7 +459,6 @@ describe("scope", () => {
     expect(model.issue.elapsed).toMatchObject({ ms: 2 * HOUR, open: true });
     expect(model.issue.agent).toMatchObject({ records: 2, turns: 2 });
     expect(model.group?.agent).toMatchObject({ records: 3, turns: 3 });
-    // The sibling ran alongside the issue; its time adds nothing to the group's wall time.
     expect(model.group?.elapsed?.ms).toBe(2 * HOUR);
     const sum = model.items.reduce((total, item) => total + item.totals.elapsed!.ms, 0);
     expect(sum).toBeGreaterThan(model.group!.elapsed!.ms);

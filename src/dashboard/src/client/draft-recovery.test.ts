@@ -154,7 +154,6 @@ describe("private drafts across reloads", () => {
     setQuestionAnswerDraft("Q-DISCARD", null);
     expect(questionAnswerDraft("Q-DISCARD")).toBe("");
     expect(questionAnswerDraft("Q-KEEP")).toBe("Keep this");
-    // A link ask discard clears only its own card.
     const linked = withLinkAsk("ccccccc");
     page(linked);
     setLinkAskDraft("Q-HEAD", "Drop the note");
@@ -191,7 +190,6 @@ describe("private drafts across reloads", () => {
     expect((globalThis.sessionStorage as unknown as { raw: () => string }).raw()).not.toContain(
       "Not sent",
     );
-    // Going back to a page still asking the old question does not bring it back into the field.
     expect(page(withQuestion({ id: "Q-ANSWERED" }))).not.toContain(">Not sent</textarea>");
   });
 
@@ -248,7 +246,6 @@ describe("private drafts across reloads", () => {
       expect(raw).not.toContain("private.pdf");
       expect(raw).not.toContain("token");
 
-      // A fresh client mount restores the brief, and a failed start keeps it.
       await unmountReactRoots();
       root.remove();
       document.body.innerHTML = `<div id="new-work" hidden></div>`;
@@ -280,7 +277,7 @@ describe("private drafts across reloads", () => {
         "Sort widgets",
       );
 
-      // Discard clears the draft and the fields without starting work.
+      // Invariant: Discard clears the draft and the fields without starting work.
       const discard = nextRoot.querySelector<HTMLButtonElement>("[data-new-work-discard]")!;
       expect(discard.hidden).toBe(false);
       discard.click();

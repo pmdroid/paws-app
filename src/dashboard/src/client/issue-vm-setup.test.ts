@@ -147,7 +147,7 @@ describe("issue VM setup view", () => {
         detail: "Its issue VM is online: waiting for its slot to free up.",
       },
       attempts: [online],
-      // A run that started before this runner came online is not this VM's agent.
+      // Invariant: A run that started before this runner came online is not this VM's agent.
       runStartedAt: at(1),
     });
     expect(setup!.settingUp).toBe(true);

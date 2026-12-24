@@ -11,7 +11,6 @@ function parseMode(value: string | null | undefined): IssueViewMode {
   return value === "detailed" ? "detailed" : "simple";
 }
 
-/** Like Appearance, this is a browser preference, never a workspace setting. */
 export function readIssueViewMode(): IssueViewMode {
   try {
     return parseMode(globalThis.localStorage?.getItem(STORAGE_KEY));
@@ -55,7 +54,6 @@ export function initializeIssueViewPreference(root: HTMLElement): void {
   root.append(section);
   const select = section.querySelector<HTMLSelectElement>("#issue-view-mode")!;
   const feedback = section.querySelector("#issue-view-mode-feedback")!;
-  // The issue page changes the same preference.
   onSettingsVisit("account", (shown) => {
     if (shown) select.value = readIssueViewMode();
   });

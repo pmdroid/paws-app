@@ -31,7 +31,6 @@ afterEach(() => {
 const fakeAgent = new URL("../src/acp/testing/fake-agent.ts", import.meta.url).pathname;
 const EXECUTION = "01J00000000000000000000003";
 const RUN = "01J0000000000000000000RUN3";
-/** Codex names an ACP session by its thread id. */
 const THREAD = "01a17acb-43ee-7330-b820-362fdbcbc801";
 const DAY = "sessions/2026/10/27";
 const ROLLOUT = `rollout-2026-10-27T00-38-23-${THREAD}.jsonl`;
@@ -39,7 +38,6 @@ const ROLLOUT_PATH = `.codex/${DAY}/${ROLLOUT}`;
 
 type Entry = { path: string; data: string };
 
-/** A bundle in the shape `writeCodexSessionBundle` writes. */
 function bundleOf(entries: Entry[]): Buffer {
   return gzipSync(
     entries
@@ -166,7 +164,6 @@ async function fixture() {
       .split("\n")
       .map((line) => JSON.parse(line) as { path: string; mode: number; data: string });
   }
-  /** Files under the agent's Codex sessions folder, relative to the home. */
   function rollouts(): string[] {
     const found: string[] = [];
     const walk = (directory: string, relative: string) => {
@@ -186,7 +183,7 @@ test.skipIf(!linux)(
   "a finished Codex turn bundles exactly the session's rollout and never auth.json",
   async () => {
     const { root, codex, rollout, output, baseSha, execute, bundle } = await fixture();
-    // Everything in the Codex home that must never leave the runner.
+    // Invariant: Everything in the Codex home that must never leave the runner.
     writeFileSync(join(codex, "auth.json"), '{"tokens":{"access_token":"secret"}}');
     writeFileSync(join(codex, "config.toml"), 'model = "secret-config"\n');
     writeFileSync(join(codex, "session_index.jsonl"), `{"id":"${THREAD}"}\n`);
@@ -295,7 +292,7 @@ test.skipIf(!linux)(
 
 const ROLLOUT_ENTRY = { path: ROLLOUT_PATH, data: '{"type":"session_meta"}\n' };
 
-// One test per entry, so each restore gets its own time budget.
+// Why: One test per entry, so each restore gets its own time budget.
 for (const [name, extra] of [
   ["auth.json", { path: ".codex/auth.json", data: '{"tokens":"stolen"}' }],
   ["config.toml", { path: ".codex/config.toml", data: 'model = "other"' }],

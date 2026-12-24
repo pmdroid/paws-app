@@ -1,27 +1,18 @@
 import { journalCaught } from "../journal";
 import { inflateSync } from "node:zlib";
 
-/** A pixel counts as changed when one channel moves by more than this, out of 255. */
 export const SCREENSHOT_COLOUR_THRESHOLD = 24;
 
-/** Two screenshots look the same while fewer than this share of their pixels changed. */
 export const SCREENSHOT_CHANGED_SHARE = 0.001;
 
-/** Screens larger than this are not decoded; they only match by bytes. */
 const MAX_PIXELS = 4096 * 4096;
 
 export type ScreenshotComparison = {
-  /** Within tolerance: anti-aliasing or a changing timestamp, not a changed screen. */
   same: boolean;
   changed: number;
   total: number;
 };
 
-/**
- * Decodes both images and counts the pixels whose colour moved beyond
- * {@link SCREENSHOT_COLOUR_THRESHOLD}. Different sizes are a changed screen.
- * Returns null when either file can't be decoded, so the caller asks.
- */
 export async function compareScreenshots(
   before: Uint8Array,
   after: Uint8Array,
@@ -45,7 +36,6 @@ export async function compareScreenshots(
 
 type Pixels = { width: number; height: number; rgba: Uint8Array };
 
-/** Any format Bun.Image reads, re-encoded as plain PNG, then inflated to RGBA. */
 async function decode(bytes: Uint8Array): Promise<Pixels | null> {
   try {
     const png = await new Bun.Image(bytes.slice(), { maxPixels: MAX_PIXELS })
@@ -60,7 +50,6 @@ async function decode(bytes: Uint8Array): Promise<Pixels | null> {
 
 const SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 
-/** 8-bit RGB or RGBA, not interlaced: what Bun.Image writes. */
 export function decodePng(png: Uint8Array): Pixels | null {
   if (png.length < 33 || SIGNATURE.some((byte, at) => png[at] !== byte)) return null;
   const view = new DataView(png.buffer, png.byteOffset, png.byteLength);

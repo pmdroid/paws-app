@@ -52,11 +52,7 @@ function httpsUrl(value: string | undefined, path: string) {
 
 const workspaceIdPattern = /^[A-Za-z0-9_-]{1,64}$/;
 
-/**
- * Read the Hoot setup. With the Linear organization, team, project and client ID set, Hoot files
- * Linear issues as before, or starts Paws work when `PAWS_HOOT_CREATES` is `paws_work`. With
- * none of them set, Hoot starts Paws work in the one workspace `PAWS_HOOT_WORKSPACE_ID` names.
- */
+/* Invariant: Read the Hoot setup. With the Linear organization, team, project and client ID set, Hoot files Linear issues as before, or starts Paws work when `PAWS_HOOT_CREATES` is `paws_work`. With none of them set, Hoot starts Paws work in the one workspace `PAWS_HOOT_WORKSPACE_ID` names. */
 export function loadHootIntegration(env: Record<string, string | undefined>): HootConfig | null {
   const {
     PAWS_HOOT_TOKEN_SHA256,
@@ -136,10 +132,7 @@ export function loadHootIntegration(env: Record<string, string | undefined>): Ho
   };
 }
 
-/**
- * The verifier of the service bearer. With Linear set it binds the Linear scope as before, so
- * choosing what Hoot creates keeps the same bearer. With no Linear values it binds the workspace.
- */
+/* Invariant: The verifier of the service bearer. With Linear set it binds the Linear scope as before, so choosing what Hoot creates keeps the same bearer. With no Linear values it binds the workspace. */
 function scopedTokenDigest(config: HootConfig, token: string) {
   const fields = config.linear
     ? [
@@ -269,7 +262,6 @@ export function createHootIntegration(options: {
         return fail(401, "A Paws integration credential is required.");
       if (location.search) return fail(400, "Query parameters are not supported.");
     }
-    // Filing Linear issues needs the Linear tracker. Starting Paws work does not.
     if ((filesIssues && tracker === null) || active >= 8) return unavailable();
     active++;
     try {
@@ -290,7 +282,6 @@ export function createHootIntegration(options: {
           : fail(401, filesIssues ? "Reconnect your Linear account." : "Link Hoot to Paws again.");
       }
       if (path === HOOT_CONNECTION_PATH && request.method === "GET") {
-        // `creates` tells Hoot which route starts work: `/issues` or `/work`.
         if (!filesIssues) return jsonResponse({ ok: true, creates: config.creates });
         return (await tracker!.destination(scope!, signal))
           ? jsonResponse({ ok: true, creates: config.creates })
@@ -372,7 +363,7 @@ export function createHootIntegration(options: {
         await links.invalidate(request).catch(() => false);
         return fail(401, "Reconnect your Linear account.");
       }
-      // Do not expose provider response text or user credentials.
+      // Security: Do not expose provider response text or user credentials.
       return unavailable();
     } finally {
       active--;

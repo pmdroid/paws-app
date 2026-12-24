@@ -12,7 +12,6 @@ export type WorkTemplateFields = {
   mode: TaskMode;
 };
 
-/** One saved New work template, owned by one person in one workspace. */
 export type WorkTemplateRecord = WorkTemplateFields & {
   id: string;
   workspaceId: string;
@@ -24,7 +23,7 @@ export type WorkTemplateRecord = WorkTemplateFields & {
 const owned = (table: typeof workTemplate, workspaceId: string, userId: string, id: string) =>
   and(eq(table.id, id), eq(table.workspaceId, workspaceId), eq(table.userId, userId));
 
-/** Hold membership steady until the private template operation commits. */
+/* Invariant: Hold membership steady until the private template operation commits. */
 export function* lockWorkTemplateMemberSteps(
   q: Q,
   workspaceId: string,

@@ -1,7 +1,4 @@
-// Pictures of the dashboard's pages on fixture data, one PNG per screen, width and theme.
-// Usage: bun run build:dashboard && bun scripts/dashboard-screenshots.ts <dir> [--base <build>] [screen…]
-// With --base, the same screens are opened with that other dashboard build too. The pictures that
-// look different go to <dir>/changed, with the other build's picture as before-<name>.
+// Invariant: Pictures of the dashboard's pages on fixture data, one PNG per screen, width and theme. Usage: bun run build:dashboard && bun scripts/dashboard-screenshots.ts <dir> [--base <build>] [screen…] With --base, the same screens are opened with that other dashboard build too. The pictures that look different go to <dir>/changed, with the other build's picture as before-<name>.
 import { chromium, type Browser, type Page } from "@playwright/test";
 import {
   copyFileSync,
@@ -22,7 +19,6 @@ const WIDTHS = [1440, 1024];
 const PARALLEL = 4;
 const SCREENS = join(import.meta.dir, "../test/dashboard-screens");
 
-/** A pixel counts as different from this much of one colour channel; antialiasing stays below. */
 const CHANNEL = 40;
 const PIXELS = 12;
 
@@ -128,7 +124,6 @@ async function capture(
   }
 }
 
-/** How many pixels of two pictures differ enough to see. */
 async function differentPixels(page: Page, before: Buffer, after: Buffer): Promise<number> {
   return await page.evaluate(
     async ({ pictures, channel }) => {

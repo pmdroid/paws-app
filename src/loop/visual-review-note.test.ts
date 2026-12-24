@@ -17,7 +17,6 @@ async function store(): Promise<Db> {
   return db;
 }
 
-/** Work started in Paws: no Linear issue, no Linear session, only its Paws key. */
 async function pawsOnlyItem(db: Db, id: string) {
   await insertQueuedItem(db, { id, title: "Sort widgets" });
   await seed(db, (q) =>

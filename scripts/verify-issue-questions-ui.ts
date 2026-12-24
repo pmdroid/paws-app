@@ -1,8 +1,4 @@
 import { fixtureProvider, fullStatusFixture } from "../src/dashboard/test/fixtures";
-// The issue page with its pending questions and limit decisions inline: two agent questions with
-// choices and free text, a turn and spend limit, and review rounds that recommend a split, at
-// 1440 and 390 px in light and dark themes, against the real status handler.
-// Usage: bun run build:dashboard && bun --no-env-file scripts/verify-issue-questions-ui.ts <screenshot dir>
 import { chromium, expect } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";

@@ -23,8 +23,7 @@ deb_package = load("deb-package")
 deb_control = load("deb-control")
 
 ARCHITECTURES = {"amd64": "x86_64", "arm64": "aarch64"}
-# The .deb's Depends, by package or by the shared library the Bun binary loads, so the names hold on
-# Fedora, RHEL, Rocky, Alma and openSUSE alike. awk reads the environment file before an upgrade.
+# Why: Use shared library names where RPM package names differ across distributions.
 SCRIPT_REQUIRES = ("systemd", "coreutils", "findutils", "/usr/bin/awk")
 REQUIRES = (*SCRIPT_REQUIRES, "libc.so.6()(64bit)", "libstdc++.so.6()(64bit)", "libgcc_s.so.1()(64bit)")
 ENVIRONMENT = "/etc/paws/control-plane.env"
@@ -39,7 +38,7 @@ def scripts(root=""):
     systemd = f"[ -d {root}/run/systemd/system ]"
     sysusers = (ROOT / "paws.sysusers").read_text()
     return {
-        # User and group come first: the environment file belongs to the paws group.
+        # Why: User and group come first: the environment file belongs to the paws group.
         "pre": f"""set -eu
 systemd-sysusers --replace={root}/usr/lib/sysusers.d/paws.conf - <<'SYSUSERS'
 {sysusers.rstrip()}
@@ -62,7 +61,7 @@ fi
 if {systemd}; then systemctl daemon-reload; fi
 if [ "$1" -eq 1 ]; then systemctl enable paws.service; fi
 """,
-        # After the old package's files are gone, so an upgrade starts the new binary once.
+        # Why: After the old package's files are gone, so an upgrade starts the new binary once.
         "posttrans": f"""set -eu
 if {systemd} && [ -f {root}{ENVIRONMENT} ]; then
   systemctl daemon-reload
@@ -186,7 +185,7 @@ def build(arguments):
             "_topdir": str(top),
             "_rpmdir": str(output),
             "_build_name_fmt": "%%{NAME}-%%{VERSION}-%%{RELEASE}.%%{ARCH}.rpm",
-            # The Bun binary carries its sources after the ELF image: stripping it, or anything else that rewrites it, breaks it.
+            # Why: The Bun binary carries its sources after the ELF image: stripping it, or anything else that rewrites it, breaks it.
             "__os_install_post": "%{nil}",
             "__arch_install_post": "%{nil}",
             "_missing_build_ids_terminate_build": "0",
@@ -194,7 +193,7 @@ def build(arguments):
             "debug_package": "%{nil}",
             "_build_id_links": "none",
             "_binary_payload": "w6.gzdio",
-            # SHA-256 file digests, which RHEL 9 in FIPS mode requires.
+            # Why: SHA-256 file digests, which RHEL 9 in FIPS mode requires.
             "_binary_filedigest_algorithm": "8",
             "_source_filedigest_algorithm": "8",
         }

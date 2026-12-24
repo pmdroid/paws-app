@@ -17,7 +17,6 @@ items:
     ci: "test (*)"
 `;
 
-/** The parser of a runner from before `ci` and `recheck`: the 0.1.48 schema. */
 function olderParser() {
   const schema = structuredClone(policySchema);
   const defs = schema.$defs;
@@ -54,7 +53,6 @@ describe("policy keys a parser does not know", () => {
     const older = olderParser()(CI_POLICY);
     expect(older).toMatchObject({ ok: true, unknownKeys: ["/items/0/ci"] });
     if (older.ok) expect(older.document.items?.[0]).not.toHaveProperty("ci");
-    // The current parser knows `ci` and keeps it.
     expect(parsePolicy(CI_POLICY)).toMatchObject({
       ok: true,
       unknownKeys: [],

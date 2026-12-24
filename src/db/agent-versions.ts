@@ -3,13 +3,9 @@ import { type Q, type Db } from "./db";
 import { jsonText } from "./json-text";
 import { readSettingSteps, updateSettingSteps } from "./settings";
 
-/** What Paws keeps from one version in an npm registry document. */
 export type NpmVersionMetadata = {
-  /** `time[<version>]` in epoch milliseconds; null when the registry does not list it. */
   publishedAt: number | null;
-  /** `dist.integrity`; null when the registry does not list it. */
   integrity: string | null;
-  /** The `deprecated` message; null when the version is not deprecated. */
   deprecated: string | null;
   dependencies: Record<string, string>;
   optionalDependencies: Record<string, string>;
@@ -24,7 +20,6 @@ export type StoredNpmPackage = {
 export type NpmIntegrityRecord = {
   integrity: string;
   firstSeenAt: number;
-  /** The different integrity the registry later reported, if it ever did. Never cleared. */
   changedIntegrity: string | null;
 };
 
@@ -37,9 +32,7 @@ export type AgentVersionRow = {
   integrity: string;
   status: AgentVersionStatus;
   firstSeenAt: number;
-  /** Why the version is not eligible; null when it is. */
   reason: string | null;
-  /** The native build package version this agent version installs, when known. */
   nativeVersion: string | null;
   checkedAt: number;
 };
@@ -105,9 +98,8 @@ export function* saveNpmPackageSteps(
       );
 }
 
-/**
- * Store a freshly fetched registry document. The first integrity seen for each version is kept;
- * a later, different integrity is recorded once and never cleared.
+/* Invariant: Store a freshly fetched registry document. The first integrity seen for each version
+ * is kept; a later, different integrity is recorded once and never cleared.
  */
 export async function saveNpmPackage(
   store: Db,
@@ -126,7 +118,6 @@ export function* touchNpmPackageSteps(q: Q, name: string, now: number) {
   );
 }
 
-/** Record a 304: the stored document is still current. */
 export async function touchNpmPackage(store: Db, name: string, now: number): Promise<void> {
   await store.run((q) => touchNpmPackageSteps(q, name, now));
 }
@@ -163,7 +154,7 @@ export function* saveAgentVersionsSteps(q: Q, rows: readonly AgentVersionRow[]) 
         .values(row)
         .onConflictDoUpdate({
           target: [agentVersion.agent, agentVersion.version],
-          // The first integrity seen stays.
+          // Invariant: The first integrity seen stays.
           set: {
             publishedAt: row.publishedAt,
             status: row.status,
@@ -175,7 +166,6 @@ export function* saveAgentVersionsSteps(q: Q, rows: readonly AgentVersionRow[]) 
     );
 }
 
-/** Replace the catalog rows of one agent. A version no longer reported keeps its last row. */
 export async function saveAgentVersions(
   store: Db,
   rows: readonly AgentVersionRow[],
@@ -224,7 +214,9 @@ export function* listAgentVersionsSteps(q: Q, agent?: string) {
       .select(agentVersionColumns(q))
       .from(agentVersion)
       .where(agent === undefined ? undefined : eq(agentVersion.agent, agent))
-      // SQLite sorts NULL first and Postgres last; NULLS LAST keeps SQLite's DESC order on both.
+      /* Why: SQLite sorts NULL first and Postgres last; NULLS LAST keeps SQLite's DESC order on
+       * both.
+       */
       .orderBy(
         asc(agentVersion.agent),
         sql`${agentVersion.publishedAt} DESC NULLS LAST`,
@@ -234,7 +226,6 @@ export function* listAgentVersionsSteps(q: Q, agent?: string) {
   return rows;
 }
 
-/** The catalog, newest publication first within each agent. */
 export async function listAgentVersions(store: Db, agent?: string): Promise<AgentVersionRow[]> {
   return store.run((q) => listAgentVersionsSteps(q, agent));
 }
@@ -246,7 +237,6 @@ export function* lastAgentCatalogRefreshSteps(q: Q) {
   return value === null ? null : Number(value);
 }
 
-/** When the last complete refresh of the agent catalog ran, or null before the first one. */
 export async function lastAgentCatalogRefresh(store: Db): Promise<number | null> {
   return store.run((q) => lastAgentCatalogRefreshSteps(q));
 }
@@ -255,15 +245,12 @@ export function* markAgentCatalogRefreshedSteps(q: Q, at: number) {
   yield* updateSettingSteps(q, AGENT_CATALOG_REFRESHED_AT, () => String(at), at);
 }
 
-/** Record a refresh in which every agent was evaluated on fresh npm reads. */
 export async function markAgentCatalogRefreshed(store: Db, at: number): Promise<void> {
   await store.run((q) => markAgentCatalogRefreshedSteps(q, at));
 }
 
-/** What the Runners page shows per agent: the newest version on offer and each refusal with its reason. */
 export type AgentCatalogSummary = {
   agent: string;
-  /** The newest eligible version, or null when none is eligible yet. */
   offered: string | null;
   refused: { version: string; reason: string }[];
   checkedAt: number;

@@ -25,35 +25,26 @@ type AccountState = CapacityFacts["accounts"][number]["state"];
 
 export interface LiveRuntimeReaderOptions {
   store: Db;
-  /**
-   * The Linear OAuth client id of this install, as `workspace.clientId()` returns it. Session
-   * visibility is keyed by it; `null` means no Linear app, so no session and no work is visible.
-   */
   linearClientId: () => Promise<string | null> | string | null;
   now?: () => Date;
   pawsHome?: string;
   env?: NodeJS.ProcessEnv;
-  /** Other dashboard reader options (risk approval, Closeout output, check activity). */
   dashboard?: Omit<LiveStatusOptions, "sessionIds" | "now" | "pawsHome" | "env">;
 }
 
-/** `owner/name` as the scope spells it. */
 function repositoryName(binding: RepositoryBinding): string {
   return `${binding.owner}/${binding.repo}`.toLowerCase();
 }
 
-/** The pull request's page, when the bound remote is a GitHub repository. */
 function pullUrl(binding: RepositoryBinding, number: number): string | null {
   const match = binding.remoteUrl.match(/^https:\/\/github\.com\/([^/]+)\/([^/]+?)(?:\.git)?\/?$/);
   return match ? `https://github.com/${match[1]}/${match[2]}/pull/${number}` : null;
 }
 
-/** The dashboard's public id of a work item: its tracker key, else its own id. */
 function publicId(record: { id: string; key: string }): string {
   return record.key.trim() || record.id;
 }
 
-/** The dashboard's name for a work item state. */
 function nativeState(state: WorkItemRecord["state"]): WorkFacts["state"] {
   switch (state) {
     case "planning":
@@ -72,18 +63,12 @@ function nativeState(state: WorkItemRecord["state"]): WorkFacts["state"] {
   }
 }
 
-/**
- * A `RuntimeReader` over what the dashboard already reads. Every call recomputes the member's
- * visible sessions, so a membership or team change applies on the next request. Work is
- * visible only when its newest delegation is bound to a repository in `scope.repositories`;
- * work with no bound repository is hidden. Nothing here writes.
- */
+/* Why: A `RuntimeReader` over what the dashboard already reads. Every call recomputes the member's visible sessions, so a membership or team change applies on the next request. Work is visible only when its newest delegation is bound to a repository in `scope.repositories`; work with no bound repository is hidden. Nothing here writes. */
 export function createLiveRuntimeReader(options: LiveRuntimeReaderOptions): RuntimeReader {
   const { store } = options;
   const now = options.now ?? (() => new Date());
 
   async function sessionsOf(scope: RuntimeReadScope): Promise<string[]> {
-    // With no Linear app, only the keys of work with no session come back.
     const clientId = (await options.linearClientId()) ?? "";
     const ids = await store.run((q) =>
       workspaceSessionIdsSteps(q, scope.workspaceId, scope.userId, clientId),
@@ -92,10 +77,7 @@ export function createLiveRuntimeReader(options: LiveRuntimeReaderOptions): Runt
     return named === null ? ids : ids.filter((id) => named.includes(id));
   }
 
-  /**
-   * Work with no Linear session in this scope's repositories, by its stored request, for work
-   * no repository is bound to yet. Without a repository it shows to the member who proposed it.
-   */
+  /* Invariant: Work with no Linear session in this scope's repositories, by its stored request, for work no repository is bound to yet. Without a repository it shows to the member who proposed it. */
   async function nativeOf(scope: RuntimeReadScope): Promise<WorkFacts[]> {
     if (scope.sessions !== null) return [];
     const rows = await store.run((q) => nativeWorkSteps(q, scope.workspaceId));
@@ -125,7 +107,6 @@ export function createLiveRuntimeReader(options: LiveRuntimeReaderOptions): Runt
     });
   }
 
-  /** The binding of each public id's newest delegation in the sessions, by public id. */
   function bindingsOf(sessionIds: readonly string[]): Promise<Map<string, RepositoryBinding>> {
     return store.run(function* (q) {
       const records = yield* listWorkItemsByStatesSteps(q, WORK_ITEM_STATES, sessionIds);
@@ -134,7 +115,7 @@ export function createLiveRuntimeReader(options: LiveRuntimeReaderOptions): Runt
         records.map((record) => record.id),
       );
       const newest = new Map<string, string>();
-      // Oldest first, so a later delegation of the same issue replaces an earlier one.
+      // Why: Oldest first, so a later delegation of the same issue replaces an earlier one.
       for (const record of records) newest.set(publicId(record), record.id);
       const bindings = new Map<string, RepositoryBinding>();
       for (const [id, itemId] of newest) {
@@ -221,11 +202,6 @@ export function createLiveRuntimeReader(options: LiveRuntimeReaderOptions): Runt
   };
 }
 
-/**
- * Totals of the runners and agent accounts the member's own work can be placed on: runners
- * the member owns and shared issue-VM runners, accounts the member owns or nobody owns. No
- * runner name, session, other member's item or account label leaves this function.
- */
 function* capacitySteps(q: Q, scope: RuntimeReadScope, at: number): Steps<CapacityFacts> {
   const usable = (yield* eligibleRunnerRowsSteps(q, scope.workspaceId, "", false)).filter(
     (runner) => runner.ownerId === scope.userId || runner.isolation === "issue_vm",
@@ -273,7 +249,6 @@ function* capacitySteps(q: Q, scope: RuntimeReadScope, at: number): Steps<Capaci
   };
 }
 
-/** One agent's state from its accounts: the best one wins, a limit reports its earliest reset. */
 function combined(states: { state: AccountState; resetsAt: number | null }[]): {
   state: AccountState;
   resetsAt: string | null;
@@ -300,7 +275,6 @@ function* accountStateSteps(
   at: number,
 ): Steps<{ state: AccountState; resetsAt: number | null }> {
   if (account.credential === null) return { state: "needs_sign_in", resetsAt: null };
-  // Each limit that has not reset yet, with its reset time (null when it is not known).
   const limits: (number | null)[] = [];
   const limit = (resetsAt: number | null) => {
     if (resetsAt === null || resetsAt > at) limits.push(resetsAt);
@@ -316,7 +290,6 @@ function* accountStateSteps(
     }
   }
   if (limits.length > 0) {
-    // The account is usable again once its last known limit resets.
     const known = limits.filter((value): value is number => value !== null);
     return { state: "limited", resetsAt: known.length > 0 ? Math.max(...known) : null };
   }

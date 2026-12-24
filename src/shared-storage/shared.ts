@@ -29,7 +29,6 @@ const OBJECT_KEY_PURPOSE = "paws-shared-objects";
 const RETAIN_KEY =
   "To keep the key a single-host install already uses, set PAWS_SECRET_KEY to the output of `base64 < ~/.paws/secrets/.envelope-key` from that host.";
 
-/** `PAWS_STORAGE`, `local` unless set: shared storage is an explicit choice for every role. */
 export function storageModeOf(source: EnvSource): StorageMode {
   const value = source.PAWS_STORAGE?.trim() || null;
   if (value === null) return "local";
@@ -38,7 +37,6 @@ export function storageModeOf(source: EnvSource): StorageMode {
   return value;
 }
 
-/** The startup note for a web or worker process that keeps its key and files on its own disk. */
 export function localStorageNote(role: PawsRole): string | null {
   return role === "all"
     ? null
@@ -58,7 +56,9 @@ export function requireSharedSettings(source: EnvSource, databaseUrl: string | n
   const key = Buffer.from(text, "base64");
   if (key.length !== 32 || key.toString("base64") !== text)
     throw new SharedStorageError("PAWS_SECRET_KEY must be 32 bytes in base64.");
-  // Paws decrypts with the process's PAWS_SECRET_KEY; this check never writes the environment.
+  /* Security: Paws decrypts with the process's PAWS_SECRET_KEY; this check never writes the
+   * environment.
+   */
   if ((process.env.PAWS_SECRET_KEY?.trim() || null) !== text)
     throw new SharedStorageError(
       "Shared storage reads PAWS_SECRET_KEY from the process environment, and it holds a different key or none. Start the process with the deployment's PAWS_SECRET_KEY in its environment.",
@@ -84,7 +84,9 @@ export async function verifySharedKey(secretsDir: string): Promise<void> {
   };
   for (const row of storedSecrets() ?? []) opened(row.name);
   if (opened(SHARED_KEY_CHECK_FILE) === null)
-    // The row is written once: of two first starts with different keys, only one inserts it.
+    /* Invariant: The row is written once: of two first starts with different keys, only one
+     * inserts it.
+     */
     await saveSecret(path, KEY_CHECK_TEXT, true).catch(async (error: unknown) => {
       await refreshStoredSecrets();
       if (opened(SHARED_KEY_CHECK_FILE) === null) throw error;
@@ -112,7 +114,7 @@ function openSharedObjects(home: string, secretsDir: string): SharedObjects | nu
   };
   const key = envelopeSubkey(secretsDir, OBJECT_KEY_PURPOSE);
   const sealed = withSealedRunFileObjects(store, key);
-  // Opens bytes already read, so a failure here is about the key, never the network.
+  // Why: Opens bytes already read, so a failure here is about the key, never the network.
   const open = (name: string, bytes: Uint8Array) =>
     withSealedRunFileObjects({ ...store, read: async () => bytes }, key).read(name);
   return { ...sealed, where, check: () => checkObjects(sealed, store, open, where, s3.redact) };
@@ -160,7 +162,7 @@ async function checkObjects(
   try {
     await sealed.write(probe, bytes);
     const read = await sealed.read(probe).catch(async (error: unknown) => {
-      // Report the read failure; a delete failing too would only hide it.
+      // Why: Report the read failure; a delete failing too would only hide it.
       await sealed.delete(probe).catch(() => undefined);
       throw error;
     });
@@ -182,8 +184,6 @@ async function checkObjects(
       throw mismatch;
     });
   };
-  // Instances reach this check only after the database accepted their key, so every writer
-  // here seals the same bytes with the same key and the last write changes nothing.
   let found = await readCheck();
   if (found === null) {
     try {

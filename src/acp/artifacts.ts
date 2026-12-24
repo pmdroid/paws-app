@@ -5,7 +5,6 @@ import { basename, extname, isAbsolute, relative, resolve, sep } from "node:path
 import type { AgentRole } from "./adapters";
 
 export const DEFAULT_MAX_ARTIFACT_BYTES = 10 * 1024 * 1024;
-/** Caps for Closeout evidence. Mirrors `EVIDENCE_LIMITS` in `src/evidence`. */
 export const EVIDENCE_ARTIFACT_LIMITS = {
   video: 200 * 1024 * 1024,
   image: 20 * 1024 * 1024,
@@ -28,7 +27,6 @@ export interface PublishArtifactRequest {
   baseline?: boolean;
 }
 
-/** Closeout evidence the file belongs to. Set only for a video or screenshot with a check id. */
 export interface ArtifactEvidence {
   checkId: string;
   attempt: number;
@@ -36,7 +34,6 @@ export interface ArtifactEvidence {
   baseline?: boolean;
 }
 
-/** A refusal whose message is safe to return to the agent. */
 export class ArtifactRejectedError extends Error {
   constructor(message: string) {
     super(message);
@@ -70,7 +67,6 @@ export interface PublishArtifactContext {
 export interface PublishedArtifact {
   url: string;
   displayName?: string;
-  /** Told to the agent after the link, such as to stop for a visual review. */
   note?: string;
 }
 
@@ -209,12 +205,10 @@ export function assertNonSecretArtifactPath(path: string): void {
   }
 }
 
-/** The MIME type `snapshotArtifactFile` uses for a request, before the file is opened. */
 export function artifactMimeType(request: PublishArtifactRequest): string {
   return request.mimeType ?? mimeFor(request.path);
 }
 
-/** The evidence cap for a video or screenshot type, or null when the type is not evidence. */
 export function evidenceByteLimit(mimeType: string): number | null {
   if (!EVIDENCE_MIME_TYPES.has(mimeType)) return null;
   return mimeType.startsWith("video/")

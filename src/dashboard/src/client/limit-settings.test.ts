@@ -28,7 +28,6 @@ const realFetch = globalThis.fetch;
 const saved = new Map<string, unknown>();
 const GLOBALS = ["window", "document", "Element", "HTMLElement", "Event"] as const;
 let requests: { method: string; path: string; init: RequestInit }[];
-/** Answers in place of the fake server, by "METHOD path". */
 let answers: Record<string, () => Response>;
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 const settled = async () => {

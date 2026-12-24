@@ -30,7 +30,6 @@ export async function followUpsFor(
   options: LiveStatusOptions,
   records: readonly WorkItemRecord[],
   pawsHome?: string,
-  /** Every work item and its facts, when the caller has already read them all. */
   known?: { all: readonly WorkItemRecord[]; facts: ReadonlyMap<string, WorkItemFact> },
 ): Promise<{ followUps: StatusFollowUp[]; filedFrom?: StatusFiledFrom }> {
   if (records.length === 0) return { followUps: [] };
@@ -75,7 +74,6 @@ export async function followUpsFor(
     if (seen.has(key)) continue;
     seen.add(key);
     if (row.sourceKind === ITEM_DEPENDENCY) {
-      // The work item that filed it is visible, and so is the work it proposed.
       const found = native.get(row.sourceRef);
       if (found)
         followUps.push(nativeFollowUp(found, pulls.get(found.item.id), visible(found.item)));
@@ -122,14 +120,10 @@ export async function followUpsFor(
 
 type NativeFollowUp = { item: WorkItemRecord; start: WorkStartRecord | null };
 
-/**
- * A follow-up kept in Paws. Until someone starts it, it is proposed: it has no page yet, and the
- * row carries what the Start and Dismiss buttons send.
- */
+/* Invariant: A follow-up kept in Paws. Until someone starts it, it is proposed: it has no page yet, and the row carries what the Start and Dismiss buttons send. */
 function nativeFollowUp(
   found: NativeFollowUp,
   pull: PullFacts | undefined,
-  /** The viewer can open the follow-up's own page. */
   linkable: boolean,
 ): StatusFollowUp {
   const { item, start } = found;

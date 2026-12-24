@@ -64,7 +64,6 @@ describePglite((open) => {
       expect(await jobs(db)).toEqual([
         { queue: JOB_KIND.pullComments, jobKey: "pull-comments:a:inline:1", runAt: 210 },
       ]);
-      // Never past `maxMs` after the job was created.
       expect(await db.run((q) => deferPullFeedbackSteps(q, "a", 1000, wait))).toBe(1);
       expect((await jobs(db))[0]?.runAt).toBe(400);
       expect(await db.run((q) => deferPullFeedbackSteps(q, "b", 1000, wait))).toBe(0);

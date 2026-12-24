@@ -89,7 +89,6 @@ type IssueVmDispatchInput = {
   now: number;
   repository?: RepositoryVmSource | null;
   candidates?: readonly RepositoryVmSource[];
-  /** When false, probes whether an issue VM is available without creating or waking one. */
   create?: boolean;
 };
 
@@ -395,7 +394,7 @@ export type IssueVmDrivers = Partial<Record<IssueVmProvider, IssueVmDriver>>;
 export function enabledIssueVmProviders(drivers: IssueVmDrivers, home: string, sizes?: VmSizes) {
   return (Object.keys(drivers) as IssueVmProvider[]).filter((provider) => {
     if (provider === "host") return true;
-    if (provider === "hetzner") return false; // Requires separate operator-owned, metered admission.
+    if (provider === "hetzner") return false; // Invariant: Requires separate operator-owned, metered admission.
     if (sizes?.offProviders?.includes(provider)) return false;
     try {
       return readVmProviderToken(home, provider) !== null;

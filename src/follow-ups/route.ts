@@ -15,20 +15,14 @@ import { validWorkspaceCsrf } from "../workspace";
 export type FollowUpAccess = {
   principal: { workspaceId: string; userId: string };
   session: WorkspaceSession;
-  /** The workspace origin: an unsafe request must come from it. */
+  /* Invariant: The workspace origin: an unsafe request must come from it. */
   origin: string;
-  /** Sessions, and work with no session, the signed-in person can see. */
   sessionIds: readonly string[];
 };
 
 export type FollowUpRouteOptions = { db: Db; now?: () => number };
 
-/**
- * `POST /api/follow-ups/start` with `{ itemId, version }` starts a follow-up kept in Paws, and
- * `POST /api/follow-ups/dismiss` with `{ itemId }` closes it unstarted. The caller must see the
- * work item that proposed it; the start command checks the caller, the version and the
- * repository, and makes the person who starts it its owner.
- */
+/* Invariant: `POST /api/follow-ups/start` with `{ itemId, version }` starts a follow-up kept in Paws, and `POST /api/follow-ups/dismiss` with `{ itemId }` closes it unstarted. The caller must see the work item that proposed it; the start command checks the caller, the version and the repository, and makes the person who starts it its owner. */
 export function createFollowUpRoute(options: FollowUpRouteOptions) {
   const now = options.now ?? Date.now;
   return async function handleFollowUpRequest(

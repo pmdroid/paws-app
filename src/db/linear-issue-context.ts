@@ -52,7 +52,6 @@ export function* getLinearIssueContextSteps(q: Q, sessionId: string) {
   return rows.map((row) => row.context).join("\n\n");
 }
 
-/** The team name from the session's newest webhook that carries one. */
 export function* sessionIssueTeamNameSteps(q: Q, sessionId: string) {
   const { inboxEvent } = q.t;
   const name = jsonField(inboxEvent.payload, "agentSession", "issue", "team", "name");

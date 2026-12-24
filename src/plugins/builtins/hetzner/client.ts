@@ -24,7 +24,6 @@ export class HetznerVmError extends Error {
     message: string,
     readonly status: number | null = null,
   ) {
-    // Never attach the request, response body, token, cloud-init or root password.
     super(message);
     this.name = "HetznerVmError";
   }

@@ -6,7 +6,6 @@ import {
   AgentSessionReadSchema,
 } from "./schema";
 
-/** `POST /v1/runs/:id/session/{chunks,finish,read}` on the runner channel, under the run grant. */
 export function createAgentSessionsHttp(sessions: AgentSessions) {
   return createRunFileHttp({
     kind: "agent_session",

@@ -2,7 +2,6 @@ import { and, eq, isNotNull, sql, type SQL } from "drizzle-orm";
 import { workItemLabels, workItemProject, type WorkBrief, type WorkItemProject } from "../core";
 import { type Q, type Steps, type Db } from "./db";
 
-/** The project and labels a work item keeps as plain fields, whatever its source. */
 export type WorkItemScope = { project: WorkItemProject | null; labels: string[] };
 
 function projectSet(q: Q, value: WorkItemProject | null) {
@@ -11,7 +10,6 @@ function projectSet(q: Q, value: WorkItemProject | null) {
   const id = project?.id ?? null;
   const sameProject =
     id === null ? sql`${workItem.projectId} IS NULL` : sql`${workItem.projectId} = ${id}`;
-  // A missing name keeps the stored one only while the project id stays the same.
   const projectName: string | SQL =
     project?.name ?? sql`CASE WHEN ${sameProject} THEN ${workItem.projectName} ELSE NULL END`;
   return { projectId: id, projectName };
@@ -25,7 +23,6 @@ export function* getWorkItemProjectIdSteps(q: Q, itemId: string) {
   return row?.id ?? null;
 }
 
-/** The issue text and labels a source plugin stored for the item, or null for any other item. */
 export function* sourceIssueHintsSteps(
   q: Q,
   itemId: string,
@@ -44,7 +41,6 @@ export function* sourceIssueHintsSteps(
   };
 }
 
-/** The item's project and labels, or null when there is no such item. */
 export function* getWorkItemScopeSteps(q: Q, itemId: string) {
   const { workItem } = q.t;
   const row = yield* q.one(
@@ -66,7 +62,6 @@ export function* saveWorkItemProjectSteps(q: Q, itemId: string, project: WorkIte
   yield* q.exec(q.orm.update(workItem).set(projectSet(q, project)).where(eq(workItem.id, itemId)));
 }
 
-/** Records the item's project, from the source's snapshot or from the person starting the work. */
 export async function saveWorkItemProject(
   store: Db,
   itemId: string,
@@ -75,7 +70,6 @@ export async function saveWorkItemProject(
   await store.run((q) => saveWorkItemProjectSteps(q, itemId, project));
 }
 
-/** Replaces the item's labels. */
 export function* saveWorkItemLabelsSteps(q: Q, itemId: string, labels: readonly string[]) {
   const { workItem } = q.t;
   yield* q.exec(
@@ -102,7 +96,6 @@ export function* applyLinearIssueProjectSteps(
   return rows.length;
 }
 
-/** Moves every item for a Linear issue to the project an issue webhook reported. */
 export async function applyLinearIssueProject(
   store: Db,
   linearIssueId: string,
@@ -111,7 +104,6 @@ export async function applyLinearIssueProject(
   return store.run((q) => applyLinearIssueProjectSteps(q, linearIssueId, project));
 }
 
-/** Gives every item for a Linear issue the labels an issue webhook reported. */
 export function* applyLinearIssueLabelsSteps(
   q: Q,
   linearIssueId: string,

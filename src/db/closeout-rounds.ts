@@ -2,10 +2,6 @@ import { asc, desc, eq, sql } from "drizzle-orm";
 import { type Q, type Steps, type Db } from "./db";
 import { jsonText } from "./json-text";
 
-/**
- * A fresh Closeout retry budget for one rebased head. Evidence recorded before
- * `startedAt` is in `retryBaseline` and no longer counts against the budget.
- */
 export type CloseoutRound = {
   itemId: string;
   head: string;
@@ -13,7 +9,6 @@ export type CloseoutRound = {
   startedAt: number;
 };
 
-/** Records the round once per head. Returns false when the head already has one. */
 export async function startCloseoutRound(store: Db, input: CloseoutRound): Promise<boolean> {
   return store.run((q) => startCloseoutRoundSteps(q, input));
 }
@@ -35,7 +30,6 @@ export function* startCloseoutRoundSteps(q: Q, input: CloseoutRound): Steps<bool
   return inserted.length > 0;
 }
 
-/** Rounds after the first, oldest first. */
 export async function listCloseoutRounds(store: Db, itemId?: string): Promise<CloseoutRound[]> {
   return store.run((q) => listCloseoutRoundsSteps(q, itemId));
 }
@@ -60,7 +54,7 @@ export function* listCloseoutRoundsSteps(q: Q, itemId?: string): Steps<CloseoutR
   }));
 }
 
-/** Capture evidence only at admission of a human turn, never on redispatch. */
+// Invariant: Capture evidence only at admission of a human turn, never on redispatch.
 export function* saveHumanRetryWindowSteps(
   q: Q,
   itemId: string,

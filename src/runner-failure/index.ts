@@ -3,17 +3,11 @@ import { journalCaught } from "../journal";
 import { ZodError } from "zod";
 import { RunnerRequestError, RunnerTransportError } from "../runner-daemon";
 
-/** The sentence every failed `enroll` or `daemon` command starts with. */
 export const RUNNER_FAILURE =
   "Runner command failed. Check the service identity, configuration and enrollment.";
 
-/** The longest cause printed after {@link RUNNER_FAILURE}. */
 export const CAUSE_LIMIT = 300;
 
-/**
- * A failure the CLI itself detected, with a fixed, secret-free message: a bad configuration file,
- * a missing or malformed token file, a wrong service identity, or a malformed command.
- */
 export class RunnerCliFailure extends Error {
   constructor(
     readonly kind: "config" | "token" | "identity" | "usage",
@@ -44,10 +38,9 @@ const CONFIG_KEYS = new Set([
   "concurrency",
   "conversationConcurrency",
 ]);
-/**
- * A fixed English sentence: letters, spaces and light punctuation only. Messages that carry data
- * (paths, URLs, numbers, quoted values, tokens with digits or `_`) do not match and are reduced to
- * their error class.
+/* Security: A fixed English sentence: letters, spaces and light punctuation only. Messages that
+ * carry data (paths, URLs, numbers, quoted values, tokens with digits or `_`) do not match and
+ * are reduced to their error class.
  */
 const PLAIN_SENTENCE = /^[A-Z][A-Za-z ,.'()-]{0,199}$/;
 
@@ -96,19 +89,12 @@ function zodCause(error: ZodError): string {
     : "Validation failed (ZodError).";
 }
 
-/** The error's class name when it looks like one (`TypeError`, `DNSException`), else `Error`. */
 function errorClass(error: unknown): string {
   return error instanceof Error && /^[A-Z][A-Za-z]{0,40}(Error|Exception)$/.test(error.name)
     ? error.name
     : "Error";
 }
 
-/**
- * A short cause for a runner command failure. It names an error class, a host or `host:port`, an
- * HTTP status, or a fixed sentence the runner wrote, and never a response body, file contents,
- * token or other secret. Workers may retain recognized adapter end reasons.
- * Any `secrets` value found in the result reduces it to the error class.
- */
 export function describeRunnerFailure(
   error: unknown,
   secrets: readonly string[] = [],
@@ -123,7 +109,6 @@ export function describeRunnerFailure(
     const exit = /\b(?:exit(?:ed)?(?: with)?(?: code)?|exit code)[: ]+(-?\d{1,3})(?!\d)/i.exec(
       error.message,
     );
-    // Before the service check: a usage limit can arrive as "Internal error: You've hit…".
     const limit = quotaSignal(error.message, Date.now());
     cause =
       limit?.state === "exhausted"
@@ -153,7 +138,6 @@ export function describeRunnerFailure(
   return cause.slice(0, CAUSE_LIMIT);
 }
 
-/** The single stderr line a failed command prints, so callers that keep the tail still see it. */
 export function runnerFailureLine(error: unknown, secrets: readonly string[] = []): string {
   return `${RUNNER_FAILURE} Cause: ${describeRunnerFailure(error, secrets)}`;
 }

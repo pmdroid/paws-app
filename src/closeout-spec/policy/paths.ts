@@ -1,20 +1,9 @@
-/**
- * Repository-relative paths and `paths` patterns from Closeout draft 0.1
- * sections 2 and 5.3. The runner imports {@link pathsMatch}.
- */
-
 const SLUG = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
 
-/** Item ids and import names. Schema validation reports the same rule. */
 export function isSlug(value: string): boolean {
   return SLUG.test(value);
 }
 
-/**
- * A policy path: one or more segments separated by `/`.
- * A segment is not empty, `.`, or `..`. The path does not start with `/` or `~`
- * and does not contain a backslash. Returns the path when it stays inside the root.
- */
 export function repoPath(value: string): string | undefined {
   if (value.length === 0 || value.length > 256) return undefined;
   if (
@@ -31,7 +20,6 @@ export function repoPath(value: string): string | undefined {
   return value;
 }
 
-/** Section 5.3. `undefined` means the pattern is accepted. */
 export function checkPathPattern(pattern: string): string | undefined {
   const body = pattern.endsWith("/") ? pattern.slice(0, -1) : pattern;
   if (
@@ -61,10 +49,6 @@ export function checkPathPatterns(
   return { ok: true, paths };
 }
 
-/**
- * A trailing `/` matches a path that starts with that prefix.
- * `*` and `?` match inside one segment. A segment that is `**` matches across segments.
- */
 export function pathsMatch(pattern: string, path: string): boolean {
   if (pattern.endsWith("/")) return path.startsWith(pattern);
   return matchSegments(pattern.split("/"), path.split("/"));

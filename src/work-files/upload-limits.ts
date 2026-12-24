@@ -1,18 +1,15 @@
 import { createRateLimiter, type RateLimitRule } from "../workspace";
 
-/** Files one member may upload per hour, across the New work form and the work item page. */
 const WORK_FILE_UPLOAD_RATE = {
   name: "work-files.upload.member",
   limit: 120,
   windowMs: 60 * 60_000,
 } as const satisfies RateLimitRule;
-/** Upload requests read at once in the process. */
 const WORK_FILE_UPLOAD_SLOTS = 4;
 
 export const TOO_MANY_UPLOADS = "Too many uploads. Try again later.";
 const TOO_MANY_AT_ONCE = "Too many uploads at once. Try again in a few seconds.";
 
-/** Who uploads: one member of one workspace. */
 export type UploadMember = { workspaceId: string; userId: string };
 
 export type UploadAdmission =
@@ -21,16 +18,11 @@ export type UploadAdmission =
 
 const memberKey = (member: UploadMember): string => `${member.workspaceId}:${member.userId}`;
 
-/** Whether the declared body length is one the body reader refuses on its own. */
 function lengthRefused(request: Request, maxBytes: number): boolean {
   const length = request.headers.get("content-length");
   return length !== null && (!/^\d+$/.test(length) || Number(length) > maxBytes);
 }
 
-/**
- * The upload limits every upload path shares: files per member per hour, and upload requests read
- * at once. They are kept in memory and reset when the process restarts.
- */
 export function createUploadLimits({
   now = Date.now,
   slots = WORK_FILE_UPLOAD_SLOTS,
@@ -39,11 +31,7 @@ export function createUploadLimits({
   let reading = 0;
   return {
     rate,
-    /**
-     * Takes a reading slot for one upload request before its body is read. A body length the
-     * reader refuses takes no slot and counts nothing, so the reader answers as it does today. A
-     * refused request has its body cancelled unread.
-     */
+    /* Why: Takes a reading slot for one upload request before its body is read. A body length the reader refuses takes no slot and counts nothing, so the reader answers as it does today. A refused request has its body cancelled unread. */
     admit(request: Request, member: UploadMember, maxBytes: number): UploadAdmission {
       if (lengthRefused(request, maxBytes)) return { ok: true, release: () => undefined };
       const refuse = (error: string, retryAfterSeconds: number): UploadAdmission => {
@@ -64,7 +52,6 @@ export function createUploadLimits({
         },
       };
     },
-    /** Counts the files of one request. Null when they fit the hour, else seconds to wait. */
     take(member: UploadMember, files: number): number | null {
       for (let index = 0; index < files; index++) {
         const decision = rate.take(memberKey(member));
@@ -77,5 +64,4 @@ export function createUploadLimits({
 
 export type UploadLimits = ReturnType<typeof createUploadLimits>;
 
-/** The one set of limits the process shares. */
 export const uploadLimits: UploadLimits = createUploadLimits();

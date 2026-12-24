@@ -41,7 +41,6 @@ import {
 } from "../db";
 import { canAct } from "../workspace";
 
-/** Why the start command refused a call. `message` is written for the person who asked. */
 export type StartRefusal = {
   reason:
     | "invalid"
@@ -54,36 +53,26 @@ export type StartRefusal = {
   message: string;
 };
 
-/** The verified person acting, and the workspace they act in. */
 export type StartActor = { workspaceId: string; userId: string };
 
 export type SaveWorkInput = {
   actor: StartActor;
   title: string;
-  /** What the work is about, in the asker's words. */
   brief: string;
   acceptanceCriteria?: string | null;
-  /** `owner/repo` of a repository the workspace connected. Leave it out to choose one later. */
   repository?: string | null;
   mode: TaskMode;
-  /** The outside issue the work came from, when it came from one. */
   source?: IssueRef | null;
-  /** Where that issue sits in its source, and the member who leads its project. */
   sourceScope?: ProposedWorkScope & { leadUserId: string | null };
-  /** The source install that starts the work. It is told how the work goes. */
   sourceInstance?: string;
-  /** The open issues in that source that hold the work, as read at `readAt`. */
   sourceBlockers?: {
     issues: readonly { externalId: string; hold: BlockerHold | null }[];
     readAt: number;
   };
-  /** The same key in the same workspace returns the same work item. */
   idempotencyKey: string;
-  /** Refuse instead of returning an existing item saved under the same key. */
+  /* Why: Refuse instead of returning an existing item saved under the same key. */
   createOnly?: boolean;
-  /** The start waits for an approval of the saved request. */
   needsApproval?: boolean;
-  /** How a saved proposal is ranked while it waits; null means normal. */
   proposedPriority?: ProposedPriority | null;
   now?: number;
 };
@@ -97,9 +86,7 @@ export type SaveWorkResult =
 export type StartWorkInput = {
   actor: StartActor;
   itemId: string;
-  /** The request version the caller saw. A start of a changed request runs nothing. */
   expectedVersion?: number;
-  /** A person's Start button in the dashboard approves and ends a proposal saved for later. */
   fromDashboardProposals?: boolean;
   now?: number;
 };
@@ -115,7 +102,6 @@ const REPOSITORY = /^[a-z0-9_.-]+\/[a-z0-9_.-]+$/i;
 const refuse = (reason: StartRefusal["reason"], message: string) =>
   ({ ok: false, refusal: { reason, message } }) as const;
 
-/** The actor's membership, checked with the rule Paws uses for a delegation. */
 export function* actorRefusalSteps(q: Q, actor: StartActor): Steps<StartRefusal | null> {
   const member = yield* workspaceMemberSteps(q, actor.workspaceId, actor.userId);
   if (member === null)
@@ -179,10 +165,6 @@ function invalidSave(input: SaveWorkInput): StartRefusal | null {
   return null;
 }
 
-/**
- * Save a proposed work item: its id, key and brief, with no session and nothing queued. The same
- * idempotency key in the same workspace returns the item the first call saved.
- */
 export function* saveWorkSteps(q: Q, input: SaveWorkInput): Steps<SaveWorkResult> {
   const invalid = invalidSave(input);
   if (invalid) return { ok: false, refusal: invalid };
@@ -227,7 +209,6 @@ export function* saveWorkSteps(q: Q, input: SaveWorkInput): Steps<SaveWorkResult
   return { ok: true, created: true, ...saved };
 }
 
-/** Stores who leads the issue's project, or that no member does. */
 export function* saveSourceLeadSteps(
   q: Q,
   workspaceId: string,
@@ -248,10 +229,6 @@ export function* saveSourceLeadSteps(
   });
 }
 
-/**
- * Stores the source's issues that hold an item, beside the work items that hold it. The locks and the stored closes settle a blocker that
- * closes meanwhile: either this sees its close, or its close sees the stored edge.
- */
 export function* saveSourceBlockersSteps(
   q: Q,
   itemId: string,
@@ -282,7 +259,6 @@ export function* saveSourceBlockersSteps(
   ]);
 }
 
-/** The saved item and its request, when the item belongs to the actor's workspace. */
 function* savedWorkSteps(q: Q, workspaceId: string, itemId: string): Steps<SavedWork | null> {
   const start = yield* workStartSteps(q, itemId);
   if (start === null || start.workspaceId !== workspaceId) return null;
@@ -290,11 +266,7 @@ function* savedWorkSteps(q: Q, workspaceId: string, itemId: string): Steps<Saved
   return item ? { item, start } : null;
 }
 
-/**
- * Changing, dismissing or directly starting a proposal ends any pending MCP start request on
- * it. The requester or an admin is recorded as deciding it; otherwise it is a system resolution
- * with no decider, as decisionCheckSteps reserves start decisions to them.
- */
+/* Why: Changing, dismissing or directly starting a proposal ends any pending MCP start request on it. The requester or an admin is recorded as deciding it; otherwise it is a system resolution with no decider, as decisionCheckSteps reserves start decisions to them. */
 function* resolveSupersededStartRequestSteps(
   q: Q,
   input: {
@@ -320,11 +292,7 @@ function* resolveSupersededStartRequestSteps(
   });
 }
 
-/**
- * Start a proposed work item: check the caller, the approval where one is needed, the repository,
- * and that the request did not change since it was approved. Then give the item its session,
- * make the caller its owner and queue it, exactly once. A second start returns the started item.
- */
+/* Invariant: Start a proposed work item: check the caller, the approval where one is needed, the repository, and that the request did not change since it was approved. Then give the item its session, make the caller its owner and queue it, exactly once. A second start returns the started item. */
 export function* startWorkSteps(q: Q, input: StartWorkInput): Steps<StartWorkResult> {
   const saved = yield* savedWorkSteps(q, input.actor.workspaceId, input.itemId);
   if (saved === null) return refuse("not_found", "Paws has no such work in this workspace.");
@@ -398,14 +366,12 @@ export function* startWorkSteps(q: Q, input: StartWorkInput): Steps<StartWorkRes
   return { ok: true, started: true, item, start: (yield* workStartSteps(q, start.itemId))! };
 }
 
-/** A newly saved proposal whose start was refused; the savepoint rolls it back. */
 class SaveAndStartRefused extends Error {
   constructor(readonly result: Extract<StartWorkResult, { ok: false }>) {
     super("saved work could not start");
   }
 }
 
-/** Save and start in one step, as the New work form and a source delegation do. */
 export function* saveAndStartWorkSteps(q: Q, input: SaveWorkInput): Steps<StartWorkResult> {
   try {
     return yield* q.transaction(function* (tx) {
@@ -417,7 +383,7 @@ export function* saveAndStartWorkSteps(q: Q, input: SaveWorkInput): Steps<StartW
         expectedVersion: saved.start.version,
         ...(input.now !== undefined ? { now: input.now } : {}),
       });
-      // A new proposal that fails admission (repository or actor changed) must not commit.
+      // Invariant: A new proposal that fails admission (repository or actor changed) must not commit.
       if (saved.created && !started.ok) throw new SaveAndStartRefused(started);
       return started;
     });
@@ -430,7 +396,6 @@ export function* saveAndStartWorkSteps(q: Q, input: SaveWorkInput): Steps<StartW
 export type ReviseWorkInput = {
   actor: StartActor;
   itemId: string;
-  /** The request version the caller saw. An edit of a changed request writes nothing. */
   expectedVersion?: number;
   title?: string;
   brief?: string;
@@ -441,10 +406,7 @@ export type ReviseWorkInput = {
   now?: number;
 };
 
-/**
- * Change a proposed item before it starts. Each change is a new version of the request, so an
- * approval given before it no longer lets the item start.
- */
+/* Invariant: Change a proposed item before it starts. Each change is a new version of the request, so an approval given before it no longer lets the item start. */
 export function* reviseWorkSteps(q: Q, input: ReviseWorkInput): Steps<StartWorkResult> {
   const saved = yield* savedWorkSteps(q, input.actor.workspaceId, input.itemId);
   if (saved === null) return refuse("not_found", "Paws has no such work in this workspace.");
@@ -529,7 +491,6 @@ export function* reviseWorkSteps(q: Q, input: ReviseWorkInput): Steps<StartWorkR
   return { ok: true, started: false, ...latest };
 }
 
-/** Approve one version of a proposed item's request. A later change needs a new approval. */
 export function* approveWorkSteps(
   q: Q,
   input: { actor: StartActor; itemId: string; version: number; now?: number },
@@ -552,17 +513,13 @@ export function* approveWorkSteps(
   return { ok: true, started: false, ...latest };
 }
 
-/**
- * Dismiss a proposed item so it never starts. It closes as cancelled with no session; a started
- * item is stopped from its own page instead.
- */
+/* Invariant: Dismiss a proposed item so it never starts. It closes as cancelled with no session; a started item is stopped from its own page instead. */
 export function* dismissWorkSteps(
   q: Q,
   input: {
     actor: StartActor;
     itemId: string;
     expectedVersion?: number;
-    /** Native proposals may only be dismissed by their proposer or an admin. */
     requireProposer?: boolean;
     now?: number;
   },
@@ -596,10 +553,7 @@ export function* dismissWorkSteps(
   return { ok: true, started: false, item, start: (yield* workStartSteps(q, input.itemId))! };
 }
 
-/**
- * Two calls with the same key, or two starts of the same item, can race. The loser's write
- * fails; it rolls back and reads what the winner stored.
- */
+/* Invariant: Two calls with the same key, or two starts of the same item, can race. The loser's write fails; it rolls back and reads what the winner stored. */
 export async function retryRacedWrite<T>(store: Db, steps: (q: Q) => Steps<T>): Promise<T> {
   try {
     return await store.transaction(steps);

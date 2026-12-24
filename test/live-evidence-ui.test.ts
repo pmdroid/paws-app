@@ -77,7 +77,6 @@ async function galleryFor(
   return parsed.response;
 }
 
-/** A run's issue page, rendered from that issue's detail as the dashboard loads it. */
 async function runPage(
   db: Awaited<ReturnType<typeof seeded>>["db"],
   runId: string,

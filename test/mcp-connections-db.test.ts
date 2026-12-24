@@ -160,11 +160,9 @@ describePglite((open) => {
     expect((await db.run((q) => mcpTokenSteps(q, "A1")))?.revokedAt).toBe(NOW + 3);
     expect((await db.run((q) => mcpTokenSteps(q, "R1")))?.revokedAt).toBe(NOW + 3);
 
-    // Revoked grants stay listed for 30 days, then drop out.
     expect((await db.run((q) => listMcpGrantsSteps(q, W, "U1", NOW + 29 * DAY))).length).toBe(2);
     const later = await db.run((q) => listMcpGrantsSteps(q, W, "U1", NOW + 31 * DAY));
     expect(later.map((row) => row.id)).toEqual(["G2"]);
-    // Expired grants drop out 30 days after expiry.
     const muchLater = await db.run((q) => listMcpGrantsSteps(q, W, "U1", NOW + 121 * DAY));
     expect(muchLater).toEqual([]);
   });
@@ -274,9 +272,8 @@ describePglite((open) => {
       revokedAt: null,
       rotatedAt: null,
     });
-    // New refresh tokens never outlive the grant.
+    // Invariant: New refresh tokens never outlive the grant.
     expect((await db.run((q) => mcpTokenSteps(q, "R-2")))?.expiresAt).toBe(NOW + 90 * DAY);
-    // An access token can't be used to refresh, and unknown hashes are invalid.
     expect(await rotate("A-2", "x", NOW + 2)).toEqual({ kind: "invalid" });
     expect(await rotate("unknown", "y", NOW + 2)).toEqual({ kind: "invalid" });
     expect((await db.run((q) => mcpGrantSteps(q, "G1")))?.revokedAt).toBeNull();

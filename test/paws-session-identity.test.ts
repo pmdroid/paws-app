@@ -79,7 +79,6 @@ test("work with no outside issue gets its own Paws session, and its question is 
   const found = await db.run((q) => findOpenQuestionSteps(q, item.sessionId));
   expect(found?.id).toBe(asked.question.id);
   expect(found?.itemId).toBe("native");
-  // Nothing is posted to Linear for work that has no Linear session.
   expect(
     await sqlRows(db, "SELECT op FROM outbox WHERE target = 'linear' AND op = 'elicitation'"),
   ).toEqual([]);

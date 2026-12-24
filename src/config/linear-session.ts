@@ -19,10 +19,7 @@ export function linearSessionDetail(section: unknown): LinearSessionDetail {
   return isLinearSessionDetail(detail) ? detail : "standard";
 }
 
-/**
- * Whether questions are mirrored to the Linear agent session. On unless an admin switched it off,
- * so every existing workspace keeps Linear as it is.
- */
+/* Invariant: Whether questions are mirrored to the Linear agent session. On unless an admin switched it off, so every existing workspace keeps Linear as it is. */
 export function linearQuestionMirror(section: unknown): boolean {
   return sectionField(section, "mirror_questions") !== false;
 }

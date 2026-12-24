@@ -14,7 +14,6 @@ afterEach(async () => {
   for (const close of closers.splice(0)) await close();
 });
 
-/** Work the old path finished, with everything it sent to Linear for it. */
 async function finished(
   options: { without?: string; createdAt?: number; pending?: boolean } = {},
 ): Promise<Db> {
@@ -172,9 +171,8 @@ test("a question answered in Paws is the same question and note on both paths", 
       now: at,
     });
   await sqlRun(db, "UPDATE outbox SET status = 'sent', sent_at = created_at");
-  // They were asked before the merge, so they come before it in the queue too.
+  // Invariant: They were asked before the merge, so they come before it in the queue too.
   await sqlRun(db, `UPDATE outbox SET id = id + 1000 WHERE created_at > ${asked + MINUTE}`);
   await compare(db);
-  // The recorded note names no person, so only its text differs.
   expect(await summary(db)).toMatchObject({ matched: 1, kinds: { text: 1 } });
 });

@@ -306,7 +306,6 @@ describe("a review and the comments after it reach the agent together", () => {
       body: "Bug: another.",
       path: "src/cache.ts",
     });
-    // Capped at 25 seconds after the review job was created.
     expect((await reviewJob()).runAt).toBe(26_000);
   });
 
@@ -332,7 +331,6 @@ describe("a review and the comments after it reach the agent together", () => {
       body: "Bug: the cache key ignores the tenant.",
       path: "src/cache.ts",
     });
-    // The comment job runs first and leaves the comments to the waiting review.
     expect(await handlePullComments(db, "eng-1", caps)).toBe("wait");
     expect(await handlePullReview(db, 601, caps)).toBe("restarted");
     const text = await handoffText(db);
@@ -369,7 +367,6 @@ describe("Paws replies to every handed-off comment", () => {
     );
     expect(text).toContain("R2. Review by @pascal: Please fix the ranking.");
     expect(text).toContain("R3. Comment by @pascal: Why does this skip the cache?");
-    // A thread from an earlier round is not asked about again.
     expect(text).not.toContain("R4.");
     expect(
       (await unreportedReviewReplies(db, "eng-1")).map((reply) => [reply.number, reply.target]),
@@ -430,7 +427,6 @@ describe("Paws replies to every handed-off comment", () => {
         body: `**Not changed.** The tenant is already part of the key prefix.\n\n${REVIEW_REPLY_MARKER}`,
       },
     ]);
-    // The fixed thread is resolved; the one left unchanged stays open for the reviewer.
     expect(replies.resolved).toEqual(["RT_0"]);
     expect(replies.comments).toHaveLength(1);
     expect(replies.comments[0]!.body).toStartWith("> @pascal: Why does this skip the cache?");
@@ -465,7 +461,6 @@ describe("Paws replies to every handed-off comment", () => {
       })),
       1_000,
     );
-    // Without a tracker session to ask in, a missing entry is stored as unreported.
     expect(await report(db, "R1 answered: A fresh read is required.", null)).toBe("complete");
     await postReviewReplies(
       db,
@@ -640,7 +635,6 @@ describe("a fix turn cannot end until every comment has its own reply", () => {
     expect(await handlePullReview(db, 601, caps)).toBe("restarted");
     return context;
   }
-  // The turn the restart handed the reply list to ends with `finalMessage`.
   async function turnEnds(
     db: Awaited<ReturnType<typeof setup>>["db"],
     finalMessage: string,
@@ -673,9 +667,7 @@ describe("a fix turn cannot end until every comment has its own reply", () => {
     expect(sentBack.handoff).not.toContain("R3.");
     expect(sentBack.handoff).toContain("A summary saying you fixed everything is not a reply");
     expect(await fixRounds(db, "eng-1")).toBe(rounds);
-    // Closeout does not start: the item waits for the agent again.
     expect((await getWorkItem(db, "eng-1"))!.state).toBe("queued");
-    // The replies given are kept; only R2 still waits for one.
     expect((await unreportedReviewReplies(db, "eng-1")).map((reply) => reply.number)).toEqual([2]);
   });
 

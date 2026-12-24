@@ -9,7 +9,6 @@ import {
   type RunnerInstalledRuntime,
 } from "../runner-protocol";
 
-/** The most runtimes a runner remembers and reports; the oldest reports drop off first. */
 export const RUNNER_RUNTIME_INVENTORY_LIMIT = 64;
 const FAILED_RUNTIME_KEEP_MS = 24 * 60 * 60 * 1000;
 
@@ -18,11 +17,6 @@ const StoredSchema = z.array(
 );
 type Stored = z.infer<typeof StoredSchema>[number];
 
-/**
- * What mise installed on this runner, as each task's worker reported it. mise keeps one shared
- * install per version, so a version stays installed for every later task. A later report of the
- * same version replaces the earlier one, so a retried install that succeeds clears its error.
- */
 export function openRunnerRuntimeInventory(options: {
   root: string;
   now?: () => number;
@@ -51,7 +45,6 @@ export function openRunnerRuntimeInventory(options: {
     renameSync(partial, path);
   }
   return {
-    /** Record a worker's `runtimes.json`. Throws when the report is malformed. */
     record(report: unknown): void {
       const at = now();
       for (const runtime of RunnerInstalledRuntimesSchema.parse(report)) {
@@ -63,7 +56,6 @@ export function openRunnerRuntimeInventory(options: {
         for (const stale of [...entries.keys()].slice(0, excess)) entries.delete(stale);
       save();
     },
-    /** What the heartbeat reports, sorted by tool and version. */
     installed(): RunnerInstalledRuntime[] {
       const cutoff = now() - FAILED_RUNTIME_KEEP_MS;
       const current = new Map(

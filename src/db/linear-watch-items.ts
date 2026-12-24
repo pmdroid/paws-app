@@ -14,13 +14,8 @@ import {
 import { TERMINAL_WORK_ITEM_STATES } from "../core";
 import type { Q, Steps } from "./db";
 
-/** The key of the watch record that holds what both paths send for an item. */
 export const linearWatchItemKey = (itemId: string) => `sends:${itemId}`;
 
-/**
- * Work of the workspace that ended on the old Linear path, has nothing left to send and has no
- * comparison of its sends yet, the longest ended first.
- */
 export function* linearWatchDueItemsSteps(
   q: Q,
   input: { workspaceId: string; endedAfter: number; endedBefore: number; limit: number },
@@ -72,7 +67,6 @@ export function* linearWatchDueItemsSteps(
   return rows.map((row) => row.id);
 }
 
-/** What Paws stored about an item's session, and what the old path queued for Linear from it. */
 export function* linearWatchItemSteps(q: Q, itemId: string, limit: number) {
   const { itemPullRequest, outbox, question, sessionActivity, workItem, workItemEvent } = q.t;
   const item = yield* q.one(

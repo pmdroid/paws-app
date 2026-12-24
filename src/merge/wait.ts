@@ -45,7 +45,6 @@ export type MergeWait = {
   ask?: true;
   recheckAt?: number;
   debounceUntil?: number;
-  /** Exact ready-for-review pull evidence for integrations that forbid automatic merges. */
   manualReview?: { pullNumber: number; url: string; head: string };
 };
 
@@ -103,7 +102,9 @@ export async function parkMerge(
       const itemId = payload.itemId;
       const runAt = now + MERGE_BACKSTOP_POLL_MS;
       payload.ciWaitNextReadAt = runAt;
-      // An expired merge job must not announce a PR. Store the receipt and event together.
+      /* Invariant: An expired merge job must not announce a PR. Store the receipt and event
+       * together.
+       */
       return store.transaction(function* (q) {
         const parked = yield* parkLeasedJobSteps(q, job, { runAt, payload, attempts: 0, now });
         if (!parked) return "lost";

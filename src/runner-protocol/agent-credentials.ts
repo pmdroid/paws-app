@@ -154,7 +154,6 @@ export function agentCredentialReturnContext(executionId: string) {
 const OPENCODE_AUTH = ".paws/opencode-credential.json";
 const GROK_AUTH = ".grok/auth.json";
 
-/** Older runners can still request the retired integration's access token. */
 export function retiredAgentAccess(agent: string, files: RunnerAgentCredentialFiles) {
   if (agent !== "grok") return null;
   const [file] = files;

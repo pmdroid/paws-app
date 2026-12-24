@@ -94,18 +94,10 @@ export function* dueVisualReviewSteps(
   return null;
 }
 
-/** What happens to each file due for review. */
 export type VisualReviewCarryPlan = {
-  /** Files that look the same as one a person accepted. */
   carried: VisualReviewCarry[];
 };
 
-/**
- * Matches each file to the latest file a person accepted with the same check
- * and display name. Same bytes, or pixels within tolerance, carry the
- * approval over. A changed file, or one with no accepted predecessor, is asked.
- * Reads files, so call outside a transaction.
- */
 export async function planVisualReviewCarry(
   store: Db,
   itemId: string,
@@ -162,10 +154,6 @@ async function looksTheSame(
   }
 }
 
-/**
- * Every file due for review carried an approval over: records the accepted
- * review without a question and posts one line to Linear. Call inside a transaction.
- */
 type CarryInput = {
   item: WorkItemRecord;
   sessionId: string;
@@ -197,10 +185,6 @@ export function* carryVisualReviewSteps(q: Q, input: CarryInput): Steps<StoredVi
   return review;
 }
 
-/**
- * The open review question of the item's pending-human check: a link ask
- * answered on the item page, or an older Linear question with options.
- */
 type PendingReview = { question: StoredQuestion; review: StoredVisualReview } | null;
 
 export function* pendingVisualReviewSteps(q: Q, item: WorkItemRecord): Steps<PendingReview> {
@@ -211,7 +195,6 @@ export function* pendingVisualReviewSteps(q: Q, item: WorkItemRecord): Steps<Pen
   return review?.kind === "review" ? { question, review } : null;
 }
 
-/** Cancels the open review question, and closes its link ask and takes the link off the session. */
 export function* cancelVisualReviewQuestionSteps(
   q: Q,
   questionId: string,
@@ -224,18 +207,10 @@ export function* cancelVisualReviewQuestionSteps(
   yield* removeLinkAskUrlSteps(q, questionId, now);
 }
 
-/** A pending-human check opens while the item is verifying head S. */
 export function reviewable(item: WorkItemRecord | null): item is WorkItemRecord {
   return item?.state === "verifying" && !item.cancelRequested;
 }
 
-/**
- * Asks the delegator or the project lead to approve the screens on the item
- * page, where they are in view: the screenshots link ask. A Linear reply only
- * ever requests changes. Without an https dashboard link nobody could see the
- * screens, so Paws does not ask and the check stays unapproved; it says so once.
- * Returns whether it asked.
- */
 type AskForReview = {
   item: WorkItemRecord;
   runId: string | null;
@@ -246,7 +221,6 @@ type AskForReview = {
   head: string;
   publicUrl: string;
   now: number;
-  /** Files among `evidenceIds` that carried an approval over and are not asked about. */
   carried?: readonly VisualReviewCarry[];
 };
 
@@ -284,7 +258,6 @@ export function* askForVisualReviewSteps(q: Q, input: AskForReview): Steps<boole
     ),
     publicUrl: input.publicUrl,
     now: input.now,
-    // Asked beside the command checks and the review; the item stays verifying.
     pending: true,
   });
   yield* insertVisualReviewSteps(q, {
@@ -299,11 +272,9 @@ export function* askForVisualReviewSteps(q: Q, input: AskForReview): Steps<boole
   return true;
 }
 
-/** Why a localhost-only Paws leaves a human visual review unapproved. */
 export const VISUAL_REVIEW_NEEDS_LINK =
   "Visual review needs a dashboard link a person can open, so the screens can be approved where they are in view. Set PAWS_PUBLIC_URL to an https address; a reply cannot approve screens.";
 
-/** A thought on the session while the task waits, when progress posts are held back. */
 export function* postNoteSteps(
   q: Q,
   sessionId: string,
@@ -330,12 +301,6 @@ export function* postNoteSteps(
   });
 }
 
-/**
- * Records a Linear answer to a review question asked before the link ask.
- * A reply in Linear never approves screens: every answer, "Accept" included,
- * is a change request, and Keep going after the round limit goes back to the
- * agent. Moves no state: the caller does.
- */
 export function* recordVisualReviewOutcomeSteps(
   q: Q,
   question: StoredQuestion,
@@ -374,14 +339,9 @@ export function* recordVisualReviewOutcomeSteps(
   return "asked";
 }
 
-/** What Paws posts when a Linear reply on the screenshots link ask became a change request. */
 export const VISUAL_REVIEW_REPLY_NOTE =
   "Sent your reply to the agent as the changes you want. A reply in Linear never approves the screens; approve them in Paws.";
 
-/**
- * Whether the open review still binds to the item, workspace, head and files the upload was
- * checked against, and every mark names one of those files. Call inside the decision transaction.
- */
 export function* visualReviewBindingValidSteps(
   q: Q,
   input: {
@@ -440,13 +400,7 @@ export function* visualReviewBindingValidSteps(
   return true;
 }
 
-/**
- * A decision on the screenshots link ask, inside its transaction, after the
- * question is answered. `approve` comes only from the item page and passes
- * the check for the ask's head and files. `changes` comes from the page, with
- * the drawn marks, or from a Linear reply. Returns false when the ask has no
- * visual review, so the caller hands the decision back as usual.
- */
+/* Why: A decision on the screenshots link ask, inside its transaction, after the question is answered. `approve` comes only from the item page and passes the check for the ask's head and files. `changes` comes from the page, with the drawn marks, or from a Linear reply. Returns false when the ask has no visual review, so the caller hands the decision back as usual. */
 export function* decideVisualReviewSteps(
   q: Q,
   input: {
@@ -471,7 +425,6 @@ export function* decideVisualReviewSteps(
       now,
     });
     const item = yield* getWorkItemSteps(q, review.itemId);
-    // While the other checks still run on S, that evaluation picks the approval up.
     if (
       item?.state !== "awaiting_input" ||
       (yield* findOpenQuestionSteps(q, question.sessionId)) !== null
@@ -580,10 +533,7 @@ export function* visualReviewApprovalsSteps(
   }));
 }
 
-/**
- * Where the visual review was answered, for the pull request note: the Linear conversation for work
- * from Linear, else the item's Paws page, or Paws without a link when Paws has no public address.
- */
+/* Invariant: Where the visual review was answered, for the pull request note: the Linear conversation for work from Linear, else the item's Paws page, or Paws without a link when Paws has no public address. */
 async function reviewPlace(
   store: Db,
   item: WorkItemRecord,

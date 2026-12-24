@@ -15,7 +15,6 @@ export type RestartHandoff = {
   body: string;
   now: number;
   jobKey?: string;
-  /** The fix-attempt limit this round's lines name, when it differs from the fix rounds. */
   limit?: number;
   fixRound?: boolean;
   freshRun?: boolean;
@@ -127,7 +126,6 @@ function text(q: Q, key: Payload): SQL {
   return sql`(${payload}->>${sql.raw(`'${key}'`)})`;
 }
 
-/** A numeric payload field, null when it holds anything else, as `json_extract` returns it. */
 function number(q: Q, key: Payload): SQL {
   const { payload } = q.t.job;
   const field = sql.raw(`'${key}'`);
@@ -135,7 +133,6 @@ function number(q: Q, key: Payload): SQL {
         THEN (${payload}->>${field})::float8 END)`;
 }
 
-/** A payload field is `true` or `1`. */
 function one(q: Q, key: Payload): SQL {
   const { payload } = q.t.job;
   return sql`COALESCE((${payload}->${sql.raw(`'${key}'`)}) IN ('true'::jsonb, '1'::jsonb), false)`;
@@ -158,7 +155,6 @@ export function* latestHumanTurnSteps(q: Q, itemId: string): Steps<number> {
   return row!.id;
 }
 
-/** Restarts of `itemId` whose job key starts with `prefix`, since the latest human turn. */
 export function* restartsSinceHumanTurnSteps(q: Q, itemId: string, prefix: string): Steps<number> {
   const { job } = q.t;
   const after = yield* latestHumanTurnSteps(q, itemId);
@@ -170,7 +166,6 @@ export function* restartsSinceHumanTurnSteps(q: Q, itemId: string, prefix: strin
         and(
           eq(job.queue, JOB_KIND.resume),
           sql`${text(q, "itemId")} = ${itemId}`,
-          // A plain prefix comparison: `_` and `%` in a job key are not wildcards.
           sql`substr(${job.jobKey}, 1, ${prefix.length}) = ${prefix}`,
           gt(job.activationId, after),
         ),
@@ -179,7 +174,7 @@ export function* restartsSinceHumanTurnSteps(q: Q, itemId: string, prefix: strin
   return row!.count;
 }
 
-/** Latest human retry window, ordered by activation rather than reusable row id. */
+// Why: Latest human retry window, ordered by activation rather than reusable row id.
 export async function latestHumanTurn(store: Db, itemId: string): Promise<number> {
   return store.run((q) => latestHumanTurnSteps(q, itemId));
 }
@@ -270,9 +265,8 @@ export function* pendingRestartHandoffSteps(
   };
 }
 
-/**
- * Recover the latest unfinished agent input. Inspect the latest activation before its handoff
- * so an older cancelled job cannot resurrect input after a newer turn completed.
+/* Why: Recover the latest unfinished agent input. Inspect the latest activation before its
+ * handoff so an older cancelled job cannot resurrect input after a newer turn completed.
  */
 export async function pendingRestartHandoff(
   store: Db,

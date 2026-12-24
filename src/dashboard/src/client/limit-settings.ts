@@ -20,13 +20,11 @@ const OWNER_CAP_MAX = 1000;
 const MINUTES_MAX = 7 * 24 * 60;
 
 type QueueSettings = { startTimeoutHours: number; maxRunningPerOwner: number | null };
-/** Only the implementation stage has a time limit; fix rounds and Closeout are not limited. */
 export type TimeLimitSettings = {
   configured: boolean;
   default: { implementationMinutes: number };
   unset: { implementationMinutes: number };
 };
-/** The two settings resources this page edits together. */
 type Stored = { queue: QueueSettings; time: TimeLimitSettings };
 type Part = keyof Stored;
 type Draft = { startTimeout: string; ownerCap: string; minutes: string; unlimited: boolean };
@@ -200,7 +198,7 @@ export function createLimitSettings(onQueueSaved: () => void = () => {}): {
   const paintBar = () => paintSaveBar("limits", limitSaveBar(view));
   const paint = () => {
     if (!root) return;
-    // The draft holds every edit, so the markup never has to be patched from the old inputs.
+    // Why: The draft holds every edit, so the markup never has to be patched from the old inputs.
     renderMarkup(root, renderLimitSettings(view), { preserveEdits: false });
     showLimitProblems(root, limitProblems(view));
     paintBar();
@@ -259,7 +257,6 @@ export function createLimitSettings(onQueueSaved: () => void = () => {}): {
     paintBar();
     const done: Part[] = [];
     const failed: string[] = [];
-    // One after the other: a queue save is refused when any other setting changes under it.
     for (const part of parts) {
       try {
         const stored = await write(part, sent, engine);

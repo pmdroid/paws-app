@@ -1,4 +1,3 @@
-/** Wall time jumps across laptop sleep. Monotonic time does not. */
 export interface Clock {
   now(): number;
   mono(): number;
@@ -13,10 +12,6 @@ export function sharedMono(timeOrigin: number, sinceStart: number): number {
   return Math.floor(timeOrigin + sinceStart);
 }
 
-/**
- * Test clock. `advance` moves both timelines. `sleep` moves only the wall
- * clock, which is the signal the wake detector looks for.
- */
 export class FakeClock implements Clock {
   private wallMs: number;
   private monoMs: number;

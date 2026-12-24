@@ -22,7 +22,6 @@ export type WebhookEventType = (typeof WEBHOOK_EVENT_TYPES)[number];
 export type WebhookSubscription = {
   id: string;
   url: string;
-  /** One project, or null for all work in the workspace. */
   projectId: string | null;
   events: WebhookEventType[];
   revision: number;
@@ -44,30 +43,14 @@ export type WebhookEnvelope = {
   type: WebhookEventType;
   occurred_at: string;
   workspace_id: string;
-  /**
-   * The item's project: the Linear project for work from a Linear issue, or the item's own plain
-   * project field for work with no issue. Null when it has none.
-   */
   project_id: string | null;
   data: {
-    /** The Paws work item, named for every event. */
     item_id: string;
-    /** The item's readable key: its issue's key, or its id for work with no issue. */
     item_key: string;
-    /** The item's page in Paws: a dashboard path when queued, a full address when sent. */
     item_url: string;
-    /** The issue the work came from. Absent for work that has no issue. */
     issue_id?: string;
     issue_key?: string;
-    /**
-     * Where the event's subject lives: the pull request on GitHub, the Linear issue, or for work
-     * with no issue the item's page in Paws (a dashboard path when queued, a full address when sent).
-     */
     url: string;
-    /**
-     * For `question.opened`: where the person answers or decides the wait in Paws. A dashboard
-     * path when queued, a full address when sent.
-     */
     answer_url?: string;
     question_id?: string;
     pull_number?: number;
@@ -95,7 +78,6 @@ const decode = (raw: string | null) =>
 const deliveryKey = (workspace: string, subscription: string) =>
   `webhook:${workspace}:${subscription}:`;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-/** A plain project id as a work item keeps it: trimmed, printable and of bounded length. */
 const plainProject = (id: string) =>
   id.length <= MAX_WORK_ITEM_PROJECT_LENGTH &&
   id === id.trim() &&
@@ -197,7 +179,6 @@ const pull = (source: { url: string; pullNumber: number }) =>
   pullUrl.test(source.url) &&
   source.url.endsWith(`/${source.pullNumber}`);
 
-/** The work item fields that decide which workspace and project scope its events belong to. */
 export type WebhookItemScopeInput = {
   id: string;
   sessionKey: string | null;
@@ -205,17 +186,6 @@ export type WebhookItemScopeInput = {
   projectId: string | null;
 };
 
-/**
- * The workspace a work item belongs to, and whether its project counts for a subscription bound
- * to one project. A subscription with no project needs only the workspace.
- *
- * Work from a Linear issue belongs to the workspace of its Linear session's organization, and its
- * project counts when the workspace has seen it on the session's team. Work with no issue belongs
- * to the workspace it was saved in through the start command. Older work with no start record
- * belongs to the workspace its owner, the person who started it, is a usable member of; when that
- * is not exactly one workspace the item has none and sends nothing. Its project is its own plain
- * field, so it counts whenever it is set.
- */
 export function* webhookItemScopeSteps(
   q: Q,
   item: WebhookItemScopeInput,
@@ -258,7 +228,6 @@ export function* webhookItemScopeSteps(
   return { workspaceId: owner.workspaceId, mapped: mapping !== undefined };
 }
 
-/** True when a subscription's project choice covers an event from this project. */
 export const webhookCoversProject = (
   subscription: Pick<WebhookSubscription, "projectId">,
   projectId: string | null,
@@ -272,7 +241,7 @@ function* actionableQuestionSteps(
   status: "open" | "answered",
 ): Steps<WaitShape | null> {
   const { question } = q.t;
-  // The question must still be the one Paws stored for this item's current session.
+  // Invariant: The question must still be the one Paws stored for this item's current session.
   const row = yield* q.one(
     q.orm
       .select({ kind: question.kind, reason: question.reason })
@@ -290,16 +259,12 @@ function* actionableQuestionSteps(
   return row !== undefined && isActionableWait(row) ? row : null;
 }
 
-/** A risk approval is decided on its card on the item page; other waits on the question page. */
 const answerPath = (itemId: string, questionId: string, wait: WaitShape) =>
   wait.kind === "link" && wait.reason === RISK_WAIT_REASON
     ? `${dashboardIssuePath(itemId)}#risk`
     : dashboardPath(`/questions/${encodeURIComponent(questionId)}`);
 
-/**
- * The envelope as it is sent: the item and answer links become full addresses on this Paws
- * server. Other fields are unchanged, so the event id and its signature cover the same event.
- */
+/* Why: The envelope as it is sent: the item and answer links become full addresses on this Paws server. Other fields are unchanged, so the event id and its signature cover the same event. */
 export function webhookEnvelopeForOrigin(event: WebhookEnvelope, origin: string): WebhookEnvelope {
   const base = origin.replace(/\/+$/, "");
   const full = (link: string) => (link.startsWith("/") ? `${base}${link}` : link);
@@ -307,10 +272,9 @@ export function webhookEnvelopeForOrigin(event: WebhookEnvelope, origin: string)
     ...event,
     data: {
       ...event.data,
-      // Events queued before the item fields existed name no item page.
+      // Invariant: Events queued before the item fields existed name no item page.
       ...(event.data.item_url === undefined ? {} : { item_url: full(event.data.item_url) }),
       ...(event.data.answer_url === undefined ? {} : { answer_url: full(event.data.answer_url) }),
-      // Work with no issue links to its page in Paws, queued as a dashboard path.
       url: full(event.data.url),
     },
   };
@@ -318,13 +282,13 @@ export function webhookEnvelopeForOrigin(event: WebhookEnvelope, origin: string)
 
 export function* enqueueWorkspaceWebhookSteps(q: Q, source: EventInput): Steps<void> {
   const item = yield* getWorkItemSteps(q, source.itemId);
-  // A failure also sets cancelRequested, so the two events for an ended item skip that gate.
+  // Why: A failure also sets cancelRequested, so the two events for an ended item skip that gate.
   const ended = source.type === "item.failed" || source.type === "item.cancelled";
   if (!item || (!ended && (item.cancelRequested || item.state === "cancelled"))) return;
   const issueKey = item.linearIdentifier;
   const issueId = item.linearIssueId;
   const projectId = item.projectId || null;
-  // Work from a Linear issue names the issue as before. Work with no issue names only the item.
+  // Invariant: Work from a Linear issue names the issue as before. Work with no issue names only the item.
   const fromLinear = issueId !== null;
   if (
     fromLinear
@@ -351,14 +315,12 @@ export function* enqueueWorkspaceWebhookSteps(q: Q, source: EventInput): Steps<v
     item_url: itemUrl,
     ...(fromLinear ? { issue_id: issueId, issue_key: issueKey! } : {}),
   };
-  // Where the work lives: the Linear issue, or the item's page in Paws for work with no issue.
   const linearUrl = fromLinear ? `https://linear.app/issue/${issueKey}` : itemUrl;
   let data: WebhookEnvelope["data"];
   let identity: string;
   switch (source.type) {
     case "question.opened":
     case "question.answered": {
-      // Only a wait that needs a person announces itself, so every answer had an opening.
       const wait = yield* actionableQuestionSteps(
         q,
         item,

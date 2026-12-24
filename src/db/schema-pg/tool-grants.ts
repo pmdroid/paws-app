@@ -3,7 +3,6 @@ import { sql } from "drizzle-orm";
 import { connection } from "./connections";
 import { workspace } from "./workspace";
 
-/** One shared read an admin granted. Revoking deletes the row. */
 export const toolGrant = pgTable(
   "tool_grant",
   {
@@ -41,7 +40,6 @@ export const toolGrant = pgTable(
   ],
 );
 
-/** Payload-free decisions: no arguments, results or Slack text. */
 export const toolGrantAudit = pgTable(
   "tool_grant_audit",
   {

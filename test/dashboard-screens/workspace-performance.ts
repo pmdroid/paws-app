@@ -12,7 +12,6 @@ const hours = Array.from(
 
 type Series = { name: string; labels: Record<string, string>; points: unknown[] };
 
-/** One point an hour. `value` is the p95 of a duration and the reading of a gauge. */
 function series(
   name: string,
   labels: Record<string, string>,
@@ -214,7 +213,6 @@ export default [
     act: show('[data-perf-section="calls"]'),
   },
   {
-    // The state in the mockup: both budgets and two issues, and no other measurement yet.
     ...{ name: "workspace-performance-new", path, ready },
     api: api(
       budgets(4_812).map((entry) => ({ ...entry, points: entry.points.slice(-1) })),

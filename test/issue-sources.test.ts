@@ -28,7 +28,6 @@ let clock: number;
 let intakes: IssueIntake[];
 const now = () => clock;
 
-/** Reversible stand-in for the envelope encryption; it keeps the name the text was sealed under. */
 const secrets = {
   seal: (name: string, value: string) =>
     `sealed:${Buffer.from(JSON.stringify([name, value])).toString("base64")}`,
@@ -87,7 +86,6 @@ async function seedWorkspace(id = "workspace") {
   await store.db.transaction(memberSteps(id, `admin-${id}`, `admin@${id}.test`, "admin"));
 }
 
-/** One Paws process: an intake and a source host over the shared database. */
 async function boot(sources: readonly IssueSource[]) {
   const starts: IssueStartRequest[] = [];
   const { intake, host } = await wireSourceHost(store.db, {
@@ -160,7 +158,6 @@ function links() {
   });
 }
 
-/** A source whose only job is to hand the test its context. */
 function probeSource(name: string): { source: IssueSource; contexts: IssueSourceContext[] } {
   const inner = createFakeIssueSource({ now });
   const contexts: IssueSourceContext[] = [];
@@ -243,7 +240,6 @@ describe("connecting a source", () => {
     });
     expect(JSON.stringify(await host.list("workspace"))).not.toContain("tok-1");
 
-    // Left out, the token stays; the rest is replaced.
     await host.saveSettings("workspace", NAME, { site: "other" });
     expect((await installRow())?.config).toEqual({ site: "other", apiToken: "tok-1" });
   });
@@ -270,7 +266,6 @@ describe("connecting a source", () => {
     expect(url.searchParams.get("redirect_uri")).toBe(CALLBACK);
     const row = await installRow();
     expect(row?.state).toBe("connecting");
-    // Only a hash of the state is kept.
     expect(JSON.stringify(row)).not.toContain(state);
     expect(intake.instances()).toEqual([]);
 
@@ -282,7 +277,6 @@ describe("connecting a source", () => {
       ok: false,
       reason: "expired",
     });
-    // Someone other than the member who began it can't finish it.
     expect(
       await host.callback(NAME, {
         callbackUrl: CALLBACK,
@@ -306,14 +300,11 @@ describe("connecting a source", () => {
       webhookUrl: "https://paws.example.test/webhooks/issues/fake-source",
     });
     expect(intake.instances()).toEqual(["fake-source"]);
-    // The person who connected is linked to their account at the source.
     expect(await links()).toEqual(["actor-admin=admin-workspace:connect"]);
 
-    // The state works once.
     expect(await host.callback(NAME, { ...request, query: { state, code: "good" } })).toMatchObject(
       { ok: false, reason: "expired" },
     );
-    // One install of a source per workspace.
     expect(
       await host.connect("workspace", NAME, { userId: "admin-workspace", callbackUrl: CALLBACK }),
     ).toMatchObject({ ok: false, reason: "already_connected" });
@@ -398,7 +389,7 @@ describe("connecting a source", () => {
     expect(second.instance).toMatch(/^fake-source-[0-9a-z]{8}$/);
     expect(intake.instances().sort()).toEqual([first.instance, second.instance].sort());
     expect((await host.list("second"))[0]?.webhookPath).toBe(`/webhooks/issues/${second.instance}`);
-    // Each install verifies with its own secret.
+    // Security: Each install verifies with its own secret.
     expect(source.remote(first.instance).secret).toBe("secret-workspace");
     expect(source.remote(second.instance).secret).toBe("secret-second");
     expect((await host.health("second")).map((row) => row.workspaceId)).toEqual([
@@ -466,7 +457,6 @@ describe("a connected source", () => {
     const remote = source.remote("fake-source");
     remote.addIssue({ externalId: "iss-1", key: "FAKE-1", title: "Do it" });
     remote.users.set("actor-dev", { id: "actor-dev", name: "Dev", email: "dev@example.TEST" });
-    // A member of another workspace, and a stranger.
     remote.users.set("actor-out", { id: "actor-out", name: "Out", email: "outsider@example.test" });
     remote.users.set("actor-x", { id: "actor-x", name: "X", email: null });
 
@@ -489,11 +479,11 @@ describe("a connected source", () => {
       "actor-dev=dev-1:email",
     ]);
 
-    // Linked, so the source no longer has to share the email.
+    // Why: Linked, so the source no longer has to share the email.
     remote.users.set("actor-dev", { id: "actor-dev", name: "Dev", email: null });
     await send("actor-dev");
     expect(starts).toHaveLength(2);
-    // The person who connected the source is linked without any email.
+    // Invariant: The person who connected the source is linked without any email.
     remote.users.set("actor-admin-workspace", {
       id: "actor-admin-workspace",
       name: "Admin",
@@ -503,7 +493,6 @@ describe("a connected source", () => {
     expect(starts).toHaveLength(3);
     expect(starts[2]!.owner).toEqual({ workspaceId: "workspace", userId: "admin-workspace" });
 
-    // A link doesn't outlive the membership.
     await store.db.run(function* (q) {
       yield* q.exec(
         q.orm
@@ -566,7 +555,6 @@ describe("a connected source", () => {
     await first.intake.stop();
     await first.host.stop();
 
-    // A new process: nothing the plugin held in memory is left, only the source's own side.
     const again = createFakeIssueSource({ remotes: source.remotes, now });
     const second = await boot([again]);
     expect(second.intake.instances()).toEqual([]);
@@ -658,11 +646,9 @@ describe("a connected source", () => {
       account: null,
       webhookPath: "/webhooks/issues/fake-source",
     });
-    // Disconnecting twice is fine, and the source hears of it once.
     expect(await host.disconnect("workspace", NAME)).toEqual({ ok: true });
     expect(source.disconnected).toEqual(["fake-source"]);
 
-    // Connected again, it starts from the beginning.
     await connect(host, source, "workspace", { code: "again" });
     await intake.pollOnce("fake-source");
     expect(source.polls.at(-1)).toEqual({ instance: "fake-source", cursor: null });
@@ -715,7 +701,6 @@ describe("an install's storage area", () => {
     expect(await state.get("labels")).toBe(false);
     await state.delete("labels");
     expect(await state.get("labels")).toBeNull();
-    // A cursor and a value of the same name are different things.
     await state.setCursor("same", "cursor");
     await state.set("same", "value");
     expect(await state.cursor("same")).toBe("cursor");
@@ -760,11 +745,10 @@ describe("an install's storage area", () => {
       ok: false,
       retryAtMs: START + 60_000,
     });
-    // Another budget of the same install is its own.
     expect(await context.state.spend("search", budget)).toEqual({ ok: true, remaining: 2 });
     clock += 60_000;
     expect(await context.state.spend("api", budget)).toEqual({ ok: true, remaining: 2 });
-    // More than a whole window can never be had.
+    // Invariant: More than a whole window can never be had.
     expect(await context.state.spend("api", { ...budget, cost: 4 })).toEqual({
       ok: false,
       retryAtMs: clock + 60_000,
@@ -803,7 +787,6 @@ describe("an install's storage area", () => {
     expect(await first.state.get("key")).toBeNull();
     expect(await first.state.cursor("late")).toBeNull();
     expect(await first.state.secret("token")).toBeNull();
-    // The other workspace's install is untouched.
     await second.state.set("key", "second");
     expect(await second.state.get("key")).toBe("second");
   });
@@ -820,7 +803,7 @@ describe("an install's storage area", () => {
     await expect(context.identities.link("acct-admin", "admin-second")).rejects.toThrow(
       "active member",
     );
-    // A linked account stays with its member until that member leaves.
+    // Invariant: A linked account stays with its member until that member leaves.
     await expect(context.identities.link("acct-dev", "admin-workspace")).rejects.toThrow(
       "another member",
     );
@@ -886,7 +869,6 @@ describe("the source plugin routes", () => {
         callback: async () => "tracker-dev",
       },
     });
-    // Re-register the capability so refusal notices include the account page.
     await host.start();
     const begin = async (request = call) => {
       const response = await request("POST", path + "/link");

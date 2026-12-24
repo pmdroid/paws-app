@@ -49,7 +49,6 @@ type ItemValues = {
   checkpoint?: Checkpoint;
 };
 
-/** A work item in the given state. Runs and sessions are seeded without their parents. */
 async function item(db: Db, id: string, values: ItemValues = {}): Promise<WorkItemRecord> {
   await withoutForeignKeys(db);
   await insertWorkItem(db, id);
@@ -536,7 +535,6 @@ describe("postgres", () => {
       );
       expect(merged).toMatchObject({ state: "merged" });
       expect(seen).toEqual(["merge_queue"]);
-      // Work from Linear files its remaining issues there; Paws keeps none of them.
       expect(kept).toEqual([]);
       expect((await db.run((q) => getRunSteps(q, "m-run")))?.status).toBe("ended");
       expect((await jobs(db))[0]).toMatchObject({ status: "cancelled", lastError: "merged" });

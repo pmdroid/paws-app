@@ -323,7 +323,6 @@ export function settingsSearchPath(route: Route, query: string): string {
   return query === "" ? path : `${path}?q=${encodeURIComponent(query)}`;
 }
 
-/** Pages that only showed what each repository's `.agents/*.yaml` sets; old links land on Agents. */
 const RETIRED_PAGES: readonly string[] = ["repositories", "closeout"];
 
 export function settingsRedirect(path: string): string | null {
@@ -351,7 +350,6 @@ export function agentAccountsHeader(add = ""): string {
 const mountPoint = (id: string, className = "") =>
   `<div id="${id}"${className ? ` class="${className}"` : ""}></div>`;
 
-/** What each page mounts under its header. The account and access pages also use `#workspace-access`. */
 const SETTINGS_BODIES: Record<Exclude<SettingsPage, "agent-accounts">, () => string> = {
   account: () => "",
   overview: () => mountPoint("settings-overview"),

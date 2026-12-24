@@ -1,8 +1,3 @@
-// A real Paws with runner control and Create VM, where exe.dev and the VM bootstrap are the
-// in-memory fakes. Enrollment still goes through POST /api/runner-enrollments with the token Paws
-// minted, so the runner that appears is owned by the member who pressed Create VM.
-// PAWS_FIXTURE_NO_EXE_DEV=1 starts it without the fakes and without an exe.dev token.
-// Commands on stdin: fail-install, heartbeat, snapshot, stop.
 import assert from "node:assert/strict";
 import { and, desc, eq, isNull } from "drizzle-orm";
 import { chmodSync, mkdirSync, readFileSync } from "node:fs";
@@ -80,7 +75,6 @@ const bootstrap = createFakeBootstrap({
   async enroll(vm, token) {
     hosts += 1;
     const key = await createRunnerKey(join(root, `host-${hosts}`));
-    // The scripted Linear fetch refuses everything else, so enrollment uses the real one.
     const response = await runtimeNativeFetch(`${origin}/api/runner-enrollments`, {
       method: "POST",
       headers: { "content-type": "application/json" },

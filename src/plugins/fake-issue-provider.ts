@@ -21,7 +21,6 @@ import {
   type SessionMirrorInboundEvent,
 } from "./api";
 
-/** A synthetic issue provider's definition. Tests and the contract harness use it; Paws ships none. */
 export const fakeIssueProviderDefinition = definePlugin({
   kind: "issue-provider",
   name: "fake-issues",
@@ -49,7 +48,6 @@ type FakeEventInput = {
 };
 
 type FakeSessionEventInput = {
-  /** The Paws session id, as the mirror got it. */
   sessionId: string;
   actorId: string;
   occurredAtMs?: number;
@@ -59,7 +57,6 @@ type FakeSessionEventInput = {
   | { kind: "stop" }
 );
 
-/** What the fake mirror shows when its detail setting is `milestones`. */
 const MILESTONES: ReadonlySet<SessionMirrorEventKind> = new Set([
   "session_started",
   "response",
@@ -72,62 +69,46 @@ const MILESTONES: ReadonlySet<SessionMirrorEventKind> = new Set([
 ]);
 
 export type FakeSessionMirror = SessionMirror & {
-  /** The plugin's own setting: show every event, or only the milestones. */
   detail: "all" | "milestones";
-  /** The plugin's own stored state: Paws session id to the outside session id. */
   sessions: Map<string, string>;
-  /** What each outside session shows, in the order it arrived, with repeats dropped. */
   shown: Map<string, SessionMirrorEvent[]>;
-  /** Every call, repeats and failed ones included. */
   deliveries: SessionMirrorEvent[];
-  /** Errors the next calls throw, first first. */
   failures: Error[];
-  /** Fail every call until it is false again. */
+  /* Invariant: Fail every call until it is false again. */
   failing: boolean;
 };
 
 export type FakeIssueProvider = IssueProvider & {
-  /** The provider's session mirror. Install it as the instance's `sessionMirror`. */
   sessionMirror: FakeSessionMirror;
-  /** Every session event the source holds, in order. `poll` reads from here. */
   sessionLog: SessionMirrorInboundEvent[];
-  /** Record what a person did in the outside session. */
   recordSessionEvent(input: FakeSessionEventInput): SessionMirrorInboundEvent;
   instance: string;
   secret: string;
   issues: Map<string, IssueProviderBrief>;
   blockers: Map<string, IssueDependency[]>;
   overviews: Map<string, string>;
-  /** The suggested repositories of an issue. */
   repositorySuggestions: Map<string, { repository: string; confidence: number }[]>;
-  /** What was filed, by request key. */
   filed: Map<string, { request: IssueFollowUps; issues: FiledFollowUp[] }>;
   users: Map<string, ResolvedIssueActor>;
   statuses: { externalId: string; status: IssueProviderStatus }[];
   sessionLinks: { externalId: string; url: string; title: string }[];
   pullLinks: { externalId: string; pull: IssuePullRequestLink }[];
-  /** Every event the source holds, in order. `poll` reads from here. */
   log: IssueProviderEvent[];
   connected: { connected: true } | { connected: false; reason: string };
-  /** Errors the next calls of each method throw, first first. */
   failures: Map<keyof IssueProvider, Error[]>;
-  /** Add an issue the source holds. */
   addIssue(
     issue: { externalId: string; key: string; title: string; description?: string } & Pick<
       IssueProviderBrief,
       "team" | "project" | "labels" | "projectLead"
     >,
   ): void;
-  /** Every connection change the source holds, in order. `poll` reads from here. */
   connectionLog: IssueConnectionChange[];
-  /** Record a change to the source's connection. */
   recordConnectionChange(
     change: IssueConnectionChange["change"],
     details?: { externalId?: string; occurredAtMs?: number },
   ): IssueConnectionChange;
-  /** Record an event in the source, as a person acting there would. */
+  /* Why: Record an event in the source, as a person acting there would. */
   record(input: FakeEventInput): IssueProviderEvent;
-  /** A signed webhook delivery that carries these events. */
   deliver(
     events: readonly IssueProviderEvent[],
     options?: {
@@ -142,11 +123,6 @@ export type FakeIssueProvider = IssueProvider & {
   };
 };
 
-/**
- * An issue provider that keeps its issues in memory and signs its webhooks with an HMAC of the
- * body. It records every outbound call. The poll cursor is the position in its event logs. Its
- * session mirror keeps what each outside session shows in memory.
- */
 export function createFakeIssueProvider(
   options: { instance?: string; secret?: string; now?: () => number } = {},
 ): FakeIssueProvider {
@@ -183,7 +159,7 @@ export function createFakeIssueProvider(
         sessionMirror.sessions.set(event.sessionId, outside);
         sessionMirror.shown.set(outside, []);
       }
-      // Delivery is at least once: the same event id shows once.
+      // Invariant: Delivery is at least once: the same event id shows once.
       if (seen.has(event.eventId)) return;
       seen.add(event.eventId);
       if (sessionMirror.detail === "milestones" && !MILESTONES.has(event.kind)) return;
@@ -320,7 +296,6 @@ export function createFakeIssueProvider(
       return {
         verified: true,
         deliveryId: request.headers[FAKE_DELIVERY_HEADER] ?? null,
-        // Normalised only now, after the signature and the time window held.
         events: (events as Omit<IssueProviderEvent, "instance">[]).map((event) => ({
           ...event,
           instance,
@@ -340,7 +315,6 @@ export function createFakeIssueProvider(
     },
     async poll(cursor) {
       fail("poll");
-      // The cursor is the position in the event log, then in the session log and the connection log.
       const [events, sessions, connections] = (cursor ?? "").split(":").map((part) => {
         const from = part === "" ? 0 : Number(part);
         return Number.isInteger(from) && from >= 0 ? from : 0;
@@ -397,7 +371,6 @@ export function createFakeIssueProvider(
     async postSessionLink(externalId, link) {
       fail("postSessionLink");
       if (!provider.issues.has(externalId)) throw new Error(`No issue ${externalId}`);
-      // The same address on the same issue replaces the earlier link.
       const existing = provider.sessionLinks.findIndex(
         (entry) => entry.externalId === externalId && entry.url === link.url,
       );

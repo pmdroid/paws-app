@@ -7,11 +7,7 @@ import {
   type Db,
 } from "../db";
 
-/**
- * `GET /api/needs-input`: the waits on work the signed-in person started, with their count.
- * The same actionable waits that send the waiting event, so a person who started work in Paws
- * sees the question without opening the item's page, with no Hoot and no Linear installation.
- */
+/* Why: `GET /api/needs-input`: the waits on work the signed-in person started, with their count. The same actionable waits that send the waiting event, so a person who started work in Paws sees the question without opening the item's page, with no Hoot and no Linear installation. */
 export const NEEDS_INPUT_PATH = "/api/needs-input";
 
 export type NeedsInputItem = {
@@ -19,11 +15,6 @@ export type NeedsInputItem = {
   itemId: string;
   itemKey: string;
   title: string;
-  /**
-   * `question` for a question to answer, `rounds` for spent review rounds to decide, `closeout`
-   * for a blocked Closeout, `start` for work asked to start through MCP that waits for approval on
-   * its page, `risk` for a merge waiting on a risk approval.
-   */
   wait: "question" | "rounds" | "closeout" | "start" | "risk";
   askedAt: number;
 };
@@ -37,7 +28,6 @@ export type NeedsInputList = {
 export type NeedsInputOptions = {
   store: Db;
   principal: { workspaceId: string; userId: string } | undefined;
-  /** Linear sessions the signed-in person can see. */
   sessionIds: readonly string[] | undefined;
 };
 

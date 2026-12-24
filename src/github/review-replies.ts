@@ -14,7 +14,6 @@ type Access = {
   privateKeyPem?: string;
 };
 
-/** Reply in the review thread that `commentId` (an inline review comment) belongs to. */
 export async function replyToReviewComment(
   input: Access & { prNumber: number; commentId: number; body: string },
 ): Promise<void> {
@@ -48,7 +47,6 @@ export async function reactToComment(
     throw new Error(`GitHub comment reaction failed: status ${response.status}`);
 }
 
-/** Add a comment to the pull request's conversation. */
 export async function commentOnPullRequest(
   input: Access & { prNumber: number; body: string },
 ): Promise<void> {
@@ -114,7 +112,6 @@ const resolvedSchema = z.object({
   }),
 });
 
-/** Resolve the review thread with GraphQL node id `threadId`. */
 export async function resolveReviewThread(input: Access & { threadId: string }): Promise<void> {
   const token = await acquireOperationToken(input, "pr");
   const response = await input.client.request({
@@ -133,20 +130,13 @@ export async function resolveReviewThread(input: Access & { threadId: string }):
 }
 
 export type FakeReviewReplies = {
-  /** Replies posted in review threads, by the comment they answer. */
   replies: { prNumber: number; commentId: number; body: string }[];
-  /** Comments added to pull request conversations. */
   comments: { prNumber: number; body: string }[];
-  /** Thread node ids resolved. */
   resolved: string[];
   reactions: { on: "review" | "conversation"; commentId: number; content: string }[];
   respond(request: { method: string; path: string; body?: unknown }): GitHubResponse | null;
 };
 
-/**
- * Records review replies, conversation comments, reactions and thread resolutions. `respond`
- * answers those four requests and returns null for any other.
- */
 export function createFakeReviewReplies(): FakeReviewReplies {
   const fake: FakeReviewReplies = {
     replies: [],

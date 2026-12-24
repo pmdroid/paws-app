@@ -1,40 +1,30 @@
 import { createHash } from "node:crypto";
 import { dashboardIssuePath, dashboardPath } from "../dashboard-links";
 
-/** One step of the member's exe.dev VM setup, as the Runners page shows it. */
 export type OnboardingVmStep = {
   step: "create" | "install" | "enroll" | "health";
   state: "done" | "running" | "failed" | "pending";
 };
 
-/** The runner that will run the task, or why there is none yet. */
 export type OnboardingRunner =
-  /** The member's own eligible runner. */
   | { state: "ready"; id: string; name: string }
-  /** The member's own runner is not reachable. */
   | { state: "offline" | "paused"; id: string; name: string }
   | { state: "setting-up"; name: string; steps: OnboardingVmStep[] }
   | { state: "failed"; name: string; failure: string; steps: OnboardingVmStep[] }
-  /** No usable runner of their own, but an issue VM allowance above 0. */
   | { state: "issue-vm" }
-  /** Neither a usable runner of their own nor an issue VM allowance. */
   | { state: "needed" };
 
 export type OnboardingAgent = "connected" | "expired" | "waiting";
 
-/** Runner and coding-agent state for one member. Reads SQLite only. */
 export type OnboardingReadiness = {
   runner: OnboardingRunner;
   agents: { claude: OnboardingAgent; codex: OnboardingAgent };
-  /** The member already has an exe.dev VM. */
   memberVm: boolean;
 };
 
 export type OnboardingReadinessReader = (input: {
   workspaceId: string;
-  /** The `workspace_user` id of the member. */
   userId: string;
-  /** The Linear team of the issue. */
   teamId: string;
   now: number;
 }) => OnboardingReadiness | Promise<OnboardingReadiness>;
@@ -44,23 +34,15 @@ export type OnboardingPageInput = {
   issueUrl: string | null;
   teamName: string | null;
   member: { name: string; email: string | null };
-  /** Active and in the issue's team. */
   memberOfTeam: boolean;
   readiness: OnboardingReadiness;
   github: { login: string } | null;
-  /** The CSRF token of the viewer's Paws session, for the Retry request. */
   csrfToken: string;
-  /**
-   * The form that starts the consented GitHub credit link, or null when it cannot be offered
-   * (already linked, or no GitHub App client metadata). `action` is this page's own
-   * `/onboard/<id>/github`; `csrf` is the viewer's session token.
-   */
   githubLink?: { action: string; csrf: string } | null;
 };
 
 type StepState = "done" | "needed" | "running" | "failed" | "later" | "optional";
 
-/** A link, or a button the page script handles with an existing dashboard route. */
 type Action = { href: string; label: string } | { button: "retry-vm"; label: string };
 
 type Step = {
@@ -70,13 +52,10 @@ type Step = {
   detail: string;
   actions?: Action[];
   vmSteps?: OnboardingVmStep[];
-  /** Trusted markup below the detail, such as a form. Built here from escaped values only. */
   form?: string;
 };
 
-/** The dashboard page for existing runners. */
 const RUNNERS_PAGE = dashboardPath("/runners");
-/** How often the page re-reads itself while a VM is being set up, and otherwise. */
 const VM_POLL_MS = 3_000;
 const POLL_MS = 15_000;
 
@@ -132,8 +111,6 @@ form[method="post"]{margin:10px 0 0;display:grid;gap:8px;font-size:.85rem}
 form[method="post"] button{justify-self:start;font:inherit;font-weight:600;border:2px solid #17151f;padding:6px 12px;background:#ff7a3d;cursor:pointer}
 `;
 
-/** Retry an existing VM and refresh the setup steps.
- */
 const SCRIPT = String.raw`(() => {
   const journalCaught = (error, operation) => {
     const message = error instanceof Error ? error.message : String(error);
@@ -310,7 +287,6 @@ function runnerStep(input: OnboardingPageInput): Step {
   }
 }
 
-/** The steps in the order the member goes through them. */
 export function onboardingSteps(input: OnboardingPageInput): Step[] {
   const team = input.teamName ?? "the issue's team";
   const { runner, agents } = input.readiness;
@@ -381,7 +357,6 @@ export function onboardingSteps(input: OnboardingPageInput): Step[] {
           detail: "Link GitHub to get credit on commits and pull requests (optional).",
           ...(input.githubLink
             ? {
-                // Skipping is fine: Paws starts without it, and commits are by the Paws App.
                 form: `<form method="post" action="${escape(
                   input.githubLink.action,
                 )}"><input type="hidden" name="csrf" value="${escape(
@@ -411,7 +386,6 @@ function vmMarkup(steps: readonly OnboardingVmStep[]): string {
     .join("")}</ul>`;
 }
 
-/** The onboarding page for the member who started the session. */
 export function onboardingPage(input: OnboardingPageInput): Response {
   const steps = onboardingSteps(input);
   const remaining = steps.filter((step) => !["done", "optional"].includes(step.state)).length;
@@ -442,8 +416,7 @@ export function onboardingPage(input: OnboardingPageInput): Response {
       : "",
     `<a href="${escape(dashboardIssuePath(input.identifier))}">Open dashboard</a>`,
   ].join("");
-  // While something is still moving, the page re-reads itself: every few seconds while a VM is
-  // being set up, otherwise every 15 s. Each read is this page, which reads only SQLite.
+  // Why: While something is still moving, the page re-reads itself: every few seconds while a VM is being set up, otherwise every 15 s. Each read is this page, which reads only SQLite.
   const poll = remaining === 0 ? "" : String(runner.state === "setting-up" ? VM_POLL_MS : POLL_MS);
   const refresh =
     remaining === 0 ? "" : '<noscript><meta http-equiv="refresh" content="15"></noscript>';
@@ -459,7 +432,6 @@ export function onboardingPage(input: OnboardingPageInput): Response {
     headers: {
       "content-type": "text/html; charset=utf-8",
       "content-security-policy": `default-src 'none'; style-src 'sha256-${STYLE_HASH}'; script-src 'sha256-${SCRIPT_HASH}'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action ${
-        // The credit form posts here, and its answer redirects to GitHub's authorize page.
         steps.some((step) => step.form) ? "'self' https://github.com" : "'none'"
       }`,
       "cache-control": "no-store",

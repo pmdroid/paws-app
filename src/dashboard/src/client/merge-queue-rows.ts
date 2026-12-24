@@ -10,7 +10,6 @@ export function toggleMergeRow(button: Element): void {
   mergeRows.opened.set(id, button.getAttribute("aria-expanded") !== "true");
 }
 
-/** The keys of the Merge queue page. `false` leaves the key to the browser. */
 export function mergeQueueShortcut(key: string, paint: () => void, refresh: () => void): boolean {
   const rows = [...document.querySelectorAll<HTMLElement>("[data-merge-row]")];
   const selected = rows.find((row) => row.dataset.selected === "true");
@@ -41,7 +40,6 @@ export function mergeQueueShortcut(key: string, paint: () => void, refresh: () =
   return false;
 }
 
-/** What Enter presses: a waiting row opens in place, a finished one opens its issue. */
 function opener(row: HTMLElement | null): HTMLElement | null | undefined {
   return (
     row?.querySelector<HTMLElement>('[data-action="merge-expand"]') ??

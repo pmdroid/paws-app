@@ -8,17 +8,15 @@ import { DISMISS_REASON_LIMIT, FINDING_SEVERITIES } from "../findings";
 import { esc } from "./format";
 import { gridRow } from "./ui/design-markup";
 
-/** Markup that is already in the design system's classes, so the theme leaves it alone. */
+/* Why: Markup that is already in the design system's classes, so the theme leaves it alone. */
 export function plain(html: string): string {
   return `<div data-design-primitive="">${html}</div>`;
 }
 
-/** Back to themed controls inside `plain` markup. */
 export function controls(html: string): string {
   return `<div class="ds-markup-slot">${html}</div>`;
 }
 
-/** "2d", "5h" or "12m". */
 export function compactAge(since: number, now: number): string {
   if (!Number.isFinite(since)) return "—";
   const minutes = Math.max(0, Math.floor((now - since) / 60_000));
@@ -26,7 +24,7 @@ export function compactAge(since: number, now: number): string {
   return minutes < 1440 ? `${Math.floor(minutes / 60)}h` : `${Math.floor(minutes / 1440)}d`;
 }
 
-/** "2026-10-28 09:30": findings span days, so the date shows with the time. */
+/* Why: "2026-10-28 09:30": findings span days, so the date shows with the time. */
 export function utcDate(at: string | number): string {
   const date = new Date(at);
   return Number.isNaN(date.getTime()) ? "" : date.toISOString().slice(0, 16).replace("T", " ");
@@ -54,7 +52,6 @@ export type FindingsRow = {
   title: string;
   mono: boolean;
   text: string;
-  /** What became of it, when it is no longer open. */
   outcome: string;
   repository: string;
   count: number;
@@ -62,10 +59,8 @@ export type FindingsRow = {
   detail: () => string;
 };
 
-/** Which row is open and which one the keyboard is on. */
 export type FindingsPosition = { open: string | null; selected: string | null };
 
-/** One 32px row, with its detail below it while it is open. */
 export function findingsRow(row: FindingsRow, at: FindingsPosition): string {
   const open = at.open === row.key;
   const cells = `<span role="cell">${severityLabel(row.severity)}</span>
@@ -128,7 +123,6 @@ function groupDetail(group: FindingGroupView, local: boolean, busy: boolean): st
   return `<p class="findings-full">${esc(group.summary)}</p>${findingsFacts(facts)}<ul class="findings-members" aria-label="Findings in this group">${lines}</ul>${local && group.status === "open" ? groupActions(group, busy) : ""}`;
 }
 
-/** The last grouping run in a sentence, for the bar above the groups. */
 export function groupingRun(data: FindingGroupsResponse): string {
   if (!data.enabled)
     return data.canChange

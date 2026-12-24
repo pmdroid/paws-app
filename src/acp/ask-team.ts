@@ -99,7 +99,6 @@ export interface ReplyHook {
 
 export const START_WORK_PLAN_MAX_LENGTH = 4000;
 
-/** Ends a conversation turn and queues the item for a work turn on the same session. */
 export interface StartWorkHook {
   start(plan: string): Promise<void>;
 }
@@ -108,14 +107,9 @@ export const POST_UPDATE_INTERVAL_MS = 60_000;
 export type PostUpdateResult = { posted: true } | { posted: false; waitSeconds: number };
 
 export interface PostUpdateHook {
-  /**
-   * Posts the text as a Linear thought, or reports how long until the next update is allowed.
-   * An update read from a runner event carries its origin, so a replay posts nothing new.
-   */
   post(text: string, origin?: AcpEventOrigin, visible?: boolean): Promise<PostUpdateResult>;
 }
 
-/** At most one update per key per interval. */
 export function createUpdateLimiter(
   now: () => number = Date.now,
   intervalMs: number = POST_UPDATE_INTERVAL_MS,
@@ -133,15 +127,10 @@ export function createUpdateLimiter(
   };
 }
 
-/** Question the agent sends. QM-07 turns this into a Linear elicitation. */
 export interface AskTeamRequest {
   question: string;
   options?: readonly AskTeamOption[];
   context?: string;
-  /**
-   * Set by Paws, not the agent: the run's candidate push to `branch` was rejected. `conflicts`
-   * names the files where rebasing the candidate onto the moved branch conflicted.
-   */
   pushRejected?: { branch: string; conflicts?: readonly string[] };
 }
 
@@ -156,10 +145,6 @@ export interface AskTeamContext {
   signal: AbortSignal;
 }
 
-/**
- * Injected by the host. QM-05 only defines the hook and exposes it to the agent
- * as an MCP tool. The Linear park/resume implementation belongs to QM-07.
- */
 export interface AskTeamHook {
   ask(request: AskTeamRequest, context: AskTeamContext): Promise<AskTeamResponse>;
 }
@@ -168,17 +153,12 @@ export interface AskTeamBridge {
   mcpServer: McpServerStdio;
   finish(): Promise<string>;
   closeoutReport(): Promise<string | undefined>;
-  /**
-   * In notify mode, the next prompt: results of checks the turn started that the agent has not
-   * seen, then the turn-end report. Undefined when there is nothing to send.
-   */
   checkResults(report: string | undefined): string | undefined;
   close(): Promise<void>;
 }
 
-/**
- * The MCP server runs on the same Bun as Paws. The agent starts it in the task worktree, so Bun
- * must not read that directory's `.env` or `bunfig.toml`.
+/* Security: The MCP server runs on the same Bun as Paws. The agent starts it in the task
+ * worktree, so Bun must not read that directory's `.env` or `bunfig.toml`.
  */
 export function askTeamMcpEntry(): { command: string; args: string[] } {
   return {
@@ -187,9 +167,8 @@ export function askTeamMcpEntry(): { command: string; args: string[] } {
   };
 }
 
-/**
- * Local socket the MCP stdio process calls back into.
- * The run timeout is paused around `hook.ask` so a human answer is not cut off.
+/* Why: Local socket the MCP stdio process calls back into. The run timeout is paused around
+ * `hook.ask` so a human answer is not cut off.
  */
 type BridgeFinish = {
   pullRequestOpened: boolean;
@@ -200,10 +179,6 @@ type BridgeFinish = {
   refusedPending?: string;
 };
 
-/**
- * Carries one Closeout session and its stop-hook state from a turn to the prompt that delivers
- * its check results, so results, failed attempts and refusals are not reset between them.
- */
 export type CloseoutCarry = {
   session?: CloseoutSession;
   abort?: AbortController;
@@ -214,9 +189,7 @@ type RunningCheck = { status: "running"; check: string; started_at: string };
 
 type CheckState = {
   running: Map<string, RunningCheck>;
-  /** Results of checks started in notify mode, in finishing order, not yet sent to the agent. */
   finished: string[];
-  /** Notify-mode checks whose result is not in `finished` yet. */
   pending: Set<Promise<unknown>>;
 };
 
@@ -243,11 +216,8 @@ interface HostToolBridgeOptions {
   recall?: (request: unknown) => Promise<string>;
   hostTools?: HostTools;
   addRepository?: (repository: unknown) => Promise<HostToolResult>;
-  /** Installed runtimes' bin dirs, put in front of `PATH` for Closeout checks. */
   runtimeBinPaths?: readonly string[];
-  /** `PATH` for Closeout checks before the runtime bin dirs. Defaults to this process's `PATH`. */
   closeoutBasePath?: string;
-  /** Tool wait only; execution keeps the check timeout. */
   closeoutWaitMs?: number;
   commandGuard?: GuardContext;
   allowCloseoutRun?: boolean;
@@ -337,7 +307,7 @@ export async function startAskTeamBridge(options: HostToolBridgeOptions): Promis
   });
   const lifetime = new AbortController();
   const carry = options.closeoutCarry;
-  // A carried session lives on only while no turn that used it was stopped.
+  // Invariant: A carried session lives on only while no turn that used it was stopped.
   const reused = carry?.session && carry.abort && !carry.abort.signal.aborted ? carry : undefined;
   const finish: BridgeFinish = reused?.finish ?? {
     pullRequestOpened: false,
@@ -464,7 +434,6 @@ export async function startAskTeamBridge(options: HostToolBridgeOptions): Promis
       ],
     },
     finish: () => handleFinish(bridge, finish),
-    /** The report that closes the turn. It reuses rule results `list_checks` already has. */
     async closeoutReport() {
       if (!closeout) return undefined;
       await closeout.settled();
@@ -836,16 +805,9 @@ export async function getCloseoutReport({
   }
 }
 
-/** The stop hook waits 25 seconds; Paws answers within 10. */
 const FINISH_ANSWER_MS = 8_000;
 const FINISH_FALLBACK_MS = 2_000;
 
-/**
- * The report behind `closeout_finish`, from the results this session already recorded. A new
- * report loads the policy again, a runner round trip that took about 44 seconds under load, so it
- * runs only when nothing is recorded yet. Undefined when no answer for the current head is ready
- * in time.
- */
 async function finishReport(
   closeout: CloseoutSession,
   itemId: string,
@@ -900,7 +862,6 @@ export async function finishAnswer(
   signal: AbortSignal,
   state: Pick<BridgeFinish, "unavailable" | "refusals" | "refusedPending">,
   limits?: RunAgentOptions["closeoutStopLimits"],
-  /** Notify mode: checks this turn started that are still running; they don't hold the turn. */
   started?: ReadonlyMap<string, unknown>,
 ): Promise<string> {
   const report = withoutStarted(await finishReport(closeout, itemId), started);
@@ -957,7 +918,6 @@ function withoutStarted(
   }
 }
 
-/** The value of `work`, or undefined when it takes longer than `ms`. */
 async function within<T>(ms: number, work: Promise<T | undefined>): Promise<T | undefined> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<undefined>((resolve) => {
@@ -970,7 +930,6 @@ async function within<T>(ms: number, work: Promise<T | undefined>): Promise<T | 
   }
 }
 
-/** Ties a video or screenshot to the current attempt of a required Closeout check. */
 async function artifactEvidence(
   closeout: CloseoutSession | undefined,
   worktreePath: string,
@@ -1130,7 +1089,6 @@ function authorizeCloseout(
   if (!decision.allow) throw new Error(decision.reason);
 }
 
-/** The session records completion even after the tool has returned running. */
 async function runCloseoutWithinWait(
   options: BridgeState,
   id: string,
@@ -1149,7 +1107,6 @@ async function runCloseoutWithinWait(
   const result = Promise.resolve()
     .then(() => options.closeout!.run(id, model))
     .finally(() => options.runningChecks.delete(id));
-  // Observe errors even when the caller has stopped waiting.
   void result.catch((error) => journalCaught(error, "ask-team.runCloseoutWithinWait", null));
   const checks = options.checks;
   if (options.closeoutCheckResults === "notify" && checks) {

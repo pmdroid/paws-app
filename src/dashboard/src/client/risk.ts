@@ -1,20 +1,14 @@
 import type { RiskList, StatusItemRisk } from "../contract";
 import { esc } from "./format";
 
-/** Where each list is edited, as the card names it. */
 const LISTS: Record<RiskList, string> = {
   "built-in": "Paws built-in globs",
   settings: "Workspace › Merging",
   file: ".paws/high-risk-paths",
 };
 
-/** Closeout's detail for a check whose `paths` matched no changed path. */
 const NO_PATH_MATCHES = "no changed path matches";
 
-/**
- * The Risk card on the issue page: the tier of the latest classified commit, each high-risk path
- * it changed with the list that matched it, and whether the security review ran or was skipped.
- */
 export function riskCard(risk: StatusItemRisk | null | undefined): string {
   if (!risk) return "";
   const tier =
@@ -48,7 +42,6 @@ export function riskReason(risk: StatusItemRisk): string {
       : `Commit${commit} changes no high-risk path.`;
 }
 
-/** "Security review skipped: no high-risk path", or what the review did. */
 export function securityReviewLine(risk: StatusItemRisk): string {
   const review = risk.securityReview;
   if (review === null) return "No security review in this repository's Closeout policy.";

@@ -159,7 +159,6 @@ test("Connections is absent from Experimental settings and search", async () => 
   setSettingsAdmin(true);
   const root = await mounted();
   expect(toggle(root, "connections")).toBeNull();
-  // MCP connections and Integrations match the word; the experimental Connections switch doesn't.
   expect(searchSettings("connections")).toEqual([
     { id: "account", name: "Your account", section: "MCP connections" },
     { id: "integrations", name: "Integrations", section: null },

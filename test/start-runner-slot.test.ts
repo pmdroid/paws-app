@@ -350,7 +350,6 @@ test("a placement race during queued assignment rolls back runner work and leave
     purpose: "work",
     profile,
   });
-  // Simulate authority changing between placement and assignment.
   await seed(db, (q) =>
     q.orm.update(q.t.workItem).set({ version: 99 }).where(eq(q.t.workItem.id, "b")),
   );

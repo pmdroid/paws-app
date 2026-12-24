@@ -169,7 +169,6 @@ async function agent(
   });
 }
 
-/** The checkpoint commit a runner makes for work under a commit policy. */
 function checkpointCommit(tree: string, message: string, commitPolicy: GitCommitPolicy) {
   return commitCheckpoint(
     tree,

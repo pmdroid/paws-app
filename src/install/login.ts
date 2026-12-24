@@ -9,7 +9,6 @@ export type LoginCommandResult = {
   timedOut?: boolean;
 };
 
-/** Runs the developer CLI. Tests pass a fake. The default spawn does not read files. */
 export type LoginCommandRunner = (
   command: string,
   args: readonly string[],
@@ -22,10 +21,8 @@ export type LoginCheck = {
   args: string[];
   loggedIn: boolean;
   exitCode: number | null;
-  /** Known `claude auth status` authMethod. Tokens and paths are not copied. */
   authMethod?: string;
   summary: string;
-  /** This check does not read credential files. */
   credentialsRead: false;
 };
 
@@ -45,12 +42,6 @@ const OWN_CREDENTIAL_ENV: Readonly<Record<DeveloperCli, readonly string[]>> = {
   codex: ["OPENAI_API_KEY"],
 };
 
-/**
- * Ask the developer's own `claude` or `codex` CLI whether it is logged in.
- * The command is fixed (`claude auth status` / `codex login status`).
- * Paws does not read credential files and does not accept a command override. `executable`
- * only says where that CLI lives, for the runner, whose launchers are not on the task `PATH`.
- */
 export async function checkDeveloperLogin(options: {
   cli: DeveloperCli;
   executable?: string;

@@ -1,24 +1,17 @@
-/**
- * The Linear features that must keep working when Linear moves from built-in code to the Linear
- * plugin: where each one lives after the move and which tests show that it still works. It is a
- * deletion list: a line leaves it when a test covers the feature on the plugin path, or when the
- * feature is dropped.
- */
+/* Invariant: The Linear features that must keep working when Linear moves from built-in code to the Linear plugin: where each one lives after the move and which tests show that it still works. It is a deletion list: a line leaves it when a test covers the feature on the plugin path, or when the feature is dropped. */
 
-/** `plugin`: the Linear plugin. `linear-extra`: Linear-only work that stays in the Linear module. `core`: Paws itself. */
 export type LinearParityHome = "plugin" | "linear-extra" | "core";
 
 export type LinearParityLine = Readonly<{
   id: string;
   feature: string;
   home: LinearParityHome;
-  /** Repository-relative test files that prove it, e.g. "test/linear-webhook.test.ts". Never empty. */
+  /* Invariant: Repository-relative test files that prove it, e.g. "test/linear-webhook.test.ts". Never empty. */
   checkedBy: readonly string[];
   note?: string;
 }>;
 
 export const LINEAR_PARITY: readonly LinearParityLine[] = [
-  // Settings and pages
   {
     id: "linear-connected",
     feature:
@@ -163,7 +156,6 @@ export const LINEAR_PARITY: readonly LinearParityLine[] = [
     note: "The plugin's start is checked; the dashboard button itself (src/dashboard/src/client/session-start.ts) has no test.",
   },
 
-  // Intake and behaviour
   {
     id: "session-prompts",
     feature: "A message sent in the Linear session reaches the running work.",
@@ -290,7 +282,6 @@ export const LINEAR_PARITY: readonly LinearParityLine[] = [
     checkedBy: ["test/linear-session-mirror.test.ts"],
   },
 
-  // Linear-only extras
   {
     id: "plan-sub-issues",
     feature: "Paws files a plan's steps as Linear sub-issues in order.",
@@ -324,7 +315,6 @@ export const LINEAR_PARITY: readonly LinearParityLine[] = [
     checkedBy: ["test/source-issue-rules.test.ts", "src/loop/notebook-tools.test.ts"],
   },
 
-  // Core basics
   {
     id: "start-from-delegation",
     feature: "Delegating a Linear issue to Paws starts the work.",

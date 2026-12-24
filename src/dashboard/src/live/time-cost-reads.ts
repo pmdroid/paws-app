@@ -11,23 +11,15 @@ import {
 import type { StatusTimeCost } from "../contract";
 import { timeCostFor, type TimeCostSubject, type VmRate } from "./time-costs";
 
-/** Enough rows for any item's whole history, so its intervals start at its creation. */
 const HISTORY_LIMIT = 100_000;
 
-/** Paws prices exe.dev and Boat VMs, as the daily ledger does; a host VM is runner time. */
 export const issueVmRate: VmRate = (vm, interval) => {
   if (vm.provider !== "exe-dev" && vm.provider !== "boat") return null;
   return interval.hourlyUsd ?? issueVmHourlyUsd({ ...vm, provider: vm.provider });
 };
 
-/** The item's readable key: its Paws key, issue key or Linear identifier, else its id. */
 const publicKey = (record: WorkItemRecord) => record.key.trim() || record.id;
 
-/**
- * The time and cost model for one issue: `current` and its earlier sessions in `records`,
- * plus the visible items delegated with `current`. Every record passed in is already
- * authorized for the reader; reads are keyed by work item id only.
- */
 export async function readIssueTimeCost(
   store: Db,
   input: {

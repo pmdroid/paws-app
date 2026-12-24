@@ -14,11 +14,9 @@ import { getQuestionSteps, type StoredQuestion } from "../questions";
 export const RETRY_CLOSEOUT = "Retry Closeout";
 export const RETRY_REVIEW = "Retry review";
 
-/** Why Closeout cannot run: the candidate's run recorded no agent session model. */
 export const NO_SESSION_MODEL =
   "Candidate has no recorded ACP session model; restart implementation";
 
-/** The option on a {@link NO_SESSION_MODEL} ask. Retrying Closeout cannot help there. */
 export const RESTART_IMPLEMENTATION = "Restart implementation";
 
 export const POLICY_LOADS_ANSWER = "Answered by Paws: the policy on main loads again at";
@@ -39,7 +37,6 @@ export function retriesCloseout(question: Pick<StoredQuestion, "options" | "answ
   );
 }
 
-/** A reply that tries to bypass a check, such as `/paws bypass lint -- reason`. It is guidance now. */
 export const BYPASS_REPLY = /^\s*\/?(?:paws\s+)?bypass\b/i;
 
 export async function recoveryOptions(
@@ -48,11 +45,11 @@ export async function recoveryOptions(
 ): Promise<{ retryBaseline: readonly string[]; bypasses: CloseoutBypass[] }> {
   const retryBaseline = new Set<string>(await store.run((q) => humanRetryBaselineSteps(q, itemId)));
   const bypasses: CloseoutBypass[] = [];
-  // Only a person authorizes fresh check attempts or a bypass. Rebases retain failures.
+  // Security: Only a person authorizes fresh check attempts or a bypass. Rebases retain failures.
   for (const recovery of await store.run((q) => listCloseoutRecoveriesSteps(q, itemId))) {
     const linkAsk = await store.run((q) => getLinkAskSteps(q, recovery.questionId));
     if (linkAsk === null) {
-      // A reply in Linear is guidance, whatever it says. It never bypasses a check.
+      // Security: A reply in Linear is guidance, whatever it says. It never bypasses a check.
       const question =
         recovery.answer === null
           ? null
@@ -61,7 +58,6 @@ export async function recoveryOptions(
         for (const key of recovery.retryBaseline) retryBaseline.add(key);
       continue;
     }
-    // Rethink the approach and Keep going on a rounds ask start a new round budget too.
     if (
       linkAsk.decision === "changes" ||
       linkAsk.decision === "rethink" ||
@@ -71,7 +67,6 @@ export async function recoveryOptions(
     )
       for (const key of recovery.retryBaseline) retryBaseline.add(key);
     if (linkAsk.decision !== "approve") continue;
-    // Bypasses are approved on the item page, one reason per check.
     for (const check of await store.run((q) =>
       listCloseoutBypassChecksSteps(q, recovery.questionId),
     ))
@@ -91,7 +86,6 @@ export async function recoveryOptions(
   return { retryBaseline: [...retryBaseline], bypasses };
 }
 
-/** Starts the summary of a preparation that kept failing before the agent started. */
 export const PREPARATION_FAILED = "Agent preparation failed";
 
 export const START_OVER_FROM_MAIN = "Start over from main";

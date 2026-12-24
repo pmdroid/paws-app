@@ -8,10 +8,8 @@ import { schedulingMetadata } from "./scheduling";
 export type LinearIssueOwnership = {
   id: string;
   identifier?: string;
-  /** The issue's page in Linear, when the read included it. */
   url?: string;
   teamId: string;
-  /** The team's display name, when the read included it. */
   teamName?: string;
   assigneeId: string | null;
   delegateId: string | null;

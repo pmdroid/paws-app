@@ -33,7 +33,6 @@ function page(snapshot: FullStatus, mode?: RenderModel["issueViewMode"]): string
   }).content;
 }
 
-/** One question on ENG-103, with the given id and link ask. */
 function withQuestion(patch: Partial<StatusQuestion> & { id: string }): FullStatus {
   const snapshot = fullStatusFixture();
   const base = snapshot.questions[0]!;
@@ -61,7 +60,6 @@ function spendAsk(id: string, spend: StatusSpendAsk, extra: Partial<StatusLinkAs
 
 const SPEND = { spentUsd: 61.5, budgetUsd: 60, stepUsd: 60, runs: 2, split: true } as const;
 
-/** The rail's Issue limits rows as "!limit:label:value", "!" when the limit was reached. */
 function limits(html: string): string[] {
   return [
     ...html.matchAll(
@@ -279,12 +277,11 @@ test("several pending questions share one form with a numbered fieldset each", (
     '<fieldset id="question-Q-M1" data-question="Q-M1"><legend>1. Should a match be case-sensitive?</legend>',
   );
   expect(html).toContain("<legend>2. Which bucket?</legend>");
-  // A question without choices in a group gets its own answer field.
+  // Invariant: A question without choices in a group gets its own answer field.
   expect(html).toContain('<textarea name="answer-Q-M2" data-question-draft="Q-M2"');
   expect(html).not.toContain('data-question-answer="Q-M1"');
   expect(html.match(/Reply and resume/g)).toHaveLength(1);
   expect(html).toContain('type="submit" disabled="">Reply and resume</button>');
-  // Send is enabled once every question has an answer.
   setQuestionChoice("Q-M1", "Ignore case");
   setQuestionAnswerDraft("Q-M2", "uploads");
   const ready = page(snapshot, "simple");
@@ -494,7 +491,6 @@ test("recover only the matching draft", () => {
     const parent = () => splitCard({ split, identifier: "ENG-102", linear: false });
     expect(parent()).toContain('data-question-answer="Q-CHILD-RECOVER"');
     setQuestionAnswerDraft("Q-CHILD-RECOVER", "Keep the reader's");
-    // A reload drops the client's in-memory targets but keeps this tab's storage.
     resetQuestionAnswerStateForTest();
     expect(parent()).toContain("Keep the reader&#39;s</textarea>");
     expect(issueQuestions("ENG-201", [child], { linear: false })).toContain(

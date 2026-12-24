@@ -49,24 +49,17 @@ const browserVerifier = (csrf: string, state: string) =>
   createHmac("sha256", csrf).update(state).digest("base64url");
 const noStore = { "cache-control": "no-store", "referrer-policy": "no-referrer" };
 
-/** What a Hoot request creates: a Linear issue delegated to Paws, or Paws work with no issue. */
 export type HootCreates = "linear_issue" | "paws_work";
 
 export type HootConfig = {
   digest: Buffer;
-  /** The Linear scope and OAuth client, or null for a setup with no Linear values. */
   linear: { scope: HootIssueScope; clientId: string } | null;
-  /** The one Paws workspace a setup with no Linear values serves. Null when Linear is set. */
   workspaceId: string | null;
   creates: HootCreates;
   callback: string;
   origin: string;
 };
 
-/**
- * The Paws member behind a Hoot link. `linearUserId` is set when the link was checked against
- * Linear, and null when the setup has no Linear values.
- */
 export type HootActor = { workspaceId: string; userId: string; linearUserId: string | null };
 
 type Pending = { installation: string; state: string; challenge: string; expiresAt: number };
@@ -76,7 +69,6 @@ type Grant = {
   actor: HootActor;
   expiresAt: number;
   lineage: string;
-  /** The sealed Linear user token. Null for a link that only starts Paws work. */
   secret: string | null;
 };
 type Code = Grant & { challenge: string; codeExpiresAt: number };
@@ -116,10 +108,6 @@ function one(url: URL, key: string): string | null {
   return values.length === 1 ? values[0]! : null;
 }
 
-/**
- * Paws's own check for a setup with no Linear values: an active member of the configured
- * workspace who may start work, by the rule the start command uses.
- */
 function pawsMember(
   store: Db,
   workspaceId: string,
@@ -149,8 +137,6 @@ export function createHootLinks(options: {
   const installation = config.digest.toString("hex");
   const rate = createRateLimiter({ name: "hoot.link.start", limit: 30, windowMs: 60_000 });
   const scope = config.linear?.scope ?? null;
-  // A link goes through Linear only when Hoot files Linear issues. Paws work needs only the
-  // signed-in Paws member's consent.
   const viaLinear = config.creates === "linear_issue" && config.linear !== null;
   const linear: UserLinear | null =
     options.linear ??
@@ -160,10 +146,7 @@ export function createHootLinks(options: {
           redirectUri: config.origin + LINEAR_CALLBACK,
         })
       : null);
-  /**
-   * The member behind a principal. With Linear set, Linear's check applies as before, including
-   * the team. With no Linear values, Paws's own membership is the check.
-   */
+  /* Invariant: The member behind a principal. With Linear set, Linear's check applies as before, including the team. With no Linear values, Paws's own membership is the check. */
   const member = (principal: Principal, signal: AbortSignal): Promise<HootActor | null> =>
     scope
       ? options.member(scope, principal, signal)
@@ -186,7 +169,6 @@ export function createHootLinks(options: {
       ? `<p>Allow Hoot to ask Paws to file and delegate issues as your signed-in Linear account in project <code>${scope!.projectId}</code>. Hoot never receives your Linear token.</p>${form}<button name="decision" value="allow">Continue to Linear</button> <button name="decision" value="deny">Decline</button></form>`
       : `<p>Allow Hoot to ask Paws to start work as you in this Paws workspace. Work Hoot starts waits for a person to merge it.</p>${form}<button name="decision" value="allow">Allow</button> <button name="decision" value="deny">Decline</button></form>`;
   }
-  /** A one-time code for Hoot to exchange, sealed with the Linear token when there is one. */
   function* putCodeSteps(
     q: Q,
     input: {
@@ -234,7 +216,6 @@ export function createHootLinks(options: {
         403,
       );
     if (request.method === "GET") {
-      // The URL ID and CSRF token are both validated URL-safe random strings.
       const csrf = browser.session.csrfToken;
       if (!opaque.test(csrf)) return page("<p>Your session could not be verified.</p>", 403);
       return page(consent(csrf), 200, new URL(config.callback).origin);
@@ -264,7 +245,6 @@ export function createHootLinks(options: {
       const now = Date.now();
       if (!held || !valid(held, now)) return false;
       if (decision[0] !== "allow") return true;
-      // Paws work needs no Linear authorization: the signed-in member's consent is the link.
       if (!viaLinear)
         return yield* putCodeSteps(
           q,
@@ -438,11 +418,6 @@ export function createHootLinks(options: {
     return saved ? jsonResponse({ user_grant: grant, expires_at: pending.expiresAt }) : denied();
   }
 
-  /**
-   * The linked member behind a user grant, checked again now. `token` is the Linear user token,
-   * refreshed when near expiry, and null for a link that carries none: a link made for Paws work,
-   * or any link while Hoot creates Paws work.
-   */
   async function current(request: Request, signal: AbortSignal) {
     const bearer = request.headers.get(USER_GRANT) ?? "";
     if (!opaque.test(bearer)) return null;
@@ -526,6 +501,5 @@ export function createHootLinks(options: {
   return { browser: browserRoute, service, current, linear, invalidate };
 }
 
-/** The same member, and the same Linear account when the link was checked against Linear. */
 const sameMember = (a: HootActor, b: HootActor) =>
   a.workspaceId === b.workspaceId && a.userId === b.userId && a.linearUserId === b.linearUserId;

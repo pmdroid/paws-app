@@ -10,7 +10,6 @@ import { detailGlyph } from "./issue-detail";
 import type { IssueStatus } from "./issue-status";
 import { issueVmPhaseLabel, issueVmProviderLabel } from "./issue-vms";
 
-/** Where one recorded setup step stands: done, happening now, failed, or not reached yet. */
 export type IssueVmStepState = "done" | "current" | "failed" | "upcoming";
 
 export type IssueVmStepId =
@@ -28,9 +27,7 @@ export interface IssueVmStep {
   id: IssueVmStepId;
   label: string;
   state: IssueVmStepState;
-  /** When the step was recorded; null when Paws holds no time for it. */
   at: string | null;
-  /** Time from this step to the next recorded one, or to now while it is current. */
   ms: number | null;
   detail: string | null;
 }
@@ -47,9 +44,8 @@ export interface IssueVmAttemptView {
 }
 
 export interface IssueVmSetupView {
-  /** True while the VM is not yet running the agent: setup comes before implementation. */
+  /* Invariant: True while the VM is not yet running the agent: setup comes before implementation. */
   settingUp: boolean;
-  /** Something failed on a VM of this item; failed attempts stay listed. */
   failed: boolean;
   replacement: string | null;
   attempts: IssueVmAttemptView[];
@@ -72,7 +68,6 @@ const AGENT_STATES: readonly ItemState[] = [
   "merged",
 ];
 
-/** Phases of the current VM, by the setup step that is in progress during it. */
 const ACTIVE_STEP: Partial<Record<NonNullable<StatusIssueVm["phase"]>, IssueVmStepId>> = {
   waiting: "waiting",
   requested: "created",
@@ -111,7 +106,7 @@ function ms(from: string | null, to: string | null): number | null {
   return Number.isNaN(delta) ? null : Math.max(0, delta);
 }
 
-/** The run's start counts for this VM only when the runner was online before it began. */
+/* Invariant: The run's start counts for this VM only when the runner was online before it began. */
 function agentStartedOn(
   attempt: StatusIssueVmAttempt,
   run: Pick<StatusRun, "startedAt"> | undefined,
@@ -252,10 +247,7 @@ function attemptTone(
   return attempt.state === "asleep" ? ["stopped", "Asleep"] : ["running", "Running"];
 }
 
-/**
- * What the issue page shows of the item's issue VMs: each VM in order, with the setup steps
- * Paws recorded, how long each took, and what failed. Null for an item that never had one.
- */
+/* Invariant: What the issue page shows of the item's issue VMs: each VM in order, with the setup steps Paws recorded, how long each took, and what failed. Null for an item that never had one. */
 export function issueVmSetupView(input: SetupInput): IssueVmSetupView | null {
   const { attempts, issueVm, run, generatedAt } = input;
   const waiting = issueVm?.phase === "waiting";
@@ -368,10 +360,6 @@ function attemptBlock(view: IssueVmAttemptView, count: number): string {
   </div>`;
 }
 
-/**
- * The issue VM section of the issue page, above implementation. Simple view shows it while
- * the VM is being set up or a VM failed; Detailed view shows it whenever the item had a VM.
- */
 export function issueVmSetupSection(view: IssueVmSetupView | null, detailed: boolean): string {
   if (view === null) return "";
   if (!detailed && !view.settingUp && !view.failed) return "";
@@ -386,9 +374,8 @@ export function issueVmSetupSection(view: IssueVmSetupView | null, detailed: boo
   </section>`;
 }
 
-/* The VM view: what the issue page shows instead of agent work while the VM is set up. */
+/* Why: The VM view: what the issue page shows instead of agent work while the VM is set up. */
 
-/** The eight setup steps of an issue VM, in order, as the VM view lists them. */
 const ISSUE_VM_PHASES = [
   ["capacity", "Wait for capacity"],
   ["request", "Request VM"],
@@ -402,7 +389,6 @@ const ISSUE_VM_PHASES = [
 
 export type IssueVmPhaseId = (typeof ISSUE_VM_PHASES)[number][0];
 
-/** Where one setup step stands. `skipped`: no packages to install; `reused`: a reused VM. */
 export type IssueVmPhaseStatus =
   | "done"
   | "in_progress"
@@ -422,23 +408,19 @@ const PHASE_STATUS: Record<IssueVmPhaseStatus, string> = {
   reused: "Reused",
 };
 
-/** Steps that wait on something else rather than doing work: the mock marks them Waiting. */
 const WAITING_PHASES: readonly number[] = [0, 5, 6];
 
 export interface IssueVmPhaseRow {
   id: IssueVmPhaseId;
   name: string;
   status: IssueVmPhaseStatus;
-  /** How long the step took, or has taken so far; null when Paws holds no time for it. */
   ms: number | null;
 }
 
 export interface IssueVmPageView {
-  /** The step in progress (or the one that failed), 0 to 7. */
   index: number;
   failed: boolean;
   status: IssueStatus;
-  /** When the item was queued, for the status row. */
   queuedAt: string | null;
   heading: string;
   message: string;
@@ -451,7 +433,6 @@ export interface IssueVmPageView {
 
 type PageInput = SetupInput & Pick<StatusItem, "timeline" | "stateTimes">;
 
-/** The current phase of a live VM, by the setup step it belongs to. */
 const PHASE_INDEX: Partial<Record<NonNullable<StatusIssueVm["phase"]>, number>> = {
   waiting: 0,
   requested: 1,
@@ -495,7 +476,6 @@ function sentence(text: string): string {
   return /[.!?…]$/.test(trimmed) ? trimmed : `${trimmed}.`;
 }
 
-/** Whole seconds, as the setup rows show them: `42s`, `1m 05s`. */
 export function setupDuration(value: number): string {
   const seconds = Math.max(0, Math.round(value / 1000));
   return seconds >= 60
@@ -507,7 +487,6 @@ function clock(iso: string): string {
   return new Date(iso).toISOString().slice(11, 19);
 }
 
-/** Recorded starts of the eight steps; the step in progress starts when its phase began. */
 function phaseStarts(
   attempt: StatusIssueVmAttempt | undefined,
   waitStart: string | null,
@@ -527,11 +506,6 @@ function phaseStarts(
   ];
 }
 
-/**
- * The issue page's VM view: the step Paws is on, what it is doing and how long each of the
- * eight setup steps took, for the latest VM (or the one Paws is waiting to request).
- * Null when the item has no VM being set up.
- */
 export function issueVmPageView(input: PageInput): IssueVmPageView | null {
   const setup = issueVmSetupView(input);
   if (!setup?.settingUp) return null;
@@ -730,10 +704,6 @@ export interface IssueVmPageSlots {
   rail: string;
 }
 
-/**
- * The issue layout's slots for the VM view: status, the Issue VM stage strip, the current
- * step and, in Detailed, the eight setup steps and the VM's facts in the rail.
- */
 export function issueVmPageSlots(view: IssueVmPageView, detailed: boolean): IssueVmPageSlots {
   const later = ["Implementation", "Verification", "Merge"];
   const stages = `<ol class="issue-stages issue-vm-stages" aria-label="Issue stages"><li data-stage="vm" data-stage-state="current" aria-current="step"><span class="issue-stage-name">${detailGlyph(view.status.glyph)}Issue VM</span></li>${later

@@ -4,7 +4,6 @@ import { initializeGitHubRepositorySetup } from "./github-repository-setup";
 import { mountSecretRotations } from "./secret-rotation";
 import { loadWhenShown } from "./settings-loads";
 
-/** The GitHub section for an admin, on Workspace › Integrations and on the setup screen. */
 export function initializeWorkspaceGitHub(root: HTMLElement, csrfToken: string, linear = true) {
   loadWhenShown(
     "integrations",

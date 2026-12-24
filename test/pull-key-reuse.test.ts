@@ -42,7 +42,6 @@ type GitHubRequest = Parameters<GitHubClient["request"]>[0];
 type OpenPull = { number: number; title: string; body: string; head: string };
 
 test("a new item given the key of an older open pull request stops and leaves that pull request alone", async () => {
-  // An older install already opened #7 from the branch name the new item gets: the key came back.
   const run = await delegate({ older: true });
   try {
     await run.until(async () => (await stateOfPg(run.db, "ENG-11")) === "failed");
@@ -70,7 +69,6 @@ test("an item adopts its own pull request again when the merge job runs again", 
       async () => run.pulls.length === 1 && (await stateOfPg(run.db, "ENG-11")) === "merge_queue",
     );
     expect(run.writes()).toEqual(["POST /pulls"]);
-    // The merge job runs again while CI is pending and publishes to the pull request it stored.
     await wakeMerge(run.db);
     await run.until(async () => run.writes().includes("PATCH /pulls/1"));
     const writes = run.writes();
@@ -164,8 +162,6 @@ async function delegate(options: { older?: boolean; ciPending?: boolean }) {
       requests.push(req);
       const read = /\/git\/ref\/heads\/(paws\/.+)$/.exec(req.path)?.[1];
       if (read && branch === null) {
-        // The item's branch name is known once Paws first reads it. With `older`, that branch
-        // already holds an older item's commit and open pull request #7.
         branch = read;
         if (options.older) {
           olderHead = await olderBranch(layout.bare, branch);
@@ -281,7 +277,6 @@ async function delegate(options: { older?: boolean; ciPending?: boolean }) {
     set ciReady(ready: boolean) {
       ciReady = ready;
     },
-    /** The pull request writes Paws sent: opening and changing pull requests. */
     writes: () =>
       requests
         .filter(

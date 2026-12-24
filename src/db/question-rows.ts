@@ -174,7 +174,6 @@ export function* answeredItemQuestionSteps(q: Q, itemId: string, reason: string)
   return values.find((value) => value.toLowerCase() === answer) ?? null;
 }
 
-/** Bodies of an item's answered questions with `reason` whose answer was `answer`. */
 export function* answeredItemQuestionBodiesSteps(
   q: Q,
   itemId: string,
@@ -358,7 +357,6 @@ export function* recoveryQuestionsSteps(q: Q, runId: string) {
   );
 }
 
-/** Every question asked on an item, oldest first: the session page's question history. */
 export function* itemQuestionRowsSteps(q: Q, itemId: string): Steps<QuestionRow[]> {
   const { question } = q.t;
   return yield* q.all(
@@ -370,10 +368,6 @@ export function* itemQuestionRowsSteps(q: Q, itemId: string): Steps<QuestionRow[
   );
 }
 
-/**
- * The name of whoever answered a question, from the id the answer was recorded with: a member's
- * Linear user id, or `paws:` and their Paws user id for a member with no Linear account.
- */
 export function* questionAnswererNameSteps(q: Q, answeredBy: string): Steps<string | null> {
   const { workspaceUser } = q.t;
   const pawsUser = answeredBy.startsWith("paws:") ? answeredBy.slice("paws:".length) : null;

@@ -142,7 +142,6 @@ function fixtureGitHub(input: {
 }): {
   client: GitHubClient;
   queue: FakeMergeQueue | null;
-  /** `dirty`: GitHub reports the pull request conflicting with main and runs no checks on it. */
   ci: {
     pending: boolean;
     failed: boolean;
@@ -151,14 +150,12 @@ function fixtureGitHub(input: {
     review: "REVIEW_REQUIRED" | "APPROVED" | null;
     required: string[];
   };
-  /** `failRemote`: publication git calls to a remote throw, as when git cleanup cannot be verified. */
   git: { failRemote: boolean; calls: string[][] };
   calls: GitHubCall[];
   comments: Map<number, { id: number; body: string; html_url: string }[]>;
   closed: Set<number>;
   merged: Map<number, string>;
   opened: FakeGitHub["opened"];
-  /** Each `updatePullRequestBranch` call: the expected head, and the head GitHub's rebase made. */
   branchUpdates: { expected: string; rebased: string }[];
   origin: string;
 } {
@@ -518,7 +515,6 @@ export type Assertion = { name: string; passed: boolean; observed: unknown };
 
 export type ProofContext = {
   store: Db;
-  /** The fixture repository's origin, as a remote URL a repository catalog entry can name. */
   origin: string;
   linear: FakeTracker;
   github: ReturnType<typeof fixtureGitHub>;
@@ -529,7 +525,6 @@ export type ProofContext = {
   transitions(): Promise<{ from: string; to: string; event: string }[]>;
   originMainFiles(): Promise<string[]>;
   originMainLog(): Promise<string[]>;
-  /** Someone else pushes a commit to origin main. */
   pushToMain(path: string, content: string, message: string): Promise<void>;
   pushToBranch(branch: string, path: string, content: string, message: string): Promise<string>;
   checkPolicyBlocks(): Promise<void>;
@@ -551,28 +546,23 @@ export type ProofContext = {
     sentAt?: number,
   ): Promise<void>;
   decideLinkAsk: ReturnType<typeof attachOrchestrator>["decideLinkAsk"];
-  /** Answer an open question from the item's Paws session, as the session page route does. */
   answerQuestionInPaws(input: {
     questionId: string;
     answer: string;
     answeredBy: string;
     answeredByName: string;
   }): Promise<"answered" | "rejected">;
-  /** Send a message from the item's Paws session page, as the session message route does. */
   sendFromPaws(
     body: string,
     options?: { issue?: ProofIssue; actorId?: string; startFresh?: boolean },
   ): Promise<"sent" | "not_running" | "rejected">;
-  /** Send a message through the session page's route, as a signed-in workspace member. */
   sendSessionMessage(input: {
     itemId: string;
     message: string;
     requestId?: string;
     principal: { workspaceId: string; userId: string };
   }): Promise<Response>;
-  /** Press Stop on the item's Paws session page, as the execution controls do. */
   stopFromPaws(issue?: ProofIssue): Promise<boolean>;
-  /** The dashboard's execution controls over the running orchestrator, as Paws wires them. */
   executionControls(): ExecutionControlCore;
   restart(): Promise<void>;
   stopInLinear(): Promise<void>;
@@ -593,14 +583,11 @@ export type Proof = {
   summary: string;
   ciPending?: boolean;
   noCi?: boolean;
-  /** How many squash merges GitHub answers with HTTP 500 before it merges. */
   mergeServerErrors?: number;
   mergeQueue?: boolean;
   noCommitsAhead?: boolean;
-  /** `.agents/closeout.yaml` for this scenario, instead of the default. */
   policy?: string | null;
   repositoryConfig?: null;
-  /** Appended to the scenario's saved settings. */
   config?: string;
   env?: EnvSource;
   publicUrl?: string;
@@ -631,17 +618,11 @@ export type Proof = {
   conversations?: OrchestratorOptions["conversations"];
   linearProject?: { id: string; name: string };
   delegatePayload?: Record<string, unknown>;
-  /** An error message to throw instead of running this Paws git call, or null to run it. */
   gitFault?: (args: string[], itemState: string | null) => string | null;
   agent(input: LaunchInput): FakeStep[];
   agentOptions?(input: LaunchInput): Partial<FakeScript>;
   linearTaskModes?: boolean;
-  /**
-   * Admission and the publication check as Paws wires them at startup, in place of the fake
-   * workspace admission and no publication check.
-   */
   startupGates?: (db: Db) => Required<Pick<OrchestratorOptions, "admission" | "publicationReady">>;
-  /** The commit policy each run starts with, as Paws resolves it from the store. */
   commitPolicyForItem?: (db: Db) => OrchestratorOptions["commitPolicyForItem"];
   run(context: ProofContext): Promise<void>;
 };
@@ -1122,7 +1103,6 @@ export async function runProof(name: string, proof: Proof, dir: string) {
       while (Date.now() < deadline) {
         if (await done()) return true;
         await deliverCiChange();
-        // The process's recurring scheduler tick, without its 30 second wait.
         await orchestrator.reconcileExecution();
         await jobs.tick();
         await outbox.tick();

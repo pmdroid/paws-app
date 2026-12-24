@@ -45,7 +45,6 @@ type FakeIssue = {
   description: unknown;
   labels: string[];
   status: Status;
-  /** Ids of the issues that block this one, and of those it blocks. */
   blockedBy: string[];
   blocks: string[];
   histories: {
@@ -58,10 +57,7 @@ type FakeIssue = {
 
 type JiraCall = { method: string; path: string; body?: unknown };
 
-/**
- * Jira Cloud in memory: the REST paths the plugin uses, answered from these maps. Every request
- * must go to the one site, with Basic auth and redirects refused.
- */
+/* Invariant: Jira Cloud in memory: the REST paths the plugin uses, answered from these maps. Every request must go to the one site, with Basic auth and redirects refused. */
 function fakeJira() {
   const issues = new Map<string, FakeIssue>();
   const users = new Map<string, Record<string, unknown>>();
@@ -96,7 +92,7 @@ function fakeJira() {
         ...issue,
       });
     },
-    /** The secret Jira signs deliveries to Paws with. */
+    /* Security: The secret Jira signs deliveries to Paws with. */
     secret(): string {
       const hook = [...webhooks.values()].find((entry) => entry.url === WEBHOOK_URL);
       if (typeof hook?.secret !== "string") throw new Error("No webhook is registered for Paws.");
@@ -235,7 +231,6 @@ function fakeJira() {
 
 type FakeJira = ReturnType<typeof fakeJira>;
 
-/** A delivery as Jira signs it: `X-Hub-Signature: sha256=<hex>` over the raw body. */
 function delivery(
   secret: string,
   payload: unknown,
@@ -343,7 +338,6 @@ function member(userId: string, email: string) {
   };
 }
 
-/** One Paws process with the Jira source over a fake Jira. */
 async function boot(jira: FakeJira, publicUrl: string | null = "https://paws.example.test") {
   const starts: IssueStartRequest[] = [];
   const { intake, host, deliverIssueUpdate } = await wireSourceHost(store.db, {
@@ -476,9 +470,7 @@ describe("the Jira source plugin", () => {
         },
       }),
     );
-    // Posting the session link twice edits the one comment.
     expect(jira.comments.size).toBe(1);
-    // Linking the pull request twice updates the one remote link.
     expect([...jira.remoteLinks.values()].map((link) => link.body.object)).toEqual([
       {
         url: "https://github.com/example/widgets/pull/1",
@@ -550,7 +542,6 @@ describe("the Jira source plugin", () => {
   test("the person who connected Jira is linked to its account", async () => {
     const jira = fakeJira();
     seedIssues(jira);
-    // The bot account hides its email, so only the link from connecting lets it start work.
     jira.users.set("bot-account", {
       accountId: "bot-account",
       accountType: "atlassian",
@@ -635,7 +626,6 @@ describe("the Jira source plugin", () => {
       verified: false,
       reason: "bad_signature",
     });
-    // Signed, but not a Jira payload: refused after the signature held.
     expect(await provider.webhook(delivery(jira.secret(), ["not", "an", "object"]))).toEqual({
       verified: false,
       reason: "bad_payload",
@@ -697,7 +687,6 @@ describe("the Jira source plugin", () => {
     const { intake, host, starts } = await boot(jira);
     await connect(host);
     expect(await intake.pollOnce(INSTANCE)).toBe(1);
-    // The same change by webhook is the same event.
     const again = await intake.handleWebhook(
       INSTANCE,
       delivery(jira.secret(), labelAdded({ id: "10001", key: "PAS-7" }, { changeId: 20001 }))
@@ -711,7 +700,6 @@ describe("the Jira source plugin", () => {
       jql: 'project in ("PAS") AND labels = "paws" AND updated >= "-61m" ORDER BY updated ASC',
       expand: "changelog",
     });
-    // The position is kept: the next poll has nothing new to read and doesn't search again.
     expect(await intake.pollOnce(INSTANCE)).toBe(0);
     expect(jira.calls.filter((call) => call.path === "/rest/api/3/search/jql")).toHaveLength(1);
   });
@@ -740,7 +728,6 @@ describe("the Jira source plugin", () => {
       ["change:20003", "issue_changed"],
       ["change:20004:closed", "issue_closed"],
     ]);
-    // A later close, still too fresh to read, doesn't mark the earlier change as a close.
     change("20005", 0, { field: "status", fromString: "Done", toString: "Done" });
     const again = await intake.provider(INSTANCE)!.poll(null);
     expect(again.events.some(({ event }) => event === "issue_closed")).toBe(false);
@@ -773,7 +760,6 @@ describe("the Jira source plugin", () => {
     await blockerHolds.check();
     expect(await blockers()).toEqual([["jira", "10002"]]);
 
-    // The blocker has no start label, so no webhook tells Paws that it closed.
     jira.issues.get("10002")!.status = STATUSES[3]!;
     await blockerHolds.check();
     expect(await blockers()).toEqual([]);
@@ -835,7 +821,6 @@ describe("the Jira source plugin", () => {
     expect(jira.webhooks.size).toBe(1);
     await host.disconnect("workspace", "jira");
     expect(jira.webhooks.size).toBe(0);
-    // Connecting again replaces a webhook an earlier install left at the same address.
     jira.webhooks.set("7", {
       name: "Paws",
       url: WEBHOOK_URL,

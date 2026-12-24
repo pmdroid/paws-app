@@ -18,7 +18,6 @@ export type EvidenceStorage = { root: string; objects?: EvidenceObjects | undefi
 
 type CheckLocation = { itemId: string; headCommit: string; checkId: string };
 
-/** Where a file of a work item lives: not under a check, but under its item. */
 export type WorkItemFileLocation = { workItemFile: string };
 
 type Location = CheckLocation | WorkItemFileLocation;

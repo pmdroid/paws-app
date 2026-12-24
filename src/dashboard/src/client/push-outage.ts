@@ -1,7 +1,6 @@
 import type { StatusPushOutage } from "../contract";
 import { esc, safeHref, utcClock } from "./format";
 
-/** One banner per repository GitHub refuses pushes from the Paws App for. */
 export function renderPushOutages(data: { pushOutages?: readonly StatusPushOutage[] }): string {
   return (data.pushOutages ?? []).map(banner).join("");
 }

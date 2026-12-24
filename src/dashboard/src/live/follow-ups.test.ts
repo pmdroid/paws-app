@@ -233,7 +233,6 @@ describe("follow-ups on the issue page", () => {
     expect(lines[2]).toContain('data-follow-up-item="W-1"');
     expect(lines[3]).toContain(">Dismissed<");
     expect(lines[3]).not.toContain("follow-up-start");
-    // The page of a follow-up kept in Paws names the work it came from.
     expect((await detail(db, "W-2")).filedFrom).toMatchObject({ identifier: "ENG-1" });
   });
 });

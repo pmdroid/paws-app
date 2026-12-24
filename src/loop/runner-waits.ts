@@ -41,13 +41,10 @@ import type { OrchestratorOptions } from "./orchestrator";
 import { PULL_REVIEW_POLL_MS } from "./pull-reviews";
 import { helperProfile } from "./task-classifier";
 
-/** The orchestrator state the runner and helper waits read. Nothing here is copied or cached. */
 export type RunnerWaitState = {
   readonly store: Db;
   readonly options: OrchestratorOptions;
-  /** The orchestrator's own Map of leased jobs by item id. */
   readonly leasedJobs: Map<string, Job>;
-  /** Reads the field at each call: shutdown reassigns it. */
   readonly shuttingDown: () => boolean;
   readonly now: () => number;
 };
@@ -111,8 +108,6 @@ export async function nextRunnerWait(
   if (!error) return null;
   const busy = error.runnerIds.length > 0;
   const previous = runnerCapacityWait(job.payload);
-  // A busy runner is waited for without limit. Only a wait with no runner offered runs out, and
-  // its clock starts when the runners stop being offered.
   const upgrade = error instanceof RunnerUpgradeWait;
   const kept =
     previous &&
@@ -202,7 +197,6 @@ export async function waitingForRunnerSlot(
   return true;
 }
 
-/** Where a runner-backed run stages the agent's input files; it is no checkout. */
 export function runnerWorkspace(state: RunnerWaitState, runId: string): string {
   const path = join(runDir(state.options.pawsRoot, runId), "workspace");
   mkdirSync(path, { recursive: true, mode: 0o700 });
@@ -229,7 +223,6 @@ export async function waitWithoutAwake(
   }
 }
 
-/** Records awake time up to this instant, under the item's category before the next wait. */
 export async function settleItemAwake(
   state: Pick<RunnerWaitState, "store" | "options">,
   itemId: string,

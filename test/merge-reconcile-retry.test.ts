@@ -151,7 +151,6 @@ async function delegate(failures: number) {
     },
   });
   await orchestrator.onLinearEvent(linearEvent());
-  // Intake's first reconcile, which records the item's specification.
   const [item] = await db.run((q) =>
     q.all(
       q.orm

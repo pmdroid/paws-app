@@ -142,7 +142,7 @@ export function* requestWorkspaceSessionSteps(
   return signedIn && requestedSession(signedIn);
 }
 
-/** The same lookup for a write in the same transaction: a sign-out waits until it commits. */
+/* Invariant: The same lookup for a write in the same transaction: a sign-out waits until it commits. */
 export function* holdWorkspaceSessionSteps(
   q: Q,
   request: Request,

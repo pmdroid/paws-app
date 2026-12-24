@@ -111,7 +111,6 @@ export async function handleWorkspaceGitHubIntegration(
       queued: true,
     };
   });
-  // Wake the job loop once the recovery job is committed.
   if (queued) emitJobReady(store);
   return response;
 }

@@ -110,12 +110,10 @@ export function* findOpenQuestionSteps(q: Q, sessionId: string): Steps<StoredQue
   return row === null ? null : mapQuestion(row);
 }
 
-/** Latest unanswered question on this Linear agent session. */
 export function findOpenQuestion(store: Db, sessionId: string): Promise<StoredQuestion | null> {
   return store.run((q) => findOpenQuestionSteps(q, sessionId));
 }
 
-/** The question this run still waits on for one kind, open or queued. */
 export function* findAskedQuestionSteps(
   q: Q,
   runId: string,

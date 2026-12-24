@@ -33,7 +33,6 @@ import {
 } from "../run-files";
 
 export const RUNNER_ARTIFACT_CHUNK_BYTES = 524288;
-/** An authorized upload Paws will not keep. The message is safe to show the runner. */
 export class RunnerArtifactRejectedError extends Error {
   constructor(message: string) {
     super(message);
@@ -346,7 +345,6 @@ export function createRunnerArtifactStore(options: {
         );
       } catch (error) {
         journalCaught(error, "runner-artifacts.fetch.get", null);
-        // The runner drops a rejected artifact and keeps the run; every other refusal stays fatal.
         if (error instanceof RunnerArtifactRejectedError)
           return Response.json(
             { error: error.message },

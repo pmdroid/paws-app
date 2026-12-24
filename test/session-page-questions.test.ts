@@ -32,7 +32,6 @@ import { sessionTimeline } from "./session-timeline";
 const NOW = 1_700_000_000_000;
 const principal = { workspaceId: "ws", userId: "user-2" };
 
-/** A workspace with two members, Sam and Pat. */
 async function workspace(db: Db, admins: readonly string[] = []) {
   await seed(
     db,
@@ -60,7 +59,6 @@ async function workspace(db: Db, admins: readonly string[] = []) {
     });
 }
 
-/** Work with no source: no Linear issue and no Linear session, only its Paws session. */
 async function pawsOnlyItem(db: Db, id: string, ownerUserId: string | null = null) {
   await insertQueuedItem(db, { id, title: "Sort widgets" });
   await seed(db, (q) =>

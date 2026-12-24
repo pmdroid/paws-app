@@ -48,7 +48,6 @@ export type AgentSessionSnapshot = {
   sealedAt: number | null;
 };
 
-/** Chunks of discarded snapshots deleted per transaction. */
 const PRUNE_BATCH = 256;
 
 function refused(): never {
@@ -59,10 +58,8 @@ export function createAgentSessions(options: {
   db: Db;
   work: RunnerWork;
   objects: RunFileObjects;
-  /** The 32-byte key from `loadAgentSessionKey`. */
   key: Buffer;
   now?: () => number;
-  /** A lower cap than `AGENT_SESSION_MAX_BYTES`, for tests. */
   maxBytes?: number;
 }) {
   const { db, work, objects } = options;
@@ -95,7 +92,6 @@ export function createAgentSessions(options: {
       prefix: agentSessionPrefix(row),
     };
   }
-  /** The writer's row for its own generation, created on first contact. */
   function* rowForSteps(q: Q, access: Access, generation: number): Steps<AgentSessionSnapshot> {
     const command = yield* authorizeSteps(q, access, generation);
     let row = yield* snapshotSteps(q, access.runId, generation);
@@ -134,7 +130,6 @@ export function createAgentSessions(options: {
   function receipt(row: AgentSessionSnapshot) {
     return { generation: row.generation, sizeBytes: row.sealedSize!, sha256: row.sha256! };
   }
-  /** The run's current runner, owned by the member who produced the snapshot. */
   function readable(access: Access & { generation: number }, generation: number) {
     return store.run(function* (q) {
       yield* authorizeSteps(q, access, access.generation);
@@ -150,13 +145,6 @@ export function createAgentSessions(options: {
     });
   }
 
-  /**
-   * Marks snapshots a move can no longer use as `discarded` in one transaction, then deletes the
-   * objects of every discarded snapshot outside it. A run keeps only its latest sealed snapshot,
-   * and loses that once the run is lost, replaced by another run, or its work item is completed,
-   * merged, cancelled or failed. Rows stay `discarded` so a generation is never written again.
-   * Concurrent calls share one pass and run it again afterwards.
-   */
   let pruning: Promise<void> | undefined;
   let pruneAgain = false;
   async function prunePass() {
@@ -198,7 +186,9 @@ export function createAgentSessions(options: {
           const row = yield* rowForSteps(q, access, chunk.generation);
           return { ...file(row), sizeBytes: row.sizeBytes, open: row.status === "uploading" };
         },
-        // A prune discarded the snapshot while the chunk was being written; nothing references it.
+        /* Invariant: A prune discarded the snapshot while the chunk was being written; nothing
+         * references it.
+         */
         async () => (await snapshot(access.runId, chunk.generation))?.status === "discarded",
       );
     },
@@ -234,17 +224,12 @@ export function createAgentSessions(options: {
         });
         return receipt((yield* snapshotSteps(q, access.runId, finish.generation))!);
       });
-      // The seal stands even if the prune fails; the coordinator's sweep retries it.
       await prune().catch((error: unknown) =>
         journalCaught(error, "agent-sessions.finish.prune", null),
       );
       return sealed;
     },
     prune,
-    /**
-     * Decrypted chunks of a sealed snapshot for the runner that holds the run's current grant
-     * (`access.generation`). Access is checked before the first chunk and again before each one.
-     */
     async read(
       access: Access & { generation: number },
       generation: number,

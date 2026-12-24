@@ -167,8 +167,6 @@ workdir=$(mktemp -d)
 trap 'rm -rf "$workdir"' EXIT
 
 if [ "$manager" = dnf ]; then
-  # The dnf repository sits under rpm/ beside the apt repository. dnf checks the repomd.xml signature and each
-  # package's signature against the key at gpgkey, which it imports on first use.
   fetch -o "$workdir/paws.asc" "$base/rpm/paws.asc"
   [ -s "$workdir/paws.asc" ] || die "Empty repository key"
   install -d -m 0755 /etc/yum.repos.d
@@ -203,8 +201,6 @@ if [ "$target" = control-plane ]; then
   exit 0
 fi
 
-# Docker access for agent jobs: a rootless Docker daemon that runs as the account agents run as. The package never
-# prompts; this script asks only on a terminal, when Docker Engine is installed and the daemon isn't set up.
 docker_engine=""
 if command -v dockerd >/dev/null 2>&1; then
   docker_engine=1

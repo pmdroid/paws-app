@@ -10,15 +10,10 @@ import {
   setQuestionChoice,
 } from "./question-answer";
 
-/** The draft key of a question form: one question's id, or the ids of a group of questions. */
 function formKey(form: HTMLFormElement): string | undefined {
   return form.dataset["questionAnswer"] ?? form.dataset["questionGroup"];
 }
 
-/**
- * Whether an issue page answer form has what it needs: in a group every question still open has
- * a choice or typed answer; alone, a choice or typed text.
- */
 function questionFormReady(form: HTMLFormElement): boolean {
   const sets = [
     ...form.querySelectorAll<HTMLFieldSetElement>("fieldset[data-question]:not([disabled])"),
@@ -32,7 +27,6 @@ function questionFormReady(form: HTMLFormElement): boolean {
   return sets.some(answeredSet) || text.trim() !== "";
 }
 
-/** Enables Reply and resume once the form has an answer, as the person picks and types. */
 function syncSend(form: HTMLFormElement): void {
   if (!form.classList.contains("issue-ask")) return;
   const key = formKey(form);
@@ -61,7 +55,6 @@ function setControls(form: HTMLFormElement, disabled: boolean): void {
     control.disabled = disabled;
 }
 
-/** Posts one answer through the authorized answer route; throws the server's reason on refusal. */
 async function postAnswer(questionId: string, answer: string): Promise<void> {
   const response = await fetch("/api/questions/answer", {
     method: "POST",
@@ -79,7 +72,6 @@ async function postAnswer(questionId: string, answer: string): Promise<void> {
   }
 }
 
-/** A picked choice and any typed context, as one answer. */
 function joined(...parts: string[]): string {
   return parts
     .map((part) => part.trim())
@@ -87,10 +79,7 @@ function joined(...parts: string[]): string {
     .join("\n\n");
 }
 
-/**
- * Several questions in one form: each open question's choice or typed answer, with the shared
- * context added, sent one by one. A sent answer stays locked, so a retry sends only the rest.
- */
+/* Why: Several questions in one form: each open question's choice or typed answer, with the shared context added, sent one by one. A sent answer stays locked, so a retry sends only the rest. */
 function submitQuestionGroup(form: HTMLFormElement, reload: () => Promise<void>): void {
   const key = form.dataset["questionGroup"]!;
   const status = form.querySelector("[role=status]");
@@ -158,7 +147,6 @@ function submitQuestionGroup(form: HTMLFormElement, reload: () => Promise<void>)
   })();
 }
 
-/** Clears a question answer draft and its matching field when Discard draft is pressed. */
 export function discardQuestionAnswerClick(event: MouseEvent): boolean {
   const target = event.target;
   if (!(target instanceof Element)) return false;

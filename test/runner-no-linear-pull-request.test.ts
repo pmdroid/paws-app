@@ -5,7 +5,6 @@ import { join } from "node:path";
 
 const CHILD_TIMEOUT_MS = 150_000;
 
-// Startup spies belong to a separate process, away from parallel test files.
 test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.getgid!() === 0)(
   "Paws with no Linear settings takes work with no issue to a pull request on the starter's runner",
   async () => {

@@ -126,15 +126,12 @@ test("Dismiss removes the note about a reply that was not sent", () => {
   expect(window.document.querySelector("[data-closed-question]")).toBeNull();
 });
 
-/**
- * A question id unique to this run of the test. The drafts, locks and messages in link-ask.ts are
- * module state that outlives a test, so a rerun with a fixed id would start locked.
- */
+/* Why: A question id unique to this run of the test. The drafts, locks and messages in link-ask.ts are module state that outlives a test, so a rerun with a fixed id would start locked. */
 function questionId(base: string): string {
   return `${base}-${crypto.randomUUID()}`;
 }
 
-/** Waits until the submit handler reloaded the page `count` times in total. */
+/* Invariant: Waits until the submit handler reloaded the page `count` times in total. */
 async function waitForReload(count = 1): Promise<void> {
   await waitFor(() => reloads >= count, { what: `reload ${count}` });
 }

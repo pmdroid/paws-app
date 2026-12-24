@@ -26,7 +26,7 @@ export async function handleWorkspaceAdministration(
     session: WorkspaceSession;
     origin: string;
     now: number;
-    /** Absent when Paws runs without Linear and people sign in with GitHub. */
+    /* Invariant: Absent when Paws runs without Linear and people sign in with GitHub. */
     memberships?: LinearMembershipReads;
     interruptItem?: (itemId: string) => Promise<void>;
     onMemberRevoked?: () => Promise<void>;
@@ -131,14 +131,12 @@ export async function handleWorkspaceAdministration(
           void Promise.resolve()
             .then(() => options.onMemberRevoked?.())
             .catch((error) => journalCaught(error, "administration.revoke.disconnect", null));
-        // The durable stop is already committed. Interrupt the attached execution as well.
         for (const itemId of stopped)
           void Promise.resolve()
             .then(() => options.interruptItem?.(itemId))
             .catch((error) => journalCaught(error, "administration.revoke.interruptItem", itemId));
         return Response.json({ ok: true }, { headers: { "cache-control": "no-store" } });
       }
-      // A member who joined by invite has no Linear account to check. The admin's choice stands.
       let verified;
       if (member.linearUserId !== null) {
         if (workspace.organizationId === null || options.memberships === undefined)
@@ -175,8 +173,7 @@ export async function handleWorkspaceAdministration(
       if (workspace === null) throw new Error("Workspace no longer exists.");
       for (const entry of body["repositories"]) {
         if (workspace.organizationId === null) {
-          // Without Linear every invited member works on every connected repository, so each
-          // repository belongs to the workspace's one team.
+          // Invariant: Without Linear every invited member works on every connected repository, so each repository belongs to the workspace's one team.
           if (
             !record(entry) ||
             Object.keys(entry).some((key) => key !== "repository" && key !== "teamId") ||

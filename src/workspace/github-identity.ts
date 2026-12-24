@@ -1,18 +1,13 @@
-/** The GitHub App's client metadata, used for the user authorization flows. */
 export type GitHubAppClient = { clientId: string; clientSecret: string };
 
 export type VerifiedGitHubUser = {
-  /** The token response, kept only by callers that store a member's user grant. */
   grant: Record<string, unknown>;
   id: number;
   login: string;
   name: string;
 };
 
-/**
- * Exchanges a GitHub App user authorization code and reads the human account it belongs to.
- * The token never leaves this function except inside `grant`, for the caller that keeps it.
- */
+/* Invariant: Exchanges a GitHub App user authorization code and reads the human account it belongs to. The token never leaves this function except inside `grant`, for the caller that keeps it. */
 export async function exchangeGitHubUser(input: {
   client: GitHubAppClient;
   code: string;
@@ -78,7 +73,7 @@ export async function exchangeGitHubUser(input: {
   return { grant, id: Number(user["id"]), login, name };
 }
 
-/** A GitHub user name: letters, digits and single hyphens, at most 39 characters. */
+/* Invariant: A GitHub user name: letters, digits and single hyphens, at most 39 characters. */
 export const GITHUB_LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/;
 
 export function githubNoreplyEmail(id: number, login: string): string {

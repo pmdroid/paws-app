@@ -14,7 +14,7 @@ const MICRO = 1_000_000;
 const VALID_KEY = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const PROVIDER_ID = /^[1-9][0-9]{0,18}$/;
 
-/** Trusted, tax-inclusive ceiling for this configured profile. Never take from repository YAML. */
+// Security: Never take this spending limit from repository YAML.
 export type HetznerAllocationQuote = {
   currency: "USD";
   location: string;
@@ -63,9 +63,8 @@ function approvedRate(input: Request) {
   return Number.isSafeInteger(total) && total <= quote.hourlyCeilingUsdMicros ? total : null;
 }
 
-/**
- * Reserve the fixed server + IPv4 price before the provider request. Duplicate calls never
- * authorize another create. An uncertain create holds the slot until reconciliation proves
+/* Invariant: Reserve the fixed server + IPv4 price before the provider request. Duplicate calls
+ * never authorize another create. An uncertain create holds the slot until reconciliation proves
  * exact cleanup. This avoids accidentally paying for multiple resources under a one-VM canary.
  */
 export async function reserveHetznerIssueVmAllocation(
@@ -130,7 +129,6 @@ function identityMatches(
   );
 }
 
-/** Persist the specific paid resources before first power-on or recover them during teardown. */
 export async function recordHetznerIssueVmAllocation(
   store: Db,
   input: Claim & { identity: HetznerAllocationIdentity },
@@ -162,7 +160,7 @@ export async function recordHetznerIssueVmAllocation(
   });
 }
 
-/** Issued by trusted provider reconciliation, never by a caller or a runner. */
+// Security: Issued by trusted provider reconciliation, never by a caller or a runner.
 export type HetznerAllocationCleanup =
   | ({ kind: "deleted" } & HetznerAllocationIdentity)
   | { kind: "not_allocated" };

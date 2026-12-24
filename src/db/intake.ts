@@ -67,7 +67,6 @@ export function* readDelegatedIntakeSteps(
   );
 }
 
-/** The items of a Linear delegation: those that came from a Linear issue. */
 export function* listDelegationItemsSteps(q: Q, delegationId: string): Steps<IntakeItemRow[]> {
   const { workItem } = q.t;
   return (yield* q.all(
@@ -119,10 +118,6 @@ export function* webhookIntakeItemSteps(q: Q, sessionId: string): Steps<IntakeIt
   };
 }
 
-/**
- * The provider-neutral issue reference of an item that came from a Linear issue, and the
- * Paws session of its Linear agent session when it has one.
- */
 function linearIssueRefColumns(item: {
   linearIssueId: string;
   linearIdentifier: string;
@@ -428,10 +423,6 @@ export function* readItemDelegationSteps(q: Q, itemId: string): Steps<ItemDelega
   );
 }
 
-/**
- * Whether an item came from Linear: it has a Linear issue or a Linear session. Null when there is
- * no such item.
- */
 export function* itemFromLinearSteps(q: Q, itemId: string): Steps<boolean | null> {
   const { workItem } = q.t;
   const row = yield* q.one(
@@ -456,7 +447,6 @@ export function* delegationWorkspaceIdSteps(q: Q, delegationId: string): Steps<s
       .limit(1),
   );
   if (row) return row.id;
-  // Work started in Paws has no Linear session; its start names its workspace.
   const { workStart } = q.t;
   const started = yield* q.one(
     q.orm

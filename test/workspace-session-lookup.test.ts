@@ -25,7 +25,6 @@ import { waitFor } from "./wait-for";
 
 const HOUR = 60 * 60_000;
 
-/** Two web processes on one database, with an admin and a member signed in. */
 async function twoWebs() {
   const database = await pgliteServer();
   const other = await openPawsStore({ url: database.url, pgliteDir: "" });

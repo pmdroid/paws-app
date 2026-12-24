@@ -1,11 +1,3 @@
-/**
- * Repository-relative path patterns from Closeout draft 0.1 §5.3.
- *
- * A pattern that ends with `/` is a prefix. Any other pattern is a glob:
- * `*` and `?` match inside one segment, and a segment that is `**` matches
- * across segments.
- */
-
 export function anyPathMatches(
   patterns: readonly string[],
   paths: readonly string[],

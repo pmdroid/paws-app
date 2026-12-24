@@ -2,8 +2,6 @@ import type { Page } from "@playwright/test";
 import { fullStatusFixture } from "../../src/dashboard/test/fixtures";
 import { showIssueView, statusApi, type Screen } from "./screen";
 
-// The issue page's frame (header crumb and view button, intro, stage strip, rail, footer) on a
-// running item and a merged one, in Simple, Detailed and the full transcript mode.
 const full = fullStatusFixture();
 for (const run of full.runs) if (run.id === "r-102") run.runner = "runner-02";
 const api = statusApi(full);

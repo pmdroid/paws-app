@@ -66,7 +66,7 @@ async function check(provider: Host["provider"], agent: Agent, key: string) {
       return json({ error: `${name} API key is invalid.` }, 400);
     }
   } catch {
-    // A provider error can contain the supplied key. Never forward or journal it.
+    // Invariant: A provider error can contain the supplied key. Never forward or journal it.
     return json({ error: `${name} API key was not checked. Try again.` }, 503);
   }
   return json({ error: `${name} API key checks are unavailable.` }, 503);

@@ -154,7 +154,6 @@ function usageUpdated(account: CentralAccount): string {
   return `<span class="ds-hint"${checked}>${esc(freshness)}</span>`;
 }
 
-/** One field with its button beside it. `first` takes the focus when the row opens. */
 function secretForm(
   field: { id: string; name: string; placeholder: string; save: string; first: boolean },
   attribute: string,

@@ -5,7 +5,6 @@ import { type Db, type Q, type Steps } from "./db";
 import { accrueAwakeSteps } from "./items";
 import { usagePause as usagePauseTable } from "./schema-pg";
 
-/** A run waiting for its agent's usage limit to reset. */
 export type UsagePause = typeof usagePauseTable.$inferSelect;
 
 export async function startUsagePause(
@@ -116,12 +115,11 @@ export function* resumeUsagePauseNowSteps(q: Q, runId: string, now: number): Ste
   return true;
 }
 
-/** Resume now: end the wait and lift the agent's cooldown so placement can try it again. */
+// Why: Resume now: end the wait and lift the agent's cooldown so placement can try it again.
 export async function resumeUsagePauseNow(store: Db, runId: string, now: number): Promise<boolean> {
   return store.transaction((q) => resumeUsagePauseNowSteps(q, runId, now));
 }
 
-/** A pause lives in the process that waits for it; a restart starts from no waits. */
 export function* clearUsagePausesSteps(q: Q): Steps<void> {
   yield* q.exec(q.orm.delete(q.t.usagePause));
 }

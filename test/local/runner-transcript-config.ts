@@ -81,7 +81,6 @@ export async function probeRunnerTranscriptStorage(root: string, observe: Observ
     assert.equal(statSync(file).mode & 0o777, 0o600);
   for (const directory of [home, join(home, "secrets")])
     assert.equal(statSync(directory).mode & 0o777, 0o700);
-  // Agent session snapshots use the same bucket.
   assert.equal(loadRunnerTranscriptS3(home)?.bucket, "fixture-transcripts");
   assert.equal(loadRunnerTranscriptS3(join(root, "unconfigured")), null);
   configureRunnerTranscriptStorage(home, JSON.stringify(config));

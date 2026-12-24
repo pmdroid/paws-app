@@ -22,7 +22,6 @@ export function* workspaceKeyAccountsSteps(q: Q, workspaceId: string) {
   );
 }
 
-/** Serialize first writes as well as replacements. No provider requests under this lock. */
 export function* editWorkspaceKeySteps(
   q: Q,
   input: {

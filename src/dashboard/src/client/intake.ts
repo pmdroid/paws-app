@@ -2,7 +2,6 @@ import { linearBudgetIsLow } from "../../../core";
 import type { StatusIntakeEntry, StatusLinearBudget, StatusLinearWebhook } from "../contract";
 import { esc, utcClock } from "./format";
 
-/** An active rate-limit hold and whether the request budget is low, on Overview and Performance. */
 export function linearBudgetAlerts(
   budget: StatusLinearBudget | null | undefined,
   now: number,

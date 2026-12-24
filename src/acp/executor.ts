@@ -9,12 +9,6 @@ import {
 import { runAgent } from "./run";
 import type { ExecuteItemOptions, ExecuteItemResult } from "./types";
 
-/**
- * Prepare the bare mirror and the item worktree, then run the implementer
- * (or a reviewer, when `role` is set) inside that worktree. A runner-backed
- * item gets its candidate ref in the mirror instead of a worktree.
- * Push, pull requests, and merge stay in the GitHub module.
- */
 export async function executeItem({
   storedCandidate,
   ...options

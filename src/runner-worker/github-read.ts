@@ -7,7 +7,6 @@ import type { GitHubReadFailure } from "../runner-protocol";
 
 export type GitHubReadSource = (sequence: number) => { token: string; expiresAt: number } | null;
 
-/** Why the runner could not hand the worker a token, and where each reason is reported once. */
 export type GitHubReadFailures = {
   read(): readonly GitHubReadFailure[];
   report(reason: GitHubReadFailure): void;
@@ -16,7 +15,6 @@ export type GitHubReadFailures = {
 export type GitHubReadConfig = {
   directory: string;
   tokens(): readonly string[];
-  /** Resolves true once a token is in gh's config, or false when `ms` pass without one. */
   delivered(ms: number, signal?: AbortSignal): Promise<boolean>;
   close(): void;
 };

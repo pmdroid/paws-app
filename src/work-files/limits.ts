@@ -1,13 +1,9 @@
 import { sniffMedia } from "../evidence";
 
-/** The evidence sniffer reads this many bytes. */
 const SNIFF_BYTES = 64;
 
-/** One file, whether a person attached it or the work produced it. */
 export const WORK_FILE_MAX_BYTES = 10 * 1024 * 1024;
-/** The files a person attaches to one work item, together. The agent's own input limit is 20 MiB. */
 export const WORK_FILE_INPUT_LIMITS = { files: 10, bytes: 15 * 1024 * 1024 };
-/** The files the work of one item may produce. */
 export const WORK_FILE_OUTPUT_LIMIT = 50;
 
 export type WorkFileRefusal = {
@@ -31,7 +27,6 @@ const TEXT_TYPES: Record<string, string> = {
   ".json": "application/json",
 };
 
-/** The only types Paws stores a work item file as, each with the extension it downloads with. */
 const STORED_TYPES: Record<string, { extension: string; matches: readonly string[] }> = {
   "text/plain": { extension: ".txt", matches: [".txt"] },
   "text/markdown": { extension: ".md", matches: [".md", ".markdown"] },
@@ -49,10 +44,6 @@ const STORED_TYPES: Record<string, { extension: string; matches: readonly string
 export const WORK_FILE_TYPES_TEXT =
   "Pictures (PNG, JPEG, GIF, WebP), MP4 and WebM videos, PDF, and UTF-8 text such as Markdown, CSV and JSON";
 
-/**
- * Whether a character may be in a name: no path separators, no controls, which break a one-line
- * listing, and no line or direction marks, which can hide a name's real extension.
- */
 function nameCharacter(character: string): boolean {
   const code = character.codePointAt(0)!;
   if (character === "/" || character === "\\" || code < 0x20) return false;
@@ -61,7 +52,6 @@ function nameCharacter(character: string): boolean {
   return !(code >= 0x202a && code <= 0x202e) && !(code >= 0x2066 && code <= 0x2069);
 }
 
-/** The name as given when Paws may store and offer a file under it, else null. Nothing is cleaned. */
 export function workFileName(name: string): string | null {
   const characters = [...name];
   if (characters.length === 0 || characters.length > 255) return null;
@@ -100,11 +90,7 @@ function isText(bytes: Uint8Array): boolean {
   }
 }
 
-/**
- * The type Paws stores a file as, read from its bytes and never from what the sender claimed.
- * Magic bytes win over the name; text must be UTF-8 with no NUL, and its name only says which kind
- * of text. Archives, and so Word and Excel files, are refused, as is anything else.
- */
+/* Invariant: The type Paws stores a file as, read from its bytes and never from what the sender claimed. Magic bytes win over the name; text must be UTF-8 with no NUL, and its name only says which kind of text. Archives, and so Word and Excel files, are refused, as is anything else. */
 export function workFileType(
   filename: string,
   bytes: Uint8Array,
@@ -126,16 +112,12 @@ export function workFileType(
   return { ok: true, mediaType: TEXT_TYPES[extensionOf(filename)] ?? "text/plain" };
 }
 
-/**
- * The name a file downloads under: its own when its extension matches its type, else with the
- * type's extension added, so a picture named `page.html` saves as `page.html.png`.
- */
+/* Why: The name a file downloads under: its own when its extension matches its type, else with the type's extension added, so a picture named `page.html` saves as `page.html.png`. */
 export function workFileDownloadName(filename: string, mediaType: string): string {
   const type = STORED_TYPES[mediaType] ?? STORED_TYPES["text/plain"]!;
   return type.matches.includes(extensionOf(filename)) ? filename : `${filename}${type.extension}`;
 }
 
-/** The type a stored file is served as. Text of every kind is served as plain text. */
 export function workFileServedType(mediaType: string): string {
   return mediaType.startsWith("text/") ||
     mediaType === "application/json" ||
@@ -148,7 +130,6 @@ export function isWorkFileText(mediaType: string): boolean {
   return mediaType in STORED_TYPES && workFileServedType(mediaType) === "text/plain; charset=utf-8";
 }
 
-/** Whether one file may be stored, and under which name and type. */
 export function checkWorkFile(
   name: string,
   bytes: Uint8Array,

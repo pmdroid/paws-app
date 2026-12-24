@@ -34,7 +34,6 @@ export default {
       state: await proof.itemState(),
     });
 
-    // A synthetic intake from another issue source: its own issue reference and no Linear ids.
     await proof.store.transaction(function* (q) {
       yield* q.exec(
         q.orm.insert(q.t.workItem).values({

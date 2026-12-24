@@ -24,10 +24,6 @@ const { privateKey } = generateKeyPairSync("rsa", {
 });
 const PRIVATE_KEY = privateKey;
 
-/**
- * Host-level composition. `src/github` does not import `src/closeout`; the lane rebases, Closeout
- * evaluates the rebased head, and only then is that exact head squashed.
- */
 describe("the merge lane runs Closeout on a rebased head before it merges", () => {
   test("native Closeout accepts the rebased head and the squash carries it", async () => {
     const repo = await oneClone();

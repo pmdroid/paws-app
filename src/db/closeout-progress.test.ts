@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, onTestFinished, test } from "bun:test";
 import {
   acceptedCloseoutReviewsSteps,
   closeoutHeadsStartedSteps,
@@ -10,7 +10,8 @@ import { insertQueuedItem, markCloseoutAccepted, getWorkItem, recordCarriedAccep
 import { tempStore } from "../../test/pglite";
 
 test("each head of an item is ordered by when Closeout first evaluated it", async () => {
-  const db = (await tempStore()).db;
+  const { db, close } = await tempStore();
+  onTestFinished(close);
   await insertQueuedItem(db, { id: "eng-1", now: 1, sessionKey: "s-1" });
   await insertQueuedItem(db, { id: "eng-2", now: 1, sessionKey: "s-2" });
   const identity = (head: string, policyDigest = "p") => ({
@@ -64,7 +65,6 @@ for (const decision of ["exhausted", "blocked"] as const) {
     expect((await getWorkItem(db, "item"))?.acceptedHead).toBe(
       decision === "exhausted" ? null : "s",
     );
-    // Either way the older acceptance is not resurrected by the newer identity's row.
     expect(await db.run((q) => acceptedCloseoutReviewsSteps(q, "item", "s"))).toBeNull();
     await close();
   });

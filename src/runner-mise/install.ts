@@ -14,26 +14,18 @@ import { delimiter, isAbsolute, join } from "node:path";
 
 import { LockWaitTimeoutError, withFileLock } from "./lock";
 
-/** The mise binary the runner package ships. */
-/**
- * The runner package's own executables: its Bun, mise, and the provider launchers. Paws starts
- * them by absolute path. Tasks never get this folder on `PATH`, so a repo's Bun comes from mise.
+/* Why: The runner package's own executables: its Bun, mise, and the provider launchers. Paws
+ * starts them by absolute path. Tasks never get this folder on `PATH`, so a repo's Bun comes from
+ * mise.
  */
 export const RUNNER_BIN_DIR = "/opt/paws-runner/bin";
 export const RUNNER_MISE_PATH = `${RUNNER_BIN_DIR}/mise`;
-/**
- * Tools the runner package ships for the agent itself, such as `gh` for its read-only GitHub
- * token. It points at the current release's `agent-bin` and goes last on the agent's `PATH`.
- */
 export const AGENT_BIN_DIR = "/opt/paws-runner/agent-bin";
 
-/** Longest a task's runtime install may run, and longest it waits for another task's lock. */
 export const RUNTIME_INSTALL_TIMEOUT_MS = 10 * 60_000;
 
-/** One runtime to install, such as `{ tool: "node", version: "22" }`. */
 export type InstallRuntime = { tool: string; version: string };
 
-/** Where mise keeps installs and downloads, shared by every task on the runner. */
 export function runnerMiseDirectories(home: string): { dataDir: string; cacheDir: string } {
   return {
     dataDir: join(home, ".local", "share", "mise"),
@@ -46,14 +38,12 @@ export type RuntimeInstallResult =
       ok: true;
       durationMs: number;
       installed: InstallRuntime[];
-      /** Each installed runtime's pinned bin folders, in `runtimes` order, from `mise bin-paths`. */
       binPaths: string[];
     }
   | {
       ok: false;
       durationMs: number;
       runtime: InstallRuntime;
-      /** The step that failed: waiting for the lock, `mise install`, or a path lookup. */
       stage: RuntimeInstallStage;
       message: string;
     };
@@ -62,29 +52,15 @@ type RuntimeInstallStage = "lock" | "install" | "bin-paths" | "where";
 
 export interface InstallRuntimesOptions {
   runtimes: readonly InstallRuntime[];
-  /** The agent's home. Installs go under `<home>/.local/share/mise`. */
   home: string;
   mise?: string;
   timeoutMs?: number;
   signal?: AbortSignal;
-  /** A line for the journal and the issue page, such as the wait for another task's install. */
   notice?: (text: string) => void;
 }
 
 const OUTPUT_TAIL = 4_096;
 
-/**
- * Install `runtimes` with the runner's mise before the agent starts.
- *
- * mise reads no repository or global config: it runs in a scratch directory with a scratch
- * `MISE_CONFIG_DIR`, no trusted config paths, and a ceiling at that directory. A `flock` on
- * the data dir serializes installs across tasks, and mise skips versions it already has, so a
- * version is installed once per runner and reused. Each runtime is its own `mise install` so a
- * failure names the runtime and the step that broke. After each install, `mise bin-paths` gives
- * the version's bin folders, which go in `binPaths` so tasks run pinned binaries instead of shims.
- * Only a mise without `bin-paths` falls back to `<mise where>/bin`, and only when it exists.
- * Verified folders are kept per exact pin, so a warm run whose folders still exist runs no mise.
- */
 export async function installRuntimes(
   options: InstallRuntimesOptions,
 ): Promise<RuntimeInstallResult> {
@@ -180,14 +156,10 @@ async function installLocked(
       );
     for (const runtime of options.runtimes) {
       options.signal?.throwIfAborted();
-      // The exact pin was installed and looked up before and its folders are still there, so mise
-      // would only reuse it. A changed pin is a different key and goes through mise again, and a
-      // prefix such as `22` or `latest` always does, since it may now resolve to a newer release.
       const cached = exactPin(runtime.version) ? cache.get(label(runtime)) : undefined;
       if (cached && verifiedBinPaths(cached) === null) {
         installed.push(runtime);
         binPaths.push(...cached);
-        // A later `npm:`, `cargo:` or `pipx:` install finds the node, rust or python listed before it.
         env.PATH = [...binPaths, base].join(delimiter);
         continue;
       }
@@ -199,7 +171,6 @@ async function installLocked(
           "install",
           `Paws could not install the runtime ${label(runtime)}: ${outcome.detail}`,
         );
-      // `mise bin-paths` is authoritative: a github: or aqua: tool's binaries need not sit in `bin`.
       const reported = await mise(["bin-paths", label(runtime)]);
       if (reported.kind === "timeout") return stopped(runtime, "bin-paths");
       let found: string[];
@@ -211,7 +182,6 @@ async function installLocked(
         const problem = verifiedBinPaths(found);
         if (problem !== null) return lost(runtime, "bin-paths", `mise bin-paths ${problem}.`);
       } else if (UNSUPPORTED_COMMAND.test(reported.output)) {
-        // A mise without `bin-paths`: use `<mise where>/bin`, but only when that folder exists.
         const where = await mise(["where", label(runtime)]);
         if (where.kind === "timeout") return stopped(runtime, "where");
         if (where.kind === "failed") return lost(runtime, "where", where.detail);
@@ -237,17 +207,10 @@ async function installLocked(
   }
 }
 
-/** What clap and mise print for a subcommand this mise does not have. */
 const UNSUPPORTED_COMMAND = /unrecognized subcommand|unknown command/i;
 
-/** Verified bin folders per exact `tool@version`, kept beside the installs they point into. */
 const BIN_PATHS_CACHE = ".paws-bin-paths.json";
 
-/**
- * Whether `version` names one release, such as `26.9.0` or `rust-v0.2.2`, rather than a prefix
- * or alias like `22`, `3.12` or `latest` that mise resolves to the newest match. Only exact pins
- * are cached; anything else misses the cache and costs one extra lookup.
- */
 function exactPin(version: string): boolean {
   return /\d+\.\d+\.\d+/.test(version);
 }
@@ -256,10 +219,6 @@ function usablePath(path: string): boolean {
   return isAbsolute(path) && !path.includes("\n") && !path.includes(delimiter);
 }
 
-/**
- * Why `paths` can't go on a task's `PATH`, or null when every path is absolute and free of the
- * delimiter and at least one is an existing folder. A tool may list a folder it fills later.
- */
 function verifiedBinPaths(paths: readonly string[]): string | null {
   if (!paths.length) return "printed no path";
   if (!paths.every(usablePath)) return "printed an unusable path";
@@ -391,11 +350,9 @@ function duration(ms: number): string {
   return `${ms} ms`;
 }
 
-/**
- * `path` with `binPaths` in front, so a runtime the task asked for wins over the system one.
+/* Why: `path` with `binPaths` in front, so a runtime the task asked for wins over the system one.
  * With no bin paths, `path` comes back unchanged.
  */
-/** `path` without the runner's own bin folder, for the agent and Closeout checks. */
 export function withoutRunnerBin(path: string | undefined, bin: string = RUNNER_BIN_DIR): string {
   return (path ?? "")
     .split(delimiter)
@@ -403,10 +360,6 @@ export function withoutRunnerBin(path: string | undefined, bin: string = RUNNER_
     .join(delimiter);
 }
 
-/**
- * `path` with the runner's agent tools folder last, after the runtime bin folders and the system
- * ones, so a `gh` the repository pins through mise (or one the host installed) wins.
- */
 export function withAgentBin(path: string | undefined, bin: string = AGENT_BIN_DIR): string {
   return [
     ...(path ?? "")

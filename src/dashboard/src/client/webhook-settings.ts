@@ -34,7 +34,6 @@ type View = {
   setup?: WebhookSetupInvite | null;
 };
 type Action = "test" | "enable" | "disable" | "rotate" | "remove";
-/** `id` names the subscription the message is about. */
 type Feedback = { text: string; failed?: boolean; id?: string };
 
 const EVENT_LABELS: ReadonlyMap<string, string> = new Map([
@@ -238,7 +237,7 @@ export function createWebhookSettings() {
       root,
       `<div>${setup}${settingsSection("Subscriptions")}${subscriptionsMarkup()}</div>`,
     );
-    // The token is set on the field and never written into the markup.
+    // Invariant: The token is set on the field and never written into the markup.
     const field = root.querySelector<HTMLInputElement>("#webhook-setup-token");
     if (setupReveal && field) field.value = setupReveal.token;
   };

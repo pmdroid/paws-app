@@ -49,7 +49,6 @@ function limited(runnerId: string, resetsAt: number | null) {
   );
 }
 
-/** A fake runner fleet and clock: `place` decides where each attempt runs. */
 function fleet(place: (limit: UsageLimit | undefined, now: number) => string | UsageLimitPause) {
   const clock = { now: RESET - 3 * 3_600_000 };
   const calls: { runnerId: string; excluded: string[]; prompt: string; at: number }[] = [];
@@ -79,7 +78,6 @@ function fleet(place: (limit: UsageLimit | undefined, now: number) => string | U
   return { clock, calls, pauses, outcomes, attempt, wait };
 }
 
-/** One runner whose account is cooled down until the limit's resume time. */
 function oneRunner(limit: UsageLimit | undefined, now: number) {
   if (limit && limit.resumeAt > now)
     return new UsageLimitPause("claude", limit.resumeAt, limit.resetsAt, limit.runnerId);

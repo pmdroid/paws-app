@@ -12,7 +12,6 @@ export function startHost(input: {
   signal: AbortSignal;
   clock?: Clock;
   pollMs?: number;
-  /** Stops a live agent whose run ended at the time limit. */
   stopAgent?: (itemId: string) => void;
   sleeper?: (ms: number, signal?: AbortSignal) => Promise<void>;
 }): { stop: () => void; supervisor: HostSupervisor } {

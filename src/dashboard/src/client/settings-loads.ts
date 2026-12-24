@@ -9,7 +9,6 @@ export function loadWhenShown(page: SettingsPage, load: () => void): void {
   loads.set(page, [...(loads.get(page) ?? []), load]);
 }
 
-/** Calls `visit` each time a reader opens or leaves the page, for parts that outlive the visit. */
 export function onSettingsVisit(page: SettingsPage, visit: (shown: boolean) => void): void {
   visits.set(page, [...(visits.get(page) ?? []), visit]);
   if (page === shown) visit(true);

@@ -12,10 +12,6 @@ import { esc } from "./format";
 import type { IssueVmSetupView, IssueVmStep } from "./issue-vm-setup";
 import { stateName } from "./state-times";
 
-/**
- * The `section-toggle` key that keeps the time and cost meter open or closed across refreshes.
- * Each view keeps its own choice: Simple starts closed, Detailed starts open.
- */
 export const timeCostToggleKey = (itemId: string, view: "simple" | "detailed") =>
   `time-cost:${view}:${itemId}`;
 
@@ -24,7 +20,7 @@ const HOUR_MS = 3_600_000;
 
 const pad = (value: number) => String(value).padStart(2, "0");
 
-/** "42s", "4m 12s" or "2h 05m"; a stay under a second never reads as zero. */
+/* Invariant: "42s", "4m 12s" or "2h 05m"; a stay under a second never reads as zero. */
 export function meterDuration(ms: number): string {
   if (ms > 0 && ms < 1000) return "<1s";
   const seconds = Math.max(0, Math.floor(ms / 1000));
@@ -34,10 +30,7 @@ export function meterDuration(ms: number): string {
   return `${Math.floor(minutes / 60)}h ${pad(minutes % 60)}m`;
 }
 
-/**
- * Micros as money. `precise` keeps sub-cent VM amounts readable: four decimals unless the
- * amount is whole cents.
- */
+/* Invariant: Micros as money. `precise` keeps sub-cent VM amounts readable: four decimals unless the amount is whole cents. */
 function money(micros: number, currency: string, precise = false): string {
   const digits = precise && micros % 10_000 !== 0 ? 4 : 2;
   return new Intl.NumberFormat("en-US", {
@@ -49,7 +42,7 @@ function money(micros: number, currency: string, precise = false): string {
   }).format(micros / MICRO);
 }
 
-/** Amounts per currency, never added across currencies. */
+/* Invariant: Amounts per currency, never added across currencies. */
 function amountsLabel(amounts: readonly StatusAmount[], precise = false): string {
   return amounts.map(({ currency, micros }) => money(micros, currency, precise)).join(" and ");
 }
@@ -113,17 +106,14 @@ function summaryMetrics(totals: StatusTimeCostTotals): string {
   ].join("");
 }
 
-/** One table row: the seven cells of the mock's grid. */
 interface MeterRow {
   name: string;
-  /** Muted words after the name, such as how often the state was entered. */
   note: string;
   ms: number;
   vmMs: number;
   agent: string;
   vm: string;
   turns: number;
-  /** Nobody worked during it: the bar is drawn in the wait colour. */
   wait: boolean;
 }
 
@@ -172,11 +162,7 @@ const VM_ROWS: readonly VmRowName[] = [
   "Agent startup",
 ];
 
-/**
- * Which meter row a recorded setup step's time belongs to. A step's time runs from it to the
- * next recorded step, so a finished "Runner online" step is the wait for the scheduler, while a
- * current one is still the runner connecting.
- */
+/* Why: Which meter row a recorded setup step's time belongs to. A step's time runs from it to the next recorded step, so a finished "Runner online" step is the wait for the scheduler, while a current one is still the runner connecting. */
 function vmRowOf(step: IssueVmStep, phase: StatusIssueVm["phase"] | null): VmRowName | null {
   switch (step.id) {
     case "waiting":
@@ -203,7 +189,6 @@ function vmRowOf(step: IssueVmStep, phase: StatusIssueVm["phase"] | null): VmRow
   }
 }
 
-/** The rate the meter can price a setup row at: only when Paws priced the VM at one rate. */
 function oneRate(vm: StatusVmUsage): StatusVmRate | null {
   return vm.rates?.length === 1 ? vm.rates[0]! : null;
 }
@@ -222,7 +207,7 @@ function vmSetupRows(
   const rate = oneRate(vm);
   return VM_ROWS.map((name): MeterRow => {
     const ms = time.get(name) ?? 0;
-    // Before the VM exists there is no VM runtime to charge.
+    // Invariant: Before the VM exists there is no VM runtime to charge.
     const vmMs = name === "Waiting for VM" || name === "Provisioning" ? 0 : ms;
     return {
       name,
@@ -256,7 +241,6 @@ function rateLabel(rates: readonly StatusVmRate[]): string {
     .join(" or ");
 }
 
-/** What the figures are: how VM cost is priced and what Total cost leaves out. */
 function billNote(model: StatusTimeCost, totals: StatusTimeCostTotals): string {
   const { vm, agent, runner } = totals;
   const rates = vm.rates ?? [];
@@ -292,7 +276,6 @@ function billNote(model: StatusTimeCost, totals: StatusTimeCostTotals): string {
   return parts.join(" ");
 }
 
-/** What the table covers, when that is not simply this issue's one session. */
 function caption(model: StatusTimeCost, omitted: number, setup: boolean): string {
   const earlier = model.items.filter((entry) => entry.role === "earlier").length;
   const siblings = model.items.filter((entry) => entry.role === "sibling");
@@ -312,12 +295,7 @@ function caption(model: StatusTimeCost, omitted: number, setup: boolean): string
   return parts.join(" ");
 }
 
-/**
- * The issue page's time and cost meter from the server's read model: six figures in a
- * disclosure's summary and, opened, the time, VM time, costs and turns of each state, or of
- * each issue VM setup step while the VM is still being set up. Simple starts closed and
- * Detailed open. Empty without a model, so the page falls back to its older cost line.
- */
+/* Why: The issue page's time and cost meter from the server's read model: six figures in a disclosure's summary and, opened, the time, VM time, costs and turns of each state, or of each issue VM setup step while the VM is still being set up. Simple starts closed and Detailed open. Empty without a model, so the page falls back to its older cost line. */
 export function issueTimeCost(
   model: StatusTimeCost | undefined,
   options: {

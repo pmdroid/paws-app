@@ -8,7 +8,6 @@ import type {
   VerdictDecision,
 } from "../contract";
 
-/** An issue's runs and the evidence they published. */
 export type RunEvidenceSource = {
   runs: readonly StatusRun[];
   evidence?: readonly StatusEvidence[];
@@ -20,7 +19,6 @@ import { routeHref } from "./route";
 import { compactAge } from "./state-times";
 import { filterField, filterTab, gridRow, statusGlyph, toolbar } from "./ui/design-markup";
 
-/** What the browser learned from the loaded file. The store keeps neither. */
 export interface MediaInfo {
   durationMs?: number;
   width?: number;
@@ -62,7 +60,6 @@ export function filterEvidence(
   return filter === "all" ? [...list] : list.filter((entry) => entry.kind === filter);
 }
 
-/** `GET /api/evidence/<id>` on the engine that served the page. */
 export function evidenceFileUrl(id: string, engineUrl: string | null): string {
   const path = `/api/evidence/${encodeURIComponent(id)}`;
   const engine = parseEngineUrl(engineUrl ?? "");
@@ -73,7 +70,6 @@ export function evidencePageHref(id: string): string {
   return routeHref({ view: "evidence", id });
 }
 
-/** The issue page, opened on the check that published the evidence. */
 export function closeoutOutputHref(evidence: StatusEvidence): string {
   return `${routeHref({ view: "issues", id: evidence.itemId })}${checkHash(evidence.attempt, evidence.checkId)}`;
 }
@@ -100,7 +96,6 @@ export function timeLabel(ms: number): string {
     : `${minutes}:${seconds}`;
 }
 
-/** Duration of a video or dimensions of an image, once the browser has read it. */
 export function measureLabel(kind: EvidenceKind, info: MediaInfo | undefined): string {
   if (kind === "video") return info?.durationMs !== undefined ? timeLabel(info.durationMs) : "";
   return info?.width && info.height ? `${info.width}×${info.height}` : "";
@@ -110,13 +105,12 @@ export function kindLabel(kind: EvidenceKind): string {
   return kind === "video" ? "Video" : "Image";
 }
 
-/** "Video 0:42", or just "Video" until the browser has read the file. */
+/* Invariant: "Video 0:42", or just "Video" until the browser has read the file. */
 export function mediaSummary(kind: EvidenceKind, info: MediaInfo | undefined): string {
   const measure = measureLabel(kind, info);
   return measure ? `${kindLabel(kind)} ${measure}` : kindLabel(kind);
 }
 
-/** The media element of a thumbnail. Images carry their display name as alt text. */
 export function thumbnailMedia(evidence: StatusEvidence, engineUrl: string | null): string {
   const src = esc(evidenceFileUrl(evidence.id, engineUrl));
   const fit = "block h-full w-full object-cover";
@@ -125,7 +119,6 @@ export function thumbnailMedia(evidence: StatusEvidence, engineUrl: string | nul
   return `<video src="${src}#t=0.1" preload="metadata" muted playsinline tabindex="-1" aria-hidden="true" class="${fit}" data-evidence-media="${esc(evidence.id)}"></video>`;
 }
 
-/** The run page placeholder. A run without evidence has no Evidence section at all. */
 export function evidenceSlot(data: RunEvidenceSource, runId: string): string {
   return runEvidence(data, runId).length
     ? `<div id="evidence-gallery" data-run="${esc(runId)}"></div>`
@@ -259,9 +252,7 @@ function relatedFile(
   return `<li><a class="evidence-thumb" data-issue-link href="${esc(evidencePageHref(entry.id))}" aria-label="${esc(`${kindLabel(entry.kind)} ${entry.displayName}`)}">${thumbnailMedia(entry, engineUrl)}</a><span class="evidence-caption" title="${esc(entry.displayName)}">${esc(entry.displayName)}</span><span class="evidence-meta" data-evidence-measure="${esc(entry.id)}" data-evidence-kind="${entry.kind}">${esc(mediaSummary(entry.kind, info.get(entry.id)))}</span></li>`;
 }
 
-/**
- * Missing and forbidden look the same, so the page names no issue, repository or file.
- */
+// Why: Missing and forbidden look the same, so the page names no issue, repository or file.
 export function noEvidenceAccess(): string {
   return pageNotice(
     "You don't have access to this evidence",
@@ -270,7 +261,6 @@ export function noEvidenceAccess(): string {
   );
 }
 
-/** A page that has nothing to show: what happened, what to do, and where to go. */
 export function pageNotice(title: string, detail: string, actions: string): string {
   return `<section class="page-notice"><h1>${title}</h1><p>${detail}</p><div class="evidence-actions">${actions}</div></section>`;
 }

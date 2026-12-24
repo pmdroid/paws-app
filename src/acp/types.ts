@@ -33,12 +33,9 @@ export const FOLLOW_UP_INTERRUPTION = "follow_up";
 
 export type RunOutcome = StopReason | "timeout" | "error";
 
-/** Events the Linear module can map onto agent activities. */
 export type AcpEvent =
   | { type: "progress"; text: string; messageChunk?: boolean; visible?: boolean }
-  /** A workspace hook exited with an error or timed out. The run goes on. */
   | { type: "hook_failed"; hookId: string; hookEvent: HookEvent; command: string; reason: string }
-  /** The turn's read-only GitHub token did not reach the agent, for a fixed reason. */
   | { type: "github_read_failed"; reason: "format" | "fetch" | "expiry" | "write" }
   | {
       type: "auth_checked";
@@ -91,10 +88,6 @@ export type AcpEvent =
       message: string;
     };
 
-/**
- * The runner event an ACP event came from. A reattached run reads the same events again from its
- * cursor, so effects keyed by the origin are not repeated after a Paws restart.
- */
 export type AcpEventOrigin = { runId: string; generation: number; sequence: number };
 
 export type AcpEventListener = (event: AcpEvent, origin?: AcpEventOrigin) => void | Promise<void>;
@@ -108,7 +101,6 @@ export interface RunAgentOptions {
   repository?: string;
   skillsRoot?: string;
   agentSkills?: { claude: string; codex: string };
-  /** Registered workspace hooks, injected next to Closeout's Stop hook. */
   workspaceHooks?: readonly WorkspaceHook[];
   checkoutExclusions?: readonly string[];
   networkGit?: (args: string[]) => Promise<string>;
@@ -120,13 +112,11 @@ export interface RunAgentOptions {
     fallbackProfile?: AgentProfile;
   }>;
   readOnly?: boolean;
-  /** Run the agent in a sandboxed unit; `writable` is the one worktree folder it may write. */
   sandbox?: { writable?: string };
   checksCommand?: Pick<Extract<RunnerCommand, { type: "checks" }>, "rulecheckMode" | "testRetries">;
   closeoutChecks?: Extract<RunnerCommand, { type: "run" }>["closeoutChecks"];
   closeoutStopLimits?: Extract<RunnerCommand, { type: "run" }>["closeoutStopLimits"];
   closeoutCheckResults?: Extract<RunnerCommand, { type: "run" }>["closeoutCheckResults"];
-  /** Set by `runWithFollowUps` in notify mode: the Closeout session check-result prompts share. */
   closeoutCarry?: CloseoutCarry;
   closeoutRulesFirst?: boolean;
   fromCi?: readonly string[];
@@ -163,15 +153,7 @@ export interface RunAgentOptions {
   command?: string;
   args?: string[];
   env?: NodeJS.ProcessEnv;
-  /**
-   * Bin dirs of the runtimes the runner installed for this task. They go in front of `PATH`
-   * for Closeout checks, as they already are in `env` for the agent.
-   */
   runtimeBinPaths?: readonly string[];
-  /**
-   * `PATH` Closeout checks start from, before `runtimeBinPaths`. Without it they inherit this
-   * process's `PATH`. The runner sets it so checks do not see the runner's own Bun.
-   */
   closeoutBasePath?: string;
   checkpointEnv?: NodeJS.ProcessEnv;
   checkpointIdentity?: GitCommitIdentity;
@@ -187,10 +169,6 @@ export interface RunAgentOptions {
   hostTools?: HostTools;
   addRepository?: (repository: unknown) => Promise<HostToolResult>;
   addRepositories?: true;
-  /**
-   * The task repository's runtime list from its mise config on origin/main. A remote runner
-   * installs these before the agent starts. `notices` are lines for the task's Linear session.
-   */
   runtimes?: () => Promise<{
     runtimes: Array<{ tool: string; version: string }>;
     notices: string[];
@@ -205,20 +183,14 @@ export interface RunAgentOptions {
   pullRequest?: PullRequestHook;
   postUpdate?: PostUpdateHook;
   reply?: ReplyHook;
-  /** Offered only in conversation turns. */
   startWork?: StartWorkHook;
   publishArtifact?: PublishArtifactHook;
   closeoutProgress?: CloseoutProgressHook;
   artifactLimits?: ArtifactLimits;
-  /** When false, a dirty worktree is left uncommitted. Defaults to committing. */
   checkpoint?: boolean;
   mainSha?: string;
   commitIdentityAtPublish?: boolean;
   resume?: { sessionId: string; replayPrompt: string };
-  /**
-   * A remote reviewer runs the agent's own review command of `base..HEAD` on its runner
-   * instead of an ACP turn. Its review text is the findings array.
-   */
   reviewCommand?: { base: string; brief?: string; earlier?: readonly EarlierFinding[] };
 }
 
@@ -237,9 +209,7 @@ export interface RunAgentResult {
   timedOut: boolean;
   cancelled: boolean;
   interrupted?: boolean;
-  /** A remote run stopped at a safe point so another runner can continue it. */
   handedOver?: boolean;
-  /** The handover stopped the agent, then failed this step; the session stays on its runner. */
   handoverFailure?: "commit" | "snapshot" | "publication";
   failureReason?: "out_of_memory" | "worker_stalled";
   missingObjects?: { commit: string; objects: string[] };
@@ -247,7 +217,6 @@ export interface RunAgentResult {
   authRequired: boolean;
   errorMessage?: string;
   closeoutReport?: string;
-  /** With `closeoutCheckResults: "notify"`: results of checks the turn started, for the next prompt. */
   checkResults?: string;
   tokens?: number;
   usage?: {
@@ -272,10 +241,6 @@ export interface ExecuteItemOptions extends Omit<RunAgentOptions, "worktreePath"
   remoteUrl: string;
   role?: AgentRole;
   startRef?: string;
-  /**
-   * A runner-backed item: no worktree is created. Its head is its candidate ref in the bare
-   * mirror, and this directory only holds the files staged for the agent.
-   */
   workspace?: string;
   storedCandidate?: boolean;
   mirrors?: boolean;
@@ -284,7 +249,6 @@ export interface ExecuteItemOptions extends Omit<RunAgentOptions, "worktreePath"
 
 export interface ExecuteItemResult {
   mirrorPath: string;
-  /** The item worktree, or the staging `workspace` of a runner-backed item. */
   worktreePath: string;
   branch: string;
   run: RunAgentResult;

@@ -5,10 +5,6 @@ import { dirname, join, relative, resolve } from "node:path";
 
 const ROOT = new URL("../", import.meta.url).pathname;
 
-/**
- * What the runner package runs from `app/src`: the commands behind `paws-runner runner …`, and
- * the scripts the runner starts with Bun by path (`ask-team-mcp.ts`, `process-anchor.ts`).
- */
 const RUNNER_ENTRIES = [
   "src/runner-cli/index.ts",
   "src/runner-daemon/index.ts",
@@ -45,7 +41,6 @@ function resolveRelative(from: string, specifier: string) {
   return found;
 }
 
-/** Follows every relative runtime import (static, re-export and dynamic) from `entries` and returns the import chain to each file under `forbidden`. */
 function chainsInto(root: string, entries: readonly string[], forbidden: string) {
   const fence = resolve(root, forbidden) + "/";
   const parent = new Map<string, string | null>();
@@ -110,7 +105,9 @@ test("the check names the chain when a runner module imports src/dashboard, dire
     write("src/dashboards/index.ts", "export const hook = 1;\n");
     write("src/runner-execution/index.ts", 'export * from "../dashboards";\n');
 
-    // A type-only import is erased before Bun runs the file, so it loads nothing from src/dashboard.
+    /* Why: A type-only import is erased before Bun runs the file, so it loads nothing from
+     * src/dashboard.
+     */
     expect(
       chainsInto(
         root,

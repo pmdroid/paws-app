@@ -12,7 +12,6 @@ const STARTER = "01JZCREDIT000000000000000S";
 const ADDER = "01JZCREDIT000000000000000A";
 const BOT = { appId: "99", id: 88, login: "paws-test[bot]" };
 
-/** A workspace a GitHub sign-in claims: no Linear organization, two members, one repository. */
 async function fixture() {
   const { db, close } = await tempStore();
   const now = Date.now();

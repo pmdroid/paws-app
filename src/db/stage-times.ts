@@ -144,7 +144,9 @@ export function* closeoutTestTimingsSteps(
   const current = sql<boolean>`${s.finishedAt} >= ${window.split}::bigint`.as("current_window");
   const fileCount = sql`case when jsonb_typeof(${s.testSelection}->'files') = 'number'
     then (${s.testSelection}->>'files')::numeric end`;
-  // Host replay timestamps are based on the runner's command duration after lane admission.
+  /* Invariant: Host replay timestamps are based on the runner's command duration after lane
+   * admission.
+   */
   const executionMs = sql`coalesce(${s.durationMs}, ${s.finishedAt} - ${s.startedAt})`;
   return yield* q.all(
     q.orm
@@ -164,8 +166,6 @@ export function* closeoutTestTimingsSteps(
           gte(s.finishedAt, window.from),
           lt(s.finishedAt, window.to),
           sql`${executionMs} > 0`,
-          // Paws persists selected checks from its runner command path, including host replays.
-          // Standalone local Closeout does not write these rows.
           sql`${fileCount} > 0`,
         ),
       )
@@ -230,7 +230,6 @@ export function* closeoutLatencyEpisodesSteps(
     )
     .as("episode");
 
-  // The episode's wall time includes lane admission. The check intervals cover execution.
   const checks = q.orm
     .select({
       intervals: sql`
@@ -250,8 +249,9 @@ export function* closeoutLatencyEpisodesSteps(
         eq(p.itemId, episode.itemId),
         gte(s.startedAt, episode.turnEndedAt),
         sql`${s.startedAt} <= coalesce(${episode.acceptedAt}, ${window.to}::bigint)`,
-        // Reused in-turn results keep their original timestamps. Carried and CI results
-        // have equal start and finish times, so the interval filter excludes them.
+        /* Why: Reused in-turn results keep their original timestamps. Carried and CI results have
+         * equal start and finish times, so the interval filter excludes them.
+         */
         sql`coalesce(${s.detail}, '') not like 'passed in the agent''s turn at %'`,
       ),
     )

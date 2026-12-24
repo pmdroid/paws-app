@@ -227,7 +227,6 @@ describe("children", () => {
       "Execution Sequential Dependencies ENG-202 waits for ENG-201. Paws starts it when that change merges.",
     );
 
-    // The dependency's item merged, but the split has not recorded it: still blocked.
     const recording = filed([child(0, "merged"), child(1, "queued")], drafts);
     expect(childProgress(recording, 1).kind).toBe("blocked");
 
@@ -488,8 +487,6 @@ describe("replying to a child", () => {
   });
 
   test("the reply posts once to the targeted child's question through the answer route", async () => {
-    // The answer module keeps each question's lock for the page's lifetime, and
-    // the stress job reruns this file in one process, so every run needs fresh ids.
     const run = crypto.randomUUID();
     const split = filed([
       child(0, "awaiting_input", { questions: [question(`q-first-${run}`, "ENG-201")] }),
