@@ -1,24 +1,11 @@
+import {
+  PLUGIN_API_VERSION,
+  type AgentProvider,
+  type AgentDeviceSignIn,
+  type AgentCredential,
+} from "../../api";
 import { z } from "zod";
 export type Tokens = z.infer<typeof shape> & { expiresAt: number };
-export type Device = {
-  userCode: string;
-  verificationUri: string;
-  interval: number;
-  expiresAt: number;
-  deviceId: string;
-};
-export type DeviceResult<T = Tokens> =
-  | { state: "pending"; interval?: number }
-  | { state: "denied" | "expired" }
-  | { state: "signed-in"; tokens: T };
-type Files = { path: string; data: string }[];
-export interface AuthProvider<T extends { expiresAt: number } = Tokens> {
-  startDevice(): Promise<Device>;
-  pollDevice(device: Device): Promise<DeviceResult<T>>;
-  refresh(tokens: T): Promise<T>;
-  storedTokens(files: Files): Omit<T, "expiresAt">;
-  credentialFiles(tokens: T): Files;
-}
 const CLIENT = "app_EMoamEEZ73f0CkXaXp7hrann";
 const shape = z.object({
   id_token: z.string().min(1),
@@ -33,7 +20,7 @@ function claims(token: string) {
 export function createCodexProvider(
   issuer = "https://auth.openai.com",
   now = Date.now,
-): AuthProvider {
+): AgentProvider & { signIns: readonly [AgentDeviceSignIn] } {
   async function post(url: string, body: Record<string, string>, form = false) {
     return fetch(url, {
       method: "POST",
@@ -50,8 +37,41 @@ export function createCodexProvider(
     if (expiresAt <= now()) throw new Error("Codex returned an expired token");
     return { ...parsed, expiresAt };
   }
-  return {
-    async startDevice() {
+  function readTokens({ files, expiresAt }: AgentCredential): Tokens {
+    return {
+      ...shape.parse(JSON.parse(Buffer.from(files[0]!.data, "base64").toString()).tokens),
+      expiresAt,
+    };
+  }
+  function credential(value: Tokens): AgentCredential {
+    const auth = claims(value.id_token)["https://api.openai.com/auth"] as
+      | { chatgpt_account_id?: string }
+      | undefined;
+    const { expiresAt: _, ...storedTokens } = value;
+    const json = JSON.stringify({
+      auth_mode: "chatgpt",
+      OPENAI_API_KEY: null,
+      tokens: { ...storedTokens, account_id: auth?.chatgpt_account_id ?? null },
+      last_refresh: new Date(now()).toISOString(),
+    });
+    return {
+      expiresAt: value.expiresAt,
+      files: [{ path: ".codex/auth.json", data: Buffer.from(json).toString("base64") }],
+    };
+  }
+  const signIn: AgentDeviceSignIn = {
+    kind: "device",
+    id: "device",
+    billing: "subscription",
+    runnerFiles({ files }) {
+      if (files.length !== 1 || files[0]?.path !== ".codex/auth.json")
+        throw new Error("Unsupported central credential");
+      const file = files[0];
+      const auth = JSON.parse(Buffer.from(file.data, "base64").toString());
+      auth.tokens.refresh_token = "";
+      return [{ path: file.path, data: Buffer.from(JSON.stringify(auth)).toString("base64") }];
+    },
+    async start() {
       const response = await post(`${issuer}/api/accounts/deviceauth/usercode`, {
         client_id: CLIENT,
       });
@@ -71,11 +91,11 @@ export function createCodexProvider(
           .min(1)
           .parse(value.user_code ?? value.usercode),
         verificationUri: issuer + "/codex/device",
-        interval: value.interval,
+        intervalSeconds: value.interval,
         expiresAt: now() + 900_000,
       };
     },
-    async pollDevice(device) {
+    async poll(device) {
       if (device.expiresAt <= now()) return { state: "expired" };
       const response = await post(`${issuer}/api/accounts/deviceauth/token`, {
         device_auth_id: device.deviceId,
@@ -95,46 +115,51 @@ export function createCodexProvider(
         .parse(await response.json());
       return {
         state: "signed-in",
-        tokens: await tokens(
-          await post(
-            `${issuer}/oauth/token`,
-            {
-              grant_type: "authorization_code",
-              client_id: CLIENT,
-              code: code.authorization_code,
-              code_verifier: code.code_verifier,
-              redirect_uri: issuer + "/deviceauth/callback",
-            },
-            true,
+        credential: credential(
+          await tokens(
+            await post(
+              `${issuer}/oauth/token`,
+              {
+                grant_type: "authorization_code",
+                client_id: CLIENT,
+                code: code.authorization_code,
+                code_verifier: code.code_verifier,
+                redirect_uri: issuer + "/deviceauth/callback",
+              },
+              true,
+            ),
           ),
         ),
       };
     },
-    async refresh(previous) {
-      return tokens(
-        await post(`${issuer}/oauth/token`, {
-          grant_type: "refresh_token",
-          client_id: CLIENT,
-          refresh_token: previous.refresh_token,
-        }),
-        previous,
+    async refresh(saved) {
+      const previous = readTokens(saved);
+      return credential(
+        await tokens(
+          await post(`${issuer}/oauth/token`, {
+            grant_type: "refresh_token",
+            client_id: CLIENT,
+            refresh_token: previous.refresh_token,
+          }),
+          previous,
+        ),
       );
     },
-    storedTokens(files) {
-      return shape.parse(JSON.parse(Buffer.from(files[0]!.data, "base64").toString()).tokens);
+  };
+  return {
+    definition: {
+      kind: "agent-provider",
+      name: "codex",
+      apiVersion: PLUGIN_API_VERSION,
+      implementationVersion: "1.0.0",
+      needs: [],
+      configSchema: false,
     },
-    credentialFiles(value) {
-      const auth = claims(value.id_token)["https://api.openai.com/auth"] as
-        | { chatgpt_account_id?: string }
-        | undefined;
-      const { expiresAt: _, ...storedTokens } = value;
-      const json = JSON.stringify({
-        auth_mode: "chatgpt",
-        OPENAI_API_KEY: null,
-        tokens: { ...storedTokens, account_id: auth?.chatgpt_account_id ?? null },
-        last_refresh: new Date(now()).toISOString(),
-      });
-      return [{ path: ".codex/auth.json", data: Buffer.from(json).toString("base64") }];
-    },
+    label: "Codex",
+    runnerIntegrationId: "codex",
+    settings: { scope: "workspace", restartRequired: false, fields: [] },
+    restoresSessions: true,
+    signIns: [signIn],
+    defaultSignIn: { subscription: "device" },
   };
 }

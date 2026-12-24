@@ -1,4 +1,5 @@
 export default [
+  "agent-auth",
   "run-files",
   "skills",
   "evidence",

@@ -1,1 +1,10 @@
-export default ["core", "credentials", "db", "install", "runner-placement", "runner-protocol"];
+export default [
+  "plugins",
+  "agent-catalog",
+  "core",
+  "credentials",
+  "db",
+  "install",
+  "runner-placement",
+  "runner-protocol",
+];
