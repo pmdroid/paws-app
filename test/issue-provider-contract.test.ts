@@ -41,7 +41,7 @@ function tamper(request: IssueWebhookRequest): IssueWebhookRequest {
 }
 
 describe("the issue provider contract", () => {
-  test("the synthetic provider passes", async () => {
+  test("issue contract / fake", async () => {
     const provider = createFakeIssueProvider({ instance: "fake", now: () => NOW });
     provider.addIssue({ externalId: "issue-1", key: "FAKE-1", title: "Add widgets" });
     provider.users.set("user-1", { id: "user-1", name: "Sam", email: null });
@@ -69,6 +69,9 @@ describe("the issue provider contract", () => {
       },
     };
     expectAllOk(await runIssueProviderContract(fixture));
+    expect(provider.sessionLinks).toHaveLength(1);
+    expect(provider.pullLinks).toHaveLength(1);
+    expect(provider.pullLinks[0]?.pull.state).toBe("merged");
   });
 
   test("a brief may carry each scope field, within the limits", async () => {
@@ -119,7 +122,7 @@ describe("the issue provider contract", () => {
     ]);
   });
 
-  test("the Linear shim passes", async () => {
+  test("issue contract / linear", async () => {
     const linear = linearFixture();
     linear.sessions.push({
       id: "session-poll",
@@ -146,9 +149,13 @@ describe("the issue provider contract", () => {
         signed({ ...sessionCreated(), webhookTimestamp: NOW - 5 * 60_000 }, "delivery-2"),
     };
     expectAllOk(await runIssueProviderContract(fixture));
+    expect(linear.tracker.attachments).toHaveLength(2);
     expect(linear.tracker.statuses.map((entry) => entry.stateType)).toEqual([
       "started",
       "started",
+      "started",
+      "started",
+      "completed",
       "completed",
     ]);
   });
