@@ -676,12 +676,12 @@ function runFirstBoot(failure: string) {
         "cmd=${0##*/}",
         'printf "%s\\n" "$cmd" >> "$LOG"',
         'case "$cmd" in',
-        'id) case "$*" in "-u") echo 0;; "-u paws-runner") echo 900;; "-u paws-agent") echo 901;; "-g paws-agent") echo 902;; "-g paws-runner") echo 903;; *) exit 7;; esac;;',
-        'findmnt) case "$*" in *FSTYPE*accounts*) [[ "$FAILURE" != mount ]] && echo tmpfs || echo ext4;; *FSTYPE*) echo tmpfs;; *OPTIONS*) echo rw,nosuid,nodev,noexec;; *) exit 7;; esac;;',
+        'id) case "$*" in "-u") echo 0;; "-u paws-runner") echo 900;; "-u paws-agent") [[ "$FAILURE" != shared_uid ]] && echo 901 || echo 900;; "-g paws-agent") echo 902;; "-g paws-runner") echo 903;; *) exit 7;; esac;;',
+        'findmnt) case "$*" in *FSTYPE*accounts*) [[ "$FAILURE" != mount ]] && echo tmpfs || echo ext4;; *FSTYPE*credentials*) [[ "$FAILURE" != disk_credentials ]] && echo tmpfs || echo ext4;; *FSTYPE*) echo tmpfs;; *OPTIONS*) [[ "$FAILURE" != executable_homes ]] && echo rw,nosuid,nodev,noexec || echo rw,nosuid,nodev;; *) exit 7;; esac;;',
         "dpkg) echo amd64;;",
-        'date) [[ "$FAILURE" != expired ]] && echo 1800000000 || echo 1800000600;;',
-        'timeout) [[ "$1" != --kill-after=5 ]] || shift; shift; exec "$@";;',
-        'apt-get) [[ "$FAILURE" != install ]];;',
+        'date) if [[ "$FAILURE" == expired ]]; then echo 1800000600; elif [[ "$FAILURE" == slow ]] && grep -q apt-get "$LOG"; then echo 1800000595; elif [[ "$FAILURE" == near ]]; then echo 1800000590; else echo 1800000000; fi;;',
+        'timeout) [[ "$1" != --kill-after=5 ]] || shift; if [[ "$FAILURE" == near && "$2" != systemctl ]]; then test "$1" -le 5; fi; shift; exec "$@";;',
+        'apt-get) if [[ "$FAILURE" == timeout ]]; then exit 124; fi; [[ "$FAILURE" != install ]];;',
         'curl) while [[ "$1" != -o ]]; do shift; done; : > "$2";;',
         'sha256sum) cat >/dev/null; [[ "$FAILURE" != checksum ]];;',
         'dpkg-deb) case "$3" in Package) echo paws-runner;; Architecture) echo amd64;; Version) [[ "$FAILURE" != version ]] && echo 0.1.133 || echo 0.1.134;; *) exit 7;; esac;;',
@@ -746,12 +746,25 @@ test("rendered bootstrap reaches enrollment only after the package and hardening
   expect(result.stderr).toBe("Paws first boot completed; waiting for runner check-in.\n");
   expect(result.leftovers).toEqual([]);
   expect(result.calls).toContain(
-    "runuser\ndate\ninstall\ntimeout\npaws-runner\ntimeout\nsystemctl",
+    "runuser\ndate\ninstall\ndate\ntimeout\npaws-runner\ntimeout\nsystemctl",
   );
+});
+
+test("each remaining install and enrollment timeout fits the original issuance", () => {
+  expect(runFirstBoot("near").status).toBe(0);
+  const slow = runFirstBoot("slow");
+  expect(slow.status).not.toBe(0);
+  expect(slow.calls.match(/apt-get/g)).toHaveLength(1);
+  expect(slow.calls).not.toContain("curl");
+  expect(slow.leftovers).toEqual([]);
 });
 
 for (const [failure, stage] of [
   ["expired", "prepare"],
+  ["timeout", "packages"],
+  ["disk_credentials", "hardening"],
+  ["executable_homes", "hardening"],
+  ["shared_uid", "hardening"],
   ["install", "packages"],
   ["checksum", "runner"],
   ["version", "runner"],
