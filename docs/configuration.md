@@ -70,7 +70,7 @@ Set these variables in the Paws service environment and restart Paws to apply th
 | `PAWS_DEFAULT_REVIEWER_EFFORT`    | The agent's default effort |
 | `PAWS_DEFAULT_CI_FIX_ATTEMPTS`    | `3`, from 1 to 10          |
 
-Set `PAWS_DEFAULT_REVIEWER_FALLBACK_AGENT` to enable a fallback. Its optional settings are `PAWS_DEFAULT_REVIEWER_FALLBACK_MODEL` and `PAWS_DEFAULT_REVIEWER_FALLBACK_EFFORT`. Set `PAWS_DEFAULT_HELPER_AGENT` to choose a helper. Its optional settings are `PAWS_DEFAULT_HELPER_MODEL` and `PAWS_DEFAULT_HELPER_EFFORT`. When the helper is unset, Paws derives it from the implementer. Set the corresponding `_AGENT` whenever you set a `_MODEL` or `_EFFORT`. The implementer and reviewer must differ in agent or model. The fallback must be Claude or Codex and use a different agent than the reviewer. Paws reports invalid values at startup. [Repository settings](closeout-policy.md#configure-a-repository-in-agentspawsyaml) override deployment defaults. On upgrade, Paws ignores saved reviewer fallback and helper settings, journals their previous agents and models, and removes them from the saved settings. Copy the profiles you want to keep into the service environment or `.agents/paws.yaml`.
+Set `PAWS_DEFAULT_REVIEWER_FALLBACK_AGENT` to enable a fallback. Its optional settings are `PAWS_DEFAULT_REVIEWER_FALLBACK_MODEL` and `PAWS_DEFAULT_REVIEWER_FALLBACK_EFFORT`. Paws ignores the retired `PAWS_DEFAULT_HELPER_*` variables. Set the corresponding `_AGENT` whenever you set a `_MODEL` or `_EFFORT`. The implementer and reviewer must differ in agent or model. The fallback must be Claude or Codex and use a different agent than the reviewer. Paws reports invalid values at startup. [Repository settings](closeout-policy.md#configure-a-repository-in-agentspawsyaml) override deployment defaults. On upgrade, Paws ignores saved reviewer fallback and helper settings, journals their previous agents and models, and removes them from the saved settings. Copy the reviewer fallback you want to keep into the service environment or `.agents/paws.yaml`.
 
 ## Settings
 
@@ -181,7 +181,7 @@ Paws reads repositories through the GitHub API and keeps no local repository mir
 
 On the Findings page, an admin sets **Daily grouping time (UTC)**, `06:00` by default; a save moves the next run without a restart. **Group similar findings into suggested fixes once a day** turns grouping off for the workspace; while it is off, the daily job skips the workspace and **Run now** is refused.
 
-Each workspace spends at most one helper turn per UTC day, including **Run now**; failed or interrupted attempts consume it. Unchanged findings skip the helper. Grouping uses a paired runner owned by an active workspace owner or admin who can authorize the reporting session and is signed in to the implementer, and runs read-only without a checkout. A member chooses **File as one issue**, **Add to** the suggested issue, or **Dismiss group** with a reason. Filing creates an undelegated Triage issue with the `review finding` label.
+Each workspace spends at most one helper turn per UTC day, including **Run now**; failed or interrupted attempts consume it. Unchanged findings skip the helper. Grouping uses the workspace helper key. A member chooses **File as one issue**, **Add to** the suggested issue, or **Dismiss group** with a reason. Filing creates an undelegated Triage issue with the `review finding` label.
 
 ### Member VM
 

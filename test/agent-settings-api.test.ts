@@ -112,10 +112,9 @@ describe("local agent settings API", () => {
     expect(readConfigText(options.home)).not.toMatch(/failover_context|allowed/);
   });
 
-  test.each([
-    ["helper", "PAWS_DEFAULT_HELPER"],
-    ["reviewerFallback", "PAWS_DEFAULT_REVIEWER_FALLBACK"],
-  ])("rejects saved %s and names the environment variables", async (field, prefix) => {
+  test("rejects a saved reviewer fallback and names the environment variables", async () => {
+    const field = "reviewerFallback";
+    const prefix = "PAWS_DEFAULT_REVIEWER_FALLBACK";
     const { options } = fixture();
     const response = await handleAgentSettingsRequest(
       request(undefined, "PUT", { defaults: { [field]: { agent: "claude", model: null } } }),
@@ -127,7 +126,7 @@ describe("local agent settings API", () => {
     });
   });
 
-  test("GET shows the environment's reviewer fallback and helper with their variables", async () => {
+  test("GET shows the environment's reviewer fallback and ignores the retired helper", async () => {
     const { options } = fixture();
     useMemorySettings(
       options.home,
@@ -146,16 +145,10 @@ describe("local agent settings API", () => {
       model: null,
       source: { variable: "PAWS_DEFAULT_REVIEWER_FALLBACK_AGENT" },
     });
-    expect(body.defaults.helper).toEqual({
-      agent: "codex",
-      model: "gpt-5.4",
-      source: { variable: "PAWS_DEFAULT_HELPER_AGENT" },
-    });
+    expect(body.defaults.helper).toBeUndefined();
     const saved = await handleAgentSettingsRequest(request(undefined, "PUT", {}), options);
     expect(saved?.status).toBe(200);
-    expect(await saved!.json()).toMatchObject({
-      defaults: { helper: { agent: "codex", model: "gpt-5.4" } },
-    });
+    expect(await saved!.json()).not.toHaveProperty("defaults.helper");
   });
 
   test("a save from a stale revision is refused and the newer file is kept", async () => {

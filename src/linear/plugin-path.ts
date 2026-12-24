@@ -36,6 +36,7 @@ export type LinearPathRouterStore = {
 };
 
 export type LinearPathRouterOptions = {
+  pluginOnly?: boolean;
   store: LinearPathRouterStore;
   webhookSecret: () => Promise<string | null>;
   /* Security: The secrets of the plugin's installs. A delivery signed with any of them is routed, and the path that takes it checks it again with its own secret. */
@@ -85,10 +86,12 @@ export function createLinearPathRouter(options: LinearPathRouterOptions) {
     const bytes: Uint8Array<ArrayBuffer> = new Uint8Array(read);
     const receivedAt = now();
     const accepted = await verified(request, bytes, receivedAt);
+    if (accepted === null && options.pluginOnly) return new Response(null, { status: 401 });
     if (accepted === null) return builtin(replay(request, bytes));
     const { event, organizationId } = accepted;
     const { workspaceId, mode } = await options.store.modeFor(organizationId);
     const wanted = mode === "plugin" && (await pluginReadyFor(workspaceId)) ? "plugin" : "builtin";
+    if (options.pluginOnly && wanted !== "plugin") return new Response(null, { status: 503 });
     const sessionId = event.sessionId;
     const path = await options.store.claim({
       dedupeKey: event.dedupeKey,
@@ -107,6 +110,7 @@ export function createLinearPathRouter(options: LinearPathRouterOptions) {
         null,
       );
     }
+    if (options.pluginOnly) return new Response(null, { status: 409 });
     const response = await builtin(replay(request, bytes));
     if (mode === "watch") watch(request, bytes, event, response.status, workspaceId, receivedAt);
     return response;

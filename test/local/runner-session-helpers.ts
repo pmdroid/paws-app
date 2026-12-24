@@ -12,6 +12,7 @@ import {
   insertQueuedItem,
   putWorkspaceUser,
   recordLinearInstallation,
+  recordRunnerCapacity,
   type Db,
   type Q,
 } from "../../src/db";
@@ -95,6 +96,7 @@ export async function probeRunnerSessionHelpers(
       now,
     });
     await coordinator.control.setStatus(principal, runnerId, "active");
+    await recordRunnerCapacity(db, runnerId, 1, 1, 1);
     return runnerId;
   }
   try {
@@ -145,9 +147,10 @@ export async function probeRunnerSessionHelpers(
     const input = {
       runnerId: runnerId,
       sessionId: "session",
-      purpose: "classify" as const,
+      purpose: "conversation" as const,
+      conversation: { itemId: "item", runId: "run", resumeSessionId: "resume" },
       profile: { agent: "codex" as const, model: null },
-      prompt: "Classify this Linear request",
+      prompt: "Explain this Linear request",
     };
     assert.deepEqual(
       await db.run((q) => q.all(q.orm.select({ id: q.t.workItem.id }).from(q.t.workItem))),
@@ -243,9 +246,9 @@ export async function probeRunnerSessionHelpers(
       leaseStatus: 409,
       resultStatus: 409,
     });
-    const selected = await coordinator.helpers.dispatch({ ...input, purpose: "select_repository" });
+    const selected = await coordinator.helpers.dispatch(input);
     assert.equal(selected.command.sessionGeneration, 1);
-    assert.equal(selected.command.purpose, "select_repository");
+    assert.equal(selected.command.purpose, "conversation");
     const item = await insertQueuedItem(db, { id: "task", sessionKey: "session", now });
     const { run } = await beginImplementRun(db, item.id, now);
     await bindLinearSessionTask(db, "session", item.delegationId, { actorId: "owner" });
@@ -277,11 +280,11 @@ export async function probeRunnerSessionHelpers(
     };
     await coordinator.work.assign(workCommand);
     await coordinator.helpers.finish(selected.command.id);
-    await assert.rejects(coordinator.helpers.dispatch({ ...input, purpose: "consult" }), /busy/);
+    await coordinator.helpers.finish((await coordinator.helpers.dispatch(input)).command.id);
     await coordinator.work.finish(run.id, 1);
     observe("an open helper leaves the agent slot free", true, {
       helperThenRunAccepted: true,
-      runThenHelperDenied: true,
+      runThenConversationAccepted: true,
     });
     const stopped = await coordinator.helpers.dispatch(input);
     const stop = (stoppedAt: number | null) =>

@@ -41,8 +41,9 @@ export function startupProbeLive(
 export function recordRepeatedFailure(
   previous: readonly StartupFailure[],
   input: { itemId: string; message: string; at: number },
+  identifier?: string,
 ) {
-  const signature = normalizeFailure(input.message);
+  const signature = normalizeFailure(input.message, identifier);
   const failures = [
     ...previous.filter(
       (failure) =>
@@ -71,7 +72,11 @@ export function* startupFailedSteps(
       });
     return;
   }
-  const { signature, failures, count } = recordRepeatedFailure(pause.failures, input);
+  const { signature, failures, count } = recordRepeatedFailure(
+    pause.failures,
+    input,
+    (yield* getWorkItemSteps(q, input.itemId))?.key,
+  );
   if (count < STARTUP_PAUSE_ITEMS) return yield* saveStartupPauseSteps(q, { ...pause, failures });
   yield* saveStartupPauseSteps(q, {
     repository,

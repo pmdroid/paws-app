@@ -10,7 +10,6 @@ import {
   type VmExecResult,
   type VmLifecycleReporter,
   type VmRemoteInstall,
-  type VmRemoteInstallStatus,
   type VmRunnerBootstrap,
 } from "../../api";
 
@@ -49,10 +48,8 @@ export type BoatVmBootstrap = Omit<
 > & {
   install(context: VmRemoteInstall & { failureMessage?(): Promise<string> }): Promise<void>;
   prepare(name: string, timeoutMs: number): Promise<void>;
-  withInstallFirewall<T extends VmRemoteInstallStatus>(
-    name: string,
-    action: () => Promise<T>,
-  ): Promise<T>;
+  launch<T>(name: string, enroll: () => Promise<T>, start: () => Promise<void>): Promise<T>;
+  withBootstrapFirewall<T>(name: string, action: () => Promise<T>): Promise<T>;
 };
 
 export const boatVmSettings = {
@@ -136,17 +133,20 @@ export function createBoatVmPlugin(client: BoatTransport, isMissing: (error: unk
     },
   } satisfies VmAdapter & { closeInbound(name: string): Promise<void> };
 
-  async function withInstallFirewall<T extends VmRemoteInstallStatus>(
-    name: string,
-    action: () => Promise<T>,
-  ): Promise<T> {
+  async function withBootstrapFirewall<T>(name: string, action: () => Promise<T>): Promise<T> {
     await client.verifyInboundPolicy(name, true);
     return action();
   }
 
   const bootstrap = {
     kind: "remote-exec",
-    withInstallFirewall,
+    withBootstrapFirewall,
+    async launch<T>(name: string, enroll: () => Promise<T>, start: () => Promise<void>) {
+      const identity = await withBootstrapFirewall(name, enroll);
+      await withBootstrapFirewall(name, start);
+      await adapter.closeInbound(name);
+      return identity;
+    },
     async prepare(name, timeoutMs) {
       await client.verifyInboundPolicy(name, true);
       const result = await client.execVm(name, BOAT_PREPARE_COMMAND, { timeoutMs });
@@ -202,6 +202,18 @@ export function createBoatVmPlugin(client: BoatTransport, isMissing: (error: unk
     } as const,
     adapter: {
       ...adapter,
+      createRunnerVm(
+        name: string,
+        size?: BoatCreateSpec,
+        request?: { key: string; from?: string | null },
+      ) {
+        const snapshot = request?.from;
+        return adapter.create(
+          name,
+          snapshot ? { ...size, snapshot } : (size ?? {}),
+          request?.key ?? name,
+        );
+      },
       bootstrap,
       inspect,
       listVms: () => client.listVms(),

@@ -14,6 +14,7 @@ type QueuedItemInput = {
   id?: string;
   now?: number;
   title?: string;
+  teamName?: string;
   branchName?: string;
   sessionKey?: string;
   maxAwakeMs?: number;
@@ -42,6 +43,7 @@ export async function insertQueuedItem(
     linearIssueId: `lin-item-${id}`,
     linearIdentifier: id,
     title: input.title ?? "Work item",
+    teamName: input.teamName,
     branchName: input.branchName ?? `paws/${id}`,
     createdAt: input.now ?? 0,
   };

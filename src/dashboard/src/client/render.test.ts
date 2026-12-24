@@ -1133,14 +1133,14 @@ describe("Issues rows say what is being asked or happening", () => {
     ).toBe("Keep the old links?");
   });
 
-  test("three blockers of one team share the prefix, two keep theirs", () => {
+  test("blocker references keep every provider key intact", () => {
     const blocked = (blockers: string[]) =>
       row("ENG-104", (_, item) => {
         item.blockers = blockers;
         delete item.currentPhase;
         delete item.held;
       });
-    expect(blocked(["ENG-101", "ENG-102", "ENG-103"])).toBe("Blocked by ENG-101, 102, 103");
+    expect(blocked(["ENG-101", "ENG-102", "ENG-103"])).toBe("Blocked by ENG-101, ENG-102, ENG-103");
     expect(blocked(["ENG-101", "ENG-102"])).toBe("Blocked by ENG-101, ENG-102");
     expect(blocked(["ENG-101", "OPS-2", "ENG-103"])).toBe("Blocked by ENG-101, OPS-2, ENG-103");
   });

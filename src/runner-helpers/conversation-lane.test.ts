@@ -18,6 +18,7 @@ import {
 import { MINIMUM_RUNNER_VERSION, RUNNER_CONVERSATION_MS } from "../runner-protocol";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../workspace";
 import { createRunnerHelpers } from ".";
+import { legacyHelper } from "../../test/legacy-runner-helper";
 import { sqlRun, tempStore } from "../../test/pglite";
 
 const cleanup: Array<() => Promise<void>> = [];
@@ -73,25 +74,25 @@ async function fixture(conversations?: number, agent: "claude" | "codex" = "clau
   const dispatch = async (
     sessionId: string,
     purpose: "classify" | "select_repository" | "conversation",
-  ) =>
-    (
+  ) => {
+    const profile = { agent, model: null, fast: true };
+    if (purpose !== "conversation")
+      return legacyHelper(db, "runner", sessionId, now, purpose, profile);
+    return (
       await helpers.dispatch({
         runnerId: "runner",
         sessionId,
         purpose,
-        profile: { agent, model: null, fast: true },
+        profile,
         prompt: "What does the acme checkout do?",
-        ...(purpose === "conversation"
-          ? {
-              conversation: {
-                itemId: "item-acme",
-                runId: "run-acme",
-                resumeSessionId: `claude-${sessionId}`,
-              },
-            }
-          : {}),
+        conversation: {
+          itemId: "item-acme",
+          runId: "run-acme",
+          resumeSessionId: `claude-${sessionId}`,
+        },
       })
     ).command;
+  };
   cleanup.push(async () => {
     await closeDb();
     rmSync(root, { recursive: true, force: true });

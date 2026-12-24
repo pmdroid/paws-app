@@ -35,6 +35,7 @@ export type BoatIssueVmOptions = {
   bootstrap: ExeDevBootstrap;
   queue: StartQueue;
   readToken: ExeDevTokenReader;
+  rememberedId?: (name: string) => Promise<string | null>;
   remember: (name: string, id: string) => void | Promise<void>;
   clock?: BootstrapClock;
   pollMs?: number;
@@ -137,19 +138,22 @@ export function createBoatIssueVms(options: BoatIssueVmOptions): BoatIssueVms {
   return {
     async create(input) {
       const budget = createBudget(clock, input.name, input);
-      const key = await queueKey();
-      budget.check("creating the VM");
-      await input.reporter?.report({ stage: "allocating" });
-      const created = await queue.start(key, () => {
+      let id = (await options.rememberedId?.(input.name)) ?? undefined;
+      if (id === undefined) {
+        const key = await queueKey();
         budget.check("creating the VM");
-        return adapter.create(
-          input.name,
-          { ...input.size, ...(input.snapshot === null ? {} : { snapshot: input.snapshot }) },
-          input.key,
-        );
-      });
-      budget.check("recording the created VM");
-      await options.remember(input.name, created.id);
+        await input.reporter?.report({ stage: "allocating" });
+        const created = await queue.start(key, () => {
+          budget.check("creating the VM");
+          return adapter.createRunnerVm(input.name, input.size, {
+            key: input.key,
+            from: input.snapshot,
+          });
+        });
+        budget.check("recording the created VM");
+        await options.remember(input.name, created.id);
+        id = created.id;
+      }
       await input.reporter?.report({ stage: "securing_network" });
       budget.check("closing inbound access before bootstrap");
       await input.owned?.();
@@ -208,20 +212,27 @@ export function createBoatIssueVms(options: BoatIssueVmOptions): BoatIssueVms {
         inspect: () => bootstrap.installStatus(input.name, "status-only"),
         failureMessage: () => installFailureMessage(bootstrap, input.name, installToken ?? ""),
       });
-      budget.check("staging the enrollment token");
-      await bootstrap.stageToken(input.name, await input.mintToken());
-      budget.check("joining the tailnet");
-      await bootstrap.joinTailnet(input.name);
-      budget.check("enrolling the runner");
-      await input.owned?.();
-      const enrolled = await bootstrap.enroll(input.name);
-      budget.check("starting the runner");
-      await input.owned?.();
-      await bootstrap.startRunner(input.name, "issue-vm");
-      budget.check("closing inbound access");
-      await input.owned?.();
-      await adapter.closeInbound(input.name);
-      return { name: input.name, id: created.id, ...enrolled };
+      const enrolled = await adapter.bootstrap.launch(
+        input.name,
+        async () => {
+          await input.owned?.();
+          budget.check("staging the enrollment token");
+          await bootstrap.stageToken(input.name, await input.mintToken());
+          budget.check("joining the tailnet");
+          await bootstrap.joinTailnet(input.name);
+          budget.check("enrolling the runner");
+          await input.owned?.();
+          return bootstrap.enroll(input.name);
+        },
+        async () => {
+          await input.owned?.();
+          budget.check("starting the runner");
+          await bootstrap.startRunner(input.name, "issue-vm");
+          budget.check("closing inbound access");
+          await input.owned?.();
+        },
+      );
+      return { name: input.name, id, ...enrolled };
     },
 
     async sleep(name, reporter) {

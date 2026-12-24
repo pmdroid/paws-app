@@ -86,7 +86,8 @@ export async function publishCloseoutArtifact(input: {
   pull: PullTarget;
   itemId: string;
   issue: string;
-  closes?: boolean;
+
+  closes?: boolean | string;
   head: string;
   title: string;
   description?: string;
@@ -101,7 +102,7 @@ export async function publishCloseoutArtifact(input: {
   const bodyOf = (evidence: string) =>
     publishedPullRequestBody({
       issue,
-      ...(input.closes === false ? { closes: false } : {}),
+      closes: input.closes ?? true,
       ...(description ? { description } : {}),
       evidence,
     });

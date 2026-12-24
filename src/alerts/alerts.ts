@@ -464,7 +464,7 @@ export function sharedCheckFailures(
 function liveEpisodes(rows: readonly FailureOccurrence[], now: number) {
   const groups = new Map<string, FailureOccurrence[]>();
   for (const row of [...rows].sort((a, b) => a.at - b.at)) {
-    const key = normalizeFailure(row.text);
+    const key = normalizeFailure(row.text, row.identifier);
     const group = groups.get(key) ?? [];
     const quiet = group.length > 0 && row.at - group.at(-1)!.at > SHARED_CAUSE_QUIET_MS;
     groups.set(key, [...(quiet ? [] : group), row]);

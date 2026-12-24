@@ -46,6 +46,7 @@ function setup(
     bootstrap,
     queue,
     readToken: () => "boat_fake-key",
+    rememberedId: async (name) => ids.get(name) ?? null,
     remember: (name, id) => {
       ids.set(name, id);
     },
@@ -198,8 +199,21 @@ describe("boat issue VMs", () => {
     const again = await create("pas-1-vm");
     expect(again.id).toBe(boat.lookup("pas-1-vm") ?? "");
     expect(boat.sandboxes.size).toBe(1);
+    expect(boat.calls.filter((call) => call.operation === "createVm")).toHaveLength(1);
     expect(boat.sandboxes.get("pas-1-vm")?.state).toBe("ready");
   });
+
+  test.each(["installStatus", "enroll", "startRunner"] as const)(
+    "policy drift after %s blocks the next bootstrap step",
+    async (step) => {
+      const world = setup({}, 10, undefined, async () => {
+        if (world.bootstrap.calls.at(-1)?.step === step) throw new Error("Boat policy changed");
+      });
+      await expect(world.create("pas-1-vm")).rejects.toThrow("Boat policy changed");
+      expect(world.bootstrap.calls.at(-1)?.step).toBe(step);
+      expect(world.minted).toHaveLength(step === "installStatus" ? 1 : 2);
+    },
+  );
 
   test("the prepare step turns off the desktop services and sets overcommit and .local", () => {
     expect(BOAT_PREPARE_COMMAND).toStartWith(

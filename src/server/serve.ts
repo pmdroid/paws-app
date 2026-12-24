@@ -213,6 +213,7 @@ import {
   ISSUE_VMS_PATH,
   isIssueVmGrantPath,
   ISSUE_VM_MEMBERS_PATH,
+  ISSUE_VM_ORDER_PATH,
   ISSUE_VM_SPEND_PATH,
 } from "../issue-vm";
 import type { IssueVmProvider, WorkspaceSession } from "../db";
@@ -858,6 +859,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         (path.startsWith("/api/settings/") &&
           !(
             (path === ISSUE_VM_MEMBERS_PATH ||
+              path === ISSUE_VM_ORDER_PATH ||
               path === ISSUE_VM_SPEND_PATH ||
               path === "/api/settings/agents" ||
               path === EXPERIMENTAL_SETTINGS_PATH ||

@@ -116,7 +116,7 @@ async function fixture(db: Db) {
     db.run((q) =>
       placement.previewSteps!(q, {
         sessionId: `session-${id}`,
-        purpose: "helper",
+        purpose: "work",
         role: "implementer",
         profile,
       }),

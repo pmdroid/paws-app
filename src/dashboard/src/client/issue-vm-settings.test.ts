@@ -121,6 +121,8 @@ beforeEach(() => {
       }
       return Response.json(limits);
     }
+    if (path === "/api/settings/issue-vm/provider-order")
+      return Response.json(method === "PUT" ? body : ["exe-dev", "boat", "hetzner"]);
     if (path === "/api/settings/vm-providers")
       return Response.json({
         plugins: [
@@ -528,7 +530,13 @@ test("a member sees values, their own grant and VMs, and nothing to change", asy
   grant = { id: "grant1", memberUserId: "user-2", limit: 4, endsAt: Date.parse("2099-02-01") };
   spend = { ...spend, prices: { "exe-dev": 0.0525, boat: 0.036 } };
   const root = await mount(false);
-  expect(sections(root)).toEqual(["Who may use them", "Cost", "Your issue VMs", "VM sizes"]);
+  expect(sections(root)).toEqual([
+    "Who may use them",
+    "Cost",
+    "Your issue VMs",
+    "Cloud providers",
+    "VM sizes",
+  ]);
   expect(row(root, "Each member")).toBe("2 at once");
   expect(row(root, "Whole workspace")).toBe("10 at once");
   expect(row(root, "Sleeping VMs")).toBe("Deleted after 1 hour");
@@ -547,6 +555,7 @@ test("a member sees values, their own grant and VMs, and nothing to change", asy
   expect(calls.map((call) => call.path).toSorted()).toEqual([
     "/api/runners/issue-vms",
     "/api/settings/issue-vm/members",
+    "/api/settings/issue-vm/provider-order",
     "/api/settings/issue-vm/spend",
   ]);
 });
@@ -590,7 +599,7 @@ test("a spent budget stays visible to admins and members", async () => {
 test("a member refused the spend sees the rest of the page and no error", async () => {
   failing.add("GET /api/settings/issue-vm/spend");
   const root = await mount(false);
-  expect(sections(root)).toEqual(["Who may use them", "Your issue VMs"]);
+  expect(sections(root)).toEqual(["Who may use them", "Your issue VMs", "Cloud providers"]);
   expect(root.querySelector('[role="alert"]')).toBeNull();
 });
 
@@ -699,15 +708,27 @@ test("a search for a collapsed grant field opens Add grant", async () => {
   }
 });
 
-test("cloud provider controls are only on Runner VMs", async () => {
+test("admins can change placement order without editing provider configuration", async () => {
   const root = await mount();
   const providers = root.querySelector("#vm-sizes")!;
   expect(providers.querySelector("a")?.getAttribute("href")).toEndWith("/runner-vms");
-  expect(providers.querySelector("select, input, button")).toBeNull();
+  expect(providers.querySelector("select, input")).toBeNull();
+  await press(root, '[aria-label="Move boat up"]');
+  expect(puts()).toEqual([
+    {
+      method: "PUT",
+      path: "/api/settings/issue-vm/provider-order",
+      body: ["boat", "exe-dev", "hetzner"],
+    },
+  ]);
+  expect(root.querySelector("ol li")?.textContent).toContain("1. boat");
+  expect(root.querySelector("[data-note=order]")?.textContent).toContain("moved to position 1");
   expect(providers.querySelector('[data-vm-provider="boat"]')?.textContent).toBe("On for new VMs");
   expect(calls.some(({ path }) => path.endsWith("/vm-sizes"))).toBe(false);
   const memberView = await mount(false);
   expect(memberView.querySelector("#vm-sizes")).toBeNull();
+  expect(memberView.querySelector("ol li")?.textContent).toBe("1. exe.dev");
+  expect(memberView.querySelector("[data-move]")).toBeNull();
 });
 
 test("the old Member VMs page opens the VM sizes section", () => {
@@ -824,4 +845,15 @@ test("tracking errors and unsafe response links do not leave a misleading run li
   await submit(root, "[data-vm-debug]");
   expect(panel().querySelector('[role="alert"]')?.textContent).toBe("The issue is out of scope.");
   expect(panel().textContent).not.toContain("Delegated to Paws");
+});
+
+test("a refused order change keeps the current order and other unsaved edits", async () => {
+  const root = await mount();
+  type(root, "#issue-vm-spend-limit", "41");
+  failing.add("PUT /api/settings/issue-vm/provider-order");
+  await press(root, '[aria-label="Move exe.dev down"]');
+  expect(root.querySelector("ol li")?.textContent).toContain("1. exe.dev");
+  expect(root.querySelector("[data-note=order]")?.textContent).toContain("Paws is restarting.");
+  expect(root.querySelector<HTMLInputElement>("#issue-vm-spend-limit")!.value).toBe("41");
+  expect(puts()).toHaveLength(1);
 });

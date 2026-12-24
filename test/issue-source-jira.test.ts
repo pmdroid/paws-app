@@ -420,7 +420,7 @@ describe("the Jira source plugin", () => {
     expect(builtinIssueSources().map((source) => source.definition.name)).toEqual(["jira"]);
   });
 
-  test("it connects from its settings, registers a signed webhook and passes the provider contract", async () => {
+  test("issue contract / jira, including connection and signed webhook registration", async () => {
     const jira = fakeJira();
     seedIssues(jira);
     const { intake, host } = await boot(jira);

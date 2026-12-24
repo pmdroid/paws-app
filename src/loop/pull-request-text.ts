@@ -100,7 +100,7 @@ function refreshCloseout(evidence: string): string {
   return formatStoredPullRequestCloseout(summary, risk) + evidence.slice(prefix.length);
 }
 
-type BodyIssue = { issue: string; closes: boolean };
+type BodyIssue = { issue: string; closes: boolean | string };
 
 function textBody(evidence: string, issue: BodyIssue, draft: PullRequestDraft): string {
   return publishedPullRequestBody({

@@ -31,13 +31,15 @@ export function* pawsKeyPrefixCandidates(preferred = PAWS_KEY_PREFIX): Generator
 }
 
 type IssueFacts = {
+  brief?: { closingLine?: string } | null;
   pawsKey?: string | null;
   issue: IssueRef | null;
   linearIdentifier: string | null;
 };
 
-export function closesIssue(item: IssueFacts): boolean {
+export function closesIssue(item: IssueFacts): boolean | string {
   if (item.pawsKey) return false;
+  if (item.issue && item.brief?.closingLine) return item.brief.closingLine;
   return item.issue ? item.issue.provider === LINEAR_PROVIDER : item.linearIdentifier !== null;
 }
 

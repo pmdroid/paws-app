@@ -1,7 +1,6 @@
 import { z } from "zod";
 import { callHelper } from "../helper-models";
 import { getLinearSessionSteps, workspaceForOrganizationSteps, type Db } from "../db";
-import type { AgentProfile } from "../config";
 import { highRiskGlobError, TASK_MODES, type TaskMode } from "../core";
 import type { TaskScopeEstimate } from "../db";
 import { fitPrompt, RUNNER_PROMPT_LIMIT, type PromptPart } from "./prompt-fit";
@@ -142,10 +141,6 @@ const classifierInstructions = [
   ESTIMATE,
   NO_TASK,
 ];
-
-export function helperProfile(profile: AgentProfile): AgentProfile {
-  return { agent: profile.agent, model: profile.model };
-}
 
 export async function classifyTask(options: {
   request: string | readonly PromptPart[];

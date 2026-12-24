@@ -225,5 +225,5 @@ export function waitingLabel(tasks: number, runner: string): string {
 }
 
 export function plainTask(text: string): string {
-  return text.replace(/\b([A-Z][A-Z0-9]*-\d+)-[0-9A-HJKMNP-TV-Z]{26}\b/g, "$1");
+  return text.replace(/(?<=[A-Za-z0-9._-])-[0-9A-HJKMNP-TV-Z]{26}\b/g, "");
 }

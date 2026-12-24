@@ -1,0 +1,53 @@
+import type { Finding } from "../closeout-spec";
+import type { IssueBrief } from "../core";
+import type { JsonValue, PluginDefinition } from "./api";
+
+export type EvidenceRef = Readonly<{ id: string; sha256: string }>;
+export type EvidenceDraft = Readonly<{ displayName: string; source: Blob }>;
+export type QuestionDraft = Readonly<{
+  body: string;
+  context?: string;
+  options?: readonly (string | { label?: string; value: string })[];
+}>;
+
+declare const observation: unique symbol;
+// Security: Keep the target with the host and use object identity to reject stale handles.
+export type ObservationHandle = { readonly [observation]: true };
+export type VerifierObservation = Readonly<{ findings: readonly Finding[] }>;
+
+export type VerifyVerdict =
+  | { kind: "pass"; evidence: readonly EvidenceRef[] }
+  | { kind: "send_back"; findings: readonly Finding[]; evidence: readonly EvidenceRef[] }
+  | { kind: "fail"; code: string }
+  | { kind: "needs_input"; question: QuestionDraft }
+  | { kind: "blocked"; reason: string };
+
+export type VerifyInput = Readonly<{
+  itemId: string;
+  brief: Readonly<IssueBrief>;
+  repository: string;
+  branch: string;
+  base: string;
+  head: string;
+  policyDigest: string;
+  scenarioDigest: string;
+  config: JsonValue;
+  attemptId: string;
+  round: number;
+  handoff?: string;
+  answer?: Readonly<{ questionId: string; text: string }>;
+}>;
+
+export interface VerifyContext {
+  launchTrustedCandidate(): Promise<ObservationHandle>;
+  runIndependentVerifier(handle: ObservationHandle): Promise<VerifierObservation>;
+  storeEvidence(artifact: EvidenceDraft): Promise<EvidenceRef>;
+  reportProgress(note: string): Promise<void>;
+}
+
+export type StageNeed = keyof VerifyContext;
+export type StagePlugin<N extends StageNeed> = {
+  readonly definition: PluginDefinition & { kind: "stage"; needs: readonly N[] };
+  readonly phase: "work" | "verify";
+  run(input: VerifyInput, context: Pick<VerifyContext, N>): Promise<VerifyVerdict>;
+};

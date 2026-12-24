@@ -39,7 +39,6 @@ import {
 import { waitForMergeTurn, waitForRunnerSlot } from "./merge-jobs";
 import type { OrchestratorOptions } from "./orchestrator";
 import { PULL_REVIEW_POLL_MS } from "./pull-reviews";
-import { helperProfile } from "./task-classifier";
 
 export type RunnerWaitState = {
   readonly store: Db;
@@ -82,11 +81,9 @@ export function* ownerRunnerInsteadSteps(
   try {
     const candidates = yield* preview(q, {
       sessionId: item.sessionKey,
-      purpose: "helper",
+      purpose: "work",
       role: "implementer",
-      profile: helperProfile(
-        resolveAgentProfiles(loadSettings(state.options.pawsRoot)).implementer,
-      ),
+      profile: resolveAgentProfiles(loadSettings(state.options.pawsRoot)).implementer,
     });
     if (!candidates.length) return false;
   } catch (error) {

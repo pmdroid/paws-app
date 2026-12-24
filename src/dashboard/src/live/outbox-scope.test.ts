@@ -27,6 +27,7 @@ afterEach(async () => {
 async function item(db: Db, id: string, at: number) {
   await insertQueuedItem(db, {
     id,
+    teamName: "PAS",
     title: `Task ${id}`,
     sessionKey: `session-${id}`,
     branchName: `paws/${id}`,

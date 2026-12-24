@@ -167,7 +167,7 @@ try:
     for execution_id in completed:
         assert workers[execution_id].returncode in (0, -signal.SIGKILL)
         calls = json.loads((root / "agent" / (execution_id + "-agent.json")).read_text())["methods"]
-        assert "initialize" in calls and "session/new" in calls
+        assert "initialize" in calls and ("session/load" if helpers else "session/new") in calls
         assert ("session/prompt" in calls) == helpers
     coordinator.send_signal(signal.SIGTERM)
     assert coordinator.wait(timeout=5) == 0
