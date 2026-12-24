@@ -19,13 +19,26 @@ import { git } from "../src/acp";
 import type { FakeResult, FakeScript } from "../src/acp/testing/script";
 import {
   markRunnerAccountSignedIn,
+  runnerAgentCredentials,
+  runnerSignInsLeft,
   openRunnerAccountHome,
   runnerAccountBindings,
   publishRunnerJob,
   type RunnerJob,
 } from "../src/runner-execution";
 import { executeRunnerCommand, runRunnerWorker } from "../src/runner-worker";
-import { withoutJournalTime } from "../src/runner-protocol";
+import { serverIdentity } from "./local/runner-daemon";
+import {
+  withoutJournalTime,
+  providerAccessFiles,
+  providerAccess,
+  PROVIDER_ACCESS_FILE,
+  accessCredentialExpiry,
+  RunnerAgentCredentialFilesSchema,
+  openForRunner,
+  sealForRunner,
+  agentCredentialContext,
+} from "../src/runner-protocol";
 import { RUNNER_ACCOUNT, signInRunnerAccount } from "./runner-account-home";
 
 import { waitFor } from "./wait-for";
@@ -482,5 +495,128 @@ test.skipIf(!linux)(
     });
     expect(existsSync(workRoot)).toBe(false);
     expect(readFileSync(join(results.root, EXECUTION, "events.jsonl"), "utf8")).toBe("");
+  },
+);
+
+const policy = { provider, auth: "access-only" as const, publicFields: { region: ["west"] } };
+const now = 1_800_000_000_000;
+const subscription = {
+  accessToken: "first-private-access",
+  expiresAt: now + 1000,
+  refreshToken: "never-send-refresh",
+  fields: { region: "west" },
+};
+
+test.skipIf(!linux)(
+  "fifth agent reads fresh sealed access in the same ACP turn and leaves no token",
+  async () => {
+    const { root, home, execute, codex, output } = await fixture(true);
+    const store = runnerAgentCredentials(home);
+    const { key, cert } = await serverIdentity(join(root, "keys"));
+    const marker = join(root, "ready");
+    const path = join(codex, "..", PROVIDER_ACCESS_FILE);
+    function issue(version: number, at: number, accessToken: string) {
+      const files = providerAccessFiles(
+        policy,
+        { ...subscription, accessToken, expiresAt: at + 1000 },
+        at,
+      );
+      const file = Buffer.from(files[0]!.data, "base64");
+      expect(file.toString()).not.toContain(subscription.refreshToken);
+      const context = agentCredentialContext("cmd", RUNNER_ACCOUNT.accountId, version);
+      const sealed = sealForRunner(cert, JSON.stringify(files), context);
+      return {
+        digest: createHash("sha256").update(file).digest("hex"),
+        install() {
+          const opened = JSON.parse(openForRunner(key, sealed, context));
+          expect(accessCredentialExpiry(opened)).toBe(at + 1000);
+          store.writeProvider(RUNNER_ACCOUNT, policy, opened, at);
+        },
+      };
+    }
+    const first = issue(1, now, subscription.accessToken);
+    const second = issue(2, subscription.expiresAt, "second-private-access");
+    first.install();
+    expect(runnerSignInsLeft(home)).toContain(
+      RUNNER_ACCOUNT.bindingId + "/" + PROVIDER_ACCESS_FILE,
+    );
+    const run = execute({
+      script: {
+        steps: [
+          { type: "provider_rotation", marker, before: first.digest, after: second.digest },
+          { type: "end" },
+        ],
+      },
+    });
+    try {
+      await waitFor(() => existsSync(marker));
+      second.install();
+      const { result, trace, events } = await run;
+      expect(result.run.stopReason).toBe("end_turn");
+      expect(trace.methods.filter((method) => method === "session/prompt")).toHaveLength(1);
+      expect(JSON.stringify({ trace, events, result })).not.toMatch(
+        /private-access|never-send-refresh/,
+      );
+      expect(existsSync(join(output, "session.ndjson.gz"))).toBe(false);
+      expect(existsSync(join(codex, "auth.json"))).toBe(false);
+    } finally {
+      store.removeProvider(RUNNER_ACCOUNT, provider);
+    }
+    expect(existsSync(path)).toBe(false);
+    expect(runnerSignInsLeft(home)).toEqual([]);
+  },
+);
+
+test("generic access cannot enter a built-in, upload or harness refresh path", () => {
+  const files = providerAccessFiles(policy, subscription, now);
+  expect(RunnerAgentCredentialFilesSchema.safeParse(files).success).toBe(false);
+  for (const agent of ["claude", "codex", "grok", "opencode"]) {
+    expect(() =>
+      providerAccessFiles(
+        { ...policy, provider: { ...provider, providerId: agent } },
+        subscription,
+        now,
+      ),
+    ).toThrow(/Invalid plugin/);
+  }
+  expect(() => providerAccess({ ...policy, auth: "refresh" as "access-only" }, files, now)).toThrow(
+    /cannot use access-only/,
+  );
+  expect(() => providerAccess(policy, files, subscription.expiresAt)).toThrow(/Sign in again/);
+  expect(() =>
+    providerAccessFiles(policy, { ...subscription, expiresAt: now + 3_600_001 }, now),
+  ).toThrow(/Sign in again/);
+  const [file] = files;
+  const payload = JSON.parse(Buffer.from(file!.data, "base64").toString());
+  const forged = (changes: object) => [
+    { ...file, data: Buffer.from(JSON.stringify({ ...payload, ...changes })).toString("base64") },
+  ];
+  for (const invalid of [
+    [],
+    [file, file],
+    [{ ...file, path: "../.codex/auth.json" }],
+    forged({ agent: "other" }),
+    forged({ refreshToken: "secret" }),
+    forged({ fields: { region: "other" } }),
+    forged({ fields: { secret: "hidden" } }),
+    [{ ...file, data: Buffer.from("malformed-secret").toString("base64") }],
+  ])
+    expect(() => providerAccess(policy, invalid, now)).toThrow("Invalid plugin agent credential");
+});
+
+test.skipIf(!linux)(
+  "provider credentials stay bound to the manifest and refuse a redirected folder",
+  async () => {
+    const { home, codex, root } = await fixture(true);
+    const store = runnerAgentCredentials(home);
+    const changed = { ...policy, provider: { ...provider, implementationVersion: "9.0.0" } };
+    const files = providerAccessFiles(policy, subscription, now);
+    expect(() => store.writeProvider(RUNNER_ACCOUNT, changed, files, now)).toThrow(
+      /another account/,
+    );
+    symlinkSync(root, join(codex, "..", ".paws"));
+    expect(() => store.writeProvider(RUNNER_ACCOUNT, policy, files, now)).toThrow();
+    expect(() => store.removeProvider(RUNNER_ACCOUNT, provider)).toThrow();
+    expect(existsSync(join(root, "agent-credential.json"))).toBe(false);
   },
 );

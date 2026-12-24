@@ -254,6 +254,10 @@ export {
 
 export {
   RUNNER_AGENT_CREDENTIAL_FILES,
+  PROVIDER_ACCESS_FILE,
+  providerAccess,
+  providerAccessFiles,
+  type ProviderAccessPolicy,
   GOOGLE_AI_PLAN_CREDENTIAL_FILE,
   RunnerAgentCredentialSchema,
   retiredAgentAccess,

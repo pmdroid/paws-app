@@ -31,6 +31,9 @@ import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { z } from "zod";
 import {
   RUNNER_AGENT_CREDENTIAL_FILES,
+  PROVIDER_ACCESS_FILE,
+  providerAccess,
+  type ProviderAccessPolicy,
   RUNNER_CODING_AGENTS,
   ProviderCapabilitySchema,
   sameProvider,
@@ -198,9 +201,10 @@ export function markRunnerAccountSignedIn(
 
 const CLAUDE_STATE = ".claude/.claude.json";
 const CREDENTIAL_LIMIT = 196_608;
-const SIGN_IN_FILES = [...new Set(Object.values(RUNNER_AGENT_CREDENTIAL_FILES).flat())].filter(
-  (path) => path !== CLAUDE_STATE,
-);
+const SIGN_IN_FILES = [
+  PROVIDER_ACCESS_FILE,
+  ...new Set(Object.values(RUNNER_AGENT_CREDENTIAL_FILES).flat()),
+].filter((path) => path !== CLAUDE_STATE);
 
 export function onTmpfs(path: string): boolean {
   return Number(statfsSync(path).type) === TMPFS_MAGIC;
@@ -338,7 +342,15 @@ export function runnerAgentCredentials(
   agentHome: string,
   owners: RunnerAccountOwners = processOwners(),
   tmpfs = false,
-): RunnerAgentCredentialStore {
+): RunnerAgentCredentialStore & {
+  writeProvider(
+    account: RunnerAccount,
+    policy: ProviderAccessPolicy,
+    files: unknown,
+    now: number,
+  ): void;
+  removeProvider(account: RunnerAccount, provider: ProviderCapability): void;
+} {
   const files = (account: RunnerAccount, agent: RunnerCodingAgent) =>
     RUNNER_AGENT_CREDENTIAL_FILES[agent].map((path) => ({
       path,
@@ -347,6 +359,32 @@ export function runnerAgentCredentials(
   const returnedPath = (account: RunnerAccount, executionId: string) =>
     join(runnerAccountHome(agentHome, account), RETURNED, ExecutionIdSchema.parse(executionId));
   return {
+    writeProvider(account, policy, received, now) {
+      const access = providerAccess(policy, received, now);
+      const { provider } = policy;
+      const home = openRunnerAccountHome(agentHome, account, provider.runnerIntegrationId, {
+        provider,
+        owners,
+        signIn: true,
+      });
+      if (tmpfs && !onTmpfs(dirname(home)))
+        throw new RunnerAccountHomeError("Agent sign-ins on an issue VM need a tmpfs account root");
+      markRunnerAccountSignedIn(home, account, provider.runnerIntegrationId, owners, provider);
+      const path = join(home, PROVIDER_ACCESS_FILE);
+      credentialFolder(dirname(path), owners);
+      writeSharedFile(path, JSON.stringify(access), owners);
+    },
+    removeProvider(account, provider) {
+      const home = openRunnerAccountHome(agentHome, account, provider.runnerIntegrationId, {
+        provider,
+        owners,
+        folders: false,
+      });
+      if (activeExecutions(home).length) return;
+      const path = join(home, PROVIDER_ACCESS_FILE);
+      credentialFolder(dirname(path), owners);
+      rmSync(path, { force: true });
+    },
     write(account, agent, written, replace = false) {
       if (tmpfs && agent === "opencode") {
         if (owners.agentUid === owners.runnerUid)

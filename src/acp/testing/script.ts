@@ -24,6 +24,7 @@ export type FakeStep =
   | { type: "permission"; toolCall: FakeToolCall; options?: FakePermissionOption[] }
   | { type: "fs_read"; path: string }
   | { type: "fs_write"; path: string; content: string }
+  | { type: "provider_rotation"; marker: string; before: string; after: string }
   | { type: "write_file"; path: string; content: string }
   | { type: "terminal"; command: string; args?: string[]; cwd?: string }
   | {

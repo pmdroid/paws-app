@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { journalCaught } from "../../journal";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
@@ -9,6 +10,7 @@ import {
   realpathSync,
   renameSync,
   statSync,
+  watch,
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
@@ -432,6 +434,21 @@ async function runSteps(steps: FakeStep[], prompt: number | string | null): Prom
         });
       }
       persist();
+      continue;
+    }
+    if (step.type === "provider_rotation") {
+      const path = join(process.env.HOME!, ".paws/agent-credential.json");
+      const digest = () => createHash("sha256").update(readFileSync(path)).digest("hex");
+      if (digest() !== step.before) throw new Error("Plugin sign-in missing");
+      await new Promise<void>((resolve) => {
+        const watcher = watch(dirname(path), () => {
+          if (digest() === step.after) {
+            watcher.close();
+            resolve();
+          }
+        });
+        writeFileSync(step.marker, "ready");
+      });
       continue;
     }
     if (step.type === "write_file") {
