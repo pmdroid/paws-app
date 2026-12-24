@@ -54,12 +54,14 @@ const ISSUE_VM_STEP: Step = {
   },
 };
 
+const memberVmHint = (setup: SetupResponse) =>
+  setup.issueVmAllowance
+    ? "Your work waits until an admin sets up issue VMs."
+    : "You have no issue VM allowance. An admin must give you one before your work can run.";
+
 const MEMBER_ISSUE_VM_STEP: Step = {
   title: "Get an issue VM",
-  hint: (setup) =>
-    setup.issueVmAllowance
-      ? "Your work waits until an admin sets up issue VMs."
-      : "You have no issue VM allowance. An admin must give you one before your work can run.",
+  hint: memberVmHint,
   done: (setup) => setup.issueVms,
   result: () => "Ready",
 };
@@ -142,7 +144,12 @@ export function renderSetupChecklist(setup: SetupResponse | null | undefined): s
     action: { ...own.action!, label: state === "expired" ? "Sign in again" : "Add account" },
     done: () => false,
   }));
-  const steps = (admin ? all : [own, MEMBER_ISSUE_VM_STEP]).flatMap((step) =>
+  if (setup.workspacePays && !admin)
+    return setup.delegated
+      ? ""
+      : `<section class="setup" aria-label="Agent accounts" data-setup-checklist><p class="setup-lede">Your workspace pays for agent work.${setup.issueVms ? "" : ` ${esc(memberVmHint(setup))}`}</p></section>`;
+  const asked = setup.workspacePays ? all.filter((step) => step !== own) : all;
+  const steps = (admin ? asked : [own, MEMBER_ISSUE_VM_STEP]).flatMap((step) =>
     step === own && needs ? needs : [step],
   );
   const done = steps.map((step) => step.done(setup));

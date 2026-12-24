@@ -1,13 +1,23 @@
 import { statusApi, type Screen } from "./screen";
 
-export default [
+const payer = {
+  payer: "member",
+  machines: true,
+  keys: [
+    { agent: "claude", required: true, state: "ready" },
+    { agent: "codex", required: true, state: "missing" },
+  ],
+};
+
+const screens = [
   {
     name: "workspace-required-accounts",
     path: "/workspace/required-accounts",
     widths: [1440, 390],
-    ready: "[data-readiness] table",
+    ready: "#work-payer-settings fieldset, [data-readiness] table",
     api: {
       ...statusApi(),
+      "/api/runners/agent-accounts/payer": payer,
       "/api/settings/required-accounts": {
         requirements: { claude: "subscription", codex: "either" },
         suggested: ["claude", "codex"],
@@ -16,6 +26,25 @@ export default [
           { name: "Bo Lindqvist", states: { claude: "wrong_type", codex: "ready" } },
           { name: "Mei Tanaka", states: { claude: "ready", codex: "expired" } },
           { name: "Tomas Rivera", states: { claude: "missing", codex: "missing" } },
+        ],
+      },
+    },
+  },
+] satisfies Screen[];
+
+export default [
+  ...screens,
+  {
+    ...screens[0]!,
+    name: "workspace-required-accounts-workspace-pays",
+    api: {
+      ...screens[0]!.api,
+      "/api/runners/agent-accounts/payer": {
+        ...payer,
+        payer: "workspace",
+        keys: [
+          { agent: "claude", required: true, state: "ready" },
+          { agent: "codex", required: true, state: "refused" },
         ],
       },
     },

@@ -1276,6 +1276,7 @@ export interface SetupResponse {
     state: "wrong_type" | "missing" | "expired";
   }[];
   helperKey?: boolean;
+  workspacePays?: boolean;
   role: "admin" | "member";
   linear: boolean;
   workspace?: string;
@@ -1316,6 +1317,9 @@ export function parseSetupResponse(input: unknown) {
                 };
               }),
             }),
+        ...(body["workspacePays"] === undefined
+          ? {}
+          : { workspacePays: boolean(body, "workspacePays", path) }),
         ...(body["helperKey"] === undefined ? {} : { helperKey: boolean(body, "helperKey", path) }),
         issueVms: boolean(body, "issueVms", path),
         issueVmAllowance: boolean(body, "issueVmAllowance", path),
