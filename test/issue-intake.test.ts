@@ -211,9 +211,6 @@ describe("issue intake webhooks", () => {
     expect(record?.outcome).toBe("handled");
     expect(record?.source).toBe("webhook");
     expect(record?.deliveryId).toMatch(/^delivery-/);
-    // Without a session the provider gets only the status.
-    expect(provider.sessionLinks).toEqual([]);
-    expect(provider.statuses).toEqual([{ externalId: "iss-1", status: "started" }]);
   });
 
   test("an unknown instance gets 404", async () => {
@@ -337,7 +334,6 @@ describe("issue intake de-duplication and order", () => {
     await intake.drain();
 
     expect(calls.start).toHaveLength(1);
-    expect(provider.statuses).toHaveLength(1);
     const records = await storedEvents();
     expect(records).toHaveLength(1);
     expect(records[0]!.deliveryId).toBe("d-1");
@@ -703,28 +699,6 @@ describe("issue intake authorisation", () => {
 });
 
 describe("issue intake outcomes", () => {
-  test("a started outcome with a session posts the link and sets the status", async () => {
-    await seedWorkspace();
-    provider.addIssue({ externalId: "iss-1", key: "FAKE-1", title: "Do it" });
-    const { intake } = await makeIntake({
-      start: async () => ({
-        kind: "started",
-        session: { url: "https://paws.test/sessions/1", title: "Paws session" },
-      }),
-    });
-    const event = provider.record({
-      externalId: "iss-1",
-      event: "start_requested",
-      actorId: "actor-1",
-    });
-    await intake.handleWebhook("fake", provider.deliver([event]).request);
-    await intake.drain();
-    expect(provider.sessionLinks).toEqual([
-      { externalId: "iss-1", url: "https://paws.test/sessions/1", title: "Paws session" },
-    ]);
-    expect(provider.statuses).toEqual([{ externalId: "iss-1", status: "started" }]);
-  });
-
   test("a handler that throws is retried after its back-off and succeeds", async () => {
     await seedWorkspace();
     provider.addIssue({ externalId: "iss-1", key: "FAKE-1", title: "Do it" });
@@ -759,7 +733,6 @@ describe("issue intake outcomes", () => {
     expect(calls.start).toHaveLength(2);
     record = await storedEvent(event.eventId);
     expect(record?.outcome).toBe("handled");
-    expect(provider.statuses).toEqual([{ externalId: "iss-1", status: "started" }]);
   });
 
   test("a provider call that throws during a start is retried too", async () => {

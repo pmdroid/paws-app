@@ -158,6 +158,8 @@ export type ProposedWorkInsert = {
   mode: TaskMode;
   repository: string | null;
   issue: IssueRef | null;
+  /** The source install that started the work. */
+  issueInstance?: string | null;
   scope?: ProposedWorkScope;
   needsApproval: boolean;
   proposedBy: string;
@@ -187,6 +189,7 @@ export function* insertProposedWorkSteps(
             issueProvider: input.issue.provider,
             issueExternalId: input.issue.externalId,
             issueKey: input.issue.key,
+            issueInstance: input.issueInstance ?? null,
             ...(input.issue.url ? { issueUrl: input.issue.url } : {}),
           }
         : {}),

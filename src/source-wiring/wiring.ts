@@ -27,6 +27,7 @@ import {
 import type { IssueProviderInstance, IssueSource } from "../plugins";
 import { createSessionMirror, type SessionMirrorActs } from "../session-mirror";
 import { linearWebhookSecret } from "../settings";
+import { issueUpdateDeliverer } from "./issue-updates";
 import { startWorkFromIssue } from "../work-start";
 
 export type SourceWiringOptions = {
@@ -217,5 +218,16 @@ export async function createSourceWiring(options: SourceWiringOptions) {
         ? Promise.resolve(new Response("not found", { status: 404 }))
         : issueIntake.handleWebhook(target, request),
   };
-  return { sessionMirror, issueIntake, intakeWebhooks, issueSources, linearPath };
+  const deliverIssueUpdate = issueUpdateDeliverer({
+    provider: (instance) => issueIntake?.provider(instance),
+    publicUrl: options.publicUrl,
+  });
+  return {
+    sessionMirror,
+    issueIntake,
+    intakeWebhooks,
+    issueSources,
+    linearPath,
+    deliverIssueUpdate,
+  };
 }

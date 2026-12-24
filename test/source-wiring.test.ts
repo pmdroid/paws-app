@@ -4,7 +4,15 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { LinearCommand } from "../src/core";
-import { enqueueOutboxOnce, recordConfirmedRemoteMerge, type Db } from "../src/db";
+import {
+  applyWorkItemEvent,
+  enqueueOutboxOnce,
+  ISSUE_SOURCE_TARGET,
+  OutboxDispatcher,
+  recordConfirmedRemoteMerge,
+  recordItemPullRequest,
+  type Db,
+} from "../src/db";
 import { ISSUE_SOURCES_PATH } from "../src/issue-sources";
 import { closeClosedIssueTasks } from "../src/loop";
 import { createFakeIssueSource, type IssueSource } from "../src/plugins";
@@ -189,6 +197,112 @@ async function blocked() {
   };
   return { ...sources, start, close, hold };
 }
+
+async function delivering() {
+  const sources = await connected();
+  const { issueIntake, remote } = sources;
+  const outbox = new OutboxDispatcher(
+    store.db,
+    { now: () => Date.now() + skew, mono: () => performance.now() },
+    { claims: true, backoffBaseMs: 1 },
+  );
+  outbox.setHandler(async () => {});
+  outbox.setTargetHandler(ISSUE_SOURCE_TARGET, wiring!.deliverIssueUpdate);
+  remote.record({ externalId: "iss-1", event: "start_requested", actorId: "actor-admin" });
+  await issueIntake.pollOnce(NAME);
+  await issueIntake.drain();
+  const [item] = await store.db.run((q) => q.all(q.orm.select().from(q.t.workItem)));
+  const itemId = item!.id;
+  const flush = async () => {
+    for (let pass = 0; pass < 40; pass += 1) {
+      skew += 60 * 60_000;
+      await outbox.tick();
+      await outbox.idle();
+    }
+  };
+  const openPull = () =>
+    recordItemPullRequest(store.db, {
+      itemId,
+      pullNumber: 7,
+      pullUrl: "https://github.com/acme/web/pull/7",
+      openedAt: 1,
+    });
+  const merge = async () => {
+    await recordConfirmedRemoteMerge(store.db, {
+      itemId,
+      repositoryOwner: "acme",
+      repositoryName: "web",
+      pullNumber: 7,
+      pullUrl: "https://github.com/acme/web/pull/7",
+      mergeSha: "a".repeat(40),
+      confirmedAt: 2,
+    });
+    await applyWorkItemEvent(store.db, itemId, "dispatched", {});
+    await applyWorkItemEvent(store.db, itemId, "closeout_accepted", {});
+    await applyWorkItemEvent(store.db, itemId, "merge_accepted", {});
+  };
+  return { ...sources, itemId, flush, openPull, merge };
+}
+
+test("an issue shows its session, pull request and statuses in order, once each", async () => {
+  const { remote, itemId, flush, openPull, merge } = await delivering();
+  const calls: string[] = [];
+  for (const name of ["postSessionLink", "linkPullRequest", "setStatus"] as const) {
+    const call = remote[name].bind(remote) as (...args: unknown[]) => Promise<void>;
+    (remote[name] as unknown) = async (...args: unknown[]) => {
+      const detail = args[1] as string | { state?: string };
+      calls.push(typeof detail === "string" ? detail : (detail.state ?? "session"));
+      await call(...args);
+    };
+  }
+  await flush();
+  await openPull();
+  await openPull();
+  await merge();
+  await flush();
+  expect(calls).toEqual(["session", "started", "open", "in_review", "merged", "done"]);
+  expect(remote.sessionLinks[0]!.url).toBe(`https://paws.example.test/dashboard/issues/${itemId}`);
+});
+
+test("a source that refuses an update never holds the work or the updates after it", async () => {
+  const { remote, flush, openPull, merge, items } = await delivering();
+  remote.failures.set(
+    "postSessionLink",
+    Array.from({ length: 10 }, () => new Error("The source is down")),
+  );
+  await openPull();
+  await merge();
+  expect((await items())[0]!.state).toBe("merged");
+  await flush();
+  expect(remote.sessionLinks).toEqual([]);
+  expect(remote.statuses.map((entry) => entry.status)).toEqual(["started", "in_review", "done"]);
+});
+
+test("an issue closed in its source keeps the status it has there", async () => {
+  const { remote, issueIntake, flush, items } = await delivering();
+  await flush();
+  remote.record({ externalId: "iss-1", event: "issue_closed", outcome: "completed" });
+  await issueIntake.pollOnce(NAME);
+  await issueIntake.drain();
+  await flush();
+  expect((await items())[0]!.state).toBe("cancelled");
+  expect(remote.statuses.map((entry) => entry.status)).toEqual(["started"]);
+});
+
+test("work no source plugin started sends its source nothing", async () => {
+  await connected();
+  const saved = await saveAndStartWork(store.db, {
+    actor: { workspaceId: "workspace", userId: "admin" },
+    title: "Old path",
+    brief: "Old path",
+    mode: "code",
+    source: { provider: "linear", externalId: "lin-1", key: "PAS-1" },
+    idempotencyKey: "old-path",
+  });
+  expect(saved.ok).toBe(true);
+  const queued = await store.db.run((q) => q.all(q.orm.select().from(q.t.outbox)));
+  expect(queued.filter((row) => row.target === ISSUE_SOURCE_TARGET)).toEqual([]);
+});
 
 for (const outcome of ["completed", "cancelled"] as const)
   test(`work waits for a blocker Paws has never seen, until it is ${outcome}`, async () => {

@@ -72,9 +72,7 @@ function blockerOf(dependency: IssueDependency): IssueBlocker {
     : { externalId: dependency.externalId, labels: workItemSourceLabels(dependency.labels) };
 }
 
-export type IssueStartOutcome =
-  | { kind: "started"; session?: { url: string; title: string } }
-  | { kind: "refused"; reason: string };
+export type IssueStartOutcome = { kind: "started" } | { kind: "refused"; reason: string };
 
 /** The workspace that connected an instance, and how people name the source. */
 export type IssueInstall = { workspaceId: string; label: string };
@@ -338,14 +336,6 @@ export function createIssueIntake(options: IssueIntakeOptions) {
       actor,
     });
     if (started.kind === "refused") return { outcome: "refused", reason: started.reason };
-    // The work has started, so a failed link or status update is noted rather than retried:
-    // retrying the event would ask for the same start again.
-    try {
-      if (started.session) await provider.postSessionLink(record.externalId, started.session);
-      await provider.setStatus(record.externalId, "started");
-    } catch (error) {
-      journalCaught(error, "issueIntake.startedUpdate", null);
-    }
     return { outcome: "handled" };
   }
 

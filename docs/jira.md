@@ -18,7 +18,15 @@ The person who connects Jira is linked to the token's account. Anyone else who a
 
 ## Starting work
 
-Paws checks each start label against the rules above and records the request, but this version refuses to start the work: Paws doesn't yet have a start command for issues from a source plugin. When a start goes through, Paws comments on the issue with the link to its session, edits that one comment if it posts the link again, and moves the issue to the started status named in the settings.
+Paws checks each start label against the rules above, then starts the work. While an issue that blocks it is open, the work waits.
+
+The issue shows how the work goes:
+
+- a comment with the link to the Paws session, when Paws has a public address;
+- a link to the pull request, which changes when the pull request closes or merges;
+- the status you named for started, in review, done and cancelled work.
+
+Paws tries an update again when Jira is unavailable, and the work doesn't wait for it. After 10 failed tries Paws skips that update. It leaves the status alone when someone closes the issue in Jira.
 
 ## Disconnect
 

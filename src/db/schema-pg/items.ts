@@ -401,6 +401,8 @@ export const workItem = pgTable(
     issueExternalId: text("issue_external_id"),
     issueKey: text("issue_key"),
     issueUrl: text("issue_url"),
+    /** The source install that started the work and gets its updates. Null for all other work. */
+    issueInstance: text("issue_instance"),
     /** The key Paws gave work that has no issue, such as `PAWS-12`. */
     pawsKey: text("paws_key"),
     /** The parent work item when this item is one of a group's children. */
