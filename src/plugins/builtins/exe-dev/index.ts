@@ -37,6 +37,7 @@ export const exeDevVmSettings = {
 
 export const exeDevVmDefinition = definePlugin({
   kind: "vm-provider",
+  vm: { label: "exe.dev", secret: { name: "exe-dev", label: "exe.dev API token" }, member: true },
   name: "exe-dev",
   apiVersion: PLUGIN_API_VERSION,
   implementationVersion: "0.1.0",
@@ -124,7 +125,7 @@ export function createExeDevVmPlugin(
     catalogue: exeDevCatalogue,
     runnerBootstrap: bootstrap,
     definition: exeDevVmDefinition,
-    secret: { name: "exe-dev", label: "exe.dev API token" } as const,
+    secret: exeDevVmDefinition.vm.secret,
     capabilities: { sleep: true, exec: true, snapshot: false } as const,
     adapter: { ...adapter, bootstrap, inspect, listVms: () => client.listVms() },
   };

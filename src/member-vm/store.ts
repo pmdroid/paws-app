@@ -23,6 +23,7 @@ import {
   type Steps,
 } from "../db";
 import { isWorkspaceAdmin, workspaceId as mintId } from "../workspace";
+import { requireVmProvider, type VmRegistry } from "../config";
 import { isExeDevVmName, type VmProviderId } from "../provisioning";
 
 export const MEMBER_VM_QUEUE = "member_vm.provision";
@@ -55,7 +56,12 @@ export class MemberVmLimitReached extends Error {
 
 export async function startMemberVm(
   store: Db,
-  input: MemberRef & { now?: number; pool?: string | null; provider?: VmProviderId },
+  input: MemberRef & {
+    now?: number;
+    pool?: string | null;
+    provider?: VmProviderId;
+    registry?: VmRegistry;
+  },
 ): Promise<MemberVm> {
   const now = input.now ?? Date.now();
   const vm = await store.transaction(function* (q) {
@@ -65,6 +71,7 @@ export async function startMemberVm(
     if (own.filter((row) => row.deleteStep === null).length >= MEMBER_VM_LIMIT)
       throw new MemberVmLimitReached();
     const id = mintId(now);
+    requireVmProvider(input.provider ?? "exe-dev", input.registry);
     yield* insertMemberVmSteps(q, {
       id,
       workspaceId: input.workspaceId,

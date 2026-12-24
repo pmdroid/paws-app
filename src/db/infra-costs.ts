@@ -1,4 +1,17 @@
-import { and, eq, gte, lte, gt, inArray, isNull, lt, or, sql, type SQLWrapper } from "drizzle-orm";
+import {
+  and,
+  eq,
+  gte,
+  lte,
+  gt,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  or,
+  sql,
+  type SQLWrapper,
+} from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import {
   costConditions,
@@ -96,6 +109,7 @@ export function* infraUsageSteps(q: Q, from: number, to: number, runnerIds: stri
     runnerHelper: helper,
     issueVm: vm,
     issueVmAwake: awake,
+    hetznerAllocation: allocation,
     workItem,
     workItemRepository,
   } = q.t;
@@ -158,7 +172,34 @@ export function* infraUsageSteps(q: Q, from: number, to: number, runnerIds: stri
       )
       .orderBy(awake.id),
   );
-  return { executions, vms };
+  const allocations = yield* q.all(
+    q.orm
+      .select({
+        ...item,
+        vmId: vm.id,
+        memberUserId: vm.memberUserId,
+        provider: vm.provider,
+        startedAt: allocation.startedAt,
+        endedAt: allocation.endedAt,
+        hourlyUsdMicros: allocation.hourlyUsdMicros,
+      })
+      .from(allocation)
+      .innerJoin(vm, eq(vm.id, allocation.vmId))
+      .innerJoin(workItem, eq(workItem.id, vm.itemId))
+      .leftJoin(workItemRepository, eq(workItemRepository.itemId, workItem.id))
+      .where(
+        and(
+          isNotNull(allocation.serverId),
+          lt(allocation.startedAt, to),
+          or(
+            isNull(allocation.endedAt),
+            gt(allocation.endedAt, from),
+            gte(allocation.startedAt, from),
+          ),
+        ),
+      ),
+  );
+  return { executions, vms, allocations };
 }
 
 export function* replaceInfraCostsSteps(

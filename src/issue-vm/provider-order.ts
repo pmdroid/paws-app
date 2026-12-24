@@ -1,12 +1,7 @@
-import {
-  ISSUE_VM_PROVIDERS,
-  auditWorkspaceAccessSteps,
-  readSettingSteps,
-  updateSettingSteps,
-  type Q,
-} from "../db";
+import { vmProviders } from "../config";
+import { auditWorkspaceAccessSteps, readSettingSteps, updateSettingSteps, type Q } from "../db";
 
-const defaults = ISSUE_VM_PROVIDERS.filter((name) => name !== "host");
+const defaults = vmProviders.map(({ id }) => id);
 type Cloud = (typeof defaults)[number];
 
 const key = (workspaceId: string) => `issue_vm.provider_order:${workspaceId}`;

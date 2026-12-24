@@ -15,7 +15,9 @@ type Tone = Parameters<typeof settingsStatus>[0];
 type RunnerPrice = { runnerId: string; name: string; monthlyUsd: number | null };
 type Spend = {
   prices?: Record<string, number | null>;
-  catalog?: { sizes: Record<string, { vcpus: number; memoryGb: number; hourlyUsd: number }[]> };
+  catalog?: {
+    sizes: Record<string, { vcpus: number; memoryGb: number; hourlyUsd: number | null }[]>;
+  };
 };
 type Panel = { id: string; mode: "connect" | "details" | "replace" | "configure" };
 
@@ -95,7 +97,8 @@ export function createRunnerVmKeys() {
   const nameOf = (key: string) =>
     ["tailscale", ...plugins().map(({ id }) => id)].find((id) => credential(id)?.key === key);
   const connected = (id: string) => Boolean(credential(id) && entryOf(id).set);
-  const canSwitch = (id: string) => Boolean(plugin(id)?.canPlace) && connected(id);
+  const canSwitch = (id: string) =>
+    plugin(id)?.installed !== false && Boolean(plugin(id)?.canPlace) && connected(id);
 
   const keyForm = (id: string) => {
     const field = credential(id)!;
@@ -106,6 +109,7 @@ export function createRunnerVmKeys() {
   const health = (id: string) => {
     const entry = entryOf(id);
     const definition = plugin(id);
+    if (definition?.installed === false) return settingsStatus("attention", "Plugin not installed");
     const state =
       !entry.set && !credential(id)
         ? "managed"
@@ -122,6 +126,11 @@ export function createRunnerVmKeys() {
 
   const vmsOf = (id: string) =>
     (entryOf(id).vms ?? []).map((vm) => {
+      if (plugin(id)?.installed === false)
+        return {
+          failed: true,
+          html: `<span class="mono">${esc(vm.providerVmId ?? vm.vmName)}</span>`,
+        };
       const runner = fleet.find((item) => item.id === vm.runnerId);
       const step = vm.step === "ready" && runner ? runner.status : vm.step;
       const state = step === "active" ? "ready" : (VM_STEP[step] ?? step);
@@ -159,7 +168,7 @@ export function createRunnerVmKeys() {
     if (!canSwitch(id)) return "";
     const price = spend.prices?.[id];
     const row = spend.catalog?.sizes[id]?.find(({ hourlyUsd: rate }) => rate === price);
-    return row
+    return row?.hourlyUsd != null
       ? `<p class="settings-provider-size">Default size ${row.vcpus} vCPU / ${row.memoryGb} GB · <strong>${hourlyUsd.format(row.hourlyUsd)}/hr</strong></p>`
       : hint(
           `VM sizes and limits are in <a href="${routeHref({ view: "workspace", page: "issue-vms" })}">Workspace › Issue VMs</a>.`,
@@ -177,6 +186,19 @@ export function createRunnerVmKeys() {
   };
 
   const actions = (id: string) => {
+    const definition = plugin(id);
+    if (definition?.installed === false) {
+      const config = definition.configuration;
+      const snapshot = config?.values.snapshot;
+      const clearSnapshot =
+        config?.canEdit && snapshot
+          ? button("Remove snapshot setting", `data-clear-snapshot="${esc(id)}"`, busy !== null)
+          : "";
+      const clearKey = connected(id)
+        ? button("Remove key", `data-clear="${esc(credential(id)!.key)}"`, busy !== null)
+        : "";
+      return `${snapshot ? hint("Saved snapshot " + esc(String(snapshot))) : ""}<div class="settings-provider-actions">${clearSnapshot}${clearKey}</div>`;
+    }
     const off = offDrafts.get(id) ?? entryOf(id).off ?? false;
     const choice = canSwitch(id)
       ? settingsChoice({
@@ -228,7 +250,7 @@ export function createRunnerVmKeys() {
   };
 
   const panelOf = (id: string) => {
-    if (panel?.id !== id) return "";
+    if (panel?.id !== id || plugin(id)?.installed === false) return "";
     const { mode } = panel;
     const config = plugin(id)?.configuration;
     const form =
@@ -257,9 +279,12 @@ export function createRunnerVmKeys() {
       notice?.id === id
         ? `<p class="settings-provider-notice" role="${notice.failed ? "alert" : "status"}">${esc(notice.text)}</p>`
         : "";
-    const rowHint = !definition
-      ? "The key that joins runner VMs to your tailnet. Required before a new cloud runner can enroll."
-      : `Cloud runner VMs on ${title(id)}.${credential(id) ? " Default is on once a key is saved." : ""}`;
+    const rowHint =
+      definition?.installed === false
+        ? "Reinstall the plugin to manage VMs. Removing settings keeps remote VMs intact."
+        : !definition
+          ? "The key that joins runner VMs to your tailnet. Required before a new cloud runner can enroll."
+          : `Cloud runner VMs on ${title(id)}.${credential(id) ? " Default is on once a key is saved." : ""}`;
     return `<div role="group" aria-label="${esc(title(id))}" data-vm-provider="${esc(id)}">${settingsRow(
       { label: title(id), hint: rowHint },
       `${healthLine(id)}${alert}${definition ? runners(id) : ""}${note}${readOnly}${actions(id)}${size(id)}${message}${panelOf(id)}`,
@@ -487,25 +512,38 @@ export function createRunnerVmKeys() {
 
   const click = (event: Event) => {
     const target = (event.target as HTMLElement).closest<HTMLElement>(
-      "[data-check],[data-clear],[data-panel],[data-cancel],[data-reload]",
+      "[data-check],[data-clear],[data-clear-snapshot],[data-panel],[data-cancel],[data-reload]",
     );
     if (!target || busy || saving) return;
-    const { check, clear, panelFor: id, cancel, reload } = target.dataset;
+    const { check, clear, clearSnapshot, panelFor: id, cancel, reload } = target.dataset;
     if (reload !== undefined) void load();
     else if (check && plugin(check)?.canCheck)
       void run(check, `check:${check}`, async () => {
         status = await call("/api/settings/vm-providers/check", "POST", { key: check });
         return `Checked ${title(check)}.`;
       });
-    else if (clear) {
+    else if (
+      clearSnapshot &&
+      plugin(clearSnapshot)?.installed === false &&
+      plugin(clearSnapshot)?.configuration?.canEdit
+    ) {
+      void run(clearSnapshot, "snapshot:" + clearSnapshot, async () => {
+        status = await call("/api/settings/vm-providers", "PUT", {
+          provider: clearSnapshot,
+          configuration: { snapshot: null },
+        });
+        return "Removed the saved snapshot setting.";
+      });
+    } else if (clear) {
       const name = nameOf(clear);
       if (!name) return;
+      const label = credential(name)!.label;
       void run(name, `clear:${clear}`, async () => {
         await call(`/api/settings/runner-vm-keys?key=${encodeURIComponent(clear)}`, "DELETE");
         status = await call("/api/settings/vm-providers");
         panel = null;
         offDrafts.delete(name);
-        return `Removed the ${credential(name)!.label}.`;
+        return `Removed the ${label}.`;
       });
     } else if (cancel !== undefined && panel) {
       const { id: name, mode } = panel;

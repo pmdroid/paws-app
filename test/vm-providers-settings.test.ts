@@ -1,7 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
-import { loadSettings, useSettingsStore } from "../src/config";
+import { readVmProviderToken, loadSettings, useSettingsStore } from "../src/config";
 import {
+  issueVmSpendSettingsSteps,
+  saveIssueVmSpendSettingsSteps,
   failMemberVmStepSteps,
   insertMemberVmSteps,
   putWorkspaceUser,
@@ -77,8 +79,8 @@ async function instance(saved = "") {
       now: () => clock,
       ...(pluginCatalogue ? { pluginCatalogue } : {}),
     }))!;
-  const keys = async (request: Request, role = "admin") =>
-    (await handleRunnerVmKeysSettingsRequest(request, common(role)))!;
+  const keys = async (request: Request, role = "admin", pluginCatalogue?: VmPluginCatalogue) =>
+    (await handleRunnerVmKeysSettingsRequest(request, { ...common(role), pluginCatalogue }))!;
   return { db, configPath, exe, audits, providers, keys, tick: (ms: number) => (clock += ms) };
 }
 
@@ -344,4 +346,65 @@ test("plugin settings validate declared fields and let any admin of the workspac
   ]);
   expect(JSON.stringify(result)).not.toContain("secret-must-not-leak");
   expect(JSON.stringify(audits)).not.toContain("test-key");
+  await db.run((q) =>
+    saveIssueVmSpendSettingsSteps(q, {
+      workspaceId: "allowed",
+      changes: { snapshots: { fixture: "bsh_1", boat: "keep" } },
+      defaultLimitUsd: 31,
+      updatedBy: "u1",
+      now: 5,
+    }),
+  );
+  const view = await providers(
+    new Request(base + "/vm-providers"),
+    "admin",
+    "allowed",
+    catalogue,
+    "u1",
+  );
+  expect(await view.json()).toMatchObject({
+    plugins: expect.arrayContaining([
+      expect.objectContaining({
+        id: "fixture",
+        installed: false,
+        configuration: expect.objectContaining({ values: { snapshot: "bsh_1" } }),
+      }),
+    ]),
+  });
+  expect((await request("fixture", { snapshot: "replace" }, "u1")).status).toBe(404);
+  expect((await request("fixture", { snapshot: null }, "u3")).status).not.toBe(200);
+  expect((await request("fixture", { snapshot: null }, "u1")).status).toBe(200);
+  expect(await db.run((q) => issueVmSpendSettingsSteps(q, "allowed"))).toEqual({
+    monthlyLimitUsd: 31,
+    snapshots: { boat: "keep" },
+  });
+});
+
+test("a declared credential can be saved, replaced and cleared after uninstall", async () => {
+  const { keys, providers, configPath } = await instance();
+  const catalogue = () => [
+    {
+      id: "fixture",
+      label: "Fixture",
+      canPlace: false,
+      credential: { key: "fixture", label: "Fixture key", help: "" },
+    },
+  ];
+  for (const value of ["original", "replacement"]) {
+    expect(
+      (await keys(send("PUT", "/runner-vm-keys", { fixture: value }), "admin", catalogue)).status,
+    ).toBe(200);
+    expect(readVmProviderToken(configPath, "fixture")).toBe(value);
+  }
+  const view = async (c: VmPluginCatalogue) =>
+    (await providers(new Request(base + "/vm-providers"), "admin", undefined, c)).json();
+  expect(await view(catalogue)).toMatchObject({
+    plugins: [{ id: "fixture", status: { set: true, off: false } }],
+  });
+  expect(await view(() => [])).toMatchObject({
+    plugins: [{ id: "fixture", installed: false, status: { set: true } }],
+  });
+  expect((await keys(send("DELETE", "/runner-vm-keys?key=fixture", {}))).status).toBe(200);
+  expect(readVmProviderToken(configPath, "fixture")).toBeNull();
+  expect(await view(() => [])).toMatchObject({ plugins: [] });
 });

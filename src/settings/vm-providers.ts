@@ -1,4 +1,5 @@
 import {
+  verifyVmWorkspaceAdmin,
   vmConfigurationPatch,
   vmConfigurationView,
   type VmPluginSettings,
@@ -7,11 +8,15 @@ import {
   loadSettings,
   MEMBER_VM_PROVIDERS,
   writeMemberVmProviderOff,
-  type MemberVmProviderName,
+  savedVmProviderKeys,
+  vmProviderInfo,
+  vmProviderTokenStatus,
 } from "../config";
 import {
   vmProviderCheckSteps,
-  VM_PROVIDER_KEY_NAMES,
+  workspaceIssueVmProvidersSteps,
+  issueVmSpendSettingsSteps,
+  clearIssueVmSnapshotSteps,
   workspaceMemberVmsSteps,
   type Db,
   type VmProviderCheckRow,
@@ -20,13 +25,19 @@ import {
 import { journalCaught } from "../journal";
 import { isWorkspaceAdmin } from "../workspace";
 import { json, localRequest, readJson, sameToken } from "./handler";
-import { KEYS, VM_PROVIDER_CHECK_BOUND_MS, type VmProviderCheckService } from "./runner-vm-keys";
+import {
+  KEYS,
+  keyName,
+  VM_PROVIDER_CHECK_BOUND_MS,
+  type VmProviderCheckService,
+} from "./runner-vm-keys";
 
 export const VM_PROVIDERS_SETTINGS_PATH = "/api/settings/vm-providers";
 export const VM_PROVIDERS_CHECK_PATH = "/api/settings/vm-providers/check";
 export const VM_PROVIDER_CHECK_REUSE_MS = 30_000;
 
 type VmPluginEntry = {
+  installed?: boolean;
   id: string;
   label: string;
   credential?: { key: keyof typeof KEYS; label: string; help: string };
@@ -54,17 +65,17 @@ export type VmProvidersSettingsOptions = {
   now?: () => number;
 };
 
-const KEY_FOR: Record<VmProviderKeyName, keyof typeof KEYS> = {
-  "exe-dev": "exeDev",
-  boat: "boat",
-  tailscale: "tailscale",
-};
-
-const isProviderKey = (name: unknown): name is VmProviderKeyName =>
-  typeof name === "string" && (VM_PROVIDER_KEY_NAMES as readonly string[]).includes(name);
-const isOffable = (name: unknown): name is MemberVmProviderName =>
-  typeof name === "string" && (MEMBER_VM_PROVIDERS as readonly string[]).includes(name);
-
+const checked = Object.values(KEYS).map((k) => k.check);
+const isProviderKey = (name: unknown): name is string =>
+  typeof name === "string" && checked.includes(name);
+async function snapshots(options: VmProvidersSettingsOptions) {
+  const actor = settingsActor(options);
+  if (!actor || !(await verifyVmWorkspaceAdmin(options.store)(actor))) return {};
+  return (
+    (await options.store.run((q) => issueVmSpendSettingsSteps(q, actor.workspaceId)))?.snapshots ??
+    {}
+  );
+}
 export async function handleVmProvidersSettingsRequest(
   request: Request,
   options: VmProvidersSettingsOptions,
@@ -93,15 +104,38 @@ export async function handleVmProvidersSettingsRequest(
     if (typeof provider !== "string" || Object.keys(body).length !== 2)
       return json({ error: "Name a VM plugin and its configuration fields." }, 400);
     const settings = options.pluginCatalogue?.()?.find(({ id }) => id === provider)?.configuration;
-    if (!settings) return json({ error: "This provider has no editable settings." }, 404);
+
     const actor = settingsActor(options);
     if (
       !actor ||
       !options.trustedOrigin ||
       request.headers.get("origin") !== options.trustedOrigin ||
-      !(await settings.canEdit(actor))
+      (settings && !(await settings.canEdit(actor)))
     )
       return json({ error: "You cannot edit this provider's configuration." }, 403);
+    if (!settings) {
+      const raw = body.configuration;
+      if (
+        options.pluginCatalogue?.()?.some((p) => p.id === provider) ||
+        !raw ||
+        typeof raw !== "object" ||
+        Object.keys(raw).length !== 1 ||
+        !("snapshot" in raw) ||
+        raw.snapshot !== null ||
+        !Object.hasOwn(await snapshots(options), provider)
+      )
+        return json({ error: "This provider has no editable settings." }, 404);
+      await options.store.run((q) =>
+        clearIssueVmSnapshotSteps(q, {
+          workspaceId: actor.workspaceId,
+          updatedBy: actor.userId,
+          now: now(),
+          provider,
+        }),
+      );
+      await options.audit("settings.vm_providers", `Removed snapshot for ${provider}`);
+      return status(options);
+    }
     const patch = vmConfigurationPatch(settings.description, body.configuration);
     if (!patch)
       return json({ error: "Check the provider's configuration fields and try again." }, 400);
@@ -122,7 +156,14 @@ export async function handleVmProvidersSettingsRequest(
 
   if (provider === "tailscale")
     return json({ error: "Tailscale can't be turned off: every provider needs it." }, 400);
-  if (!isOffable(provider) || typeof body?.off !== "boolean")
+  if (
+    typeof provider !== "string" ||
+    (!MEMBER_VM_PROVIDERS.some((p) => p === provider) &&
+      !options
+        .pluginCatalogue?.()
+        ?.some((p) => p.id === provider && !p.operatorStatus && p.credential)) ||
+    typeof body?.off !== "boolean"
+  )
     return json({ error: "Name a provider and whether it is off." }, 400);
   try {
     await writeMemberVmProviderOff(options.home, provider, body.off);
@@ -162,7 +203,7 @@ function checkOnce(
 }
 
 async function status(options: VmProvidersSettingsOptions): Promise<Response> {
-  let off: MemberVmProviderName[];
+  let off: string[];
   try {
     off = loadSettings(options.home).vmSizes?.offProviders ?? [];
   } catch (error) {
@@ -173,20 +214,55 @@ async function status(options: VmProvidersSettingsOptions): Promise<Response> {
     options.workspaceId === undefined
       ? null
       : await options.store.run((q) => workspaceMemberVmsSteps(q, options.workspaceId!));
+  const catalogue = options.pluginCatalogue?.() ?? null;
+  const saved = catalogue ? savedVmProviderKeys(options.home) : [];
+  const snapshot: Record<string, string | null> = catalogue ? await snapshots(options) : {};
+  const issues =
+    catalogue && options.workspaceId
+      ? await options.store.run((q) => workspaceIssueVmProvidersSteps(q, options.workspaceId!))
+      : [];
+  const absent = [
+    ...new Set([
+      ...saved,
+      ...off,
+      ...Object.keys(snapshot).filter((k) => snapshot[k]),
+      ...issues,
+      ...(vms ?? []).map((vm) => vm.provider),
+    ]),
+  ].filter(
+    (id) => catalogue && id !== "host" && id !== "tailscale" && !catalogue.some((p) => p.id === id),
+  );
+  const missing: VmPluginEntry[] = absent.map((id) => ({
+    id,
+    label: vmProviderInfo(id)?.label ?? id,
+    installed: false,
+    canPlace: false,
+    ...(saved.includes(id)
+      ? { credential: { key: keyName(id), label: id + " key", help: "" } }
+      : {}),
+  }));
+  const plugins = [...(catalogue ?? []), ...missing];
+  const names = [
+    ...new Set([...checked, ...plugins.filter((p) => !p.operatorStatus).map((p) => p.id)]),
+  ];
   const entries = await Promise.all(
-    VM_PROVIDER_KEY_NAMES.map(async (name) => {
+    names.map(async (name) => {
       const row = await options.store.run((q) => vmProviderCheckSteps(q, name));
       return [
         name,
         {
-          set: KEYS[KEY_FOR[name]].status(options.home) === "readable",
-          ...(isOffable(name) ? { off: off.includes(name) } : {}),
-          ...(isOffable(name) && vms !== null
+          set: absent.includes(name)
+            ? saved.includes(name)
+            : (KEYS[keyName(name)]?.status(options.home) ??
+                vmProviderTokenStatus(options.home, name)) === "readable",
+          ...(name !== "tailscale" ? { off: off.includes(name) } : {}),
+          ...(name !== "tailscale" && vms !== null
             ? {
                 vms: vms
                   .filter((vm) => vm.provider === name)
                   .map((vm) => ({
                     vmName: vm.vmName,
+                    ...(absent.includes(name) ? { providerVmId: vm.providerVmId } : {}),
                     runnerId: vm.runnerId ?? vm.deleteRunnerId,
                     ...(vm.deleteStep === null
                       ? { step: vm.failure === null ? vm.step : "failed", failure: vm.failure }
@@ -203,16 +279,26 @@ async function status(options: VmProvidersSettingsOptions): Promise<Response> {
     }),
   );
   const byId = Object.fromEntries(entries);
-  const catalogue = options.pluginCatalogue?.() ?? null;
+
   return json({
-    ...byId,
+    ...Object.fromEntries(entries.filter(([id]) => isProviderKey(id))),
     plugins: await Promise.all(
-      (catalogue ?? []).map(async ({ operatorStatus, configuration, ...plugin }) => ({
+      plugins.map(async ({ operatorStatus, configuration, ...plugin }) => ({
         ...(configuration
           ? { configuration: await vmConfigurationView(configuration, settingsActor(options)) }
-          : {}),
+          : plugin.installed === false && snapshot[plugin.id]
+            ? {
+                configuration: {
+                  scope: "workspace",
+                  restartRequired: false,
+                  canEdit: true,
+                  fields: [],
+                  values: { snapshot: snapshot[plugin.id] },
+                },
+              }
+            : {}),
         ...plugin,
-        status: (isProviderKey(plugin.id) ? byId[plugin.id] : undefined) ?? {
+        status: byId[plugin.id] ?? {
           set: operatorStatus?.set ?? false,
           off: operatorStatus?.off ?? true,
           check: null,

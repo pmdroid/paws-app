@@ -393,6 +393,39 @@ test("Issue VMs in use lists each VM with its state, place, size and age", async
   expect(row(await mount(), "Live and recent")).toBe("No issue VMs right now.");
 });
 
+test("an unknown spend does not show an empty usage bar or a zero balance", async () => {
+  spend = { ...spend, spentUsd: null };
+  for (const admin of [true, false]) {
+    const root = await mount(admin);
+    expect(root.querySelector("[data-spend-unknown]")?.textContent).toContain("on hold");
+    expect(root.textContent).not.toContain("$0.00 of");
+  }
+});
+
+test("an unavailable provider keeps a recovery path in the issue VM table", async () => {
+  vms = [
+    {
+      provider: "harbor",
+      providerLabel: "Harbor Cloud",
+      installed: false,
+      providerVmId: "box-17",
+      state: "awake",
+      phase: "ready",
+      identifier: "ACME-5",
+      title: "Search",
+      stateSince: Date.now(),
+      failure: null,
+      memberName: "Sam",
+      spec: null,
+    },
+  ];
+  const root = await mount();
+  const table = root.querySelector('[aria-label="Live and recent issue VMs"]')!;
+  expect(table.textContent).toContain("Harbor Cloud");
+  expect(table.textContent).toContain("box-17");
+  expect(table.querySelector("svg")?.getAttribute("aria-label")).toBe("Plugin not installed");
+});
+
 test("an admin adds and revokes a grant", async () => {
   const root = await mount();
   type(root, "#issue-vm-grant-limit", "5");

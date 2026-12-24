@@ -1,9 +1,10 @@
 import { removeSecret, saveSecret } from "../credentials";
 import {
-  boatTokenPath,
-  exeDevTokenPath,
+  vmProviders,
+  vmProviderInfo,
+  vmProviderTokenPath,
+  savedVmProviderKeys,
   vmProviderTokenStatus,
-  exeDevTokenStatus,
   tailscaleAuthKeyPath,
   tailscaleAuthKeyStatus,
 } from "../config";
@@ -34,32 +35,31 @@ export type RunnerVmKeysSettingsOptions = {
   store?: Db;
   audit: (action: string, subject: string) => Promise<void>;
   checks?: VmProviderCheckService;
+  pluginCatalogue?: import("./vm-providers").VmPluginCatalogue;
 };
 
-export const KEYS = {
-  exeDev: {
-    path: exeDevTokenPath,
-    status: exeDevTokenStatus,
-    label: "exe.dev API token",
-    check: "exe-dev",
-  },
+function providerKey(id: string, label: string) {
+  return {
+    path: (home: string) => vmProviderTokenPath(home, id),
+    status: (home: string) => vmProviderTokenStatus(home, id),
+    label,
+    check: id,
+  };
+}
+export const keyName = (id: string) => (id === "exe-dev" ? "exeDev" : id);
+export const KEYS: Record<string, ReturnType<typeof providerKey>> = {
+  ...Object.fromEntries(
+    vmProviders.flatMap((p) =>
+      "member" in p && p.member ? [[keyName(p.id), providerKey(p.id, p.secret.label)]] : [],
+    ),
+  ),
   tailscale: {
     path: tailscaleAuthKeyPath,
     status: tailscaleAuthKeyStatus,
     label: "Tailscale auth key",
     check: "tailscale",
   },
-  boat: {
-    path: boatTokenPath,
-    status: (home: string) => vmProviderTokenStatus(home, "boat"),
-    label: "boat API key",
-    check: "boat",
-  },
-} as const;
-type KeyName = keyof typeof KEYS;
-const isKey = (name: unknown): name is KeyName =>
-  typeof name === "string" && Object.hasOwn(KEYS, name);
-
+};
 export async function handleRunnerVmKeysSettingsRequest(
   request: Request,
   options: RunnerVmKeysSettingsOptions,
@@ -70,12 +70,19 @@ export async function handleRunnerVmKeysSettingsRequest(
     return json({ error: "Runner VM keys are only available on the local Paws origin" }, 403);
   if (options.role !== undefined && !isWorkspaceAdmin(options.role))
     return json({ error: "Only workspace admins can manage runner VM keys." }, 403);
-  const set = (name: KeyName) => KEYS[name].status(options.home) === "readable";
-  const keys = () => ({
-    exeDev: set("exeDev"),
-    tailscale: set("tailscale"),
-    boat: set("boat"),
-  });
+  const extra = (options.pluginCatalogue?.() ?? []).flatMap(({ id, credential }) =>
+    !vmProviderInfo(id) && credential?.key === id && id !== "tailscale"
+      ? [[id, providerKey(id, credential.label)] as const]
+      : [],
+  );
+  const keysByName: typeof KEYS = { ...KEYS, ...Object.fromEntries(extra) };
+  if (request.method === "DELETE")
+    for (const id of savedVmProviderKeys(options.home))
+      keysByName[keyName(id)] ??= providerKey(id, id + " key");
+  const isKey = (name: unknown): name is string =>
+    typeof name === "string" && Object.hasOwn(keysByName, name);
+  const set = (name: string) => keysByName[name]!.status(options.home) === "readable";
+  const keys = () => Object.fromEntries(Object.keys(keysByName).map((id) => [id, set(id)]));
   const status = () => json(keys());
   if (request.method === "GET") return status();
   if (request.method !== "PUT" && request.method !== "DELETE")
@@ -85,9 +92,9 @@ export async function handleRunnerVmKeysSettingsRequest(
   if (request.method === "DELETE") {
     const name = url.searchParams.get("key");
     if (!isKey(name)) return json({ error: "Name a key to clear." }, 400);
-    await removeSecret(KEYS[name].path(options.home));
+    await removeSecret(keysByName[name]!.path(options.home));
     if (name === "tailscale") await forgetTailnetJoin(options.store);
-    await options.audit("settings.runner_vm_keys", `Cleared the ${KEYS[name].label}`);
+    await options.audit("settings.runner_vm_keys", `Cleared the ${keysByName[name]!.label}`);
     return status();
   }
   const body = (await readJson(request).catch(() => null)) as Record<string, unknown> | null;
@@ -97,18 +104,18 @@ export async function handleRunnerVmKeysSettingsRequest(
   if (values.length === 0 || values.some(([, value]) => !/^\S{1,4096}$/.test(value)))
     return json({ error: "Enter a key without spaces." }, 400);
   for (const [name, value] of values) {
-    await saveSecret(KEYS[name].path(options.home), value);
+    await saveSecret(keysByName[name]!.path(options.home), value);
     if (name === "tailscale") {
       await forgetTailnetJoin(options.store);
       await options.store?.run((q) => releaseTailnetIssueVmHoldsSteps(q));
     }
-    await options.audit("settings.runner_vm_keys", `Saved the ${KEYS[name].label}`);
+    await options.audit("settings.runner_vm_keys", `Saved the ${keysByName[name]!.label}`);
   }
   if (options.checks === undefined) return status();
   let check: VmProviderCheckRow | null = null;
   for (const [name] of values)
     check = await options.checks.run(
-      KEYS[name].check,
+      keysByName[name]!.check,
       AbortSignal.timeout(VM_PROVIDER_CHECK_BOUND_MS),
     );
   return json({ ...keys(), check });

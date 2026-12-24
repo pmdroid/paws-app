@@ -1,6 +1,6 @@
 import { isProviderOrder, providerOrderSteps, saveProviderOrderSteps } from "./provider-order";
 import { issueVmProviderPhase } from "./phase";
-import { configFromSections, issueVmSettings } from "../config";
+import { configFromSections, issueVmSettings, vmProviders } from "../config";
 import {
   activeIssueVmGrantsSteps,
   auditWorkspaceAccessSteps,
@@ -46,7 +46,9 @@ export type IssueVmMemberView = {
   grant: IssueVmGrantView | null;
 };
 
+type Providers = readonly { id: string; label: string }[];
 export type IssueVmHttpOptions = {
+  providers?: Providers;
   db: Db;
   principal: WorkspacePrincipal;
   csrfToken: string;
@@ -59,13 +61,23 @@ export async function handleIssueVmListRequest(
   db: Db,
   principal: WorkspacePrincipal,
   sessionIds: readonly string[],
+  providers: Providers = vmProviders,
 ): Promise<Response> {
   if (request.method !== "GET") return json({ error: "Method not allowed" }, 405);
   const scope = isWorkspaceAdmin(principal.role) ? undefined : sessionIds;
   const failedSince = Date.now() - DAY;
   const vms = await db.run((q) => listIssueVmsSteps(q, principal.workspaceId, failedSince, scope));
   return json({
-    vms: vms.map(({ generation, providerProgress, ...vm }) => {
+    vms: vms.map(({ generation, providerProgress, providerVmId, ...row }) => {
+      const info = providers.find((p) => p.id === row.provider);
+      const vm = {
+        ...row,
+        ...(info
+          ? { providerLabel: info.label }
+          : row.provider === "host"
+            ? {}
+            : { installed: false, ...(scope === undefined ? { providerVmId } : {}) }),
+      };
       const progress = issueVmProviderPhase({
         ...vm,
         generation,
@@ -174,7 +186,13 @@ async function handleSpend(request: Request, options: IssueVmHttpOptions, now: n
   const workspaceId = principal.workspaceId;
   const read = () => db.run((q) => issueVmSpendSteps(q, { workspaceId, at: now }));
   const response = ({ snapshots: _snapshots, ...spend }: Awaited<ReturnType<typeof read>>) =>
-    json({ ...spend, catalog: ISSUE_VM_CATALOG });
+    json({
+      ...spend,
+      catalog: {
+        ...ISSUE_VM_CATALOG,
+        labels: Object.fromEntries((options.providers ?? vmProviders).map((p) => [p.id, p.label])),
+      },
+    });
   if (request.method === "GET") return response(await read());
   if (request.method !== "PUT") return json({ error: "Method not allowed" }, 405);
   if (!sameToken(request.headers.get("x-paws-csrf"), options.csrfToken))

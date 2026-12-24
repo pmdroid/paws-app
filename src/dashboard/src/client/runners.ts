@@ -9,7 +9,7 @@ import { routeHref } from "./route";
 import { livePoll } from "./poll";
 import { hostEnrollmentCommand } from "./host-command";
 import { RUNNER_HEARTBEAT_MS, runnerOnline } from "./runner-presence";
-import { issueVmProviderLabel, issueVmsMarkup, type IssueVmRow } from "./issue-vms";
+import { recoveryNote, issueVmProviderLabel, issueVmsMarkup, type IssueVmRow } from "./issue-vms";
 import type { VmProviderStatus } from "./vm-provider-catalogue";
 
 export const RUNNER_POLL_MS = 10_000;
@@ -148,7 +148,10 @@ export type MemberVmDeleteStep = "drain" | "tailnet" | "revoke" | "destroy" | "c
 export type MemberVm = {
   id: string;
   vmName: string;
-  provider?: "exe-dev" | "boat";
+  provider?: string;
+  providerLabel?: string;
+  installed?: boolean;
+  providerVmId?: string | null;
   pool?: string | null;
   userId?: string;
   ownerName?: string | null;
@@ -242,7 +245,13 @@ const VM_STATES: Record<MemberVm["steps"][number]["state"], [string, string]> = 
   pending: ["", "Waiting"],
 };
 
-const memberVmProviderLabel = (vm: MemberVm) => issueVmProviderLabel(vm.provider ?? "exe-dev");
+const memberVmProviderLabel = (vm: MemberVm) =>
+  vm.providerLabel ?? issueVmProviderLabel(vm.provider ?? "exe-dev");
+const usesPools = (vm: MemberVm) =>
+  vm.installed !== false && (vm.provider ?? "exe-dev") === "exe-dev";
+function missingProvider(vm: MemberVm) {
+  return `<section class="runner-panel"><h2>${esc(memberVmProviderLabel(vm))} VM <span class="mono">${esc(vm.vmName)}</span></h2><p>Plugin not installed. ${esc(recoveryNote(vm))}</p></section>`;
+}
 
 const VM_DELETE_STEPS: Record<MemberVmDeleteStep, string> = {
   drain: "Stop new work",
@@ -305,13 +314,12 @@ export function runnerVmMarkup(
   vm: MemberVm,
   view: { busy: boolean; pools?: PoolList; denied?: string | null },
 ): string {
+  if (vm.installed === false) return missingProvider(vm);
   if (vm.deleting) return memberVmDeleteMarkup(vm, { busy: view.busy, title: "Deleting VM" });
   const pool =
-    vm.provider !== "boat" && vm.pool
-      ? ` It is in exe.dev pool <b class="mono">${esc(vm.pool)}</b>.`
-      : "";
+    usesPools(vm) && vm.pool ? ` It is in exe.dev pool <b class="mono">${esc(vm.pool)}</b>.` : "";
   const move =
-    vm.provider !== "boat" && view.pools
+    usesPools(vm) && view.pools
       ? memberVmMoveMarkup(vm, view.pools, { busy: view.busy, denied: view.denied ?? null })
       : "";
   return `<section class="runner-panel" aria-labelledby="runner-vm-${esc(vm.id)}"><div class="between"><h2 id="runner-vm-${esc(vm.id)}">${esc(memberVmProviderLabel(vm))} VM <span class="mono">${esc(vm.vmName)}</span></h2>${deleteButton(vm, view.busy)}</div>${reportedVmSizeMarkup(vm)}<p class="muted">Deleting it destroys the VM on ${esc(memberVmProviderLabel(vm))} and removes this runner from Paws.${pool}</p>${move}</section>`;
@@ -322,6 +330,7 @@ export function memberVmMarkup(
   view: { busy: boolean; runner: Pick<Runner, "status"> | null; own: boolean },
 ): string {
   const owner = view.own ? "your VM" : vm.ownerName ? `${vm.ownerName}'s VM` : "VM";
+  if (vm.installed === false) return missingProvider(vm);
   if (vm.deleting) return memberVmDeleteMarkup(vm, { busy: view.busy, title: `Deleting ${owner}` });
   const removed =
     view.own && vm.step === "ready" && (view.runner === null || view.runner.status === "revoked");
@@ -1857,7 +1866,9 @@ export function createRunners() {
   }
   function deleteDialog(): string {
     const vm = deletableVms().find((entry) => entry.id === confirmingDelete);
-    return vm && !vm.deleting ? memberVmDeleteDialogMarkup(vm, { busy }) : "";
+    return vm && vm.installed !== false && !vm.deleting
+      ? memberVmDeleteDialogMarkup(vm, { busy })
+      : "";
   }
   function addsHosts() {
     return manages();
@@ -2022,7 +2033,7 @@ export function createRunners() {
       if (
         vm.available &&
         pools.state === "loading" &&
-        (vm.vms ?? (vm.vm ? [vm.vm] : [])).some((entry) => entry.provider !== "boat")
+        (vm.vms ?? (vm.vm ? [vm.vm] : [])).some(usesPools)
       )
         pools = await api<{ available: boolean; pools?: ExeDevPool[] }>(
           "/api/runners/vm/pools",

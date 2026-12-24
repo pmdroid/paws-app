@@ -116,7 +116,7 @@ export function createCloudIssueVmDrivers(
     return store.run(function* (q) {
       const vm = yield* issueVmByIdSteps(q, id);
       if (vm === null) return null;
-      return (yield* issueVmSpendLimitSteps(q, vm.workspaceId)).snapshots[provider];
+      return (yield* issueVmSpendLimitSteps(q, vm.workspaceId)).snapshots[provider] ?? null;
     });
   }
 

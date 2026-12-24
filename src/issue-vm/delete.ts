@@ -44,15 +44,23 @@ export function createIssueVmDeleter(
       return true;
     });
 
+  const driverFor = (vm: IssueVm) =>
+    Object.hasOwn(options.drivers, vm.provider) ? options.drivers[vm.provider] : undefined;
+  const missing = (vm: IssueVm) =>
+    `No driver for ${vm.provider}. Restore the provider to retry deletion or verify and remove the remote VM manually. Paws keeps the VM identifier until deletion is confirmed.`;
   async function attempt(vm: IssueVm) {
-    const driver = options.drivers[vm.provider];
-    if (driver === undefined) return;
+    const driver = driverFor(vm);
+    if (!driver) {
+      await move(vm, { failure: missing(vm), deadlineAt: now() + retryMs }, now());
+      return;
+    }
     if (!(await move(vm, { deadlineAt: now() + deleteMs + retryMs }, now()))) return;
     const begun = { ...vm, generation: vm.generation + 1 };
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), deleteMs);
     const running = driver.delete(vm.id, {
       generation: begun.generation,
+      providerState: vm.providerState,
       signal: controller.signal,
     });
     running.catch(() => undefined);
@@ -87,7 +95,17 @@ export function createIssueVmDeleter(
         });
         const moved: IssueVm[] = [];
         for (const vm of found) {
-          if (options.drivers[vm.provider] === undefined) continue;
+          if (!driverFor(vm)) {
+            const failure = missing(vm);
+            if (vm.failure !== failure)
+              yield* moveIssueVmSteps(q, {
+                id: vm.id,
+                generation: vm.generation,
+                set: { failure },
+                now: at,
+              });
+            continue;
+          }
           const set = {
             state: "deleting",
             operation: null,

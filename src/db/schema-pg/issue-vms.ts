@@ -11,6 +11,8 @@ import {
   text,
   uniqueIndex,
 } from "drizzle-orm/pg-core";
+import { jsonb as providerJson } from "./types";
+import type { VmProviderState } from "../vm-provider";
 import { sql } from "drizzle-orm";
 import { workspace, workspaceUser } from "./workspace";
 import { workItem } from "./items";
@@ -47,6 +49,7 @@ export const issueVm = pgTable(
       .notNull()
       .references(() => workspaceUser.id),
     provider: text().notNull(),
+    providerState: providerJson("provider_state").$type<VmProviderState>(),
     hostRunnerId: text("host_runner_id").references(() => runner.id),
     runnerId: text("runner_id").references(() => runner.id),
     state: text().notNull(),
@@ -79,7 +82,6 @@ export const issueVm = pgTable(
       .on(table.itemId)
       .where(sql`state NOT IN ('deleted','failed') AND released_at IS NULL`),
     index("issue_vm_workspace_member").on(table.workspaceId, table.memberUserId),
-    check("issue_vm_provider", sql`provider IN ('exe-dev','boat','hetzner','instabox','host')`),
     check(
       "issue_vm_state",
       sql`state IN ('creating','awake','asleep','unknown','deleting','deleted','failed')`,
@@ -137,6 +139,8 @@ export const issueVmSpend = pgTable("issue_vm_spend", {
     .primaryKey()
     .references(() => workspace.id),
   monthlyLimitUsd: doublePrecision("monthly_limit_usd").notNull(),
+  snapshots: providerJson("snapshots").$type<Record<string, string | null>>().notNull().default({}),
+  // Invariant: Older processes still read these columns during rolling upgrades.
   boatSnapshot: text("boat_snapshot"),
   instaboxSnapshot: text("instabox_snapshot"),
   updatedBy: text("updated_by").references(() => workspaceUser.id),

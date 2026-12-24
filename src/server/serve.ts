@@ -1012,7 +1012,13 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         if (response !== null) return response;
       }
       if (path === ISSUE_VMS_PATH)
-        return handleIssueVmListRequest(request, store, access.principal, sessionIds);
+        return handleIssueVmListRequest(
+          request,
+          store,
+          access.principal,
+          sessionIds,
+          secrets.vmPluginCatalogue?.() ?? undefined,
+        );
       if (isVmHostPath(path))
         return (await handleVmHostRequest(request, { db: store, principal: access.principal }))!;
       if (path === VM_HOSTS_PATH)
@@ -1403,6 +1409,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
   if (path === RUNNER_VM_KEYS_SETTINGS_PATH && secrets.store) {
     const store = secrets.store;
     return (await handleRunnerVmKeysSettingsRequest(request, {
+      ...(secrets.vmPluginCatalogue ? { pluginCatalogue: secrets.vmPluginCatalogue } : {}),
       home: loadRuntime(secrets.statusEnv ?? process.env).env.home,
       csrfToken,
       store,
@@ -1470,6 +1477,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
   }
   if (isIssueVmGrantPath(path) && secrets.store && principal) {
     return (await handleIssueVmGrantRequest(request, {
+      ...(secrets.vmPluginCatalogue ? { providers: secrets.vmPluginCatalogue() ?? [] } : {}),
       db: secrets.store,
       principal,
       csrfToken,

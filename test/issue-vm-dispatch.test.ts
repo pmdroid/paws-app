@@ -444,7 +444,7 @@ test.each([
   async (_, boatSnapshot) => {
     const db = await world();
     await member(db);
-    if (boatSnapshot) await spendSettings(db, { boatSnapshot });
+    if (boatSnapshot) await spendSettings(db, { snapshots: { boat: boatSnapshot } });
     const options = cloud();
     const drivers = { boat: createIssueVmDrivers(db, undefined, options).boat! };
     const sweep = createIssueVmSweep(db, { drivers });

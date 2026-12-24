@@ -1451,6 +1451,25 @@ describe("member VM", () => {
     ...patch,
   });
 
+  test("an uninstalled VM plugin offers recovery without delete, retry or pool actions", () => {
+    const missing = vm({
+      provider: "archive",
+      providerLabel: "Archive Cloud",
+      installed: false,
+      providerVmId: "vm-<abc>",
+      failure: "No driver",
+    });
+    for (const html of [
+      memberVmMarkup(missing, { busy: false, runner: null, own: true }),
+      runnerVmMarkup(missing, { busy: false }),
+    ]) {
+      expect(html).toContain("Archive Cloud");
+      expect(html).toContain("vm-&lt;abc&gt;");
+      expect(html).toContain("Plugin not installed");
+      expect(html).not.toContain("<button");
+    }
+  });
+
   test("shows the four steps with their state and elapsed time", () => {
     const html = memberVmMarkup(vm(), { busy: false, runner: null, own: true });
     expect(html).toContain("ada-paws");

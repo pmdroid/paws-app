@@ -10,6 +10,7 @@ import {
   sql,
   type SQL,
 } from "drizzle-orm";
+import { checkVmProviderState, type VmProviderState } from "./vm-provider";
 import { type Q, type Db } from "./db";
 import { jsonText } from "./json-text";
 import { enqueueRunnerSetupChecksSteps } from "./runner-setup-hold";
@@ -29,6 +30,7 @@ export type MemberVmReportedSize = {
 };
 
 export type MemberVm = {
+  providerState?: VmProviderState | null;
   id: string;
   workspaceId: string;
   userId: string;
@@ -163,17 +165,19 @@ export async function memberVmProviderId(store: Db, name: string): Promise<strin
 }
 
 type NewMemberVm = {
+  providerState?: VmProviderState;
   id: string;
   workspaceId: string;
   userId: string;
   vmName: string;
   pool: string | null;
-  provider?: MemberVmProvider;
+  provider?: string;
   now: number;
 };
 
 export function* insertMemberVmSteps(q: Q, input: NewMemberVm) {
   const { now, ...row } = input;
+  checkVmProviderState(row.providerState);
   yield* q.exec(
     q.orm
       .insert(q.t.memberVm)

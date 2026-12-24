@@ -1,4 +1,4 @@
-import { MEMBER_VM_PROVIDERS, type MemberVmProviderName } from "../config";
+import { vmProviderInfo, MEMBER_VM_PROVIDERS, type MemberVmProviderName } from "../config";
 import { vmProviderCheckSteps, type Db } from "../db";
 
 export type VmProviderUsability = { usable: true } | { usable: false; reason: string };
@@ -6,12 +6,7 @@ export type VmProviderUsability = { usable: true } | { usable: false; reason: st
 export type VmProviderUsabilitySource = {
   store: Db;
   keySaved: (id: MemberVmProviderName) => boolean | Promise<boolean>;
-  offProviders: () => readonly MemberVmProviderName[] | undefined;
-};
-
-const PROVIDER_NAMES: Record<MemberVmProviderName, string> = {
-  "exe-dev": "exe.dev",
-  boat: "boat",
+  offProviders: () => readonly string[] | undefined;
 };
 
 const PAGE = "Workspace › Runner VMs";
@@ -20,7 +15,7 @@ export async function usableVmProvider(
   id: MemberVmProviderName,
   source: VmProviderUsabilitySource,
 ): Promise<VmProviderUsability> {
-  const name = PROVIDER_NAMES[id];
+  const name = vmProviderInfo(id)?.label ?? id;
   if (!(await source.keySaved(id)))
     return { usable: false, reason: `${name} has no saved key; save one on ${PAGE}.` };
   if (source.offProviders()?.includes(id))

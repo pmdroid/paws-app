@@ -62,6 +62,9 @@ export function issueVmProperty(vm: StatusIssueVm, generatedAt: string): string 
 }
 
 export type IssueVmRow = Pick<StatusIssueVm, "provider" | "state" | "phase" | "detail"> & {
+  providerLabel?: string;
+  installed?: boolean;
+  providerVmId?: string | null;
   stateSince: number;
   failure: string | null;
   identifier: string;
@@ -71,6 +74,12 @@ export type IssueVmRow = Pick<StatusIssueVm, "provider" | "state" | "phase" | "d
   runnerId?: string | null;
   spec: { vcpus: number; memoryGb: number } | null;
 };
+
+export function recoveryNote(vm: { providerVmId?: string | null }) {
+  return vm.providerVmId
+    ? `Reinstall the plugin or check VM ${vm.providerVmId} at the provider and remove it there if unused.`
+    : "Ask an admin to reinstall the plugin or check the VM at the provider.";
+}
 
 export function issueVmsMarkup(
   vms: readonly IssueVmRow[] | null,
@@ -87,13 +96,16 @@ export function issueVmsMarkup(
         : "";
   const rows = vms
     ?.map((vm) => {
-      const [glyph, state] = issueVmStatus(vm);
+      const [glyph, state] =
+        vm.installed === false
+          ? (["needs_human", "Plugin not installed"] as const)
+          : issueVmStatus(vm);
       const label =
         (vm.phase ?? vm.state) === "creating"
           ? `${state} · ${durationLabel(now - vm.stateSince)}`
           : state;
       const issue = routeHref({ view: "issues", id: vm.identifier });
-      const provider = issueVmProviderLabel(vm.provider);
+      const provider = vm.providerLabel ?? issueVmProviderLabel(vm.provider);
       const details = [
         vm.memberName ?? "Unknown member",
         vm.hostRunnerName ? `${provider} · ${vm.hostRunnerName}` : provider,
@@ -101,7 +113,10 @@ export function issueVmsMarkup(
       ];
       const notes = vm.runnerId ? (agentNotes?.(vm.runnerId) ?? "") : "";
       const failed = glyph === "needs_human";
-      const detail = vm.detail ?? (failed ? vm.failure?.split(/\r?\n/, 1)[0] : null);
+      const detail =
+        vm.installed === false
+          ? recoveryNote(vm)
+          : (vm.detail ?? (failed ? vm.failure?.split(/\r?\n/, 1)[0] : null));
       return `<li class="ds-row runner-vm">${detailGlyph(glyph)}<div class="runner-row-name"><a class="work-title" href="${esc(issue)}"><span class="lin-id">${esc(vm.identifier)}</span> ${esc(vm.title)}</a><span class="runner-facts">${esc(details.join(" · "))}</span>${notes}${detail ? `<span class="runner-note${failed ? " bad" : ""}">${esc(detail)}</span>` : ""}</div><span class="runner-state${failed ? " bad" : ""}">${esc(label)}</span></li>`;
     })
     .join("");

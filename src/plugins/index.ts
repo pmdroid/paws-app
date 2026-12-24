@@ -88,6 +88,16 @@ export function createPluginRegistry(installations: readonly PluginInstallation[
       const fields = parsed.error.issues.map(({ path }) => path.join(".") || "registration");
       throw new Error(`Plugin "${name}" has invalid metadata: ${fields.join(", ")}.`);
     }
+    if (
+      definition.kind === "vm-provider" &&
+      (name.length > 64 ||
+        ["host", "tailscale", "constructor", "plugins", "nextCheckAt"].includes(name) ||
+        (definition.vm &&
+          (definition.vm.secret.name !== name ||
+            !definition.vm.secret.label?.trim() ||
+            !definition.vm.label?.trim())))
+    )
+      throw new Error(`Invalid VM provider identity "${name}".`);
     const key = `${definition.kind}:${name}`;
     if (plugins.has(key)) throw new Error(`Duplicate plugin "${name}" (${definition.kind}).`);
     const schema = definition.configSchema;

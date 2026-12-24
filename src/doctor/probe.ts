@@ -14,7 +14,7 @@ import {
   type AgentProfiles,
   type EnvSource,
   type ExeDevTokenStatus,
-  type MemberVmProviderName,
+  vmProviders,
   type RuntimeConfig,
   type TailscaleAuthKeyStatus,
 } from "../config";
@@ -74,8 +74,7 @@ export type ProbeFacts = {
   linearWebhook?: LinearWebhookWarning | null;
   workspace?: string | null;
   githubDelivery?: { event: string; receivedAt: number } | null;
-  exeDevToken?: ExeDevTokenStatus;
-  boatToken?: ExeDevTokenStatus;
+  vmKeys?: { id: string; label: string; status: ExeDevTokenStatus }[];
   tailscaleAuthKey?: TailscaleAuthKeyStatus;
   publicUrl: string | null;
   repos: string[];
@@ -168,18 +167,19 @@ export async function realProbeFacts(
 export async function vmProviderKeyFacts(
   home: string,
   store: Db | null,
-): Promise<Pick<ProbeFacts, "exeDevToken" | "boatToken">> {
-  const used = new Set<MemberVmProviderName>([
-    "exe-dev",
-    ...((await readPawsDb(store, (db) => db.run(memberVmProvidersSteps))) ?? []),
-  ]);
-  const status = (provider: MemberVmProviderName) =>
-    used.has(provider) ? { status: vmProviderTokenStatus(home, provider) } : null;
-  const exeDev = status("exe-dev");
-  const boat = status("boat");
+): Promise<Pick<ProbeFacts, "vmKeys">> {
+  const used = new Set<string>(
+    (await readPawsDb(store, (db) => db.run(memberVmProvidersSteps))) ?? [],
+  );
+  const defaultProvider = vmProviders.find((p) => "member" in p && p.member);
   return {
-    ...(exeDev && { exeDevToken: exeDev.status }),
-    ...(boat && { boatToken: boat.status }),
+    vmKeys: vmProviders.flatMap((provider) => {
+      const { id, label } = provider;
+      const status = vmProviderTokenStatus(home, id);
+      return provider === defaultProvider || used.has(id) || status !== "absent"
+        ? [{ id, label, status }]
+        : [];
+    }),
   };
 }
 

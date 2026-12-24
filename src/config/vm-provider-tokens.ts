@@ -1,37 +1,80 @@
+import { readdirSync, existsSync } from "node:fs";
 import { join } from "node:path";
-import { readSecretFile, secretFileExists } from "../credentials";
+import { storedSecrets, readSecretFile, secretFileExists } from "../credentials";
 import { journalCaught } from "../journal";
-import { exeDevTokenPath, type ExeDevTokenStatus } from "./exe-dev";
-import { MEMBER_VM_PROVIDERS, type MemberVmProviderName } from "./member-vm";
+import {
+  boatVmDefinition,
+  exeDevVmDefinition,
+  hetznerVmDefinition,
+  exeDevCatalogue,
+  boatCatalogue,
+  hetznerCatalogue,
+} from "../plugins";
+import type { ExeDevTokenStatus } from "./exe-dev";
 import { pawsPaths } from "./paths";
 
-export function boatTokenPath(home: string): string {
-  return join(pawsPaths(home).secretsDir, "boat-token");
+export const vmProviders = [
+  {
+    id: exeDevVmDefinition.name,
+    ...exeDevVmDefinition.vm,
+    catalogue: exeDevCatalogue,
+    billedWhile: exeDevCatalogue.billedWhile,
+  },
+  {
+    id: boatVmDefinition.name,
+    ...boatVmDefinition.vm,
+    catalogue: boatCatalogue,
+    billedWhile: boatCatalogue.billedWhile,
+  },
+  {
+    id: hetznerVmDefinition.name,
+    ...hetznerVmDefinition.vm,
+    catalogue: undefined,
+    billedWhile: hetznerCatalogue().billedWhile,
+  },
+] as const;
+
+export function vmProviderInfo(id: string) {
+  return vmProviders.find((p) => p.id === id);
 }
 
-const TOKEN_PATHS = {
-  "exe-dev": exeDevTokenPath,
-  boat: boatTokenPath,
-} as const;
-
-export function readVmProviderToken(
-  home: string,
-  provider: MemberVmProviderName,
-  migrate = true,
-): string | null {
-  const text = readSecretFile(TOKEN_PATHS[provider](home), migrate);
-  if (text === null) return null;
-  const token = text.trim();
-  return token.length > 0 ? token : null;
+export function vmProviderTokenPath(home: string, id: string) {
+  const key = vmProviderInfo(id)?.secret.name;
+  if (!key) {
+    if (!/^[a-z][a-z0-9-]{0,63}$/.test(id) || ["constructor", "host", "tailscale"].includes(id))
+      throw new Error("Invalid VM provider name.");
+    return join(pawsPaths(home).secretsDir, "vm-plugin-" + id + "-token");
+  }
+  return join(pawsPaths(home).secretsDir, key + "-token");
 }
 
-export function vmProviderTokenStatus(
-  home: string,
-  provider: MemberVmProviderName,
-): ExeDevTokenStatus {
-  if (!secretFileExists(TOKEN_PATHS[provider](home))) return "absent";
+export function savedVmProviderKeys(home: string) {
+  const dir = pawsPaths(home).secretsDir;
+  const names = storedSecrets()?.map((s) => s.name) ?? (existsSync(dir) ? readdirSync(dir) : []);
+  return [
+    ...vmProviders
+      .filter((p) => "member" in p && secretFileExists(vmProviderTokenPath(home, p.id)))
+      .map((p) => p.id),
+    ...names.flatMap((name) => {
+      const id = /^vm-plugin-([a-z][a-z0-9-]{0,63})-token$/.exec(name)?.[1];
+      return id && !vmProviderInfo(id) && !["constructor", "host", "tailscale"].includes(id)
+        ? [id]
+        : [];
+    }),
+  ];
+}
+export function boatTokenPath(home: string) {
+  return vmProviderTokenPath(home, boatVmDefinition.name);
+}
+
+export function readVmProviderToken(home: string, id: string, migrate = true): string | null {
+  return readSecretFile(vmProviderTokenPath(home, id), migrate)?.trim() || null;
+}
+
+export function vmProviderTokenStatus(home: string, id: string): ExeDevTokenStatus {
+  if (!secretFileExists(vmProviderTokenPath(home, id))) return "absent";
   try {
-    return readVmProviderToken(home, provider, false) === null ? "empty" : "readable";
+    return readVmProviderToken(home, id, false) === null ? "empty" : "readable";
   } catch (error) {
     journalCaught(error, "vm-provider-tokens.vmProviderTokenStatus", null);
     return "unreadable";
@@ -39,5 +82,14 @@ export function vmProviderTokenStatus(
 }
 
 export function memberVmKeyReadable(home: string): boolean {
-  return MEMBER_VM_PROVIDERS.some((id) => readVmProviderToken(home, id) !== null);
+  return vmProviders.some(
+    (p) => "member" in p && p.member && readVmProviderToken(home, p.id) !== null,
+  );
+}
+
+export type VmRegistry = { resolveInstalled(kind: "vm-provider", name: string): unknown };
+export function requireVmProvider(name: string, registry?: VmRegistry) {
+  if (name === "host") return;
+  if (!(registry ? registry.resolveInstalled("vm-provider", name) : vmProviderInfo(name)))
+    throw new Error(`VM provider "${name}" is not installed`);
 }

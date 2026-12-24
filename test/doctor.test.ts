@@ -164,9 +164,9 @@ test("doctor has no settings-overrides check", () => {
 });
 
 test("doctor reports whether the exe.dev token is present and readable", () => {
-  const exeDev = (status: ProbeFacts["exeDevToken"]) => {
+  const exeDev = (status: NonNullable<ProbeFacts["vmKeys"]>[number]["status"] | undefined) => {
     const ready = probe(true);
-    if (status !== undefined) ready.facts.exeDevToken = status;
+    if (status !== undefined) ready.facts.vmKeys = [{ id: "exe-dev", label: "exe.dev", status }];
     return doctorChecks(ready).find((item) => item.name === "exe-dev");
   };
   expect(exeDev(undefined)).toBeUndefined();
@@ -183,7 +183,16 @@ test("doctor reports whether the exe.dev token is present and readable", () => {
   }
 });
 
-test("doctor checks the exe.dev key, and another provider's only when a VM names it", async () => {
+test("doctor names the plugin in the recovery advice for a broken key", () => {
+  const ready = probe(true);
+  ready.facts.vmKeys = [{ id: "custom", label: "Test Cloud", status: "empty" }];
+  expect(doctorChecks(ready).find((row) => row.name === "custom")).toMatchObject({
+    ok: false,
+    fix: expect.stringContaining("Test Cloud"),
+  });
+});
+
+test("doctor checks the default provider and providers with a VM", async () => {
   const home = mkdtempSync(join(tmpdir(), "paws-doctor-vm-"));
   const { db, close } = await tempStore();
   try {
@@ -216,7 +225,9 @@ test("doctor checks the exe.dev key, and another provider's only when a VM names
       }),
     );
     expect(await names()).toEqual(["exe-dev", "boat"]);
-    expect(await vmProviderKeyFacts(home, null)).toEqual({ exeDevToken: "absent" });
+    expect(await vmProviderKeyFacts(home, null)).toEqual({
+      vmKeys: [{ id: "exe-dev", label: "exe.dev", status: "absent" }],
+    });
   } finally {
     await close();
     rmSync(home, { recursive: true, force: true });

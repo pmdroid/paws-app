@@ -1,3 +1,4 @@
+import { eq } from "drizzle-orm";
 import { expect, test } from "bun:test";
 import { startDashboardFixture } from "./dashboard-fixture";
 import { seed } from "./pglite-fixtures";
@@ -107,6 +108,21 @@ test("the issue VM route lists recent workspace VMs within the viewer's session 
       { id: "recent-failure", failure: "No capacity" },
     ]);
     expect(await list(fixture.cookie)).toEqual(admin.slice(1));
+    await seed(fixture.db, (q) =>
+      q.orm
+        .update(q.t.issueVm)
+        .set({ provider: "orphan", providerVmId: "remote-1" })
+        .where(eq(q.t.issueVm.id, "old-failure")),
+    );
+    const missing = (rows: unknown[]) =>
+      rows.find((row) => (row as { id: string }).id === "old-failure");
+    expect(missing(await list(fixture.adminCookie))).toMatchObject({
+      installed: false,
+      providerVmId: "remote-1",
+    });
+    const member = missing(await list(fixture.cookie));
+    expect(member).toMatchObject({ installed: false });
+    expect(member).not.toHaveProperty("providerVmId");
     await fixture.revoke();
     expect(await list(fixture.cookie)).toEqual(admin.slice(0, 1));
   } finally {

@@ -13,7 +13,6 @@ export const vmProviderCheck = pgTable(
     lastWorkingAt: bigint("last_working_at", { mode: "number" }),
   },
   () => [
-    check("vm_provider_check_name", sql`name IN ('exe-dev','boat','instabox','tailscale')`),
     check("vm_provider_check_state", sql`state IN ('working','limited','rejected','unreachable')`),
   ],
 );
