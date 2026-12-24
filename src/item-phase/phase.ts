@@ -225,7 +225,7 @@ function queuedPhase(
     const runner = seesRunner(audience, setup.runnerName) ? setup.runnerName : "your runner";
     const text =
       setup.reason === "no-runner"
-        ? "Waiting for an admin to set up a runner"
+        ? "Waiting for an admin to set up issue VMs"
         : setup.reason === "no-agent-account"
           ? "Add an agent account"
           : setup.reason === "sign-in-expired"

@@ -1277,7 +1277,7 @@ test("the creator's link sign-in resumes the held session and lands on its onboa
   }
 });
 
-test("the runner step counts only the member's own runner, not a lead's or colleague's issue VM runner", async () => {
+test("the runner step counts no existing runner, the member's own included", async () => {
   const f = await fixture({ projectLeadId: "lead" });
   try {
     for (const id of ["lead", "colleague"]) {
@@ -1337,9 +1337,9 @@ test("the runner step counts only the member's own runner, not a lead's or colle
       ),
     );
     await addRunner("my-box", me!.id, "none");
-    expect(await open()).toMatch(
-      /<h2>Runner<\/h2><p class="detail">my-box-host will run this task\.<\/p><\/div><span class="label">Ready<\/span>/,
-    );
+    const own = await open();
+    expect(own).toMatch(/An admin sets up where work runs/);
+    expect(own).not.toContain("my-box-host");
     expect(await listOutbox(f.db)).toHaveLength(outbox);
   } finally {
     await f.close();

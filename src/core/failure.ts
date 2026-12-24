@@ -316,7 +316,7 @@ export class RunnerSetupRequired extends Error {
   constructor(readonly need: RunnerSetupNeed) {
     super(
       need.reason === "no-runner"
-        ? "The delegator has no runner Paws can use"
+        ? "No issue VM is set up for this work"
         : need.reason === "sign-in-expired"
           ? `${need.agent} sign-in "${need.accountLabel}" was rejected by the provider`
           : `${need.agent} isn't signed in${need.reason === "agent-not-signed-in" ? ` on runner ${need.runnerName}` : ""}`,

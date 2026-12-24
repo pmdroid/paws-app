@@ -547,7 +547,9 @@ test("a delegator whose runner is only busy still waits for capacity", async () 
         online: expect.any(Array),
       },
     ]);
-    expect((await fixture.thoughts()).join("\n")).not.toContain("runner Paws can use");
+    expect((await fixture.thoughts()).join("\n")).not.toContain(
+      "No runner or issue VM is available",
+    );
   } finally {
     await fixture.close();
   }
@@ -569,7 +571,9 @@ test("a delegator whose own runner is offline waits for it instead of hearing th
     ).toEqual([
       { since: expect.any(Number), attempt: 0, runnerIds: [], online: expect.any(Array) },
     ]);
-    expect((await fixture.thoughts()).join("\n")).not.toContain("runner Paws can use");
+    expect((await fixture.thoughts()).join("\n")).not.toContain(
+      "No runner or issue VM is available",
+    );
   } finally {
     await fixture.close();
   }

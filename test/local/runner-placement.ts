@@ -21,7 +21,7 @@ import {
 import { createRunnerPlacement, type PlacementRequest } from "../../src/runner-placement";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../../src/workspace";
 import type { RunnerResult } from "../../src/runner-protocol";
-import { and, count, eq, isNotNull, sql } from "drizzle-orm";
+import { and, count, eq, ne, isNotNull, sql } from "drizzle-orm";
 import { offerFixtureModels, seed } from "../pglite-fixtures";
 import { tempStore } from "../pglite";
 
@@ -135,6 +135,9 @@ export async function probeRunnerPlacement(
       observedAtMs: ++installationObservation,
     });
   await boundPlacementAccounts(db);
+  await change((q) =>
+    q.orm.update(q.t.runner).set({ isolation: "none" }).where(ne(q.t.runner.ownerUserId, owner)),
+  );
   const placement = createRunnerPlacement({ store: db, now: () => now });
   const request: PlacementRequest = {
     itemId: item.id,

@@ -1264,7 +1264,7 @@ async function admit(
         runners: verdicts.runners.filter((runner) => !foreign.has(runner.id)),
       };
       if (!verdicts.runners.length)
-        return `No runner can take ${verdicts.repository ?? "this item"}: no paired runners available to its owner`;
+        return `No runner can take ${verdicts.repository ?? "this item"}: it has no issue VM yet`;
       if (
         verdicts.runners.some(
           (runner) => runner.rejection === null || runner.code === "no_free_capacity",

@@ -179,7 +179,7 @@ sudo apt-get install -y --reinstall "./$deb"
 
 The token works once and expires after ten minutes. A personal token issued before the change remains valid until it expires or is used.
 
-Paws refuses new personal enrollments, including attempts to pair a removed runner again. Existing personal runners continue to work. An admin can select **Turn into a VM host** on their own idle runner, or **Remove** to revoke a runner. Members can still see their runners and should ask an admin to make changes.
+Paws refuses new personal enrollments, including attempts to pair a removed runner again. Existing personal runners finish the turns they already have and take no new work: each item continues in an issue VM. An admin can select **Turn into a VM host** on their own idle runner, or **Remove** to revoke a runner. Members can still see their runners and should ask an admin to make changes.
 
 To enroll by hand, write the token to a root-owned mode 0600 file and run:
 
