@@ -21,6 +21,7 @@ import {
   createFakeIssueSource,
   fakeIssueProviderDefinition,
   type FakeIssueProvider,
+  type IssueProviderEvent,
   type IssueProviderInstance,
 } from "../src/plugins";
 import { startServer } from "../src/server";
@@ -539,16 +540,59 @@ describe("issue intake authorisation", () => {
     return record?.lastError;
   }
 
-  test("a start with no actor is refused", async () => {
+  async function unnamedStart() {
     await seedWorkspace();
     provider.addIssue({ externalId: "iss-1", key: "FAKE-1", title: "Do it" });
-    const { intake, calls } = await makeIntake();
+    const made = await makeIntake();
     const event = provider.record({ externalId: "iss-1", event: "start_requested" });
-    await intake.handleWebhook("fake", provider.deliver([event]).request);
+    const send = async (events: IssueProviderEvent[]) => {
+      await made.intake.handleWebhook("fake", provider.deliver(events).request);
+      await made.intake.drain();
+    };
+    return { ...made, event, named: { ...event, actor: { id: "actor-1" } }, send };
+  }
+
+  test("a start with no actor waits a day for one and is then refused", async () => {
+    const { intake, calls, event, send } = await unnamedStart();
+    await send([event]);
+    clock += 24 * 60 * 60_000 - 1;
+    await intake.drain();
+    expect((await storedEvent(event.eventId))?.outcome).toBeNull();
+    clock += 1;
     await intake.drain();
     expect(calls.start).toEqual([]);
     expect(await refusal(event.eventId)).toBe("the source named no actor");
     expect(provider.statuses).toEqual([]);
+  });
+
+  test("an event that names the actor completes a waiting start, in either order", async () => {
+    const { calls, event, named, send } = await unnamedStart();
+    await send([event]);
+    expect(calls.start).toEqual([]);
+    await send([named]);
+    expect(calls.start.map((start) => start.owner.userId)).toEqual(["member-1"]);
+    await send([event]);
+    await send([named]);
+    expect(calls.start).toHaveLength(1);
+  });
+
+  test("one delivery with both events, or two at once, starts the work once", async () => {
+    const { intake, calls, event, named, send } = await unnamedStart();
+    await Promise.all([send([event, named]), send([event]), send([named])]);
+    await intake.drain();
+    expect(calls.start).toHaveLength(1);
+  });
+
+  test("a waiting start survives a restart and holds up no later event of its issue", async () => {
+    const { intake, calls, event, named, send } = await unnamedStart();
+    await send([event]);
+    await send([provider.record({ externalId: "iss-1", event: "issue_changed" })]);
+    expect(calls.changed).toHaveLength(1);
+    await intake.stop();
+    const second = await makeIntake();
+    await second.intake.handleWebhook("fake", provider.deliver([named]).request);
+    await second.intake.drain();
+    expect(second.calls.start).toHaveLength(1);
   });
 
   test("a start by a person the source doesn't know is refused", async () => {

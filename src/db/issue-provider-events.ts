@@ -8,6 +8,7 @@ import {
   isNull,
   lt,
   lte,
+  ne,
   notExists,
   or,
   sql,
@@ -83,7 +84,8 @@ function recordOf(row: typeof issueProviderEvent.$inferSelect): IssueProviderEve
 
 /**
  * Store verified provider events. An event already stored under the same instance and event id is
- * left as it is; the result lists only the keys this call added.
+ * left as it is, except a start that waits for its actor: an event that names one completes it.
+ * The result lists the keys this call added or completed.
  */
 export function* commitIssueProviderEventsSteps(
   q: Q,
@@ -92,11 +94,16 @@ export function* commitIssueProviderEventsSteps(
 ): Steps<string[]> {
   if (events.length === 0) return [];
   const table = q.t.issueProviderEvent;
+  const unique = new Map<string, IssueProviderEventInsert>();
+  for (const event of events) {
+    const key = issueProviderEventKey(event.instance, event.eventId);
+    if ((unique.get(key)?.actorId ?? null) === null) unique.set(key, event);
+  }
   const rows = yield* q.all(
     q.orm
       .insert(table)
       .values(
-        events.map((event) => ({
+        [...unique.values()].map((event) => ({
           dedupeKey: issueProviderEventKey(event.instance, event.eventId),
           instance: event.instance,
           eventId: event.eventId,
@@ -111,7 +118,22 @@ export function* commitIssueProviderEventsSteps(
           receivedAt: input.now,
         })),
       )
-      .onConflictDoNothing({ target: table.dedupeKey })
+      .onConflictDoUpdate({
+        target: table.dedupeKey,
+        set: {
+          actorId: sql`excluded.actor_id`,
+          issueKey: sql`coalesce(excluded.issue_key, ${table.issueKey})`,
+          source: sql`excluded.source`,
+          deliveryId: sql`excluded.delivery_id`,
+          nextAttemptAt: null,
+        },
+        setWhere: and(
+          eq(table.event, "start_requested"),
+          isNull(table.handledAt),
+          isNull(table.actorId),
+          sql`excluded.actor_id IS NOT NULL`,
+        ),
+      })
       .returning({ dedupeKey: table.dedupeKey }),
   );
   return rows.map((row) => row.dedupeKey);
@@ -128,7 +150,7 @@ export function* issueProviderEventSteps(
 
 /**
  * Claim the next unhandled event. Events of one issue are claimed one at a time, oldest first, so a
- * close never overtakes the start it follows.
+ * close never overtakes the start it follows. A start that waits for its actor holds up nothing.
  */
 export function* claimNextIssueProviderEventSteps(
   q: Q,
@@ -154,6 +176,7 @@ export function* claimNextIssueProviderEventSteps(
                 isNull(earlier.handledAt),
                 eq(earlier.instance, candidate.instance),
                 eq(earlier.externalId, candidate.externalId),
+                or(ne(earlier.event, "start_requested"), isNotNull(earlier.actorId)),
                 or(
                   lt(earlier.occurredAtMs, candidate.occurredAtMs),
                   and(
@@ -243,6 +266,29 @@ export function* settleIssueProviderEventSteps(
       .returning({ dedupeKey: table.dedupeKey }),
   );
   return rows.length > 0;
+}
+
+/**
+ * Let go of a claimed start that names no actor until `until`. When an event that names the actor
+ * arrived meanwhile, the start can be claimed again at once.
+ */
+export function* waitForIssueActorSteps(
+  q: Q,
+  dedupeKey: string,
+  input: { owner: string; until: number; reason: string },
+): Steps<void> {
+  const table = q.t.issueProviderEvent;
+  yield* q.exec(
+    q.orm
+      .update(table)
+      .set({
+        claimedBy: null,
+        claimExpiresAt: null,
+        lastError: input.reason,
+        nextAttemptAt: sql`CASE WHEN ${table.actorId} IS NULL THEN ${input.until}::bigint END`,
+      })
+      .where(and(eq(table.dedupeKey, dedupeKey), eq(table.claimedBy, input.owner))),
+  );
 }
 
 /**

@@ -164,13 +164,12 @@ export function createLinearIssueProvider(options: LinearIssueProviderOptions): 
       for (const session of sighting.sessions) {
         latest = Math.max(latest, session.updatedAtMs);
         if (session.endedAtMs || session.stoppedAtMs || session.stale) continue;
-        // A polled session doesn't say who opened it, so core can't authorise it as a start.
         events.push(
           startEvent({
             sessionId: session.id,
             issueId: session.issueId,
             key: null,
-            actorId: null,
+            actorId: session.creatorId ?? null,
             occurredAtMs: session.createdAtMs,
           }),
         );

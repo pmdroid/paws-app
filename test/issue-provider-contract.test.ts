@@ -462,6 +462,20 @@ describe("the Linear issue provider", () => {
     );
   });
 
+  test("a polled session is a start request from the person who opened it", async () => {
+    const linear = linearFixture();
+    const session = { issueId: "issue-1", createdAtMs: NOW - 1_000, updatedAtMs: NOW - 1_000 };
+    linear.sessions.push(
+      { ...session, id: "named", creatorId: "linear-user-1" },
+      { ...session, id: "unnamed", creatorId: null },
+    );
+    const { events } = await linear.provider.poll(null);
+    expect(events.map((event) => [event.eventId, event.actor])).toEqual([
+      ["session:named:created", { id: "linear-user-1" }],
+      ["session:unnamed:created", null],
+    ]);
+  });
+
   test("a polled closed issue is closed and ended sessions are skipped", async () => {
     const linear = linearFixture();
     linear.sessions.push({

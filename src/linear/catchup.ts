@@ -11,7 +11,7 @@ import { isRecord, readString } from "./read";
 const INTAKE_QUERY = `query IntakePoll($team: TeamFilter!, $since: DateTimeOrDuration!, $issueAfter: String, $commentAfter: String, $activityAfter: String, $sessionAfter: String, $includeIssues: Boolean!, $includeComments: Boolean!, $includeActivities: Boolean!, $includeSessions: Boolean!) {
   viewer { id }
   agentSessions(first: 50, after: $sessionAfter, orderBy: updatedAt, includeArchived: true) @include(if: $includeSessions) {
-    nodes { id status createdAt updatedAt endedAt dismissedAt archivedAt appUser { id } issue { id team { id key } } }
+    nodes { id status createdAt updatedAt endedAt dismissedAt archivedAt appUser { id } creator { id } issue { id team { id key } } }
     pageInfo { hasNextPage endCursor }
   }
   issues(
@@ -125,6 +125,8 @@ export type PolledComment = {
 export type PolledSession = {
   id: string;
   issueId: string;
+  /** The Linear user who delegated the issue, when Linear names one. */
+  creatorId?: string | null;
   createdAtMs: number;
   updatedAtMs: number;
   endedAtMs?: number | null;
@@ -339,6 +341,7 @@ function readSessions(
       latest.set(id, {
         id,
         issueId,
+        creatorId: isRecord(node["creator"]) ? readString(node["creator"], "id") : null,
         createdAtMs,
         updatedAtMs,
         endedAtMs: readTime(node, "endedAt"),
