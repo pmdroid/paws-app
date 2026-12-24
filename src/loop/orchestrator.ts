@@ -4085,6 +4085,7 @@ export class Orchestrator {
     const { payer } = yield* workAccountPolicySteps(q, {
       workspaceId: scope.workspaceId,
       requesterId: hold.ownerUserId,
+      itemId: hold.itemId,
     });
     if (!(yield* ownerHasSignedInAgentAccountSteps(q, payer, agent))) return false;
     return !(yield* ownerAgentSignInSteps(q, payer, agent)).expiredLabel;
@@ -4316,7 +4317,12 @@ export class Orchestrator {
     if (need.reason === "no-agent-account") {
       const url = dashboardUrl(origin, "/settings/agent-accounts");
       const role = need.forReviews ? " for reviews" : "";
-      return `You haven't signed in a ${runnerAgentName(need.agent)} account${role} in Paws yet. Add one in Settings › Agent accounts: ${url}. I'll start as soon as it's signed in.`;
+      const type = need.type
+        ? need.type === "api_key"
+          ? " with an API key"
+          : " with a subscription"
+        : "";
+      return `You haven't signed in a ${runnerAgentName(need.agent)} account${type}${role} in Paws yet. Add one in Settings › Agent accounts: ${url}. I'll start as soon as it's signed in.`;
     }
     if (need.reason === "sign-in-expired") {
       const url = dashboardUrl(origin, "/settings/agent-accounts");

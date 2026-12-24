@@ -1,8 +1,9 @@
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { SUPPORTED_AGENTS } from "../core";
-import { personalSignInsSteps } from "./agent-accounts";
+import { accountTypeAllowed, personalSignInsSteps } from "./agent-accounts";
 import type { Q } from "./db";
+import { enqueueRunnerSetupChecksSteps } from "./runner-setup-hold";
 import { readSettingSteps, updateSettingSteps } from "./settings";
 import {
   auditWorkspaceAccessSteps,
@@ -22,7 +23,7 @@ type SignIn = { type: "subscription" | "api_key" | null; expired: boolean };
 export function accountRequirementState(accounts: SignIn[], required: z.infer<typeof requirement>) {
   let state: "missing" | "wrong_type" | "expired" = "missing";
   for (const account of accounts) {
-    if (required === "either" || required === account.type) {
+    if (accountTypeAllowed(required === "either" ? undefined : required, account.type)) {
       if (!account.expired) return "ready";
       state = "expired";
     } else if (state === "missing") state = "wrong_type";
@@ -62,6 +63,8 @@ export function* requiredAccountsViewSteps(
   if (!admin) return null;
   if (change) {
     yield* updateSettingSteps(q, key(workspaceId), () => JSON.stringify(change));
+    // Why: A looser rule can be all that waiting work needs.
+    yield* enqueueRunnerSetupChecksSteps(q, Date.now());
     yield* auditWorkspaceAccessSteps(q, {
       workspaceId,
       userId,

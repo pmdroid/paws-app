@@ -752,7 +752,7 @@ async function setupAndQuotaAlerts(
       ? (yield* listAgentAccountsSteps(q, id)).filter(
           (account) =>
             account.agent === implementer &&
-            mayPay(account) &&
+            mayPay({ ...account, auth: null }) &&
             account.enabled &&
             account.removedAt === null,
         )

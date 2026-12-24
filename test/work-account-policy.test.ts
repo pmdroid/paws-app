@@ -1,6 +1,12 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
-import { standaloneTeamId, viewerSetupFactsSteps, type Db } from "../src/db";
+import {
+  listAgentBindings,
+  standaloneTeamId,
+  updateSettingSteps,
+  viewerSetupFactsSteps,
+  type Db,
+} from "../src/db";
 import { missingAgentAccountSteps } from "../src/loop/item-reads";
 import { createOnboardingReadiness } from "../src/onboarding-readiness";
 import { createRunnerPlacement, type PlacementRefusal } from "../src/runner-placement";
@@ -203,3 +209,102 @@ for (const row of TABLE)
         const { agents } = await createOnboardingReadiness(db)(viewer);
         if (agent !== "opencode") expect(agents[agent] === "connected").toBe(signedIn);
       });
+
+const TYPES = ["subscription", "api_key"] as const;
+
+async function requireTypes(requirements: Record<string, string>) {
+  await db.transaction((q) =>
+    updateSettingSteps(q, "required-accounts:acme", () => JSON.stringify(requirements)),
+  );
+}
+
+async function placed(agent: (typeof AGENTS)[number]) {
+  const placement = createRunnerPlacement({ store: db, now: () => NOW });
+  const request = { itemId, profile: { agent }, role: "implementer", purpose: "work" } as const;
+  const profile = { agent, model: null };
+  return {
+    offered: (await placement.candidates(request)).length > 0,
+    need: await placement.setupNeed!(request),
+    missing: await db.run((q) =>
+      missingAgentAccountSteps(q, itemId, { implementer: profile, reviewer: profile }),
+    ),
+  };
+}
+
+const usable = { offered: true, need: null, missing: null };
+
+async function onlyRequesterVm(auth: (typeof TYPES)[number] | null) {
+  await seed(
+    db,
+    (q) => q.orm.update(q.t.runner).set({ status: "revoked", revokedAt: NOW }),
+    (q) =>
+      q.orm
+        .update(q.t.runner)
+        .set({ status: "active", revokedAt: null, isolation: "issue_vm" })
+        .where(eq(q.t.runner.id, "requester-runner")),
+    (q) => q.orm.update(q.t.agentAccount).set({ enabled: 1, auth }),
+  );
+}
+
+for (const agent of AGENTS)
+  for (const required of [...TYPES, "either"] as const)
+    for (const auth of [...TYPES, null])
+      test(`${agent} work with ${auth ?? "an unrecorded sign-in"} when ${required} is required`, async () => {
+        await onlyRequesterVm(auth);
+        await requireTypes({ [agent]: required });
+        if (required === "either" || auth === null || auth === required)
+          return expect(await placed(agent)).toEqual(usable);
+        const need = { reason: "no-agent-account" as const, agent, type: required };
+        expect(await placed(agent)).toEqual({ offered: false, need, missing: need });
+      });
+
+test("a rule for one agent leaves the others alone", async () => {
+  await onlyRequesterVm("subscription");
+  await requireTypes({ claude: "api_key" });
+  expect(await placed("codex")).toEqual(usable);
+});
+
+test("work that already ran a turn keeps its account when the rule gets stricter", async () => {
+  await onlyRequesterVm("subscription");
+  await requireTypes({ claude: "api_key" });
+  expect((await placed("claude")).offered).toBe(false);
+  const binding = (await listAgentBindings(db, "acme")).find(
+    (row) => row.runnerId === "requester-runner" && row.agent === "claude",
+  )!;
+  await seed(
+    db,
+    (q) =>
+      q.orm.insert(q.t.run).values({
+        id: "ran",
+        itemId,
+        kind: "implement",
+        agent: "claude",
+        status: "ended",
+        createdAt: NOW,
+        updatedAt: NOW,
+      }),
+    (q) =>
+      q.orm.insert(q.t.runnerWork).values({
+        runId: "ran",
+        runnerId: "requester-runner",
+        workspaceId: "acme",
+        generation: 1,
+        runnerFence: 0,
+        commandId: "turn",
+        leaseUntil: NOW,
+        endedAt: NOW,
+      }),
+    (q) =>
+      q.orm.insert(q.t.runnerCommandAccount).values({
+        commandId: "turn",
+        workspaceId: "acme",
+        runnerId: "requester-runner",
+        agent: "claude",
+        accountId: binding.accountId,
+        bindingId: binding.id,
+        named: 1,
+        recordedAt: NOW,
+      }),
+  );
+  expect(await placed("claude")).toEqual(usable);
+});

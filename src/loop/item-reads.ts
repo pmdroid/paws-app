@@ -47,10 +47,15 @@ export function* missingAgentAccountSteps(
   const { payer } = yield* workAccountPolicySteps(q, {
     workspaceId: owner.workspaceId,
     requesterId: owner.ownerUserId,
+    itemId,
   });
   const { implementer, reviewer } = profiles;
+  const missing = (agent: string) => {
+    const type = payer.types[agent];
+    return { reason: "no-agent-account" as const, agent, ...(type ? { type } : {}) };
+  };
   const signIn = yield* ownerAgentSignInSteps(q, payer, implementer.agent);
-  if (!signIn.signedIn) return { reason: "no-agent-account", agent: implementer.agent };
+  if (!signIn.signedIn) return missing(implementer.agent);
   if (signIn.expiredLabel)
     return {
       reason: "sign-in-expired",
@@ -61,7 +66,7 @@ export function* missingAgentAccountSteps(
     reviewer.agent !== implementer.agent &&
     !(yield* ownerHasSignedInAgentAccountSteps(q, payer, reviewer.agent))
   )
-    return { reason: "no-agent-account", agent: reviewer.agent, forReviews: true };
+    return { ...missing(reviewer.agent), forReviews: true };
   return null;
 }
 
