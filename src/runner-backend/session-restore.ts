@@ -11,8 +11,6 @@ import {
   type Steps,
 } from "../db";
 import type { RunnerCommand } from "../runner-protocol";
-import { itemRunnerAccountSteps } from "../runner-placement";
-import type { StoredSessionMove } from "../scheduler";
 
 type RestoreSession = NonNullable<Extract<RunnerCommand, { type: "run" }>["restoreSession"]>;
 
@@ -94,23 +92,6 @@ export function* planSessionRestoreSteps(
     sourceRunnerId: snapshot.runnerId,
     targetVersion: installed,
   };
-}
-
-export function* storedSessionMoveSteps(
-  q: Q,
-  store: Db,
-  input: StoredSessionMove & { now: number },
-  checks: Parameters<typeof itemRunnerAccountSteps>[3] = {},
-): Steps<boolean> {
-  const target = yield* itemRunnerAccountSteps(q, store, input, checks);
-  if (!target) return false;
-  const plan = yield* planSessionRestoreSteps(q, {
-    runId: input.runId,
-    agent: input.agent,
-    targetRunnerId: input.runnerId,
-    ...(target.account ? { targetAccount: target.account } : {}),
-  });
-  return plan.eligible;
 }
 
 /** How the run's earlier runner became unusable, after its name. */

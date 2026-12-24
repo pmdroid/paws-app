@@ -5,9 +5,9 @@ import {
   enqueueJob,
   insertQueuedItem,
   insertRun,
-  pinnedSlotsReserved,
+  prioritySlotsReserved,
   putWorkspaceUser,
-  releasePinnedSlot,
+  releasePrioritySlot,
   runnerHasCapacity,
   syncWorkspaceMember,
   type Db,
@@ -22,7 +22,7 @@ const BACKOFF = NOW + 4 * 60_000;
 
 const exec = (db: Db, query: SQL) => db.run((q) => q.exec(q.orm.execute(query)));
 
-// Runner A has one slot, held by `busy`. X resumes pinned to A and waits for that slot on its
+// Runner A has one slot, held by `busy`. X resumes after using A and waits for that slot on its
 // backoff; Y is queued with a lower priority and no dependents.
 async function fixture() {
   const { db, close } = await tempStore();
@@ -94,9 +94,11 @@ async function fixture() {
   return { db, close, runAt, free };
 }
 
-test("a freed slot on the pinned runner goes to the item waiting on it, not to a queued item", async () => {
+test("resumed work gets a free slot before new work of the same owner", async () => {
   const { db, close, runAt, free } = await fixture();
   try {
+    await db.run((q) => saveSchedulingContextSteps(q, { itemId: "Y", priority: 1 }));
+    await db.run((q) => saveSchedulingContextSteps(q, { itemId: "X", priority: 4 }));
     expect(await workspaceDispatch(db, { now: NOW })).toEqual([]);
     expect(await runAt()).toBe(BACKOFF);
     await free(NOW + 1);
@@ -125,7 +127,7 @@ test("a started queued item ranked ahead of the waiting item takes the freed slo
   }
 });
 
-test("a wait on an offline pinned runner reserves nothing", async () => {
+test("a wait on an offline runner reserves nothing", async () => {
   const { db, close, runAt } = await fixture();
   try {
     await exec(
@@ -167,14 +169,14 @@ test("with another runner free, the waiting item's slot stays off limits to the 
     expect(await workspaceDispatch(db, { now: NOW + 2 })).toEqual(["Y"]);
     expect(await runAt()).toBe(NOW + 2);
     // Placement keeps Y off A while X holds A's slot, and gives X its own slot.
-    const reserved = await pinnedSlotsReserved(db, "A", "Y", NOW + 2);
+    const reserved = await prioritySlotsReserved(db, "A", "Y", NOW + 2);
     expect(reserved).toBe(1);
     expect(await runnerHasCapacity(db, "A", NOW + 2, "", reserved)).toBe(false);
-    expect(await pinnedSlotsReserved(db, "B", "Y", NOW + 2)).toBe(0);
-    expect(await pinnedSlotsReserved(db, "A", "X", NOW + 2)).toBe(0);
+    expect(await prioritySlotsReserved(db, "B", "Y", NOW + 2)).toBe(0);
+    expect(await prioritySlotsReserved(db, "A", "X", NOW + 2)).toBe(0);
     // Once X is placed the reservation is gone.
-    await releasePinnedSlot(db, "X");
-    expect(await pinnedSlotsReserved(db, "A", "Y", NOW + 2)).toBe(0);
+    await releasePrioritySlot(db, "X");
+    expect(await prioritySlotsReserved(db, "A", "Y", NOW + 2)).toBe(0);
   } finally {
     await close();
   }
@@ -189,31 +191,31 @@ test("a waiting item ranked behind a started queued item that took the last slot
     await db.run((q) => saveSchedulingContextSteps(q, { itemId: "X", priority: 4 }));
     await free(NOW + 1);
     expect(await workspaceDispatch(db, { now: NOW + 2 })).toEqual(["Y"]);
-    expect(await pinnedSlotsReserved(db, "A", "Y", NOW + 2)).toBe(0);
+    expect(await prioritySlotsReserved(db, "A", "Y", NOW + 2)).toBe(0);
     expect(await runAt()).toBe(BACKOFF);
   } finally {
     await close();
   }
 });
 
-test("a waiting item on a full runner holds the slot that frees next", async () => {
+test("a waiting resume on a full runner reserves no future slot", async () => {
   const { db, close } = await fixture();
   try {
     expect(await workspaceDispatch(db, { now: NOW })).toEqual([]);
-    expect(await pinnedSlotsReserved(db, "A", "Y", NOW)).toBe(1);
+    expect(await prioritySlotsReserved(db, "A", "Y", NOW)).toBe(0);
   } finally {
     await close();
   }
 });
 
-test("a reservation is released when its runner goes offline", async () => {
+test("a resume keeps no claim when its runner goes offline", async () => {
   const { db, close } = await fixture();
   try {
     expect(await workspaceDispatch(db, { now: NOW })).toEqual([]);
-    expect(await pinnedSlotsReserved(db, "A", "Y", NOW)).toBe(1);
+    expect(await prioritySlotsReserved(db, "A", "Y", NOW)).toBe(0);
     await exec(db, sql`UPDATE runner SET last_seen_at=0 WHERE id='A'`);
     await workspaceDispatch(db, { now: NOW + 120_000 });
-    expect(await pinnedSlotsReserved(db, "A", "Y", NOW + 120_000)).toBe(0);
+    expect(await prioritySlotsReserved(db, "A", "Y", NOW + 120_000)).toBe(0);
   } finally {
     await close();
   }

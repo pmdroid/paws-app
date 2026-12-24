@@ -11,7 +11,6 @@ export type PlacementRefusalCode =
   | "offline"
   | "paused"
   | "upgrading"
-  | "pinned_elsewhere"
   | "runner_fault"
   | "other";
 
@@ -37,8 +36,7 @@ export type ItemRunnerVerdicts = {
   agent: string;
   model?: string | null;
   runners: ItemRunnerVerdict[];
-  pinnedRunnerId?: string;
-  placementPinnedRunnerId?: string;
+  sessionWaitRunnerId?: string;
   awaitingModelAnswer?: true;
   waitingForMoreMemory?: string;
   noOwnRunner?: true;

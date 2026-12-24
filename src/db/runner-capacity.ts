@@ -415,7 +415,7 @@ export function* wakeRunnerSlotWaitsSteps(q: Q, runnerId: string, now: number): 
             capacityWait: {
               ...wait,
               // Placed runs keep a bounded retry list too. Recheck the runner whose
-              // eligibility changed; placement still enforces scope and online pins.
+              // eligibility changed; placement still enforces scope and session preferences.
               runnerIds: wait.runnerIds.length ? [...new Set([...wait.runnerIds, runnerId])] : [],
               ...(online ? { online } : {}),
             },
@@ -642,31 +642,44 @@ export function* setRunnerConcurrencySteps(q: Q, input: RunnerConcurrencyInput) 
   });
 }
 
-/** A runner slot the scheduler reserved for an item resuming on its pinned runner. */
-export type PinnedSlot = { runnerId: string; order: number };
+/** A runner slot the scheduler reserved for a waiting resume or reverify job. */
+export type PrioritySlot = { runnerId: string; order: number };
 
 const reservingJobs = (q: Q) => inArray(q.t.job.queue, ["run.resume", "run.reverify"]);
 
 /** True when the payload holds a reservation; a JSON null counts as none on both dialects. */
-const holdsPinnedSlot = (q: Q) => isNotNull(jsonField(q.t.job.payload, "pinnedSlot"));
+const holdsPrioritySlot = (q: Q) => isNotNull(jsonField(q.t.job.payload, "prioritySlot"));
 
-const withoutPinnedSlot = (q: Q): SQL => sql`${q.t.job.payload} - 'pinnedSlot'`;
+const withoutPrioritySlot = (q: Q): SQL => sql`${q.t.job.payload} - 'prioritySlot'`;
 
 /**
  * Saves the slots the scheduler reserved this tick on the pending resume and reverify jobs that
  * wait for them, and releases every other reservation those jobs held.
  */
-export function* savePinnedSlotsSteps(q: Q, slots: ReadonlyMap<number, PinnedSlot>) {
+export function* savePrioritySlotsSteps(q: Q, slots: ReadonlyMap<number, PrioritySlot>) {
   const { job } = q.t;
+  // Discard legacy session reservations, including on jobs already claimed by a worker.
   yield* q.exec(
     q.orm
       .update(job)
-      .set({ payload: withoutPinnedSlot(q) })
+      .set({ payload: sql`${job.payload} - 'pinnedSlot'` })
+      .where(
+        and(
+          reservingJobs(q),
+          inArray(job.status, ["pending", "running"]),
+          sql`${job.payload} ? 'pinnedSlot'`,
+        ),
+      ),
+  );
+  yield* q.exec(
+    q.orm
+      .update(job)
+      .set({ payload: withoutPrioritySlot(q) })
       .where(
         and(
           eq(job.status, "pending"),
           reservingJobs(q),
-          holdsPinnedSlot(q),
+          holdsPrioritySlot(q),
           notInArray(job.id, [...slots.keys()]),
         ),
       ),
@@ -677,13 +690,13 @@ export function* savePinnedSlotsSteps(q: Q, slots: ReadonlyMap<number, PinnedSlo
       q.orm
         .update(job)
         .set({
-          payload: sql`jsonb_set(${job.payload},'{pinnedSlot}',${text}::text::jsonb)`,
+          payload: sql`jsonb_set(${job.payload},'{prioritySlot}',${text}::text::jsonb)`,
         })
         .where(
           and(
             eq(job.id, id),
             eq(job.status, "pending"),
-            sql`${job.payload}->'pinnedSlot' IS DISTINCT FROM ${text}::text::jsonb`,
+            sql`${job.payload}->'prioritySlot' IS DISTINCT FROM ${text}::text::jsonb`,
           ),
         ),
     );
@@ -691,45 +704,45 @@ export function* savePinnedSlotsSteps(q: Q, slots: ReadonlyMap<number, PinnedSlo
 }
 
 /** Releases the item's reservation once its run is placed. */
-export function* releasePinnedSlotSteps(q: Q, itemId: string) {
+export function* releasePrioritySlotSteps(q: Q, itemId: string) {
   const { job } = q.t;
   yield* q.exec(
     q.orm
       .update(job)
-      .set({ payload: withoutPinnedSlot(q) })
+      .set({ payload: withoutPrioritySlot(q) })
       .where(
         and(
           reservingJobs(q),
           inArray(job.status, ["pending", "running"]),
           eq(jsonField(job.payload, "itemId"), itemId),
-          holdsPinnedSlot(q),
+          holdsPrioritySlot(q),
         ),
       ),
   );
 }
 
-export async function releasePinnedSlot(store: Db, itemId: string): Promise<void> {
-  await store.run((q) => releasePinnedSlotSteps(q, itemId));
+export async function releasePrioritySlot(store: Db, itemId: string): Promise<void> {
+  await store.run((q) => releasePrioritySlotSteps(q, itemId));
 }
 
 /**
  * Slots on the runner reserved for other items that resume there. An item that holds a
  * reservation itself only yields to the reservations ranked ahead of its own.
  */
-export function* pinnedSlotsReservedSteps(q: Q, runnerId: string, itemId: string, now: number) {
+export function* prioritySlotsReservedSteps(q: Q, runnerId: string, itemId: string, now: number) {
   const { job } = q.t;
   const rows = yield* q.all(
     q.orm
       .select({
         itemId: jsonField(job.payload, "itemId"),
-        runnerId: jsonField(job.payload, "pinnedSlot", "runnerId"),
-        slotOrder: num(jsonField(job.payload, "pinnedSlot", "order")),
+        runnerId: jsonField(job.payload, "prioritySlot", "runnerId"),
+        slotOrder: num(jsonField(job.payload, "prioritySlot", "order")),
       })
       .from(job)
       .where(
         and(
           reservingJobs(q),
-          holdsPinnedSlot(q),
+          holdsPrioritySlot(q),
           or(
             eq(job.status, "pending"),
             and(eq(job.status, "running"), or(isNull(job.lockedUntil), gt(job.lockedUntil, now))),
@@ -759,13 +772,13 @@ export function* pinnedSlotsReservedSteps(q: Q, runnerId: string, itemId: string
   ]).size;
 }
 
-export async function pinnedSlotsReserved(
+export async function prioritySlotsReserved(
   store: Db,
   runnerId: string,
   itemId: string,
   now: number,
 ): Promise<number> {
-  return store.run((q) => pinnedSlotsReservedSteps(q, runnerId, itemId, now));
+  return store.run((q) => prioritySlotsReservedSteps(q, runnerId, itemId, now));
 }
 
 export function* runnerCancelPendingSteps(q: Q, runnerId: string) {

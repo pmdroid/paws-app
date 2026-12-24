@@ -21,7 +21,7 @@ import {
   itemOwnerUserIdSteps,
   lastSuccessfulImplementationSteps,
   linearSessionInstallationSteps,
-  pinnedSlotsReservedSteps,
+  prioritySlotsReservedSteps,
   quotaRecheckAtSteps,
   recordAccountObservationSteps,
   runnerExecutionHistorySteps,
@@ -147,7 +147,7 @@ export function* sessionPreferenceSteps(
     const held =
       (yield* runnerSlotsHeldBetweenCommandsSteps(q, id, at, runId)) +
       (input.reserved?.get(id) ?? 0) +
-      (input.itemId ? yield* pinnedSlotsReservedSteps(q, id, input.itemId, at) : 0);
+      (input.itemId ? yield* prioritySlotsReservedSteps(q, id, input.itemId, at) : 0);
     return yield* runnerHasCapacitySteps(q, id, at, runId, held);
   }
   const local = holder && (yield* free(holder.id)) ? holder.id : undefined;
@@ -788,7 +788,10 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
       current.item?.currentRunId ?? "",
     );
     ranked.sort((a, b) => priority(a.runner.id) - priority(b.runner.id));
-    if (waiting) ranked.splice(1);
+    if (waiting && ranked.length) {
+      input.onSessionWait?.(ranked[0]!.runner.id);
+      ranked.splice(1);
+    }
     if (admissionRunner) {
       let chosen: (typeof ranked)[number] | undefined;
       for (const entry of ranked)

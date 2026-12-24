@@ -100,7 +100,7 @@ test("only as many items leave queued as the runner that allows their repository
   expect(await pass()).toHaveLength(2);
 });
 
-test("a held item's reason names each runner and placement's rejection", async () => {
+test("a capacity wait names no runner", async () => {
   const db = await database();
   const { pair, queue, pass } = await workspaceWithRunners(db);
   await pair("goldbox", 6, ["other/repo"]);
@@ -111,12 +111,11 @@ test("a held item's reason names each runner and placement's rejection", async (
   const heldId = ["a", "b"].find((id) => !admitted.includes(id))!;
 
   const hold = (await listItemHolds(db)).find((entry) => entry.itemId === heldId);
-  expect(hold).toMatchObject({ itemId: heldId, reason: "slot" });
-  expect(hold?.blockers[0]).toStartWith(`No runner can take ${REPOSITORY}: `);
-  expect(hold?.blockers[0]).toContain(
-    "goldbox: repository not allowed in the runner's host config",
-  );
-  expect(hold?.blockers[0]).toContain("agentbox: no free capacity");
+  expect(hold).toMatchObject({
+    itemId: heldId,
+    reason: "slot",
+    blockers: ["Waiting for a free runner"],
+  });
 });
 
 test("every in-scope runner refusing the repository leaves the item queued", async () => {
@@ -567,7 +566,7 @@ test("admission preserves placement quota ranking over free slot count", async (
   expect((await schedulerRunnerSlots(db, NOW))[0]!.runnerId).toBe(normal);
 });
 
-test("a queued resume keeps its online pin and reservation past historical ended work", async () => {
+test("a queued resume prefers its free previous runner and keeps the admission after dispatch", async () => {
   const db = await database();
   const { pair, queue, pass, workspace } = await workspaceWithRunners(db);
   const pinned = await pair("pinned", 1, [REPOSITORY]);
@@ -584,7 +583,7 @@ test("a queued resume keeps its online pin and reservation past historical ended
     endedAt: NOW - 1,
     teardownConfirmedAt: NOW - 1,
   });
-  // An ended implementation run has no live occupancy, but the next turn retains its pin.
+  // The ended turn holds no slot. Admission can choose the previous runner while it is free.
   await seed(db, (q) =>
     q.orm.update(q.t.run).set({ status: "ended" }).where(eq(q.t.run.id, run.id)),
   );
@@ -685,33 +684,19 @@ test("sign-in host warnings persist while queued work is held for runner setup",
   }
 });
 
-test("admission fails over from a busy session runner once session grace ends", async () => {
-  const db = await database();
-  const { pair, queue, workspace } = await workspaceWithRunners(db);
-  const holder = await pair("holder", 1, [REPOSITORY]);
-  const other = await pair("other", 1, [REPOSITORY]);
-  await queue("busy");
-  await applyWorkItemEvent(db, "busy", "dispatched");
-  const occupant = await insertRun(db, { itemId: "busy", now: NOW, status: "active" });
-  await insertRunnerWork(db, {
-    runId: occupant.id,
-    runnerId: holder,
-    workspaceId: workspace.id,
-    commandId: "busy",
-    leaseUntil: NOW + 60 * 60_000,
-  });
-  await queue("resumes");
-  const earlier = await insertRun(db, { itemId: "resumes", now: NOW, status: "ended" });
+async function previousSession(db: Db, workspaceId: string, holder: string, itemId: string) {
+  const earlier = await insertRun(db, { itemId, now: NOW, status: "ended" });
+  await setCurrentRun(db, itemId, earlier.id);
   await insertRunnerWork(db, {
     runId: earlier.id,
     runnerId: holder,
-    workspaceId: workspace.id,
-    commandId: "earlier",
+    workspaceId,
+    commandId: itemId,
     leaseUntil: NOW,
     endedAt: NOW,
     teardownConfirmedAt: NOW,
   });
-  const binding = (await listAgentBindings(db, workspace.id)).find(
+  const binding = (await listAgentBindings(db, workspaceId)).find(
     (row) => row.runnerId === holder,
   )!;
   const payload = Buffer.from(
@@ -726,7 +711,7 @@ test("admission fails over from a busy session runner once session grace ends", 
     db,
     (q) =>
       q.orm.insert(q.t.runnerCommand).values({
-        id: "earlier",
+        id: itemId,
         runnerId: holder,
         runId: earlier.id,
         generation: 1,
@@ -738,11 +723,32 @@ test("admission fails over from a busy session runner once session grace ends", 
       q.orm.insert(q.t.runnerResult).values({
         runId: earlier.id,
         generation: 1,
-        commandId: "earlier",
-        payload: json(db, { stopReason: "end_turn", sessionId: "held-session" }) as string,
+        commandId: itemId,
+        payload: json(db, { stopReason: "end_turn", sessionId: itemId }) as string,
         receivedAt: NOW,
       }),
   );
+}
+
+test("two sessions on a full runner both take free slots once grace ends", async () => {
+  const db = await database();
+  const { pair, queue, workspace } = await workspaceWithRunners(db);
+  const holder = await pair("holder", 1, [REPOSITORY]);
+  const other = await pair("other", 2, [REPOSITORY]);
+  await queue("busy");
+  await applyWorkItemEvent(db, "busy", "dispatched");
+  const occupant = await insertRun(db, { itemId: "busy", now: NOW, status: "active" });
+  await insertRunnerWork(db, {
+    runId: occupant.id,
+    runnerId: holder,
+    workspaceId: workspace.id,
+    commandId: "busy",
+    leaseUntil: NOW + 60 * 60_000,
+  });
+  for (const itemId of ["first", "second"]) {
+    await queue(itemId);
+    await previousSession(db, workspace.id, holder, itemId);
+  }
   // Each pass asks placement afresh, as the scheduler does on its 30 second tick.
   const pass = async (now: number) => {
     await seed(db, (q) => q.orm.update(q.t.runner).set({ lastSeenAt: now }));
@@ -756,13 +762,13 @@ test("admission fails over from a busy session runner once session grace ends", 
   for (let waited = 0; waited < SESSION_GRACE_MS; waited += 30_000)
     expect(await pass(NOW + waited)).toEqual([]);
 
-  expect(await pass(NOW + SESSION_GRACE_MS)).toEqual(["resumes"]);
-  expect(await schedulerRunnerSlots(db, NOW + SESSION_GRACE_MS)).toContainEqual(
-    expect.objectContaining({ itemId: "resumes", runnerId: other }),
-  );
+  expect((await pass(NOW + SESSION_GRACE_MS)).sort()).toEqual(["first", "second"]);
+  expect(
+    (await schedulerRunnerSlots(db, NOW + SESSION_GRACE_MS)).map((row) => row.runnerId),
+  ).toEqual([other, other]);
 });
 
-test("an item pinned to a full runner names the pin, not an unavailable runner", async () => {
+test("waiting for a full runner does not name the previous runner", async () => {
   const db = await database();
   const { pair, queue, pass, workspace } = await workspaceWithRunners(db);
   await pair("goldbox", 2, [REPOSITORY]);
@@ -793,7 +799,7 @@ test("an item pinned to a full runner names the pin, not an unavailable runner",
   expect((await listItemHolds(db)).find((hold) => hold.itemId === "pinned")).toEqual({
     itemId: "pinned",
     reason: "slot",
-    blockers: ["waiting for a free slot on agentbox, where its session runs (1 of 1 busy)"],
+    blockers: ["Waiting for a free runner"],
   });
 
   await seed(
@@ -861,7 +867,7 @@ async function pinnedBehindFullRunner(pinnedWaits: boolean) {
   return { db, pair, pass, agentbox, occupy, free: () => free(occupant, "busy") };
 }
 
-test("a freed slot goes to the item pinned to that runner before unpinned work", async () => {
+test("resumed work gets a free slot ahead of older new work from the same owner", async () => {
   const { db, pair, pass, agentbox, occupy, free } = await pinnedBehindFullRunner(true);
   const goldbox = await pair("goldbox", 1, [REPOSITORY]);
   await occupy("elsewhere", goldbox);
@@ -875,7 +881,7 @@ test("a freed slot goes to the item pinned to that runner before unpinned work",
   expect((await listItemHolds(db)).some((hold) => hold.itemId === "early")).toBe(true);
 });
 
-test("unpinned work takes another runner's room while a pinned item takes its own", async () => {
+test("new work takes another runner while a resume uses its preferred runner", async () => {
   const { db, pair, pass, agentbox, free } = await pinnedBehindFullRunner(true);
   const goldbox = await pair("goldbox", 1, [REPOSITORY]);
   await free();
@@ -885,7 +891,7 @@ test("unpinned work takes another runner's room while a pinned item takes its ow
   expect(slots.find((row) => row.itemId === "early")?.runnerId).toBe(goldbox);
 });
 
-test("unpinned work takes a freed slot when no pinned item waits for it", async () => {
+test("new work takes a freed slot when no resume waits", async () => {
   const { db, pass, agentbox, free } = await pinnedBehindFullRunner(false);
   expect(await pass()).toEqual([]);
 
@@ -896,7 +902,7 @@ test("unpinned work takes a freed slot when no pinned item waits for it", async 
   ).toBe(agentbox);
 });
 
-test("a freed slot on a full runner goes to its pinned item, and newer unpinned work goes elsewhere", async () => {
+test("a resume takes a freed slot and newer work goes elsewhere", async () => {
   const db = await database();
   const { pair, queue, pass, workspace } = await workspaceWithRunners(db);
   const hetzner = await pair("hetzner-01", 5, [REPOSITORY]);
@@ -956,7 +962,7 @@ test("a freed slot on a full runner goes to its pinned item, and newer unpinned 
 
   expect(await pass()).toEqual([]);
   expect((await listItemHolds(db)).find((hold) => hold.itemId === "pinned")?.blockers).toEqual([
-    "waiting for a free slot on hetzner-01, where its session runs (5 of 5 busy)",
+    "Waiting for a free runner",
   ]);
 
   await free(busy[0]!, "h1");
@@ -1068,11 +1074,11 @@ test("a Claude turn after an OpenCode session prefers the session's runner while
   expect(await runnerOf()).toBe(agentbox);
 });
 
-test("a Claude turn continuing a Claude session on the same binding stays pinned to its runner", async () => {
+test("a Claude turn continuing a Claude session on the same binding prefers its previous runner", async () => {
   const { db, pass, runnerOf } = await lastSessionOnAgentbox("claude", true);
   expect(await pass()).toEqual([]);
   expect(await runnerOf()).toBeUndefined();
   expect((await listItemHolds(db)).find((hold) => hold.itemId === "switched")?.blockers).toEqual([
-    "waiting for a free slot on agentbox, where its session runs (1 of 1 busy)",
+    "Waiting for a free runner",
   ]);
 });

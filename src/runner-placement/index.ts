@@ -113,6 +113,7 @@ export type PlacementRequest = {
   previousRunnerId?: string;
   /** Authority recheck of an already chosen runner. */
   skipSessionWait?: boolean;
+  onSessionWait?: (runnerId: string) => void;
   /** For work that continues no session, try this runner first. */
   preferRunnerId?: string;
   /** The runner a handed-over run left: never return to it. */
@@ -191,7 +192,6 @@ export {
 
 export { createRunnerPlacementBrowser } from "./browser";
 export {
-  itemRunnerAccountSteps,
   itemRunnerVerdictsOutcomeSteps,
   itemRunnerVerdictsSteps,
   MODEL_PROBE_FAILURE_STREAK,

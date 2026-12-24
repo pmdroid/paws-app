@@ -188,9 +188,7 @@ test("with only Codex in the settings the item waits on its run with a usage-lim
 });
 
 test("an offline runner in the refusals doesn't start a fresh run", async () => {
-  expect(quotaOnlyRefusal(["quota_cooldown", "pinned_elsewhere"])).toBe(true);
   expect(quotaOnlyRefusal(["quota_cooldown", "offline"])).toBe(false);
-  expect(quotaOnlyRefusal(["pinned_elsewhere"])).toBe(false);
   const f = await fixture();
   await writeAgentSettings(f.root, { defaults: claude });
   expect(

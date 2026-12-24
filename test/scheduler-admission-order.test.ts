@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { sql } from "drizzle-orm";
 import { JOB_KIND } from "../src/core";
-import { applyWorkItemEvent, enqueueJob, insertQueuedItem, pinnedSlotsReserved } from "../src/db";
+import { applyWorkItemEvent, enqueueJob, insertQueuedItem, prioritySlotsReserved } from "../src/db";
 import { tempStore } from "./pglite";
 
 const NOW = 1_000_000;
@@ -28,10 +28,10 @@ test("items admitted to one runner yield only to admissions ahead of them, so th
       );
     }
 
-    const reserved = await Promise.all(items.map((id) => pinnedSlotsReserved(db, "A", id, NOW)));
+    const reserved = await Promise.all(items.map((id) => prioritySlotsReserved(db, "A", id, NOW)));
     expect(reserved).toEqual([0, 1, 2, 3, 4]);
-    expect(await pinnedSlotsReserved(db, "A", "not-admitted", NOW)).toBe(5);
-    expect(await pinnedSlotsReserved(db, "B", "a", NOW)).toBe(0);
+    expect(await prioritySlotsReserved(db, "A", "not-admitted", NOW)).toBe(5);
+    expect(await prioritySlotsReserved(db, "B", "a", NOW)).toBe(0);
   } finally {
     await close();
   }

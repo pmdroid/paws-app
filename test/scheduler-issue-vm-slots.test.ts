@@ -157,7 +157,7 @@ test("VM hosts are excluded from task runner slots", async () => {
   }
 });
 
-test("pinned busy runners and account-blocked runners do not overflow to issue VMs", async () => {
+test("session grace and account limits do not overflow to issue VMs", async () => {
   const { db, close } = await tempStore();
   try {
     const { pair, queue } = await workspaceWithRunners(db);
@@ -170,11 +170,11 @@ test("pinned busy runners and account-blocked runners do not overflow to issue V
         admission: workspaceAdmission(db),
         itemRunners: (_q, itemId) =>
           syncSteps((): ItemRunnerVerdicts => {
-            if (itemId === "pinned-item")
+            if (itemId === "grace-item")
               return {
                 repository: "pmdroid/paws-app",
                 agent: "claude",
-                pinnedRunnerId: runnerId,
+                sessionWaitRunnerId: runnerId,
                 runners: [{ id: runnerId, name: "owner", rejection: null, hostConfig: null }],
               };
             if (itemId === "quota-item")
@@ -206,8 +206,8 @@ test("pinned busy runners and account-blocked runners do not overflow to issue V
     expect(await pass()).toEqual(["running-slot"]);
     requested.length = 0;
 
-    // Now queue a pinned item and a quota-blocked item: neither should overflow to a new issue VM.
-    for (const id of ["pinned-item", "quota-item"]) await queue(id);
+    // Now queue an item in session grace and a quota-blocked item: neither should overflow to a new issue VM.
+    for (const id of ["grace-item", "quota-item"]) await queue(id);
     expect(await pass()).toEqual([]);
     expect(requested).toEqual([]);
   } finally {
@@ -290,7 +290,7 @@ const refusals: {
   name: string;
   owner: Refusal | "none";
   foreignVm?: true;
-  pinned?: true;
+  grace?: true;
   admitted: string[];
   requested: string[];
 }[] = [
@@ -313,9 +313,9 @@ const refusals: {
   { name: "not yours", owner: "not_yours", admitted: [], requested: [] },
   { name: "paused", owner: "paused", admitted: [], requested: [] },
   {
-    name: "pinned full runner",
+    name: "full runner during session grace",
     owner: "no_free_capacity",
-    pinned: true,
+    grace: true,
     admitted: [],
     requested: [],
   },
@@ -373,7 +373,7 @@ test.each(refusals)("issue VM overflow with $name", async (input) => {
           repository: "pmdroid/paws-app",
           agent: "claude",
           runners,
-          ...(input.pinned ? { pinnedRunnerId: owner } : {}),
+          ...(input.grace ? { sessionWaitRunnerId: owner } : {}),
         })),
       issueVm: (_q, itemId) => {
         requested.push(itemId);
