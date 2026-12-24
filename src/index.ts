@@ -261,7 +261,11 @@ import {
 } from "./metrics";
 import { doctorChecks, realProbe } from "./doctor";
 import type { IssueProviderInstance, IssueSource, PluginInstallation } from "./plugins";
-import { createSourceWiring } from "./source-wiring";
+import {
+  createGitHubIssueRoutes,
+  githubIssueCredentials,
+  createSourceWiring,
+} from "./source-wiring";
 import {
   ALERTS_EXPORT_EVERY_MS,
   ALERTS_EXPORT_JOB,
@@ -886,8 +890,12 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       { definition: pluginModule.boatVmDefinition },
       { definition: pluginModule.hetznerVmDefinition },
     ]);
+    const installations = [
+      ...(options?.pluginInstallations ?? []),
+      ...(githubSignIn ? [{ definition: pluginModule.githubIssuesDefinition }] : []),
+    ];
     const experimental = experimentalSettings(paths.home).pluginSystem
-      ? pluginModule.createPluginRegistry(options?.pluginInstallations ?? [])
+      ? pluginModule.createPluginRegistry(installations)
       : null;
     if (experimental && options?.agentProviders)
       agentLabels = pluginModule
@@ -1026,6 +1034,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       ...registry,
       settings,
       experimental,
+      installations,
       hetzner,
       hetznerConfig,
       hetznerTokenReadable,
@@ -2327,6 +2336,19 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     linearWebhooks: githubSignIn || linearWebhookDeps !== undefined,
     linearClient,
   });
+  const forWorkspace = (id: string) =>
+    pluginSettings(store, paths.home, async () => id, { installations: vmPlugins.installations });
+  const githubIssues =
+    vmPlugins.experimental && githubSignIn && issueIntake
+      ? createGitHubIssueRoutes(
+          store,
+          issueIntake,
+          githubIssueCredentials(store, paths.home, envSource, resolveApp),
+        )
+      : undefined;
+  await githubIssues?.start(
+    async (id) => (await forWorkspace(id).current()).values["issue-provider:github-issues"],
+  );
   linearSourcePlugin = linearSource;
   let server: TlsServer;
   try {
@@ -2559,6 +2581,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       port: env.port,
       linearWebhookSecret: () => linearWebhookSecret(store, paths.home, envSource),
       githubWebhook: {
+        issues: githubIssues?.receive,
         accept: async (delivery) => {
           if (delivery.event === "release")
             void reconciler
@@ -2657,11 +2680,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       agentSettings: {
         plugins: vmPlugins.experimental
           ? {
-              installations: options?.pluginInstallations ?? [],
-              forWorkspace: (id) =>
-                pluginSettings(store, paths.home, async () => id, {
-                  installations: options?.pluginInstallations ?? [],
-                }),
+              installations: vmPlugins.installations,
+              forWorkspace,
+              githubIssues,
               checks: options?.pluginChecks,
             }
           : undefined,
@@ -2927,12 +2948,12 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       const attached = attachOrchestrator({
         verifyStages: vmPlugins.experimental ? options?.verifyStages : undefined,
         pluginHost:
-          vmPlugins.experimental && options?.pluginInstallations
+          vmPlugins.experimental && vmPlugins.installations.length
             ? {
-                installations: options.pluginInstallations.filter(
+                installations: vmPlugins.installations.filter(
                   ({ definition }) => definition.configuration,
                 ),
-                granted: options.pluginGrant,
+                granted: options?.pluginGrant,
               }
             : undefined,
         accountChecks: signInChecks,

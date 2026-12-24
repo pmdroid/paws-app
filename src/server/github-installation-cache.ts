@@ -109,6 +109,7 @@ export function refreshingInstallations(
 ): GitHubWebhook | undefined {
   if (!inbox) return inbox;
   return {
+    issues: inbox.issues,
     async accept(delivery) {
       const result = await inbox.accept(delivery);
       const id = (deliveryBody(delivery) as { installation?: { id?: unknown } }).installation?.id;

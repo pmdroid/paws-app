@@ -27,6 +27,10 @@ export const PLUGINS_SETTINGS_PATH = "/api/settings/plugins";
 type Health = { state: VmProviderCheckState; facts: readonly { name: string; text: string }[] };
 type Values = Record<string, unknown>;
 export type PluginAdministration = {
+  githubIssues?: {
+    enabled(workspaceId: string): Promise<string[]>;
+    toggle(workspaceId: string, repository: string, enabled: boolean): Promise<boolean>;
+  };
   installations: readonly PluginInstallation[];
   forWorkspace(workspaceId: string): {
     current(): Promise<{ revision: number; values: Values }>;
@@ -144,9 +148,34 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
           };
         }),
       );
-      return json({ admin, revision, repositories, entries });
+      const githubIssues = admin ? await plugins.githubIssues?.enabled(workspaceId) : undefined;
+      return json({ admin, revision, repositories, entries, githubIssues });
     }
     const body = await readJson(request).catch(() => null);
+    if (request.method === "POST" && plugins.githubIssues) {
+      const toggle = z
+        .strictObject({ repository: z.string(), githubIssues: z.boolean() })
+        .safeParse(body);
+      if (toggle.success) {
+        const { repository, githubIssues } = toggle.data;
+        if (
+          !(await store.run((q) => memberRepositoriesSteps(q, workspaceId, userId))).includes(
+            repository,
+          )
+        )
+          return denied();
+        if (!(await plugins.githubIssues.toggle(workspaceId, repository, githubIssues)))
+          return json(
+            {
+              error:
+                "Check the GitHub App installation, Issues write access and Issues events. Refresh and try again.",
+            },
+            409,
+          );
+        await audit((githubIssues ? "Enabled" : "Disabled") + " GitHub Issues for " + repository);
+        return json({ saved: true });
+      }
+    }
     if (request.method === "PUT") {
       const parsed = save.safeParse(body);
       if (!parsed.success) return invalid();

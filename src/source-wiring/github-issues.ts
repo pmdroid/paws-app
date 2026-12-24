@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { githubConnectionSteps, githubIssueMemberSteps, type Db } from "../db";
 import { acquireOperationToken, checkGitHubSignature, type GitHubBinding } from "../github";
 import type { IssueIntake } from "../issue-intake";
@@ -8,6 +9,8 @@ type RepositoryInstall = Pick<GitHubIssuesOptions, "repository" | "repositoryId"
   generation: number;
   app: GitHubBinding;
   webhookSecret: string;
+  verifyInstallation?: () => Promise<boolean>;
+  since?: number;
   access: GitHubIssuesOptions["binding"];
 };
 
@@ -15,7 +18,21 @@ export function registerGitHubIssues(store: Db, intake: IssueIntake, install: Re
   const { workspaceId, repository, repositoryId, app, webhookSecret } = install;
   if (app.tokenProvider && app.tokenProvider.mode !== "app")
     throw new Error("GitHub Issues requires an App installation");
-  const instance = "github-issues-" + app.installationId + "-" + repositoryId;
+  const instance =
+    "github-issues-" +
+    createHash("sha256")
+      .update(
+        JSON.stringify([
+          workspaceId,
+          app.appId,
+          app.installationId,
+          repositoryId,
+          install.generation,
+          install.since,
+        ]),
+      )
+      .digest("hex")
+      .slice(0, 32);
   const [owner = "", repo = ""] = repository.split("/");
   async function binding() {
     const connection = await store.run((q) => githubConnectionSteps(q, workspaceId));
@@ -40,6 +57,7 @@ export function registerGitHubIssues(store: Db, intake: IssueIntake, install: Re
     repository,
     repositoryId,
     labels: install.labels,
+    since: install.since,
     appId: Number(app.appId),
     installationId: Number(app.installationId),
     binding,
@@ -54,6 +72,15 @@ export function registerGitHubIssues(store: Db, intake: IssueIntake, install: Re
   intake.register(entry, {
     repository,
     install: { workspaceId, label: "GitHub Issues" },
+    async active() {
+      const current = await binding();
+      return (
+        !!current?.enabled &&
+        current.issuesWrite &&
+        current.issuesEvents &&
+        (!install.verifyInstallation || (await install.verifyInstallation()))
+      );
+    },
     async authorize(actor) {
       const current = await binding();
       if (!current?.enabled || !current.issuesWrite || !current.issuesEvents) return null;

@@ -70,6 +70,7 @@ const comment = z.object({
 
 export type GitHubIssuesOptions = {
   instance: string;
+  since?: number;
   repository: string;
   repositoryId: number;
   installationId: number;
@@ -193,6 +194,8 @@ export function createGitHubIssuesProvider(options: GitHubIssuesOptions): IssueP
       if (!matches(data.repository) || data.installation.id !== installationId) return empty;
       const { action, sender, issue: row } = data;
       const occurredAtMs = Date.parse(row.updated_at);
+      if (options.since !== undefined && occurredAtMs < options.since)
+        return { verified: false, reason: "stale" };
       if (!Number.isFinite(occurredAtMs) || Math.abs(receivedAtMs - occurredAtMs) > 10 * 60_000)
         return { verified: false, reason: "stale" };
       const closed = action === "closed";

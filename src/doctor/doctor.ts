@@ -261,6 +261,7 @@ function githubAppChecks(probe: DoctorProbe, github: GitHubDoctorFacts): DoctorC
     check("github-app-push", github.push.ok, github.push.detail, FIX.githubPush),
     check("github-rate", github.rate.ok, github.rate.detail, FIX.githubRate),
     check("github-app-events", github.events.ok, github.events.detail, FIX.githubEvents),
+    ...(github.issues ? [note("github-issues", github.issues.detail)] : []),
   ];
 }
 

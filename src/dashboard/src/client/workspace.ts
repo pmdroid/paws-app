@@ -231,7 +231,7 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
   );
   if (session.role === "admin") {
     if (linear) initializeLinearRotations(root, session.csrfToken);
-    initializeWorkspaceGitHub(root, session.csrfToken, linear);
+    initializeWorkspaceGitHub(root, session.csrfToken, linear, session.pluginSystem === true);
   }
   showWorkspaceSettingsPage(page());
   return true;

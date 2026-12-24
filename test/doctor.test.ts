@@ -869,3 +869,15 @@ test("doctor reports the Linear client from the same source Paws resolves", asyn
     rmSync(home, { recursive: true, force: true });
   }
 });
+
+test("missing optional Issues events are visible without blocking other work", () => {
+  const site = probe(true);
+  const detail = "GitHub Issues intake needs Issues events";
+  site.facts = { ...site.facts, githubDoctor: { ...githubReady(), issues: { ok: false, detail } } };
+  expect(doctorChecks(site).find((row) => row.name === "github-issues")).toEqual({
+    name: "github-issues",
+    ok: true,
+    note: true,
+    detail,
+  });
+});
