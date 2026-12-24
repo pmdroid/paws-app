@@ -202,6 +202,14 @@ test("provider commands require a dedicated current binding, frozen profile and 
       }),
     ).rejects.toThrow(/changed/);
     expect(await commandAccount(db, command.id)).toBeNull();
+    const payer = (paidBy: "workspace" | "member") =>
+      seed(db, (q) =>
+        q.orm.update(q.t.workItem).set({ paidBy }).where(eq(q.t.workItem.id, item.id)),
+      );
+    await payer("workspace");
+    await expect(work.assign(command)).rejects.toThrow("Provider account is unavailable");
+    expect(await commandAccount(db, command.id)).toBeNull();
+    await payer("member");
     const { envelope } = await work.assign(command);
     const json = Buffer.from(envelope.payload, "base64url").toString();
     expect(json).not.toContain("never sent");
@@ -233,6 +241,9 @@ test("provider commands require a dedicated current binding, frozen profile and 
     const poll = () => work.commands("box", { providerLaunch: true });
     expect(await work.commands("box")).toEqual([]);
     expect(await poll()).toEqual([envelope]);
+    await payer("workspace");
+    expect(await poll()).toEqual([]);
+    await payer("member");
     await db.transaction((q) =>
       saveRunProfileSteps(
         q,

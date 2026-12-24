@@ -3361,6 +3361,13 @@ export async function runRunnerWorker(options: {
   };
   const job = readRunnerJob(spool, options.executionId);
   const outputDirectory = createRunnerResultDirectory(options.results, options.executionId);
+  if (job.command.type === "run" && job.command.provider)
+    return refuseSignIn(
+      { outputDirectory, resultsGid: options.results.resultsGid, resume: options.resume },
+      job.executionId,
+      job.command,
+      "This runner cannot receive sign-in credentials for plugin agents yet.",
+    );
   const binding = executionAccount(job.command);
   const signInError =
     binding && !job.credentials

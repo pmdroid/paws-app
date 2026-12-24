@@ -5,7 +5,7 @@ import {
   type RunnerCommand,
 } from "../runner-protocol";
 import {
-  getAgentBindingSteps,
+  runnerAgentBindingsSteps,
   getAgentAccountSteps,
   lockAgentAccountSteps,
   runnerSignInsOnDiskSteps,
@@ -14,6 +14,7 @@ import { requireAgentId } from "./agent-id";
 import type { Q } from "./db";
 import { itemOwnerScopeRowSteps } from "./runner-eligibility";
 import { availableRunnerIdentitySteps } from "./runners";
+import { workAccountPolicySteps } from "./work-account-policy";
 
 export function* providerAccountSteps(
   q: Q,
@@ -30,22 +31,30 @@ export function* providerAccountSteps(
     !runner ||
     runner.status !== "active" ||
     runner.workspaceId !== workspaceId ||
-    owner?.workspaceId !== workspaceId ||
-    (owner.ownerUserId ?? owner.startedBy) !== runner.userId
+    owner?.workspaceId !== workspaceId
   )
     throw new Error("Provider is unavailable to this member.");
+  const policy = yield* workAccountPolicySteps(q, {
+    workspaceId,
+    itemId,
+    requesterId: owner.ownerUserId ?? owner.startedBy,
+  });
+  if (!policy.carriesPayer({ ownerId: runner.userId }))
+    throw new Error("Provider is unavailable to this member.");
   yield* lockAgentAccountSteps(q, account.accountId);
-  const row = yield* getAgentBindingSteps(q, workspaceId, account.bindingId);
+  const candidate = (yield* runnerAgentBindingsSteps(q, { workspaceId, runnerId, agent })).find(
+    (entry) => entry.binding.id === account.bindingId,
+  );
   const identity = yield* getAgentAccountSteps(q, workspaceId, account.accountId);
   if (
     !identity.enabled ||
     identity.removedAt !== null ||
     identity.agent !== agent ||
-    identity.ownerUserId !== runner.userId ||
-    row.agent !== agent ||
-    row.accountId !== identity.id ||
-    row.runnerId !== runnerId ||
-    row.removedAt !== null
+    !candidate ||
+    candidate.binding.accountId !== identity.id ||
+    !policy.mayPay(candidate) ||
+    !identity.ownerUserId ||
+    !policy.carriesPayer({ ownerId: identity.ownerUserId })
   )
     throw new Error("Provider account is unavailable.");
   const c = q.t.runnerAccountCapability;
@@ -59,7 +68,10 @@ export function* providerAccountSteps(
   if (
     !capability.success ||
     !capability.data.bindings.some(
-      (b) => b.bindingId === row.id && b.agent === agent && sameProvider(b.provider, provider),
+      (b) =>
+        b.bindingId === account.bindingId &&
+        b.agent === agent &&
+        sameProvider(b.provider, provider),
     ) ||
     (yield* runnerSignInsOnDiskSteps(q, runnerId))
   )

@@ -21,9 +21,10 @@ import {
   markRunnerAccountSignedIn,
   openRunnerAccountHome,
   runnerAccountBindings,
+  publishRunnerJob,
   type RunnerJob,
 } from "../src/runner-execution";
-import { executeRunnerCommand } from "../src/runner-worker";
+import { executeRunnerCommand, runRunnerWorker } from "../src/runner-worker";
 import { withoutJournalTime } from "../src/runner-protocol";
 import { RUNNER_ACCOUNT, signInRunnerAccount } from "./runner-account-home";
 
@@ -200,7 +201,7 @@ async function fixture(pilot = false) {
     walk(join(codex, "sessions"), ".codex/sessions");
     return found.sort();
   }
-  return { root, home, codex, rollout, output, baseSha, execute, bundle, rollouts };
+  return { root, home, codex, rollout, output, baseSha, execute, bundle, rollouts, command };
 }
 
 test.skipIf(!linux)(
@@ -442,5 +443,44 @@ test.skipIf(!linux)(
     expect(result.run.stopReason).toBe("error");
     expect(result.run.agentExited).toBe(true);
     expect(trace.methods.filter((m) => m === "session/prompt")).toHaveLength(1);
+  },
+);
+
+test.skipIf(!linux)(
+  "the worker refuses a provider job before opening its signed-in account or launching a child",
+  async () => {
+    const { root, home, command } = await fixture(true);
+    const uid = process.getuid!(),
+      gid = process.getgid!();
+    const spool = { root: join(root, "spool"), runnerUid: uid, agentGid: gid };
+    const results = { root: join(root, "results"), agentUid: uid, resultsGid: gid };
+    for (const [path, mode] of [
+      [spool.root, 0o750],
+      [results.root, 0o770],
+    ] as const) {
+      mkdirSync(path, { mode });
+      chmodSync(path, mode);
+    }
+    publishRunnerJob(
+      spool,
+      { executionId: EXECUTION, command: command() },
+      { repositoryBundle: join(root, "source.bundle") },
+    );
+    const workRoot = join(root, "work");
+    const result = await runRunnerWorker({
+      executionId: EXECUTION,
+      spool,
+      results,
+      home,
+      workRoot,
+    });
+    expect(result.run).toMatchObject({
+      stopReason: "error",
+      authRequired: true,
+      agentExited: false,
+      errorMessage: "This runner cannot receive sign-in credentials for plugin agents yet.",
+    });
+    expect(existsSync(workRoot)).toBe(false);
+    expect(readFileSync(join(results.root, EXECUTION, "events.jsonl"), "utf8")).toBe("");
   },
 );
