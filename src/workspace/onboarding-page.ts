@@ -7,8 +7,6 @@ export type OnboardingVmStep = {
 };
 
 export type OnboardingRunner =
-  | { state: "ready"; id: string; name: string }
-  | { state: "offline" | "paused"; id: string; name: string }
   | { state: "setting-up"; name: string; steps: OnboardingVmStep[] }
   | { state: "failed"; name: string; failure: string; steps: OnboardingVmStep[] }
   | { state: "issue-vm" }
@@ -55,7 +53,6 @@ type Step = {
   form?: string;
 };
 
-const RUNNERS_PAGE = dashboardPath("/runners");
 const VM_POLL_MS = 3_000;
 const POLL_MS = 15_000;
 
@@ -227,32 +224,6 @@ function runnerStep(input: OnboardingPageInput): Step {
   const { runner } = input.readiness;
   const title = "Runner";
   switch (runner.state) {
-    case "ready":
-      return {
-        title,
-        state: "done",
-        label: "Ready",
-        detail: `${runner.name} will run this task.`,
-      };
-    case "offline":
-    case "paused": {
-      const page = `${RUNNERS_PAGE}/${encodeURIComponent(runner.id)}`;
-      if (runner.state === "paused")
-        return {
-          title,
-          state: "needed",
-          label: "Ready (paused)",
-          detail: `${runner.name} is paused. Turn it on so Paws can use your agent accounts.`,
-          actions: [{ href: page, label: "Open Runners" }],
-        };
-      return {
-        title,
-        state: "needed",
-        label: "Offline",
-        detail: `${runner.name} is offline. Start it or ask a workspace admin to enable issue VMs.`,
-        actions: [{ href: RUNNERS_PAGE, label: "Open Runners" }],
-      };
-    }
     case "setting-up":
       return {
         title,
@@ -282,7 +253,8 @@ function runnerStep(input: OnboardingPageInput): Step {
         title,
         state: "needed",
         label: "Needed",
-        detail: "An admin sets up where work runs. Ask a workspace admin to enable issue VMs.",
+        detail:
+          "You have no issue VM allowance. A workspace admin must give you one before Paws can run your tasks.",
       };
   }
 }
@@ -312,8 +284,7 @@ export function onboardingSteps(input: OnboardingPageInput): Step[] {
   const expired = missing.filter((agent) => agents[agent] === "expired");
   const list = (values: readonly ("claude" | "codex")[]) =>
     values.map((agent) => names[agent]).join(" and ");
-  const where = runner.state === "ready" ? runner.name : "issue VMs";
-  if (runner.state !== "ready" && runner.state !== "issue-vm")
+  if (runner.state !== "issue-vm")
     steps.push({
       title: "Claude and Codex",
       state: "later",
@@ -326,10 +297,7 @@ export function onboardingSteps(input: OnboardingPageInput): Step[] {
       title: "Claude and Codex",
       state: "done",
       label: "Connected",
-      detail:
-        runner.state === "ready"
-          ? `Both have healthy accounts bound to ${where}.`
-          : "Both have healthy accounts.",
+      detail: "Both have healthy accounts.",
     });
   else {
     const note = expired.length > 0 ? ` The ${list(expired)} account sign-in expired.` : "";
@@ -337,7 +305,7 @@ export function onboardingSteps(input: OnboardingPageInput): Step[] {
       title: "Claude and Codex",
       state: "needed",
       label: expired.length > 0 ? "Sign-in expired" : "Needed",
-      detail: `Ask a workspace admin to add or reconnect ${list(missing)} in Settings › Agent accounts for ${where}.${note}`,
+      detail: `Ask a workspace admin to add or reconnect ${list(missing)} in Settings › Agent accounts for issue VMs.${note}`,
       actions: [
         {
           href: dashboardPath("/settings/agent-accounts"),
@@ -398,7 +366,7 @@ export function onboardingPage(input: OnboardingPageInput): Response {
   const { runner } = input.readiness;
   const lead =
     remaining === 0
-      ? `You're set up. Paws runs ${id} ${runner.state === "ready" ? `on ${escape(runner.name)}` : "in an issue VM"}.`
+      ? `You're set up. Paws runs ${id} in an issue VM.`
       : `${remaining === 1 ? "One more step" : `${remaining} more steps`} before Paws starts ${id}.`;
   const items = steps
     .map(

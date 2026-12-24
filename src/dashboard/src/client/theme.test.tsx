@@ -190,7 +190,6 @@ describe("runner card", () => {
     version: "1.4.0",
     idle: false,
     slots: { used: 3, total: 16 },
-    concurrency: { desired: 3, applied: 3, ceiling: 16 },
   };
   const card = (patch: Partial<Runner> = {}) =>
     markup(
@@ -199,9 +198,9 @@ describe("runner card", () => {
         {
           now,
           serverVersion: "1.4.0",
-          policy: { ownerUserId: "owner" },
           userId: "owner",
           role: "admin",
+          price: 20,
           busy: false,
         },
       ),
@@ -244,8 +243,6 @@ describe("runner card", () => {
     ])
       expect(pageRule(selector)).toContain("flex-wrap: wrap;");
     expect(classNames(html, "ds-setting").length).toBeGreaterThan(0);
-    expect(classNames(html, "concurrency-input")[0]).toContain("w-16");
-    expect(classNames(html, "concurrency-input")[0]).not.toContain("w-full");
     expect(html).not.toMatch(/(?:^|[\s"])(?:min-)?w-\[\d/);
   });
 });

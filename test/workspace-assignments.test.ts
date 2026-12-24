@@ -1321,11 +1321,11 @@ test("the runner step counts no existing runner, the member's own included", asy
         await fetch(`${f.local}${onboardPath(link)}`, { redirect: "manual", headers: { cookie } })
       ).text();
     const needed = await open();
-    expect(needed).toMatch(/An admin sets up where work runs/);
+    expect(needed).toMatch(/You have no issue VM allowance/);
     expect(needed).not.toContain("colleague-box");
     await addRunner("lead-box", "lead", "issue_vm");
     expect(await open()).toContain(
-      "An admin sets up where work runs. Ask a workspace admin to enable issue VMs.",
+      "You have no issue VM allowance. A workspace admin must give you one before Paws can run your tasks.",
     );
     const outbox = (await listOutbox(f.db)).length;
     const [me] = await f.db.run((q) =>
@@ -1338,7 +1338,7 @@ test("the runner step counts no existing runner, the member's own included", asy
     );
     await addRunner("my-box", me!.id, "none");
     const own = await open();
-    expect(own).toMatch(/An admin sets up where work runs/);
+    expect(own).toMatch(/You have no issue VM allowance/);
     expect(own).not.toContain("my-box-host");
     expect(await listOutbox(f.db)).toHaveLength(outbox);
   } finally {

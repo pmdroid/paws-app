@@ -26,6 +26,7 @@ import { createLimitSettings } from "./limit-settings";
 import { createItemLimitSettings } from "./item-limit-settings";
 import { createAuditSettings } from "./workspace-audit";
 import { createRequiredAccounts } from "./required-accounts";
+import { mountWorkPayer } from "./work-payer";
 import { createMembersSettings } from "./workspace-members";
 import { initializeWorkspaceAccess, showWorkspaceSettingsPage } from "./workspace";
 
@@ -45,6 +46,7 @@ const RESPONSES: Record<string, unknown> = {
     user: { name: "Ada", email: "ada@example.test" },
     workspaces: [{ id: "w", name: "Acme" }],
   },
+  "/api/runners/agent-accounts/payer": { payer: "member", machines: true, keys: [] },
   "/api/settings/required-accounts": { requirements: {}, suggested: [], members: [] },
   "/api/settings/brief": { template: "", defaultTemplate: "", placeholders: [], projects: [] },
   "/api/settings/skills": { agents: [], limitBytes: 1024, skills: [] },
@@ -114,6 +116,9 @@ const MOUNTS: Record<string, () => { mount(root: HTMLElement, engine: string | n
   "brief-settings": createBriefSettings,
   "settings-overview": createSettingsOverview,
   "required-accounts-settings": createRequiredAccounts,
+  "work-payer-settings": () => ({
+    mount: (root, engine) => engine && mountWorkPayer(root, engine),
+  }),
   "members-settings": createMembersSettings,
   "audit-settings": createAuditSettings,
 };

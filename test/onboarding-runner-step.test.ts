@@ -292,53 +292,40 @@ const render = async (input: Partial<OnboardingPageInput>, readiness?: Onboardin
   return load(await onboardingPage(page).text(), async () => new Response(null, { status: 404 }));
 };
 
-test("the member's own runner and none render the runner step", async () => {
+test("an issue VM allowance and none render the runner step", async () => {
   const own = await render(
     {},
     {
-      runner: { state: "ready", id: "R1", name: "mia-box" },
+      runner: { state: "issue-vm" },
       agents: { claude: "connected", codex: "connected" },
       memberVm: false,
     },
   );
-  expect(own.detail()).toBe("mia-box will run this task.");
+  expect(own.detail()).toBe("Paws runs this task in an issue VM from your allowance.");
   expect(own.document.querySelector("#lead")?.textContent).toBe(
-    "You're set up. Paws runs TEST-1 on mia-box.",
+    "You're set up. Paws runs TEST-1 in an issue VM.",
   );
   expect(own.buttons()).toEqual([]);
 
   const none = await render({});
   expect(none.detail()).toBe(
-    "An admin sets up where work runs. Ask a workspace admin to enable issue VMs.",
+    "You have no issue VM allowance. A workspace admin must give you one before Paws can run your tasks.",
   );
   expect(none.buttons()).toEqual([]);
-
-  const mineOffline = await render(
-    {},
-    {
-      runner: { state: "offline", id: "R1", name: "mia-box" },
-      agents: WAITING,
-      memberVm: true,
-    },
-  );
-  expect(mineOffline.detail()).toBe(
-    "mia-box is offline. Start it or ask a workspace admin to enable issue VMs.",
-  );
-  expect(mineOffline.buttons()).toEqual([]);
 });
 
 test("a missing account links to Agent accounts", async () => {
   const own = await render(
     {},
     {
-      runner: { state: "ready", id: "01RUNNER", name: "mia-box" },
+      runner: { state: "issue-vm" },
       agents: { claude: "connected", codex: "expired" },
       memberVm: false,
     },
   );
   const agents = own.document.querySelectorAll("#steps > li")[3]!;
   expect(agents.querySelector(".detail")?.textContent).toBe(
-    "Ask a workspace admin to add or reconnect Codex in Settings › Agent accounts for mia-box. The Codex account sign-in expired.",
+    "Ask a workspace admin to add or reconnect Codex in Settings › Agent accounts for issue VMs. The Codex account sign-in expired.",
   );
   const link = agents.querySelector("a.action");
   expect(link?.getAttribute("href")).toBe("/dashboard/settings/agent-accounts");
@@ -411,12 +398,12 @@ test("a poll updates the runner step but keeps a GitHub consent the member is fi
     page.document.querySelector('input[name="consent"]') as unknown as { checked: boolean };
   consent().checked = true;
   readiness = {
-    runner: { state: "ready", id: "R1", name: "mia-box" },
+    runner: { state: "issue-vm" },
     agents: WAITING,
     memberVm: false,
   };
   await page.poll();
-  expect(page.detail()).toBe("mia-box will run this task.");
+  expect(page.detail()).toBe("Paws runs this task in an issue VM from your allowance.");
   expect(consent().checked).toBe(true);
 });
 

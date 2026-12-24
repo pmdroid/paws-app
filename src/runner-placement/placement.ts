@@ -24,8 +24,6 @@ import {
   prioritySlotsReservedSteps,
   quotaRecheckAtSteps,
   recordAccountObservationSteps,
-  runnerExecutionHistorySteps,
-  runnerCpuPercentSteps,
   runnerExecutionReceiptSteps,
   runnerHasCapacitySteps,
   runnerIdentitySteps,
@@ -93,10 +91,6 @@ export class PlacementRaceError extends Error {
 const ISSUE_VM_ELSEWHERE = "the item runs only in its own issue VM";
 const ISSUE_VM_TAKEN = "the issue VM of another item";
 export const SESSION_GRACE_MS = 2 * 60_000;
-export const LOAD_HISTORY_MS = 6 * 60 * 60_000;
-export const LOAD_HALF_LIFE_MS = 60 * 60_000;
-const CPU_SATURATED_PERCENT = 85;
-const CPU_REPORT_MAX_AGE_MS = 2 * 60_000;
 
 export class PlacementUnavailableError extends Error {
   constructor(
@@ -322,31 +316,6 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
         : null,
       started: current.started,
     });
-  }
-  function* runnerLoadSteps(
-    q: Q,
-    runnerIds: readonly string[],
-    at: number,
-    reserved?: ReadonlyMap<string, number>,
-  ) {
-    const from = at - LOAD_HISTORY_MS;
-    const load = new Map<string, { current: number; recent: number; slots: number }>();
-    for (const id of runnerIds) {
-      const { capacity, occupied } = yield* runnerOccupancySteps(q, id, at);
-      const slots = Math.max(capacity, 1);
-      const held = yield* runnerSlotsHeldBetweenCommandsSteps(q, id, at);
-      let busy = 0;
-      for (const row of yield* runnerExecutionHistorySteps(q, id, from, at))
-        busy +=
-          Math.max(0, row.endedAt - Math.max(row.startedAt, from)) *
-          0.5 ** ((at - row.endedAt) / LOAD_HALF_LIFE_MS);
-      load.set(id, {
-        current: (occupied + held + (reserved?.get(id) ?? 0)) / slots,
-        recent: busy / slots / LOAD_HISTORY_MS,
-        slots,
-      });
-    }
-    return load;
   }
   function* eligibilitySteps(q: Q, current: Scope) {
     if (!current.session) return yield* startedEligibilitySteps(q, current);
@@ -669,42 +638,25 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
       const rank = input.role === "reviewer" && lastImplementation?.runnerId === runner.id ? 1 : 0;
       ranked.push({ runner, ...fit, rank, extra: runner.quotaState === "spent_extra" });
     }
-    const load = yield* runnerLoadSteps(
-      q,
-      ranked.map(({ runner }) => runner.id),
-      at,
-      input.reserved,
-    );
-    const saturated = new Set<string>();
-    for (const { runner } of ranked)
-      if (
-        ((yield* runnerCpuPercentSteps(q, runner.id, at - CPU_REPORT_MAX_AGE_MS)) ?? 0) >=
-        CPU_SATURATED_PERCENT
-      )
-        saturated.add(runner.id);
-    const spare = ranked.some(
-      ({ runner }) => load.get(runner.id)!.current < 1 && !saturated.has(runner.id),
-    );
-    const full = (id: string) => Number(load.get(id)!.current >= 1 || (spare && saturated.has(id)));
+    const full = new Set<string>();
+    for (const { runner } of ranked) {
+      const { capacity, occupied } = yield* runnerOccupancySteps(q, runner.id, at);
+      const held = yield* runnerSlotsHeldBetweenCommandsSteps(q, runner.id, at);
+      if (occupied + held + (input.reserved?.get(runner.id) ?? 0) >= Math.max(capacity, 1))
+        full.add(runner.id);
+    }
     const sameAccount = (account?: PlacementAccount) =>
       Number(!!input.session?.accountId && input.session.accountId === account?.accountId);
-    ranked.sort((a, b) => {
-      const left = load.get(a.runner.id)!;
-      const right = load.get(b.runner.id)!;
-      return (
+    ranked.sort(
+      (a, b) =>
         sameAccount(b.account) - sameAccount(a.account) ||
         Number(a.extra) - Number(b.extra) ||
         a.rank - b.rank ||
-        full(a.runner.id) - full(b.runner.id) ||
+        Number(full.has(a.runner.id)) - Number(full.has(b.runner.id)) ||
         Number(a.low) - Number(b.low) ||
-        b.runner.priority - a.runner.priority ||
-        right.current - left.current ||
-        right.slots - left.slots ||
-        right.recent - left.recent ||
         b.runner.lastUsedAt - a.runner.lastUsedAt ||
-        a.runner.id.localeCompare(b.runner.id)
-      );
-    });
+        a.runner.id.localeCompare(b.runner.id),
+    );
     const candidates = ranked.map(({ runner, account }) => ({
       id: runner.id,
       workspaceId: runner.workspaceId,

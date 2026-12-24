@@ -14,6 +14,7 @@ export type SignatureCheck =
 export type GitHubDelivery = { deliveryId: string; event: string; payload: string; body?: unknown };
 
 export type GitHubWebhook = {
+  issues?: (body: unknown, request: Request) => Promise<Response | null>;
   accept: (delivery: GitHubDelivery) => Promise<unknown>;
 };
 
@@ -82,6 +83,17 @@ export async function handleGitHubWebhook(
   }
   if (!inbox) return Response.json({ ok: false, reason: "inbox_unavailable" }, { status: 503 });
   try {
+    if (event === "issues" && inbox.issues) {
+      const response = await inbox.issues(
+        parsed,
+        new Request(request.url, {
+          method: "POST",
+          headers: request.headers,
+          body: Buffer.from(body),
+        }),
+      );
+      if (response && !response.ok) return response;
+    }
     await inbox.accept({ deliveryId, event, payload, body: parsed });
   } catch (caughtError2) {
     journalCaught(caughtError2, "webhook.handleGitHubWebhook.accept", null);

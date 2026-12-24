@@ -188,6 +188,27 @@ test.each(["expired", "superseded"] as const)(
   },
 );
 
+test("exe.dev starts a runner in order and stops at the first failure", async () => {
+  const { vm } = fixture();
+  const steps: string[] = [];
+  const operations = {
+    stageToken: async () => void steps.push("token"),
+    joinTailnet: async () => void steps.push("network"),
+    enroll: async () => {
+      steps.push("enroll");
+      return "runner-1";
+    },
+    start: async () => void steps.push("start"),
+  };
+  expect(await vm.bootstrap.start(operations)).toBe("runner-1");
+  expect(steps.splice(0)).toEqual(["token", "network", "enroll", "start"]);
+  const joinTailnet = async () => {
+    throw new Error("not joined");
+  };
+  await expect(vm.bootstrap.start({ ...operations, joinTailnet })).rejects.toThrow("not joined");
+  expect(steps).toEqual(["token"]);
+});
+
 vmContract("exe-dev", (failure) => {
   const { plugin, client } = fixture();
   if (failure)

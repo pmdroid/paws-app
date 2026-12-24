@@ -536,15 +536,15 @@ try {
           (
             await call(
               browserPort,
-              `/api/runners/${claimed.body.runnerId}/policy`,
+              `/api/runners/usage?runner=${claimed.body.runnerId}`,
               undefined,
               headers,
             )
           ).status,
           200,
         );
-        observe("Production Paws startup wires the host policy route", {
-          hostPolicy: true,
+        observe("Production Paws startup wires the runner usage route", {
+          runnerUsage: true,
         });
         const controlled = await insertQueuedItem(paws.store, {
           id: "startup-controlled",

@@ -1,6 +1,9 @@
 import type { SubIssueDraft } from "../core";
 import {
   enqueueFollowUpIssuesSteps,
+  type SaveFindingGroup,
+  sourceIssueOfItemSteps,
+  itemVisibleWith,
   getWorkItemRepositorySteps,
   getWorkItemSteps,
   ITEM_DEPENDENCY,
@@ -217,3 +220,57 @@ export function* saveAndStartSplitChildrenSteps(
   }
   return { ok: true, created: saved.created, items: savedFollowUps(items) };
 }
+
+export const saveFindingGroupSteps: SaveFindingGroup = function* (
+  q,
+  { actor, group, items, rows, sessions, now },
+) {
+  const key = "finding-group:" + group.id;
+  const { repository } = group;
+  const saved = yield* saveWorkSteps(q, {
+    actor,
+    title: "Address review findings",
+    repository,
+    brief:
+      "Open [Findings](/dashboard/findings), select Groups and find the group filed under this work key. Address its review findings.",
+    mode: "code",
+    idempotencyKey: key,
+    now,
+  });
+  if (!saved.ok) throw new Error(saved.refusal.message);
+  // Invariant: A proposal can link to one source. Never send another source's findings to that tracker.
+  for (const row of rows) {
+    for (const { itemId, sessionKey } of items.get(row.id) ?? []) {
+      if (
+        sessionKey !== null ||
+        (sessions && !itemVisibleWith({ id: itemId, sessionKey }, sessions))
+      )
+        continue;
+      if (
+        !(yield* sourceIssueOfItemSteps(q, itemId)) ||
+        (yield* workStartSteps(q, itemId))?.workspaceId !== actor.workspaceId
+      )
+        continue;
+      const own = rows.filter((f) => items.get(f.id)?.some((i) => i.itemId === itemId));
+      // Security: Helper output can mention any input in the batch, including another source.
+      const draft = {
+        title: "Address review findings",
+        description: own.map((f) => `- ${f.path}: ${f.text}`).join("\n"),
+      };
+      yield* enqueueFollowUpIssuesSteps(
+        q,
+        itemId,
+        {
+          key,
+          from: "finding",
+          repository,
+          drafts: [{ ...draft, blockedBy: [], acceptanceCriteria: [] }],
+          itemIds: [saved.item.id],
+        },
+        now,
+      );
+      return saved.item.key;
+    }
+  }
+  return saved.item.key;
+};

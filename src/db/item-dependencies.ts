@@ -23,7 +23,8 @@ import {
   type WorkItemState,
 } from "../core";
 import { type Q, type Steps, type Db } from "./db";
-import { ITEM_DEPENDENCY, type DependencyNode } from "./task-blocks";
+import { jsonText } from "./json-text";
+import { ITEM_DEPENDENCY, listItemBlockerNodesSteps, type DependencyNode } from "./task-blocks";
 
 export type DependencyItem = {
   id: string;
@@ -630,4 +631,29 @@ export function* listDependencyBlockerItemsSteps(
     for (const key of keys) found.set(key, [...(found.get(key) ?? []), item]);
   }
   return found;
+}
+
+/* Why: The landed work items behind what blocked `itemId`, with their last run's checkpoint. An outside issue counts while its edge is stored: closing the issue in its source removes the edge. */
+export function* landedItemBlockersSteps(q: Q, itemId: string) {
+  const { run, workItem } = q.t;
+  const nodes = yield* listItemBlockerNodesSteps(q, { id: itemId });
+  const found = yield* listDependencyBlockerItemsSteps(q, nodes, itemId);
+  const landed = [...found.values()].flatMap((items) => {
+    const latest = items.findLast((item) => item.state !== "cancelled");
+    return latest?.state === "merged" || latest?.state === "completed" ? [latest.id] : [];
+  });
+  if (landed.length === 0) return [];
+  const rows = yield* q.all(
+    q.orm
+      .select({
+        id: workItem.id,
+        identifier: itemKeySql(workItem),
+        checkpoint: jsonText(run.checkpoint),
+      })
+      .from(workItem)
+      .leftJoin(run, eq(run.id, workItem.currentRunId))
+      .where(inArray(workItem.id, landed))
+      .orderBy(asc(workItem.createdAt), asc(workItem.id)),
+  );
+  return rows.map((row) => ({ ...row, checkpoint: row.checkpoint as string | null }));
 }

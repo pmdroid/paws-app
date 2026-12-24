@@ -39,7 +39,7 @@ function settingsMarkup(settings: Settings, admin: boolean): string {
     radio("default", workspaceLabel(settings.workspaceDefault), "", settings.detail === null),
   ].join("");
   const personal = settingsRow(
-    { label: CHOICE, hint: WAITING_NOTE },
+    { label: CHOICE, hint: WAITING_NOTE + " GitHub issues have no Linear updates." },
     `<div role="radiogroup" aria-label="${CHOICE}"><div data-design-primitive>${choices}</div></div>${
       !admin && settings.mirrorQuestions === false
         ? `<p class="ds-hint" data-linear-mirror-off>${MIRROR_OFF_NOTE}</p>`

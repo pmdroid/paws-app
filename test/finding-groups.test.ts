@@ -1,7 +1,13 @@
+import { createFakeIssueProvider, fakeIssueProviderDefinition } from "../src/plugins";
+import { wireSources } from "./wire-sources";
+import { saveFindingGroupSteps } from "../src/follow-ups";
+import { saveAndStartWork } from "../src/work-start";
 import { mockHelperModel } from "./mock-helper-model";
 import { expect, test } from "bun:test";
 import { eq, ne, sql } from "drizzle-orm";
 import {
+  findingGroupSourcesSteps,
+  listOutboxSteps,
   insertQueuedItem,
   recordReviewFindings,
   listReviewFindings,
@@ -17,6 +23,7 @@ import {
 } from "../src/db";
 import {
   createFindingGrouping,
+  workspaceGroupingSources,
   createFakeGroupingHelper,
   validateGroups,
   registerFindingGrouping,
@@ -784,7 +791,6 @@ test("unchanged runs record why they skipped without reading Linear or spending 
 });
 
 test("admin grouping covers findings reported by teams outside that admin's membership list", async () => {
-  const { workspaceGroupingSources } = await import("../src/finding-groups");
   const f = await seed();
   try {
     await syncWorkspaceMember(f.db, {
@@ -839,7 +845,7 @@ test("admin grouping covers findings reported by teams outside that admin's memb
 });
 
 test("grouping authority is independent of runner ownership", async () => {
-  const { groupingAuthorityUser, workspaceGroupingSources } = await import("../src/finding-groups");
+  const { groupingAuthorityUser } = await import("../src/finding-groups");
   const f = await seed();
   try {
     await putWorkspaceUser(f.db, {
@@ -1172,6 +1178,139 @@ test("only admins can mutate finding groups", async () => {
     }
     expect(f.issues.files).toHaveLength(0);
     expect(f.issues.comments).toHaveLength(0);
+  } finally {
+    await f.close();
+  }
+});
+
+test.each([true, false])("file one proposal without Linear, mixed sources %s", async (mixed) => {
+  const f = await seed();
+  const actor = { workspaceId: "ws", userId: "ada" };
+  try {
+    await recordLinearInstallation(f.db, {
+      sessionId: "session",
+      organizationId: "org",
+      oauthClientId: "client",
+      appUserId: "app",
+      teamId: "team",
+      observedAtMs: 3,
+    });
+    await write(f.db, (q) =>
+      q.orm
+        .insert(q.t.workspaceRepository)
+        .values({ workspaceId: "ws", teamId: "team", repository: "acme/app" }),
+    );
+    for (const title of ["native", mixed ? "plugin" : "standalone"]) {
+      const work = await saveAndStartWork(f.db, {
+        actor,
+        title,
+        brief: title,
+        mode: "code",
+        repository: "acme/app",
+        idempotencyKey: title,
+        ...(title === "plugin"
+          ? {
+              source: { provider: "fake-issues", externalId: "src", key: "F-1" },
+              sourceInstance: "fake",
+            }
+          : {}),
+      });
+      if (!work.ok) throw new Error(work.refusal.message);
+      await recordReviewFindings(f.db, {
+        itemId: work.item.id,
+        repository: "acme/app",
+        head: "a".repeat(40),
+        seenAt: 2000,
+        reviewed: [],
+        findings: [
+          {
+            review: "independent",
+            severity: "P1",
+            location: title + ".ts:3",
+            text: title + " comparison",
+            bugClass: "timing",
+            why: "pre-existing",
+          },
+        ],
+      });
+    }
+    const sources = () => workspaceGroupingSources(f.db, "ws", mixed ? "client" : "");
+    const rows = await sources();
+    expect(rows).toHaveLength(mixed ? 4 : 2);
+    expect(await f.db.run((q) => findingGroupSourcesSteps(q, "other"))).toEqual([]);
+    expect(await workspaceGroupingSources(f.db, "ws", "")).toHaveLength(2);
+    const findingIds = rows.map((finding) => finding.id);
+    const proposal = {
+      title: "Fix timing",
+      scope: "app",
+      summary: "Fix comparisons",
+      findingIds,
+      suggestedIssue: null,
+    };
+    const helper = createFakeGroupingHelper(JSON.stringify({ groups: [proposal] }));
+    const grouping = await createFindingGrouping({ store: f.db, helper: helper.run, sources });
+    await grouping.run("ws", new AbortController().signal);
+    const [group] = await listFindingGroups(f.db, "ws");
+    expect(group?.memberIds).toHaveLength(rows.length);
+    const url = "http://localhost/api/finding-groups";
+    const sessions = rows.map((finding) => finding.sessionId);
+    const body = JSON.stringify({ action: "file", id: group!.id });
+    const file = async (sessionIds: string[]) => {
+      const req = new Request(url, { method: "POST", body });
+      const options = {
+        store: f.db,
+        principal: actor,
+        sessionIds,
+        saveGroup: saveFindingGroupSteps,
+      };
+      return (await handleFindingGroupsRequest(req, options))?.status;
+    };
+    expect(await file(sessions.filter((id) => id !== sessions[0]))).toBe(403);
+    expect(await file(sessions)).toBe(200);
+    expect(await file(sessions)).toBe(409);
+    const pending = await f.db.run((q) => listOutboxSteps(q));
+    const followUps = pending.filter((row) => row.op === "follow_ups");
+    const proposed = await f.db.run((q) => {
+      const w = q.t.workItem;
+      return q.all(
+        q.orm.select({ title: w.title, brief: w.brief }).from(w).where(eq(w.state, "proposed")),
+      );
+    });
+    expect(proposed).toHaveLength(1);
+    expect(JSON.stringify(proposed)).toContain("/dashboard/findings");
+    expect(JSON.stringify(proposed)).not.toMatch(/Fix timing|comparison|timing leak/);
+    expect(followUps).toHaveLength(mixed ? 1 : 0);
+    if (mixed) {
+      const provider = createFakeIssueProvider({ instance: "fake" });
+      const issueProviders = [
+        { instance: "fake", definition: fakeIssueProviderDefinition, provider },
+      ];
+      const context = { signal: new AbortController().signal, isCurrent: async () => true };
+      for (let retry = 0; retry < 2; retry++) {
+        const wired = await wireSources(f.db, { issueProviders });
+        try {
+          await wired.deliverIssueUpdate(followUps[0]!, context);
+        } finally {
+          await wired.intake.stop();
+        }
+      }
+      expect([...provider.filed.keys()]).toEqual(["finding-group:" + group!.id]);
+      expect([...provider.filed.values()][0]?.request.drafts).toEqual([
+        {
+          title: "Address review findings",
+          description: "- plugin.ts: plugin comparison",
+          acceptanceCriteria: [],
+          blockedBy: [],
+        },
+      ]);
+    }
+    await write(f.db, (q) => q.orm.update(q.t.workspaceMember).set({ role: "member" }));
+    const get = await handleFindingGroupsRequest(new Request(url), {
+      store: f.db,
+      principal: actor,
+      sessionIds: sessions,
+    });
+    expect(await get?.json()).toMatchObject({ groups: [] });
   } finally {
     await f.close();
   }

@@ -11,6 +11,7 @@ import { createIssueSources } from "./issue-sources";
 import { createIssueVmSettings } from "./issue-vm-settings";
 import { createAuditSettings } from "./workspace-audit";
 import { createRequiredAccounts } from "./required-accounts";
+import { mountWorkPayer } from "./work-payer";
 import { createMembersSettings } from "./workspace-members";
 import { createMergeSettings } from "./merge-settings";
 import { createNotebooks } from "./notebooks";
@@ -101,6 +102,8 @@ export function createSettingsMounts(paint: () => void) {
       const doctorRoot = document.querySelector<HTMLElement>("#doctor-checks");
       if (doctorRoot) doctorChecks.mount(doctorRoot, engine);
       itemLimitSettings.mount(document.querySelector<HTMLElement>("#item-limit-settings"), engine);
+      const payerRoot = document.querySelector<HTMLElement>("#work-payer-settings");
+      if (payerRoot && engine) mountWorkPayer(payerRoot, engine);
       const requiredRoot = document.querySelector<HTMLElement>("#required-accounts-settings");
       if (requiredRoot) required.mount(requiredRoot, engine);
       const membersRoot = document.querySelector<HTMLElement>("#members-settings");

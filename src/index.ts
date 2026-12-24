@@ -261,7 +261,11 @@ import {
 } from "./metrics";
 import { doctorChecks, realProbe } from "./doctor";
 import type { IssueProviderInstance, IssueSource, PluginInstallation } from "./plugins";
-import { createSourceWiring } from "./source-wiring";
+import {
+  createGitHubIssueRoutes,
+  githubIssueCredentials,
+  createSourceWiring,
+} from "./source-wiring";
 import {
   ALERTS_EXPORT_EVERY_MS,
   ALERTS_EXPORT_JOB,
@@ -886,8 +890,12 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       { definition: pluginModule.boatVmDefinition },
       { definition: pluginModule.hetznerVmDefinition },
     ]);
+    const installations = [
+      ...(options?.pluginInstallations ?? []),
+      ...(githubSignIn ? [{ definition: pluginModule.githubIssuesDefinition }] : []),
+    ];
     const experimental = experimentalSettings(paths.home).pluginSystem
-      ? pluginModule.createPluginRegistry(options?.pluginInstallations ?? [])
+      ? pluginModule.createPluginRegistry(installations)
       : null;
     if (experimental && options?.agentProviders)
       agentLabels = pluginModule
@@ -1026,6 +1034,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       ...registry,
       settings,
       experimental,
+      installations,
       hetzner,
       hetznerConfig,
       hetznerTokenReadable,
@@ -1132,10 +1141,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     );
   };
   const commentFilter = pullCommentFilter(runtime, paths.home, resolveApp, readRepositoryConfig);
-  const readRepositoryVm = async (name: string) => {
-    const { vm, error } = await readRepositoryConfig(name);
-    return { ...vm, ...(error === undefined ? {} : { error }) };
-  };
   const issueVmRepositoryFile = createRepositoryVmReader(githubGitReader, (error) =>
     journalCaught(error, "index.issueVmRepositoryFile", null),
   );
@@ -1815,7 +1820,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     checkSignIn: false,
     root,
     repositoryAccess,
-    readRepositoryVm,
     transcripts: transcriptObjects && {
       objects: transcriptObjects,
       key: loadRunnerTranscriptKey(join(paths.secretsDir, RUNNER_TRANSCRIPT_KEY_FILE)),
@@ -2148,17 +2152,13 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   void remote?.catch((caughtError4) => {
     journalCaught(caughtError4, "index.startPaws", null);
   });
-  const findingGrouping = linear?.findingIssues
-    ? await createFindingGrouping({
-        store,
-        issues: linear.findingIssues,
-        secretsDir: paths.secretsDir,
-        sources: async (workspaceId) => {
-          const clientId = await linearClientId();
-          return clientId ? workspaceGroupingSources(store, workspaceId, clientId) : [];
-        },
-      })
-    : null;
+  const findingGrouping = await createFindingGrouping({
+    store,
+    ...(linear?.findingIssues ? { issues: linear.findingIssues } : {}),
+    secretsDir: paths.secretsDir,
+    sources: async (workspaceId) =>
+      workspaceGroupingSources(store, workspaceId, await linearClientId()),
+  });
   const remoteExecution: OrchestratorOptions["remoteExecution"] = remote
     ? {
         dispatchOnAssignment: true,
@@ -2331,6 +2331,19 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     linearWebhooks: githubSignIn || linearWebhookDeps !== undefined,
     linearClient,
   });
+  const forWorkspace = (id: string) =>
+    pluginSettings(store, paths.home, async () => id, { installations: vmPlugins.installations });
+  const githubIssues =
+    vmPlugins.experimental && githubSignIn && issueIntake
+      ? createGitHubIssueRoutes(
+          store,
+          issueIntake,
+          githubIssueCredentials(store, paths.home, envSource, resolveApp),
+        )
+      : undefined;
+  await githubIssues?.start(
+    async (id) => (await forWorkspace(id).current()).values["issue-provider:github-issues"],
+  );
   linearSourcePlugin = linearSource;
   let server: TlsServer;
   try {
@@ -2563,6 +2576,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       port: env.port,
       linearWebhookSecret: () => linearWebhookSecret(store, paths.home, envSource),
       githubWebhook: {
+        issues: githubIssues?.receive,
         accept: async (delivery) => {
           if (delivery.event === "release")
             void reconciler
@@ -2661,11 +2675,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       agentSettings: {
         plugins: vmPlugins.experimental
           ? {
-              installations: options?.pluginInstallations ?? [],
-              forWorkspace: (id) =>
-                pluginSettings(store, paths.home, async () => id, {
-                  installations: options?.pluginInstallations ?? [],
-                }),
+              installations: vmPlugins.installations,
+              forWorkspace,
+              githubIssues,
               checks: options?.pluginChecks,
             }
           : undefined,
@@ -2683,7 +2695,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         home: paths.home,
         repos: repositories.map((value) => `${value.owner}/${value.repo}`),
         readRepositoryConfig,
-        readRepositoryVm,
         riskGate: riskGateOn(runtime.publicUrl)
           ? { on: true }
           : { on: false, reason: RISK_GATE_NEEDS_PUBLIC_URL },
@@ -2931,12 +2942,12 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       const attached = attachOrchestrator({
         verifyStages: vmPlugins.experimental ? options?.verifyStages : undefined,
         pluginHost:
-          vmPlugins.experimental && options?.pluginInstallations
+          vmPlugins.experimental && vmPlugins.installations.length
             ? {
-                installations: options.pluginInstallations.filter(
+                installations: vmPlugins.installations.filter(
                   ({ definition }) => definition.configuration,
                 ),
-                granted: options.pluginGrant,
+                granted: options?.pluginGrant,
               }
             : undefined,
         accountChecks: signInChecks,
@@ -3484,13 +3495,12 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           now: Date.now(),
         });
       }
-      if (findingGrouping)
-        await registerFindingGrouping(created.jobs, {
-          groupingTime: () => loadSettings(paths.home).findingsGroupingTime ?? "06:00",
-          workspaces: () => listWorkspaceIds(store),
-          run: (workspaceId, signal) =>
-            findingGrouping.run(workspaceId, AbortSignal.any([signal, abort.signal])),
-        });
+      await registerFindingGrouping(created.jobs, {
+        groupingTime: () => loadSettings(paths.home).findingsGroupingTime ?? "06:00",
+        workspaces: () => listWorkspaceIds(store),
+        run: (workspaceId, signal) =>
+          findingGrouping.run(workspaceId, AbortSignal.any([signal, abort.signal])),
+      });
       await registerScheduler(created.jobs, () => attached.reconcileExecution());
       await enqueueRunnerSetupChecks(store, Date.now());
       created.jobs.register("conversation.block.release", () => attached.releaseCleanupBlocks());

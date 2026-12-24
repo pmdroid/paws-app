@@ -50,9 +50,10 @@ export function* runnerPayerSteps(q: Q, runnerId: string): Steps<WorkPayer> {
 
 export function* setWorkspacePayerSteps(
   q: Q,
-  input: { workspaceId: string; userId: string; payer: WorkPayer; now: number },
-) {
-  const { workspaceId, userId, payer, now } = input;
+  input: { workspaceId: string; userId: string; payer: WorkPayer; from?: WorkPayer; now: number },
+): Steps<boolean> {
+  const { workspaceId, userId, payer, from, now } = input;
+  if (from !== undefined && (yield* workspacePayerSteps(q, workspaceId)) !== from) return false;
   yield* updateSettingSteps(q, key(workspaceId), () => payer);
   yield* auditWorkspaceAccessSteps(q, {
     workspaceId,
@@ -62,6 +63,7 @@ export function* setWorkspacePayerSteps(
     now,
   });
   yield* enqueueRunnerSetupChecksSteps(q, now);
+  return true;
 }
 
 export function* workspacePaidItemsSteps(q: Q, itemIds: readonly string[]): Steps<Set<string>> {

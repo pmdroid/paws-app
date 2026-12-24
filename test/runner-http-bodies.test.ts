@@ -11,7 +11,6 @@ import { createRunnerHttp } from "../src/runner-control";
 import { createRunnerHealth } from "../src/runner-health";
 import { createRunnerHelpers } from "../src/runner-helpers";
 import { createRunnerInputStore } from "../src/runner-inputs";
-import { createRunnerPlacementBrowser } from "../src/runner-placement";
 import { createRunnerRepositoryAccess } from "../src/runner-repository-access";
 import { createRepositoryCommandsHttp } from "../src/runner-repository-commands";
 import { createRunnerResults } from "../src/runner-results";
@@ -33,10 +32,6 @@ const principal: WorkspacePrincipal = {
   authenticatedAt: 0,
   teamIds: [],
 };
-const memberStore = {
-  run: async () => ({ active: 1, revokedAt: null, role: "admin", ownerId: "admin" }),
-} as unknown as Db;
-
 const runnerWork = createRunnerWorkHttp(work);
 const control = createRunnerHttp({} as RunnerControl);
 const results = createRunnerResults({ store: unusedStore, work });
@@ -54,7 +49,6 @@ const repositoryAccess = createRunnerRepositoryAccess({
   github: {} as GitHubApp,
   installationForRepository: async () => null,
 });
-const placement = createRunnerPlacementBrowser({ store: memberStore });
 
 type Answer = readonly [status: number, error: string];
 type Route = {
@@ -110,7 +104,6 @@ const routes: Route[] = [
   ...[
     "/api/runners/enrollments",
     `/api/runners/${RUNNER}/status`,
-    `/api/runners/${RUNNER}/concurrency`,
     `/api/runners/${RUNNER}/repositories`,
     `/api/runners/${RUNNER}/coding-agents/claude/update`,
   ].map((path) => ({
@@ -198,22 +191,6 @@ const routes: Route[] = [
     headers: { authorization: GRANT },
     handle: (request) => repositoryAccess(request, RUNNER),
     ...denied("Runner repository access is denied."),
-  },
-  {
-    name: "runner-placement fix slots",
-    path: `/api/runners/${RUNNER}/fix-slots`,
-    limit: 4096,
-    handle: (request) => placement(request, principal),
-    oversize: [403, "Runner settings are too large."],
-    invalid: [400, "Choose a valid number of fix slots."],
-  },
-  {
-    name: "runner-placement policy",
-    path: `/api/runners/${RUNNER}/policy`,
-    limit: 4096,
-    handle: (request) => placement(request, principal),
-    oversize: [403, "Runner settings are too large."],
-    invalid: [400, "Choose a valid setting."],
   },
 ];
 

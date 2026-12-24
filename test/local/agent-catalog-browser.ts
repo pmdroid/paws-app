@@ -63,8 +63,6 @@ const server = Bun.serve({
         user: { name: "Owner" },
       });
     if (path === "/api/runners") return Response.json(body());
-    if (/^\/api\/runners\/[^/]+\/policy$/.test(path))
-      return Response.json({ ownerUserId: "owner" });
     return (
       (await handleStatusRequest(request, {
         provider: fixtureProvider(snapshot),

@@ -53,7 +53,6 @@ export type EligibleRunner = {
   cooldownUntil: number;
   virtualFinish: number;
   lastUsedAt: number;
-  priority: number;
   resolvedModel: string | null;
   eligible: boolean;
   reason: EligibleRunnerReason;
@@ -160,8 +159,6 @@ export type PlacementReason = "session_restore" | "extra_usage";
 export {
   createRunnerPlacement,
   sessionPreferenceSteps,
-  LOAD_HALF_LIFE_MS,
-  LOAD_HISTORY_MS,
   PlacementRaceError,
   PlacementUnavailableError,
   SESSION_GRACE_MS,

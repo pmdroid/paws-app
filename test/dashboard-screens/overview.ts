@@ -13,7 +13,7 @@ const setup: SetupResponse = {
   linear: true,
   github: true,
   issueVms: true,
-  ownRunner: true,
+  issueVmAllowance: true,
   agent: true,
   delegated: true,
 };

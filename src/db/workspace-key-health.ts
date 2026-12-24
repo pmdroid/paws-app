@@ -66,7 +66,16 @@ export function* recordWorkspaceKeyFailureSteps(
   const raw = yield* readAgentAuthSteps(q, accountId);
   const state = raw ? (JSON.parse(raw) as KeyState) : null;
   if (state?.version === credential.version) {
-    if (state.health === "auth-expired") return true;
+    if (state.health === "auth-expired") {
+      /* Why: A key without credit still passes the provider's check, so the recheck of an earlier refusal would release the work. */
+      if (usedUp && state.reason === "refused")
+        yield* writeAgentAuthSteps(
+          q,
+          accountId,
+          JSON.stringify({ ...state, reason: "used-up", checkAt: null } satisfies KeyState),
+        );
+      return true;
+    }
     if ((state.passedAt ?? 0) > startedAt) return false;
   }
   const failed: KeyState = {

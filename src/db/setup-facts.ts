@@ -1,4 +1,4 @@
-import { and, eq, isNotNull, isNull, ne } from "drizzle-orm";
+import { and, eq, isNotNull } from "drizzle-orm";
 import {
   listAgentAccountsSteps,
   listAgentBindingsSteps,
@@ -6,7 +6,6 @@ import {
 } from "./agent-accounts";
 import { bindingAccountHealthSteps } from "./agent-account-health";
 import type { Q, Steps } from "./db";
-import { notVmHostEnrollmentWhere } from "./vm-hosts";
 import { workAccountPolicySteps } from "./work-account-policy";
 
 function* githubSetupSteps(q: Q, workspaceId?: string): Steps<boolean> {
@@ -44,25 +43,6 @@ function* payerSignedInSteps(q: Q, workspaceId: string, requesterId: string, age
 }
 
 export function* viewerSetupFactsSteps(q: Q, workspaceId: string, userId: string, admin: boolean) {
-  const { runner: r, vmHost: h } = q.t;
-  const runner = yield* q.one(
-    q.orm
-      .select({ id: r.id })
-      .from(r)
-      .leftJoin(h, eq(h.runnerId, r.id))
-      .where(
-        and(
-          eq(r.workspaceId, workspaceId),
-          eq(r.ownerUserId, userId),
-          ne(r.status, "revoked"),
-          isNull(r.revokedAt),
-          eq(r.isolation, "none"),
-          isNull(h.runnerId),
-          notVmHostEnrollmentWhere(q, r.id),
-        ),
-      )
-      .limit(1),
-  );
   const signedIn = yield* payerSignedInSteps(q, workspaceId, userId);
   const workspace = yield* q.one(
     q.orm
@@ -74,7 +54,6 @@ export function* viewerSetupFactsSteps(q: Q, workspaceId: string, userId: string
     linear: (workspace?.organization ?? null) !== null,
     ...(workspace ? { workspace: workspace.name } : {}),
     github: yield* githubSetupSteps(q, workspaceId),
-    ownRunner: runner !== undefined,
     agent: signedIn,
     delegated: yield* delegatedSetupSteps(q, admin ? undefined : userId),
   };

@@ -11,7 +11,9 @@ import {
   failedWorkspaceKeysSteps,
   resumeAccountCredentialSteps,
   setWorkspacePayerSteps,
+  lockWorkspaceKeysSteps,
   workspaceKeyAccountsSteps,
+  workspaceKeyVersionsSteps,
   workspaceKeyPassedSteps,
   workspacePayerSteps,
   type Db,
@@ -170,17 +172,47 @@ export async function workspaceKeys(
   return account === null ? forbidden() : json({ ok: true });
 }
 
-const PayerChange = z.strictObject({ payer: z.enum(["member", "workspace"]) });
+const payerSchema = z.enum(["member", "workspace"]);
+const PayerChange = z.strictObject({ payer: payerSchema, from: payerSchema.optional() });
+
+async function payerView(principal: WorkspacePrincipal, host: Host) {
+  const { workspaceId } = principal;
+  const { payer, configured, failed } = await host.store.run(function* (q) {
+    return {
+      payer: yield* workspacePayerSteps(q, workspaceId),
+      configured: (yield* workspaceKeyAccountsSteps(q, workspaceId)).map((row) => row.agent),
+      failed: yield* failedWorkspaceKeysSteps(q, workspaceId),
+    };
+  });
+  if (!isWorkspaceAdmin(principal.role)) return { payer };
+  const required = host.requiredAgents?.() ?? [];
+  return {
+    payer,
+    machines: (await host.canRunWork?.(principal)) ?? false,
+    keys: SUPPORTED_AGENTS.filter(
+      (agent) => required.includes(agent) || configured.includes(agent),
+    ).map((agent) => ({
+      agent,
+      required: required.includes(agent),
+      state: configured.includes(agent)
+        ? (failed.find((key) => key.agent === agent)?.reason ?? "ready")
+        : "missing",
+    })),
+  };
+}
 
 export async function workspacePayer(request: Request, principal: WorkspacePrincipal, host: Host) {
-  const { workspaceId } = principal;
   const { store } = host;
-  if (request.method === "GET")
-    return json({ payer: await store.run((q) => workspacePayerSteps(q, workspaceId)) });
+  if (request.method === "GET") return json(await payerView(principal, host));
   if (!isWorkspaceAdmin(principal.role))
     return json({ error: "Only workspace admins can choose who pays for work." }, 403);
   if (request.method !== "PUT") return json({ error: "Method not allowed" }, 405);
-  const { payer } = PayerChange.parse(await request.json());
+  const { payer, from } = PayerChange.parse(await request.json());
+  const { workspaceId } = principal;
+  const checked =
+    payer === "workspace"
+      ? await store.run((q) => workspaceKeyVersionsSteps(q, workspaceId))
+      : null;
   if (payer === "workspace") {
     const ready = await workspaceKeys(
       new Request(request.url, { method: "POST" }),
@@ -194,8 +226,19 @@ export async function workspacePayer(request: Request, principal: WorkspacePrinc
         409,
       );
   }
-  await store.transaction((q) =>
-    setWorkspacePayerSteps(q, { ...principal, payer, now: host.now?.() ?? Date.now() }),
-  );
-  return json({ payer });
+  const now = host.now?.() ?? Date.now();
+  const saved = await store.transaction(function* (q) {
+    yield* lockWorkspaceKeysSteps(q, workspaceId);
+    if (checked !== null && (yield* workspaceKeyVersionsSteps(q, workspaceId)) !== checked)
+      return false;
+    return yield* setWorkspacePayerSteps(q, {
+      ...principal,
+      payer,
+      ...(from ? { from } : {}),
+      now,
+    });
+  });
+  return saved
+    ? json({ payer })
+    : json({ error: "Another admin changed who pays or a key.", changed: true }, 409);
 }

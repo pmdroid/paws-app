@@ -57,6 +57,7 @@ export type GitHubDoctorFacts = {
   push: { ok: boolean; detail: string };
   rate: { ok: boolean; detail: string };
   events: { ok: boolean; detail: string };
+  issues?: { ok: boolean; detail: string };
 };
 
 export type ProbeFacts = {
@@ -380,6 +381,19 @@ async function githubDoctorFact(
       facts.installation = { ok: false, detail: `the GitHub App is not installed on ${name}` };
       return facts;
     }
+    const permissions = body["permissions"];
+    const issuesWrite = isRecord(permissions) && permissions["issues"] === "write";
+    const issuesEvent = Array.isArray(body["events"]) && body["events"].includes("issues");
+    const missing = [
+      ...(!issuesWrite ? ["Issues read and write access"] : []),
+      ...(!issuesEvent ? ["Issues events"] : []),
+    ];
+    facts.issues = {
+      ok: !missing.length,
+      detail: missing.length
+        ? "GitHub Issues intake needs " + missing.join(" and ")
+        : "Issues write access and events available",
+    };
     const installationId = String(body["id"]);
     if (body["suspended_at"] != null) {
       facts.installation = { ok: false, detail: `installation ${installationId} is suspended` };

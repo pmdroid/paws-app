@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import {
   claimNextJob,
+  acceptanceSnapshotSteps,
   getTaskModeSteps,
   getWorkItemRepositorySteps,
   getWorkItemSteps,
@@ -182,6 +183,9 @@ test("a saved item started twice at the same moment gets one session and one que
   ]);
   if (!first.ok || !second.ok) throw new Error("start refused");
   expect([first.started, second.started].sort()).toEqual([false, true]);
+  expect((await db.run((q) => acceptanceSnapshotSteps(q, saved.item.id)))?.scenarios).toEqual([
+    { id: "scenario-1", text: "Grey sorts last." },
+  ]);
   const item = (await db.run((q) => getWorkItemSteps(q, saved.item.id)))!;
   expect(item.state).toBe("queued");
   expect(item.sessionId).not.toBe(item.id);

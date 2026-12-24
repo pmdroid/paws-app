@@ -410,11 +410,17 @@ async function changing() {
 }
 
 test("a changed issue holds waiting work for a new blocker and releases it again", async () => {
-  const { remote, change, hold } = await changing();
+  const { remote, change, hold, edit, item } = await changing();
   expect(await hold()).toBeNull();
   remote.blockers.set("iss-1", ["iss-0"]);
   await change();
   expect(await hold()).toBe("blocked");
+  edit("## Done\n- Keep ties");
+  await change();
+  expect(await hold()).toBe("blocked");
+  expect((await item()).acceptanceSnapshot?.scenarios).toEqual([
+    { id: "scenario-1", text: "Keep ties" },
+  ]);
   remote.blockers.set("iss-1", []);
   await change();
   expect(await hold()).toBeNull();
@@ -435,6 +441,8 @@ test("a changed issue replaces the text of work no agent has run on", async () =
 
 test("a changed issue leaves the text of started work alone", async () => {
   const { change, item, edit } = await changing();
+  edit("## Done\n- Keep ties");
+  await change();
   const before = await item();
   await seed(store.db, (q) =>
     q.orm.insert(q.t.run).values({
@@ -450,6 +458,7 @@ test("a changed issue leaves the text of started work alone", async () => {
   edit("New text");
   await change();
   expect(await item()).toMatchObject({
+    acceptanceSnapshot: before.acceptanceSnapshot,
     title: before.title,
     text: before.text,
     projectId: "p-2",
@@ -928,11 +937,16 @@ test.each(["limit", "different team", "cycle", "late refusal"])(
         externalId,
         key: "FAKE-" + externalId,
         title: externalId,
-        ...(failure === "different team" && externalId === "b"
-          ? { team: { id: "other", name: null } }
-          : {}),
+        team: {
+          id: failure === "different team" && externalId === "b" ? "other" : "home",
+          name: null,
+        },
       });
-    const parent = { ...remote.issues.get("iss-1")!, openChildIds };
+    const parent = {
+      ...remote.issues.get("iss-1")!,
+      team: { id: "home", name: null },
+      openChildIds,
+    };
     remote.issues.set("iss-1", parent);
     if (failure === "cycle") {
       remote.blockers.set("a", ["b"]);

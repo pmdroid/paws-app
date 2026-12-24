@@ -111,7 +111,7 @@ test("Overview keeps setup, push outages and intake notices without health alert
       linear: true,
       github: true,
       issueVms: false,
-      ownRunner: false,
+      issueVmAllowance: true,
       agent: false,
       delegated: false,
     },

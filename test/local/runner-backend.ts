@@ -19,7 +19,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import {
   putWorkspaceUser,
   accrueAwake,
-  runnerTestLaneSteps,
+  runnerTestCapacitySteps,
   listAgentBindings,
   recordAccountObservation,
   consumeWorkspaceBootstrap,
@@ -671,7 +671,20 @@ items:
           },
         };
       };
-      const lane = () => db.run((q) => runnerTestLaneSteps(q, runnerId));
+      const lane = () =>
+        db.run(function* (q) {
+          const { runnerTestPermit: permit } = q.t;
+          const granted = yield* q.all(
+            q.orm
+              .select({ cpus: permit.cpus })
+              .from(permit)
+              .where(and(eq(permit.runnerId, runnerId), isNotNull(permit.grantedAt))),
+          );
+          return {
+            cpus: granted.reduce((sum, row) => sum + row.cpus, 0),
+            capacity: yield* runnerTestCapacitySteps(q, runnerId),
+          };
+        });
       const retry = (run: Awaited<ReturnType<typeof start>>, check: Promise<string>) =>
         Promise.race([
           waitFor(() => run.retries.shift(), {

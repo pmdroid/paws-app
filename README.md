@@ -1,6 +1,6 @@
 # Paws
 
-Paws picks up issues you delegate in Linear, runs coding agents on paired Linux runners, checks their work with Closeout, and opens or merges pull requests on GitHub.
+Paws picks up issues you delegate in Linear, runs coding agents in issue VMs, checks their work with Closeout, and opens or merges pull requests on GitHub.
 
 ## Set up Paws
 
@@ -19,7 +19,7 @@ Configure [workspace access](docs/workspace-access.md) and a [GitHub App](docs/g
 bun run paws
 ```
 
-Open your configured HTTPS address. A Linear workspace administrator signs in and authorizes Paws. In Integrations, connect GitHub and choose repositories and their Linear teams. [Enroll a Linux runner](docs/runner-enrollment.md), or [create a runner VM](docs/create-vm.md), then sign in to its coding agents through Runners.
+Open your configured HTTPS address. A Linear workspace administrator signs in and authorizes Paws. In Integrations, connect GitHub and choose repositories and their Linear teams. [Add a Linux VM host](docs/runner-enrollment.md) or set up a [cloud provider for issue VMs](docs/create-vm.md#issue-vms), then sign in to coding agents in Settings › Agent accounts.
 
 Workspace › Integrations lists the prerequisite checks under Prerequisites. Paws starts work after the Linear workspace is configured.
 

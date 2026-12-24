@@ -290,7 +290,6 @@ export function* runnerTaskSlotsSteps(q: Q, now: number, seenAfter: number) {
     q.orm
       .select({
         id: r.id,
-        fixSlots: r.fixSlots,
         capacity: runnerSlotCapacitySql(r.isolation, c.capacity, c.desired),
         used: num(sql`${runnerSlotOccupancySql(sql`r.id`, now)} +
           (SELECT count(*) FROM runner_reservation v WHERE v.runner_id=r.id AND v.expires_at>${now}

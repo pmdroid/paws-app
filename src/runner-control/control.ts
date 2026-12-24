@@ -23,7 +23,6 @@ import {
   type Db,
   type Q,
   setRunnerAdminRepositoriesSteps,
-  setRunnerConcurrencySteps,
   updateRunnerStatusSteps,
   workspaceMemberSteps,
   type RunnerEnrollmentKind,
@@ -306,18 +305,6 @@ export function createRunnerControl(options: {
           now: at,
           id: () => workspaceId(at),
           catalogPackages: agentCatalogPackagesSteps,
-        });
-      });
-    },
-    async setConcurrency(principal: WorkspacePrincipal, runnerId: string, concurrency: number) {
-      await store.transaction(function* (q) {
-        yield* adminSteps(q, principal);
-        yield* setRunnerConcurrencySteps(q, {
-          runnerId,
-          workspaceId: principal.workspaceId,
-          userId: principal.userId,
-          concurrency,
-          now: now(),
         });
       });
     },

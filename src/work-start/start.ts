@@ -344,6 +344,7 @@ export function* startWorkSteps(q: Q, input: StartWorkInput): Steps<StartWorkRes
     }
   }
   const marked = yield* markWorkStartedSteps(q, {
+    brief: saved.item.brief,
     itemId: start.itemId,
     version: start.version,
     startedBy: input.actor.userId,

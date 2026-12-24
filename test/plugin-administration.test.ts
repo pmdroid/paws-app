@@ -43,6 +43,14 @@ test("installed provider settings validate on save, resolve trusted main and nev
       revision: 0,
       entries: [{ id, effective: { allow: true, count: 2 }, sources: { count: "default" } }],
     });
+    const change = { repository: "acme/web", githubIssues: true };
+    expect((await request("POST", change, true)).status).toBe(403);
+    expect((await request("POST", change, false, "", "wrong")).status).toBe(403);
+    expect((await request("POST", { ...change, repository: "other/app" })).status).toBe(403);
+    expect(await (await request("GET")).json()).toMatchObject({ githubIssues: [] });
+    expect((await request("POST", change)).status).toBe(200);
+    expect(await (await request("GET")).json()).toMatchObject({ githubIssues: ["acme/web"] });
+    expect((await request("POST", { ...change, githubIssues: false })).status).toBe(200);
     const save = { expectedRevision: 0, values: { [id]: { allow: false, count: 3 } } };
     expect((await request("PUT", save, true)).status).toBe(403);
     expect((await request("PUT", save, false, "", "wrong")).status).toBe(403);

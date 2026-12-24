@@ -75,7 +75,7 @@ import {
   resolveAgentProfiles,
   pawsPaths,
 } from "../config";
-import { createFollowUpRoute } from "../follow-ups";
+import { createFollowUpRoute, saveFindingGroupSteps } from "../follow-ups";
 import { handleGitHubWebhook, hasGitHubSignatureFormat, type GitHubWebhook } from "../github";
 import {
   handleLinearWebhook,
@@ -120,9 +120,6 @@ import {
 } from "../evidence";
 import {
   BRIEF_SETTINGS_PATH,
-  RUNNER_PACKAGES_SETTINGS_PATH,
-  handleRunnerPackagesSettingsRequest,
-  type RunnerPackagesSettingsOptions,
   handleBriefSettingsRequest,
   FINDING_SETTINGS_PATH,
   AGENT_UPDATE_SETTINGS_PATH,
@@ -197,6 +194,7 @@ import {
   workspaceSessionIdsSteps,
   viewerSetupFactsSteps,
   viewerAccountNeedsSteps,
+  workspacePayerSteps,
   type Db,
   type Q,
   type Steps,
@@ -214,6 +212,7 @@ import {
 import { createNotebookHttp } from "../notebook";
 import {
   canCreateIssueVmSteps,
+  issueVmAllowanceSteps,
   handleIssueVmGrantRequest,
   handleIssueVmListRequest,
   ISSUE_VMS_PATH,
@@ -372,7 +371,6 @@ export type ServerOptions = {
     riskGate?: { on: boolean; reason?: string };
     plugins?: PluginAdministration;
     readRepositoryConfig?: MergeSettingsOptions["readRepositoryConfig"];
-    readRepositoryVm?: RunnerPackagesSettingsOptions["readVm"];
   };
   skillSettings?: {
     home?: string;
@@ -882,9 +880,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
           ) &&
           path !== LINEAR_SESSION_SETTINGS_PATH) ||
         (path === "/api/linear/sessions" && request.method !== "GET");
-      const unsafe =
-        path !== RUNNER_PACKAGES_SETTINGS_PATH &&
-        !["GET", "HEAD", "OPTIONS"].includes(request.method);
+      const unsafe = !["GET", "HEAD", "OPTIONS"].includes(request.method);
       if (
         (privileged && !isWorkspaceAdmin(access.principal.role)) ||
         (unsafe &&
@@ -967,17 +963,15 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         const at = (secrets.dashboardNow?.() ?? new Date()).getTime();
         const setup = await store.run(function* (q): Steps<SetupResponse> {
           const facts = yield* viewerSetupFactsSteps(q, workspaceId, userId, admin);
-          const issueVms = yield* canCreateIssueVmSteps(q, {
-            workspaceId,
-            memberUserId: userId,
-            providers,
-            at,
-          });
+          const viewer = { workspaceId, memberUserId: userId, at };
           return {
             role: admin ? "admin" : "member",
             ...facts,
-            ...(yield* viewerAccountNeedsSteps(q, workspaceId, userId)),
-            issueVms,
+            ...((yield* workspacePayerSteps(q, workspaceId)) === "workspace"
+              ? { workspacePays: true }
+              : yield* viewerAccountNeedsSteps(q, workspaceId, userId)),
+            issueVms: yield* canCreateIssueVmSteps(q, { ...viewer, providers }),
+            issueVmAllowance: (yield* issueVmAllowanceSteps(q, viewer)) > 0,
             ...(admin ? { helperKey: yield* hasHelperKeySteps(q, workspaceId) } : {}),
           };
         });
@@ -1144,6 +1138,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
   if (path === FINDING_GROUPS_API_PATH) {
     if (!secrets.store) return Response.json({ error: "Not found." }, { status: 404 });
     return (await handleFindingGroupsRequest(request, {
+      saveGroup: saveFindingGroupSteps,
       store: secrets.store,
       ...(principal ? { principal } : {}),
       ...(sessionIds ? { sessionIds } : {}),
@@ -1459,22 +1454,6 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
           subject,
           now: Date.now(),
         }),
-      ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
-    }))!;
-  }
-  if (
-    path === RUNNER_PACKAGES_SETTINGS_PATH &&
-    secrets.agentSettings?.readRepositoryVm &&
-    secrets.store
-  ) {
-    const store = secrets.store;
-    const workspaceId = principal?.workspaceId ?? (await store.run(firstWorkspaceIdSteps));
-    if (!workspaceId) return Response.json({ error: "Set up a workspace first." }, { status: 404 });
-    return (await handleRunnerPackagesSettingsRequest(request, {
-      store,
-      workspaceId,
-      readVm: secrets.agentSettings.readRepositoryVm,
-      ...(principal === undefined ? {} : { role: principal.role }),
       ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
     }))!;
   }

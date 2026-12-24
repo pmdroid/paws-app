@@ -420,8 +420,9 @@ export function* pruneRunnerEventsSteps(
           AND (q.type IN ('question','artifact','closeout_policy','ci_rerun','test_permit','remember','recall','tool') OR (q.type IS NULL AND q.key_id IS NULL))
           AND NOT EXISTS(SELECT 1 FROM runner_question_answer a
             WHERE a.run_id=q.run_id AND a.generation=q.generation AND a.sequence=q.sequence))`;
+  // Why: Looking each row up again by its key can use an index without the sequence, which reads the whole run per row.
   const prunable = sql`
-    SELECT e.run_id, e.generation, e.sequence FROM runner_event e
+    SELECT e.ctid FROM runner_event e
     WHERE e.run_id IN (${prunableRuns})
       AND EXISTS(SELECT 1 FROM runner_transcript t WHERE t.run_id=e.run_id
         AND t.generation=e.generation AND t.uri IS NOT NULL AND t.sealed_size IS NOT NULL)
@@ -432,7 +433,7 @@ export function* pruneRunnerEventsSteps(
   const deleted = yield* q.all(
     q.orm
       .delete(e)
-      .where(sql`(${e.runId}, ${e.generation}, ${e.sequence}) IN (${prunable})`)
+      .where(sql`${e}.ctid IN (${prunable})`)
       .returning({ sequence: e.sequence }),
   );
   return deleted.length;

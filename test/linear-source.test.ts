@@ -128,7 +128,7 @@ type FakeLinear = {
   refreshStatus: number;
 };
 
-function fakeLinear(): FakeLinear {
+function fakeLinear(childTeamAccess?: string): FakeLinear {
   let issued = 0;
   const linear: FakeLinear = {
     tokenRequests: [],
@@ -177,6 +177,8 @@ function fakeLinear(): FakeLinear {
         });
       if (query.includes("PawsSourceViewer"))
         return Response.json({ data: { viewer: { id: "app-user", app: true } } });
+      if (query.includes("PawsTeamAccess"))
+        return Response.json({ data: { team: childTeamAccess ? { id: childTeamAccess } : null } });
       if (query.includes("PawsSourceTeam"))
         return Response.json({
           data: { team: variables["id"] === "ENG" ? { id: "team-1", key: "ENG" } : null },
@@ -198,6 +200,23 @@ function fakeLinear(): FakeLinear {
           data: { issue: { agentSessions: { nodes: linear.issueSessions } } },
         });
       const none = { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } };
+      if (childTeamAccess !== undefined && query.includes("IssueSnapshot")) {
+        const child = {
+          id: "child",
+          identifier: "ART-2",
+          title: "Draw",
+          team: { id: "art" },
+          children: none,
+        };
+        const parent = {
+          id: "issue-1",
+          identifier: "ENG-1",
+          title: "Build",
+          team: { id: "eng" },
+          children: { ...none, nodes: [child] },
+        };
+        return Response.json({ data: { issue: variables["id"] === "child" ? child : parent } });
+      }
       if (/\bissue\(id/.test(query))
         return Response.json({
           data: {
@@ -1009,6 +1028,36 @@ describe("Linear source in the source host", () => {
       await store.close();
     }
   });
+
+  test.each(["art", "", "wrong-team"])(
+    "delegating a parent checks access to the child's team with the connected app (%s)",
+    async (access) => {
+      const store = await tempStore();
+      const linear = fakeLinear(access);
+      const { host, intake, signInToLinear, delegate } = await wireLinear(store.db, linear);
+      try {
+        await signInToLinear();
+        const items = await delegate(1);
+        expect(items.map((item) => item.key).sort()).toEqual(
+          access === "art" ? ["ART-2", "ENG-1"] : [],
+        );
+        const checks = linear.queries.filter(({ query }) => query.includes("PawsTeamAccess"));
+        expect(checks).toHaveLength(1);
+        expect(checks[0]).toMatchObject({ variables: { id: "art" }, token: "access-1" });
+        if (access === "wrong-team") {
+          const event = await store.db.run((q) =>
+            q.one(q.orm.select().from(q.t.issueProviderEvent)),
+          );
+          expect(event?.lastError).toContain("another team during access verification");
+          expect(event?.nextAttemptAt).not.toBeNull();
+        }
+      } finally {
+        await host.stop();
+        await intake.stop();
+        await store.close();
+      }
+    },
+  );
 
   test("a connected Linear acknowledges a delegation and shows the Paws session", async () => {
     const store = await tempStore();

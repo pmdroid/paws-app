@@ -306,7 +306,6 @@ function replace(node: DOMNode): ReactElement | undefined {
         className={cn(
           props.className as string | undefined,
           attribs.type === "number" && inSettingsField(node) && "w-28 shrink-0",
-          has("concurrency-input") && "w-16",
         )}
       />
     );
