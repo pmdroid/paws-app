@@ -1,0 +1,140 @@
+import { once } from "node:events";
+import { closeSync, mkdtempSync, openSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
+import { accountHomeEnv, resolveAdapter } from "../acp";
+import { AGENT_SESSION_MAX_BYTES } from "../agent-sessions";
+import type { AgentCommandSession, AgentFileSession, AgentSessionRef } from "../plugins";
+import { OwnedProcess } from "../process";
+import type { RunnerWorkerOptions } from "./index";
+import { sessionCallbacks } from "./session-callback";
+import { restoreFileSessionBundle } from "./session-restore";
+import { SessionTooLargeError, writeFileSessionBundle } from "./session-snapshot";
+
+// One entry in the same archive format. Only core writes and reads the temporary file.
+const name = "export.json";
+const singleFile: AgentFileSession = {
+  kind: "files",
+  validId: () => true,
+  find: () => [name],
+  accepts: (path) => path === name,
+};
+
+function checkArgs(commands: readonly (readonly string[])[]) {
+  if (
+    !commands.length ||
+    commands.some(
+      (args) =>
+        !Array.isArray(args) ||
+        !args.length ||
+        args.some((arg) => typeof arg !== "string" || arg.includes("\0")),
+    )
+  )
+    throw new Error("Invalid session command arguments");
+}
+
+async function withCommands<T>(
+  options: RunnerWorkerOptions,
+  support: AgentCommandSession,
+  { home, sessionId, cwd }: AgentSessionRef & { home: string },
+  action: (
+    directory: string,
+    ref: AgentSessionRef,
+    run: (args: readonly string[], output?: number) => Promise<number | null>,
+  ) => Promise<T>,
+) {
+  const { command, executionId } = options.job;
+  if (command.type !== "run" || !sessionCallbacks()(() => support.validId(sessionId)))
+    throw new Error("Invalid command session");
+  const program =
+    options.sessionProgram ??
+    resolveAdapter("implementer", {}, undefined, undefined, undefined, command.profile.agent)
+      .command;
+  if (!isAbsolute(program)) throw new Error("Session program unavailable");
+  const directory = mkdtempSync(
+    join(options.workRoot, ".paws", "runs", executionId, "tmp", "session-"),
+  );
+  try {
+    return await action(directory, { sessionId, cwd }, async (args, output) => {
+      const deadline = AbortSignal.timeout(Math.min(60_000, options.sessionCommandMs ?? 60_000));
+      const signal = options.signal ? AbortSignal.any([options.signal, deadline]) : deadline;
+      signal.throwIfAborted();
+      const child = new OwnedProcess(
+        program,
+        [...args],
+        {
+          PATH: "/usr/local/bin:/usr/bin:/bin",
+          ...accountHomeEnv(home),
+          TMPDIR: directory,
+        },
+        directory,
+      );
+      let size = 0;
+      let failure: unknown;
+      try {
+        child.stdin?.end();
+        child.stderr?.resume();
+        const closed = once(child, "close", { signal });
+        if (output === undefined) child.stdout?.resume();
+        else
+          child.stdout?.on("data", (bytes: Buffer) => {
+            if (failure) return;
+            try {
+              size += bytes.length;
+              if (size > AGENT_SESSION_MAX_BYTES) throw new SessionTooLargeError();
+              writeFileSync(output, bytes);
+            } catch (error) {
+              failure = error;
+              child.killGroup("SIGKILL");
+            }
+          });
+        await closed;
+        if (failure) throw failure;
+        return child.exitCode;
+      } finally {
+        await child.stop(100);
+      }
+    });
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+export async function exportSession(
+  options: RunnerWorkerOptions,
+  support: AgentCommandSession,
+  target: Parameters<typeof writeFileSessionBundle>[1],
+) {
+  return withCommands(options, support, target, async (directory, ref, run) => {
+    const args = sessionCallbacks()(() => support.exportArgs(ref));
+    checkArgs([args]);
+    const path = join(directory, name);
+    const fd = openSync(path, "wx", 0o600);
+    try {
+      if ((await run(args, fd)) !== 0 || !statSync(path).size) return null;
+    } finally {
+      closeSync(fd);
+    }
+    return writeFileSessionBundle(singleFile, { ...target, home: directory });
+  });
+}
+
+export async function importSession(
+  options: RunnerWorkerOptions,
+  support: AgentCommandSession,
+  source: Parameters<typeof restoreFileSessionBundle>[1],
+) {
+  return withCommands(options, support, source, async (directory, ref, run) => {
+    await restoreFileSessionBundle(singleFile, {
+      ...source,
+      home: directory,
+      maxUnpackedBytes: AGENT_SESSION_MAX_BYTES,
+    });
+    const path = join(directory, name);
+    if (!statSync(path).size) throw new Error("Empty session export");
+    const commands = sessionCallbacks()(() => support.importArgs(ref, path));
+    checkArgs(commands);
+    // A preliminary delete may fail on a fresh runner. Only ACP session/load confirms success.
+    for (const args of commands) await run(args);
+    return { files: [], directories: [] };
+  });
+}
