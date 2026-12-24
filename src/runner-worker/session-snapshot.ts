@@ -1,3 +1,4 @@
+import { sessionCallbacks } from "./session-callback";
 import type { AgentSessionRef, AgentSessionSupport } from "../plugins";
 import { createHash } from "node:crypto";
 import {
@@ -178,7 +179,8 @@ export async function writeFileSessionBundle(
   },
 ): Promise<SessionBundle | null> {
   const ref = { sessionId: options.sessionId, cwd: options.cwd };
-  if (!support.validId(ref.sessionId)) return null;
+  const invoke = sessionCallbacks();
+  if (!invoke(() => support.validId(ref.sessionId))) return null;
   const home = openSync(
     options.home,
     constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
@@ -212,14 +214,14 @@ export async function writeFileSessionBundle(
   };
   const writer = bundleWriter(options.output, options.maxBytes, options.redact);
   try {
-    const paths = support.find(list, ref);
+    const paths = invoke(() => support.find(list, ref));
     if (!paths?.length) return null;
     let refused = 0;
     for (const [index, path] of paths.entries()) {
       const parts = path.split("/");
       const name = parts.pop()!;
       const file =
-        safeSessionPath(path) && support.accepts(path, ref)
+        safeSessionPath(path) && invoke(() => support.accepts(path, ref))
           ? directory(parts, (fd) => regular(fd, name))
           : null;
       if (!file) {

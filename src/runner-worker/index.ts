@@ -249,7 +249,9 @@ export interface RunnerWorkerOptions {
   mise?: { path?: string; timeoutMs?: number };
   /** Where the `claude` and `codex` CLIs are. Defaults to the runner's installed launchers. */
   providerCli?: (cli: "claude" | "codex") => string;
-  /** The largest gzipped Claude session bundle. Tests lower it. */
+  /** Session rules from the runner installation, never from the server. */
+  sessionSupport?: typeof fileSessionFor;
+  /** The largest gzipped session bundle. Tests lower it. */
   sessionSnapshotMaxBytes?: number;
   /**
    * Resolves once Paws asks for the `sequence`th handover of this run, with the time (ms since
@@ -976,7 +978,7 @@ async function snapshotAgentSession(
   emit: (event: RunnerWorkerEvent) => void,
   redact?: (text: string) => string,
 ): Promise<void> {
-  const support = fileSessionFor(agent);
+  const support = (options.sessionSupport ?? fileSessionFor)(agent);
   if (!support) return;
   const stagingName = `.session-${randomUUID()}.tmp`;
   const stagingPath = join(options.outputDirectory, stagingName);
@@ -1904,7 +1906,7 @@ export async function executeRunnerCommand(
       emit({ type: "session_restore", ...outcome });
     };
     if (restoreRequest) {
-      const support = fileSessionFor(restoreRequest.agent);
+      const support = (options.sessionSupport ?? fileSessionFor)(restoreRequest.agent);
       if (!support) reportRestore({ restored: false, reason: "unpack" });
       else if (!options.sessionBundle) reportRestore({ restored: false, reason: "download" });
       else

@@ -1,3 +1,4 @@
+import { sessionCallbacks } from "./session-callback";
 import type { AgentSessionRef, AgentSessionSupport } from "../plugins";
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -95,14 +96,15 @@ export async function restoreFileSessionBundle(
   options: BundleSource & AgentSessionRef,
 ) {
   const ref = { sessionId: options.sessionId, cwd: options.cwd };
-  if (!support.validId(ref.sessionId)) refuse("Invalid session id");
+  const invoke = sessionCallbacks();
+  if (!invoke(() => support.validId(ref.sessionId))) refuse("Invalid session id");
   const tree = new Map<string, Set<string>>();
   const seen = new Set<string>();
   return restoreSessionBundle(
     options,
     (path) => {
       const parts = pathParts(path);
-      if (!safeSessionPath(path) || !support.accepts(path, ref) || seen.has(path))
+      if (!safeSessionPath(path) || !invoke(() => support.accepts(path, ref)) || seen.has(path))
         refuse("The session bundle holds an unexpected file");
       seen.add(path);
       let folder = "";
@@ -116,7 +118,7 @@ export async function restoreFileSessionBundle(
     },
     () => {
       // Validate the complete archive against the same discovery rules, including required files.
-      const expected = support.find((folder) => [...(tree.get(folder) ?? [])], ref);
+      const expected = invoke(() => support.find((folder) => [...(tree.get(folder) ?? [])], ref));
       if (!expected || expected.length !== seen.size || expected.some((path) => !seen.has(path)))
         refuse("The session bundle is incomplete");
     },
