@@ -79,6 +79,8 @@ Workspace › Integrations shows the prerequisite checks under Prerequisites. Wh
 
 An admin can open **Workspace › Integrations**, save the Linear OAuth app settings and select **Connect** for Linear. Authorize the app in the Linear organization you want to use. Each organization can connect to only one workspace. If authorization fails, you can keep working and try again later.
 
+If you use webhooks, copy the **Webhook URL** shown for Linear in **Workspace › Integrations** into the Linear app and save the webhook secret in Paws. Without webhooks, Paws polls Linear.
+
 Everyone still signs in with GitHub. Connecting Linear imports no members and leaves existing work unchanged. Each member must link their own tracker account before delegating an issue. New delegations start separate work. Disconnecting Linear stops new delegations. Work already running can finish in Paws, and **New work** remains available.
 
 ## Link your tracker account later
