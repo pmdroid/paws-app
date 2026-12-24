@@ -341,3 +341,22 @@ export function* workspaceMemberNamesSteps(q: Q, workspaceId: string | null) {
       .where(eq(m.workspaceId, workspaceId)),
   );
 }
+
+export function* githubIssueMemberSteps(
+  q: Q,
+  workspaceId: string,
+  repository: string,
+  githubId: number,
+) {
+  const user = q.t.workspaceUser;
+  const row = yield* q.one(
+    q.orm.select({ userId: user.id }).from(user).where(eq(user.githubId, githubId)),
+  );
+  if (!row) return null;
+  const member = yield* workspaceMemberSteps(q, workspaceId, row.userId);
+  if (!workspaceMemberUsable(member) || !["admin", "member"].includes(member.role)) return null;
+  const names = yield* memberRepositoriesSteps(q, workspaceId, row.userId);
+  return names.some((name) => name.toLowerCase() === repository.toLowerCase())
+    ? { workspaceId, userId: row.userId }
+    : null;
+}
