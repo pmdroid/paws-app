@@ -269,6 +269,7 @@ export { hetznerCatalogue } from "./builtins/hetzner/catalogue";
 export type * from "./stage-api";
 export {
   checkPluginInputs,
+  validatePluginInput,
   resolvePluginInputs,
   safeStageConfig,
   PluginConfigError,

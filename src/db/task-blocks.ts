@@ -198,31 +198,6 @@ export type DependencyNode = { kind: string; ref: string };
 
 export type DependencyBlocker = DependencyNode & { hold?: BlockerHold; holdMet?: string | null };
 
-export function* landedItemBlockersSteps(q: Q, itemId: string) {
-  const { run, workDependency, workItem } = q.t;
-  const rows = yield* q.all(
-    q.orm
-      .select({
-        id: workItem.id,
-        identifier: itemKeySql(workItem),
-        checkpoint: jsonText(run.checkpoint),
-      })
-      .from(workDependency)
-      .innerJoin(workItem, eq(workItem.id, workDependency.blockerRef))
-      .leftJoin(run, eq(run.id, workItem.currentRunId))
-      .where(
-        and(
-          eq(workDependency.blockedKind, ITEM_DEPENDENCY),
-          eq(workDependency.blockedRef, itemId),
-          eq(workDependency.blockerKind, ITEM_DEPENDENCY),
-          inArray(workItem.state, ["merged", "completed"]),
-        ),
-      )
-      .orderBy(asc(workItem.position), asc(workItem.id)),
-  );
-  return rows.map((row) => ({ ...row, checkpoint: row.checkpoint as string | null }));
-}
-
 export function* openItemDependentsSteps(q: Q, itemId: string) {
   const { workDependency, workItem } = q.t;
   return yield* q.all(

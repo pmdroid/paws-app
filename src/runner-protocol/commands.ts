@@ -1,7 +1,7 @@
 import { RunnerAgentCredentialSchema } from "./agent-credentials";
 import { z } from "zod";
 import { RunnerAgentIdSchema } from "./agents";
-import { RunnerAccountSchema } from "./accounts";
+import { ProviderLaunchRefSchema, RunnerAccountSchema } from "./accounts";
 import { RunnerInputFilesSchema, RunnerPromptContextSchema } from "./inputs";
 import { HostToolDefinitionsSchema } from "./host-tools";
 import { RunnerLivePreviewSchema } from "./preview";
@@ -245,6 +245,7 @@ export const RunnerCommandSchema = z
       ...common,
       type: z.literal("run"),
       ...agentWork,
+      provider: ProviderLaunchRefSchema.optional(),
       skillsInputId: z.number().int().min(0).max(20).optional(),
       hooks: z.array(RunnerHookSchema).max(20).optional(),
       checkpointBot: RunnerCheckpointBotSchema.optional(),
@@ -449,6 +450,14 @@ export const RunnerCommandSchema = z
       sha256: z.string().regex(/^[a-f0-9]{64}$/),
     }),
   ])
+  .refine(
+    (command) =>
+      command.type !== "run" ||
+      !command.provider ||
+      (command.profile.agent === command.provider.providerId &&
+        command.account &&
+        !command.restoreSession),
+  )
   .refine(
     (command) =>
       command.type !== "run" ||

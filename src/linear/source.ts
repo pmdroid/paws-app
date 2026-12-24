@@ -739,6 +739,7 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
 
     return {
       ...base,
+      canReadTeam: (teamId, request) => access.team(teamId, request),
       files: {
         origin: "https://uploads.linear.app",
         download: createLinearFileTransfer({ client, auth: authOf(context), fetch: fetchImpl })

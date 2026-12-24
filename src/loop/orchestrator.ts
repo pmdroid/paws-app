@@ -607,6 +607,7 @@ import {
   lockWorkRelationsSteps,
   workStartSteps,
   itemSpecificationRevisionSteps,
+  landedItemBlockersSteps,
   landedTaskBlockersSteps,
   listPresentDelegationItemsSteps,
   afterCommit,
@@ -11983,23 +11984,16 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   private *dependencyHandoffSteps(q: Q, itemId: string): Steps<string | undefined> {
     const item = yield* getWorkItemSteps(q, itemId);
     if (!item) return undefined;
-    if (item.linearIssueId === null) return undefined;
+    if (item.linearIssueId === null)
+      return completedDependencies(yield* landedItemBlockersSteps(q, itemId));
     const blockers = yield* landedTaskBlockersSteps(q, item.delegationId, item.linearIssueId);
     const active = new Set(
       (yield* listPresentDelegationItemsSteps(q, item.delegationId)).map((present) => present.id),
     );
-    const results = blockers
-      .filter((blocker) => active.has(blocker.id))
-      .map((blocker) => {
-        const result = blocker.checkpoint ? JSON.parse(blocker.checkpoint)?.resultBody : null;
-        return `${blocker.identifier}: ${typeof result === "string" && result.trim() ? result : "Completed."}`;
-      });
     const resume = item.checkpoint
       ? `Resume the existing branch ${item.branchName}. Preserve its previous work${item.checkpoint.wipCommit ? ` at commit ${item.checkpoint.wipCommit}` : ""} and continue the original conversation.`
       : undefined;
-    const dependencies = results.length
-      ? `Completed dependencies:\n${results.join("\n\n")}`
-      : undefined;
+    const dependencies = completedDependencies(blockers.filter(({ id }) => active.has(id)));
     return [resume, dependencies].filter(Boolean).join("\n\n") || undefined;
   }
 
@@ -17378,6 +17372,17 @@ type InputLoader = (input: {
   prompt: string;
   signal: AbortSignal;
 }) => Promise<{ prompt: string; inputFiles: readonly AgentInputFile[] }>;
+
+function completedDependencies(
+  blockers: readonly { identifier: string; checkpoint: string | null }[],
+): string | undefined {
+  if (blockers.length === 0) return undefined;
+  const results = blockers.map(({ identifier, checkpoint }) => {
+    const result = checkpoint ? JSON.parse(checkpoint)?.resultBody : null;
+    return `${identifier}: ${typeof result === "string" && result.trim() ? result : "Completed."}`;
+  });
+  return `Completed dependencies:\n${results.join("\n\n")}`;
+}
 
 function pawsOnlyItem(item: WorkItemRecord): boolean {
   return item.linearIssueId === null && item.sessionKey === null;

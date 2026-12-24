@@ -1,6 +1,11 @@
 import { legacyAgent } from "./agents";
 import { journalCaught } from "../journal";
-import { runnerAccountAgentUnsupported, runnerCommandAccount } from "./accounts";
+import {
+  sameProvider,
+  type RunnerAccountCapability,
+  runnerAccountAgentUnsupported,
+  runnerCommandAccount,
+} from "./accounts";
 import { sign, verify, type KeyObject } from "node:crypto";
 import type { RunnerAgentCredential } from "./agent-credentials";
 import {
@@ -38,6 +43,7 @@ export type RunnerCommandVerifier = {
   now: number;
   allowedRepositories?: readonly string[];
   accountBindings?: ReadonlySet<string>;
+  providerBindings?: RunnerAccountCapability["bindings"];
   claimCommand: (id: string, expiresAt: number) => boolean;
 };
 
@@ -153,7 +159,20 @@ export function verifyRunnerCommand(
     return { ok: false, reason: "grok_no_longer_supported" };
   const agent =
     "profile" in command ? command.profile.agent : "agent" in command ? command.agent : null;
-  if (agent && !legacyAgent(agent)) return { ok: false, reason: "unknown_agent" };
+  if (agent && !legacyAgent(agent)) {
+    if (
+      command.type !== "run" ||
+      !command.provider ||
+      opened.credential ||
+      !context.providerBindings?.some(
+        (binding) =>
+          binding.agent === agent &&
+          binding.bindingId === command.account?.bindingId &&
+          sameProvider(binding.provider, command.provider),
+      )
+    )
+      return { ok: false, reason: "unknown_agent" };
+  }
   const named = runnerCommandAccount(command);
   if (
     named &&

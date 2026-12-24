@@ -141,7 +141,14 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
   }
   const adapter = options.command
     ? { command: options.command, args: options.args ?? [] }
-    : resolveAdapter(options.role, sourceEnv, undefined, undefined, agents, profile.agent);
+    : resolveAdapter(
+        options.role,
+        options.requireProviderSession ? {} : sourceEnv,
+        undefined,
+        undefined,
+        agents,
+        profile.agent,
+      );
   const graceMs = options.cancelGraceMs ?? DEFAULT_CANCEL_GRACE_MS;
   const directory = runDir(options.pawsRoot, options.runId);
   const transcript = `${directory}/acp.jsonl`;
@@ -470,6 +477,16 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
           "initialize",
           phaseSignal,
         );
+        if (options.requireProviderSession) {
+          const hello = initialized as InitializeResponse;
+          if (hello.protocolVersion !== PROTOCOL_VERSION)
+            throw new Error("Provider ACP protocol version mismatch.");
+          if (
+            options.resume &&
+            (!options.resume.sessionId || !hello.agentCapabilities?.loadSession)
+          )
+            throw new Error("Provider cannot resume this ACP session.");
+        }
         const auth = summarizeAuth(initialized as InitializeResponse);
         await emit({ type: "auth_checked", role: options.role, auth });
         assertRunning();
@@ -503,7 +520,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
               options.onSessionLoaded?.();
             } catch (error) {
               phaseSignal.throwIfAborted();
-              if (isAuthRequired(error)) throw error;
+              if (options.requireProviderSession || isAuthRequired(error)) throw error;
               journalCaught(error, "run.runAgent.withTimeout", options.itemId);
             } finally {
               loading = false;

@@ -1,6 +1,13 @@
 import { createHash } from "node:crypto";
 import type { VerifyStages } from "../closeout-spec";
-import { fixRounds, getEvidence, getWorkItem, type Db, type WorkItemRecord } from "../db";
+import {
+  acceptanceSnapshotSteps,
+  fixRounds,
+  getEvidence,
+  getWorkItem,
+  type Db,
+  type WorkItemRecord,
+} from "../db";
 import type { StageNeed, StagePlugin, VerifyInput } from "../plugins";
 import type { EvidenceSink } from "./artifacts";
 import { worktreeBranch } from "./sources";
@@ -67,7 +74,8 @@ export function closeoutStages(
       };
       const scenarioDigest = entry.approvedScenarioDigest
         ? await entry.approvedScenarioDigest(item.id)
-        : digest(brief.acceptanceCriteria);
+        : ((await host.store.run((q) => acceptanceSnapshotSteps(q, item.id)))?.hash ??
+          digest(brief.acceptanceCriteria));
       if (!scenarioDigest.trim()) throw new Error("Missing approved scenario digest");
       return {
         displayName: entry.displayName ?? stageId,
