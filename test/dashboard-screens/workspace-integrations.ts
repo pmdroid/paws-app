@@ -77,7 +77,15 @@ const api = {
   "/api/workspaces/github-connect": null,
 };
 
+const linearPath = {
+  "/api/settings/linear-path": {
+    mode: "watch",
+    pluginReady: true,
+    watch: { compared: 14, matched: 12 },
+  },
+};
 const connected = {
+  ...linearPath,
   ...api,
   "/api/settings/doctor": { checks: PASSING },
   "/api/workspaces/github-connect": {
@@ -154,6 +162,15 @@ export default [
     name: "workspace-integrations-source",
     path: "/workspace/integrations",
     api: { ...connected, "/api/settings/issue-sources": { sources: [jira] } },
+  },
+  {
+    name: "workspace-integrations-linear-path",
+    path: "/workspace/integrations",
+    widths: [1440, 390],
+    api: connected,
+    async act(page) {
+      await page.locator("#linear-path").scrollIntoViewIfNeeded();
+    },
   },
   {
     name: "workspace-integrations-source-removed",
