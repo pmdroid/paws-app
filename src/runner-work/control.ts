@@ -115,6 +115,7 @@ import {
   RunnerCommandSchema,
   RunnerEventSchema,
   type RunnerEvent,
+  legacyAgent,
   signRunnerCommand,
   type RunnerCommand,
   RunnerAgentTargetSchema,
@@ -768,6 +769,8 @@ export function createRunnerWork(options: {
               }
             }
             const profile = "profile" in payload ? payload.profile : undefined;
+            const agent = profile?.agent ?? ("agent" in payload ? payload.agent : null);
+            if (agent && (!legacyAgent(agent) || agent === "grok")) continue;
             let alias: string | undefined;
             if (profile?.agent === "claude" && profile.model) {
               if (claudeModels === undefined) {

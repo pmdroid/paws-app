@@ -754,3 +754,25 @@ test("a read-only plan task's offered tool goes out as a tool event and its answ
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("a direct worker job with a plugin ID cannot use a built-in account or launch ACP", async () => {
+  const outputDirectory = mkdtempSync(join(tmpdir(), "paws-unknown-agent-"));
+  try {
+    const input = command("answer");
+    input.profile.agent = "sample-agent";
+    const result = await executeRunnerCommand({
+      job: { executionId, command: input },
+      outputDirectory,
+      workRoot: join(outputDirectory, "work"),
+      home: join(outputDirectory, "not-created"),
+      resultsGid: process.getgid!(),
+      async runAgent() {
+        throw new Error("unexpected ACP launch");
+      },
+    });
+    expect(result.run.errorMessage).toContain("Unknown agent on this runner: sample-agent");
+    expect(existsSync(join(outputDirectory, "not-created"))).toBe(false);
+  } finally {
+    rmSync(outputDirectory, { recursive: true, force: true });
+  }
+});

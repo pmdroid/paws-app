@@ -21,7 +21,7 @@ const CATALOG_TTL_MS = 60_000;
 const DEFAULTS = {
   implementer: {
     label: "Implementer",
-    hint: "Used by every issue unless a repository's .agents/paws.yaml chooses otherwise.",
+    hint: "Used by every issue unless a repository's .agents/paws.yaml chooses otherwise. Defaults and presets support built-in agents only.",
     empty: "",
     variable: "PAWS_DEFAULT_IMPLEMENTER_AGENT",
   },

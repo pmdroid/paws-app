@@ -714,7 +714,7 @@ export const runnerLogin = pgTable(
     index("runner_login_binding")
       .on(table.bindingId)
       .where(sql`binding_id IS NOT NULL`),
-    check("runner_login_check_1", sql`agent IN ('claude','codex','grok','opencode')`),
+    check("runner_login_check_1", sql`agent COLLATE "C" ~ '^[a-z][a-z0-9-]{0,63}$'`),
     check(
       "runner_login_check_2",
       sql`state IN ('starting','waiting','connected','failed','cancelled','expired')`,
@@ -780,7 +780,7 @@ export const runnerAgentPolicy = pgTable(
       columns: [table.runnerId, table.agent],
       name: "runner_agent_policy_runner_id_agent_pk",
     }),
-    check("runner_agent_policy_check_1", sql`agent IN ('claude','codex','grok','opencode')`),
+    check("runner_agent_policy_check_1", sql`agent COLLATE "C" ~ '^[a-z][a-z0-9-]{0,63}$'`),
     check(
       "runner_agent_policy_check_4",
       sql`quota_state IN ('ok','low','exhausted','spent_extra')`,
@@ -817,7 +817,7 @@ export const runnerExecutionUsage = pgTable(
   (table) => [
     index("runner_usage_item").on(table.itemId, table.endedAt),
     index("runner_usage_runner_ended").on(table.runnerId, table.endedAt),
-    check("runner_execution_usage_check_1", sql`agent IN ('claude','codex','grok','opencode')`),
+    check("runner_execution_usage_check_1", sql`agent COLLATE "C" ~ '^[a-z][a-z0-9-]{0,63}$'`),
     check("runner_execution_usage_check_2", sql`role IN ('implementer','reviewer')`),
     check("runner_execution_usage_check_3", sql`purpose IN ('prepare','work','check','helper')`),
     check("runner_execution_usage_check_4", sql`output_bytes>=0`),

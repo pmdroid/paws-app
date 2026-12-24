@@ -273,7 +273,7 @@ function addSkillFold(view: SkillView, data: SkillListing): string {
         text("skill-subfolder", draft.subfolder, "skills/review"),
       )}
       ${settingsRow(
-        { label: "Agents", hint: "Which agents load the skill." },
+        { label: "Agents", hint: "Only Claude and Codex can load skills." },
         `<div role="group" aria-label="Agents">${data.agents
           .map((agent) =>
             settingsChoice({

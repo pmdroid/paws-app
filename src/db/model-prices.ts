@@ -19,7 +19,13 @@ export function* listModelPricesSteps(q: Q, workspaceId: string) {
       .where(and(eq(usage.workspaceId, workspaceId), isNotNull(usage.model)))
       .orderBy(usage.agent, usage.model),
   );
-  return { prices, seenModels };
+  const providers = q.agentProviders?.();
+  return {
+    prices,
+    seenModels: providers
+      ? seenModels.map((row) => ({ ...row, agentLabel: providers.get(row.agent) }))
+      : seenModels,
+  };
 }
 
 export function* setModelPriceSteps(q: Q, price: typeof modelPrice.$inferSelect) {

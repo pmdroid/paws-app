@@ -19,6 +19,7 @@ import {
   saveProviderUsageSteps,
   updateRunnerStatusSteps,
   writeAgentCredentialCiphertextSteps,
+  postgresDb,
   type Db,
 } from "../src/db";
 import type { WorkspacePrincipal } from "../src/workspace";
@@ -79,6 +80,52 @@ type Answer = {
 };
 
 describePglite((connect) => {
+  test("installed plugin accounts display a trusted label without exposing member sign-in", async () => {
+    const { db, close } = await connect();
+    try {
+      await withoutForeignKeys(db);
+      await seed(db, (q) =>
+        q.orm.insert(q.t.workspace).values({ id: "acme", name: "acme", createdAt: NOW }),
+      );
+      const id = "sample-agent";
+      let enabled = true;
+      const store = postgresDb(db.orm, () =>
+        enabled ? new Map([[id, "Sample agent"]]) : undefined,
+      );
+      const account = await store.run((q) =>
+        createAgentAccountSteps(q, {
+          workspaceId: "acme",
+          ownerUserId: "ada",
+          agent: id,
+          label: "Personal",
+          now: NOW,
+        }),
+      );
+      const api = createAccountManagement({ store });
+      const path = "http://localhost/api/runners/agent-accounts";
+      const list = async () => (await api(new Request(path), principal))?.json();
+      expect(await list()).toMatchObject({
+        plugins: [{ id, label: "Sample agent", installed: true }],
+      });
+      for (const action of ["device", "token", "api-key"])
+        expect(
+          (
+            await api(
+              new Request(path + "/" + account.id + "/" + action, { method: "POST" }),
+              principal,
+            )
+          )?.status,
+        ).toBe(404);
+      enabled = false;
+      expect(await list()).toMatchObject({
+        plugins: [{ id, label: id, installed: false }],
+        accounts: [{ id: account.id, agent: id }],
+      });
+    } finally {
+      await close();
+    }
+  });
+
   test("the same account routes accept a synthetic provider's token and key and store their IDs", async () => {
     const { db, close } = await connect();
     const secretsDir = mkdtempSync(join(tmpdir(), "sample-sign-in-"));
