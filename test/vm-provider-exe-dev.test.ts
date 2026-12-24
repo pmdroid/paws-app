@@ -1,3 +1,6 @@
+import { vmContract } from "./vm-provider-contract";
+import { exeDevVmSettings } from "../src/plugins/builtins/exe-dev";
+import { exeDevKeyCheck } from "../src/vm-provider-checks";
 import { expect, test } from "bun:test";
 import { createExeDevVmPlugin, createPluginRegistry } from "../src/plugins";
 import {
@@ -184,3 +187,17 @@ test.each(["expired", "superseded"] as const)(
     expect(read).toBe(false);
   },
 );
+
+vmContract("exe-dev", (failure) => {
+  const { plugin, client } = fixture();
+  if (failure)
+    client.fail("createVm", failure === "quota" ? "unknown" : failure, {
+      status: failure === "quota" ? 402 : 401,
+    });
+  return {
+    plugin,
+    name,
+    settings: exeDevVmSettings,
+    check: () => exeDevKeyCheck(client)(new AbortController().signal),
+  };
+});
