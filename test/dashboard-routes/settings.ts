@@ -6,6 +6,10 @@ export const SETTINGS_ROUTES: RouteEntry[] = [
     sample: "/api/settings/helpers",
     member: 403,
   }),
+  api("GET PUT", "/api/settings/required-accounts", "canonical", "src/settings", {
+    sample: "/api/settings/required-accounts",
+    member: 403,
+  }),
   api("*", "/api/settings/*", "preserved", "src/settings"),
   ...[
     "agents",

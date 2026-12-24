@@ -10,6 +10,7 @@ import { notVmHostEnrollmentWhere } from "./vm-hosts";
 import {
   aliasedTable,
   type AnyColumn,
+  type SQL,
   and,
   asc,
   count,
@@ -587,10 +588,10 @@ export function* bindToOwnerRunnersSteps(q: Q, accountId: string, now: number) {
   yield* enqueueRunnerSetupChecksSteps(q, now, { runnerId: null, ownerUserId: owned.ownerUserId });
 }
 
-export function signedInAgentAccounts(
+function signedInPersonalAccounts(
   q: Q,
   workspaceId: string,
-  ownerUserId: string,
+  ownerFilter: SQL,
   agent?: string,
   unboundRunnerId?: string,
 ) {
@@ -604,6 +605,9 @@ export function signedInAgentAccounts(
   return q.orm
     .select({
       id: a.id,
+      userId: a.ownerUserId,
+      agent: a.agent,
+      type: a.auth,
       concurrency: a.concurrency,
       label: a.label,
       version: c.version,
@@ -616,7 +620,7 @@ export function signedInAgentAccounts(
     .where(
       and(
         eq(a.workspaceId, workspaceId),
-        eq(a.ownerUserId, ownerUserId),
+        ownerFilter,
         inArray(a.agent, [...SUPPORTED_AGENTS]),
         agent === undefined ? undefined : eq(a.agent, agent),
         eq(a.enabled, 1),
@@ -634,6 +638,43 @@ export function signedInAgentAccounts(
             ),
       ),
     );
+}
+
+export function signedInAgentAccounts(
+  q: Q,
+  workspaceId: string,
+  ownerUserId: string,
+  agent?: string,
+  unboundRunnerId?: string,
+) {
+  return signedInPersonalAccounts(
+    q,
+    workspaceId,
+    eq(q.t.agentAccount.ownerUserId, ownerUserId),
+    agent,
+    unboundRunnerId,
+  );
+}
+
+function signInExpired({ auth, version }: { auth: string | null; version: number }) {
+  const state = auth
+    ? (JSON.parse(auth) as { health?: string; version?: number; retryAt?: number })
+    : null;
+  return (
+    state?.health === "auth-expired" && state.version === version && state.retryAt === undefined
+  );
+}
+
+export function* personalSignInsSteps(q: Q, workspaceId: string) {
+  const rows = yield* q.all(
+    signedInPersonalAccounts(q, workspaceId, isNotNull(q.t.agentAccount.ownerUserId)),
+  );
+  return rows.map((row) => ({
+    userId: row.userId!,
+    agent: row.agent,
+    type: row.type,
+    expired: signInExpired(row),
+  }));
 }
 
 export function* unboundSignedInAccountsSteps(
@@ -705,17 +746,7 @@ export function* ownerAgentSignInSteps(
   const accounts = yield* q.all(
     signedInAgentAccounts(q, owner.workspaceId, owner.ownerUserId, agent),
   );
-  for (const { auth, version } of accounts) {
-    const state = auth
-      ? (JSON.parse(auth) as { health?: string; version?: number; retryAt?: number })
-      : null;
-    if (
-      state?.health !== "auth-expired" ||
-      state.version !== version ||
-      state.retryAt !== undefined
-    )
-      return { signedIn: true, expiredLabel: null };
-  }
+  if (accounts.some((row) => !signInExpired(row))) return { signedIn: true, expiredLabel: null };
   return { signedIn: accounts.length > 0, expiredLabel: accounts[0]?.label ?? null };
 }
 

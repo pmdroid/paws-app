@@ -130,6 +130,8 @@ import {
   HOOK_SETTINGS_PATH,
   SKILL_SETTINGS_PATH,
   handleAgentSettingsRequest,
+  REQUIRED_ACCOUNTS_PATH,
+  handleRequiredAccountsRequest,
   handleMergeSettingsRequest,
   type MergeSettingsOptions,
   handleFindingSettingsRequest,
@@ -1500,6 +1502,16 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         }),
       ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
     }))!;
+  }
+
+  if (path === REQUIRED_ACCOUNTS_PATH && principal && secrets.agentSettings && secrets.store) {
+    return handleRequiredAccountsRequest(request, {
+      store: secrets.store,
+      home: secrets.agentSettings.home,
+      csrfToken,
+      principal,
+      ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
+    });
   }
 
   if (path === EXPERIMENTAL_SETTINGS_PATH && secrets.agentSettings && secrets.store) {
