@@ -22,6 +22,8 @@ let paired: { runnerId: string; workspaceId: string };
 
 export default {
   covers: [
+    "src/plugins/builtins/checks/**",
+    "src/loop/checks-stage.ts",
     ...candidateCi.covers,
     "src/runner-runtime/**",
     "src/runner-work/**",

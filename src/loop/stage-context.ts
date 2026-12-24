@@ -135,19 +135,11 @@ export function installStage<N extends StageNeed>(plugin: StagePlugin<N>, config
       if (workspace.startsWith(checkout) || checkout.startsWith(workspace))
         throw new Error("Verifier workspace must be separate from the checkout");
     }
-    let active = true;
     let started = false;
     let verified = false;
     let handle: ObservationHandle | undefined;
     const saved = new Set<string>();
-    const current = async () => {
-      if (!active) throw new Error("Stage invocation ended");
-      host.signal.throwIfAborted();
-      await host.assertCurrent();
-      host.signal.throwIfAborted();
-      if (!active) throw new Error("Stage invocation ended");
-    };
-    const capabilities: VerifyContext = {
+    const capabilities: Partial<VerifyContext> = {
       async launchTrustedCandidate() {
         if (started) throw new Error("Candidate launch already requested");
         started = true;
@@ -185,51 +177,75 @@ export function installStage<N extends StageNeed>(plugin: StagePlugin<N>, config
         await host.reportProgress!(note);
       },
     };
-    const available: Record<StageNeed, boolean> = {
-      launchTrustedCandidate: !!host.candidate,
-      runIndependentVerifier: !!host.isolatedVerifier && needs.includes("launchTrustedCandidate"),
-      storeEvidence: !!host.evidence,
-      reportProgress: !!host.reportProgress,
-    };
-    let failure: { error: unknown } | undefined;
-    type Capability = (...args: never[]) => Promise<unknown>;
-    const context: Record<string, Capability> = Object.create(null);
-    for (const need of needs) {
-      if (!Object.hasOwn(available, need) || !available[need as StageNeed])
-        throw new Error(`Stage ${definition.name} cannot use ${need}`);
-      const fn: Capability = capabilities[need as StageNeed];
-      context[need] = async (...args: never[]) => {
-        try {
-          await current();
-          const value = await fn(...args);
-          await current();
-          return value;
-        } catch (error) {
-          failure = { error };
-          // Security: The original cause can disclose credentials to the stage.
-          return Promise.reject(new Error(`Stage capability ${need} failed`));
-        }
-      };
-    }
+    if (!host.candidate) delete capabilities.launchTrustedCandidate;
+    if (!host.isolatedVerifier || !needs.includes("launchTrustedCandidate"))
+      delete capabilities.runIndependentVerifier;
+    if (!host.evidence) delete capabilities.storeEvidence;
+    if (!host.reportProgress) delete capabilities.reportProgress;
     try {
-      await current();
-      const verdict = await run(
-        stageInput(input, pinned),
-        Object.freeze(context) as Pick<VerifyContext, N>,
-      ).catch((error) => {
-        throw failure?.error ?? error;
-      });
-      if (failure) throw failure.error;
-      await current();
-      if (
-        "evidence" in verdict &&
-        verdict.evidence.some((ref) => !saved.has(ref.id + ":" + ref.sha256))
-      )
-        throw new Error("Unrecognized stage evidence");
-      return verdict;
+      return await withStageContext<N>(
+        definition,
+        host,
+        capabilities,
+        (context) => run(stageInput(input, pinned), context),
+        saved,
+      );
     } finally {
-      active = false;
       if (started) await host.candidate!.close();
     }
   };
+}
+
+export async function withStageContext<N extends StageNeed>(
+  definition: { name: string; needs: readonly string[] },
+  host: { signal: AbortSignal; assertCurrent?(): Promise<void> },
+  capabilities: Partial<VerifyContext>,
+  run: (context: Pick<VerifyContext, N>) => Promise<VerifyVerdict>,
+  saved: ReadonlySet<string> = new Set(),
+) {
+  const { needs } = definition;
+  let active = true;
+  const current = async () => {
+    if (!active) throw new Error("Stage invocation ended");
+    host.signal.throwIfAborted();
+    await host.assertCurrent?.();
+    host.signal.throwIfAborted();
+    if (!active) throw new Error("Stage invocation ended");
+  };
+  let failure: { error: unknown } | undefined;
+  type Capability = (...args: never[]) => Promise<unknown>;
+  const context: Record<string, Capability> = Object.create(null);
+  for (const need of needs) {
+    if (!Object.hasOwn(capabilities, need) || !capabilities[need as StageNeed])
+      throw new Error(`Stage ${definition.name} cannot use ${need}`);
+    const fn: Capability = capabilities[need as StageNeed]!;
+    context[need] = async (...args: never[]) => {
+      try {
+        await current();
+        const value = await fn(...args);
+        await current();
+        return value;
+      } catch (error) {
+        failure = { error };
+        // Security: The original cause can disclose credentials to the stage.
+        return Promise.reject(new Error(`Stage capability ${need} failed`));
+      }
+    };
+  }
+  try {
+    await current();
+    const verdict = await run(Object.freeze(context) as Pick<VerifyContext, N>).catch((error) => {
+      throw failure?.error ?? error;
+    });
+    if (failure) throw failure.error;
+    await current();
+    if (
+      "evidence" in verdict &&
+      verdict.evidence.some((ref) => !saved.has(ref.id + ":" + ref.sha256))
+    )
+      throw new Error("Unrecognized stage evidence");
+    return verdict;
+  } finally {
+    active = false;
+  }
 }
