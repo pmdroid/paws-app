@@ -1153,6 +1153,10 @@ export type OrchestratorOptions = {
   ciReadDebounceMs?: number;
   tracker?: TrackerAdapter | null;
   sourceProjectOverview?: (issue: { instance: string; externalId: string }) => Promise<string>;
+  sourceRepositoryHints?: (
+    issue: { instance: string; externalId: string },
+    signal: AbortSignal,
+  ) => Promise<RepositoryHints | null>;
   sourceRepositorySuggestions?: (
     issue: { instance: string; externalId: string },
     candidates: readonly CandidateRepository[],
@@ -5055,7 +5059,20 @@ export class Orchestrator {
     signal: AbortSignal,
   ): Promise<RepositoryHints | null> {
     const stored = await this.store.run((q) => sourceIssueHintsSteps(q, item.id));
-    if (stored) return storedRepositoryHints(stored);
+    if (stored) {
+      const read = this.options.sourceRepositoryHints;
+      const issue = read && (await this.store.run((q) => sourceIssueOfItemSteps(q, item.id)));
+      if (read && issue) {
+        try {
+          const hints = await read(issue, signal);
+          if (hints) return hints;
+        } catch (error) {
+          signal.throwIfAborted();
+          journalCaught(error, "orchestrator.sourceRepositoryHints", item.id);
+        }
+      }
+      return storedRepositoryHints(stored);
+    }
     const linearIssueId = item.linearIssueId;
     if (!this.tracker?.issueRepositoryHints || linearIssueId === null) return null;
     const kept = (await this.store.run((q) =>

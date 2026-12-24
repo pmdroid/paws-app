@@ -277,6 +277,15 @@ export interface IssueProvider {
     }): Promise<{ filename: string; bytes: Uint8Array }>;
   };
   projectOverview?(externalId: string, options?: IssueRequestOptions): Promise<string | null>;
+  repositoryHints?(
+    externalId: string,
+    options?: IssueRequestOptions,
+  ): Promise<{
+    mentions: string[];
+    issueLabels: string[];
+    parentLabels: string[];
+    projectLabels: string[];
+  } | null>;
   suggestRepositories?(
     externalId: string,
     repositories: readonly string[],
