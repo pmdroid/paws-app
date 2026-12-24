@@ -1,5 +1,6 @@
 import { findOpenQuestion } from "../questions";
 import { afterEach, describe, expect, test } from "bun:test";
+import { eq } from "drizzle-orm";
 import { JOB_KIND } from "../core";
 import {
   applyWorkItemEvent,
@@ -15,6 +16,7 @@ import {
   listMergeQueues,
   listOutbox,
   listRebaseReturns,
+  markHootWorkSteps,
   recordPullReview,
   reserveHootWrite,
 } from "../db";
@@ -382,6 +384,52 @@ describe("Hoot review-only merge policy", () => {
       reason: "review",
       head: child.accepted,
     });
+    expect(h.github.merged).toEqual([]);
+  });
+});
+
+describe("Hoot review-only policy for work the source plugin or Paws itself started", () => {
+  async function change(
+    h: MergeHarnessPg,
+    id: string,
+    values: { parentItemId?: string; issueExternalId?: string },
+  ) {
+    const nativeWork = { linearIssueId: null, linearIdentifier: null, sessionKey: null };
+    const source = values.issueExternalId ? { issueProvider: "linear", issueKey: id } : {};
+    const row = { ...nativeWork, pawsKey: `PAWS-${id}`, ...source, ...values };
+    await h.db.run((q) =>
+      q.exec(q.orm.update(q.t.workItem).set(row).where(eq(q.t.workItem.id, id))),
+    );
+  }
+
+  test("a Hoot issue started through the source plugin does not squash", async () => {
+    const h = await start();
+    const { accepted } = await h.addItem("ENG-1");
+    await change(h, "ENG-1", { issueExternalId: "hoot-issue" });
+    await reserveHootWrite(h.db, "hoot-issue", "synthetic-payload-digest");
+    expect(await h.pass("ENG-1")).toMatchObject({ kind: "wait", reason: "review", head: accepted });
+    expect(h.github.merged).toEqual([]);
+  });
+
+  test("a grandchild of Hoot work does not squash, and other grouped work does", async () => {
+    const h = await start();
+    for (const id of ["ENG-1", "ENG-2", "ENG-3", "ENG-4", "ENG-5"]) await h.addItem(id);
+    await change(h, "ENG-1", {});
+    await change(h, "ENG-2", { parentItemId: "ENG-1" });
+    await change(h, "ENG-3", { parentItemId: "ENG-2" });
+    await change(h, "ENG-5", { parentItemId: "ENG-4" });
+    await h.db.transaction((q) => markHootWorkSteps(q, "ENG-1", h.clock.now()));
+    expect(await h.pass("ENG-3")).toMatchObject({ kind: "wait", reason: "review" });
+    expect(h.github.merged).toEqual([]);
+    expect(await h.pass("ENG-5")).toEqual({ kind: "merged" });
+  });
+
+  test("a parent cycle does not squash", async () => {
+    const h = await start();
+    for (const id of ["ENG-1", "ENG-2"]) await h.addItem(id);
+    await change(h, "ENG-1", { parentItemId: "ENG-2" });
+    await change(h, "ENG-2", { parentItemId: "ENG-1" });
+    expect(await h.pass("ENG-1")).toMatchObject({ kind: "wait", reason: "review" });
     expect(h.github.merged).toEqual([]);
   });
 });

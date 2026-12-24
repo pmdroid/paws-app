@@ -24,6 +24,7 @@ import {
 import { alias } from "drizzle-orm/pg-core";
 import { TERMINAL_WORK_ITEM_STATES, ulid } from "../core";
 import { type Q, type Steps } from "./db";
+import type { WorkPayer } from "./work-payer";
 import { auditWorkspaceAccessSteps } from "./workspace";
 
 import { checkVmProviderState, type VmProviderState } from "./vm-provider";
@@ -245,7 +246,12 @@ function issueVmSpecObject(spec: AnyColumn) {
 
 export function* reusableIssueVmSteps(
   q: Q,
-  input: NewIssueVm & { spec: IssueVmSpec; asleepAfter: number; claim: boolean },
+  input: NewIssueVm & {
+    spec: IssueVmSpec;
+    asleepAfter: number;
+    claim: boolean;
+    paidBy: WorkPayer;
+  },
 ) {
   const { issueVm: v, workItem: i, runner: r } = q.t;
   const query = q.orm
@@ -267,6 +273,8 @@ export function* reusableIssueVmSteps(
         isNull(r.revokedAt),
         ne(r.status, "revoked"),
         ne(v.itemId, input.itemId),
+        // Security: A VM keeps the accounts it was given, so it passes only to work with the same payer.
+        sql`coalesce(${i.paidBy}, 'member') = ${input.paidBy}`,
         or(notInArray(i.state, ISSUE_VM_KEEP_ITEM_STATES), isNotNull(v.releasedAt)),
       ),
     )

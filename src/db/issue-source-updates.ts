@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull, notInArray } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, notInArray } from "drizzle-orm";
 import { TERMINAL_WORK_ITEM_STATES, type IssueRef, type SubIssueDraft } from "../core";
 import type { Db, Q, Steps } from "./db";
 import { issuesClosedSinceSteps } from "./issue-provider-events";
@@ -25,7 +25,7 @@ export type IssueSourceUpdate =
   | {
       kind: "follow_ups";
       key: string;
-      from: "plan" | "finding" | "left_for_later";
+      from: "split" | "plan" | "finding" | "left_for_later";
       repository: string | null;
       drafts: readonly SubIssueDraft[];
       itemIds: readonly string[];
@@ -106,7 +106,11 @@ export function* enqueueFollowUpIssuesSteps(
   ]);
 }
 
-export function* unfiledFollowUpsSteps(q: Q, itemIds: readonly string[]): Steps<string[]> {
+export function* unfiledFollowUpsSteps(
+  q: Q,
+  itemIds: readonly string[],
+  split = false,
+): Steps<string[]> {
   const { workItem } = q.t;
   const rows = yield* q.all(
     q.orm
@@ -115,7 +119,7 @@ export function* unfiledFollowUpsSteps(q: Q, itemIds: readonly string[]): Steps<
       .where(
         and(
           inArray(workItem.id, [...itemIds]),
-          eq(workItem.state, "proposed"),
+          split ? undefined : eq(workItem.state, "proposed"),
           isNull(workItem.issueExternalId),
         ),
       ),
@@ -128,6 +132,7 @@ export function* linkFollowUpIssueSteps(
   itemId: string,
   instance: string,
   issue: IssueRef,
+  split = false,
 ): Steps<boolean> {
   const { workItem } = q.t;
   // Invariant: Someone may delegate the new issue before Paws ties it to the work it was filed for.
@@ -158,12 +163,21 @@ export function* linkFollowUpIssueSteps(
       .where(
         and(
           eq(workItem.id, itemId),
-          eq(workItem.state, "proposed"),
+          split ? undefined : eq(workItem.state, "proposed"),
           isNull(workItem.issueExternalId),
         ),
       )
-      .returning({ id: workItem.id }),
+      .returning({ state: workItem.state, version: workItem.version, title: workItem.title }),
   );
+  if (split && row && ["completed", "merged", "cancelled"].includes(row.state))
+    yield* enqueueIssueStateUpdateSteps(q, {
+      itemId,
+      title: row.title,
+      from: "queued",
+      to: row.state,
+      version: row.version,
+      now: Date.now(),
+    });
   return row !== undefined;
 }
 
@@ -192,6 +206,22 @@ export function* enqueueIssueStateUpdateSteps(
   q: Q,
   change: IssueStateChange & { itemId: string; now: number },
 ): Steps<void> {
+  if (change.to === "completed") {
+    const { issueSplit: s } = q.t;
+    const split = yield* q.one(
+      q.orm
+        .select({ id: s.id })
+        .from(s)
+        .where(
+          and(
+            eq(s.itemId, change.itemId),
+            inArray(s.status, ["auto", "approved"]),
+            isNull(s.closedAt),
+          ),
+        ),
+    );
+    if (split) return;
+  }
   const updates = issueStateUpdates(change);
   if (updates.length > 0) yield* enqueueSteps(q, change.itemId, change.now, updates);
 }
@@ -229,4 +259,38 @@ export async function enqueueIssuePullUpdate(
   pull: Parameters<typeof enqueueIssuePullUpdateSteps>[1],
 ): Promise<void> {
   await store.transaction((q) => enqueueIssuePullUpdateSteps(q, pull));
+}
+
+export function* finishSourceSplitSteps(q: Q, id: string, now: number): Steps<void> {
+  const { issueSplit: s, issueSplitPart: p, workItem: w } = q.t;
+  const parent = yield* q.one(
+    q.orm
+      .select({ id: s.itemId, split: s.id })
+      .from(p)
+      .innerJoin(s, eq(s.id, p.splitId))
+      .innerJoin(w, eq(w.id, s.itemId))
+      .where(
+        and(
+          eq(p.issueId, id),
+          eq(s.parentIssueId, s.itemId),
+          isNull(s.closedAt),
+          isNotNull(w.issueInstance),
+        ),
+      )
+      .for("update", { of: s }),
+  );
+  if (!parent) return;
+  const parts = yield* q.all(
+    q.orm
+      .select({ state: w.state })
+      .from(p)
+      .innerJoin(w, eq(w.id, p.issueId))
+      .where(eq(p.splitId, parent.split)),
+  );
+  if (parts.some((part) => !["completed", "merged", "cancelled"].includes(part.state))) return;
+  if (parts.some((part) => part.state !== "merged"))
+    yield* q.exec(q.orm.update(s).set({ closedAt: now }).where(eq(s.id, parent.split)));
+  yield* enqueueSteps(q, parent.id, now, [
+    { key: "split-done:" + parent.split, update: { kind: "status", status: "done" } },
+  ]);
 }

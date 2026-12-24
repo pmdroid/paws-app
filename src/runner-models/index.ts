@@ -2,6 +2,7 @@ import { IMPLEMENTERS, isImplementer } from "../config";
 import {
   afterCommit,
   agentAccountOverviewSteps,
+  workAccountPolicySteps,
   agentModelSourcesSteps,
   availableRunnerIdentitySteps,
   issueVmModelTargetsSteps,
@@ -412,11 +413,15 @@ export function createRunnerModelCatalog(options: CatalogOptions) {
     if (merged) [bundled, bundledAt] = [merged, now()];
     if (routed) [openRouter, openRouterAt] = [routed, now()];
   }
+  function* payerAccountsSteps(q: Q, { workspaceId, userId }: Principal) {
+    const { payer } = yield* workAccountPolicySteps(q, { workspaceId, requesterId: userId });
+    return yield* agentAccountOverviewSteps(q, workspaceId, now(), payer.ownerUserId);
+  }
   const apiKeyAccountSteps =
     options.apiKeyAccountSteps ??
     (secretsDir &&
       function* (q: Q, { workspaceId, userId }: Principal, agent: Agent): Steps<boolean> {
-        for (const account of yield* agentAccountOverviewSteps(q, workspaceId, now(), userId)) {
+        for (const account of yield* payerAccountsSteps(q, { workspaceId, userId })) {
           if (account.agent !== agent || !account.enabled || !account.credential) continue;
           const blob = (yield* readAgentCredentialSteps(q, secretsDir, account.id))?.blob;
           const files: Array<{ path: string }> = blob ? JSON.parse(blob) : [];
@@ -457,12 +462,7 @@ export function createRunnerModelCatalog(options: CatalogOptions) {
     };
     const catalogs: AgentModelCatalog[] = [];
     const apiKey = openRouter.length > 0 && apiKeyAccountSteps;
-    const plan = (yield* agentAccountOverviewSteps(
-      q,
-      principal.workspaceId,
-      now(),
-      principal.userId,
-    )).some(
+    const plan = (yield* payerAccountsSteps(q, principal)).some(
       (account) =>
         account.signInMethod === "google-ai-plan" && account.enabled && account.credential,
     );
