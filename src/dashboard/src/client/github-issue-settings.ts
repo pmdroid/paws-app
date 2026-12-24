@@ -42,7 +42,8 @@ export async function mountGitHubIssues(root: HTMLElement, csrfToken: string) {
     parent.append(group);
     const notice = group.querySelector<HTMLElement>('[role="status"]')!;
     for (const input of group.querySelectorAll<HTMLInputElement>("[data-issue-repository]")) {
-      input.addEventListener("change", async () => {
+      input.addEventListener("change", () => void save());
+      async function save() {
         input.disabled = true;
         try {
           const result = await fetch(path, {
@@ -65,7 +66,7 @@ export async function mountGitHubIssues(root: HTMLElement, csrfToken: string) {
         } finally {
           input.disabled = false;
         }
-      });
+      }
     }
   } catch (error) {
     journalCaught(error, "githubIssues.settings", null);
