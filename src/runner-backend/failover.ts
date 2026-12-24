@@ -3,7 +3,12 @@ import type { FallbackHistory, FallbackOutcome } from "../db";
 import { RecoveryBudgetExhausted, USAGE_LIMIT_RETRY_MS, type RecoveryStop } from "../core";
 import { redactAgentText } from "../runner-protocol";
 import { journalCaught } from "../journal";
-import { DEFAULT_RUN_TIMEOUT_MS, type RunAgentOptions, type RunAgentResult } from "../acp";
+import {
+  DEFAULT_RUN_TIMEOUT_MS,
+  turnNeeds,
+  type RunAgentOptions,
+  type RunAgentResult,
+} from "../acp";
 
 export class RetryableRunnerError extends Error {
   override readonly name = "RetryableRunnerError";
@@ -81,7 +86,8 @@ export function failureCategory(error: Error): string {
 
 export function failoverCallId(input: RunAgentOptions): string {
   const purpose = input.prepareOnly ? "prepare" : "work";
-  if (input.role !== "reviewer") return `${input.role}:${purpose}:${input.runId}`;
+  if (turnNeeds(input).workspace === "branch")
+    return `${input.stage?.name ?? input.role}:${purpose}:${input.runId}`;
   const review = createHash("sha256")
     .update(
       JSON.stringify([
@@ -93,7 +99,7 @@ export function failoverCallId(input: RunAgentOptions): string {
     )
     .digest("hex")
     .slice(0, 40);
-  return `reviewer:${purpose}:${review}`;
+  return `${input.stage?.name ?? "reviewer"}:${purpose}:${review}`;
 }
 
 export async function runWithFailover(
@@ -209,7 +215,7 @@ export async function runWithFailover(
         );
         profile = fallback;
         fallback = undefined;
-        if (input.role === "reviewer") reviewFallback = true;
+        if (turnNeeds(input).workspace === "read-only") reviewFallback = true;
         limit = undefined;
         continue;
       }

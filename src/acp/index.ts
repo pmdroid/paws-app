@@ -4,6 +4,7 @@ export {
   resolveOpencodeCommand,
   type AgentRole,
 } from "./adapters";
+export { turnNeeds, type TurnNeeds, type TurnStage } from "./turn-needs";
 export {
   createUpdateLimiter,
   parsePullRequest,

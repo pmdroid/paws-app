@@ -14,6 +14,7 @@ import { DEFAULT_MAX_AWAKE_MS } from "../core";
 import type { SessionUpdate, StopReason } from "@agentclientprotocol/sdk";
 import type { CheckpointResult } from "./checkpoint";
 import type { AgentRole } from "./adapters";
+import type { TurnStage } from "./turn-needs";
 import type { AuthCheckResult } from "./auth";
 import type {
   AskTeamHook,
@@ -140,6 +141,8 @@ export interface RunAgentOptions {
   prepareOnly?: boolean;
   captureReply?: boolean;
   role: AgentRole;
+  /* Invariant: A stage other than the implementer and the reviewer. It takes the role's account and wire command, and its own needs decide the rest. */
+  stage?: TurnStage;
   itemId: string;
   runId: string;
   prompt: string;
