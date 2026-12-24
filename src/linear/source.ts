@@ -18,6 +18,12 @@ import { parseLinearAdministration } from "./administration";
 import { createIntakePollSource } from "./catchup";
 import { createLinearClient, LinearHttpError, type LinearClient } from "./graphql";
 import { createLinearFileTransfer } from "./files";
+import {
+  createSessionStarter,
+  type LinearSessionTarget,
+  type StartedLinearSession,
+  type CreatedLinearSession,
+} from "./start-session";
 import { createLinearIssueProvider } from "./issue-provider";
 import {
   cacheLinearMemberships,
@@ -185,6 +191,13 @@ export type LinearSourceInstall = {
   instance: string;
   organizationId: string | null;
   connection(): Promise<IssueProviderConnection>;
+  startSession(
+    target: LinearSessionTarget,
+    url: string,
+    signal: AbortSignal | undefined,
+    authorize: (organizationId: string) => Promise<void>,
+    receive: (session: CreatedLinearSession) => Promise<boolean>,
+  ): Promise<StartedLinearSession>;
   member(linearUserId: string, signal?: AbortSignal): Promise<LinearMemberIdentity>;
   teams(signal?: AbortSignal): Promise<{ id: string; name: string; key: string }[]>;
   team(teamId: string, signal?: AbortSignal): Promise<boolean>;
@@ -696,6 +709,37 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
         return organizationId;
       },
       connection: () => connection(context),
+      async startSession(target, url, signal, authorize, receive) {
+        await organization();
+        const app = installationOf(await state.get(INSTALLATION));
+        if (!app) throw new Error("Linear is not connected.");
+        const auth = authOf(context);
+        return createSessionStarter({
+          client: createLinearClient({
+            fetch: fetchImpl,
+            auth: {
+              ...auth,
+              async assertAuthorized() {
+                await auth.assertAuthorized?.();
+                await authorize(app.organizationId);
+              },
+            },
+          }),
+          appUserId: app.appUserId,
+          organizationId: app.organizationId,
+          async receive(session) {
+            if (!(await receive(session))) return;
+            await mirrorOf(context).delegated(
+              {
+                linearSessionId: session.sessionId,
+                issueId: session.issueId,
+                createdAtMs: session.createdAtMs,
+              },
+              { signal },
+            );
+          },
+        })(target, url, signal);
+      },
       async member(linearUserId, signal) {
         const id = await organization();
         if (id === null) throw new Error("Linear is not connected.");
