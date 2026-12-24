@@ -79,6 +79,7 @@ export type PluginInstallation = Readonly<{ definition: PluginDefinition; config
 
 export function createPluginRegistry(installations: readonly PluginInstallation[]) {
   const plugins = new Map<string, PluginDefinition>();
+  const validators = new Map<string, (values: unknown) => boolean>();
   let ajv: Ajv2020 | undefined;
 
   for (const { definition, config } of installations) {
@@ -112,10 +113,14 @@ export function createPluginRegistry(installations: readonly PluginInstallation[
     if (config !== undefined && !validate(config)) {
       throw new Error(`Plugin "${name}" has invalid startup config.`);
     }
+    validators.set(key, validate);
     plugins.set(key, Object.freeze({ ...definition, needs: Object.freeze([...definition.needs]) }));
   }
 
   return Object.freeze({
+    validateConfig(id: string, values: unknown) {
+      return validators.get(id)?.(values) === true;
+    },
     resolveInstalled(kind: PluginDefinition["kind"], name: string): PluginDefinition | undefined {
       return plugins.get(`${kind}:${name}`);
     },
@@ -252,3 +257,9 @@ export { exeDevCatalogue, exeDevLimits } from "./builtins/exe-dev/catalogue";
 export { hetznerCatalogue } from "./builtins/hetzner/catalogue";
 
 export type * from "./stage-api";
+export {
+  checkPluginInputs,
+  resolvePluginInputs,
+  PluginConfigError,
+  type PluginInputs,
+} from "./configuration";

@@ -611,6 +611,7 @@ export type StartOptions = {
   issueProviders?: readonly IssueProviderInstance[];
   issueSources?: readonly IssueSource[];
   linearPlugin?: boolean;
+  pluginGrant?: NonNullable<OrchestratorOptions["pluginHost"]>["granted"];
   server?: Bun.Server<undefined>;
   hostClock?: Clock;
   commitPolicyForItem?: (item: WorkItemRecord) => Promise<GitCommitPolicy>;
@@ -2875,6 +2876,15 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         : Promise.resolve(null);
       const githubClient = createFetchGitHubClient();
       const attached = attachOrchestrator({
+        pluginHost:
+          vmPlugins.experimental && options?.pluginInstallations
+            ? {
+                installations: options.pluginInstallations.filter(
+                  ({ definition }) => definition.configuration,
+                ),
+                granted: options.pluginGrant,
+              }
+            : undefined,
         accountChecks: signInChecks,
         store,
         instanceId: instance.id,

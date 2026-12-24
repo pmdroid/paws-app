@@ -1,4 +1,4 @@
-import { eq, inArray, lt } from "drizzle-orm";
+import { and, eq, inArray, lt } from "drizzle-orm";
 import { JOB_KIND } from "../core";
 import { type Q, type Db } from "./db";
 import { enqueueJobSteps } from "./jobs";
@@ -43,6 +43,27 @@ export function* claimSettingSteps(q: Q, key: string, value: string, now: number
       .returning({ key: setting.key }),
   );
   return row !== undefined;
+}
+
+export async function replaceSetting(
+  store: Db,
+  key: string,
+  expected: string | null,
+  value: string,
+) {
+  return store.transaction(function* (q) {
+    if (expected === null) return yield* claimSettingSteps(q, key, value, Date.now());
+    const { setting } = q.t;
+    return (
+      (yield* q.one(
+        q.orm
+          .update(setting)
+          .set({ value, updatedAt: Date.now() })
+          .where(and(eq(setting.key, key), eq(setting.value, expected)))
+          .returning({ key: setting.key }),
+      )) !== undefined
+    );
+  });
 }
 
 export function* advanceSettingSteps(q: Q, key: string, value: string, now: number) {

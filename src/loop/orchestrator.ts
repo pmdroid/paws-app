@@ -35,6 +35,8 @@ import {
   getSessionMessageByKeySteps,
   pendingSessionMessageItemIds,
 } from "../db";
+import { pluginSettings, type PluginHost } from "./plugin-inputs";
+import { PluginConfigError, type PluginInputs } from "../plugins";
 import { closeoutStages, type VerifyRegistration } from "./verify-stages";
 import { drainPendingSessionMessages } from "../session-controls";
 import { queueWaitingFor } from "./queue-waiting-for";
@@ -1137,6 +1139,7 @@ export type OrchestratorOptions = {
   pawsRoot: string;
   home?: string;
   linearSessionDetail?: () => LinearSessionDetail;
+  pluginHost?: PluginHost;
   verifyStages?: readonly VerifyRegistration[];
   closeoutGate?: (options: CloseoutGateOptions) => CloseoutGate;
   reviewRequirements?: typeof reviewRequirements;
@@ -4901,7 +4904,16 @@ export class Orchestrator {
     repository: RepositoryBinding,
     file: RepositoryConfig,
   ): Promise<boolean> {
-    if (file.kind === "unavailable" || (!file.missing && !file.error)) return true;
+    if (file.kind === "unavailable") return true;
+    if (!file.missing && !file.error) {
+      try {
+        await this.pluginSettings(item.id).prepare(file);
+        return true;
+      } catch (error) {
+        if (!(error instanceof PluginConfigError)) throw error;
+        file = { ...file, error: error.message };
+      }
+    }
     const current = await this.store.run((q) => getWorkItemSteps(q, item.id));
     if (current?.state !== "queued" || current.version !== item.version || current.cancelRequested)
       return false;
@@ -12417,6 +12429,10 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       false,
       refusals,
     );
+    const pluginInputs =
+      retry && previous
+        ? previous.pluginInputs
+        : await this.pluginSettings(item.id).prepare(selection.repositoryConfig);
     const recoveryAgent = readString(payload, "recoveryAgent");
     const switched = recoveryAgent !== null && isImplementer(recoveryAgent);
     if (switched) {
@@ -12444,6 +12460,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const now = this.now();
     const snapshot: ProfileSnapshot = {
       ...selection,
+      ...(pluginInputs ? { pluginInputs } : {}),
       settingsSwitch,
       basis: this.agentSettingsKey(),
       profilesAt: now,
@@ -12778,9 +12795,29 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     );
   }
 
+  private pluginSettings(itemId: string) {
+    return pluginSettings(
+      this.store,
+      this.options.pawsRoot,
+      async () =>
+        (await this.store.run((q) => itemOwnerScopeRowSteps(q, itemId)))?.workspaceId ?? null,
+      this.options.pluginHost,
+    );
+  }
+
   private async checkRunProfiles(item: WorkItemRecord, runId: string): Promise<boolean> {
     const saved = await this.readProfileSnapshot(runId);
     if (!saved) return true;
+    try {
+      await this.pluginSettings(item.id).launch(item.id, saved.pluginInputs);
+    } catch (error) {
+      await this.fail(
+        item,
+        "plugin_configuration",
+        error instanceof PluginConfigError ? error.message : "Plugin grant check unavailable",
+      );
+      return false;
+    }
     const { implementer, reviewer } = saved.profiles;
     if (implementer.agent === "grok") {
       await this.askRetiredAgent(item);
@@ -17232,6 +17269,7 @@ type ProfileSnapshot = ProfileSelection & {
   };
   mainCommit?: string | null;
   profileThoughts?: string[];
+  pluginInputs?: PluginInputs[];
   repositoryConfig?: RepositoryConfig;
 
   candidate?: AgentIdentity;
