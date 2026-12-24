@@ -32,7 +32,14 @@ export type PluginAdministration = {
     current(): Promise<{ revision: number; values: Values }>;
     update(role: string, revision: number, values: Values): Promise<unknown>;
   };
-  checks?: ReadonlyMap<string, (workspaceId: string, signal: AbortSignal) => Promise<Health>>;
+  checks?: ReadonlyMap<
+    string,
+    (
+      workspaceId: string,
+      signal: AbortSignal,
+      bindings: ReadonlyMap<string, string>,
+    ) => Promise<Health>
+  >;
 };
 type RequestOptions = {
   home: string;
@@ -156,15 +163,19 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
       const run = plugins.checks?.get(id);
       const d = definitions.get(id);
       if (!run || !d) return invalid();
-      const result = await run(workspaceId, AbortSignal.timeout(10000));
-      const facts = result.facts
-        .slice(0, 32)
-        .map(({ name, text }) => ({ name: String(name), text: String(text) }));
+      const bindings = new Map<string, string>();
       for (const slot of d.configuration?.secretSlots ?? []) {
         const name = bindingName(workspaceId, id, slot.id, slot.credentialKind);
         const row = await store.run((q) => readSecretSteps(q, name));
         if (!row?.value) continue;
         const secret = openSecret(dir, name, row.value);
+        bindings.set(slot.id, secret);
+      }
+      const result = await run(workspaceId, AbortSignal.timeout(10000), new Map(bindings));
+      const facts = result.facts
+        .slice(0, 32)
+        .map(({ name, text }) => ({ name: String(name), text: String(text) }));
+      for (const secret of bindings.values()) {
         for (const fact of facts) {
           fact.name = fact.name.replaceAll(secret, "[redacted]");
           fact.text = fact.text.replaceAll(secret, "[redacted]");
