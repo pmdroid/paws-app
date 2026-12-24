@@ -7,6 +7,7 @@ import {
 import { bindingAccountHealthSteps } from "./agent-account-health";
 import type { Q, Steps } from "./db";
 import { notVmHostEnrollmentWhere } from "./vm-hosts";
+import { workAccountPolicySteps } from "./work-account-policy";
 
 function* githubSetupSteps(q: Q, workspaceId?: string): Steps<boolean> {
   const c = q.t.workspaceGithubConnection;
@@ -37,6 +38,16 @@ function* delegatedSetupSteps(q: Q, userId?: string): Steps<boolean> {
   return item !== undefined;
 }
 
+function* payerSignedInSteps(q: Q, workspaceId: string, requesterId: string, agent?: string) {
+  const { payer } = yield* workAccountPolicySteps(q, { workspaceId, requesterId });
+  return (
+    payer.ownerUserId !== null &&
+    (yield* q.one(
+      signedInAgentAccounts(q, payer.workspaceId, payer.ownerUserId, agent).limit(1),
+    )) !== undefined
+  );
+}
+
 export function* viewerSetupFactsSteps(q: Q, workspaceId: string, userId: string, admin: boolean) {
   const { runner: r, vmHost: h } = q.t;
   const runner = yield* q.one(
@@ -57,7 +68,7 @@ export function* viewerSetupFactsSteps(q: Q, workspaceId: string, userId: string
       )
       .limit(1),
   );
-  const account = yield* q.one(signedInAgentAccounts(q, workspaceId, userId).limit(1));
+  const signedIn = yield* payerSignedInSteps(q, workspaceId, userId);
   const workspace = yield* q.one(
     q.orm
       .select({ organization: q.t.workspace.linearOrganizationId, name: q.t.workspace.name })
@@ -69,7 +80,7 @@ export function* viewerSetupFactsSteps(q: Q, workspaceId: string, userId: string
     ...(workspace ? { workspace: workspace.name } : {}),
     github: yield* githubSetupSteps(q, workspaceId),
     ownRunner: runner !== undefined,
-    agent: account !== undefined,
+    agent: signedIn,
     delegated: yield* delegatedSetupSteps(q, admin ? undefined : userId),
   };
 }
@@ -86,22 +97,19 @@ function listsRepository(repositories: string): boolean {
 export function* signedInAgentsSteps(
   q: Q,
   workspaceId: string,
-  ownerUserId: string,
+  requesterId: string,
   agents: readonly string[],
 ) {
   const signedIn = new Set<string>();
   for (const agent of agents)
-    if (yield* q.one(signedInAgentAccounts(q, workspaceId, ownerUserId, agent).limit(1)))
-      signedIn.add(agent);
+    if (yield* payerSignedInSteps(q, workspaceId, requesterId, agent)) signedIn.add(agent);
   return signedIn;
 }
 
-export function* onboardingAccountStatesSteps(q: Q, workspaceId: string, ownerUserId?: string) {
+export function* onboardingAccountStatesSteps(q: Q, workspaceId: string, requesterId: string) {
+  const { payer } = yield* workAccountPolicySteps(q, { workspaceId, requesterId });
   const accounts = (yield* listAgentAccountsSteps(q, workspaceId)).filter(
-    (row) =>
-      row.enabled &&
-      row.removedAt === null &&
-      (ownerUserId === undefined || row.ownerUserId === ownerUserId),
+    (row) => row.enabled && row.removedAt === null && row.ownerUserId === payer.ownerUserId,
   );
   const bindings = yield* listAgentBindingsSteps(q, workspaceId);
   const states = new Map<string, Record<string, "connected" | "expired" | "waiting">>();
