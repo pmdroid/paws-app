@@ -717,7 +717,7 @@ test.skipIf(!shmTmpfs)(
       await sync(daemon);
       expect(heldCredentialsLeft(store!)).toBe(0);
       expect(runnerSleepLeftovers(home, store!)).toEqual([]);
-      expect(plane.protocols).toContain(2);
+      expect(plane.protocols).toContain(3);
       expect(plane.protocols).not.toContain(1);
       expect(readFileSync(join(store!, "credentials.db"), "latin1")).not.toMatch(
         /[A-Za-z0-9_-]{100}/,
