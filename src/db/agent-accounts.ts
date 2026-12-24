@@ -1,3 +1,4 @@
+import { agentIdProblem, requireAgentId } from "./agent-id";
 import { signOutAgentAccountSteps } from "./agent-account-overview";
 import { runnerPayerSteps } from "./work-payer";
 import {
@@ -28,6 +29,7 @@ import {
   sql,
 } from "drizzle-orm";
 import {
+  legacyAgent,
   RUNNER_ACCOUNT_PROTOCOL,
   RUNNER_MEMORY_ACCOUNT_PROTOCOL,
   RUNNER_OPENCODE_MEMORY_PROTOCOL,
@@ -47,7 +49,7 @@ export type AgentAccount = {
   id: string;
   workspaceId: string;
   ownerUserId: string | null;
-  agent: RunnerCodingAgent;
+  agent: string;
   label: string;
   enabled: boolean;
   createdAt: number;
@@ -59,7 +61,7 @@ export type AgentAccountBinding = {
   id: string;
   workspaceId: string;
   accountId: string;
-  agent: RunnerCodingAgent;
+  agent: string;
   runnerId: string;
   quotaScope: "account" | "unknown";
   createdAt: number;
@@ -124,12 +126,10 @@ const account = (
   row: Pick<Q["t"]["agentAccount"]["$inferSelect"], keyof ReturnType<typeof accountColumns>>,
 ): AgentAccount => ({
   ...row,
-  agent: row.agent as RunnerCodingAgent,
   enabled: row.enabled === 1,
 });
 const binding = (row: Q["t"]["agentAccountBinding"]["$inferSelect"]): AgentAccountBinding => ({
   ...row,
-  agent: row.agent as RunnerCodingAgent,
   quotaScope: row.quotaScope as AgentAccountBinding["quotaScope"],
 });
 
@@ -217,7 +217,6 @@ export function* listAgentBindingsSteps(q: Q, workspaceId: string, accountId?: s
   return rows.map((row) => binding(row.binding));
 }
 
-/** The live bindings of one agent on one runner, with the member who owns each account. */
 export function* runnerAgentBindingsSteps(
   q: Q,
   input: { workspaceId: string; runnerId: string; agent: string },
@@ -268,7 +267,7 @@ function* labelTakenSteps(
   q: Q,
   workspaceId: string,
   ownerUserId: string | null,
-  agent: RunnerCodingAgent,
+  agent: string,
   label: string,
   except: string | null,
 ) {
@@ -289,7 +288,9 @@ function* labelTakenSteps(
       ),
   );
   if (row === undefined) return;
-  const name = AGENT_ACCOUNT_NAMES[agent];
+  const name = legacyAgent(agent)
+    ? AGENT_ACCOUNT_NAMES[agent]
+    : (q.agentProviders?.()?.get(agent) ?? agent);
   throw new AgentAccountError(
     "duplicate",
     ownerUserId === null
@@ -303,14 +304,14 @@ export function* createAgentAccountSteps(
   input: {
     workspaceId: string;
     ownerUserId: string;
-    agent: RunnerCodingAgent;
+    agent: string;
     label: string;
     now: number;
   },
 ) {
   const { agentAccount, workspace } = q.t;
   const label = parseLabel(input.label);
-  if (!AGENT_ACCOUNT_NAMES[input.agent]) throw new AgentAccountError("invalid", "Unknown agent");
+  requireAgentId(q, input.agent);
   const found = yield* q.one(
     q.orm
       .select({ one: sql`1` })
@@ -349,7 +350,7 @@ export async function createAgentAccount(
   input: {
     workspaceId: string;
     ownerUserId: string;
-    agent: RunnerCodingAgent;
+    agent: string;
     label: string;
     now: number;
   },
@@ -438,6 +439,7 @@ export function* setAgentAccountEnabledSteps(
 ) {
   const { agentAccount, agentAccountCredential: c, secret: s } = q.t;
   const row = yield* liveAccountSteps(q, input.workspaceId, input.accountId);
+  if (input.enabled) requireAgentId(q, row.agent, "active");
   yield* q.exec(
     q.orm
       .update(agentAccount)
@@ -532,7 +534,7 @@ export function* bindAgentAccountSteps(
   q: Q,
   input: {
     workspaceId: string;
-    /** Null for a workspace key, which has no owner. */
+    // Invariant: Null only for a workspace key, which has no owner.
     userId: string | null;
     accountId: string;
     runnerId: string;
@@ -541,6 +543,7 @@ export function* bindAgentAccountSteps(
 ) {
   const { agentAccountBinding: b } = q.t;
   const row = yield* liveAccountSteps(q, input.workspaceId, input.accountId);
+  requireAgentId(q, row.agent);
   if (row.ownerUserId !== input.userId)
     throw new AgentAccountError("not-your-account", "Agent account belongs to another member");
   const runner = yield* runnerWorkspaceSteps(q, input.runnerId);
@@ -711,12 +714,12 @@ export function* personalSignInsSteps(q: Q, workspaceId: string) {
 
 type AccountType = "subscription" | "api_key";
 
-/** Whose accounts count, and the only sign-in type that counts for an agent, if there is one. */
+/* Invariant: A type listed for an agent is the only sign-in type that counts for it. */
 export type AccountHolder = {
   workspaceId: string;
   ownerUserId: string | null;
   types: Partial<Record<string, AccountType>>;
-  /** The workspace's own keys count instead of a member's accounts. */
+  // Invariant: When true, only the workspace's own keys count, never a member's accounts.
   workspace: boolean;
 };
 
@@ -800,6 +803,7 @@ export function* recordRunnerAccountCapabilitySteps(
     return;
   }
   const parsed = RunnerAccountCapabilitySchema.parse(capability);
+  for (const entry of parsed.bindings) requireAgentId(q, entry.agent);
   const stored = yield* q.one(
     q.orm
       .select({ protocol: c.protocol, bindings: jsonText(c.bindings) })
@@ -872,8 +876,10 @@ export function* runnerAccountUnsupportedSteps(
   q: Q,
   runnerId: string,
   target: string | { accountId: string },
-  agent: RunnerCodingAgent,
+  agent: string,
 ) {
+  const refusal = agentIdProblem(q, agent, "dispatch");
+  if (refusal) return refusal;
   const { runnerAccountCapability: c, runner: r } = q.t;
   const row = yield* q.one(
     q.orm
@@ -911,7 +917,7 @@ export function* runnerAccountUnsupportedSteps(
   return null;
 }
 
-function commandAgent(command: RunnerCommand): RunnerCodingAgent | null {
+function commandAgent(command: RunnerCommand): string | null {
   if ("profile" in command) return command.profile.agent;
   if ("agent" in command) return command.agent;
   return null;
@@ -920,6 +926,7 @@ function commandAgent(command: RunnerCommand): RunnerCodingAgent | null {
 export function* recordCommandAccountSteps(q: Q, command: RunnerCommand, at: number) {
   const agent = commandAgent(command);
   if (!agent) return null;
+  requireAgentId(q, agent, "dispatch");
   const named = "account" in command ? command.account : undefined;
   if (!named) return null;
   const row = yield* getAgentBindingSteps(q, command.workspaceId, named.bindingId);

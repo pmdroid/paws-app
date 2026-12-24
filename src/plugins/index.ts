@@ -1,3 +1,4 @@
+import { SUPPORTED_AGENTS } from "../core";
 import { opencodeSession } from "./builtins/opencode/session";
 import { claudeSession } from "./builtins/claude/session";
 import { codexSession } from "./builtins/codex/session";
@@ -135,6 +136,7 @@ export function createPluginRegistry(installations: readonly PluginInstallation[
   });
 }
 
+export { checksStage } from "./builtins/checks";
 export { createExeDevVmPlugin, exeDevVmDefinition, exeDevVmSettings } from "./builtins/exe-dev";
 export {
   createBoatVmPlugin,
@@ -224,10 +226,18 @@ export function createAgentProviderRegistry(options: {
   for (const provider of providers) {
     validateAgentProvider(provider, options.integrations);
     const name = provider.definition.name;
-    if (options.builtins.includes(provider) || options.allowed.has(name))
-      available.set(name, provider);
+    const builtin = options.builtins.includes(provider);
+    if (
+      name.length > 64 ||
+      name === "constructor" ||
+      name === "grok" ||
+      builtin !== SUPPORTED_AGENTS.some((id) => id === name)
+    )
+      throw new Error(`Invalid or reserved agent provider "${name}".`);
+    if (builtin || options.allowed.has(name)) available.set(name, provider);
   }
   return {
+    labels: () => new Map([...available].map(([name, p]) => [name, p.label])),
     list: () => registry.list().filter(({ name }) => available.has(name)),
     resolve(id: string) {
       const provider = available.get(id);

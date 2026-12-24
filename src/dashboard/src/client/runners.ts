@@ -503,6 +503,7 @@ function agentUpdatesMarkup(
       `<option value="${hour}"${hour === values.hourUtc ? " selected" : ""}>${utc(hour)}</option>`,
   ).join("");
   return `${heading}<form class="flex min-w-0 flex-col gap-3" data-agent-updates>
+    <p class="muted">These updates apply only to built-in agents.</p>
     ${toggle("newRunners", "Update new runners to the newest agents", values.newRunners)}
     ${toggle("daily", "Update all runners daily", values.daily)}
     <div class="flex w-full max-w-[400px] flex-col gap-2"><label for="agent-updates-hour">Daily update hour</label><select id="agent-updates-hour" name="hourUtc" data-focus="updates:hour" aria-describedby="agent-updates-local"${disabled}>${options}</select><span id="agent-updates-local" class="text-xs text-muted-foreground">${esc(local(selectedTime))} local time</span></div>

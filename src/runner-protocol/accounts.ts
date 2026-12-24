@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { RUNNER_CODING_AGENTS, type RunnerCodingAgent } from "./agents";
+import { legacyAgent, RunnerAgentIdSchema, type RunnerCodingAgent } from "./agents";
 import type { RunnerCommand } from "./commands";
 
 export const RUNNER_ACCOUNT_PROTOCOL = 1;
@@ -14,7 +14,7 @@ export const RunnerAccountSchema = z.strictObject({ accountId: id, bindingId: id
 export const RunnerAccountCapabilitySchema = z.object({
   protocol: z.number().int().min(1).max(1_000),
   bindings: z
-    .array(z.object({ bindingId: id, agent: z.enum(RUNNER_CODING_AGENTS) }))
+    .array(z.object({ bindingId: id, agent: RunnerAgentIdSchema }))
     .max(64)
     .refine(
       (bindings) => new Set(bindings.map((binding) => binding.bindingId)).size === bindings.length,
@@ -28,8 +28,8 @@ const ACCOUNT_SUPPORT: Record<RunnerCodingAgent, string | null> = {
   opencode: null,
 };
 
-export function runnerAccountAgentUnsupported(agent: RunnerCodingAgent): string | null {
-  return Object.hasOwn(ACCOUNT_SUPPORT, agent)
+export function runnerAccountAgentUnsupported(agent: string): string | null {
+  return legacyAgent(agent)
     ? ACCOUNT_SUPPORT[agent]
     : "This agent has no isolated account support on runners";
 }
@@ -38,8 +38,9 @@ export function runnerCommandAccount(
   command: RunnerCommand,
 ): { account: RunnerAccount; agent: RunnerCodingAgent } | null {
   if (!("account" in command) || !command.account) return null;
-  if ("agent" in command) return { account: command.account, agent: command.agent };
-  return "profile" in command ? { account: command.account, agent: command.profile.agent } : null;
+  const agent =
+    "agent" in command ? command.agent : "profile" in command ? command.profile.agent : null;
+  return agent && legacyAgent(agent) ? { account: command.account, agent } : null;
 }
 
 export type RunnerAccount = z.infer<typeof RunnerAccountSchema>;

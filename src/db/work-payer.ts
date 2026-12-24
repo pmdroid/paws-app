@@ -1,10 +1,11 @@
 import { and, eq, isNull } from "drizzle-orm";
 import type { Q, Steps } from "./db";
+import { ownerWorkspaceSteps } from "./item-workspace";
 import { enqueueRunnerSetupChecksSteps } from "./runner-setup-hold";
 import { readSettingSteps, updateSettingSteps } from "./settings";
 import { auditWorkspaceAccessSteps } from "./workspace";
 
-/** "member": the account of the person who asked for the work. "workspace": the workspace's own API key. */
+/* Invariant: "member" is the account of the person who asked for the work, "workspace" the workspace's own API key. */
 export type WorkPayer = "member" | "workspace";
 
 const key = (workspaceId: string) => `work-payer:${workspaceId}`;
@@ -61,4 +62,14 @@ export function* setWorkspacePayerSteps(
     now,
   });
   yield* enqueueRunnerSetupChecksSteps(q, now);
+}
+
+export function* workspacePaidItemsSteps(q: Q, itemIds: readonly string[]): Steps<Set<string>> {
+  const paid = new Set<string>();
+  for (const itemId of itemIds) {
+    const workspaceId = yield* ownerWorkspaceSteps(q, itemId);
+    if (workspaceId && (yield* workPayerSteps(q, workspaceId, itemId)) === "workspace")
+      paid.add(itemId);
+  }
+  return paid;
 }

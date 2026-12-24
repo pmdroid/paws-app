@@ -38,7 +38,16 @@ export type VerifyInput = Readonly<{
   answer?: Readonly<{ questionId: string; text: string }>;
 }>;
 
+export type CheckResults = Readonly<{
+  base: string;
+  head: string;
+  blocked?: string;
+  items: readonly Readonly<{ id: string; kind: string; state: string; message: string }>[];
+}>;
+
 export interface VerifyContext {
+  readCheckResults(): Promise<CheckResults | undefined>;
+  runChecks(): Promise<CheckResults>;
   launchTrustedCandidate(): Promise<ObservationHandle>;
   runIndependentVerifier(handle: ObservationHandle): Promise<VerifierObservation>;
   storeEvidence(artifact: EvidenceDraft): Promise<EvidenceRef>;

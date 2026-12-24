@@ -14,7 +14,7 @@ import type { RunnerAgentLimit } from "./runners";
 
 export type AgentAccountOverview = {
   id: string;
-  agent: RunnerCodingAgent;
+  agent: string;
   label: string;
   position: number;
   extraUsage: boolean;
@@ -36,7 +36,8 @@ export function* agentAccountOverviewSteps(
   q: Q,
   workspaceId: string,
   now: number,
-  ownerUserId?: string,
+  // Invariant: Null reads the workspace's own keys, undefined every account.
+  ownerUserId?: string | null,
 ): Steps<AgentAccountOverview[]> {
   const { agentAccount: a, agentAccountCredential: c, secret: s } = q.t;
   const { agentAccountBinding: b, runner, runnerLogin } = q.t;
@@ -62,7 +63,11 @@ export function* agentAccountOverviewSteps(
         and(
           eq(a.workspaceId, workspaceId),
           isNull(a.removedAt),
-          ownerUserId === undefined ? undefined : eq(a.ownerUserId, ownerUserId),
+          ownerUserId === undefined
+            ? undefined
+            : ownerUserId === null
+              ? isNull(a.ownerUserId)
+              : eq(a.ownerUserId, ownerUserId),
         ),
       )
       .orderBy(asc(a.agent), asc(a.position), asc(a.createdAt), asc(a.id)),
@@ -124,7 +129,7 @@ export function* agentAccountOverviewSteps(
   for (const row of accounts) if (yield* agentAuthFailureSteps(q, row.id)) expired.add(row.id);
   return accounts.map((row) => ({
     id: row.id,
-    agent: row.agent as RunnerCodingAgent,
+    agent: row.agent,
     label: row.label,
     position: row.position,
     extraUsage: row.extraUsage === 1,

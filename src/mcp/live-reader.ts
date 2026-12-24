@@ -227,7 +227,12 @@ function* capacitySteps(q: Q, scope: RuntimeReadScope, at: number): Steps<Capaci
   const newestSeen = Math.max(0, ...online.map((runner) => runner.lastSeenAt ?? 0));
 
   const byAgent = new Map<string, { state: AccountState; resetsAt: number | null }[]>();
-  for (const account of yield* agentAccountOverviewSteps(q, scope.workspaceId, at, scope.userId)) {
+  for (const account of yield* agentAccountOverviewSteps(
+    q,
+    scope.workspaceId,
+    at,
+    policy.payer.ownerUserId,
+  )) {
     if (!account.enabled) continue;
     const state = yield* accountStateSteps(q, scope.workspaceId, account, at);
     byAgent.set(account.agent, [...(byAgent.get(account.agent) ?? []), state]);

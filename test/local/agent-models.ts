@@ -1,3 +1,4 @@
+import { requireRunnerAgent } from "../../src/runner-protocol";
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -181,7 +182,7 @@ export async function probeAgentModels(
     );
     const result = await runAgent({
       role: "implementer",
-      profile: command.profile,
+      profile: { ...command.profile, agent: requireRunnerAgent(command.profile.agent) },
       itemId: "MODEL-1",
       runId: command.id,
       worktreePath: root,

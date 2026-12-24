@@ -27,6 +27,7 @@ import {
   writeAgentCredentialSteps,
 } from "../credentials";
 import {
+  legacyAgent,
   ClaudeOAuthTokenSchema,
   claudeTokenHealth,
   type RunnerAgentSignIn,
@@ -36,7 +37,7 @@ import { agentSignIn, type AgentProvider } from "../plugins";
 import { accountProvider, runnerAgentSignInRefusal, BrowserSignInError } from "../agent-auth";
 import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
 
-import { PastedKey, saveApiKeySteps, workspaceKeys } from "./workspace-keys";
+import { PastedKey, saveApiKeySteps, workspaceKeys, workspacePayer } from "./workspace-keys";
 
 const CENTRAL =
   /^\/api\/runners\/agent-accounts(?:\/(order)|\/([A-Za-z0-9][A-Za-z0-9_-]{0,127})(?:\/(extra-usage|enabled|sign-in|credential|device|token|api-key|google-sign-in|google-terms))?)?$/;
@@ -77,6 +78,7 @@ export function createAccountManagement(
     };
     requiredAgents?: () => readonly string[];
     provider?: (agent: string) => AgentProvider;
+    canRunWork?: (principal: WorkspacePrincipal) => Promise<boolean>;
     checkClaudeToken?: (token: string) => Promise<boolean>;
     checkApiKey?: (agent: RunnerCodingAgent, key: string) => Promise<boolean>;
   } = {},
@@ -92,13 +94,16 @@ export function createAccountManagement(
   ): Promise<Response | null> {
     const path = new URL(request.url).pathname;
     const keys = /^\/api\/runners\/agent-accounts\/workspace-keys(?:\/([^/]+))?$/.exec(path);
-    if (keys && options.store) {
+    const payer = path === "/api/runners/agent-accounts/payer";
+    if ((keys || payer) && options.store) {
       try {
+        if (payer)
+          return await workspacePayer(request, principal, { ...options, store: options.store });
         return await workspaceKeys(
           request,
           principal,
           { ...options, store: options.store },
-          keys[1],
+          keys?.[1],
         );
       } catch (error) {
         if (error instanceof z.ZodError || error instanceof SyntaxError)
@@ -120,6 +125,11 @@ export function createAccountManagement(
           throw new AgentAccountError(
             "not-your-account",
             "Agent account belongs to another member",
+          );
+        if (!legacyAgent(account.agent) && (action || method !== "DELETE"))
+          throw new AgentAccountError(
+            "removed",
+            "Member sign-in is unavailable for plugin agents.",
           );
         if (account.agent === "grok" && (action || method !== "DELETE"))
           throw new AgentAccountError("removed", "Grok is no longer supported");
@@ -145,7 +155,7 @@ export function createAccountManagement(
         const metadata = await store.transaction(function* (q) {
           const result = [];
           for (const account of accounts) {
-            if (account.agent === "grok") {
+            if (!legacyAgent(account.agent) || account.agent === "grok") {
               result.push(account);
               continue;
             }
@@ -200,13 +210,24 @@ export function createAccountManagement(
                 : {}),
             });
           }
-          return result;
+          const installed = q.agentProviders?.();
+          const ids = new Set(
+            [...(installed?.keys() ?? []), ...accounts.map((a) => a.agent)].filter(
+              (id) => !legacyAgent(id),
+            ),
+          );
+          const plugins = Array.from(ids, (id) => ({
+            id,
+            label: installed?.get(id) ?? id,
+            installed: installed?.has(id) ?? false,
+          }));
+          return { accounts: result, ...(plugins.length ? { plugins } : {}) };
         });
         return json({
           canManage: true,
           admin: isWorkspaceAdmin(principal.role),
           googleNotice,
-          accounts: metadata,
+          ...metadata,
         });
       }
       if (action === "device" && (method === "POST" || method === "GET")) {
@@ -372,7 +393,9 @@ export function createAccountManagement(
         const refused = await refusal("api_key");
         if (refused) return refused;
         const account = await store.run((q) => getAgentAccountSteps(q, workspaceId, accountId!));
-        const codingAgent = account.agent as RunnerCodingAgent;
+        const codingAgent = account.agent;
+        if (!legacyAgent(codingAgent))
+          return json({ error: "Member sign-in is unavailable for plugin agents." }, 400);
         if (codingAgent === "grok") return json({ error: "Grok is no longer supported" }, 400);
         const signIn = agentSignIn(resolve(codingAgent), "api_key");
         if (signIn.kind !== "api-key")

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { RunnerAgentIdSchema } from "./agents";
 import { RunnerResultSchema } from "./results";
 
 export const RunnerHealthResultSchema = RunnerResultSchema.omit({
@@ -24,7 +25,7 @@ export const RunnerHealthResultSchema = RunnerResultSchema.omit({
   fast: z.boolean().optional(),
   login: z
     .strictObject({
-      agent: z.enum(["claude", "codex", "grok", "opencode"]),
+      agent: RunnerAgentIdSchema,
       authenticated: z.boolean(),
       method: z.enum(["subscription", "api_key", "other", "none"]),
     })

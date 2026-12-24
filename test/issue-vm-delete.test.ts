@@ -5,6 +5,7 @@ import {
   recordVmHostDisksSteps,
   reportHostIssueVmUnitsSteps,
   setIssueVmRunnerSteps,
+  setWorkspacePayerSteps,
   type Db,
   type IssueVm,
   type IssueVmProvider,
@@ -210,7 +211,7 @@ test.each(
   },
 );
 
-test.each(["member", "provider", "packages", "size", "queued", "running", "revoked"])(
+test.each(["member", "payer", "provider", "packages", "size", "queued", "running", "revoked"])(
   "a %s mismatch requires a new VM",
   async (mismatch) => {
     const w = await world();
@@ -230,6 +231,15 @@ test.each(["member", "provider", "packages", "size", "queued", "running", "revok
           .where(eq(q.t.runner.id, "vm-runner")),
       );
     await insertWorkItem(w.db, "PAS-2");
+    if (mismatch === "payer")
+      await w.db.transaction((q) =>
+        setWorkspacePayerSteps(q, {
+          workspaceId: "ws",
+          userId: "owner",
+          payer: "workspace",
+          now: w.clock.t,
+        }),
+      );
     expect(
       await place(
         w,

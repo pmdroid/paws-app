@@ -1,3 +1,5 @@
+import { legacyAgent } from "../runner-protocol";
+import { requireAgentId } from "./agent-id";
 import { and, eq, exists, inArray, ne, isNull, sql } from "drizzle-orm";
 import { type Q, type Db, type Steps } from "./db";
 import { auditWorkspaceAccessSteps } from "./workspace";
@@ -65,6 +67,7 @@ export function* recordRunnerAgentsSteps(
   reportedAt: number,
 ) {
   const { runnerAgent, runnerAgentTarget } = q.t;
+  for (const row of agents) requireAgentId(q, row.agent);
   const key = (agent: string, status: string) => JSON.stringify([agent, status]);
   const stored = new Map(
     (yield* q.all(
@@ -241,7 +244,7 @@ export function* listRunnerAgentsSteps(q: Q, runnerId: string) {
     };
   }
   return [...views.values()]
-    .filter((entry) => entry.agent !== "grok")
+    .filter((entry) => legacyAgent(entry.agent) && entry.agent !== "grok")
     .sort((a, b) => a.agent.localeCompare(b.agent));
 }
 
@@ -400,6 +403,8 @@ type UpdateRequest = Request & {
 
 export function* requestRunnerAgentUpdateSteps(q: Q, input: UpdateRequest) {
   yield* activeRunner(q, input.runnerId, input.workspaceId);
+  if (!legacyAgent(input.agent))
+    throw new RunnerAgentUpdateError("Agent updates are only available for built-in agents.");
   if (input.agent === "grok") throw new RunnerAgentUpdateError("Grok is no longer supported.");
   const current = yield* runnerAgentCurrentVersionSteps(q, input.runnerId, input.agent);
   if (current === null)
@@ -467,7 +472,7 @@ export function* requestAllRunnerAgentUpdatesSteps(q: Q, input: UpdateAllRequest
   );
   let count = 0;
   for (const row of rows) {
-    if (row.agent === "grok") continue;
+    if (!legacyAgent(row.agent) || row.agent === "grok") continue;
     const version = offered.get(row.agent);
     /* Invariant: Only forward: a runner already on a newer version (one still inside its 48
      * hours, say) is never moved back to the catalog's newest eligible one.

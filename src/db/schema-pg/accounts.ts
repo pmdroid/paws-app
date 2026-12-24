@@ -48,7 +48,7 @@ export const agentAccount = pgTable(
       .on(table.workspaceId, sql`coalesce(owner_user_id, '')`, table.agent, sql`lower(label)`)
       .where(sql`removed_at IS NULL`),
     check("agent_account_check_1", sql`length(id) BETWEEN 1 AND 128`),
-    check("agent_account_check_2", sql`agent IN ('claude','codex','grok','opencode')`),
+    check("agent_account_check_2", sql`agent COLLATE "C" ~ '^[a-z][a-z0-9-]{0,63}$'`),
     check("agent_account_check_3", sql`length(label) BETWEEN 1 AND 80`),
     check("agent_account_check_5", sql`enabled IN (0,1)`),
     check("agent_account_check_6", sql`concurrency IS NULL OR concurrency BETWEEN 1 AND 64`),
@@ -165,7 +165,7 @@ export const agentAccountHealth = pgTable(
     check("agent_account_health_check_2", sql`scope IN ('account','binding','provider')`),
     check("agent_account_health_check_3", sql`length(scope_id) BETWEEN 1 AND 300`),
     check("agent_account_health_check_4", sql`length(model)<=200`),
-    check("agent_account_health_check_5", sql`agent IN ('claude','codex','grok','opencode')`),
+    check("agent_account_health_check_5", sql`agent COLLATE "C" ~ '^[a-z][a-z0-9-]{0,63}$'`),
     check(
       "agent_account_health_check_6",
       sql`state IN ('ok','low','exhausted','auth_required','restricted','unsupported_model','mismatched','runner_fault')`,

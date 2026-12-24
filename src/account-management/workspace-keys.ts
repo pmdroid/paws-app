@@ -10,8 +10,10 @@ import {
   emitJobReady,
   failedWorkspaceKeysSteps,
   resumeAccountCredentialSteps,
+  setWorkspacePayerSteps,
   workspaceKeyAccountsSteps,
   workspaceKeyPassedSteps,
+  workspacePayerSteps,
   type Db,
   type Q,
 } from "../db";
@@ -57,6 +59,7 @@ type Host = {
   secretsDir?: string;
   requiredAgents?: () => readonly string[];
   provider?: (agent: string) => AgentProvider;
+  canRunWork?: (principal: WorkspacePrincipal) => Promise<boolean>;
   now?: () => number;
 };
 const json = (body: unknown, status = 200) =>
@@ -166,4 +169,34 @@ export async function workspaceKeys(
   });
   if (account && !remove) emitJobReady(store);
   return account === null ? forbidden() : json({ ok: true });
+}
+
+const PayerChange = z.strictObject({ payer: z.enum(["member", "workspace"]) });
+
+export async function workspacePayer(request: Request, principal: WorkspacePrincipal, host: Host) {
+  const { workspaceId } = principal;
+  const { store } = host;
+  if (request.method === "GET")
+    return json({ payer: await store.run((q) => workspacePayerSteps(q, workspaceId)) });
+  if (!isWorkspaceAdmin(principal.role))
+    return json({ error: "Only workspace admins can choose who pays for work." }, 403);
+  if (request.method !== "PUT") return json({ error: "Method not allowed" }, 405);
+  const { payer } = PayerChange.parse(await request.json());
+  if (payer === "workspace") {
+    const ready = await workspaceKeys(
+      new Request(request.url, { method: "POST" }),
+      principal,
+      host,
+    );
+    if (!ready.ok) return ready;
+    if (!(await host.canRunWork?.(principal)))
+      return json(
+        { error: "No VM host or cloud provider can run work yet. Set one up first." },
+        409,
+      );
+  }
+  await store.transaction((q) =>
+    setWorkspacePayerSteps(q, { ...principal, payer, now: host.now?.() ?? Date.now() }),
+  );
+  return json({ payer });
 }

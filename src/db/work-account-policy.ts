@@ -7,13 +7,13 @@ import { workPayerSteps } from "./work-payer";
 type PolicyRunner = { ownerId: string; isolation: string };
 
 export type WorkAccountPolicy = {
-  /** Whose agent accounts must be signed in before the work can start. */
   payer: AccountHolder;
-  /** Null when new work may run on the runner. */
+  // Invariant: Null means that new work may run on the runner.
   runnerRefusal(runner: PolicyRunner): "personal" | "not-yours" | null;
-  /** Whether the runner carries the payer's own accounts. */
   carriesPayer(runner: Pick<PolicyRunner, "ownerId">): boolean;
-  /** Whether an account that is bound to an allowed runner may pay. */
+  // Invariant: The one test of the payer's kind: a workspace key, or a member's own account.
+  paysAs(account: { ownerUserId: string | null }): boolean;
+  // Invariant: Ask this only for an account that is bound to an allowed runner.
   mayPay(account: {
     ownerUserId: string | null;
     agent: string;
@@ -57,7 +57,10 @@ export function* workAccountPolicySteps(
     requesterId === null || workspace
       ? {}
       : yield* requiredTypesSteps(q, workspaceId, input.itemId);
+  const paysAs = (account: { ownerUserId: string | null }) =>
+    (account.ownerUserId === null) === workspace;
   return {
+    paysAs,
     payer: { workspaceId, ownerUserId: workspace ? null : requesterId, types, workspace },
     // Invariant: Work runs only in a VM made for it. A personal runner keeps the turn it has and takes no other.
     runnerRefusal: (runner) =>
@@ -65,7 +68,7 @@ export function* workAccountPolicySteps(
     carriesPayer,
     /* Why: A VM carries the accounts of the member it was made for. When its item passes to another member, that VM and those accounts finish the work, so any member's account counts here. */
     mayPay: (account) =>
-      (requesterId === null || (account.ownerUserId === null) === workspace) &&
+      (requesterId === null || paysAs(account)) &&
       accountTypeAllowed(types[account.agent], account.auth),
   };
 }

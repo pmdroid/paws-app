@@ -877,3 +877,27 @@ test("a longer status widens the status column on every row", () => {
   expect(page(codex)).toBe(false);
   expect(page({ ...codex, health: "expiring" })).toBe(true);
 });
+
+test("plugin accounts show the registered label and stay read-only after uninstall", () => {
+  const view = {
+    accounts: [{ ...account("p", "Saved account"), agent: "sample-agent" }],
+    canManage: true,
+    runners: null,
+    busy: null,
+    error: null,
+    confirm: null,
+    plugins: [{ id: "sample-agent", label: "Sample <harness>", installed: true }],
+  };
+  const shown = renderAgentAccountSettings(view);
+  expect(shown).toContain("Sample &lt;harness&gt;");
+  expect(shown).toContain("workspace secret");
+  expect(shown).toContain("Saved account");
+  expect(shown).not.toContain('data-account-id="p"');
+  expect(shown).not.toContain('value="sample-agent"');
+  expect(
+    renderAgentAccountSettings({
+      ...view,
+      plugins: [{ id: "sample-agent", label: "sample-agent", installed: false }],
+    }),
+  ).toContain("saved accounts cannot run");
+});

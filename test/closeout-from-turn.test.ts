@@ -5,7 +5,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { runCloseoutGate } from "../src/closeout";
+import { createCloseoutGate, runCloseoutGate } from "../src/closeout";
 import {
   createCloseoutSession,
   workspacePolicyFiles,
@@ -13,6 +13,7 @@ import {
   type TurnPass,
 } from "../src/closeout-spec";
 import type { AgentCloseoutEvent } from "../src/db";
+import { runChecksStage } from "../src/loop/checks-stage";
 import { turnPasses } from "../src/loop/turn-passes";
 
 const exec = promisify(execFile);
@@ -54,7 +55,7 @@ function policy(root: string): string {
   ].join("\n");
 }
 
-async function seed() {
+async function seed(probe = false) {
   const root = mkdtempSync(path.join(tmpdir(), "paws-from-turn-"));
   roots.push(root);
   const dir = path.join(root, "repo");
@@ -67,6 +68,25 @@ async function seed() {
   await mkdir(path.join(dir, ".agents/skills/review"), { recursive: true });
   await writeFile(path.join(dir, ".agents/closeout.yaml"), policy(root));
   await writeFile(path.join(dir, ".agents/skills/review/SKILL.md"), "# Review\n");
+  if (probe) {
+    await mkdir(path.join(dir, ".agents/probes"));
+    await writeFile(
+      path.join(dir, ".agents/paws.yaml"),
+      [
+        "version: 1",
+        "probes:",
+        "  - id: policy-probe",
+        "    summary: The widget is present.",
+        "    probe: .agents/probes/widget.ts",
+        "    failOn: P1",
+        "",
+      ].join("\n"),
+    );
+    await writeFile(
+      path.join(dir, ".agents/probes/widget.ts"),
+      `import { appendFileSync } from "node:fs"; appendFileSync(${JSON.stringify(path.join(root, "ran"))}, "probe\\n");`,
+    );
+  }
   const base = await commit(dir, "init");
   await exec("git", ["-C", dir, "push", "origin", "HEAD:main"]);
   await writeFile(path.join(dir, "change.txt"), "acme widget\n");
@@ -145,6 +165,57 @@ test("checks the agent passed on the clean head are reused; only the review runs
     { id: "test", kind: "command", state: "passed", attempt: 1, message: REUSED },
   ]);
 }, 60_000);
+
+test("checks combines in-turn commands, a probe and Rulecheck without repeating any on resume", async () => {
+  const repo = await seed(true);
+  await writeFile(path.join(repo.root, "ok"), "");
+  const passes = await turn(repo.dir, ["lint", "test"]);
+  expect(repo.ran()).toEqual(["install", "lint", "test"]);
+  const gate = createCloseoutGate({ ...repo.input, fromTurn: passes });
+  let report: string | undefined;
+  let batches = 0;
+  const run = () =>
+    runChecksStage(
+      {
+        ...repo.input,
+        baseSha: repo.input.base,
+        headSha: repo.head,
+      },
+      {
+        remote: true,
+        decide: true,
+        reportDir: repo.root,
+        rulecheckMode: "enforce",
+        async savedReport() {
+          return report;
+        },
+        async runRulecheck() {
+          batches++;
+          report = JSON.stringify({
+            rulecheck: { outcome: "clean", findings: [], version: "test", stderrTail: "" },
+          });
+          return undefined;
+        },
+        async evaluate(request, recorded) {
+          return recorded ? gate.decide(request) : gate.run(request);
+        },
+      },
+    );
+  const first = await run();
+  expect(first.decision).toBe("accepted");
+  expect(first.result?.decision?.items).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ kind: "command", state: "passed", message: REUSED }),
+      expect.objectContaining({ kind: "rule", state: "passed" }),
+      expect.objectContaining({ kind: "rulecheck", state: "passed" }),
+    ]),
+  );
+  expect(repo.ran()).toEqual(["probe"]);
+  expect((await run()).decision).toBe("accepted");
+  expect(repo.ran()).toEqual([]);
+  expect(batches).toBe(1);
+  expect(repo.reviews()).toBe(1);
+}, 60000);
 
 test("a commit after the checks runs everything again", async () => {
   const repo = await seed();
