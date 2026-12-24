@@ -1,3 +1,4 @@
+import { isProviderOrder, providerOrderSteps, saveProviderOrderSteps } from "./provider-order";
 import { issueVmProviderPhase } from "./phase";
 import { configFromSections, issueVmSettings } from "../config";
 import {
@@ -27,6 +28,7 @@ import { DEFAULT_MONTHLY_LIMIT_USD, issueVmSpendSteps } from "./spend";
 export const ISSUE_VMS_PATH = "/api/runners/issue-vms";
 export const ISSUE_VM_MEMBERS_PATH = "/api/settings/issue-vm/members";
 export const ISSUE_VM_GRANTS_PATH = "/api/settings/issue-vm/grants";
+export const ISSUE_VM_ORDER_PATH = "/api/settings/issue-vm/provider-order";
 export const ISSUE_VM_SPEND_PATH = "/api/settings/issue-vm/spend";
 const GRANT_PATH = /^\/api\/settings\/issue-vm\/grants\/([0-9A-Za-z]+)$/;
 
@@ -81,6 +83,7 @@ export function isIssueVmGrantPath(path: string): boolean {
   return (
     path === ISSUE_VM_MEMBERS_PATH ||
     path === ISSUE_VM_GRANTS_PATH ||
+    path === ISSUE_VM_ORDER_PATH ||
     path === ISSUE_VM_SPEND_PATH ||
     GRANT_PATH.test(path)
   );
@@ -232,6 +235,19 @@ export async function handleIssueVmGrantRequest(
       failingDeletes: listing.failingDeletes.filter((vm) => vm.memberUserId === principal.userId),
       members: listing.members.filter((member) => member.userId === principal.userId),
     });
+  }
+  if (path === ISSUE_VM_ORDER_PATH) {
+    const { workspaceId, userId } = principal;
+    if (request.method === "GET")
+      return json(await db.run((q) => providerOrderSteps(q, workspaceId)));
+    if (request.method !== "PUT") return json({ error: "Method not allowed" }, 405);
+    if (!admin) return json({ error: "Only workspace admins can change the provider order." }, 403);
+    if (!sameToken(request.headers.get("x-paws-csrf"), options.csrfToken))
+      return json({ error: "CSRF token missing" }, 403);
+    const order = await readJson(request).catch(() => null);
+    if (!isProviderOrder(order)) return json({ error: "List each cloud VM provider once." }, 400);
+    await db.transaction((q) => saveProviderOrderSteps(q, workspaceId, userId, order, now));
+    return json(order);
   }
   if (path === ISSUE_VM_SPEND_PATH && request.method === "GET")
     return handleSpend(request, options, now);

@@ -1575,6 +1575,11 @@ async function verifyDashboard() {
       if (body) issueVmLimits = body;
       await route.fulfill({ json: issueVmLimits });
     });
+    let cloudOrder = ["exe-dev", "boat", "hetzner"];
+    await admin.route("**/api/settings/issue-vm/provider-order", (route) => {
+      if (route.request().method() === "PUT") cloudOrder = route.request().postDataJSON();
+      return route.fulfill({ json: cloudOrder });
+    });
     await admin.route("**/api/settings/issue-vm/members", (route) => {
       const limit = (vmGrant?.limit as number | undefined) ?? issueVmLimits.perMember;
       const robin = { userId: "user-2", name: "Robin Example", role: "member", limit };
@@ -1625,7 +1630,9 @@ async function verifyDashboard() {
     await expect(admin.locator(`[data-slots="${vmRunner}"]`)).toContainText(
       "3 slots, limited by vCPU",
     );
-    await expect(admin.locator("#vm-sizes :is(select, input, button)")).toHaveCount(0);
+    await expect(admin.locator("#vm-sizes :is(select, input)")).toHaveCount(0);
+    await admin.getByRole("button", { name: "Move boat up" }).click();
+    await expect(admin.locator("#vm-sizes ol li").first()).toContainText("1. boat");
     await admin.screenshot({ path: join(out, `issue-vms-${width}.png`), fullPage: true });
     await visit(admin, width, "member-vm", "/dashboard/workspace/member-vm", "Issue VMs");
     await expect(admin).toHaveURL(/\/dashboard\/workspace\/issue-vms#vm-sizes$/);
