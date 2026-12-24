@@ -222,44 +222,50 @@ export function* emitSessionMirrorEventSteps(
 /** The states in which a session is over, or stopped with nothing to ask. */
 const ENDED_STATES: readonly string[] = ["completed", "merged", "cancelled", "failed"];
 
+type SessionStateChange = {
+  itemId: string;
+  from: string;
+  to: string;
+  event: string;
+  version: number;
+};
+
 /**
- * Store what a state change means for the session: it started, it waits on a person, or it ended.
- * The item's version makes each event id stable for the same change.
+ * What a state change means for the session: it started, it waits on a person, or it ended. The
+ * item's version makes each event id stable for the same change.
  */
-export function* emitSessionMirrorTransitionSteps(
-  q: Q,
-  change: { itemId: string; from: string; to: string; event: string; version: number; now: number },
-): Steps<void> {
-  if (change.from === change.to) return;
-  const { itemId, version, now } = change;
-  const wasIdle =
-    change.from === "queued" || change.from === "planning" || ENDED_STATES.includes(change.from);
-  if (ENDED_STATES.includes(change.to)) {
-    if (!ENDED_STATES.includes(change.from))
-      yield* emitSessionMirrorEventSteps(q, {
-        itemId,
+export function sessionMirrorTransitions(change: SessionStateChange) {
+  const { itemId, from, to, version } = change;
+  const events: { kind: SessionMirrorEventKind; eventId: string; payload?: object }[] = [];
+  if (from === to) return events;
+  const wasEnded = ENDED_STATES.includes(from);
+  if (ENDED_STATES.includes(to)) {
+    if (!wasEnded)
+      events.push({
         kind: "session_ended",
         eventId: `ended:${itemId}:${version}`,
-        payload: { outcome: change.to, reason: change.event },
-        now,
+        payload: { outcome: to, reason: change.event },
       });
-    return;
+    return events;
   }
-  if (wasIdle && change.to !== "queued")
-    yield* emitSessionMirrorEventSteps(q, {
-      itemId,
-      kind: "session_started",
-      eventId: `started:${itemId}:${version}`,
-      now,
-    });
-  if (change.to === "awaiting_input")
-    yield* emitSessionMirrorEventSteps(q, {
-      itemId,
+  if ((from === "queued" || from === "planning" || wasEnded) && to !== "queued")
+    events.push({ kind: "session_started", eventId: `started:${itemId}:${version}` });
+  if (to === "awaiting_input")
+    events.push({
       kind: "waiting_on_person",
       eventId: `waiting:${itemId}:${version}`,
       payload: { reason: change.event },
-      now,
     });
+  return events;
+}
+
+/** Store what a state change means for the session. */
+export function* emitSessionMirrorTransitionSteps(
+  q: Q,
+  change: SessionStateChange & { now: number },
+): Steps<void> {
+  for (const event of sessionMirrorTransitions(change))
+    yield* emitSessionMirrorEventSteps(q, { ...event, itemId: change.itemId, now: change.now });
 }
 
 /**

@@ -15,6 +15,7 @@ import {
 import { journalCaught } from "../journal";
 import { JsonBodyError, readBoundedJson } from "../webhook-body";
 import { LINEAR_PARITY } from "./parity";
+import { recordEndedLinearSends } from "./plugin-watch-sends";
 
 export const LINEAR_PATH_SETTINGS_PATH = "/api/settings/linear-path";
 
@@ -56,6 +57,10 @@ export async function manageLinearPluginPath(
     );
   if (request.method === "GET") {
     const at = now();
+    if ((await store.run((q) => effectiveLinearPluginPathSteps(q, workspaceId))).mode === "watch")
+      await recordEndedLinearSends(store, { workspaceId, now: at }).catch((caught: unknown) =>
+        journalCaught(caught, "linear.pluginPathSettings.watchSends", null),
+      );
     const [setting, watch] = await Promise.all([
       listing(at),
       store.run((q) => linearWatchSummarySteps(q, { workspaceId, sinceMs: at - WATCH_WINDOW_MS })),

@@ -233,6 +233,8 @@ export type LinearWatchDifference = {
 export type LinearWatchSummary = {
   compared: number;
   matched: number;
+  /** How many records name each kind of difference. Text differences alone still match. */
+  kinds: Record<string, number>;
   /** The newest differences first, at most `limit`. */
   differences: LinearWatchDifference[];
   firstAt: number | null;
@@ -263,7 +265,10 @@ export function* linearWatchSummarySteps(
   );
   const limit = input.limit ?? 20;
   const differences: LinearWatchDifference[] = [];
+  const kinds: Record<string, number> = {};
   for (const row of rows) {
+    for (const kind of new Set(parseList(row.differences).map(differenceKind)))
+      kinds[kind] = (kinds[kind] ?? 0) + 1;
     if (row.matches || differences.length >= limit) continue;
     differences.push({
       dedupeKey: row.dedupeKey,
@@ -275,9 +280,15 @@ export function* linearWatchSummarySteps(
   return {
     compared: rows.length,
     matched: rows.filter((row) => row.matches).length,
+    kinds,
     differences,
     firstAt: rows.length ? rows[rows.length - 1]!.receivedAt : null,
   };
+}
+
+/** A difference between sends starts with its kind; the others are about reading a delivery. */
+function differenceKind(difference: string): string {
+  return /^([a-z ]+): /.exec(difference)?.[1] ?? "delivery";
 }
 
 function parseList(text: string): string[] {

@@ -23,6 +23,7 @@ import type { RunnerReleases, RunningDeploy } from "../intake";
 import {
   createLinearAuth,
   createLinearPathRouter,
+  recordEndedLinearSends,
   createLinearSource,
   gateLinearSource,
   isLinearSource,
@@ -262,6 +263,7 @@ export async function createSourceWiring(options: SourceWiringOptions) {
             }),
           claim: (input) => store.transaction((q) => claimLinearDeliverySteps(q, input)),
           record: (input) => store.run((q) => recordLinearWatchSteps(q, input)),
+          recordSends: (input) => recordEndedLinearSends(store, input),
         },
       })
     : undefined;
