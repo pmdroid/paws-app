@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { BUNDLED_AGENT_EFFORTS } from "../config";
 
-export type BundledAgent = "claude" | "codex" | "grok";
+export type BundledAgent = "claude" | "codex";
 export type BundledList = Record<BundledAgent, string[]>;
 
 export const BUNDLED_MODELS: Record<
@@ -30,11 +30,6 @@ export const BUNDLED_MODELS: Record<
     efforts: BUNDLED_AGENT_EFFORTS.codex,
     defaultModel: "gpt-6.1-sol",
   },
-  grok: {
-    models: ["grok-4.7", "grok-4.7-build-fast", "grok-4.6", "grok-4.5"],
-    efforts: BUNDLED_AGENT_EFFORTS.grok,
-    defaultModel: "grok-4.7",
-  },
 };
 
 export const MODELS_DEV_URL = "https://models.dev/api.json";
@@ -42,7 +37,6 @@ export const MODELS_DEV_URL = "https://models.dev/api.json";
 const sources: Array<{ agent: BundledAgent; provider: string; prefix: string }> = [
   { agent: "claude", provider: "anthropic", prefix: "claude-" },
   { agent: "codex", provider: "openai", prefix: "gpt-" },
-  { agent: "grok", provider: "xai", prefix: "grok-" },
 ];
 
 const ModelsDevSchema = z.record(
@@ -54,7 +48,6 @@ export function bundledList(): BundledList {
   return {
     claude: [...BUNDLED_MODELS.claude.models],
     codex: [...BUNDLED_MODELS.codex.models],
-    grok: [...BUNDLED_MODELS.grok.models],
   };
 }
 

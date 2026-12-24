@@ -23,7 +23,7 @@ const reviewer: AgentProfile = { agent: "codex", model: "gpt-6.1-sol" };
 const reviewerFallback = { agent: "claude", model: "sonnet" } as const;
 const helper = { agent: "opencode", model: "small" } as const;
 const presetImplementer: AgentProfile = { agent: "opencode", model: null };
-const override: AgentProfile = { agent: "grok", model: null };
+const override: AgentProfile = { agent: "opencode", model: null };
 export default {
   covers: ["src/loop/orchestrator.ts", "src/repository-config/**"],
   summary:
@@ -34,7 +34,7 @@ export default {
   readRepositoryConfig: async () => file,
   modelCatalogs: () => syncSteps(() => []),
   repositoryProfile: (q, itemId, role, profile, repository) =>
-    profile.agent === "grok"
+    profile.agent === "opencode"
       ? syncSteps(() => "no usable agent account")
       : repositoryProfileSteps(
           q,
@@ -79,7 +79,7 @@ agents:
   implementer: { agent: claude, model: opus, effort: high }
   reviewer: { agent: codex, model: gpt-6.1-sol }
   reviewer_fallback: { agent: claude, model: haiku }
-  helper: { agent: grok, model: fast }
+  helper: { agent: opencode, model: fast }
 `);
     for (const issue of [ACME, ACME_B])
       proof.linear.repositoryHints.set(issue.issueId, {
@@ -107,7 +107,7 @@ agents:
         implementer: { ...implementer, model: OPUS },
         reviewer,
         reviewerFallback: { agent: "claude", model: "haiku" },
-        helper: { agent: "grok", model: "fast" },
+        helper: { agent: "opencode", model: "fast" },
       }) &&
         Object.values(first.sources).join() === "repository,repository,repository,repository" &&
         (first.profileThoughts ?? []).length === 0,

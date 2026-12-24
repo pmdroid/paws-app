@@ -1,5 +1,5 @@
+import { SUPPORTED_AGENTS } from "../core";
 import { z } from "zod";
-import { AGENT_PACKAGES } from "../agent-catalog";
 import { readSetting, updateSetting, type Db } from "../db";
 import { journalCaught } from "../journal";
 import { isWorkspaceAdmin } from "../workspace";
@@ -7,7 +7,7 @@ import { isRecord, json, localRequest, readJson, sameToken } from "./handler";
 
 export const AGENT_UPDATE_SETTINGS_PATH = "/api/settings/agent-updates";
 const KEY = "settings.agent-updates";
-const agentNames = Object.keys(AGENT_PACKAGES);
+const agentNames: readonly string[] = SUPPORTED_AGENTS;
 
 const settingsSchema = z
   .object({

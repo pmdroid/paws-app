@@ -1,3 +1,4 @@
+import { SUPPORTED_AGENTS } from "../core";
 import { bindingReadinessSteps } from "./account-health";
 import { isWorkspaceAdmin } from "../workspace";
 import {
@@ -73,6 +74,8 @@ export function* eligibleRunnersSteps(q: Q, input: EligibleRunnersInput): Steps<
       ...(readyWhenResumed ? { readyWhenResumed: true } : {}),
     });
     function* reasonSteps(): Steps<EligibleRunnerReason> {
+      if (input.agent && !SUPPORTED_AGENTS.some((agent) => agent === input.agent))
+        return "agent-not-signed-in";
       if (revokedAt !== null || status === "revoked") return "revoked";
       if (yield* runnerIsVmHostSteps(q, runner.id)) return "vm-host";
       const own = input.ownerUserId !== null && runner.ownerId === input.ownerUserId;

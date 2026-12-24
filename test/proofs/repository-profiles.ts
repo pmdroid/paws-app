@@ -35,7 +35,7 @@ export default {
   readRepositoryConfig: async () => {
     reads++;
     const model = commit === initial ? "gpt-6.2-sol" : "missing";
-    const reviewer = commit === initial ? "claude" : "grok";
+    const reviewer = commit === initial ? "claude" : "opencode";
     return {
       ...parseRepositoryConfig(`version: 1
 agents:
@@ -47,7 +47,7 @@ agents:
   },
   repositoryProfile: (_q, _itemId, _role, profile) =>
     syncSteps(() => {
-      if (profile.agent === "grok" && !reviewerAvailable) return "no usable agent account";
+      if (profile.agent === "opencode" && !reviewerAvailable) return "no usable agent account";
       if (profile.model === "missing")
         return "the model is missing from eligible runners' probed catalogs";
       return profile;
@@ -133,11 +133,11 @@ agents:
     );
     await writeAgentSettings(process.env.PAWS_HOME!, {
       defaults: {
-        implementer: { agent: "grok", model: null },
+        implementer: { agent: "opencode", model: null },
         reviewer: { agent: "codex", model: null },
       },
     });
-    availableAgent = "grok";
+    availableAgent = "opencode";
     reviewerAvailable = true;
     await proof.waitFor("replacement retry picks up Settings", () => turns >= 4);
     const retried = await snapshot(ACME_B.issueId);
@@ -147,7 +147,7 @@ agents:
         retried?.mainCommit === updated &&
         Bun.deepEquals(retried?.sources, { implementer: "workspace", reviewer: "repository" }) &&
         proof.launches.some(
-          ({ purpose, profile }) => purpose === "implement" && profile?.agent === "grok",
+          ({ purpose, profile }) => purpose === "implement" && profile?.agent === "opencode",
         ),
       retried,
     );

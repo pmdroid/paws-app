@@ -1,3 +1,4 @@
+import { IMPLEMENTERS } from "../config";
 import { mergeAcceptedWorkSteps } from "./accepted-work";
 import { SLOW_CI_REASON } from "./merge-jobs";
 import { askSteps, restartSteps } from "./operations";
@@ -599,6 +600,21 @@ export function questionEffects(
         )
           yield* saveCheckpointSteps(q, item.id, { ...item.checkpoint, restartFrom: { tip } });
         yield* outOfMemory(q, question, "the branch no longer held the saved work");
+        return;
+      }
+      if (question.reason === "retired_agent") {
+        const answer = question.answer?.trim().toLowerCase();
+        const agent = IMPLEMENTERS.find((name) => name === answer);
+        if (agent) yield* resume(q, question, [], "", true, agent);
+        else if (answer === "stop") yield* outOfMemory(q, question, "Grok is no longer supported");
+        else
+          yield* askSteps(
+            q,
+            { itemId: question.itemId, runId: question.runId, sessionId: question.sessionId },
+            "runner-wait",
+            question.body,
+            { options: question.options, reason: question.reason, now: input.now },
+          );
         return;
       }
       if (question.reason === RECOVERY_BUDGET_REASON) {

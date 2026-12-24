@@ -1,3 +1,4 @@
+import { SUPPORTED_AGENTS } from "../core";
 import { jsonResponse, readBoundedJson } from "../webhook-body";
 import {
   emitJobReady,
@@ -62,7 +63,7 @@ const SIGN_IN_INTERVAL_MS = 5 * 60_000;
 const PASSED_CHECK_INTERVAL_MS = 30 * 60_000;
 const RECENT_USE_MS = 24 * 60 * 60_000;
 const RECENTLY_SEEN_MS = 60_000;
-const runnerAgents = ["claude", "codex", "grok", "opencode"] as const;
+const runnerAgents: readonly string[] = SUPPORTED_AGENTS;
 
 class NoSignedInAccountError extends Error {
   override readonly name = "NoSignedInAccountError";
@@ -167,6 +168,7 @@ export function createRunnerHealth(options: { store: Db; work: RunnerWork; now?:
     agent: string,
     enabled: boolean,
   ) {
+    if (!runnerAgents.includes(agent)) return null;
     const ranked: { accountId: string; bindingId: string; enabled: number; checkedAt: number }[] =
       [];
     for (const row of yield* runnerNamedBindingsSteps(q, runner.id, runner.workspaceId))
@@ -264,7 +266,7 @@ export function createRunnerHealth(options: { store: Db; work: RunnerWork; now?:
               ]),
             );
             let pending = yield* pendingHealthChecksSteps(q, runner.id, at);
-            for (const agent of runnerAgents) {
+            for (const agent of SUPPORTED_AGENTS) {
               if (pending >= 4) return;
               if (!checkDue(last(agent), states.get(agent), at)) continue;
               if (yield* queueCheckSteps(q, runner, agent, at)) pending += 1;

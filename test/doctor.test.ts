@@ -439,7 +439,7 @@ test("doctor names the chosen repositories and fails when none is chosen", () =>
   });
 });
 
-test("doctor is green with no Claude adapter when the implementer is Grok", () => {
+test("doctor is green with no Claude adapter when the implementer is OpenCode", () => {
   const ready = probe(true);
   const checks = doctorChecks(
     {
@@ -449,7 +449,11 @@ test("doctor is green with no Claude adapter when the implementer is Grok", () =
         claudeAdapter: { ok: false, detail: "claude-agent-acp is not installed" },
       },
     },
-    { config: emptyConfigFile(loadDeploymentDefaults({ PAWS_DEFAULT_IMPLEMENTER_AGENT: "grok" })) },
+    {
+      config: emptyConfigFile(
+        loadDeploymentDefaults({ PAWS_DEFAULT_IMPLEMENTER_AGENT: "opencode" }),
+      ),
+    },
   );
   expect(checks.every((item) => item.ok)).toBe(true);
   const text = formatDoctor(checks);
@@ -471,7 +475,7 @@ test("doctor requires providers used by either default role", () => {
   config.agentSettings = {
     defaults: {
       implementer: { agent: "codex", model: null },
-      reviewer: { agent: "grok", model: null },
+      reviewer: { agent: "opencode", model: null },
     },
   };
   const missingAdapter = doctorChecks(ready, { config });
@@ -481,7 +485,7 @@ test("doctor requires providers used by either default role", () => {
 test("doctor uses role profiles carried by the real probe", () => {
   const ready = probe(true);
   ready.facts.agentProfiles = [
-    { implementer: { agent: "grok", model: null }, reviewer: { agent: "claude", model: null } },
+    { implementer: { agent: "opencode", model: null }, reviewer: { agent: "claude", model: null } },
   ];
   ready.facts.codexAdapter = { ok: false, detail: "unused" };
   const checks = doctorChecks(ready);

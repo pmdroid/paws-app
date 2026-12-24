@@ -130,14 +130,21 @@ describePglite((connect) => {
             "Codex signs in in the browser. Choose Sign in in Settings › Agent accounts and enter the code shown there.",
         },
       });
-      const grok = (await send("POST", "", { agent: "grok", label: "Grok" })).body;
-      expect(await send("POST", `/${grok.id}/sign-in`)).toEqual({
-        status: 400,
-        body: {
-          error:
-            "Grok signs in in the browser. Choose Sign in in Settings › Agent accounts and enter the code shown there.",
-        },
-      });
+      expect((await send("POST", "", { agent: "grok", label: "Grok" })).status).toBe(400);
+      const legacy = await db.transaction((q) =>
+        createAgentAccountSteps(q, {
+          workspaceId: "acme",
+          ownerUserId: "ada",
+          agent: "grok",
+          label: "Old",
+          now: NOW,
+        }),
+      );
+      expect((await send("GET", "")).body.accounts).toContainEqual(
+        expect.objectContaining({ agent: "grok", id: legacy.id }),
+      );
+      expect((await send("POST", `/${legacy.id}/device`)).status).toBe(404);
+      expect((await send("DELETE", `/${legacy.id}`)).status).toBe(200);
       const opencode = (await send("POST", "", { agent: "opencode", label: "OpenCode" })).body;
       expect(await send("POST", `/${opencode.id}/sign-in`)).toEqual({
         status: 400,
@@ -288,6 +295,9 @@ describePglite((connect) => {
       expect(
         ((await send("GET", "")).body.accounts as Record<string, unknown>[])[0]?.credential,
       ).toBeNull();
+      expect((await send("PUT", `/${id}/api-key`, { key: "sk-good" })).status).toBe(200);
+      expect((await send("DELETE", `/${id}`)).status).toBe(200);
+      expect((await db.run((q) => readAgentCredentialSteps(q, secretsDir, id)))?.blob).toBeNull();
     } finally {
       rmSync(secretsDir, { recursive: true, force: true });
       await handle.close();

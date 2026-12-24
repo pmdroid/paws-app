@@ -1,3 +1,4 @@
+import { SUPPORTED_AGENTS } from "../core";
 import { loadDeploymentDefaults, type DeploymentDefaults } from "./env";
 import { parseBriefTemplates } from "./brief";
 import { parseAgentSettingsSection, type AgentSettings } from "./agents";
@@ -34,15 +35,15 @@ import { assignIssueVmKey, type StoredIssueVmSettings } from "./issue-vm";
 import { parseProjectSkills, type ProjectSkills } from "./skills";
 import { upgradeStoredSettings } from "./retired-settings";
 
-export const IMPLEMENTERS = ["claude", "grok", "codex", "opencode"] as const;
+export const IMPLEMENTERS = SUPPORTED_AGENTS;
 
-export type ImplementerName = (typeof IMPLEMENTERS)[number];
+export type ImplementerName = (typeof IMPLEMENTERS)[number] | "grok";
 
 export type AgentsConfig = {
   implementer: ImplementerName;
 };
 
-export function isImplementer(value: string): value is ImplementerName {
+export function isImplementer(value: string): value is (typeof IMPLEMENTERS)[number] {
   return (IMPLEMENTERS as readonly string[]).includes(value);
 }
 

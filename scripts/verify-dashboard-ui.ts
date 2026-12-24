@@ -364,7 +364,7 @@ async function verifyAgentUpdates() {
       ...initial,
       daily: false,
       hourUtc: 17,
-      agents: { claude: true, codex: true, grok: true, opencode: true },
+      agents: { claude: true, codex: true, opencode: true },
     });
     await admin.reload();
     await versions.click();
@@ -2464,7 +2464,7 @@ async function verifyDashboard() {
               id: "agent-summary-runner",
               name: "build-box",
               ownerUserId: "member",
-              codingAgents: ["claude", "codex", "grok"].map((agent) => ({
+              codingAgents: ["claude", "codex", "opencode"].map((agent) => ({
                 agent,
                 current: "1",
               })),
@@ -2481,7 +2481,7 @@ async function verifyDashboard() {
             { agent: "claude", credential: {}, extraUsage: false, usage: null },
             { agent: "codex", credential: null, extraUsage: false, usage: null },
             {
-              agent: "grok",
+              agent: "opencode",
               credential: {},
               usage: {
                 limits: [{ window: "5h", usedPercent: 100, resetsAt: Date.now() + 3_600_000 }],
@@ -2497,7 +2497,7 @@ async function verifyDashboard() {
     ] as const)
       await visit(page, width, name, path, heading);
     const summary = page.getByRole("link", {
-      name: /Claude signed in.*Codex needs sign-in.*Grok quota cooldown until/,
+      name: /Claude signed in.*Codex needs sign-in.*OpenCode quota cooldown until/,
     });
     await summary.scrollIntoViewIfNeeded();
     await page.screenshot({ path: join(out, `runner-agents-${width}.png`), fullPage: true });
@@ -2513,7 +2513,7 @@ async function verifyDashboard() {
       route.fulfill({
         json: {
           skills: [],
-          agents: ["claude", "codex", "grok"],
+          agents: ["claude", "codex"],
           limitBytes: 20000000,
           projectRoots: { projects: { "acme/app": { root: "/srv/app/skills" } } },
         },
@@ -2561,7 +2561,7 @@ async function verifyDashboard() {
       route.fulfill({
         json: {
           skills: [],
-          agents: ["claude", "codex", "grok"],
+          agents: ["claude", "codex"],
           limitBytes: 20000000,
           projectRoots,
           notice: "Saved project skill roots.",
@@ -2729,7 +2729,6 @@ async function verifyDashboard() {
       await reader.unroute("**/api/runners/agent-accounts");
     }
     for (const [agent, provider, link] of [
-      ["grok", "xAI", "https://accounts.x.ai/device"],
       ["opencode", "OpenCode Console", "https://opencode.ai/auth/device"],
     ] as const) {
       await admin.route("**/api/runners/agent-accounts", (route) =>

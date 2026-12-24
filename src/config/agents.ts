@@ -1,3 +1,4 @@
+import { SUPPORTED_AGENTS } from "../core";
 import { z } from "zod";
 import { saveSettingsSections, type ImplementerName, type PawsConfigFile } from "./file";
 import type { EnvSource } from "./env";
@@ -19,6 +20,7 @@ export type AgentPreset = { implementer: AgentProfile; reviewer: AgentProfile };
 export type AgentSettings = {
   defaults: AgentProfiles;
   presets?: Record<string, AgentPreset>;
+  retiredAgent?: boolean;
 };
 
 const modelSchema = z
@@ -32,7 +34,7 @@ const modelSchema = z
       [...value].every((char) => char.charCodeAt(0) > 31 && char.charCodeAt(0) !== 127),
   );
 export const profileSchema = z.strictObject({
-  agent: z.enum(["claude", "grok", "codex", "opencode"]),
+  agent: z.enum(SUPPORTED_AGENTS),
   model: modelSchema.nullable(),
   effort: z
     .string()
@@ -45,7 +47,6 @@ export const profileSchema = z.strictObject({
 export const BUNDLED_AGENT_EFFORTS = {
   claude: ["low", "medium", "high", "xhigh", "max"],
   codex: ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"],
-  grok: ["low", "medium", "high", "xhigh"],
 };
 
 export function readDefaultProfiles(env: EnvSource): AgentProfiles {
@@ -54,6 +55,7 @@ export function readDefaultProfiles(env: EnvSource): AgentProfiles {
   function read(role: keyof AgentProfiles, fallback?: ImplementerName): AgentProfile | undefined {
     const variables = ENV_SETTINGS[role];
     const agent = envSetting(env, role, "agent");
+    if (agent === "grok") return fallback ? { agent: fallback, model: null } : undefined;
     const model = envSetting(env, role, "model");
     const effort = envSetting(env, role, "effort");
     if (agent === undefined) {
@@ -85,6 +87,12 @@ export function readDefaultProfiles(env: EnvSource): AgentProfiles {
     implementer: read("implementer", "claude"),
     reviewer: read("reviewer", "codex"),
   };
+  if (profiles.implementer.agent === profiles.reviewer.agent) {
+    if (envSetting(env, "reviewer", "agent") === "grok")
+      profiles.reviewer = { agent: "claude", model: null };
+    else if (envSetting(env, "implementer", "agent") === "grok")
+      profiles.implementer = { agent: "codex", model: null };
+  }
   try {
     validateIndependence(profiles);
   } catch (error) {
@@ -98,9 +106,14 @@ export function readDefaultProfiles(env: EnvSource): AgentProfiles {
   const agent = reviewerFallback?.agent;
   if (agent && agent !== "claude" && agent !== "codex")
     throw new Error(`${ENV_SETTINGS.reviewerFallback.agent} must be claude or codex`);
-  if (agent === profiles.reviewer.agent)
+  if (agent === profiles.reviewer.agent && envSetting(env, "reviewer", "agent") !== "grok")
     throw new Error(`${ENV_SETTINGS.reviewerFallback.agent} must differ from the reviewer`);
-  return { ...profiles, ...(reviewerFallback && { reviewerFallback }), ...(helper && { helper }) };
+  return {
+    ...profiles,
+    ...(reviewerFallback &&
+      reviewerFallback.agent !== profiles.reviewer.agent && { reviewerFallback }),
+    ...(helper && { helper }),
+  };
 }
 
 export const repositoryAgentProfileSchema = profileSchema.extend({
@@ -166,7 +179,6 @@ export function parseAgentSettings(value: unknown): AgentSettings {
 const REVIEW_PATHS: Partial<Record<ImplementerName, "review command" | "ACP reviewer">> = {
   claude: "review command",
   codex: "review command",
-  grok: "ACP reviewer",
   opencode: "ACP reviewer",
 };
 
@@ -204,25 +216,36 @@ export function parseAgentSettingsSection(
   // The retired `allowed` list and `failover_context` choice still load and are ignored; the
   // startup settings upgrade drops them.
   const agents = section as
-    | { presets?: Record<string, Partial<Record<keyof AgentPreset, object>>> }
+    | {
+        implementer?: unknown;
+        defaults?: Record<string, Partial<AgentProfile>>;
+        presets?: Record<string, Partial<AgentPreset>>;
+      }
     | undefined;
-  if (agents?.presets === undefined) return null;
-  return parseAgentSettings({
-    defaults: profiles,
-    ...(agents?.presets === undefined
-      ? {}
-      : {
-          presets: Object.fromEntries(
-            Object.entries(agents.presets).map(([name, preset]) => [
-              name,
-              {
-                implementer: { model: null, ...withoutFast(preset.implementer ?? {}) },
-                reviewer: { model: null, ...withoutFast(preset.reviewer ?? {}) },
-              },
-            ]),
-          ),
-        }),
-  });
+  let retiredAgent =
+    agents?.implementer === "grok" ||
+    Object.values(agents?.defaults ?? {}).some((profile) => profile?.agent === "grok");
+  if (!agents?.presets) return retiredAgent ? { defaults: profiles, retiredAgent } : null;
+  const presets = Object.fromEntries(
+    Object.entries(agents.presets).map(([name, preset]) => {
+      const role = (key: keyof AgentPreset): Partial<AgentProfile> => {
+        const saved = preset[key];
+        if (saved?.agent !== "grok") return { model: null, ...withoutFast(saved ?? {}) };
+        retiredAgent = true;
+        return profiles[key];
+      };
+      const implementer = role("implementer"),
+        reviewer = role("reviewer");
+      if (
+        (preset.implementer?.agent === "grok" || preset.reviewer?.agent === "grok") &&
+        implementer.agent === reviewer.agent
+      )
+        return [name, { implementer: profiles.implementer, reviewer: profiles.reviewer }];
+      return [name, { implementer, reviewer }];
+    }),
+  );
+  const result = parseAgentSettings({ defaults: profiles, presets });
+  return retiredAgent ? { ...result, retiredAgent } : result;
 }
 
 export function ignoredAgentDefaults(section: unknown): string | undefined {
@@ -248,6 +271,9 @@ export function agentsSection(current: unknown, input: AgentSettings): Record<st
     ...rest
   } = (typeof current === "object" && current !== null ? current : {}) as Record<string, unknown>;
   const legacyDefaults = { ...(previousDefaults as Record<string, unknown> | undefined) };
+  if (rest.implementer === "grok") delete rest.implementer;
+  for (const [key, profile] of Object.entries(legacyDefaults))
+    if ((profile as Partial<AgentProfile> | null)?.agent === "grok") delete legacyDefaults[key];
   delete legacyDefaults.reviewer_fallback;
   delete legacyDefaults.helper;
   return {

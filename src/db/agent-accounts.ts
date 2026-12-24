@@ -1,3 +1,4 @@
+import { signOutAgentAccountSteps } from "./agent-account-overview";
 import {
   agentCredentialCiphertextSteps,
   agentCredentialSecretJoin,
@@ -15,6 +16,7 @@ import {
   eq,
   exists,
   gt,
+  inArray,
   isNotNull,
   isNull,
   max,
@@ -36,7 +38,7 @@ import { type Q, type Db, type Steps } from "./db";
 import { jsonText } from "./json-text";
 import { TEARDOWN_UNRESOLVED } from "./runner-capacity";
 import { runnerLeaseCutoff } from "./runner-lease";
-import { ulid } from "../core";
+import { SUPPORTED_AGENTS, ulid } from "../core";
 
 export type AgentAccount = {
   id: string;
@@ -472,6 +474,7 @@ export function* removeAgentAccountSteps(
 ) {
   const { agentAccount, agentAccountBinding } = q.t;
   const row = yield* liveAccountSteps(q, input.workspaceId, input.accountId);
+  yield* signOutAgentAccountSteps(q, input);
   yield* q.exec(
     q.orm
       .update(agentAccount)
@@ -613,6 +616,7 @@ export function signedInAgentAccounts(
       and(
         eq(a.workspaceId, workspaceId),
         eq(a.ownerUserId, ownerUserId),
+        inArray(a.agent, [...SUPPORTED_AGENTS]),
         agent === undefined ? undefined : eq(a.agent, agent),
         eq(a.enabled, 1),
         isNull(a.removedAt),

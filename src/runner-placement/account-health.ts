@@ -1,3 +1,4 @@
+import { SUPPORTED_AGENTS } from "../core";
 import {
   accountAttemptsInFlightSteps,
   accountSlotsInUseSteps,
@@ -131,7 +132,8 @@ export function* bindingReadinessSteps(
   if (binding.revokedAt !== null || binding.status === "revoked") return unavailable("revoked");
   if (binding.bindingRemoved !== null || binding.accountRemoved !== null)
     return unavailable("removed");
-  if (binding.enabled !== 1) return unavailable("disabled");
+  if (!SUPPORTED_AGENTS.some((agent) => agent === binding.agent) || binding.enabled !== 1)
+    return unavailable("disabled");
   if ((binding.lastSeenAt ?? 0) <= input.now - RUNNER_ONLINE_MS) return unavailable("offline");
   if (CENTRAL_CREDENTIAL_AGENTS.includes(binding.agent) && !binding.credential)
     return unavailable("auth-required");

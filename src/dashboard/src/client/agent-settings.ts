@@ -1,3 +1,4 @@
+import { SUPPORTED_AGENTS } from "../../../core";
 import { journalCaught } from "../journal";
 import { renderMarkup } from "./theme";
 import type {
@@ -130,7 +131,8 @@ export function renderAgentSettings(view: SettingsView): string {
   const rows = presetRows(view);
   return `${view.catalogError ? loadFailed("model choices", 'data-settings="models"', "") : ""}<form id="agent-settings-form">
     <fieldset class="settings-agents" ${view.busy ? "disabled" : ""}>
-      ${settingsSection("Global defaults")}${(Object.keys(DEFAULTS) as DefaultRole[]).map((role) => defaultRow(view, role)).join("")}
+      ${view.data?.retiredAgent ? '<p class="ds-hint">Grok is no longer supported. Paws uses defaults for affected settings. Save to clear this notice.</p>' : ""}
+    ${settingsSection("Global defaults")}${(Object.keys(DEFAULTS) as DefaultRole[]).map((role) => defaultRow(view, role)).join("")}
       ${settingsSection("Routing presets")}${settingsRow(
         {
           label: "Presets",
@@ -275,14 +277,10 @@ function profileFields(
     const hint = field === "model" && longContext ? ` aria-describedby="${key}-model-hint"` : "";
     return `<select id="${key}-${field}" name="${key}-${field}"${hint} ${options == null ? "disabled" : ""}><option value="" ${value ? "" : "selected"}>Agent default</option>${available.map((option) => `<option value="${esc(option.id)}" ${option.id === value ? "selected" : ""}>${esc(option.name)}</option>`).join("")}</select>`;
   };
-  return `<label for="${key}-agent">Agent</label><select id="${key}-agent" name="${key}-agent">${Object.entries(
-    AGENTS,
-  )
-    .map(
-      ([id, name]) =>
-        `<option value="${id}" ${id === profile.agent ? "selected" : ""}>${name}</option>`,
-    )
-    .join("")}</select>
+  return `<label for="${key}-agent">Agent</label><select id="${key}-agent" name="${key}-agent">${SUPPORTED_AGENTS.map(
+    (id) =>
+      `<option value="${id}" ${id === profile.agent ? "selected" : ""}>${AGENTS[id]}</option>`,
+  ).join("")}</select>
     <label for="${key}-model">Model</label>${choices("model", profile.model, catalog?.models)}${longContext ? `<small class="ds-hint" id="${key}-model-hint">1M context uses more of your Claude usage.</small>` : ""}
     <label for="${key}-effort">Effort</label>${choices("effort", profile.effort, efforts)}${catalog && efforts == null ? '<small class="ds-hint" role="status">Loading effort choices…</small>' : ""}`;
 }

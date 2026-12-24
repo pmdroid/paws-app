@@ -12,7 +12,7 @@ const window = z.object({
 });
 const rate = z.object({ primary_window: window.nullish(), secondary_window: window.nullish() });
 export function createUsageReader(
-  origins: { codex: string; claude: string; grok?: string; opencode?: string } = {
+  origins: { codex: string; claude: string; opencode?: string } = {
     codex: "https://chatgpt.com/backend-api",
     claude: "https://api.anthropic.com",
   },
@@ -27,7 +27,7 @@ export function createUsageReader(
       if (!found) throw new Error("Usage credential unavailable");
       return JSON.parse(Buffer.from(found.data, "base64").toString()) as unknown;
     };
-    if (agent === "grok") return grokLimits(origins.grok, decoded(".grok/auth.json"), now);
+    if (agent === "grok") return [];
     if (agent === "opencode")
       return opencodeLimits(origins.opencode, decoded(".paws/opencode-credential.json"), now);
     const file =
@@ -189,7 +189,6 @@ async function setupTokenLimits(origin: string, token: string): Promise<AgentLim
   return limits;
 }
 
-const GROK_SCOPE = "https://auth.x.ai::b1a00492-073a-47ea-816f-4c329264a828";
 const resetTime = z
   .union([z.string(), z.number().finite()])
   .nullish()
@@ -210,39 +209,6 @@ async function getJson(url: URL, headers: Record<string, string>, absent?: numbe
   if (response.status === absent) return undefined;
   if (!response.ok) throw unavailable(response.status);
   return (await response.json()) as unknown;
-}
-
-async function grokLimits(
-  origin = "https://cli-chat-proxy.grok.com",
-  value: unknown,
-  now: () => number,
-): Promise<AgentLimit[]> {
-  const auth = z
-    .object({ key: z.string().min(1), user_id: z.string().min(1), expires_at: resetTime })
-    .parse(z.record(z.string(), z.unknown()).parse(value)[GROK_SCOPE]);
-  if (auth.expires_at !== null && auth.expires_at <= now()) throw new UsageCredentialExpired();
-  const url = new URL("v1/billing", origin + "/");
-  url.searchParams.set("format", "credits");
-  const body = await getJson(url, {
-    Authorization: `Bearer ${auth.key}`,
-    "X-XAI-Token-Auth": "xai-grok-cli",
-    "x-userid": auth.user_id,
-    "x-grok-client-version": "paws",
-  });
-  const config = z
-    .object({
-      credit_usage_percent: z.number().finite(),
-      current_period: z.object({ period_type: z.string().nullish(), end: resetTime }).nullish(),
-    })
-    .parse(z.object({ config: z.unknown() }).parse(body).config);
-  return [
-    {
-      window:
-        config.current_period?.period_type === "USAGE_PERIOD_TYPE_WEEKLY" ? "Weekly" : "Monthly",
-      usedPercent: config.credit_usage_percent,
-      resetsAt: config.current_period?.end ?? null,
-    },
-  ];
 }
 
 const goWindow = z.object({

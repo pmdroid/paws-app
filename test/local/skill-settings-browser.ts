@@ -79,7 +79,6 @@ try {
   await page.getByText("review-paws").first().waitFor();
   await page.locator("#skill-add > summary").click();
   await page.locator("#skill-source").fill("impeccable@2.4.1");
-  await page.getByLabel("Grok").uncheck();
   await page.getByRole("button", { name: "Add skill" }).click();
   await page.getByText("Added impeccable 2.4.1.").waitFor();
   const section = page.locator("#skill-settings");

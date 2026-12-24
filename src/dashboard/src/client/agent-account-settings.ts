@@ -1,3 +1,4 @@
+import { SUPPORTED_AGENTS } from "../../../core";
 import type { AgentAccountUsage } from "../contract";
 import { journalCaught } from "../journal";
 import { openAgentDeviceDialog } from "./agent-device-dialog";
@@ -15,11 +16,10 @@ import {
 
 const AGENTS = { claude: "Claude", codex: "Codex", grok: "Grok", opencode: "OpenCode" } as const;
 type Agent = keyof typeof AGENTS;
-const PROVIDERS = { codex: "Codex", grok: "xAI", opencode: "OpenCode Console" } as const;
+const PROVIDERS = { codex: "Codex", opencode: "OpenCode Console" } as const;
 const KEY_PROVIDERS = {
   claude: "Anthropic",
   codex: "OpenAI",
-  grok: "xAI",
   opencode: "OpenRouter",
 } as const;
 
@@ -183,7 +183,7 @@ function apiKeyRow(account: CentralAccount, busy: string): string {
       {
         id: esc(id),
         name: "key",
-        placeholder: `${KEY_PROVIDERS[account.agent]} API key`,
+        placeholder: `${KEY_PROVIDERS[account.agent as keyof typeof KEY_PROVIDERS]} API key`,
         save: "Save key",
         first: true,
       },
@@ -327,6 +327,16 @@ function accountRow(account: CentralAccount, index: number, count: number, view:
     view.rowError?.id === account.id
       ? `<p class="acct-message acct-error" role="alert" data-account-error>${esc(view.rowError.message)}</p>`
       : "";
+  if (account.agent === "grok") {
+    const remove = view.canManage
+      ? `<button class="btn compact danger" type="button" data-account-action="remove"${busy}>Remove</button>`
+      : "";
+    const row = gridRow(
+      { className: "acct-row", id: `account-row-${account.id}`, tabIndex: -1 },
+      `<strong>${label}</strong><span class="acct-detail">Grok is no longer supported</span><span></span><div class="acct-manage">${remove}</div>`,
+    );
+    return `<li class="acct-item" data-account-id="${esc(account.id)}">${row}${error}${view.canManage && view.removing === account.id ? confirmation(account, view, busy) : ""}</li>`;
+  }
   const expiry =
     account.health === "expiring" && account.credential?.expiresAt
       ? `<p class="ds-hint">Token valid until ${new Date(account.credential.expiresAt).toLocaleDateString()}</p>`
@@ -379,9 +389,9 @@ export function renderAgentAccountSettings(view: AccountsView): string {
     })
     .join("");
   const existing = new Set(view.accounts.map(({ agent }) => agent));
-  const options = Object.entries(AGENTS)
-    .filter(([id]) => !existing.has(id as Agent))
-    .map(([id, name]) => `<option value="${id}">${name}</option>`);
+  const options = SUPPORTED_AGENTS.filter((id) => !existing.has(id)).map(
+    (id) => `<option value="${id}">${AGENTS[id]}</option>`,
+  );
   const add =
     view.canManage && options.length
       ? `<details id="agent-account-add" class="acct-add"${view.accounts.length ? "" : " open"}><summary class="btn compact">Add account</summary><form data-account-add class="acct-add-form ds-controls"><label class="field"><span>Agent</span><select name="agent">${options.join("")}</select></label><label class="field"><span>Sign in with</span><select name="auth"><option value="subscription" selected>Subscription</option><option value="api_key">API key</option></select></label><label class="field"><span>Account name</span><input name="label" required maxlength="80" autocomplete="off" placeholder="Work"></label><div class="acct-buttons"><button class="btn compact primary" type="submit"${view.busy ? " disabled" : ""}>Add account</button><button class="btn compact" type="button" data-account-add-cancel>Cancel</button></div></form></details>`
@@ -501,7 +511,7 @@ export function createAgentAccountSettings(): {
   };
   const signIn = async (id: string) => {
     const account = view.accounts?.find((entry) => entry.id === id);
-    if (!account || account.agent === "claude") return;
+    if (!account || account.agent === "claude" || account.agent === "grok") return;
     openAgentDeviceDialog(
       AGENTS[account.agent],
       PROVIDERS[account.agent],
