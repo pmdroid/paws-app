@@ -3,6 +3,7 @@ import { eq, ne, sql } from "drizzle-orm";
 import { tickWithRestartsPg as tickWithRestarts } from "./e2e-harness";
 import { workspaceAdmission } from "./fake-workspace";
 import { tempStore } from "./pglite";
+import { waitFor } from "./wait-for";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -291,13 +292,8 @@ function running(pid: number): boolean {
   }
 }
 
-async function until(condition: () => boolean | Promise<boolean>): Promise<void> {
-  for (let attempt = 0; attempt < 300; attempt++) {
-    if (await condition()) return;
-    await Bun.sleep(10);
-  }
-  throw new Error("Fixture condition did not arrive");
-}
+const until = (condition: () => boolean | Promise<boolean>) =>
+  waitFor(condition, { timeoutMs: 12_000 });
 
 for (const phase of ["implement", "review"] as const) {
   test(`ordinary update interrupts ${phase}, joins cleanup and resumes full context after restart`, async () => {
