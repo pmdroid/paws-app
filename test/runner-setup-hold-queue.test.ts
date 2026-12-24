@@ -76,7 +76,7 @@ async function workspace(db: Db, role: "admin" | "member" = "member") {
     });
     await seedCredential(db, id, agent, START);
   }
-  await addRunner(db, "theirs", users.other!, START, 1);
+  await addRunner(db, "theirs", users.other!, START, 1, "none");
   const item = await insertQueuedItem(db, { id: "mine", now: START, sessionKey: "session" });
   await seed(db, (q) =>
     q.orm
@@ -103,7 +103,14 @@ async function workspace(db: Db, role: "admin" | "member" = "member") {
   return users;
 }
 
-async function addRunner(db: Db, id: string, ownerId: string, seenAt: number, ready: number) {
+async function addRunner(
+  db: Db,
+  id: string,
+  ownerId: string,
+  seenAt: number,
+  ready: number,
+  isolation: "issue_vm" | "none" = "issue_vm",
+) {
   await seed(
     db,
     (q) =>
@@ -113,6 +120,7 @@ async function addRunner(db: Db, id: string, ownerId: string, seenAt: number, re
         ownerUserId: ownerId,
         name: id,
         status: "active",
+        isolation,
         createdAt: 0,
         lastSeenAt: seenAt,
       }),
@@ -185,7 +193,7 @@ async function itemJobs(db: Db, itemId: string): Promise<number> {
   ).length;
 }
 
-test("a delegator without a runner, beside another member's free runner, is held with one thought for a day", async () => {
+test("a delegator without a VM, beside another member's free personal runner, is held with one thought for a day", async () => {
   const { db, close } = await tempStore();
   const clock = new FakeClock(START);
   const jobs = new JobLoop(db, clock);
@@ -229,15 +237,15 @@ test("a delegator whose own runner needs its agent signed in hears the runner an
   const paws = orchestrator(db, clock);
   try {
     const users = await workspace(db);
-    await addRunner(db, "member-vm", users.me!, START, 0);
+    await addRunner(db, "own-vm", users.me!, START, 0);
     await paws.reconcileExecution();
     expect(await getRunnerSetupHold(db, "mine")).toMatchObject({
       reason: "agent-not-signed-in",
-      runnerId: "member-vm",
+      runnerId: "own-vm",
     });
     expect(await thoughts(db)).toHaveLength(1);
     expect((await thoughts(db))[0]).toMatch(
-      /^Your runner member-vm needs a healthy bound (Claude|Codex) account\. Add or bind an account in Settings › Agent accounts; I'll start right after\.$/,
+      /^Your runner own-vm needs a healthy bound (Claude|Codex) account\. Add or bind an account in Settings › Agent accounts; I'll start right after\.$/,
     );
   } finally {
     await paws.shutdown();
@@ -358,42 +366,12 @@ const TRIGGERS: {
   runner: string;
 }[] = [
   {
-    name: "a runner they own enrolls",
+    name: "their issue VM runner enrolls",
     async prepare() {},
     async fire(db, users, now) {
       await addRunner(db, "own", users.me!, now, 1);
     },
     runner: "own",
-  },
-  {
-    name: "their member VM reaches ready",
-    async prepare(db, users, now) {
-      await addRunner(db, "vm", users.me!, now, 0);
-      await seed(db, (q) =>
-        q.orm.insert(q.t.memberVm).values({
-          id: "vm",
-          workspaceId: "ws",
-          userId: users.me!,
-          vmName: "paws-me",
-          step: "health",
-          runnerId: "vm",
-          stepStartedAt: now,
-          createdAt: now,
-          updatedAt: now,
-        }),
-      );
-    },
-    async fire(db, _users, now) {
-      await signIn(db, "vm");
-      await forgetChecks(db);
-      await seed(db, (q) =>
-        q.orm
-          .update(q.t.memberVm)
-          .set({ step: "ready", updatedAt: now })
-          .where(eq(q.t.memberVm.id, "vm")),
-      );
-    },
-    runner: "vm",
   },
   {
     name: "their runner heartbeats back online",
@@ -493,12 +471,27 @@ test("a runner that becomes usable for another member leaves this member's hold 
   const fixture = await held(async () => {});
   try {
     const { db, users, clock } = fixture;
-    await addRunner(db, "third", users.other!, clock.now(), 1);
+    await addRunner(db, "third", users.other!, clock.now(), 1, "none");
     await seen(db, clock.now() + 120_000, "theirs");
     await enqueueRunnerSetupCheck(db, users.me!, clock.now());
     expect(await checkJobs(db)).toEqual([users.me!]);
     await fixture.runChecks();
     expect(await getRunnerSetupHold(db, "mine")).not.toBeNull();
+    expect(await thoughts(db)).toEqual([HOLD_LINE]);
+    expect(await itemJobs(db, "mine")).toBe(0);
+  } finally {
+    await fixture.close();
+  }
+});
+
+test("the member's own personal runner leaves the item held for an issue VM", async () => {
+  const fixture = await held(async () => {});
+  try {
+    const { db, users, clock } = fixture;
+    await addRunner(db, "own", users.me!, clock.now(), 1, "none");
+    await enqueueRunnerSetupCheck(db, users.me!, clock.now());
+    expect(await fixture.runChecks()).toBe(1);
+    expect(await getRunnerSetupHold(db, "mine")).toMatchObject({ reason: "no-runner" });
     expect(await thoughts(db)).toEqual([HOLD_LINE]);
     expect(await itemJobs(db, "mine")).toBe(0);
   } finally {

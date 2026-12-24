@@ -276,7 +276,7 @@ const rows = async (db: Db, query: SQL) => {
 async function addRunner(db: Db, id: string, ownerId: string, now: number) {
   await rows(
     db,
-    sql`INSERT INTO runner(id,workspace_id,owner_user_id,name,status,created_at,last_seen_at) VALUES(${id},'workspace',${ownerId},${id},'active',${now},${now})`,
+    sql`INSERT INTO runner(id,workspace_id,owner_user_id,name,status,isolation,created_at,last_seen_at) VALUES(${id},'workspace',${ownerId},${id},'active','issue_vm',${now},${now})`,
   );
   await rows(db, sql`INSERT INTO runner_capacity(runner_id,capacity) VALUES(${id},1)`);
   for (const agent of ["claude", "codex"])
