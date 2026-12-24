@@ -180,12 +180,15 @@ async function fixture(
           withoutJournalTime(JSON.parse(line)) as {
             type: string;
             restored?: boolean;
+            notice?: boolean;
+            text?: string;
             reason?: string;
           },
       );
     return {
       result,
       trace,
+      events,
       restores: events.filter((event) => event.type === "session_restore"),
     };
   }
@@ -562,7 +565,7 @@ esac
 `,
         { mode: 0o700 },
       );
-      const { result, trace, restores } = await f.execute({
+      const { result, trace, restores, events } = await f.execute({
         bundle: bundleOf([{ path: "export.json", data: content }]),
         certificate,
         script: {
@@ -589,7 +592,12 @@ esac
         expect(JSON.stringify(trace.prompts)).toContain(
           "saved session exceeded the remaining temporary storage",
         );
-        expect(restores).toEqual([{ type: "session_restore", restored: false, reason: "storage" }]);
+        expect(restores).toEqual([{ type: "session_restore", restored: false, reason: "unpack" }]);
+        expect(events).toContainEqual({
+          type: "progress",
+          notice: true,
+          text: "The saved OpenCode session exceeded the remaining temporary storage on the VM.",
+        });
       }
       expect(existsSync(execution.directory)).toBe(false);
       expect(readFileSync(other.env.OPENCODE_DB, "utf8")).toBe("unrelated");

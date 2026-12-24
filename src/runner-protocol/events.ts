@@ -254,7 +254,7 @@ export const RunnerEventSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("session_restore"),
     restored: z.boolean(),
-    reason: z.enum(["download", "integrity", "unpack", "load", "storage"]).optional(),
+    reason: z.enum(["download", "integrity", "unpack", "load"]).optional(),
   }),
   /**
    * A handover Paws asked for: the runner handed the session over (the WIP commit and session are

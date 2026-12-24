@@ -23,7 +23,6 @@ export type SessionRestoreFailure =
   | "not_installed"
   | "download"
   | "integrity"
-  | "storage"
   | "unpack"
   | "load";
 
@@ -167,12 +166,11 @@ export async function sessionMoveNotice(input: {
     no_snapshot: "no saved session",
     other_account: `${to} is signed in to a different ${agent} account`,
     not_installed: `${agent} isn't installed on ${to}`,
-    storage: "the saved session exceeded the remaining temporary storage on the VM",
     download: "the saved session couldn't be downloaded",
     integrity: "the saved session didn't match its checksum",
     unpack:
       input.agent === "opencode"
-        ? "the runner could not confirm a safe import without risking existing child sessions"
+        ? "the runner could not safely import the session and preserved any existing child sessions"
         : "the saved session held a file outside its session folder",
     load: !outcome.versions
       ? "the saved session didn't load"

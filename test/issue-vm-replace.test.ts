@@ -238,9 +238,9 @@ describePglite((connect) => {
       from: "runner-old",
       to: "runner-old",
       agent: "opencode",
-      outcome: { restored: false, failure: "storage" },
+      outcome: { restored: false, failure: "unpack" },
     });
-    expect(note).toContain("remaining temporary storage");
+    expect(note).toContain("existing child sessions");
     expect(note).not.toContain("Moved");
   });
   const agents: ("claude" | "opencode")[] = ["claude", "opencode"];

@@ -1943,7 +1943,7 @@ export async function executeRunnerCommand(
     const reportRestore = (
       outcome:
         | { restored: true }
-        | { restored: false; reason: "download" | "integrity" | "unpack" | "load" | "storage" },
+        | { restored: false; reason: "download" | "integrity" | "unpack" | "load" },
     ) => {
       if (restoreReported) return;
       restoreReported = true;
@@ -1977,14 +1977,16 @@ export async function executeRunnerCommand(
               message: error instanceof Error ? error.message : String(error),
             }),
           );
+          // Released coordinators accept only the existing restore reasons.
+          if (storageExceeded)
+            emit({
+              type: "progress",
+              notice: true,
+              text: "The saved OpenCode session exceeded the remaining temporary storage on the VM.",
+            });
           reportRestore({
             restored: false,
-            reason:
-              error instanceof SessionStorageFull
-                ? "storage"
-                : error instanceof SessionIntegrityError
-                  ? "integrity"
-                  : "unpack",
+            reason: error instanceof SessionIntegrityError ? "integrity" : "unpack",
           });
         }
       phase("session_restore");
