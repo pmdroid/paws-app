@@ -231,3 +231,6 @@ export function builtinAgentProviders(
     createOpencodeProvider(undefined, now, request),
   ];
 }
+export { boatCatalogue } from "./builtins/boat/catalogue";
+export { exeDevCatalogue, exeDevLimits } from "./builtins/exe-dev/catalogue";
+export { hetznerCatalogue } from "./builtins/hetzner/catalogue";

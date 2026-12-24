@@ -109,6 +109,7 @@ export type VmRemoteInstall = Readonly<{
 export type VmRunnerBootstrap =
   | Readonly<{
       kind: "remote-exec";
+      prepare?(name: string, timeoutMs: number): Promise<void>;
       install(context: VmRemoteInstall): Promise<void>;
     }>
   | Readonly<{
@@ -532,3 +533,4 @@ export interface IssueSource {
 // Agent providers implement vendor operations. The host owns storage, eligibility and scheduling.
 export type * from "./agent-api";
 export { defineApiKeySignIn } from "./key-check";
+export type * from "./vm-api";

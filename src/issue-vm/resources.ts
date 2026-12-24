@@ -1,3 +1,4 @@
+import { boatCatalogue, exeDevCatalogue, exeDevLimits } from "../plugins";
 import type { IssueVm, IssueVmSpec } from "../db";
 import { APT_DPKG_OPTIONS } from "../provisioning";
 import { resolveRepositoryVmSettings, type RepositoryVm } from "../repository-config";
@@ -5,37 +6,17 @@ import { resolveRepositoryVmSettings, type RepositoryVm } from "../repository-co
 export const DEFAULT_ISSUE_VM: IssueVmSpec = { vcpus: 4, memoryGb: 8, diskGb: null, packages: [] };
 
 type Size = { vcpus: number; memoryGb: number; diskGb: number };
-type CatalogSize = Size & { hourlyUsd: number; stoppedHourlyUsd: number };
-type CloudProvider = Extract<IssueVm["provider"], "exe-dev" | "boat">;
-
-const EXE_DEV_DEFAULT_DISK_GB = 25;
-
-function exeDevSize(vcpus: number, diskGb = EXE_DEV_DEFAULT_DISK_GB): CatalogSize {
-  return {
-    vcpus,
-    memoryGb: vcpus * 2,
-    diskGb,
-    hourlyUsd: (vcpus / 2) * 0.105 + ((diskGb - EXE_DEV_DEFAULT_DISK_GB) * 0.08) / 730.5,
-    stoppedHourlyUsd: (diskGb * 0.08) / 730.5,
-  };
+function displaySize<T extends { cpu: number }>({ cpu, ...rest }: T) {
+  return { vcpus: cpu, ...rest };
 }
-
 export const ISSUE_VM_CATALOG = {
-  checkedAt: "2026-12-06",
+  checkedAt: [boatCatalogue.pricesCheckedOn, exeDevCatalogue.pricesCheckedOn].sort()[0]!,
   sizes: {
-    "exe-dev": [1, 2, 4, 8, 16, 32].map((vcpus) => exeDevSize(vcpus)),
-    boat: [
-      { vcpus: 2, memoryGb: 4, diskGb: 51, hourlyUsd: 0.018, stoppedHourlyUsd: 0 },
-      { vcpus: 4, memoryGb: 8, diskGb: 51, hourlyUsd: 0.036, stoppedHourlyUsd: 0 },
-      { vcpus: 8, memoryGb: 16, diskGb: 111, hourlyUsd: 0.072, stoppedHourlyUsd: 0 },
-      { vcpus: 16, memoryGb: 32, diskGb: 251, hourlyUsd: 0.2, stoppedHourlyUsd: 0 },
-    ],
-  } satisfies Record<CloudProvider, readonly CatalogSize[]>,
+    "exe-dev": exeDevCatalogue.sizes().map(displaySize),
+    boat: boatCatalogue.sizes().map(displaySize),
+  },
 };
-
-export const EXE_DEV_ISSUE_VM_LIMITS = ISSUE_VM_CATALOG.sizes["exe-dev"].map(
-  ({ vcpus, memoryGb }) => ({ vcpus, memoryGb, diskGb: 1000 }),
-);
+export const EXE_DEV_ISSUE_VM_LIMITS = exeDevLimits.map(displaySize);
 
 const compareSizes = (a: Size, b: Size) =>
   a.vcpus - b.vcpus || a.memoryGb - b.memoryGb || a.diskGb - b.diskGb;
@@ -72,28 +53,24 @@ export function requireIssueVmSize<T extends Size>(sizes: readonly T[], spec: Is
   return size;
 }
 
-export function exeDevIssueVmSize(spec: IssueVmSpec) {
-  const size = smallestIssueVmSize(EXE_DEV_ISSUE_VM_LIMITS, spec);
-  return (
-    size && exeDevSize(size.vcpus, Math.max(EXE_DEV_DEFAULT_DISK_GB, Math.ceil(spec.diskGb ?? 0)))
-  );
+function wanted({ vcpus, memoryGb, diskGb }: IssueVmSpec) {
+  return { cpu: vcpus, memoryGb, diskGb: diskGb ?? 0 };
 }
-
+export function exeDevIssueVmSize(spec: IssueVmSpec) {
+  const size = exeDevCatalogue.smallest(wanted(spec));
+  return size ? displaySize(size) : undefined;
+}
 export function issueVmHourlyUsd({
   provider,
   spec,
   provisionedSize,
 }: Pick<IssueVm, "provider" | "spec" | "provisionedSize">) {
   if (provider === "host" || provider === "hetzner") return null;
-  const requested = spec ?? DEFAULT_ISSUE_VM;
-  const sizes = ISSUE_VM_CATALOG.sizes[provider];
-  if (!provisionedSize) {
-    if (provider === "exe-dev") return exeDevIssueVmSize(requested)?.hourlyUsd ?? null;
-    return smallestIssueVmSize(sizes, requested)?.hourlyUsd ?? null;
-  }
-  const { vcpus, diskGb } = provisionedSize;
-  if (provider === "exe-dev") return exeDevSize(vcpus, diskGb).hourlyUsd;
-  return sizes.find((row) => compareSizes(row, provisionedSize) === 0)?.hourlyUsd ?? null;
+  const catalogue = provider === "boat" ? boatCatalogue : exeDevCatalogue;
+  if (!provisionedSize)
+    return catalogue.smallest(wanted(spec ?? DEFAULT_ISSUE_VM))?.hourlyUsd ?? null;
+  const { vcpus, memoryGb, diskGb } = provisionedSize;
+  return catalogue.price({ cpu: vcpus, memoryGb, diskGb })?.hourlyUsd ?? null;
 }
 
 export function resolveIssueVm(file: RepositoryVm): IssueVmSpec {

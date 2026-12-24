@@ -1,3 +1,4 @@
+import { boatCatalogue } from "../plugins";
 import type { SettingSections } from "./settings-store";
 
 export const MEMBER_VM_PROVIDERS = ["exe-dev", "boat"] as const;
@@ -55,12 +56,7 @@ export function memberVmSection(
   return Object.keys(section).length ? section : undefined;
 }
 
-const BOAT_SIZES = [
-  [2, 4],
-  [4, 8],
-  [8, 16],
-  [16, 32],
-] as const;
+const BOAT_SIZES = boatCatalogue.sizes().map(({ cpu, memoryGb }) => [cpu, memoryGb] as const);
 
 export function checkMemberVmSize(provider: MemberVmProviderName, size: MemberVmSize): void {
   if (provider === "boat") checkVmSizeIn("boat", size, BOAT_SIZES);
