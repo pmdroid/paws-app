@@ -1,6 +1,8 @@
 /**
  * The Linear features that must keep working when Linear moves from built-in code to the Linear
- * plugin: where each one lives after the move and which tests show that it still works.
+ * plugin: where each one lives after the move and which tests show that it still works. It is a
+ * deletion list: a line leaves it when a test covers the feature on the plugin path, or when the
+ * feature is dropped.
  */
 
 /** `plugin`: the Linear plugin. `linear-extra`: Linear-only work that stays in the Linear module. `core`: Paws itself. */
@@ -10,7 +12,7 @@ export type LinearParityLine = Readonly<{
   id: string;
   feature: string;
   home: LinearParityHome;
-  /** Repository-relative test files that prove it, e.g. "test/linear-webhook.test.ts". Empty means the line is open. */
+  /** Repository-relative test files that prove it, e.g. "test/linear-webhook.test.ts". Never empty. */
   checkedBy: readonly string[];
   note?: string;
 }>;
@@ -143,33 +145,12 @@ export const LINEAR_PARITY: readonly LinearParityLine[] = [
     note: `${OLD_PATH} the plugin's issue brief carries no Linear project for the lane.`,
   },
   {
-    id: "merge-lane-project-overrides",
-    feature: "Merging settings can override the lane choices for one Linear project.",
-    home: "core",
-    checkedBy: [],
-    note: "Already retired before the move: saved [merge.projects] choices are ignored and the page has no project lane overrides. Drop this line or decide to bring the feature back.",
-  },
-  {
     id: "linear-session-finish",
     feature:
       "Merging › When Paws finishes the Linear session picks when the session ends: when the pull request opens, when CI is green, or once comments settle.",
     home: "plugin",
     checkedBy: ["test/session-done.test.ts", "src/dashboard/src/client/merge-settings.test.ts"],
     note: `${OLD_PATH} the plugin's mirror doesn't read this setting.`,
-  },
-  {
-    id: "label-presets",
-    feature: "Agents › Label presets: a Linear label on the issue picks an agent preset.",
-    home: "plugin",
-    checkedBy: [],
-    note: "Already retired before the move: presets are now picked by routing rules in .agents/paws.yaml, and no Linear label picks one. Drop this line or decide to bring the feature back.",
-  },
-  {
-    id: "planning-sessions",
-    feature: "Experimental › Planning sessions.",
-    home: "linear-extra",
-    checkedBy: [],
-    note: "Already retired before the move: the experimental settings API refuses planningSessions and the planning settings section is retired. Drop this line or decide to bring the feature back.",
   },
   {
     id: "start-linear-session",
@@ -375,10 +356,3 @@ export const LINEAR_PARITY: readonly LinearParityLine[] = [
     checkedBy: ["test/issue-provider-contract.test.ts", "test/source-events.test.ts"],
   },
 ];
-
-/** The lines no test proves yet. */
-export function openParityLines(
-  lines: readonly LinearParityLine[] = LINEAR_PARITY,
-): LinearParityLine[] {
-  return lines.filter((line) => line.checkedBy.length === 0);
-}
