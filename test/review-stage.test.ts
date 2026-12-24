@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import type { Finding, ReviewRequest, ReviewResult } from "../src/closeout";
+import type { ReviewRequest, ReviewResult } from "../src/closeout";
+import type { Finding } from "../src/closeout-spec";
 import { isIndependentOfImplementer, runReviewStage } from "../src/loop/review-stage";
 import { installStage } from "../src/loop/stage-context";
 import { reviewStage } from "../src/plugins";
