@@ -10,7 +10,7 @@ import {
   setJournalSink,
   type Db,
 } from "../src/db";
-import { storedSessionMoveSteps } from "../src/runner-backend";
+import { restoreForRun, storedSessionMoveSteps } from "../src/runner-backend";
 import { itemRunnerVerdictsSteps } from "../src/runner-placement";
 import { dispatch } from "../src/scheduler";
 import { workspaceAdmission } from "./fake-workspace";
@@ -27,7 +27,7 @@ afterEach(async () => {
 async function pinnedToFullRunner(
   otherFree: boolean,
   pinned = ["pinned"],
-  { agent = "claude", pinnedSlots = 1 } = {},
+  { agent = "claude", pinnedSlots = 1, legacyPin = true } = {},
 ) {
   const { db, close } = await tempStore();
   closers.push(close);
@@ -74,7 +74,24 @@ async function pinnedToFullRunner(
       now,
       ownerCap: ownerCap ?? null,
       admission: workspaceAdmission(db),
-      itemRunners: (q, itemId) => itemRunnerVerdictsSteps(q, db, { itemId, agent, now }),
+      itemRunners: function* (q, itemId) {
+        const verdicts = yield* itemRunnerVerdictsSteps(
+          q,
+          db,
+          { itemId, agent, now },
+          { restoreForRun },
+        );
+        // Exercise the scheduler's existing automatic moves independently of the new preference.
+        // Once a move hands the item over, placement stops offering the old runner.
+        const source = verdicts?.runners.find((r) => r.id === hetzner1 && r.rejection === null);
+        if (!legacyPin || !pinned.includes(itemId) || !source || !verdicts) return verdicts;
+        return {
+          ...verdicts,
+          runners: [source],
+          pinnedRunnerId: hetzner1,
+          placementPinnedRunnerId: hetzner1,
+        };
+      },
       ...(moveStoredSessions
         ? { storedSessionMove: (q, input) => storedSessionMoveSteps(q, db, input) }
         : {}),
@@ -168,6 +185,21 @@ const thoughts = (db: Db) =>
         .where(eq(q.t.outbox.op, "activity")),
     ),
   );
+
+for (const snapshot of [false, true])
+  test(`admission prefers a free runner ${snapshot ? "immediately with a snapshot" : "after the session grace period"}`, async () => {
+    const { db, pass, hetzner2, storeSession } = await pinnedToFullRunner(true, ["pinned"], {
+      legacyPin: false,
+    });
+    if (snapshot) await storeSession();
+    else expect(await pass(NOW)).toEqual([]);
+    const at = snapshot ? NOW : NOW + 2 * MINUTE;
+    expect(await pass(at)).toEqual(["pinned"]);
+    expect(
+      (await schedulerRunnerSlots(db, at)).find((slot) => slot.itemId === "pinned")?.runnerId,
+    ).toBe(hetzner2);
+    expect(await slotMove(db)).toBeNull();
+  });
 
 test("a pinned item that waited 3 minutes moves to a free runner; at 1 minute it stays", async () => {
   const { db, pass, hetzner1, hetzner2, runId } = await pinnedToFullRunner(true);
