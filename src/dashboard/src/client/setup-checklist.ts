@@ -121,14 +121,19 @@ export function renderSetupChecklist(setup: SetupResponse | null | undefined): s
     action: { ...own.action!, label: state === "expired" ? "Sign in again" : "Add account" },
     done: () => false,
   }));
-  const steps = (admin ? all : [own]).flatMap((step) => (step === own && needs ? needs : [step]));
-  const done = steps.map((step) => step.done(setup));
-  const next = done.indexOf(false);
-  if (next === -1) return "";
-  const note =
+  const waits =
     !admin && !setup.issueVms
       ? ` Your ${setup.linear ? "issues wait" : "work waits"} until an admin sets up issue VMs.`
       : "";
+  if (setup.workspacePays && !admin)
+    return setup.delegated
+      ? ""
+      : `<section class="setup" aria-label="Agent accounts" data-setup-checklist><p class="setup-lede">Your workspace pays for agent work.${waits}</p></section>`;
+  const asked = setup.workspacePays ? all.filter((step) => step !== own) : all;
+  const steps = (admin ? asked : [own]).flatMap((step) => (step === own && needs ? needs : [step]));
+  const done = steps.map((step) => step.done(setup));
+  const next = done.indexOf(false);
+  if (next === -1) return "";
   const last = admin ? steps.length - 1 : steps.length;
   const left = done.slice(0, last).filter((finished) => !finished).length;
   const goal = admin
@@ -148,7 +153,7 @@ export function renderSetupChecklist(setup: SetupResponse | null | undefined): s
     return setupStep({
       state: current ? "next" : "todo",
       title: step.title,
-      hint: esc(step.hint + note),
+      hint: esc(step.hint + waits),
       side:
         step.action && (current || index < last)
           ? `<a class="btn${current ? " primary" : ""}" href="${step.action.href}">${esc(step.action.label)}</a>`

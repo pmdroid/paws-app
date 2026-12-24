@@ -48,8 +48,12 @@ test("workspace API keys use plugin checks and encrypted storage without runner 
     const member = { ...admin, role: "member" as const };
     const provider = fakeApiKeyProvider(["sk-first", "sk-next", "sk-latest"]);
     let machine = false;
+    let whileChecking: (() => Promise<unknown>) | null = null;
     const api = createAccountManagement({
-      canRunWork: async () => machine,
+      canRunWork: async () => {
+        await whileChecking?.();
+        return machine;
+      },
       store: db,
       secretsDir,
       requiredAgents: () => ["claude", "codex", "claude"],
@@ -97,7 +101,13 @@ test("workspace API keys use plugin checks and encrypted storage without runner 
         }),
         who,
       ))!;
-      const answer = (await response.json()) as { payer?: string; error?: string };
+      const answer = (await response.json()) as {
+        payer?: string;
+        error?: string;
+        changed?: boolean;
+        machines?: boolean;
+        keys?: unknown;
+      };
       return { status: response.status, ...answer };
     };
     expect(await payer("GET", undefined, member)).toEqual({ status: 200, payer: "member" });
@@ -112,7 +122,35 @@ test("workspace API keys use plugin checks and encrypted storage without runner 
     expect((await payer("PUT", { payer: "workspace" })).status).toBe(503);
     provider.setOffline(false);
     expect((await payer("GET")).payer).toBe("member");
-    expect(await payer("PUT", { payer: "workspace" })).toEqual({ status: 200, payer: "workspace" });
+    expect(await payer("GET")).toEqual({
+      status: 200,
+      payer: "member",
+      machines: true,
+      keys: [
+        { agent: "claude", required: true, state: "ready" },
+        { agent: "codex", required: true, state: "ready" },
+        { agent: "opencode", required: false, state: "ready" },
+      ],
+    });
+    expect(await payer("PUT", { payer: "workspace", from: "workspace" })).toMatchObject({
+      status: 409,
+      changed: true,
+    });
+    expect((await payer("GET")).payer).toBe("member");
+    for (const change of [() => put("codex", "sk-next"), () => send("DELETE", "codex")]) {
+      whileChecking = change;
+      expect(await payer("PUT", { payer: "workspace", from: "member" })).toMatchObject({
+        status: 409,
+        changed: true,
+      });
+      whileChecking = null;
+      expect((await payer("GET")).payer).toBe("member");
+    }
+    expect((await put("codex", "sk-first")).status).toBe(200);
+    expect(await payer("PUT", { payer: "workspace", from: "member" })).toEqual({
+      status: 200,
+      payer: "workspace",
+    });
     expect((await payer("GET")).payer).toBe("workspace");
     const original = await accounts();
     expect(original).toHaveLength(3);
