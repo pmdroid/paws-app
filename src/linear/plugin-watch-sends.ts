@@ -108,8 +108,9 @@ async function pluginSends(item: LinearWatchItem, held: Set<string>): Promise<Li
     tracker: {
       loadEpic: unread,
       listDeps: unread,
-      setStatus: async ({ stateType }) =>
-        void sends.push({ kind: "status", id: stateType, at: step.at }),
+      setStatus: async ({ stateType }) => {
+        sends.push({ kind: "status", id: stateType, at: step.at });
+      },
       createIssueAttachment: async ({ url }) => {
         const pull = url === item.pullUrl;
         sends.push({ kind: pull ? "pull_link" : "session_link", id: hash(url), at: step.at });
