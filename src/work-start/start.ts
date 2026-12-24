@@ -68,8 +68,10 @@ export type SaveWorkInput = {
   source?: IssueRef | null;
   /** Where that issue sits in its source, and the member who leads its project. */
   sourceScope?: ProposedWorkScope & { leadUserId: string | null };
+  /** The source install that starts the work. It is told how the work goes. */
+  sourceInstance?: string;
   /** The open issues in that source that hold the work, as read at `readAt`. */
-  sourceBlockers?: { instance: string; externalIds: readonly string[]; readAt: number };
+  sourceBlockers?: { externalIds: readonly string[]; readAt: number };
   /** The same key in the same workspace returns the same work item. */
   idempotencyKey: string;
   /** Refuse instead of returning an existing item saved under the same key. */
@@ -202,6 +204,7 @@ export function* saveWorkSteps(q: Q, input: SaveWorkInput): Steps<SaveWorkResult
     mode: input.mode,
     repository: checked.binding ? `${checked.binding.owner}/${checked.binding.repo}` : null,
     issue: input.source ?? null,
+    issueInstance: input.sourceInstance ?? null,
     scope: input.sourceScope,
     needsApproval: input.needsApproval === true,
     proposedBy: input.actor.userId,
@@ -222,8 +225,12 @@ export function* saveWorkSteps(q: Q, input: SaveWorkInput): Steps<SaveWorkResult
       projectLeadId: lead.linearUserId,
       replaceLead: 1,
     });
-  if (input.source && input.sourceBlockers)
-    yield* saveSourceBlockersSteps(q, itemId, input.source.provider, input.sourceBlockers);
+  if (input.source && input.sourceInstance && input.sourceBlockers)
+    yield* saveSourceBlockersSteps(q, itemId, {
+      ...input.sourceBlockers,
+      provider: input.source.provider,
+      instance: input.sourceInstance,
+    });
   return { ok: true, created: true, ...saved };
 }
 
@@ -234,10 +241,9 @@ export function* saveWorkSteps(q: Q, input: SaveWorkInput): Steps<SaveWorkResult
 function* saveSourceBlockersSteps(
   q: Q,
   itemId: string,
-  provider: string,
-  blockers: NonNullable<SaveWorkInput["sourceBlockers"]>,
+  blockers: NonNullable<SaveWorkInput["sourceBlockers"]> & { provider: string; instance: string },
 ): Steps<void> {
-  const nodes = blockers.externalIds.toSorted().map((ref) => ({ kind: provider, ref }));
+  const nodes = blockers.externalIds.toSorted().map((ref) => ({ kind: blockers.provider, ref }));
   if (nodes.length === 0) return;
   for (const node of nodes) yield* lockIssueBlockerSteps(q, node);
   const closed = yield* issuesClosedSinceSteps(q, {

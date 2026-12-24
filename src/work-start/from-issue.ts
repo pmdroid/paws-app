@@ -54,11 +54,8 @@ export async function startWorkFromIssue(
     repository: null,
     mode: "code",
     source: request.issue,
-    sourceBlockers: {
-      instance: request.instance,
-      externalIds: blockers,
-      readAt: request.blockersReadAt ?? 0,
-    },
+    sourceInstance: request.instance,
+    sourceBlockers: { externalIds: blockers, readAt: request.blockersReadAt ?? 0 },
     sourceScope: {
       team: workItemSourceRef(brief.team),
       project: workItemSourceRef(brief.project),
