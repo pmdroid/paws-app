@@ -413,7 +413,7 @@ describe("status views", () => {
     const steps = [...html.matchAll(/data-setup-step="(\w+)"/g)].map((match) => match[1]);
     expect(steps).toEqual(["done", "done", "next", "todo", "todo"]);
     expect(html).toContain("Finish setting up Paws");
-    expect(html).toContain('href="/runners"');
+    expect(html).toContain('href="/workspace/issue-vms"');
     expect(html).not.toContain('href="/settings/integrations"');
     expect(html).toContain(
       "Questions, the merge queue and findings fill as work moves through Paws.",
