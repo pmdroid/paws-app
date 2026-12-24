@@ -122,3 +122,16 @@ export type AgentUsageResult =
       code: "token-expired" | "no-access" | "vendor-error";
       message: string;
     }>;
+
+export type AgentSessionRef = Readonly<{ sessionId: string; cwd: string }>;
+/** Relative to the agent home. list returns entry names, with a trailing slash for directories.
+ * Return the required session file first, followed by any optional files. */
+export type AgentSessionSupport = Readonly<{
+  kind: "files";
+  validId(sessionId: string): boolean;
+  find(
+    list: (folder: string) => readonly string[],
+    session: AgentSessionRef,
+  ): readonly string[] | null;
+  accepts(path: string, session: AgentSessionRef): boolean;
+}>;
