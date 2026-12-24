@@ -12,7 +12,6 @@ import { createAdmission, workspaceAdmitsStarts } from "../../src/scheduler";
 import { saveAndStartWorkSteps } from "../../src/work-start";
 import type { Proof } from "./harness";
 
-/** Each publication check the orchestrator made, and its answer. */
 const checks: { phase: "publish" | "merge"; ready: boolean }[] = [];
 export default {
   covers: [
@@ -34,7 +33,6 @@ export default {
   summary:
     "An admin of a workspace with no Linear organization, as a GitHub sign-in makes it, starts work in Paws on a connected repository. The scheduler admits it as Paws does with GitHub sign-in and no Linear, and it is built, verified, pushed and merged past the publication check, shown to the workspace's members, with nothing posted to Linear.",
   agent: widgetAgent,
-  // Admission and the publication check as Paws wires them with GitHub sign-in and no Linear.
   startupGates(db) {
     const admission = createAdmission({
       db,
@@ -70,7 +68,6 @@ export default {
     proof.expect("the work starts on the connected repository", started.ok, started);
     if (!started.ok) return;
     const itemId = started.item.id;
-    // The scheduler's pass that places queued work, as Paws runs it after a start.
     await proof.dispatch();
     const state = async () =>
       (await proof.store.run((q) => getWorkItemSteps(q, itemId)))?.state ?? null;

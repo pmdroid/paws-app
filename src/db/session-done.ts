@@ -63,17 +63,14 @@ export type OpenedSession = {
   sessionId: string;
   generation: number;
   body: string;
-  /** Runs whose Connections reads the body may carry, copied to the completion response; absent on rows saved before it. */
   readRunIds?: string[];
   openedAt: number;
-  /** The session shows through a source plugin's mirror, not through the built-in Linear path. */
   mirrored?: true;
 };
 
 const OPENED_KEY = "post:pull-request-opened:";
 const FINAL_KEY = /^(outbox|post):(pull-request-ready:|merged:|closed:|command:stop:)/;
 
-/** Whether a source plugin's session already got the response that finishes it. */
 export function* mirroredSessionFinishedSteps(q: Q, itemId: string) {
   const { sessionActivity } = q.t;
   const rows = yield* q.all(
@@ -85,7 +82,7 @@ export function* mirroredSessionFinishedSteps(q: Q, itemId: string) {
   return rows.some((row) => FINAL_KEY.test(row.key));
 }
 
-/** Whether a response recorded now comes before the one that finishes the item's session. */
+/* Invariant: Whether a response recorded now comes before the one that finishes the item's session. */
 export function* interimResponseSteps(q: Q, itemId: string, sourceKey: string) {
   if (FINAL_KEY.test(sourceKey)) return false;
   const { sessionActivity } = q.t;
@@ -101,7 +98,6 @@ export function* interimResponseSteps(q: Q, itemId: string, sourceKey: string) {
   return opened !== undefined && !(yield* mirroredSessionFinishedSteps(q, itemId));
 }
 
-/** Source plugin work whose pull request is open and whose session waits for its finish. */
 export function* openedMirroredSessionsSteps(q: Q) {
   const { sessionActivity, workItem } = q.t;
   const rows = yield* q.all(

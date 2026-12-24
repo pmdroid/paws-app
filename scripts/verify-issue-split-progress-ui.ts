@@ -1,8 +1,4 @@
 import { fixtureProvider, fullStatusFixture } from "../src/dashboard/test/fixtures";
-// A split parent waiting for its sub-issues: one merged, one blocked on a question, one blocked on
-// a dependency, the child question answered inline, at 1440 and 390 px in light and dark themes,
-// against the real status handler. Reply requests are recorded, not sent anywhere.
-// Usage: bun run build:dashboard && bun --no-env-file scripts/verify-issue-split-progress-ui.ts <screenshot dir>
 import { chromium, expect } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";

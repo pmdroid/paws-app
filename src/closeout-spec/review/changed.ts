@@ -1,15 +1,9 @@
 import type { Finding } from "../types";
 
-/**
- * Head-side line ranges added or changed in `base..head`, by repository path.
- * Each range is `[first, last]`, 1-based and inclusive. A path that is absent
- * was not changed. A path with no ranges only lost lines.
- */
 export type ChangedLines = ReadonlyMap<string, ReadonlyArray<readonly [number, number]>>;
 
 export type FindingLocation = { path: string; line: number };
 
-/** `git diff` arguments whose output {@link parseChangedLines} reads. */
 export function changedLinesDiffArgs(base: string, head: string): string[] {
   return [
     "-c",
@@ -25,7 +19,6 @@ export function changedLinesDiffArgs(base: string, head: string): string[] {
   ];
 }
 
-/** Read `git diff --unified=0` output into the head lines each file gained or changed. */
 export function parseChangedLines(diff: string): ChangedLines {
   const changed = new Map<string, Array<readonly [number, number]>>();
   let current: Array<readonly [number, number]> | undefined;
@@ -50,16 +43,12 @@ export function parseChangedLines(diff: string): ChangedLines {
     if (!hunk) continue;
     const start = Number(hunk[1]);
     const count = hunk[2] === undefined ? 1 : Number(hunk[2]);
-    // A pure deletion `+N,0` sits between head lines N and N + 1.
+    // Why: A pure deletion `+N,0` sits between head lines N and N + 1.
     current.push(count > 0 ? [start, start + count - 1] : [Math.max(start, 1), start + 1]);
   }
   return changed;
 }
 
-/**
- * `path:line`, `path:line:column`, or `path:first-last` from a finding location.
- * Anything else, including a bare path, is unreadable and returns undefined.
- */
 export function parseLocation(location: string): FindingLocation | undefined {
   const match = /^(.+?):(\d+)(?:-\d+|:\d+)?$/.exec(location.trim());
   if (!match) return undefined;
@@ -70,11 +59,6 @@ export function parseLocation(location: string): FindingLocation | undefined {
   return { path, line };
 }
 
-/**
- * A finding is pre-existing when its `path:line` is readable and that line was
- * not added or changed in `base..head`. Unknown changed lines, or an
- * unreadable location, keep the finding in the diff.
- */
 export function isPreExisting(finding: Finding, changed: ChangedLines | undefined): boolean {
   if (changed === undefined) return false;
   const location = parseLocation(finding.location);
@@ -84,7 +68,6 @@ export function isPreExisting(finding: Finding, changed: ChangedLines | undefine
   return !ranges.some(([first, last]) => location.line >= first && location.line <= last);
 }
 
-/** Exact path, or the one changed path that ends with it when the reviewer dropped a prefix. */
 function rangesFor(
   changed: ChangedLines,
   path: string,

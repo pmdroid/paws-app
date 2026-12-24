@@ -303,7 +303,6 @@ export function KeyboardFooter({
   note,
 }: {
   shortcuts: readonly (readonly [string, string])[];
-  /** A line at the footer's end, such as the time zone a page's times are in. */
   note?: string;
 }) {
   return (

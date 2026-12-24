@@ -1,5 +1,3 @@
-// Move running work off a draining runner until it shows Drained, as an owner and an observer.
-// Usage: bun run build:dashboard && bun scripts/verify-runner-drain-ui.ts <screenshot dir>
 import { chromium, expect } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -43,7 +41,6 @@ const fresh = (): Session[] => [
   },
 ];
 let sessions = fresh();
-/** What the runner backend does once asked: both move, or both wait with a reason. */
 let outcome: "moving" | "waiting" = "moving";
 const runner = () => ({
   id: "01JRUNNER0000000000000000A",
@@ -127,7 +124,6 @@ try {
     const moveAll = (page: Awaited<ReturnType<typeof open>>) =>
       page.getByRole("button", { name: "Move running work" });
 
-    // Admin: two sessions on the draining runner, then Move running work, then Drained.
     role = "admin";
     sessions = fresh();
     outcome = "moving";
@@ -139,7 +135,6 @@ try {
     await expect(page.getByText("Moving 2 sessions")).toBeVisible();
     await expect(moveAll(page)).toHaveCount(0);
     await shot(page, "drain-moving");
-    // Both landed on another runner.
     sessions = [];
     await page.reload();
     await expect(page.locator(".runner-drain").getByText("Drained")).toBeVisible();
@@ -147,7 +142,6 @@ try {
     await shot(page, "drain-drained");
     await page.close();
 
-    // No eligible runner: both wait with the reason, and the card is not Drained.
     sessions = fresh();
     outcome = "waiting";
     const waiting = await open();
@@ -158,7 +152,6 @@ try {
     await shot(waiting, "drain-waiting");
     await waiting.close();
 
-    // Observer: the list and progress, no button.
     role = "observer";
     sessions = fresh();
     const observer = await open();

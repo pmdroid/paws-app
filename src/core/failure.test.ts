@@ -67,7 +67,6 @@ describe("isTransient", () => {
   });
 });
 
-// Keep core independent of adapters while checking their public error shape.
 describe("HTTP statuses and rate-limit bodies", () => {
   test.each([
     [200, {}, false],

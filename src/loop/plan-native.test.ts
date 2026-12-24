@@ -38,7 +38,6 @@ const PLAN = `Two steps.\n\n\`\`\`json\n${JSON.stringify({
   subIssues: [step("Add the sort key", []), step("Sort the list", [0])],
 })}\n\`\`\``;
 
-/** Planning work started in Paws, with no Linear issue, running its plan turn. */
 async function nativePlanItem(clock: FakeClock) {
   const { db, close } = await tempStore();
   open.push(close);
@@ -129,7 +128,6 @@ test("Create on a plan for work in Paws saves its steps as proposed work items i
   expect(outbox.some((row) => row.op === "linear.sub_issues")).toBe(false);
   const saved = outbox.find((row) => row.idempotencyKey === `plan-filed:${asked.id}`);
   expect((saved!.payload as { body: string }).body).toContain("Saved 2 steps under W-1");
-  // A redelivered answer saves nothing twice.
   await answer();
   const items = await db.run((q) => q.all(q.orm.select().from(q.t.workItem)));
   expect(items).toHaveLength(3);

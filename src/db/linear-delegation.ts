@@ -38,11 +38,6 @@ export async function getLinearTaskDelegation(
   return store.run((q) => getLinearTaskDelegationSteps(q, itemId, issueId));
 }
 
-/**
- * Enqueue a Linear status change for the item's issue in the caller's transaction. An issue
- * delegated to Paws without a human actor is not Paws's to move, as in the orchestrator.
- * `fence` places the row in a stopped session: Stop drops and blocks every other delivery.
- */
 export function* enqueueIssueStatusSteps(
   q: Q,
   item: Pick<WorkItemRecord, "id" | "linearIssueId" | "sessionKey" | "version">,

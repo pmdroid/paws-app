@@ -175,8 +175,9 @@ async function runStep(
           const conflict = isProvisioningError(error) && error.code === "conflict";
           const ours = conflict && asked !== null && provider.id === "exe-dev";
           if (ours) journalCaught(error, "member-vm.createVm", null, "resuming our create request");
-          // exe.dev names are global, so another account may hold this one. Nothing was created
-          // under it for us, so the row takes the next name and asks again.
+          /* Why: exe.dev names are global, so another account may hold this one. Nothing was
+           * created under it for us, so the row takes the next name and asks again.
+           */
           if (asked === null && isProvisioningError(error) && error.code === "name_unavailable") {
             journalCaught(error, "member-vm.createVm", null, "trying the next VM name");
             const vmName = await store.run((q) => freeVmNameSteps(q, member, vm));
@@ -242,8 +243,10 @@ async function runStep(
     }
 
     case "enroll": {
-      // The runner enrolls with this Paws, so a Paws reachable only on Tailscale needs the VM on
-      // its tailnet first. Without an auth key this is a no-op; on a joined VM only a reach check.
+      /* Why: The runner enrolls with this Paws, so a Paws reachable only on Tailscale needs the
+       * VM on its tailnet first. Without an auth key this is a no-op; on a joined VM only a reach
+       * check.
+       */
       await joinTailnet(store, bootstrap, vm, now);
       let tokenExpiresAt = row.tokenExpiresAt;
       for (let attempt = 0; ; attempt++) {

@@ -311,7 +311,7 @@ async function fixture(queued = false) {
           ? linear.webhook
           : {
               ...linear.webhook,
-              // Deliver end to end through `onEvent`, so the test can await its outcome.
+              // Why: Deliver end to end through `onEvent`, so the test can await its outcome.
               intake: undefined,
               onEvent(event) {
                 pending = Promise.resolve(linear.webhook.onEvent!(event));

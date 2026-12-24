@@ -4,16 +4,14 @@ import type { TrackerRequestOptions } from "./adapter";
 import type { LinearClient } from "./graphql";
 import { isRecord, readString } from "./read";
 
-/**
- * File `drafts` as sub-issues of `parentIssueId`. `key` names the approval
- * (the question id); issue and relation ids derive from it, so a retried call
- * finds what an earlier attempt filed and creates nothing twice.
+/* Why: File `drafts` as sub-issues of `parentIssueId`. `key` names the approval (the question
+ * id); issue and relation ids derive from it, so a retried call finds what an earlier attempt
+ * filed and creates nothing twice.
  */
 export type SubIssueRequest = {
   key: string;
   parentIssueId: string;
   drafts: readonly SubIssueDraft[];
-  /** `owner/repo` for the repository label, when the plan ran against a repository. */
   repository?: string | null;
   delegate?: boolean;
   blocksParent?: boolean;
@@ -46,7 +44,6 @@ const RELATE = `mutation SubIssueBlocks($input: IssueRelationCreateInput!) {
   issueRelationCreate(input: $input) { success }
 }`;
 
-/** A UUID v4 that is the same for the same seed. */
 export function stableUuid(seed: string): string {
   const hex = createHash("sha256").update(seed).digest("hex");
   const variant = ((parseInt(hex[16]!, 16) & 0x3) | 0x8).toString(16);
@@ -56,7 +53,6 @@ export function stableUuid(seed: string): string {
 export const subIssueId = (key: string, index: number) =>
   stableUuid(`paws:sub-issue:${key}:${index}`);
 
-/** The issue body: the draft's description followed by its acceptance criteria. */
 export function subIssueDescription(draft: SubIssueDraft): string {
   return [
     draft.description,

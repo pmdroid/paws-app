@@ -4,7 +4,7 @@ import { sessionCreatedKey, type AcceptedLinearEvent } from "./events";
 import { journalCaught } from "../journal";
 import { isRecord } from "./read";
 
-/** One thing a Linear webhook path does, or would do, with a delivery. */
+/* Why: One thing a Linear webhook path does, or would do, with a delivery. */
 export type LinearPathAct =
   | { kind: "start"; issueId: string; key: string }
   | { kind: "close"; issueId: string; outcome: NonNullable<IssueProviderEvent["outcome"]> }
@@ -12,22 +12,14 @@ export type LinearPathAct =
   | { kind: "session_input"; sessionId: string }
   | { kind: "refused"; reason: string };
 
-/** What the built-in Linear path did beside what the Linear plugin would have done. */
+/* Why: What the built-in Linear path did beside what the Linear plugin would have done. */
 export type LinearPathComparison = {
   builtin: readonly LinearPathAct[];
   plugin: readonly LinearPathAct[];
   matches: boolean;
-  /** One plain sentence per difference, empty when they match. */
   differences: readonly string[];
 };
 
-/**
- * What the built-in path did with a verified delivery, from its parsed event and its HTTP status.
- * It follows the process's Linear event handler: a created session starts work, a prompt or stop
- * goes to the session, an issue moved to a closed state closes its work, and every webhook Issue
- * delivery with an organization and an issue id is also a change (the handler reconciles the
- * issue after closing it).
- */
 export function builtinActs(event: AcceptedLinearEvent, status: number): LinearPathAct[] {
   if (status < 200 || status > 299) return [{ kind: "refused", reason: `status ${status}` }];
   if (event.action === "created") {
@@ -51,11 +43,7 @@ export function builtinActs(event: AcceptedLinearEvent, status: number): LinearP
   return acts;
 }
 
-/**
- * What the plugin path would do, from the provider's webhook result. The watch runs the provider
- * without a session mirror, so prompts and stops are read from the built-in path's event: with a
- * mirror, the provider hands every prompted session delivery to it.
- */
+/* Why: What the plugin path would do, from the provider's webhook result. The watch runs the provider without a session mirror, so prompts and stops are read from the built-in path's event: with a mirror, the provider hands every prompted session delivery to it. */
 export function pluginActs(
   result: IssueWebhookResult,
   event: AcceptedLinearEvent,
@@ -79,7 +67,6 @@ export function pluginActs(
   return acts;
 }
 
-/** Compares the two paths' acts as unordered lists. Any refusal matches any other refusal. */
 export function compareLinearPaths(
   builtin: readonly LinearPathAct[],
   plugin: readonly LinearPathAct[],
@@ -133,7 +120,6 @@ function done(act: LinearPathAct): string {
   }
 }
 
-/** The issue id of a webhook Issue delivery the built-in handler reconciles, as it reads one. */
 function issueChangeId(payload: string): string | null {
   const parsed = parsePayload(payload);
   if (parsed === null || parsed["type"] !== "Issue") return null;

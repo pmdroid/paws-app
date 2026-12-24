@@ -385,7 +385,6 @@ export const runnerFollowUp = pgTable(
     generation: bigint({ mode: "number" }).notNull(),
     sequence: bigint({ mode: "number" }).notNull(),
     body: text().notNull(),
-    /** Stable sender key, so retrying a follow-up after a crash does not insert it twice. */
     key: text(),
     createdAt: bigint("created_at", { mode: "number" }).notNull(),
   },

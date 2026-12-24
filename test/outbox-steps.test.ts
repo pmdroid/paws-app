@@ -150,7 +150,6 @@ describePglite((open) => {
       expect(claimed.map((row) => row.id).sort((x, y) => x - y)).toEqual([head, loose]);
       expect(claimed[0]).toMatchObject({ attempts: 1, lockedBy: "w", lockedUntil: 2_100 });
       const again = await db.run((q) => claimOutboxHeadsSteps(q, { now: 2_050 }));
-      // The leased heads stay held; only key b, blocked before, is claimable now.
       expect(again.map((row) => row.orderingKey)).toEqual(["b"]);
       const row = claimed.find((entry) => entry.id === head)!;
       expect(await db.run((q) => isOutboxCurrentSteps(q, row))).toBe(true);

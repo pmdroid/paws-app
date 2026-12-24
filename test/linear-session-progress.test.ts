@@ -610,7 +610,6 @@ test("a waiting item leads its plan with a Wait step that completes when it star
       { content: "Wait for GitHub CI", status: "pending" },
       { content: "Merge verified changes", status: "pending" },
     ]);
-    // Another tick with the same wait changes nothing; a new wait completes the previous one.
     await (
       await createLinearSessionProgress(db, "session", "PAS-619")
     ).wait("Wait for PAS-618", "PAS-619: waiting for PAS-618");
@@ -621,7 +620,6 @@ test("a waiting item leads its plan with a Wait step that completes when it star
       { content: "Wait for PAS-618", status: "completed" },
       { content: "Wait for a runner", status: "inProgress" },
     ]);
-    // A run reporter created before the wait ended still completes it on start.
     const run = await createLinearSessionProgress(db, "session", "PAS-619");
     await run.phase("implementing");
     await run.plan([{ content: "Rank runners", status: "inProgress" }]);
@@ -650,7 +648,6 @@ test("a restarted item waiting for a runner shows its appended step, once, not a
     expect((await latest(db, "linear.session.summary")).summary).toBe(
       "PAS-7: waiting for a runner to fix Closeout findings (1 of 3)",
     );
-    // The run starts with the same restart.
     await (await createLinearSessionProgress(db, "session", "PAS-7")).restart("findings", 1, 12, 3);
     const plan = (await latest(db, "linear.session.plan")).plan ?? [];
     expect(plan.filter((step) => step.content.startsWith("Fix Closeout findings"))).toEqual([
@@ -676,7 +673,6 @@ test("repeated phases, plans and status lines enqueue no duplicate title or plan
   ];
   try {
     for (let round = 0; round < 3; round++) {
-      // A fresh reporter per round, as each job and callback builds its own.
       const progress = await createLinearSessionProgress(db, "session", "PAS-1", () => clock.now());
       await progress.phase("implementing");
       await progress.plan(plan);
@@ -760,7 +756,6 @@ test("the keepalive names the current agent step, else the last line, else the p
     expect(await progress.keepalive("Found the cause.")).toBe(
       "Step 3 of 5: rank runners by load share.",
     );
-    // Another reporter for the same session reads the step from the saved plan.
     expect(await (await createLinearSessionProgress(db, "session", "PAS-1")).keepalive(null)).toBe(
       "Step 3 of 5: rank runners by load share.",
     );

@@ -3,13 +3,12 @@ import { consumeWorkspaceOAuthRequestSteps, saveWorkspaceOAuthRequestSteps, type
 import { exchangeGitHubUser, githubNoreplyEmail, type GitHubAppClient } from "./github-identity";
 import { cookieValue, workspaceSecret, workspaceTokenHash } from "./session";
 
-/** Shared with Linear sign-in: one sign-in runs per browser at a time. */
 const LOGIN_COOKIE = "__Host-paws-login";
 export const GITHUB_SIGN_IN_CALLBACK = "/auth/github/callback";
 
 export type GitHubSignInUser = { id: number; login: string; name: string; email: string };
 
-/** Starts a GitHub App user authorization for signing in to a workspace without Linear. */
+/* Invariant: Starts a GitHub App user authorization for signing in to a workspace without Linear. */
 export async function beginGitHubSignIn(
   store: Db,
   options: { client: GitHubAppClient; origin: string; now: number; bootstrap: string | null },
@@ -47,10 +46,6 @@ export async function beginGitHubSignIn(
   });
 }
 
-/**
- * Finishes the GitHub authorization this browser started and returns the verified account.
- * The user token is used once to read the account and is not kept.
- */
 export async function completeGitHubSignIn(
   store: Db,
   request: Request,

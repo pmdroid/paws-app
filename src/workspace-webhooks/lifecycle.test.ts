@@ -18,7 +18,6 @@ import { manageWorkspaceWebhooks } from "./admin";
 import { workspaceWebhookDeliverer } from "./delivery";
 
 const ORIGIN = "https://paws.example.com";
-/** The item fields every event carries, as sent: the page link is a full address. */
 const itemFields = (entry: { id: string; key: string }) => ({
   item_id: entry.id,
   item_key: entry.key,
@@ -222,10 +221,6 @@ const NOBODY = "u-nobody";
 const issueId = (n: number) => `22222222-2222-4222-8222-${String(n).padStart(12, "0")}`;
 const context = { signal: new AbortController().signal, isCurrent: async () => true };
 
-/**
- * One workspace with a mapped project, a second project it has not mapped and an issue with no
- * project, plus a second workspace. `subscribe` creates, tests and enables a subscription.
- */
 async function fixture() {
   const { db, close } = await tempStore();
   const secretsDir = mkdtempSync(join(tmpdir(), "paws-webhooks-"));
@@ -244,7 +239,6 @@ async function fixture() {
         .insert(linearProjectTeam)
         .values({ workspaceId, projectId: PROJECT, teamId: "t1", seenAt: 1 }),
     );
-    // People who start work with no issue: one in this workspace, one in both, one in neither.
     yield* q.exec(
       q.orm.insert(q.t.workspaceUser).values(
         [OWNER, BOTH, NOBODY].map((id) => ({
@@ -279,7 +273,6 @@ async function fixture() {
     organization?: string;
     state?: string;
     acceptedHead?: string;
-    /** Work with no issue, started by this person. */
     owner?: string;
   }) => {
     const n = ++count;
@@ -314,7 +307,6 @@ async function fixture() {
           }),
         );
       });
-      // Work with no issue has its id as its key.
       return { id, issue: null, key: id, question: `q${n}` };
     }
     await db.transaction(function* (q) {
@@ -411,13 +403,11 @@ async function fixture() {
       subscription: { id: string; projectId: string | null };
     };
     secrets.set(result.subscription.id, result.secret);
-    // The fake transport reads the secret by subscription ID, which a test request also carries.
     expect((await call("POST", `/${result.subscription.id}/test`)).status).toBe(200);
     expect((await call("POST", `/${result.subscription.id}/enable`)).status).toBe(200);
     return result.subscription;
   };
   const deliver = workspaceWebhookDeliverer({ store: db, secretsDir, origin: ORIGIN, transport });
-  /** Delivers every queued webhook row once and returns the parsed events by subscription. */
   const flush = async () => {
     received.length = 0;
     const dropped: string[] = [];
@@ -497,7 +487,6 @@ test("a subscription with no project covers the whole workspace and a project on
       sent
         .filter((entry) => entry.subscription === subscription)
         .map((entry) => entry.event.data.issue_key);
-    // The other workspace's issue reaches neither subscription.
     expect(got(scoped.id)).toEqual([mapped.key]);
     expect(got(wide.id)).toEqual([mapped.key, unmapped.key, bare.key]);
     const [toScoped, toWide] = [scoped.id, wide.id].map(
@@ -506,8 +495,6 @@ test("a subscription with no project covers the whole workspace and a project on
           (entry) => entry.subscription === id && entry.event.data.issue_key === mapped.key,
         )!.event,
     );
-    // An issue with a project keeps today's payload and names the item, whichever subscription
-    // receives it.
     expect(toScoped).toEqual({
       version: 1,
       id: expect.stringMatching(/^[0-9a-f]{64}$/),
@@ -532,7 +519,6 @@ test("a subscription with no project covers the whole workspace and a project on
       sent.find((entry) => entry.event.data.issue_key === unmapped.key)!.event.project_id,
     ).toBe(OTHER_PROJECT);
 
-    // Disabling fences a queued delivery for a subscription with no project too.
     const next = await f.item({ project: null });
     await f.db.transaction((q) =>
       enqueueWorkspaceWebhookSteps(q, {
@@ -668,7 +654,6 @@ test("the added events fire once at their point with only their listed data and 
 
     const { events: sent, dropped } = await f.flush();
     expect(dropped).toEqual([]);
-    // A subscription that selected only the two original events receives nothing new.
     expect(sent.filter((entry) => entry.subscription === legacy.id)).toEqual([]);
     const linear = (key: string) => `https://linear.app/issue/${key}`;
     const data = (type: string) => sent.filter((entry) => entry.event.type === type);
@@ -721,7 +706,6 @@ test("the added events fire once at their point with only their listed data and 
     ]);
     expect(JSON.stringify(sent)).not.toContain("Private");
 
-    // A failed item that was restarted before delivery no longer sends its failure.
     const restarted = await f.item({});
     await applyWorkItemEvent(f.db, restarted.id, "run_failed", { now: 20 });
     await f.db.run((q) =>
@@ -732,7 +716,6 @@ test("the added events fire once at their point with only their listed data and 
           .where(eq(q.t.workItem.id, restarted.id)),
       ),
     );
-    // A pull request record replaced by another number no longer sends the first one.
     const replaced = await f.item({});
     await recordItemPullRequest(f.db, {
       itemId: replaced.id,
@@ -756,7 +739,6 @@ test("the added events fire once at their point with only their listed data and 
   }
 });
 
-/** Points the fixture item's question at another wait. */
 const waitAs = (
   f: Awaited<ReturnType<typeof fixture>>,
   questionId: string,
@@ -782,7 +764,6 @@ test("a blocked Closeout and spent review rounds announce one waiting event that
     await waitAs(f, rounds.question, "link", "link:rounds");
     await waitAs(f, bypass.question, "link", "link:bypass");
     await waitAs(f, runner.question, "runner-wait", "runner-wait");
-    // The same wait queued twice, as a retried step does, is one event.
     for (let attempt = 0; attempt < 2; attempt++)
       await f.db.transaction(function* (q) {
         for (const entry of [help, rounds, bypass, runner])
@@ -795,7 +776,6 @@ test("a blocked Closeout and spent review rounds announce one waiting event that
       });
     const rows = (await listOutbox(f.db)).filter((row) => row.target === "webhook");
     expect(rows).toHaveLength(2);
-    // A delivery retried after a lost response sends the same event id, so it shows once.
     await f.deliver(rows[0]!);
     await f.deliver(rows[0]!);
     const ids = f.received.map((entry) => (JSON.parse(entry.body) as { id: string }).id);
@@ -808,7 +788,6 @@ test("a blocked Closeout and spent review rounds announce one waiting event that
       events.map((entry) => [entry.event.data.item_id as string, entry.event]),
     );
     expect(Object.keys(sent).sort()).toEqual([help.id, rounds.id].sort());
-    // The payload names the work item and links to the place to answer it.
     expect({ type: sent[help.id]!.type, data: sent[help.id]!.data }).toMatchSnapshot();
     expect(sent[rounds.id]!.data).toMatchObject({
       ...itemFields(rounds),
@@ -816,7 +795,7 @@ test("a blocked Closeout and spent review rounds announce one waiting event that
       answer_url: `${ORIGIN}/dashboard/questions/${rounds.question}`,
     });
 
-    // Answered before delivery: the queued opening is dropped, and the answer is its clear.
+    // Invariant: Answered before delivery: the queued opening is dropped, and the answer is its clear.
     const later = await f.item({});
     await waitAs(f, later.question, "closeout-help", "closeout-help");
     await f.db.transaction((q) =>
@@ -851,7 +830,6 @@ test("a blocked Closeout and spent review rounds announce one waiting event that
   }
 });
 
-/** Drives each of the seven events once for the items, through the paths that send them. */
 async function driveAllEvents(
   f: Awaited<ReturnType<typeof fixture>>,
   items: Record<
@@ -974,7 +952,6 @@ test("work with no issue sends all seven events named by the item and its own pr
       cancelling: await f.item({ owner: OWNER, state: "queued" }),
     };
     await driveAllEvents(f, items, head);
-    // An owner in two workspaces, or in none, gives the work no workspace, so it sends nothing.
     const unclear = await f.item({ owner: BOTH });
     const outside = await f.item({ owner: NOBODY });
     await f.db.transaction(function* (q) {
@@ -1037,7 +1014,6 @@ test("work with no issue sends all seven events named by the item and its own pr
       ...itemFields(items.cancelling),
       url: page(items.cancelling.id),
     });
-    // A subscription bound to one project receives only the work whose own project is that one.
     expect(
       events
         .filter((entry) => entry.subscription === scoped.id)
@@ -1045,7 +1021,6 @@ test("work with no issue sends all seven events named by the item and its own pr
     ).toEqual([items.opening.id]);
     expect(JSON.stringify(events)).not.toContain("Private");
 
-    // A queued event for work with no issue drops once the item no longer matches it.
     const moved = await f.item({ owner: OWNER, project: PROJECT });
     await f.db.transaction((q) =>
       enqueueWorkspaceWebhookSteps(q, {

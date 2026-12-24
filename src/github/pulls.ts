@@ -29,7 +29,6 @@ import {
 export async function pushBranch(
   input: {
     worktree: string;
-    /** The ref that names the candidate in `worktree`; `HEAD` when unset. */
     ref?: string;
     candidate?: string;
     expected: string | null;
@@ -98,7 +97,7 @@ export async function pushBranch(
 export async function openPullRequest(
   input: {
     issue: string;
-    /** `false` for work that has no issue to close: the body has no closing line. */
+
     closes?: boolean | string;
     branchKey?: string;
     owner: string;
@@ -110,10 +109,6 @@ export async function openPullRequest(
     member?: PullRequestMember;
     head?: string;
     storedPull?: number;
-    /**
-     * The pull requests that are this item's own. When set, an open pull request already on the
-     * branch is adopted only when it is one of them; any other throws ForeignPullError.
-     */
     ownPulls?: readonly number[];
     client: GitHubClient;
     publishable?: () => Promise<boolean>;
@@ -209,8 +204,7 @@ export async function openPullRequest(
       ...(refused ? { memberRefused: refused } : {}),
     };
     const author = member && !refused ? member.login : null;
-    // The pull request exists now, so a failed review request must not lose it: a retry would
-    // find this pull with no record of it and refuse it as someone else's.
+    // Why: The pull request exists now, so a failed review request must not lose it: a retry would find this pull with no record of it and refuse it as someone else's.
     if (input.reviewer && input.reviewer.toLowerCase() !== author?.toLowerCase())
       await input.client
         .request({
@@ -270,7 +264,7 @@ function withOpenedBy(evidence: string, line: string | null): string {
 
 export function publishedPullRequestBody(input: {
   issue: string;
-  /** `false` for work that has no issue to close: the body has no closing line. */
+
   closes?: boolean | string;
   description?: string;
   evidence: string;
@@ -419,7 +413,7 @@ function pullFrom(body: unknown, fallbackBody: string): OpenedPull {
   };
 }
 
-/** Push `paws/<issue>` and open the PR only after Closeout has accepted. */
+// Invariant: Push `paws/<issue>` and open the PR only after Closeout has accepted.
 export async function publishAccepted(
   input: {
     accepted: boolean;
@@ -430,7 +424,7 @@ export async function publishAccepted(
     head?: string;
     expected: string | null;
     issue: string;
-    /** `false` for work that has no issue to close: the body has no closing line. */
+
     closes?: boolean | string;
     branchKey?: string;
     branch?: string;

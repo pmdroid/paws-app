@@ -19,7 +19,6 @@ function actionsAccess(purpose: TokenPurpose): TokenAccess | undefined {
   return undefined;
 }
 
-/** Installation token via the existing GitHub App mint path. One token per call. */
 export function createAppTokenProvider(options: AppTokenProviderOptions): GitHubTokenProvider {
   const app = createGitHubApp({
     client: options.client,

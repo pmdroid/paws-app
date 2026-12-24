@@ -2,15 +2,11 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:
 import { loadSecretKey } from "../credentials";
 import { RUN_FILE_KINDS, type RunFileKind } from "./kinds";
 
-/**
- * The kind's 32-byte key in `~/.paws/secrets` (`agent-session.key` or `runner-transcript.key`),
- * created on first use. It never leaves Paws.
- */
 export function loadRunFileKey(kind: RunFileKind, path: string): Buffer {
   return loadSecretKey(path, RUN_FILE_KINDS[kind].title);
 }
 
-/** Recorded with each chunk, so a chunk sealed under another key is refused before decrypting. */
+// Why: Recorded with each chunk, so a chunk sealed under another key is refused before decrypting.
 export function runFileKeyId(kind: RunFileKind, key: Buffer) {
   return createHash("sha256").update(RUN_FILE_KINDS[kind].keyContext).update(key).digest("hex");
 }
@@ -24,7 +20,6 @@ function additionalData(binding: RunFileBinding) {
   );
 }
 
-/** `nonce | tag | ciphertext`, bound to the chunk's run, generation, offset and plaintext hash. */
 export function sealRunFileChunk(key: Buffer, binding: RunFileBinding, plaintext: Uint8Array) {
   const nonce = randomBytes(12);
   const cipher = createCipheriv("aes-256-gcm", key, nonce);

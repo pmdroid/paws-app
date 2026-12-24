@@ -101,7 +101,6 @@ function prompt(sessionId: string, activityId: string) {
   });
 }
 
-/** A path handler that records what reached it and answers 200. */
 function recorder(name: string, seen: string[]) {
   return async (request: Request) => {
     seen.push(`${name}:${request.headers.get("linear-delivery")}`);

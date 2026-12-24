@@ -3,18 +3,12 @@ import { JOB_KIND, type RunnerSetupNeed } from "../core";
 import { emitJobReady, enqueueJobSteps } from "./jobs";
 import { type Q, type Steps, type Db } from "./db";
 
-/**
- * A queued item held because its delegator has no runner Paws may use. The scheduler skips it,
- * nothing retries it, and no start timeout applies. The `runner_setup_hold_ends` trigger deletes
- * the row when the item leaves the queue or a Stop is requested.
- */
 export type RunnerSetupHold = {
   itemId: string;
   ownerUserId: string | null;
   reason: RunnerSetupNeed["reason"];
   runnerId: string | null;
   agent: string | null;
-  /** The run the hold stopped, which the resume picks up again. */
   runId: string | null;
   since: number;
   notifiedAt: number | null;
@@ -90,10 +84,6 @@ export function* holdForRunnerSetupSteps(q: Q, input: HoldInput): Steps<RunnerSe
   return (yield* getRunnerSetupHoldSteps(q, input.itemId))!;
 }
 
-/**
- * Hold a queued item for runner setup. A hold that already exists keeps its `since` and
- * `notified_at` and takes the latest reason. Call inside the transaction that queues the item.
- */
 export async function holdForRunnerSetup(store: Db, input: HoldInput): Promise<RunnerSetupHold> {
   return store.run((q) => holdForRunnerSetupSteps(q, input));
 }
@@ -108,10 +98,9 @@ export function* markRunnerSetupNotifiedSteps(q: Q, itemId: string, now: number)
   );
 }
 
-/**
- * End a hold, for the resume that starts the item again. A hold that stopped a run leaves that
- * run for `takeRunnerSetupResumeSteps`. False when the hold was already gone, so two checks at once
- * resume the item once. Call inside the transaction that posts the resume.
+/* Why: End a hold, for the resume that starts the item again. A hold that stopped a run leaves
+ * that run for `takeRunnerSetupResumeSteps`. False when the hold was already gone, so two checks
+ * at once resume the item once. Call inside the transaction that posts the resume.
  */
 export function* releaseRunnerSetupHoldSteps(q: Q, itemId: string, now?: number): Steps<boolean> {
   const { runnerSetupHold, runnerSetupResume } = q.t;
@@ -137,10 +126,6 @@ export function* releaseRunnerSetupHoldSteps(q: Q, itemId: string, now?: number)
   return true;
 }
 
-/**
- * Whether `runId` is the run a released runner-setup hold stopped, so the start continues it
- * instead of opening a new one. Consumes the record either way.
- */
 export function* takeRunnerSetupResumeSteps(q: Q, itemId: string, runId: string): Steps<boolean> {
   const { runnerSetupResume } = q.t;
   const row = yield* q.one(
@@ -182,10 +167,6 @@ export function* enqueueRunnerSetupCheckSteps(
   return true;
 }
 
-/**
- * Queue one `runner_setup.check` job for `ownerUserId` unless one is already pending, the same
- * rule the SQLite `runner_setup_check_*` triggers follow.
- */
 export async function enqueueRunnerSetupCheck(
   store: Db,
   ownerUserId: string,

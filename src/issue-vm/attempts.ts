@@ -4,18 +4,12 @@ import { issueVmName } from "./driver";
 
 const FAILURE_SHOWN = 300;
 
-/**
- * One issue VM the item had, as the issue page shows it: the recorded times of each setup
- * step, the runner it enrolled and a redacted, one-line failure. A null time is a step that
- * was not recorded for this VM.
- */
 export type IssueVmAttempt = {
   attempt: number;
   provider: IssueVmProvider;
   state: "creating" | "awake" | "asleep" | "unknown" | "deleting" | "deleted" | "failed";
   runner: string | null;
   host: string | null;
-  /** The VM's name at its provider, once the provider created it; null on a VM host. */
   name: string | null;
   requestedAt: number;
   createdAt: number | null;
@@ -27,7 +21,6 @@ export type IssueVmAttempt = {
   failure: string | null;
 };
 
-/** The item's issue VMs, oldest first, failed ones included. Read-only. */
 export function* itemIssueVmAttemptsSteps(q: Q, itemId: string): Steps<IssueVmAttempt[]> {
   const rows = yield* itemIssueVmAttemptRowsSteps(q, itemId);
   return rows.map((row) => ({
@@ -56,7 +49,7 @@ export function* itemIssueVmAttemptsSteps(q: Q, itemId: string): Steps<IssueVmAt
   }));
 }
 
-/** The failure's first non-empty line with secrets redacted, at most `FAILURE_SHOWN` long. */
+/* Invariant: The failure's first non-empty line with secrets redacted, at most `FAILURE_SHOWN` long. */
 function issueVmFailureLine(failure: string | null): string | null {
   if (!failure) return null;
   const line = redactAgentText(failure)

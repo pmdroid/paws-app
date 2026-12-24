@@ -61,7 +61,6 @@ const { privateKey } = generateKeyPairSync("rsa", {
 });
 const RUNS = "https://github.com/pmdroid/paws-demo/actions/runs";
 
-/** The e2e policy with its `test` check mapped to the CI shards. */
 const POLICY = CLOSEOUT_POLICY.replace(
   "    timeoutSeconds: 60\n",
   '    timeoutSeconds: 60\n    ci: "test (*)"\n',
@@ -78,12 +77,11 @@ const shard = (index: number, conclusion: string | null, run: number): FakeCheck
   detailsUrl: `${RUNS}/${run}/job/${run * 10 + index}`,
 });
 
-/**
- * One task through the merge queue. CI fails on the first accepted head, so the lane sends it
- * back. CI fails again on the fix, so the re-check sends it back without running Closeout. On
- * the third head the pull request conflicts, so the re-check sends it back to rebase without
- * reading CI (PAS-990). On the fourth head CI is pending, then green: the re-check waits, takes
- * `test` from CI and runs only the review. That head would fail `test` if it ran.
+/* Invariant: One task through the merge queue. CI fails on the first accepted head, so the lane
+ * sends it back. CI fails again on the fix, so the re-check sends it back without running
+ * Closeout. On the third head the pull request conflicts, so the re-check sends it back to rebase
+ * without reading CI (PAS-990). On the fourth head CI is pending, then green: the re-check waits,
+ * takes `test` from CI and runs only the review. That head would fail `test` if it ran.
  */
 test("a merge-queue re-check waits for CI, sends red CI to a fix, a conflict to a rebase and takes green CI's results", async () => {
   const layout = await repoLayout("paws-ci-recheck-");
@@ -116,9 +114,7 @@ test("a merge-queue re-check waits for CI, sends red CI to a fix, a conflict to 
     body.data.repository.object.statusCheckRollup.contexts.nodes = checks;
     return { status: 200, body };
   };
-  // GitHub reports the pull request conflicting once, at the head after the red re-check.
   let conflicted: string | null = null;
-  // The local head: this harness pushes only after Closeout accepts it.
   const pull = async (): Promise<GitHubResponse | null> => {
     if (conflicted !== null || heads.length !== 2) return null;
     const [row] = await listWorkItems(db);
@@ -229,7 +225,6 @@ test("a merge-queue re-check waits for CI, sends red CI to a fix, a conflict to 
       progress: tracker.progress.map((update) => `${update.kind}: ${update.body}`),
     });
     expect(await stateOfPg(db, "ENG-8"), detail).toBe("merged");
-    // The conflicting head went back before any CI read, so CI saw three heads in four turns.
     expect(heads.length, detail).toBe(3);
     const [first, second, third] = heads as [string, string, string];
     expect(conflicted, detail).not.toBeNull();
@@ -242,7 +237,6 @@ test("a merge-queue re-check waits for CI, sends red CI to a fix, a conflict to 
     expect(journal, detail).toContain(
       `item ENG-8 re-check at ${conflicted!.slice(0, 7)}: the pull request conflicts with main. Sent back to the agent to rebase.`,
     );
-    // A first run runs everything; the red re-check ran nothing; the green one ran no `test`.
     expect(ran, detail).toContain(`test@${first}`);
     expect(
       ran.filter((entry) => !entry.endsWith(first)),

@@ -8,8 +8,6 @@ import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { killTree, spawnAgent, stopChild, waitForExit } from "./process";
 
 const roots: string[] = [];
-// The descendants ignore SIGTERM, so stopping waits this long before SIGKILL
-// and then up to as long again for the group to close on a loaded machine.
 const STOP_GRACE_MS = 500;
 
 afterEach(async () => {
@@ -89,8 +87,6 @@ test.skipIf(process.platform === "win32")(
       if (running(descendant)) process.kill(descendant, "SIGKILL");
     }
   },
-  // With its anchor killed, stop() waits the full 5 s kill confirmation before it reports
-  // false, so this test needs more than Bun's default 5 s.
   15_000,
 );
 
@@ -176,7 +172,6 @@ function running(pid: number): boolean {
 }
 
 async function waitUntilStopped(pid: number): Promise<void> {
-  // The test timeout bounds a loaded machine.
   while (running(pid)) await Bun.sleep(10);
 }
 

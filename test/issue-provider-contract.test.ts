@@ -10,7 +10,7 @@ import {
   type PolledSession,
   createLinearIssueProvider,
 } from "../src/linear";
-// Temporary deep import until src/linear/index.ts exports the Linear issue provider.
+// Invariant: Temporary deep import until src/linear/index.ts exports the Linear issue provider.
 import {
   createFakeIssueProvider,
   createFakeIssueSource,
@@ -144,8 +144,6 @@ describe("the issue provider contract", () => {
       tamperedWebhook: () => tamper(signed(sessionCreated(), "delivery-1")),
       staleWebhook: () =>
         signed({ ...sessionCreated(), webhookTimestamp: NOW - 5 * 60_000 }, "delivery-2"),
-      // No readStatus: Linear has no "in review" state type, so in_review is set as started and
-      // can't be read back as in_review. The status mapping is checked below instead.
     };
     expectAllOk(await runIssueProviderContract(fixture));
     expect(linear.tracker.statuses.map((entry) => entry.stateType)).toEqual([
@@ -172,7 +170,6 @@ describe("the issue provider contract", () => {
         },
         open: (name: string) => sealed.get(name) ?? "",
       };
-      // One Paws process over the shared database.
       const boot = async (source: ReturnType<typeof createFakeIssueSource>) => {
         const { intake, host } = await wireSourceHost(store.db, {
           issueSources: [source],
@@ -187,13 +184,11 @@ describe("the issue provider contract", () => {
       const first = await boot(source);
       const callbackUrl =
         "https://paws.example.test/api/settings/issue-sources/fake-source/callback";
-      // Not connected: no webhook address and no health row.
       expect(
         (await first.intake.handleWebhook("fake-source", new Request("http://paws.test/"))).status,
       ).toBe(404);
       expect(await first.host.health()).toEqual([]);
 
-      // Connect.
       await first.host.saveSettings("workspace", "fake-source", { site: "acme" });
       source.grants.set("code-1", {
         account: { id: "acct-1", name: "Acme" },
@@ -218,7 +213,6 @@ describe("the issue provider contract", () => {
         webhookUrl: "https://paws.example.test/webhooks/issues/fake-source",
       });
 
-      // The source's side of the install.
       const remote = source.remote("fake-source");
       remote.addIssue({ externalId: "issue-1", key: "FAKE-1", title: "Add widgets" });
       remote.users.set("user-1", { id: "user-1", name: "Sam", email: null });
@@ -229,7 +223,7 @@ describe("the issue provider contract", () => {
         actorId: "user-1",
       });
 
-      // Receives a webhook, signed with the secret the install stored.
+      // Security: Receives a webhook, signed with the secret the install stored.
       const delivered = await first.intake.handleWebhook(
         "fake-source",
         remote.deliver([event], { deliveryId: "delivery-0", at: NOW }).request,
@@ -238,7 +232,6 @@ describe("the issue provider contract", () => {
       expect(await delivered.json()).toEqual({ ok: true, events: 1, added: 1 });
       await first.intake.drain();
 
-      // Shows a health row.
       expect(await first.host.health("workspace")).toContainEqual({
         workspaceId: "workspace",
         source: "fake-source",
@@ -249,7 +242,6 @@ describe("the issue provider contract", () => {
         fix: null,
       });
 
-      // The provider the install serves keeps the provider contract.
       const provider = first.intake.provider("fake-source")!;
       const fixture: IssueProviderContractFixture = {
         provider,
@@ -270,7 +262,6 @@ describe("the issue provider contract", () => {
       };
       expectAllOk(await runIssueProviderContract(fixture));
 
-      // Keeps a cursor across a restart.
       source.polls.length = 0;
       await first.intake.pollOnce("fake-source");
       expect(source.polls).toEqual([{ instance: "fake-source", cursor: null }]);
@@ -283,7 +274,7 @@ describe("the issue provider contract", () => {
       expect(second.intake.instances()).toEqual(["fake-source"]);
       await second.intake.pollOnce("fake-source");
       expect(restarted.polls).toEqual([{ instance: "fake-source", cursor: "1:0:0" }]);
-      // The stored secret still verifies, and the health row is back.
+      // Security: The stored secret still verifies, and the health row is back.
       const again = await second.intake.handleWebhook(
         "fake-source",
         remote.deliver([event], { deliveryId: "delivery-3", at: NOW }).request,
@@ -291,7 +282,6 @@ describe("the issue provider contract", () => {
       expect(again.status).toBe(200);
       expect((await second.host.health("workspace")).map((row) => row.ok)).toEqual([true, true]);
 
-      // Disconnected, the address and the rows are gone.
       await second.host.disconnect("workspace", "fake-source");
       expect(
         (await second.intake.handleWebhook("fake-source", new Request("http://paws.test/"))).status,
@@ -604,10 +594,6 @@ const ISSUE: EpicSnapshot = {
   subIssues: [],
 };
 
-/**
- * The Linear shim on the fake tracker and a fake poll source that returns what changed after the
- * time it is asked for. A missing issue reads as Linear's entity-not-found error.
- */
 function linearFixture() {
   const tracker = createFakeTracker([ISSUE]);
   const sessions: PolledSession[] = [];

@@ -10,33 +10,24 @@ import {
 } from "./session-message";
 import { transcriptHeading } from "./issue-layout";
 
-/** The most agent updates the issue page shows; the full transcript keeps the rest. */
 export const TIMELINE_LIMIT = 20;
-/** The most lines and characters of one entry's output shown once it is expanded. */
 export const OUTPUT_LINES = 40;
 export const OUTPUT_CHARS = 4000;
-/** A one-line summary is cut here; the rest is behind the entry's fold. */
 const SUMMARY_CHARS = 240;
 
 export interface TranscriptPreviewInput {
   run: StatusRun | undefined;
-  /** Paws has had no recent report from the run, so the latest updates may be missing. */
+  /* Why: Paws has had no recent report from the run, so the latest updates may be missing. */
   disconnected: boolean;
   transcriptHref: string | null;
-  /**
-   * Whether a fold is open; kept outside the markup so a refresh keeps it. `fallback` is the
-   * fold's default: diffs start open, output and long updates closed.
-   */
+  /* Why: Whether a fold is open; kept outside the markup so a refresh keeps it. `fallback` is the fold's default: diffs start open, output and long updates closed. */
   open: (key: string, fallback: boolean) => boolean;
-  /** Text as people read it (internal path ids shortened). */
   plain: (text: string) => string;
-  /** The issue page's full transcript mode: every update the resource serves, not the latest few. */
   full?: boolean;
 }
 
 const DIFF_LINE = /^(?:diff --git |@@ -\d|--- (?:a\/|\/dev\/null)|\+\+\+ (?:b\/|\/dev\/null))/m;
 
-/** A diff preview, a command's output, or the rest of a long agent update. */
 export function entryBodyKind(entry: StatusActivity, body: string): "diff" | "output" | "text" {
   if (DIFF_LINE.test(body) || DIFF_LINE.test(entry.text)) return "diff";
   return entry.kind === "tool" || entry.kind === "err" || entry.kind === "action"
@@ -44,7 +35,6 @@ export function entryBodyKind(entry: StatusActivity, body: string): "diff" | "ou
     : "text";
 }
 
-/** The first line as the summary, and whatever follows it. */
 export function splitEntry(text: string): { summary: string; body: string } {
   const trimmed = text.trim();
   const split = trimmed.indexOf("\n");
@@ -56,10 +46,7 @@ export function splitEntry(text: string): { summary: string; body: string } {
   return { summary: first, body: split < 0 ? "" : trimmed.slice(split + 1).replace(/^\n+/, "") };
 }
 
-/**
- * At most `OUTPUT_LINES` lines and `OUTPUT_CHARS` characters: a diff keeps its start, command
- * output keeps its end, where errors usually are.
- */
+/* Invariant: At most `OUTPUT_LINES` lines and `OUTPUT_CHARS` characters: a diff keeps its start, command output keeps its end, where errors usually are. */
 export function boundOutput(
   body: string,
   keep: "head" | "tail",
@@ -89,7 +76,6 @@ function entryHtml(
   const time = Number.isNaN(Date.parse(entry.at))
     ? ""
     : `<time datetime="${esc(entry.at)}" title="${esc(entry.at)}">${esc(clock24(entry.at))}</time>`;
-  // A fixed title ("Agent") puts the update's first line in a paragraph under it.
   const title = esc(kind.title ?? summary);
   const paragraph = kind.title && summary ? `<p class="issue-feed-text">${esc(summary)}</p>` : "";
   const icon = bodyKind === "diff" ? "edit" : kind.icon;
@@ -112,7 +98,7 @@ function entryHtml(
   const fold = feedFold({
     label: esc(label),
     detail: esc(lines(bounded.total)),
-    // A closed fold carries no content, so a long log is only drawn once someone opens it.
+    // Why: A closed fold carries no content, so a long log is only drawn once someone opens it.
     content: open ? `${content}${cut}` : "",
     open,
     toggle: esc(key),
@@ -120,11 +106,6 @@ function entryHtml(
   return feedEntry({ icon, title, time, body: `${paragraph}${fold}`, kind: esc(entry.kind) });
 }
 
-/**
- * The Detailed view's bounded agent feed: the latest `TIMELINE_LIMIT` updates of the shown run,
- * oldest first, each with its icon, title and time. Command output, diffs and long updates open
- * in place, bounded; the full transcript link has everything else.
- */
 export function transcriptPreview(input: TranscriptPreviewInput): string {
   const { run } = input;
   const activity = run?.activity ?? [];
@@ -147,7 +128,6 @@ export function transcriptPreview(input: TranscriptPreviewInput): string {
   return `<section class="issue-line-section issue-transcript" aria-labelledby="issue-transcript-heading">${transcriptHeading({ full: input.full, run: run !== undefined, transcriptHref: input.transcriptHref })}${disconnected}${count}${list}</section>`;
 }
 
-/** What the steer form says and holds for the item's current state. */
 export interface SteerView {
   itemId: string;
   prompt: string;
@@ -157,16 +137,11 @@ export interface SteerView {
 
 const ENDED_ITEM_STATES: readonly ItemState[] = ["merged", "completed", "stopped"];
 
-/**
- * The steer form, when the item's session takes a message (`messageItemId`). A decision has its
- * own form, and finished or stopped work keeps the Session section's box, so neither shows one.
- */
 export function steerFor(input: {
   status: IssueStatusKind;
   item: ItemState;
   run: RunState | undefined;
   messageItemId: string | null | undefined;
-  /** The agent is resolving merge conflicts. */
   conflict: boolean;
 }): SteerView | null {
   const { messageItemId: itemId } = input;
@@ -194,10 +169,7 @@ export function steerFor(input: {
   return { ...view, placeholder: "Add guidance or change the next step…" };
 }
 
-/**
- * The steer form above the transcript. It posts to the session message route through the page's
- * session-message submit handler, so it reaches the agent as a reply in its session would.
- */
+/* Why: The steer form above the transcript. It posts to the session message route through the page's session-message submit handler, so it reaches the agent as a reply in its session would. */
 export function steerForm(view: SteerView | null): string {
   if (!view) return "";
   ensureSessionMessageTarget(view.itemId);

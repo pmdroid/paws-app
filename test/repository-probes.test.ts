@@ -37,7 +37,6 @@ function write(repo: string, files: Record<string, string | null>): void {
   }
 }
 
-/** A repository whose base commit holds `base` and whose head commit applies `change`. */
 function candidate(base: Record<string, string>, change: Record<string, string | null>) {
   const repo = mkdtempSync(join(tmpdir(), "paws-probe-repo-"));
   roots.push(repo);
@@ -52,7 +51,6 @@ function candidate(base: Record<string, string>, change: Record<string, string |
   return { repo, base: baseSha, head: git(repo, "rev-parse", "HEAD") };
 }
 
-/** Run a probe the way Closeout does: from outside the checkout, against committed trees. */
 function probe(name: string, at: { repo: string; base: string; head: string }, env = process.env) {
   const scratch = mkdtempSync(join(tmpdir(), "paws-probe-run-"));
   roots.push(scratch);
@@ -365,7 +363,6 @@ const API = {
 test("trusted base overrides survive parser dependency isolation", () => {
   const manifest = JSON.parse(API["package.json"]);
   const lock = Bun.JSONC.parse(API["bun.lock"]) as Record<string, unknown>;
-  // Use the already locked version, so this also works without network access.
   const packages = lock.packages as Record<string, [string, ...unknown[]]>;
   const overrides = { zod: packages.zod![0].slice("zod@".length) };
   manifest.overrides = overrides;
@@ -385,7 +382,6 @@ test("trusted base overrides survive parser dependency isolation", () => {
   expect(ran.exitCode).toBe(0);
 });
 
-/** The base supplies locked dependencies, never the candidate checkout. */
 function apiCandidate(change: Record<string, string | null>) {
   const at = candidate(API, change);
 

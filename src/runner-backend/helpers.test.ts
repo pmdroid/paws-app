@@ -122,7 +122,6 @@ async function fixture(
     if (!latest) throw new Error("Expected dispatched helper");
     return (await helpers.current(latest)).command;
   }
-  /** Waits for the backend to read the store and dispatch its helper. */
   async function dispatched() {
     for (let tick = 0; tick < 100; tick++) {
       if ((await sqlRows(db, "SELECT 1 FROM runner_helper WHERE ended_at IS NULL"))[0] ?? null)
@@ -316,7 +315,6 @@ test("a helper still blocked by task work at its deadline reports the runner slo
   await fillRunner(f);
   const pending = f.backend.forSession("session", "consult")(f.input);
   await Bun.sleep(10);
-  // The runner stays online for the whole wait; only its slots are taken.
   await sqlRun(f.db, "UPDATE runner SET last_seen_at=last_seen_at+60000");
   f.advance(60_000);
   await expect(pending).rejects.toBeInstanceOf(RunnerSlotsBusyError);
@@ -1373,7 +1371,6 @@ test("a sign-in goes first: no new helper goes out while one waits", async () =>
 
 const HELPER_LANE_BUSY = "Queued: the runner's helper lane is busy. Paws retries when it frees.";
 
-/** The answer task's own placement over two runners: agentbox and goldbox, two slots each. */
 async function answerTask() {
   const f = await fixture(async (db, now) => {
     await sqlRun(db, "UPDATE linear_session SET issue_id='issue',creator_id='owner'");

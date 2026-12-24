@@ -76,7 +76,6 @@ async function activity(
   });
 }
 
-/** PAS-367 after a restart and a reply: three engine runs, each with one agent turn. */
 async function threeRuns(db: Db): Promise<string[]> {
   await insertQueuedItem(db, {
     id: ITEM,
@@ -101,10 +100,6 @@ async function threeRuns(db: Db): Promise<string[]> {
   return [first.id, second.id, third.id];
 }
 
-/**
- * The issue list's runs, with each listed issue's page as it loads it: `items` are every
- * session of those issues and `dead` their stopped deliveries.
- */
 type Status = {
   items: StatusItem[];
   runs: StatusRun[];
@@ -155,7 +150,6 @@ function issuePage(snapshot: Status, id = "PAS-367"): string {
   }).content;
 }
 
-/** What a reader sees: the text between tags, with attributes and markup removed. */
 function visibleText(html: string): string {
   return html
     .replace(/<[^>]*>/g, " ")
@@ -416,7 +410,6 @@ describe("one page per issue", () => {
     expect(issuePage(snapshot, "PAS-368")).toContain(`data-retry="job:${otherJob}"`);
     expect(text).not.toContain("Paws will not retry it");
 
-    // After the item moves on, its dead job is still listed, but without a retry.
     await seed(db, (q) =>
       q.orm
         .update(q.t.workItem)

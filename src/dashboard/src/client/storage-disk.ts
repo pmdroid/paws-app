@@ -95,7 +95,6 @@ const bySize = (snapshot: Snapshot) =>
 const files = (count: number) =>
   `${count.toLocaleString("en-US")} ${count === 1 ? "file" : "files"}`;
 
-/** What Paws itself keeps on a machine, against the size of the disk it sits on. */
 function kept(snapshot: Snapshot, home: Fs | null): string {
   const sizes = bySize(snapshot);
   const used = sizes.reduce((sum, size) => sum + size.bytes, 0);

@@ -245,7 +245,6 @@ export class LinearHttpError extends Error {
   }
 }
 
-/** Structured GraphQL refusals are distinct from transport failures with an uncertain write. */
 export class LinearGraphQLError extends Error {
   readonly codes: string[];
   readonly errorsCount: number;

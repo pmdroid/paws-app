@@ -18,7 +18,6 @@ type Decision = "approve" | "refuse";
 const record = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null;
 
-/** The pending start request for one item, with the asking client's name, or null. */
 function pendingFor(itemId: string, requests: unknown, connections: unknown): Pending | null {
   const listed = record(requests) && Array.isArray(requests["startRequests"]) ? requests : null;
   const found = (listed?.["startRequests"] as unknown[] | undefined)?.find(
@@ -49,17 +48,13 @@ function pendingFor(itemId: string, requests: unknown, connections: unknown): Pe
   };
 }
 
-/** The line a pending request shows. The client's name is untrusted: text only, in quotes. */
+/* Security: The line a pending request shows. The client's name is untrusted: text only, in quotes. */
 export function startRequestLine(pending: Pick<Pending, "client">): string {
   return pending.client === null
     ? "Start requested through an external agent"
     : `Start requested through “${pending.client}”`;
 }
 
-/**
- * Start and Dismiss for a proposed item an MCP client asked to start. The routes answer
- * who may decide; this asks for the signed-in member's own pending requests.
- */
 export function createMcpStartRequest(reload: () => Promise<void>) {
   let root: HTMLElement | null = null;
   let itemId = "";
@@ -144,7 +139,6 @@ export function createMcpStartRequest(reload: () => Promise<void>) {
     }
   }
   return {
-    /** Resolves once the pending request has been read and painted. */
     mount(
       element: HTMLElement,
       engineUrl: string | null,

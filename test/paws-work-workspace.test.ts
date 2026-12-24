@@ -38,7 +38,6 @@ import { openLinkAskPg, openQuestionPg } from "./questions";
 
 const NOW = 1_700_000_000_000;
 type Person = { workspaceId: string; userId: string };
-/** Sam started the work in `ws` and Pat is a member there. Olga is an admin of another workspace. */
 const SAM: Person = { workspaceId: "ws", userId: "sam" };
 const PAT: Person = { workspaceId: "ws", userId: "pat" };
 const OLGA: Person = { workspaceId: "other", userId: "olga" };
@@ -74,7 +73,6 @@ async function twoWorkspaces(db: Db) {
   await addMember(db, OLGA, "admin");
 }
 
-/** Running work with no Linear issue or session; `start` keeps the workspace it was started in. */
 async function pawsWork(db: Db, id: string, start = true, owner: string | null = SAM.userId) {
   await insertQueuedItem(db, { id, title: "Sort widgets" });
   await seed(db, (q) =>
@@ -140,7 +138,6 @@ const messageAs = async (
     { store: db, principal, sessionIds: [], send, queue, now: () => NOW + 5 },
   ))!;
 
-/** The queued job, as if a member of the other workspace had been able to queue it. */
 async function queuedByOlga(db: Db, queue: string) {
   const job = (await listJobs(db)).find((row) => row.queue === queue)!;
   expect(job).toBeDefined();
@@ -165,7 +162,7 @@ test("only members of the workspace the work belongs to message its session", as
     expect((await messageAs(db, PAT, item.id, send)).status).toBe(200);
     expect(sent).toEqual(["paws:pat"]);
 
-    // The worker checks the sender's workspace again before it delivers a queued message.
+    // Invariant: The worker checks the sender's workspace again before it delivers a queued message.
     expect((await messageAs(db, PAT, item.id, send, true)).status).toBe(202);
     const job = await queuedByOlga(db, SESSION_MESSAGE_JOB);
     expect(await runQueuedSessionMessage(db, job, send, () => NOW + 6)).toBe("rejected");
@@ -179,7 +176,6 @@ test("another workspace's admin cannot answer a question on the work; its own ad
   const { db, close } = await tempStore();
   try {
     await twoWorkspaces(db);
-    // Sam belongs to both workspaces, but started this work in `ws`.
     await addMember(db, { ...SAM, workspaceId: OLGA.workspaceId }, "member");
     const item = await pawsWork(db, "native-2");
     await applyWorkItemEvent(db, item.id, "blocking_question");
@@ -348,7 +344,6 @@ test("older work with no start record is reached from its owner's workspace, or 
     const unowned = await pawsWork(db, "native-7", false, null);
     expect((await messageAs(db, OLGA, owned.id, async () => "sent")).status).toBe(404);
     expect((await messageAs(db, PAT, owned.id, async () => "sent")).status).toBe(200);
-    // Nothing says whose work this is, so with two workspaces neither reaches it.
     expect((await messageAs(db, OLGA, unowned.id, async () => "sent")).status).toBe(404);
     expect((await messageAs(db, PAT, unowned.id, async () => "sent")).status).toBe(404);
   } finally {

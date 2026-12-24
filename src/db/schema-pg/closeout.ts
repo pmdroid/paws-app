@@ -355,7 +355,6 @@ export const reviewFindingIssue = pgTable(
     repository: text().notNull(),
     path: text().notNull(),
     lines: text().notNull(),
-    /** Where the filed work lives: `item` for a work item in Paws, or a source such as `linear`. */
     sourceKind: text("source_kind").notNull(),
     sourceRef: text("source_ref").notNull(),
     identifier: text().notNull(),

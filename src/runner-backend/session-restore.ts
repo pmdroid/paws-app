@@ -14,7 +14,6 @@ import type { RunnerCommand } from "../runner-protocol";
 
 type RestoreSession = NonNullable<Extract<RunnerCommand, { type: "run" }>["restoreSession"]>;
 
-/** Why a moved run starts a new session; the runner reports the last three. */
 export type SessionRestoreFailure =
   | "no_snapshot"
   | "other_account"
@@ -30,7 +29,6 @@ export type SessionRestorePlan =
       restoreSession: RestoreSession;
       commitSha: string;
       turn: number;
-      /** The runner that saved the snapshot and the target's current agent version. */
       sourceRunnerId: string;
       targetVersion: string;
     }
@@ -43,12 +41,6 @@ const AGENT_NAMES: Record<string, string> = {
   opencode: "OpenCode",
 };
 
-/**
- * Whether the run's latest sealed session snapshot may be restored on `targetRunnerId`: same
- * agent, the same owner and account as
- * the snapshot, and the agent installed. A different agent version does not refuse the restore: the
- * runner tries `session/load`, and the notice names both versions if the load fails.
- */
 export type SessionRestoreInput = {
   runId: string;
   agent: string;
@@ -61,7 +53,6 @@ export function* planSessionRestoreSteps(
   input: SessionRestoreInput,
 ): Steps<SessionRestorePlan> {
   const snapshot = yield* latestSealedSnapshotSteps(q, input.runId);
-  // Another agent's snapshot is not this run's session.
   if (
     !snapshot ||
     !RestorableAgentSchema.safeParse(snapshot.agent).success ||
@@ -99,7 +90,6 @@ export function* planSessionRestoreSteps(
   };
 }
 
-/** How the run's earlier runner became unusable, after its name. */
 export async function runnerGoneReason(
   store: Db,
   runnerId: string,
@@ -114,12 +104,10 @@ export async function runnerGoneReason(
   return "is unavailable";
 }
 
-/** The Linear notice for a moved run, posted once per move. */
 export async function sessionMoveNotice(input: {
   store: Db;
   from: string;
   to: string;
-  /** How the earlier runner became unusable; absent when it handed the session over. */
   gone?: string;
   agent: string;
   outcome:

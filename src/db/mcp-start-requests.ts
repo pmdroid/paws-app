@@ -11,7 +11,6 @@ export const MCP_START_RESOLUTIONS = [
 ] as const;
 export type McpStartResolution = (typeof MCP_START_RESOLUTIONS)[number];
 
-/** A start an MCP client asked for that waits, or waited, for a person's approval. */
 export type McpStartRequestRow = {
   itemId: string;
   workspaceId: string;
@@ -35,10 +34,7 @@ export function* mcpStartRequestSteps(q: Q, itemId: string): Steps<McpStartReque
   return row === undefined ? null : requestRow(row);
 }
 
-/**
- * Record that a client asked to start the item and the start waits for approval. A pending
- * request stays as it is, so a retry adds nothing; a resolved one opens again for the new ask.
- */
+/* Why: Record that a client asked to start the item and the start waits for approval. A pending request stays as it is, so a retry adds nothing; a resolved one opens again for the new ask. */
 export function* openMcpStartRequestSteps(
   q: Q,
   input: Omit<McpStartRequestRow, "resolvedAt" | "resolution" | "resolvedBy">,
@@ -53,7 +49,6 @@ export function* openMcpStartRequestSteps(
   return { request: (yield* mcpStartRequestSteps(q, input.itemId))!, opened: true };
 }
 
-/** End the pending request of one item. Returns false when none was pending. */
 export function* resolveMcpStartRequestSteps(
   q: Q,
   input: {
@@ -74,7 +69,6 @@ export function* resolveMcpStartRequestSteps(
   return closed.length === 1;
 }
 
-/** End the pending requests of revoked connections. */
 export function* closeGrantStartRequestsSteps(
   q: Q,
   grantIds: readonly string[],
@@ -90,7 +84,6 @@ export function* closeGrantStartRequestsSteps(
   );
 }
 
-/** Pending requests of one member, oldest first. */
 export function* pendingMcpStartRequestsSteps(
   q: Q,
   workspaceId: string,

@@ -1,6 +1,5 @@
 import { isIssueKey, isClosingLine } from "../core";
 
-/** Branch pushed for one issue: `paws/<issue>`. */
 export function branchForIssue(issue: string): string {
   if (!isIssueKey(issue)) throw new Error(`invalid issue key: ${issue}`);
   return `paws/${issue}`;
@@ -10,16 +9,11 @@ export function ciBranchForIssue(issue: string): string {
   return `paws-ci/${branchForIssue(issue).slice("paws/".length)}`;
 }
 
-/** Linear closes the issue when the PR body contains this line. */
 export function fixesLine(issue: string): string {
   if (!isIssueKey(issue)) throw new Error(`invalid issue key: ${issue}`);
   return `Fixes ${issue}`;
 }
 
-/**
- * The pull request body: the closing line, then the evidence. Work that has no issue to close,
- * `closes: false`, gets the evidence alone.
- */
 export function pullRequestBody(
   issue: string,
   evidence: string,
@@ -32,7 +26,6 @@ export function pullRequestBody(
   return body === "" ? `${line}\n` : `${line}\n\n${body}\n`;
 }
 
-/** The squash commit message: the closing line when the work closes an issue, then the text. */
 export function squashCommitMessage(
   issue: string,
   text: string,

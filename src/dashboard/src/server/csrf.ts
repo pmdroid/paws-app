@@ -1,6 +1,5 @@
 let processToken: string | null = null;
 
-/** One CSRF token for this process. The status page embeds it. */
 export function processCsrfToken(): string {
   processToken ??= crypto.randomUUID();
   return processToken;

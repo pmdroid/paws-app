@@ -4,10 +4,7 @@ import { workItem } from "./items";
 import { mcpGrant } from "./mcp";
 import { workspace, workspaceUser } from "./workspace";
 
-/**
- * Not read or written. `work_mcp_origin` with `mcp_start_request` holds the same facts. The table
- * stays until a migration drops it.
- */
+/* Invariant: Not read or written. `work_mcp_origin` with `mcp_start_request` holds the same facts. The table stays until a migration drops it. */
 export const workItemOrigin = pgTable(
   "work_item_origin",
   {

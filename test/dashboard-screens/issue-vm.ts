@@ -7,14 +7,10 @@ import type {
 import { fullStatusFixture, issueResource } from "../../src/dashboard/test/fixtures";
 import { showIssueView, statusApi, type Screen } from "./screen";
 
-// The issue VM view in each setup phase of the mockup, on fixture issue ENG-104. Times follow the
-// mockup's: queued at 21:34 UTC, each finished step taking the mockup's seconds and the current
-// one 60% of them.
 const ID = "ENG-104";
 const QUEUED = Date.parse("2026-10-09T21:34:00.000Z");
 const iso = (seconds: number) => new Date(QUEUED + seconds * 1000).toISOString();
 
-// Seconds after the queue time at which each of the eight setup steps starts.
 const STEP_SECONDS = [42, 3, 38, 31, 12, 8, 6, 2];
 const starts = STEP_SECONDS.map((_, i) =>
   STEP_SECONDS.slice(0, i).reduce((sum, seconds) => sum + seconds, 0),
@@ -104,7 +100,7 @@ function phase(index: number) {
 }
 
 function failed() {
-  // The runner was enrolled at the Connect runner step and never connected within 2 minutes.
+  // Invariant: The runner was enrolled at the Connect runner step and never connected within 2 minutes.
   const ended = starts[5]! + 120;
   const now = iso(ended + 30);
   const issueVm: StatusIssueVm = {

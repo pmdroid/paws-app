@@ -9,19 +9,13 @@ export type ReviewThreadComment = {
   authorAssociation?: string;
   bot?: boolean;
   body: string;
-  /** The GitHub review id the comment was submitted with. */
   reviewId: number | null;
-  /** The comment's page on GitHub, when GitHub returned it. */
   url?: string;
-  /** The comment's REST id, which a reply names. */
   databaseId?: number;
 };
 
-/** One review thread on a pull request, its comments oldest first. */
 export type ReviewThread = {
-  /** The thread's GraphQL node id, which resolving it names. */
   id?: string;
-  /** Set when the read included resolved threads. */
   resolved?: boolean;
   path: string | null;
   line: number | null;
@@ -127,10 +121,6 @@ function threadComments(comments: Comments): ReviewThreadComment[] {
   }));
 }
 
-/**
- * The pull request's unresolved review threads, or every thread with `includeResolved`.
- * Throws when GitHub cannot be read.
- */
 export async function readReviewThreads(input: {
   client: GitHubClient;
   includeResolved?: boolean;
@@ -167,7 +157,6 @@ export async function readReviewThreads(input: {
     for (const node of connection.nodes) {
       if (node.isResolved && !input.includeResolved) continue;
       const comments = threadComments(node.comments);
-      // A long thread continues past the first page; a review's comment can sit there.
       let more = node.comments.pageInfo;
       for (let next = 0; more.hasNextPage && more.endCursor !== null; next += 1) {
         if (next >= MAX_PAGES) throw new Error("GitHub review thread has too many comments");

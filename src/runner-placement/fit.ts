@@ -575,7 +575,9 @@ export function* itemRunnerVerdictsOutcomeSteps(
   let sessionWaitRunnerId: string | undefined;
   const reasons = new Map<string, { detail: string; code: PlacementRefusalCode }>();
   try {
-    // A new instance is safe here: session grace is kept per database, so this does not restart it.
+    /* Why: A new instance is safe here: session grace is kept per database, so this does not
+     * restart it.
+     */
     order = (yield* previewRunnerPlacementSteps(
       q,
       { store, now: () => input.now, ...checks },

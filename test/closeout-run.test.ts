@@ -406,7 +406,6 @@ describe("closeout command runner", () => {
       expect(record.exec.exitCode).toBeNull();
       const parent = Number(readFileSync(parentPid, "utf8"));
       const child = Number(readFileSync(childPid, "utf8"));
-      // Process-group signals return before every child has exited and been reaped.
       const deadline = Date.now() + 2_000;
       while ((alive(parent) || alive(child)) && Date.now() < deadline)
         await new Promise((resolve) => setTimeout(resolve, 20));
@@ -1080,7 +1079,6 @@ function alive(pid: number): boolean {
     process.kill(pid, 0);
     if (process.platform === "linux") {
       const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
-      // A container init may leave a killed descendant as a zombie until it reaps it.
       if (stat.slice(stat.lastIndexOf(")") + 2).startsWith("Z")) return false;
     }
     return true;

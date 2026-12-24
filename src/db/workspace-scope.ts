@@ -73,10 +73,6 @@ function sessionCandidatesQuery(
     );
 }
 
-/**
- * Work with no source that a usable member of the workspace may see. Every member works on every
- * connected repository, so they see all of the workspace's work that started in Paws.
- */
 function nativeItemsQuery(q: Q, workspaceId: string, userId: string) {
   const { workStart: ws, workItem: i, workspaceMember: m } = q.t;
   return q.orm
@@ -104,7 +100,6 @@ export function* workspaceSessionCandidatesSteps(
   return rows.map((row) => row.id);
 }
 
-/** The viewer's visible Linear sessions, then `item:<id>` keys for work with no source, in one statement. */
 export function* workspaceSessionIdsSteps(
   q: Q,
   workspaceId: string,
@@ -156,7 +151,6 @@ export function* sessionRepositoriesAllowedSteps(
   return allowed;
 }
 
-/** Whether the session belongs to the workspace and its team may use the repository. */
 export function* workspaceSessionRepositoryAllowedSteps(
   q: Q,
   workspaceId: string,

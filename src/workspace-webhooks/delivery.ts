@@ -26,10 +26,9 @@ function* currentSteps(
   const { event } = delivery;
   const { question, itemPullRequest } = q.t;
   const item = yield* getWorkItemSteps(q, delivery.itemId);
-  // A failure also sets cancelRequested, so the two events for an ended item skip that gate.
+  // Why: A failure also sets cancelRequested, so the two events for an ended item skip that gate.
   const ended = event.type === "item.failed" || event.type === "item.cancelled";
-  // Delivery matches the event to its work item by id. An issue the event names must still be
-  // the item's issue, and work with no issue names none.
+  // Invariant: Delivery matches the event to its work item by id. An issue the event names must still be the item's issue, and work with no issue names none.
   if (
     !item ||
     (event.data.item_id !== undefined && event.data.item_id !== item.id) ||
@@ -100,7 +99,6 @@ function* currentSteps(
 export function workspaceWebhookDeliverer(options: {
   store: Db;
   secretsDir: string;
-  /** This Paws server's address, for the item and answer links in the event. */
   origin: string;
   transport?: DeliveryTransport;
 }) {
@@ -144,7 +142,9 @@ export function workspaceWebhookDeliverer(options: {
         options.transport,
       );
     } catch {
-      // Never surface DNS targets, signed headers, or receiver response details through diagnostics.
+      /* Security: Never surface DNS targets, signed headers, or receiver response details through
+       * diagnostics.
+       */
       if (!(await select()))
         throw new OutboxFinalDisposition(
           "dropped",

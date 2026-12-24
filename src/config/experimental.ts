@@ -61,7 +61,9 @@ export async function writeExperimentalSettings(
     applied = { before, after };
     return {
       experimental: {
-        // Preserve stored experimental keys we no longer expose, so a code rollback can read them.
+        /* Why: Preserve stored experimental keys we no longer expose, so a code rollback can read
+         * them.
+         */
         ...experimentalTable(stored),
         [KEYS.prLabelTool]: after.prLabelTool,
         [KEYS.linkedPullRequests]: after.linkedPullRequests,

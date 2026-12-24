@@ -89,7 +89,6 @@ test("a worktree starts from a continued branch's tip and never falls back to ma
   });
   expect((await git(["-C", continued.path, "rev-parse", "HEAD"])).trim()).toBe(tip);
 
-  // Starting from main would push over the earlier branch's commits.
   await expect(
     createWorktree({
       owner: "acme",

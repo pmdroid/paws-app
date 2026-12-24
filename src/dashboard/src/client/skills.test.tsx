@@ -92,14 +92,12 @@ describe("skills section", () => {
       ),
     );
     expect(html).toContain("<td>npm impeccable</td><td>Claude, Codex</td>");
-    // A commit pin shows short; the source drops the scheme and .git.
     expect(html).toContain(">a1b2c3d</span>");
     expect(html).toContain(
       "<td>github.com/pmdroid/a-repository-with-a-long-name-for-skills#main /skills/review-paws</td><td>Claude</td>",
     );
     expect(html).toContain('aria-label="Update impeccable"');
     expect(html).toContain('aria-label="Remove impeccable"');
-    // An upload has nothing to update from; a removed skill only waits for the runners.
     expect(html).not.toContain('aria-label="Update polish"');
     expect(html).toContain('aria-label="Remove polish"');
     expect(html).toContain("Removing from runners");

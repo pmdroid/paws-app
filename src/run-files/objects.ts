@@ -24,11 +24,9 @@ import {
 export interface RunFileObjects {
   write(key: string, bytes: Uint8Array): Promise<void>;
   read(key: string): Promise<Uint8Array>;
-  /** Removes a chunk; a missing one is not an error. */
   delete(key: string): Promise<void>;
 }
 
-/** True when a store says the object is not there: a local file or an S3 key that is absent. */
 export function missingRunFileObject(error: unknown) {
   const code = (error as { code?: unknown } | null)?.code;
   return code === "ENOENT" || code === "NoSuchKey";
@@ -44,7 +42,6 @@ function label(kind: RunFileObjectKind) {
   return { noun, Noun: noun[0]!.toUpperCase() + noun.slice(1) };
 }
 
-/** Chunks under `~/.paws/<kind directory>`: an owner-only 0700 directory of 0600 files, no links. */
 export function createLocalRunFileObjects(kind: RunFileKind, root: string): RunFileObjects {
   const { noun, Noun } = label(kind);
   if (!isAbsolute(root)) throw new Error(`${Noun} directory must be absolute`);
@@ -146,7 +143,6 @@ export function createLocalRunFileObjects(kind: RunFileKind, root: string): RunF
   };
 }
 
-/** Chunks in the configured transcript S3 bucket. Each object is one sealed chunk. */
 export function createS3RunFileObjects(
   kind: RunFileObjectKind,
   options: { client: S3Client; bucket: string; maxBytes?: number },
@@ -205,8 +201,7 @@ function s3Objects(
   };
 }
 
-/**
- * Seals each object under `key`, bound to its object name, so the store only ever holds
+/* Why: Seals each object under `key`, bound to its object name, so the store only ever holds
  * ciphertext and a changed, swapped or truncated object fails to open.
  */
 export function withSealedRunFileObjects(objects: RunFileObjects, key: Buffer): RunFileObjects {

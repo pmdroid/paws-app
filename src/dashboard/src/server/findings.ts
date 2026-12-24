@@ -30,20 +30,13 @@ import {
 
 export type FindingsOptions = {
   store: Db;
-  /** The signed-in reader. Without one the list is read-only. */
   principal?: { workspaceId: string; userId: string };
-  /** The sessions the reader may open. Undefined reads every item. */
   sessionIds?: readonly string[];
   now?: () => number;
 };
 
 const NO_STORE = { "cache-control": "no-store" };
 
-/**
- * `GET /api/findings` lists the findings that match the query, and `POST /api/findings` dismisses
- * or reopens one. A finding shows when the reader can open an item that reported it. The engine
- * checks the origin and CSRF token of a POST before it reaches this handler.
- */
 export async function handleFindingsRequest(
   request: Request,
   options: FindingsOptions,
@@ -84,7 +77,6 @@ async function list(options: FindingsOptions, url: URL): Promise<FindingsRespons
   };
 }
 
-/** The rows the reader can open an item of, each with those items. */
 function* visibleSteps(
   q: Q,
   options: FindingsOptions,

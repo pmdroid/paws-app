@@ -77,27 +77,22 @@ const SIGN_IN_PATH = "/auth/linear";
 
 export interface McpEndpointOptions {
   store: Db;
-  /** The configured https origin, or null when Paws runs without workspace sign-in. */
+  /* Invariant: The configured https origin, or null when Paws runs without workspace sign-in. */
   origin: () => string | null;
   reader: RuntimeReader;
   files?: AttachmentStore;
-  /** Adds and starts work for connections granted the write scope. Without it, no write tools. */
+  /* Invariant: Adds and starts work for connections granted the write scope. Without it, no write tools. */
   writer?: WorkWriter;
-  /**
-   * Asks to pause, resume and stop work for connections granted the control scope. Without it
-   * the control scope is not offered and there are no control tools.
-   */
+  /* Invariant: Asks to pause, resume and stop work for connections granted the control scope. Without it the control scope is not offered and there are no control tools. */
   control?: WorkControl;
-  /** Key for signing dynamically registered client ids. */
   registrationKey: Buffer;
   now?: () => number;
   fetchClientMetadata?: FetchClientMetadata;
-  /** Longest one MCP request may run before Paws answers 504. */
+  /* Invariant: Longest one MCP request may run before Paws answers 504. */
   callTimeoutMs?: number;
 }
 
 export interface McpEndpoint {
-  /** Answers `/mcp`, `/oauth/*` and the OAuth metadata paths; null for every other path. */
   handle(request: Request, client: { ip: string | null }): Promise<Response | null>;
   close(): Promise<void>;
 }
@@ -133,7 +128,6 @@ function tooMany(retryAfterSeconds: number): Response {
   });
 }
 
-/** Whether the MCP endpoint answers this path. */
 export function isMcpOAuthPath(path: string): boolean {
   return (
     path === MCP_PATH ||
@@ -172,12 +166,6 @@ async function callsControlTool(request: Request): Promise<boolean> {
   });
 }
 
-/**
- * The MCP endpoint and the OAuth 2.1 authorization server that issues its tokens. A member
- * signs in to Paws as usual, consents to one client, and the client gets a short access token
- * and a rotating refresh token tied to that consent. Every MCP request reads the token, the
- * consent and the member again, so revoking, expiring or losing access applies at once.
- */
 export function createMcpEndpoint(options: McpEndpointOptions): McpEndpoint {
   const { store } = options;
   const now = options.now ?? Date.now;
@@ -261,7 +249,6 @@ export function createMcpEndpoint(options: McpEndpointOptions): McpEndpoint {
     );
   }
 
-  /** The client, from its signed registration or its metadata document. */
   async function resolveClient(
     workspaceId: string,
     clientId: string,
@@ -287,9 +274,7 @@ export function createMcpEndpoint(options: McpEndpointOptions): McpEndpoint {
     state: string | null;
     codeChallenge: string;
     resource: string;
-    /** Whether the client asked to add and start work. */
     write: boolean;
-    /** Whether the client asked to pause, resume and stop work. */
     control: boolean;
   };
 
@@ -305,10 +290,7 @@ export function createMcpEndpoint(options: McpEndpointOptions): McpEndpoint {
     return new Response(null, { status: 302, headers: { location: url.toString(), ...noStore } });
   }
 
-  /**
-   * Check an authorization request. Until the redirect URI is known to be the client's, an
-   * error is shown here; after that it goes back to the client, as OAuth asks.
-   */
+  /* Invariant: Check an authorization request. Until the redirect URI is known to be the client's, an error is shown here; after that it goes back to the client, as OAuth asks. */
   async function readAuthorizeRequest(
     origin: string,
     workspaceId: string,

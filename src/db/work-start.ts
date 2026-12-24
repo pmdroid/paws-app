@@ -19,7 +19,6 @@ import type { workStart as workStartTable } from "./schema-pg";
 import { ITEM_DEPENDENCY } from "./task-blocks";
 import { itemVisibleWith } from "./visible-items";
 
-/** The start request stored beside a work item that came in through the start command. */
 export type WorkStartRecord = {
   itemId: string;
   workspaceId: string;
@@ -37,7 +36,6 @@ export type WorkStartRecord = {
   startedAt: number | null;
 };
 
-/** The same key was saved by another call between this call's read and its write. */
 export class WorkStartKeyTakenError extends Error {
   constructor() {
     super("Another save with the same key finished first");
@@ -126,7 +124,6 @@ export function* workStartForKeySteps(
   return row ? startRecordOf(row) : null;
 }
 
-/** Start requests in a workspace whose idempotency key starts with `prefix`. */
 export function* workStartsForKeyPrefixSteps(
   q: Q,
   workspaceId: string,
@@ -144,7 +141,6 @@ export function* workStartsForKeyPrefixSteps(
   return rows.map(startRecordOf);
 }
 
-/** Where a work item's issue sits in its source. */
 export type ProposedWorkScope = {
   team: WorkItemProject | null;
   project: WorkItemProject | null;
@@ -160,7 +156,6 @@ export type ProposedWorkInsert = {
   mode: TaskMode;
   repository: string | null;
   issue: IssueRef | null;
-  /** The source install that started the work. */
   issueInstance?: string | null;
   scope?: ProposedWorkScope;
   needsApproval: boolean;
@@ -169,12 +164,7 @@ export type ProposedWorkInsert = {
   now: number;
 };
 
-/**
- * Store a proposed work item and its start request. A proposed item has no session yet: its
- * session id is its own id until it starts, and no question or conversation is stored under it.
- * Throws {@link WorkStartKeyTakenError} when another save took the key first, so the caller's
- * transaction rolls back and the caller reads the winner.
- */
+/* Why: Store a proposed work item and its start request. A proposed item has no session yet: its session id is its own id until it starts, and no question or conversation is stored under it. Throws WorkStartKeyTakenError when another save took the key first, so the caller's transaction rolls back and the caller reads the winner. */
 export function* insertProposedWorkSteps(
   q: Q,
   input: ProposedWorkInsert,
@@ -182,7 +172,7 @@ export function* insertProposedWorkSteps(
   const { workItem, workStart } = q.t;
   const native = input.issue ? null : yield* nativeWorkItemKeySteps(q);
   const key = input.issue && isIssueKey(input.issue.key) ? input.issue.key : input.itemId;
-  // Keep the established branch names for legacy starts. Connected sources own their key's case.
+
   const branchKey =
     input.issueInstance && input.issue?.provider !== LINEAR_PROVIDER ? key : key.toLowerCase();
   yield* q.exec(
@@ -242,11 +232,7 @@ export function* insertProposedWorkSteps(
   };
 }
 
-/**
- * Change what a proposed item asks for. Every change counts as a new version of the request. When
- * `actorId` is given, the update also requires that actor to be the proposer or a workspace admin,
- * atomically with the version and unstarted checks.
- */
+/* Invariant: Change what a proposed item asks for. Every change counts as a new version of the request. When `actorId` is given, the update also requires that actor to be the proposer or a workspace admin, atomically with the version and unstarted checks. */
 export function* reviseProposedWorkSteps(
   q: Q,
   itemId: string,
@@ -321,7 +307,6 @@ export function* reviseProposedWorkSteps(
   return true;
 }
 
-/** Record an approval of one version of a proposed item's request. */
 export function* approveProposedWorkSteps(
   q: Q,
   input: { itemId: string; approvedBy: string; version: number; now: number },
@@ -343,10 +328,6 @@ export function* approveProposedWorkSteps(
   return changed.length > 0;
 }
 
-/**
- * Mark a proposed item started by `startedBy`, give it a fresh Paws session id and make the
- * starter its owner. Only the first call for an item changes anything; it returns false after.
- */
 export function* markWorkStartedSteps(
   q: Q,
   input: { itemId: string; version: number; startedBy: string; sessionId: string; now: number },
@@ -457,10 +438,6 @@ export function* proposalVisibleSteps(q: Q, itemId: string, sessionIds: readonly
   return origins.length === 0;
 }
 
-/**
- * A repository the workspace has connected, by `owner/repo` in any case: one the GitHub App's
- * catalog lists, or one a team of the workspace maps. Null when it is not connected.
- */
 export function* connectedRepositorySteps(
   q: Q,
   workspaceId: string,
@@ -497,10 +474,6 @@ export function* connectedRepositorySteps(
   return { owner, repo, remoteUrl: `https://github.com/${owner}/${repo}.git` };
 }
 
-/**
- * Every repository the workspace has connected, as `owner/repo`: the GitHub App's catalog and the
- * repositories a team of the workspace maps. The same set {@link connectedRepositorySteps} accepts.
- */
 export function* connectedRepositoriesSteps(q: Q, workspaceId: string): Steps<string[]> {
   const { repositoryCatalog, workspaceRepository } = q.t;
   const cataloged = yield* q.all(
@@ -527,10 +500,6 @@ export function* connectedRepositoriesSteps(q: Q, workspaceId: string): Steps<st
   );
 }
 
-/**
- * The start request of the item a caller names by its id or its key, in one workspace. Keys are
- * matched case-insensitively, as people type them.
- */
 export function* workStartForItemSteps(
   q: Q,
   workspaceId: string,
@@ -559,10 +528,6 @@ export function* workStartForItemSteps(
   return row ? yield* workStartSteps(q, row.itemId) : null;
 }
 
-/**
- * The work a workspace took in through the start command that has no Linear session, oldest
- * first, with its stored request.
- */
 export function* nativeWorkSteps(
   q: Q,
   workspaceId: string,
@@ -585,10 +550,6 @@ export function* nativeWorkSteps(
   return found;
 }
 
-/**
- * The teams of a workspace that map `repository`, by `owner/repo` in any case, sorted. Empty when
- * no team maps it, as for a repository only the GitHub App's catalog lists.
- */
 export function* connectedRepositoryTeamIdsSteps(
   q: Q,
   workspaceId: string,

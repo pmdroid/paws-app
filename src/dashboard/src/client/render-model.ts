@@ -28,11 +28,9 @@ export interface RenderModel {
   issues?: IssueListResponse | null;
   issue?: IssueDetailResponse | null;
   questions?: QuestionListResponse | null;
-  /** The waits on work the reader started, shown first on the Questions page. */
   needsInput?: NeedsInputResponse | null;
   question?: QuestionDetailResponse | null;
   missingQuestion?: string | null;
-  /** The row the keyboard is on while no question is open. */
   questionCursor?: string | null;
   evidenceList?: EvidenceListResponse | null;
   evidence?: EvidenceMetadataResponse | null;
@@ -41,7 +39,6 @@ export interface RenderModel {
   engineUrl: string | null;
   closeout?: CloseoutView;
   issueViewMode?: "simple" | "detailed";
-  /** The issue page shows its full transcript mode: no intro, stage strip or rail. */
   issueFullTranscript?: boolean;
   mediaInfo?: ReadonlyMap<string, MediaInfo>;
 }
@@ -53,7 +50,6 @@ export interface Rendered {
   title: string;
 }
 
-/** The issue page has its detail; the issue list is not read for it. */
 export function openDetail(model: Pick<RenderModel, "route" | "issue">): boolean {
   return (
     model.route.view === "issues" &&

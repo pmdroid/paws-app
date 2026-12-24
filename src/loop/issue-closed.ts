@@ -23,7 +23,6 @@ import {
 import { worktreeBranch } from "./sources";
 import { deliverStopCommands, type CommandContext } from "./stop-delivery";
 
-/** The one response that completes the session of work whose issue closed in its source. */
 export function issueClosedResponse(outcome: IssueClosedOutcome, sourceName: string): string {
   if (outcome === "withdrawn") return `Stopped: Paws was removed from the issue in ${sourceName}.`;
   return outcome === "completed"
@@ -36,17 +35,7 @@ export type ClosedIssueTask = {
   outcome: "merged" | "cancelled";
 };
 
-/**
- * The issue closed in its source. Every work item of that issue that is still open, failed items
- * included, closes too, using only what the event delivered. An item whose own branch has a
- * confirmed merge completes as merged. Any other item is cancelled, its session gets one response
- * that completes it, and the journal says why. Items created after the issue closed belong to a
- * later start and stay. An item in the merge queue without a confirmed merge is cancelled too: the
- * cancel stops its merge job, and the stopped-pull job closes its pull request unless a merge was
- * recorded for it by then. An issue closed as canceled or duplicate closes the item's open pull
- * request in any state, with a comment that says why. A withdrawn issue stops its work and leaves
- * the pull request as it is.
- */
+/* Invariant: The issue closed in its source. Every work item of that issue that is still open, failed items included, closes too, using only what the event delivered. An item whose own branch has a confirmed merge completes as merged. Any other item is cancelled, its session gets one response that completes it, and the journal says why. Items created after the issue closed belong to a later start and stay. An item in the merge queue without a confirmed merge is cancelled too: the cancel stops its merge job, and the stopped-pull job closes its pull request unless a merge was recorded for it by then. An issue closed as canceled or duplicate closes the item's open pull request in any state, with a comment that says why. A withdrawn issue stops its work and leaves the pull request as it is. */
 export async function closeClosedIssueTasks(
   store: Db,
   closed: IssueClosedEvent,
@@ -115,7 +104,6 @@ export async function closeClosedIssueTasks(
   return results;
 }
 
-/** The cancel for an issue canceled in its source: it closes the pull request and says so. */
 function* cancelWithPullSteps(
   q: Q,
   command: LinearCommand,

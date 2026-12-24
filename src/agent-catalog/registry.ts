@@ -8,7 +8,6 @@ export type NpmFetchResult =
   | { status: "not-found" }
   | { status: "ok"; etag: string | null; versions: Record<string, NpmVersionMetadata> };
 
-/** Reads npm package documents. `etag` makes the request conditional. */
 export type NpmRegistry = {
   fetchPackage(name: string, etag: string | null, signal?: AbortSignal): Promise<NpmFetchResult>;
 };
@@ -34,7 +33,6 @@ const packageDocument = z
   })
   .passthrough();
 
-/** The npm registry over HTTP, with `If-None-Match` so an unchanged package answers 304. */
 export function createNpmRegistry(
   options: { fetch?: RegistryFetch; baseUrl?: string; timeoutMs?: number } = {},
 ): NpmRegistry {
@@ -78,7 +76,6 @@ export function createNpmRegistry(
   };
 }
 
-/** Keep `time[<version>]`, `dist.integrity`, `deprecated`, and the dependency pins of each version. */
 export function parsePackageDocument(value: unknown): Record<string, NpmVersionMetadata> {
   const document = packageDocument.parse(value);
   const versions: Record<string, NpmVersionMetadata> = {};
@@ -91,7 +88,6 @@ export function parsePackageDocument(value: unknown): Record<string, NpmVersionM
     versions[version] = {
       publishedAt: Number.isFinite(publishedAt) ? publishedAt : null,
       integrity: parsed.data.dist?.integrity ?? null,
-      // npm "undeprecates" by setting an empty message.
       deprecated: typeof deprecated === "string" && deprecated.length > 0 ? deprecated : null,
       dependencies: onlyStrings(parsed.data.dependencies),
       optionalDependencies: onlyStrings(parsed.data.optionalDependencies),
@@ -117,7 +113,6 @@ export type FakeNpmVersion = {
 
 export type FakeNpmRequest = { package: string; ifNoneMatch: string | null; status: number };
 
-/** An in-memory npm registry. Every change gets a new ETag; `requests` records each read. */
 export function createFakeNpmRegistry() {
   const packages = new Map<string, { revision: number; versions: Map<string, FakeNpmVersion> }>();
   const requests: FakeNpmRequest[] = [];
@@ -175,7 +170,6 @@ export function createFakeNpmRegistry() {
         if (found) found.deprecated = message;
       });
     },
-    /** What a compromised or replaced tarball looks like from the metadata. */
     replaceIntegrity(name: string, version: string, integrity: string) {
       change(name, (versions) => {
         const found = versions.get(version);

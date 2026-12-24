@@ -40,7 +40,6 @@ import type { SkillRequest, SkillResolver } from "./resolve";
 
 export type SkillRegistry = {
   store: Db;
-  /** `~/.paws/skills`. */
   root: string;
   resolver: SkillResolver;
   objects?: RunFileObjects;
@@ -49,7 +48,6 @@ export type SkillRegistry = {
   signal?: AbortSignal;
 };
 
-/** The chosen agents in a stable order, or every agent that supports skills. */
 export function skillAgents(agents: readonly string[] | undefined): SkillAgent[] {
   if (agents === undefined) return [...SKILL_AGENTS];
   const unknown = agents.filter((agent) => !(SKILL_AGENTS as readonly string[]).includes(agent));
@@ -59,7 +57,6 @@ export function skillAgents(agents: readonly string[] | undefined): SkillAgent[]
   return chosen;
 }
 
-/** Resolve an npm package or git URL, bundle it, and pin it under a new name. */
 export async function addSkill(
   registry: SkillRegistry,
   request: SkillRequest,
@@ -167,7 +164,6 @@ export async function addSkills(
   return { skills: pins, hooks };
 }
 
-/** Pin an uploaded folder. Its version is the checksum of its contents. */
 export async function addUploadedSkill(
   registry: SkillRegistry,
   folder: string,
@@ -180,7 +176,6 @@ export async function addUploadedSkill(
   return pin(registry, { name, source: { kind: "upload", folder }, version, agents }, files);
 }
 
-/** Resolve the newest version of the skill's source and replace the pin. */
 export async function updateSkill(
   registry: SkillRegistry,
   name: string,
@@ -261,7 +256,6 @@ export async function changeSkillAgents(
   });
 }
 
-/** Mark the skill for removal. Runners uninstall it; the bundle stays until it is re-added. */
 export async function removeSkill(
   registry: Pick<SkillRegistry, "store" | "now">,
   name: string,

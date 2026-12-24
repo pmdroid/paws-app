@@ -89,7 +89,6 @@ describe("instances", () => {
               .from(q.t.instance),
           ),
         );
-        // A clean stop keeps the row and its last heartbeat for the lease downtime credit.
         const stopped = rows.find((row) => row.id === firstHealth.instance)!;
         expect(stopped.stopped_at).toBe(stopped.heartbeat_at);
         const killed = rows.find((row) => row.id === secondHealth.instance)!;

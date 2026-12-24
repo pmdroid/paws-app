@@ -2,7 +2,6 @@ import { z } from "zod";
 import { saveSettingsSection } from "./file";
 import type { SettingSections } from "./settings-store";
 
-/** A limit of 0 is off. */
 export type ItemLimits = { turns: number; spendUsd: number };
 export type StoredItemLimits = Partial<ItemLimits>;
 export type ItemLimitSettings = { saved: StoredItemLimits; effective: ItemLimits };
@@ -29,16 +28,11 @@ export function storedItemLimits(sections: SettingSections): StoredItemLimits {
   };
 }
 
-/** Which limits the workspace turned on: a saved value above 0. */
 export function itemLimitsOn(sections: SettingSections): { turns: boolean; spendUsd: boolean } {
   const saved = storedItemLimits(sections);
   return { turns: (saved.turns ?? 0) > 0, spendUsd: (saved.spendUsd ?? 0) > 0 };
 }
 
-/**
- * A limit applies only when the workspace saved one above 0; a repository's value then wins over
- * the saved one. A limit that is off is 0.
- */
 export function effectiveItemLimits(
   sections: SettingSections,
   repository?: RepositoryItemLimits | null,

@@ -40,7 +40,6 @@ type SignatureInput = {
 export type LinearWebhookDeps = {
   store: InboxStore;
   onEvent?: (event: AcceptedLinearEvent) => void | boolean | Promise<void | boolean>;
-  /** Takes `created` and `prompted` events. The handler only records them and wakes it. */
   intake?: IntakeQueue;
   now?: () => number;
 };
@@ -51,12 +50,10 @@ export const WEBHOOK_MISSED_CURSOR = "linear:webhook-missed";
 
 export const WEBHOOK_SESSION_CURSOR = "linear:webhook-session";
 
-/** When the last signed, well-formed delivery reached this inbox. Null before the first one. */
 export function lastVerifiedWebhookMs(store: InboxStore): Promise<number | null> {
   return store.getCursor(WEBHOOK_CURSOR);
 }
 
-/** When the last verified session delivery (created, prompted or stop) arrived. */
 export function lastVerifiedSessionWebhookMs(store: InboxStore): Promise<number | null> {
   return store.getCursor(WEBHOOK_SESSION_CURSOR);
 }
@@ -87,7 +84,6 @@ function checkLinearTimestamp(timestampMs: number | null, now: number): Signatur
   return { ok: true };
 }
 
-/** The signature and time-window check of a Linear delivery, for callers that read the body. */
 export function verifyLinearDelivery(input: {
   signature: string | null;
   secret: string | null;
@@ -102,11 +98,7 @@ export function verifyLinearDelivery(input: {
   );
 }
 
-/**
- * Verify, dedupe, commit, then 200. The follow-up (first activity, intake) is not awaited,
- * so the ack stays inside Linear's 5 second budget. With an intake queue, `created` and
- * `prompted` events post their first activity at once and wait for the queue's worker.
- */
+/* Why: Verify, dedupe, commit, then 200. The follow-up (first activity, intake) is not awaited, so the ack stays inside Linear's 5 second budget. With an intake queue, `created` and `prompted` events post their first activity at once and wait for the queue's worker. */
 export async function handleLinearWebhook(
   request: Request,
   secretSource: string | null | (() => Promise<string | null>),
@@ -149,7 +141,6 @@ export async function handleLinearWebhook(
   return Response.json({ ok: true, duplicate: !committed.inserted });
 }
 
-/** Claims the delivery lease before the reply, then delivers in the background. */
 async function schedule(deps: LinearWebhookDeps, event: AcceptedLinearEvent): Promise<void> {
   const onEvent = deps.onEvent;
   if (onEvent === undefined) return;

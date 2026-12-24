@@ -247,7 +247,7 @@ export function viewOverview(
   );
 }
 
-/** What the item is doing right now, unless Paws only knows the state its group already names. */
+/* Invariant: What the item is doing right now, unless Paws only knows the state its group already names. */
 function specificPhase(item: OverviewIssue): string | null {
   const phase = item.currentPhase;
   return !phase || phase.code === item.state || item.state === "merged" ? null : phase.text;

@@ -2,7 +2,6 @@ import type { IssueProvider } from "../plugins";
 
 const TIMEOUT_MS = 15_000;
 
-/** Asks an issue's source which of the candidates it is about. Empty when the source can't say. */
 export function repositorySuggestionReader(
   provider: (instance: string) => IssueProvider | undefined,
 ) {

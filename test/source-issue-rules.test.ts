@@ -97,7 +97,6 @@ async function start(issue: Partial<Parameters<FakeIssueProvider["addIssue"]>[0]
   return row.id;
 }
 
-/** Runs the item's first job up to its agent, and returns the repository it got. */
 async function chosen(
   itemId: string,
   sourceRepositorySuggestions?: Awaited<
@@ -239,7 +238,7 @@ test("the project's background from the issue's source goes into the agent's bri
   provider.overviews.set("iss-1", "Shelves are counted twice a day.");
   expect(await brief()).toContain("Shelves are counted twice a day.");
 
-  // A later failure keeps what was read before.
+  // Invariant: A later failure keeps what was read before.
   provider.failures.set("projectOverview", [new Error("The tracker is down.")]);
   clock.advance(60 * 60_000);
   expect(await brief()).toContain("Shelves are counted twice a day.");

@@ -20,7 +20,6 @@ export type IssueSource = {
   state: SourceState;
   account: { id: string; name: string | null } | null;
   connectedAt: number | null;
-  /** Why a connected source takes no work now. */
   problem: string | null;
   webhookPath: string | null;
   webhookUrl: string | null;
@@ -210,7 +209,6 @@ export function renderIssueSources(
   if (error === "" && !sources?.length) return "";
   const summary = (html: string) =>
     `${settingsSection("Sources")}${settingsRow({ label: "Connections" }, html)}`;
-  // Someone can come back from signing in to a source that is no longer installed.
   const unlisted = view.notice && !sources?.some((item) => item.source === view.notice?.source);
   const body =
     error !== ""

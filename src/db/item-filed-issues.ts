@@ -4,10 +4,6 @@ import type { itemFiledIssue } from "./schema-pg";
 import { ITEM_DEPENDENCY } from "./task-blocks";
 import { workItemParentSteps } from "./work-groups";
 
-/**
- * Follow-up work filed from a work item. `sourceKind` is {@link ITEM_DEPENDENCY} (`item`) for a
- * work item in Paws, with its id as `sourceRef`, or a source such as `linear`, with its issue id.
- */
 export type ItemFiledIssue = typeof itemFiledIssue.$inferSelect;
 
 export const MANAGED_KINDS = ["managed-parent", "managed-blocker"] as const;
@@ -27,7 +23,6 @@ export function* itemFiledIssuesSteps(q: Q, itemId: string): Steps<ItemFiledIssu
   );
 }
 
-/** The records of every work item that filed the follow-up `sourceRef` in `sourceKind`. */
 export function* filedIssueOriginsSteps(
   q: Q,
   sourceKind: string,
@@ -57,7 +52,7 @@ export function* managedRelationsSteps(q: Q, itemId: string) {
   return (yield* legacyPlanRelationsSteps(q, itemId)) ?? { parent: null, blockers: new Set() };
 }
 
-/** Relations saved before managed markers existed, identified by the plan proposal that filed them. */
+/* Invariant: Relations saved before managed markers existed, identified by the plan proposal that filed them. */
 function* legacyPlanRelationsSteps(q: Q, itemId: string) {
   const { itemFiledIssue, planProposal, workStart } = q.t;
   const start = yield* q.one(
@@ -123,7 +118,7 @@ function* legacyPlanRelationsSteps(q: Q, itemId: string) {
   };
 }
 
-/** A plan-prefixed follow-up without its proposal, as older local plans could be saved. */
+/* Invariant: A plan-prefixed follow-up without its proposal, as older local plans could be saved. */
 function* inferredPlanRelationsSteps(q: Q, itemId: string) {
   const { workStart } = q.t;
   const currentParent = yield* workItemParentSteps(q, itemId);

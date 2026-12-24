@@ -7,7 +7,6 @@ type Step = {
   title: string;
   hint: string;
   done: (setup: SetupResponse) => boolean;
-  /** What a finished step says at the end of its row. */
   result: (setup: SetupResponse) => string;
   action?: { label: string; href: string };
 };
@@ -55,7 +54,6 @@ const FIRST_WORK_DONE = {
   result: () => "Started",
 };
 
-/** The last step of each list is the first work: it can only start once the others are done. */
 const STEPS: readonly Step[] = [
   {
     title: "Connect Linear",
@@ -73,7 +71,6 @@ const STEPS: readonly Step[] = [
   },
 ];
 
-/** First-run setup for a workspace with no Linear: people sign in with GitHub and start work here. */
 const STANDALONE_STEPS: readonly Step[] = [
   {
     title: "Sign in with GitHub",

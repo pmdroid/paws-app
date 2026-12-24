@@ -20,8 +20,6 @@ const libc = (() => {
     }
   }
 })();
-// PR_SET_CHILD_SUBREAPER: a descendant that detaches and loses its parent, like a sandbox
-// started with setsid, is reparented here instead of to init, so teardown still finds it.
 try {
   libc?.prctl(36, 1, 0, 0, 0);
 } catch (caughtError2) {
@@ -52,7 +50,6 @@ const table = (): Entry[] =>
       return [];
     }
   });
-/** Every process in this group or below this process, whichever session it moved to. */
 const family = (entries = table()): Entry[] => {
   const children = new Map<number, Entry[]>();
   for (const entry of entries)
@@ -110,7 +107,6 @@ commandProcess.on("error", (error) => report({ type: "error", message: error.mes
 commandProcess.on("exit", (code, signal) => report({ type: "exit", code, signal }));
 for (const fd of [0, 1, 2]) closeSync(fd);
 const commandRunning = () => commandProcess.exitCode === null && commandProcess.signalCode === null;
-/** Adopted orphans are not Bun's children, so their exit is collected here. */
 const reap = () => {
   if (!libc) return;
   try {

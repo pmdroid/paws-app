@@ -34,32 +34,28 @@ import type {
 } from "../plugins";
 import { createBodyReader } from "../webhook-body";
 
-/** The webhook address of each provider instance is this prefix and the instance name. */
 export const ISSUE_WEBHOOK_PREFIX = "/webhooks/issues/";
 
-/** Poll for what webhooks missed this often unless the instance says otherwise. */
+/* Why: Poll for what webhooks missed this often unless the instance says otherwise. */
 export const DEFAULT_ISSUE_POLL_MS = 5 * 60_000;
 
-/** A failing event is tried this many times before core stops. */
+/* Invariant: A failing event is tried this many times before core stops. */
 export const MAX_EVENT_ATTEMPTS = 5;
 
 const CLAIM_LEASE_MS = 2 * 60_000;
 const RETRY_BASE_MS = 30_000;
 const NO_ACTOR = "the source named no actor";
-/** How long a start that names no actor waits for an event that does. */
 const ACTOR_WAIT_MS = 24 * 60 * 60_000;
 const MAX_WEBHOOK_BYTES = 1024 * 1024;
 const INSTANCE_NAME = /^[a-z][a-z0-9-]*$/;
 
 const readBody = createBodyReader({ slots: 16 });
 
-/** The workspace member who asked for the work. They own it. */
 export type IssueWorkOwner = { workspaceId: string; userId: string };
 
-/** A verified start that an authorised member asked for. */
 export type IssueStartRequest = Omit<IssueReading, "blockedBy"> & {
   instance: string;
-  /** Stable for this start request: the same key must return the same work. */
+  /* Invariant: Stable for this start request: the same key must return the same work. */
   eventKey: string;
   closingLine: string;
   blockedBy: readonly IssueBlocker[];
@@ -67,22 +63,17 @@ export type IssueStartRequest = Omit<IssueReading, "blockedBy"> & {
   actor: ResolvedIssueActor;
 };
 
-/** An issue as its source shows it now. */
 export type IssueReading = {
   issue: IssueRef;
   brief: IssueProviderBrief;
-  /** The issues that block this one. Null when the provider doesn't read them. */
   blockedBy: readonly IssueBlocker[] | null;
-  /** When Paws began reading the blockers. A close it stored since then may be missing from them. */
   blockersReadAt: number;
-  /** The project's lead, when they are a member who may act through this instance. */
   projectLead: IssueWorkOwner | null;
 };
 
-/** A blocker, with what its label makes its dependents wait for after it merged. */
 export type IssueBlocker = { externalId: string; hold: BlockerHold | null };
 
-/** The issues a source names as blockers, without the closed ones no label keeps. */
+/* Invariant: The issues a source names as blockers, without the closed ones no label keeps. */
 export function issueBlockers(dependencies: readonly IssueDependency[]): IssueBlocker[] {
   return dependencies.flatMap((dependency) => {
     if (typeof dependency === "string") return [{ externalId: dependency, hold: null }];
@@ -93,13 +84,10 @@ export function issueBlockers(dependencies: readonly IssueDependency[]): IssueBl
 
 export type IssueStartOutcome = { kind: "started" } | { kind: "refused"; reason: string };
 
-/** The workspace that connected an instance, and how people name the source. */
 export type IssueInstall = { workspaceId: string; label: string };
 
-/** What core does with provider events once they are verified, de-duplicated and authorised. */
 export type IssueIntakeHandlers = {
   start(request: IssueStartRequest): Promise<IssueStartOutcome>;
-  /** `read` loads the issue as it is now. Null means the source no longer shows it. */
   changed(input: {
     instance: string;
     issue: IssueRef;
@@ -109,25 +97,19 @@ export type IssueIntakeHandlers = {
   closed(input: {
     instance: string;
     issue: IssueRef;
-    /** The install the event came through. Null for an instance Paws started with. */
     install: IssueInstall | null;
     outcome: IssueClosedOutcome;
     closedAtMs: number;
   }): Promise<void>;
-  /** The source's connection changed. The same change can arrive more than once. */
   connectionChanged(input: { source: string; change: IssueConnectionChange }): Promise<void>;
 };
 
-/** Maps a person the provider knows to a workspace member, or null when they may not act. */
 export type IssueActorAuthorizer = (
   actor: ResolvedIssueActor,
   event: Pick<IssueProviderEvent, "instance" | "event">,
 ) => Promise<IssueWorkOwner | null>;
 
-/**
- * Invited people only: the actor's email must belong to an active, unrevoked workspace member.
- * A source that doesn't share the email can't start work.
- */
+/* Invariant: Invited people only: the actor's email must belong to an active, unrevoked workspace member. A source that doesn't share the email can't start work. */
 export function authorizeWorkspaceMemberByEmail(db: Db): IssueActorAuthorizer {
   return async (actor) => {
     if (actor.email === null || actor.email.trim().length === 0) return null;
@@ -136,20 +118,16 @@ export function authorizeWorkspaceMemberByEmail(db: Db): IssueActorAuthorizer {
   };
 }
 
-/** Where an instance's catch-up position is kept, when it isn't core's own cursor table. */
 export type IssueCursorStore = {
   read(): Promise<string | null>;
   write(cursor: string | null): Promise<void>;
 };
 
-/** What an instance added while Paws runs brings with it. */
 export type IssueInstanceHooks = {
-  /** Decides who may act through this instance, in place of the intake's own rule. */
   authorize?: IssueActorAuthorizer;
   linkAccountUrl?: string;
   cursor?: IssueCursorStore;
   install?: IssueInstall;
-  /** Keeps that the source removed Paws, so `connection()` refuses from then on. */
   revoked?: (at: number) => Promise<void>;
 };
 
@@ -158,26 +136,17 @@ export type IssueIntakeOptions = {
   providers: readonly IssueProviderInstance[];
   handlers: IssueIntakeHandlers;
   authorize: IssueActorAuthorizer;
-  /**
-   * Takes what people did in mirrored sessions, from a verified delivery or a poll. It stores them
-   * before it returns; a throw makes the source deliver again.
-   */
+  /* Invariant: Takes what people did in mirrored sessions, from a verified delivery or a poll. It stores them before it returns; a throw makes the source deliver again. */
   sessionEvents?: (
     instance: string,
     events: readonly SessionMirrorInboundEvent[],
   ) => Promise<unknown>;
   now?: () => number;
-  /** Names this process's claims. */
   owner?: string;
 };
 
 export type IssueIntake = ReturnType<typeof createIssueIntake>;
 
-/**
- * The one intake path for issue providers. Each instance gets a webhook address and a catch-up
- * poll; both store verified events, and one worker hands them to core in order per issue.
- * De-duplication, replay handling, authorisation and ownership live here, not in providers.
- */
 export function createIssueIntake(options: IssueIntakeOptions) {
   const now = options.now ?? Date.now;
   const owner = options.owner ?? `issue-intake:${crypto.randomUUID()}`;
@@ -205,7 +174,6 @@ export function createIssueIntake(options: IssueIntakeOptions) {
     source: "webhook" | "poll",
     deliveryId: string | null,
   ): Promise<number> {
-    // A provider can only speak for its own instance; anything else is dropped here.
     const own = events.filter((event) => event.instance === instance && validEvent(event));
     if (own.length < events.length)
       journal(
@@ -230,10 +198,7 @@ export function createIssueIntake(options: IssueIntakeOptions) {
     return added.length;
   }
 
-  /**
-   * Connection changes come before events: they name no person, and a removal must stop the starts
-   * beside it. Each step can run twice, and a throw makes the source deliver again.
-   */
+  /* Invariant: Connection changes come before events: they name no person, and a removal must stop the starts beside it. Each step can run twice, and a throw makes the source deliver again. */
   async function connectionChanges(
     entry: IssueProviderInstance,
     changes: readonly IssueConnectionChange[] = [],
@@ -312,7 +277,6 @@ export function createIssueIntake(options: IssueIntakeOptions) {
     const reload = await connectionChanges(entry, result.connectionChanges);
     const added = await commit(instance, [...result.events, ...reload], "poll", null);
     if (result.sessionEvents?.length) await options.sessionEvents?.(instance, result.sessionEvents);
-    // The cursor moves only after the events it covers are stored.
     if (own) await own.write(result.cursor);
     else
       await options.db.transaction((q) =>
@@ -323,7 +287,6 @@ export function createIssueIntake(options: IssueIntakeOptions) {
   }
 
   function schedulePoll(entry: IssueProviderInstance, delayMs: number) {
-    // An instance that was removed or replaced since the timer was set polls no more.
     if (stopped || instances.get(entry.instance) !== entry) return;
     const timer = setTimeout(() => {
       if (instances.get(entry.instance) !== entry) return;
@@ -488,7 +451,6 @@ export function createIssueIntake(options: IssueIntakeOptions) {
     }
   }
 
-  /** Hand every claimable stored event to core, one at a time. */
   async function drain(): Promise<void> {
     for (;;) {
       const record = await options.db.transaction((q) =>
@@ -508,7 +470,6 @@ export function createIssueIntake(options: IssueIntakeOptions) {
       for (;;) {
         again = false;
         await drain().catch((error: unknown) => journalCaught(error, "issueIntake.drain", null));
-        // Another delivery may have arrived while this pass ran.
         if (!again || stopped) break;
       }
     })().finally(() => {
@@ -518,15 +479,10 @@ export function createIssueIntake(options: IssueIntakeOptions) {
   }
 
   return {
-    /** The instance names that have a webhook address. */
     instances: () => [...instances.keys()],
     provider(instance: string): IssueProvider | undefined {
       return instances.get(instance)?.provider;
     },
-    /**
-     * Add an instance while Paws runs, as when a workspace connects a source. It gets its webhook
-     * address at once and its first catch-up poll when the intake is running.
-     */
     register(entry: IssueProviderInstance, instanceHooks: IssueInstanceHooks = {}) {
       add(entry);
       hooks.set(entry.instance, instanceHooks);
@@ -535,7 +491,6 @@ export function createIssueIntake(options: IssueIntakeOptions) {
         wake().catch((error: unknown) => journalCaught(error, "issueIntake.wake", null));
       }
     },
-    /** Remove an instance. Its webhook address answers 404 and its stored events are refused. */
     unregister(instance: string) {
       instances.delete(instance);
       hooks.delete(instance);
@@ -543,7 +498,6 @@ export function createIssueIntake(options: IssueIntakeOptions) {
       if (timer !== undefined) clearTimeout(timer);
       timers.delete(instance);
     },
-    /** For `POST /webhooks/issues/<instance>`. Fails closed: an unverified body gets 401. */
     handleWebhook,
     pollOnce,
     drain: wake,
@@ -563,7 +517,6 @@ export function createIssueIntake(options: IssueIntakeOptions) {
   };
 }
 
-/** The instance a webhook path names, or null when it isn't an issue webhook path. */
 export function issueWebhookInstance(path: string): string | null {
   if (!path.startsWith(ISSUE_WEBHOOK_PREFIX)) return null;
   const instance = path.slice(ISSUE_WEBHOOK_PREFIX.length);

@@ -93,7 +93,6 @@ for await (const line of createInterface({ input: process.stdin })) {
         ]);
       }
     } else {
-      // The reviewer gets no brief, so it checks for the fix's suffix alone.
       const findings = readFileSync("result.txt", "utf8").endsWith("-fixed")
         ? []
         : [

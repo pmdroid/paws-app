@@ -103,8 +103,6 @@ function* joinFakeWorkspaceSteps(q: Q, id: string, byItem: boolean): Steps<void>
       .where(and(eq(item.delegationId, delegationId), open(q), present(q))),
   );
   if (items.length === 0) return;
-  // Work started in Paws belongs to its workspace through its start, not a Linear session. Only
-  // work with no Linear session can have started in Paws, so Linear work skips the lookup.
   const unbound = items.filter((row) => row.sessionId === null).map((row) => row.id);
   const started =
     unbound.length > 0 &&
@@ -252,7 +250,6 @@ function* readsSteps(q: Q, itemId: string) {
   return { edges, states, identifiers: new Map<string, string>(), evidence: {} };
 }
 
-/** Record the evidence a real merge writes before a fixture enters merged. */
 export async function confirmFakeMergePg(db: Db, itemId: string): Promise<void> {
   await recordConfirmedRemoteMerge(db, {
     itemId,

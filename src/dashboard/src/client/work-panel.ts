@@ -9,7 +9,6 @@ type WorkPanel = {
   title: string;
   submit: string;
   rows: string;
-  /** Extra buttons shown beside the submit button, such as a save-only action. */
   actions?: string;
 };
 

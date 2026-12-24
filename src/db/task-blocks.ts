@@ -18,16 +18,12 @@ import { LINEAR_PROVIDER, type BlockerHold } from "../core";
 import { type Q, type Db, type Steps } from "./db";
 import { jsonText } from "./json-text";
 
-/** A blocking relation between two Linear issues, as Linear reports it. */
 export type TaskBlock = {
   blockerLinearIssueId: string;
   blockedLinearIssueId: string;
 };
 
-/**
- * Replaces the stored blockers of the given Linear issues with `edges`. Every edge's blocked
- * issue must be in `blockedLinearIssueIds`. Edges of other kinds are left alone.
- */
+/* Invariant: Replaces the stored blockers of the given Linear issues with `edges`. Every edge's blocked issue must be in `blockedLinearIssueIds`. Edges of other kinds are left alone. */
 export function* saveTaskBlocksSteps(
   q: Q,
   blockedLinearIssueIds: readonly string[],
@@ -115,10 +111,7 @@ export function* listTaskBlockersForIssuesSteps(q: Q, blockedLinearIssueIds: rea
   return blockers;
 }
 
-/**
- * Every stored edge, by the refs of its two ends: a Linear issue id for an edge from Linear, a
- * work item id for an edge between work items. The two kinds of id never collide.
- */
+/* Invariant: Every stored edge, by the refs of its two ends: a Linear issue id for an edge from Linear, a work item id for an edge between work items. The two kinds of id never collide. */
 export function* listTaskBlocksSteps(q: Q) {
   const { workDependency } = q.t;
   return yield* q.all(
@@ -199,19 +192,12 @@ export function* landedTaskBlockersSteps(q: Q, delegationId: string, blockedLine
   return rows.map((row) => ({ ...row, checkpoint: row.checkpoint as string | null }));
 }
 
-/** The kind of a dependency end that is a Paws work item. */
 export const ITEM_DEPENDENCY = "item";
 
-/**
- * One end of a dependency: a Paws work item (`kind` is {@link ITEM_DEPENDENCY}, `ref` the work
- * item id) or an outside issue (`kind` is its source, such as `linear`, `ref` the source's id).
- */
 export type DependencyNode = { kind: string; ref: string };
 
-/** A blocker, with what its label makes the dependent wait for and what met that. */
 export type DependencyBlocker = DependencyNode & { hold?: BlockerHold; holdMet?: string | null };
 
-/** The work items blocking `itemId` that have finished, for handing their results on. */
 export function* landedItemBlockersSteps(q: Q, itemId: string) {
   const { run, workDependency, workItem } = q.t;
   const rows = yield* q.all(
@@ -237,7 +223,6 @@ export function* landedItemBlockersSteps(q: Q, itemId: string) {
   return rows.map((row) => ({ ...row, checkpoint: row.checkpoint as string | null }));
 }
 
-/** Open work items that `itemId` blocks through an edge between work items. */
 export function* openItemDependentsSteps(q: Q, itemId: string) {
   const { workDependency, workItem } = q.t;
   return yield* q.all(
@@ -257,10 +242,6 @@ export function* openItemDependentsSteps(q: Q, itemId: string) {
   );
 }
 
-/**
- * The blockers recorded for a work item: edges whose blocked end is the item itself, or the
- * outside issue the item came from when the item came from a source other than Linear.
- */
 export function* listItemBlockerNodesSteps(
   q: Q,
   item: { id: string; issue?: DependencyNode | null },
@@ -301,7 +282,7 @@ export function* listItemBlockerNodesSteps(
   return [...found.values()];
 }
 
-/** Serializes relationship edits in one workspace, so two edits cannot make a cycle together. */
+/* Invariant: Serializes relationship edits in one workspace, so two edits cannot make a cycle together. */
 export function* lockWorkRelationsSteps(q: Q, workspaceId: string) {
   const key = `work-relations:${workspaceId}`;
   yield* q.exec(
@@ -311,16 +292,10 @@ export function* lockWorkRelationsSteps(q: Q, workspaceId: string) {
   );
 }
 
-/** Orders a start that waits for an outside issue against that issue's close. */
 export function* lockIssueBlockerSteps(q: Q, blocker: DependencyNode) {
   yield* lockWorkRelationsSteps(q, `${blocker.kind}:${blocker.ref}`);
 }
 
-/**
- * Drops a closed outside issue from the blockers of the work items it holds, in one workspace
- * when given. Work with no blocker left can start. With `keepHeld`, an edge whose label waits for
- * a release or a deploy stays.
- */
 export function* releaseClosedIssueBlockerSteps(
   q: Q,
   blocker: DependencyNode,
@@ -352,11 +327,7 @@ export function* releaseClosedIssueBlockerSteps(
   );
 }
 
-/**
- * Replaces the blockers of work item `itemId` with `blockers`, which are work items or outside
- * issues. Refuses an edge to the item itself and any set that would close a cycle through edges
- * between work items. Edges a source keeps for the item's outside issue are left alone.
- */
+/* Why: Replaces the blockers of work item `itemId` with `blockers`, which are work items or outside issues. Refuses an edge to the item itself and any set that would close a cycle through edges between work items. Edges a source keeps for the item's outside issue are left alone. */
 export function* saveItemDependenciesSteps(
   q: Q,
   itemId: string,
@@ -407,7 +378,7 @@ export function* saveItemDependenciesSteps(
     );
 }
 
-/** Whether `itemId` would wait on itself, directly or through others, if `blockerIds` blocked it. */
+/* Why: Whether `itemId` would wait on itself, directly or through others, if `blockerIds` blocked it. */
 export function* itemDependencyCycleSteps(
   q: Q,
   itemId: string,
@@ -436,8 +407,10 @@ export function* itemDependencyCycleSteps(
   return false;
 }
 
-/** Open work whose blockers its source keeps: held by a label, or waiting for `blocker`. */
-export function* sourceBlockedWorkSteps(q: Q, blocker: DependencyNode | null) {
+export function* sourceBlockedWorkSteps(
+  q: Q,
+  blocker: DependencyNode | { waitingIn: string } | null,
+) {
   const { workDependency, workItem } = q.t;
   return yield* q.all(
     q.orm
@@ -458,12 +431,14 @@ export function* sourceBlockedWorkSteps(q: Q, blocker: DependencyNode | null) {
       .where(
         and(
           eq(workDependency.blockedKind, ITEM_DEPENDENCY),
-          blocker
-            ? and(
-                eq(workDependency.blockerKind, blocker.kind),
-                eq(workDependency.blockerRef, blocker.ref),
-              )
-            : isNotNull(workDependency.hold),
+          blocker && "waitingIn" in blocker
+            ? eq(workItem.issueInstance, blocker.waitingIn)
+            : blocker
+              ? and(
+                  eq(workDependency.blockerKind, blocker.kind),
+                  eq(workDependency.blockerRef, blocker.ref),
+                )
+              : isNotNull(workDependency.hold),
           isNotNull(workItem.issueInstance),
           isNotNull(workItem.issueExternalId),
           notInArray(workItem.state, ["merged", "completed", "cancelled"]),
@@ -473,7 +448,6 @@ export function* sourceBlockedWorkSteps(q: Q, blocker: DependencyNode | null) {
   );
 }
 
-/** Records what met a blocker's hold, while the blocker still has that hold. */
 export function* meetBlockerHoldSteps(
   q: Q,
   itemId: string,

@@ -17,7 +17,6 @@ type Spend = {
   prices?: Record<string, number | null>;
   catalog?: { sizes: Record<string, { vcpus: number; memoryGb: number; hourlyUsd: number }[]> };
 };
-/** The one provider whose key, facts or settings are open under its row. */
 type Panel = { id: string; mode: "connect" | "details" | "replace" | "configure" };
 
 const SAVE = "runner-vms";
@@ -62,7 +61,6 @@ const hourlyUsd = new Intl.NumberFormat("en-US", {
 
 const stateOf = (entry: VmProviderEntry) =>
   !entry.set ? "missing" : entry.off ? "off" : (entry.check?.state ?? "unchecked");
-/** A price of zero is the same as no price. */
 const priceValue = (text: string) => Number(text) || null;
 const priceText = (usd: number | null) => (usd ? usd.toFixed(2) : "");
 const hint = (html: string) => `<p class="ds-hint">${html}</p>`;
@@ -138,7 +136,6 @@ export function createRunnerVmKeys() {
       return { failed: false, html: `<span>${name} ${esc(state)}</span>` };
     });
 
-  /** The check result, followed by the runner when there is just one and it has not failed. */
   const healthLine = (id: string) => {
     const [first, ...others] = vmsOf(id);
     const only =
@@ -361,7 +358,6 @@ export function createRunnerVmKeys() {
     paint();
   };
 
-  /** Key checks, key changes and provider settings apply at once and answer under their row. */
   const run = async (id: string, key: string, work: () => Promise<string>) => {
     busy = key;
     notice = null;
@@ -404,7 +400,6 @@ export function createRunnerVmKeys() {
     paint();
   };
 
-  /** Makes each price field show what the next paint gives it, so an old edit is not put back. */
   const resetPrices = () => {
     for (const input of root?.querySelectorAll<HTMLInputElement>("[data-runner-price]") ?? [])
       if (!priceDrafts.has(input.dataset.runnerPrice!)) input.value = input.defaultValue;

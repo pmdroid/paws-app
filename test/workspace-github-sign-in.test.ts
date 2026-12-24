@@ -23,7 +23,6 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) await cleanup();
 });
 
-/** GitHub sign-in with synthetic GitHub accounts, a disposable store and no network. */
 async function fixture() {
   const root = mkdtempSync(join(tmpdir(), "paws-github-sign-in-"));
   const { db, close } = await tempStore();
@@ -156,10 +155,9 @@ test("only invited GitHub accounts sign in, and a revoked member is refused", as
   const member = await f.signIn("/auth/github", { id: 3, login: "invited-dev" });
   expect(member.status).toBe(303);
   expect(await memberOf(f.db, workspaceId, 3)).toMatchObject({ role: "member", active: true });
-  // The invite is used up: the account now signs in by its GitHub id, even under a new login.
   const renamed = await f.signIn("/auth/github", { id: 3, login: "renamed-dev" });
   expect(renamed.status).toBe(303);
-  // A member cannot invite people.
+  // Invariant: A member cannot invite people.
   const refused = await f.api(member.cookie!, "POST", "/api/workspaces/invites", { login: "x" });
   expect(refused.status).toBe(403);
 

@@ -35,8 +35,6 @@ describe("run file store", () => {
   let key: Buffer;
   beforeEach(async () => {
     ({ db, close } = await tempStore());
-    // The store only touches the kind's row and chunk tables; the run and command rows it
-    // references are another module's concern.
     await withoutForeignKeys(db);
     await db.run((q) =>
       q.exec(
@@ -129,11 +127,9 @@ describe("run file store", () => {
       `${file(runId).prefix}/${offset}-${sha(bytes)}`;
     const original = objects.objects.get(at("run-a", 0, first))!;
 
-    // Another run's ciphertext of the same plaintext at the same offset.
     objects.objects.set(at("run-a", 0, first), objects.objects.get(at("run-b", 0, first))!);
     await expect(collect(chunks, "run-a")).rejects.toThrow(RunFileStorageError);
 
-    // The same run's chunk from another offset.
     objects.objects.set(at("run-a", 0, first), objects.objects.get(at("run-a", 524_288, second))!);
     await expect(collect(chunks, "run-a")).rejects.toThrow(RunFileStorageError);
 

@@ -40,7 +40,7 @@ export type NewWorkFields = {
   repository: string;
   mode: string;
   proposedPriority?: ProposedPriority;
-  /** Files to attach to the work. They are sent with the form and kept before it starts. */
+  /* Invariant: Files to attach to the work. They are sent with the form and kept before it starts. */
   files?: readonly File[];
 };
 
@@ -160,7 +160,6 @@ function writeNewWorkDraft(draft: NewWorkDraft, options: NewWorkOptions): void {
   );
 }
 
-/** The form's options, or null when the person may not start work. */
 export function parseNewWorkOptions(body: unknown): NewWorkOptions | null {
   if (typeof body !== "object" || body === null) return null;
   const value = body as Record<string, unknown>;
@@ -360,11 +359,9 @@ export function renderChosenFiles(files: readonly Pick<File, "name" | "size">[])
     .join("");
 }
 
-/** What the New work form says about the files it takes. */
 const NEW_WORK_FILES_HINT =
   "Optional. The agent can read them. Up to 10 files, 10 MiB each and 15 MiB in all: pictures, MP4 and WebM videos, PDF, and text such as Markdown, CSV and JSON.";
 
-/** The request body for one submit. The client token makes a repeated submit start one item. */
 export function newWorkBody(fields: NewWorkFields, clientToken: string) {
   return {
     clientToken,
@@ -391,14 +388,10 @@ function proposalFieldBody(fields: NewWorkFields) {
 export type NewWorkSubmit = ((
   fields: NewWorkFields,
 ) => Promise<{ ok: true; key: string } | { ok: false; error: string }>) & {
-  /** Forget a request token after the person loads different fields from a template. */
   reset(): void;
 };
 
-/**
- * Sends the form. One client token is kept until a submit succeeds, so a double click or a retry
- * after a lost answer starts the same item.
- */
+/* Why: Sends the form. One client token is kept until a submit succeeds, so a double click or a retry after a lost answer starts the same item. */
 export type NewWorkSend = (path: string, init: RequestInit) => Promise<Response>;
 
 export function createNewWorkSubmit(
@@ -450,10 +443,7 @@ export function createNewWorkSubmit(
   return submit;
 }
 
-/**
- * The submit request: JSON, or with files a multipart form whose `work` field holds the same JSON.
- * The browser sets the multipart boundary, so the form sets no content type.
- */
+/* Why: The submit request: JSON, or with files a multipart form whose `work` field holds the same JSON. The browser sets the multipart boundary, so the form sets no content type. */
 function newWorkRequest(
   body: ReturnType<typeof newWorkBody>,
   files: readonly File[],
@@ -545,7 +535,6 @@ async function sendTemplate(
   }
 }
 
-/** The New work form, opened from the Issues toolbar by members who may start work. */
 export function createNewWork(open: (key: string) => Promise<void>) {
   let root: HTMLElement | null = null;
   let checked = false;
@@ -918,7 +907,6 @@ export function createNewWork(open: (key: string) => Promise<void>) {
       paintTemplates();
       options = fresh;
       const fields = templateReuse(template, fresh);
-      // Use the current choices, not the selects rendered at initial mount.
       const option = (label: string, value: string) => {
         const entry = document.createElement("option");
         entry.textContent = label;
@@ -1173,7 +1161,7 @@ export function createNewWork(open: (key: string) => Promise<void>) {
 
   async function decideProposal(itemId: string, action: string): Promise<void> {
     if (busy) return;
-    // Starting the row being edited must submit the same versioned edits as the form.
+    // Invariant: Starting the row being edited must submit the same versioned edits as the form.
     if (action === "start" && editing?.itemId === itemId) return sendFields("start");
     const proposal = proposals.find((entry) => entry.itemId === itemId);
     if (!proposal) return;

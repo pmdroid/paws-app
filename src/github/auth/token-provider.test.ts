@@ -25,7 +25,6 @@ const { privateKey } = generateKeyPairSync("rsa", {
 });
 const PRIVATE_KEY = privateKey as string;
 
-/** Hands out numbered tokens so a test can see one fresh token per operation. */
 function countingProvider(): GitHubTokenProvider & { issued: string[] } {
   const issued: string[] = [];
   return {
@@ -191,9 +190,6 @@ describe("GitHub operation tokens", () => {
     const result = await squashPull(lane, { head, base }, "Closeout: accepted");
     expect(result.merged).toBe(true);
     expect(tokens).toEqual(["ghs_fake_1", "ghs_fake_3"]);
-    // The fetch and readiness read share a token and the review read mints its own. The squash
-    // mints the merge token and uses it for its own fetch and the readiness read before the merge,
-    // and the pull request read before the merge mints its own.
     expect(readTokens).toEqual([
       ...Array(3).fill("ghs_fake_1"),
       "ghs_fake_2",

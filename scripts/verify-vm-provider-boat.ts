@@ -229,7 +229,9 @@ if (import.meta.main) {
   try {
     const config = boatOptions(process.argv.slice(2), process.env);
     if (!config)
-      console.log("DRY RUN: Boat small sandbox; no provider requests. See docs/create-vm.md.");
+      console.log(
+        "DRY RUN: Boat small sandbox; no provider requests. Live runs require explicit consent and --org, --hourly-usd and --max-usd.",
+      );
     else {
       const result = await verifyBoat(config, {
         fetch: globalThis.fetch,
@@ -243,7 +245,9 @@ if (import.meta.main) {
       }
     }
   } catch {
-    console.error("Boat smoke refused. See docs/create-vm.md for required options.");
+    console.error(
+      "Boat smoke refused. Check consent, credentials and --org, --hourly-usd and --max-usd.",
+    );
     process.exitCode = 1;
   }
 }

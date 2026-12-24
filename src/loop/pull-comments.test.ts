@@ -213,7 +213,6 @@ async function setup(threads = THREADS) {
       repo: { id: headRepository },
     },
   });
-  /** One inline comment, as GitHub sends it: the comment and its implicit comment-only review. */
   const inline = async (input: {
     id: number;
     review: number;
@@ -304,7 +303,6 @@ describe("pull request comments restart the item", () => {
       author: "pascal",
       body: "This sorts the wrong way round.",
     });
-    // A redelivered webhook records nothing new.
     await inline({
       id: 9001,
       review: 601,
@@ -325,19 +323,16 @@ describe("pull request comments restart the item", () => {
     expect(text).toContain("@pascal reviewed:");
     expect(text).toContain("`src/rank.ts:12`");
     expect(text).toContain("@pascal: This sorts the wrong way round.");
-    // The unresolved thread comes with it, not other threads.
     expect(text).toContain("@rev: Older note on the same line.");
     expect(text).not.toContain("cache key");
     expect(text).not.toContain("Done already.");
     expect(text).toContain(`${COMMENT_FIX_INSTRUCTION}\n\nReply list.`);
     expect(await pullCommentOutcome(db, "inline", 9001)).toBe("restarted");
     expect(await pullCommentOutcome(db, "review", 601)).toBe("restarted");
-    // The Linear session wakes and says why the agent is back.
     expect(await feedbackThoughts(db)).toEqual([
       "@pascal commented on pull request #7. The agent is working on the comments.",
     ]);
 
-    // Redelivered after the restart: nothing.
     await inline({
       id: 9001,
       review: 601,
@@ -736,7 +731,6 @@ describe("timing", () => {
     await inline({ id: 2, review: 601, author: "pascal", body: "This sorts the wrong way round." });
     tick(30_000);
     await conversation({ id: 3, author: "rev", body: "Third." });
-    // One job, moved to a minute after the last comment.
     expect(await commentJobs(db)).toHaveLength(1);
     expect((await commentJobs(db))[0]?.runAt).toBe(1_000 + 55_000 + PULL_COMMENT_SETTLE_MS);
 
@@ -939,7 +933,6 @@ describe("review apps still checking the head", () => {
   });
 });
 
-/** The merge lane reads only these before a review holds it. */
 function laneCapabilities(): MergeCapabilities {
   const caps: Partial<MergeCapabilities> = {
     now: () => 10,

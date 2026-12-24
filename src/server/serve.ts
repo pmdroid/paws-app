@@ -249,7 +249,6 @@ export type ServerOptions = {
   tls?: PublicTls;
   proxy?: boolean;
   workspaceAccess?: WorkspaceAccess | Promise<WorkspaceAccess>;
-  /** `POST /api/runner-enrollments`, where a host enrolls itself with a member's token. */
   runnerHostEnrollment?: (request: Request) => Promise<Response>;
   agentAccounts?: (request: Request, principal: WorkspacePrincipal) => Promise<Response | null>;
   runnerModels?: (request: Request, principal: WorkspacePrincipal) => Promise<Response>;
@@ -268,7 +267,6 @@ export type ServerOptions = {
   ) => Promise<Response>;
   vmProviderChecks?: VmProviderCheckService;
   vmPluginCatalogue?: VmPluginCatalogue;
-  /** Doctor's checks; `scope` names the workspace whose source plugin rows to include. */
   doctor?: (scope?: { workspaceId: string | null }) => Promise<readonly DoctorCheck[]>;
   deployLag?: DeployLagCheck;
   costs?: ReturnType<typeof createCostsHandler>;
@@ -278,16 +276,14 @@ export type ServerOptions = {
     principal: WorkspacePrincipal,
     sessionIds: readonly string[],
   ) => Promise<Response | null>;
-  /** Reads live whether the GitHub App can still read a repository, before an MCP start. */
+  /* Invariant: Reads live whether the GitHub App can still read a repository, before an MCP start. */
   readRepositoryAccess?: ReadRepositoryAccess;
-  /** The execution controls MCP pause, resume and stop requests apply through, once approved. */
   mcpControls?: () => ExecutionControlCore | null;
   blockerChecks?: (
     request: Request,
     principal: WorkspacePrincipal,
     sessionIds: readonly string[],
   ) => Promise<Response | null>;
-  /** `POST /api/link-asks`: a decision a signed-in person makes on the item page. */
   linkAsks?: (
     request: Request,
     principal: WorkspacePrincipal | undefined,
@@ -298,22 +294,16 @@ export type ServerOptions = {
     principal: WorkspacePrincipal | undefined,
     sessionIds: readonly string[] | undefined,
   ) => Promise<Response | null>;
-  /** `POST /api/session/messages`: a follow-up message or Start fresh from the Paws session page. */
   sessionMessages?: (
     request: Request,
     principal: WorkspacePrincipal | undefined,
     sessionIds: readonly string[] | undefined,
   ) => Promise<Response | null>;
-  /** `GET /api/needs-input`: the waits on work the signed-in person started. */
   needsInput?: (
     request: Request,
     principal: WorkspacePrincipal | undefined,
     sessionIds: readonly string[] | undefined,
   ) => Promise<Response | null>;
-  /**
-   * `POST /api/review-findings/issues`: file a pre-existing review finding in Linear. The
-   * server checked the origin and the CSRF token; the handler checks them again with `access`.
-   */
   findingIssues?: (
     request: Request,
     access:
@@ -331,11 +321,8 @@ export type ServerOptions = {
   githubWebhookSecret?: string | null;
   githubWebhook?: GitHubWebhook;
   linearWebhook?: LinearWebhookDeps;
-  /** Sends each Linear delivery down the old path or the Linear plugin's, per workspace. */
   linearPath?: Pick<LinearPathRouter, "route" | "pluginReadyFor">;
-  /** Issue provider intake: `POST /webhooks/issues/<instance>` for each installed provider. */
   issueIntake?: Pick<IssueIntake, "handleWebhook">;
-  /** Source plugins a workspace connects from Workspace › Integrations. */
   issueSources?: Pick<
     IssueSources,
     "list" | "saveSettings" | "connect" | "callback" | "disconnect" | "identity" | "identities"
@@ -343,27 +330,17 @@ export type ServerOptions = {
   linearUsage?: () => Promise<LinearUsage>;
   riskApproval?: (itemId: string) => Promise<{ head: string; detail: string } | null>;
   riskSettingsChanged?: () => void;
-  /**
-   * Webhook routes. Default follows `PAWS_WEBHOOKS` via `webhookChecksNeeded`.
-   * Off, every `/webhooks/*` path is 404.
-   */
   webhooks?: boolean;
-  /** Engine database. The dashboard resources read it. Omit it for empty live resources. */
   db?: Db;
-  /** The async `Db` over `db` for converted routes. Defaults to `sqliteDb(db)`. */
   store?: Db;
-  /** Clock for local health checks. */
   healthNow?: () => number;
-  /** Clock the dashboard resources read their time-derived fields from. Defaults to the system clock. */
   dashboardNow?: () => Date;
   issueVmDebug?: IssueVmDebug;
   issueVmProviders?: () => readonly IssueVmProvider[];
-  /** Job-loop liveness, read by `/health` apart from the listener accepting connections. */
   jobLoop?: () => JobLoopLiveness | null;
   healthDisk?: HealthOptions["disk"];
   instanceId?: string;
   role?: string;
-  /** A worker's only listener: GET /health on loopback, on a port of its own. */
   healthOnly?: boolean;
   statusEnv?: Record<string, string | undefined>;
   closeoutHome?: string;
@@ -373,7 +350,6 @@ export type ServerOptions = {
   evidenceDir?: string;
   evidenceObjects?: EvidenceObjects;
   closeoutEvidence?: EvidenceStorage;
-  /** Where the files of work with no issue are kept. */
   workFiles?: WorkFileStorage;
   visualReviewChanges?: VisualReviewChanges;
   readLinearArtifact?: ReadLinearArtifact;
@@ -386,12 +362,10 @@ export type ServerOptions = {
       workspaceId?: string,
     ) => ReturnType<NonNullable<BriefSettingsOptions["readRunValues"]>>;
     upToDateRules?: (signal: AbortSignal) => Promise<string[]>;
-    /** Whether high-risk pull requests wait for an approval in Paws, for Workspace → Merging. */
     riskGate?: { on: boolean; reason?: string };
     readRepositoryConfig?: MergeSettingsOptions["readRepositoryConfig"];
     readRepositoryVm?: RunnerPackagesSettingsOptions["readVm"];
   };
-  /** Registered agent skills: bundles under `root` (`~/.paws/skills`), pins in `db`. */
   skillSettings?: {
     home?: string;
     root: string;
@@ -402,7 +376,6 @@ export type ServerOptions = {
   };
 };
 
-/** The `Db` the routes reach: the one startup passes, or `sqliteDb(db)`. */
 export function serverStore(options: Pick<ServerOptions, "db" | "store">): Db | undefined {
   return options.store ?? options.db;
 }
@@ -505,7 +478,6 @@ export function startServer(options: ServerOptions = {}): TlsServer {
     return mcpWrites;
   }
   let mcpEndpoint: McpEndpoint | undefined;
-  /** The MCP endpoint and its sign-in, built once workspace sign-in is configured. */
   function mcp(): McpEndpoint | null {
     if (!workspaceAccess || !store) return null;
     if (mcpEndpoint === undefined) {
@@ -716,7 +688,6 @@ function publicRequest(request: Request): Request {
 type Secrets = {
   findingGroups?: FindingGroupServices;
   health: ReturnType<typeof createHealthReport>;
-  /** The socket peer address, for the sign-in rate limits. */
   ip?: string | null;
   workspaceAccess?: WorkspaceAccess | null;
   runnerHostEnrollment?: ServerOptions["runnerHostEnrollment"];
@@ -772,7 +743,6 @@ type Secrets = {
   evidenceDir?: string;
   evidenceObjects?: EvidenceObjects;
   closeoutEvidence?: EvidenceStorage;
-  /** Where the files of work with no issue are kept. */
   workFiles?: WorkFileStorage;
   visualReviewChanges?: VisualReviewChanges;
 };
@@ -1253,9 +1223,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
     const store = secrets.store;
     const workspaceId = principal?.workspaceId ?? (await store.run(firstWorkspaceIdSteps));
     if (!workspaceId) return Response.json({ error: "Set up a workspace first." }, { status: 404 });
-    // On a local Paws with no sign-in, only the local origin may change sources. The browser comes
-    // back to the callback from the source's own site, so that one GET is checked for a local host
-    // only; its single-use connect state is what ties it to the connect that began here.
+    // Why: On a local Paws with no sign-in, only the local origin may change sources. The browser comes back to the callback from the source's own site, so that one GET is checked for a local host only; its single-use connect state is what ties it to the connect that began here.
     const callback = request.method === "GET" && path.endsWith("/callback");
     if (
       workspace === undefined &&

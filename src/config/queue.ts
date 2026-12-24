@@ -4,7 +4,6 @@ export const DEFAULT_QUEUE_START_TIMEOUT_HOURS = 24;
 export const MAX_QUEUE_START_TIMEOUT_HOURS = 720;
 export const MAX_RUNNING_PER_OWNER = 1000;
 
-/** How long a delegated task may wait for a runner slot before Paws fails it. */
 export type QueueSettings = { startTimeoutHours: number; maxRunningPerOwner: number | null };
 
 export function readQueueSettings(config: PawsConfigFile): QueueSettings {
@@ -18,7 +17,6 @@ export function readQueueSettings(config: PawsConfigFile): QueueSettings {
   };
 }
 
-/** A missing key keeps the stored value. */
 export function parseQueueSettings(value: unknown): Partial<QueueSettings> {
   if (typeof value !== "object" || value === null || Array.isArray(value))
     throw new Error("queue must be an object");

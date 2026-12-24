@@ -1,8 +1,6 @@
 import { setJournalSink } from "../../src/db";
 import { openRunnerRuntime } from "../../src/runner-runtime";
 
-// Run the production runtime in a disposable process while keeping the existing
-// restart fixture's scripted daemon, broker and local Git transport in its parent.
 type Options = Parameters<typeof openRunnerRuntime>[0];
 type Runtime = Awaited<ReturnType<typeof openRunnerRuntime>>;
 type Message = { id: number; method: string; args: unknown[] };

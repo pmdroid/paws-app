@@ -28,7 +28,6 @@ export type SessionMetadataPublish = {
   at: number;
 };
 
-/** The plan or summary as a source plugin's mirror gets it, or null when there is nothing to show. */
 function mirrorUpdate(field: "plan" | "summary", value: unknown): object | null {
   if (field === "summary")
     return typeof value === "string" && value.trim() !== "" ? { body: value } : null;

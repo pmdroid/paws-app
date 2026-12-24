@@ -15,7 +15,6 @@ export type WorkspaceOAuthRequest = {
   bootstrapHash: string | null;
   assignmentHash?: string | null;
   expiresAt: number;
-  /** Which sign-in started the request. A callback consumes only its own provider's requests. */
   provider?: "linear" | "github";
 };
 
@@ -118,7 +117,6 @@ export function* activeWorkspaceLinearUserIdsSteps(q: Q, workspaceId: string) {
       .where(and(eq(member.workspaceId, workspaceId), eq(member.active, 1)))
       .orderBy(asc(user.id)),
   );
-  // A member who joined by invite has no Linear account to sync.
   return rows.flatMap(({ id }) => (id === null ? [] : [id]));
 }
 
@@ -242,10 +240,6 @@ export async function replaceWorkspaceRepositories(
   await store.transaction((q) => replaceWorkspaceRepositoriesSteps(q, input));
 }
 
-/**
- * Every repository a workspace can use, `owner/repo`: the ones mapped to its Linear teams and the
- * ones its stored GitHub App connection approved. Without `workspaceId`, every workspace's.
- */
 export function* listWorkspaceRepositoryNamesSteps(q: Q, workspaceId?: string): Steps<string[]> {
   const { workspaceGithubConnection: connection, workspaceRepository: repository } = q.t;
   const mapped = yield* q.all(
@@ -296,7 +290,6 @@ export async function listWorkspaceRepositories(store: Db, workspaceId: string) 
   return store.run((q) => listWorkspaceRepositoriesSteps(q, workspaceId));
 }
 
-/** The repositories a member may see: all of them for an admin, their teams' for a member. */
 export function* memberRepositoriesSteps(
   q: Q,
   workspaceId: string,
@@ -336,10 +329,6 @@ export function* distinctWorkspaceRepositoriesSteps(q: Q) {
   return rows.map((row) => row.repository);
 }
 
-/**
- * Each member's Paws id, Linear user id and name, to name who answered a question. Every
- * workspace's users when `workspaceId` is null.
- */
 export function* workspaceMemberNamesSteps(q: Q, workspaceId: string | null) {
   const { workspaceMember: m, workspaceUser: u } = q.t;
   const columns = { id: u.id, linearUserId: u.linearUserId, name: u.name };

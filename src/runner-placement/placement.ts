@@ -78,7 +78,6 @@ import {
   type AccountRefusal,
 } from "./fit";
 
-/** Receipt outcomes whose first `finished()` call returned `retryable: true`. */
 const RETRYABLE_OUTCOMES = new Set([
   "heartbeat_lost",
   "auth_required",
@@ -86,11 +85,6 @@ const RETRYABLE_OUTCOMES = new Set([
   "model_conflict",
 ]);
 
-/**
- * The runner placement chose is no longer the one it admitted: the runner restarted, re-reported
- * its agents, another placement on it started first, or the admission expired. The work was not
- * assigned, so placing it again is safe.
- */
 export class PlacementRaceError extends Error {
   override readonly name = "PlacementRaceError";
 }
@@ -98,14 +92,11 @@ export class PlacementRaceError extends Error {
 const ISSUE_VM_ELSEWHERE = "the item runs only in its own issue VM";
 const ISSUE_VM_TAKEN = "the issue VM of another item";
 export const SESSION_GRACE_MS = 2 * 60_000;
-/** How far back finished executions count toward a runner's recent load. */
 export const LOAD_HISTORY_MS = 6 * 60 * 60_000;
-/** Finished work loses half its weight in recent load every hour. */
 export const LOAD_HALF_LIFE_MS = 60 * 60_000;
 const CPU_SATURATED_PERCENT = 85;
 const CPU_REPORT_MAX_AGE_MS = 2 * 60_000;
 
-/** Placement authority cannot currently authorize this task. */
 export class PlacementUnavailableError extends Error {
   constructor(
     message: string,
@@ -116,10 +107,9 @@ export class PlacementUnavailableError extends Error {
 }
 
 type SessionWait = { runnerId: string; since: number };
-// Admission previews and execution must observe the same session grace period.
+// Invariant: Admission previews and execution must observe the same session grace period.
 const sessionWaitsByDatabase = new WeakMap<Db, Map<string, SessionWait>>();
 
-/** A local session beats a restore. Only wait when no other free runner can restore it. */
 export function* sessionPreferenceSteps(
   q: Q,
   store: Db,
@@ -210,7 +200,6 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
       expiresAt: number;
     }
   >();
-  // Per item: since when placement has held a task for its busy session runner.
   const sessionWaits = sessionWaitsByDatabase.get(store) ?? new Map<string, SessionWait>();
   sessionWaitsByDatabase.set(store, sessionWaits);
   function admissionKey(
@@ -239,8 +228,6 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
     const unavailable = (missing: RunnerVerdictsMissing) =>
       new PlacementUnavailableError("Runner session authority is unavailable", missing);
     if (!session && !sessionId && item) {
-      // Work started in Paws has no Linear session: its start record names the workspace and
-      // the person who started it, and it runs only where that person's work may run.
       const row = yield* itemOwnerScopeRowSteps(q, item.id);
       if (row?.startedBy) {
         const started = yield* startedItemScopeSteps(q, {
@@ -334,12 +321,6 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
       started: current.started,
     });
   }
-  /**
-   * Load per runner, both as a share of its slots. `current` counts leased work, helpers, slots
-   * held between commands, and the caller's unassigned reservations. `recent` is the busy time of
-   * executions that finished within LOAD_HISTORY_MS, decayed by age. `slots` is the runner's
-   * slot count.
-   */
   function* runnerLoadSteps(
     q: Q,
     runnerIds: readonly string[],
@@ -365,7 +346,6 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
     }
     return load;
   }
-  /** Who the work belongs to and where, for `eligibleRunners`. Throws when nobody may run it. */
   function* eligibilitySteps(q: Q, current: Scope) {
     if (!current.session) return yield* startedEligibilitySteps(q, current);
     const teamId = (yield* linearSessionInstallationSteps(q, current.session.sessionId))?.teamId;
@@ -406,10 +386,6 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
       ownerUserId: current.placement?.ownerUserId ?? requester,
     };
   }
-  /**
-   * Who work started in Paws belongs to: the person who started it, while they are an active
-   * member, on a repository the workspace has connected.
-   */
   function* startedEligibilitySteps(q: Q, current: Scope) {
     const started = current.started;
     if (!started)
@@ -543,9 +519,7 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
         }
     const binding = preview ? "" : yield* authoritySteps(q, current);
     const at = now();
-    // A task runs on the runners of the person who delegated it, or on a runner that gives
-    // each issue its own VM.
-    // Preparation probes identities without moving a checkout or resuming an agent session.
+    // Invariant: A task runs on the runners of the person who delegated it, or on a runner that gives each issue its own VM. Preparation probes identities without moving a checkout or resuming an agent session.
     const owner = yield* eligibilitySteps(q, current);
     const agent = input.profile?.agent as RunnerCodingAgent | undefined;
     const vmRunners = yield* issueVmRunnersSteps(q);
@@ -682,7 +656,7 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
         }
         fit = resolved;
       }
-      // Preparation must probe fresh identities; preflight compares them against each other.
+      // Invariant: Preparation must probe fresh identities; preflight compares them against each other.
       if (
         input.purpose !== "prepare" &&
         input.role === "reviewer" &&
@@ -855,7 +829,9 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
           ).test(result?.errorMessage ?? ""),
         )
       : undefined;
-    // A replay after a restart repeats the recorded decision without counting usage again.
+    /* Invariant: A replay after a restart repeats the recorded decision without counting usage
+     * again.
+     */
     if (usage.endedAt !== null)
       return {
         ...(missing ? { modelMissing: missing } : {}),

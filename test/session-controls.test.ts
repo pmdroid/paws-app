@@ -48,7 +48,6 @@ import { sessionTimeline } from "./session-timeline";
 const NOW = 1_700_000_000_000;
 const PAT = { workspaceId: "ws", userId: "user-2" };
 
-/** A workspace with two members: Sam, an admin when asked, and Pat. */
 async function workspace(db: Db, admins: readonly string[] = []) {
   await seed(
     db,
@@ -76,7 +75,6 @@ async function workspace(db: Db, admins: readonly string[] = []) {
     });
 }
 
-/** Running work with no source: no Linear issue and no Linear session, only its Paws session. */
 async function runningPawsOnlyItem(db: Db, id: string) {
   await insertQueuedItem(db, { id, title: "Sort widgets" });
   await seed(db, (q) =>
@@ -227,8 +225,7 @@ test("idle guidance survives restart", async () => {
       "Pat queued a message: B",
     ]);
 
-    // A new worker starts while the agent is still idle, then the agent becomes available while
-    // startup delivery and reconciliation race.
+    // Invariant: A new worker starts while the agent is still idle, then the agent becomes available while startup delivery and reconciliation race.
     const restarted = orchestratorFor(db, followUps);
     const racing = orchestratorFor(db, followUps);
     await applyWorkItemEvent(db, item.id, "answer_received");
@@ -253,7 +250,6 @@ test("idle guidance survives restart", async () => {
       2,
     );
 
-    // Live delivery still works and a replay of an already delivered request sends nothing.
     const live = await handleSessionMessage(
       message({ itemId: item.id, message: "C", requestId: "r-c" }),
       { ...options, send: (input) => restarted.sendFromPaws(input) },
@@ -292,7 +288,7 @@ test("the web process queues a message and the worker checks the sender again", 
     expect(sent).toEqual([]);
     const job = (await listJobs(db)).find((row) => row.queue === SESSION_MESSAGE_JOB)!;
     expect(job).toBeDefined();
-    // The member leaves before the worker picks the job up: the message is refused.
+    // Invariant: The member leaves before the worker picks the job up: the message is refused.
     await syncWorkspaceMember(db, {
       workspaceId: "ws",
       userId: "user-2",
@@ -311,7 +307,7 @@ test("the web process queues a message and the worker checks the sender again", 
       teamIds: [],
       now: NOW + 8,
     });
-    // An old job cannot be revived by a later permission grant. The sender must send again.
+    // Invariant: An old job cannot be revived by a later permission grant. The sender must send again.
     expect(await runQueuedSessionMessage(db, job, send, () => NOW + 9)).toBe("refused");
     expect(sent).toEqual([]);
     const newRequest = await handleSessionMessage(
@@ -427,7 +423,6 @@ test("fresh native session starts once", async () => {
         started: true,
       }),
     ]);
-    // The old session stays finished with its own history and start record.
     const after = (await getWorkItem(db, origin.item.id))!;
     expect(after).toMatchObject({
       state: "completed",
@@ -448,14 +443,13 @@ test("fresh native session starts once", async () => {
       PAT.userId,
       "session.start_fresh",
     ]);
-    // The new session starts without the old activity.
+    // Invariant: The new session starts without the old activity.
     expect(await sessionTimeline(db, fresh.id)).toMatchObject({
       messageItemId: fresh.id,
       startFresh: false,
       activities: [],
     });
 
-    // Reusing the old target under another request is superseded.
     const late = await handleSessionMessage(
       message({
         itemId: origin.item.id,
@@ -516,7 +510,6 @@ test("fresh native start refuses an observer and an active target", async () => 
     await seed(db, (q) =>
       q.orm.update(q.t.workItem).set({ state: "completed" }).where(eq(q.t.workItem.id, active.id)),
     );
-    // Pat started the work, but an observer still may not start a new session.
     await seed(db, (q) =>
       q.orm
         .update(q.t.workItem)
@@ -581,12 +574,11 @@ test("a queued fresh native start rechecks the repository on the worker", async 
     expect(response?.status).toBe(202);
     const job = (await listJobs(db)).find((row) => row.queue === SESSION_MESSAGE_JOB)!;
     expect(job).toBeDefined();
-    // The repository is gone before the worker takes the job.
+    // Invariant: The repository is gone before the worker takes the job.
     await seed(db, (q) => q.orm.delete(q.t.repositoryCatalog));
     expect(await runQueuedSessionMessage(db, job, send, () => NOW + 6)).toBe("rejected");
     expect(sent).toEqual([]);
     expect(await listWorkItems(db)).toHaveLength(1);
-    // A later attempt after reconnecting the repository starts one new session.
     await seed(db, (q) =>
       q.orm.insert(q.t.repositoryCatalog).values({
         repository: "acme/widgets",
@@ -700,7 +692,6 @@ test("fresh native start ignores New work keys that only look like fresh starts"
       send: (async () => "sent") as SendSessionMessage,
       now: () => NOW + 5,
     };
-    // A lookalike prefix key does not supersede the finished item.
     const started = await handleSessionMessage(
       message({
         itemId: origin.item.id,
@@ -719,7 +710,6 @@ test("fresh native start ignores New work keys that only look like fresh starts"
     expect(fresh.state).toBe("queued");
     expect(fresh.brief?.issue.description).toContain("Add sorting tests.");
 
-    // An exact lookalike key is a conflict, not a successful replay.
     const second = await saveAndStartWork(db, {
       actor: { workspaceId: "ws", userId: "user-1" },
       title: "Sort more widgets",
@@ -849,7 +839,6 @@ test("fresh native start rolls back a proposal refused at admission", async () =
     expect(fresh.state).toBe("queued");
     expect(fresh.sessionId).not.toBe(fresh.id);
 
-    // A different request id after another refused admission is not superseded.
     const second = await saveAndStartWork(db, {
       actor: { workspaceId: "ws", userId: "user-1" },
       title: "Sort more widgets",
@@ -963,7 +952,6 @@ test("a member who may answer is refused a bypass, and the refusal is recorded",
   try {
     await workspace(db, ["user-1"]);
     const item = await runningPawsOnlyItem(db, "native-5");
-    // Work with no issue is decided by its starter and the admins (PAS-4250): Pat started it.
     await seed(db, (q) =>
       q.orm
         .update(q.t.workItem)
@@ -995,7 +983,6 @@ test("a member who may answer is refused a bypass, and the refusal is recorded",
     );
     expect(answered?.status).toBe(200);
 
-    // Sam started the work now, so Pat is a member with no say on it and is refused the bypass.
     await seed(db, (q) =>
       q.orm.update(q.t.workItem).set({ ownerUserId: "user-1" }).where(eq(q.t.workItem.id, item.id)),
     );
@@ -1205,7 +1192,6 @@ test("a denied sender's message is refused without blocking the next one", async
     await applyWorkItemEvent(db, item.id, "answer_received");
     await orchestrator.reconcileExecution();
     expect(followUps).toEqual([{ itemId: item.id, body: "B" }]);
-    // Restoring the sender's access does not revive the refused message.
     await syncWorkspaceMember(db, {
       workspaceId: "ws",
       userId: "user-2",

@@ -8,7 +8,6 @@ import type { LinearAdministration, LinearIssueClosed } from "./administration";
 
 const LINEAR_NAME = "Linear";
 
-/** A Linear issue as the issue a source event names. */
 export function linearSourceIssue(issue: {
   issueId: string;
   identifier: string | null;
@@ -23,7 +22,6 @@ export function linearSourceIssue(issue: {
   };
 }
 
-/** A Linear issue moved to a completed or canceled state, as the core issue closed event. */
 export function linearIssueClosedEvent(closed: LinearIssueClosed): IssueClosedEvent {
   return {
     kind: "issue_closed",
@@ -33,7 +31,6 @@ export function linearIssueClosedEvent(closed: LinearIssueClosed): IssueClosedEv
   };
 }
 
-/** A Linear app revocation, permission change or app notification, as the core event. */
 export function linearConnectionChangedEvent(
   administration: LinearAdministration,
 ): ConnectionChangedEvent {

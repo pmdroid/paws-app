@@ -19,7 +19,6 @@ import {
 import { routeHref } from "./route";
 import { gridRow, groupHeader, keyboardFooter, statusGlyph, toolbar } from "./ui/design-markup";
 
-/** What each link ask waits on, as the list and the rail name it. */
 const LINK_ASK_REASONS: Record<LinkAskKind, string> = {
   bypass: "Closeout bypass",
   screenshots: "visual review",
@@ -30,7 +29,7 @@ const LINK_ASK_REASONS: Record<LinkAskKind, string> = {
   spend: "agent spend budget",
 };
 
-/** Asks raised because Paws ran out of attempts or budget, not because the agent has a choice. */
+/* Why: Asks raised because Paws ran out of attempts or budget, not because the agent has a choice. */
 const SPENT_ASKS: readonly LinkAskKind[] = ["bypass", "rounds", "spend"];
 
 const EMPTY =
@@ -46,9 +45,8 @@ const WAIT_LABELS: Record<NeedsInputEntry["wait"], string> = {
 
 export interface QuestionsView {
   selected: string | null;
-  /** The row the keyboard is on while no question is open; the first row when it is not listed. */
   cursor?: string | null;
-  /** The waits on work the reader started; null until it loads or when it can't be read. */
+  /* Invariant: The waits on work the reader started; null until it loads or when it can't be read. */
   needsInput?: NeedsInputResponse | null;
   list: QuestionListResponse | null;
   detail: QuestionDetailResponse | null;
@@ -86,7 +84,7 @@ export function renderQuestions(view: QuestionsView): string {
     ${rows.length ? keyboardFooter({ shortcuts: shortcuts(current) }) : ""}</div>`;
 }
 
-/** The reader's own waits first, so the work they started is answered first; each part oldest first. */
+/* Why: The reader's own waits first, so the work they started is answered first; each part oldest first. */
 function questionRows(view: QuestionsView): { mine: Row[]; others: Row[] } {
   const open = new Map(
     (view.list?.questions ?? [])
@@ -256,7 +254,6 @@ function pending(error: string | null): string {
   return '<p class="questions-note" role="status">Loading questions…</p>';
 }
 
-/** The question's choices: buttons that send the option when it is answerable here, else a list. */
 export function questionOptions(question: StatusQuestion, disabled: string): string {
   return question.options
     .map((option, index) => {
@@ -281,10 +278,7 @@ function waitDetail(wait: NeedsInputEntry, now: string): string {
   return `<article class="questions-detail">${detailHead(wait.title, { id: wait.itemId, label: wait.itemKey }, [asked])}<div class="questions-actions"><a class="btn primary" href="${waitHref(wait)}" data-question-primary>${WAIT_LABELS[wait.wait]}</a></div></article>`;
 }
 
-/**
- * The agent's context as prose and code. Lines without a sentence end or a list mark, such as a
- * path with the code under it or a failing test's output, are code, and so is a fenced block.
- */
+/* Invariant: The agent's context as prose and code. Lines without a sentence end or a list mark, such as a path with the code under it or a failing test's output, are code, and so is a fenced block. */
 export function questionContext(context: string): { prose: string[]; code: string[] } {
   const prose: string[] = [];
   const code: string[] = [];
@@ -323,7 +317,6 @@ function questionDetail(question: QuestionCard, now: string): string {
   return `<article class="questions-detail" id="q-${esc(question.id)}">${head}${facts && `<dl class="questions-facts">${facts}</dl>`}${code.map((text) => `<pre class="questions-code">${esc(text)}</pre>`).join("")}${questionReply(question)}</article>`;
 }
 
-/** The answer form when Paws takes the answer, else the choices, then the ways to answer elsewhere. */
 function questionReply(question: QuestionCard): string {
   const disabled = questionAnswerLocked(question.id) ? ' disabled=""' : "";
   const options = question.options.map((option, index) => {
@@ -358,7 +351,6 @@ function questionReply(question: QuestionCard): string {
   return `${choices && `<div class="questions-options">${choices}</div>`}${actions || '<p class="questions-rail-note">Answer in the source conversation to continue.</p>'}`;
 }
 
-/** Choices and a free-text answer, posted through the authorized answer route. */
 export function questionAnswerForm(
   question: StatusQuestion,
   options: string,

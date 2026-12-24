@@ -100,7 +100,6 @@ function refreshCloseout(evidence: string): string {
   return formatStoredPullRequestCloseout(summary, risk) + evidence.slice(prefix.length);
 }
 
-/** The issue key the body is written for, and whether the body closes that issue. */
 type BodyIssue = { issue: string; closes: boolean | string };
 
 function textBody(evidence: string, issue: BodyIssue, draft: PullRequestDraft): string {

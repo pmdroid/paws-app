@@ -77,16 +77,11 @@ import {
   type TestRetry,
 } from "../tests";
 
-/** Identity written on every command record this runner stores. */
 export const PAWS_CLOSEOUT_PRODUCER = {
   name: "paws-closeout",
   version: "0.1.0",
 } as const;
 
-/**
- * Runs setup steps and commands. Rule probes run through its `runProbe` when it has one, and
- * otherwise on this machine against the trusted worktree of the candidate.
- */
 export type CloseoutCommandPort = Pick<PawsCommandRunner, "runLogged"> & Partial<ProbeRunner>;
 
 export type CommandDisposition = {
@@ -97,10 +92,6 @@ export type CommandDisposition = {
 };
 
 export type CloseoutRunResult = {
-  /**
-   * Set when the runner refuses to execute. A changed-path failure starts
-   * with `changed paths are unavailable`.
-   */
   blocked?: string;
   dispositions: CommandDisposition[];
 };
@@ -118,7 +109,7 @@ const REUSE_REJECTION = {
 export type CloseoutRunInput = {
   checkoutExclusions?: readonly string[];
   signal?: AbortSignal;
-  /** Agent checkout. Policy commands are never started with this as `cwd`. */
+  // Security: Agent checkout. Policy commands are never started with this as `cwd`.
   repo: string;
   policy: ResolvedPolicy;
   base: string;
@@ -126,26 +117,14 @@ export type CloseoutRunInput = {
   resolved?: { base: string; head: string };
   candidate: CandidateIdentity;
   evidence: EvidenceStore;
-  /** Records, logs, and the retry lock live here. */
   evidenceDir: string;
-  /** `~/.paws` override. Detached worktrees are created under `<home>/closeout/tmp`. */
   home?: string;
   gate?: Gate;
-  /** Parent environment for setup steps and commands. Credentials are removed. */
   env?: NodeJS.ProcessEnv;
   progress?: CloseoutProgress;
-  /**
-   * Runs setup steps and commands. Probes run on this machine unless it has `runProbe`, so a
-   * remote runner that only runs commands still gets every in-scope rule judged.
-   */
   commandRunner?: CloseoutCommandPort;
   changedLineRanges?: EvaluateRequest["changedLineRanges"];
   retryBaseline?: readonly string[];
-  /**
-   * Command checks whose result comes from CI at `head`. Each is recorded with its CI run instead
-   * of running, failed when a check did not succeed. Setup steps, rules and other commands run.
-   * A `later` result is started after every other command ran; `null` runs the check here.
-   */
   fromCi?: readonly CiSource[];
   fromTurn?: readonly TurnPass[];
   onReuseRejected?: (check: string, reason: keyof typeof REUSE_REJECTION, detail: string) => void;
@@ -160,10 +139,6 @@ type Runnable = ResolvedSetup | ResolvedCommand;
 
 let worktreeSequence = 0;
 
-/**
- * Run in-scope setup steps, then in-scope commands, in a detached worktree
- * of the candidate head. Command records are handed to `evidence`.
- */
 export async function runCloseoutCommands(raw: CloseoutRunInput): Promise<CloseoutRunResult> {
   const input: CloseoutRunInput = {
     ...raw,
@@ -213,7 +188,7 @@ export async function runCloseoutCommands(raw: CloseoutRunInput): Promise<Closeo
     const commands = input.policy.items.filter(isCommand).filter((item) => item.gate === gate);
     const reviews = input.policy.items.filter(isReview).filter((item) => item.gate === gate);
     const actions = [
-      // Rules first, so the probes see the pristine checkout and not files a setup step left.
+      // Why: Rules first, so the probes see the pristine checkout and not files a setup step left.
       ...classifyRules(gate, changed, input, base, head, records),
       ...deferExcluded(classifyAll(steps, commands, changed, input, base, head, records), input),
     ];
@@ -461,7 +436,7 @@ export async function runCloseoutCommands(raw: CloseoutRunInput): Promise<Closeo
       await git(input.repo, ["worktree", "remove", "--force", tree], env);
       rmSync(tree, { recursive: true, force: true });
     }
-    // A rule without a result would only read as missing, so the reason blocks instead.
+    // Why: A rule without a result would only read as missing, so the reason blocks instead.
     if (unjudged.length > 0) return { blocked: unjudged.join("; "), dispositions };
     return { dispositions };
   });
@@ -503,10 +478,6 @@ function deferExcluded(actions: Action[], input: CloseoutRunInput): Action[] {
       );
 }
 
-/**
- * Rules in scope at the `beforePR` gate. A rule runs whether or not setup passed: its probe does
- * not use the candidate's dependencies.
- */
 function classifyRules(
   gate: Gate,
   changed: readonly string[] | null,
@@ -536,7 +507,6 @@ function classifyRules(
   });
 }
 
-/** A rule as a progress step. Rules have no step kind of their own yet. */
 function ruleStep(rule: ResolvedRule, base: string, head: string): ResolvedCommand {
   return {
     id: rule.id,
@@ -914,10 +884,6 @@ async function runSelected(
   };
 }
 
-/**
- * Store a command record for `item` taken from CI at `head`: its argv is the policy's, nothing
- * ran, and `ci` names the run and the checks it came from. It passes when every check succeeded.
- */
 async function recordFromCi(
   input: CloseoutRunInput,
   item: Runnable,
@@ -1121,11 +1087,6 @@ async function recordFromTurn(
   });
 }
 
-/**
- * Run one rule's probe and store its result as a command record. The record's argv is
- * {@link probeArgv}, and its artifacts are the log and the probe that ran, named by that probe's
- * hash. When the probe has no result, nothing is stored and the reason is returned.
- */
 async function runRule(
   probes: ProbeRunner,
   input: CloseoutRunInput,

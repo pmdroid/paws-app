@@ -289,12 +289,10 @@ describe("overview resource", () => {
     const overview = await queriesDuring(db, async () => {
       body = JSON.stringify(await live.overview());
     });
-    // The issue pages and the merge queue do read those tables.
     const detail = await queriesDuring(db, async () => {
       for (const issue of (await live.issues()).issues) await live.issue(issue.id);
       await live.mergeQueue();
     });
-    // A whole closeout_step row, as raw SQL or as Drizzle writes it.
     const wholeStep = /SELECT \* FROM closeout_step|"stdout".* from "closeout_step"/s;
     const unrelated = [
       wholeStep,

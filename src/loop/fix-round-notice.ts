@@ -157,10 +157,6 @@ function seenReactionKey(target: "thread" | "conversation", commentId: number): 
   return `github-seen:${target}:${commentId}`;
 }
 
-/**
- * Queue 👀 on an inline or conversation comment Paws recorded, in the receipt transaction, so the
- * person sees it arrived before the collection window ends. A review body gets none.
- */
 export function* seenReactionSteps(
   q: Q,
   comment: { source: string; commentId: number; itemId: string; pullNumber: number },

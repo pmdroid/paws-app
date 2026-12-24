@@ -57,7 +57,6 @@ function statusCell(member: WorkspaceMemberRow): string {
   return `${settingsStatus("off", "Revoked")}<span class="ds-hint">by ${esc(member.revokedByName ?? member.revokedBy ?? "an admin")}, ${settingsTime(member.revokedAt!)}</span>`;
 }
 
-/** The role, with a menu when this admin may change something about the member. */
 function roleCell(member: WorkspaceMemberRow, own: boolean, lastAdmin: boolean): string {
   const id = esc(member.id);
   const role = ROLES[member.role];
@@ -248,7 +247,7 @@ export function createMembersSettings() {
       (entry) => entry.id === (memberRole ?? memberRevoke ?? memberRestore),
     );
     if (!member) return;
-    // Closing the menu gives the focus back to its button before a dialog or a repaint needs it.
+    // Invariant: Closing the menu gives the focus back to its button before a dialog or a repaint needs it.
     target.closest<HTMLElement>("[popover]")?.hidePopover?.();
     if (memberRevoke) confirmRevoke(member);
     else if (memberRole)

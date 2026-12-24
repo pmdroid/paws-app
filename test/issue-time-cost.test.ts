@@ -70,7 +70,6 @@ beforeAll(async () => {
           hourlyUsd: 5,
         },
       ]),
-    // PAS-3 was delegated with PAS-1; so was PAS-4, which this member can't see.
     (q) =>
       q.orm
         .update(q.t.workItem)

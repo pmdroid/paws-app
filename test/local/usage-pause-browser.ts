@@ -1,7 +1,4 @@
 import { fixtureProvider, fullStatusFixture } from "../../src/dashboard/test/fixtures";
-// Captures the run page while the agent waits for its usage limit, at desktop and 390 px in light
-// and dark, and fails on horizontal scroll or page errors.
-// Usage: bun run build:dashboard && bun --no-env-file test/local/usage-pause-browser.ts <evidence-directory>
 import { chromium } from "@playwright/test";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -77,7 +74,7 @@ try {
       await page.getByText("Paused · usage limit").first().waitFor();
       await page.getByRole("button", { name: "Resume now", exact: true }).waitFor();
       await page.getByText("Stop", { exact: true }).waitFor();
-      // A string expression, because this file type-checks without the DOM library.
+      // Why: A string expression, because this file type-checks without the DOM library.
       const overflow = Number(
         await page.evaluate(
           "document.documentElement.scrollWidth - document.documentElement.clientWidth",

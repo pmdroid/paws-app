@@ -44,7 +44,6 @@ function scope(userId: string, extra: Partial<RuntimeReadScope> = {}): RuntimeRe
   };
 }
 
-/** A fake live GitHub read that records each repository it was asked about. */
 function github(answer: () => Promise<boolean>) {
   const calls: string[] = [];
   const read: ReadRepositoryAccess = async (repository) => {
@@ -128,7 +127,6 @@ const work = {
   idempotencyKey: "client-key-1",
 };
 
-/** Bo's client adds work and asks to start it; the start waits for a person. */
 async function pendingStart(store: Db) {
   const writer = createLiveWorkWriter({ store, origin: () => ORIGIN, now: () => 100 });
   const added = await writer.addWork(scope("bo"), work);

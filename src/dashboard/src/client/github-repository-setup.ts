@@ -35,8 +35,7 @@ export function initializeGitHubRepositorySetup(
   csrfToken: string,
   linear = true,
 ) {
-  // Without Linear the workspace has one team holding every member, so a repository is either
-  // available to every member or not chosen.
+  // Why: Without Linear the workspace has one team holding every member, so a repository is either available to every member or not chosen.
   const connectionHint = linear
     ? "Paws picks the repository from Linear's suggestion among those the app can access."
     : "Paws opens pull requests with its GitHub App.";
@@ -83,7 +82,6 @@ export function initializeGitHubRepositorySetup(
       `<div class="settings-stack">${state ? settingsStatus(state, label) : `<p class="ds-hint">${esc(label)}</p>`}${detail ? `<p class="ds-hint">${esc(detail)}</p>` : ""}</div>`,
     );
   const showFeedback = (text: string) => fill(feedback, text ? settingsStatus("bad", text) : "");
-  /** Beside the save button while the form is there, else under the connection. */
   function showSaveResult(state: "ok" | "bad" | null, text: string) {
     const result = editor.querySelector<HTMLElement>("[data-save-result]");
     if (!result) return state === "ok" ? undefined : showFeedback(text);
@@ -394,7 +392,6 @@ export function initializeGitHubRepositorySetup(
     } catch (error) {
       journalCaught(error, "github-repository-setup.load.fetch", null);
       connected = false;
-      // The buttons already say what to do next, so only a reason from the server adds anything.
       showStatus(
         "bad",
         "GitHub connection unavailable",

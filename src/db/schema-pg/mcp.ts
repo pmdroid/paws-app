@@ -13,7 +13,6 @@ import { jsonb } from "./types";
 import { workItem } from "./items";
 import { workspace, workspaceUser } from "./workspace";
 
-/** An MCP client known to a workspace: a Client ID Metadata Document URL or a registered id. */
 export const mcpClient = pgTable(
   "mcp_client",
   {
@@ -36,7 +35,7 @@ export const mcpClient = pgTable(
   ],
 );
 
-/** One member's consent for one client. Revoking keeps the row so the member can see it. */
+/* Why: One member's consent for one client. Revoking keeps the row so the member can see it. */
 export const mcpGrant = pgTable(
   "mcp_grant",
   {
@@ -51,7 +50,6 @@ export const mcpGrant = pgTable(
     label: text().notNull(),
     scopes: jsonb().notNull(),
     repositories: jsonb(),
-    /** Repositories, lower case `owner/name`, where the member approved this client's starts in advance. */
     startRepositories: jsonb("start_repositories"),
     createdAt: bigint("created_at", { mode: "number" }).notNull(),
     expiresAt: bigint("expires_at", { mode: "number" }).notNull(),
@@ -69,7 +67,6 @@ export const mcpGrant = pgTable(
   ],
 );
 
-/** A single-use authorization code. Only its SHA-256 hash is stored. */
 export const mcpAuthCode = pgTable(
   "mcp_auth_code",
   {
@@ -86,7 +83,6 @@ export const mcpAuthCode = pgTable(
   (table) => [index("mcp_auth_code_grant").on(table.grantId)],
 );
 
-/** An access or refresh token. Only its SHA-256 hash is stored. */
 export const mcpToken = pgTable(
   "mcp_token",
   {
@@ -107,10 +103,6 @@ export const mcpToken = pgTable(
   ],
 );
 
-/**
- * A start an MCP client asked for that waits for a person's approval. One row per work item; a
- * resolved row keeps how the wait ended, and a later request for the same item opens it again.
- */
 export const mcpStartRequest = pgTable(
   "mcp_start_request",
   {
@@ -123,12 +115,10 @@ export const mcpStartRequest = pgTable(
     grantId: text("grant_id")
       .notNull()
       .references(() => mcpGrant.id, { onDelete: "cascade" }),
-    /** The member behind the connection, who owns the work once it starts. */
     userId: text("user_id")
       .notNull()
       .references(() => workspaceUser.id),
     idempotencyKey: text("idempotency_key").notNull(),
-    /** The request version the client asked to start. */
     version: bigint({ mode: "number" }).notNull(),
     requestedAt: bigint("requested_at", { mode: "number" }).notNull(),
     resolvedAt: bigint("resolved_at", { mode: "number" }),

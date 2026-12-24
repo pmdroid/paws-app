@@ -2,7 +2,7 @@ import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import { z } from "zod";
 
-/** What Paws needs to know about an MCP client before it shows the consent page. */
+/* Invariant: What Paws needs to know about an MCP client before it shows the consent page. */
 export interface McpClientInfo {
   clientId: string;
   kind: "cimd" | "registered";
@@ -20,7 +20,6 @@ const ClientMetadata = z.object({
   token_endpoint_auth_method: z.string().optional(),
 });
 
-/** A redirect URI Paws accepts for a public client: loopback HTTP or HTTPS, no fragment. */
 export function acceptableRedirect(uri: string): boolean {
   let url: URL;
   try {
@@ -37,10 +36,7 @@ function isLoopback(hostname: string): boolean {
   return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "[::1]";
 }
 
-/**
- * Whether `requested` is one of the client's redirect URIs. A loopback URI matches on any port,
- * as RFC 8252 lets native apps pick one; every other URI must match exactly.
- */
+/* Invariant: Whether `requested` is one of the client's redirect URIs. A loopback URI matches on any port, as RFC 8252 lets native apps pick one; every other URI must match exactly. */
 export function redirectAllowed(requested: string, registered: readonly string[]): boolean {
   if (!acceptableRedirect(requested)) return false;
   if (registered.includes(requested)) return true;
@@ -84,11 +80,7 @@ function privateAddress(address: string): boolean {
   );
 }
 
-/**
- * Fetch a Client ID Metadata Document: HTTPS only, a public address, no redirects, five seconds
- * and 16 KiB at most. DNS can still change between the check and the fetch; the document is
- * public metadata, read without credentials, so the remaining risk is a request to the address.
- */
+/* Security: Fetch a Client ID Metadata Document: HTTPS only, a public address, no redirects, five seconds and 16 KiB at most. DNS can still change between the check and the fetch; the document is public metadata, read without credentials, so the remaining risk is a request to the address. */
 export const fetchClientMetadataDocument: FetchClientMetadata = async (url, signal) => {
   if (url.protocol !== "https:" || url.username || url.password || url.port)
     throw new Error("The client id must be a plain https URL.");
@@ -122,7 +114,6 @@ export const fetchClientMetadataDocument: FetchClientMetadata = async (url, sign
   return JSON.parse(Buffer.concat(chunks, size).toString("utf8"));
 };
 
-/** Read and check a client's metadata document; null when it is not one Paws accepts. */
 export async function clientFromMetadata(
   clientId: string,
   fetchMetadata: FetchClientMetadata,

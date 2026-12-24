@@ -5,7 +5,6 @@ import type { GitHubTokenProvider } from "./auth/types";
 import { readMergeReadiness, type Readiness, type FailedCheck, type OwnComment } from "./readiness";
 import type { GitHubClient } from "./types";
 
-/** GitHub's `MergeQueueEntryState`. */
 export type MergeQueueEntryState =
   | "QUEUED"
   | "AWAITING_CHECKS"
@@ -13,14 +12,11 @@ export type MergeQueueEntryState =
   | "UNMERGEABLE"
   | "LOCKED";
 
-/** Why GitHub's merge queue let go of a pull request. */
 export type MergeQueueRemovalCause = "failed" | "conflict" | "person";
 
 export type MergeQueueRemoval = {
   cause: MergeQueueRemovalCause;
-  /** GitHub's reason text, if any. */
   reason: string;
-  /** The login that removed it. */
   actor: string | null;
 };
 
@@ -39,7 +35,6 @@ export type MergeQueueEntryRead =
       pullRequestId: string;
       head: string;
       baseBranch: string;
-      /** The last merge queue event is a removal. */
       lastRemoval: MergeQueueRemoval | null;
     };
 
@@ -157,10 +152,6 @@ async function graphql(
   });
 }
 
-/**
- * Whether `branch` uses GitHub's merge queue (`repository.mergeQueue(branch:)`). Null when GitHub
- * could not be read.
- */
 export async function hasMergeQueue(
   input: GraphQLInput & { branch: string },
 ): Promise<boolean | null> {
@@ -200,7 +191,6 @@ export async function branchHasMergeQueue(input: {
   return hasMergeQueue({ ...input, token });
 }
 
-/** The pull request's merge queue entry, or how it left the queue. Null when unreadable. */
 export async function readMergeQueueEntry(
   input: GraphQLInput & { prNumber: number },
 ): Promise<MergeQueueEntryRead | null> {
@@ -245,10 +235,6 @@ export async function readMergeQueueEntry(
   }
 }
 
-/**
- * GitHub's removal reason is free text. A conflict or a failing check goes back to the agent.
- * Anything else, such as a person dequeuing the pull request, asks the team.
- */
 export function classifyRemoval(
   reason: string,
   actor: { login: string } | null,
@@ -266,7 +252,6 @@ export type EnqueueResult =
   | { ok: true; position: number | null; state: MergeQueueEntryState }
   | { ok: false; retry: boolean; message: string };
 
-/** `enqueuePullRequest`, pinned to the head Paws verified. */
 export async function enqueuePullRequest(
   input: GraphQLInput & { pullRequestId: string; head: string },
 ): Promise<EnqueueResult> {
@@ -302,11 +287,9 @@ export async function enqueuePullRequest(
   }
 }
 
-/** Where the pull request stands after {@link leaveGitHubMergeQueue}. */
 export type LeaveMergeQueueResult = "left" | "not_queued" | "merged" | "closed";
 
-/**
- * Take the pull request out of GitHub's merge queue, so GitHub does not merge a head whose
+/* Why: Take the pull request out of GitHub's merge queue, so GitHub does not merge a head whose
  * review asked for changes. Throws when GitHub cannot be read or refuses, so the caller retries.
  */
 export async function leaveGitHubMergeQueue(input: {
@@ -350,7 +333,6 @@ export type GitHubQueueMergeInput = {
   owner: string;
   repo: string;
   prNumber: number;
-  /** The head Closeout accepted. GitHub refuses to queue another head. */
   head: string;
   client: GitHubClient;
   ownComment?: OwnComment;
@@ -358,7 +340,6 @@ export type GitHubQueueMergeInput = {
   installationId?: string;
   privateKeyPem?: string;
   tokenProvider?: GitHubTokenProvider;
-  /** This merge pass already saw the pull request in the queue, so a removal is news. */
   queued: boolean;
   queueCache?: {
     get(branch: string): boolean | undefined;
@@ -373,7 +354,6 @@ export type GitHubQueueMergeInput = {
 export type GitHubQueueMergeResult =
   | { outcome: "merged"; sha: string | null }
   | { outcome: "no_queue"; message: string }
-  /** Waiting for the pull request's own checks before it joins the queue. */
   | {
       outcome: "checks_pending";
       message: string;
@@ -386,11 +366,6 @@ export type GitHubQueueMergeResult =
   | { outcome: "unreadable"; message: string }
   | { outcome: "blocked" | "sha_moved"; message: string };
 
-/**
- * One pass for the "Add to the GitHub merge queue" order. Paws does not rebase or re-check: once
- * the pull request's own checks pass it calls `enqueuePullRequest`, then reads the entry on each
- * pass until GitHub merges or removes it.
- */
 export async function githubQueueMerge(
   input: GitHubQueueMergeInput,
 ): Promise<GitHubQueueMergeResult> {
@@ -494,7 +469,6 @@ const STATE_TEXT: Record<MergeQueueEntryState, string> = {
   LOCKED: "merging",
 };
 
-/** For example "Second in the acme/platform GitHub merge queue, waiting for checks." */
 export function githubQueueLine(
   repository: string,
   position: number | null,

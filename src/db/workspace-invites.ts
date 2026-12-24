@@ -19,7 +19,6 @@ export type WorkspaceInvite = {
   createdAt: number;
 };
 
-/** A GitHub account as GitHub reported it during sign-in. */
 export type GitHubSignInIdentity = { id: number; login: string; name: string; email: string };
 
 export type GitHubSignInResult =
@@ -72,7 +71,6 @@ type InviteInput = {
   now: number;
 };
 
-/** An admin invites a GitHub account. Only an invited account can sign in to the workspace. */
 export function* createWorkspaceInviteSteps(q: Q, input: InviteInput): Steps<void> {
   yield* requireWorkspaceAdminSteps(q, input.workspaceId, input.actorId);
   const githubLogin = input.githubLogin.toLowerCase();
@@ -137,7 +135,6 @@ export async function revokeWorkspaceInvite(store: Db, input: InviteRevocation):
   await store.transaction((q) => revokeWorkspaceInviteSteps(q, input));
 }
 
-/** Finds the person signed in with this GitHub account, or adds them with a new id. */
 function* githubUserSteps(q: Q, github: GitHubSignInIdentity, newUserId: string) {
   const { workspaceUser: user } = q.t;
   const known = yield* q.one(
@@ -180,11 +177,6 @@ type GitHubSignIn = {
   now: number;
 };
 
-/**
- * Lets a GitHub account into a workspace with no Linear organization. A member signs in again;
- * an account with an open invite becomes a member; anyone else is refused. Write access to a
- * connected repository lets nobody in.
- */
 export function* signInWithGitHubSteps(q: Q, input: GitHubSignIn): Steps<GitHubSignInResult> {
   const { workspaceUser: user, workspaceInvite: invite, workspaceMember: member } = q.t;
   const known = yield* q.one(
@@ -253,7 +245,6 @@ type StandaloneClaim = {
   now: number;
 };
 
-/** The first person to open the setup link creates the workspace and becomes its admin. */
 export function* claimStandaloneWorkspaceSteps(q: Q, input: StandaloneClaim) {
   const userId = yield* githubUserSteps(q, input.github, input.newUserId);
   const workspace = yield* consumeWorkspaceBootstrapSteps(q, {
@@ -272,12 +263,6 @@ export async function claimStandaloneWorkspace(store: Db, input: StandaloneClaim
   return store.transaction((q) => claimStandaloneWorkspaceSteps(q, input));
 }
 
-/**
- * Who may decide on a work item that has no source: the person who started it,
- * and an admin of the workspace that person belongs to. Anyone else may not.
- * An item with no recorded starter can be decided by an admin of the
- * workspace that has no Linear organization.
- */
 export function* sourcelessItemDeciderSteps(
   q: Q,
   input: { itemId: string; workspaceId: string; userId: string },

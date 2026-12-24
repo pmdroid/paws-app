@@ -15,14 +15,12 @@ export type VisualReviewRecord = {
   answeredAt: number | null;
   feedback: string | null;
   headCommit: string | null;
-  /** Files that carried an earlier approval over. `approvedBy` is the approver's name when known. */
   carried: VisualReviewCarriedFile[];
 };
 
 export type VisualReviewCarriedFile = {
   evidenceId: string;
   fromEvidenceId: string;
-  /** Question id of the review a person accepted. */
   approvalId: string;
   approvedBy: string;
   approvedAt: number;
@@ -56,7 +54,6 @@ export function* listVisualReviewsForItemsSteps(
       .from(visualReview)
       .leftJoin(workspaceUser, eq(workspaceUser.linearUserId, visualReview.answeredBy))
       .where(and(inArray(visualReview.itemId, [...itemIds]), eq(visualReview.kind, "review")))
-      // Reviews created in the same millisecond keep question id order, the table's key.
       .orderBy(asc(visualReview.createdAt), asc(visualReview.questionId)),
   );
   const reviews = new Map<string, VisualReviewRecord[]>();
@@ -99,10 +96,6 @@ type LinearOrigin = {
   linearIdentifier: string | null;
 };
 
-/**
- * Whether the item came from a Linear issue. Work that has no issue, or whose issue is in another
- * system, has no Linear conversation to link to.
- */
 export function itemFromLinear(item: LinearOrigin): boolean {
   return (
     item.linearIssueId !== null ||
@@ -111,10 +104,6 @@ export function itemFromLinear(item: LinearOrigin): boolean {
   );
 }
 
-/**
- * The item's Linear conversation: its session's stored Linear address, else its issue's address.
- * `null` for work that did not come from Linear.
- */
 export async function linearConversationUrlAsync(
   store: Db,
   item: LinearOrigin & { sessionKey: string | null; key: string },
@@ -183,7 +172,7 @@ export function* listVisualReviewMarksForQuestionsSteps(q: Q, questionIds: reado
       .select(markColumns(q))
       .from(visualReviewMark)
       .where(inArray(visualReviewMark.questionId, [...questionIds]))
-      // Marks of the same millisecond keep id order: ids are ULIDs.
+      // Why: Marks of the same millisecond keep id order: ids are ULIDs.
       .orderBy(asc(visualReviewMark.createdAt), asc(visualReviewMark.id)),
   );
   return Map.groupBy(marks, (mark) => mark.questionId);
@@ -233,7 +222,6 @@ export function* openVisualReviewFilesSteps(q: Q, questionId: string) {
       ),
   );
   if (row === undefined) return null;
-  // Screens that carried an approval over were not asked about.
   const carried = new Set(
     (JSON.parse(row.carried ?? "[]") as { evidenceId: string }[]).map((entry) => entry.evidenceId),
   );

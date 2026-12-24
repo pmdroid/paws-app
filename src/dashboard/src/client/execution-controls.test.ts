@@ -29,7 +29,6 @@ afterEach(() => {
   else delete (globalThis as { location?: unknown }).location;
 });
 
-/** The controls only paint a visible root, so a hidden stand-in carries the item's data. */
 function root(item: string, data: Record<string, string> = {}) {
   return { dataset: { item, ...data }, hidden: true } as unknown as HTMLElement;
 }
@@ -86,7 +85,6 @@ test("an item without a version, or whose controls are not ready, is asked on ev
 
 test("Stop names the delegation and version on screen, and a new delegation closes the open confirmation", async () => {
   const window = new Window({ url: `${ORIGIN}/dashboard/issues/ENG-7` });
-  // `location` is already this origin's stand-in.
   const names = ["window", "document"] as const;
   const saved = names.map((name) => (globalThis as Record<string, unknown>)[name]);
   for (const name of names)
@@ -114,7 +112,6 @@ test("Stop names the delegation and version on screen, and a new delegation clos
     const details = element.querySelector("details")!;
     details.setAttribute("open", "");
     details.dispatchEvent(new window.Event("toggle"));
-    // Delegated again: same issue key, another item. The open confirmation is not carried over.
     element = await show("item-b", "1");
     expect(element.querySelector("details")?.hasAttribute("open")).toBe(false);
     (element.querySelector('[data-control="stop"]') as unknown as HTMLButtonElement).click();

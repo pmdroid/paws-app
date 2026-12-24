@@ -23,16 +23,10 @@ import { ownerGoneSteps } from "./instances";
 export { PAWS_ALIVE_LEASE_SKEW_MS };
 export const RUNNER_ONLINE_MS = 60_000;
 
-/**
- * The runner keeps working until `lease_until + RUNNER_LEASE_GRACE_MS`, so Paws treats a lease as
- * live until then too. Bind the returned value where a query reads `lease_until > ?`. Using `now`
- * there instead fences a healthy run whenever Paws is away longer than one renewal.
- */
 export function runnerLeaseCutoff(now: number): number {
   return now - RUNNER_LEASE_GRACE_MS;
 }
 
-/** Whether a `runner_work.lease_until` value is still live at `now`, grace included. */
 export function runnerLeaseLive(leaseUntil: number, now: number): boolean {
   return leaseUntil > runnerLeaseCutoff(now);
 }
@@ -60,7 +54,6 @@ export function* endRevokedRunnerAuthoritySteps(q: Q, now: number) {
   );
 }
 
-/** The result of the work's current command. Queries select from runner_work. */
 function currentResult(q: Q) {
   const { runnerResult, runnerWork } = q.t;
   return q.orm
@@ -75,7 +68,6 @@ function currentResult(q: Q) {
     );
 }
 
-/** Settled results and acknowledged cancellations no longer hold work. */
 function unsettledRunnerWork(q: Q) {
   const { runnerCommand, runnerWork } = q.t;
   return and(
@@ -115,24 +107,12 @@ export function* runnerWorkSettledSteps(q: Q, runId: string, now: number) {
   return row === undefined;
 }
 
-/**
- * Whether Paws may release the runner slot of `runId` without fencing work the runner still does.
- * True when no work is open, when the lease is past the grace, when the runner sent its result
- * for the current command, or when the runner acknowledged a cancel Paws sent for it. The halt
- * core (restart, stop, take-over) waits for this before it releases a runner it did not ask to stop.
- */
 export async function runnerWorkSettled(store: Db, runId: string, now: number): Promise<boolean> {
   return store.run((q) => runnerWorkSettledSteps(q, runId, now));
 }
 
 type InstanceSpan = { id: string; startedAt: number; heartbeatAt: number };
 
-/**
- * How long no instance served the runs `owner` held. It starts where instances alive without a
- * break since the owner's last heartbeat stopped, and adds up every stretch until `now` when no
- * instance was alive. `until` is `aliveAt` plus that time. `self` is alive at `now`. Null when
- * instances were alive throughout.
- */
 function ownerDowntime(
   spans: readonly InstanceSpan[],
   owner: string,
@@ -165,16 +145,15 @@ function ownerDowntime(
   return uncovered > 0 ? { aliveAt, until: aliveAt + uncovered } : null;
 }
 
-/**
- * When `self` takes over the runs of gone instances, move the lease of their open runner work
- * forward by the time no instance was alive, so that downtime does not count against it. The
- * downtime is the time no instance was alive between the owning instance's last heartbeat, or
- * the end of instances alive since without a break, and the takeover; it is none when another
- * instance was alive throughout. Work without an owner counts the newest other instance
- * as its owner. The new deadline is `creditedLeaseUntil`, capped by `budgetMs` and by each
- * command's `expiresAt`. Work the runner gave up on stays given up: a row with a result, an
- * acknowledged cancel, or a lease already past the grace when its owner was last alive is not
- * extended. Run inside the transaction that takes the runs over.
+/* Why: When `self` takes over the runs of gone instances, move the lease of their open runner
+ * work forward by the time no instance was alive, so that downtime does not count against it. The
+ * downtime is the time no instance was alive between the owning instance's last heartbeat, or the
+ * end of instances alive since without a break, and the takeover; it is none when another
+ * instance was alive throughout. Work without an owner counts the newest other instance as its
+ * owner. The new deadline is `creditedLeaseUntil`, capped by `budgetMs` and by each command's
+ * `expiresAt`. Work the runner gave up on stays given up: a row with a result, an acknowledged
+ * cancel, or a lease already past the grace when its owner was last alive is not extended. Run
+ * inside the transaction that takes the runs over.
  */
 export function* shiftRunnerLeasesForDowntimeSteps(
   q: Q,
@@ -276,7 +255,6 @@ export function* runnerHoldsRunWorkSteps(
   return row !== undefined;
 }
 
-/** Open work still belongs to its run while leased or while a delivered result awaits import. */
 export async function runnerHoldsRunWork(
   store: Db,
   runId: string,
@@ -299,7 +277,6 @@ export function* runnerWorkHasResultSteps(q: Q, runId: string) {
   return row !== undefined;
 }
 
-/** The current command delivered a result that its owning run has not imported yet. */
 export async function runnerWorkHasResult(store: Db, runId: string): Promise<boolean> {
   return store.run((q) => runnerWorkHasResultSteps(q, runId));
 }

@@ -42,10 +42,6 @@ afterEach(async () => {
   for (const close of open.splice(0)) await close();
 });
 
-/**
- * A workspace with no Linear organization and three members: the person who starts the work,
- * an admin and another member. They sign in with GitHub; none has a Linear account.
- */
 async function workspace(db: Db) {
   await seed(
     db,
@@ -71,7 +67,6 @@ async function workspace(db: Db) {
     });
 }
 
-/** Work started in Paws with no issue: no Linear issue, no Linear session, its own Paws session. */
 async function noIssueItem(state: "running" | "verifying" = "verifying") {
   const { db, close } = await tempStore();
   open.push(close);
@@ -121,7 +116,6 @@ const remoteExecution: NonNullable<Parameters<typeof attachOrchestrator>[0]["rem
   },
 };
 
-/** Nothing for a Linear agent session waits in the outbox. */
 async function nothingForLinear(db: Db) {
   expect(
     (await listOutbox(db)).filter((row) => row.target === "linear" && row.status === "pending"),
@@ -163,7 +157,6 @@ for (const kind of LINK_KINDS)
     expect(page).toMatchObject({ pawsOnly: true });
     expect(page.openQuestionId).toBe(question.id);
     expect(page.questions.map((entry) => entry.id)).toEqual([question.id]);
-    // No Linear session to remind in: the ask stays on the Paws session page.
     expect(await remindLinkAsk(db, question.id, NOW + 1)).toBe(false);
     await nothingForLinear(db);
   });
@@ -217,7 +210,6 @@ test("the visual review asks on work with no issue instead of posting that it ne
   const page = await sessionTimeline(db, item.id);
   expect(page.openQuestionId).not.toBeNull();
   expect(await getLinkAsk(db, page.openQuestionId!)).toMatchObject({ kind: "screenshots" });
-  // A pending human check: the item keeps verifying while the person looks at the screens.
   expect((await getWorkItem(db, item.id))?.state).toBe("verifying");
   await nothingForLinear(db);
 });
@@ -322,7 +314,6 @@ test("a Closeout bypass on work with no issue is a link ask the admin decides on
   await nothingForLinear(db);
 });
 
-/** Work with no issue waiting on a Closeout help question, and a way to answer it as someone. */
 async function waitingOnHelp() {
   const { db, item } = await noIssueItem();
   await askCloseoutHelp(

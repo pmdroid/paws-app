@@ -1,26 +1,19 @@
 import { LINEAR_PROVIDER, type IssueRef } from "./identity";
 
-/**
- * The prefix Paws gives work that has no issue, as in `PAWS-12`. Paws moves to the next free
- * prefix (`PAWS_2`, `PAWS_3`, …) when a connected source already uses it, so a Paws key never
- * reads like a source key.
- */
+/* Why: The prefix Paws gives work that has no issue, as in `PAWS-12`. Paws moves to the next free prefix (`PAWS_2`, `PAWS_3`, …) when a connected source already uses it, so a Paws key never reads like a source key. */
 export const PAWS_KEY_PREFIX = "PAWS";
 
-/** A key prefix: what comes before the dash. Hoot accepts up to 32 of these characters. */
+/* Invariant: A key prefix: what comes before the dash. Hoot accepts up to 32 of these characters. */
 const PREFIX = /^[A-Z][A-Z0-9_]{0,31}$/;
 
-/** The native Paws work key, `PREFIX-<n>` with n from 1. */
 export const WORK_KEY_FORMAT = /^[A-Z][A-Z0-9_]{0,31}-([1-9][0-9]{0,9})$/;
 
-/** The largest key number Hoot accepts, so every Paws key is one Hoot can name. */
 export const PAWS_KEY_MAX = 2_147_483_647;
 
 export function isWorkKeyPrefix(prefix: string): boolean {
   return PREFIX.test(prefix);
 }
 
-/** `PAWS-12` from the prefix and the counter value. */
 export function pawsKey(prefix: string, n: number): string {
   if (!isWorkKeyPrefix(prefix)) throw new Error(`invalid Paws key prefix: ${prefix}`);
   if (!Number.isSafeInteger(n) || n < 1 || n > PAWS_KEY_MAX)
@@ -28,10 +21,6 @@ export function pawsKey(prefix: string, n: number): string {
   return `${prefix}-${n}`;
 }
 
-/**
- * The prefixes Paws may use, in order: the preferred one, then `<preferred>_2`, `<preferred>_3`
- * and so on, each kept within the prefix format.
- */
 export function* pawsKeyPrefixCandidates(preferred = PAWS_KEY_PREFIX): Generator<string> {
   if (!isWorkKeyPrefix(preferred)) throw new Error(`invalid Paws key prefix: ${preferred}`);
   yield preferred;
@@ -41,7 +30,6 @@ export function* pawsKeyPrefixCandidates(preferred = PAWS_KEY_PREFIX): Generator
   }
 }
 
-/** The fields that decide what a pull request says about the work's issue. */
 type IssueFacts = {
   brief?: { closingLine?: string } | null;
   pawsKey?: string | null;
@@ -49,21 +37,12 @@ type IssueFacts = {
   linearIdentifier: string | null;
 };
 
-/**
- * A provider supplies its own closing line. Older Linear rows retain the default Fixes line.
- * Native work has no issue to close.
- */
 export function closesIssue(item: IssueFacts): boolean | string {
   if (item.pawsKey) return false;
   if (item.issue && item.brief?.closingLine) return item.brief.closingLine;
   return item.issue ? item.issue.provider === LINEAR_PROVIDER : item.linearIdentifier !== null;
 }
 
-/**
- * The pull request title for an item. Work with a Paws key names its key at the end, as in
- * `Sort widgets by colour (PAWS-12)`, since its pull request has no closing line to find it by.
- * Other work keeps the title as written.
- */
 export function pullRequestTitleFor(item: { pawsKey?: string | null }, title: string): string {
   const key = item.pawsKey;
   if (!key) return title;

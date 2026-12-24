@@ -13,21 +13,20 @@ import {
 } from "../runner-protocol";
 
 export type RunnerHostSamplerOptions = {
-  /** Directory whose filesystem holds runner work. Disk free is reported for it. */
   workRoot: string;
   procRoot?: string;
   osRelease?: string;
   executable?: string;
-  /** The packaged mise. Defaults to `mise` next to the resolved runner executable. */
   mise?: string;
-  /** The runner process. Processes of its user outside its tree are reported as strays. */
   rootPid?: number;
   uid?: number;
 };
 
 type CpuTicks = { idle: number; total: number };
 
-/** Reads host metrics on Linux. CPU percent needs two samples, so the first heartbeat omits it. */
+/* Why: Reads host metrics on Linux. CPU percent needs two samples, so the first heartbeat omits
+ * it.
+ */
 export function createRunnerHostSampler(options: RunnerHostSamplerOptions) {
   const proc = options.procRoot ?? "/proc";
   let previous: CpuTicks | undefined;
@@ -111,10 +110,10 @@ export function sampleRunnerFilesystems(
   return [...found.values()];
 }
 
-/**
- * Runs `mise --version` once per resolved binary, in the background so a heartbeat never waits
- * on it. Until the answer arrives, and when there is no mise, the version is undefined. A failed
- * run is tried again on the next sample. The run starts in `/` with a fixed environment so no repository or user mise config is read.
+/* Why: Runs `mise --version` once per resolved binary, in the background so a heartbeat never
+ * waits on it. Until the answer arrives, and when there is no mise, the version is undefined. A
+ * failed run is tried again on the next sample. The run starts in `/` with a fixed environment so
+ * no repository or user mise config is read.
  */
 export function createMiseVersionProbe(spawn: typeof Bun.spawn = Bun.spawn) {
   let probed: string | undefined;
@@ -153,7 +152,6 @@ export function pendingPackageUpgrade(running: string, manifest: string): string
   return pendingUpgradeVersion(running, parsed) ?? undefined;
 }
 
-/** Linux reports process times in USER_HZ, which is 100 on every supported architecture. */
 const TICKS_PER_SECOND = 100;
 
 type ProcessStat = { pid: number; name: string; parent: number; started: number; ticks: number };
@@ -175,11 +173,6 @@ function processStat(proc: string, entry: string): ProcessStat | undefined {
   };
 }
 
-/**
- * Processes of the runner user that are not below the runner process, busiest first. A run's
- * processes all descend from the runner, so anything else of that user outlived its run.
- * CPU is measured since the previous sample, or over the process lifetime on first sight.
- */
 export function createStraySampler(proc: string, rootPid: number, uid: number) {
   let previous = new Map<string, { ticks: number; at: number }>();
   return (): RunnerStrayProcess[] => {
@@ -247,11 +240,9 @@ export function cpuTicks(stat: string): CpuTicks | undefined {
   const values = line.trim().split(/\s+/).slice(1, 9).map(Number);
   if (values.length < 4 || values.some((value) => !Number.isSafeInteger(value) || value < 0))
     return undefined;
-  // user nice system idle iowait irq softirq steal; guest time is already counted in user.
   return { idle: values[3]! + (values[4] ?? 0), total: values.reduce((sum, value) => sum + value) };
 }
 
-/** Online CPUs are the `cpuN` lines; undefined when there are none. */
 export function cpuCount(stat: string): number | undefined {
   return stat.split("\n").filter((line) => /^cpu\d+\s/.test(line)).length || undefined;
 }

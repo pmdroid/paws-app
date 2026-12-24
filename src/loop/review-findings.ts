@@ -10,13 +10,6 @@ import {
 } from "../db";
 import { acceptedReviewRecords, nonBlockingFindings, type ReviewRecord } from "./open-findings";
 
-/**
- * Stores the non-blocking findings of the item's accepted head on the Findings page, read from
- * the same review evidence as the pull request's open findings. `changedPaths` are the files the
- * accepted change touched; with the paths each review reported, they are what the reviews looked
- * at, so an open finding there that is no longer reported is gone. An item without a repository
- * records nothing.
- */
 export async function recordAcceptedFindings(
   store: Db,
   input: {

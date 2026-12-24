@@ -3,10 +3,9 @@ import type { RiskClassification, RiskMatch, RiskTier } from "../core";
 import { type Q, type Db } from "./db";
 import type { candidateRisk } from "./schema-pg";
 
-/**
- * The risk tier of one candidate head, from the paths it changes since its base commit. A head
- * with no row was not classified and must not be read as normal. `matches` names the list that
- * matched each path; a head classified before Paws recorded it has none.
+/* Invariant: The risk tier of one candidate head, from the paths it changes since its base
+ * commit. A head with no row was not classified and must not be read as normal. `matches` names
+ * the list that matched each path; a head classified before Paws recorded it has none.
  */
 export type CandidateRisk = RiskClassification & {
   itemId: string;
@@ -69,7 +68,6 @@ export async function getCandidateRisk(
   return store.run((q) => getCandidateRiskSteps(q, itemId, head));
 }
 
-/** Ties on `classified_at` go to the greater head SHA. */
 export function* latestCandidateRiskSteps(q: Q, itemId: string) {
   const { candidateRisk } = q.t;
   const row = yield* q.one(
@@ -97,7 +95,6 @@ export function* latestCandidateRisksSteps(q: Q, itemIds: readonly string[]) {
   return latest;
 }
 
-/** The most recently classified head of the item. */
 export async function latestCandidateRisk(
   store: Db,
   itemId: string,

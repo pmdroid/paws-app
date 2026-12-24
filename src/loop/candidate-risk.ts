@@ -8,14 +8,8 @@ import {
   type RiskMatch,
 } from "../core";
 
-/** Runs `git` with the arguments in the candidate's worktree and returns stdout. */
 export type RiskGit = (args: string[]) => Promise<string>;
 
-/**
- * The tier of a list of changed paths, such as the files a fix changed since an approved head,
- * against the settings globs and the `.paws/high-risk-paths` file at `base`. `matches` names
- * the list that matched each path.
- */
 export async function classifyPathsRisk(input: {
   git: RiskGit;
   base: string;
@@ -27,7 +21,6 @@ export async function classifyPathsRisk(input: {
   return classifyRiskByList(input.changed, { settings: input.settingsGlobs, file: fileGlobs });
 }
 
-/** The globs in `.paws/high-risk-paths` at `commit`, or null when the commit has no such file. */
 export async function highRiskPathsFileAt(git: RiskGit, commit: string): Promise<string[] | null> {
   const listed = await git(["ls-tree", "-z", commit, "--", HIGH_RISK_PATHS_FILE]);
   if (!listed.startsWith("100")) return null;

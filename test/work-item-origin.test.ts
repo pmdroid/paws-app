@@ -285,7 +285,6 @@ test("archive preserves history", async () => {
   if (!first.ok) return;
   const versionAfterArchive = first.item.version;
 
-  // Repeating the target state with the old version is harmless and changes nothing.
   const repeated = await act(true, item.version, NOW - 5_000);
   expect(repeated).toMatchObject({ ok: true, item: { version: versionAfterArchive } });
 

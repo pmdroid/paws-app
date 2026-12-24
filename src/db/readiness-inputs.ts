@@ -33,7 +33,6 @@ export function* readinessInputsSteps(q: Q, itemIds: readonly string[]) {
     q.orm
       .select({
         id: t.workItem.delegationId,
-        // Work started in Paws has no Linear session; its start names its workspace.
         workspaceId: sql<string | null>`COALESCE(MIN((SELECT w.id FROM workspace w
           JOIN linear_session s ON s.organization_id=w.linear_organization_id
           WHERE s.session_id=${t.workItem.sessionKey})),

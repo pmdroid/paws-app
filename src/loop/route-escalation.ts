@@ -23,7 +23,6 @@ type RouteSnapshot = {
   route?: { name?: string; unrouted?: Profile; unroutedSource?: string } | { none: string };
   routeDisabled?: string;
   routeEscalation?: string;
-  /** The route as it was when Paws asked; settings saves can rewrite `route` meanwhile. */
   escalationRoute?: { name?: string; unrouted?: Profile; unroutedSource?: string };
 };
 
@@ -51,7 +50,6 @@ export async function askRouteEscalation(
     const snapshot = (yield* getRunProfileSteps(q, runId)) as RouteSnapshot | null;
     const options = routeEscalationOptions(snapshot);
     if (options === null) return false;
-    // Asked once per run, even when the question is later cancelled unanswered.
     yield* saveRunProfileSteps(
       q,
       runId,
@@ -80,20 +78,12 @@ export async function askRouteEscalation(
   return asked;
 }
 
-/**
- * Reviews that have now failed at least twice on this run. Closeout numbers a
- * review's attempts per head, so a head counts its latest failed attempt and
- * the run's failures are the sum over its heads: a second attempt failing on
- * one head counts, and so do two heads failing once each. The team chose this
- * over a literal `attempt >= 2`, which a fix round on a new head never reaches.
- */
 export function reviewsFailedTwice(
   rounds: readonly CloseoutProgressRecord[],
   checks: readonly { id: string; kind: string; state: string }[],
   since: number,
 ): string[] {
   const failures = (check: (typeof checks)[number]) => {
-    // Closeout numbers attempts per head and policy digest.
     const heads = new Map<string, number>();
     for (const round of rounds) {
       if (round.startedAt < since || round.decision === "superseded") continue;

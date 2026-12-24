@@ -43,7 +43,6 @@ type FakePull = {
   threads?: FakeReviewThread[];
 };
 
-/** GitHub REST pulls and issue comments plus the review threads GraphQL query, per pull. */
 function fakeGitHubClient(pulls: FakePull[]): GitHubClient & { paths: string[] } {
   const threads = new Map(
     pulls.map((pull) => [pull.number, createFakeReviewThreads(pull.threads ?? [])]),
@@ -195,10 +194,6 @@ function write(root: string, path: string, text: string): void {
   writeFileSync(join(root, path), text);
 }
 
-/**
- * A repository whose AGENTS.md says shipped migrations never change, a commit that broke
- * that rule, and the commit that fixed it on main.
- */
 function fixtureRepository(): { path: string; broke: string; main: string } {
   const path = tempDir();
   sh(path, "init", "-q", "-b", "main");

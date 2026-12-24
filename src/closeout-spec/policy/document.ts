@@ -33,17 +33,16 @@ export type ParsedPolicy =
   | {
       ok: true;
       document: PolicyDocument;
-      /** JSON pointers of the keys the schema does not know, dropped before validation. */
       unknownKeys: string[];
     }
   | { ok: false; message: string };
 
 export type PolicyParser = (text: string) => ParsedPolicy;
 
-/**
- * A parser for one edition of `policy.schema.json`. A key the schema does not know is dropped
- * and named in `unknownKeys`, so a policy written for a newer parser still runs here; the keys it
- * knows are validated strictly. Tests pass an older schema to stand in for an older runner.
+/* Why: A parser for one edition of `policy.schema.json`. A key the schema does not know is
+ * dropped and named in `unknownKeys`, so a policy written for a newer parser still runs here; the
+ * keys it knows are validated strictly. Tests pass an older schema to stand in for an older
+ * runner.
  */
 export function createPolicyParser(schemaDocument: AnySchema): PolicyParser {
   const schema = readSchema(schemaDocument);
@@ -102,14 +101,8 @@ type Validators = {
   preview: ValidateFunction;
 };
 
-/** YAML 1.2 parse plus `policy.schema.json`. The message has no file prefix. */
 export const parsePolicy: PolicyParser = createPolicyParser(policySchema);
 
-/**
- * `value` without the object keys `node` does not list under `properties`, each recorded in
- * `unknown` as a JSON pointer. An `items` entry follows the branch its `kind` names; a value the
- * schema cannot place is returned as it is, for validation to reject.
- */
 function knownKeys(
   value: unknown,
   node: unknown,
@@ -168,7 +161,6 @@ function resolveRef(node: unknown, root: Record<string, unknown>): unknown {
   return current;
 }
 
-/** Best-effort parse used only to discover import and skill paths. */
 export function tryParseYamlValue(text: string): unknown | undefined {
   try {
     return parse(text, YAML_OPTIONS);

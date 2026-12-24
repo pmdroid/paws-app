@@ -1,29 +1,19 @@
 import { bigint, check, index, integer, pgTable, text, unique } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 
-/**
- * The issue provider plugins that mirror sessions, by plugin name. Each process that installs a
- * mirror lists its plugins here at startup, so a session event is stored only for work whose
- * source can take it.
- */
+/* Why: The issue provider plugins that mirror sessions, by plugin name. Each process that installs a mirror lists its plugins here at startup, so a session event is stored only for work whose source can take it. */
 export const sessionMirrorProvider = pgTable("session_mirror_provider", {
   provider: text().primaryKey(),
   updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
 });
 
-/**
- * Session events waiting to reach a source plugin's mirror, in the order they happened. The Paws
- * session stays the record; a row here is only a delivery. `outcome` says how the delivery ended.
- */
 export const sessionMirrorEvent = pgTable(
   "session_mirror_event",
   {
     id: bigint({ mode: "number" }).primaryKey().generatedByDefaultAsIdentity(),
-    /** Stable for the same event, so the plugin can drop a redelivery. */
+    /* Why: Stable for the same event, so the plugin can drop a redelivery. */
     eventId: text("event_id").notNull(),
-    /** The issue provider plugin behind the work item. */
     provider: text().notNull(),
-    /** The Paws session id. */
     sessionId: text("session_id").notNull(),
     itemId: text("item_id").notNull(),
     issueExternalId: text("issue_external_id").notNull(),
@@ -57,20 +47,15 @@ export const sessionMirrorEvent = pgTable(
   ],
 );
 
-/**
- * Verified events a source plugin sent back for a session: a message, an answer, a stop request.
- * `dedupe_key` is the instance and the plugin's event id, so a redelivery adds nothing.
- */
+/* Why: Verified events a source plugin sent back for a session: a message, an answer, a stop request. `dedupe_key` is the instance and the plugin's event id, so a redelivery adds nothing. */
 export const sessionMirrorInbound = pgTable(
   "session_mirror_inbound",
   {
     dedupeKey: text("dedupe_key").primaryKey(),
     instance: text().notNull(),
     eventId: text("event_id").notNull(),
-    /** The Paws session id the plugin named. */
     sessionId: text("session_id").notNull(),
     kind: text().notNull(),
-    /** The source's own id of the person who acted. */
     actorId: text("actor_id").notNull(),
     questionId: text("answers_question"),
     body: text(),

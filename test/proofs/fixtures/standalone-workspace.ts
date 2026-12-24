@@ -4,10 +4,6 @@ import type { ProofContext } from "../harness";
 export const WORKSPACE = "01JZSTANDALONE00000000000W";
 export const ADMIN = "01JZSTANDALONE00000000000U";
 
-/**
- * The workspace a GitHub sign-in claims: no Linear organization, one team, one admin, and the
- * fixture repository connected through the GitHub App's catalog.
- */
 export async function seedStandaloneWorkspace(proof: ProofContext): Promise<void> {
   await proof.store.transaction(function* (q) {
     yield* q.exec(

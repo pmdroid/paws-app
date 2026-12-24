@@ -51,7 +51,6 @@ function itemLimitBody(draft: Record<Field, string>): Partial<Limits> {
   );
 }
 
-/** The largest allowed values are the server's to check; its message shows in the save bar. */
 function itemLimitProblems(draft: Record<Field, string>): Record<string, string | undefined> {
   return Object.fromEntries(
     FIELDS.map(({ field, id }) => [
@@ -104,7 +103,7 @@ export function createItemLimitSettings(): {
     if (!root) return;
     const admin = settingsAreEditable();
     paintSettingsActions(admin ? "" : settingsTag("View only"));
-    // The draft holds every edit, so the markup never has to be patched from the old inputs.
+    // Why: The draft holds every edit, so the markup never has to be patched from the old inputs.
     renderMarkup(root, renderItemLimitSettings(view, admin), { preserveEdits: false });
     showLimitProblems(root, itemLimitProblems(view.draft));
     paintBar();

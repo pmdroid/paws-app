@@ -22,7 +22,6 @@ import {
 import { questionOptions } from "./questions";
 import { routeHref } from "./route";
 
-/** Where a filed sub-issue opens: its own Paws issue page, else its tracker page. */
 function childHref(child: StatusSplitChild): { href: string; external: boolean } | null {
   const id = childItemId(child);
   if (id) return { href: routeHref({ view: "issues", id }), external: false };
@@ -30,7 +29,6 @@ function childHref(child: StatusSplitChild): { href: string; external: boolean }
   return url ? { href: url, external: true } : null;
 }
 
-/** The child's Paws item id, present only when the viewer can open the child's page. */
 export function childItemId(child: StatusSplitChild): string | null {
   if (!child.path) return null;
   return decodeURIComponent(child.path.split("/").pop() ?? "") || null;
@@ -74,9 +72,7 @@ export interface ChildProgress {
   kind: ChildProgressKind;
   label: string;
   glyph: ItemState;
-  /** Earlier sub-issues this one waits for that have not merged, named as the page shows them. */
   waitsOn: string[];
-  /** Earlier sub-issues this one waits for, merged or not. */
   dependsOn: string[];
   stages: ChildStage[];
 }
@@ -89,7 +85,6 @@ const STAGE_NAMES = {
 
 const STAGE_IDS = ["implementation", "verification", "merge"] as const;
 
-/** Stages up to `at` done, `at` current with `text`, the rest upcoming or not reached. */
 function stagesAt(at: number, text: string, ended = false): ChildStage[] {
   return STAGE_IDS.map((id, index) => ({
     id,
@@ -108,7 +103,6 @@ function childAt(split: StatusSplit, position: number): StatusSplitChild | undef
   return split.children.find((entry) => entry.position === position);
 }
 
-/** How a dependency is named: its filed identifier, else its draft number and title. */
 function dependencyName(split: StatusSplit, position: number): string {
   const child = childAt(split, position);
   if (child) return child.identifier;
@@ -116,10 +110,6 @@ function dependencyName(split: StatusSplit, position: number): string {
   return draft ? `${position + 1}. ${draft.title}` : `${position + 1}`;
 }
 
-/**
- * One sub-issue's place in the split. Merged comes only from the split's own merge record, the
- * authoritative completion; dependencies come only from the stored proposal's order.
- */
 export function childProgress(split: StatusSplit, position: number): ChildProgress {
   const draft = split.drafts[position]!;
   const child = childAt(split, position);
@@ -196,7 +186,7 @@ export function childProgress(split: StatusSplit, position: number): ChildProgre
         stages: stagesAt(2, "Waiting to merge"),
       };
     case "merged":
-      // The item merged but the split has not recorded it yet: not done until it does.
+      // Invariant: The item merged but the split has not recorded it yet: not done until it does.
       return {
         ...base,
         kind: "merging",
@@ -252,7 +242,6 @@ export function splitTally(split: StatusSplit): SplitTally {
 
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
 
-/** "both" for two sub-issues, "all 3" for more, "the" for one. */
 function every(total: number): string {
   return total === 1
     ? "the sub-issue"
@@ -267,12 +256,10 @@ function names(list: readonly string[]): string {
     : `${list.slice(0, -1).join(", ")} and ${list.at(-1)}`;
 }
 
-/** An approved split hands the parent's work to its sub-issues; the family view shows them. */
 export function splitFamily(split: StatusSplit): boolean {
   return split.status === "approved" || split.status === "auto";
 }
 
-/** The parent's status line while, and after, its sub-issues carry the work. */
 export function splitParentStatus(split: StatusSplit | undefined): IssueStatus | null {
   if (split === undefined || !splitFamily(split)) return null;
   const tally = splitTally(split);
@@ -312,7 +299,6 @@ export function splitParentStatus(split: StatusSplit | undefined): IssueStatus |
 
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
-/** The row under the parent's heading: the approved split, one bar per sub-issue, merged count. */
 export function splitBranch(split: StatusSplit): string {
   const { merged, total } = splitTally(split);
   const bars = split.drafts
@@ -321,7 +307,6 @@ export function splitBranch(split: StatusSplit): string {
   return `<div class="issue-family-branch" data-split-merged="${merged}" data-split-total="${total}">${detailGlyph("merged")}<span>${split.status === "auto" ? "Split approved automatically" : "Split approved"}</span><span class="issue-family-track" role="img" aria-label="${merged} of ${total} sub-issues merged">${bars}</span><b>${merged} of ${total} merged</b></div>`;
 }
 
-/** The glyph a stage shows: done stages pass, the current one takes the child's glyph. */
 function stageGlyph(stage: ChildStage, progress: ChildProgress): ItemState {
   return stage.state === "done" ? "merged" : stage.state === "current" ? progress.glyph : "queued";
 }
@@ -337,7 +322,6 @@ function stageList(progress: ChildProgress): string {
     .join("")}</ol>`;
 }
 
-/** One line under a child's stages: what it does now or waits for. */
 function childNote(split: StatusSplit, progress: ChildProgress): string {
   const { child } = progress;
   switch (progress.kind) {
@@ -371,7 +355,6 @@ function childNote(split: StatusSplit, progress: ChildProgress): string {
   }
 }
 
-/** A child's card: glyph, identifier, status and a link; its title, stages and one note. */
 function childRow(split: StatusSplit, index: number): string {
   const progress = childProgress(split, index);
   const { child } = progress;
@@ -393,7 +376,6 @@ function childTarget(child: StatusSplitChild): { href: string; external: boolean
   return childHref(child);
 }
 
-/** One child's open question as the reply form above the sub-issues. */
 function childQuestion(child: StatusSplitChild, itemId: string, question: StatusQuestion): string {
   const qid = esc(question.id);
   const pageHref = routeHref({ view: "issues", id: itemId });
@@ -418,7 +400,6 @@ function childQuestion(child: StatusSplitChild, itemId: string, question: Status
   return `<form ${attrs} data-question-answer="${qid}">${heading}${prompt}${context}${options ? `<div class="opts">${options}</div>` : ""}<label for="${field}">Reply to ${esc(child.identifier)}</label><div class="issue-ask-child-box"><textarea id="${field}" name="answer" rows="2" maxlength="10000" placeholder="Give the agent an answer…"${disabled}>${esc(draft)}</textarea><button class="btn primary" type="submit"${disabled}>Reply and resume</button>${draft ? `<button class="btn" type="button" data-discard-question-answer="${qid}">Discard draft</button>` : ""}</div><p class="muted" role="status">${esc(questionAnswerMessage(question.id))}</p></form>`;
 }
 
-/** A reply this tab sent to a child's question that has since closed. */
 function sentChildReply(split: StatusSplit, child: StatusSplitChild, reply: SentReply): string {
   const progress = childProgress(split, child.position);
   const resumed =
@@ -441,10 +422,6 @@ function sentChildReply(split: StatusSplit, child: StatusSplitChild, reply: Sent
   return `<section class="issue-ask-child" role="status" data-closed-question="${esc(reply.questionId)}" data-replied-question="${esc(reply.questionId)}"><h2>${detailGlyph("merged")}<span>${esc(`Reply sent to ${child.identifier}`)}</span></h2><p>${esc(plainTask(reply.title))}</p><blockquote>${esc(reply.answer)}</blockquote>${next ? `<p>${esc(next)}</p>` : ""}<button class="issue-text-action" type="button" data-dismiss-closed-question="${esc(reply.questionId)}" data-item="${esc(`split:${split.id}`)}">Dismiss</button></section>`;
 }
 
-/**
- * The children's open questions above the list, each naming its child, plus replies kept from
- * questions that closed and replies this tab sent. Only children the viewer can open have any.
- */
 function childQuestions(split: StatusSplit, linear: boolean): string {
   const key = `split:${split.id}`;
   const entries = split.children.flatMap((child) => {
@@ -485,7 +462,6 @@ function event(glyph: ItemState, title: string, text: string, at?: string): stri
   return `<li class="issue-family-event">${detailGlyph(glyph)}<b>${esc(title)}</b>${at ? `<time datetime="${esc(at)}">${esc(utcClock(at))}</time>` : ""}${text ? `<p>${esc(text)}</p>` : ""}</li>`;
 }
 
-/** What happened to the parent since the split, newest first, from stored times only. */
 function parentActivity(split: StatusSplit, identifier: string): string {
   const count = split.drafts.length;
   const timed: [string, string][] = [];
@@ -557,17 +533,11 @@ function orderLine(split: StatusSplit): string {
     : "They run in parallel.";
 }
 
-/**
- * The parent's main column once a split is approved: replies its sub-issues wait for, one card
- * per draft in dependency order with its implementation, verification and merge progress, and
- * what happened to the parent. Answers go through the existing question answer path.
- */
 export function splitChildren(split: StatusSplit, identifier: string, linear: boolean): string {
   const rows = split.drafts.map((_, index) => childRow(split, index)).join("");
   return `${childQuestions(split, linear)}<h2 class="issue-family-heading">Sub-issues</h2><ul class="issue-family-children" role="list">${rows}</ul>${parentActivity(split, identifier)}`;
 }
 
-/** How the sub-issues depend on each other now, for the parent's rail. */
 function dependencyText(split: StatusSplit): string {
   const progress = split.drafts.map((_, index) => childProgress(split, index));
   if (progress.length > 0 && progress.every((entry) => entry.kind === "merged"))
@@ -591,7 +561,6 @@ function dependencyText(split: StatusSplit): string {
   return split.drafts.length > 1 ? "The sub-issues run in parallel." : "None.";
 }
 
-/** What happens to the parent, for its rail. */
 function parentStatusText(split: StatusSplit): string {
   const count = split.drafts.length;
   const filed = split.children.length;
@@ -610,7 +579,6 @@ function facts(rows: readonly [string, string][]): string {
   return `<dl>${rows.map(([label, value]) => `<dt>${esc(label)}</dt><dd>${value}</dd>`).join("")}</dl>`;
 }
 
-/** A sibling sub-issue in the child's rail: its identifier and title, linking to its page. */
 function sideLink(split: StatusSplit, position: number): string {
   const draft = split.drafts[position];
   if (draft === undefined) return "";
@@ -622,11 +590,6 @@ function sideLink(split: StatusSplit, position: number): string {
   return `<a class="issue-family-side" href="${esc(target.href)}"${external}>${body}</a>`;
 }
 
-/**
- * The split's part of the issue rail. On a parent with an approved split: the split's details,
- * its dependencies and what happens to the parent. On a sub-issue: its parent, change limit and
- * the sub-issues it depends on or that depend on it.
- */
 export function splitRail(snapshot: Pick<IssueDetailResponse, "split" | "splitParent">): string {
   const { split, splitParent } = snapshot;
   if (split !== undefined && splitFamily(split)) {
@@ -664,7 +627,6 @@ export function splitRail(snapshot: Pick<IssueDetailResponse, "split" | "splitPa
   return `<section class="issue-family-rail" aria-label="Issue details"><h2>Issue details</h2>${facts(rows)}${relations}</section>`;
 }
 
-/** The link back to the parent above a sub-issue's title. */
 export function subIssueBackLink(snapshot: Pick<IssueDetailResponse, "splitParent">): string {
   const parent = snapshot.splitParent;
   if (parent === undefined) return "";
@@ -674,7 +636,6 @@ export function subIssueBackLink(snapshot: Pick<IssueDetailResponse, "splitParen
     : `<span class="issue-family-back">${esc(label)}</span>`;
 }
 
-/** A sub-issue's description from its split draft: problem, change, criteria, scope. */
 export function subIssueSections(snapshot: Pick<IssueDetailResponse, "splitParent">): string {
   const parent = snapshot.splitParent;
   const draft = parent?.split?.drafts[parent.position];

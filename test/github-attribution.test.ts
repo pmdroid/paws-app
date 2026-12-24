@@ -492,7 +492,9 @@ test("the Settings link returns to Settings, and a forged return_path never leav
     );
     expect(attributionReturnPath(null)).toBe("/dashboard/settings/account");
 
-    // The database refuses a forged path written past the helpers, and a damaged row reads as Settings.
+    /* Security: The database refuses a forged path written past the helpers, and a damaged row
+     * reads as Settings.
+     */
     await beginGitHubAttribution(f.db, binding(f), {
       stateHash: "s".repeat(43),
       browserHash: "b".repeat(43),

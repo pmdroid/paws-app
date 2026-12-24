@@ -1,6 +1,5 @@
 import type { VmCatalogue } from "../../api";
 
-// The installation's expiring allocation quote stays separate from catalogue prices.
 export function hetznerCatalogue(
   size?: Readonly<{ vcpus: number; memoryGb: number; diskGb: number }>,
 ): VmCatalogue {

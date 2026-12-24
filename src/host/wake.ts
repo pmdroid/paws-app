@@ -7,11 +7,6 @@ export type WakeSample = {
   mono: number;
 };
 
-/**
- * A stall moves the wall clock and the monotonic clock together. A host suspension or a
- * wall-clock correction moves only the wall clock. The gap is the difference; it says nothing
- * about whether any worker, lease or candidate changed meanwhile.
- */
 export class WakeDetector {
   private lastWall: number | null = null;
   private lastMono: number | null = null;
@@ -21,7 +16,6 @@ export class WakeDetector {
     readonly thresholdMs = WAKE_GAP_MS,
   ) {}
 
-  /** First call only establishes a baseline and reports nothing. */
   sample(): WakeSample | null {
     const wall = this.clock.now();
     const mono = this.clock.mono();

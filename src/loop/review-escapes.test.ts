@@ -34,7 +34,6 @@ afterEach(async () => {
 const run = (worktree: string, ...args: string[]) =>
   git(["-C", worktree, ...args]).then((out) => out.trim());
 
-/** A worktree whose branch adds `src/rank.ts` on top of main, accepted by Closeout. */
 async function accepted() {
   const root = await mkdtemp(path.join(tmpdir(), "paws-escapes-"));
   roots.push(root);
@@ -97,7 +96,6 @@ describe("review escapes found after the pull request", () => {
   test("a CI fix after an accepted head records one candidate, and a docs-only fix is not an escape", async () => {
     const { db, head, ciFailed, commit, settle } = await accepted();
     expect(await ciFailed([{ name: "test", url: null }])).toBe(true);
-    // The item is back with the agent; the same failure read again starts no second round.
     expect(await ciFailed([{ name: "test", url: null }])).toBe(false);
     const [candidate, ...rest] = await listReviewEscapes(db);
     expect(rest).toEqual([]);
@@ -121,7 +119,6 @@ describe("review escapes found after the pull request", () => {
         notEscapeReason: "tests_docs_format",
       }),
     ]);
-    // Settled once; a later acceptance leaves it alone.
     expect(await settle(fix)).toBe(0);
   });
 

@@ -36,8 +36,7 @@ beforeEach(() => {
   }) as unknown as typeof fetch;
 });
 
-// The answer state lives in the question-answer module for the page's lifetime, so a request
-// a test leaves open is answered here and each test sees its reload before the next one runs.
+// Why: The answer state lives in the question-answer module for the page's lifetime, so a request a test leaves open is answered here and each test sees its reload before the next one runs.
 afterEach(async () => {
   respond?.(Response.json({ ok: true }));
   await waitFor(() => reloads === requests.length, { what: "every sent answer to reload" });
@@ -49,8 +48,6 @@ afterEach(async () => {
 
 const reloaded = (count: number) => waitFor(() => reloads === count, { what: `${count} reload` });
 
-// The module keeps each question's status and lock for the page's lifetime, and bun's
-// --rerun-each keeps imported modules loaded, so every card gets a question id of its own.
 function card(name: string) {
   const id = `${name}-${crypto.randomUUID()}`;
   window.document.body.innerHTML = `<form data-question-answer="${id}"><button type="submit" name="option" value="24 hours">24 hours</button><textarea name="answer"></textarea><button type="submit" data-free>Answer</button><p role="status"></p></form>`;
@@ -147,7 +144,6 @@ test("split feedback that reads as a decision is held back; buttons and notes go
   });
 });
 
-/** The issue page's form: two questions, the first with choices, the second typed, one send. */
 function group(name: string) {
   const a = `${name}-a-${crypto.randomUUID()}`;
   const b = `${name}-b-${crypto.randomUUID()}`;
@@ -155,7 +151,6 @@ function group(name: string) {
   const form = window.document.querySelector("form")!;
   form.addEventListener("submit", (event) => {
     submitQuestionAnswer(event as unknown as SubmitEvent, async () => {
-      // One reload follows every answer the group sent.
       reloads = requests.length;
     });
   });

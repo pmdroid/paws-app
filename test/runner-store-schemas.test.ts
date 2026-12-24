@@ -14,7 +14,6 @@ import { openRunnerHealthRuntime } from "../src/runner-health-runtime";
 import { createHealthStore } from "../src/runner-health-runtime/health-ddl";
 import { healthExecution } from "../src/runner-health-runtime/health-schema";
 
-/** The statements today's runners ran, kept here as written so a changed bootstrap fails. */
 const OLD_COMMANDS_BOOTSTRAP = [
   "CREATE TABLE IF NOT EXISTS command_receipt (id TEXT PRIMARY KEY, expires_at INTEGER NOT NULL) STRICT",
   "CREATE TABLE IF NOT EXISTS pending_command (id TEXT PRIMARY KEY REFERENCES command_receipt(id), payload TEXT NOT NULL, acknowledged INTEGER NOT NULL DEFAULT 0 CHECK(acknowledged IN (0,1,2))) STRICT",

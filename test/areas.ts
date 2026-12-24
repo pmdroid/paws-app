@@ -1,4 +1,3 @@
-/** The test files of each part of Paws that `bun run test:area` runs on its own. */
 export const AREAS: Record<string, readonly string[]> = {
   core: [
     "boundaries",
@@ -28,7 +27,6 @@ export const AREAS: Record<string, readonly string[]> = {
   "standalone-slow": ["native-work-*"],
 };
 
-/** Test files that belong to a plugin, so they need an area. */
 const PLUGIN_TEST =
   /^(agent-provider|issue-(provider|source)|linear-plugin|plugin-|vm-provider).*\.test\.ts$/;
 
@@ -37,7 +35,6 @@ const matches = (pattern: string, file: string) => new Bun.Glob(`${pattern}.test
 export const filesOf = (patterns: readonly string[], files: readonly string[]) =>
   files.filter((file) => patterns.some((pattern) => matches(pattern, file)));
 
-/** Plugin tests in no area, and patterns that match no file. */
 export function areaProblems(
   areas: Readonly<Record<string, readonly string[]>>,
   files: readonly string[],
