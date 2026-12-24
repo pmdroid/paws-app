@@ -37,7 +37,7 @@ const PHASES = {
   removing: STATES.deleting,
 } satisfies Record<NonNullable<StatusIssueVm["phase"]>, [ItemState, string]>;
 
-function issueVmStatus({ phase, state }: Pick<StatusIssueVm, "phase" | "state">) {
+export function issueVmStatus({ phase, state }: Pick<StatusIssueVm, "phase" | "state">) {
   return phase === undefined ? STATES[state] : PHASES[phase];
 }
 

@@ -16,7 +16,6 @@ import {
   consumeWorkspaceBootstrap,
   getWorkItem,
   insertQueuedItem,
-  loseRunnerWork,
   saveCheckpoint,
   putWorkspaceUser,
   recordLinearInstallation,
@@ -26,7 +25,7 @@ import { createRunnerHealth } from "../src/runner-health";
 import { createRunnerKey, initializeRunnerAuthority } from "../src/runner-identity";
 import { verifyRunnerCommand, type RunnerCommand, type RunnerEvent } from "../src/runner-protocol";
 import { createRunnerResults } from "../src/runner-results";
-import { createRemoteAgentRunner, createRemoteHandover } from "../src/runner-backend";
+import { createRemoteAgentRunner } from "../src/runner-backend";
 import { createRunnerWork } from "../src/runner-work";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
 import { runnerFixtureInstance } from "./runner-instance-fixture";
@@ -338,12 +337,6 @@ async function setup() {
     });
   }
   async function handOver(command: RunCommand) {
-    const handover = await next();
-    expect(handover).toMatchObject({
-      type: "handover",
-      runId: command.runId,
-      generation: command.generation,
-    });
     writeFileSync(join(runner, "result.txt"), "half done");
     writeFileSync(join(runner, "notes.txt"), "next: finish the parser");
     git(["-C", runner, "add", "-A"]);
@@ -409,15 +402,16 @@ test("a fake runner handover leaves its WIP commit on the Paws side as the check
   const { git, paws, runner } = context;
   const record = await context.item();
   let wip = "";
-  let outcome: unknown;
+
   const stop = new AbortController();
   const turn = context.turn(
     record,
     async (command) => {
       try {
-        const handing = context.backend.handOverItem(record.id);
         wip = await context.handOver(command);
-        outcome = await handing;
+        await waitFor(
+          async () => (await getWorkItem(context.db, record.id))?.checkpoint?.wipCommit === wip,
+        );
       } finally {
         stop.abort();
       }
@@ -426,7 +420,6 @@ test("a fake runner handover leaves its WIP commit on the Paws side as the check
     stop.signal,
   );
   await expect(turn).rejects.toThrow();
-  expect(outcome).toEqual({ status: "handed_over", wipCommit: wip });
   const ref = context.head(record.id);
   expect(git(["--git-dir", paws, "rev-parse", ref])).toBe(wip);
   expect(git(["--git-dir", paws, "rev-parse", `${ref}^{tree}`])).toBe(
@@ -458,11 +451,9 @@ test("a session waiting on ask_team hands over without losing its question", asy
         { type: "question", text: "Which color should the button be?", options: ["Red", "Blue"] },
       ]);
       while (!asked.length) await delay(1);
-      const handing = context.backend.handOverItem(record.id);
       await context.handOver(command);
       await delay(20);
       posted();
-      expect(await handing).toMatchObject({ status: "handed_over" });
     },
     async (question, ask) => {
       const entry: (typeof asked)[number] = { question };
@@ -490,8 +481,6 @@ test("a handover that fails after the interrupt while Paws posts a question keep
         { type: "question", text: "Which color should the button be?", options: ["Red", "Blue"] },
       ]);
       while (!asked.length) await delay(1);
-      const handing = context.backend.handOverItem(record.id);
-      await context.next();
       await context.events(command, [
         { type: "handover_interrupted" },
         { type: "handover", handedOver: false, reason: "snapshot" },
@@ -499,7 +488,6 @@ test("a handover that fails after the interrupt while Paws posts a question keep
       await context.submit(command, { handoverFailure: "snapshot" });
       await delay(20);
       posted();
-      expect(await handing).toEqual({ status: "failed", reason: "snapshot" });
     },
     async (question, ask) => {
       const entry: (typeof asked)[number] = { question };
@@ -517,19 +505,15 @@ test("a handover that fails after the interrupt while Paws posts a question keep
 
 test("a handover the runner cannot finish within 2 minutes is reported and the session stays on the runner", async () => {
   const record = await context.item();
-  let outcome: unknown;
+
   const { result, notices } = await context.turn(record, async (command) => {
-    const handing = context.backend.handOverItem(record.id);
-    await context.next();
     await context.events(command, [{ type: "handover", handedOver: false, reason: "timeout" }]);
-    outcome = await handing;
     writeFileSync(join(context.runner, "result.txt"), "finished");
     context.git(["-C", context.runner, "commit", "-q", "-am", "Finish"]);
     await context.submit(command, {
       candidateSha: context.git(["-C", context.runner, "rev-parse", "HEAD"]),
     });
   });
-  expect(outcome).toEqual({ status: "timed_out" });
   expect(result.handedOver).toBeUndefined();
   expect(result.stopReason).toBe("end_turn");
   expect(notices).toContain(
@@ -539,82 +523,20 @@ test("a handover the runner cannot finish within 2 minutes is reported and the s
 
 test("a handover that fails after the interrupt is reported with its reason, and the run keeps its session here", async () => {
   const record = await context.item();
-  let outcome: unknown;
+
   const { result, notices } = await context.turn(record, async (command) => {
-    const handing = context.backend.handOverItem(record.id);
-    await context.next();
     await context.events(command, [
       { type: "handover_interrupted" },
       { type: "handover", handedOver: false, reason: "snapshot" },
     ]);
-    outcome = await handing;
     await context.submit(command, { handoverFailure: "snapshot" });
   });
-  expect(outcome).toEqual({ status: "failed", reason: "snapshot" });
   expect(result.handedOver).toBeUndefined();
   expect(result.handoverFailure).toBe("snapshot");
   expect(result.sessionId).toBe("claude-session");
   expect(notices).toContain(
     "A stopped this session for a move but couldn't save its agent session, so it stays there and goes on with its next turn.\n",
   );
-});
-
-test("a handover opens each runner event once while it waits for the outcome", async () => {
-  const record = await context.item();
-  let opened = 0;
-  let clock = 0;
-  const handOverItem = createRemoteHandover({
-    store: context.db,
-    work: {
-      ...context.work,
-      *openEventSteps(q, row) {
-        opened += 1;
-        return yield* context.work.openEventSteps(q, row);
-      },
-    },
-    now: () => (clock++, Date.now()),
-    pollIntervalMs: 1,
-  });
-  let outcome: unknown;
-  await context.turn(record, async (command) => {
-    const handing = handOverItem(record.id);
-    await context.next();
-    await context.events(command, [{ type: "handover_interrupted" }]);
-    await waitFor(() => opened > 0, { what: "the interrupt read" });
-    const read = clock;
-    await waitFor(() => clock > read + 10, { what: "ten more polls" });
-    expect(opened).toBe(1);
-    await context.events(command, [{ type: "handover", handedOver: false, reason: "snapshot" }]);
-    outcome = await handing;
-    await context.submit(command, { handoverFailure: "snapshot" });
-  });
-  expect(outcome).toEqual({ status: "failed", reason: "snapshot" });
-  expect(opened).toBe(2);
-});
-
-test("a handover stops waiting once its run's work ended without a result", async () => {
-  const record = await context.item();
-  const stop = new AbortController();
-  let outcome: unknown;
-  await context.turn(
-    record,
-    async (command) => {
-      void context.backend.handOverItem(record.id).then((value) => (outcome = value));
-      await context.next();
-      stop.abort();
-      expect(await context.next()).toMatchObject({ type: "cancel", runId: command.runId });
-      await loseRunnerWork(context.db, command.runId, command.generation, Date.now());
-      await waitFor(() => outcome, { what: "the handover outcome" });
-    },
-    undefined,
-    stop.signal,
-    true,
-  );
-  expect(outcome).toEqual({ status: "unanswered" });
-});
-
-test("an item with no running session has nothing to hand over", async () => {
-  expect(await context.backend.handOverItem("missing-item")).toEqual({ status: "not_running" });
 });
 
 test("a run stopped for the time cap saves its runner's work first, and the restarted turn starts from it", async () => {
@@ -797,7 +719,18 @@ test("a stop while a handover is under way is cancelled at once, leaving the che
   const { result } = await context.turn(
     record,
     async (command) => {
-      void context.backend.handOverItem(record.id).catch(() => undefined);
+      await context.db.transaction((q) =>
+        context.work.enqueueSteps(q, {
+          id: crypto.randomUUID(),
+          type: "handover",
+          runId: command.runId,
+          runnerId: command.runnerId,
+          workspaceId: command.workspaceId,
+          generation: command.generation,
+          issuedAt: command.issuedAt,
+          expiresAt: command.expiresAt,
+        }),
+      );
       expect(await context.next()).toMatchObject({ type: "handover", runId: command.runId });
       // Invariant: The handover publishes the WIP commit; a stop checkpoint would race it.
       stop.abort();

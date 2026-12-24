@@ -21,8 +21,6 @@ export const RUNNERS_ROUTES: RouteEntry[] = [
     ["GET PUT", "/api/runners/:id/policy"],
     ["POST", "/api/runners/:id/fix-slots"],
     ["PUT", "/api/runners/:id/priority"],
-    ["POST", "/api/runners/:id/sessions/move"],
-    ["POST", "/api/runners/:id/sessions/:session/move"],
     ["GET", "/api/runners/vm"],
     ["POST", "/api/runners/vm"],
     ["POST", "/api/runners/vm/delete"],
