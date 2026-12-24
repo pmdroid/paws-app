@@ -28,6 +28,8 @@ function commit(worktree: string, content: string, message: string): FakeStep[] 
 
 export default {
   covers: [
+    "src/plugins/builtins/checks/**",
+    "src/loop/checks-stage.ts",
     "src/closeout/**",
     "src/closeout-spec/**",
     "src/loop/closeout-round.ts",

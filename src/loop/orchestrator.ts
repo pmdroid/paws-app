@@ -353,12 +353,12 @@ import {
   sessionCloseoutPath,
   sessionCloseoutResult,
   writeSessionCloseout,
-  writeVerdictReport,
   type GateResult,
   type ReviewFindings,
   type ReviewRounds,
   type CloseoutGate,
   type CloseoutGateOptions,
+  type CloseoutRunInput,
   type CloseoutVerdict,
 } from "../closeout";
 import {
@@ -905,6 +905,7 @@ import { StatusLines } from "./status-lines";
 import { sweepHandMerges, type HandMergeSweep } from "./hand-merges";
 import { ciFailureDetails } from "./item-ci";
 import { turnPasses } from "./turn-passes";
+import { runChecksStage } from "./checks-stage";
 import { closeoutFocus } from "./closeout-focus";
 import { closeoutRouteFor, commandRoute } from "./closeout-route";
 import {
@@ -7356,46 +7357,10 @@ export class Orchestrator {
       live && !live.refreshCloseout
         ? startKeepalive(this.progressPostState(), item, live, sessionProgress, key)
         : null;
-    try {
-      let rulecheck: GateResult["rulecheck"];
-      const recordedReport =
-        decide && this.options.remoteExecution ? await savedReport(head) : undefined;
-      let decideFromReport = decide && (!this.options.remoteExecution || Boolean(recordedReport));
-      if (rulecheckScheduled && repository) {
-        const recordedRulecheck = recordedReport ? readRulecheckResult(recordedReport) : undefined;
-        decideFromReport &&= recordedRulecheck !== undefined;
-        const reason = recordedRulecheck
-          ? undefined
-          : await runnerResults(
-              head,
-              undefined,
-              await this.reviewFirstLater(mirror?.path ?? worktree, base),
-            );
-        if (reason) {
-          const summary = `Rulecheck: Not evaluated (${reason}).`;
-          const result: GateResult = {
-            outcome: "blocked",
-            taskId: request.taskId,
-            base,
-            head,
-            summary,
-            fixAttempts: 0,
-            evaluations: 0,
-            exitCode: null,
-            decision: null,
-          };
-          result.reportPath = await writeVerdictReport(reportDir, result);
-          return { decision: "blocked", exhausted: false, summary, result };
-        }
-        const latestReport = recordedRulecheck ? undefined : await savedReport(head);
-        const result =
-          recordedRulecheck ?? (latestReport ? readRulecheckResult(latestReport) : undefined);
-        rulecheck = {
-          ...(result ?? { outcome: "unjudged", findings: [], version: null, stderrTail: "" }),
-          mode: rulecheckMode,
-        };
-      }
-      const evaluated = { ...request, ...(rulecheck ? { rulecheck } : {}) };
+    const evaluate = async (
+      evaluated: CloseoutRunInput,
+      decideFromReport: boolean,
+    ): Promise<CloseoutVerdict> => {
       if (repository)
         this.waitForPolicyRead(
           `${repository.owner}/${repository.repo}/.agents/closeout.yaml`,
@@ -7424,6 +7389,22 @@ export class Orchestrator {
       stoppedOnRule = undefined;
       runnerChecks.clear();
       return await gate.run(evaluated);
+    };
+    try {
+      return await runChecksStage(request, {
+        remote: !!this.options.remoteExecution,
+        decide,
+        reportDir,
+        rulecheckMode: rulecheckScheduled && repository ? rulecheckMode : undefined,
+        savedReport,
+        runRulecheck: async () =>
+          runnerResults(
+            head,
+            undefined,
+            await this.reviewFirstLater(mirror?.path ?? worktree, base),
+          ),
+        evaluate,
+      });
     } finally {
       stopKeepalive?.();
       gateOpen = false;
