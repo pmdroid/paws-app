@@ -212,7 +212,11 @@ export function createGitHubIssueRoutes(store: Db, intake: IssueIntake, resolve:
     toggle,
     async start(readLabels: (workspaceId: string) => Promise<unknown>) {
       for (const workspaceId of await listWorkspaceIds(store)) {
-        for (const saved of await list(workspaceId)) {
+        const selected = await list(workspaceId).catch((error: unknown) => {
+          journalCaught(error, "githubIssues.list", null);
+          return [];
+        });
+        for (const saved of selected) {
           try {
             const labels = z
               .strictObject({
