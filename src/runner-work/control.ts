@@ -132,6 +132,8 @@ import {
   MINIMUM_RUNNER_VERSION,
   runnerReleaseAtLeast,
   RUNNER_CREDENTIAL_REFRESH_MS,
+  ProviderSignInRefused,
+  ProviderRefreshUnavailable,
   RUNNER_CREDENTIAL_REFRESH_PROVIDER_MS,
   RunnerAgentCredentialFilesSchema,
   type RunnerCredentialRefreshRequestSchema,
@@ -764,18 +766,20 @@ export function createRunnerWork(options: {
     // Why: Only command preparation can wait for vendor I/O. Poll also carries unrelated work.
     if (expectedPayload !== undefined) return { state: "wait" as const };
     // Invariant: Agent auth owns the refresh lease. Recheck the command and version after network I/O.
+    let refreshed: boolean;
     try {
       const signal = AbortSignal.timeout(RUNNER_CREDENTIAL_REFRESH_PROVIDER_MS);
       const deadline = new Promise<never>((_, reject) =>
         signal.addEventListener("abort", () => reject(signal.reason), { once: true }),
       );
-      if (!(await Promise.race([delivery.refresh(accountId, signal), deadline]))) throw Error();
+      refreshed = await Promise.race([delivery.refresh(accountId, signal), deadline]);
     } catch {
-      throw new RunnerWorkFencedError("Plugin agent refresh failed. Sign in again.");
+      throw new ProviderRefreshUnavailable();
     }
+    if (!refreshed) throw new ProviderSignInRefused();
     const next = await read();
     if (next.state === "renew" || (next.state === "ready" && next.version <= first.version))
-      throw new RunnerWorkFencedError("Plugin agent refresh failed. Sign in again.");
+      throw new ProviderRefreshUnavailable();
     return next;
   }
   const api = {

@@ -1,4 +1,6 @@
 import {
+  PLUGIN_SIGN_IN,
+  PLUGIN_RETRY,
   accessCredentialExpiry,
   agentCredentialContext,
   openForRunner,
@@ -8,6 +10,7 @@ import {
   type RunnerAgentCredentialStore,
   type RunnerCommand,
 } from "../runner-protocol";
+import { RunnerRequestError, RunnerTransportError } from "./transport";
 
 export function providerCredentials(
   files: RunnerAgentCredentialStore | undefined,
@@ -44,7 +47,7 @@ export function providerCredentials(
   async function prepare(command: Run) {
     const { id, account, provider } = command;
     if (!account || !provider || !files?.writeProvider || !files.removeProvider)
-      throw Error("Plugin agent sign-in unavailable. Sign in again.");
+      throw Error(PLUGIN_RETRY);
     const entry = held.get(id) ?? { command, version: -1, expiresAt: 0, pending: undefined };
     held.set(id, entry);
     if (entry.pending) return entry.pending;
@@ -106,8 +109,20 @@ export function providerCredentials(
       throw Error();
     };
     entry.pending = refresh()
-      .catch(() => {
-        throw Error("Plugin agent sign-in unavailable. Sign in again.");
+      .catch((error: unknown) => {
+        if (
+          error instanceof RunnerRequestError &&
+          error.status === 409 &&
+          error.reason === PLUGIN_SIGN_IN
+        )
+          throw Error(PLUGIN_SIGN_IN);
+        const transient =
+          error instanceof RunnerTransportError ||
+          (error instanceof RunnerRequestError &&
+            (error.status >= 500 || [408, 425, 429].includes(error.status)));
+        if (transient && held.get(id) === entry && entry.version >= 0 && entry.expiresAt > now())
+          return;
+        throw Error(PLUGIN_RETRY);
       })
       .finally(() => {
         entry.pending = undefined;

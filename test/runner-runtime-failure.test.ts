@@ -20,7 +20,7 @@ async function fixture(
     unit?: string;
     resume?: boolean;
     gitError?: string;
-    plugin?: boolean;
+    plugin?: boolean | "network";
   } = {},
 ) {
   const root = mkdtempSync(join(tmpdir(), "paws-runtime-failure-"));
@@ -137,6 +137,7 @@ async function fixture(
     daemon: {
       ...acceptedBundles(),
       async prepareCredentials() {
+        if (options.plugin === "network") throw new Error("private network details");
         if (options.plugin) throw new Error("Plugin agent sign-in unavailable. Sign in again.");
       },
       status: () => paired,
@@ -219,6 +220,19 @@ test("a worker that exits without a result reports a failure with its log tail",
     expect(f.results[0]!.errorMessage).toContain("worker exited without a result");
     expect(f.results[0]!.errorMessage).toContain("TypeError: boom");
     expect(f.errors.join("\n")).toContain("worker exited without a result");
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test("a plugin network fault reports a retryable runner failure without asking for sign-in", async () => {
+  const f = await fixture({ plugin: "network" });
+  try {
+    await until(() => f.results.length > 0);
+    expect(f.results[0]!.authRequired).toBe(false);
+    expect(f.results[0]!.errorMessage).toContain("Retry");
+    expect(f.results[0]!.errorMessage).not.toMatch(/Sign in|private|worker output/);
+    expect(f.starts).toEqual([]);
   } finally {
     await f.cleanup();
   }

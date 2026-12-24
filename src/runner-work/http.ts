@@ -5,6 +5,8 @@ import { readSkillBundle } from "../skills";
 import { z } from "zod";
 import {
   CLOSEOUT_LIVE_OUTPUT_MAX_BYTES,
+  ProviderSignInRefused,
+  PLUGIN_SIGN_IN,
   RunnerAccountCapabilitySchema,
   RunnerAgentCredentialUploadSchema,
   RunnerCredentialRefreshRequestSchema,
@@ -202,6 +204,8 @@ export function createRunnerWorkHttp(
       return null;
     } catch (error) {
       journalCaught(error, "http.createRunnerWorkHttp.json", null);
+      if (error instanceof ProviderSignInRefused)
+        return jsonResponse({ error: PLUGIN_SIGN_IN }, 409);
       const status = runnerFailureStatus(error);
       if (status === 409)
         return jsonResponse({ error: "Runner work is fenced.", code: "fenced" }, 409);
