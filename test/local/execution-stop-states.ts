@@ -122,7 +122,10 @@ async function remoteFixture(
     if (enrolled.phase !== "paired") throw new Error("Runner enrollment failed");
     const { runnerId } = enrolled;
     await write(db, (q) =>
-      q.orm.update(q.t.runner).set({ status: "active" }).where(eq(q.t.runner.id, runnerId)),
+      q.orm
+        .update(q.t.runner)
+        .set({ status: "active", isolation: "issue_vm" })
+        .where(eq(q.t.runner.id, runnerId)),
     );
     await daemon.heartbeat();
     const repository = {
