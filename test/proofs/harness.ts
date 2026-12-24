@@ -403,6 +403,7 @@ function fixtureGitHub(input: {
         .filter((pull) => pull.state === "open" && (!head || pull.head.ref === head));
       return { status: 200, body: open };
     }
+    if (method === "GET" && path.includes("/reviews?")) return { status: 200, body: [] };
     if (method === "GET" && path.includes("/comments"))
       return { status: 200, body: path.includes("page=2") ? [] : (comments.get(number) ?? []) };
     const edited = /\/issues\/comments\/(\d+)$/.exec(path)?.[1];
@@ -586,6 +587,7 @@ export type ProofContext = {
 };
 
 export type Proof = {
+  forbidLinear?: boolean;
   githubApp?: Pick<GitHubBinding, "appId" | "installationId" | "privateKeyPem">;
   covers: string[];
   summary: string;
@@ -681,7 +683,7 @@ export async function runProof(name: string, proof: Proof, dir: string) {
   const project = proof.linearProject
     ? { projectId: proof.linearProject.id, projectName: proof.linearProject.name }
     : {};
-  const linear = createFakeTracker([
+  const tracker = createFakeTracker([
     {
       linearIssueId: ACME.issueId,
       identifier: ACME.identifier,
@@ -703,6 +705,19 @@ export async function runProof(name: string, proof: Proof, dir: string) {
         ]
       : []),
   ]);
+  const calls: string[] = [];
+  const linear = !proof.forbidLinear
+    ? tracker
+    : new Proxy(tracker, {
+        get(target, key) {
+          const value = Reflect.get(target, key);
+          if (typeof value !== "function") return value;
+          return () => {
+            calls.push(String(key));
+            throw new Error("Unexpected Linear call: " + String(key));
+          };
+        },
+      });
   const github = fixtureGitHub({
     pulls: createFakeGitHub(),
     repository: ACME.repository,
@@ -1141,6 +1156,7 @@ export async function runProof(name: string, proof: Proof, dir: string) {
     if (mirrorsOff) useGitReader(null);
   }
   await Bun.sleep(50);
+  if (proof.forbidLinear) context.expect("no calls reached Linear", calls.length === 0, calls);
   reposWatch?.close();
   if (proof.forbidRepos)
     context.expect(
