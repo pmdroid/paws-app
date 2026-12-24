@@ -1,6 +1,10 @@
 import { api, type RouteEntry } from "./entry";
 
 export const SETTINGS_ROUTES: RouteEntry[] = [
+  api("GET PUT POST DELETE", "/api/settings/helpers", "canonical", "src/helper-models", {
+    sample: "/api/settings/helpers",
+    member: 403,
+  }),
   api("*", "/api/settings/*", "preserved", "src/settings"),
   ...[
     "agents",
