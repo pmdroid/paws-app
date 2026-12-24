@@ -28,6 +28,7 @@ export {
   type IssuePollResult,
   type IssueProvider,
   type IssueProviderActor,
+  type IssueDependency,
   type IssueProviderBrief,
   type IssueProviderConnection,
   type IssueProviderEvent,

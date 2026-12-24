@@ -15,6 +15,7 @@ import {
   createFakeIssueProvider,
   createFakeIssueSource,
   runIssueProviderContract,
+  type IssueDependency,
   type IssueProviderContractCheck,
   type IssueProviderContractFixture,
   type IssueWebhookRequest,
@@ -68,6 +69,54 @@ describe("the issue provider contract", () => {
       },
     };
     expectAllOk(await runIssueProviderContract(fixture));
+  });
+
+  test("a brief may carry each scope field, within the limits", async () => {
+    const full = {
+      team: { id: "team-1", name: null },
+      project: { id: "project-1", name: "Widgets" },
+      labels: ["bug"],
+      projectLead: "user-1",
+    };
+    const failing = async (scope: object, blockers: IssueDependency[] = []) => {
+      const provider = createFakeIssueProvider({ instance: "fake", now: () => NOW });
+      provider.addIssue({ externalId: "issue-1", key: "FAKE-1", title: "Add widgets", ...scope });
+      provider.users.set("user-1", { id: "user-1", name: "Sam", email: null });
+      provider.blockers.set("issue-1", blockers);
+      const event = provider.record({
+        externalId: "issue-1",
+        event: "start_requested",
+        actorId: "user-1",
+      });
+      const signedWebhook = () =>
+        provider.deliver([event], { deliveryId: "delivery-1", at: NOW }).raw;
+      const checks = await runIssueProviderContract({
+        provider,
+        instance: "fake",
+        issue: { externalId: "issue-1", key: "FAKE-1" },
+        missingExternalId: "issue-missing",
+        actor: { id: "user-1" },
+        signedWebhook,
+        tamperedWebhook: () => tamper(signedWebhook()),
+      });
+      return checks.filter((check) => !check.ok).map((check) => check.detail);
+    };
+    expect(await failing(full)).toEqual([]);
+    for (const [field, value] of Object.entries(full))
+      expect(await failing({ [field]: value })).toEqual([]);
+    const long = "x".repeat(201);
+    const many = Array.from({ length: 101 }, (_, i) => `l${i}`);
+    expect(await failing({ labels: many })).toEqual(["there are over 100 labels"]);
+    expect(await failing({ labels: [long] })).toEqual(["a label is over 200 characters"]);
+    expect(await failing({ team: { id: "t", name: long } })).toEqual([
+      "team name is over 200 characters",
+    ]);
+    expect(await failing({ project: { id: "", name: null } })).toEqual(["project id is empty"]);
+    expect(await failing({ projectLead: long })).toEqual(["projectLead is over 200 characters"]);
+    expect(await failing({}, ["issue-0", { externalId: "issue-2", labels: ["bug"] }])).toEqual([]);
+    expect(await failing({}, [{ externalId: "issue-2", labels: [long] }])).toEqual([
+      "a label is over 200 characters",
+    ]);
   });
 
   test("the Linear shim passes", async () => {
@@ -434,6 +483,34 @@ describe("the Linear issue provider", () => {
       connection: async () => ({ connected: true }),
     });
     await expect(failing.load("issue-1")).rejects.toThrow("Linear is down");
+  });
+
+  test("a brief carries the issue's team, project, labels and project lead", async () => {
+    const { provider, tracker } = linearFixture();
+    const plain = await provider.load("issue-1");
+    for (const field of ["team", "project", "labels", "projectLead"])
+      expect(plain).not.toHaveProperty(field);
+    const scoped = createLinearIssueProvider({
+      tracker: {
+        ...tracker,
+        loadEpic: async (id) => ({
+          ...(await tracker.loadEpic(id)),
+          teamId: "team-1",
+          projectId: "project-1",
+          projectName: "Widgets",
+          projectLeadId: "linear-user-2",
+          labels: ["bug"],
+        }),
+      },
+      webhookSecret: async () => SECRET,
+      connection: async () => ({ connected: true }),
+    });
+    expect(await scoped.load("issue-1")).toMatchObject({
+      team: { id: "team-1", name: null },
+      project: { id: "project-1", name: "Widgets" },
+      labels: ["bug"],
+      projectLead: "linear-user-2",
+    });
   });
 
   test("dependencies are the issue's blockers only", async () => {

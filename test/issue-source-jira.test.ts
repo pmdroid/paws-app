@@ -169,6 +169,8 @@ function fakeJira() {
               summary: issue.summary,
               description: issue.description,
               status: { id: issue.status.id, name: issue.status.name },
+              labels: issue.labels,
+              project: { id: "20001", key: "PAS", name: "Widgets" },
             },
           });
         if (rest === "transitions" && method === "GET")
@@ -424,6 +426,10 @@ describe("the Jira source plugin", () => {
 
     const provider = intake.provider(INSTANCE)!;
     const issue = { id: "10001", key: "PAS-7" };
+    expect(await provider.load("10001")).toMatchObject({
+      project: { id: "20001", name: "Widgets" },
+      labels: jira.issues.get("10001")!.labels,
+    });
     const payload = labelAdded(issue);
     expectAllOk(
       await runIssueProviderContract({

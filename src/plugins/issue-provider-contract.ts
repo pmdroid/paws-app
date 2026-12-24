@@ -1,6 +1,7 @@
 import type {
   IssueProvider,
   IssueProviderActor,
+  IssueProviderBrief,
   IssueProviderEvent,
   IssueProviderStatus,
   IssueWebhookRequest,
@@ -74,6 +75,42 @@ function eventProblem(event: IssueProviderEvent, instance: string): string | nul
   if (event.actor !== null && (typeof event.actor?.id !== "string" || event.actor.id.length === 0))
     return "actor has no id";
   return null;
+}
+
+/** Core drops what is over these limits, so a provider must stay within them. */
+const MAX_LABELS = 100;
+const MAX_NAME = 200;
+
+function nameProblem(field: string, value: unknown): string | null {
+  if (typeof value !== "string" || value.trim().length === 0) return `${field} is empty`;
+  return value.length > MAX_NAME ? `${field} is over ${MAX_NAME} characters` : null;
+}
+
+function labelsProblem(labels: readonly string[] | undefined): string | null {
+  if (labels === undefined) return null;
+  if (labels.length > MAX_LABELS) return `there are over ${MAX_LABELS} labels`;
+  for (const label of labels) {
+    const problem = nameProblem("a label", label);
+    if (problem) return problem;
+  }
+  return null;
+}
+
+/** What is wrong with a brief's optional fields, or null. Each may be left out. */
+function briefScopeProblem(brief: IssueProviderBrief): string | null {
+  for (const field of ["team", "project"] as const) {
+    const ref = brief[field];
+    if (!ref) continue;
+    const problem =
+      nameProblem(`${field} id`, ref.id) ??
+      (ref.name === null ? null : nameProblem(`${field} name`, ref.name));
+    if (problem) return problem;
+  }
+  if (brief.projectLead != null) {
+    const problem = nameProblem("projectLead", brief.projectLead);
+    if (problem) return problem;
+  }
+  return labelsProblem(brief.labels);
 }
 
 /**
@@ -157,7 +194,8 @@ export async function runIssueProviderContract(
     if (brief === null) return "null";
     if (brief.externalId !== fixture.issue.externalId) return `externalId is ${brief.externalId}`;
     if (brief.key !== fixture.issue.key) return `key is ${brief.key}`;
-    return brief.title.trim().length ? null : "the title is empty";
+    if (brief.title.trim().length === 0) return "the title is empty";
+    return briefScopeProblem(brief);
   });
 
   await check("load of a missing issue returns null", async () => {
@@ -166,11 +204,15 @@ export async function runIssueProviderContract(
   });
 
   if (provider.dependencies)
-    await check("dependencies are external ids", async () => {
+    await check("dependencies name the blocking issues", async () => {
       const blockers = await provider.dependencies!(fixture.issue.externalId);
-      return blockers.every((id) => typeof id === "string" && id.length > 0)
-        ? null
-        : "a blocker id is empty";
+      for (const blocker of blockers) {
+        const { externalId, labels } =
+          typeof blocker === "string" ? { externalId: blocker, labels: undefined } : blocker;
+        const problem = nameProblem("a blocker id", externalId) ?? labelsProblem(labels);
+        if (problem) return problem;
+      }
+      return null;
     });
 
   await check("resolveActor names the actor", async () => {
