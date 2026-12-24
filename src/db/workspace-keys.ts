@@ -2,7 +2,8 @@ import { and, eq, isNull } from "drizzle-orm";
 import { SUPPORTED_AGENTS, ulid } from "../core";
 import { workspaceMemberUsableWhere } from "./workspace";
 import { removeAgentAccountSteps } from "./agent-accounts";
-import type { Q } from "./db";
+import { agentCredentialCiphertextSteps } from "./agent-account-credentials";
+import type { Q, Steps } from "./db";
 
 export function* workspaceKeyAccountsSteps(q: Q, workspaceId: string) {
   const a = q.t.agentAccount;
@@ -22,6 +23,21 @@ export function* workspaceKeyAccountsSteps(q: Q, workspaceId: string) {
   );
 }
 
+// Invariant: Key edits and a change of who pays take this lock, so neither can miss the other.
+export function* lockWorkspaceKeysSteps(q: Q, workspaceId: string): Steps<void> {
+  const w = q.t.workspace;
+  yield* q.one(
+    q.orm.select({ id: w.id }).from(w).where(eq(w.id, workspaceId)).for("no key update"),
+  );
+}
+
+export function* workspaceKeyVersionsSteps(q: Q, workspaceId: string): Steps<string> {
+  const versions: string[] = [];
+  for (const { id } of yield* workspaceKeyAccountsSteps(q, workspaceId))
+    versions.push(`${id}:${(yield* agentCredentialCiphertextSteps(q, id))?.version ?? 0}`);
+  return versions.join();
+}
+
 export function* editWorkspaceKeySteps(
   q: Q,
   input: {
@@ -32,11 +48,9 @@ export function* editWorkspaceKeySteps(
     now: number;
   },
 ) {
-  const { workspace: w, workspaceMember: m, agentAccount: a } = q.t;
+  const { workspaceMember: m, agentAccount: a } = q.t;
   const { workspaceId, userId, agent, now } = input;
-  yield* q.one(
-    q.orm.select({ id: w.id }).from(w).where(eq(w.id, workspaceId)).for("no key update"),
-  );
+  yield* lockWorkspaceKeysSteps(q, workspaceId);
   const admin = yield* q.one(
     q.orm
       .select({ id: m.userId })

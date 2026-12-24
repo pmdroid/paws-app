@@ -119,7 +119,7 @@ test("a change by another admin reloads instead of overwriting", async () => {
   view.payer = "workspace";
   answer = () => Response.json({ error: "Changed.", changed: true }, { status: 409 });
   button("workspace")!.click();
-  await shows("Another admin changed who pays.");
+  await shows("Another admin changed who pays or a key.");
   expect(button("member")).not.toBeNull();
 });
 

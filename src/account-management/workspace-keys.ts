@@ -11,7 +11,9 @@ import {
   failedWorkspaceKeysSteps,
   resumeAccountCredentialSteps,
   setWorkspacePayerSteps,
+  lockWorkspaceKeysSteps,
   workspaceKeyAccountsSteps,
+  workspaceKeyVersionsSteps,
   workspaceKeyPassedSteps,
   workspacePayerSteps,
   type Db,
@@ -206,6 +208,11 @@ export async function workspacePayer(request: Request, principal: WorkspacePrinc
     return json({ error: "Only workspace admins can choose who pays for work." }, 403);
   if (request.method !== "PUT") return json({ error: "Method not allowed" }, 405);
   const { payer, from } = PayerChange.parse(await request.json());
+  const { workspaceId } = principal;
+  const checked =
+    payer === "workspace"
+      ? await store.run((q) => workspaceKeyVersionsSteps(q, workspaceId))
+      : null;
   if (payer === "workspace") {
     const ready = await workspaceKeys(
       new Request(request.url, { method: "POST" }),
@@ -220,10 +227,18 @@ export async function workspacePayer(request: Request, principal: WorkspacePrinc
       );
   }
   const now = host.now?.() ?? Date.now();
-  const saved = await store.transaction((q) =>
-    setWorkspacePayerSteps(q, { ...principal, payer, ...(from ? { from } : {}), now }),
-  );
+  const saved = await store.transaction(function* (q) {
+    yield* lockWorkspaceKeysSteps(q, workspaceId);
+    if (checked !== null && (yield* workspaceKeyVersionsSteps(q, workspaceId)) !== checked)
+      return false;
+    return yield* setWorkspacePayerSteps(q, {
+      ...principal,
+      payer,
+      ...(from ? { from } : {}),
+      now,
+    });
+  });
   return saved
     ? json({ payer })
-    : json({ error: "Another admin changed who pays.", changed: true }, 409);
+    : json({ error: "Another admin changed who pays or a key.", changed: true }, 409);
 }

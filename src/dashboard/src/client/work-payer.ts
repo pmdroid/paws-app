@@ -158,7 +158,7 @@ export function mountWorkPayer(root: HTMLElement, engine: string) {
       const { ok, data } = await request();
       if (ok) return load(done);
       if (data.changed)
-        return load("Another admin changed who pays. Review the latest setting first.");
+        return load("Another admin changed who pays or a key. Review the latest settings first.");
       return load(data.error ?? "Could not save. Try again.", true, editing);
     });
   root.onclick = (event) => {

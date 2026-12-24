@@ -353,3 +353,17 @@ test("a used-up key gives the notice; an outage or a rate limit does not", async
   expect((await saveKey("sk-old")).status).toBe(200);
   expect(await notices()).toEqual([]);
 });
+
+test("a refused key that then runs out of credit keeps its notice when the recheck passes", async () => {
+  clock.advance(MINUTE);
+  await failTurn("one", refused);
+  await failTurn("two", {
+    authRequired: false,
+    errorMessage: "Your credit balance is too low to access the API",
+  });
+  const usedUp = [{ title: "The workspace's Claude key has no credit left" }];
+  expect(await notices()).toMatchObject(usedUp);
+  clock.advance(11 * MINUTE);
+  await recheck();
+  expect(await notices()).toMatchObject(usedUp);
+});

@@ -48,8 +48,12 @@ test("workspace API keys use plugin checks and encrypted storage without runner 
     const member = { ...admin, role: "member" as const };
     const provider = fakeApiKeyProvider(["sk-first", "sk-next", "sk-latest"]);
     let machine = false;
+    let whileChecking: (() => Promise<unknown>) | null = null;
     const api = createAccountManagement({
-      canRunWork: async () => machine,
+      canRunWork: async () => {
+        await whileChecking?.();
+        return machine;
+      },
       store: db,
       secretsDir,
       requiredAgents: () => ["claude", "codex", "claude"],
@@ -133,6 +137,16 @@ test("workspace API keys use plugin checks and encrypted storage without runner 
       changed: true,
     });
     expect((await payer("GET")).payer).toBe("member");
+    for (const change of [() => put("codex", "sk-next"), () => send("DELETE", "codex")]) {
+      whileChecking = change;
+      expect(await payer("PUT", { payer: "workspace", from: "member" })).toMatchObject({
+        status: 409,
+        changed: true,
+      });
+      whileChecking = null;
+      expect((await payer("GET")).payer).toBe("member");
+    }
+    expect((await put("codex", "sk-first")).status).toBe(200);
     expect(await payer("PUT", { payer: "workspace", from: "member" })).toEqual({
       status: 200,
       payer: "workspace",
