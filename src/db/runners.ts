@@ -1234,7 +1234,11 @@ export function* runnerTargetForRestoreSteps(q: Q, runnerId: string) {
   const { runner, runnerHostStatus } = q.t;
   const row = yield* q.one(
     q.orm
-      .select({ ownerUserId: runner.ownerUserId, version: runnerHostStatus.runnerVersion })
+      .select({
+        workspaceId: runner.workspaceId,
+        ownerUserId: runner.ownerUserId,
+        version: runnerHostStatus.runnerVersion,
+      })
       .from(runner)
       .leftJoin(runnerHostStatus, eq(runnerHostStatus.runnerId, runner.id))
       .where(eq(runner.id, runnerId)),

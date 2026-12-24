@@ -157,10 +157,12 @@ describePglite((connect) => {
     expect(await db.run((q) => runnerHostVersionSteps(q, "box"))).toBe("1.2.3");
     expect(await db.run((q) => runnerHostVersionSteps(q, "later"))).toBeNull();
     expect(await db.run((q) => runnerTargetForRestoreSteps(q, "box"))).toEqual({
+      workspaceId: "acme",
       ownerUserId: "owner",
       version: "1.2.3",
     });
     expect(await db.run((q) => runnerTargetForRestoreSteps(q, "later"))).toEqual({
+      workspaceId: "acme",
       ownerUserId: "owner",
       version: null,
     });

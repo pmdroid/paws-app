@@ -33,7 +33,7 @@ export default {
     const db = proof.store;
     const { pair, queue, pass, workspace } = await workspaceWithRunners(db);
     const a = await pair("A", 1, [REPOSITORY]);
-    const b = await pair("B", 2, [REPOSITORY]);
+    const b = await pair("B", 1, [REPOSITORY]);
     const memory = (runnerId: string, gib: number) =>
       recordRunnerHostStatus(
         db,
@@ -90,9 +90,9 @@ export default {
       );
     const holds = async (itemId = "oom") =>
       (await listItemHolds(db)).find((hold) => hold.itemId === itemId)?.blockers;
-    const admittedToB = async (itemId: string) =>
+    const admittedTo = async (itemId: string, runnerId: string) =>
       (await schedulerRunnerSlots(db, NOW)).some(
-        (row) => row.itemId === itemId && row.runnerId === b,
+        (row) => row.itemId === itemId && row.runnerId === runnerId,
       );
     await answer("oom", oomRun, OUT_OF_MEMORY_RETRY, OUT_OF_MEMORY_REASON);
     await pass();
@@ -134,13 +134,14 @@ export default {
     const quieterRun = await endedOnA("quieter");
     await answer("quieter", quieterRun, "quieter-runner");
     await pass();
-    proof.expect("quieter-runner places on B at equal memory", await admittedToB("quieter"));
+    proof.expect("quieter-runner places on B at equal memory", await admittedTo("quieter", b));
 
-    await memory(b, 32);
+    const c = await pair("C", 1, [REPOSITORY]);
+    await memory(c, 32);
     await pass();
     proof.expect(
-      "OOM retry places on B and clears the hold",
-      (await admittedToB("oom")) && !(await holds()),
+      "OOM retry places on C, which has more memory, and clears the hold",
+      (await admittedTo("oom", c)) && !(await holds()),
     );
     const payload = Buffer.from(JSON.stringify({ issuedAt: NOW })).toString("base64url");
     await seedCommand(db, "retried", {

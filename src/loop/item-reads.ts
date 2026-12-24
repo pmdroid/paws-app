@@ -10,6 +10,7 @@ import {
   type Q,
   type Steps,
   type WorkItemRecord,
+  workAccountPolicySteps,
 } from "../db";
 import type { AgentProfiles } from "../config";
 import { IN_FLIGHT_ITEM_STATES, type RunnerSetupNeed } from "../core";
@@ -43,8 +44,12 @@ export function* missingAgentAccountSteps(
 ): Steps<MissingAgentAccount | null> {
   const owner = yield* itemOwnerScopeSteps(q, itemId);
   if (!owner) return null;
+  const { payer } = yield* workAccountPolicySteps(q, {
+    workspaceId: owner.workspaceId,
+    requesterId: owner.ownerUserId,
+  });
   const { implementer, reviewer } = profiles;
-  const signIn = yield* ownerAgentSignInSteps(q, owner, implementer.agent);
+  const signIn = yield* ownerAgentSignInSteps(q, payer, implementer.agent);
   if (!signIn.signedIn) return { reason: "no-agent-account", agent: implementer.agent };
   if (signIn.expiredLabel)
     return {
@@ -54,7 +59,7 @@ export function* missingAgentAccountSteps(
     };
   if (
     reviewer.agent !== implementer.agent &&
-    !(yield* ownerHasSignedInAgentAccountSteps(q, owner, reviewer.agent))
+    !(yield* ownerHasSignedInAgentAccountSteps(q, payer, reviewer.agent))
   )
     return { reason: "no-agent-account", agent: reviewer.agent, forReviews: true };
   return null;

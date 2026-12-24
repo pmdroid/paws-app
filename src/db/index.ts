@@ -224,6 +224,7 @@ export * from "./github-activation-reads";
 export * from "./agent-session-rows";
 export * from "./runner-control-reads";
 export * from "./runner-eligibility";
+export * from "./work-account-policy";
 export * from "./visual-review-rows";
 export * from "./github-oauth";
 export * from "./runner-health-reads";
