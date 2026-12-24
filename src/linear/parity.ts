@@ -294,23 +294,28 @@ export const LINEAR_PARITY: readonly LinearParityLine[] = [
   {
     id: "plan-sub-issues",
     feature: "Paws files a plan's steps as Linear sub-issues in order.",
-    home: "linear-extra",
-    checkedBy: ["test/linear-sub-issues.test.ts", "src/linear/sub-issues.test.ts"],
-    note: "Tests the Linear module directly; it isn't reached through the plugin.",
+    home: "plugin",
+    checkedBy: [
+      "test/follow-up-issues.test.ts",
+      "test/linear-sub-issues.test.ts",
+      "src/linear/sub-issues.test.ts",
+    ],
   },
   {
     id: "finding-issues",
     feature: "Paws files review findings as Linear issues.",
-    home: "linear-extra",
-    checkedBy: ["test/linear-finding-issues.test.ts"],
-    note: "Tests the Linear module directly; it isn't reached through the plugin.",
+    home: "plugin",
+    checkedBy: ["test/follow-up-issues.test.ts", "test/linear-finding-issues.test.ts"],
   },
   {
     id: "repository-suggestions",
     feature: "Linear's repository suggestions pick the repository when nothing else does.",
-    home: "linear-extra",
-    checkedBy: ["test/linear-repositories.test.ts", "test/linear-repository-routing.test.ts"],
-    note: "Tests the Linear module directly; it isn't reached through the plugin.",
+    home: "plugin",
+    checkedBy: [
+      "test/source-issue-rules.test.ts",
+      "test/linear-repositories.test.ts",
+      "test/linear-repository-routing.test.ts",
+    ],
   },
   {
     id: "project-overviews",

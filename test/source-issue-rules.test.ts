@@ -98,7 +98,12 @@ async function start(issue: Partial<Parameters<FakeIssueProvider["addIssue"]>[0]
 }
 
 /** Runs the item's first job up to its agent, and returns the repository it got. */
-async function chosen(itemId: string): Promise<string | null> {
+async function chosen(
+  itemId: string,
+  sourceRepositorySuggestions?: Awaited<
+    ReturnType<typeof wireSources>
+  >["sourceRepositorySuggestions"],
+): Promise<string | null> {
   const clock = new FakeClock(Date.now() + 1_000);
   const jobs = new JobLoop(store.db, clock);
   attachOrchestrator({
@@ -109,6 +114,7 @@ async function chosen(itemId: string): Promise<string | null> {
     pawsRoot: tempHome(),
     clock,
     repositories: [],
+    ...(sourceRepositorySuggestions ? { sourceRepositorySuggestions } : {}),
     launch: () => {
       throw new Error("Fixture stops before agent launch");
     },
@@ -151,6 +157,33 @@ test("another workspace's links for the same team id don't narrow the choice", a
   );
   const team = { id: "team-1", name: "Core" };
   expect(await chosen(await start({ team, labels: ["acme/one"] }))).toBe("acme/one");
+});
+
+test("the source's suggestion picks the repository when the issue names none", async () => {
+  const wired = await wireSources(store.db, {
+    issueProviders: [{ instance: "fake", definition: fakeIssueProviderDefinition, provider }],
+  });
+  stops.push(() => wired.intake.stop());
+  provider.repositorySuggestions.set("iss-1", [
+    { repository: "acme/two", confidence: 0.9 },
+    { repository: "acme/one", confidence: 0.2 },
+  ]);
+  expect(await chosen(await start({}), wired.sourceRepositorySuggestions)).toBe("acme/two");
+});
+
+test("Linear's own suggestions reach Paws through the plugin", async () => {
+  const tracker = createFakeTracker();
+  tracker.repositorySuggestions.set("issue-1", [
+    { hostname: "github.com", repositoryFullName: "acme/two", confidence: 0.8 },
+  ]);
+  const linear = createLinearIssueProvider({
+    tracker,
+    webhookSecret: async () => null,
+    connection: async () => ({ connected: true, account: null }) as never,
+  });
+  expect(await linear.suggestRepositories!("issue-1", ["acme/one", "acme/two"])).toEqual([
+    { repository: "acme/two", confidence: 0.8 },
+  ]);
 });
 
 test("two repository labels ask with just those two", async () => {

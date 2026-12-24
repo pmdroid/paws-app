@@ -1,4 +1,5 @@
-import { eq } from "drizzle-orm";
+import { and, eq, inArray, isNull, notInArray } from "drizzle-orm";
+import { TERMINAL_WORK_ITEM_STATES, type IssueRef, type SubIssueDraft } from "../core";
 import type { Db, Q, Steps } from "./db";
 import { issuesClosedSinceSteps } from "./issue-provider-events";
 import { enqueueOutboxOnceSteps } from "./outbox";
@@ -21,6 +22,15 @@ export type IssueSourceUpdate =
       number: number;
       url: string;
       state: IssuePullRequestState;
+    }
+  | {
+      kind: "follow_ups";
+      key: string;
+      from: "plan" | "finding" | "left_for_later";
+      repository: string | null;
+      drafts: readonly SubIssueDraft[];
+      /** The work item Paws keeps for each draft. */
+      itemIds: readonly string[];
     };
 
 export type IssueSourceDelivery = {
@@ -35,12 +45,17 @@ export function* sourceIssueOfItemSteps(q: Q, itemId: string) {
   const { workItem } = q.t;
   const item = yield* q.one(
     q.orm
-      .select({ instance: workItem.issueInstance, externalId: workItem.issueExternalId })
+      .select({
+        provider: workItem.issueProvider,
+        instance: workItem.issueInstance,
+        externalId: workItem.issueExternalId,
+      })
       .from(workItem)
       .where(eq(workItem.id, itemId)),
   );
-  if (!item || item.instance === null || item.externalId === null) return null;
-  return { instance: item.instance, externalId: item.externalId };
+  if (!item || item.provider === null || item.instance === null || item.externalId === null)
+    return null;
+  return { provider: item.provider, instance: item.instance, externalId: item.externalId };
 }
 
 /**
@@ -86,6 +101,81 @@ function* enqueueSteps(
       now,
     });
   }
+}
+
+/** Queues follow-up work to be filed as issues beside the one it came from. */
+export function* enqueueFollowUpIssuesSteps(
+  q: Q,
+  itemId: string,
+  followUps: Omit<Extract<IssueSourceUpdate, { kind: "follow_ups" }>, "kind">,
+  now: number,
+): Steps<void> {
+  yield* enqueueSteps(q, itemId, now, [
+    { key: `follow-ups:${followUps.key}`, update: { kind: "follow_ups", ...followUps } },
+  ]);
+}
+
+/** The follow-ups that still wait for a person and have no issue yet. */
+export function* unfiledFollowUpsSteps(q: Q, itemIds: readonly string[]): Steps<string[]> {
+  const { workItem } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .select({ id: workItem.id })
+      .from(workItem)
+      .where(
+        and(
+          inArray(workItem.id, [...itemIds]),
+          eq(workItem.state, "proposed"),
+          isNull(workItem.issueExternalId),
+        ),
+      ),
+  );
+  return rows.map((row) => row.id);
+}
+
+/** Ties a waiting follow-up to the issue its source filed for it. False when it already moved on. */
+export function* linkFollowUpIssueSteps(
+  q: Q,
+  itemId: string,
+  instance: string,
+  issue: IssueRef,
+): Steps<boolean> {
+  const { workItem } = q.t;
+  // Someone may delegate the new issue before Paws ties it to the work it was filed for.
+  const taken = yield* q.one(
+    q.orm
+      .select({ id: workItem.id })
+      .from(workItem)
+      .where(
+        and(
+          eq(workItem.issueProvider, issue.provider),
+          eq(workItem.issueExternalId, issue.externalId),
+          notInArray(workItem.state, [...TERMINAL_WORK_ITEM_STATES]),
+        ),
+      )
+      .limit(1),
+  );
+  if (taken) return false;
+  const row = yield* q.one(
+    q.orm
+      .update(workItem)
+      .set({
+        issueInstance: instance,
+        issueProvider: issue.provider,
+        issueExternalId: issue.externalId,
+        issueKey: issue.key,
+        issueUrl: issue.url ?? null,
+      })
+      .where(
+        and(
+          eq(workItem.id, itemId),
+          eq(workItem.state, "proposed"),
+          isNull(workItem.issueExternalId),
+        ),
+      )
+      .returning({ id: workItem.id }),
+  );
+  return row !== undefined;
 }
 
 type IssueStateChange = {

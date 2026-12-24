@@ -3,7 +3,12 @@ import { TERMINAL_WORK_ITEM_STATES, type WorkBrief } from "../core";
 import type { Q, Steps } from "./db";
 import type { ProposedWorkScope } from "./work-start";
 
-export type SourceIssueWork = { itemId: string; workspaceId: string; brief: WorkBrief | null };
+export type SourceIssueWork = {
+  itemId: string;
+  workspaceId: string;
+  state: string;
+  brief: WorkBrief | null;
+};
 
 /** The open work a source install started from one of its issues, locked against other writers. */
 export function* openSourceIssueWorkSteps(
@@ -13,7 +18,12 @@ export function* openSourceIssueWorkSteps(
   const { workItem, workStart } = q.t;
   const rows = yield* q.all(
     q.orm
-      .select({ itemId: workItem.id, workspaceId: workStart.workspaceId, brief: workItem.brief })
+      .select({
+        itemId: workItem.id,
+        workspaceId: workStart.workspaceId,
+        state: workItem.state,
+        brief: workItem.brief,
+      })
       .from(workItem)
       .innerJoin(workStart, eq(workStart.itemId, workItem.id))
       .where(
