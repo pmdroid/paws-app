@@ -693,7 +693,7 @@ describe("Linear source in the source host", () => {
   });
 
   /** The real wiring over an empty Linear, with the workspace on the plugin path. */
-  async function wireLinear(db: Db, linear: FakeLinear) {
+  async function wireLinear(db: Db, linear: FakeLinear, email = "ada@example.com") {
     await seed(
       db,
       (q) =>
@@ -703,7 +703,7 @@ describe("Linear source in the source host", () => {
       (q) =>
         q.orm
           .insert(q.t.workspaceUser)
-          .values({ id: "ada", linearUserId: "linear-ada", name: "Ada", email: "ada@example.com" }),
+          .values({ id: "ada", linearUserId: "linear-ada", name: "Ada", email }),
       (q) =>
         q.orm.insert(q.t.workspaceMember).values({
           workspaceId: "workspace",
@@ -737,25 +737,21 @@ describe("Linear source in the source host", () => {
     await wiring.host.saveSettings("workspace", "linear", { clientId, clientSecret });
     const connect = () =>
       wiring.host.connect("workspace", "linear", { userId: "ada", callbackUrl: CALLBACK });
-    return { ...wiring, connect };
-  }
-
-  test("a new workspace signs in to Linear and starts work from a delegated issue", async () => {
-    const store = await tempStore();
-    const linear = fakeLinear();
-    const { host, intake, linearPath, connect } = await wireLinear(store.db, linear);
-    try {
+    /** Connects through a Linear sign-in. */
+    const signInToLinear = async () => {
       const signIn = await connect();
       if (!signIn.ok || signIn.kind !== "redirect") throw new Error("Expected a Linear sign-in.");
       const state = new URL(signIn.url).searchParams.get("state")!;
       expect(
-        await host.callback("linear", {
+        await wiring.host.callback("linear", {
           query: { state, code: "code" },
           callbackUrl: CALLBACK,
           userId: "ada",
         }),
       ).toMatchObject({ ok: true });
-
+    };
+    /** Ada delegates the issue in Linear. Returns the work Paws has then. */
+    const delegate = async (number: number) => {
       const at = new Date().toISOString();
       const { headers, body } = delivery(
         {
@@ -765,15 +761,15 @@ describe("Linear source in the source host", () => {
           createdAt: at,
           webhookTimestamp: Date.now(),
           agentSession: {
-            id: "session-1",
-            issue: { id: "issue-1", identifier: "ENG-1" },
+            id: `session-${number}`,
+            issue: { id: `issue-${number}`, identifier: `ENG-${number}` },
             creatorId: "linear-ada",
             createdAt: at,
           },
         },
-        "delivery-1",
+        `delivery-${number}`,
       );
-      const response = await linearPath!.route(
+      const response = await wiring.linearPath!.route(
         new Request("https://paws.example/webhooks/linear", {
           method: "POST",
           headers,
@@ -782,15 +778,47 @@ describe("Linear source in the source host", () => {
         async () => new Response("old path", { status: 500 }),
       );
       expect(response.status).toBe(200);
-      await intake.drain();
-      const items = await store.db.run((q) =>
+      await wiring.intake.drain();
+      return db.run((q) =>
         q.all(
           q.orm
             .select({ key: q.t.workItem.issueKey, owner: q.t.workItem.ownerUserId })
             .from(q.t.workItem),
         ),
       );
-      expect(items).toEqual([{ key: "ENG-1", owner: "ada" }]);
+    };
+    return { ...wiring, connect, signInToLinear, delegate };
+  }
+
+  test("a new workspace signs in to Linear and starts work from a delegated issue", async () => {
+    const store = await tempStore();
+    const { host, intake, signInToLinear, delegate } = await wireLinear(store.db, fakeLinear());
+    try {
+      await signInToLinear();
+      expect(await delegate(1)).toEqual([{ key: "ENG-1", owner: "ada" }]);
+    } finally {
+      await host.stop();
+      await intake.stop();
+      await store.close();
+    }
+  });
+
+  test("a Linear sign-in lets a member with another email delegate work", async () => {
+    const store = await tempStore();
+    const wired = await wireLinear(store.db, fakeLinear(), "ada@home.example");
+    const { host, intake, linearSource, signInToLinear, delegate } = wired;
+    const signIn = {
+      workspaceId: "workspace",
+      userId: "ada",
+      linearUserId: "linear-ada",
+      organizationId: "org",
+    };
+    try {
+      expect(await linearSource!.signedIn(signIn)).toBe(false);
+      await signInToLinear();
+      expect(await delegate(1)).toEqual([]);
+      await Promise.all([linearSource!.signedIn(signIn), linearSource!.signedIn(signIn)]);
+      expect(await delegate(2)).toEqual([{ key: "ENG-1", owner: "ada" }]);
     } finally {
       await host.stop();
       await intake.stop();

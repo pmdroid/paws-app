@@ -151,7 +151,10 @@ export function installIdentities(
           now: now(),
         }),
       );
-      if (!linked) throw new Error("Only an active member of the workspace can be linked.");
+      if (!linked)
+        throw new Error(
+          "Only an active member can be linked, and not to an account that another member has.",
+        );
     },
     async unlink(externalAccountId) {
       await db.run((q) => unlinkIdentitySteps(q, install.id, externalAccountId));

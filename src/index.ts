@@ -324,7 +324,7 @@ import {
   parsePolledUndelegation,
   parseLinearUserChange,
   cacheLinearMemberships,
-  isLinearSource,
+  type LinearSource,
   sessionCreatedKey,
   type AcceptedLinearEvent,
   type TrackerAdapter,
@@ -1342,6 +1342,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     if (connectionChangeResetsAccess(changed)) await invalidateAuthorization();
   };
   let workspace: ReturnType<typeof startWorkspaceAccess> | undefined;
+  let linearSourcePlugin: LinearSource | null = null;
   let assignments: ReturnType<typeof createWorkspaceAssignments> | undefined;
   let members: ReturnType<typeof cacheLinearMemberships> | null = null;
   let memberSync: ReturnType<typeof createWorkspaceMemberSync> | undefined;
@@ -1680,7 +1681,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         memberships: linear.memberships,
         verifyTeam: (id, signal) => linear.access!.team(id, { signal }),
         readTeams: (signal) => linear.access!.teams!({ signal }),
-        ...linearSignInLink(options?.issueSources),
+        onLinearSignIn: async (signIn) => linearSourcePlugin?.signedIn(signIn),
         retryable: (error) => needsReconnect(error) || linearReconnect || isTransient(error),
         refreshIntervalMs: null,
         onError: () => console.error("Paws workspace access refresh failed."),
@@ -2328,6 +2329,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     issueSources,
     linearPath,
     deliverIssueUpdate,
+    linearSource,
   } = await createSourceWiring({
     store,
     paths,
@@ -2348,6 +2350,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     linearWebhooks: linearWebhookDeps !== undefined,
     linearClient,
   });
+  linearSourcePlugin = linearSource;
   let server: TlsServer;
   try {
     server = startServer({
@@ -4422,10 +4425,4 @@ function acceptedIssueChange(event: AcceptedLinearEvent): {
       : {}),
     actorId,
   };
-}
-
-/** Links a Linear sign-in to its member through the Linear source plugin, when one is given. */
-function linearSignInLink(sources: readonly IssueSource[] | undefined) {
-  const linearSource = sources?.find(isLinearSource);
-  return linearSource ? { onLinearSignIn: linearSource.signedIn } : {};
 }

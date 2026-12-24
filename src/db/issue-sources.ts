@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, isNull, lte, sql } from "drizzle-orm";
+import { and, asc, eq, gt, isNull, lte, notExists, or, sql } from "drizzle-orm";
 import { ulid } from "../core";
 import type { Q, Steps } from "./db";
 import type { issueSourceInstall } from "./schema-pg";
@@ -455,7 +455,7 @@ export function* linkedIdentityMemberSteps(
 
 /**
  * Link a source account to a member of the install's workspace. Returns false when that person
- * isn't an active member of it. A second link of the same account replaces the first.
+ * isn't an active member of it, or when another active member has the account.
  */
 export function* linkIdentitySteps(
   q: Q,
@@ -483,7 +483,7 @@ export function* linkIdentitySteps(
       ),
   );
   if (member === undefined) return false;
-  yield* q.exec(
+  const linked = yield* q.all(
     q.orm
       .insert(linkedIdentity)
       .values({
@@ -497,9 +497,26 @@ export function* linkIdentitySteps(
       .onConflictDoUpdate({
         target: [linkedIdentity.installId, linkedIdentity.externalId],
         set: { userId: input.userId, linkedBy: input.linkedBy, linkedAt: input.now },
-      }),
+        setWhere: or(
+          eq(linkedIdentity.userId, input.userId),
+          notExists(
+            q.orm
+              .select({ userId: workspaceMember.userId })
+              .from(workspaceMember)
+              .where(
+                and(
+                  eq(workspaceMember.workspaceId, linkedIdentity.workspaceId),
+                  eq(workspaceMember.userId, linkedIdentity.userId),
+                  eq(workspaceMember.active, 1),
+                  isNull(workspaceMember.revokedAt),
+                ),
+              ),
+          ),
+        ),
+      })
+      .returning({ userId: linkedIdentity.userId }),
   );
-  return true;
+  return linked.length > 0;
 }
 
 export function* unlinkIdentitySteps(q: Q, installId: string, externalId: string): Steps<void> {

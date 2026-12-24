@@ -20,6 +20,7 @@ import {
   createLinearPathRouter,
   createLinearSource,
   gateLinearSource,
+  isLinearSource,
   isLinearSourceInstance,
   readStoredToken,
   type LinearAuth,
@@ -238,5 +239,7 @@ export async function createSourceWiring(options: SourceWiringOptions) {
     issueSources,
     linearPath,
     deliverIssueUpdate,
+    /** The Linear source in use. A Linear sign-in links its account through it. */
+    linearSource: allIssueSources.find(isLinearSource) ?? null,
   };
 }
