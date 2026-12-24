@@ -5,9 +5,17 @@ import { sql, type SQL } from "drizzle-orm";
 import { runAgent, type RunAgentOptions, type RunAgentResult } from "../src/acp";
 import { createCloseoutSession, workspacePolicyFiles } from "../src/closeout-spec";
 import { systemClock } from "../src/core";
-import { JobLoop, listJobs, listWorkItems, OutboxDispatcher } from "../src/db";
+import {
+  setIssueVmRunnerSteps,
+  latestItemIssueVmSteps,
+  JobLoop,
+  listJobs,
+  listWorkItems,
+  OutboxDispatcher,
+} from "../src/db";
 import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
 import { attachOrchestrator } from "../src/loop";
+import { recordIssueVmSteps, markIssueVmAwakeSteps } from "../src/issue-vm";
 import { questionEffects } from "../src/loop/question-effects";
 import { answerSteps } from "../src/questions";
 import * as h from "./e2e-harness";
@@ -38,7 +46,7 @@ async function checksRun(input: RunAgentOptions): Promise<RunAgentResult> {
 setDefaultTimeout(120_000);
 
 for (const load1 of [32.5, 3])
-  test(`a check that times out at load ${load1} on 16 CPUs ${load1 > 16 ? "offers" : "doesn't offer"} Retry on another runner`, async () => {
+  test(`a check that times out at load ${load1} on 16 CPUs ${load1 > 16 ? "offers" : "doesn't offer"} Retry in a new VM`, async () => {
     const layout = await h.repoLayout("paws-overloaded-timeout-");
     const seed = path.join(layout.root, "slow-seed");
     const git = (...args: string[]) => Bun.spawnSync(["git", "-C", seed, ...args]);
@@ -58,7 +66,21 @@ for (const load1 of [32.5, 3])
       async (input) => {
         const checks = input.role === "implementer" && input.checkpoint === false;
         if (input.prepareOnly || !checks) return runAgent(input);
-        const runId = (await listWorkItems(db))[0]!.currentRunId!;
+        const item = (await listWorkItems(db))[0]!;
+        const runId = item.currentRunId!;
+        await db.transaction(function* (q) {
+          const now = Date.now();
+          const id = yield* recordIssueVmSteps(q, {
+            itemId: item.id,
+            provider: "boat",
+            workspaceId: "w",
+            memberUserId: "o",
+            spec: { vcpus: 16, memoryGb: 32, diskGb: null, packages: [] },
+            now,
+          });
+          yield* setIssueVmRunnerSteps(q, { id, runnerId: "box" });
+          yield* markIssueVmAwakeSteps(q, { id, now });
+        });
         await execute(sql`INSERT INTO runner_work(run_id,runner_id,workspace_id,generation,
           runner_fence,command_id,lease_until,ended_at) VALUES(${runId},'box','w',1,0,${runId},0,1)
           ON CONFLICT DO NOTHING`);
@@ -102,11 +124,11 @@ for (const load1 of [32.5, 3])
         return;
       }
       expect(await state()).toBe("awaiting_input");
-      expect([tracker.questions[0]!.body.split("\n")[0], tracker.questions[0]!.options]).toEqual([
-        "Closeout timed out running slow on box: its load (32.5) was above its 16 CPUs. Retry here, retry on another runner, or stop?",
-        ["Retry here", "Retry on another runner", "Stop"],
-      ]);
-      const reply = { sessionId: "ses_1", deliveryId: "r", body: "Retry on another runner" };
+      expect(tracker.questions[0]!.body).toStartWith(
+        "Closeout timed out running slow on box: its load (32.5) was above its 16 CPUs. Retry here, retry in a new VM, or stop? This VM used 16 vCPU and 32 GB of memory.",
+      );
+      expect(tracker.questions[0]!.options).toEqual(["Retry here", "Retry in a new VM", "Stop"]);
+      const reply = { sessionId: "ses_1", deliveryId: "r", body: "Retry in a new VM" };
       await db.transaction((q) =>
         answerSteps(
           q,
@@ -114,6 +136,8 @@ for (const load1 of [32.5, 3])
           questionEffects(db, { now: Date.now() }),
         ),
       );
+      const item = (await listWorkItems(db))[0]!;
+      expect((await db.run((q) => latestItemIssueVmSteps(q, item.id)))?.state).toBe("deleting");
       expect([await resumed("answer"), await state()]).toEqual([true, "queued"]);
     } finally {
       await orchestrator.shutdown().catch(() => undefined);

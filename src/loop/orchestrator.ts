@@ -1,3 +1,4 @@
+import { vmRetryQuestionSteps } from "./vm-retry";
 import {
   activitySession,
   allItemsSteps,
@@ -462,10 +463,7 @@ import {
   RemoteRunTimedOut,
   OUT_OF_MEMORY_MOVE_BODY,
   OUT_OF_MEMORY_REASON,
-  OUT_OF_MEMORY_RETRY,
   OUT_OF_MEMORY_RETRY_BODY,
-  OUT_OF_MEMORY_STOP,
-  RUNNER_MOVE,
   RUNNER_OVERLOADED_REASON,
   MAX_STARTUP_RETRIES,
   MAX_TRANSIENT_RETRIES,
@@ -634,7 +632,6 @@ import {
   recordReviewFindingsSteps,
   rewritePendingLinearTurnSteps,
   runnerHoldsRunWorkSteps,
-  largerRunnerIdsSteps,
   runPlacementCommandSteps,
   runnerLoadSteps,
   savePullRequestTextSteps,
@@ -5898,13 +5895,8 @@ export class Orchestrator {
       if (
         executed.run.failureReason === OUT_OF_MEMORY_REASON &&
         finished.state === "running" &&
-        ((await this.retryOutOfMemory(finished, run.id, profiles.implementer)) ||
-          (await this.askOutOfMemory(
-            finished,
-            run.id,
-            executed.run.errorMessage,
-            profiles.implementer,
-          )))
+        ((await this.retryOutOfMemory(finished, run.id)) ||
+          (await this.askOutOfMemory(finished, run.id, executed.run.errorMessage)))
       )
         return;
       if (executed.run.stopReason === "error" && isAgentServiceError(executed.run.errorMessage))
@@ -8122,32 +8114,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     return true;
   }
 
-  private *largerRunnerSteps(
-    q: Q,
-    itemId: string,
-    runId: string,
-    profile: { agent: string; model?: string | null },
-    now: number,
-  ): Steps<{ runnerId: string | undefined; larger: boolean }> {
-    const { itemRunners } = this.options;
-    const runnerId = (yield* runPlacementCommandSteps(q, runId))?.runnerId;
-    const bigger = runnerId === undefined ? null : yield* largerRunnerIdsSteps(q, runnerId);
-    const verdicts =
-      bigger && bigger.length > 0 && itemRunners
-        ? runnerVerdictsOnly(yield* itemRunners(q, itemId, profile, now))
-        : null;
-    const larger =
-      verdicts?.runners.some(
-        (runner) => bigger!.includes(runner.id) && runner.rejection === null,
-      ) ?? false;
-    return { runnerId, larger };
-  }
-
-  private async retryOutOfMemory(
-    item: WorkItemRecord,
-    runId: string,
-    profile: { agent: string; model?: string | null },
-  ): Promise<boolean> {
+  private async retryOutOfMemory(item: WorkItemRecord, runId: string): Promise<boolean> {
     const digests = [OUT_OF_MEMORY_MOVE_BODY, OUT_OF_MEMORY_RETRY_BODY].map((body) =>
       createHash("sha256").update(body).digest("hex"),
     );
@@ -8155,14 +8122,12 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     if (history.some((row) => row.event === "restart" && digests.includes(row.payloadDigest ?? "")))
       return false;
     const now = this.now();
-    const { runnerId, larger } = await this.store.transaction((q) =>
-      this.largerRunnerSteps(q, item.id, runId, profile, now),
-    );
-    const body = larger ? OUT_OF_MEMORY_MOVE_BODY : OUT_OF_MEMORY_RETRY_BODY;
+    const runnerId = (await this.store.run((q) => runPlacementCommandSteps(q, runId)))?.runnerId;
+    const body = OUT_OF_MEMORY_RETRY_BODY;
     if ((await restart(this.store, item, { reason: "follow_up", body, now })) === null)
       return false;
     (this.options.journal ?? journal)(
-      `oom auto-retry item=${item.id} run=${runId} runner=${runnerId ?? "unknown"} move=${larger}`,
+      `oom auto-retry item=${item.id} run=${runId} runner=${runnerId ?? "unknown"} move=false`,
     );
     return true;
   }
@@ -8171,25 +8136,21 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     item: WorkItemRecord,
     runId: string,
     message: string | undefined,
-    profile: { agent: string; model?: string | null },
   ): Promise<boolean> {
     const sessionId = this.questionSession(item);
     if (sessionId === null) return false;
     const now = this.now();
     const cause = (message ?? "The runner ran out of memory.").split("\n\n")[0]!.trim();
-    const largerRunnerSteps = (q: Q) => this.largerRunnerSteps(q, item.id, runId, profile, now);
     await this.store.transaction(function* (q) {
-      const { larger } = yield* largerRunnerSteps(q);
+      const retry = yield* vmRetryQuestionSteps(q, item.id);
       const version = (yield* getWorkItemSteps(q, item.id))?.version;
       return yield* askSteps(
         q,
         { itemId: item.id, runId, sessionId, version },
         "runner-wait",
-        `${cause} Retry here${larger ? ", retry on another runner with more memory" : ""}, or stop?`,
+        `${cause} ${retry.body}`,
         {
-          options: larger
-            ? [OUT_OF_MEMORY_RETRY, RUNNER_MOVE, OUT_OF_MEMORY_STOP]
-            : [OUT_OF_MEMORY_RETRY, OUT_OF_MEMORY_STOP],
+          options: retry.options,
           reason: OUT_OF_MEMORY_REASON,
           now,
         },
@@ -8214,14 +8175,15 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       const runnerId = (yield* runPlacementCommandSteps(q, runId))?.runnerId;
       const load = runnerId === undefined ? null : yield* runnerLoadSteps(q, runnerId);
       if (load === null || load.load1 <= load.cpuCount) return false;
+      const retry = yield* vmRetryQuestionSteps(q, item.id);
       const version = (yield* getWorkItemSteps(q, item.id))?.version;
       yield* askSteps(
         q,
         { itemId: item.id, runId, sessionId, version },
         "runner-wait",
-        `Closeout timed out running ${timedOut.join(", ")} on ${load.name}: its load (${load.load1.toFixed(1)}) was above its ${load.cpuCount} CPUs. Retry here, retry on another runner, or stop?`,
+        `Closeout timed out running ${timedOut.join(", ")} on ${load.name}: its load (${load.load1.toFixed(1)}) was above its ${load.cpuCount} CPUs. ${retry.body}`,
         {
-          options: [OUT_OF_MEMORY_RETRY, RUNNER_MOVE, OUT_OF_MEMORY_STOP],
+          options: retry.options,
           reason: RUNNER_OVERLOADED_REASON,
           now,
         },

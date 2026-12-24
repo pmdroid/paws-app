@@ -503,9 +503,7 @@ export function* itemRunnerVerdictsOutcomeSteps(
   const { repository, precomputed } = found;
   let order: string[];
   const placement = yield* itemWorkPlacementSteps(q, input.itemId, input.agent);
-  const runners = found.runners.filter(
-    ({ id }) => id !== placement.handedOverFrom && !placement.excludeRunnerIds?.includes(id),
-  );
+  const runners = found.runners.filter(({ id }) => id !== placement.handedOverFrom);
   let sessionWaitRunnerId: string | undefined;
   const reasons = new Map<string, { detail: string; code: PlacementRefusalCode }>();
   try {
@@ -553,12 +551,5 @@ export function* itemRunnerVerdictsOutcomeSteps(
     model: input.model ?? null,
     runners,
     ...(sessionWaitRunnerId ? { sessionWaitRunnerId } : {}),
-    ...(placement.needsMoreMemory && placement.handedOverFrom && !runners.length
-      ? {
-          waitingForMoreMemory: `waiting for a runner with more memory than ${
-            (yield* getRunnerSteps(q, placement.handedOverFrom))?.name ?? placement.handedOverFrom
-          }`,
-        }
-      : {}),
   };
 }

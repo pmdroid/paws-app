@@ -239,7 +239,7 @@ export {
   OUT_OF_MEMORY_RETRY,
   OUT_OF_MEMORY_RETRY_BODY,
   OUT_OF_MEMORY_STOP,
-  RUNNER_MOVE,
+  RETRY_NEW_VM,
   RUNNER_OVERLOADED_REASON,
 } from "./out-of-memory";
 export {
