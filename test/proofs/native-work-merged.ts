@@ -14,6 +14,7 @@ import type { Proof } from "./harness";
 
 const checks: { phase: "publish" | "merge"; ready: boolean }[] = [];
 export default {
+  forbidLinear: true,
   covers: [
     "test/proofs/harness.ts",
     "src/work-start/**",
