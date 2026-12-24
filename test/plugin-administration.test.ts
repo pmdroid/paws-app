@@ -2,16 +2,33 @@ import { expect, test } from "bun:test";
 import { pluginFixture } from "./plugin-admin-fixture";
 
 const id = "vm-provider:fake";
-test("plugin administration requires the experimental switch", async () => {
+test("with the experimental switch off, only an admin's GitHub Issues choice is available", async () => {
   const site = await pluginFixture(false);
+  const request = (method: string, body?: unknown, member = false) =>
+    fetch(site.origin + "/api/settings/plugins", {
+      method,
+      headers: {
+        cookie: member ? site.cookie : site.adminCookie,
+        origin: site.origin,
+        "x-paws-csrf": member ? site.csrfToken : site.adminCsrfToken,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify(body),
+    });
+  const change = { repository: "acme/web", githubIssues: true };
   try {
-    expect(
-      (
-        await fetch(site.origin + "/api/settings/plugins", {
-          headers: { cookie: site.adminCookie },
-        })
-      ).status,
-    ).toBe(404);
+    expect((await request("GET", undefined, true)).status).toBe(404);
+    expect((await request("POST", change, true)).status).toBe(403);
+    expect((await request("POST", change)).status).toBe(200);
+    expect(await (await request("GET")).json()).toEqual({
+      admin: true,
+      repositories: ["acme/web"],
+      entries: [],
+      githubIssues: ["acme/web"],
+    });
+    expect((await request("PUT", { expectedRevision: 0, values: {} })).status).toBe(404);
+    const binding = { id, slot: "access", version: 0, secret: "private-marker" };
+    expect((await request("POST", binding)).status).toBe(404);
   } finally {
     await site.close();
   }

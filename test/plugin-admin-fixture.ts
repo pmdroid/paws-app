@@ -32,6 +32,7 @@ export async function pluginFixture(enabled = true) {
     agentSettings: true,
     initialSettings: "[experimental]\nplugin_system = " + enabled + "\n",
     plugins: (db, home) => ({
+      loaded: enabled,
       installations,
       githubIssues: {
         async enabled() {

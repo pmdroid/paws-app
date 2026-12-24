@@ -1,10 +1,5 @@
 import { z } from "zod";
-import {
-  envSetting,
-  experimentalSettings,
-  loadGitHubAppCredentials,
-  type EnvSource,
-} from "../config";
+import { envSetting, loadGitHubAppCredentials, type EnvSource } from "../config";
 import {
   githubConnectionSteps,
   listWorkspaceIds,
@@ -54,7 +49,6 @@ export function githubIssueCredentials(
 ): Resolve {
   const client = createFetchGitHubClient();
   return async (workspaceId, repository) => {
-    if (!experimentalSettings(home).pluginSystem) return null;
     const connected = await store.run((q) => githubConnectionSteps(q, workspaceId));
     if (
       !connected?.secret_id ||

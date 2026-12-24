@@ -27,6 +27,8 @@ export const PLUGINS_SETTINGS_PATH = "/api/settings/plugins";
 type Health = { state: VmProviderCheckState; facts: readonly { name: string; text: string }[] };
 type Values = Record<string, unknown>;
 export type PluginAdministration = {
+  /* Why: Turning the plugin system on takes a restart, so the saved switch can be ahead of what this process loaded. */
+  loaded: boolean;
   githubIssues?: {
     enabled(workspaceId: string): Promise<string[]>;
     toggle(workspaceId: string, repository: string, enabled: boolean): Promise<boolean>;
@@ -77,8 +79,9 @@ function bindingName(workspace: string, id: string, slot: string, kind: string) 
 
 export async function handlePluginSettings(request: Request, options: RequestOptions) {
   const { store, home, principal, plugins } = options;
-  if (!plugins || !experimentalSettings(home).pluginSystem)
-    return json({ error: "Plugins unavailable." }, 404);
+  const unavailable = () => json({ error: "Plugins unavailable." }, 404);
+  const enabled = plugins?.loaded === true && experimentalSettings(home).pluginSystem;
+  if (!plugins || (!enabled && !plugins.githubIssues)) return unavailable();
   const { workspaceId, userId } = principal;
   const denied = () => json({ error: "Workspace access denied." }, 403);
   if (!localRequest(request, options.trustedOrigin)) return denied();
@@ -107,9 +110,17 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
   const stale = () => json({ error: "Settings changed. Reload before saving again." }, 409);
   try {
     if (request.method === "GET") {
+      if (!enabled && !admin) return unavailable();
       const repositories = options.readRepositoryConfig
         ? await store.run((q) => memberRepositoriesSteps(q, workspaceId, userId))
         : [];
+      if (!enabled)
+        return json({
+          admin,
+          repositories,
+          entries: [],
+          githubIssues: await plugins.githubIssues!.enabled(workspaceId),
+        });
       const repo = new URL(request.url).searchParams.get("repository");
       if (repo && !repositories.includes(repo)) return denied();
       const file = repo ? await options.readRepositoryConfig?.(repo) : undefined;
@@ -176,6 +187,7 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
         return json({ saved: true });
       }
     }
+    if (!enabled) return unavailable();
     if (request.method === "PUT") {
       const parsed = save.safeParse(body);
       if (!parsed.success) return invalid();
