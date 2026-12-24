@@ -175,3 +175,41 @@ test("production explicit session intake stays pending when follow-up fails and 
   expect(attempts).toEqual(["failed", "recovered"]);
   await close();
 });
+
+test("the plugin rejects another app, organization, issue or thread before linking or dispatch", async () => {
+  for (const returned of [
+    { ...session(), appUser: { ...session().appUser, id: "other" } },
+    { ...session(), appUser: { id: "app", organization: { id: "other" } } },
+    { ...session(), issue: { id: "other", identifier: "ENG-2" } },
+    { ...session(), sourceComment: null },
+  ]) {
+    let queries = 0;
+    let received = false;
+    const start = createSessionStarter({
+      appUserId: "app",
+      organizationId: "org",
+      client: {
+        async query(query) {
+          queries++;
+          const operation = query.includes("agentSessionCreateOnComment")
+            ? "agentSessionCreateOnComment"
+            : "agentSessionCreateOnIssue";
+          return { [operation]: { success: true, agentSession: returned } };
+        },
+      },
+      async receive() {
+        received = true;
+      },
+    });
+    await expect(
+      start(
+        returned.sourceComment === null
+          ? { kind: "comment", id: commentId }
+          : { kind: "issue", id: "ENG-1" },
+        "http://localhost/dashboard/",
+      ),
+    ).rejects.toThrow();
+    expect(queries).toBe(1);
+    expect(received).toBe(false);
+  }
+});

@@ -3,6 +3,7 @@ import type { ConnectionChangedEvent, IssueClosedEvent } from "../core";
 import { openSecret, sealSecret } from "../credentials";
 import {
   claimLinearDeliverySteps,
+  commitIssueProviderEventsSteps,
   copyLinearStateToPluginSteps,
   issueSourceInstallSteps,
   issueSourceInstallsSteps,
@@ -14,6 +15,7 @@ import {
   recordLinearWatchSteps,
   workspaceForOrganizationSteps,
   type Db,
+  type Q,
 } from "../db";
 import {
   authorizeWorkspaceMemberByEmail,
@@ -25,6 +27,9 @@ import { createIssueSources, type IssueSourceSecrets } from "../issue-sources";
 import type { RunnerReleases, RunningDeploy } from "../intake";
 import {
   createLinearAuth,
+  sessionCreatedKey,
+  type LinearSessionTarget,
+  type StartedLinearSession,
   createLinearPathRouter,
   recordEndedLinearSends,
   createLinearSource,
@@ -44,6 +49,12 @@ import { issueUpdateDeliverer } from "./issue-updates";
 import { projectOverviewReader } from "./project-overview";
 import { repositoryHintsReader, repositorySuggestionReader } from "./repository-suggestions";
 import { refreshWorkFromIssue, startWorkFromIssue } from "../work-start";
+
+type SessionStarter = (
+  target: LinearSessionTarget,
+  url: string,
+  signal?: AbortSignal,
+) => Promise<StartedLinearSession>;
 
 export type SourceWiringOptions = {
   store: Db;
@@ -239,6 +250,82 @@ export async function createSourceWiring(options: SourceWiringOptions) {
     if (install === null || !(await install.connection()).connected) return null;
     return install.instance;
   };
+  async function linearSessionStarterFor(
+    workspaceId: string,
+    builtin?: SessionStarter,
+  ): Promise<SessionStarter | undefined> {
+    if (!linearSource || !(await onLinearPluginPath(workspaceId))) return builtin;
+    const install = linearSource.install(workspaceId);
+    if (
+      !install ||
+      !issueIntake ||
+      !(await issueIntake.provider(install.instance)?.connection())?.connected
+    )
+      return undefined;
+    const initial = await store.run((q) => issueSourceInstallSteps(q, workspaceId, "linear"));
+    if (!initial?.account || initial.state !== "connected" || initial.revokedAt !== null)
+      return undefined;
+    const organizationId = initial.account.id;
+    const assertCurrent = function* (q: Q, lock: boolean) {
+      const active = yield* issueSourceInstallSteps(q, workspaceId, "linear", lock);
+      if (
+        !active ||
+        active.id !== initial.id ||
+        active.state !== "connected" ||
+        active.revokedAt !== null ||
+        active.connectedAt !== initial.connectedAt ||
+        active.account?.id !== organizationId ||
+        (yield* effectiveLinearPluginPathSteps(q, workspaceId)).mode !== "plugin"
+      )
+        throw new Error("The Linear installation changed.");
+    };
+    return async (target, url, signal) => {
+      const result = await install.startSession(
+        target,
+        url,
+        signal,
+        async (id) => {
+          if (id !== organizationId || linearSource.install(workspaceId) !== install)
+            throw new Error("The Linear installation changed.");
+          await store.run((q) => assertCurrent(q, false));
+        },
+        async (session) => {
+          const eventId = sessionCreatedKey(session.sessionId);
+          const at = (now ?? Date.now)();
+          return store.transaction(function* (q) {
+            yield* assertCurrent(q, true);
+            const path = yield* claimLinearDeliverySteps(q, {
+              dedupeKey: eventId,
+              sessionId: session.sessionId,
+              sessionStartKey: eventId,
+              workspaceId,
+              path: "plugin",
+              now: at,
+            });
+            if (path !== "plugin") return false;
+            yield* commitIssueProviderEventsSteps(
+              q,
+              [
+                {
+                  instance: install.instance,
+                  eventId,
+                  event: "start_requested",
+                  externalId: session.issueId,
+                  key: session.key,
+                  actorId: session.actorId,
+                  occurredAtMs: session.createdAtMs,
+                },
+              ],
+              { source: "poll", deliveryId: null, now: at },
+            );
+            return true;
+          });
+        },
+      );
+      void issueIntake.drain();
+      return result;
+    };
+  }
   const linearPath = options.linearWebhooks
     ? createLinearPathRouter({
         pluginOnly: options.githubSignIn,
@@ -295,6 +382,7 @@ export async function createSourceWiring(options: SourceWiringOptions) {
     intakeWebhooks,
     issueSources,
     linearPath,
+    linearSessionStarterFor,
     deliverIssueUpdate,
     sourceProjectOverview: projectOverviewReader((instance) => issueIntake?.provider(instance)),
     sourceRepositoryHints: repositoryHintsReader((instance) => issueIntake?.provider(instance)),

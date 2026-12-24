@@ -12,12 +12,29 @@ const SESSION_FIELDS = `id url createdAt updatedAt creator { id } appUser { id o
   issue { id identifier title description url }
   comment { id body url } sourceComment { id body url }`;
 
-export function createSessionStarter(options: {
-  client: LinearClient;
-  store: InboxStore;
-  appUserId: string | null;
-  onEvent?: (event: AcceptedLinearEvent) => Promise<void | boolean>;
-}) {
+export type CreatedLinearSession = {
+  sessionId: string;
+  issueId: string;
+  key: string | null;
+  actorId: string | null;
+  createdAtMs: number;
+};
+
+export function createSessionStarter(
+  options: {
+    client: LinearClient;
+    appUserId: string | null;
+  } & (
+    | {
+        store: InboxStore;
+        onEvent?: (event: AcceptedLinearEvent) => Promise<void | boolean>;
+      }
+    | {
+        organizationId: string;
+        receive: (session: CreatedLinearSession) => Promise<void>;
+      }
+  ),
+) {
   return async (
     target: LinearSessionTarget,
     dashboardUrl: string,
@@ -47,16 +64,34 @@ export function createSessionStarter(options: {
     const issue = session !== null && isRecord(session["issue"]) ? session["issue"] : null;
     const id = session === null ? null : readString(session, "id");
     const appUserId = app === null ? null : readString(app, "id");
+    const organization = app !== null && isRecord(app["organization"]) ? app["organization"] : null;
     const issueId = issue === null ? null : readString(issue, "id");
     if (
       payload?.["success"] !== true ||
       id === null ||
       appUserId === null ||
       issueId === null ||
+      ("organizationId" in options &&
+        (organization === null || readString(organization, "id") !== options.organizationId)) ||
       (options.appUserId !== null && appUserId !== options.appUserId)
     ) {
       throw new Error("Linear did not return an authorized issue session");
     }
+    const sourceComment = isRecord(session?.["sourceComment"]) ? session["sourceComment"] : null;
+    const comment = isRecord(session?.["comment"]) ? session["comment"] : null;
+    const selectedComment = [sourceComment, comment].find(
+      (entry) => entry !== null && readString(entry, "id") === target.id,
+    );
+    if (target.kind === "comment" && selectedComment === undefined)
+      throw new Error("Linear returned a different comment thread");
+    if (
+      "receive" in options &&
+      target.kind === "issue" &&
+      ![issueId, readString(issue!, "identifier")].some(
+        (value) => value?.toLowerCase() === target.id.toLowerCase(),
+      )
+    )
+      throw new Error("Linear returned a different issue");
     await options.client
       .query(
         `mutation LinkPawsConversation($id: String!, $input: AgentSessionUpdateInput!) {
@@ -82,14 +117,6 @@ export function createSessionStarter(options: {
         journalCaught(caughtError1, "start-session.createSessionStarter.query", null);
         return undefined;
       });
-    const organization = app !== null && isRecord(app["organization"]) ? app["organization"] : null;
-    const sourceComment = isRecord(session?.["sourceComment"]) ? session["sourceComment"] : null;
-    const comment = isRecord(session?.["comment"]) ? session["comment"] : null;
-    const selectedComment = [sourceComment, comment].find(
-      (entry) => entry !== null && readString(entry, "id") === target.id,
-    );
-    if (target.kind === "comment" && selectedComment === undefined)
-      throw new Error("Linear returned a different comment thread");
     const promptContext = [
       `${readString(issue!, "identifier") ?? issueId}: ${readString(issue!, "title") ?? ""}`,
       readString(issue!, "description"),
@@ -102,6 +129,18 @@ export function createSessionStarter(options: {
     const updatedAtMs = Date.parse(readString(session!, "updatedAt") ?? "");
     if (!Number.isFinite(updatedAtMs))
       throw new Error("Linear returned an invalid session timestamp");
+    const result = { id, url: readString(session!, "url") ?? readString(issue!, "url") };
+    if ("receive" in options) {
+      const created = Date.parse(readString(session!, "createdAt") ?? "");
+      await options.receive({
+        sessionId: id,
+        issueId,
+        key: readString(issue!, "identifier"),
+        actorId: isRecord(session?.["creator"]) ? readString(session["creator"], "id") : null,
+        createdAtMs: Number.isFinite(created) ? created : updatedAtMs,
+      });
+      return result;
+    }
     const event: AcceptedLinearEvent = {
       dedupeKey: sessionCreatedKey(id),
       deliveryId: null,
@@ -134,6 +173,6 @@ export function createSessionStarter(options: {
           return undefined;
         });
     }
-    return { id, url: readString(session!, "url") ?? readString(issue!, "url") };
+    return result;
   };
 }

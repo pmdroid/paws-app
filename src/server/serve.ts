@@ -358,6 +358,10 @@ export type ServerOptions = {
   visualReviewChanges?: VisualReviewChanges;
   readLinearArtifact?: ReadLinearArtifact;
   startLinearSession?: StartLinearSession;
+  linearSessionStarterFor?: (
+    workspaceId: string,
+    builtin?: StartLinearSession,
+  ) => Promise<StartLinearSession | undefined>;
   hootIntegration?: (request: Request) => Promise<Response>;
   agentSettings?: Omit<AgentSettingsOptions, "csrfToken"> & {
     readIssue?: BriefSettingsOptions["readIssue"];
@@ -589,6 +593,9 @@ export function startServer(options: ServerOptions = {}): TlsServer {
           ...(options.needsInput ? { needsInput: options.needsInput } : {}),
           ...(options.findingIssues ? { findingIssues: options.findingIssues } : {}),
           ...(options.readLinearArtifact ? { readLinearArtifact: options.readLinearArtifact } : {}),
+          ...(options.linearSessionStarterFor
+            ? { linearSessionStarterFor: options.linearSessionStarterFor }
+            : {}),
           ...(options.startLinearSession ? { startLinearSession: options.startLinearSession } : {}),
           ...(options.agentSettings
             ? { agentSettings: { ...options.agentSettings, csrfToken } }
@@ -733,6 +740,7 @@ type Secrets = {
   csrfToken: string;
   readLinearArtifact?: ReadLinearArtifact;
   startLinearSession?: StartLinearSession;
+  linearSessionStarterFor?: ServerOptions["linearSessionStarterFor"];
   agentSettings?: ServerOptions["agentSettings"] & { csrfToken: string };
   skillSettings?: ServerOptions["skillSettings"];
   db?: Db;
@@ -1654,6 +1662,10 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       closeoutItem,
       sessionIds,
     ).catch((error: unknown) => journalCaught(error, "serve.hydrateItemCloseoutEvidence", null));
+  const startLinearSession =
+    path === "/api/linear/sessions" && principal && secrets.linearSessionStarterFor
+      ? await secrets.linearSessionStarterFor(principal.workspaceId, secrets.startLinearSession)
+      : secrets.startLinearSession;
   const status = await handleStatusRequest(request, {
     csrfToken,
     resourceCache: dashboardResources,
@@ -1680,7 +1692,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
           },
         }
       : {}),
-    ...(secrets.startLinearSession ? { startLinearSession: secrets.startLinearSession } : {}),
+    ...(startLinearSession ? { startLinearSession } : {}),
     ...(secrets.store
       ? {
           store: secrets.store,
