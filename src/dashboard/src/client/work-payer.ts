@@ -32,9 +32,10 @@ type View = {
 
 function keyRow({ agent, state }: View["keys"][number], editing: boolean) {
   const name = agents[agent];
+  const [tone, label] = states[state];
   const id = "workspace-key-" + agent;
-  const button = (action: string, label: string) =>
-    `<button type="button" class="btn compact" data-action="${action}" data-agent="${agent}" aria-label="${label} the ${name} key">${label}</button>`;
+  const button = (action: string, text: string) =>
+    `<button type="button" class="btn compact" data-action="${action}" data-agent="${agent}" aria-label="${text} the ${name} key">${text}</button>`;
   const controls =
     state === "missing" || editing
       ? `<form data-agent="${agent}"><input id="${id}" type="password" autocomplete="new-password" spellcheck="false" maxlength="512" required> <button type="submit" class="btn compact">Save key</button>${editing ? " " + button("cancel", "Cancel") : ""}</form>`
@@ -45,7 +46,7 @@ function keyRow({ agent, state }: View["keys"][number], editing: boolean) {
       hint: hints[state],
       ...(state === "missing" || editing ? { controlId: id } : {}),
     },
-    settingsStatus(...states[state]) + " " + controls,
+    settingsStatus(tone, label) + " " + controls,
   );
 }
 

@@ -274,3 +274,9 @@ export {
   PluginConfigError,
   type PluginInputs,
 } from "./configuration";
+
+export {
+  createGitHubIssuesProvider,
+  githubIssuesDefinition,
+  type GitHubIssuesOptions,
+} from "./builtins/github-issues";

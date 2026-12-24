@@ -31,6 +31,7 @@ export type IssueStart = {
   eventKey: string;
   closingLine?: string;
   issue: IssueRef;
+  repository?: string;
   brief: {
     key: string;
     title: string;
@@ -176,7 +177,7 @@ function* startOne(q: Q, request: IssueStart, grouped: boolean, now: number): St
   const input: SaveWorkInput = {
     actor: request.owner,
     ...issueText(brief),
-    repository: null,
+    repository: request.repository ?? null,
     mode: "code",
     source: request.issue,
     ...(request.closingLine ? { closingLine: request.closingLine } : {}),

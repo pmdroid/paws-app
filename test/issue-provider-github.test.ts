@@ -1,0 +1,386 @@
+import { test, expect } from "bun:test";
+import { createHmac } from "node:crypto";
+import { checkGitHubSignature } from "../src/github";
+import {
+  createGitHubIssuesProvider,
+  createFakeIssueSource,
+  githubIssuesDefinition,
+  createPluginRegistry,
+  resolvePluginInputs,
+  runIssueProviderContract,
+  type GitHubIssuesOptions,
+} from "../src/plugins";
+import { wireSources } from "./wire-sources";
+import {
+  applyWorkItemEvent,
+  ISSUE_SOURCE_TARGET,
+  OutboxDispatcher,
+  recordConfirmedRemoteMerge,
+  recordItemPullRequest,
+} from "../src/db";
+import { type IssueStartRequest } from "../src/issue-intake";
+import { registerGitHubIssues } from "../src/source-wiring";
+import { startWorkFromIssue } from "../src/work-start";
+import { tempStore } from "./pglite";
+import { seed } from "./pglite-fixtures";
+
+const secret = "synthetic-webhook-key";
+const repository = "demo/tools";
+const repo = { id: 55, full_name: repository };
+const sender = { id: 42, type: "User", login: "alex" };
+const now = Date.parse("2026-10-03T12:00:00Z");
+const trigger = { name: "paws:start" };
+const issue = {
+  number: 7,
+  id: 92,
+  title: "Set a default",
+  body: "Use UTC.",
+  labels: [trigger, { name: "feature" }],
+  state: "open",
+  updated_at: new Date(now).toISOString(),
+};
+const event = {
+  action: "labeled",
+  label: trigger,
+  installation: { id: 8 },
+  repository: repo,
+  issue,
+  sender,
+};
+const externalId = "demo/tools#7";
+const root = "/repos/" + repository;
+const path = root + "/issues/7";
+function delivery(data: unknown = event, key = secret) {
+  const body = Buffer.from(JSON.stringify(data));
+  return {
+    body,
+    receivedAtMs: now,
+    headers: {
+      "x-hub-signature-256": "sha256=" + createHmac("sha256", key).update(body).digest("hex"),
+      "x-github-event": "issues",
+      "x-github-delivery": "abc",
+    },
+  };
+}
+function fake() {
+  const row = structuredClone(issue);
+  const comments: { body: string; performed_via_github_app: { id: number } }[] = [];
+  const access = { enabled: true, issuesEvents: true, issuesWrite: true };
+  const grant = { user: { ...sender }, permission: "write" };
+  const currentRepo = { ...repo };
+  const options: GitHubIssuesOptions = {
+    instance: "github-issues-8-55",
+    repository,
+    repositoryId: 55,
+    installationId: 8,
+    appId: 9,
+    verify: (body, signature) => checkGitHubSignature({ body, signature, secret }).ok,
+    binding: async () => access,
+    async request(input) {
+      const { method, path: url, body } = input;
+      const ok = (value: unknown) => ({ body: value, status: 200 });
+      if (method === "GET") {
+        if (url === root) return ok(currentRepo);
+        if (url === path) return ok(row);
+        if (url === "/user/42") return ok(sender);
+        if (url === root + "/collaborators/alex/permission") return ok(grant);
+        if (url.startsWith(path + "/comments?")) return ok(comments);
+        return { status: 404, body: null };
+      }
+      if (method === "POST" && url === path + "/comments") {
+        comments.push({
+          body: (body as { body: string }).body,
+          performed_via_github_app: { id: 9 },
+        });
+      } else if (method === "POST" && url === path + "/labels") {
+        for (const name of (body as { labels: string[] }).labels) row.labels.push({ name });
+      } else if (method === "DELETE" && url.startsWith(path + "/labels/")) {
+        row.labels = row.labels.filter(
+          (l) => l.name !== decodeURIComponent(url.slice((path + "/labels/").length)),
+        );
+      } else if (method === "PATCH" && url === path) Object.assign(row, body);
+      else throw new Error("Unexpected fake request " + method + " " + url);
+      return ok({});
+    },
+  };
+  return {
+    options,
+    row,
+    comments,
+    access,
+    grant,
+    currentRepo,
+    ...createGitHubIssuesProvider(options),
+  };
+}
+test("GitHub Issues passes the provider contract without a conversation mirror", async () => {
+  const { provider, instance, comments, row } = fake();
+  const results = await runIssueProviderContract({
+    provider,
+    instance,
+    issue: { key: "GH-55-7", externalId },
+    actor: { id: "42" },
+    missingExternalId: "demo/tools#8",
+    signedWebhook: () => delivery(),
+    tamperedWebhook: () => delivery(event, "another-app"),
+    staleWebhook: () => ({ ...delivery(), receivedAtMs: now + 700_000 }),
+  });
+  expect(results.filter((r) => !r.ok)).toEqual([]);
+  expect(comments).toHaveLength(1);
+  expect(row).toMatchObject({ state: "closed", state_reason: "completed" });
+});
+test("workspace label names have defaults and cannot be overridden in a repository", () => {
+  const registry = createPluginRegistry([{ definition: githubIssuesDefinition }]);
+  const id = "issue-provider:github-issues";
+  const values = { [id]: { startLabel: "start work" } };
+  expect(resolvePluginInputs(registry, values)[0]?.values).toMatchObject({
+    startLabel: "start work",
+    reviewLabel: "paws:in-review",
+  });
+  expect(() =>
+    resolvePluginInputs(registry, {}, { source: "trusted-main", commit: "abcd", values }),
+  ).toThrow();
+  expect(() =>
+    createGitHubIssuesProvider({ ...fake().options, labels: { startLabel: "PAWS:started" } }),
+  ).toThrow();
+});
+test("rejects wrong installations, app events, pull requests and unrelated labels as starts", async () => {
+  const { provider, access } = fake();
+  for (const patch of [
+    { installation: { id: 7 } },
+    { repository: { ...repo, id: 60 } },
+    { repository: { ...repo, full_name: "elsewhere/tools" } },
+    { issue: { ...issue, pull_request: {} } },
+    { issue: { ...issue, labels: [] } },
+    { sender: { ...sender, type: "Bot" } },
+    { performed_via_github_app: { id: 9 } },
+    { label: { name: "other" } },
+    { action: "edited" },
+  ]) {
+    const result = await provider.webhook(delivery({ ...event, ...patch }));
+    expect(result.verified && result.events.some((e) => e.event === "start_requested")).toBe(false);
+  }
+  expect(await provider.webhook(delivery({ ...event, action: "edited" }))).toMatchObject({
+    events: [{ event: "issue_changed" }],
+  });
+  expect(
+    await provider.webhook(
+      delivery({
+        ...event,
+        action: "closed",
+        issue: { ...issue, state: "closed", state_reason: "not_planned" },
+      }),
+    ),
+  ).toMatchObject({ events: [{ event: "issue_closed", outcome: "cancelled" }] });
+  access.enabled = false;
+  expect(await provider.webhook(delivery())).toMatchObject({ events: [] });
+  access.issuesEvents = false;
+  access.issuesWrite = false;
+  expect((await provider.health!()).map((r) => r.ok)).toEqual([false, false]);
+});
+test("rechecks the actor's immutable id, current write permission and repository at dispatch", async () => {
+  const { provider, currentRepo, grant, row } = fake();
+  const actor = { id: "42" };
+  expect(await provider.resolveActor(actor)).toEqual({ id: "42", name: "alex", email: null });
+  grant.user.id = 51;
+  expect(await provider.resolveActor(actor)).toBeNull();
+  grant.user.id = 42;
+  grant.permission = "read";
+  expect(await provider.resolveActor(actor)).toBeNull();
+  row.labels = [];
+  expect(await provider.load(externalId)).toBeNull();
+  currentRepo.id = 58;
+  await expect(provider.resolveActor(actor)).rejects.toThrow("binding");
+  await expect(provider.setStatus("other/repo#7", "done")).rejects.toThrow("outside");
+});
+test("started and review labels preserve other labels, cancellation leaves the issue open", async () => {
+  const { provider, row } = fake();
+  await provider.setStatus(externalId, "started");
+  expect(row.labels).toContainEqual({ name: "paws:started" });
+  await provider.setStatus(externalId, "in_review");
+  expect(row.labels).toEqual([...issue.labels, { name: "paws:in-review" }]);
+  await provider.setStatus(externalId, "cancelled");
+  expect(row.state).toBe("open");
+  expect(row.labels).toEqual(issue.labels);
+});
+test("a replay with a new delivery header starts once, with the bound repository and one session link", async () => {
+  const { db, close } = await tempStore();
+  const { options, comments, grant, row } = fake();
+  const starts: IssueStartRequest[] = [];
+  const { intake, deliverIssueUpdate } = await wireSources(db, {
+    issueSources: [createFakeIssueSource()],
+    now: () => now,
+    handlers: {
+      async start(request) {
+        starts.push(request);
+        return startWorkFromIssue(db, request, { now: () => now });
+      },
+      async changed() {},
+      async closed() {},
+      async connectionChanged() {},
+    },
+  });
+  try {
+    const workspaceId = "w",
+      userId = "u";
+    await seed(
+      db,
+      (q) => q.orm.insert(q.t.workspace).values({ id: workspaceId, name: "Demo", createdAt: now }),
+      (q) =>
+        q.orm
+          .insert(q.t.workspaceUser)
+          .values({ id: userId, name: "Sam", githubId: 42, email: "sam@example.test" }),
+      (q) =>
+        q.orm.insert(q.t.workspaceMember).values({
+          workspaceId,
+          userId,
+          role: "admin",
+          active: 1,
+          source: "invite",
+          checkedAt: now,
+        }),
+      (q) =>
+        q.orm.insert(q.t.workspaceRepository).values({ workspaceId, repository, teamId: "team" }),
+      (q) =>
+        q.orm.insert(q.t.workspaceGithubConnection).values({
+          workspaceId,
+          installationId: "8",
+          secretId: "fake",
+          repositories: JSON.stringify([repository]),
+        }),
+    );
+    const { instance, provider } = registerGitHubIssues(db, intake, {
+      workspaceId,
+      repository,
+      repositoryId: 55,
+      generation: 0,
+      app: {
+        appId: "9",
+        installationId: "8",
+        privateKeyPem: "",
+        tokenProvider: {
+          mode: "app",
+          async tokenFor() {
+            return "fake";
+          },
+        },
+        client: {
+          request(input) {
+            if (input.method === "PUT") throw new Error("Unexpected replacement");
+            return options.request({ ...input, method: input.method });
+          },
+        },
+      },
+      webhookSecret: secret,
+      access: options.binding,
+    });
+    async function send(guid: string, data = event) {
+      const request = delivery(data);
+      const result = await intake.handleWebhook(
+        instance,
+        new Request("https://example.test/", {
+          method: "POST",
+          body: request.body,
+          headers: { ...request.headers, "x-github-delivery": guid },
+        }),
+      );
+      await intake.drain();
+      return result.status;
+    }
+    const other = delivery(event, "unrelated-app");
+    const forged = await intake.handleWebhook(
+      instance,
+      new Request("https://example.test/", {
+        method: "POST",
+        body: other.body,
+        headers: other.headers,
+      }),
+    );
+    expect(forged.status).toBe(401);
+    expect(await send("abc")).toBe(200);
+    expect(await send("replay")).toBe(200);
+    expect(starts).toHaveLength(1);
+    const saved = await db.run((q) =>
+      q.all(
+        q.orm
+          .select({ repository: q.t.workStart.repository, proposedBy: q.t.workStart.proposedBy })
+          .from(q.t.workStart),
+      ),
+    );
+    expect(saved).toEqual([{ repository, proposedBy: userId }]);
+    expect(starts[0]).toMatchObject({
+      owner: { workspaceId, userId },
+      repository,
+      brief: { title: issue.title, description: issue.body, labels: ["paws:start", "feature"] },
+      closingLine: "Closes demo/tools#7",
+    });
+    const [item] = await db.run((q) => q.all(q.orm.select().from(q.t.workItem)));
+    const itemId = item!.id;
+    let clock = Date.now();
+    const outbox = new OutboxDispatcher(
+      db,
+      { now: () => clock, mono: () => performance.now() },
+      { claims: true },
+    );
+    outbox.setHandler(async () => {});
+    outbox.setTargetHandler(ISSUE_SOURCE_TARGET, deliverIssueUpdate);
+    async function deliver() {
+      for (let i = 0; i < 8; i++) {
+        clock += 60000;
+        await outbox.tick();
+        await outbox.idle();
+      }
+    }
+    await deliver();
+    const url = "https://paws.example.test/dashboard/issues/" + itemId;
+    expect(comments[0]?.body).toContain(url);
+    await provider.postSessionLink(externalId, { url, title: "Paws session" });
+    expect(comments).toHaveLength(1);
+    expect(row.labels).toContainEqual({ name: "paws:started" });
+    const pull = { itemId, pullNumber: 12, pullUrl: "https://github.com/demo/tools/pull/12" };
+    await recordItemPullRequest(db, { ...pull, openedAt: now + 1 });
+    await deliver();
+    expect(row.labels).toContainEqual({ name: "paws:in-review" });
+    await recordConfirmedRemoteMerge(db, {
+      ...pull,
+      repositoryOwner: "demo",
+      repositoryName: "tools",
+      mergeSha: "a".repeat(40),
+      confirmedAt: now + 2,
+    });
+    await applyWorkItemEvent(db, itemId, "dispatched", {});
+    await applyWorkItemEvent(db, itemId, "closeout_accepted", {});
+    await applyWorkItemEvent(db, itemId, "merge_accepted", {});
+    await deliver();
+    expect(row).toMatchObject({ state: "closed", state_reason: "completed" });
+    expect(comments).toHaveLength(1);
+    row.state = "open";
+    const requested = (seconds: number) => ({
+      ...event,
+      issue: { ...issue, updated_at: new Date(now + seconds * 1000).toISOString() },
+    });
+    grant.permission = "read";
+    await send("lost-write", requested(1));
+    grant.permission = "write";
+    await seed(db, (q) => q.orm.update(q.t.workspaceUser).set({ githubId: 50 }));
+    await send("wrong-member", requested(2));
+    await seed(
+      db,
+      (q) => q.orm.update(q.t.workspaceUser).set({ githubId: 42 }),
+      (q) => q.orm.update(q.t.workspaceMember).set({ active: 0 }),
+    );
+    await send("revoked", requested(3));
+    await seed(db, (q) =>
+      q.orm.update(q.t.workspaceGithubConnection).set({ installationId: "47" }),
+    );
+    expect(await send("wrong-install", requested(4))).toBe(503);
+    await seed(db, (q) =>
+      q.orm.update(q.t.workspaceGithubConnection).set({ installationId: "8", generation: 1 }),
+    );
+    expect(await send("rotated-credentials", requested(5))).toBe(503);
+    expect(starts).toHaveLength(1);
+  } finally {
+    await intake.stop();
+    await close();
+  }
+}, 30000);

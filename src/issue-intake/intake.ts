@@ -58,6 +58,7 @@ export type IssueStartRequest = Omit<IssueReading, "blockedBy"> & {
   /* Invariant: Stable for this start request: the same key must return the same work. */
   eventKey: string;
   closingLine: string;
+  repository?: string;
   blockedBy: readonly IssueBlocker[];
   owner: IssueWorkOwner;
   actor: ResolvedIssueActor;
@@ -132,6 +133,7 @@ export type IssueInstanceHooks = {
   linkAccountUrl?: string;
   cursor?: IssueCursorStore;
   install?: IssueInstall;
+  repository?: string;
   revoked?: (at: number) => Promise<void>;
 };
 
@@ -376,6 +378,7 @@ export function createIssueIntake(options: IssueIntakeOptions) {
         reason: url ? title : "the actor isn't an invited workspace member",
       };
     }
+    const repository = hooks.get(entry.instance)?.repository;
     const reading = await read();
     if (reading === null) return { outcome: "refused", reason: "the issue can't be read" };
     function closing(item: IssueReading) {
@@ -427,6 +430,7 @@ export function createIssueIntake(options: IssueIntakeOptions) {
       pending.delete(ready[0]);
     }
     const started = await options.handlers.start({
+      ...(repository ? { repository } : {}),
       ...reading,
       closingLine,
       ...(children.length ? { children } : {}),
