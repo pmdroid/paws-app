@@ -3084,6 +3084,13 @@ items:
         modes: ["answer", "artifact"],
       });
     }
+    const dispatched = async () => {
+      for (let attempt = 0; attempt < 500; attempt++) {
+        for (const hostId of hostIds) if ((await work.commands(hostId)).length) return hostId;
+        await delay(2);
+      }
+      return null;
+    };
     const beforeFailoverImports = fetched;
     await git(["-C", source, "reset", "--hard", base]);
     const selectionsBeforeWork = selectionReads;
@@ -3206,20 +3213,12 @@ items:
         await terminated(hostIds[1]!, command);
       }
     }
-    // An online pin waits out its quota instead of taking the idle third runner.
-    for (let poll = 0; poll < 500 && !(await usagePause(db, failoverItem.run.id)); poll++)
-      await delay(5);
-    const pinnedPause = await usagePause(db, failoverItem.run.id);
-    assert(pinnedPause);
-    assert.equal((await work.commands(hostIds[2]!)).length, 0);
-    await advance(pinnedPause.resumeAt);
-    for (const hostId of hostIds) await work.heartbeat(hostId);
-    await memberChecked();
-    const thirdAttempt = await next(hostIds[1]!);
+    // The exhausted binding cannot delay an eligible account on the third runner.
+    const thirdAttempt = await next(hostIds[2]!);
     if (thirdAttempt.type !== "run") throw new Error("Expected third failover work");
     assert.equal(thirdAttempt.generation, secondAttempt.generation + 1);
     const thirdToken = await work.issueGrant({
-      runnerId: hostIds[1]!,
+      runnerId: hostIds[2]!,
       runId: thirdAttempt.runId,
       commandId: thirdAttempt.id,
       generation: thirdAttempt.generation,
@@ -3227,7 +3226,7 @@ items:
     assert.doesNotMatch(thirdAttempt.prompt, /Retained work before heartbeat loss/);
     for (let eventSequence = 1; eventSequence <= 130; eventSequence++)
       await work.event({
-        runnerId: hostIds[1]!,
+        runnerId: hostIds[2]!,
         runId: thirdAttempt.runId,
         generation: thirdAttempt.generation,
         token: thirdToken.token,
@@ -3241,24 +3240,25 @@ items:
         },
       });
     await results.submit({
-      runnerId: hostIds[1]!,
+      runnerId: hostIds[2]!,
       runId: thirdAttempt.runId,
       generation: thirdAttempt.generation,
       token: thirdToken.token,
       result: { ...result(thirdAttempt), candidateSha: head },
     });
-    await setRunner(hostIds[1]!, { lastSeenAt: now - 60_001 - RUNNER_LEASE_GRACE_MS });
+    await setRunner(hostIds[2]!, { lastSeenAt: now - 60_001 - RUNNER_LEASE_GRACE_MS });
     assert.equal((await failover).stopReason, "end_turn");
     assert.match(
       readFileSync(`${runDir(root, failoverItem.run.id)}/acp.jsonl`, "utf8"),
       /Final event 130/,
     );
-    assert.deepEqual(placements, [hostIds[0]!, hostIds[1]!, hostIds[1]!]);
+    assert.deepEqual(placements, [hostIds[0]!, hostIds[1]!, hostIds[2]!]);
+    assert.equal(await usagePause(db, failoverItem.run.id), null);
     assert.deepEqual(observedFailures, ["heartbeat_lost", "quota_exhausted"]);
     assert.equal(fetched, beforeFailoverImports + 1);
     assert.equal((await getWorkItem(db, failoverItem.id))?.currentRunId, failoverItem.run.id);
     observe(
-      "An offline host moves once and quota recovery retains the online replacement with one candidate import",
+      "Heartbeat loss and quota exhaustion move to eligible runners with one candidate import",
       true,
       {
         hostIds,
@@ -3269,8 +3269,9 @@ items:
         completedCandidateHonoredAfterHeartbeatLoss: true,
       },
     );
-    await work.heartbeat(hostIds[0]!);
-    await work.heartbeat(hostIds[1]!);
+    await advance(now + 120_001);
+    for (const hostId of hostIds) await work.heartbeat(hostId);
+    await memberChecked();
     const probeHost = (
       await placement.candidates({
         itemId: failoverItem.id,
@@ -3493,10 +3494,11 @@ items:
           await terminated(continuationHost, command);
         }
       }
-      const independentHost = continuationHost;
+      const independentHost = await dispatched();
+      assert(independentHost);
       const independent = await next(independentHost);
       if (independent.type !== "review") throw new Error("Expected fresh independent review");
-      assert.equal(independent.runnerId, conflicting.runnerId);
+      assert.notEqual(independent.runnerId, conflicting.runnerId);
       assert.equal(independent.generation, conflicting.generation + 1);
       assert.equal(await slotsTaken(db, hostIds, now, true), 1);
       assert.match(independent.prompt, /Recovery note/);
@@ -3540,7 +3542,7 @@ items:
       );
     }
     {
-      const pinnedReviewHost = (await runnerWorkOf(artifactItem.run.id))!.runnerId;
+      const reviewHosts = new Set<string>();
       const rejectedReviewEvents: string[] = [];
       const repeatedConflict = placedBackend.forItem(artifactItem.id)(
         input(artifactItem, {
@@ -3558,27 +3560,31 @@ items:
         repeatedConflict,
         (error) =>
           error instanceof RecoveryBudgetExhausted &&
-          error.attempts === 3 &&
+          error.repeated &&
+          error.attempts === 2 &&
           error.stops.every(
             (stop) => stop.reason === "The reviewer runner requires a fresh eligible agent.",
           ),
       );
       let previousGeneration = 0;
-      for (let retry = 0; retry < 3; retry++) {
-        const conflictingReview = await next(pinnedReviewHost);
+      for (let retry = 0; retry < 2; retry++) {
+        const reviewHost = await dispatched();
+        assert(reviewHost);
+        reviewHosts.add(reviewHost);
+        const conflictingReview = await next(reviewHost);
         assert.equal(conflictingReview.type, "review");
         if (conflictingReview.type !== "review") throw new Error("Expected conflicting review");
         if (previousGeneration) assert.equal(conflictingReview.generation, previousGeneration + 1);
         previousGeneration = conflictingReview.generation;
         assert.equal(await slotsTaken(db, hostIds, now, true), 1);
         const retryGrant = await work.issueGrant({
-          runnerId: pinnedReviewHost,
+          runnerId: reviewHost,
           runId: conflictingReview.runId,
           commandId: conflictingReview.id,
           generation: conflictingReview.generation,
         });
         await results.submit({
-          runnerId: pinnedReviewHost,
+          runnerId: reviewHost,
           runId: conflictingReview.runId,
           generation: conflictingReview.generation,
           token: retryGrant.token,
@@ -3587,24 +3593,23 @@ items:
             reviewText: "Conflicting review remains private",
           },
         });
-        assert.equal((await next(pinnedReviewHost, false)).type, "cancel");
-        for (const envelope of await work.commands(pinnedReviewHost)) {
+        assert.equal((await next(reviewHost, false)).type, "cancel");
+        for (const envelope of await work.commands(reviewHost)) {
           const cancelCommand = JSON.parse(
             Buffer.from(envelope.payload, "base64url").toString(),
           ) as RunnerCommand;
-          if (cancelCommand.type === "cancel")
-            await work.acknowledge(pinnedReviewHost, cancelCommand.id);
+          if (cancelCommand.type === "cancel") await work.acknowledge(reviewHost, cancelCommand.id);
         }
       }
       await boundedRejection;
       assert(
         !rejectedReviewEvents.some((event) => event.includes("Conflicting review remains private")),
       );
-      assert.equal((await runnerWorkOf(artifactItem.run.id))!.runnerId, pinnedReviewHost);
+      assert.equal(reviewHosts.size, 2);
       observe(
-        "Repeated model conflicts retry fresh sessions on the online pin within the retry budget",
+        "Repeated model conflicts on different runners stop recovery without publishing either review",
         true,
-        { attempts: 3, runnerId: pinnedReviewHost },
+        { attempts: 2, runnerIds: [...reviewHosts] },
       );
     }
     {
@@ -3622,13 +3627,6 @@ items:
               observedAt: now,
               now,
             });
-      };
-      const dispatched = async () => {
-        for (let attempt = 0; attempt < 500; attempt++) {
-          for (const hostId of hostIds) if ((await work.commands(hostId)).length) return hostId;
-          await delay(2);
-        }
-        return null;
       };
       for (const hostId of hostIds) await work.heartbeat(hostId);
       const paused = async (runId: string) => {

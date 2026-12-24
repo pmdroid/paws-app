@@ -2365,6 +2365,17 @@ export function createRemoteAgentRunner(options: {
                       agent: profile.agent,
                     }
                   : undefined;
+              // Reviews prefer the previous host but still announce a move if it went away.
+              const noticeFrom =
+                previousRunnerId ??
+                (input.role === "reviewer" &&
+                preferRunnerId &&
+                preferRunnerId !== selected.id &&
+                !(await store.run((q) =>
+                  runnerOnlineSteps(q, preferRunnerId, now() - RUNNER_ONLINE_MS),
+                ))
+                  ? preferRunnerId
+                  : undefined);
               if (restoreNotice) {
                 // An eligible restore waits for the runner's session_restore event.
                 if (restorePlan && !restorePlan.eligible) {
@@ -2381,10 +2392,10 @@ export function createRemoteAgentRunner(options: {
                     }),
                   });
                 }
-              } else if (previousRunnerId && previousRunnerId !== selected.id)
+              } else if (noticeFrom && noticeFrom !== selected.id)
                 await emit({
                   type: "progress",
-                  text: `Starting a new session on ${where}; ${await runnerName(previousRunnerId)} is unavailable.\n`,
+                  text: `Starting a new session on ${where}; ${await runnerName(noticeFrom)} is unavailable.\n`,
                 });
               else if (
                 session &&
