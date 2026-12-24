@@ -38,7 +38,7 @@ function keyRow({ agent, state }: View["keys"][number], editing: boolean) {
   const controls =
     state === "missing" || editing
       ? `<form data-agent="${agent}"><input id="${id}" type="password" autocomplete="new-password" spellcheck="false" maxlength="512" required> <button type="submit" class="btn compact">Save key</button>${editing ? " " + button("cancel", "Cancel") : ""}</form>`
-      : `${button("replace", "Replace")} ${button("remove", "Remove")}`;
+      : `<div class="settings-buttons">${button("replace", "Replace")}${button("remove", "Remove")}</div>`;
   return settingsRow(
     {
       label: name + " API key",
@@ -61,6 +61,7 @@ function missingLine(view: View) {
 function markup(view: View, editing: Agent | null) {
   const workspace = view.payer === "workspace";
   const missing = missingLine(view);
+  const note = missing || (workspace ? "" : BEFORE_SWITCHING);
   const action = workspace
     ? `<button type="button" class="btn compact" data-action="member">Let members pay</button>`
     : `<button type="button" class="btn compact" data-action="workspace" ${missing ? "disabled" : ""}>Let the workspace pay</button>`;
@@ -73,9 +74,8 @@ function markup(view: View, editing: Agent | null) {
         ? "New work uses the workspace's keys. Members need no agent account."
         : "Work runs on the agent account of the person who asked for it.",
     },
-    action,
+    action + (note ? `<p class="ds-hint">${esc(note)}</p>` : ""),
   )}
-  <p class="ds-hint">${missing ? esc(missing) : workspace ? "" : BEFORE_SWITCHING}</p>
   ${settingsRow(
     { label: "Machines", hint: "Work the workspace pays for runs only in issue VMs." },
     view.machines
