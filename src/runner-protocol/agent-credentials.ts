@@ -12,7 +12,7 @@ import {
   type KeyObject,
 } from "node:crypto";
 import { z } from "zod";
-import type { RunnerAccount } from "./accounts";
+import { ProviderCapabilitySchema, type RunnerAccount, type ProviderCapability } from "./accounts";
 import type { RunnerCodingAgent } from "./agents";
 
 const API_KEY_FILE = ".paws/api-key.json";
@@ -45,6 +45,78 @@ export const RunnerAgentCredentialFilesSchema = z
     }),
   )
   .max(4);
+
+export const PROVIDER_ACCESS_FILE = ".paws/agent-credential.json";
+
+// Security: Keep plugin credentials out of the built-in upload and refresh-return schemas.
+const ProviderFiles = z.tuple([
+  z.strictObject({ path: z.literal(PROVIDER_ACCESS_FILE), data: z.base64().max(262_144) }),
+]);
+
+const ProviderAccess = z.strictObject({
+  agent: ProviderCapabilitySchema.shape.providerId,
+  accessToken: z
+    .string()
+    .min(1)
+    .max(32768)
+    .regex(/^[!-~]+$/),
+  expiresAt: z.number().int().positive(),
+  fields: z.record(
+    z
+      .string()
+      .regex(/^[a-z][a-zA-Z0-9_]{0,39}$/)
+      .refine((key) => !/secret|token|pass|auth|key|refresh|credential/i.test(key)),
+    z.string().regex(/^[A-Za-z0-9._-]{1,128}$/),
+  ),
+});
+
+export type ProviderAccessPolicy = {
+  provider: ProviderCapability;
+  auth: "access-only";
+  publicFields: Readonly<Record<string, readonly string[]>>;
+};
+
+function parseProviderAccess(files: unknown) {
+  const decoded = ProviderFiles.safeParse(files);
+  if (decoded.success) {
+    const payload = ProviderAccess.safeParse(
+      parseCredentialJson(Buffer.from(decoded.data[0].data, "base64").toString()),
+    );
+    if (payload.success) return payload.data;
+  }
+  throw new Error("Invalid plugin agent credential");
+}
+
+export function providerAccess(policy: ProviderAccessPolicy, files: unknown, now: number) {
+  const access = parseProviderAccess(files);
+  if (policy.auth !== "access-only") throw new Error("This harness cannot use access-only sign-in");
+  if (
+    access.agent !== policy.provider.providerId ||
+    !ProviderCapabilitySchema.safeParse(policy.provider).success ||
+    Object.entries(access.fields).some(
+      ([key, value]) =>
+        !Object.hasOwn(policy.publicFields, key) || !policy.publicFields[key]?.includes(value),
+    )
+  )
+    throw new Error("Invalid plugin agent credential");
+  if (!Number.isSafeInteger(now) || access.expiresAt <= now || access.expiresAt - now > 3_600_000)
+    throw new Error("Plugin agent needs a fresh access token. Sign in again.");
+  return access;
+}
+
+export function providerAccessFiles(
+  policy: ProviderAccessPolicy,
+  stored: { accessToken: string; expiresAt: number; fields: Record<string, string> },
+  now: number,
+) {
+  const { accessToken, expiresAt, fields } = stored;
+  const data = Buffer.from(
+    JSON.stringify({ agent: policy.provider.providerId, accessToken, expiresAt, fields }),
+  ).toString("base64");
+  const files = [{ path: PROVIDER_ACCESS_FILE, data }];
+  providerAccess(policy, files, now);
+  return files;
+}
 
 export const RunnerAgentCredentialSchema = z.strictObject({
   version: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
@@ -165,6 +237,8 @@ export function retiredAgentAccess(agent: string, files: RunnerAgentCredentialFi
 }
 
 export function accessCredentialExpiry(files: RunnerAgentCredentialFiles): number | null {
+  if (files.some((file) => file.path === PROVIDER_ACCESS_FILE))
+    return parseProviderAccess(files).expiresAt;
   const claude = files.find((entry) => entry.path === ".claude/.credentials.json");
   if (claude) {
     const oauth = parseCredentialJson(Buffer.from(claude.data, "base64").toString())?.claudeAiOauth;
