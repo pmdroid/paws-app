@@ -243,6 +243,7 @@ import {
   observeDb,
   onCommittedTransition,
   standaloneWorkspace,
+  ISSUE_SOURCE_TARGET,
 } from "./db";
 import {
   METRICS_FLUSH_EVERY_MS,
@@ -581,6 +582,7 @@ import {
   remoteCommandsGoneSteps,
   type StoredCheckpoint,
   storedSessionMoveSteps,
+  restoreForRun,
 } from "./runner-backend";
 
 const ACCEPTED: IntakeDecision = { outcome: "accepted" };
@@ -1181,6 +1183,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     run: (signal: AbortSignal) => Promise<unknown>;
   }[] = [];
   const signInChecks = {
+    restoreForRun,
     apiKeySteps: function* (q: Q, accountId: string) {
       const stored = yield* readAgentCredentialSteps(q, paths.secretsDir, accountId);
       return stored?.blob?.includes(".paws/api-key.json") ?? false;
@@ -2306,26 +2309,32 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   };
   let jobLoop: JobLoop | null = null;
   const linearWebhookDeps = linear?.webhook ?? (webhooks ? { store: inbox } : undefined);
-  const { sessionMirror, issueIntake, intakeWebhooks, issueSources, linearPath } =
-    await createSourceWiring({
-      store,
-      paths,
-      env: envSource,
-      publicUrl: runtime.publicUrl,
-      runsJobs: roleRunsJobs(runtime.role),
-      acts: sessionPageActs({
-        db: store,
-        send: () => (orchestrator ? (input) => orchestrator!.sendFromPaws(input) : null),
-        submit: () => (orchestrator ? (input) => orchestrator!.answerFromPaws(input) : null),
-        stop: () => executionControls?.stopAs ?? null,
-      }),
-      closeIssue,
-      issueProviders: options?.issueProviders,
-      issueSources: options?.issueSources,
-      linearPlugin: options?.linearPlugin,
-      linearWebhooks: linearWebhookDeps !== undefined,
-      linearClient,
-    });
+  const {
+    sessionMirror,
+    issueIntake,
+    intakeWebhooks,
+    issueSources,
+    linearPath,
+    deliverIssueUpdate,
+  } = await createSourceWiring({
+    store,
+    paths,
+    env: envSource,
+    publicUrl: runtime.publicUrl,
+    runsJobs: roleRunsJobs(runtime.role),
+    acts: sessionPageActs({
+      db: store,
+      send: () => (orchestrator ? (input) => orchestrator!.sendFromPaws(input) : null),
+      submit: () => (orchestrator ? (input) => orchestrator!.answerFromPaws(input) : null),
+      stop: () => executionControls?.stopAs ?? null,
+    }),
+    closeIssue,
+    issueProviders: options?.issueProviders,
+    issueSources: options?.issueSources,
+    linearPlugin: options?.linearPlugin,
+    linearWebhooks: linearWebhookDeps !== undefined,
+    linearClient,
+  });
   let server: TlsServer;
   try {
     server = startServer({
@@ -2766,6 +2775,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       return value;
     },
     async prepare(created) {
+      created.outbox.setTargetHandler(ISSUE_SOURCE_TARGET, deliverIssueUpdate);
       created.outbox.setTargetHandler(
         "webhook",
         workspaceWebhookDeliverer({

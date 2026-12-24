@@ -623,6 +623,7 @@ import {
   listOpenPolicyBlocksSteps,
   rebaseReturnedForSteps,
   recordItemPullRequestSteps,
+  enqueueIssuePullUpdate,
   recordRebaseReturnSteps,
   recordReviewFindingsSteps,
   rewritePendingLinearTurnSteps,
@@ -3079,6 +3080,16 @@ export class Orchestrator {
         ...(comment ? { comment } : {}),
         deleteBranch: completed,
       });
+      const pull = await this.store.run((q) => getItemPullRequestSteps(q, item.id));
+      if (pull?.pullUrl)
+        await enqueueIssuePullUpdate(this.store, {
+          itemId: item.id,
+          repository: `${repository.owner}/${repository.repo}`,
+          number: pull.pullNumber,
+          url: pull.pullUrl,
+          state: "closed",
+          now: this.now(),
+        });
     });
     jobs.register(JOB_KIND.pullReview, async (job, context) => {
       const reviewId = (job.payload as { reviewId?: unknown }).reviewId;

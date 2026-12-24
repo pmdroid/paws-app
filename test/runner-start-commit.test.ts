@@ -298,6 +298,20 @@ test("fallback replaces an unpublished intermediate WIP checkpoint", async () =>
   expect(result.wipCommit, result.detail).toBe(result.prHead);
 });
 
+test("a refused push continues with the lost commits note while the previous runner is online", async () => {
+  const result = await startScenario({
+    local: ["Lost one"],
+    push: "fails",
+    cancelFirstRun: true,
+    localAfterCancel: true,
+  });
+  expect(result.error, result.detail).toBeUndefined();
+  expect(result.pushes).toBe(2);
+  expect(result.baseSha).toBe(result.prHead);
+  expect(result.prompt).toContain("didn't reach GitHub: Lost one. Redo them.");
+  expect(result.pendingAfter).toBeUndefined();
+});
+
 test("a cancelled assignment keeps the handoff for the next command", async () => {
   const result = await startScenario({ local: ["Lost one"], push: "fails", cancelFirstRun: true });
   expect(result.error, result.detail).toBeUndefined();
@@ -501,6 +515,7 @@ async function startScenario(input: {
   moveDuringPush?: true;
   earlierWip?: true;
   cancelFirstRun?: true;
+  localAfterCancel?: true;
   fetch?: "fails";
   defaultBranch?: string;
   prBranch?: false;
@@ -832,6 +847,7 @@ async function startScenario(input: {
   });
 
   let assigned: Extract<RunnerCommand, { type: "run" }> | undefined;
+  if (input.localAfterCancel) await git(["--git-dir", mirror, "update-ref", REF, prHead]);
   const received = new Set<string>();
   let pendingAtAssignment: string | undefined;
   let executions = 0;
@@ -898,6 +914,7 @@ async function startScenario(input: {
         pendingBetween = (await getWorkItem(db, item.id))?.checkpoint?.lostCommits;
         firstError ??= error;
         assigned = undefined;
+        if (input.localAfterCancel) await adopt();
       }
       error = undefined;
       await backend

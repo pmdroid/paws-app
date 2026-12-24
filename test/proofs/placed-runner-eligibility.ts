@@ -110,7 +110,7 @@ export default {
       role: "implementer",
       purpose: "work",
       profile: { agent: "claude" },
-      pinnedRunnerId: previous,
+      previousRunnerId: previous,
     });
     proof.expect(
       "placement offers the newly eligible runner",
