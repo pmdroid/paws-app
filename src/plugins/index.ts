@@ -130,6 +130,7 @@ export function createPluginRegistry(installations: readonly PluginInstallation[
   });
 }
 
+export { checksStage } from "./builtins/checks";
 export { createExeDevVmPlugin, exeDevVmDefinition, exeDevVmSettings } from "./builtins/exe-dev";
 export {
   createBoatVmPlugin,
