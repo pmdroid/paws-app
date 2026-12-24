@@ -475,3 +475,5 @@ export interface IssueSource {
 export type * from "./agent-api";
 export { defineApiKeySignIn } from "./key-check";
 export type * from "./vm-api";
+
+export type * from "./stage-api";

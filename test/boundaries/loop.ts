@@ -1,4 +1,5 @@
 export default [
+  "plugins",
   "helper-models",
   "issue-vm",
   "runner-placement",
