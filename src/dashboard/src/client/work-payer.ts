@@ -113,7 +113,7 @@ export function mountWorkPayer(root: HTMLElement, engine: string) {
     );
   };
   const call = async (path: string, method = "GET", body?: unknown) => {
-    const response = await fetch(new URL("/api/runners/agent-accounts/" + path, engine), {
+    const response = await fetch(new URL(path, engine), {
       method,
       cache: "no-store",
       redirect: "error",
@@ -131,7 +131,7 @@ export function mountWorkPayer(root: HTMLElement, engine: string) {
     return { ok: response.ok, data };
   };
   async function load(message = "", failed = false, editing: Agent | null = null) {
-    const { ok, data } = await call("payer");
+    const { ok, data } = await call("/api/runners/agent-accounts/payer");
     view = ok ? (data as View) : undefined;
     paint(ok ? message : (data.error ?? "Could not load who pays."), failed || !ok, editing);
   }
@@ -178,11 +178,14 @@ export function mountWorkPayer(root: HTMLElement, engine: string) {
         `Remove the workspace's ${agents[agent]} key? Work that the workspace pays for waits until you add another.`,
       )
     )
-      void change(() => call("workspace-keys/" + agent, "DELETE"), `${agents[agent]} key removed.`);
+      void change(
+        () => call(`/api/runners/agent-accounts/workspace-keys/${agent}`, "DELETE"),
+        `${agents[agent]} key removed.`,
+      );
     if (action !== "workspace" && action !== "member") return;
     if (action === "workspace" && !confirm(BEFORE_SWITCHING)) return;
     void change(
-      () => call("payer", "PUT", { payer: action, from: view?.payer }),
+      () => call("/api/runners/agent-accounts/payer", "PUT", { payer: action, from: view?.payer }),
       action === "workspace"
         ? "The workspace pays for new work."
         : "Members pay for new work with their own accounts.",
@@ -195,7 +198,7 @@ export function mountWorkPayer(root: HTMLElement, engine: string) {
     const key = input.value.trim();
     input.value = "";
     void change(
-      () => call("workspace-keys/" + agent, "PUT", { key }),
+      () => call(`/api/runners/agent-accounts/workspace-keys/${agent}`, "PUT", { key }),
       `${agents[agent]} key saved.`,
       agent,
     );
