@@ -1,7 +1,6 @@
 import { runnerAccessFiles } from "../agent-auth";
 import { randomUUID, type KeyObject } from "node:crypto";
 import type { z } from "zod";
-import { setTimeout as delay } from "node:timers/promises";
 import { RunnerBlockedError, RunnerCapacityWait } from "../core";
 import { RunnerWorkFencedError } from "./failure";
 import { blockingIssuesSteps } from "../intake";
@@ -53,9 +52,6 @@ import {
   recordRunAgentSetupSteps,
   recordRunnerAccountCapabilitySteps,
   recordRunnerAgentsSteps,
-  recordRunnerPackageStatesSteps,
-  runnerPackageRequestSteps,
-  type RunnerPackageReport,
   recordRunnerCapacityWakingSteps,
   recordRunnerHostStatusSteps,
   recordRunnerRepositoriesSteps,
@@ -118,7 +114,6 @@ import {
   signRunnerCommand,
   type RunnerCommand,
   RunnerAgentTargetSchema,
-  MAX_RUNNER_PACKAGES,
   type RunnerAgentTarget,
   type RunnerAccountCapability,
   type RunnerInstalledAgent,
@@ -179,20 +174,12 @@ const UNSEALABLE_JOURNAL_EVERY_MS = 60 * 60_000;
 
 export const STOP_CHECKPOINT_WINDOW_MS = RUNNER_CHECKPOINT_LIMIT_MS + 30_000;
 
-type RepositoryPackages = { packages: string[]; error?: string };
-type ReadRepositoryVm = (repository: string) => Promise<RepositoryPackages>;
-
-const REPOSITORY_VM_TTL_MS = 10 * 60_000;
-const REPOSITORY_VM_FAILED_TTL_MS = 60_000;
-const EMPTY_PACKAGES: RepositoryPackages = { packages: [] };
-
 export function createRunnerWork(options: {
   store: Db;
   keyId: string;
   privateKey: KeyObject;
   eventKey: Buffer;
   secretsDir?: string;
-  readRepositoryVm?: ReadRepositoryVm;
   onFirstHeartbeat?: (runnerId: string) => Promise<void>;
   now?: () => number;
 }) {
@@ -200,23 +187,6 @@ export function createRunnerWork(options: {
   const { eventKey } = options;
   const now = options.now ?? Date.now;
   const unsealableJournaledAt = new Map<string, number>();
-  const repositoryVms = new Map<string, { until: number; vm: Promise<RepositoryPackages> }>();
-  function repositoryVm(read: ReadRepositoryVm, repository: string): Promise<RepositoryPackages> {
-    const cached = repositoryVms.get(repository);
-    if (cached && now() < cached.until) return cached.vm;
-    const entry = { until: now() + REPOSITORY_VM_TTL_MS, vm: Promise.resolve(EMPTY_PACKAGES) };
-    entry.vm = read(repository)
-      .catch((error: unknown) => {
-        journalCaught(error, "control.heartbeat.readRepositoryVm", null);
-        return { packages: [], error: "unreadable" };
-      })
-      .then((result) => {
-        if (result.error) entry.until = Math.min(entry.until, now() + REPOSITORY_VM_FAILED_TTL_MS);
-        return result;
-      });
-    repositoryVms.set(repository, entry);
-    return entry.vm;
-  }
   function* skillManifestSteps(q: Q): Steps<RunnerSkill[]> {
     return (yield* listSkillsSteps(q))
       .filter((skill) => skill.removedAt === null)
@@ -1078,7 +1048,6 @@ export function createRunnerWork(options: {
       liveAfter?: number,
       accounts?: RunnerAccountCapability,
       conversations?: number,
-      packageStates?: readonly RunnerPackageReport[],
     ) {
       const running =
         reported && new Set(reported.map(({ runId, generation }) => `${runId}:${generation}`));
@@ -1114,8 +1083,6 @@ export function createRunnerWork(options: {
         if (installed) yield* recordRunnerSkillsSteps(q, runnerId, installed, at);
         if (runtimes) yield* recordRunnerRuntimesSteps(q, runnerId, runtimes, at);
         if (agents) yield* recordRunnerAgentsSteps(q, runnerId, agents, at);
-        if (packageStates) yield* recordRunnerPackageStatesSteps(q, runnerId, packageStates, at);
-        const packageRepositories = yield* runnerPackageRequestSteps(q, runnerId, at);
         if (
           repositories !== undefined &&
           (yield* q.transaction((savepoint) =>
@@ -1215,35 +1182,18 @@ export function createRunnerWork(options: {
           ...(ceiling === undefined || concurrency === undefined ? {} : { concurrency }),
           ...(skills === undefined ? {} : { skills }),
           ...(targets === undefined ? {} : { agents: targets }),
-          packageRepositories,
           firstHeartbeat: lastSeenAt === null,
           protocolLevel: CONTROL_PLANE_PROTOCOL_LEVEL,
         };
       });
-      const { packageRepositories, firstHeartbeat, reactivated, ...heartbeat } = reply;
+      const { firstHeartbeat, reactivated, ...heartbeat } = reply;
       if (reactivated) reactivatedRunner(store, runnerId);
       else if (woke) emitJobReady(store);
       if (firstHeartbeat && accounts)
         await options.onFirstHeartbeat?.(runnerId).catch((error: unknown) => {
           journalCaught(error, "control.heartbeat.onFirstHeartbeat", null);
         });
-      if (packageRepositories === undefined) return heartbeat;
-      const readVm = options.readRepositoryVm;
-      if (!readVm || packageRepositories.length === 0) return { ...heartbeat, packages: [] };
-      const deadline = delay(1_000, undefined, { ref: false });
-      const repositoryPackages = await Promise.all(
-        packageRepositories.map(async (repository) => {
-          try {
-            const vm = await Promise.race([repositoryVm(readVm, repository), deadline]);
-            return vm && !vm.error ? vm.packages : [];
-          } catch (error) {
-            journalCaught(error, "control.heartbeat.readRepositoryVm", null);
-            return [];
-          }
-        }),
-      );
-      const packages = [...new Set(repositoryPackages.flat())];
-      return { ...heartbeat, packages: packages.slice(0, MAX_RUNNER_PACKAGES) };
+      return heartbeat;
     },
     skillBundle(runnerId: string, name: string, version: string, durable = false) {
       return store.run(function* (q) {

@@ -120,9 +120,6 @@ import {
 } from "../evidence";
 import {
   BRIEF_SETTINGS_PATH,
-  RUNNER_PACKAGES_SETTINGS_PATH,
-  handleRunnerPackagesSettingsRequest,
-  type RunnerPackagesSettingsOptions,
   handleBriefSettingsRequest,
   FINDING_SETTINGS_PATH,
   AGENT_UPDATE_SETTINGS_PATH,
@@ -367,7 +364,6 @@ export type ServerOptions = {
     upToDateRules?: (signal: AbortSignal) => Promise<string[]>;
     riskGate?: { on: boolean; reason?: string };
     readRepositoryConfig?: MergeSettingsOptions["readRepositoryConfig"];
-    readRepositoryVm?: RunnerPackagesSettingsOptions["readVm"];
   };
   skillSettings?: {
     home?: string;
@@ -876,9 +872,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
           ) &&
           path !== LINEAR_SESSION_SETTINGS_PATH) ||
         (path === "/api/linear/sessions" && request.method !== "GET");
-      const unsafe =
-        path !== RUNNER_PACKAGES_SETTINGS_PATH &&
-        !["GET", "HEAD", "OPTIONS"].includes(request.method);
+      const unsafe = !["GET", "HEAD", "OPTIONS"].includes(request.method);
       if (
         (privileged && !isWorkspaceAdmin(access.principal.role)) ||
         (unsafe &&
@@ -1452,22 +1446,6 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
           subject,
           now: Date.now(),
         }),
-      ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
-    }))!;
-  }
-  if (
-    path === RUNNER_PACKAGES_SETTINGS_PATH &&
-    secrets.agentSettings?.readRepositoryVm &&
-    secrets.store
-  ) {
-    const store = secrets.store;
-    const workspaceId = principal?.workspaceId ?? (await store.run(firstWorkspaceIdSteps));
-    if (!workspaceId) return Response.json({ error: "Set up a workspace first." }, { status: 404 });
-    return (await handleRunnerPackagesSettingsRequest(request, {
-      store,
-      workspaceId,
-      readVm: secrets.agentSettings.readRepositoryVm,
-      ...(principal === undefined ? {} : { role: principal.role }),
       ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
     }))!;
   }

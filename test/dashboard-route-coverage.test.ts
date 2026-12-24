@@ -111,7 +111,6 @@ describe("dashboard routes on the production server", () => {
     fixture = await startDashboardFixture({
       agentSettings: true,
       initialSettings: "[experimental]\nconnections = true\nslack_agent = true\n",
-      readRepositoryVm: async () => ({ packages: [] }),
     });
   });
   afterAll(async () => {

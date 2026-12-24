@@ -37,7 +37,6 @@ export async function startDashboardFixture(
     runnerControl?: ServerOptions["runnerControl"];
     linearUsage?: () => Promise<LinearUsage>;
     readRepositoryConfig?: NonNullable<ServerOptions["agentSettings"]>["readRepositoryConfig"];
-    readRepositoryVm?: NonNullable<ServerOptions["agentSettings"]>["readRepositoryVm"];
   } = {},
 ) {
   const workspaceId = options.workspaceId ?? "workspace";
@@ -203,12 +202,11 @@ export async function startDashboardFixture(
         submit: async (input) => (answers.push(input), "answered"),
       }),
     ...(options.linearUsage ? { linearUsage: options.linearUsage } : {}),
-    ...(options.agentSettings || options.readRepositoryVm || options.readRepositoryConfig
+    ...(options.agentSettings || options.readRepositoryConfig
       ? {
           agentSettings: {
             home,
             readRepositoryConfig: options.readRepositoryConfig,
-            readRepositoryVm: options.readRepositoryVm,
           },
         }
       : {}),

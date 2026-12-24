@@ -123,7 +123,6 @@ export type RunnerServiceOptions = {
   defaultProfiles?: () => AgentProfiles;
   modelCatalog?: ReturnType<typeof createRunnerModelCatalog>;
   checkSignIn?: boolean;
-  readRepositoryVm?: Parameters<typeof createRunnerWork>[0]["readRepositoryVm"];
 };
 
 export type RunnerHttpOptions = {
@@ -152,7 +151,6 @@ export async function openRunnerServices(options: RunnerServiceOptions) {
     keyId: signing.signingKeys[0].keyId,
     privateKey: signing.privateKey,
     eventKey: options.eventKey,
-    readRepositoryVm: options.readRepositoryVm,
     onFirstHeartbeat: (runnerId) => models.refresh(runnerId),
     ...(options.secretsDir ? { secretsDir: options.secretsDir } : {}),
     now: options.now,

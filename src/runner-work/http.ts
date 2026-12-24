@@ -106,7 +106,7 @@ export function createRunnerWorkHttp(
           liveAfter,
           accounts,
           conversationConcurrency,
-          packages,
+          packages: _packages,
           ...host
         } = parsed;
         if (!warned.has(runnerId)) {
@@ -131,7 +131,6 @@ export function createRunnerWorkHttp(
             liveAfter,
             accounts,
             conversationConcurrency,
-            packages,
           ),
         );
       }

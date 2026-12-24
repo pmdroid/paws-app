@@ -7,11 +7,6 @@ export type { AgentUpdateSettings } from "./agent-updates";
 export { handleAgentSettingsRequest, json, localRequest, readJson, sameToken } from "./handler";
 export { BRIEF_SETTINGS_PATH, handleBriefSettingsRequest } from "./brief";
 export type { BriefSettingsOptions } from "./brief";
-export {
-  RUNNER_PACKAGES_SETTINGS_PATH,
-  handleRunnerPackagesSettingsRequest,
-} from "./runner-packages";
-export type { RunnerPackagesSettingsOptions } from "./runner-packages";
 export type { AgentSettingsOptions } from "./handler";
 export { activeRunnerReadiness } from "./reviewer-runners";
 export { activeAgentFleet } from "./agent-fleet";

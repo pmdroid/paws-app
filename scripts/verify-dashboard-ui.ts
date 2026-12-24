@@ -398,124 +398,6 @@ async function verifyAgentUpdates() {
   console.log(`Agent update settings verified at 1440px and 390px. Screenshots: ${out}`);
 }
 
-async function verifyRunnerPackages() {
-  await replaceWorkspaceRepositories(f.db, {
-    workspaceId: "workspace",
-    actorId: "admin",
-    repositories: [{ repository: "acme/app", teamId: "team" }],
-    now: Date.now(),
-  });
-  const personal = {
-    id: "personal-runner",
-    name: "Build runner",
-    ownerUserId: "admin",
-    status: "active",
-    slots: { used: 0, total: 4 },
-    version: "1.1.0",
-    os: { id: "ubuntu", version: "24.04" },
-    idle: true,
-  };
-  const host = { ...personal, id: "vm-host", name: "Workspace VM host" };
-  const packageApi = (url: URL) => url.pathname === "/api/settings/runner-packages";
-  const detail = (id: string) => `${f.origin}/dashboard/runners/${id}`;
-
-  async function mockRunners(page: Page) {
-    await page.route("**/api/runners", (route) =>
-      route.fulfill({ json: { runners: [personal, host], workspaceReady: true } }),
-    );
-    await page.route("**/api/runners/usage?runner=*", (route) =>
-      route.fulfill({ json: { usage: [] } }),
-    );
-    await page.route("**/api/vm-hosts", (route) => route.fulfill({ json: { hosts: [host] } }));
-  }
-
-  for (const width of [1440, 390]) {
-    const page = await open(width, f.adminCookie);
-    await mockRunners(page);
-    const packageRequests: Array<{ method: string; runnerId: string | null }> = [];
-    await page.route(packageApi, (route) => {
-      const request = route.request();
-      const runnerId = new URL(request.url()).searchParams.get("runner");
-      const method = request.method();
-      packageRequests.push({ method, runnerId });
-      if (method !== "GET") return route.fulfill({ status: 405 });
-      return route.fulfill({
-        json: {
-          runnerId,
-          packages: ["unzip"],
-          states: [
-            { name: "git", state: "installed", version: "2.43", error: null },
-            {
-              name: "libpq-dev",
-              state: "failed",
-              version: null,
-              error: "Package source unavailable",
-            },
-          ],
-          requested: [
-            { name: "git", repositories: ["acme/app"] },
-            { name: "libpq-dev", repositories: ["acme/tools"] },
-            { name: "jq", repositories: ["acme/app", "acme/tools"] },
-          ],
-          errors: [{ repository: "acme/worker", error: "Repository config unavailable" }],
-        },
-      });
-    });
-    await page.goto(detail(personal.id));
-    const block = page.getByRole("region", { name: "Packages", exact: true });
-    await expect(
-      block.getByText(
-        "Installed from vm.packages in .agents/paws.yaml of the repositories this runner worked on in the last 30 days.",
-      ),
-    ).toBeVisible();
-    const rows = block.getByRole("listitem");
-    await expect(rows).toHaveCount(3);
-    for (const [name, status, repositories] of [
-      ["git", "Installed 2.43", "acme/app"],
-      ["libpq-dev", "Failed: Package source unavailable", "acme/tools"],
-      ["jq", "Waiting", "acme/app, acme/tools"],
-    ]) {
-      const row = rows.filter({ has: page.getByText(name, { exact: true }) });
-      await expect(row.getByText(name, { exact: true })).toBeVisible();
-      await expect(row.getByText(status, { exact: true })).toBeVisible();
-      await expect(row.getByText(repositories, { exact: true })).toBeVisible();
-    }
-    await expect(block.getByText("acme/worker · Repository config unavailable")).toBeVisible();
-    await expect(block.locator("form, input")).toHaveCount(0);
-    await expect(block.getByRole("button", { includeHidden: true })).toHaveCount(0);
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
-    await block.evaluate((element) => element.scrollIntoView({ block: "center" }));
-    await expect(block).toBeInViewport({ ratio: 1 });
-    await page.screenshot({ path: join(out, `runner-packages-${width}.png`) });
-
-    await page.goto(detail(host.id));
-    await expect(page.getByRole("heading", { name: "Execution history" })).toBeVisible();
-    await expect(block).toHaveCount(0);
-    expect(packageRequests.length).toBeGreaterThan(0);
-    for (const request of packageRequests) {
-      expect(request).toEqual({ method: "GET", runnerId: personal.id });
-    }
-
-    const member = await open(width);
-    await mockRunners(member);
-    const memberRequests: string[] = [];
-    await member.route(packageApi, (route) => {
-      memberRequests.push(route.request().url());
-      return route.fulfill({ status: 403, json: { error: "Admin only" } });
-    });
-    await member.goto(detail(personal.id));
-    await expect(member.getByRole("heading", { name: "Execution history" })).toBeVisible();
-    await expect(member.getByRole("region", { name: "Packages", exact: true })).toHaveCount(0);
-    expect(memberRequests).toEqual([]);
-    await member.context().close();
-    await page.context().close();
-  }
-  expect(errors).toEqual([]);
-  console.log(
-    `Read-only runner packages and GET-only requests verified at 1440px and 390px. Screenshots: ${out}`,
-  );
-}
-
 try {
   if (args.includes("--alerts")) {
     await replaceWorkspaceRepositories(f.db, {
@@ -535,7 +417,6 @@ try {
     await verifyIssueRoute();
   } else if (args.includes("--merge-ci")) await verifyMergeCi();
   else if (agentUpdatesOnly) await verifyAgentUpdates();
-  else if (args.includes("--runner-packages")) await verifyRunnerPackages();
   else {
     await prepareDashboard();
     await verifyAlerts();
@@ -543,10 +424,7 @@ try {
     await verifyIssueCi();
     await verifyIssuesList();
     if (screenshotsOnly) await captureDesignScreens();
-    else {
-      await verifyRunnerPackages();
-      await verifyDashboard();
-    }
+    else await verifyDashboard();
   }
 } finally {
   await browser.close();
