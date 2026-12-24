@@ -104,7 +104,7 @@ export function runnerVerdictsMissingLine(missing: RunnerVerdictsMissing): strin
     case "vm_intake":
       return missing.vmDetail ?? "Waiting for issue VM admission";
     case "vm_disabled_no_runner":
-      return "No eligible runner. Issue VMs are off. Pair a runner or ask an admin to enable them.";
+      return "No eligible runner. Issue VMs are off. Ask a workspace admin to enable issue VMs.";
     case "session_missing":
       return "Waiting for the item’s session.";
     case "issue_missing":

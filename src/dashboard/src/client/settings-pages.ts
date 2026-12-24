@@ -4,11 +4,12 @@ export const USER_SETTINGS_PAGES = [
   {
     id: "account",
     name: "Your account",
-    description: "Your sign-in and public GitHub credit.",
+    description: "Your sign-in, tracker accounts and public GitHub credit.",
 
     sections: [
       "Issue detail view",
       "Linear account",
+      "Tracker accounts",
       "Sign out",
       "Linear updates",
       "GitHub credit",
@@ -157,7 +158,7 @@ export const WORKSPACE_PAGES = [
     id: "runner-vms",
     name: "Runner VMs",
     description:
-      "Where Create VM can make runner VMs, whether each key still works, and the key that joins them to your tailnet. Monthly runner prices land in the cost ledger.",
+      "Which providers can run issue VMs, whether each key still works, and the key that joins them to your tailnet. Monthly runner prices land in the cost ledger.",
     sections: ["VM providers", "Network", "Runner prices"],
   },
   {

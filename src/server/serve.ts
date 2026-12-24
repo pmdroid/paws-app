@@ -338,7 +338,7 @@ export type ServerOptions = {
   /** Source plugins a workspace connects from Workspace › Integrations. */
   issueSources?: Pick<
     IssueSources,
-    "list" | "saveSettings" | "connect" | "callback" | "disconnect"
+    "list" | "saveSettings" | "connect" | "callback" | "disconnect" | "identity" | "identities"
   >;
   linearUsage?: () => Promise<LinearUsage>;
   riskApproval?: (itemId: string) => Promise<{ head: string; detail: string } | null>;
@@ -879,6 +879,11 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         await store.run((q) => auditWorkspaceAccessSteps(q, denied));
         return Response.json({ error: "Workspace access denied." }, { status: 403 });
       }
+      if (path === "/api/settings/issue-sources/identities" && request.method === "GET") {
+        const { workspaceId, userId } = access.principal;
+        const sources = (await secrets.issueSources?.identities(workspaceId, userId)) ?? [];
+        return Response.json({ sources }, { headers: { "Cache-Control": "no-store" } });
+      }
       const privileged =
         (path.startsWith("/api/settings/") &&
           !(
@@ -888,6 +893,12 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
               path === EXPERIMENTAL_SETTINGS_PATH ||
               path === ITEM_LIMIT_SETTINGS_PATH) &&
             request.method === "GET"
+          ) &&
+          !(
+            path.startsWith(ISSUE_SOURCES_PATH + "/") &&
+            /^\/[a-z][a-z0-9-]*\/(link|unlink|callback)$/.test(
+              path.slice(ISSUE_SOURCES_PATH.length),
+            )
           ) &&
           path !== LINEAR_SESSION_SETTINGS_PATH) ||
         (path === "/api/linear/sessions" && request.method !== "GET");
@@ -1256,12 +1267,8 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         { error: "Source plugins are only available on the local Paws origin" },
         { status: 403 },
       );
-    if (principal !== undefined && !isWorkspaceAdmin(principal.role))
-      return Response.json(
-        { error: "Only workspace admins can connect sources." },
-        { status: 403 },
-      );
     return (await handleIssueSourceRequest(request, {
+      memberOnly: principal !== undefined && !isWorkspaceAdmin(principal.role),
       sources: secrets.issueSources,
       workspaceId,
       userId: principal?.userId ?? null,

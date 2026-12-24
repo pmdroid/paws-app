@@ -118,20 +118,14 @@ export type HostPolicy = {
   testLane?: TestCapacity & { capacity: TestCapacity & { override: TestCapacity | null } };
 };
 type Session = { userId: string; role: string };
-type AddChoice = "personal" | "vm" | "vm_host";
-type WorkspaceMember = { id: string; name: string; active?: number; revokedAt?: number | null };
+const KVM =
+  '<p class="muted">KVM: not known. Check that Linux exposes <code>/dev/kvm</code> before hosting microVMs. Without KVM, use exe.dev, Boat or Hetzner for cloud issue VMs.</p>';
 const VM_HOST_FIELDS = [
   ["vmVcpus", "vCPUs per VM", 1, 32],
   ["vmMemoryGb", "Memory per VM (GB)", 1, 128],
   ["vmDiskGb", "Disk per VM (GB)", 10, 500],
 ] as const;
 
-function addRunnerMembers(members: readonly WorkspaceMember[], self: string): WorkspaceMember[] {
-  const active = members.filter((member) => member.revokedAt == null && member.active !== 0);
-  return active.sort(
-    (a, b) => Number(b.id === self) - Number(a.id === self) || a.name.localeCompare(b.name),
-  );
-}
 export type Usage = {
   commandId: string;
   runnerId: string;
@@ -213,28 +207,7 @@ export type MemberVmState =
       vm: MemberVm | null;
       vms?: MemberVm[];
       size?: MemberVmSize;
-      creationProvider?: { id: "exe-dev" | "boat"; label: string };
     };
-
-/** The size Create VM asks exe.dev for, next to the button. */
-export function memberVmSizeMarkup(size: MemberVmSize | undefined): string {
-  if (size === undefined) return "";
-  const parts = [
-    size.cpu === undefined ? "default CPUs" : `${size.cpu} ${size.cpu === 1 ? "CPU" : "CPUs"}`,
-    size.memoryGb === undefined ? "default memory" : `${size.memoryGb} GB memory`,
-    size.diskGb === undefined ? "default disk" : `${size.diskGb} GB disk`,
-    ...(size.image === undefined ? [] : [`image ${size.image}`]),
-  ];
-  const { pool, ...flags } = size;
-  const text = Object.values(flags).every((value) => value === undefined)
-    ? "exe.dev's default size"
-    : parts.join(" · ");
-  const placed =
-    pool === undefined
-      ? esc("the exe.dev team's default placement")
-      : `exe.dev pool <b class="mono">${esc(pool)}</b>`;
-  return `<p class="muted" id="vm-create-size">Create VM uses ${esc(text)}, in ${placed}. Admins change the defaults in <a href="${routeHref({ view: "workspace", page: "issue-vms" })}#vm-sizes">Workspace › Issue VMs</a>.</p>`;
-}
 
 function reportedVmSizeMarkup(vm: MemberVm | undefined): string {
   const size = vm?.size;
@@ -255,28 +228,6 @@ function reportedVmSizeMarkup(vm: MemberVm | undefined): string {
 
 function poolLabel(pool: ExeDevPool): string {
   return [pool.name, pool.region, pool.status].filter(Boolean).join(" · ");
-}
-
-/** The pool for the next Create VM: `[member_vm] pool` first, then the others from `pool list`. */
-export function memberVmPoolMarkup(
-  configured: string | undefined,
-  pools: PoolList,
-  view: { choice: string; busy: boolean },
-): string {
-  if (pools.state === "loading") return '<p class="muted">Listing exe.dev pools…</p>';
-  if (pools.state === "failed")
-    return `<p class="muted" data-vm-pools-error>exe.dev pools could not be listed: ${esc(pools.error)}</p>`;
-  const others = pools.pools.filter((pool) => pool.name !== configured);
-  if (others.length === 0) return "";
-  const first =
-    configured === undefined ? "Team default placement" : `${configured} ([member_vm] pool)`;
-  const options = others
-    .map(
-      (pool) =>
-        `<option value="${esc(pool.name)}"${pool.name === view.choice ? " selected" : ""}>${esc(poolLabel(pool))}</option>`,
-    )
-    .join("");
-  return `<div class="settings-field"><label for="vm-create-pool">Pool for this VM</label><select id="vm-create-pool" data-vm-pool data-focus="vm-pool"${view.busy ? " disabled" : ""}><option value=""${view.choice ? "" : " selected"}>${esc(first)}</option>${options}</select></div>`;
 }
 
 /**
@@ -386,7 +337,7 @@ export function runnerVmMarkup(
     vm.provider !== "boat" && view.pools
       ? memberVmMoveMarkup(vm, view.pools, { busy: view.busy, denied: view.denied ?? null })
       : "";
-  return `<section class="runner-panel" aria-labelledby="runner-vm-${esc(vm.id)}"><div class="between"><h2 id="runner-vm-${esc(vm.id)}">${esc(memberVmProviderLabel(vm))} VM <span class="mono">${esc(vm.vmName)}</span></h2>${deleteButton(vm, view.busy)}</div>${reportedVmSizeMarkup(vm)}<p class="muted">Created with Create VM. Deleting it destroys the VM on ${esc(memberVmProviderLabel(vm))} and removes this runner from Paws.${pool}</p>${move}</section>`;
+  return `<section class="runner-panel" aria-labelledby="runner-vm-${esc(vm.id)}"><div class="between"><h2 id="runner-vm-${esc(vm.id)}">${esc(memberVmProviderLabel(vm))} VM <span class="mono">${esc(vm.vmName)}</span></h2>${deleteButton(vm, view.busy)}</div>${reportedVmSizeMarkup(vm)}<p class="muted">Deleting it destroys the VM on ${esc(memberVmProviderLabel(vm))} and removes this runner from Paws.${pool}</p>${move}</section>`;
 }
 
 export function memberVmMarkup(
@@ -413,13 +364,13 @@ export function memberVmMarkup(
       return `<li class="runner-skill" data-vm-step="${esc(entry.step)}" data-vm-state="${esc(entry.state)}"><span class="runner-skill-name"><b>${esc(VM_STEPS[entry.step])}</b>${time}</span><span class="runner-state ${tone}">${esc(label)}</span>${error}</li>`;
     })
     .join("");
-  const label = vm.failure !== null ? "Retry" : removed ? "Enroll again" : "";
+  const label = vm.failure !== null && !removed ? "Retry" : "";
   const retry =
     label && view.own
       ? `<button class="btn primary" data-vm-retry="${id}" data-focus="vm-retry:${id}"${view.busy ? " disabled" : ""}>${label}</button>`
       : "";
   const status = removed
-    ? "<p>The runner on this VM was removed. Enroll the VM again to add it as a new runner.</p>"
+    ? "<p>The runner on this VM was removed. Ask a workspace admin to set up issue VMs.</p>"
     : vm.failure === null
       ? '<p class="muted">Paws creates the VM, installs the runner and enrolls it for you. This takes a few minutes.</p>'
       : '<p class="muted">Retry resumes from the failed step.</p>';
@@ -794,7 +745,11 @@ function runnerNotes(runner: Runner, view: RunnerListView): RowTag[] {
   ];
 }
 
-function runnerLine(runner: Runner, view: RunnerListView): RunnerLine {
+function personalRunner(runner: Runner, vm: MemberVm | undefined) {
+  return !vm && runner.status !== "revoked" && runner.isolation !== "issue_vm";
+}
+
+function runnerLine(runner: Runner, view: RunnerListView, host = false): RunnerLine {
   const slots = runner.status === "revoked" ? undefined : runner.slots;
   return {
     id: runner.id,
@@ -810,7 +765,12 @@ function runnerLine(runner: Runner, view: RunnerListView): RunnerLine {
       runnerAgentNames(runner),
       runner.priority ? `Priority ${runner.priority}` : "",
     ].filter(Boolean),
-    notes: runnerNotes(runner, view),
+    notes: [
+      ...runnerNotes(runner, view),
+      ...(!host && personalRunner(runner, view.memberVms?.get(runner.id))
+        ? [["warn", "Personal runners are going away"] as RowTag]
+        : []),
+    ],
     capacity: slots ? { ...slots, label: runnerSlotsLabel(runner.running ?? [], slots) } : null,
     current: (runner.running ?? []).map((session) => session.identifier),
   };
@@ -827,7 +787,7 @@ function hostState(host: VmHost): [GlyphName, RowTag] {
 }
 
 function hostLine(host: VmHost, runner: Runner | undefined, view: RunnerListView): RunnerLine {
-  const line = runner && runnerLine(runner, view);
+  const line = runner && runnerLine(runner, view, true);
   const [glyph, state] = hostState(host);
   const owner = runner?.ownerName;
   const os = [runner?.os?.id, runner?.os?.version].filter(Boolean).join(" ");
@@ -971,7 +931,7 @@ export function yourRunnersMarkup(runners: readonly Runner[], view: RunnerListVi
     {
       prices: Boolean(view.prices),
       empty:
-        '<p class="runner-line-note" data-runners-empty>You have no runner of your own. Your issues run in issue VMs.</p>',
+        '<p class="runner-line-note" data-runners-empty>Ask a workspace admin to set up where work runs.</p>',
     },
   );
 }
@@ -1363,7 +1323,7 @@ export function runnerActionsMarkup(
     runner.status !== "draining"
       ? `<button class="btn" data-runner-status="draining" data-runner="${id}" data-focus="status:${id}:draining"${disabled}>Drain</button>`
       : "";
-  return `${drain}${copy}<details data-details="revoke:${id}"><summary data-focus="revoke:${id}">Revoke access</summary><p>Disconnect this runner and stop accepting its work.</p><button class="btn destructive" data-runner-status="revoked" data-runner="${id}" data-focus="status:${id}:revoked"${disabled}>Revoke runner</button></details>`;
+  return `${drain}${copy}<details data-details="revoke:${id}"><summary data-focus="revoke:${id}">Remove</summary><p>Disconnect this runner and stop accepting its work.</p><button class="btn destructive" data-runner-status="revoked" data-runner="${id}" data-focus="status:${id}:revoked"${disabled}>Remove runner</button></details>`;
 }
 
 function copyMarkup(runnerId: string): string {
@@ -1871,11 +1831,7 @@ export function createRunners() {
   let addingHost = false;
   let showingAgents = false;
   let hostName = "";
-  let dockerAccess = true;
   let enrollment: HostEnrollment | null = null;
-  let addChoice: AddChoice = "personal";
-  let members: WorkspaceMember[] = [];
-  let memberChoice = "";
   const vmHostSize: Record<(typeof VM_HOST_FIELDS)[number][0], string> = {
     vmVcpus: "2",
     vmMemoryGb: "4",
@@ -1887,7 +1843,6 @@ export function createRunners() {
   let issueVmsNeedSetup = false;
   let allowance: number | null = null;
   let pools: PoolList = { state: "loading" };
-  let poolChoice = "";
   let adoptDenied: string | null = null;
   let confirmingDelete: string | null = null;
   let busy = false;
@@ -1941,10 +1896,8 @@ export function createRunners() {
     issueVmsNeedSetup = false;
     allowance = null;
     pools = { state: "loading" };
-    poolChoice = "";
     adoptDenied = null;
     confirmingDelete = null;
-    members = [];
   }
   function ownsVm(vm: MemberVm): boolean {
     return vm.userId === undefined || vm.userId === session?.userId;
@@ -1962,46 +1915,20 @@ export function createRunners() {
   function addsHosts() {
     return manages();
   }
-  function owner(): string {
-    const id = memberChoice || session?.userId || "";
-    return members.some((member) => member.id === id) ? id : (members[0]?.id ?? "");
-  }
   function addDialog(now: number, disabled: string, alert: string): string {
     const expired = enrollment !== null && enrollment.expiresAt <= now;
-    const picked = members.find((member) => member.id === owner());
-    const lands =
-      addChoice === "vm_host"
-        ? " as a workspace VM host"
-        : `, owned by ${picked && picked.id !== session?.userId ? esc(picked.name) : "you"},`;
     const command =
       enrollment?.config && !expired
-        ? `<p>Run this on the Linux runner. It installs the runner, writes its config for this Paws and enrolls with a single-use token. The runner appears here${lands} and takes work for every repository; a workspace admin can narrow that on its page.</p><p class="muted">The runner takes one slot per 2 CPUs and 4 GB of memory on the host, from 1 to 16; <code>concurrency</code> in <code>/etc/paws-runner/config.json</code> overrides it.</p><pre class="mono" id="runner-enroll-command">${esc(hostEnrollmentCommand({ ...enrollment, config: enrollment.config }, addChoice === "personal" && dockerAccess))}</pre><div class="between"><p class="muted">The token expires at ${esc(new Date(enrollment.expiresAt).toLocaleTimeString())} and works once.</p><button class="btn" data-runner-enroll-copy data-focus="enroll-copy">Copy command</button></div>`
+        ? `<p>Run this command on the Linux machine to enroll it as a workspace VM host.</p><pre class="mono" id="runner-enroll-command">${esc(hostEnrollmentCommand({ ...enrollment, config: enrollment.config }, false))}</pre><div class="between"><p class="muted">The token expires at ${esc(new Date(enrollment.expiresAt).toLocaleTimeString())} and works once.</p><button class="btn" data-runner-enroll-copy data-focus="enroll-copy">Copy command</button></div>`
         : enrollment && !expired
           ? '<p role="alert" class="err">Paws has no public HTTPS address for runners. Set PAWS_PUBLIC_URL and restart Paws.</p>'
           : expired
             ? '<p class="muted">The token expired. Create a new command.</p>'
             : "";
-    const provider = memberVm.available ? memberVm.creationProvider : undefined;
-    const choice = addChoice === "vm" && !provider ? "personal" : addChoice;
-    const choices: [AddChoice, string][] = [
-      ["personal", "Runner for a member"],
-      ...(provider ? [["vm", "Cloud VM for a member"] as [AddChoice, string]] : []),
-      ["vm_host", "Workspace VM host"],
-    ];
-    const radios = `<fieldset class="flex min-w-0 flex-wrap gap-x-4 gap-y-2"><legend class="sr-only">What to add</legend>${choices.map(([value, label]) => `<label class="runner-consent"><input type="radio" name="runner-add-choice" value="${value}" data-runner-add-choice="${value}" data-focus="add-choice:${value}"${choice === value ? " checked" : ""}${disabled}><span>${label}</span></label>`).join("")}</fieldset>`;
-    const picker = `<div class="settings-field"><label for="runner-add-member">Member</label><select id="runner-add-member" data-runner-member data-focus="runner-member"${disabled}>${members.map((member) => `<option value="${esc(member.id)}"${member.id === owner() ? " selected" : ""}>${esc(member.name)}${member.id === session?.userId ? " (you)" : ""}</option>`).join("")}</select></div>`;
     const name = `<label class="field"><span>Runner name</span><input name="host-name" data-focus="host-name" required maxlength="80" autocomplete="off" spellcheck="false" value="${esc(hostName)}"${disabled}></label>`;
-    const waiting = addChoice !== "vm_host" && !owner() ? " disabled" : disabled;
-    const submit = `<button class="btn primary" type="submit" data-focus="enroll"${waiting}>${enrollment ? "Create a new command" : "Create command"}</button>`;
-    const size =
-      memberVm.available && provider?.id === "exe-dev" ? memberVmSizeMarkup(memberVm.size) : "";
-    const body =
-      choice === "vm" && provider && memberVm.available
-        ? `${picker}<p>The ${esc(provider.label)} plugin creates the VM and installs the runner. Paws enrolls it for the member.</p>${size}${provider.id === "exe-dev" ? memberVmPoolMarkup(memberVm.size?.pool, pools, { choice: poolChoice, busy }) : ""}<div class="settings-actions"><button class="btn primary" data-vm-create-confirm data-focus="vm-create-confirm"${size ? ' aria-describedby="vm-create-size"' : ""}${waiting}>Create VM</button></div>`
-        : addChoice === "vm_host"
-          ? `<form id="runner-enrollment" class="flex min-w-0 flex-col gap-3">${name}<div class="grid min-w-0 gap-3 sm:grid-cols-3">${VM_HOST_FIELDS.map(([key, label, min, max]) => `<label class="field"><span>${label}</span><input id="runner-add-${key}" name="${key}" type="number" inputmode="numeric" min="${min}" max="${max}" required data-runner-vm-host="${key}" data-focus="vm-host:${key}" value="${esc(vmHostSize[key])}"${disabled}></label>`).join("")}</div><p class="muted">Each issue VM on this host gets this size. Change it later in Workspace › Issue VMs.</p>${submit}</form>${command}`
-          : `<form id="runner-enrollment">${picker}${name}<label class="runner-consent"><input type="checkbox" name="docker-access" data-focus="docker-access"${dockerAccess ? " checked" : ""}${disabled}><span>Docker for agent jobs</span></label><p class="muted">Agent jobs get a rootless Docker daemon of their own when Docker Engine is installed on the runner.</p>${submit}</form>${command}`;
-    return `<dialog id="runner-add-dialog" aria-labelledby="runner-add-heading"><div class="dialog-body"><div class="between"><h2 id="runner-add-heading">Add a runner</h2><button class="btn" data-runner-add-close data-focus="add-close">Close</button></div>${alert}${radios}${body}</div></dialog>`;
+    const submit = `<button class="btn primary" type="submit" data-focus="enroll"${disabled}>${enrollment ? "Create a new command" : "Create command"}</button>`;
+    const body = `<form id="runner-enrollment" class="flex min-w-0 flex-col gap-3">${name}<div class="grid min-w-0 gap-3 sm:grid-cols-3">${VM_HOST_FIELDS.map(([key, label, min, max]) => `<label class="field"><span>${label}</span><input id="runner-add-${key}" name="${key}" type="number" inputmode="numeric" min="${min}" max="${max}" required data-runner-vm-host="${key}" data-focus="vm-host:${key}" value="${esc(vmHostSize[key])}"${disabled}></label>`).join("")}</div><p class="muted">Each issue VM on this host gets this size. Change it later in Workspace › Issue VMs.</p>${submit}</form>${command}`;
+    return `<dialog id="runner-add-dialog" aria-labelledby="runner-add-heading"><div class="dialog-body"><div class="between"><h2 id="runner-add-heading">Add a machine</h2><button class="btn" data-runner-add-close data-focus="add-close">Close</button></div>${alert}${KVM}${body}</div></dialog>`;
   }
   async function api<T>(
     path: string,
@@ -2147,12 +2074,11 @@ export function createRunners() {
       );
       if (current !== generation) return;
       memberVm = vm;
-      // exe.dev's pool list is read once per page, for Create VM and Move to pool.
+      // Read the pools once for existing exe.dev VMs.
       if (
         vm.available &&
         pools.state === "loading" &&
-        (vm.creationProvider?.id === "exe-dev" ||
-          (vm.vms ?? (vm.vm ? [vm.vm] : [])).some((entry) => entry.provider !== "boat"))
+        (vm.vms ?? (vm.vm ? [vm.vm] : [])).some((entry) => entry.provider !== "boat")
       )
         pools = await api<{ available: boolean; pools?: ExeDevPool[] }>(
           "/api/runners/vm/pools",
@@ -2268,14 +2194,14 @@ export function createRunners() {
     const adding = addsHosts() && addingHost;
     const dialog = adding ? addDialog(now, disabled, alert) : "";
     const add =
-      '<button class="btn" data-runner-add aria-haspopup="dialog" data-focus="add">Add a runner</button>';
+      '<button class="btn" data-runner-add aria-haspopup="dialog" data-focus="add">Add a machine</button>';
     const listed = runners.length > 0;
     const behind = codingAgentsBehind(runners, agentCatalog);
     const agents = agentCatalog.length || agentUpdates ? codingAgentsButtonMarkup(behind) : "";
     const adds = addsHosts() && (listed || vmHosts.length || busy || error) ? add : "";
     const empty = addsHosts()
-      ? `<section class="runner-panel" aria-labelledby="runners-empty-heading"><h2 id="runners-empty-heading">No runners are enrolled</h2><p class="muted">A runner is a Linux machine that runs the coding agents. Paws starts no work until one is enrolled and an agent is signed in on it.</p><ol><li>Select <b>Add a runner</b> and copy the command.</li><li>Run it on the Linux machine. The runner appears here within a minute.</li><li>Open it and sign in to a coding agent, such as Claude or Codex.</li></ol><div class="settings-actions">${add.replace('class="btn"', 'class="btn primary"')}</div></section>`
-      : "";
+      ? `<section aria-labelledby="runners-empty-heading"><h2 id="runners-empty-heading">No runners are enrolled</h2><p class="muted">Add a Linux machine with KVM as a VM host or configure a cloud provider in <a href="/workspace/issue-vms">Workspace › Issue VMs</a>.</p>${add}</section>`
+      : "<p>Ask a workspace admin to set up where work runs.</p>";
     const vms = deletableVms();
     const vmSection =
       session !== null
@@ -2346,7 +2272,12 @@ export function createRunners() {
     if (!runner)
       return `<div class="runner-detail"><h1 class="sr-only">Runners</h1>${back}${notices}${loaded ? `<p>This runner is not enrolled with your workspace. <a href="${list}">Choose another runner</a>.</p>` : ""}</div>`;
     const runnerVm = deletableVms().find((entry) => entry.runnerId === runner.id);
-    return `<div class="runner-detail"><h1 class="sr-only">Runners</h1>${back}${notices}${runnerDetailMarkup(
+    const personal = personalRunner(runner, runnerVm) && !vmHosts.some((host) => host.id === id);
+    const convert = personal && runner.idle && manages() && session?.userId === runner.ownerUserId;
+    const notice = personal
+      ? `<p>Personal runners are going away. ${manages() ? "" : "Ask a workspace admin to remove this runner."}</p>${convert ? KVM + `<button class="btn" data-convert-host="${esc(id)}"${busy ? " disabled" : ""}>Turn into a VM host</button>` : ""}`
+      : "";
+    return `<div class="runner-detail"><h1 class="sr-only">Runners</h1>${back}${notices}${notice}${runnerDetailMarkup(
       runner,
       {
         now,
@@ -2373,7 +2304,7 @@ export function createRunners() {
   }
   function markup(open: ReadonlySet<string>): string {
     if (setupRequired)
-      return `<div class="runner-page">${toolbar("Runners", "", "")}<section class="runner-panel" aria-labelledby="runner-setup-heading"><h2 id="runner-setup-heading">Set up remote runners</h2><p class="muted">Connect a Linux runner to execute work for Paws.</p><ol>${workspaceReady ? "" : '<li>Configure workspace sign-in over HTTPS. <a href="https://github.com/pmdroid/paws-app/blob/main/docs/workspace-access.md" target="_blank" rel="noopener noreferrer">Open the workspace setup guide</a>.</li>'}<li>Set <code>PAWS_RUNNER_HOST</code> to the address runners connect to, and <code>PAWS_RUNNER_PORT</code> (usually 8788), in the Paws service environment, then restart Paws.</li></ol><button class="btn" data-runners-setup data-focus="setup"${busy ? " disabled" : ""}>${busy ? "Checking setup…" : "Check setup"}</button>${error ? `<p role="alert" class="err">${esc(error)}</p>` : ""}<details data-details="runner-setup-details"><summary>Setup details</summary><p>After setup, select <b>Add a runner</b> and run its command on the Linux runner.</p></details></section></div>`;
+      return `<div class="runner-page">${toolbar("Runners", "", "")}<section class="runner-panel" aria-labelledby="runner-setup-heading"><h2 id="runner-setup-heading">Set up remote runners</h2><p class="muted">Connect a Linux runner to execute work for Paws.</p><ol>${workspaceReady ? "" : '<li>Configure workspace sign-in over HTTPS. <a href="https://github.com/pmdroid/paws-app/blob/main/docs/workspace-access.md" target="_blank" rel="noopener noreferrer">Open the workspace setup guide</a>.</li>'}<li>Set <code>PAWS_RUNNER_HOST</code> to the address runners connect to, and <code>PAWS_RUNNER_PORT</code> (usually 8788), in the Paws service environment, then restart Paws.</li></ol><button class="btn" data-runners-setup data-focus="setup"${busy ? " disabled" : ""}>${busy ? "Checking setup…" : "Check setup"}</button>${error ? `<p role="alert" class="err">${esc(error)}</p>` : ""}<details data-details="runner-setup-details"><summary>Setup details</summary><p>After setup, select <b>Add a machine</b> and run its command on the Linux runner.</p></details></section></div>`;
     const disabled = busy ? " disabled" : "";
     const now = Date.now();
     const status = `${stale ? `<p class="muted">${esc(stale)}</p>` : ""}<p role="status">${busy && !loaded ? "Loading runners…" : esc(feedback)}</p>`;
@@ -2534,11 +2465,6 @@ export function createRunners() {
       });
     });
     root!.querySelector("[data-runners-setup]")?.addEventListener("click", () => void load());
-    root!
-      .querySelector<HTMLSelectElement>("[data-vm-pool]")
-      ?.addEventListener("change", (event) => {
-        poolChoice = (event.target as HTMLSelectElement).value;
-      });
     for (const form of root!.querySelectorAll<HTMLFormElement>("form[data-vm-move]"))
       form.addEventListener("submit", (event) => {
         event.preventDefault();
@@ -2557,34 +2483,6 @@ export function createRunners() {
             adoptDenied = caught.message;
           }
         }, false);
-      });
-    root!.querySelector("[data-vm-create-confirm]")?.addEventListener("click", () => {
-      const memberUserId = owner();
-      const provider = memberVm.available ? memberVm.creationProvider : undefined;
-      if (!memberUserId || !provider) return;
-      void change(async () => {
-        memberVm = await api<MemberVmState>("/api/runners/vm", {
-          memberUserId,
-          provider: provider.id,
-          ...(poolChoice && provider.id === "exe-dev" ? { pool: poolChoice } : {}),
-        });
-        addingHost = false;
-        refocus("add");
-      }, false);
-    });
-    for (const input of root!.querySelectorAll<HTMLInputElement>("[data-runner-add-choice]"))
-      input.addEventListener("change", () => {
-        addChoice = input.value as AddChoice;
-        enrollment = null;
-        error = "";
-        paint();
-      });
-    root!
-      .querySelector<HTMLSelectElement>("[data-runner-member]")
-      ?.addEventListener("change", (event) => {
-        memberChoice = (event.target as HTMLSelectElement).value;
-        enrollment = null;
-        paint();
       });
     for (const input of root!.querySelectorAll<HTMLInputElement>("[data-runner-vm-host]"))
       input.addEventListener("input", () => {
@@ -2647,32 +2545,25 @@ export function createRunners() {
             refocus(`vm-delete-progress:${id}`);
           }, false);
         });
-    const openAddRunner = (choice: AddChoice) => {
+    const convert = root!.querySelector<HTMLButtonElement>("[data-convert-host]");
+    convert?.addEventListener(
+      "click",
+      () =>
+        void change(async () => {
+          await api(`/api/runners/${convert.dataset.convertHost}/vm-host`, {}, undefined, "PUT");
+          feedback = "This machine is now a VM host.";
+        }),
+    );
+    const openAddRunner = () => {
       addingHost = true;
-      addChoice = choice;
-      memberChoice = "";
-      members = [];
       enrollment = null;
       refocus("host-name");
       paint();
-      void api<{ members?: WorkspaceMember[] }>("/api/workspaces/members").then(
-        (answer) => {
-          members = addRunnerMembers(answer.members ?? [], session?.userId ?? "");
-          paint();
-        },
-        (caught) => {
-          journalCaught(caught, "runners.members.api", null);
-          error = caught instanceof Error ? caught.message : "Members could not be loaded.";
-          paint();
-        },
-      );
     };
-    root!
-      .querySelector("[data-runner-add]")
-      ?.addEventListener("click", () => openAddRunner("personal"));
+    root!.querySelector("[data-runner-add]")?.addEventListener("click", () => openAddRunner());
     root!.querySelector("[data-add-vm-host]")?.addEventListener("click", (event) => {
       event.preventDefault();
-      openAddRunner("vm_host");
+      openAddRunner();
     });
     const dialog = root!.querySelector<HTMLDialogElement>("#runner-add-dialog");
     if (dialog) {
@@ -2698,39 +2589,22 @@ export function createRunners() {
       ?.addEventListener("input", (event) => {
         hostName = (event.target as HTMLInputElement).value;
       });
-    root!
-      .querySelector<HTMLInputElement>('input[name="docker-access"]')
-      ?.addEventListener("change", (event) => {
-        dockerAccess = (event.target as HTMLInputElement).checked;
-        paint();
-      });
     root!.querySelector("#runner-enrollment")?.addEventListener("submit", (event) => {
       event.preventDefault();
-      if (addChoice !== "vm_host" && !owner()) return;
       void change(async () => {
         // A refused request must not leave the previous command on screen.
         enrollment = null;
-        enrollment = await api<HostEnrollment>(
-          "/api/runners/enrollments",
-          addChoice === "vm_host"
-            ? {
-                name: hostName.trim(),
-                kind: "vm_host",
-                vmHost: Object.fromEntries(
-                  VM_HOST_FIELDS.map(([key]) => [key, Number(vmHostSize[key])]),
-                ),
-              }
-            : { name: hostName.trim(), kind: "personal", ownerUserId: owner() },
-        );
+        enrollment = await api<HostEnrollment>("/api/runners/enrollments", {
+          name: hostName.trim(),
+          kind: "vm_host",
+          vmHost: Object.fromEntries(VM_HOST_FIELDS.map(([key]) => [key, Number(vmHostSize[key])])),
+        });
         refocus("enroll-copy");
       }, false);
     });
     root!.querySelector("[data-runner-enroll-copy]")?.addEventListener("click", () => {
       if (!enrollment?.config) return;
-      const value = hostEnrollmentCommand(
-        { ...enrollment, config: enrollment.config },
-        addChoice === "personal" && dockerAccess,
-      );
+      const value = hostEnrollmentCommand({ ...enrollment, config: enrollment.config }, false);
       void Promise.resolve()
         .then(() => navigator.clipboard.writeText(value))
         .then(

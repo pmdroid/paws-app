@@ -3,6 +3,7 @@ import { esc } from "./format";
 import { initializeIssueViewPreference } from "./issue-view-preference";
 import { initializeLinearSettings } from "./linear-settings";
 import { initializeMcpConnections } from "./mcp-connections-settings";
+import { loadWhenShown } from "./settings-loads";
 import { settingsFacts } from "./settings-markup";
 import { renderMarkup } from "./theme";
 import { settingsRow, settingsSection } from "./ui/design-markup";
@@ -51,8 +52,73 @@ export function initializeAccountSettings(
       feedback.textContent = error instanceof Error ? error.message : "Sign-out failed. Try again.";
     });
   });
+  initializeTrackers(root, account.csrfToken);
   initializeWorkspaceAttribution(root, account.csrfToken);
   if (account.linear) initializeLinearSettings(root, account.csrfToken, account.role === "admin");
   initializeIssueViewPreference(root);
   initializeMcpConnections(root, account.csrfToken);
+}
+
+type Tracker = { source: string; label: string; linked: boolean };
+function initializeTrackers(root: HTMLElement, csrf: string) {
+  const section = document.createElement("section");
+  section.hidden = true;
+  root.append(section);
+  const path = "/api/settings/issue-sources";
+  const outcome = new URLSearchParams(window.location.search).get("tracker");
+  const notice = outcome === "failed" ? "Tracker sign-in failed. Try again." : "";
+  async function load(message = notice) {
+    const response = await fetch(path + "/identities", { cache: "no-store" });
+    if (!response.ok) throw new Error();
+    const { sources }: { sources: Tracker[] } = await response.json();
+    section.hidden = !sources.length && !message;
+    let rows = settingsSection("Tracker accounts");
+    for (const { source, label, linked } of sources) {
+      const hint = linked
+        ? "Linked to your account."
+        : "Sign in to let Paws recognize issues you delegate.";
+      const action = linked ? "unlink" : "link";
+      const text = (linked ? "Unlink " : "Link ") + label;
+      rows += settingsRow(
+        { label, hint },
+        `<button class="btn" type="button" data-tracker="${esc(source)}" value="${action}">${esc(text)}</button>`,
+      );
+    }
+    renderMarkup(
+      section,
+      `${rows}<p class="ds-hint empty:hidden" role="status">${esc(message)}</p>`,
+    );
+  }
+  async function change(button: HTMLButtonElement) {
+    button.disabled = true;
+    const feedback = section.querySelector<HTMLElement>('[role="status"]')!;
+    feedback.textContent = "";
+    try {
+      const endpoint = `${path}/${encodeURIComponent(button.dataset.tracker!)}/${button.value}`;
+      const response = await fetch(endpoint, { method: "POST", headers: { "x-paws-csrf": csrf } });
+      const data = await response.json();
+      if (!response.ok)
+        feedback.textContent = data.error ?? "Could not update your tracker account.";
+      else if (button.value === "unlink") await load("Tracker account unlinked.");
+      else {
+        const url = new URL(data.redirect);
+        if (url.protocol !== "https:") throw new Error();
+        window.location.assign(url.href);
+      }
+    } catch {
+      feedback.textContent = "Could not update your tracker account. Try again.";
+    } finally {
+      button.disabled = false;
+    }
+  }
+  section.addEventListener("click", (event) => {
+    const button = (event.target as Element).closest<HTMLButtonElement>("[data-tracker]");
+    if (button) void change(button);
+  });
+  loadWhenShown("account", () => {
+    void load().catch(() => {
+      section.hidden = false;
+      section.textContent = "Tracker accounts could not be loaded. Reload to try again.";
+    });
+  });
 }

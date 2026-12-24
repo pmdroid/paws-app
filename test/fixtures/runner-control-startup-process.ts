@@ -396,7 +396,7 @@ try {
           await call(
             browserPort,
             enrollPath,
-            { name: "Startup runner" },
+            { name: "Startup runner", kind: "vm_host" },
             { cookie: headers.cookie, origin: headers.origin },
           )
         ).status,
@@ -407,7 +407,7 @@ try {
           await call(
             browserPort,
             enrollPath,
-            { name: "Startup runner" },
+            { name: "Startup runner", kind: "vm_host" },
             { ...headers, origin: "https://foreign.invalid" },
           )
         ).status,
@@ -416,7 +416,7 @@ try {
       const enrollment = await call<{ token: string; name: string }>(
         browserPort,
         enrollPath,
-        { name: "Startup runner" },
+        { name: "Startup runner", kind: "vm_host" },
         headers,
       );
       assert.equal(enrollment.status, 200);

@@ -27,17 +27,11 @@ import {
   registerMemberVmDeleteJob,
   registerMemberVmJob,
   startMemberVm,
-  usableVmProvider,
   type MemberVm,
   type MemberVmResponse,
   type MemberVmView,
 } from "../src/member-vm";
-import {
-  createFakeBootstrap,
-  createFakeExeDev,
-  type ExeDev,
-  type VmProviderId,
-} from "../src/provisioning";
+import { createFakeBootstrap, createFakeExeDev, type ExeDev } from "../src/provisioning";
 import { createRunnerControl } from "../src/runner-control";
 import { createRunnerKey, initializeRunnerAuthority } from "../src/runner-identity";
 import {
@@ -188,15 +182,11 @@ async function fixture() {
     now: () => clock.now(),
     pollMs: MEMBER_VM_DELETE_POLL_MS,
   });
-  let off: VmProviderId[] = [];
+  let available = true;
   const http = createMemberVmHttp({
     store: db,
-    available: () => true,
+    available: () => available,
     provider: () => "exe-dev",
-    creationProvider: async () =>
-      off.includes("exe-dev") ? null : { id: "exe-dev", label: "exe.dev" },
-    usable: (id) =>
-      usableVmProvider(id, { store: db, keySaved: () => true, offProviders: () => off }),
     now: () => clock.now(),
   });
   const call = async (who: WorkspacePrincipal, path: string, body?: unknown) => {
@@ -287,7 +277,9 @@ async function fixture() {
     ready,
     settle,
     task,
-    setOff: (value: VmProviderId[]) => (off = value),
+    disableProvider: () => {
+      available = false;
+    },
   };
 }
 
@@ -405,7 +397,7 @@ describe("Delete VM", () => {
   test("a VM on a provider that is turned off is still read and deleted", async () => {
     const f = await fixture();
     const vm = await f.ready();
-    f.setOff(["exe-dev"]);
+    f.disableProvider();
     expect(viewOf((await f.call(f.member, "/api/runners/vm")).body).id).toBe(vm.id);
     expect((await f.remove(f.admin, vm.id)).status).toBe(200);
     await f.settle();
@@ -610,7 +602,7 @@ describe("Delete VM", () => {
     expect(await audits(f.db, "member_vm.deleted")).toBe(1);
   });
 
-  test("Create VM after a delete reuses the name and provisions a new runner", async () => {
+  test("a deleted VM cannot be recreated", async () => {
     const f = await fixture();
     const vm = await f.ready();
     await f.remove(f.admin, vm.id);
@@ -621,14 +613,7 @@ describe("Delete VM", () => {
       memberUserId: f.member.userId,
       provider: "exe-dev",
     });
-    expect(created.status).toBe(200);
-    const again = viewOf((await f.call(f.member, "/api/runners/vm")).body);
-    expect(again.vmName).toBe(vm.vmName);
-    expect(again.id).not.toBe(vm.id);
-    const recreated = await f.ready();
-    expect(recreated.runnerId).not.toBe(vm.runnerId);
-    expect((await getRunner(f.db, recreated.runnerId!))!.status).toBe("active");
-    expect(f.exeDev.vms.has(vm.vmName)).toBe(true);
+    expect(created.status).toBe(409);
   });
 
   test("deleting before exe.dev was asked to create stops provisioning and touches nothing", async () => {
@@ -644,7 +629,7 @@ describe("Delete VM", () => {
     expect(f.exeDev.vms.has("ada-lovelace-paws")).toBe(true);
   });
 
-  test("Retry leaves a VM that is being deleted alone and Create VM makes another", async () => {
+  test("Retry and Create leave a VM being deleted alone", async () => {
     const f = await fixture();
     const vm = await f.ready();
     await f.remove(f.admin, vm.id);
@@ -658,9 +643,8 @@ describe("Delete VM", () => {
       MemberVmResponse,
       { available: true }
     >;
-    expect(answer.vm!.vmName).toBe("ada-lovelace-paws-2");
     expect(answer.vms.find((entry) => entry.id === vm.id)!.deleting!.step).toBe("drain");
-    expect(await openJobs(f.db, MEMBER_VM_QUEUE)).toHaveLength(1);
+    expect(await openJobs(f.db, MEMBER_VM_QUEUE)).toHaveLength(0);
   });
 });
 

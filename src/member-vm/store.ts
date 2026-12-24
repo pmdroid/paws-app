@@ -13,7 +13,6 @@ import {
   releaseRevokedMemberVmRunnerSteps,
   retryMemberVmDeleteSteps,
   retryMemberVmStepSteps,
-  returnMemberVmToEnrollSteps,
   workspaceMemberSteps,
   workspaceMemberUsable,
   workspaceMemberVmsSteps,
@@ -101,10 +100,15 @@ export async function retryMemberVm(
       throw new Error("This member has no VM to retry.");
     }
     if (existing.deleteStep !== null) throw new Error("This VM is being deleted.");
+    if (
+      existing.runnerId === null &&
+      (existing.step === "health" || (existing.step === "ready" && existing.failure === null))
+    )
+      throw new Error(
+        "Personal runners are going away. Use a VM host for microVMs or a cloud provider for issue VMs.",
+      );
     if (existing.failure === null) {
-      if (existing.runnerId === null && (existing.step === "health" || existing.step === "ready"))
-        yield* returnMemberVmToEnrollSteps(q, existing.id, now);
-      else if (existing.step === "ready") return { vm: existing, enqueued: false };
+      if (existing.step === "ready") return { vm: existing, enqueued: false };
       const enqueued = yield* ensureJobSteps(q, existing.id, now);
       return { vm: (yield* memberVmByIdSteps(q, existing.id))!, enqueued };
     }

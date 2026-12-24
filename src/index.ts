@@ -38,7 +38,6 @@ import {
   createMemberVmHttp,
   createMemberVmProvisioning,
   chooseVmProvider,
-  usableVmProvider,
   registerMemberVmDeleteJob,
   registerMemberVmJob,
   type VmProviderUsabilitySource,
@@ -2047,14 +2046,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     store,
     available: createVmAvailable,
     provider: async () => (await chooseVmProvider(memberVmUsability)).provider,
-    usable: (provider) => usableVmProvider(provider, memberVmUsability),
-    creationProvider: async () => {
-      const { provider, usability } = await chooseVmProvider(memberVmUsability);
-      if (!usability.usable) return null;
-      if (provider === "exe-dev") return { id: provider, label: "exe.dev" };
-      if (provider === "boat") return { id: provider, label: "Boat" };
-      return null;
-    },
     exeDev: options?.memberVm?.exeDev ?? memberVmExeDev,
   });
   const githubRead = (repository: { owner: string; repo: string }) => () => {

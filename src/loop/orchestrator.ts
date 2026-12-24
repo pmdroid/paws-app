@@ -4422,7 +4422,7 @@ export class Orchestrator {
     if (member?.role !== "admin")
       return "No runner or issue VM is available to you yet. Ask a workspace admin to set up issue VMs. I'll start as soon as one is available.";
     const url = dashboardUrl(origin, "/workspace/issue-vms");
-    return `You don't have a runner Paws can use yet. Create a VM or add a host here: ${url}. I'll start on my own once it's ready.`;
+    return `You don't have a runner Paws can use yet. Set up a VM host or cloud issue VMs here: ${url}. I'll start on my own once it's ready.`;
   }
 
   /**

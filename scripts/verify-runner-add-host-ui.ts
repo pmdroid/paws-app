@@ -1,5 +1,5 @@
 import { fixtureProvider, fullStatusFixture } from "../src/dashboard/test/fixtures";
-// Runners → Add a runner for a workspace member: the button, the dialog, its Docker choice and its one command.
+// Runners → Add a machine for an admin with a VM host.
 // Usage: bun run build:dashboard && bun --no-env-file scripts/verify-runner-add-host-ui.ts <screenshot dir>
 import { chromium, expect } from "@playwright/test";
 import { mkdirSync } from "node:fs";
@@ -21,7 +21,7 @@ const server = Bun.serve({
     if (path === "/api/auth/session")
       return Response.json({
         userId: "member",
-        role: "member",
+        role: "admin",
         csrfToken: "ui-fixture",
         workspaceId: "workspace",
         workspaces: [{ id: "workspace", name: "Acme" }],
@@ -63,33 +63,30 @@ try {
     page.on("pageerror", (error) => errors.push(error.message));
     await page.emulateMedia({ colorScheme: "light" });
     await page.goto(`http://127.0.0.1:${server.port}/dashboard/runners`);
-    const add = page.getByRole("button", { name: "Add a runner" });
+    const add = page.getByRole("button", { name: "Add a machine" });
     await expect(add).toBeVisible();
     await page.screenshot({
       path: join(directory, `runners-add-host-${width}.png`),
       fullPage: true,
     });
     await add.click();
-    const dialog = page.getByRole("dialog", { name: "Add a runner" });
+    const dialog = page.getByRole("dialog", { name: "Add a machine" });
     await expect(dialog).toBeVisible();
+    await expect(dialog).toContainText("KVM: not known");
     await dialog.getByLabel("Runner name").fill("build-box");
     await dialog.getByRole("button", { name: "Create command" }).click();
     const command = dialog.locator("#runner-enroll-command");
     await expect(command).toContainText("runner enroll --config /etc/paws-runner/config.json");
     await expect(command).toContainText(token);
     await expect(dialog.getByRole("button", { name: "Copy command" })).toBeVisible();
-    const docker = dialog.getByRole("checkbox", { name: /Docker for agent jobs/ });
-    await expect(docker).toBeChecked();
-    await expect(command).toContainText("PAWS_RUNNER_DOCKER_ACCESS=grant apt-get install");
-    await docker.uncheck();
+
     await expect(dialog.locator("#runner-enroll-command")).toContainText(
       "PAWS_RUNNER_DOCKER_ACCESS=deny apt-get install",
     );
     await page.screenshot({
-      path: join(directory, `runners-add-runner-no-docker-${width}.png`),
+      path: join(directory, `runners-add-vm-host-${width}.png`),
       fullPage: true,
     });
-    await dialog.getByRole("checkbox", { name: /Docker for agent jobs/ }).check();
     await expect
       .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
       .toBe(true);
@@ -99,9 +96,15 @@ try {
     });
     await page.close();
   }
-  expect(minted).toEqual([{ name: "build-box" }, { name: "build-box" }]);
+  expect(minted).toEqual(
+    [1440, 390].map(() => ({
+      name: "build-box",
+      kind: "vm_host",
+      vmHost: { vmVcpus: 2, vmMemoryGb: 4, vmDiskGb: 30 },
+    })),
+  );
   expect(errors).toEqual([]);
-  console.log(`Runners → Add a runner checks passed. Screenshots in ${directory}`);
+  console.log(`Runners → Add a machine checks passed. Screenshots in ${directory}`);
 } finally {
   await browser.close();
   server.stop(true);

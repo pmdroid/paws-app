@@ -528,6 +528,43 @@ export function* unlinkIdentitySteps(q: Q, installId: string, externalId: string
   );
 }
 
+export function* memberSourceLinksSteps(q: Q, workspaceId: string, userId: string) {
+  const t = q.t.linkedIdentity;
+  return yield* q.all(
+    q.orm
+      .select({ installId: t.installId })
+      .from(t)
+      .where(and(eq(t.workspaceId, workspaceId), eq(t.userId, userId))),
+  );
+}
+
+export function* unlinkMemberSourceSteps(q: Q, installId: string, userId: string) {
+  const t = q.t.linkedIdentity;
+  yield* q.exec(q.orm.delete(t).where(and(eq(t.installId, installId), eq(t.userId, userId))));
+}
+
+// Claim before exchanging the code. Unlinking or starting again cancels a pending exchange.
+export function* takeIdentityStateSteps(
+  q: Q,
+  installId: string,
+  key: string,
+  hash: string,
+  after: number,
+  finish = false,
+) {
+  const t = q.t.issueSourceState;
+  const claimed = { v: "claimed:" + hash };
+  const match = and(
+    eq(t.installId, installId),
+    eq(t.area, "value"),
+    eq(t.key, key),
+    eq(t.value, finish ? claimed : { v: hash }),
+    gt(t.updatedAt, after),
+  );
+  const change = finish ? q.orm.delete(t) : q.orm.update(t).set({ value: claimed });
+  return yield* q.one(change.where(match).returning());
+}
+
 /** The active member of one workspace with this email address, matched without case. */
 export function* activeMemberOfWorkspaceByEmailSteps(
   q: Q,

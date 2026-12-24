@@ -9,8 +9,6 @@ import {
   memberVmDeleteDialogMarkup,
   memberVmMarkup,
   memberVmMoveMarkup,
-  memberVmPoolMarkup,
-  memberVmSizeMarkup,
   runnerVmMarkup,
   type MemberVm,
   runnerActionsMarkup,
@@ -187,7 +185,7 @@ describe("runner list rows", () => {
     expect(html).toContain('title="0 of 4 slots in use">0/4 slots</span>');
     expect(html).toContain(">5s</span>");
     expect(html).toContain('<span class="mono">1.2.0</span>');
-    expect(html).not.toContain("runner-note");
+    expect(html).toContain("Personal runners are going away");
     expect(html).not.toContain("runner-price");
     expect(html).not.toContain("<dl");
   });
@@ -428,7 +426,7 @@ describe("runner list rows", () => {
       expect(html).toContain(`href="/runners/${runner.id}" data-focus="rail-open:${runner.id}"`);
     });
 
-    test("offers Pause, Drain, Copy ID and Revoke access to admins, and Copy ID to everyone", () => {
+    test("offers Pause, Drain, Copy ID and Remove to admins, and Copy ID to everyone", () => {
       const labels = (html: string) =>
         [...html.matchAll(/<(?:button class="btn"[^>]*|summary[^>]*)>([^<]+)</g)].map(
           (match) => match[1],
@@ -437,7 +435,7 @@ describe("runner list rows", () => {
         "Pause",
         "Drain",
         "Copy ID",
-        "Revoke access",
+        "Remove",
       ]);
       const reader = { ...rail, manages: false, pauses: false, prices: null };
       const html = runnerRailMarkup(runner, reader);
@@ -899,7 +897,7 @@ describe("runner details", () => {
     expect(html).not.toContain("Share this runner");
     expect(html).toContain(">Pause<");
     expect(html).toContain(">Drain<");
-    expect(html).toContain("Revoke access");
+    expect(html).toContain("Remove");
     expect(html).not.toContain(" disabled");
     expect(html).not.toContain("View health");
     expect(html).not.toContain("Check sign-in");
@@ -1296,7 +1294,7 @@ test("drain comes before revoke, and both wait while a change is saved", () => {
     { id: "runner-1", status: "paused" },
     { manages: true, busy: false },
   );
-  expect(html.indexOf("Drain")).toBeLessThan(html.indexOf("Revoke access"));
+  expect(html.indexOf("Drain")).toBeLessThan(html.indexOf("Remove"));
   expect(
     runnerActionsMarkup({ id: "runner-1", status: "active" }, { manages: true, busy: true }).match(
       / disabled/g,
@@ -1442,53 +1440,6 @@ describe("hostEnrollmentCommand", () => {
   });
 });
 
-test("Create VM names the size it asks exe.dev for", () => {
-  expect(memberVmSizeMarkup(undefined)).toBe("");
-  expect(memberVmSizeMarkup({})).toContain(
-    "Create VM uses exe.dev&#39;s default size, in the exe.dev team&#39;s default placement.",
-  );
-  expect(
-    memberVmSizeMarkup({ cpu: 8, memoryGb: 16, diskGb: 100, image: "ubuntu:24.04" }),
-  ).toContain("Create VM uses 8 CPUs · 16 GB memory · 100 GB disk · image ubuntu:24.04, in");
-  expect(memberVmSizeMarkup({ cpu: 1 })).toContain(
-    "Create VM uses 1 CPU · default memory · default disk, in the exe.dev team&#39;s default placement.",
-  );
-  expect(memberVmSizeMarkup({ pool: "build" })).toContain(
-    'Create VM uses exe.dev&#39;s default size, in exe.dev pool <b class="mono">build</b>.',
-  );
-});
-
-test("Create VM offers the other exe.dev pools for one VM", () => {
-  const pools = {
-    state: "listed" as const,
-    pools: [
-      { name: "build", region: "lon", status: "active" },
-      { name: "gpu", region: "nyc", status: "pending" },
-    ],
-  };
-  const html = memberVmPoolMarkup("build", pools, { choice: "", busy: false });
-  expect(html).toContain('<option value="" selected>build ([member_vm] pool)</option>');
-  expect(html).toContain('<option value="gpu">gpu · nyc · pending</option>');
-  expect(html).not.toContain('value="build"');
-  expect(memberVmPoolMarkup(undefined, pools, { choice: "gpu", busy: false })).toContain(
-    '<option value="">Team default placement</option>',
-  );
-  expect(
-    memberVmPoolMarkup(
-      "build",
-      { state: "listed", pools: [pools.pools[0]!] },
-      { choice: "", busy: false },
-    ),
-  ).toBe("");
-  expect(
-    memberVmPoolMarkup(
-      undefined,
-      { state: "failed", error: "exe.dev refused the token." },
-      { choice: "", busy: false },
-    ),
-  ).toContain("exe.dev pools could not be listed: exe.dev refused the token.");
-});
-
 describe("member VM", () => {
   const vm = (patch: Partial<MemberVm> = {}): MemberVm => ({
     id: "vm",
@@ -1533,7 +1484,7 @@ describe("member VM", () => {
     );
   });
 
-  test("a Ready VM has no card, and a removed runner offers enrollment again by id", () => {
+  test("a Ready VM has no card, and a removed runner cannot enroll again", () => {
     const ready = vm({
       step: "ready",
       runnerId: runner.id,
@@ -1548,8 +1499,8 @@ describe("member VM", () => {
       runner: { ...runner, status: "revoked" },
       own: true,
     });
-    expect(removed).toContain('data-vm-retry="vm"');
-    expect(removed).toContain("Enroll again");
+    expect(removed).not.toContain("data-vm-retry");
+    expect(removed).not.toContain("Enroll again");
     expect(removed).toContain("Removed");
     expect(memberVmMarkup(ready, { busy: false, runner: null, own: false })).toBe("");
   });

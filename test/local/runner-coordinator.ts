@@ -440,7 +440,7 @@ export async function probeRunnerCoordinator(
         new Request("https://localhost/api/runners/enrollments", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ name: "Advertised" }),
+          body: JSON.stringify({ name: "Advertised", kind: "vm_host" }),
         }),
         principal,
         [],

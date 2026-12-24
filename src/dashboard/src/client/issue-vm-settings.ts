@@ -550,7 +550,7 @@ export function createIssueVmSettings() {
       (runner) => runner.ownerUserId === viewer && hosts.get(runner.id)?.vmHost === false,
     );
     const add = others.length
-      ? `<details id="vm-host-add-open"><summary class="btn compact">Add a VM host</summary><div class="settings-vm-fields"><div><label for="vm-host-add">Runner</label><select id="vm-host-add" name="runnerId" form="${HOST_FORM}">${others.map((runner) => `<option value="${esc(runner.id)}">${esc(runner.name)}</option>`).join("")}</select></div><div class="settings-buttons"><button class="btn compact" type="submit" form="${HOST_FORM}"${off()}>Host issue VMs on this runner</button></div></div></details>`
+      ? `<details id="vm-host-add-open"><summary class="btn compact">Turn into a VM host</summary><p class="muted">KVM: not known. Check /dev/kvm before converting an idle runner. Without KVM, use exe.dev, Boat or Hetzner for cloud issue VMs.</p><div class="settings-vm-fields"><div><label for="vm-host-add">Runner</label><select id="vm-host-add" name="runnerId" form="${HOST_FORM}">${others.map((runner) => `<option value="${esc(runner.id)}">${esc(runner.name)}</option>`).join("")}</select></div><div class="settings-buttons"><button class="btn compact" type="submit" form="${HOST_FORM}"${off()}>Host issue VMs on this runner</button></div></div></details>`
       : "";
     const none = shownHosts.length
       ? ""

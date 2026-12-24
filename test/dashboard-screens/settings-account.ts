@@ -2,6 +2,9 @@ import { statusApi, type Screen } from "./screen";
 
 const api = {
   ...statusApi(),
+  "/api/settings/issue-sources/identities": {
+    sources: [{ source: "linear", label: "Linear", linked: true }],
+  },
   "/api/workspaces/github-attribution": { configured: false, identity: null },
   "/api/settings/linear-session": {
     detail: null,

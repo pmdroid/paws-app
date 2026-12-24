@@ -334,6 +334,7 @@ async function addRunner(page: Page) {
     }),
   );
   await page.locator("[data-runner-add]").first().click();
+  await page.getByText(/KVM: not known/).waitFor();
   await page.locator('input[name="host-name"]').fill("build-02");
   await page.locator('[data-focus="enroll"]').click();
   await page.locator("#runner-enroll-command").waitFor();
@@ -351,7 +352,7 @@ export default [
   { name: "runners", path: "/runners", api },
   { name: "runners-open", path: "/runners", api, act: openRow },
   { name: "runners-detail", path: `/runners/${BUILD}`, api },
-  { name: "runners-add", path: "/runners", api, act: addRunner },
+  { name: "runners-add-machine", path: "/runners", api, act: addRunner },
   { name: "runners-error", path: "/runners", api, act: failList },
   { name: "runners-empty", path: "/runners", api: noRunners },
   {
