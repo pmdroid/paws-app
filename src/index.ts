@@ -1861,12 +1861,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   ).adapter;
   const boatProvider: BoatProvider = {
     id: "boat",
-    createVm: (name, size, request) =>
-      boatAdapter.create(
-        name,
-        { ...size, ...(request?.from === undefined ? {} : { snapshot: request.from }) },
-        request?.key ?? name,
-      ),
+    createVm: boatAdapter.createRunnerVm,
     async getVm(name) {
       const vm = await boatAdapter.inspect(name);
       if (vm === null) throw new ProvisioningError("getVm", "missing", `No VM ${name}`);
@@ -1941,8 +1936,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     tailscaleAuthKey,
     providers: [boatProvider],
     requireInboundBeforeBootstrap: new Set<VmProvider["id"]>(["boat"]),
-    guardInstall: (id, name, action) =>
-      id === "boat" ? boatAdapter.bootstrap.withInstallFirewall(name, action) : action(),
+    guardBootstrap: (id, name, action) =>
+      id === "boat" ? boatAdapter.bootstrap.withBootstrapFirewall(name, action) : action(),
     exeDev: exeDevMemberProvider,
     ...(options?.memberVm ? { bootstrap: options.memberVm.bootstrap } : {}),
     installer: () => {

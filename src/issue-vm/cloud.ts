@@ -199,6 +199,7 @@ export function createCloudIssueVmDrivers(
       createBoatIssueVmDriver(
         createBoatIssueVms({
           adapter: options.boatVmAdapter,
+          rememberedId: (name) => issueVmProviderVmId(store, name),
           bootstrap: lazyBootstrap(() => options.bootstrap("boat")),
           ...vms("boat"),
         }),
