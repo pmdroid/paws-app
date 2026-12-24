@@ -581,7 +581,7 @@ export function createJiraIssueSource(options: JiraIssueSourceOptions = {}): Iss
           const jira = client();
           const issue = object(
             await jira.request(`/rest/api/3/issue/${encodeURIComponent(externalId)}`, {
-              query: { fields: "summary,description" },
+              query: { fields: "summary,description,labels,project" },
               missingIsNull: true,
               ...(requestOptions?.signal ? { signal: requestOptions.signal } : {}),
             }),
@@ -590,12 +590,20 @@ export function createJiraIssueSource(options: JiraIssueSourceOptions = {}): Iss
           const key = text(issue?.key);
           if (issue === null || id === null || key === null) return null;
           const fields = object(issue.fields);
+          const project = object(fields?.project);
+          const projectId = idText(project?.id);
           return {
             externalId: id,
             key,
             title: text(fields?.summary) ?? key,
             description: adfToText(fields?.description),
             url: browse(jira.host, key),
+            ...(projectId === null
+              ? {}
+              : { project: { id: projectId, name: text(project?.name) } }),
+            ...(Array.isArray(fields?.labels)
+              ? { labels: fields.labels.flatMap((label) => text(label) ?? []) }
+              : {}),
           };
         },
 

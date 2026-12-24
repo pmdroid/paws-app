@@ -5,6 +5,7 @@ import {
   type IssueLifecycleEvent,
   type IssueProvider,
   type IssueProviderActor,
+  type IssueDependency,
   type IssueProviderBrief,
   type IssueProviderEvent,
   type IssueProviderStatus,
@@ -92,7 +93,7 @@ export type FakeIssueProvider = IssueProvider & {
   instance: string;
   secret: string;
   issues: Map<string, IssueProviderBrief>;
-  blockers: Map<string, string[]>;
+  blockers: Map<string, IssueDependency[]>;
   users: Map<string, ResolvedIssueActor>;
   statuses: { externalId: string; status: IssueProviderStatus }[];
   sessionLinks: { externalId: string; url: string; title: string }[];
@@ -103,7 +104,12 @@ export type FakeIssueProvider = IssueProvider & {
   /** Errors the next calls of each method throw, first first. */
   failures: Map<keyof IssueProvider, Error[]>;
   /** Add an issue the source holds. */
-  addIssue(issue: { externalId: string; key: string; title: string; description?: string }): void;
+  addIssue(
+    issue: { externalId: string; key: string; title: string; description?: string } & Pick<
+      IssueProviderBrief,
+      "team" | "project" | "labels" | "projectLead"
+    >,
+  ): void;
   /** Record an event in the source, as a person acting there would. */
   record(input: FakeEventInput): IssueProviderEvent;
   /** A signed webhook delivery that carries these events. */
@@ -197,9 +203,7 @@ export function createFakeIssueProvider(
     failures: new Map(),
     addIssue(issue) {
       provider.issues.set(issue.externalId, {
-        externalId: issue.externalId,
-        key: issue.key,
-        title: issue.title,
+        ...issue,
         description: issue.description ?? null,
         url: `https://issues.example.test/${issue.key}`,
       });

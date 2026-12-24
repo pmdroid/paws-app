@@ -6,6 +6,7 @@ import {
   type RepositoryBinding,
   type TaskMode,
   type WorkBrief,
+  type WorkItemProject,
 } from "../core";
 import { type Q, type Steps } from "./db";
 import { filedIssueOriginsSteps } from "./item-filed-issues";
@@ -141,6 +142,13 @@ export function* workStartsForKeyPrefixSteps(
   return rows.map(startRecordOf);
 }
 
+/** Where a work item's issue sits in its source. */
+export type ProposedWorkScope = {
+  team: WorkItemProject | null;
+  project: WorkItemProject | null;
+  labels: string[];
+};
+
 export type ProposedWorkInsert = {
   itemId: string;
   workspaceId: string;
@@ -150,6 +158,7 @@ export type ProposedWorkInsert = {
   mode: TaskMode;
   repository: string | null;
   issue: IssueRef | null;
+  scope?: ProposedWorkScope;
   needsApproval: boolean;
   proposedBy: string;
   proposedPriority?: ProposedPriority | null;
@@ -179,6 +188,15 @@ export function* insertProposedWorkSteps(
             issueExternalId: input.issue.externalId,
             issueKey: input.issue.key,
             ...(input.issue.url ? { issueUrl: input.issue.url } : {}),
+          }
+        : {}),
+      ...(input.scope
+        ? {
+            teamId: input.scope.team?.id ?? null,
+            teamName: input.scope.team?.name ?? null,
+            projectId: input.scope.project?.id ?? null,
+            projectName: input.scope.project?.name ?? null,
+            labels: input.scope.labels,
           }
         : {}),
       title: input.title,

@@ -1,4 +1,4 @@
-import type { IssueRef } from "../core";
+import { workItemSourceLabels, type IssueRef } from "../core";
 import {
   activeWorkspaceMemberByEmailSteps,
   claimNextIssueProviderEventSteps,
@@ -16,6 +16,7 @@ import {
 import { journal, journalCaught } from "../journal";
 import type {
   IssueProvider,
+  IssueDependency,
   IssueProviderBrief,
   IssueProviderEvent,
   IssueProviderInstance,
@@ -53,11 +54,21 @@ export type IssueStartRequest = {
   eventKey: string;
   issue: IssueRef;
   brief: IssueProviderBrief;
-  /** External ids of the issues that block this one, when the provider reads them. */
-  blockedBy: readonly string[];
+  /** The issues that block this one, when the provider reads them. */
+  blockedBy: readonly IssueBlocker[];
   owner: IssueWorkOwner;
+  /** The project's lead, when they are a member who may act through this instance. */
+  projectLead: IssueWorkOwner | null;
   actor: ResolvedIssueActor;
 };
+
+export type IssueBlocker = { externalId: string; labels: readonly string[] };
+
+function blockerOf(dependency: IssueDependency): IssueBlocker {
+  return typeof dependency === "string"
+    ? { externalId: dependency, labels: [] }
+    : { externalId: dependency.externalId, labels: workItemSourceLabels(dependency.labels) };
+}
 
 export type IssueStartOutcome =
   | { kind: "started"; session?: { url: string; title: string } }
@@ -307,7 +318,11 @@ export function createIssueIntake(options: IssueIntakeOptions) {
       return { outcome: "refused", reason: "the actor isn't an invited workspace member" };
     const brief = await provider.load(record.externalId);
     if (brief === null) return { outcome: "refused", reason: "the issue can't be read" };
-    const blockedBy = (await provider.dependencies?.(record.externalId)) ?? [];
+    const blockedBy = ((await provider.dependencies?.(record.externalId)) ?? []).map(blockerOf);
+    const lead = brief.projectLead ? await provider.resolveActor({ id: brief.projectLead }) : null;
+    const projectLead = lead
+      ? await authorize(lead, { instance: entry.instance, event: record.event })
+      : null;
     const started = await options.handlers.start({
       instance: entry.instance,
       eventKey: record.dedupeKey,
@@ -315,6 +330,7 @@ export function createIssueIntake(options: IssueIntakeOptions) {
       brief,
       blockedBy,
       owner: ownerOfWork,
+      projectLead,
       actor,
     });
     if (started.kind === "refused") return { outcome: "refused", reason: started.reason };
