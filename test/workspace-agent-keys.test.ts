@@ -97,7 +97,8 @@ test("workspace API keys use plugin checks and encrypted storage without runner 
         }),
         who,
       ))!;
-      return { status: response.status, ...((await response.json()) as Record<string, unknown>) };
+      const answer = (await response.json()) as { payer?: string; error?: string };
+      return { status: response.status, ...answer };
     };
     expect(await payer("GET", undefined, member)).toEqual({ status: 200, payer: "member" });
     expect((await payer("PUT", { payer: "workspace" }, member)).status).toBe(403);
