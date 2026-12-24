@@ -631,6 +631,7 @@ async function runSteps(steps: FakeStep[], prompt: number | string | null): Prom
       }).unref();
       continue;
     }
+    if (step.type === "crash") process.exit(23);
     if (step.type === "hang") {
       if (script.ignoreCancel) await new Promise(() => undefined);
       await new Promise<void>((resolve) => {

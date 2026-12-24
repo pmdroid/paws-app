@@ -57,6 +57,7 @@ export type FakeStep =
   | { type: "list_checks" }
   | { type: "run_check"; id: string; model?: string }
   | { type: "opencode_reply"; chunks: string[] }
+  | { type: "crash" }
   | { type: "hang" }
   | { type: "auth_error" }
   | { type: "turn_error"; message: string; data: Record<string, unknown> }

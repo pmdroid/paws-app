@@ -1,3 +1,4 @@
+import { resolveProviderLaunch, type ProviderPilot } from "./provider";
 import { runnerAccessFiles } from "../agent-auth";
 import { randomUUID, type KeyObject } from "node:crypto";
 import type { z } from "zod";
@@ -50,6 +51,8 @@ import {
   noteRunnerTerminationsSteps,
   openRunnerAssignmentsSteps,
   recordCommandAccountSteps,
+  providerAccountSteps,
+  getRunProfileSteps,
   recordRunAgentSetupSteps,
   recordRunnerAccountCapabilitySteps,
   recordRunnerAgentsSteps,
@@ -188,6 +191,7 @@ const REPOSITORY_VM_FAILED_TTL_MS = 60_000;
 const EMPTY_PACKAGES: RepositoryPackages = { packages: [] };
 
 export function createRunnerWork(options: {
+  providerPilot?: ProviderPilot;
   store: Db;
   keyId: string;
   privateKey: KeyObject;
@@ -489,13 +493,46 @@ export function createRunnerWork(options: {
       throw new Error("Run grant is invalid or expired.");
     return work;
   }
+  function* providerSteps(
+    q: Q,
+    command: Extract<RunnerCommand, { type: "run" }>,
+    recordAt?: number,
+  ) {
+    const standing = yield* runnerStandingSteps(q, command.runnerId);
+    if (!standing?.lastSeenAt || standing.lastSeenAt < now() - RUNNER_LIVE_GRACE_MS)
+      throw new Error("Provider runner is offline.");
+    const snapshot = yield* getRunProfileSteps(q, command.runId);
+    const reference = resolveProviderLaunch(options.providerPilot, command, snapshot);
+    if (
+      !runnerReleaseAtLeast(
+        yield* runnerHostVersionSteps(q, command.runnerId),
+        MINIMUM_RUNNER_VERSION,
+      )
+    )
+      throw new Error("Upgrade the runner to use this provider.");
+    yield* providerAccountSteps(q, { ...command, provider: reference }, recordAt);
+    return reference;
+  }
   function* queueSteps(q: Q, command: RunnerCommand) {
+    if (command.type === "run") {
+      if (!legacyAgent(command.profile.agent))
+        command.provider = yield* providerSteps(q, command, now());
+      else if (options.providerPilot || q.agentProviders || command.resumeSessionId) {
+        const snapshot = (yield* getRunProfileSteps(q, command.runId)) as {
+          profiles?: { implementer?: { agent?: string } };
+        } | null;
+        const saved = snapshot?.profiles?.implementer?.agent;
+        if (saved && !legacyAgent(saved))
+          throw new Error("Cannot convert a provider attempt to a legacy agent.");
+      }
+    }
     const envelope = signRunnerCommand({
       keyId: options.keyId,
       privateKey: options.privateKey,
       command,
     });
-    yield* q.transaction((savepoint) => recordCommandAccountSteps(savepoint, command, now()));
+    if (command.type !== "run" || !command.provider)
+      yield* q.transaction((savepoint) => recordCommandAccountSteps(savepoint, command, now()));
     yield* insertRunnerCommandSteps(q, {
       id: command.id,
       runnerId: command.runnerId,
@@ -726,6 +763,7 @@ export function createRunnerWork(options: {
     async commands(
       runnerId: string,
       supports: {
+        providerLaunch?: boolean;
         closeoutStopLimits?: boolean;
         reviewFallback?: boolean;
         testRetries?: boolean;
@@ -770,7 +808,15 @@ export function createRunnerWork(options: {
             }
             const profile = "profile" in payload ? payload.profile : undefined;
             const agent = profile?.agent ?? ("agent" in payload ? payload.agent : null);
-            if (agent && (!legacyAgent(agent) || agent === "grok")) continue;
+            if (payload.type === "run" && payload.provider) {
+              if (!supports.providerLaunch) continue;
+              try {
+                yield* providerSteps(q, payload);
+              } catch (error) {
+                journalCaught(error, "runner-work.provider-unavailable", payload.itemId);
+                continue;
+              }
+            } else if (agent && (!legacyAgent(agent) || agent === "grok")) continue;
             let alias: string | undefined;
             if (profile?.agent === "claude" && profile.model) {
               if (claudeModels === undefined) {
