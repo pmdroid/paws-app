@@ -1,5 +1,5 @@
 import { journalCaught } from "../journal";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, isNotNull, sql } from "drizzle-orm";
 import type { RepositoryBinding } from "../core";
 import { type Q, type Steps, type Db } from "./db";
 
@@ -82,12 +82,36 @@ export function teamRepositoryAllowedSql(
   return `(EXISTS (SELECT 1 FROM workspace_repository scope_link WHERE scope_link.workspace_id = ${workspaceSql} AND scope_link.team_id = ${teamSql} AND lower(scope_link.repository) = ${repositorySql}) OR (NOT EXISTS (SELECT 1 FROM workspace_repository scope_team WHERE scope_team.workspace_id = ${workspaceSql} AND scope_team.team_id = ${teamSql}) AND EXISTS (SELECT 1 FROM repository_catalog scope_catalog WHERE scope_catalog.repository = ${repositorySql})))`;
 }
 
+/** Whose team narrows the candidates: a tracker session's, else the one stored on the work item. */
+export type RepositorySource = { sessionKey: string | null; id?: string };
+
 export async function listRepositoryCandidates(
   store: Db,
-  sessionId: string | null,
+  source: RepositorySource,
   configured: readonly RepositoryBinding[],
 ): Promise<RepositoryBinding[]> {
-  return store.run((q) => listRepositoryCandidatesSteps(q, sessionId, configured));
+  return store.run((q) => listRepositoryCandidatesSteps(q, source, configured));
+}
+
+/** The repositories linked to the team of the issue a source plugin started the item from. */
+function* listItemTeamRepositoriesSteps(q: Q, itemId: string): Steps<string[]> {
+  const { workItem, workStart, workspaceRepository } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .select({ repository: sql<string>`lower(${workspaceRepository.repository})` })
+      .from(workItem)
+      .innerJoin(workStart, eq(workStart.itemId, workItem.id))
+      .innerJoin(
+        workspaceRepository,
+        and(
+          eq(workspaceRepository.workspaceId, workStart.workspaceId),
+          eq(workspaceRepository.teamId, workItem.teamId),
+        ),
+      )
+      .where(and(eq(workItem.id, itemId), isNotNull(workItem.issueInstance)))
+      .orderBy(sql`lower(${workspaceRepository.repository})`),
+  );
+  return rows.map((row) => row.repository);
 }
 
 export function* listTeamRepositoriesSteps(q: Q, sessionId: string): Steps<string[]> {
@@ -112,10 +136,14 @@ export function* listTeamRepositoriesSteps(q: Q, sessionId: string): Steps<strin
 
 export function* listRepositoryCandidatesSteps(
   q: Q,
-  sessionId: string | null,
+  source: RepositorySource,
   configured: readonly RepositoryBinding[],
 ): Steps<RepositoryBinding[]> {
-  const teamLinks = sessionId ? yield* listTeamRepositoriesSteps(q, sessionId) : [];
+  const teamLinks = source.sessionKey
+    ? yield* listTeamRepositoriesSteps(q, source.sessionKey)
+    : source.id
+      ? yield* listItemTeamRepositoriesSteps(q, source.id)
+      : [];
   const candidates = [
     ...configured,
     ...(yield* listRepositoryCatalogSteps(q)),

@@ -92,6 +92,19 @@ export function hasWorkItemLabel(labels: readonly string[], name: string): boole
   return labels.some((label) => label.trim().toLowerCase() === wanted);
 }
 
+const REPOSITORY_NAME = /^[a-z0-9_.-]+\/[a-z0-9_.-]+$/i;
+const REPOSITORY_MENTION = /\[repo=([a-z0-9_.-]+\/[a-z0-9_.-]+)\]/gi;
+
+/** True when a label's name reads as a repository, `owner/name`. */
+export function isRepositoryName(name: string): boolean {
+  return REPOSITORY_NAME.test(name);
+}
+
+/** The repositories a text names as `[repo=owner/name]`, in order. */
+export function repositoryMentions(text: string): string[] {
+  return [...text.matchAll(REPOSITORY_MENTION)].map((match) => match[1]!);
+}
+
 /**
  * What a blocker's labels make a blocked item wait for after the blocker merges: a runner release,
  * a deploy, or nothing beyond the merge. A release label wins over a deploy label.

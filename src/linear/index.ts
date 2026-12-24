@@ -283,7 +283,6 @@ export {
   linearSourceSettings,
   type LinearAdoptedConnection,
   type LinearSource,
-  type LinearSourceConnectionChange,
   type LinearSourceInstall,
   type LinearSourceOptions,
   type LinearSourceSettings,

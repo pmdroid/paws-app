@@ -20,6 +20,8 @@ export type IssueSource = {
   state: SourceState;
   account: { id: string; name: string | null } | null;
   connectedAt: number | null;
+  /** Why a connected source takes no work now. */
+  problem: string | null;
   webhookPath: string | null;
   webhookUrl: string | null;
   settings: {
@@ -53,6 +55,8 @@ const STATE: Record<SourceState, readonly [Parameters<typeof settingsStatus>[0],
   connecting: ["attention", "Connecting…"],
   disconnected: ["off", "Not connected"],
 };
+
+const BROKEN = ["bad", "Not taking new work"] as const;
 
 function schemaFields(schema: IssueSource["settings"]["schema"]): Field[] {
   if (typeof schema !== "object" || schema === null) return [];
@@ -169,18 +173,22 @@ function sourceSection(item: IssueSource, view: IssueSourcesView): string {
   const connected = item.state === "connected";
   const account = connected && item.account ? (item.account.name ?? item.account.id) : "";
   const webhook = connected ? (item.webhookUrl ?? item.webhookPath) : null;
-  const [state, word] = STATE[item.state];
+  const [state, word] = connected && item.problem ? BROKEN : STATE[item.state];
   const status = `<div data-source-state="${item.state}">${settingsStatus(state, account ? `${word} · ${account}` : word)}</div>`;
   const problem = item.settings.problem
     ? `<p class="ds-hint" id="${problemId}" data-source-problem>Fix these settings before connecting: ${esc(item.settings.problem)}</p>`
     : "";
+  const broken =
+    connected && item.problem
+      ? `<p class="ds-hint" role="alert" data-source-connection-problem>${esc(item.problem)}</p>`
+      : "";
   const action = connected
     ? `<button class="btn" type="button" data-source-disconnect="${source}"${disabled}>Disconnect</button>`
     : `<button class="btn primary" type="button" data-source-connect="${source}"${item.settings.problem ? ` disabled aria-describedby="${problemId}"` : disabled}>Connect</button>`;
   const notice = view.notice?.source === item.source ? noticeMarkup(view.notice) : "";
   return `<section data-issue-source="${source}" aria-label="${esc(item.label)}">${settingsSection(item.label)}${settingsRow(
     { label: "Connection", hint: `Paws takes work from ${item.label}.` },
-    `${status}${problem}${settingsButtons(action)}${notice}`,
+    `${status}${broken}${problem}${settingsButtons(action)}${notice}`,
   )}${
     webhook
       ? settingsRow(
@@ -235,12 +243,17 @@ function readIssueSourceSettings(
   return config;
 }
 
-function connectNotice(source: string, connect: string, label: string): IssueSourcesView["notice"] {
+function connectNotice(
+  source: string,
+  connect: string,
+  label: string,
+  problem: string | null,
+): IssueSourcesView["notice"] {
   if (connect === "connected") return null;
   const text =
     connect === "expired"
       ? "That sign-in expired. Connect again."
-      : `${label} could not be connected. Try again.`;
+      : (problem ?? `${label} could not be connected. Try again.`);
   return { source, text, failed: true };
 }
 
@@ -310,11 +323,8 @@ export function createIssueSources() {
       if (returned) {
         const { source, connect } = returned;
         returned = null;
-        notice = connectNotice(
-          source,
-          connect,
-          sources.find((item) => item.source === source)?.label ?? source,
-        );
+        const item = sources.find((entry) => entry.source === source);
+        notice = connectNotice(source, connect, item?.label ?? source, item?.problem ?? null);
       }
     } catch (caught) {
       if (current !== generation || root !== target) return;

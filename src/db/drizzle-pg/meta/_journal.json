@@ -1380,6 +1380,13 @@
       "when": 1798083241418,
       "tag": "0196_issue_source_updates",
       "breakpoints": true
+    },
+    {
+      "idx": 197,
+      "version": "7",
+      "when": 1798083648728,
+      "tag": "0197_issue_source_revoked",
+      "breakpoints": true
     }
   ]
 }

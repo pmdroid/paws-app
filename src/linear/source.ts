@@ -4,6 +4,7 @@ import { journalCaught } from "../journal";
 import {
   definePlugin,
   PLUGIN_API_VERSION,
+  type IssueConnectionChange,
   type IssueProvider,
   type IssueProviderConnection,
   type IssueProviderHealthRow,
@@ -35,6 +36,7 @@ import {
   type StoredLinearToken,
 } from "./oauth";
 import { isRecord, readString } from "./read";
+import { linearConnectionChangedEvent } from "./source-events";
 import { createLinearTracker } from "./tracker";
 import { parseAgentEvent } from "./webhook";
 
@@ -48,6 +50,7 @@ export const LINEAR_SOURCE_ENV = {
   /** `LINEAR_TEAM_ID` wins over `LINEAR_TEAM`, as it does on the built-in path. */
   team: ["LINEAR_TEAM_ID", "LINEAR_TEAM"],
   appUserId: "LINEAR_APP_USER_ID",
+  organizationId: "LINEAR_ORGANIZATION_ID",
   /** A token to connect with when the install has none, as on the built-in path. */
   accessToken: "LINEAR_ACCESS_TOKEN",
   refreshToken: "LINEAR_REFRESH_TOKEN",
@@ -116,6 +119,8 @@ export type LinearSourceSettings = {
   webhooks: boolean;
   team: string | null;
   appUserId: string | null;
+  /** The only Linear workspace this Paws may connect, from the environment. */
+  organizationId: string | null;
 };
 
 export function linearSourceSettings(config: JsonValue, env: EnvSource): LinearSourceSettings {
@@ -165,6 +170,7 @@ export function linearSourceSettings(config: JsonValue, env: EnvSource): LinearS
         : saved["webhooks"] === true,
     team: LINEAR_SOURCE_ENV.team.map(fromEnv).find((value) => value !== null) ?? fromSaved("team"),
     appUserId: fromEnv(LINEAR_SOURCE_ENV.appUserId) ?? fromSaved("appUserId"),
+    organizationId: fromEnv(LINEAR_SOURCE_ENV.organizationId),
   };
 }
 
@@ -174,19 +180,6 @@ export type LinearAdoptedConnection = {
   /** The OAuth client the token was issued to, when known. */
   clientId: string | null;
 };
-
-/** Why the connection to a Linear workspace changed, as the plugin tells core. */
-export type LinearSourceConnectionChange = Readonly<{
-  workspaceId: string;
-  instance: string;
-  /**
-   * `revoked`: the Paws app was removed from Linear. `access_changed`: the teams the app may read
-   * changed. `members_changed`: a person or a team membership changed, so access is read again.
-   */
-  change: "revoked" | "access_changed" | "members_changed";
-  /** The Linear user whose membership changed, when the delivery names one. */
-  linearUserId: string | null;
-}>;
 
 /** What one connected workspace's Linear install can answer about people and teams. */
 export type LinearSourceInstall = {
@@ -211,8 +204,6 @@ export type LinearSourceOptions = {
    * the install adopts it, so the workspace keeps its connection with no new Linear sign-in.
    */
   adopt?: (workspaceId: string) => Promise<LinearAdoptedConnection | null>;
-  /** Told when the app is removed, its team access changes or a member changes. */
-  onConnectionChanged?: (change: LinearSourceConnectionChange) => void | Promise<void>;
   /** How the plugin waits for another Paws process that is refreshing the token. */
   wait?: (ms: number) => Promise<void>;
   /**
@@ -222,11 +213,15 @@ export type LinearSourceOptions = {
    * install that signed in to Linear itself uses its own token from then on.
    */
   sharedAuth?: (workspaceId: string) => LinearAuth | null;
+  /** The webhook secret the setup link or the old path saved, for an install with none of its own. */
+  sharedWebhookSecret?: () => Promise<string | null>;
 };
 
 export type LinearSource = IssueSource & {
   /** The connected install of a workspace, or null. */
   install(workspaceId: string): LinearSourceInstall | null;
+  /** The secrets the connected installs check deliveries with. */
+  webhookSecrets(): Promise<string[]>;
   /**
    * Link a Linear sign-in to the workspace member it signed in as. Only an account of the
    * organization the workspace's install is connected to is linked.
@@ -345,12 +340,8 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
   const installs = new Map<string, LinearSourceInstall & { context: IssueSourceContext }>();
   const settingsOf = (context: IssueSourceContext) => linearSourceSettings(context.config, env);
 
-  async function changed(change: LinearSourceConnectionChange) {
-    try {
-      await options.onConnectionChanged?.(change);
-    } catch (error) {
-      journalCaught(error, "linearSource.onConnectionChanged", null);
-    }
+  async function webhookSecretOf(context: IssueSourceContext): Promise<string | null> {
+    return settingsOf(context).webhookSecret ?? (await options.sharedWebhookSecret?.()) ?? null;
   }
 
   /** The old path's token, while it has one and the install has none of its own. */
@@ -511,6 +502,11 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
     const appUser = settingsOf(context).appUserId;
     if (appUser !== null && appUser !== appUserId)
       throw new Error("The Linear app user does not match LINEAR_APP_USER_ID.");
+    const only = settingsOf(context).organizationId;
+    if (only !== null && only !== organizationId)
+      throw new Error(
+        `This Paws only connects to the Linear workspace in ${LINEAR_SOURCE_ENV.organizationId}. Sign in to that workspace and connect again.`,
+      );
     const installation: Installation = {
       organizationId,
       organizationName: organizationName ?? "",
@@ -611,9 +607,13 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
       }
     if (settings.webhooks) {
       rows.push(
-        settings.webhook === "unset"
+        (await webhookSecretOf(context)) === null
           ? row("linear-webhook", false, "LINEAR_WEBHOOK_SECRET is empty", FIX.webhook)
-          : row("linear-webhook", true, `secret configured (${settings.webhook})`),
+          : row(
+              "linear-webhook",
+              true,
+              `secret configured (${settings.webhook === "unset" ? "settings" : settings.webhook})`,
+            ),
       );
       const session = await context.state.get(WEBHOOK_SESSION);
       const missed = await context.state.get(WEBHOOK_MISSED);
@@ -640,7 +640,7 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
     const base = createLinearIssueProvider({
       instance: install.instance,
       tracker: createLinearTracker(client),
-      webhookSecret: async () => settingsOf(context).webhookSecret,
+      webhookSecret: () => webhookSecretOf(context),
       pollSource: createIntakePollSource(client, {
         teamId: settings.team,
         appUserId: settings.appUserId,
@@ -663,6 +663,13 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
     let organizationId: string | null = null;
     const organization = async () => {
       organizationId ??= installationOf(await state.get(INSTALLATION))?.organizationId ?? null;
+      // An install that took over the old path's connection hasn't recorded its organization yet.
+      if (organizationId === null && (await sharedOf(context)) !== null)
+        try {
+          organizationId = (await confirm(context)).account.id;
+        } catch (error) {
+          journalCaught(error, "linearSource.provider.confirm", null);
+        }
       return organizationId;
     };
     installs.set(install.workspaceId, {
@@ -685,38 +692,45 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
       journalCaught(error, "linearSource.provider.organization", null),
     );
 
-    /** Membership, team access and app removal, from a verified delivery. */
-    async function administration(raw: string, deliveryId: string, receivedAtMs: number) {
+    /** Membership, team access, app removal and notifications, from a verified delivery. */
+    async function administration(
+      raw: string,
+      deliveryId: string,
+      receivedAtMs: number,
+    ): Promise<IssueConnectionChange[]> {
       const accepted = parseAgentEvent(raw, deliveryId, receivedAtMs);
-      if (accepted === null) return;
+      if (accepted === null) return [];
       const own = await organization();
-      const notice = (
-        change: LinearSourceConnectionChange["change"],
-        linearUserId: string | null,
-      ) =>
-        changed({
-          workspaceId: install.workspaceId,
-          instance: install.instance,
-          change,
-          linearUserId,
-        });
+      const notice = (change: Partial<IssueConnectionChange>): IssueConnectionChange => ({
+        instance: install.instance,
+        eventId: deliveryId,
+        change: "access_changed",
+        occurredAtMs: receivedAtMs,
+        ...change,
+      });
       const member = memberships.invalidate(accepted);
-      if (member?.linearUserId != null && member.organizationId === own)
-        await notice("members_changed", member.linearUserId);
+      if (member?.linearUserId != null && member.organizationId === own) return [notice({})];
       const admin = parseLinearAdministration(accepted);
-      if (admin === null || admin.organizationId !== own) return;
+      if (admin === null || admin.organizationId !== own) return [];
       const clientId = settingsOf(context).clientId;
-      if (clientId !== null && admin.oauthClientId !== clientId) return;
-      if (admin.kind === "revoked") {
-        memberships.forget();
+      if (clientId !== null && admin.oauthClientId !== clientId) return [];
+      const { change } = linearConnectionChangedEvent(admin);
+      const occurredAtMs = admin.createdAtMs;
+      if (admin.kind === "notification")
+        return [
+          notice({
+            change,
+            occurredAtMs,
+            eventId: `notification:${admin.notificationId}`,
+            externalId: admin.issueId,
+          }),
+        ];
+      memberships.forget();
+      if (admin.kind === "revoked")
         await state.set(RECONNECT, {
           reason: "Linear app access was revoked. Disconnect and connect Linear again.",
         });
-        await notice("revoked", null);
-      } else if (admin.kind === "teams") {
-        memberships.forget();
-        await notice("access_changed", null);
-      }
+      return [notice({ change, occurredAtMs })];
     }
 
     return {
@@ -729,16 +743,12 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
             await state.set(WEBHOOK_SESSION, request.receivedAtMs);
             await state.mapId(WEBHOOK_SEEN, event.eventId, "seen");
           }
-        try {
-          await administration(
-            Buffer.from(request.body).toString("utf8"),
-            result.deliveryId,
-            request.receivedAtMs,
-          );
-        } catch (error) {
-          journalCaught(error, "linearSource.webhook.administration", null);
-        }
-        return result;
+        const connectionChanges = await administration(
+          Buffer.from(request.body).toString("utf8"),
+          result.deliveryId,
+          request.receivedAtMs,
+        );
+        return connectionChanges.length > 0 ? { ...result, connectionChanges } : result;
       },
       async poll(cursor, requestOptions) {
         const result = await base.poll(cursor, requestOptions);
@@ -849,6 +859,13 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
     provider: providerOf,
 
     install: (workspaceId) => installs.get(workspaceId) ?? null,
+
+    async webhookSecrets() {
+      const secrets = await Promise.all(
+        [...installs.values()].map(({ context }) => webhookSecretOf(context)),
+      );
+      return [...new Set(secrets.filter((secret) => secret !== null))];
+    },
 
     async signedIn(signIn) {
       const current = installs.get(signIn.workspaceId);

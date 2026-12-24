@@ -1,5 +1,5 @@
 import { journalCaught } from "../journal";
-import type { RepositoryBinding } from "../core";
+import { isRepositoryName, repositoryMentions, type RepositoryBinding } from "../core";
 import type { RepositoryHints, RepositorySuggestion } from "../linear";
 import type { AgentProfile } from "../config";
 import { mkdir } from "node:fs/promises";
@@ -180,6 +180,19 @@ export function chooseRepository(
   if (top && top.confidence >= CONFIDENT && top.confidence - (next?.confidence ?? 0) >= LEAD)
     return { bind: ranked[0]! };
   return { ask: ranked.slice(0, OFFERED) };
+}
+
+/** The repositories a source plugin's stored issue names in its text and labels. */
+export function storedRepositoryHints(issue: {
+  text: string;
+  labels: readonly string[];
+}): RepositoryHints {
+  return {
+    mentions: repositoryMentions(issue.text),
+    issueLabels: issue.labels.filter(isRepositoryName),
+    parentLabels: [],
+    projectLabels: [],
+  };
 }
 
 export function hintedRepository(

@@ -3,7 +3,7 @@ import { MEMBERSHIP_BACKSTOP_MS, type Db } from "../db";
 import type { WorkspaceAssignments } from "./assignments";
 import type { OnboardingReadinessReader } from "./onboarding-page";
 import type { LinearMembershipReads } from "../linear";
-import { createWorkspaceAccess, type WorkspaceClient } from "./access";
+import { createWorkspaceAccess, type WorkspaceAccessOptions, type WorkspaceClient } from "./access";
 
 export async function createWorkspaceAccessFromLinear(options: {
   store: Db;
@@ -21,6 +21,7 @@ export async function createWorkspaceAccessFromLinear(options: {
   onMemberRevoked?: () => Promise<void>;
   verifyTeam?: (id: string, signal: AbortSignal) => Promise<boolean>;
   readTeams?: (signal: AbortSignal) => Promise<{ id: string; name: string; key: string }[]>;
+  onLinearSignIn?: WorkspaceAccessOptions["onLinearSignIn"];
   signal?: AbortSignal;
 }) {
   const timeout = AbortSignal.timeout(10_000);

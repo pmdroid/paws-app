@@ -39,6 +39,8 @@ export const issueSourceInstall = pgTable(
     /** Who started the connect, and so who connected it. Null on a Paws with no sign-in. */
     connectedBy: text("connected_by").references(() => workspaceUser.id),
     connectedAt: bigint("connected_at", { mode: "number" }),
+    /** When the source said it removed Paws. Null once the workspace connects again. */
+    revokedAt: bigint("revoked_at", { mode: "number" }),
     createdAt: bigint("created_at", { mode: "number" }).notNull(),
     updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
   },

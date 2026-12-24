@@ -15,6 +15,7 @@ import {
 } from "../db";
 import { journal, journalCaught } from "../journal";
 import type {
+  IssueConnectionChange,
   IssueProvider,
   IssueDependency,
   IssueProviderBrief,
@@ -48,20 +49,25 @@ const readBody = createBodyReader({ slots: 16 });
 export type IssueWorkOwner = { workspaceId: string; userId: string };
 
 /** A verified start that an authorised member asked for. */
-export type IssueStartRequest = {
+export type IssueStartRequest = Omit<IssueReading, "blockedBy"> & {
   instance: string;
   /** Stable for this start request: the same key must return the same work. */
   eventKey: string;
+  blockedBy: readonly IssueBlocker[];
+  owner: IssueWorkOwner;
+  actor: ResolvedIssueActor;
+};
+
+/** An issue as its source shows it now. */
+export type IssueReading = {
   issue: IssueRef;
   brief: IssueProviderBrief;
-  /** The issues that block this one, when the provider reads them. */
-  blockedBy: readonly IssueBlocker[];
+  /** The issues that block this one. Null when the provider doesn't read them. */
+  blockedBy: readonly IssueBlocker[] | null;
   /** When Paws began reading the blockers. A close it stored since then may be missing from them. */
   blockersReadAt: number;
-  owner: IssueWorkOwner;
   /** The project's lead, when they are a member who may act through this instance. */
   projectLead: IssueWorkOwner | null;
-  actor: ResolvedIssueActor;
 };
 
 export type IssueBlocker = { externalId: string; labels: readonly string[] };
@@ -80,7 +86,13 @@ export type IssueInstall = { workspaceId: string; label: string };
 /** What core does with provider events once they are verified, de-duplicated and authorised. */
 export type IssueIntakeHandlers = {
   start(request: IssueStartRequest): Promise<IssueStartOutcome>;
-  changed?(input: { instance: string; issue: IssueRef; occurredAtMs: number }): Promise<void>;
+  /** `read` loads the issue as it is now. Null means the source no longer shows it. */
+  changed(input: {
+    instance: string;
+    issue: IssueRef;
+    occurredAtMs: number;
+    read: () => Promise<IssueReading | null>;
+  }): Promise<void>;
   closed(input: {
     instance: string;
     issue: IssueRef;
@@ -89,6 +101,8 @@ export type IssueIntakeHandlers = {
     outcome: "completed" | "cancelled";
     closedAtMs: number;
   }): Promise<void>;
+  /** The source's connection changed. The same change can arrive more than once. */
+  connectionChanged(input: { source: string; change: IssueConnectionChange }): Promise<void>;
 };
 
 /** Maps a person the provider knows to a workspace member, or null when they may not act. */
@@ -121,6 +135,8 @@ export type IssueInstanceHooks = {
   authorize?: IssueActorAuthorizer;
   cursor?: IssueCursorStore;
   install?: IssueInstall;
+  /** Keeps that the source removed Paws, so `connection()` refuses from then on. */
+  revoked?: (at: number) => Promise<void>;
 };
 
 export type IssueIntakeOptions = {
@@ -200,6 +216,37 @@ export function createIssueIntake(options: IssueIntakeOptions) {
     return added.length;
   }
 
+  /**
+   * Connection changes come before events: they name no person, and a removal must stop the starts
+   * beside it. Each step can run twice, and a throw makes the source deliver again.
+   */
+  async function connectionChanges(
+    entry: IssueProviderInstance,
+    changes: readonly IssueConnectionChange[] = [],
+  ): Promise<IssueProviderEvent[]> {
+    const reload: IssueProviderEvent[] = [];
+    for (const change of changes) {
+      if (change.instance !== entry.instance || !validChange(change)) {
+        journal(`issue intake dropped a malformed connection change from ${entry.instance}`);
+        continue;
+      }
+      if (change.change === "revoked")
+        await hooks.get(entry.instance)?.revoked?.(change.occurredAtMs);
+      await options.handlers.connectionChanged({ source: entry.definition.name, change });
+      if (change.change === "notification" && change.externalId)
+        reload.push({
+          instance: entry.instance,
+          eventId: change.eventId,
+          externalId: change.externalId,
+          key: null,
+          event: "issue_changed",
+          actor: null,
+          occurredAtMs: change.occurredAtMs,
+        });
+    }
+    return reload;
+  }
+
   async function handleWebhook(instance: string, request: Request): Promise<Response> {
     const entry = instances.get(instance);
     if (entry === undefined) return new Response("not found", { status: 404 });
@@ -231,10 +278,12 @@ export function createIssueIntake(options: IssueIntakeOptions) {
         { ok: false, reason: result.reason },
         { status: result.reason === "bad_payload" ? 400 : 401 },
       );
-    const added = await commit(instance, result.events, "webhook", result.deliveryId);
+    const reload = await connectionChanges(entry, result.connectionChanges);
+    const events = [...result.events, ...reload];
+    const added = await commit(instance, events, "webhook", result.deliveryId);
     if (result.sessionEvents?.length) await options.sessionEvents?.(instance, result.sessionEvents);
     if (added > 0) wake().catch((error: unknown) => journalCaught(error, "issueIntake.wake", null));
-    return Response.json({ ok: true, events: result.events.length, added });
+    return Response.json({ ok: true, events: events.length, added });
   }
 
   async function pollOnce(instance: string): Promise<number> {
@@ -246,7 +295,8 @@ export function createIssueIntake(options: IssueIntakeOptions) {
       ? await own.read()
       : ((await options.db.run((q) => issueProviderCursorSteps(q, instance)))?.cursor ?? null);
     const result = await entry.provider.poll(cursor);
-    const added = await commit(instance, result.events, "poll", null);
+    const reload = await connectionChanges(entry, result.connectionChanges);
+    const added = await commit(instance, [...result.events, ...reload], "poll", null);
     if (result.sessionEvents?.length) await options.sessionEvents?.(instance, result.sessionEvents);
     // The cursor moves only after the events it covers are stored.
     if (own) await own.write(result.cursor);
@@ -286,11 +336,33 @@ export function createIssueIntake(options: IssueIntakeOptions) {
       externalId: record.externalId,
       key: record.key ?? record.externalId,
     };
+    const authorize = hooks.get(entry.instance)?.authorize ?? options.authorize;
+    const read = async (): Promise<IssueReading | null> => {
+      const brief = await provider.load(record.externalId);
+      if (brief === null) return null;
+      const blockersReadAt = now();
+      const blockers = provider.dependencies
+        ? await provider.dependencies(record.externalId)
+        : null;
+      const lead = brief.projectLead
+        ? await provider.resolveActor({ id: brief.projectLead })
+        : null;
+      return {
+        issue: { ...issue, key: brief.key, ...(brief.url ? { url: brief.url } : {}) },
+        brief,
+        blockedBy: blockers?.map(blockerOf) ?? null,
+        blockersReadAt,
+        projectLead: lead
+          ? await authorize(lead, { instance: entry.instance, event: record.event })
+          : null,
+      };
+    };
     if (record.event === "issue_changed") {
-      await options.handlers.changed?.({
+      await options.handlers.changed({
         instance: entry.instance,
         issue,
         occurredAtMs: record.occurredAtMs,
+        read,
       });
       return { outcome: "handled" };
     }
@@ -309,30 +381,20 @@ export function createIssueIntake(options: IssueIntakeOptions) {
     if (record.actorId === null) return { outcome: "refused", reason: NO_ACTOR };
     const actor = await provider.resolveActor({ id: record.actorId });
     if (actor === null) return { outcome: "refused", reason: "the source doesn't know the actor" };
-    const authorize = hooks.get(entry.instance)?.authorize ?? options.authorize;
     const ownerOfWork = await authorize(actor, {
       instance: entry.instance,
       event: record.event,
     });
     if (ownerOfWork === null)
       return { outcome: "refused", reason: "the actor isn't an invited workspace member" };
-    const brief = await provider.load(record.externalId);
-    if (brief === null) return { outcome: "refused", reason: "the issue can't be read" };
-    const blockersReadAt = now();
-    const blockedBy = ((await provider.dependencies?.(record.externalId)) ?? []).map(blockerOf);
-    const lead = brief.projectLead ? await provider.resolveActor({ id: brief.projectLead }) : null;
-    const projectLead = lead
-      ? await authorize(lead, { instance: entry.instance, event: record.event })
-      : null;
+    const reading = await read();
+    if (reading === null) return { outcome: "refused", reason: "the issue can't be read" };
     const started = await options.handlers.start({
+      ...reading,
+      blockedBy: reading.blockedBy ?? [],
       instance: entry.instance,
       eventKey: record.dedupeKey,
-      issue: { ...issue, key: brief.key, ...(brief.url ? { url: brief.url } : {}) },
-      brief,
-      blockedBy,
-      blockersReadAt,
       owner: ownerOfWork,
-      projectLead,
       actor,
     });
     if (started.kind === "refused") return { outcome: "refused", reason: started.reason };
@@ -470,6 +532,15 @@ export function issueWebhookInstance(path: string): string | null {
   if (!path.startsWith(ISSUE_WEBHOOK_PREFIX)) return null;
   const instance = path.slice(ISSUE_WEBHOOK_PREFIX.length);
   return INSTANCE_NAME.test(instance) ? instance : null;
+}
+
+function validChange(change: IssueConnectionChange): boolean {
+  return (
+    typeof change.eventId === "string" &&
+    change.eventId.length > 0 &&
+    ["revoked", "access_changed", "notification"].includes(change.change) &&
+    Number.isFinite(change.occurredAtMs)
+  );
 }
 
 function validEvent(event: IssueProviderEvent): boolean {

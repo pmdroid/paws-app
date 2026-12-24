@@ -27,6 +27,7 @@ import {
   workStartSteps,
   WorkStartKeyTakenError,
   issuesClosedSinceSteps,
+  listItemBlockerNodesSteps,
   lockIssueBlockerSteps,
   saveItemDependenciesSteps,
   saveItemSchedulingSteps,
@@ -133,7 +134,7 @@ function* repositoryCheckSteps(
     : { ok: true, binding };
 }
 
-function workBrief(
+export function workBrief(
   itemId: string,
   input: Pick<SaveWorkInput, "title" | "brief" | "acceptanceCriteria" | "source">,
 ): WorkBrief {
@@ -211,20 +212,8 @@ export function* saveWorkSteps(q: Q, input: SaveWorkInput): Steps<SaveWorkResult
     proposedPriority: input.proposedPriority ?? null,
     now,
   });
-  const leadUserId = input.sourceScope?.leadUserId;
-  const lead = leadUserId
-    ? yield* workspaceMemberSteps(q, input.actor.workspaceId, leadUserId)
-    : null;
-  if (lead?.linearUserId)
-    yield* saveItemSchedulingSteps(q, {
-      itemId,
-      projectId: input.sourceScope?.project?.id ?? null,
-      projectKnown: 1,
-      priority: 0,
-      paths: null,
-      projectLeadId: lead.linearUserId,
-      replaceLead: 1,
-    });
+  if (input.sourceScope?.leadUserId)
+    yield* saveSourceLeadSteps(q, input.actor.workspaceId, itemId, input.sourceScope);
   if (input.source && input.sourceInstance && input.sourceBlockers)
     yield* saveSourceBlockersSteps(q, itemId, {
       ...input.sourceBlockers,
@@ -234,28 +223,50 @@ export function* saveWorkSteps(q: Q, input: SaveWorkInput): Steps<SaveWorkResult
   return { ok: true, created: true, ...saved };
 }
 
+/** Stores who leads the issue's project, or that no member does. */
+export function* saveSourceLeadSteps(
+  q: Q,
+  workspaceId: string,
+  itemId: string,
+  scope: NonNullable<SaveWorkInput["sourceScope"]>,
+): Steps<void> {
+  const lead = scope.leadUserId
+    ? yield* workspaceMemberSteps(q, workspaceId, scope.leadUserId)
+    : null;
+  yield* saveItemSchedulingSteps(q, {
+    itemId,
+    projectId: scope.project?.id ?? null,
+    projectKnown: 1,
+    priority: 0,
+    paths: null,
+    projectLeadId: lead?.linearUserId ?? null,
+    replaceLead: 1,
+  });
+}
+
 /**
- * Stores the issues that hold a new item. The locks and the stored closes settle a blocker that
+ * Stores the source's issues that hold an item, beside the work items that hold it. The locks and the stored closes settle a blocker that
  * closes meanwhile: either this sees its close, or its close sees the stored edge.
  */
-function* saveSourceBlockersSteps(
+export function* saveSourceBlockersSteps(
   q: Q,
   itemId: string,
   blockers: NonNullable<SaveWorkInput["sourceBlockers"]> & { provider: string; instance: string },
 ): Steps<void> {
   const nodes = blockers.externalIds.toSorted().map((ref) => ({ kind: blockers.provider, ref }));
-  if (nodes.length === 0) return;
   for (const node of nodes) yield* lockIssueBlockerSteps(q, node);
   const closed = yield* issuesClosedSinceSteps(q, {
     instance: blockers.instance,
     externalIds: blockers.externalIds,
     since: blockers.readAt,
   });
-  yield* saveItemDependenciesSteps(
-    q,
-    itemId,
-    nodes.filter((node) => !closed.has(node.ref)),
+  const others = (yield* listItemBlockerNodesSteps(q, { id: itemId })).filter(
+    (node) => node.kind !== blockers.provider,
   );
+  yield* saveItemDependenciesSteps(q, itemId, [
+    ...others,
+    ...nodes.filter((node) => !closed.has(node.ref)),
+  ]);
 }
 
 /** The saved item and its request, when the item belongs to the actor's workspace. */

@@ -1,6 +1,6 @@
-import { eq, sql, type SQL } from "drizzle-orm";
-import { workItemLabels, workItemProject, type WorkItemProject } from "../core";
-import { type Q, type Db } from "./db";
+import { and, eq, isNotNull, sql, type SQL } from "drizzle-orm";
+import { workItemLabels, workItemProject, type WorkBrief, type WorkItemProject } from "../core";
+import { type Q, type Steps, type Db } from "./db";
 
 /** The project and labels a work item keeps as plain fields, whatever its source. */
 export type WorkItemScope = { project: WorkItemProject | null; labels: string[] };
@@ -23,6 +23,25 @@ export function* getWorkItemProjectIdSteps(q: Q, itemId: string) {
     q.orm.select({ id: workItem.projectId }).from(workItem).where(eq(workItem.id, itemId)),
   );
   return row?.id ?? null;
+}
+
+/** The issue text and labels a source plugin stored for the item, or null for any other item. */
+export function* sourceIssueHintsSteps(
+  q: Q,
+  itemId: string,
+): Steps<{ text: string; labels: string[] } | null> {
+  const { workItem } = q.t;
+  const row = yield* q.one(
+    q.orm
+      .select({ brief: workItem.brief, labels: workItem.labels })
+      .from(workItem)
+      .where(and(eq(workItem.id, itemId), isNotNull(workItem.issueInstance))),
+  );
+  if (!row) return null;
+  return {
+    text: (row.brief as WorkBrief | null)?.issue.description ?? "",
+    labels: workItemLabels(row.labels),
+  };
 }
 
 /** The item's project and labels, or null when there is no such item. */

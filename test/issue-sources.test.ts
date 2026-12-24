@@ -572,9 +572,9 @@ describe("a connected source", () => {
     clock += 1000;
     const later = remote.record({ externalId: "iss-1", event: "issue_changed" });
     expect(await second.intake.pollOnce("fake-source")).toBe(1);
-    expect(again.polls).toEqual([{ instance: "fake-source", cursor: "1:0" }]);
+    expect(again.polls).toEqual([{ instance: "fake-source", cursor: "1:0:0" }]);
     expect(await second.intake.pollOnce("fake-source")).toBe(0);
-    expect(again.polls.at(-1)).toEqual({ instance: "fake-source", cursor: "2:0" });
+    expect(again.polls.at(-1)).toEqual({ instance: "fake-source", cursor: "2:0:0" });
 
     const response = await second.intake.handleWebhook(
       "fake-source",
@@ -815,6 +815,19 @@ describe("an install's storage area", () => {
     await expect(context.identities.link("acct-admin", "admin-second")).rejects.toThrow(
       "active member",
     );
+    // A linked account stays with its member until that member leaves.
+    await expect(context.identities.link("acct-dev", "admin-workspace")).rejects.toThrow(
+      "another member",
+    );
+    expect(await links()).toEqual(["acct-dev=dev-1:plugin"]);
+    await seed(store.db, (q) =>
+      q.orm
+        .update(q.t.workspaceMember)
+        .set({ active: 0, revokedAt: 2 })
+        .where(eq(q.t.workspaceMember.userId, "dev-1")),
+    );
+    await context.identities.link("acct-dev", "admin-workspace");
+    expect(await links()).toEqual(["acct-dev=admin-workspace:plugin"]);
     await context.identities.unlink("acct-dev");
     expect(await context.identities.member("acct-dev")).toBeNull();
   });

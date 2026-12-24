@@ -20,6 +20,7 @@ const source = (overrides: Partial<IssueSource> = {}): IssueSource => ({
   state: "disconnected",
   account: null,
   connectedAt: null,
+  problem: null,
   webhookPath: "/webhooks/issues/github-issues",
   webhookUrl: null,
   settings: { schema: SCHEMA, values: {}, secretsSet: [], problem: null },
@@ -47,6 +48,19 @@ test("a connected source shows its account, webhook address and a Disconnect but
   expect(
     renderIssueSources([source({ state: "connected", account: { id: "42", name: null } })]),
   ).toContain("Connected · 42</span>");
+});
+
+test("a connected source that takes no work says why and keeps Disconnect", () => {
+  const html = renderIssueSources([
+    source({
+      state: "connected",
+      account: { id: "42", name: "octo-org" },
+      problem: "The <app> was removed.",
+    }),
+  ]);
+  expect(html).toContain("Not taking new work · octo-org</span>");
+  expect(html).toContain("data-source-connection-problem>The &lt;app&gt; was removed.</p>");
+  expect(html).toContain('data-source-disconnect="github-issues"');
 });
 
 test("a disconnected source shows Connect and a settings form for the supported fields", () => {

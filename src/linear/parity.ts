@@ -47,15 +47,14 @@ export const LINEAR_PARITY: readonly LinearParityLine[] = [
     checkedBy: [
       "test/linear-webhook-secret-settings.test.ts",
       "src/dashboard/src/client/secret-rotation.test.ts",
+      "test/linear-source.test.ts",
     ],
-    note: `${OLD_PATH} the plugin reads the webhook secret from its settings, but no test saves a new one and checks the next delivery.`,
   },
   {
     id: "linear-setup-link",
     feature: "The setup link connects Linear on a fresh instance.",
     home: "plugin",
-    checkedBy: ["test/browser-onboarding.test.ts"],
-    note: `${OLD_PATH} the plugin's own connect flow is checked in test/linear-source.test.ts, but not through the setup link.`,
+    checkedBy: ["test/browser-onboarding.test.ts", "test/linear-source.test.ts"],
   },
   {
     id: "linear-environment-settings",
@@ -68,8 +67,11 @@ export const LINEAR_PARITY: readonly LinearParityLine[] = [
     id: "linear-environment-workspace",
     feature: "LINEAR_ORGANIZATION_ID ties the instance to one Linear workspace.",
     home: "plugin",
-    checkedBy: ["test/browser-onboarding.test.ts", "test/config.test.ts"],
-    note: `${OLD_PATH} the plugin's settings don't read LINEAR_ORGANIZATION_ID.`,
+    checkedBy: [
+      "test/browser-onboarding.test.ts",
+      "test/config.test.ts",
+      "test/linear-source.test.ts",
+    ],
   },
   {
     id: "linear-updates-levels",
@@ -130,8 +132,7 @@ export const LINEAR_PARITY: readonly LinearParityLine[] = [
     feature:
       "Integrations › GitHub links repositories to Linear teams, and a team with linked repositories uses only those.",
     home: "linear-extra",
-    checkedBy: ["test/team-repositories.test.ts"],
-    note: `${OLD_PATH} the plugin's issue brief carries no Linear team.`,
+    checkedBy: ["test/team-repositories.test.ts", "test/source-issue-rules.test.ts"],
   },
   {
     id: "merge-lanes",
@@ -141,8 +142,8 @@ export const LINEAR_PARITY: readonly LinearParityLine[] = [
     checkedBy: [
       "test/merge-settings.test.ts",
       "src/dashboard/src/client/merge-settings-lanes.test.ts",
+      "test/source-issue-rules.test.ts",
     ],
-    note: `${OLD_PATH} the plugin's issue brief carries no Linear project for the lane.`,
   },
   {
     id: "linear-session-finish",
@@ -216,22 +217,31 @@ export const LINEAR_PARITY: readonly LinearParityLine[] = [
     id: "repository-from-team",
     feature: "The repository is picked from the repositories linked to the issue's Linear team.",
     home: "plugin",
-    checkedBy: ["test/team-repositories.test.ts", "test/linear-repository-routing.test.ts"],
-    note: `${OLD_PATH} the plugin's issue brief carries no Linear team.`,
+    checkedBy: [
+      "test/team-repositories.test.ts",
+      "test/linear-repository-routing.test.ts",
+      "test/source-issue-rules.test.ts",
+    ],
   },
   {
     id: "repository-from-label",
     feature: "A repo label on the issue picks the repository.",
     home: "plugin",
-    checkedBy: ["test/linear-repository-routing.test.ts", "test/linear-repositories.test.ts"],
-    note: `${OLD_PATH} the plugin's issue brief carries no labels.`,
+    checkedBy: [
+      "test/linear-repository-routing.test.ts",
+      "test/linear-repositories.test.ts",
+      "test/source-issue-rules.test.ts",
+    ],
   },
   {
     id: "repository-from-mention",
     feature: "[repo=owner/name] in the issue text picks the repository.",
     home: "plugin",
-    checkedBy: ["test/linear-repositories.test.ts", "test/linear-repository-routing.test.ts"],
-    note: `${OLD_PATH} no test reads the mention from the plugin's issue brief.`,
+    checkedBy: [
+      "test/linear-repositories.test.ts",
+      "test/linear-repository-routing.test.ts",
+      "test/source-issue-rules.test.ts",
+    ],
   },
   {
     id: "blocker-labels",
@@ -257,8 +267,8 @@ export const LINEAR_PARITY: readonly LinearParityLine[] = [
       "src/loop/closeout-bypass.test.ts",
       "src/loop/risk-approval.test.ts",
       "test/linear-project-lead.test.ts",
+      "test/source-issue-rules.test.ts",
     ],
-    note: `${OLD_PATH} the project lead is read from the Linear issue; the plugin's issue brief carries no project lead.`,
   },
   {
     id: "answered-in-paws",

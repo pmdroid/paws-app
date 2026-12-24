@@ -144,6 +144,7 @@ import {
   type GitCommitPolicy,
   type Clock,
   connectionChangeResetsAccess,
+  type ConnectionChangedEvent,
   isTransient,
   JOB_KIND,
   type IssueClosedEvent,
@@ -324,7 +325,7 @@ import {
   parsePolledUndelegation,
   parseLinearUserChange,
   cacheLinearMemberships,
-  isLinearSource,
+  type LinearSource,
   sessionCreatedKey,
   type AcceptedLinearEvent,
   type TrackerAdapter,
@@ -1335,7 +1336,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     linearTaskAccess?.invalidate(scope);
     await orchestrator?.invalidateGitHubAuthorization(scope);
   };
+  const connectionChanged = async (changed: ConnectionChangedEvent): Promise<void> => {
+    if (connectionChangeResetsAccess(changed)) await invalidateAuthorization();
+  };
   let workspace: ReturnType<typeof startWorkspaceAccess> | undefined;
+  let linearSourcePlugin: LinearSource | null = null;
   let assignments: ReturnType<typeof createWorkspaceAssignments> | undefined;
   let members: ReturnType<typeof cacheLinearMemberships> | null = null;
   let memberSync: ReturnType<typeof createWorkspaceMemberSync> | undefined;
@@ -1391,7 +1396,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           linearTaskAccess.accept(event, request, "enrich"),
           linearTaskAccess.assertOpenIssue(event, true),
           store
-            .run((q) => listRepositoryCandidatesSteps(q, event.sessionId, repositories))
+            .run((q) =>
+              listRepositoryCandidatesSteps(q, { sessionKey: event.sessionId }, repositories),
+            )
             .then((candidates) =>
               candidates.length > 1
                 ? linearCaller("repository-hints", () =>
@@ -1533,11 +1540,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         })
       ) {
         const administration = parseLinearAdministration(event);
-        if (
-          administration &&
-          connectionChangeResetsAccess(linearConnectionChangedEvent(administration))
-        )
-          await invalidateAuthorization();
+        if (administration) await connectionChanged(linearConnectionChangedEvent(administration));
         return false;
       }
       const sessionId = event.sessionId;
@@ -1678,7 +1681,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         memberships: linear.memberships,
         verifyTeam: (id, signal) => linear.access!.team(id, { signal }),
         readTeams: (signal) => linear.access!.teams!({ signal }),
-        ...linearSignInLink(options?.issueSources),
+        onLinearSignIn: async (signIn) => linearSourcePlugin?.signedIn(signIn),
         retryable: (error) => needsReconnect(error) || linearReconnect || isTransient(error),
         refreshIntervalMs: null,
         onError: () => console.error("Paws workspace access refresh failed."),
@@ -2316,6 +2319,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     issueSources,
     linearPath,
     deliverIssueUpdate,
+    linearSource,
   } = await createSourceWiring({
     store,
     paths,
@@ -2329,12 +2333,14 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       stop: () => executionControls?.stopAs ?? null,
     }),
     closeIssue,
+    connectionChanged,
     issueProviders: options?.issueProviders,
     issueSources: options?.issueSources,
     linearPlugin: options?.linearPlugin,
     linearWebhooks: linearWebhookDeps !== undefined,
     linearClient,
   });
+  linearSourcePlugin = linearSource;
   let server: TlsServer;
   try {
     server = startServer({
@@ -2971,7 +2977,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                 const candidates = unknown
                   ? yield* listRepositoryCandidatesSteps(
                       q,
-                      (yield* getWorkItemSteps(q, itemId))?.sessionKey ?? null,
+                      (yield* getWorkItemSteps(q, itemId)) ?? { sessionKey: null },
                       repositories,
                     )
                   : [];
@@ -3133,11 +3139,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
               const selected =
                 (yield* getWorkItemRepositoryChoiceSteps(q, item.id)) ??
                 (answer ? repositoryAnswer(answer.answer, answer.candidates) : null);
-              const configured = yield* listRepositoryCandidatesSteps(
-                q,
-                item.sessionKey,
-                repositories,
-              );
+              const configured = yield* listRepositoryCandidatesSteps(q, item, repositories);
               return selected
                 ? (configured.find(
                     (candidate) =>
@@ -4409,10 +4411,4 @@ function acceptedIssueChange(event: AcceptedLinearEvent): {
       : {}),
     actorId,
   };
-}
-
-/** Links a Linear sign-in to its member through the Linear source plugin, when one is given. */
-function linearSignInLink(sources: readonly IssueSource[] | undefined) {
-  const linearSource = sources?.find(isLinearSource);
-  return linearSource ? { onLinearSignIn: linearSource.signedIn } : {};
 }

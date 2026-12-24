@@ -5,6 +5,7 @@ import {
   type IssueLifecycleEvent,
   type IssueProvider,
   type IssueProviderActor,
+  type IssueConnectionChange,
   type IssueDependency,
   type IssueProviderBrief,
   type IssueProviderEvent,
@@ -110,6 +111,13 @@ export type FakeIssueProvider = IssueProvider & {
       "team" | "project" | "labels" | "projectLead"
     >,
   ): void;
+  /** Every connection change the source holds, in order. `poll` reads from here. */
+  connectionLog: IssueConnectionChange[];
+  /** Record a change to the source's connection. */
+  recordConnectionChange(
+    change: IssueConnectionChange["change"],
+    details?: { externalId?: string; occurredAtMs?: number },
+  ): IssueConnectionChange;
   /** Record an event in the source, as a person acting there would. */
   record(input: FakeEventInput): IssueProviderEvent;
   /** A signed webhook delivery that carries these events. */
@@ -119,6 +127,7 @@ export type FakeIssueProvider = IssueProvider & {
       deliveryId?: string;
       at?: number;
       sessionEvents?: readonly SessionMirrorInboundEvent[];
+      connectionChanges?: readonly IssueConnectionChange[];
     },
   ): {
     request: Request;
@@ -192,6 +201,18 @@ export function createFakeIssueProvider(
       provider.sessionLog.push(event);
       return event;
     },
+    connectionLog: [],
+    recordConnectionChange(change, details = {}) {
+      const recorded: IssueConnectionChange = {
+        instance,
+        eventId: `connection-evt-${++sequence}`,
+        change,
+        occurredAtMs: now(),
+        ...details,
+      };
+      provider.connectionLog.push(recorded);
+      return recorded;
+    },
     issues: new Map(),
     blockers: new Map(),
     users: new Map(),
@@ -227,6 +248,9 @@ export function createFakeIssueProvider(
       const body = JSON.stringify({
         sentAt: deliveryOptions.at ?? now(),
         events: events.map(({ instance: _instance, ...event }) => event),
+        ...(deliveryOptions.connectionChanges
+          ? { connectionChanges: deliveryOptions.connectionChanges }
+          : {}),
         ...(deliveryOptions.sessionEvents
           ? {
               sessionEvents: deliveryOptions.sessionEvents.map(
@@ -269,7 +293,8 @@ export function createFakeIssueProvider(
       }
       if (typeof parsed !== "object" || parsed === null)
         return { verified: false, reason: "bad_payload" };
-      const { sentAt, events, sessionEvents } = parsed as {
+      const { sentAt, events, sessionEvents, connectionChanges } = parsed as {
+        connectionChanges?: IssueConnectionChange[];
         sentAt?: unknown;
         events?: unknown;
         sessionEvents?: unknown;
@@ -290,6 +315,9 @@ export function createFakeIssueProvider(
           ...event,
           instance,
         })),
+        ...(connectionChanges
+          ? { connectionChanges: connectionChanges.map((change) => ({ ...change, instance })) }
+          : {}),
         ...(sessionEvents
           ? {
               sessionEvents: (sessionEvents as SessionMirrorInboundEvent[]).map((event) => ({
@@ -302,15 +330,18 @@ export function createFakeIssueProvider(
     },
     async poll(cursor) {
       fail("poll");
-      // The cursor is the position in the event log, then the position in the session log.
-      const [events, sessions] = (cursor ?? "").split(":").map((part) => {
+      // The cursor is the position in the event log, then in the session log and the connection log.
+      const [events, sessions, connections] = (cursor ?? "").split(":").map((part) => {
         const from = part === "" ? 0 : Number(part);
         return Number.isInteger(from) && from >= 0 ? from : 0;
       });
       return {
         events: provider.log.slice(events),
         sessionEvents: provider.sessionLog.slice(sessions ?? 0),
-        cursor: `${provider.log.length}:${provider.sessionLog.length}`,
+        connectionChanges: provider.connectionLog.slice(connections ?? 0),
+        cursor: [provider.log, provider.sessionLog, provider.connectionLog]
+          .map((held) => held.length)
+          .join(":"),
       };
     },
     async load(externalId) {

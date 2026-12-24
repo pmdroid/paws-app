@@ -11,6 +11,8 @@ Paws works in one GitHub repository per Linear issue. It picks the repository in
 
 Only repositories Paws has configured and can access count. A hint that names any other repository is skipped. When two labels on the same level match, Paws asks Linear's suggestions to choose between just those two, and asks you only if the suggestions are unsure too.
 
+For work that a source plugin starts, such as [Jira](jira.md), Paws reads `[repo=owner/name]` from the issue's description and `owner/name` from the issue's own labels, in or out of a label group. It doesn't read comments, or labels on a parent issue or project, for that work.
+
 ## Set up repo labels
 
 1. In Linear, open **Settings > Labels** and create a label group named `repo`.

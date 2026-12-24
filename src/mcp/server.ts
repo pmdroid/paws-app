@@ -137,6 +137,7 @@ const WRITE_ERRORS = {
   work_finished: "The work item has finished, so its dependencies can't change.",
   dependency_cycle: "These dependencies would make a work item wait for itself.",
   too_many_dependencies: "A work item can wait for at most 20 others.",
+  managed_relation: "This work came from an issue. Change what blocks it in the issue's source.",
 } as const;
 
 function bytes(value: unknown): number {

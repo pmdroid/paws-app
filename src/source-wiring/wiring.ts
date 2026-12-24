@@ -1,8 +1,11 @@
 import { experimentalSettings, type EnvSource, type PawsPaths } from "../config";
-import type { IssueClosedEvent } from "../core";
+import type { ConnectionChangedEvent, IssueClosedEvent } from "../core";
 import { openSecret, sealSecret } from "../credentials";
 import {
   claimLinearDeliverySteps,
+  copyLinearStateToPluginSteps,
+  issueSourceInstallSteps,
+  linearWorkspaceIdsSteps,
   releaseClosedIssueBlockerSteps,
   effectiveLinearPluginPathSteps,
   recordLinearWatchSteps,
@@ -20,6 +23,7 @@ import {
   createLinearPathRouter,
   createLinearSource,
   gateLinearSource,
+  isLinearSource,
   isLinearSourceInstance,
   readStoredToken,
   type LinearAuth,
@@ -28,7 +32,7 @@ import type { IssueProviderInstance, IssueSource } from "../plugins";
 import { createSessionMirror, type SessionMirrorActs } from "../session-mirror";
 import { linearWebhookSecret } from "../settings";
 import { issueUpdateDeliverer } from "./issue-updates";
-import { startWorkFromIssue } from "../work-start";
+import { refreshWorkFromIssue, startWorkFromIssue } from "../work-start";
 
 export type SourceWiringOptions = {
   store: Db;
@@ -39,6 +43,8 @@ export type SourceWiringOptions = {
   acts: SessionMirrorActs;
   /** Closes the open work of an issue that closed in its source. */
   closeIssue: (closed: IssueClosedEvent) => Promise<void>;
+  /** Reads people's access again when a source's connection changed it. */
+  connectionChanged: (changed: ConnectionChangedEvent) => Promise<void>;
   issueProviders?: readonly IssueProviderInstance[];
   issueSources?: readonly IssueSource[];
   linearPlugin?: boolean;
@@ -95,8 +101,21 @@ export async function createSourceWiring(options: SourceWiringOptions) {
         env,
         fetch: options.linearFetch,
         sharedAuth: () => linearAuthFacade,
+        sharedWebhookSecret: () => linearWebhookSecret(store, paths.home, env),
       })
     : null;
+  if (linearSource && (await linearAuthFacade.hasToken())) await adoptNewLinearWorkspaces();
+  /** The setup link connects Linear before the plugin runs, so the plugin takes that connection. */
+  async function adoptNewLinearWorkspaces() {
+    await store.transaction(function* (q) {
+      for (const id of yield* linearWorkspaceIdsSteps(q)) {
+        if ((yield* effectiveLinearPluginPathSteps(q, id)).mode !== "plugin") continue;
+        // An install that an admin disconnected stays disconnected.
+        if ((yield* issueSourceInstallSteps(q, id, "linear")) !== null) continue;
+        yield* copyLinearStateToPluginSteps(q, id, (now ?? Date.now)());
+      }
+    });
+  }
   const allIssueSources = [
     ...issueSourcePlugins,
     ...(linearSource ? [gateLinearSource(linearSource, onLinearPluginPath)] : []),
@@ -130,6 +149,7 @@ export async function createSourceWiring(options: SourceWiringOptions) {
                 };
               return startWorkFromIssue(store, request);
             },
+            changed: (changed) => refreshWorkFromIssue(store, changed),
             closed: async ({ issue, install, outcome, closedAtMs }) => {
               await options.closeIssue({
                 kind: "issue_closed",
@@ -152,6 +172,12 @@ export async function createSourceWiring(options: SourceWiringOptions) {
                 ),
               );
             },
+            connectionChanged: ({ source, change }) =>
+              options.connectionChanged({
+                kind: "connection_changed",
+                source,
+                change: change.change,
+              }),
             ...options.handlers,
           },
           now,
@@ -185,6 +211,7 @@ export async function createSourceWiring(options: SourceWiringOptions) {
         webhookSecret: () => linearWebhookSecret(store, paths.home, env),
         ...(linearSource && issueIntake
           ? {
+              pluginWebhookSecrets: () => linearSource.webhookSecrets(),
               plugin: async (request: Request, workspaceId: string | null) => {
                 const linearInstance = await linearInstanceFor(workspaceId);
                 if (linearInstance === null)
@@ -229,5 +256,7 @@ export async function createSourceWiring(options: SourceWiringOptions) {
     issueSources,
     linearPath,
     deliverIssueUpdate,
+    /** The Linear source in use. A Linear sign-in links its account through it. */
+    linearSource: allIssueSources.find(isLinearSource) ?? null,
   };
 }

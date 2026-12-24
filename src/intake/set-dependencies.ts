@@ -32,7 +32,8 @@ export type WorkDependenciesRefusal =
   | "not_found"
   | "work_finished"
   | "dependency_cycle"
-  | "too_many_dependencies";
+  | "too_many_dependencies"
+  | "managed_relation";
 
 export type SetWorkDependenciesInput = {
   workspaceId: string;
@@ -60,6 +61,7 @@ export function* setWorkDependenciesSteps(
   const target = found.get(input.key);
   if (!visible(target) || (target.startedBy ?? target.proposedBy) !== input.userId)
     return { ok: false, reason: "not_found" };
+  if (!native(target)) return { ok: false, reason: "managed_relation" };
   if (isTerminalWorkItemState(target.state)) return { ok: false, reason: "work_finished" };
   if (wanted.includes(input.key)) return { ok: false, reason: "dependency_cycle" };
   const blockers = wanted.map((key) => found.get(key));
@@ -89,7 +91,6 @@ export function* setWorkDependenciesSteps(
 export type WorkRelationsRefusal =
   | WorkDependenciesRefusal
   | "actor"
-  | "managed_relation"
   | "parent_cycle"
   | "stale_version"
   | "unsafe_change";

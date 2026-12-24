@@ -227,9 +227,9 @@ test("fresh workspace repository choices are available before catalog refresh an
     const one = { owner: "acme", repo: "one", remoteUrl: "https://github.com/acme/one.git" };
     const two = { owner: "acme", repo: "two", remoteUrl: "https://github.com/acme/two.git" };
     expect(await db.run((q) => listRepositoryCatalogSteps(q))).toEqual([]);
-    expect(await listRepositoryCandidates(db, "session", [])).toEqual([one, two]);
-    expect(await listRepositoryCandidates(db, "unrelated-session", [])).toEqual([]);
-    expect(await listRepositoryCandidates(db, null, [])).toEqual([]);
+    expect(await listRepositoryCandidates(db, { sessionKey: "session" }, [])).toEqual([one, two]);
+    expect(await listRepositoryCandidates(db, { sessionKey: "unrelated-session" }, [])).toEqual([]);
+    expect(await listRepositoryCandidates(db, { sessionKey: null }, [])).toEqual([]);
     await refreshRepositoryCatalog(db, async () => [
       { ...one, defaultBranch: "main" },
       {
@@ -239,7 +239,7 @@ test("fresh workspace repository choices are available before catalog refresh an
         defaultBranch: "main",
       },
     ]);
-    expect(await listRepositoryCandidates(db, "session", [])).toEqual([one, two]);
+    expect(await listRepositoryCandidates(db, { sessionKey: "session" }, [])).toEqual([one, two]);
     await seed(db, (q) =>
       q.orm
         .delete(q.t.workspaceRepository)
@@ -250,7 +250,7 @@ test("fresh workspace repository choices are available before catalog refresh an
           ),
         ),
     );
-    expect(await listRepositoryCandidates(db, "session", [one])).toEqual([two]);
+    expect(await listRepositoryCandidates(db, { sessionKey: "session" }, [one])).toEqual([two]);
   } finally {
     await close();
   }
@@ -274,7 +274,9 @@ test("repository candidates preserve configured clone URLs and deduplicate catal
         defaultBranch: "main",
       },
     ]);
-    expect(await listRepositoryCandidates(db, null, [configured, configured])).toEqual([
+    expect(
+      await listRepositoryCandidates(db, { sessionKey: null }, [configured, configured]),
+    ).toEqual([
       configured,
       { owner: "acme", repo: "two", remoteUrl: "https://github.com/acme/two.git" },
     ]);
