@@ -2323,10 +2323,17 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       : null;
   };
   let jobLoop: JobLoop | null = null;
+  const releases = createRunnerReleaseLookup((name) => {
+    const binding = repositoryBinding(name);
+    const github = binding && githubBinding(authProvider(runtime, binding, "read", resolveApp));
+    return binding && github ? { ...binding, ...github } : null;
+  });
+  const deployed = (mergeSha: string) => runningDeployIncludes(deployLag, mergeSha);
   const linearWebhookDeps = linear?.webhook ?? (webhooks ? { store: inbox } : undefined);
   const {
     sessionMirror,
     issueIntake,
+    blockerHolds,
     intakeWebhooks,
     issueSources,
     linearPath,
@@ -2346,6 +2353,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     }),
     closeIssue,
     connectionChanged,
+    releases,
+    deployed,
     issueProviders: options?.issueProviders,
     issueSources: options?.issueSources,
     linearPlugin: options?.linearPlugin,
@@ -2685,6 +2694,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   storageUsage.start();
   const startedServer = [
     { name: "issue sources", stop: async () => issueSources?.stop() },
+    { name: "blocker holds", stop: () => blockerHolds.stop() },
     { name: "issue intake", stop: async () => issueIntake?.stop() },
     { name: "session mirror", stop: () => sessionMirror.stop() },
     { name: "server", stop: () => server.stop(true) },
@@ -2695,6 +2705,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   if (issueSources)
     await issueSources.start().catch((error: unknown) => startFailed(error, startedServer));
   issueIntake?.start();
+  if (roleRunsJobs(runtime.role)) blockerHolds.start();
   void sessionMirror
     .start()
     .catch((error: unknown) => journalCaught(error, "sessionMirror.start", null));
@@ -3354,13 +3365,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           store,
           tracker: linear.tracker,
           lifecycle: linear.issueLifecycle,
-          releases: createRunnerReleaseLookup((name) => {
-            const binding = repositoryBinding(name);
-            const github =
-              binding && githubBinding(authProvider(runtime, binding, "read", resolveApp));
-            return binding && github ? { ...binding, ...github } : null;
-          }),
-          deployed: (mergeSha) => runningDeployIncludes(deployLag, mergeSha),
+          releases,
+          deployed,
           ...(parents ? { scopeSnapshot: parents.scopeSnapshot } : {}),
           onChanges: function* (q, changes) {
             for (const { itemId, issue } of changes.issues)

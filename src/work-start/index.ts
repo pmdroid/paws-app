@@ -1,4 +1,4 @@
-export { refreshWorkFromIssue, startWorkFromIssue } from "./from-issue";
+export { refreshWorkBlockers, refreshWorkFromIssue, startWorkFromIssue } from "./from-issue";
 export type { IssueStart, IssueStartResult } from "./from-issue";
 export {
   actorRefusalSteps,

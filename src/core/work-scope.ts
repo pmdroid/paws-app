@@ -109,7 +109,9 @@ export function repositoryMentions(text: string): string[] {
  * What a blocker's labels make a blocked item wait for after the blocker merges: a runner release,
  * a deploy, or nothing beyond the merge. A release label wins over a deploy label.
  */
-export function blockerLabelHold(labels: readonly string[]): "runner_release" | "deploy" | null {
+export type BlockerHold = "runner_release" | "deploy";
+
+export function blockerLabelHold(labels: readonly string[]): BlockerHold | null {
   if (hasWorkItemLabel(labels, RUNNER_RELEASE_LABEL)) return "runner_release";
   if (hasWorkItemLabel(labels, DEPLOY_LABEL)) return "deploy";
   return null;

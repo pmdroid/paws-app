@@ -4,6 +4,7 @@ export default [
   "credentials",
   "dashboard-links",
   "db",
+  "intake",
   "issue-intake",
   "issue-sources",
   "journal",

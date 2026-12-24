@@ -239,8 +239,13 @@ export type IssueProviderBrief = Readonly<{
 /** A team or project as the source names it. A null name means the source gave only the id. */
 export type IssueScopeRef = Readonly<{ id: string; name: string | null }>;
 
-/** An issue that blocks another: its external id, with its labels when the source reads them. */
-export type IssueDependency = string | Readonly<{ externalId: string; labels?: readonly string[] }>;
+/**
+ * An issue that blocks another: its external id, with its labels when the source reads them.
+ * `closed` marks a completed one, which Paws keeps only while a label makes its dependents wait.
+ */
+export type IssueDependency =
+  | string
+  | Readonly<{ externalId: string; labels?: readonly string[]; closed?: boolean }>;
 
 /** A person the source knows, as far as Paws needs to match them to a workspace member. */
 export type ResolvedIssueActor = Readonly<{
@@ -282,7 +287,7 @@ export interface IssueProvider {
   poll(cursor: string | null, options?: IssueRequestOptions): Promise<IssuePollResult>;
   /** The issue as a brief, or null when it no longer exists or can't be read. */
   load(externalId: string, options?: IssueRequestOptions): Promise<IssueProviderBrief | null>;
-  /** The issues that block this one and are still open. */
+  /** The open issues that block this one. Completed ones may be added, marked `closed`. */
   dependencies?(
     externalId: string,
     options?: IssueRequestOptions,

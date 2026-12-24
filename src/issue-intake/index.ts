@@ -3,6 +3,7 @@ export {
   createIssueIntake,
   DEFAULT_ISSUE_POLL_MS,
   ISSUE_WEBHOOK_PREFIX,
+  issueBlockers,
   issueWebhookInstance,
   MAX_EVENT_ATTEMPTS,
 } from "./intake";
