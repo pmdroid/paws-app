@@ -419,6 +419,7 @@ import {
   createWorkFileArtifactPublisher,
   createWorkFileInputLoader,
   type McpConnectionLive,
+  type IssueFileReader,
   type WorkFileStorage,
 } from "../work-files";
 import {
@@ -1190,6 +1191,7 @@ export type OrchestratorOptions = {
   closeoutEvidenceObjects?: EvidenceObjects;
   closeoutLogs?: EvidenceStorage;
   workFiles?: WorkFileStorage | null;
+  issueFiles?: IssueFileReader;
   mcpConnectionLive?: McpConnectionLive;
   /* Invariant: The HTTPS dashboard origin (`PAWS_PUBLIC_URL`). Without it Paws cannot ask with a link. */
   publicUrl?: string | null;
@@ -15260,6 +15262,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       store: this.store,
       storage,
       itemId: item.id,
+      ...(this.options.issueFiles && item.issue ? { issueFiles: this.options.issueFiles } : {}),
       ...(mcpLive === undefined ? {} : { mcpLive }),
     });
     return async (input: { workspace: string; prompt: string; signal: AbortSignal }) => {

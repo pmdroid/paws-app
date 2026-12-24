@@ -3257,6 +3257,12 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         closeoutEvidenceObjects: evidenceObjects,
         closeoutLogs,
         workFiles,
+        issueFiles: async (sourceInstance) => {
+          const provider = issueIntake?.provider(sourceInstance);
+          return provider?.files && (await provider.connection()).connected
+            ? provider.files
+            : undefined;
+        },
         mcpConnectionLive: mcpConnectionLive(store),
         evidence: runtime.publicUrl
           ? {

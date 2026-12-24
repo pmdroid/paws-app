@@ -372,4 +372,10 @@ export const LINEAR_PARITY: readonly LinearParityLine[] = [
     home: "core",
     checkedBy: ["test/issue-provider-contract.test.ts", "test/source-events.test.ts"],
   },
+  {
+    id: "issue-file-inputs",
+    feature: "Agents can read images and files linked from the issue description.",
+    home: "plugin",
+    checkedBy: ["test/linear-source.test.ts", "test/work-files-agent.test.ts"],
+  },
 ];
