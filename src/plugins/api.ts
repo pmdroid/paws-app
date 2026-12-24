@@ -462,6 +462,8 @@ export type IssueSourceCallback = Readonly<{
 }>;
 
 export interface IssueSource {
+  /* Security: When issue IDs are local to a site, return its canonical account ID. */
+  site?(config: JsonValue): string | null;
   definition: PluginDefinition & Readonly<{ kind: "issue-provider" }>;
   label: string;
   pollIntervalMs?: number;

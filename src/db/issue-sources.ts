@@ -1,10 +1,12 @@
-import { and, asc, eq, gt, isNull, lte, notExists, or, sql } from "drizzle-orm";
+import { and, asc, count, notInArray, eq, gt, isNull, lte, notExists, or, sql } from "drizzle-orm";
 import {
   lockLinearOrganizationSteps,
   linearTrackerWorkspaceSteps,
   workspaceForOrganizationSteps,
 } from "./workspace";
-import { ulid } from "../core";
+import { TERMINAL_WORK_ITEM_STATES, ulid } from "../core";
+import { jsonField } from "./json-text";
+import { ISSUE_SOURCE_TARGET } from "./issue-source-updates";
 import type { Q, Steps } from "./db";
 import type { issueSourceInstall } from "./schema-pg";
 
@@ -46,14 +48,14 @@ export function* issueSourceInstallSteps(
   q: Q,
   workspaceId: string,
   source: string,
+  lock = false,
 ): Steps<IssueSourceInstallRecord | null> {
   const table = q.t.issueSourceInstall;
-  const row = yield* q.one(
-    q.orm
-      .select()
-      .from(table)
-      .where(and(eq(table.workspaceId, workspaceId), eq(table.source, source))),
-  );
+  const read = q.orm
+    .select()
+    .from(table)
+    .where(and(eq(table.workspaceId, workspaceId), eq(table.source, source)));
+  const row = yield* q.one(lock ? read.for("update") : read);
   return row ? installOf(row) : null;
 }
 
@@ -80,11 +82,12 @@ export function* ensureIssueSourceInstallSteps(
   input: { workspaceId: string; source: string; now: number },
 ): Steps<IssueSourceInstallRecord> {
   const table = q.t.issueSourceInstall;
-  const existing = yield* issueSourceInstallSteps(q, input.workspaceId, input.source);
+  const existing = yield* issueSourceInstallSteps(q, input.workspaceId, input.source, true);
   if (existing !== null) return existing;
   const id = ulid(input.now);
   const taken = yield* q.one(
-    q.orm.select({ id: table.id }).from(table).where(eq(table.instance, input.source)),
+    // Security: Once a site moves, its original webhook address must never pass to a new workspace.
+    q.orm.select({ id: table.id }).from(table).where(eq(table.source, input.source)).limit(1),
   );
   const instance =
     taken === undefined ? input.source : `${input.source}-${id.slice(-8).toLowerCase()}`;
@@ -107,14 +110,54 @@ export function* ensureIssueSourceInstallSteps(
   return created;
 }
 
+export function* sourceSiteUsageSteps(q: Q, instance: string) {
+  const { workItem, outbox } = q.t;
+  const work = yield* q.one(
+    q.orm
+      .select({ n: count() })
+      .from(workItem)
+      .where(
+        and(
+          eq(workItem.issueInstance, instance),
+          notInArray(workItem.state, [...TERMINAL_WORK_ITEM_STATES]),
+        ),
+      ),
+  );
+  const updates = yield* q.one(
+    q.orm
+      .select({ n: count() })
+      .from(outbox)
+      .where(
+        and(
+          eq(outbox.target, ISSUE_SOURCE_TARGET),
+          eq(outbox.status, "pending"),
+          eq(jsonField(outbox.payload, "instance"), instance),
+        ),
+      ),
+  );
+  return { work: work?.n ?? 0, updates: updates?.n ?? 0 };
+}
+
 export function* setIssueSourceConfigSteps(
   q: Q,
   installId: string,
   config: unknown,
   now: number,
+  rotateSource?: string,
 ): Steps<void> {
   const table = q.t.issueSourceInstall;
-  yield* q.exec(q.orm.update(table).set({ config, updatedAt: now }).where(eq(table.id, installId)));
+  // Security: Retire both the webhook address and the plugin storage key. Cached contexts keep the old ID.
+  const id = ulid(now);
+  const replacement = rotateSource
+    ? { id, instance: `${rotateSource}-${id.slice(-12).toLowerCase()}` }
+    : {};
+  if (rotateSource) yield* disconnectIssueSourceSteps(q, installId, now);
+  yield* q.exec(
+    q.orm
+      .update(table)
+      .set({ config, updatedAt: now, ...replacement })
+      .where(eq(table.id, installId)),
+  );
 }
 
 export function* beginIssueSourceConnectSteps(
@@ -227,14 +270,19 @@ export function* revokeIssueSourceInstallSteps(
   );
 }
 
-export function* disconnectIssueSourceSteps(q: Q, installId: string, now: number): Steps<void> {
+export function* disconnectIssueSourceSteps(
+  q: Q,
+  installId: string,
+  now: number,
+  originalSite: string | null = null,
+): Steps<void> {
   const t = q.t;
   const install = yield* q.one(
     q.orm
       .update(t.issueSourceInstall)
       .set({
         state: "disconnected",
-        accountId: null,
+        accountId: originalSite,
         accountName: null,
         connectStateHash: null,
         connectExpiresAt: null,
