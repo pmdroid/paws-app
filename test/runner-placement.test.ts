@@ -718,7 +718,7 @@ test("session affinity waits for other runs' held slots and unassigned reservati
       now: placed.now(),
       payload: {
         itemId: "pinned",
-        pinnedSlot: { runnerId: "second", order: 0 },
+        prioritySlot: { runnerId: "second", order: 0 },
       },
     });
     expect(await placed.ids(session)).toEqual(["second"]);

@@ -3,7 +3,7 @@ import { seed } from "../pglite-fixtures";
 import {
   applyWorkItemEvent,
   listAgentBindings,
-  pinnedSlotsReserved,
+  prioritySlotsReserved,
   bindAgentAccount,
   enqueueJob,
   getJob,
@@ -182,7 +182,7 @@ export default {
     );
     proof.expect(
       "the scheduler leaves the slot unreserved",
-      (await pinnedSlotsReserved(db, previous, "", NOW)) === 0,
+      (await prioritySlotsReserved(db, previous, "", NOW)) === 0,
     );
     proof.expect("a free runner in a mixed wait clears the wait", await ready([previous, newly]));
     await account(0);

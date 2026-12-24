@@ -572,7 +572,7 @@ export function* itemRunnerVerdictsOutcomeSteps(
   const runners = found.runners.filter(
     ({ id }) => id !== placement.handedOverFrom && !placement.excludeRunnerIds?.includes(id),
   );
-  const previous = placement.handedOverFrom ? undefined : placement.previousRunnerId;
+  let sessionWaitRunnerId: string | undefined;
   const reasons = new Map<string, { detail: string; code: PlacementRefusalCode }>();
   try {
     // A new instance is safe here: session grace is kept per database, so this does not restart it.
@@ -586,6 +586,9 @@ export function* itemRunnerVerdictsOutcomeSteps(
         role: input.role ?? "implementer",
         purpose: "work",
         ...placement,
+        onSessionWait: (id) => {
+          sessionWaitRunnerId = id;
+        },
         restore: placement.runId ? checks.restoreForRun?.(placement.runId, input.agent) : undefined,
         onRejected: ({ runnerId, code, detail }) => {
           if (!reasons.has(runnerId)) reasons.set(runnerId, { detail, code });
@@ -622,10 +625,7 @@ export function* itemRunnerVerdictsOutcomeSteps(
     runners,
     ...(found.noOwnRunner ? { noOwnRunner: true } : {}),
     ...(runnerHold && { runnerHold }),
-    // Keep the scheduler's slot reservation for a preferred or waiting runner.
-    ...(previous && order[0] === previous
-      ? { placementPinnedRunnerId: previous, pinnedRunnerId: previous }
-      : {}),
+    ...(sessionWaitRunnerId ? { sessionWaitRunnerId } : {}),
     ...(placement.needsMoreMemory && placement.handedOverFrom && !runners.length
       ? {
           waitingForMoreMemory: `waiting for a runner with more memory than ${
@@ -634,34 +634,6 @@ export function* itemRunnerVerdictsOutcomeSteps(
         }
       : {}),
   };
-}
-
-export function* itemRunnerAccountSteps(
-  q: Q,
-  store: Db,
-  input: ItemRunnerProfile & { runnerId: string },
-  checks: SignInChecks = {},
-): Steps<{ account?: PlacementAccount } | null> {
-  const placement = yield* itemWorkPlacementSteps(q, input.itemId, input.agent);
-  try {
-    const candidates = yield* previewRunnerPlacementSteps(
-      q,
-      { store, now: () => input.now, ...checks },
-      {
-        itemId: input.itemId,
-        profile: { agent: input.agent as RunnerCodingAgent, model: input.model },
-        role: "implementer",
-        purpose: "work",
-        ...placement,
-        skipSessionWait: true,
-      },
-    );
-    const found = candidates.find((candidate) => candidate.id === input.runnerId);
-    return found ? (found.account ? { account: found.account } : {}) : null;
-  } catch (error) {
-    if (error instanceof PlacementUnavailableError) return null;
-    throw error;
-  }
 }
 
 export function* ownRunnerFreeSteps(

@@ -15,7 +15,6 @@ import {
   listAgentBindingsSteps,
   listRunnerOverviewSteps,
   runSessionKeysSteps,
-  pinnedRunnerBacklogsSteps,
   renewRunnerCertificateSteps,
   requestAllRunnerAgentUpdatesSteps,
   requestRunnerAgentUpdateSteps,
@@ -242,16 +241,10 @@ export function createRunnerControl(options: {
           .filter((row) => typeof row.sessionKey === "string" && scope.has(row.sessionKey))
           .map((row) => row.runId),
       );
-      const pinned = new Map(
-        (await store.run(pinnedRunnerBacklogsSteps)).map((backlog) => [
-          backlog.runnerId,
-          backlog.pinned,
-        ]),
-      );
       const listed = [];
       for (const runner of runners) {
         const running = runner.running.filter((session) => visibleRuns.has(session.runId));
-        listed.push({ ...runner, running, pinned: pinned.get(runner.id) ?? 0 });
+        listed.push({ ...runner, running });
       }
       return listed;
     },

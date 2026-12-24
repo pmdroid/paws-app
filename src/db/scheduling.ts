@@ -315,18 +315,14 @@ export async function runnerTaskSlots(store: Db, now: number, seenAfter: number)
   return store.run((q) => runnerTaskSlotsSteps(q, now, seenAfter));
 }
 
-export function* pendingRunnerWaitsSteps(q: Q, seenAfter: number) {
+export function* pendingRunnerWaitsSteps(q: Q) {
   const i = alias(q.t.workItem, "i");
   const j = alias(q.t.job, "j");
-  const w = alias(q.t.runnerWork, "w");
-  const r = alias(q.t.runner, "r");
   return yield* q.all(
     q.orm
       .select({
         itemId: i.id,
         jobId: j.id,
-        runnerId: w.runnerId,
-        online: num(sql`r.id IS NOT NULL`),
         merging: num(sql`EXISTS(SELECT 1 FROM merge_queue_entry e WHERE e.item_id=i.id)`),
         verifying: num(sql`i.state='verifying'`),
         payload: jsonText(j.payload),
@@ -337,16 +333,6 @@ export function* pendingRunnerWaitsSteps(q: Q, seenAfter: number) {
         sql`j.id=(SELECT q.id FROM job q WHERE q.status='pending'
           AND q.queue IN (${sql.raw(`'${JOB_KIND.resume}','${JOB_KIND.reverify}'`)})
           AND ${jsonItemId(sql.raw("q.payload"))}=i.id ORDER BY q.id DESC LIMIT 1)`,
-      )
-      .leftJoin(w, eq(w.runId, i.currentRunId))
-      .leftJoin(
-        r,
-        and(
-          eq(r.id, w.runnerId),
-          eq(r.status, "active"),
-          isNull(r.revokedAt),
-          gt(r.lastSeenAt, seenAfter),
-        ),
       )
       .where(
         and(inArray(i.state, ["recovering", "verifying", "merge_queue"]), eq(i.cancelRequested, 0)),

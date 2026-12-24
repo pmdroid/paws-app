@@ -605,23 +605,7 @@ test("the automatic move after an out-of-memory stop takes the next turn to a ru
   }
 });
 
-test("a run moved after waiting for a slot on its pinned runner takes its next turn on another runner", async () => {
-  const { runners } = context;
-  const { onA, onB, sealed } = await context.move({
-    async change() {
-      await context.work.heartbeat(runners.a);
-      await exec(
-        sql`INSERT INTO runner_slot_move(item_id,run_id,from_runner_id,moved_at)
-          SELECT item_id, id, ${runners.a}, 0 FROM run
-          WHERE status='active' AND id IN (SELECT run_id FROM runner_work)`,
-      );
-    },
-  });
-  expect([onA.runnerId, onB.runnerId]).toEqual([runners.a, runners.b]);
-  expect(onB.restoreSession?.generation).toBe(sealed!.generation);
-});
-
-test("a run moved at once from its full runner posts and journals the restore outcome", async () => {
+test("a run moved from its offline runner posts and journals the restore outcome", async () => {
   const { runners } = context;
   const lines: string[] = [];
   const restore = setJournalSink((line) => lines.push(line));
@@ -639,12 +623,8 @@ test("a run moved at once from its full runner posts and journals the restore ou
     ] as const) {
       const { record, notices } = await context.move({
         events: [{ type: "session_restore", restored, ...(reason ? { reason } : {}) }],
-        change: () =>
-          exec(sql`INSERT INTO runner_slot_move(item_id,run_id,from_runner_id,moved_at)
-            SELECT item_id, id, ${runners.a}, ${context.now} FROM run
-            WHERE status='active' AND id IN (SELECT run_id FROM runner_work)`),
       });
-      expect(notices).toEqual([`Moved from A to B. ${text}\n`]);
+      expect(notices).toEqual([`Moved this run to B because A is offline. ${text}\n`]);
       expect(lines.filter((line) => line.startsWith("session-restore ")).at(-1)).toBe(
         `session-restore item=${record.id} from=${runners.a} to=${runners.b} outcome=${reason ?? "restored"}`,
       );

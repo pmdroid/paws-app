@@ -302,7 +302,7 @@ describePglite((connect) => {
     ]);
   });
 
-  test("a pending resume reports its latest job, pinned runner and payload text", async () => {
+  test("a pending resume reports its latest job and payload text", async () => {
     const db = await start();
     await db.run(function* (q) {
       yield* insertWorkItemSteps(q, "waiting");
@@ -328,49 +328,21 @@ describePglite((connect) => {
       runAt: 0,
       createdAt: 0,
     });
-    await seed(
-      db,
-      (q) =>
-        q.orm.insert(q.t.job).values([job(1, "waiting"), job(2, "waiting"), job(3, "cancelled")]),
-      (q) =>
-        q.orm.insert(q.t.runner).values({
-          id: "box",
-          workspaceId: "acme",
-          ownerUserId: "owner",
-          name: "box",
-          status: "active",
-          createdAt: 0,
-          lastSeenAt: NOW,
-        }),
-      (q) =>
-        q.orm.insert(q.t.runnerWork).values({
-          runId: "run",
-          runnerId: "box",
-          workspaceId: "acme",
-          generation: 1,
-          runnerFence: 0,
-          commandId: "command",
-          leaseUntil: 0,
-        }),
+    await seed(db, (q) =>
+      q.orm.insert(q.t.job).values([job(1, "waiting"), job(2, "waiting"), job(3, "cancelled")]),
     );
 
-    const reachable = await db.run((q) => pendingRunnerWaitsSteps(q, 10));
+    const reachable = await db.run((q) => pendingRunnerWaitsSteps(q));
     expect(
       reachable.map(({ payload, ...wait }) => ({ ...wait, payload: JSON.parse(payload) })),
     ).toEqual([
       {
         itemId: "waiting",
         jobId: 2,
-        runnerId: "box",
-        online: 1,
         merging: 0,
         verifying: 0,
         payload: { itemId: "waiting", n: 2 },
       },
-    ]);
-    const unreachable = await db.run((q) => pendingRunnerWaitsSteps(q, NOW));
-    expect(unreachable.map(({ runnerId, online }) => ({ runnerId, online }))).toEqual([
-      { runnerId: "box", online: 0 },
     ]);
   });
 });

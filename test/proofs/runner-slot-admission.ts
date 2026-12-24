@@ -125,11 +125,9 @@ export default {
         (await claimNextJob(db, { now: NOW, queues: [JOB_KIND.start] })) === null,
     );
     proof.expect(
-      "the wait reason names the rejected host",
-      (await listItemHolds(db))
-        .find((hold) => hold.itemId === "c")
-        ?.blockers[0]?.includes("goldbox: repository not allowed in the runner's host config") ===
-        true,
+      "the wait reason names no runner while an eligible runner is full",
+      (await listItemHolds(db)).find((hold) => hold.itemId === "c")?.blockers[0] ===
+        "Waiting for a free runner",
     );
     proof.expect(
       "the third item remains queued",

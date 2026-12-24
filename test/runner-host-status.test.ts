@@ -131,7 +131,6 @@ async function fixture(skillObjects?: ReturnType<typeof createFakeRunFileObjects
           agentUser?: string | null;
           unhealthy?: string | null;
           idle: boolean;
-          pinned: number;
         }[];
         serverVersion: string | null;
         latestRunnerVersion: string | null;
@@ -217,10 +216,10 @@ test("a heartbeat stores host metrics and the runner list returns them", async (
   expect(await upgradingTo()).toEqual({ to: null });
 });
 
-test("the runner list counts the queued items pinned to each runner", async () => {
+test("the runner list ignores legacy session holds", async () => {
   const runner = await fixture();
   expect((await runner.heartbeat(sample))!.status).toBe(200);
-  expect((await runner.list()).runners[0]!.pinned).toBe(0);
+  expect((await runner.list()).runners[0]!).not.toHaveProperty("pinned");
   for (const id of ["PAS-1", "PAS-2", "PAS-3"]) await insertWorkItem(runner.db, id);
   const hold = (itemId: string, pinnedRunnerId: string | null) => (q: Q) =>
     q.orm.insert(q.t.itemHold).values({
@@ -236,7 +235,7 @@ test("the runner list counts the queued items pinned to each runner", async () =
     hold("PAS-2", runner.runnerId),
     hold("PAS-3", null),
   );
-  expect((await runner.list()).runners[0]!.pinned).toBe(2);
+  expect((await runner.list()).runners[0]!).not.toHaveProperty("pinned");
 });
 
 test("the runner list says who a runner starts agents as", async () => {

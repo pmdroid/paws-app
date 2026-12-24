@@ -50,7 +50,7 @@ test("an overflow decision journals its slot terms once a minute", async () => {
     const overflows = () => lines.filter((line) => line.startsWith("scheduler overflow"));
     await pass(NOW);
     expect(overflows()).toEqual([
-      `scheduler overflow item=${item} runner=owner capacity=1 work=0 helpers=0 reservations=0 pinned=0 fixKept=0 open=1 free=1 availability=full`,
+      `scheduler overflow item=${item} runner=owner capacity=1 work=0 helpers=0 reservations=0 fixKept=0 open=1 free=1 availability=full`,
     ]);
     await pass(NOW + 30_000);
     expect(overflows()).toHaveLength(1);

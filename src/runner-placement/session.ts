@@ -12,7 +12,6 @@ import {
   inMergeQueueSteps,
   listWorkItemEventRowsSteps,
   restartedFromMergeQueueSteps,
-  slotMovedFromSteps,
   type Q,
   type Steps,
 } from "../db";
@@ -94,12 +93,7 @@ export function* runRunnerSteps(
   const row = yield* runPlacementCommandSteps(q, input.runId);
   if (!row) return {};
   const merging = yield* inMergeQueueSteps(q, input.itemId);
-  if (!input.continuesSession) return { preferRunnerId: row.runnerId };
-  if (
-    input.agentChanged &&
-    !(yield* slotMovedFromSteps(q, input.itemId, input.runId, row.runnerId))
-  )
-    return { preferRunnerId: row.runnerId };
+  if (!input.continuesSession || input.agentChanged) return { preferRunnerId: row.runnerId };
   if (
     input.continuesSession &&
     input.sessionRunnerId !== undefined &&
@@ -147,8 +141,7 @@ export function* handedOverFromSteps(q: Q, itemId: string, runId?: string | null
     result.handedOver !== true &&
     !retryElsewhere &&
     (yield* answeredRunQuestionSteps(q, row.runId, { kind: "agent" }, command.issuedAt)) !==
-      "quieter-runner" &&
-    !(yield* slotMovedFromSteps(q, itemId, row.runId, row.runnerId))
+      "quieter-runner"
   )
     return null;
   const current = runId ? yield* runPlacementCommandSteps(q, runId) : undefined;
@@ -196,17 +189,10 @@ export function* itemWorkPlacementSteps(q: Q, itemId: string, agent: string) {
     : {};
   if (ownVm) delete placement.previousRunnerId;
   const move = yield* handedOverFromSteps(q, itemId, runId);
-  const handedOverFrom =
-    move?.from ??
-    (runId &&
-    placement.previousRunnerId &&
-    (yield* slotMovedFromSteps(q, itemId, runId, placement.previousRunnerId))
-      ? placement.previousRunnerId
-      : undefined);
   return {
     ...placement,
     runId,
-    handedOverFrom,
+    handedOverFrom: move?.from,
     excludeRunnerIds: move?.exclude,
     needsMoreMemory: move?.needsMoreMemory,
     ...(session ? { session } : {}),
