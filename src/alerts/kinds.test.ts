@@ -88,7 +88,6 @@ test.each([0, 1, 2])("the alert catalog with %i oversize repositories", async (c
     },
     { waiting: [{ ...front, hold: null }], lastMergeAt: null, mainFailedChecks: null },
     [{ id: "C", name: "C", since: old }],
-    [{ behind: 5, runnerId: "r", runnerName: "runner", pinned: 1, front }],
     [
       {
         name: "runner",

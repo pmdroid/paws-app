@@ -1254,7 +1254,7 @@ export type OrchestratorOptions = {
   ) => boolean | Promise<boolean>;
   admission?: ItemAdmission;
   journal?: (line: string) => void;
-  scheduling?: () => Promise<Pick<SchedulerOptions, "ownerCap" | "storedSessionMove">>;
+  scheduling?: () => Promise<Pick<SchedulerOptions, "ownerCap">>;
   /**
    * Whether the item's owner has a runner they may use for this agent. False keeps a queued
    * item out of the slot line and its start timeout. Null when it cannot tell. SQLite only.
@@ -8223,9 +8223,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         : null;
     const larger =
       verdicts?.runners.some(
-        (runner) =>
-          bigger!.includes(runner.id) &&
-          (runner.rejection === null || runner.rejection.startsWith("run pinned to ")),
+        (runner) => bigger!.includes(runner.id) && runner.rejection === null,
       ) ?? false;
     return { runnerId, larger };
   }

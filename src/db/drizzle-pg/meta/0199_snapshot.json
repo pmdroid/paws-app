@@ -1,5 +1,5 @@
 {
-  "id": "b40cc2aa-e08c-4745-bdda-ef2a3c7d5e73",
+  "id": "b91b194d-0218-4287-bc03-1974ef18bd0a",
   "prevId": "7e305f8d-26e5-44b3-a55e-927818bb30e9",
   "version": "7",
   "dialect": "postgresql",
@@ -3607,7 +3607,7 @@
         },
         "agent_session_snapshot_check_2": {
           "name": "agent_session_snapshot_check_2",
-          "value": "agent IS NULL OR agent IN ('claude','codex','grok')"
+          "value": "agent IS NULL OR agent IN ('claude','codex','grok','opencode')"
         },
         "agent_session_snapshot_check_3": {
           "name": "agent_session_snapshot_check_3",
@@ -23264,7 +23264,7 @@
         },
         "issue_provider_event_close_outcome": {
           "name": "issue_provider_event_close_outcome",
-          "value": "close_outcome IS NULL OR close_outcome IN ('completed', 'cancelled', 'withdrawn')"
+          "value": "close_outcome IS NULL OR close_outcome IN ('completed', 'cancelled')"
         },
         "issue_provider_event_handled": {
           "name": "issue_provider_event_handled",

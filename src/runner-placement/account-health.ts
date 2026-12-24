@@ -202,8 +202,5 @@ export const BINDING_REASON_TEXT: Record<BindingUnavailableReason, string> = {
 };
 
 export function quotaOnlyRefusal(codes: readonly string[]): boolean {
-  return (
-    codes.includes("quota_cooldown") &&
-    codes.every((code) => code === "quota_cooldown" || code === "pinned_elsewhere")
-  );
+  return codes.includes("quota_cooldown") && codes.every((code) => code === "quota_cooldown");
 }

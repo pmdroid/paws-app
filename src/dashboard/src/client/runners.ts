@@ -63,7 +63,6 @@ export type Runner = {
   agents?: AgentSignIn[];
   repositories?: { admin: string[] | null; host: string[] | null };
   /** Queued items held for this runner's slots; older Paws releases do not send it. */
-  pinned?: number;
 };
 export type RunnerCodingAgent = {
   agent: string;
@@ -785,16 +784,12 @@ function runnerNotes(runner: Runner, view: RunnerListView): RowTag[] {
     runner.status === "active" &&
     runnerOnline(runner, view.now) &&
     (runner.version === null || (compareVersions(runner.version, minimum) ?? -1) < 0);
-  const pinned = runner.pinned ?? 0;
   return [
     ...runnerAgentNotes(runner),
     ...(runner.skills?.some((skill) => skill.state === "failed")
       ? [["bad", "Skill install failed"] as RowTag]
       : []),
     ...(runner.hostWarnings ?? []).map((line): RowTag => ["warn", line]),
-    ...(pinned > 0
-      ? [["warn", `${pinned} ${pinned === 1 ? "item" : "items"} pinned here`] as RowTag]
-      : []),
     ...(old ? [["warn", `Upgrade this runner to ${minimum}`] as RowTag] : []),
   ];
 }
@@ -1263,7 +1258,7 @@ export function runnerRunningMarkup(
   const rows = sessions
     .map((session) => {
       if (session.movable === false)
-        return `<li class="slot-row" data-waiting-run="${esc(session.runId)}">${detailGlyph("queued")}${issueLink(session.identifier, session.title)}<span class="slot-facts">Waiting for this runner</span>${sessionMoveMarkup(session, move)}</li>`;
+        return `<li class="slot-row" data-waiting-run="${esc(session.runId)}">${detailGlyph("queued")}${issueLink(session.identifier, session.title)}<span class="slot-facts">Waiting for a free runner</span>${sessionMoveMarkup(session, move)}</li>`;
       const [glyph, phase] = PHASES[session.phase] ?? PHASES.working;
       return `<li class="slot-row" data-running-run="${esc(session.runId)}">${detailGlyph(glyph)}${issueLink(session.identifier, session.title)}<span class="slot-facts"><span>${phase}</span><span class="muted" title="Started ${esc(new Date(session.startedAt).toLocaleString())}">${esc(elapsedLabel(now - session.startedAt))}</span></span>${sessionMoveMarkup(session, move)}</li>`;
     })
@@ -1286,7 +1281,7 @@ export function runnerSlotsLabel(
   const waiting = sessions.filter((session) => session.movable === false).length;
   if (!waiting) return `${slots.used} of ${slots.total} slots in use`;
   const running = Math.max(0, slots.used - waiting);
-  return `${running} running · ${waiting} waiting for this runner · ${slots.total} ${slots.total === 1 ? "slot" : "slots"}`;
+  return `${running} running · ${waiting} waiting for a free runner · ${slots.total} ${slots.total === 1 ? "slot" : "slots"}`;
 }
 
 /** A draining runner nothing runs on any more, not even a check or helper: safe to remove. */

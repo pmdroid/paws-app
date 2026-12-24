@@ -1398,8 +1398,15 @@
     {
       "idx": 199,
       "version": "7",
-      "when": 1798088574420,
-      "tag": "0199_withdrawn_issue_events",
+      "when": 1798087560419,
+      "tag": "0199_opencode_session_snapshots",
+      "breakpoints": true
+    },
+    {
+      "idx": 200,
+      "version": "7",
+      "when": 1798089060846,
+      "tag": "0200_withdrawn_issue_events",
       "breakpoints": true
     }
   ]

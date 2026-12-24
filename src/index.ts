@@ -433,7 +433,6 @@ import {
   registerScheduler,
   workspaceAdmitsStarts,
   saveSchedulingContextSteps,
-  type StoredSessionMove,
 } from "./scheduler";
 import {
   createRunnerPlacement,
@@ -582,7 +581,6 @@ import {
   type PublishReceipt,
   remoteCommandsGoneSteps,
   type StoredCheckpoint,
-  storedSessionMoveSteps,
   restoreForRun,
 } from "./runner-backend";
 
@@ -3114,8 +3112,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           await enqueueMissingSnapshots();
           return {
             ownerCap: ownerCap(paths.home),
-            storedSessionMove: (q: Q, input: StoredSessionMove & { now: number }) =>
-              storedSessionMoveSteps(q, store, input, signInChecks),
           };
         },
         publicationReady: (

@@ -141,6 +141,8 @@ export type AgentCommandSession = Readonly<{
   kind: "commands";
   validId(sessionId: string): boolean;
   exportArgs(session: AgentSessionRef): readonly string[];
+  /** When an import can silently do nothing, require this exact stdout line before ACP load. */
+  importConfirmation?(session: AgentSessionRef): string;
   importArgs(session: AgentSessionRef, file: string): readonly (readonly string[])[];
 }>;
 export type AgentSessionSupport = AgentFileSession | AgentCommandSession;

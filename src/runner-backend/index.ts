@@ -62,8 +62,8 @@ import {
   listHooks,
   startAgentWait,
   endAgentWait,
-  pinnedSlotsReservedSteps,
-  releasePinnedSlotSteps,
+  prioritySlotsReservedSteps,
+  releasePrioritySlotSteps,
   clearCiWaitSteps,
   recordFallbackAttemptSteps,
   runnerCommandAcknowledgedBySteps,
@@ -547,7 +547,7 @@ export function createRemoteAgentRunner(options: {
             const free = await store.run(function* (q) {
               const held =
                 (yield* runnerSlotsHeldBetweenCommandsSteps(q, runner.id, now(), runId)) +
-                (yield* pinnedSlotsReservedSteps(q, runner.id, itemId, now()));
+                (yield* prioritySlotsReservedSteps(q, runner.id, itemId, now()));
               return yield* runnerHasCapacitySteps(
                 q,
                 runner.id,
@@ -811,13 +811,13 @@ export function createRemoteAgentRunner(options: {
         const pending = (yield* unassignedSteps(q, runId)).get(runner.id) ?? 0;
         const between = yield* runnerSlotsHeldBetweenCommandsSteps(q, runner.id, now(), runId);
         const holders = yield* runnerSlotsHeldBetweenCommandsSteps(q, runner.id, now());
-        const pinned = yield* pinnedSlotsReservedSteps(q, runner.id, itemId, now());
+        const reservedSlots = yield* prioritySlotsReservedSteps(q, runner.id, itemId, now());
         const holdsOwnSlot = holders > between && occupied + pending < capacity;
-        return holdsOwnSlot || occupied + pending + between + pinned < capacity
+        return holdsOwnSlot || occupied + pending + between + reservedSlots < capacity
           ? null
           : {
               code: "no_free_capacity",
-              detail: `${RUNNER_FULL} (work ${occupied}, unassigned ${pending}, between commands ${between}, pinned ${pinned} of ${capacity})`,
+              detail: `${RUNNER_FULL} (work ${occupied}, unassigned ${pending}, between commands ${between}, reserved ${reservedSlots} of ${capacity})`,
             };
       }
       const filled = await store.run(full);
@@ -851,7 +851,7 @@ export function createRemoteAgentRunner(options: {
               true,
             );
           else yield* work.scopeSteps(q, item.currentRunId!, runner.workspaceId, true);
-          yield* releasePinnedSlotSteps(q, itemId);
+          yield* releasePrioritySlotSteps(q, itemId);
           yield* clearCiWaitSteps(q, itemId, mono(), now());
           return null;
         });
@@ -3792,7 +3792,6 @@ export {
 } from "./start-commit";
 
 export { remoteCommandsGoneSteps } from "./released";
-export { storedSessionMoveSteps } from "./session-restore";
 
 export { createRemoteCheckpoint } from "./checkpoint";
 

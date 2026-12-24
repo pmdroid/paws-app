@@ -1,0 +1,2 @@
+ALTER TABLE "agent_session_snapshot" DROP CONSTRAINT "agent_session_snapshot_check_2";--> statement-breakpoint
+ALTER TABLE "agent_session_snapshot" ADD CONSTRAINT "agent_session_snapshot_check_2" CHECK (agent IS NULL OR agent IN ('claude','codex','grok','opencode'));

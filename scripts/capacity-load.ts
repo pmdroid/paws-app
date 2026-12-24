@@ -153,12 +153,13 @@ async function worker(name: string, origin: string, url: string) {
   const stop = new AbortController();
   let orchestrator: ReturnType<typeof attachOrchestrator> | undefined;
   const loops = await startLoops({
-    db: store,
+    store,
     instanceId: instance.id,
     signal: stop.signal,
     async prepare({ jobs, outbox }) {
       orchestrator = attachOrchestrator({
         ...{ store, jobs, outbox, home, pawsRoot: join(home, "paws"), clock: systemClock },
+        ...{ intakeHelper: async () => ({ mode: "answer" }) },
         admission: workspaceAdmission(store),
         tracker: counter(createFakeTracker(issues), null, "linear"),
         instanceId: instance.id,

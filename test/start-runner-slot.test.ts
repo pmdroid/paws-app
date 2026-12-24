@@ -170,7 +170,7 @@ test("a start that finds its runner full stays queued with the wait reason, then
   await pass();
   expect((await listItemHolds(db)).find((hold) => hold.itemId === item.id)).toMatchObject({
     reason: "slot",
-    blockers: ["waiting for a free slot on agentbox"],
+    blockers: ["Waiting for a free runner"],
   });
   expect(states).toEqual([]);
 

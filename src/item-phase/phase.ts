@@ -111,15 +111,9 @@ function holdPhase(audience: PhaseAudience, hold: ItemPhaseHold): Selected | nul
       `Waiting for ${issueList(audience, hold.blockers.slice(0, 1))} to merge first, then rebasing`,
     );
   if (hold.reason !== "slot") return waiting(hold.reason, HOLD_TEXT[hold.reason]);
-  if (hold.pinnedRunnerId === null) return null;
-  const runner = seesRunner(audience, hold.pinnedRunnerName) ? hold.pinnedRunnerName : "the runner";
-  return {
-    code: "pinned_slot",
-    text: `Waiting for a slot on ${runner}, where the session runs`,
-    kind: "waiting",
-    since: hold.pinnedSince,
-    subject: hold.pinnedRunnerId,
-  };
+  return hold.blockers.length === 0 || hold.blockers[0] === "Waiting for a free runner"
+    ? waiting("slot", "Waiting for a free runner")
+    : null;
 }
 
 const START_TEXT: Record<string, string> = {

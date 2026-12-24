@@ -284,15 +284,6 @@ describe("runner list rows", () => {
     expect(runnerRowMarkup(runner, row)).not.toContain("data-runner-version-behind");
   });
 
-  test("a row says how many queued items are pinned to the runner", () => {
-    expect(runnerRowMarkup({ ...runner, pinned: 3 }, row)).toContain(
-      '<span class="runner-note">3 items pinned here</span>',
-    );
-    expect(runnerRowMarkup({ ...runner, pinned: 1 }, row)).toContain(">1 item pinned here</span>");
-    expect(runnerRowMarkup({ ...runner, pinned: 0 }, row)).not.toContain("pinned here");
-    expect(runnerRowMarkup(runner, row)).not.toContain("pinned here");
-  });
-
   const text = (html: string) => html.replace(/<[^>]+>/g, "").replace(/\s+/g, " ");
   const host: VmHost = {
     id: "01JRUNNER0000000000000000H",
@@ -862,13 +853,13 @@ describe("what a runner is running now", () => {
     ];
     const slots = { used: 4, total: 2 };
     expect(runnerSlotsLabel([...live, ...held], slots)).toBe(
-      "2 running · 2 waiting for this runner · 2 slots",
+      "2 running · 2 waiting for a free runner · 2 slots",
     );
     expect(runnerSlotsLabel(live, { used: 2, total: 2 })).toBe("2 of 2 slots in use");
     const html = runnerRunningMarkup([...held, ...live], now, slots);
     expect(html.match(/data-running-run=/g)).toHaveLength(2);
     expect(html.match(/data-waiting-run=/g)).toHaveLength(2);
-    expect(html.match(/Waiting for this runner/g)).toHaveLength(2);
+    expect(html.match(/Waiting for a free runner/g)).toHaveLength(2);
     expect(html).toContain(`href="${routeHref({ view: "issues", id: "ENG-11" })}"`);
     expect(html).not.toContain('data-running-run="run-3"');
   });

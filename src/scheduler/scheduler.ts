@@ -1,4 +1,4 @@
-import { accountLimitClearedSteps, SESSION_GRACE_MS } from "../runner-placement";
+import { accountLimitClearedSteps } from "../runner-placement";
 import type { RunnerAccountLimit } from "../core";
 import { journal, journalCaught } from "../journal";
 import { createHash } from "node:crypto";
@@ -35,7 +35,6 @@ import {
   mergeQueueReadyTimesSteps,
   pendingRunnerWaitsSteps,
   pendingPolicyReadJobsSteps,
-  runnerNameSteps,
   releaseIdleSessionItemSteps,
   releaseIssueVmSteps,
   runnerTaskSlotsSteps,
@@ -57,10 +56,7 @@ import {
   savePlacementObservationsSteps,
   listStartupPausesSteps,
   saveQueuePositionsSteps,
-  savePinnedSlotsSteps,
-  pinnedHoldsSteps,
-  runnerSlotMoveSteps,
-  saveRunnerSlotMoveSteps,
+  savePrioritySlotsSteps,
   type Db,
   runnerRejectionsLine,
   quotaCooldownLine,
@@ -79,8 +75,7 @@ import {
   type QueueWaitingFor,
   type ReadinessInputs,
   type RunnerHostRefusal,
-  type PinnedSlot,
-  type RunnerSlotMove,
+  type PrioritySlot,
   type JobLoop,
   type Q,
   type Steps,
@@ -100,7 +95,6 @@ import {
 const TICK = JOB_KIND.schedulerTick;
 const RUNNER_SEEN_MS = 60_000;
 const CLOSEOUT_SLOT_WAIT_MS = 30 * 60_000;
-const SLOT_MOVE_EVERY_MS = 60 * 60_000;
 const SKIP_JOURNAL_MS = 60 * 60_000;
 const VM_STARTING = "Waiting for its issue VM to start.";
 const skipJournaled = new WeakMap<Db, Map<string, number>>();
@@ -116,13 +110,6 @@ type Admission = {
   sessionId: string | null;
 };
 export type IssueVmPlacement = { runnerId: string } | { wait: string } | { prepare: true };
-export type StoredSessionMove = {
-  itemId: string;
-  runId: string;
-  agent: string;
-  model: string | null;
-  runnerId: string;
-};
 export type SchedulerOptions = {
   accountChecks?: Parameters<typeof accountLimitClearedSteps>[3];
   now?: number;
@@ -147,7 +134,6 @@ export type SchedulerOptions = {
   onRunnerSetup?: (itemIds: readonly string[]) => void | Promise<void>;
   onWaits?: (waits: readonly ItemWait[]) => unknown;
   itemRunners?: (q: Q, itemId: string) => Steps<ItemRunnerVerdictsOutcome | null>;
-  storedSessionMove?: (q: Q, input: StoredSessionMove & { now: number }) => Steps<boolean>;
   waitingFor?: (
     verdicts: ItemRunnerVerdictsOutcome | null,
     open: boolean,
@@ -436,25 +422,18 @@ function hostRefusals(verdicts: readonly ItemRunnerVerdicts[]): RunnerHostRefusa
   return [...runners.values()].flatMap((entry) => (entry.all ? [...entry.refusals.values()] : []));
 }
 
-type PinnedWait = {
+type PriorityWait = {
   itemId: string;
   jobId: number;
-  /** The pinned runner, or for unpinned merge-queue work every busy runner it may use. */
+  /** Eligible runners reported by placement. */
   runnerIds: readonly string[];
   closeoutSince?: number;
   accountLimits?: readonly RunnerAccountLimit[] | undefined;
 };
 
-/**
- * Items whose resume or reverify job waits for a runner slot. A wait for the runner its run is
- * pinned to holds that runner's next free slot. A wait on an offline pinned runner, or one past
- * its hold, holds nothing: placement then may move the run. Merge-queue work that is not pinned,
- * such as a re-verify that only runs the checks and the review, holds the next slot that frees on
- * any of the runners it waits for.
- */
-function* pinnedWaits(q: Q, now: number): Steps<PinnedWait[]> {
-  return (yield* pendingRunnerWaitsSteps(q, now - RUNNER_SEEN_MS)).flatMap(
-    ({ payload, runnerId, online, merging, verifying, ...wait }): PinnedWait[] => {
+function* priorityWaits(q: Q, now: number): Steps<PriorityWait[]> {
+  return (yield* pendingRunnerWaitsSteps(q)).flatMap(
+    ({ payload, merging, verifying, ...wait }): PriorityWait[] => {
       const capacity = runnerCapacityWait(JSON.parse(payload));
       if (!capacity || now - capacity.since >= (capacity.holdMs ?? Infinity)) return [];
       const entry = { ...wait, accountLimits: capacity.accountLimits };
@@ -465,10 +444,7 @@ function* pinnedWaits(q: Q, now: number): Steps<PinnedWait[]> {
         now - capacity.since < CLOSEOUT_SLOT_WAIT_MS
       )
         return [{ ...entry, runnerIds: capacity.runnerIds, closeoutSince: capacity.since }];
-      const pinned = online && runnerId !== null && capacity.runnerIds.includes(runnerId);
-      if (pinned && (!merging || capacity.runnerIds.length === 1))
-        return [{ ...entry, runnerIds: [runnerId] }];
-      return merging && capacity.runnerIds.length
+      return (merging || !verifying) && capacity.runnerIds.length
         ? [{ ...entry, runnerIds: capacity.runnerIds }]
         : [];
     },
@@ -847,7 +823,6 @@ async function admit(
     type RunnerAvailability =
       | { kind: "unconstrained" }
       | { kind: "runner"; runnerId: string }
-      | { kind: "pinned_busy"; runnerId: string }
       | { kind: "full" }
       | { kind: "no_runner" }
       | { kind: "blocked" };
@@ -856,10 +831,7 @@ async function admit(
       const verdicts = yield* verdictsFor(itemId);
       if (!verdicts) return { kind: "no_runner" };
       if (verdicts.awaitingModelAnswer) return { kind: "blocked" };
-      const open = (id: string) =>
-        (slots?.open.get(id) ?? 0) +
-        credit(itemId, id) -
-        (verdicts.pinnedRunnerId ? 0 : (pinnedQueue.get(id) ?? 0));
+      const open = (id: string) => (slots?.open.get(id) ?? 0) + credit(itemId, id);
       let anyEligible = false;
       for (const runner of verdicts.runners) {
         if (runner.rejection !== null) {
@@ -870,14 +842,7 @@ async function admit(
         if (open(runner.id) - (yield* fixSlotsKept(itemId, runner.id)) > 0)
           return { kind: "runner", runnerId: runner.id };
       }
-      if (verdicts.pinnedRunnerId) {
-        const pinnedEligible = verdicts.runners.some(
-          (runner) => runner.id === verdicts.pinnedRunnerId && runner.rejection === null,
-        );
-        return pinnedEligible
-          ? { kind: "pinned_busy", runnerId: verdicts.pinnedRunnerId }
-          : { kind: "blocked" };
-      }
+      if (verdicts.sessionWaitRunnerId) return { kind: "blocked" };
       if (anyEligible) return { kind: "full" };
       vmOwners ??= yield* issueVmRunnersSteps(q);
       draining ??= yield* drainingRunnerIdsSteps(q);
@@ -898,11 +863,11 @@ async function admit(
     function* fixSlotsKept(itemId: string, runnerId: string): Steps<number> {
       const kept = slots?.fix.get(runnerId) ?? 0;
       if (!kept || byId.get(itemId)?.mergeAt !== null) return 0;
-      for (const pin of pins)
+      for (const wait of priority)
         if (
-          byId.get(pin.itemId)!.mergeAt !== null &&
-          !reservedSlots.has(pin.jobId) &&
-          pin.runnerIds.includes(runnerId)
+          byId.get(wait.itemId)!.mergeAt !== null &&
+          !reservedSlots.has(wait.jobId) &&
+          wait.runnerIds.includes(runnerId)
         )
           return kept;
       for (const item of candidates) {
@@ -914,7 +879,6 @@ async function admit(
       return 0;
     }
     const choices = new Map<string, string>();
-    const pinnedQueue = new Map<string, number>();
     const releasedSlots = new Map<string, string>();
     function* takeSlot(itemId: string): Steps<boolean> {
       if (releasedSlots.has(itemId)) {
@@ -928,45 +892,41 @@ async function admit(
       choices.set(itemId, runnerId);
       return true;
     }
-    const pinTier = (pin: PinnedWait) =>
-      pin.closeoutSince !== undefined ? 1 : byId.get(pin.itemId)!.mergeAt !== null ? 0 : 2;
-    const pins = slots
-      ? (yield* pinnedWaits(q, now))
+    const waitTier = (wait: PriorityWait) =>
+      wait.closeoutSince !== undefined ? 1 : byId.get(wait.itemId)!.mergeAt !== null ? 0 : 2;
+    const priority = slots
+      ? (yield* priorityWaits(q, now))
           .filter(
-            (pin) =>
-              byId.has(pin.itemId) &&
-              !skipped.has(pin.itemId) &&
-              pin.runnerIds.some((id) => slots.open.has(id)),
+            (wait) =>
+              byId.has(wait.itemId) &&
+              !skipped.has(wait.itemId) &&
+              wait.runnerIds.some((id) => slots.open.has(id)),
           )
           .sort(
             (a, b) =>
-              pinTier(a) - pinTier(b) ||
+              waitTier(a) - waitTier(b) ||
               (a.closeoutSince ?? 0) - (b.closeoutSince ?? 0) ||
               (a.closeoutSince === undefined
                 ? rank(byId.get(a.itemId)!, byId.get(b.itemId)!)
                 : a.jobId - b.jobId),
           )
       : [];
-    let pinned = 0;
-    const reservedSlots = new Map<number, PinnedSlot>();
-    // Pinned waits ranked ahead of `before` take their runner's next free slot, and are woken
-    // when that slot is free now. On a full runner the wait holds the slot that frees next. The
-    // reservation is saved on the wait's job, so runner placement keeps queued work off it. An
-    // unpinned merge-queue wait takes a free slot on any of its runners; while all are full it
-    // holds nothing, and the next tick gives it the first slot that frees.
-    function* claimPinned(before?: Item): Steps<void> {
-      for (; pinned < pins.length; pinned += 1) {
-        const pin = pins[pinned]!;
-        if (before && pin.closeoutSince === undefined && rank(byId.get(pin.itemId)!, before) > 0)
+    let nextWait = 0;
+    const reservedSlots = new Map<number, PrioritySlot>();
+    // Wake resumes on free slots. Only merge and Closeout work may hold a future slot.
+    function* claimPriority(before?: Item): Steps<void> {
+      for (; nextWait < priority.length; nextWait += 1) {
+        const wait = priority[nextWait]!;
+        if (before && wait.closeoutSince === undefined && rank(byId.get(wait.itemId)!, before) > 0)
           return;
         let runnerId: string | undefined;
-        for (const id of pin.runnerIds) {
+        for (const id of wait.runnerIds) {
           const open = (slots!.open.get(id) ?? 0) > 0;
-          const limit = pin.accountLimits?.find((entry) => entry.runnerId === id);
+          const limit = wait.accountLimits?.find((entry) => entry.runnerId === id);
           if (
             limit
               ? !open || !(yield* accountLimitClearedSteps(q, limit, now, options.accountChecks))
-              : !open && pin.runnerIds.length > 1
+              : !open && (wait.runnerIds.length > 1 || waitTier(wait) === 2)
           )
             continue;
           runnerId = id;
@@ -977,9 +937,9 @@ async function admit(
         slots!.open.set(runnerId, open - 1);
         // Queued work ranked ahead already took every free slot; this wait waits its turn.
         if (open > 0 && free <= 0) continue;
-        reservedSlots.set(pin.jobId, { runnerId, order: pinned });
+        reservedSlots.set(wait.jobId, { runnerId, order: nextWait });
         if (open <= 0) continue;
-        yield* runPendingJobNowSteps(q, pin.jobId, now);
+        yield* runPendingJobNowSteps(q, wait.jobId, now);
         free -= 1;
       }
     }
@@ -1027,55 +987,6 @@ async function admit(
         (item.state === "queued" && held.some((entry) => entry.itemId === item.id))
       )
         running.set(item.turn, (running.get(item.turn) ?? 0) + 1);
-    const moves: string[] = [];
-    const tentative = new Map<
-      string,
-      {
-        previous: RunnerSlotMove | null;
-        from: string;
-        minutes: number;
-        stored: StoredSessionMove | null;
-      }
-    >();
-    const pinnedHolds = slots && options.itemRunners ? yield* pinnedHoldsSteps(q) : null;
-    for (const item of candidates) {
-      const hold = pinnedHolds?.get(item.id);
-      const runId = item.currentRunId;
-      if (!hold?.runnerId || hold.since === null) continue;
-      const early = now - hold.since < SESSION_GRACE_MS;
-      if (early && !options.storedSessionMove) continue;
-      if (!runId || item.state !== "queued" || held.some((entry) => entry.itemId === item.id))
-        continue;
-      const verdicts = yield* verdictsFor(item.id);
-      if (verdicts?.pinnedRunnerId !== hold.runnerId || (yield* openRunner(item.id)) !== null)
-        continue;
-      const previous = yield* runnerSlotMoveSteps(q, item.id);
-      const recent = previous !== null && now - previous.movedAt < SLOT_MOVE_EVERY_MS;
-      if (recent && !options.storedSessionMove) continue;
-      const move = { runId, fromRunnerId: hold.runnerId, movedAt: now };
-      yield* saveRunnerSlotMoveSteps(q, item.id, move);
-      answers.delete(item.id);
-      const to = yield* openRunner(item.id);
-      const target = to ? (yield* verdictsFor(item.id))?.runners.find((r) => r.id === to) : null;
-      const stored =
-        (early || recent) && target
-          ? {
-              itemId: item.id,
-              runId,
-              agent: verdicts.agent,
-              model: verdicts.model ?? null,
-              runnerId: target.id,
-            }
-          : null;
-      if (!target || (stored && !(yield* options.storedSessionMove!(q, { ...stored, now })))) {
-        yield* saveRunnerSlotMoveSteps(q, item.id, previous);
-        answers.set(item.id, verdicts);
-        continue;
-      }
-      const from = verdicts.runners.find((r) => r.id === hold.runnerId)?.name ?? hold.runnerId;
-      const minutes = Math.floor((now - hold.since) / 60_000);
-      tentative.set(item.id, { previous, from, minutes, stored });
-    }
     const cap = options.ownerCap ?? null;
     const ownerReadiness = new Map<string, boolean | "no-agent-account" | null>();
     if (options.ownerHasRunner)
@@ -1122,7 +1033,6 @@ async function admit(
         ? [
             `runner=${runners.find((runner) => runner.id === runnerId)?.name ?? runnerId}`,
             slots?.terms.get(runnerId) ?? "capacity=0 work=0 helpers=0 reservations=0",
-            `pinned=${pinnedQueue.get(runnerId) ?? 0}`,
             `fixKept=${yield* fixSlotsKept(item.id, runnerId)}`,
             `open=${slots?.open.get(runnerId) ?? 0}`,
           ]
@@ -1171,15 +1081,12 @@ async function admit(
       if (admitted.includes(waiter.id)) return null;
       const outcome = outcomes.get(waiter.id);
       if (outcome) return outcome;
-      const key = `${admitted.length}:${outcomes.size}:${[
-        ...(slots?.open.values() ?? []),
-      ]}:${[...pinnedQueue]}`;
+      const key = `${admitted.length}:${outcomes.size}:${[...(slots?.open.values() ?? [])]}`;
       if (memo.key !== key) memo = { key, reasons: new Map() };
       if (memo.reasons.has(waiter.id)) return memo.reasons.get(waiter.id)!;
       const vm = yield* liveVmFor(waiter.id);
       const open = vm ? !("wait" in vm) : (yield* openRunner(waiter.id)) !== null;
-      const pin = !open && !vm && (yield* verdictsFor(waiter.id))?.pinnedRunnerId;
-      const reason = open ? null : pin ? "pin" : "slot";
+      const reason = open ? null : "slot";
       memo.reasons.set(waiter.id, reason);
       return reason;
     }
@@ -1247,8 +1154,6 @@ async function admit(
       if (capped || setup.has(item.id) || (yield* verdictsFor(item.id))?.awaitingModelAnswer)
         continue;
       countVmSlot(item.id, yield* liveVmFor(item.id));
-      const pin = (yield* verdictsFor(item.id))?.pinnedRunnerId;
-      if (pin) pinnedQueue.set(pin, (pinnedQueue.get(pin) ?? 0) + 1);
     }
     for (const { item, capped } of order)
       if (capped || setup.has(item.id)) outcomes.set(item.id, capped ? "cap" : "setup");
@@ -1258,10 +1163,10 @@ async function admit(
       const { item, capped } = attempt;
       if (capped || setup.has(item.id) || (yield* verdictsFor(item.id))?.awaitingModelAnswer)
         continue;
-      yield* claimPinned(item);
+      yield* claimPriority(item);
       const releasedTo = yield* releaseUnusedVm(item);
       // The owner's runners come first; a new issue VM is only for overflow or no runner at all,
-      // never when the item is pinned to a busy runner or blocked by account/policy refusals.
+      // never when the item is waiting briefly for its previous runner or blocked by account/policy refusals.
       let vm = yield* liveVmFor(item.id);
       if (vm && "wait" in vm) {
         vmWaits.set(item.id, vm.wait);
@@ -1332,8 +1237,6 @@ async function admit(
         outcomes.set(item.id, "slot");
         continue;
       }
-      const pin = runnerVerdictsOnly(answers.get(item.id))?.pinnedRunnerId;
-      if (pin) pinnedQueue.set(pin, pinnedQueue.get(pin)! - 1);
       yield* cancelPendingItemJobsSteps(q, JOB_KIND.start, item.id, now);
       const handoff = options.handoffForItem
         ? yield* options.handoffForItem(q, item.id)
@@ -1362,45 +1265,8 @@ async function admit(
       admitted.push(item.id);
       if (!vm || (runnerId && slots?.open.has(runnerId))) free -= 1 - reused;
     }
-    for (const [itemId, { previous, from, minutes, stored }] of tentative) {
-      const to = choices.get(itemId);
-      const target =
-        to && runnerVerdictsOnly(answers.get(itemId))?.runners.find((r) => r.id === to)?.name;
-      const item = byId.get(itemId)!;
-      if (
-        !admitted.includes(itemId) ||
-        !target ||
-        (stored &&
-          to !== stored.runnerId &&
-          !(yield* options.storedSessionMove!(q, { ...stored, runnerId: to!, now })))
-      ) {
-        yield* saveRunnerSlotMoveSteps(q, itemId, previous);
-        answers.delete(itemId);
-        continue;
-      }
-      moves.push(
-        stored
-          ? `moved ${item.identifier ?? itemId} from ${from}: its session is stored and ${target} is free`
-          : `moved ${item.identifier ?? itemId} from ${from} to ${target} after ${minutes} minutes waiting for a slot`,
-      );
-      if (item.sessionId)
-        yield* enqueueOutboxOnceSteps(q, {
-          target: "linear",
-          op: "activity",
-          orderingKey: item.sessionId,
-          idempotencyKey: `slot-move:${itemId}:${now}`,
-          payload: {
-            sessionId: item.sessionId,
-            kind: "thought",
-            body: stored
-              ? `Moving this work from ${from} to ${target}: its session is stored and ${target} is free. The next turn continues the agent's session on ${target}.`
-              : `Moving this work from ${from} to ${target}: it waited ${minutes} minutes for a free slot on ${from}. The next turn continues on ${target} from its last checkpoint.`,
-          },
-          now,
-        });
-    }
-    yield* claimPinned();
-    yield* savePinnedSlotsSteps(q, reservedSlots);
+    yield* claimPriority();
+    yield* savePrioritySlotsSteps(q, reservedSlots);
     const waiting = order.filter(
       ({ item }) =>
         !admitted.includes(item.id) &&
@@ -1414,7 +1280,6 @@ async function admit(
       if (vmWaits.has(item.id) || overlaps.has(item.id) || vms.get(item.id)) continue;
       if (order.find((entry) => entry.item.id === item.id)?.capped) continue;
       const outcome = yield* outcomeFor(item.id);
-      const verdicts = runnerVerdictsOnly(outcome);
       const availability = yield* runnerAvailability(item.id);
       if (availability.kind !== "no_runner" && availability.kind !== "blocked") continue;
       const isHeld = held.some((entry) => entry.itemId === item.id);
@@ -1425,9 +1290,7 @@ async function admit(
           ? "setup"
           : runnerVerdictsMissing(outcome)?.missing === "admission_pending"
             ? "admission_pending"
-            : verdicts?.pinnedRunnerId
-              ? "pinned"
-              : `availability=${availability.kind}`;
+            : `availability=${availability.kind}`;
       noOverflow.set(
         item.id,
         `scheduler no_overflow item=${item.identifier ?? item.id} reason=${reason}`,
@@ -1468,12 +1331,12 @@ async function admit(
       };
       if (!verdicts.runners.length)
         return `No runner can take ${verdicts.repository ?? "this item"}: no paired runners available to its owner`;
-      const pin = verdicts.runners.find(
-        (runner) => runner.id === verdicts.pinnedRunnerId && runner.rejection === null,
-      );
-      const capacity = pin && slots?.capacity.get(pin.id);
-      if (pin && capacity)
-        return `waiting for a free slot on ${pin.name}, where its session runs (${capacity - Math.max((slots!.open.get(pin.id) ?? 0) + credit(itemId, pin.id), 0)} of ${capacity} busy)`;
+      if (
+        verdicts.runners.some(
+          (runner) => runner.rejection === null || runner.code === "no_free_capacity",
+        )
+      )
+        return "Waiting for a free runner";
       const quota = quotaCooldownLine(verdicts);
       if (quota) return quota;
       return runnerRejectionsLine(
@@ -1517,22 +1380,12 @@ async function admit(
                 ? [pause]
                 : [],
         });
-    const deadlocks: string[] = [];
     for (const { item, capped } of waiting) {
-      const codes = new Set(
-        capped
-          ? []
-          : (yield* verdictsFor(item.id))?.runners.map((runner) => runner.rejection && runner.code),
-      );
-      if (codes.size === 2 && codes.has("other") && codes.has("pinned_elsewhere"))
-        deadlocks.push(item.identifier ?? item.id);
       const noRunner = capped ? null : yield* noRunnerLine(item.id);
-      const pin = capped ? undefined : (yield* verdictsFor(item.id))?.placementPinnedRunnerId;
       holds.push({
         itemId: item.id,
         reason: capped ? "cap" : "slot",
         blockers: noRunner === null ? [] : [noRunner],
-        ...(pin ? { pinnedRunnerId: pin } : {}),
       });
     }
     for (const [itemId, wait] of vmWaits) holds.push({ itemId, reason: "slot", blockers: [wait] });
@@ -1541,14 +1394,12 @@ async function admit(
       if (!held.some((entry) => entry.itemId === row.itemId)) continue;
       const wait = runnerCapacityWait({ capacityWait: JSON.parse(row.capacityWait) });
       if (!wait) continue;
-      const names: string[] = [];
-      for (const id of wait.runnerIds) names.push((yield* runnerNameSteps(q, id)) ?? id);
       holds.push({
         itemId: row.itemId,
         reason: "slot",
         blockers: [
-          names.length
-            ? `waiting for a free slot on ${names.join(", ")}`
+          wait.runnerIds.length
+            ? "Waiting for a free runner"
             : ((yield* noRunnerLine(row.itemId)) ?? "No runner can take this item"),
         ],
       });
@@ -1630,10 +1481,8 @@ async function admit(
       waiting: waiting.map(({ item }) => item.id).filter((id) => !runnerReminders.has(id)),
       setup: [...setup],
       changes,
-      moves,
       hostRefusals: hostRefusals(verdicts),
       skips,
-      deadlocks,
       overflows,
       noOverflow,
       released,
@@ -1647,13 +1496,7 @@ async function admit(
     journaled.set(pair, now);
     journal(`overlap_waiter_skipped ${pair} waiter_reason=${reason}`);
   }
-  for (const key of result.deadlocks) {
-    if ((journaled.get(`deadlock:${key}`) ?? -Infinity) > now - SKIP_JOURNAL_MS) continue;
-    journaled.set(`deadlock:${key}`, now);
-    journal(`placement deadlock item=${key}`);
-  }
   for (const [pair, at] of journaled) if (at <= now - SKIP_JOURNAL_MS) journaled.delete(pair);
-  for (const line of result.moves) journal(line);
   for (const { vmId, itemId } of result.released)
     journal(`issue_vm_released vm=${vmId} item=${itemId} reason=owner_runner_free`);
   const overflowed = overflowJournaled.get(store) ?? new Map<string, number>();

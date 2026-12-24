@@ -138,7 +138,7 @@ describe("what an item does now", () => {
     expect((await item(db, "local", now)).doing?.phase).toBeUndefined();
   });
 
-  test("an item parked in a slot wait shows Waiting for a slot with its runners and wait time", async () => {
+  test("an item parked in a slot wait shows its wait time without naming a runner", async () => {
     const db = await database();
     const now = START + 26 * MINUTE;
     await insertQueuedItem(db, { id: "parked", title: "parked", now: START });
@@ -158,10 +158,8 @@ describe("what an item does now", () => {
       now: START,
     });
     const shown = await item(db, "parked", now);
-    expect(shown.doing).toMatchObject({ kind: "slot", runners: ["agentbox", "spare"] });
-    expect(itemTimingDetail(shown, now)).toContain(
-      "Waiting for a slot on agentbox, spare · 1.9 h active",
-    );
+    expect(shown.doing).toMatchObject({ kind: "slot", runners: [] });
+    expect(itemTimingDetail(shown, now)).toContain("Waiting for a free runner · 1.9 h active");
     expect(doingTimeLine(shown, now)).toBe("1.9 h active · waiting 26 min");
   });
 
@@ -227,22 +225,22 @@ describe("what an item does now", () => {
     );
   });
 
-  test("a running item whose pinned run waits for its busy runner shows Waiting, not Running", async () => {
+  test("a running item waiting to resume shows a capacity wait", async () => {
     const db = await database();
     const now = START + 10 * MINUTE;
     await work(db, await running(db, "one"), "agentbox", true, now);
     await work(db, await running(db, "two"), "agentbox", true, now);
-    await work(db, await running(db, "pinned"), "agentbox", false, now);
-    await saveItemHolds(db, [{ itemId: "pinned", reason: "slot", blockers: [] }]);
-    const shown = await item(db, "pinned", now);
+    await work(db, await running(db, "resuming"), "agentbox", false, now);
+    await saveItemHolds(db, [{ itemId: "resuming", reason: "slot", blockers: [] }]);
+    const shown = await item(db, "resuming", now);
     expect(shown.state).toBe("running");
-    expect(shown.doing).toMatchObject({ kind: "slot", runners: ["agentbox"] });
-    expect(itemTimingDetail(shown, now)).toContain("Waiting for a slot on agentbox");
+    expect(shown.doing).toMatchObject({ kind: "slot", runners: [] });
+    expect(itemTimingDetail(shown, now)).toContain("Waiting for a free runner");
     const agentbox = (await listRunnerOverview(db, "workspace", now)).find(
       (r) => r.id === "agentbox",
     )!;
-    const pinned = agentbox.running.find((session) => session.title === "pinned")!;
-    expect(pinned.movable).toBe(false);
+    const resuming = agentbox.running.find((session) => session.title === "resuming")!;
+    expect(resuming.movable).toBe(false);
     expect(agentbox.running.filter((session) => session.movable)).toHaveLength(2);
   });
 
