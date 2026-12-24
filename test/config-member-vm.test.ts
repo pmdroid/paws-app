@@ -3,48 +3,33 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  boatTokenPath,
   configFromSections,
-  ensureLayout,
-  memberVmKeyReadable,
   parseConfigToml,
-  pawsPaths,
   memberVmSection,
-  readMemberVmSizes,
   SETTINGS_CONVERSION,
-  vmProviderTokenStatus,
 } from "../src/config";
-import { removeSecret, writeSecretFile } from "../src/credentials";
 import { startPaws } from "../src/index";
+import { setJournalSink } from "../src/journal";
 
-test.each([
-  {
-    env: { PAWS_MEMBER_VM_BOAT_CPU: "4", PAWS_MEMBER_VM_BOAT_MEMORY_GB: "16" },
-    variable: "PAWS_MEMBER_VM_BOAT_CPU",
-  },
-  { env: { PAWS_MEMBER_VM_BOAT_CPU: "4" }, variable: "PAWS_MEMBER_VM_BOAT_CPU" },
-])("startup rejects an invalid size and names $variable", async ({ env, variable }) => {
-  await expect(startPaws(env)).rejects.toThrow(variable);
-});
-
-test.each(["", "0", "-1", "3.5", "1e2", "9007199254740993"])(
-  "member VM counts reject '%s'",
-  (value) => {
-    expect(() => readMemberVmSizes({ PAWS_MEMBER_VM_EXE_DEV_DISK_GB: value })).toThrow(
-      "PAWS_MEMBER_VM_EXE_DEV_DISK_GB",
-    );
-  },
-);
-
-test("boat accepts its four size pairs", () => {
-  for (const cpu of [2, 4, 8, 16]) {
-    expect(
-      readMemberVmSizes({
-        PAWS_MEMBER_VM_BOAT_CPU: String(cpu),
-        PAWS_MEMBER_VM_BOAT_MEMORY_GB: String(cpu * 2),
-      }),
-    ).toEqual({ boat: { cpu, memoryGb: cpu * 2 } });
+test("retired member VM size variables no longer stop Paws from starting", async () => {
+  const home = mkdtempSync(join(tmpdir(), "paws-vm-sizes-"));
+  const lines: string[] = [];
+  const restore = setJournalSink((line) => lines.push(line));
+  try {
+    const paws = await startPaws({
+      PAWS_HOME: home,
+      PAWS_PORT: "0",
+      PAWS_MEMBER_VM_BOAT_CPU: "4",
+      PAWS_MEMBER_VM_EXE_DEV_DISK_GB: "x",
+    });
+    await paws.stop();
+  } finally {
+    restore();
+    rmSync(home, { recursive: true, force: true });
   }
+  expect(lines.filter((line) => line.includes("member_vm_settings_ignored"))).toEqual([
+    expect.stringContaining("variables=PAWS_MEMBER_VM_BOAT_CPU,PAWS_MEMBER_VM_EXE_DEV_DISK_GB"),
+  ]);
 });
 
 describe("[vm_sizes]", () => {
@@ -68,23 +53,6 @@ describe("[vm_sizes]", () => {
       "vm_sizes.provider must be exe-dev or boat",
     );
     expect(() => parseConfigToml("[vm_sizes.aws]\ncpu = 2\n")).toThrow("unknown section");
-  });
-
-  test("Create VM is offered once any provider's key is saved", async () => {
-    const home = mkdtempSync(join(tmpdir(), "paws-vm-keys-"));
-    try {
-      ensureLayout(pawsPaths(home));
-      expect(memberVmKeyReadable(home)).toBe(false);
-      expect(vmProviderTokenStatus(home, "boat")).toBe("absent");
-      writeSecretFile(boatTokenPath(home), "boat-key\n");
-      expect(memberVmKeyReadable(home)).toBe(true);
-      await removeSecret(boatTokenPath(home));
-      expect(memberVmKeyReadable(home)).toBe(false);
-      writeSecretFile(join(pawsPaths(home).secretsDir, "exe-dev-token"), "exe1.token");
-      expect(memberVmKeyReadable(home)).toBe(true);
-    } finally {
-      rmSync(home, { recursive: true, force: true });
-    }
   });
 });
 

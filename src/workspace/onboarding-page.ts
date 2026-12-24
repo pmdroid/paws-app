@@ -1,23 +1,13 @@
 import { createHash } from "node:crypto";
 import { dashboardIssuePath, dashboardPath } from "../dashboard-links";
 
-export type OnboardingVmStep = {
-  step: "create" | "install" | "enroll" | "health";
-  state: "done" | "running" | "failed" | "pending";
-};
-
-export type OnboardingRunner =
-  | { state: "setting-up"; name: string; steps: OnboardingVmStep[] }
-  | { state: "failed"; name: string; failure: string; steps: OnboardingVmStep[] }
-  | { state: "issue-vm" }
-  | { state: "needed" };
+export type OnboardingRunner = { state: "issue-vm" | "needed" };
 
 export type OnboardingAgent = "connected" | "expired" | "waiting";
 
 export type OnboardingReadiness = {
   runner: OnboardingRunner;
   agents: { claude: OnboardingAgent; codex: OnboardingAgent };
-  memberVm: boolean;
 };
 
 export type OnboardingReadinessReader = (input: {
@@ -39,9 +29,9 @@ export type OnboardingPageInput = {
   githubLink?: { action: string; csrf: string } | null;
 };
 
-type StepState = "done" | "needed" | "running" | "failed" | "later" | "optional";
+type StepState = "done" | "needed" | "later" | "optional";
 
-type Action = { href: string; label: string } | { button: "retry-vm"; label: string };
+type Action = { href: string; label: string };
 
 type Step = {
   title: string;
@@ -49,25 +39,10 @@ type Step = {
   label: string;
   detail: string;
   actions?: Action[];
-  vmSteps?: OnboardingVmStep[];
   form?: string;
 };
 
-const VM_POLL_MS = 3_000;
 const POLL_MS = 15_000;
-
-const VM_STEPS: Record<OnboardingVmStep["step"], string> = {
-  create: "Create the VM",
-  install: "Install the runner",
-  enroll: "Enroll with Paws",
-  health: "First heartbeat",
-};
-const VM_STATES: Record<OnboardingVmStep["state"], string> = {
-  done: "Done",
-  running: "Running",
-  failed: "Failed",
-  pending: "Waiting",
-};
 
 const STYLE = `
 :root{color-scheme:light;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;color:#17151f;background:#c3b6f0}
@@ -80,17 +55,15 @@ h1{font-size:1.75rem;margin:0 0 8px}
 ol{list-style:none;margin:0;padding:0;display:grid;gap:12px}
 li{display:grid;grid-template-columns:36px 1fr auto;gap:12px;align-items:start;border:2px solid #17151f;padding:14px}
 li.later,li.optional{border-style:dashed}
-li.failed{background:#fdeee7}
 .mark{width:32px;height:32px;display:grid;place-items:center;border:2px solid #17151f;font-weight:700}
 .done .mark{background:#bfe8c8}
-.needed .mark,.failed .mark{background:#ff7a3d}
+.needed .mark{background:#ff7a3d}
 h2{font-size:1rem;margin:0 0 4px}
 p{margin:0;line-height:1.4}
 .detail{color:#3b3748;font-size:.9rem}
 .label{font-size:.75rem;border:1.5px solid #17151f;padding:2px 8px;white-space:nowrap}
 .done .label{background:#bfe8c8}
 .needed .label{background:#ded6fb}
-.failed .label{background:#f6c6b5}
 nav{display:flex;gap:12px;flex-wrap:wrap;margin:24px 0 0}
 nav a{color:#17151f;font-weight:600;border:2px solid #17151f;padding:8px 14px;text-decoration:none;background:#fff}
 nav a:first-child{background:#ff7a3d}
@@ -98,12 +71,7 @@ nav a:first-child{background:#ff7a3d}
 .actions{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0 0}
 .action{display:inline-block;font:inherit;cursor:pointer;color:#17151f;font-weight:600;border:2px solid #17151f;padding:6px 12px;text-decoration:none;background:#ff7a3d}
 .action.quiet{background:#fff}
-.action:disabled{opacity:.6;cursor:progress}
-.vm{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:4px;font-size:.85rem}
-.vm li{display:flex;justify-content:space-between;border:0;padding:0}
-.vm .failed{color:#a1300b;background:none}
 pre{white-space:pre-wrap;word-break:break-all;background:#17151f;color:#fdfcf8;padding:12px;font-size:.8rem;margin:0}
-.error{color:#a1300b;font-weight:600}
 form[method="post"]{margin:10px 0 0;display:grid;gap:8px;font-size:.85rem}
 form[method="post"] button{justify-self:start;font:inherit;font-weight:600;border:2px solid #17151f;padding:6px 12px;background:#ff7a3d;cursor:pointer}
 `;
@@ -116,30 +84,8 @@ const SCRIPT = String.raw`(() => {
       .replace(/[\r\n]+/g, " ").slice(0, 1000));
   };
   const main = document.querySelector("main");
-  const csrf = document.querySelector('meta[name="paws-csrf"]')?.getAttribute("content") ?? "";
-  let busy = false;
   let timer = null;
   const byId = (id) => document.getElementById(id);
-  const say = (text) => {
-    const error = byId("runner-error");
-    if (!error) return;
-    error.textContent = text;
-    error.hidden = text === "";
-  };
-  const post = async (path, body) => {
-    const response = await fetch(path, {
-      method: "POST",
-      credentials: "same-origin",
-      headers: { "content-type": "application/json", "x-paws-csrf": csrf },
-      body: JSON.stringify(body),
-    });
-    const value = await response.json().catch((error) => {
-      journalCaught(error, "post.readResponse");
-      return {};
-    });
-    if (!response.ok) throw new Error(value.error || "The request failed. Try again.");
-    return value;
-  };
   const schedule = () => {
     const ms = Number(main?.getAttribute("data-poll") || 0);
     if (ms > 0 && timer === null) timer = setTimeout(refresh, ms);
@@ -178,24 +124,6 @@ const SCRIPT = String.raw`(() => {
     }
     schedule();
   };
-  document.addEventListener("click", async (event) => {
-    const button = event.target?.closest?.("button[data-action]");
-    if (!button || busy) return;
-    busy = true;
-    button.disabled = true;
-    say("");
-    try {
-      const value = await post("/api/runners/vm/retry", {});
-      if (value.available === false) say("Ask a workspace admin to check the VM settings.");
-    } catch (error) {
-      journalCaught(error, "submit");
-      say(error.message);
-    } finally {
-      busy = false;
-      button.disabled = false;
-    }
-    await refresh();
-  });
   schedule();
 })();
 `;
@@ -205,8 +133,6 @@ const SCRIPT_HASH = createHash("sha256").update(SCRIPT).digest("base64");
 const MARK: Record<StepState, string> = {
   done: "✓",
   needed: "",
-  running: "…",
-  failed: "!",
   later: "",
   optional: "+",
 };
@@ -224,23 +150,6 @@ function runnerStep(input: OnboardingPageInput): Step {
   const { runner } = input.readiness;
   const title = "Runner";
   switch (runner.state) {
-    case "setting-up":
-      return {
-        title,
-        state: "running",
-        label: "In progress",
-        detail: `Setting up ${runner.name}. The first setup takes a few minutes.`,
-        vmSteps: runner.steps,
-      };
-    case "failed":
-      return {
-        title,
-        state: "failed",
-        label: "Failed",
-        detail: `Setting up ${runner.name} stopped: ${runner.failure} Retry resumes from the failed step.`,
-        vmSteps: runner.steps,
-        actions: [{ button: "retry-vm", label: "Retry" }],
-      };
     case "issue-vm":
       return {
         title,
@@ -342,20 +251,7 @@ export function onboardingSteps(input: OnboardingPageInput): Step[] {
 }
 
 function actionMarkup(action: Action): string {
-  return "href" in action
-    ? `<a class="action quiet" href="${escape(action.href)}">${escape(action.label)}</a>`
-    : `<button type="button" class="action" data-action="${action.button}">${escape(action.label)}</button>`;
-}
-
-function vmMarkup(steps: readonly OnboardingVmStep[]): string {
-  return `<ul class="vm" aria-label="VM setup steps">${steps
-    .map(
-      (entry) =>
-        `<li class="${entry.state}" data-vm-step="${entry.step}" data-vm-state="${entry.state}"><span>${escape(
-          VM_STEPS[entry.step],
-        )}</span><span>${VM_STATES[entry.state]}</span></li>`,
-    )
-    .join("")}</ul>`;
+  return `<a class="action quiet" href="${escape(action.href)}">${escape(action.label)}</a>`;
 }
 
 export function onboardingPage(input: OnboardingPageInput): Response {
@@ -374,8 +270,6 @@ export function onboardingPage(input: OnboardingPageInput): Response {
         `<li class="${step.state}"${step.title === "Runner" ? ` data-runner="${runner.state}"` : ""}><span class="mark" aria-hidden="true">${
           MARK[step.state] || String(index + 1)
         }</span><div><h2>${escape(step.title)}</h2><p class="detail">${escape(step.detail)}</p>${
-          step.vmSteps ? vmMarkup(step.vmSteps) : ""
-        }${
           step.actions?.length
             ? `<div class="actions">${step.actions.map(actionMarkup).join("")}</div>`
             : ""
@@ -388,8 +282,7 @@ export function onboardingPage(input: OnboardingPageInput): Response {
       : "",
     `<a href="${escape(dashboardIssuePath(input.identifier))}">Open dashboard</a>`,
   ].join("");
-  // Why: While something is still moving, the page re-reads itself: every few seconds while a VM is being set up, otherwise every 15 s. Each read is this page, which reads only SQLite.
-  const poll = remaining === 0 ? "" : String(runner.state === "setting-up" ? VM_POLL_MS : POLL_MS);
+  const poll = remaining === 0 ? "" : String(POLL_MS);
   const refresh =
     remaining === 0 ? "" : '<noscript><meta http-equiv="refresh" content="15"></noscript>';
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="paws-csrf" content="${escape(
@@ -398,7 +291,7 @@ export function onboardingPage(input: OnboardingPageInput): Response {
     input.identifier,
   )}</title><style>${STYLE}</style></head><body><main data-poll="${poll}"><p class="brand">Paws</p><h1>Welcome, ${escape(
     first,
-  )}</h1><p class="lead" id="lead">${lead}</p><ol id="steps">${items}</ol><p class="error" id="runner-error" role="alert" hidden></p><nav>${links}</nav><p class="note">You can close this tab. Onboarding continues without it, and this page shows where it is when you come back.</p></main><script>${SCRIPT}</script></body></html>\n`;
+  )}</h1><p class="lead" id="lead">${lead}</p><ol id="steps">${items}</ol><nav>${links}</nav><p class="note">You can close this tab. Onboarding continues without it, and this page shows where it is when you come back.</p></main><script>${SCRIPT}</script></body></html>\n`;
   return new Response(html, {
     status: 200,
     headers: {

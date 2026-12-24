@@ -1432,9 +1432,6 @@ async function verifyDashboard() {
     await admin.route("**/api/runners", (route) =>
       route.fulfill({ json: { runners: [], serverVersion: null, workspaceReady: true } }),
     );
-    await admin.route("**/api/settings/vm-sizes", (route) =>
-      route.fulfill({ json: { offProviders: [] } }),
-    );
     await visit(admin, width, "runners-editable", "/dashboard/runners", "Runners");
     await expect(admin.locator("[data-vm-size]")).toHaveCount(0);
     const vmRunner = "01JRRNNER0000000000000000A";

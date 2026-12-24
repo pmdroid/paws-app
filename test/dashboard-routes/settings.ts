@@ -56,9 +56,6 @@ export const SETTINGS_ROUTES: RouteEntry[] = [
     via: null,
     sample: "/api/settings/closeout-summary",
   }),
-  api("GET", "/api/settings/vm-sizes", "preserved", "src/settings", {
-    sample: "/api/settings/vm-sizes",
-  }),
   api("GET", "/api/settings/issue-vm/members", "preserved", "src/issue-vm", {
     sample: "/api/settings/issue-vm/members",
     member: 200,

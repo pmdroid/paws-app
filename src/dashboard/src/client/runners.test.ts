@@ -8,7 +8,6 @@ import {
   listedRunners,
   memberVmDeleteDialogMarkup,
   memberVmMarkup,
-  memberVmMoveMarkup,
   runnerVmMarkup,
   type MemberVm,
   runnerActionsMarkup,
@@ -1212,16 +1211,10 @@ describe("member VM", () => {
     failure: null,
     runnerId: null,
     size: null,
-    steps: [
-      { step: "create", state: "done", elapsedMs: 12_000 },
-      { step: "install", state: "running", elapsedMs: 95_000 },
-      { step: "enroll", state: "pending", elapsedMs: null },
-      { step: "health", state: "pending", elapsedMs: null },
-    ],
     ...patch,
   });
 
-  test("an uninstalled VM plugin offers recovery without delete, retry or pool actions", () => {
+  test("an uninstalled VM plugin offers recovery without delete", () => {
     const missing = vm({
       provider: "archive",
       providerLabel: "Archive Cloud",
@@ -1240,52 +1233,27 @@ describe("member VM", () => {
     }
   });
 
-  test("shows the four steps with their state and elapsed time", () => {
-    const html = memberVmMarkup(vm(), { busy: false, runner: null, own: true });
-    expect(html).toContain("ada-paws");
-    expect(html.match(/data-vm-step=/g)).toHaveLength(4);
-    expect(html).toContain('data-vm-step="create" data-vm-state="done"');
-    expect(html).toContain('data-vm-step="install" data-vm-state="running"');
-    expect(html).toContain("12s");
-    expect(html).toContain("1m 35s");
-    expect(html).toContain("Setting up");
-    expect(html).not.toContain("data-vm-retry");
-  });
-
-  test("a failed step shows the stored error, escaped, and Retry", () => {
-    const failed = vm({
-      failure: "ada-paws: <install> failed",
-      steps: vm().steps.map((entry) =>
-        entry.step === "install" ? { ...entry, state: "failed" } : entry,
-      ),
-    });
+  test("a failed setup shows the stored error, escaped, and only Delete VM", () => {
+    const failed = vm({ failure: "ada-paws: <install> failed" });
     const html = memberVmMarkup(failed, { busy: false, runner: null, own: true });
     expect(html).toContain("ada-paws: &lt;install&gt; failed");
-    expect(html).toContain("data-vm-retry");
-    expect(memberVmMarkup(failed, { busy: true, runner: null, own: true })).toMatch(
-      /data-vm-retry[^>]*disabled/,
-    );
+    expect(html.match(/<button/g)).toHaveLength(1);
+    expect(html).toContain('data-vm-delete="vm"');
   });
 
-  test("a Ready VM has no card, and a removed runner cannot enroll again", () => {
-    const ready = vm({
-      step: "ready",
-      runnerId: runner.id,
-      steps: vm().steps.map((entry) => ({ ...entry, state: "done", elapsedMs: 1000 })),
-    });
-    expect(memberVmMarkup(ready, { busy: false, runner, own: true })).toBe("");
-    expect(
-      memberVmMarkup(ready, { busy: false, runner: { ...runner, status: "paused" }, own: true }),
-    ).toBe("");
-    const removed = memberVmMarkup(ready, {
-      busy: false,
-      runner: { ...runner, status: "revoked" },
-      own: true,
-    });
-    expect(removed).not.toContain("data-vm-retry");
-    expect(removed).not.toContain("Enroll again");
-    expect(removed).toContain("Removed");
-    expect(memberVmMarkup(ready, { busy: false, runner: null, own: false })).toBe("");
+  test("a ready VM has a card only once its runner was removed", () => {
+    const ready = vm({ step: "ready", runnerId: runner.id });
+    for (const own of [true, false]) {
+      expect(memberVmMarkup(ready, { busy: false, runner, own })).toBe("");
+      expect(
+        memberVmMarkup(ready, { busy: false, runner: { ...runner, status: "paused" }, own }),
+      ).toBe("");
+      for (const gone of [null, { ...runner, status: "revoked" as const }]) {
+        const html = memberVmMarkup(ready, { busy: false, runner: gone, own });
+        expect(html).toContain("Runner removed");
+        expect(html).toContain('data-vm-delete="vm"');
+      }
+    }
   });
 
   const deleting = (patch: Partial<NonNullable<MemberVm["deleting"]>> = {}): MemberVm =>
@@ -1330,7 +1298,6 @@ describe("member VM", () => {
     expect(html).toContain('data-vm-delete-step="revoke" data-vm-state="done"');
     expect(html).toContain('data-vm-delete-step="destroy" data-vm-state="running"');
     expect(html).toContain("Deleting");
-    expect(html).not.toContain("data-vm-step=");
     expect(html).not.toContain("data-vm-delete=");
     expect(html).not.toContain("data-vm-delete-retry");
   });
@@ -1374,11 +1341,10 @@ describe("member VM", () => {
     expect(forced).not.toContain("data-vm-delete-force");
   });
 
-  test("another member's VM is named for its owner and has no Retry", () => {
+  test("another member's VM is named for its owner", () => {
     const failed = vm({ id: "grace-vm", ownerName: "Grace Hopper", step: "create", failure: "x" });
     const html = memberVmMarkup(failed, { busy: false, runner: null, own: false });
     expect(html).toContain("Grace Hopper&#39;s VM");
-    expect(html).not.toContain("data-vm-retry");
     expect(
       memberVmMarkup({ ...deleting(), ownerName: "Alan" }, { busy: false, runner, own: false }),
     ).toContain("Deleting Alan&#39;s VM");
@@ -1389,33 +1355,6 @@ describe("member VM", () => {
     expect(html).toContain("exe.dev VM");
     expect(html).toContain('data-vm-delete="vm"');
     expect(runnerVmMarkup(deleting(), { busy: false })).toContain("data-vm-delete-step");
-  });
-
-  test("Move to pool offers the other pools with exe.dev's warning, or exe.dev's refusal", () => {
-    const pools = {
-      state: "listed" as const,
-      pools: [
-        { name: "build", region: null, status: null },
-        { name: "gpu", region: null, status: null },
-      ],
-    };
-    const html = runnerVmMarkup(vm({ step: "ready", pool: "build" }), {
-      busy: false,
-      pools,
-      denied: null,
-    });
-    expect(html).toContain('It is in exe.dev pool <b class="mono">build</b>.');
-    expect(html).toContain('data-vm-move="vm"');
-    expect(html).toContain('<option value="gpu">gpu</option>');
-    expect(html).not.toContain('<option value="build">');
-    expect(html).toContain("can take several minutes and needs an exe.dev team admin token");
-    const denied = memberVmMoveMarkup(vm(), pools, {
-      busy: false,
-      denied: "exe.dev refused moving ada-paws to pool gpu: only team admins can adopt VMs.",
-    });
-    expect(denied).not.toContain("data-vm-move=");
-    expect(denied).toContain("only team admins can adopt VMs.");
-    expect(memberVmMoveMarkup(vm(), { state: "loading" }, { busy: false, denied: null })).toBe("");
   });
 
   test("the runner row names its owner", () => {

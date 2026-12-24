@@ -1,9 +1,6 @@
 import {
   auditWorkspaceAccessSteps,
-  memberVmByIdSteps,
   memberVmReportedSizesSteps,
-  memberVmsForMemberSteps,
-  setMemberVmPoolSteps,
   workspaceMemberSteps,
   workspaceMemberUsable,
   workspaceUserContactSteps,
@@ -12,42 +9,21 @@ import {
 } from "../db";
 import { vmProviderInfo } from "../config";
 import { journalCaught } from "../journal";
-import {
-  isExeDevPoolName,
-  isProvisioningError,
-  type ExeDev,
-  type ExeDevPool,
-  type ExeDevVmSize,
-  type VmProviderId,
-} from "../provisioning";
 import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
 import {
   listDeletableMemberVms,
-  mayDeleteMemberVmSteps,
   MEMBER_VM_DELETE_STEPS,
   MemberVmDeleteDenied,
-  MemberVmLimitReached,
   MemberVmMissing,
-  retryMemberVm,
   startMemberVmDelete,
-  unfinishedMemberVm,
   type MemberVm,
   type MemberVmBlockingTask,
   type MemberVmDeleteStep,
 } from "./store";
 
-export const MEMBER_VM_PROGRESS_STEPS = ["create", "install", "enroll", "health"] as const;
-export type MemberVmProgressStep = (typeof MEMBER_VM_PROGRESS_STEPS)[number];
-
-export type MemberVmStepView = {
-  step: MemberVmProgressStep;
-  state: "done" | "running" | "failed" | "pending";
-  elapsedMs: number | null;
-};
-
 export type MemberVmDeleteStepView = {
   step: MemberVmDeleteStep;
-  state: MemberVmStepView["state"];
+  state: "done" | "running" | "failed" | "pending";
   elapsedMs: number | null;
 };
 
@@ -73,21 +49,10 @@ export type MemberVmView = {
   failure: string | null;
   runnerId: string | null;
   size: MemberVmReportedSize | null;
-  steps: MemberVmStepView[];
   deleting: MemberVmDeleteView | null;
 };
 
-export type MemberVmResponse =
-  | { available: false }
-  | {
-      available: true;
-      vm: MemberVmView | null;
-      vms: MemberVmView[];
-      /* Invariant: The size and pool Create VM asks exe.dev for. Absent when saved settings cannot be read. */
-      size?: ExeDevVmSize;
-    };
-
-export type MemberVmPoolsResponse = { available: false } | { available: true; pools: ExeDevPool[] };
+export type MemberVmResponse = { vms: MemberVmView[] };
 
 type StoredVm = Omit<MemberVm, "provider"> & { provider: string };
 
@@ -98,33 +63,6 @@ export function memberVmView(
   size: MemberVmReportedSize | null = null,
   admin = false,
 ): MemberVmView {
-  const began: Record<MemberVm["step"], number | null> = {
-    create: row.createdAt,
-    install: row.installAt,
-    enroll: row.enrollAt,
-    health: row.healthAt,
-    ready: row.readyAt,
-  };
-  const order = ["create", "install", "enroll", "health", "ready"] as const;
-  const current = order.indexOf(row.step);
-  const steps = MEMBER_VM_PROGRESS_STEPS.map((step, index): MemberVmStepView => {
-    if (index < current) {
-      const start = began[step];
-      const end = began[order[index + 1]!];
-      return {
-        step,
-        state: "done",
-        elapsedMs: start !== null && end !== null ? Math.max(0, end - start) : null,
-      };
-    }
-    if (index > current) return { step, state: "pending", elapsedMs: null };
-    const failed = row.failure !== null;
-    return {
-      step,
-      state: failed ? "failed" : "running",
-      elapsedMs: Math.max(0, (failed ? row.updatedAt : now) - row.stepStartedAt),
-    };
-  });
   const info = vmProviderInfo(row.provider);
   return {
     ...(info
@@ -140,7 +78,6 @@ export function memberVmView(
     failure: row.failure,
     runnerId: row.runnerId ?? row.deleteRunnerId,
     size,
-    steps,
     deleting: deleteView(row, now),
   };
 }
@@ -202,24 +139,11 @@ function parseBlocked(text: string | null): MemberVmBlockingTask[] {
   }
 }
 
-const ROUTES = new Set([
-  "/api/runners/vm",
-  "/api/runners/vm/retry",
-  "/api/runners/vm/delete",
-  "/api/runners/vm/pools",
-  "/api/runners/vm/pool",
-]);
+const LIST_PATH = "/api/runners/vm";
+const DELETE_PATH = "/api/runners/vm/delete";
 const MAX_BODY = 4096;
 
-export function createMemberVmHttp(options: {
-  store: Db;
-  available: () => boolean | Promise<boolean>;
-  size?: () => ExeDevVmSize;
-  provider?: () => VmProviderId | Promise<VmProviderId>;
-  /* Invariant: For `pool list` and `pool adopt`. Without it the pool routes answer 404. */
-  exeDev?: Pick<ExeDev, "listPools" | "adoptVm">;
-  now?: () => number;
-}) {
+export function createMemberVmHttp(options: { store: Db; now?: () => number }) {
   const { store } = options;
   const now = options.now ?? Date.now;
   return async function memberVmHttp(
@@ -227,183 +151,62 @@ export function createMemberVmHttp(options: {
     principal: WorkspacePrincipal,
   ): Promise<Response | null> {
     const path = new URL(request.url).pathname;
-    if (!ROUTES.has(path)) return null;
+    if (path !== LIST_PATH && path !== DELETE_PATH) return null;
     const method = request.method;
-    const allowed =
-      path === "/api/runners/vm"
-        ? ["GET", "POST"]
-        : path === "/api/runners/vm/pools"
-          ? ["GET"]
-          : ["POST"];
-    if (!allowed.includes(method)) return json({ error: "Method not allowed." }, 405);
-    const pools = options.exeDev;
-    if (pools === undefined && path.startsWith("/api/runners/vm/pool")) return null;
+    if (method !== (path === LIST_PATH ? "GET" : "POST"))
+      return json({ error: "Method not allowed." }, 405);
+    const member = { workspaceId: principal.workspaceId, userId: principal.userId };
     const current = await store.run((q) =>
-      workspaceMemberSteps(q, principal.workspaceId, principal.userId),
+      workspaceMemberSteps(q, member.workspaceId, member.userId),
     );
     if (!workspaceMemberUsable(current))
-      return json(
-        {
-          error:
-            path === "/api/runners/vm/delete"
-              ? "Only active workspace members can delete a VM."
-              : path === "/api/runners/vm/pool"
-                ? "Only active workspace members can move a VM."
-                : "Only workspace members can create a VM.",
-        },
-        403,
-      );
-    if (method === "POST" && !isWorkspaceAdmin(current.role)) {
+      return json({ error: "Only active workspace members can see member VMs." }, 403);
+    const admin = isWorkspaceAdmin(current.role);
+    if (path === DELETE_PATH && !admin) {
       await store.run((q) =>
         auditWorkspaceAccessSteps(q, {
-          workspaceId: principal.workspaceId,
-          userId: principal.userId,
+          ...member,
           action: "member_vm.refused",
           subject: `Refused ${path} for a non-admin`,
           now: now(),
         }),
       );
-      return json(
-        { error: "Ask a workspace admin to manage existing VMs or set up issue VMs." },
-        403,
-      );
+      return json({ error: "Ask a workspace admin to delete this VM." }, 403);
     }
-    if (method === "POST" && path === "/api/runners/vm")
-      return json(
-        {
-          error:
-            "Personal runners are going away. Use a VM host for microVMs or a cloud provider for issue VMs.",
-        },
-        409,
-      );
-    const available = await Promise.resolve()
-      .then(() => options.available())
-      .catch((caughtError3) => {
-        journalCaught(caughtError3, "http.createMemberVmHttp.then", null);
-        return false;
-      });
-    const member = { workspaceId: principal.workspaceId, userId: principal.userId };
-    if (!available && (await listDeletableMemberVms(store, member)).length === 0)
-      return json({ available: false } satisfies MemberVmResponse);
     const at = now();
-    if (pools !== undefined && path === "/api/runners/vm/pools") {
-      if (((await options.provider?.()) ?? "exe-dev") !== "exe-dev")
-        return json({ available: false } satisfies MemberVmPoolsResponse);
-      try {
-        return json({
-          available: true,
-          pools: await pools.listPools(),
-        } satisfies MemberVmPoolsResponse);
-      } catch (error) {
-        journalCaught(error, "http.createMemberVmHttp.listPools", null);
-        return exeDevError(error, "exe.dev did not list its pools.");
-      }
-    }
     try {
-      if (pools !== undefined && path === "/api/runners/vm/pool") {
-        const body = await poolBody(request);
-        if (body === null)
-          return json({ error: "Send the VM id and an exe.dev pool as JSON." }, 400);
-        const row = await store.run((q) => memberVmByIdSteps(q, body.id));
-        if (row === null || row.workspaceId !== member.workspaceId) throw new MemberVmMissing();
-        if (!(await store.run((q) => mayDeleteMemberVmSteps(q, row, member))))
-          return json({ error: "Only the VM's owner or a workspace admin can move it." }, 403);
-        if (row.deleteStep !== null) return json({ error: "This VM is being deleted." }, 409);
-        if (row.provider !== "exe-dev")
-          return json({ error: "Only the exe.dev plugin supports named pools." }, 400);
-        try {
-          await pools.adoptVm(row.vmName, body.pool);
-        } catch (error) {
-          journalCaught(error, "http.createMemberVmHttp.adoptVm", null);
-          return exeDevError(error, `exe.dev did not move ${row.vmName}.`);
-        }
-        await store.run((q) => setMemberVmPoolSteps(q, row.id, body.pool, now()));
-      } else if (path === "/api/runners/vm/retry") {
-        const body = await retryBody(request);
-        if (body === null) return json({ error: "Send an optional VM id as JSON." }, 400);
-        const row =
-          body.id === undefined ? null : await store.run((q) => memberVmByIdSteps(q, body.id!));
-        const userId = row?.workspaceId === member.workspaceId ? row.userId : member.userId;
-        await retryMemberVm(store, { ...member, userId, ...body, now: at });
-      } else if (path === "/api/runners/vm/delete") {
+      if (path === DELETE_PATH) {
         const body = await deleteBody(request);
         if (body === null)
           return json({ error: "Send the VM id and an optional force flag as JSON." }, 400);
         await startMemberVmDelete(store, { ...member, ...body, now: at });
       }
-      const own = unfinishedMemberVm(
-        await store.run((q) => memberVmsForMemberSteps(q, member.workspaceId, member.userId)),
-      );
-      const size = readSize(options.size);
       const rows = await listDeletableMemberVms(store, member);
-      const ids = rows.map((row) => row.id);
-      if (own !== null) ids.push(own.id);
-      const sizes = await store.run((q) => memberVmReportedSizesSteps(q, member.workspaceId, ids));
+      const sizes = await store.run((q) =>
+        memberVmReportedSizesSteps(
+          q,
+          member.workspaceId,
+          rows.map((row) => row.id),
+        ),
+      );
       const vms: MemberVmView[] = [];
       for (const row of rows)
         vms.push(
-          memberVmView(
-            row,
-            at,
-            await memberName(store, row.userId),
-            sizes.get(row.id),
-            isWorkspaceAdmin(current.role),
-          ),
+          memberVmView(row, at, await memberName(store, row.userId), sizes.get(row.id), admin),
         );
-      return json({
-        available: true,
-        vm:
-          own === null
-            ? null
-            : memberVmView(own, at, null, sizes.get(own.id), isWorkspaceAdmin(current.role)),
-        vms,
-        ...(size === null ? {} : { size }),
-      } satisfies MemberVmResponse);
+      return json({ vms } satisfies MemberVmResponse);
     } catch (error) {
-      journalCaught(error, "http.createMemberVmHttp.startMemberVm", null);
-      if (error instanceof MemberVmDeleteDenied || error instanceof MemberVmLimitReached)
-        return json({ error: error.message }, 403);
+      journalCaught(error, "http.createMemberVmHttp.delete", null);
+      if (error instanceof MemberVmDeleteDenied) return json({ error: error.message }, 403);
       if (error instanceof MemberVmMissing) return json({ error: error.message }, 404);
       const message = error instanceof Error ? error.message : "The VM request failed.";
-      return json({ error: message }, /membership/i.test(message) ? 403 : 409);
+      return json({ error: message }, 409);
     }
   };
 }
 
-function readSize(read: (() => ExeDevVmSize) | undefined): ExeDevVmSize | null {
-  if (read === undefined) return null;
-  try {
-    return read();
-  } catch (caughtError6) {
-    journalCaught(caughtError6, "http.readSize", null, "Create VM reports the config error");
-    return null;
-  }
-}
-
-function exeDevError(error: unknown, fallback: string): Response {
-  if (!isProvisioningError(error)) return json({ error: fallback }, 502);
-  return json({ error: error.message }, error.code === "unauthorized" ? 403 : 502);
-}
-
 async function memberName(store: Db, userId: string): Promise<string | null> {
   return (await store.run((q) => workspaceUserContactSteps(q, userId)))?.name ?? null;
-}
-
-async function retryBody(request: Request): Promise<{ id?: string } | null> {
-  if (!request.headers.get("content-type")?.startsWith("application/json")) return {};
-  const record = await jsonRecord(request, ["id"]);
-  if (record === null) return null;
-  const { id } = record;
-  if (id === undefined) return {};
-  return typeof id === "string" && id.length > 0 && id.length <= 80 ? { id } : null;
-}
-
-async function poolBody(request: Request): Promise<{ id: string; pool: string } | null> {
-  const record = await jsonRecord(request, ["id", "pool"]);
-  if (record === null) return null;
-  const { id, pool } = record;
-  if (typeof id !== "string" || id.length === 0 || id.length > 80) return null;
-  return isExeDevPoolName(pool) ? { id, pool } : null;
 }
 
 async function jsonRecord(

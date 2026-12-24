@@ -1,9 +1,4 @@
-import {
-  memberVmForMemberSteps,
-  onboardingAccountStatesSteps,
-  signedInAgentsSteps,
-  type Db,
-} from "./db";
+import { onboardingAccountStatesSteps, signedInAgentsSteps, type Db } from "./db";
 import { issueVmAllowanceSteps } from "./issue-vm";
 import type { OnboardingAgent, OnboardingReadinessReader } from "./workspace";
 
@@ -29,7 +24,6 @@ export function createOnboardingReadiness(store: Db): OnboardingReadinessReader 
       return {
         runner: { state: allowance > 0 ? ("issue-vm" as const) : ("needed" as const) },
         agents: { claude: agentState("claude"), codex: agentState("codex") },
-        memberVm: (yield* memberVmForMemberSteps(q, workspaceId, userId)) !== null,
       };
     });
 }

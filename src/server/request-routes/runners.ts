@@ -27,9 +27,6 @@ export const routes: readonly string[] = `
 /api/runners/usage
 /api/runners/vm
 /api/runners/vm/delete
-/api/runners/vm/pool
-/api/runners/vm/pools
-/api/runners/vm/retry
 `
   .trim()
   .split("\n");

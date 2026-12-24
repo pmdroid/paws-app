@@ -134,7 +134,6 @@ import {
   handleFindingSettingsRequest,
   handleHookSettingsRequest,
   handleSkillSettingsRequest,
-  handleMemberVmSettingsRequest,
   handleIssueVmSettingsRequest,
   ISSUE_VM_SETTINGS_PATH,
   handlePluginSettings,
@@ -169,7 +168,6 @@ import {
   METRICS_PATH,
   STORAGE_USAGE_PATH,
   STORAGE_USAGE_REFRESH_PATH,
-  MEMBER_VM_SETTINGS_PATH,
   TIME_LIMIT_SETTINGS_PATH,
   localRequest,
   type AgentSettingsOptions,
@@ -1454,12 +1452,6 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
           subject,
           now: Date.now(),
         }),
-      ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
-    }))!;
-  }
-  if (path === MEMBER_VM_SETTINGS_PATH && secrets.agentSettings && secrets.store) {
-    return (await handleMemberVmSettingsRequest(request, {
-      home: secrets.agentSettings.home,
       ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
     }))!;
   }

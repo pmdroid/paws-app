@@ -79,7 +79,7 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/linear`                                             | Tracker adapter, webhooks, polling, sessions and workspace access     |
 | `src/loop`                                               | Agent turns, `restart()` and `ask()`, Closeout, publication, recovery |
 | `src/live-preview`                                       | Runner live preview: start, owner check, Tailscale service and stop   |
-| `src/member-vm`                                          | Member VM provisioning, persistence and HTTP routes                   |
+| `src/member-vm`                                          | Listing and deleting VMs Paws once made for single members            |
 | `src/metrics`                                            | Metrics recorder, per-minute rollups, flush job and series reads      |
 | `src/merge`                                              | Merge lane: `mergeable(S)`, squash at head S, rebase returns, CI      |
 | `src/onboarding`                                         | Onboarding routes and reconnection                                    |

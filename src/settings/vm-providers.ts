@@ -43,7 +43,6 @@ type VmPluginEntry = {
   credential?: { key: keyof typeof KEYS; label: string; help: string };
   canCheck?: boolean;
   canPlace: boolean;
-  canCreateMemberVm?: boolean;
   note?: string;
   configuration?: VmPluginSettings;
   operatorStatus?: { set: boolean; off: boolean };

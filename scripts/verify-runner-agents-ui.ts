@@ -67,7 +67,7 @@ const server = Bun.serve({
         ],
       });
     if (path === "/api/workspaces/repositories") return Response.json({ repositories: [] });
-    if (path === "/api/runners/vm") return Response.json({ available: false, vm: null });
+    if (path === "/api/runners/vm") return Response.json({ vms: [] });
     if (path === "/api/runners/usage") return Response.json({ usage: [] });
     return (
       (await handleStatusRequest(request, {

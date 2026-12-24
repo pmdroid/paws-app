@@ -25,7 +25,7 @@ import {
   runnerLeaseCutoff,
 } from "../db";
 import { isProvisioningError, type VmProvider } from "../provisioning";
-import { providerFor, redact } from "./job";
+import { memberVmId, providerFor, redact } from "./job";
 import {
   MEMBER_VM_DELETE_QUEUE,
   MEMBER_VM_QUEUE,
@@ -279,10 +279,4 @@ class StepMoved extends Error {
   constructor() {
     super("The member VM delete moved on while this step ran.");
   }
-}
-
-function memberVmId(payload: unknown): string | null {
-  if (payload === null || typeof payload !== "object") return null;
-  const value = (payload as { memberVmId?: unknown }).memberVmId;
-  return typeof value === "string" ? value : null;
 }

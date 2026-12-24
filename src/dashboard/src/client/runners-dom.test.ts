@@ -63,7 +63,7 @@ beforeEach(() => {
     if (path === "/api/runners/usage") return Response.json({ usage: [] });
     if (path === "/api/runners/agent-accounts")
       return Response.json({ accounts: [{ agent: "claude", credential: {}, usage: null }] });
-    if (path === "/api/runners/vm") return Response.json({ available: false });
+    if (path === "/api/runners/vm") return Response.json({ vms: [] });
     if (path === "/api/workspaces/members")
       return Response.json({ members: [{ id: "owner", name: "Owner" }] });
     return Response.json({ ok: true });
@@ -285,12 +285,6 @@ const memberVm = (id: string, step: MemberVm["step"], patch: Partial<MemberVm> =
   failure: null,
   runnerId: null,
   size: null,
-  steps: [
-    { step: "create", state: step === "create" ? "running" : "done", elapsedMs: 1000 },
-    { step: "install", state: "pending", elapsedMs: null },
-    { step: "enroll", state: "pending", elapsedMs: null },
-    { step: "health", state: "pending", elapsedMs: null },
-  ],
   ...patch,
 });
 
@@ -304,16 +298,11 @@ async function mountWithVms(
   const fallback = globalThis.fetch;
   globalThis.fetch = (async (url: URL | string, init?: RequestInit) => {
     const path = new URL(String(url), ORIGIN).pathname;
-    if (path === "/api/runners/vm/pools")
-      return Response.json({
-        available: true,
-        pools: [{ name: "build", region: null, status: null }],
-      });
     if (!path.startsWith("/api/runners/vm")) return fallback(url as string, init);
     if (init?.method === "POST") requests.push({ url: path, init });
     if (refusal && init?.method === "POST")
       return Response.json({ error: refusal }, { status: 403 });
-    return Response.json({ available: true, vm: null, vms, size: { cpu: 2 } });
+    return Response.json({ vms });
   }) as unknown as typeof fetch;
   const root = window.document.createElement("div") as unknown as HTMLElement;
   window.document.body.append(root as unknown as Parameters<typeof window.document.body.append>[0]);
@@ -353,7 +342,7 @@ test("shows the reported size in a member VM runner's details", async () => {
   );
 });
 
-test("only VMs that are not Ready get a card, and Retry posts the card's id", async () => {
+test("a VM that never finished its setup gets a card with its reason and Delete", async () => {
   const root = await mountWithVms(
     [
       memberVm("ready", "ready", { runnerId: RUNNER }),
@@ -368,10 +357,14 @@ test("only VMs that are not Ready get a card, and Retry posts the card's id", as
   ]);
   expect(root.textContent).not.toContain("ready-paws");
   expect(root.querySelector('[data-member-vm="create"] [data-member-vm-size]')).toBeNull();
-  expect(root.querySelectorAll("[data-vm-retry]")).toHaveLength(1);
-  root.querySelector<HTMLElement>('[data-vm-retry="broken"]')!.click();
+  expect(root.querySelector('[data-member-vm="install"] [role="alert"]')?.textContent).toBe(
+    "install failed",
+  );
+  root.querySelector<HTMLElement>('[data-vm-delete="broken"]')!.click();
   await settle();
-  expect(posted("/api/runners/vm/retry")).toEqual([{ id: "broken" }]);
+  root.querySelector<HTMLElement>("[data-vm-delete-confirm]")!.click();
+  await settle();
+  expect(posted("/api/runners/vm/delete")).toEqual([{ id: "broken" }]);
 });
 
 const fire = (element: Element, type: string) =>
@@ -491,15 +484,11 @@ function serveSections(role: string, options: SectionOptions) {
       return Response.json({ runners: options.runners, serverVersion: null });
     if (path === "/api/runners/vm")
       return Response.json({
-        available: true,
-        vm: null,
         vms: options.memberVms ?? [
           memberVm("mine", "ready", { runnerId: RUNNER }),
           memberVm("dana", "ready", { runnerId: othersRunner.id }),
         ],
-        size: {},
       });
-    if (path === "/api/runners/vm/pools") return Response.json({ available: true, pools: [] });
     if (path === "/api/runners/issue-vms") return Response.json({ vms: options.vms ?? [] });
     if (path === "/api/settings/vm-providers")
       return Response.json({

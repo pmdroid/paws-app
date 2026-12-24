@@ -131,27 +131,10 @@ async function runner(
   }
 }
 
-function vm(db: Db, step: string, failure: string | null = null) {
-  return seed(db, (q) =>
-    q.orm.insert(q.t.memberVm).values({
-      id: "vm",
-      workspaceId: "ws",
-      userId: "me",
-      vmName: "me-paws",
-      step,
-      failure,
-      stepStartedAt: NOW,
-      createdAt: NOW,
-      updatedAt: NOW,
-    }),
-  );
-}
-
 const WAITING = { claude: "waiting", codex: "waiting" } as const;
 const NEEDED: OnboardingReadiness = {
   runner: { state: "needed" },
   agents: WAITING,
-  memberVm: false,
 };
 const READY: OnboardingReadiness = { ...NEEDED, runner: { state: "issue-vm" } };
 
@@ -210,19 +193,13 @@ test("a signed-in account counts before any runner uses it, and an account witho
   expect((await w.read()).agents).toEqual({ claude: "connected", codex: "waiting" });
 });
 
-test("a member VM is still reported while its owner has one", async () => {
-  const w = await workspace();
-  await vm(w.db, "enroll");
-  expect(await w.read()).toEqual({ ...NEEDED, memberVm: true });
-});
-
 const base: OnboardingPageInput = {
   identifier: "TEST-1",
   issueUrl: null,
   teamName: "Platform",
   member: { name: "Mia Chen", email: "mia@example.invalid" },
   memberOfTeam: true,
-  readiness: { runner: { state: "needed" }, agents: WAITING, memberVm: false },
+  readiness: { runner: { state: "needed" }, agents: WAITING },
   github: null,
   csrfToken: "csrf",
 };
@@ -240,7 +217,6 @@ test("the page lists Linear, membership, runner, coding agents, then the optiona
     readiness: {
       runner: { state: "issue-vm" },
       agents: { claude: "connected", codex: "expired" },
-      memberVm: true,
     },
     github: { login: "mia-chen" },
   });
@@ -282,7 +258,6 @@ test("a fully set up member sees no remaining steps and the page stops reloading
     readiness: {
       runner: { state: "issue-vm" },
       agents: { claude: "connected", codex: "connected" },
-      memberVm: true,
     },
   });
   const html = await page.text();
@@ -297,16 +272,12 @@ test("values on the page are escaped", async () => {
     ...base,
     member: { name: "<script>x</script>", email: null },
     csrfToken: '"><script>',
-    readiness: {
-      runner: { state: "failed", name: "vm", failure: '<img src=x onerror="y">', steps: [] },
-      agents: WAITING,
-      memberVm: true,
-    },
+    issueUrl: 'https://linear.app/x"><img src=x>',
   }).text();
   expect(html).not.toContain("<script>x");
   expect(html).not.toContain('"><script>');
   expect(html).not.toContain("<img");
-  expect(html).toContain("&lt;img src=x onerror=&quot;y&quot;&gt;");
+  expect(html).toContain("&quot;&gt;&lt;img src=x&gt;");
 });
 
 test("the optional GitHub step offers a consent form that posts to this page, and never blocks", async () => {

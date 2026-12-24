@@ -1,4 +1,3 @@
-import type { MemberVmSize } from "../config";
 import {
   createExeDevBootstrap,
   isTailnetUrl,
@@ -8,26 +7,17 @@ import {
   type VmProvider,
   type VmProviderId,
 } from "../provisioning";
-import { providerFor, type MemberVmProvisioning, type MintEnrollment } from "./job";
 
-export type MemberVmRunnerControl = {
-  port?: number;
-  serverVersion: string | null;
-  mintEnrollment: MintEnrollment;
-};
-
-export type MemberVmProvisioningSource = {
+export type IssueVmBootstrapSource = {
   installer: () => string | null;
   publicUrl: string | null;
   runnerUrl?: string | null;
   serverCa?: string | null;
-  runnerControl: () => Promise<MemberVmRunnerControl | null | undefined>;
+  runnerControl: () => Promise<{ port?: number; serverVersion: string | null } | null>;
   latestRelease: () => Promise<string | null>;
   tailscaleAuthKey?: () => string | null;
   exeDev: VmProvider;
   providers?: readonly VmProvider[];
-  sizes?: Partial<Record<VmProviderId, MemberVmSize>>;
-  requireInboundBeforeBootstrap?: ReadonlySet<VmProviderId>;
   guardBootstrap?: <T>(
     provider: VmProviderId,
     name: string,
@@ -36,11 +26,12 @@ export type MemberVmProvisioningSource = {
   bootstrap?: ExeDevBootstrap;
 };
 
-export function createMemberVmProvisioning(
-  source: MemberVmProvisioningSource,
-): (provider: VmProviderId) => Promise<MemberVmProvisioning> {
+export function createIssueVmBootstrap(
+  source: IssueVmBootstrapSource,
+): (provider: VmProviderId) => Promise<ExeDevBootstrap> {
   return async (id) => {
-    const provider = providerFor([source.exeDev, ...(source.providers ?? [])], id);
+    const provider = [source.exeDev, ...(source.providers ?? [])].find((entry) => entry.id === id);
+    if (!provider) throw new Error(`Create VM does not support the provider "${id}" yet.`);
     if (source.publicUrl === null)
       throw new Error("Create VM needs PAWS_PUBLIC_URL so the VM can reach this Paws.");
     const authKey = source.tailscaleAuthKey ?? (() => null);
@@ -55,16 +46,8 @@ export function createMemberVmProvisioning(
       );
     const control = await source.runnerControl();
     if (!control) throw new Error("Create VM needs runner control to be configured.");
-    const size = source.sizes?.[id];
     const guard = <T>(name: string, action: () => Promise<T>) =>
       source.guardBootstrap ? source.guardBootstrap(id, name, action) : action();
-    const vm = {
-      provider,
-      mintEnrollment: (member, input) =>
-        guard(input.name, async () => control.mintEnrollment(member, input)),
-      ...(size && { size }),
-      requireInboundBeforeBootstrap: source.requireInboundBeforeBootstrap?.has(id) ?? false,
-    } satisfies Omit<MemberVmProvisioning, "bootstrap">;
     const guarded = (bootstrap: ExeDevBootstrap): ExeDevBootstrap => {
       if (!source.guardBootstrap) return bootstrap;
       return {
@@ -78,11 +61,7 @@ export function createMemberVmProvisioning(
         startRunner: (name, mode) => guard(name, () => bootstrap.startRunner(name, mode)),
       };
     };
-    if (source.bootstrap)
-      return {
-        ...vm,
-        bootstrap: guarded(source.bootstrap),
-      };
+    if (source.bootstrap) return guarded(source.bootstrap);
     if (!source.runnerUrl && control.port === undefined)
       throw new Error(
         "Create VM needs PAWS_RUNNER_URL on a worker that runs without the runner listener.",
@@ -97,16 +76,17 @@ export function createMemberVmProvisioning(
       throw new Error("Create VM needs deploy/linux/install.sh next to Paws.");
     const runnerApi = new URL(source.runnerUrl ?? source.publicUrl);
     if (!source.runnerUrl && control.port !== undefined) runnerApi.port = String(control.port);
-    const bootstrap = createExeDevBootstrap({
-      exeDev: provider,
-      runnerVersion,
-      installer,
-      mise: PINNED_MISE["linux-x64"],
-      runnerApiUrl: runnerApi.origin,
-      controlPlaneUrl: new URL(source.publicUrl).origin,
-      serverCa: source.serverCa ?? null,
-      tailnet: { authKey, release: PINNED_TAILSCALE.amd64 },
-    });
-    return { ...vm, bootstrap: guarded(bootstrap) };
+    return guarded(
+      createExeDevBootstrap({
+        exeDev: provider,
+        runnerVersion,
+        installer,
+        mise: PINNED_MISE["linux-x64"],
+        runnerApiUrl: runnerApi.origin,
+        controlPlaneUrl: new URL(source.publicUrl).origin,
+        serverCa: source.serverCa ?? null,
+        tailnet: { authKey, release: PINNED_TAILSCALE.amd64 },
+      }),
+    );
   };
 }
