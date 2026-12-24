@@ -16,6 +16,7 @@ import {
   type Q,
   type Steps,
   type WorkItemRecord,
+  workAccountPolicySteps,
 } from "../db";
 import type { RuntimeReadScope } from "./contract";
 import type { CapacityFacts, IssueDetail, QuestionFacts, RuntimeReader, WorkFacts } from "./reader";
@@ -202,8 +203,12 @@ export function createLiveRuntimeReader(options: LiveRuntimeReaderOptions): Runt
 }
 
 function* capacitySteps(q: Q, scope: RuntimeReadScope, at: number): Steps<CapacityFacts> {
+  const policy = yield* workAccountPolicySteps(q, {
+    workspaceId: scope.workspaceId,
+    requesterId: scope.userId,
+  });
   const usable = (yield* eligibleRunnerRowsSteps(q, scope.workspaceId, "", false)).filter(
-    (runner) => runner.ownerId === scope.userId || runner.isolation === "issue_vm",
+    (runner) => policy.runnerRefusal(runner) === null,
   );
   const online = usable.filter(
     (runner) => runner.status === "active" && (runner.lastSeenAt ?? 0) > at - RUNNER_ONLINE_MS,

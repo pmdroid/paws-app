@@ -8,6 +8,7 @@ import {
   runnerStandingSteps,
   runnerTargetForRestoreSteps,
   storedRunnerNameSteps,
+  workAccountPolicySteps,
   type Db,
   type Q,
   type Steps,
@@ -63,7 +64,12 @@ export function* planSessionRestoreSteps(
   )
     return { eligible: false, failure: "no_snapshot" };
   const target = yield* runnerTargetForRestoreSteps(q, input.targetRunnerId);
-  if (!target || target.ownerUserId !== snapshot.ownerUserId)
+  if (!target) return { eligible: false, failure: "other_account" };
+  const policy = yield* workAccountPolicySteps(q, {
+    workspaceId: target.workspaceId,
+    requesterId: snapshot.ownerUserId,
+  });
+  if (!policy.carriesPayer({ ownerId: target.ownerUserId }))
     return { eligible: false, failure: "other_account" };
   const source = yield* lastRunCommandAccountSteps(q, input.runId, snapshot.generation);
   const sourceNamed = source?.named === 1;

@@ -7,6 +7,7 @@ import {
   getWorkItemRepositorySteps,
   insertRun,
   openRunnerWorkCommandSteps,
+  listAgentBindings,
   listItemHolds,
   listRunnerOverview,
   markRunSteps,
@@ -32,7 +33,7 @@ export default {
     "src/runner-work/control.ts",
   ],
   summary:
-    "One agent turn and one check fill a two-slot runner. Queued work can start when another runner allows the repository.",
+    "One agent turn and one check fill two single-slot runners. Queued work can start when another runner allows the repository.",
   agent: () => [],
   async run(proof) {
     const db = proof.store;
@@ -50,14 +51,14 @@ export default {
         itemRunnerVerdictsSteps(q, db, { itemId: "stopped", agent: "claude", now: NOW }),
       )) === null,
     );
-    const goldbox = await pair("goldbox", 6, ["other/repo"]);
+    const goldbox = await pair("goldbox", 1, ["other/repo"]);
     for (const id of ["a", "b", "c"]) await queue(id);
     proof.expect("a repository refused everywhere stays queued", (await pass()).length === 0);
     proof.expect(
       "no refused start can be claimed",
       (await claimNextJob(db, { now: NOW, queues: [JOB_KIND.start] })) === null,
     );
-    const agentbox = await pair("agentbox", 2, [REPOSITORY]);
+    const checkbox = await pair("checkbox", 1, [REPOSITORY]);
     const work = createRunnerWork({
       store: db,
       keyId: "fixture",
@@ -66,9 +67,9 @@ export default {
       now: () => NOW,
     });
     const expiresAt = NOW + 60_000;
-    const assignment = (itemId: string, runId: string) => ({
+    const assignment = (itemId: string, runId: string, runnerId = checkbox) => ({
       id: `assignment-${itemId}`,
-      runnerId: agentbox,
+      runnerId,
       workspaceId: workspace.id,
       runId,
       itemId,
@@ -102,6 +103,7 @@ export default {
       return runId;
     };
     const checkRunId = await checks("checks");
+    const agentbox = await pair("agentbox", 1, [REPOSITORY]);
     const admitted = await pass();
     proof.expect("the check leaves room for one item", Bun.deepEquals(admitted, ["a"]), admitted);
     proof.expect(
@@ -157,7 +159,7 @@ export default {
         q,
         {
           type: "run",
-          ...assignment("a", run.id),
+          ...assignment("a", run.id, agentbox),
           profile,
           ...(chosen?.account?.named
             ? {
@@ -199,9 +201,9 @@ export default {
     await work.finish(checkRunId, 1);
     await db.run((q) => markRunSteps(q, checkRunId, "ended", NOW));
     const second = await verifyingRun("b");
-    const account = chosen?.account?.named
-      ? { accountId: chosen.account.accountId, bindingId: chosen.account.bindingId }
-      : undefined;
+    const binding = (await listAgentBindings(db, workspace.id)).find(
+      ({ runnerId }) => runnerId === checkbox,
+    )!;
     await db.transaction((q) =>
       work.assignSteps(q, {
         ...assignment("b", second),
@@ -209,12 +211,16 @@ export default {
         profile,
         repository: { ...repository, baseSha: "a".repeat(40) },
         prompt: "Review",
-        ...(account ? { account } : {}),
+        account: { accountId: binding.accountId, bindingId: binding.id },
       }),
     );
     const runners = await listRunnerOverview(db, workspace.id, NOW);
-    const slots = runners.find((r) => r.id === agentbox)?.slots;
-    proof.expect("dashboard shows two busy slots", slots?.used === 2 && slots.total === 2);
+    const slots = [agentbox, checkbox].map((id) => runners.find((r) => r.id === id)?.slots);
+    proof.expect(
+      "dashboard shows both runners busy",
+      slots.every((slot) => slot?.used === 1 && slot.total === 1),
+      slots,
+    );
     proof.expect("a third agent turn stays queued", !(await pass()).includes("c"));
     await recordRunnerRepositories(db, goldbox, [REPOSITORY], NOW + 1);
     proof.expect("newly allowed capacity admits the held item", (await pass()).includes("c"));
