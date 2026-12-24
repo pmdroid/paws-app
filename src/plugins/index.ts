@@ -174,6 +174,14 @@ export type { PluginSettingsSpec } from "./api";
 export { agentSignIn } from "./agent-provider";
 export { createFakeAgentProvider } from "./fake-agent-provider";
 
+const fileSessions = { claude: claudeSession, codex: codexSession };
+export const fileSessionAgents = Object.keys(fileSessions) as (keyof typeof fileSessions)[];
+export function fileSessionFor(agent: string): AgentSessionSupport | undefined {
+  return Object.hasOwn(fileSessions, agent)
+    ? fileSessions[agent as keyof typeof fileSessions]
+    : undefined;
+}
+
 /** Constructed by the host. Only the runner package table can supply integration IDs. */
 export function createAgentProviderRegistry(options: {
   integrations: Readonly<Record<string, unknown>>;
@@ -202,12 +210,4 @@ export function createAgentProviderRegistry(options: {
       return provider;
     },
   };
-}
-
-const fileSessions = { claude: claudeSession, codex: codexSession };
-export const fileSessionAgents = Object.keys(fileSessions) as (keyof typeof fileSessions)[];
-export function fileSessionFor(agent: string): AgentSessionSupport | undefined {
-  return Object.hasOwn(fileSessions, agent)
-    ? fileSessions[agent as keyof typeof fileSessions]
-    : undefined;
 }
