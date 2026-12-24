@@ -570,6 +570,55 @@ test("agent_quota_exhausted asks for a reviewer fallback only when the reviewer 
   expect(detail({ reviewer: { agent: "claude" } })).toEqual(FREE);
 });
 
+test("a workspace key cannot mask an exhausted implementer quota", async () => {
+  const db = await store();
+  const scope = { workspaceId: "ws-1", agent: "codex", createdAt: 0, updatedAt: NOW };
+  await seed(
+    db,
+    (q) =>
+      q.orm.insert(q.t.agentAccount).values([
+        { ...scope, id: "member", ownerUserId: "owner", label: "Personal" },
+        {
+          ...scope,
+          id: "workspace",
+          ownerUserId: null,
+          auth: "api_key",
+          label: "Workspace API key",
+        },
+      ]),
+    (q) =>
+      q.orm.insert(q.t.agentAccountHealth).values({
+        ...scope,
+        kind: "quota",
+        scope: "account",
+        scopeId: "member",
+        state: "exhausted",
+        source: "result",
+        sourceId: "s",
+        observedAt: NOW,
+        resetsAt: NOW + MINUTE,
+      }),
+  );
+  const roles = { implementer: { agent: "codex" }, reviewer: { agent: "claude" } };
+  const critical = async () =>
+    (await readAlerts(db, NOW, undefined, roles, scope.workspaceId)).find(
+      ({ id }) => id === "agent_quota_stops:codex",
+    );
+  expect(await critical()).toMatchObject({
+    severity: "critical",
+    detail: expect.stringContaining("Personal"),
+  });
+  await seed(db, (q) =>
+    q.orm.insert(q.t.agentAccount).values({
+      ...scope,
+      id: "second",
+      ownerUserId: "second-owner",
+      label: "Available",
+    }),
+  );
+  expect(await critical()).toBeUndefined();
+});
+
 test("readAlerts raises agent_quota_exhausted until the account's quota row clears", async () => {
   const db = await store();
   const scope = { workspaceId: "ws-1", agent: "codex", createdAt: 0, updatedAt: NOW };
