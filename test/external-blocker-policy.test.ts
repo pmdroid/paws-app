@@ -435,7 +435,10 @@ async function releaseBlocker(f: Awaited<ReturnType<typeof fixture>>, label: str
       q.orm
         .insert(q.t.workItemRepository)
         .values({ itemId: blocker, ...repository, repo: "runner" }),
-    (q) => q.orm.insert(q.t.runner).values({ id: "runner", ...runner, createdAt: Date.now() }),
+    (q) =>
+      q.orm
+        .insert(q.t.runner)
+        .values({ isolation: "issue_vm", id: "runner", ...runner, createdAt: Date.now() }),
   );
   await setItem(f.db, blocker, { state: "merged" });
   await recordMerge(f.db, blocker, 12, "c".repeat(40), 2000);

@@ -166,7 +166,9 @@ async function delegate(delegatorRunner: DelegatorRunner) {
         )
       ).token,
     });
-    await exec(sql`UPDATE runner SET status='active' WHERE id=${runnerId}`);
+    await exec(
+      sql`UPDATE runner SET status='active', isolation=${userId === memberId ? "issue_vm" : "none"} WHERE id=${runnerId}`,
+    );
     await exec(sql`UPDATE runner SET owner_user_id=${userId} WHERE id=${runnerId}`);
     await exec(sql`INSERT INTO runner_agent_policy(runner_id,agent) VALUES(${runnerId},'claude')`);
     if (ready || ["unsigned", "offline"].includes(delegatorRunner)) {

@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
-import { eq } from "drizzle-orm";
 import {
   consumeWorkspaceBootstrap,
+  createAgentAccount,
   recordAccountObservation,
   putWorkspaceUser,
   syncWorkspaceMember,
@@ -15,9 +15,8 @@ import {
   workspaceTokenHash,
   type OnboardingPageInput,
   type OnboardingReadiness,
-  type OnboardingVmStep,
 } from "../src/workspace";
-import { currentRunnerHost, seed } from "./pglite-fixtures";
+import { currentRunnerHost, seed, seedCredential } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 import { seedSettings } from "./saved-settings";
 
@@ -154,45 +153,20 @@ const NEEDED: OnboardingReadiness = {
   agents: WAITING,
   memberVm: false,
 };
-const VM_STEPS = (states: OnboardingVmStep["state"][]): OnboardingVmStep[] =>
-  (["create", "install", "enroll", "health"] as const).map((step, index) => ({
-    step,
-    state: states[index]!,
-  }));
+const READY: OnboardingReadiness = { ...NEEDED, runner: { state: "issue-vm" } };
 
-test("a member with no runner needs one, and another member's runner does not count", async () => {
+test("a personal runner does not make a member ready, whoever owns it", async () => {
   const w = await workspace();
   await runner(w.db, "theirs", { owner: "colleague", agents: { claude: { ready: 1 } } });
-  expect(await w.read()).toEqual(NEEDED);
-});
-
-test("a member whose only runner is another member's issue VM runner still needs their own", async () => {
-  const w = await workspace();
-  await runner(w.db, "shared", {
-    owner: "lead",
-    isolation: "issue_vm",
-    agents: { claude: { ready: 1 }, codex: { ready: 1 } },
-  });
-  expect(await w.read()).toEqual(NEEDED);
-  await runner(w.db, "stopped", { owner: "lead", isolation: "issue_vm", seenAgoMs: 10 * 60_000 });
-  expect(await w.read()).toEqual(NEEDED);
+  await runner(w.db, "shared", { owner: "lead", isolation: "issue_vm" });
   await runner(w.db, "mine");
-  expect(await w.read()).toEqual({
-    runner: { state: "ready", id: "mine", name: "mine-host" },
-    agents: WAITING,
-    memberVm: false,
-  });
+  expect(await w.read()).toEqual(NEEDED);
 });
 
-test("a member with no runner is ready with an issue VM allowance from the limit or a grant", async () => {
+test("a member is ready with an issue VM allowance from the limit or a grant", async () => {
   const w = await workspace();
-  const issueVm: OnboardingReadiness = {
-    runner: { state: "issue-vm" },
-    agents: WAITING,
-    memberVm: false,
-  };
   await seedSettings(w.db, "[issue_vm]\nper_member = 2\n");
-  expect(await w.read()).toEqual(issueVm);
+  expect(await w.read()).toEqual(READY);
   await seedSettings(w.db, "[issue_vm]\nper_member = 0\n");
   expect(await w.read()).toEqual(NEEDED);
   await seed(w.db, (q) =>
@@ -206,114 +180,40 @@ test("a member with no runner is ready with an issue VM allowance from the limit
       createdAt: NOW,
     }),
   );
-  expect(await w.read()).toEqual(issueVm);
-  await runner(w.db, "mine");
-  expect(await w.read()).toEqual({
-    runner: { state: "ready", id: "mine", name: "mine-host" },
-    agents: WAITING,
-    memberVm: false,
-  });
+  expect(await w.read()).toEqual(READY);
 });
 
-test("the agent step counts only the member's own connected account on their runner", async () => {
+test("the agent step counts only the member's own accounts", async () => {
   const w = await workspace();
-  await runner(w.db, "mine", {
+  await runner(w.db, "theirs", {
     accountOwner: "colleague",
     agents: { claude: { ready: 1 }, codex: { ready: 1 } },
   });
-  expect(await w.read()).toEqual({
-    runner: { state: "ready", id: "mine", name: "mine-host" },
-    agents: WAITING,
-    memberVm: false,
-  });
-  await runner(w.db, "own", { agents: { claude: { ready: 1 } } });
-  expect(await w.read()).toEqual({
-    runner: { state: "ready", id: "own", name: "own-host" },
-    agents: { claude: "connected", codex: "waiting" },
-    memberVm: false,
-  });
-});
-
-test("the step turns ready when the member's runner enrolls, with no restart", async () => {
-  const w = await workspace();
-  await vm(w.db, "enroll");
-  expect(await w.read()).toEqual({
-    runner: {
-      state: "setting-up",
-      name: "me-paws",
-      steps: VM_STEPS(["done", "done", "running", "pending"]),
-    },
-    agents: WAITING,
-    memberVm: true,
-  });
-  await runner(w.db, "vm-runner");
-  expect(await w.read()).toEqual({
-    runner: { state: "ready", id: "vm-runner", name: "vm-runner-host" },
-    agents: WAITING,
-    memberVm: true,
-  });
-});
-
-test("a VM being set up or failed shows as the runner step, with each setup step", async () => {
-  const w = await workspace();
-  await vm(w.db, "install");
-  expect(await w.read()).toEqual({
-    runner: {
-      state: "setting-up",
-      name: "me-paws",
-      steps: VM_STEPS(["done", "running", "pending", "pending"]),
-    },
-    agents: WAITING,
-    memberVm: true,
-  });
-  await seed(w.db, (q) => q.orm.update(q.t.memberVm).set({ failure: "npm ci failed" }));
-  expect(await w.read()).toEqual({
-    runner: {
-      state: "failed",
-      name: "me-paws",
-      failure: "npm ci failed",
-      steps: VM_STEPS(["done", "failed", "pending", "pending"]),
-    },
-    agents: WAITING,
-    memberVm: true,
-  });
-});
-
-test("an offline or paused own runner says so", async () => {
-  const w = await workspace();
-  await runner(w.db, "old", { seenAgoMs: 10 * 60_000 });
-  expect(await w.read()).toEqual({
-    ...NEEDED,
-    runner: { state: "offline", id: "old", name: "old-host" },
-  });
-  await seed(w.db, (q) =>
-    q.orm
-      .update(q.t.runner)
-      .set({ status: "paused", lastSeenAt: NOW })
-      .where(eq(q.t.runner.id, "old")),
-  );
-  expect(await w.read()).toEqual({
-    ...NEEDED,
-    runner: { state: "paused", id: "old", name: "old-host" },
-  });
-});
-
-test("a ready runner reports account health without local sign-ins, preferring the most connected", async () => {
-  const w = await workspace();
-  await runner(w.db, "a", {
+  expect((await w.read()).agents).toEqual(WAITING);
+  await runner(w.db, "own", {
     agents: { claude: { ready: 1 }, codex: { ready: 0, authExpired: 1 } },
   });
-  expect(await w.read()).toEqual({
-    runner: { state: "ready", id: "a", name: "a-host" },
-    agents: { claude: "connected", codex: "expired" },
-    memberVm: false,
+  expect((await w.read()).agents).toEqual({ claude: "connected", codex: "expired" });
+});
+
+test("a signed-in account counts before any runner uses it, and an account without a sign-in does not", async () => {
+  const w = await workspace();
+  const { id } = await createAgentAccount(w.db, {
+    workspaceId: "ws",
+    ownerUserId: "me",
+    agent: "claude",
+    label: "Claude",
+    now: NOW,
   });
-  await runner(w.db, "b", { agents: { claude: { ready: 1 }, codex: { ready: 1 } } });
-  expect(await w.read()).toEqual({
-    runner: { state: "ready", id: "b", name: "b-host" },
-    agents: { claude: "connected", codex: "connected" },
-    memberVm: false,
-  });
+  expect((await w.read()).agents).toEqual(WAITING);
+  await seedCredential(w.db, id, "claude", NOW);
+  expect((await w.read()).agents).toEqual({ claude: "connected", codex: "waiting" });
+});
+
+test("a member VM is still reported while its owner has one", async () => {
+  const w = await workspace();
+  await vm(w.db, "enroll");
+  expect(await w.read()).toEqual({ ...NEEDED, memberVm: true });
 });
 
 const base: OnboardingPageInput = {
