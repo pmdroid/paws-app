@@ -50,7 +50,7 @@ test("Closeout gets the reviewer's own error, so it can still retry and name the
   ).toBe(fault);
 });
 
-test("a stage can't pass over a finding, skip the reviewer or run it twice", async () => {
+test("a stage can't drop or change a finding, skip the reviewer or run it twice", async () => {
   const reviewer = { review: async () => reviewed([finding("P1")]) };
   const pass = { kind: "pass", evidence: [] } as const;
   const run = (body: typeof reviewStage.run) => runReviewStage(request, reviewer, { run: body });
@@ -60,7 +60,7 @@ test("a stage can't pass over a finding, skip the reviewer or run it twice", asy
       await context.runReviewer();
       return pass;
     }),
-  ).rejects.toThrow("returned pass for a finished review");
+  ).rejects.toThrow("changed the reviewer's findings");
   expect(
     run(async (_, context) => {
       await context.runReviewer();
@@ -68,6 +68,25 @@ test("a stage can't pass over a finding, skip the reviewer or run it twice", asy
       return pass;
     }),
   ).rejects.toThrow("already ran its reviewer");
+  expect(
+    run(async (_, context) => {
+      await Promise.all([context.runReviewer(), context.runReviewer()]);
+      return pass;
+    }),
+  ).rejects.toThrow("already ran its reviewer");
+  for (const findings of [[], [finding("P3")]])
+    expect(
+      run(async (_, context) => {
+        await context.runReviewer();
+        return { kind: "send_back", findings, evidence: [] };
+      }),
+    ).rejects.toThrow("changed the reviewer's findings");
+  expect(
+    run(async (_, context) => {
+      await context.runReviewer();
+      return { kind: "fail", code: "no" };
+    }),
+  ).rejects.toThrow("returned fail for a finished review");
 });
 
 test("only the built-in review stage gets the reviewer, and it declares its independence", async () => {

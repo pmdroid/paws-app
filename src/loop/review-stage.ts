@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import type { CodexReviewer, ReviewRequest, ReviewResult } from "../closeout";
 import { createPluginRegistry, reviewStage, type StageNeed, type StagePlugin } from "../plugins";
 import { withStageContext } from "./stage-context";
@@ -16,13 +17,15 @@ export async function runReviewStage(
   stage: Pick<typeof reviewStage, "run"> = reviewStage,
 ): Promise<ReviewResult> {
   let review: ReviewResult | undefined;
+  let started = false;
   const verdict = await withStageContext<"runReviewer">(
     definition,
     /* Why: The reviewer stops its own turn when the operation is aborted, and Closeout reads its error. A signal here would replace that error. */
     { signal: new AbortController().signal },
     {
       async runReviewer() {
-        if (review) throw new Error("The review stage already ran its reviewer");
+        if (started) throw new Error("The review stage already ran its reviewer");
+        started = true;
         review = await reviewer.review(request);
         return { findings: structuredClone(review.findings) };
       },
@@ -30,7 +33,10 @@ export async function runReviewStage(
     (context) => stage.run({ base: request.base, head: request.head }, context),
   );
   if (!review) throw new Error("The review stage returned without a review");
-  if (verdict.kind === "send_back") return { ...review, findings: [...verdict.findings] };
-  if (verdict.kind === "pass" && review.findings.length === 0) return review;
-  throw new Error(`The review stage returned ${verdict.kind} for a finished review`);
+  const returned =
+    verdict.kind === "send_back" ? verdict.findings : verdict.kind === "pass" ? [] : undefined;
+  if (!returned) throw new Error(`The review stage returned ${verdict.kind} for a finished review`);
+  if (!isDeepStrictEqual(returned, review.findings))
+    throw new Error("The review stage changed the reviewer's findings");
+  return review;
 }
