@@ -60,6 +60,30 @@ export function* workspaceForOrganizationSteps(q: Q, organizationId: string) {
   return yield* findWorkspaceSteps(q, "linearOrganizationId", organizationId);
 }
 
+export function* linearTrackerWorkspaceSteps(q: Q, organizationId: string) {
+  const t = q.t.issueSourceInstall;
+  return (
+    (yield* q.one(
+      q.orm
+        .select({ id: t.workspaceId })
+        .from(t)
+        .where(
+          and(eq(t.source, "linear"), eq(t.accountId, organizationId), eq(t.state, "connected")),
+        ),
+    )) ?? null
+  );
+}
+
+export function* lockLinearOrganizationSteps(q: Q, organizationId: string) {
+  yield* q.exec(
+    q.orm
+      .select({
+        lock: sql`pg_advisory_xact_lock(hashtextextended(${"linear-org:" + organizationId},0))`,
+      })
+      .from(sql`(SELECT 1) AS lock_scope`),
+  );
+}
+
 export function* standaloneWorkspaceSteps(q: Q) {
   const { workspace } = q.t;
   const row = yield* q.one(
@@ -331,6 +355,11 @@ export function* consumeWorkspaceBootstrapSteps(q: Q, input: WorkspaceBootstrapC
       .returning({ tokenHash: bootstrap.tokenHash }),
   );
   if (claimed.length !== 1) throw new Error("Workspace bootstrap is invalid or expired.");
+  if (input.organizationId !== null) {
+    yield* lockLinearOrganizationSteps(q, input.organizationId);
+    if (yield* linearTrackerWorkspaceSteps(q, input.organizationId))
+      throw new Error("This Linear organization is already connected to a workspace.");
+  }
   const existing =
     input.organizationId === null
       ? yield* standaloneWorkspaceSteps(q)

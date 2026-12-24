@@ -2299,8 +2299,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     deployed,
     issueProviders: options?.issueProviders,
     issueSources: options?.issueSources,
+    githubSignIn,
     linearPlugin: options?.linearPlugin,
-    linearWebhooks: linearWebhookDeps !== undefined,
+    linearWebhooks: githubSignIn || linearWebhookDeps !== undefined,
     linearClient,
   });
   linearSourcePlugin = linearSource;
