@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { providerCliPath } from "../acp";
-import { createCodexProvider } from "../agent-auth";
+import { createCodexProvider } from "../plugins";
 import { onTmpfs } from "../runner-execution";
 import {
   RUNNER_CREDENTIAL_REFRESH_PROVIDER_MS,

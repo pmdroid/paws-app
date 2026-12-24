@@ -7,6 +7,7 @@ import { RunnerWorkFencedError } from "./failure";
 import { blockingIssuesSteps } from "../intake";
 import {
   readAgentAuthSteps,
+  agentAccountSignInMethodSteps,
   activeAccountRunnerWorkSteps,
   setAgentCredentialRefreshLeaseSteps,
   extendStalledRunnerWorkSteps,
@@ -865,7 +866,13 @@ export function createRunnerWork(options: {
           let sealed: string;
           try {
             const blob = central
-              ? JSON.stringify(runnerAccessFiles(stored.agent, stored.blob))
+              ? JSON.stringify(
+                  runnerAccessFiles(
+                    stored.agent,
+                    stored.blob,
+                    yield* agentAccountSignInMethodSteps(q, named.account.accountId),
+                  ),
+                )
               : stored.blob;
             if (
               !supportsRefresh &&
@@ -908,7 +915,13 @@ export function createRunnerWork(options: {
           version: stored.version,
           sealed: sealForRunner(
             pem,
-            JSON.stringify(runnerAccessFiles(stored.agent, stored.blob)),
+            JSON.stringify(
+              runnerAccessFiles(
+                stored.agent,
+                stored.blob,
+                yield* agentAccountSignInMethodSteps(q, accountId),
+              ),
+            ),
             agentCredentialContext("current", accountId, stored.version),
           ),
         };

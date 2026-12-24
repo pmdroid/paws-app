@@ -1,13 +1,7 @@
+import { agentRegistry } from "./devices";
 import type { RunnerCodingAgent, RunnerAgentSignIn } from "../runner-protocol";
 import { AGENT_PACKAGES } from "../agent-catalog";
-import {
-  agentSignIn,
-  createAgentProviderRegistry,
-  createClaudeProvider,
-  createCodexProvider,
-  createOpencodeProvider,
-  type AgentProvider,
-} from "../plugins";
+import { agentSignIn, builtinAgentProviders, type AgentProvider } from "../plugins";
 
 type Request = (url: string, init?: RequestInit) => Promise<Response>;
 export function accountProvider(
@@ -16,19 +10,10 @@ export function accountProvider(
   check?: (token: string) => Promise<boolean>,
   request?: Request,
 ) {
-  return createAgentProviderRegistry({
-    integrations: AGENT_PACKAGES,
-    pluginSystem: false,
-    allowed: new Set(),
-    builtins: [
-      createClaudeProvider(now, check, request),
-      createCodexProvider(undefined, now, request),
-      createOpencodeProvider(undefined, now, request),
-    ],
-  }).resolve(agent);
+  return agentRegistry(builtinAgentProviders(now, check, request)).resolve(agent);
 }
 export async function checkApiKey(agent: RunnerCodingAgent, key: string, request?: Request) {
-  if (!Object.hasOwn(AGENT_PACKAGES, agent) || agent === "grok") return false;
+  if (!Object.hasOwn(AGENT_PACKAGES, agent)) return false;
   const method = agentSignIn(accountProvider(agent, Date.now, undefined, request), "api_key");
   return method.kind === "api-key" && method.check(key);
 }

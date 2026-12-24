@@ -10,6 +10,7 @@ import {
   type JsonValue,
   type PluginDefinition,
 } from "./api";
+import { createClaudeProvider } from "./builtins/claude";
 import { createCodexProvider } from "./builtins/codex";
 import { createOpencodeProvider } from "./builtins/opencode";
 import { createJiraIssueSource } from "./builtins/jira";
@@ -203,9 +204,18 @@ export function createAgentProviderRegistry(options: {
   };
 }
 
-export { createCodexProvider, createOpencodeProvider };
-export { createClaudeProvider, checkClaudeToken } from "./builtins/claude";
+export { createClaudeProvider, createCodexProvider, createOpencodeProvider };
+export { checkClaudeToken } from "./builtins/claude";
 
-export function builtinDeviceProviders(): AgentProvider[] {
-  return [createCodexProvider(), createOpencodeProvider()];
+export { createGoogleAiPlanProvider } from "./builtins/opencode/google-ai-plan";
+export function builtinAgentProviders(
+  now = Date.now,
+  check?: (token: string) => Promise<boolean>,
+  request?: (url: string, init?: RequestInit) => Promise<Response>,
+): AgentProvider[] {
+  return [
+    createClaudeProvider(now, check, request),
+    createCodexProvider(undefined, now, request),
+    createOpencodeProvider(undefined, now, request),
+  ];
 }

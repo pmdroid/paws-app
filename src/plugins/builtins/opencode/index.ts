@@ -4,9 +4,11 @@ import {
   type AgentApiKeySignIn,
   type AgentProvider,
   type AgentDeviceSignIn,
+  type AgentBrowserSignIn,
   type AgentCredential,
 } from "../../api";
 import { z } from "zod";
+import { googlePlan, createGoogleAiPlanProvider } from "./google-ai-plan";
 
 const metadata = z.object({
   server: z.string(),
@@ -39,7 +41,10 @@ export function createOpencodeProvider(
   server = "https://opencode.ai/console",
   now = Date.now,
   request?: (url: string, init?: RequestInit) => Promise<Response>,
-): AgentProvider & { signIns: readonly [AgentDeviceSignIn, AgentApiKeySignIn] } {
+  google = createGoogleAiPlanProvider({}, now),
+): AgentProvider & {
+  signIns: readonly [AgentDeviceSignIn, AgentBrowserSignIn, AgentApiKeySignIn];
+} {
   async function post(path: string, body: Record<string, string | boolean>) {
     return fetch(`${server}/${path}`, {
       method: "POST",
@@ -188,6 +193,7 @@ export function createOpencodeProvider(
     restoresSessions: false,
     signIns: [
       signIn,
+      googlePlan(google),
       defineApiKeySignIn(
         "OpenRouter",
         "https://openrouter.ai/api/v1/key",

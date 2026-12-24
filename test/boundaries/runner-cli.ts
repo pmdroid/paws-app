@@ -1,5 +1,5 @@
 export default [
-  "agent-auth",
+  "plugins",
   "acp",
   "runner-protocol",
   "runner-failure",

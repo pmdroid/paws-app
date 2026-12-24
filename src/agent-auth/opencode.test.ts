@@ -13,7 +13,8 @@ import {
 } from "../db";
 import { readAgentCredentialSteps } from "../credentials";
 import { accessCredentialExpiry } from "../runner-protocol";
-import { runnerAccessFiles, createAgentAuth, createOpencodeProvider } from "./index";
+import { runnerAccessFiles, createAgentAuth } from "./index";
+import { createOpencodeProvider } from "../plugins";
 import { fakeOpencodeConsole } from "./fake";
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => {

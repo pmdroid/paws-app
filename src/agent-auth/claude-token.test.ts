@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { checkClaudeToken } from "./index";
+import { checkClaudeToken } from "../plugins";
 
 const answering = (status: number) => async () => new Response("{}", { status });
 

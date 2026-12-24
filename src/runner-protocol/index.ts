@@ -247,7 +247,7 @@ export {
   RUNNER_AGENT_CREDENTIAL_FILES,
   GOOGLE_AI_PLAN_CREDENTIAL_FILE,
   RunnerAgentCredentialSchema,
-  accessCredentialFiles,
+  retiredAgentAccess,
   accessCredentialExpiry,
   RunnerAgentCredentialFilesSchema,
   ClaudeOAuthTokenSchema,
