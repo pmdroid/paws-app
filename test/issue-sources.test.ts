@@ -1,9 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { mapIssueSourceIdSteps, spendIssueSourceBudgetSteps, type Db, type Q } from "../src/db";
-import { createIssueIntake, type IssueIntake, type IssueStartRequest } from "../src/issue-intake";
+import { type IssueIntake, type IssueStartRequest } from "../src/issue-intake";
 import {
-  createIssueSources,
   handleIssueSourceRequest,
   ISSUE_SOURCES_PATH,
   type IssueSources,
@@ -18,6 +17,7 @@ import {
 } from "../src/plugins";
 import { tempStore } from "./pglite";
 import { seed } from "./pglite-fixtures";
+import { wireSourceHost } from "./wire-sources";
 
 const START = 1_700_000_000_000;
 const NAME = "fake-source";
@@ -83,30 +83,20 @@ async function seedWorkspace(id = "workspace") {
 }
 
 /** One Paws process: an intake and a source host over the shared database. */
-function boot(sources: readonly IssueSource[]) {
+async function boot(sources: readonly IssueSource[]) {
   const starts: IssueStartRequest[] = [];
-  const intake = createIssueIntake({
-    db: store.db,
-    providers: [],
-    // Installs bring their own rule; nothing else may act.
-    authorize: async () => null,
+  const { intake, host } = await wireSourceHost(store.db, {
+    issueSources: sources,
     handlers: {
       async start(request) {
         starts.push(request);
         return { kind: "started" };
       },
     },
+    secrets,
     now,
   });
   intakes.push(intake);
-  const host = createIssueSources({
-    db: store.db,
-    sources,
-    intake,
-    secrets,
-    publicUrl: "https://paws.example.test/",
-    now,
-  });
   return { intake, host, starts };
 }
 
@@ -198,7 +188,7 @@ function probeSource(name: string): { source: IssueSource; contexts: IssueSource
 describe("connecting a source", () => {
   test("a workspace sees every source, disconnected, with what its settings still need", async () => {
     await seedWorkspace();
-    const { host } = boot([createFakeIssueSource({ now })]);
+    const { host } = await boot([createFakeIssueSource({ now })]);
     const [listing] = await host.list("workspace");
     expect(listing).toMatchObject({
       source: NAME,
@@ -221,7 +211,7 @@ describe("connecting a source", () => {
 
   test("settings are checked against the schema, and a write-only one is kept and never listed", async () => {
     await seedWorkspace();
-    const { host } = boot([createFakeIssueSource({ now })]);
+    const { host } = await boot([createFakeIssueSource({ now })]);
     expect(await host.saveSettings("workspace", NAME, { site: "" })).toMatchObject({
       ok: false,
       reason: "invalid_settings",
@@ -256,7 +246,7 @@ describe("connecting a source", () => {
   test("a sign-in at the source connects once, with the state it was given", async () => {
     await seedWorkspace();
     const source = createFakeIssueSource({ now });
-    const { host, intake } = boot([source]);
+    const { host, intake } = await boot([source]);
     await host.saveSettings("workspace", NAME, { site: "acme" });
     source.grants.set("good", {
       account: { id: "acct-1", name: "Acme" },
@@ -327,7 +317,7 @@ describe("connecting a source", () => {
   test("a connect state expires", async () => {
     await seedWorkspace();
     const source = createFakeIssueSource({ now });
-    const { host } = boot([source]);
+    const { host } = await boot([source]);
     await host.saveSettings("workspace", NAME, { site: "acme" });
     source.grants.set("good", { account: { id: "a", name: null }, webhookSecret: "s" });
     const started = await host.connect("workspace", NAME, {
@@ -350,7 +340,7 @@ describe("connecting a source", () => {
   test("a sign-in the source refuses leaves the install disconnected and empty", async () => {
     await seedWorkspace();
     const source = createFakeIssueSource({ now });
-    const { host, intake } = boot([source]);
+    const { host, intake } = await boot([source]);
     await host.saveSettings("workspace", NAME, { site: "acme" });
     const started = await host.connect("workspace", NAME, {
       userId: "admin-workspace",
@@ -376,7 +366,7 @@ describe("connecting a source", () => {
     await seedWorkspace();
     const source = createFakeIssueSource({ now });
     source.direct = { account: { id: "acct-direct", name: null }, webhookSecret: "s3cret" };
-    const { host, intake } = boot([source]);
+    const { host, intake } = await boot([source]);
     await host.saveSettings("workspace", NAME, { site: "acme" });
     expect(await host.connect("workspace", NAME, { userId: null, callbackUrl: CALLBACK })).toEqual({
       ok: true,
@@ -394,7 +384,7 @@ describe("connecting a source", () => {
     await seedWorkspace("workspace");
     await seedWorkspace("second");
     const source = createFakeIssueSource({ now });
-    const { host, intake } = boot([source]);
+    const { host, intake } = await boot([source]);
     await connect(host, source, "workspace");
     await connect(host, source, "second");
     const first = (await installRow("workspace"))!;
@@ -417,7 +407,7 @@ describe("connecting a source", () => {
     await seedWorkspace();
     const source = createFakeIssueSource({ now });
     const other = probeSource("other-source");
-    const { host, intake } = boot([source, other.source]);
+    const { host, intake } = await boot([source, other.source]);
     await connect(host, source);
     expect(
       await host.connect("workspace", "other-source", { userId: null, callbackUrl: CALLBACK }),
@@ -434,7 +424,7 @@ describe("a connected source", () => {
   test("its webhook address answers only while it is connected, and the plugin checks the signature", async () => {
     await seedWorkspace();
     const source = createFakeIssueSource({ now });
-    const { host, intake } = boot([source]);
+    const { host, intake } = await boot([source]);
     const remote = source.remote("fake-source");
     remote.secret = "secret-workspace";
     remote.addIssue({ externalId: "iss-1", key: "FAKE-1", title: "Do it" });
@@ -466,7 +456,7 @@ describe("a connected source", () => {
     await store.db.transaction(memberSteps("workspace", "dev-1", "Dev@Example.test"));
     await store.db.transaction(memberSteps("second", "outsider-1", "outsider@example.test"));
     const source = createFakeIssueSource({ now });
-    const { host, intake, starts } = boot([source]);
+    const { host, intake, starts } = await boot([source]);
     await connect(host, source);
     const remote = source.remote("fake-source");
     remote.addIssue({ externalId: "iss-1", key: "FAKE-1", title: "Do it" });
@@ -524,7 +514,7 @@ describe("a connected source", () => {
   test("health rows exist only while it is connected", async () => {
     await seedWorkspace();
     const source = createFakeIssueSource({ now });
-    const { host } = boot([source]);
+    const { host } = await boot([source]);
     expect(await host.health()).toEqual([]);
     await host.saveSettings("workspace", NAME, { site: "acme" });
     expect(await host.health()).toEqual([]);
@@ -561,7 +551,7 @@ describe("a connected source", () => {
   test("the catch-up position and the signing secret survive a restart", async () => {
     await seedWorkspace();
     const source = createFakeIssueSource({ now });
-    const first = boot([source]);
+    const first = await boot([source]);
     await connect(first.host, source);
     const remote = source.remote("fake-source");
     remote.addIssue({ externalId: "iss-1", key: "FAKE-1", title: "Do it" });
@@ -573,7 +563,7 @@ describe("a connected source", () => {
 
     // A new process: nothing the plugin held in memory is left, only the source's own side.
     const again = createFakeIssueSource({ remotes: source.remotes, now });
-    const second = boot([again]);
+    const second = await boot([again]);
     expect(second.intake.instances()).toEqual([]);
     await second.host.start();
     expect(second.intake.instances()).toEqual(["fake-source"]);
@@ -598,20 +588,26 @@ describe("a connected source", () => {
   test("an install whose plugin is gone is skipped at startup", async () => {
     await seedWorkspace();
     const source = createFakeIssueSource({ now });
-    const first = boot([source]);
+    const first = await boot([source]);
     await connect(first.host, source);
     await first.host.stop();
-    const second = boot([]);
+    const other = {
+      ...createFakeIssueSource({ now }),
+      definition: { ...source.definition, name: "other-source" },
+    };
+    const second = await boot([other]);
     await second.host.start();
     expect(second.intake.instances()).toEqual([]);
-    expect(await second.host.list("workspace")).toEqual([]);
+    expect((await second.host.list("workspace")).map((entry) => entry.source)).toEqual([
+      "other-source",
+    ]);
   });
 
   test("disconnecting tells the source, empties what the install stored and keeps the settings", async () => {
     await seedWorkspace();
     await store.db.transaction(memberSteps("workspace", "dev-1", "dev@example.test"));
     const source = createFakeIssueSource({ now });
-    const { host, intake } = boot([source]);
+    const { host, intake } = await boot([source]);
     await connect(host, source);
     const remote = source.remote("fake-source");
     remote.addIssue({ externalId: "iss-1", key: "FAKE-1", title: "Do it" });
@@ -673,7 +669,7 @@ describe("a connected source", () => {
     source.disconnect = async () => {
       throw new Error("The source is down.");
     };
-    const { host } = boot([source]);
+    const { host } = await boot([source]);
     await connect(host, source);
     expect(await host.disconnect("workspace", NAME)).toEqual({ ok: true });
     expect((await installRow())?.state).toBe("disconnected");
@@ -683,7 +679,7 @@ describe("a connected source", () => {
 describe("an install's storage area", () => {
   async function connected(name = "probe-source", workspaceId = "workspace") {
     const probe = probeSource(name);
-    const { host } = boot([probe.source]);
+    const { host } = await boot([probe.source]);
     expect(await host.connect(workspaceId, name, { userId: null, callbackUrl: CALLBACK })).toEqual({
       ok: true,
       kind: "connected",
@@ -777,7 +773,7 @@ describe("an install's storage area", () => {
     await seedWorkspace("workspace");
     await seedWorkspace("second");
     const probe = probeSource("probe-source");
-    const { host } = boot([probe.source]);
+    const { host } = await boot([probe.source]);
     await host.connect("workspace", "probe-source", { userId: null, callbackUrl: CALLBACK });
     const first = probe.contexts.at(-1)!;
     await host.connect("second", "probe-source", { userId: null, callbackUrl: CALLBACK });
@@ -856,7 +852,7 @@ describe("the source plugin routes", () => {
     await seedWorkspace();
     const source = createFakeIssueSource({ now });
     source.grants.set("good", { account: { id: "acct-1", name: "Acme" }, webhookSecret: "s" });
-    const { host } = boot([source]);
+    const { host } = await boot([source]);
     const { call, audit } = routes(host);
 
     expect(await call("GET", "/api/settings/other")).toBeNull();
@@ -920,7 +916,7 @@ describe("the source plugin routes", () => {
     await seedWorkspace();
     const source = createFakeIssueSource({ now });
     source.direct = { account: { id: "acct-1", name: null }, webhookSecret: "s" };
-    const { host } = boot([source]);
+    const { host } = await boot([source]);
     const { call } = routes(host, null);
     await call("PUT", `${ISSUE_SOURCES_PATH}/${NAME}/settings`, { config: { site: "acme" } });
     const connected = await call("POST", `${ISSUE_SOURCES_PATH}/${NAME}/connect`);

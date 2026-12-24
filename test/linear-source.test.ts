@@ -1,7 +1,6 @@
+import type { IssueIntake } from "../src/issue-intake";
 import { createHmac } from "node:crypto";
 import { describe, expect, test } from "bun:test";
-import { createIssueIntake } from "../src/issue-intake";
-import { createIssueSources } from "../src/issue-sources";
 import {
   createLinearSource,
   isLinearSource,
@@ -16,6 +15,7 @@ import {
   type JsonValue,
 } from "../src/plugins";
 import { tempStore } from "./pglite";
+import { wireSourceHost } from "./wire-sources";
 import { seed } from "./pglite-fixtures";
 
 const NOW = Date.parse("2026-12-21T12:00:00.000Z");
@@ -576,13 +576,7 @@ describe("Linear source in the source host", () => {
   test("an existing workspace upgrades with no reconnect, and its rows reach Doctor", async () => {
     const store = await tempStore();
     const linear = fakeLinear();
-    const intake = createIssueIntake({
-      db: store.db,
-      providers: [],
-      authorize: async () => null,
-      handlers: { start: async () => ({ kind: "started" }) },
-      now: () => NOW,
-    });
+    let intake: IssueIntake | undefined;
     try {
       await seed(store.db, (q) =>
         q.orm
@@ -601,17 +595,16 @@ describe("Linear source in the source host", () => {
           clientId: "client-1",
         }),
       });
-      const host = createIssueSources({
-        db: store.db,
-        sources: [source],
-        intake,
+      const wired = await wireSourceHost(store.db, {
+        issueSources: [source],
         secrets: {
           seal: (_name: string, value: string) => `sealed:${value}`,
           open: (_name: string, text: string) => text.slice("sealed:".length),
         },
-        publicUrl: "https://paws.example.test/",
         now: () => NOW,
       });
+      intake = wired.intake;
+      const { host } = wired;
       expect((await host.saveSettings("workspace", "linear", { ...CONFIG, team: "" })).ok).toBe(
         true,
       );
@@ -636,7 +629,7 @@ describe("Linear source in the source host", () => {
       expect(linearRow.fix).toContain("connect it again");
       await host.stop();
     } finally {
-      await intake.stop();
+      await intake?.stop();
       await store.close();
     }
   });

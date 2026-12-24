@@ -9,7 +9,6 @@ import {
 } from "../src/db";
 import {
   authorizeWorkspaceMemberByEmail,
-  createIssueIntake,
   issueWebhookInstance,
   MAX_EVENT_ATTEMPTS,
   type IssueIntake,
@@ -19,6 +18,7 @@ import {
 } from "../src/issue-intake";
 import {
   createFakeIssueProvider,
+  createFakeIssueSource,
   fakeIssueProviderDefinition,
   type FakeIssueProvider,
   type IssueProviderInstance,
@@ -27,6 +27,7 @@ import { startServer } from "../src/server";
 import { tempStore } from "./pglite";
 import { seed } from "./pglite-fixtures";
 import { waitFor } from "./wait-for";
+import { wireSources } from "./wire-sources";
 
 const START = 1_700_000_000_000;
 
@@ -65,7 +66,7 @@ function instanceOf(entry: FakeIssueProvider, pollIntervalMs?: number): IssuePro
   };
 }
 
-function makeIntake(
+async function makeIntake(
   options: {
     start?: (request: IssueStartRequest) => Promise<IssueStartOutcome>;
     owner?: string;
@@ -97,13 +98,12 @@ function makeIntake(
       });
     },
   };
-  const intake = createIssueIntake({
-    db: store.db,
-    providers: options.providers ?? [instanceOf(provider)],
+  const { intake } = await wireSources(store.db, {
+    issueProviders: options.providers ?? [instanceOf(provider)],
+    issueSources: [createFakeIssueSource({ now })],
     handlers,
-    authorize: authorizeWorkspaceMemberByEmail(store.db),
     now,
-    ...(options.owner ? { owner: options.owner } : {}),
+    owner: options.owner,
   });
   intakes.push(intake);
   return { intake, calls };
@@ -169,7 +169,7 @@ describe("issue intake webhooks", () => {
     await seedWorkspace();
     provider.addIssue({ externalId: "iss-1", key: "FAKE-1", title: "Do it", description: "Body" });
     provider.blockers.set("iss-1", ["iss-0"]);
-    const { intake, calls } = makeIntake();
+    const { intake, calls } = await makeIntake();
     const event = provider.record({
       externalId: "iss-1",
       event: "start_requested",
@@ -215,14 +215,14 @@ describe("issue intake webhooks", () => {
   });
 
   test("an unknown instance gets 404", async () => {
-    const { intake } = makeIntake();
+    const { intake } = await makeIntake();
     const response = await intake.handleWebhook("other", provider.deliver([]).request);
     expect(response.status).toBe(404);
   });
 
   test("a disconnected provider gets 503 and nothing is stored", async () => {
     provider.connected = { connected: false, reason: "token revoked" };
-    const { intake } = makeIntake();
+    const { intake } = await makeIntake();
     const event = provider.record({ externalId: "iss-1", event: "issue_changed" });
     const response = await intake.handleWebhook("fake", provider.deliver([event]).request);
     expect(response.status).toBe(503);
@@ -235,7 +235,7 @@ describe("issue intake webhooks", () => {
   });
 
   test("a bad signature gets 401 and nothing is stored", async () => {
-    const { intake, calls } = makeIntake();
+    const { intake, calls } = await makeIntake();
     const event = provider.record({ externalId: "iss-1", event: "issue_changed" });
     const { raw } = provider.deliver([event]);
     const response = await intake.handleWebhook(
@@ -254,7 +254,7 @@ describe("issue intake webhooks", () => {
   });
 
   test("a missing signature gets 401 and an unparsable body gets 400", async () => {
-    const { intake } = makeIntake();
+    const { intake } = await makeIntake();
     const unsigned = await intake.handleWebhook(
       "fake",
       new Request("http://paws.test/webhooks/issues/fake", { method: "POST", body: "{}" }),
@@ -277,7 +277,7 @@ describe("issue intake webhooks", () => {
   });
 
   test("a stale delivery gets 401 and nothing is stored", async () => {
-    const { intake } = makeIntake();
+    const { intake } = await makeIntake();
     const event = provider.record({ externalId: "iss-1", event: "issue_changed" });
     const response = await intake.handleWebhook(
       "fake",
@@ -290,7 +290,7 @@ describe("issue intake webhooks", () => {
 
   test("a provider that throws while verifying gets 500 and nothing is stored", async () => {
     provider.failures.set("webhook", [new Error("boom")]);
-    const { intake } = makeIntake();
+    const { intake } = await makeIntake();
     const event = provider.record({ externalId: "iss-1", event: "issue_changed" });
     const response = await intake.handleWebhook("fake", provider.deliver([event]).request);
     expect(response.status).toBe(500);
@@ -298,7 +298,7 @@ describe("issue intake webhooks", () => {
   });
 
   test("malformed events in a signed delivery are dropped", async () => {
-    const { intake, calls } = makeIntake();
+    const { intake, calls } = await makeIntake();
     const good = provider.record({ externalId: "iss-1", event: "issue_changed" });
     const bad = { ...good, eventId: "evt-bad", externalId: "" };
     const response = await intake.handleWebhook("fake", provider.deliver([good, bad]).request);
@@ -313,7 +313,7 @@ describe("issue intake de-duplication and order", () => {
   test("a redelivery and the same event arriving by poll are handled once", async () => {
     await seedWorkspace();
     provider.addIssue({ externalId: "iss-1", key: "FAKE-1", title: "Do it" });
-    const { intake, calls } = makeIntake();
+    const { intake, calls } = await makeIntake();
     const event = provider.record({
       externalId: "iss-1",
       event: "start_requested",
@@ -345,7 +345,7 @@ describe("issue intake de-duplication and order", () => {
   test("a poll stores what webhooks missed and moves its cursor past it", async () => {
     await seedWorkspace();
     provider.addIssue({ externalId: "iss-1", key: "FAKE-1", title: "Do it" });
-    const { intake, calls } = makeIntake();
+    const { intake, calls } = await makeIntake();
     provider.record({ externalId: "iss-1", event: "start_requested", actorId: "actor-1" });
     expect(await intake.pollOnce("fake")).toBe(1);
     await intake.drain();
@@ -361,7 +361,7 @@ describe("issue intake de-duplication and order", () => {
   });
 
   test("a poll of a disconnected provider stores nothing", async () => {
-    const { intake } = makeIntake();
+    const { intake } = await makeIntake();
     provider.record({ externalId: "iss-1", event: "issue_changed" });
     provider.connected = { connected: false, reason: "off" };
     expect(await intake.pollOnce("fake")).toBe(0);
@@ -372,7 +372,7 @@ describe("issue intake de-duplication and order", () => {
   test("two events of one issue stored together are handled oldest first", async () => {
     await seedWorkspace();
     provider.addIssue({ externalId: "iss-1", key: "FAKE-1", title: "Do it" });
-    const { intake, calls } = makeIntake();
+    const { intake, calls } = await makeIntake();
     // The newer event is recorded first, so it has the lower event id, and the delivery lists it
     // first; the stored order alone would pick it.
     const newer = provider.record({
@@ -410,7 +410,7 @@ describe("issue intake de-duplication and order", () => {
     let active = 0;
     let most = 0;
     const handled: string[] = [];
-    const first = makeIntake({
+    const first = await makeIntake({
       owner: "worker-a",
       async start(request) {
         active += 1;
@@ -422,7 +422,7 @@ describe("issue intake de-duplication and order", () => {
         return { kind: "started" };
       },
     });
-    const second = makeIntake({
+    const second = await makeIntake({
       owner: "worker-b",
       async start(request) {
         handled.push(`b:${request.issue.externalId}`);
@@ -470,7 +470,7 @@ describe("issue intake de-duplication and order", () => {
   test("an event older than a handled close of the same issue is settled as stale", async () => {
     await seedWorkspace();
     provider.addIssue({ externalId: "iss-1", key: "FAKE-1", title: "Do it" });
-    const { intake, calls } = makeIntake();
+    const { intake, calls } = await makeIntake();
     const late = provider.record({
       externalId: "iss-1",
       event: "start_requested",
@@ -494,7 +494,7 @@ describe("issue intake de-duplication and order", () => {
   test("a later edit doesn't make an earlier start request stale", async () => {
     await seedWorkspace();
     provider.addIssue({ externalId: "iss-1", key: "FAKE-1", title: "Do it" });
-    const { intake, calls } = makeIntake();
+    const { intake, calls } = await makeIntake();
     const late = provider.record({
       externalId: "iss-1",
       event: "start_requested",
@@ -518,7 +518,7 @@ describe("issue intake de-duplication and order", () => {
   test("a failed status update after a start doesn't start the work again", async () => {
     await seedWorkspace();
     provider.addIssue({ externalId: "iss-1", key: "FAKE-1", title: "Do it" });
-    const { intake, calls } = makeIntake();
+    const { intake, calls } = await makeIntake();
     provider.failures.set("setStatus", [new Error("status down")]);
     const event = provider.record({
       externalId: "iss-1",
@@ -542,7 +542,7 @@ describe("issue intake authorisation", () => {
   test("a start with no actor is refused", async () => {
     await seedWorkspace();
     provider.addIssue({ externalId: "iss-1", key: "FAKE-1", title: "Do it" });
-    const { intake, calls } = makeIntake();
+    const { intake, calls } = await makeIntake();
     const event = provider.record({ externalId: "iss-1", event: "start_requested" });
     await intake.handleWebhook("fake", provider.deliver([event]).request);
     await intake.drain();
@@ -554,7 +554,7 @@ describe("issue intake authorisation", () => {
   test("a start by a person the source doesn't know is refused", async () => {
     await seedWorkspace();
     provider.addIssue({ externalId: "iss-1", key: "FAKE-1", title: "Do it" });
-    const { intake, calls } = makeIntake();
+    const { intake, calls } = await makeIntake();
     const event = provider.record({
       externalId: "iss-1",
       event: "start_requested",
@@ -583,7 +583,7 @@ describe("issue intake authorisation", () => {
     ids.forEach((id, index) =>
       provider.addIssue({ externalId: `iss-${index}`, key: `FAKE-${index}`, title: id }),
     );
-    const { intake, calls } = makeIntake();
+    const { intake, calls } = await makeIntake();
     const events = ids.map((id, index) =>
       provider.record({ externalId: `iss-${index}`, event: "start_requested", actorId: id }),
     );
@@ -609,7 +609,7 @@ describe("issue intake authorisation", () => {
 
   test("a start whose issue can't be read is refused", async () => {
     await seedWorkspace();
-    const { intake, calls } = makeIntake();
+    const { intake, calls } = await makeIntake();
     const event = provider.record({
       externalId: "missing",
       event: "start_requested",
@@ -624,7 +624,7 @@ describe("issue intake authorisation", () => {
   test("a start that arrives while the provider is disconnected is refused", async () => {
     await seedWorkspace();
     provider.addIssue({ externalId: "iss-1", key: "FAKE-1", title: "Do it" });
-    const { intake, calls } = makeIntake();
+    const { intake, calls } = await makeIntake();
     const event = provider.record({
       externalId: "iss-1",
       event: "start_requested",
@@ -640,7 +640,7 @@ describe("issue intake authorisation", () => {
   test("a start the handler refuses is settled as refused and the provider isn't touched", async () => {
     await seedWorkspace();
     provider.addIssue({ externalId: "iss-1", key: "FAKE-1", title: "Do it" });
-    const { intake, calls } = makeIntake({
+    const { intake, calls } = await makeIntake({
       start: async () => ({ kind: "refused", reason: "no repository" }),
     });
     const event = provider.record({
@@ -661,7 +661,7 @@ describe("issue intake outcomes", () => {
   test("a started outcome with a session posts the link and sets the status", async () => {
     await seedWorkspace();
     provider.addIssue({ externalId: "iss-1", key: "FAKE-1", title: "Do it" });
-    const { intake } = makeIntake({
+    const { intake } = await makeIntake({
       start: async () => ({
         kind: "started",
         session: { url: "https://paws.test/sessions/1", title: "Paws session" },
@@ -684,7 +684,7 @@ describe("issue intake outcomes", () => {
     await seedWorkspace();
     provider.addIssue({ externalId: "iss-1", key: "FAKE-1", title: "Do it" });
     let failing = true;
-    const { intake, calls } = makeIntake({
+    const { intake, calls } = await makeIntake({
       async start() {
         if (failing) throw new Error("not yet");
         return { kind: "started" };
@@ -721,7 +721,7 @@ describe("issue intake outcomes", () => {
     await seedWorkspace();
     provider.addIssue({ externalId: "iss-1", key: "FAKE-1", title: "Do it" });
     provider.failures.set("load", [new Error("source down")]);
-    const { intake, calls } = makeIntake();
+    const { intake, calls } = await makeIntake();
     const event = provider.record({
       externalId: "iss-1",
       event: "start_requested",
@@ -740,7 +740,7 @@ describe("issue intake outcomes", () => {
   test(`a handler that keeps throwing settles as failed after ${MAX_EVENT_ATTEMPTS} attempts`, async () => {
     await seedWorkspace();
     provider.addIssue({ externalId: "iss-1", key: "FAKE-1", title: "Do it" });
-    const { intake, calls } = makeIntake({
+    const { intake, calls } = await makeIntake({
       async start() {
         throw new Error("always");
       },
@@ -776,7 +776,7 @@ describe("issue intake outcomes", () => {
   test("issue_changed and issue_closed go to the changed and closed handlers", async () => {
     provider.addIssue({ externalId: "iss-1", key: "FAKE-1", title: "Do it" });
     provider.addIssue({ externalId: "iss-2", key: "FAKE-2", title: "Other" });
-    const { intake, calls } = makeIntake();
+    const { intake, calls } = await makeIntake();
     const changed = provider.record({
       externalId: "iss-1",
       event: "issue_changed",
@@ -808,35 +808,24 @@ describe("issue intake outcomes", () => {
 });
 
 describe("issue intake setup", () => {
-  test("instances must have valid, unique names and be issue providers", () => {
+  test("instances must have valid, unique names and be issue providers", async () => {
     const db = store.db;
-    const handlers = { start: async () => ({ kind: "started" }) as const };
-    const authorize = async () => null;
-    expect(() =>
-      createIssueIntake({
-        db,
-        handlers,
-        authorize,
-        providers: [instanceOf(createFakeIssueProvider({ instance: "Bad_Name" }))],
+    await expect(
+      wireSources(db, {
+        issueProviders: [instanceOf(createFakeIssueProvider({ instance: "Bad_Name" }))],
       }),
-    ).toThrow("invalid name");
-    expect(() =>
-      createIssueIntake({
-        db,
-        handlers,
-        authorize,
-        providers: [
+    ).rejects.toThrow("invalid name");
+    await expect(
+      wireSources(db, {
+        issueProviders: [
           instanceOf(provider),
           instanceOf(createFakeIssueProvider({ instance: "fake" })),
         ],
       }),
-    ).toThrow("Duplicate issue provider instance");
-    expect(() =>
-      createIssueIntake({
-        db,
-        handlers,
-        authorize,
-        providers: [
+    ).rejects.toThrow("Duplicate issue provider instance");
+    await expect(
+      wireSources(db, {
+        issueProviders: [
           {
             instance: "fake",
             definition: {
@@ -847,12 +836,12 @@ describe("issue intake setup", () => {
           },
         ],
       }),
-    ).toThrow("is not an issue provider");
-    const intake = createIssueIntake({
-      db,
-      handlers,
-      authorize,
-      providers: [instanceOf(provider), instanceOf(createFakeIssueProvider({ instance: "two" }))],
+    ).rejects.toThrow("is not an issue provider");
+    const { intake } = await wireSources(db, {
+      issueProviders: [
+        instanceOf(provider),
+        instanceOf(createFakeIssueProvider({ instance: "two" })),
+      ],
     });
     expect(intake.instances()).toEqual(["fake", "two"]);
     expect(intake.provider("fake")).toBe(provider);
@@ -869,7 +858,7 @@ describe("issue intake setup", () => {
   });
 
   test("start() polls each instance and hands what it finds to core", async () => {
-    const { intake, calls } = makeIntake({ providers: [instanceOf(provider, 60_000)] });
+    const { intake, calls } = await makeIntake({ providers: [instanceOf(provider, 60_000)] });
     provider.record({ externalId: "iss-1", event: "issue_changed" });
     intake.start();
     await waitFor(() => calls.changed.length === 1, { what: "the polled event to be handled" });
@@ -882,7 +871,7 @@ describe("issue intake route", () => {
   test("POST /webhooks/issues/<instance> reaches the intake even with other webhooks off", async () => {
     await seedWorkspace();
     provider.addIssue({ externalId: "iss-1", key: "FAKE-1", title: "Do it" });
-    const { intake, calls } = makeIntake();
+    const { intake, calls } = await makeIntake();
     const server = startServer({
       hostname: "127.0.0.1",
       port: 0,
@@ -946,7 +935,7 @@ describe("issue intake route", () => {
 describe("instances added while Paws runs", () => {
   test("a registered instance gets a webhook address, and its own rule and catch-up position", async () => {
     await seedWorkspace();
-    const { intake, calls } = makeIntake({ providers: [] });
+    const { intake, calls } = await makeIntake({ providers: [] });
     const added = createFakeIssueProvider({ instance: "added", now });
     added.addIssue({ externalId: "iss-1", key: "FAKE-1", title: "Do it" });
     added.users.set("actor-9", { id: "actor-9", name: "Nine", email: null });
@@ -995,7 +984,7 @@ describe("instances added while Paws runs", () => {
 
   test("an unregistered instance answers 404 and its stored events are refused", async () => {
     await seedWorkspace();
-    const { intake, calls } = makeIntake({ providers: [] });
+    const { intake, calls } = await makeIntake({ providers: [] });
     intake.register(instanceOf(provider));
     provider.addIssue({ externalId: "iss-1", key: "FAKE-1", title: "Do it" });
     const event = provider.record({
