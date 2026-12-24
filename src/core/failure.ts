@@ -315,7 +315,13 @@ export type RunnerSetupNeed =
       type?: "subscription" | "api_key";
     }
   | { reason: "agent-not-signed-in"; runnerId: string; runnerName: string; agent: string }
-  | { reason: "sign-in-expired"; agent: string; accountLabel: string };
+  | {
+      reason: "sign-in-expired";
+      agent: string;
+      accountLabel: string;
+      /** The workspace's own key failed, so an admin replaces it and not the requester. */
+      workspaceKey?: true;
+    };
 
 export class RunnerSetupRequired extends Error {
   override readonly name = "RunnerSetupRequired";

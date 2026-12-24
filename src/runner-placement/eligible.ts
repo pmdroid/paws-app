@@ -175,7 +175,13 @@ export function* runnerSetupNeedSteps(
   const usable = (runner: EligibleRunner) => policy.runnerRefusal(runner) === null;
   if (runners.some((runner) => usable(runner) && runner.reason === "auth-expired")) {
     const { expiredLabel } = yield* ownerAgentSignInSteps(q, payer, agent);
-    if (expiredLabel) return { reason: "sign-in-expired", agent, accountLabel: expiredLabel };
+    if (expiredLabel)
+      return {
+        reason: "sign-in-expired",
+        agent,
+        accountLabel: expiredLabel,
+        ...(payer.workspace ? { workspaceKey: true } : {}),
+      };
   }
   const signIn = runners.find(
     (runner) =>

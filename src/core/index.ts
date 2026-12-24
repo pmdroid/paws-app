@@ -243,6 +243,7 @@ export {
   RUNNER_OVERLOADED_REASON,
 } from "./out-of-memory";
 export {
+  apiKeyUsedUp,
   quotaSignal,
   USAGE_LIMIT_RETRY_MS,
   usageLimitCause,

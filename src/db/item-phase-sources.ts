@@ -5,8 +5,10 @@ import { type Q, type Steps } from "./db";
 import { type ItemHoldReason } from "./item-hold";
 import { itemPhaseObservationsSteps, type ItemPhaseObservation } from "./item-phase-observations";
 import { jsonField } from "./json-text";
+import { itemOwnerScopeRowSteps } from "./runner-eligibility";
 import { runnerLeaseCutoff } from "./runner-lease";
 import { type RunnerSetupHold } from "./runner-setup-hold";
+import { workspacePayerSteps } from "./work-payer";
 import { usagePausesSteps } from "./usage-pause";
 
 export type ItemPhaseItem = {
@@ -31,7 +33,13 @@ export type ItemPhaseSources = {
   live: Set<string>;
   setupHolds: Map<
     string,
-    { reason: RunnerSetupHold["reason"]; runnerName: string | null; since: number }
+    {
+      reason: RunnerSetupHold["reason"];
+      runnerName: string | null;
+      since: number;
+      /** The agent whose workspace key failed, which only an admin can fix. */
+      workspaceKeyAgent: string | null;
+    }
   >;
   holds: Map<string, ItemPhaseHold>;
   positions: Map<string, number>;
@@ -120,11 +128,21 @@ export function* itemPhaseSourcesSteps(
         reason: sql<RunnerSetupHold["reason"]>`${runnerSetupHold.reason}`,
         runnerName: runner.name,
         since: runnerSetupHold.since,
+        agent: runnerSetupHold.agent,
+        paidBy: i.paidBy,
       })
       .from(runnerSetupHold)
+      .innerJoin(i, eq(i.id, runnerSetupHold.itemId))
       .leftJoin(runner, eq(runner.id, runnerSetupHold.runnerId))
       .where(inArray(runnerSetupHold.itemId, ids)),
   );
+  const keyAgents = new Map<string, string | null>();
+  for (const { itemId, reason, agent, paidBy } of setupHolds) {
+    if (reason !== "sign-in-expired") continue;
+    const workspaceId = paidBy ? null : (yield* itemOwnerScopeRowSteps(q, itemId))?.workspaceId;
+    const payer = paidBy ?? (workspaceId ? yield* workspacePayerSteps(q, workspaceId) : "member");
+    if (payer === "workspace") keyAgents.set(itemId, agent);
+  }
   const holds = yield* q.all(
     q.orm
       .select({
@@ -149,7 +167,12 @@ export function* itemPhaseSourcesSteps(
   return {
     items,
     live: new Set([...jobs, ...leases].flatMap((row) => (row.itemId ? [row.itemId] : []))),
-    setupHolds: new Map(setupHolds.map(({ itemId, ...hold }) => [itemId, hold])),
+    setupHolds: new Map(
+      setupHolds.map(({ itemId, reason, runnerName, since }) => [
+        itemId,
+        { reason, runnerName, since, workspaceKeyAgent: keyAgents.get(itemId) ?? null },
+      ]),
+    ),
     holds: new Map(
       holds.map(({ itemId, ...hold }) => [
         itemId,
