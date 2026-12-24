@@ -48,7 +48,8 @@ async function send(body: BulkArchiveTarget & { archived: boolean }): Promise<Bu
 
 export function createBulkArchive(options: {
   selected: Set<string>;
-  reload: () => Promise<void>;
+  /** Reloads the list and resolves true only when fresh rows were painted. */
+  reload: () => Promise<boolean>;
   confirm?: (message: string) => boolean;
 }) {
   const ask = options.confirm ?? ((message: string) => window.confirm(message));
@@ -56,15 +57,10 @@ export function createBulkArchive(options: {
   let note = "";
   let busy = false;
 
-  const rows = (root: ParentNode) => [...root.querySelectorAll<HTMLElement>(".issue-row")];
+  const shownRows = (root: ParentNode) =>
+    [...root.querySelectorAll<HTMLElement>(".issue-row")].filter((row) => !row.hidden).map(rowTask);
   const shownTargets = (root: ParentNode, archived: boolean) =>
-    freezeBulkArchive(
-      rows(root)
-        .filter((row) => !row.hidden)
-        .map(rowTask),
-      options.selected,
-      archived,
-    );
+    freezeBulkArchive(shownRows(root), options.selected, archived);
 
   function sync(root: ParentNode | null): void {
     if (!root) return;
@@ -77,7 +73,7 @@ export function createBulkArchive(options: {
     }
     const result = root.querySelector<HTMLElement>("[data-issue-bulk-result]");
     if (!result) return;
-    const text = outcome ? bulkArchiveSummary(outcome) : note;
+    const text = [outcome ? bulkArchiveSummary(outcome) : "", note].filter(Boolean).join(" ");
     result.hidden = text === "";
     const bar = root.querySelector<HTMLElement>("[data-issue-bulk-bar]");
     if (bar)
@@ -119,16 +115,35 @@ export function createBulkArchive(options: {
   async function retry(): Promise<void> {
     if (busy || !outcome) return;
     const last = outcome;
-    await options.reload();
-    const targets = retryBulkArchive(last, rows(document).map(rowTask));
+    note = "";
+    busy = true;
+    sync(document.querySelector(".issue-list"));
+    let fresh = false;
+    try {
+      fresh = await options.reload();
+    } catch (caught) {
+      journalCaught(caught, "bulkArchive.retry", null);
+    } finally {
+      busy = false;
+    }
+    if (!fresh) {
+      note = "The list could not be refreshed. Try again in a moment.";
+      sync(document.querySelector(".issue-list"));
+      return;
+    }
+    const targets = retryBulkArchive(last, shownRows(document));
     if (!targets.length) {
       outcome = null;
-      note = "Nothing left to retry. The remaining tasks changed or are no longer available.";
+      note =
+        "Nothing left to retry. The remaining tasks changed, are hidden or are no longer available.";
       sync(document.querySelector(".issue-list"));
       return;
     }
     const verb = last.archived ? "archiving" : "restoring";
-    if (!ask(`Retry ${verb} ${plural(targets.length)} at their current versions?`)) return;
+    if (!ask(`Retry ${verb} ${plural(targets.length)} at their current versions?`)) {
+      sync(document.querySelector(".issue-list"));
+      return;
+    }
     await run(targets, last.archived);
   }
 

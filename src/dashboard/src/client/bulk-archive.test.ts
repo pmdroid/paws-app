@@ -59,7 +59,10 @@ test("bulk archive confirms the exact count, skips hidden matches and retries on
   paint(current());
   const bulk = createBulkArchive({
     selected,
-    reload: async () => paint(current()),
+    reload: async () => {
+      paint(current());
+      return true;
+    },
     confirm: (message) => {
       questions.push(message);
       return answer;
@@ -102,6 +105,62 @@ test("bulk archive confirms the exact count, skips hidden matches and retries on
     ["PAWS-3", 3],
   ]);
   expect(text("[data-issue-bulk-text]")).toBe("Archived 2 of 2 tasks.");
+});
+
+test("retry stays busy while refreshing, stops on a failed refresh and skips hidden rows", async () => {
+  const questions: string[] = [];
+  const selected = new Set(["PAWS-1", "PAWS-2", "PAWS-3"]);
+  let hideThird = false;
+  let refreshed = true;
+  let release = () => {};
+  let gate: Promise<void> | null = null;
+  const current = () =>
+    row("PAWS-1", versions["PAWS-1"]!) +
+    row("PAWS-2", versions["PAWS-2"]!) +
+    row("PAWS-3", versions["PAWS-3"]!, { hidden: hideThird });
+  paint(current());
+  const bulk = createBulkArchive({
+    selected,
+    reload: async () => {
+      if (gate) await gate;
+      if (refreshed) paint(current());
+      return refreshed;
+    },
+    confirm: (message) => {
+      questions.push(message);
+      return true;
+    },
+  });
+  replies = { "PAWS-2": { status: 500 }, "PAWS-3": { status: 500 } };
+  await bulk.start(root(), true);
+  expect(sent.map((body) => body.itemId)).toEqual(["PAWS-1", "PAWS-2", "PAWS-3"]);
+
+  sent = [];
+  replies = {};
+  refreshed = false;
+  await bulk.retry();
+  expect(sent).toEqual([]);
+  expect(questions).toHaveLength(1);
+  expect(text("[data-issue-bulk-text]")).toContain("The list could not be refreshed.");
+
+  refreshed = true;
+  hideThird = true;
+  gate = new Promise((resolve) => (release = resolve));
+  const retrying = bulk.retry();
+  expect(
+    (
+      page.document.querySelector(
+        '[data-action="issue-bulk-retry"]',
+      ) as unknown as HTMLButtonElement
+    ).disabled,
+  ).toBe(true);
+  await bulk.retry();
+  await bulk.start(root(), true);
+  expect(sent).toEqual([]);
+  release();
+  await retrying;
+  expect(questions.at(-1)).toBe("Retry archiving 1 task at their current versions?");
+  expect(sent.map((body) => body.itemId)).toEqual(["PAWS-2"]);
 });
 
 test("the summary counts restores", () => {

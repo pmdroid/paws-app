@@ -172,7 +172,7 @@ let booted = false;
 let shownPath = router.state.location.pathname;
 let shownSearch = router.state.location.search;
 const selectedIssueIds = new Set<string>();
-const bulkArchive = createBulkArchive({ selected: selectedIssueIds, reload: () => reload() });
+const bulkArchive = createBulkArchive({ selected: selectedIssueIds, reload: () => refresh() });
 let currentIssueId: string | undefined;
 let questionCursor: string | null = null;
 let temporaryIssueView: { issue: string; mode: "simple" | "detailed" } | null = null;
@@ -314,18 +314,24 @@ function routeChanged(): void {
 }
 
 async function reload(): Promise<void> {
+  await refresh();
+}
+
+/** Loads the current page; true only when fresh data was applied and painted. */
+async function refresh(): Promise<boolean> {
   const route = currentRoute();
   if (route.view === "alias") {
     schedule();
-    return followAlias(route);
+    await followAlias(route);
+    return false;
   }
   if (routeResource(route) === null) {
     schedule();
-    return;
+    return false;
   }
   void needsInput.refresh(currentEngine());
   const loaded = await loader.load(route);
-  if (loaded === "stale" || loaded === "signed-out") return;
+  if (loaded === "stale" || loaded === "signed-out") return false;
   if (loaded === "applied") {
     phase = "ready";
     error = null;
@@ -335,6 +341,7 @@ async function reload(): Promise<void> {
   }
   paint();
   schedule();
+  return loaded === "applied";
 }
 
 function openQuestion(route: Route): string | null {
