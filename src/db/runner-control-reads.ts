@@ -1,45 +1,6 @@
-import { and, asc, eq, gt, inArray, isNotNull, isNull, lte, not, or, sql } from "drizzle-orm";
+import { and, eq, isNotNull, lte, not, or, sql } from "drizzle-orm";
 import type { Q, Steps } from "./db";
 import { workspaceMemberUsableWhere } from "./workspace";
-
-export function* liveRunnerSessionsSteps(
-  q: Q,
-  input: { runnerId: string; workspaceId: string; at: number; runId?: string },
-) {
-  const { runnerWork: w, run: r } = q.t;
-  return yield* q.all(
-    q.orm
-      .select({ runId: w.runId, itemId: r.itemId })
-      .from(w)
-      .innerJoin(r, eq(r.id, w.runId))
-      .where(
-        and(
-          eq(w.runnerId, input.runnerId),
-          eq(w.workspaceId, input.workspaceId),
-          isNull(w.endedAt),
-          gt(w.leaseUntil, input.at),
-          inArray(r.status, ["active", "provisioning"]),
-          input.runId === undefined ? undefined : eq(w.runId, input.runId),
-        ),
-      )
-      .orderBy(asc(r.createdAt), asc(w.runId)),
-  );
-}
-
-export function* workspaceRunnerStatusSteps(
-  q: Q,
-  runnerId: string,
-  workspaceId: string,
-): Steps<string | null> {
-  const { runner } = q.t;
-  const row = yield* q.one(
-    q.orm
-      .select({ status: runner.status })
-      .from(runner)
-      .where(and(eq(runner.id, runnerId), eq(runner.workspaceId, workspaceId))),
-  );
-  return row?.status ?? null;
-}
 
 export function* expiredRunnerCertificatesSteps(q: Q, now: number): Steps<string[]> {
   const { runnerCertificate: c, runner: r, workspaceMember: m } = q.t;

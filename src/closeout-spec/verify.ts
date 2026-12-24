@@ -20,6 +20,11 @@ type StageVerdict =
   | { kind: "fail"; code: string };
 
 export interface VerifyStages {
+  pipeline?: readonly {
+    stageId: string;
+    config: ResolvedVerify["config"];
+    implementationVersion: string;
+  }[];
   resolve(
     stageId: string,
     config: ResolvedVerify["config"],

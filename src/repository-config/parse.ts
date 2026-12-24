@@ -70,6 +70,7 @@ export type RepositoryConfig = import("../closeout-spec").PolicyReadError & {
 
 type ConfigDocument = {
   plugins?: Record<string, unknown>;
+  pipeline?: unknown;
   version: 1;
   description?: string;
   vm?: Partial<RepositoryVm>;
@@ -154,6 +155,7 @@ export function parseRepositoryConfig(
   text: string,
   scope: "all" | "probes" = "all",
   receivePlugins?: (value: Record<string, unknown>) => void,
+  receivePipeline?: (value: unknown) => void,
 ): RepositoryConfig {
   let value: unknown;
   try {
@@ -177,6 +179,7 @@ export function parseRepositoryConfig(
     value.description = value.description.trim();
   if (!validate(value)) return invalidRepositoryConfig(schemaMessage(validate.errors?.[0]));
   if (value.plugins) receivePlugins?.(value.plugins);
+  if (value.pipeline !== undefined) receivePipeline?.(value.pipeline);
   const { max, pinned, packages = [] } = value.vm ?? {};
   for (const key of ["cpus", "memory_gb"] as const) {
     if ((pinned?.[key] ?? 0) > (max?.[key] ?? Infinity))

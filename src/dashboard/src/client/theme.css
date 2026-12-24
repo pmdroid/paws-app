@@ -2927,16 +2927,6 @@ a.visual-review-frame:focus-visible {
   font-size: var(--t-meta);
   font-variant-numeric: tabular-nums;
 }
-.slot-move {
-  display: flex;
-  grid-column: 2 / -1;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--s-2);
-}
-.slot-note {
-  font-size: var(--t-meta);
-}
 .runner-drain {
   display: flex;
   flex-wrap: wrap;

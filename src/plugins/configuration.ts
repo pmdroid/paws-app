@@ -44,6 +44,10 @@ function safe(value: unknown, slots: Set<string>, seen = new Set<object>()): val
   );
 }
 
+export function safeStageConfig(value: unknown, definition: PluginDefinition): value is JsonValue {
+  return safe(value, new Set(definition.configuration?.secretSlots?.map((slot) => slot.id)));
+}
+
 function freeze<T>(value: T): T {
   if (value && typeof value === "object") {
     for (const child of Object.values(value)) freeze(child);

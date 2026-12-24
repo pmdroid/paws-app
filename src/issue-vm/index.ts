@@ -56,7 +56,7 @@ export { createFirstBootIssueVmDriver } from "./first-boot";
 export { createHetznerIssueVmRuntime, loadHetznerIssueVmConfig } from "./hetzner-runtime";
 export { issueVmName } from "./driver";
 export type { IssueVmDriverOptions } from "./driver";
-export { createIssueVmReplacer } from "./replace";
+export { createIssueVmReplacer, requestIssueVmReplacementSteps } from "./replace";
 export type {
   IssueVmReplacement,
   IssueVmReplacementResult,

@@ -1273,3 +1273,25 @@ describe("Linear source in the source host", () => {
     }
   });
 });
+
+test("the Linear source uses its own sign-in only on the private upload host", async () => {
+  const linear = fakeLinear();
+  const requested: string[] = [];
+  const url = "https://uploads.linear.app/work/file.txt";
+  const { provider } = await connected(linear, {
+    fetch: async (input, init) => {
+      if (String(input).startsWith("https://api.linear.app/")) return linear.fetch(input, init);
+      requested.push(String(input));
+      expect(new Headers(init?.headers).get("authorization")).toBe("Bearer access-1");
+      expect(init?.redirect).toBe("error");
+      return new Response("hello");
+    },
+  });
+  const signal = new AbortController().signal;
+  const files = provider.files!;
+  expect((await files.download({ url, signal })).bytes).toEqual(new TextEncoder().encode("hello"));
+  await expect(
+    files.download({ url: "https://uploads.linear.app.evil.test/file.txt", signal }),
+  ).rejects.toThrow("exact HTTPS");
+  expect(requested).toEqual([url]);
+});

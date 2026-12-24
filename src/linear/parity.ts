@@ -13,6 +13,12 @@ export type LinearParityLine = Readonly<{
 
 export const LINEAR_PARITY: readonly LinearParityLine[] = [
   {
+    id: "delegated-children",
+    feature: "Delegating a parent starts its open children with their blockers.",
+    home: "plugin",
+    checkedBy: ["test/source-wiring.test.ts", "test/linear-plugin-watch.test.ts"],
+  },
+  {
     id: "linear-connected",
     feature:
       "Integrations › Linear shows whether Linear is connected, and Connect and Disconnect work.",
@@ -22,6 +28,12 @@ export const LINEAR_PARITY: readonly LinearParityLine[] = [
       "test/issue-sources.test.ts",
       "src/dashboard/src/client/issue-sources.test.ts",
     ],
+  },
+  {
+    id: "plugin-split",
+    feature: "A split keeps the parent issue open until its parts finish.",
+    home: "plugin",
+    checkedBy: ["src/loop/issue-split.test.ts"],
   },
   {
     id: "linear-oauth-client-rotation",
@@ -371,5 +383,11 @@ export const LINEAR_PARITY: readonly LinearParityLine[] = [
     feature: "Closing or cancelling the Linear issue closes its work.",
     home: "core",
     checkedBy: ["test/issue-provider-contract.test.ts", "test/source-events.test.ts"],
+  },
+  {
+    id: "issue-file-inputs",
+    feature: "Agents can read images and files linked from the issue description.",
+    home: "plugin",
+    checkedBy: ["test/linear-source.test.ts", "test/work-files-agent.test.ts"],
   },
 ];

@@ -74,7 +74,7 @@ export * from "./seed";
 export * from "./runs";
 export * from "./reads";
 export * from "./work-item-scope";
-export * from "./runner-session-moves";
+export * from "./runner-session-restore";
 export * from "./runners";
 export * from "./closeout-progress";
 export * from "./closeout-policy-summary";

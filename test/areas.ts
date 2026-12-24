@@ -11,6 +11,7 @@ export const AREAS: Record<string, readonly string[]> = {
     "agent-provider",
     "issue-provider-contract",
     "issue-sources",
+    "plugin-administration",
     "plugin-startup",
     "source-wiring",
   ],
