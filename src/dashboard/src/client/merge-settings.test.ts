@@ -58,7 +58,9 @@ describe("Settings → Merging", () => {
   test("gives workspace defaults two labelled settings rows", () => {
     const html = renderMergeSettings({ data: data(), busy: null, error: null, saved: false });
     expect(html).toContain('<h2 class="ds-settings-section">Merge order</h2>');
-    expect(html.split("More</h2>")[0]!.match(/class="ds-setting"/g)).toHaveLength(2);
+    expect(html).toContain("Suggesting rules from reviews and docs needs a workspace helper key.");
+    const defaults = html.split(/More<\/h2>|<\/form>/)[0]!;
+    expect(defaults.match(/class="ds-setting"/g)).toHaveLength(2);
     expect(html).toContain("Used by every project.");
     for (const gone of ["Workspace default", "Projects", "Issue rules", "issue rule"])
       expect(html).not.toContain(gone);

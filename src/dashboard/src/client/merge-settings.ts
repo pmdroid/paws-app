@@ -175,7 +175,18 @@ export function renderMergeSettings(view: View): string {
       ${data.parallel === undefined ? "" : lanesSection(data, view.queue)}
       ${riskApprovalSection(data)}
       ${more.trim() ? `${settingsSection("More")}\n      ${more}` : ""}
-    </fieldset></form>`;
+    </fieldset></form>
+    <fieldset id="rule-suggestions">${settingsSection("Closeout rules")}${settingsRow(
+      {
+        label: "Repository",
+        controlId: "rule-repository",
+        hint: "Suggesting rules from reviews and docs needs a workspace helper key. Start one code task for the rules you select.",
+      },
+      `<div class="settings-stack"><input id="rule-repository" placeholder="owner/repo" autocomplete="off">
+      <div><button type="button" class="btn" data-rules="collect">Suggest rules</button>
+      <button type="button" class="btn" data-rules="read">Show saved</button></div>
+      <small class="ds-hint" role="status"></small><div data-suggestions></div></div>`,
+    )}</fieldset>`;
 }
 
 export function mergeSaveBar(view: View): SaveBarState | null {
@@ -592,6 +603,9 @@ export function createMergeSettings(invalidate: () => void): {
       }
     });
   const click = (event: Event) => {
+    const rules = (event.target as Element).closest<HTMLButtonElement>("[data-rules]");
+    if (rules && engine)
+      void requestRules(rules.closest("fieldset")!, engine, rules.dataset.rules!);
     const button = (event.target as Element).closest<HTMLButtonElement>("[data-merge]");
     if (!button || view.busy || !engine) return;
     if (button.dataset.merge === "reload") void load();
@@ -678,4 +692,50 @@ export function createMergeSettings(invalidate: () => void): {
       else paint();
     },
   };
+}
+
+type Rule = { id: string; summary: string; sources: { quote: string }[] };
+async function requestRules(root: HTMLFieldSetElement, engine: string, action: string) {
+  const status = root.querySelector<HTMLElement>('[role="status"]')!;
+  const list = root.querySelector<HTMLElement>("[data-suggestions]")!;
+  const repository = root.querySelector<HTMLInputElement>("#rule-repository")!.value.trim();
+  const keep = [...list.querySelectorAll<HTMLInputElement>("input:checked")].map(
+    (box) => box.value,
+  );
+  root.disabled = true;
+  status.textContent = "Loading…";
+  try {
+    const response = await fetch(new URL("/api/settings/probes/collect", engine), {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-paws-csrf": readCsrfToken(document) },
+      body: JSON.stringify({ repository, action, keep, id: list.dataset.id }),
+    });
+    const { collection, message, error } = await response.json();
+    status.textContent = error ?? message;
+    if (action === "keep") return;
+    list.dataset.id = collection?.id ?? "";
+    const rules: Rule[] = collection?.candidates ?? [];
+    const choices = rules
+      .map((rule) =>
+        settingsChoice({
+          kind: "checkbox",
+          value: rule.id,
+          label: rule.summary,
+          hint: rule.sources.map((s) => s.quote).join(" · "),
+        }),
+      )
+      .join("");
+    renderMarkup(
+      list,
+      rules.length
+        ? `<div class="settings-options">${choices}</div><button class="btn primary" type="button" data-rules="keep">Start selected checks</button>`
+        : "",
+      { preserveEdits: false },
+    );
+  } catch (error) {
+    journalCaught(error, "merge-settings.rules", null);
+    status.textContent = "Could not load rules. Try again.";
+  } finally {
+    root.disabled = false;
+  }
 }

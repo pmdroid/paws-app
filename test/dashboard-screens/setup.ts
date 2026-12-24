@@ -7,6 +7,7 @@ const api = statusApi();
 const overview = { ...emptyOverview(), generatedAt: SCREEN_NOW };
 
 const setup: SetupResponse = {
+  helperKey: false,
   role: "admin",
   linear: true,
   workspace: "Acme",

@@ -1,4 +1,4 @@
-import { manageHelpers } from "../helper-models";
+import { manageHelpers, hasHelperKeySteps } from "../helper-models";
 import { issueWebhookInstance, type IssueIntake } from "../issue-intake";
 import { handleIssueSourceRequest, ISSUE_SOURCES_PATH, type IssueSources } from "../issue-sources";
 import { ISSUE_VM_DEBUG_PATH, type IssueVmDebug } from "./issue-vm-debug";
@@ -982,7 +982,12 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
             providers,
             at,
           });
-          return { role: admin ? "admin" : "member", ...facts, issueVms };
+          return {
+            role: admin ? "admin" : "member",
+            ...facts,
+            issueVms,
+            ...(admin ? { helperKey: yield* hasHelperKeySteps(q, workspaceId) } : {}),
+          };
         });
         return Response.json(setup, { headers: setupHeaders });
       }

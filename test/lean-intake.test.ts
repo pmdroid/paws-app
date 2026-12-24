@@ -1,10 +1,18 @@
+import { attachWithScriptedIntake as attachOrchestrator } from "./scripted-intake";
 import { writeAgentSettings } from "./fixture-agent-defaults";
 import { expect, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { type AgentProfile } from "../src/config";
 import { systemClock } from "../src/core";
-import { JobLoop, OutboxDispatcher, getLinearSession, getTaskMode, getWorkItem } from "../src/db";
+import {
+  syncSteps,
+  JobLoop,
+  OutboxDispatcher,
+  getLinearSession,
+  getTaskMode,
+  getWorkItem,
+} from "../src/db";
 import type { GitHubBinding } from "../src/github";
 import {
   acknowledgeNewSession,
@@ -14,7 +22,7 @@ import {
   type TrackerAdapter,
 } from "../src/linear";
 import { setJournalSink } from "../src/journal";
-import { attachOrchestrator, type AgentLaunch } from "../src/loop";
+import { type AgentLaunch } from "../src/loop";
 import { tempHome } from "./helpers";
 import { workspaceAdmission } from "./fake-workspace";
 import { tempStore } from "./pglite";
@@ -49,7 +57,12 @@ function githubListing(pulls: PullList): GitHubBinding {
   };
 }
 
-async function setup(epic: EpicSnapshot, pulls?: PullList, implementer?: AgentProfile) {
+async function setup(
+  epic: EpicSnapshot,
+  pulls?: PullList,
+  implementer?: AgentProfile,
+  noRunner = false,
+) {
   const { db, close } = await tempStore();
   const home = tempHome();
   const root = join(home, "paws");
@@ -147,6 +160,7 @@ async function setup(epic: EpicSnapshot, pulls?: PullList, implementer?: AgentPr
     tracker,
     launch,
     linearTaskModes: true,
+    ...(noRunner ? { itemRunners: () => syncSteps(() => null) } : {}),
     ...(pulls && {
       repositories: [{ owner: "acme", repo: "app", remoteUrl: "https://github.com/acme/app.git" }],
       githubForRepository: () => githubListing(pulls),
@@ -170,6 +184,18 @@ const solo: EpicSnapshot = {
   description: "Existing issue",
   subIssues: [],
 };
+
+test("a solo request is classified before placement without a runner", async () => {
+  const f = await setup(solo, undefined, undefined, true);
+  try {
+    await f.intake();
+    const id = (await getLinearSession(f.db, "session"))!.activeItemId!;
+    expect(await getTaskMode(f.db, id)).toBe("answer");
+    expect(await f.db.run((q) => q.all(q.orm.select().from(q.t.issueVm)))).toHaveLength(0);
+  } finally {
+    await f.close();
+  }
+});
 
 test("intake of a lone issue reads the issue and its relations after the first activity, posts nothing more and classifies nothing", async () => {
   const f = await setup(solo);

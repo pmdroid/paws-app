@@ -1,3 +1,4 @@
+import { attachWithScriptedIntake as attachOrchestrator } from "./scripted-intake";
 import { EMPTY_CLOSEOUT_POLICY } from "./helpers";
 import { writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
@@ -23,7 +24,7 @@ import {
   createFakeTracker,
   parseAgentEvent,
 } from "../src/linear";
-import { LinearTaskAccess, attachOrchestrator } from "../src/loop";
+import { LinearTaskAccess } from "../src/loop";
 import { copySeededRepo } from "./e2e-harness";
 import { workspaceAdmission } from "./fake-workspace";
 import { tempStore } from "./pglite";

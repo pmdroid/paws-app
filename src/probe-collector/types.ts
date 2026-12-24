@@ -1,11 +1,4 @@
-import type { RunAgentOptions, RunAgentResult } from "../acp";
-import type { Finding, RuleOnFail, Severity } from "../closeout-spec";
-
-/**
- * One agent turn on a paired runner. `probe` names the one file a writing turn returns; a turn
- * without it distills.
- */
-export type AgentTurn = (options: RunAgentOptions & { probe?: string }) => Promise<RunAgentResult>;
+import type { Finding } from "../closeout-spec";
 
 export type SourceKind = "review_thread" | "pull_comment" | "closeout_finding" | "doc";
 
@@ -56,53 +49,3 @@ export type Candidate = {
   reason?: string;
   breaks: BreakRef[];
 };
-
-/** The `rules:` entry the writing session proposed for a probe it wrote. */
-export type ProposedEntry = {
-  exec?: string[];
-  paths?: string[];
-  failOn: Severity;
-  onFail?: RuleOnFail;
-};
-
-export type ProbeRun = {
-  passed: boolean;
-  /** What the probe printed, trimmed. */
-  output: string;
-};
-
-export type BreakCheck = {
-  ref: BreakRef;
-  /** The commit that was checked. Null when the ref named nothing Paws could read. */
-  commit: string | null;
-  /** The probe's run on that commit. Null when the commit was not checked. */
-  run: ProbeRun | null;
-  /** Why the commit was not checked. */
-  note?: string;
-};
-
-/**
- * `checked`: passes on origin/main and fails on every commit its sources name.
- * `misses_bug`: passes on a commit its sources say broke the rule.
- * `fails_on_main`: the rule may already be broken on origin/main.
- * `unverified`: passes on origin/main, and no source names a commit to check, or a named commit
- *   could not be checked.
- */
-export type CheckStatus = "checked" | "misses_bug" | "fails_on_main" | "unverified";
-
-export type ProbeCheck = {
-  main: ProbeRun;
-  breaks: BreakCheck[];
-  status: CheckStatus;
-};
-
-export type ProposedRule = {
-  candidate: Candidate;
-  entry: ProposedEntry;
-  /** The path the rule's `probe:` names: `.agents/probes/<id>.ts`. */
-  probe: string;
-  bytes: Uint8Array;
-  check: ProbeCheck;
-};
-
-export type SkippedCandidate = { candidate: Candidate; reason: string };

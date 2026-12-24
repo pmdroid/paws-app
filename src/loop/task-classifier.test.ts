@@ -1,43 +1,22 @@
 import { expect, test } from "bun:test";
-import { join } from "node:path";
-import type { RunAgentOptions, RunAgentResult } from "../acp";
 import { ensureLinearSession, getTaskClassificationSteps } from "../db";
-import { tempHome } from "../../test/helpers";
 import { tempStore } from "../../test/pglite";
-import { classifyTask, parseTaskClassification } from "./task-classifier";
+import { classifyTask, classification } from "./task-classifier";
 import { createTaskPlanner } from "./task-planner";
 
 const estimate = { paths: ["src/loop/a.ts", "docs/*.md"], files: 2, lines: 40, confident: true };
 const INSTRUCTION =
   "Name only repository-relative files the request itself names or clearly implies.";
 
-function replying(text: string, prompts: string[] = []) {
-  return async (options: RunAgentOptions): Promise<RunAgentResult> => {
-    prompts.push(options.prompt);
-    void options.onEvent?.({
-      type: "session_update",
-      update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } },
-    } as never);
-    return {
-      role: options.role,
-      stopReason: "end_turn",
-      timedOut: false,
-      cancelled: false,
-      authRequired: false,
-      agentExited: true,
-    };
-  };
-}
-
 test("a code answer with a valid estimate keeps it", () => {
-  expect(parseTaskClassification(JSON.stringify({ mode: "code", estimate }))).toEqual({
+  expect(classification({ mode: "code", estimate })).toEqual({
     mode: "code",
     estimate,
   });
 });
 
 test("an estimate on answer mode is dropped", () => {
-  expect(parseTaskClassification(JSON.stringify({ mode: "answer", estimate }))).toEqual({
+  expect(classification({ mode: "answer", estimate })).toEqual({
     mode: "answer",
   });
 });
@@ -52,24 +31,21 @@ test.each([
   ["a missing confident", { paths: estimate.paths, files: 2, lines: 40 }],
   ["a non-object", "small"],
 ])("%s drops the estimate and keeps the mode", (_, bad) => {
-  expect(
-    parseTaskClassification(JSON.stringify({ mode: "code", repository: true, estimate: bad })),
-  ).toEqual({ mode: "code", repository: true });
+  expect(classification({ mode: "code", repository: true, estimate: bad })).toEqual({
+    mode: "code",
+    repository: true,
+  });
 });
 
 test("the prompt carries the estimate instruction", async () => {
   const prompts: string[] = [];
   const result = await classifyTask({
-    itemId: "ENG-1",
-    runId: "run-1",
-    pawsRoot: tempHome(),
     request: "Fix src/loop/a.ts",
-    profile: { agent: "claude", model: "opus" },
     signal: new AbortController().signal,
-    launch: () => {
-      throw new Error("The fake runner does not launch");
+    helper: async ({ prompt }) => {
+      prompts.push(prompt);
+      return { mode: "code", estimate };
     },
-    agentRunner: replying(JSON.stringify({ mode: "code", estimate }), prompts),
   });
   expect(result).toEqual({ mode: "code", estimate });
   expect(prompts).toHaveLength(1);
@@ -78,26 +54,16 @@ test("the prompt carries the estimate instruction", async () => {
 });
 
 test("a planned classification stores the estimate", async () => {
-  const home = tempHome();
   const { db, close } = await tempStore();
   try {
     await ensureLinearSession(db, { sessionId: "session" });
     const planner = createTaskPlanner({
       store: db,
-      home,
-      pawsRoot: join(home, "paws"),
-      launch: () => {
-        throw new Error("The planner must use the session agent");
-      },
-      agentForSession: () =>
-        replying(
-          JSON.stringify({
-            mode: "code",
-            understood: "I understand this as a request to fix a.",
-            estimate,
-          }),
-        ),
-      profile: () => ({ agent: "codex", model: null }),
+      helper: async () => ({
+        mode: "code",
+        understood: "I understand this as a request to fix a.",
+        estimate,
+      }),
     });
     expect(
       await planner.plan({
