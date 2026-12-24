@@ -79,6 +79,9 @@ export function createBulkArchive(options: {
     if (!result) return;
     const text = outcome ? bulkArchiveSummary(outcome) : note;
     result.hidden = text === "";
+    const bar = root.querySelector<HTMLElement>("[data-issue-bulk-bar]");
+    if (bar)
+      bar.hidden = result.hidden && !bar.querySelector("button[data-issue-bulk]:not([hidden])");
     const message = result.querySelector<HTMLElement>("[data-issue-bulk-text]");
     if (message) message.textContent = text;
     const retryButton = result.querySelector<HTMLButtonElement>('[data-action="issue-bulk-retry"]');

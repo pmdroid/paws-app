@@ -14,10 +14,10 @@ function row(id: string, version: number, options: { archived?: boolean; hidden?
 }
 
 function paint(rows: string) {
-  page.document.body.innerHTML = `<div class="issue-list">
+  page.document.body.innerHTML = `<div class="issue-list"><div data-issue-bulk-bar hidden>
     <button data-issue-bulk="archive" hidden></button><button data-issue-bulk="restore" hidden></button>
     <p data-issue-bulk-result hidden><span data-issue-bulk-text></span><button data-action="issue-bulk-retry" hidden></button></p>
-    ${rows}</div>`;
+    </div>${rows}</div>`;
 }
 
 beforeEach(() => {
@@ -67,6 +67,7 @@ test("bulk archive confirms the exact count, skips hidden matches and retries on
   });
   bulk.sync(root());
   expect(text('[data-issue-bulk="archive"]')).toBe("Archive selected (3)");
+  expect(page.document.querySelector("[data-issue-bulk-bar]")?.hasAttribute("hidden")).toBe(false);
   expect(page.document.querySelector('[data-issue-bulk="restore"]')?.hasAttribute("hidden")).toBe(
     true,
   );

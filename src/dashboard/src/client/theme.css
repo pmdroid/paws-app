@@ -3399,8 +3399,30 @@ body:not(:has(#execution-controls:not([hidden]) :is(button:not(:disabled), summa
   justify-content: flex-end;
   gap: var(--s-2);
 }
-.issue-bulk-result {
+.issue-table {
+  display: grid;
+  grid-template-columns: minmax(732px, 1fr);
+}
+.issue-bulk {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  border-top: 1px solid var(--border);
+  background: var(--g0);
+}
+.issue-bulk-controls {
+  position: sticky;
+  left: 0;
+  box-sizing: border-box;
+  width: min(100%, 100vw);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
   padding: var(--s-2) var(--s-5);
+}
+.issue-bulk-result {
+  margin: 0;
 }
 .issue-action .btn {
   white-space: nowrap;

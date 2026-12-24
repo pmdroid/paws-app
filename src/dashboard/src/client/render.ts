@@ -321,10 +321,7 @@ function viewIssues(
       ${more}
     </section>`;
   }).join("");
-  const bulk = list.issues.some((item) => item.archivable)
-    ? '<button class="btn sm" type="button" data-action="issue-bulk" data-issue-bulk="archive" hidden>Archive selected</button><button class="btn sm" type="button" data-action="issue-bulk" data-issue-bulk="restore" hidden>Restore selected</button>'
-    : "";
-  const actions = `${bulk}${workPanelButton(SESSION_START_PANEL, "Start Linear session")}${workPanelButton(NEW_WORK_PANEL, "New work", "c")}`;
+  const actions = `${workPanelButton(SESSION_START_PANEL, "Start Linear session")}${workPanelButton(NEW_WORK_PANEL, "New work", "c")}`;
   const head = toolbar(
     "Issues",
     tabs,
@@ -333,10 +330,16 @@ function viewIssues(
   if (!list.issues.length)
     return `<div class="issue-list">${head}<div class="issue-filter-empty"><b>No issues yet</b><p>Work appears here as soon as Paws has it, grouped by what needs you first.</p></div></div>`;
   return `<div class="issue-list">${head}
-    <p class="issue-bulk-result muted" role="status" data-issue-bulk-result hidden><span data-issue-bulk-text></span> <button class="btn sm ghost" type="button" data-action="issue-bulk-retry" hidden>Retry failed</button></p>
-    <div class="issue-grid" role="table" aria-label="Issues">${gridRow({ className: "issue-columns", columnHead: true, role: "row" }, columns)}${groups}</div>
+    <div class="issue-table"><div class="issue-grid" role="table" aria-label="Issues">${gridRow({ className: "issue-columns", columnHead: true, role: "row" }, columns)}${groups}</div>
+    ${list.issues.some((item) => item.archivable) ? BULK_BAR : ""}</div>
     <p class="issue-filter-empty" hidden>No issues match this filter.</p></div>`;
 }
+
+const BULK_BAR = `<div class="issue-bulk" data-issue-bulk-bar hidden><div class="issue-bulk-controls">
+  <button class="btn sm" type="button" data-action="issue-bulk" data-issue-bulk="archive" hidden>Archive selected</button>
+  <button class="btn sm" type="button" data-action="issue-bulk" data-issue-bulk="restore" hidden>Restore selected</button>
+  <p class="issue-bulk-result muted" role="status" data-issue-bulk-result hidden><span data-issue-bulk-text></span> <button class="btn sm ghost" type="button" data-action="issue-bulk-retry" hidden>Retry failed</button></p>
+</div></div>`;
 
 function issuePending(): string {
   return `${pageHeading("issues")}<div class="empty" role="status">Loading issue…</div>`;
