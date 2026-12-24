@@ -14,7 +14,7 @@ cat > "$work/check.sh" <<'CHECK'
 set -euxo pipefail
 cd /rpms
 sha256sum -c paws-control-plane-1.0.0-1.*.rpm.sha256 paws-control-plane-1.0.1-1.*.rpm.sha256
-dnf install -y ./paws-control-plane-1.0.0-1.*.rpm
+bash /rpm-command.sh /etc/yum.repos.d/fedora-updates.repo dnf install -y ./paws-control-plane-1.0.0-1.*.rpm
 getent passwd paws | grep -q ':/var/lib/paws:/usr/sbin/nologin$'
 getent group paws
 test -f /usr/lib/systemd/system/paws.service
@@ -39,7 +39,7 @@ grep -qx 'PAWS_PUBLIC_URL=https://paws.test' /etc/paws/control-plane.env.rpmsave
 CHECK
 for image in "$@"; do
   echo "::group::$image"
-  docker run --rm -v "$work/rpms:/rpms:ro" -v "$work/check.sh:/check.sh:ro" "$image" bash /check.sh
+  docker run --rm -v "$here/test-rpm-command.sh:/rpm-command.sh:ro" -v "$work/rpms:/rpms:ro" -v "$work/check.sh:/check.sh:ro" "$image" bash /check.sh
   echo "::endgroup::"
 done
 
@@ -175,7 +175,7 @@ case $1 in
     if sh /install.sh --runner 2> /tmp/runner.err; then exit 1; fi
     grep -q 'There is no paws-runner RPM yet' /tmp/runner.err
     test ! -e /etc/yum.repos.d/paws.repo
-    sh /install.sh 1.0.0 | tee /tmp/install.out
+    bash /rpm-command.sh /etc/yum.repos.d/fedora-updates.repo sh /install.sh 1.0.0 | tee /tmp/install.out
     grep -q 'Set the public URL and TLS paths in /etc/paws/control-plane.env' /tmp/install.out
     grep -qx gpgcheck=1 /etc/yum.repos.d/paws.repo
     grep -qx repo_gpgcheck=1 /etc/yum.repos.d/paws.repo
@@ -195,7 +195,7 @@ case $1 in
     test "$(rpm -q --qf '%{VERSION}' paws-control-plane)" = 1.0.0
     ;;
   upgrade)
-    dnf upgrade -y --refresh paws-control-plane
+    bash /rpm-command.sh /etc/yum.repos.d/fedora-updates.repo dnf upgrade -y --refresh paws-control-plane
     test "$(rpm -q --qf '%{VERSION}' paws-control-plane)" = 1.0.1
     sha256sum -c /root/environment.sha256
     test ! -e /etc/paws/control-plane.env.rpmnew
@@ -207,7 +207,7 @@ CHECK
 for image in "$@"; do
   echo "::group::$image (dnf repository)"
   serve published-first
-  id=$(docker run -d --network host -e PAWS_RUNNER_DOWNLOAD_BASE="$base" -v "$here/install.sh:/install.sh:ro" -v "$work/dnf-check.sh:/dnf-check.sh:ro" "$image" sleep infinity)
+  id=$(docker run -d --network host -v "$here/test-rpm-command.sh:/rpm-command.sh:ro" -e PAWS_RUNNER_DOWNLOAD_BASE="$base" -v "$here/install.sh:/install.sh:ro" -v "$work/dnf-check.sh:/dnf-check.sh:ro" "$image" sleep infinity)
   containers+=("$id")
   docker exec "$id" bash /dnf-check.sh install
   serve unsigned-package
