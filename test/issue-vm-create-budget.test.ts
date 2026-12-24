@@ -328,3 +328,28 @@ for (const provider of ["boat"] as const)
     expect(subject.steps()).toEqual(["startInstall", "installStatus", "installStatus"]);
     expect(await subject.row()).toMatchObject({ state: "unknown", runnerId: null });
   });
+
+test("a restart in the middle of an exe.dev install fails the VM and never enrols it with the old token", async () => {
+  const subject = await world({ installPolls: 3 });
+  const first = subject.lifecycle();
+  let stopping: Promise<unknown> | undefined;
+  subject.on((step) => {
+    if (step === "installStatus") stopping ??= first.stop();
+  });
+  await first.sweep();
+  await stopping;
+  expect(await subject.finished()).toBeInstanceOf(Error);
+  const second = subject.lifecycle();
+  await second.sweep();
+  await second.sweep();
+  expect(subject.steps()).toEqual(["startInstall", "installStatus"]);
+  expect(await subject.row()).toMatchObject({
+    state: "failed",
+    failure: "Paws stopped during create",
+    operation: null,
+    runnerId: null,
+  });
+  expect(await subject.enrollments()).toEqual([
+    expect.objectContaining({ usedAt: null, runnerId: null }),
+  ]);
+});

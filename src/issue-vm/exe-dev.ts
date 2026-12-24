@@ -22,13 +22,25 @@ const packagesStart = (apt: string) =>
 const PACKAGES_POLL = `if [ -s ${PACKAGES}.exit ]; then echo "exited $(cat ${PACKAGES}.exit)"; tail -c 300 ${PACKAGES}.log; else echo running; fi`;
 
 export type IssueExeDevVmAdapter = {
-  bootstrap: Extract<VmRunnerBootstrap, { kind: "remote-exec" }>;
-  create(
+  bootstrap: Extract<VmRunnerBootstrap, { kind: "remote-exec" }> & {
+    start<Runner>(runner: {
+      stageToken(): Promise<void>;
+      joinTailnet(): Promise<unknown>;
+      enroll(): Promise<Runner>;
+      start(): Promise<void>;
+    }): Promise<Runner>;
+  };
+  createIssueVm(
     name: string,
-    spec: ExeDevVmSize & { runnerImage?: string },
+    size: ExeDevVmSize,
     key: string,
+    image: {
+      runnerVersion: string | undefined;
+      onFallback(error: unknown): void;
+      beforeFallback(): void;
+    },
     reporter?: VmLifecycleReporter,
-  ): Promise<CreatedVm>;
+  ): Promise<{ vm: CreatedVm; image: "yes" | "no" }>;
   status(name: string): Promise<ProviderVm["state"] | "missing">;
   inspect(name: string): Promise<Pick<ProviderVm, "state" | "status"> | null>;
   exec(name: string, command: string, options: { timeoutMs: number }): ReturnType<ExeDev["execVm"]>;
@@ -80,29 +92,6 @@ export function createExeDevIssueVms({
     }
   }
 
-  async function createVm(
-    name: string,
-    size: ExeDevVmSize,
-    key: string,
-    version: string | undefined,
-    budget: CreateBudget,
-    reporter?: VmLifecycleReporter,
-  ) {
-    const create = (runnerImage?: string) =>
-      adapter.create(name, { ...size, ...(runnerImage ? { runnerImage } : {}) }, key, reporter);
-    if (version !== undefined) {
-      try {
-        const vm = await create(`ghcr.io/pmdroid/paws-runner-vm:${version}`);
-        return { vm, image: "yes" as const };
-      } catch (error) {
-        const reason = isProvisioningError(error) ? error.code : "unknown";
-        journal(`issue_vm_image_fallback vm=${name} version=${version} reason=${reason}`);
-      }
-    }
-    budget.check("creating the VM without a runner image");
-    return { vm: await create(), image: "no" as const };
-  }
-
   return {
     async create(input) {
       const bootstrap = await loadBootstrap();
@@ -114,12 +103,18 @@ export function createExeDevIssueVms({
       const started = clock.now();
       const budget = createBudget(clock, input.name, input);
       budget.check("creating the VM");
-      const { vm: created, image } = await createVm(
+      const { vm: created, image } = await adapter.createIssueVm(
         input.name,
         size,
         input.key,
-        version,
-        budget,
+        {
+          runnerVersion: version,
+          onFallback(error) {
+            const reason = isProvisioningError(error) ? error.code : "unknown";
+            journal(`issue_vm_image_fallback vm=${input.name} version=${version} reason=${reason}`);
+          },
+          beforeFallback: () => budget.check("creating the VM without a runner image"),
+        },
         input.reporter,
       );
       budget.check("recording the created VM");
@@ -151,16 +146,26 @@ export function createExeDevIssueVms({
         },
         inspect: () => bootstrap.installStatus(input.name),
       });
-      budget.check("staging the enrollment token");
-      await bootstrap.stageToken(input.name, await input.mintToken());
-      budget.check("joining the tailnet");
-      await bootstrap.joinTailnet(input.name);
-      budget.check("enrolling the runner");
-      await input.owned?.();
-      const runner = await bootstrap.enroll(input.name);
-      budget.check("starting the runner");
-      await input.owned?.();
-      await bootstrap.startRunner(input.name, "issue-vm");
+      const runner = await adapter.bootstrap.start({
+        async stageToken() {
+          budget.check("staging the enrollment token");
+          await bootstrap.stageToken(input.name, await input.mintToken());
+        },
+        joinTailnet() {
+          budget.check("joining the tailnet");
+          return bootstrap.joinTailnet(input.name);
+        },
+        async enroll() {
+          budget.check("enrolling the runner");
+          await input.owned?.();
+          return bootstrap.enroll(input.name);
+        },
+        async start() {
+          budget.check("starting the runner");
+          await input.owned?.();
+          await bootstrap.startRunner(input.name, "issue-vm");
+        },
+      });
       journal(`issue_vm_created vm=${input.name} image=${image} ms=${clock.now() - started}`);
       return runner;
     },
