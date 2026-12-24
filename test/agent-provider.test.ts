@@ -91,3 +91,12 @@ test("a chosen provider restores only when ACP initialize advertises loadSession
     /Unsupported ACP version/,
   );
 });
+
+test("agent IDs have one reserved namespace and the gate controls membership", () => {
+  for (const id of ["claude", "codex", "opencode", "grok", "constructor", "a".repeat(65)])
+    expect(() =>
+      createAgentProviderRegistry({ ...host, experimental: () => [createFakeAgentProvider(id)] }),
+    ).toThrow(/reserved/);
+  expect(createAgentProviderRegistry(host).labels().get("sample-agent")).toBe("Sample agent");
+  expect(createAgentProviderRegistry({ ...host, pluginSystem: false }).labels().size).toBe(0);
+});

@@ -123,7 +123,7 @@ function addHookFold(view: HookView, data: HookListing): string {
       )}
       ${skills}
       ${settingsRow(
-        { label: "Agents", hint: "Which agents run the hook." },
+        { label: "Agents", hint: "Only Claude and Codex can run hooks." },
         `<div role="group" aria-label="Agents">${data.agents
           .map((agent) =>
             settingsChoice({

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { readSecretFile, writeSecretFile } from "../src/credentials";
 import { loadSettings, writeExperimentalSettings } from "../src/config";
 import { startPaws } from "../src/index";
-import { definePlugin, PLUGIN_API_VERSION } from "../src/plugins";
+import { createFakeAgentProvider, definePlugin, PLUGIN_API_VERSION } from "../src/plugins";
 import { MINIMUM_RUNNER_VERSION } from "../src/runner-protocol";
 import { migratedHome, withHomeStore } from "./helpers";
 import { seedSettings } from "./saved-settings";
@@ -250,6 +250,31 @@ test("a VM plugin with a declared key appears without enabling placement", async
           },
         ],
       });
+    } finally {
+      await paws.stop();
+    }
+  });
+});
+
+test("trusted agent registrations follow the live plugin gate in nested database steps", async () => {
+  await withPluginHome(true, async (env) => {
+    const paws = await startPaws(env, {
+      agentProviders: {
+        allowed: new Set(["sample-agent"]),
+        experimental: () => [createFakeAgentProvider(), createFakeAgentProvider("not-allowed")],
+      },
+    });
+    try {
+      const labels = () =>
+        paws.store.transaction((q) =>
+          q.transaction(function* (nested) {
+            yield* [];
+            return [...(nested.agentProviders?.() ?? [])];
+          }),
+        );
+      expect(await labels()).toEqual([["sample-agent", "Sample agent"]]);
+      await writeExperimentalSettings(env.PAWS_HOME, { pluginSystem: false });
+      expect(await labels()).toEqual([]);
     } finally {
       await paws.stop();
     }

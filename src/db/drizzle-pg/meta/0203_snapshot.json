@@ -1,5 +1,5 @@
 {
-  "id": "417cafdd-0701-48c0-b2d2-f3b5ffdb1d80",
+  "id": "eca4de4a-ef86-4eb8-92e3-fbea452ea64f",
   "prevId": "9cccec79-cdae-4a0f-9197-3e3bb09c0ce9",
   "version": "7",
   "dialect": "postgresql",
@@ -3280,7 +3280,7 @@
       "checkConstraints": {
         "agent_model_catalog_check_1": {
           "name": "agent_model_catalog_check_1",
-          "value": "agent IN ('claude','codex','grok','opencode')"
+          "value": "agent COLLATE \"C\" ~ '^[a-z][a-z0-9-]{0,63}$'"
         }
       },
       "isRLSEnabled": false
@@ -3424,7 +3424,7 @@
       "checkConstraints": {
         "agent_model_probe_check_1": {
           "name": "agent_model_probe_check_1",
-          "value": "agent IN ('claude','codex','grok','opencode')"
+          "value": "agent COLLATE \"C\" ~ '^[a-z][a-z0-9-]{0,63}$'"
         }
       },
       "isRLSEnabled": false
@@ -3607,7 +3607,7 @@
         },
         "agent_session_snapshot_check_2": {
           "name": "agent_session_snapshot_check_2",
-          "value": "agent IS NULL OR agent IN ('claude','codex','grok','opencode')"
+          "value": "agent IS NULL OR agent COLLATE \"C\" ~ '^[a-z][a-z0-9-]{0,63}$'"
         },
         "agent_session_snapshot_check_3": {
           "name": "agent_session_snapshot_check_3",
@@ -6290,12 +6290,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "paid_by": {
-          "name": "paid_by",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "delegated_by": {
           "name": "delegated_by",
           "type": "text",
@@ -6545,10 +6539,6 @@
       },
       "policies": {},
       "checkConstraints": {
-        "work_item_paid_by": {
-          "name": "work_item_paid_by",
-          "value": "paid_by IN ('member','workspace')"
-        },
         "work_item_issue_ref": {
           "name": "work_item_issue_ref",
           "value": "(issue_provider IS NULL) = (issue_external_id IS NULL) AND (issue_provider IS NULL) = (issue_key IS NULL)"
@@ -10908,7 +10898,7 @@
       "checkConstraints": {
         "runner_agent_policy_check_1": {
           "name": "runner_agent_policy_check_1",
-          "value": "agent IN ('claude','codex','grok','opencode')"
+          "value": "agent COLLATE \"C\" ~ '^[a-z][a-z0-9-]{0,63}$'"
         },
         "runner_agent_policy_check_4": {
           "name": "runner_agent_policy_check_4",
@@ -11844,7 +11834,7 @@
       "checkConstraints": {
         "runner_execution_usage_check_1": {
           "name": "runner_execution_usage_check_1",
-          "value": "agent IN ('claude','codex','grok','opencode')"
+          "value": "agent COLLATE \"C\" ~ '^[a-z][a-z0-9-]{0,63}$'"
         },
         "runner_execution_usage_check_2": {
           "name": "runner_execution_usage_check_2",
@@ -12594,7 +12584,7 @@
       "checkConstraints": {
         "runner_login_check_1": {
           "name": "runner_login_check_1",
-          "value": "agent IN ('claude','codex','grok','opencode')"
+          "value": "agent COLLATE \"C\" ~ '^[a-z][a-z0-9-]{0,63}$'"
         },
         "runner_login_check_2": {
           "name": "runner_login_check_2",
@@ -15904,7 +15894,7 @@
         },
         "agent_account_check_2": {
           "name": "agent_account_check_2",
-          "value": "agent IN ('claude','codex','grok','opencode')"
+          "value": "agent COLLATE \"C\" ~ '^[a-z][a-z0-9-]{0,63}$'"
         },
         "agent_account_check_3": {
           "name": "agent_account_check_3",
@@ -16324,7 +16314,7 @@
         },
         "agent_account_health_check_5": {
           "name": "agent_account_health_check_5",
-          "value": "agent IN ('claude','codex','grok','opencode')"
+          "value": "agent COLLATE \"C\" ~ '^[a-z][a-z0-9-]{0,63}$'"
         },
         "agent_account_health_check_6": {
           "name": "agent_account_health_check_6",

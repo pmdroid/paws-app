@@ -1,3 +1,4 @@
+import { legacyAgent } from "./agents";
 import { journalCaught } from "../journal";
 import { runnerAccountAgentUnsupported, runnerCommandAccount } from "./accounts";
 import { sign, verify, type KeyObject } from "node:crypto";
@@ -15,6 +16,7 @@ export type RunnerCommandRejection =
   | "invalid_signature"
   | "invalid_payload"
   | "unsupported_closeout_checks"
+  | "unknown_agent"
   | "grok_no_longer_supported"
   | "noncanonical_payload"
   | "identity_mismatch"
@@ -149,6 +151,9 @@ export function verifyRunnerCommand(
     (command.type === "run" && command.restoreSession?.agent === "grok")
   )
     return { ok: false, reason: "grok_no_longer_supported" };
+  const agent =
+    "profile" in command ? command.profile.agent : "agent" in command ? command.agent : null;
+  if (agent && !legacyAgent(agent)) return { ok: false, reason: "unknown_agent" };
   const named = runnerCommandAccount(command);
   if (
     named &&

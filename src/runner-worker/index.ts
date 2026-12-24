@@ -24,6 +24,8 @@ import {
   redactGitHubTokens,
   redactedJson,
   runnerCommandAccount,
+  legacyAgent,
+  requireRunnerAgent,
   isRunnerToken,
   agentCredentialReturnContext,
   sealForRunner,
@@ -782,7 +784,7 @@ export interface RunnerWorkerResult {
   startWork?: string;
   probe?: RunnerProbeResult;
   login?: {
-    agent: "claude" | "codex" | "grok" | "opencode";
+    agent: string;
     authenticated: boolean;
     method: "subscription" | "api_key" | "other" | "none";
   };
@@ -1251,6 +1253,11 @@ export async function executeRunnerCommand(
     (task && command.repository !== undefined) !== (options.repositorySnapshot !== undefined)
   )
     throw new Error("Invalid runner worker configuration");
+  if (!checks) {
+    const id = command.type === "login_check" ? command.agent : command.profile.agent;
+    if (!legacyAgent(id))
+      return refuseSignIn(options, job.executionId, command, "Unknown agent on this runner: " + id);
+  }
   const binding = runnerCommandAccount(command);
   if (
     !checks &&
@@ -2056,10 +2063,14 @@ export async function executeRunnerCommand(
       checkpointExcludePaths: inputFiles.map((file) => file.path),
       profile:
         command.type === "login_check"
-          ? { agent: command.agent, model: null }
+          ? { agent: requireRunnerAgent(command.agent), model: null }
           : googlePlan
-            ? { ...command.profile, model: googleAiPlanModel(command.profile.model) }
-            : command.profile,
+            ? {
+                ...command.profile,
+                agent: requireRunnerAgent(command.profile.agent),
+                model: googleAiPlanModel(command.profile.model),
+              }
+            : { ...command.profile, agent: requireRunnerAgent(command.profile.agent) },
       role: command.type === "review" ? "reviewer" : "implementer",
       readOnly:
         command.type === "task"
