@@ -176,7 +176,7 @@ test("j and k move focus between the overview's links in reading order", () => {
 test("required accounts are admin-only and the empty page explains the default", async () => {
   setSettingsAdmin(false);
   expect(settingsRedirect("/workspace/required-accounts")).toBe("/settings/account");
-  const root = document.body;
+  const root = document.body.appendChild(document.createElement("div"));
   const page = createRequiredAccounts();
   page.mount(root, ENGINE);
   expect(requests).toEqual([]);
