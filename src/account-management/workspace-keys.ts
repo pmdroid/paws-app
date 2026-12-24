@@ -91,7 +91,6 @@ function* savedKeySteps(q: Q, secretsDir: string, accountId: string, agent: Agen
   ).key;
 }
 
-/** Checks each refused workspace key that is due and lets the waiting work go on when it passes. */
 export async function recheckWorkspaceKeys(host: Host & { secretsDir: string }) {
   const { store, secretsDir, provider } = host;
   for (const failed of await store.run((q) => failedWorkspaceKeysSteps(q))) {

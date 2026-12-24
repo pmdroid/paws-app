@@ -321,7 +321,7 @@ export type RunnerSetupNeed =
       reason: "sign-in-expired";
       agent: string;
       accountLabel: string;
-      /** The workspace's own key failed, so an admin replaces it and not the requester. */
+      // Why: The workspace's own key failed, so an admin replaces it and not the requester.
       workspaceKey?: true;
     };
 
