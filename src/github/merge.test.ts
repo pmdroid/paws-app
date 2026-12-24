@@ -5,7 +5,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { branchForIssue, fixesLine, pullRequestBody } from "./branch";
+import { squashCommitMessage, branchForIssue, fixesLine, pullRequestBody } from "./branch";
 import { fakeMergeReadiness, fakeRequiredChecks } from "./fake";
 import { defaultGitExec } from "./git";
 import { readPullFacts, rebaseOntoMain, squashPull, type SerialMergeInput } from "./merge";
@@ -34,7 +34,12 @@ describe("pull requests", () => {
   test("branch names and the Fixes line keep the issue key", () => {
     expect(branchForIssue("ENG-123")).toBe("paws/ENG-123");
     expect(fixesLine("ENG-123")).toBe("Fixes ENG-123");
-    expect(() => branchForIssue("ENG-123/../main")).toThrow();
+    for (const key of ["ENG-123/../main", "a..b", "unsafe.lock", "bad.", "key\nmore", "-option"])
+      expect(() => branchForIssue(key)).toThrow();
+    expect(squashCommitMessage("42.tools_v2", "Ok", "Closes acme/web#412")).toBe(
+      "Closes acme/web#412\n\nOk\n",
+    );
+    expect(() => pullRequestBody("web-412", "", "Closes web-412\nCloses web-413")).toThrow();
   });
 
   test("a pull request body for work with no issue has no closing line", () => {

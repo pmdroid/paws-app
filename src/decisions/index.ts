@@ -1,4 +1,5 @@
 import {
+  linearConversationUrl,
   acceptDecisionSuggestionSteps,
   answeredDecisionQuestionSteps,
   auditWorkspaceAccessSteps,
@@ -63,7 +64,7 @@ function mapped(row: Row, source: Scope): Decision {
     retiredAt: row.retiredAt,
     author: row.author,
     repository: source.repository,
-    sourceUrl: `https://linear.app/issue/${encodeURIComponent(source.identifier)}`,
+    sourceUrl: linearConversationUrl(source.issueUrl, source.identifier),
     shown: row.shown,
     accepted: row.accepted,
   };

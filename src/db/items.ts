@@ -108,6 +108,7 @@ export type WorkItemRecord = {
   pawsKey: string | null;
   /** The Linear issue id, for items that came from Linear. */
   linearIssueId: string | null;
+  teamName?: string;
   linearIdentifier: string | null;
   title: string;
   state: WorkItemState;
@@ -2038,6 +2039,7 @@ function mapItem({
     pawsKey: row.pawsKey,
     linearIssueId: row.linearIssueId,
     linearIdentifier: row.linearIdentifier,
+    ...(row.teamName ? { teamName: row.teamName } : {}),
     title: row.title,
     state: row.state as WorkItemState,
     branchName: row.branchName,

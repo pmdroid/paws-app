@@ -14,5 +14,7 @@ export type IssueBrief = {
 export type WorkBrief = {
   issue: IssueBrief;
   epic: IssueBrief | null;
+  /** Captured at intake so publication and squash use the same provider instruction. */
+  closingLine?: string;
   issueVmIntake?: true;
 };

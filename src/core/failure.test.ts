@@ -6,6 +6,7 @@ import {
   isAgentServiceError,
   isHostDiskFull,
   isTransient,
+  normalizeFailure,
   resumeRetrySpreadMs,
 } from "./failure";
 import { PawsShutdown, RunnerSlotsBusyError } from "./user-facing-error";
@@ -185,4 +186,9 @@ describe("a full disk", () => {
     );
     expect(hostDiskFullReason("push failed: permission denied")).toBeNull();
   });
+});
+
+test("normalization recognizes the stored key without guessing other issue references", () => {
+  expect(normalizeFailure("web-412 failed on PAS-1", "web-412")).toBe("<id> failed on PAS-#");
+  expect(normalizeFailure("web-4120 and web-412", "web-412")).toBe("web-# and <id>");
 });

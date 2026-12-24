@@ -66,7 +66,7 @@ export type SerialMergeInput = {
   beforeSquash?: () => Promise<boolean>;
   commitTitle?: string;
   /** `false` leaves the closing line out, for work that has no issue to close. */
-  closes?: boolean;
+  closes?: boolean | string;
   commitMessage?: string;
   commitEnv?: Record<string, string>;
   sleep?: (ms: number) => Promise<void>;
@@ -979,7 +979,7 @@ async function squash(
 ): Promise<GitHubResponse | SquashServerError | { stopped: SerialMergeResult } | null> {
   const title = input.commitTitle ?? input.issue;
   const message = capCommitMessage(
-    squashCommitMessage(input.issue, input.commitMessage ?? summary, input.closes !== false),
+    squashCommitMessage(input.issue, input.commitMessage ?? summary, input.closes ?? true),
   );
   const request: Parameters<GitHubClient["request"]>[0] = {
     method: "PUT",

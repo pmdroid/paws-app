@@ -20,6 +20,7 @@ import {
 export type IssueStart = {
   instance: string;
   eventKey: string;
+  closingLine?: string;
   issue: IssueRef;
   brief: {
     key: string;
@@ -197,6 +198,7 @@ export async function startWorkFromIssue(
     repository: null,
     mode: "code",
     source: request.issue,
+    ...(request.closingLine ? { closingLine: request.closingLine } : {}),
     sourceInstance: request.instance,
     sourceBlockers: { issues: blockers, readAt: request.blockersReadAt ?? 0 },
     sourceScope: sourceScope(request, request.owner.workspaceId),

@@ -68,6 +68,7 @@ export type SaveWorkInput = {
   mode: TaskMode;
   /** The outside issue the work came from, when it came from one. */
   source?: IssueRef | null;
+  closingLine?: string;
   /** Where that issue sits in its source, and the member who leads its project. */
   sourceScope?: ProposedWorkScope & { leadUserId: string | null };
   /** The source install that starts the work. It is told how the work goes. */
@@ -140,7 +141,7 @@ function* repositoryCheckSteps(
 
 export function workBrief(
   itemId: string,
-  input: Pick<SaveWorkInput, "title" | "brief" | "acceptanceCriteria" | "source">,
+  input: Pick<SaveWorkInput, "title" | "brief" | "acceptanceCriteria" | "source" | "closingLine">,
 ): WorkBrief {
   return {
     issue: {
@@ -152,6 +153,7 @@ export function workBrief(
       acceptanceCriteria: input.acceptanceCriteria?.trim() || null,
     },
     epic: null,
+    ...(input.closingLine ? { closingLine: input.closingLine } : {}),
   };
 }
 
@@ -472,6 +474,7 @@ export function* reviseWorkSteps(q: Q, input: ReviseWorkInput): Steps<StartWorkR
         ? input.proposedPriority
         : (saved.item.proposedPriority ?? null),
     source: saved.item.issue,
+    ...(saved.item.brief?.closingLine ? { closingLine: saved.item.brief.closingLine } : {}),
     idempotencyKey: saved.start.idempotencyKey,
     actor: input.actor,
   };

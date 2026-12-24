@@ -10,7 +10,7 @@ export const PAWS_KEY_PREFIX = "PAWS";
 /** A key prefix: what comes before the dash. Hoot accepts up to 32 of these characters. */
 const PREFIX = /^[A-Z][A-Z0-9_]{0,31}$/;
 
-/** The key of a work item or an issue, `PREFIX-<n>` with n from 1. */
+/** The native Paws work key, `PREFIX-<n>` with n from 1. */
 export const WORK_KEY_FORMAT = /^[A-Z][A-Z0-9_]{0,31}-([1-9][0-9]{0,9})$/;
 
 /** The largest key number Hoot accepts, so every Paws key is one Hoot can name. */
@@ -43,17 +43,19 @@ export function* pawsKeyPrefixCandidates(preferred = PAWS_KEY_PREFIX): Generator
 
 /** The fields that decide what a pull request says about the work's issue. */
 type IssueFacts = {
+  brief?: { closingLine?: string } | null;
   pawsKey?: string | null;
   issue: IssueRef | null;
   linearIdentifier: string | null;
 };
 
 /**
- * Whether the pull request carries the line that closes the item's issue. Only work from Linear
- * does: Linear closes the issue on `Fixes <key>`. Work with a Paws key has no issue to close.
+ * A provider supplies its own closing line. Older Linear rows retain the default Fixes line.
+ * Native work has no issue to close.
  */
-export function closesIssue(item: IssueFacts): boolean {
+export function closesIssue(item: IssueFacts): boolean | string {
   if (item.pawsKey) return false;
+  if (item.issue && item.brief?.closingLine) return item.brief.closingLine;
   return item.issue ? item.issue.provider === LINEAR_PROVIDER : item.linearIdentifier !== null;
 }
 

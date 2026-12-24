@@ -29,7 +29,7 @@ test("prefix candidates start with the preferred prefix and stay within 32 chara
   }
 });
 
-test("only work from Linear carries a closing line; work with a Paws key never does", () => {
+test("only legacy Linear work defaults to a closing line; work with a Paws key never does", () => {
   const linear = { provider: LINEAR_PROVIDER, externalId: "issue-1", key: "PAS-1" };
   expect(closesIssue({ issue: linear, linearIdentifier: "PAS-1" })).toBe(true);
   expect(closesIssue({ issue: null, linearIdentifier: "PAS-1" })).toBe(true);

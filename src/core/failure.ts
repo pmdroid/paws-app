@@ -113,11 +113,17 @@ export function isHostDiskFull(error: unknown, depth = 0): boolean {
   return isHostDiskFull(cause, depth + 1);
 }
 
-export function normalizeFailure(text: string): string {
-  return text
+export function normalizeFailure(text: string, identifier?: string): string {
+  const message = identifier
+    ? text.replaceAll(identifier, (match, index: number) =>
+        /[\w-]/.test(text.charAt(index - 1)) || /[\w-]/.test(text.charAt(index + match.length))
+          ? match
+          : "<id>",
+      )
+    : text;
+  return message
     .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, "<id>")
     .replace(/\b[0-9A-HJKMNP-TV-Z]{26}\b/g, "<id>")
-    .replace(/\b[A-Z][A-Z0-9]*-\d+\b/g, "<id>")
     .replace(/(?:[~.]{0,2}\/|\b[\w.-]+\/)[^\s'"`:,;()]*/g, "<path>")
     .replace(/\b(?=[0-9a-f]*\d)[0-9a-f]{7,64}\b/gi, "<sha>")
     .replace(/\d+/g, "#")

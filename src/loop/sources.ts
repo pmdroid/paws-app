@@ -1,25 +1,32 @@
+import { isIssueKey } from "../core";
 import type { WorkItemRecord } from "../db";
 
 /**
  * Directory and branch key for one work item.
  * GitHub ids use the same `gh-<owner>-<repo>-<n>` key the pull request push uses.
- * Linear identifiers are already a single path segment.
+ * Legacy source keys that cannot be a path segment use the internal item id.
  */
 export function itemPathId(item: { id?: string; taskKey?: string | null; key: string }): string {
-  const name = item.key;
+  const name = isIssueKey(item.key) ? item.key : item.id;
+  if (!name || !isIssueKey(name)) throw new Error("Invalid item path");
   return item.id && item.taskKey && !item.taskKey.startsWith("initial:")
     ? `${name.slice(0, 54)}-${item.id}`
     : name;
 }
 
-type BranchItem = Pick<WorkItemRecord, "id" | "taskKey" | "key" | "continuesBranch" | "linkedPull">;
+type BranchItem = Pick<
+  WorkItemRecord,
+  "id" | "taskKey" | "key" | "continuesBranch" | "linkedPull"
+> & { branchName?: string | null };
 
 /** An item that continues an earlier one pushes to that item's branch, so its pull request stays. */
 export function taskBranchKey(item: BranchItem): string {
   const continued = item.continuesBranch?.startsWith("paws/")
     ? item.continuesBranch.slice("paws/".length)
     : null;
-  return continued || itemPathId(item).toLowerCase();
+  if (continued) return continued;
+  const key = itemPathId(item);
+  return item.branchName === `paws/${key}` ? key : key.toLowerCase();
 }
 
 /** Where a new worktree starts: the linked pull request's head, the continued branch's tip, else main. */

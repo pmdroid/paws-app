@@ -1,8 +1,8 @@
-const ISSUE_KEY = /^[A-Za-z][A-Za-z0-9._-]{0,80}$/;
+import { isIssueKey, isClosingLine } from "../core";
 
 /** Branch pushed for one issue: `paws/<issue>`. */
 export function branchForIssue(issue: string): string {
-  if (!ISSUE_KEY.test(issue)) throw new Error(`invalid issue key: ${issue}`);
+  if (!isIssueKey(issue)) throw new Error(`invalid issue key: ${issue}`);
   return `paws/${issue}`;
 }
 
@@ -12,7 +12,7 @@ export function ciBranchForIssue(issue: string): string {
 
 /** Linear closes the issue when the PR body contains this line. */
 export function fixesLine(issue: string): string {
-  if (!ISSUE_KEY.test(issue)) throw new Error(`invalid issue key: ${issue}`);
+  if (!isIssueKey(issue)) throw new Error(`invalid issue key: ${issue}`);
   return `Fixes ${issue}`;
 }
 
@@ -20,15 +20,25 @@ export function fixesLine(issue: string): string {
  * The pull request body: the closing line, then the evidence. Work that has no issue to close,
  * `closes: false`, gets the evidence alone.
  */
-export function pullRequestBody(issue: string, evidence: string, closes = true): string {
+export function pullRequestBody(
+  issue: string,
+  evidence: string,
+  closes: boolean | string = true,
+): string {
   const body = evidence.trim();
-  if (!closes) return body === "" ? "" : `${body}\n`;
-  return body === "" ? `${fixesLine(issue)}\n` : `${fixesLine(issue)}\n\n${body}\n`;
+  if (closes === false) return body === "" ? "" : `${body}\n`;
+  const line = closes === true ? fixesLine(issue) : closes;
+  if (!isClosingLine(line)) throw new Error("Invalid issue closing line");
+  return body === "" ? `${line}\n` : `${line}\n\n${body}\n`;
 }
 
 /** The squash commit message: the closing line when the work closes an issue, then the text. */
-export function squashCommitMessage(issue: string, text: string, closes = true): string {
-  return closes ? `${fixesLine(issue)}\n\n${text.trim()}\n` : `${text.trim()}\n`;
+export function squashCommitMessage(
+  issue: string,
+  text: string,
+  closes: boolean | string = true,
+): string {
+  return pullRequestBody(issue, text, closes);
 }
 
 export function githubHttpsUrl(owner: string, repo: string): string {

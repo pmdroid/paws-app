@@ -427,7 +427,7 @@ export async function advanceMerge(
     ...(published.ref ? { ref: published.ref } : {}),
     ...(published.storedCandidate ? { storedCandidate: true } : {}),
     issue: item.key,
-    ...(closesIssue(item) ? {} : { closes: false }),
+    closes: closesIssue(item),
     branchKey: published.branchKey,
     ...(published.branch ? { branch: published.branch } : {}),
     owner: repository.owner,

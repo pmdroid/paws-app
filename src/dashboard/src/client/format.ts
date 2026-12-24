@@ -230,5 +230,5 @@ export function waitingLabel(tasks: number, runner: string): string {
 
 /** Drops the internal ULID from a task name such as `PAS-367-01M5…`, keeping `PAS-367`. */
 export function plainTask(text: string): string {
-  return text.replace(/\b([A-Z][A-Z0-9]*-\d+)-[0-9A-HJKMNP-TV-Z]{26}\b/g, "$1");
+  return text.replace(/(?<=[A-Za-z0-9._-])-[0-9A-HJKMNP-TV-Z]{26}\b/g, "");
 }

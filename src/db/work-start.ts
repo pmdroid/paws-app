@@ -1,5 +1,7 @@
 import { and, eq, exists, inArray, isNotNull, isNull, like, not, or, sql } from "drizzle-orm";
 import {
+  isIssueKey,
+  LINEAR_PROVIDER,
   JOB_KIND,
   type IssueRef,
   type ProposedPriority,
@@ -179,6 +181,10 @@ export function* insertProposedWorkSteps(
 ): Steps<{ item: WorkItemRecord; start: WorkStartRecord }> {
   const { workItem, workStart } = q.t;
   const native = input.issue ? null : yield* nativeWorkItemKeySteps(q);
+  const key = input.issue && isIssueKey(input.issue.key) ? input.issue.key : input.itemId;
+  // Keep the established branch names for legacy starts. Connected sources own their key's case.
+  const branchKey =
+    input.issueInstance && input.issue?.provider !== LINEAR_PROVIDER ? key : key.toLowerCase();
   yield* q.exec(
     q.orm.insert(workItem).values({
       id: input.itemId,
@@ -205,7 +211,7 @@ export function* insertProposedWorkSteps(
       title: input.title,
       state: "proposed",
       ...(native ? { pawsKey: native.pawsKey } : {}),
-      branchName: native?.branchName ?? `paws/${(input.issue?.key ?? input.itemId).toLowerCase()}`,
+      branchName: native?.branchName ?? `paws/${branchKey}`,
       position: 0,
       version: 0,
       createdAt: input.now,

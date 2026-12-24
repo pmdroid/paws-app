@@ -101,7 +101,7 @@ function refreshCloseout(evidence: string): string {
 }
 
 /** The issue key the body is written for, and whether the body closes that issue. */
-type BodyIssue = { issue: string; closes: boolean };
+type BodyIssue = { issue: string; closes: boolean | string };
 
 function textBody(evidence: string, issue: BodyIssue, draft: PullRequestDraft): string {
   return publishedPullRequestBody({

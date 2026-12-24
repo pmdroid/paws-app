@@ -376,13 +376,6 @@ const AGENT_NAMES: Record<string, string> = {
 
 const agentName = (agent = ""): string => AGENT_NAMES[agent] ?? agent;
 
-function shortIssueIds(text: string): string {
-  return text.replace(/\b([A-Z][A-Z0-9]*-)\d+(?:(?:, | and )\1\d+){2,}/g, (ids, prefix: string) => {
-    const [first, ...rest] = ids.split(/, | and /);
-    return [first, ...rest.map((id) => id.slice(prefix.length))].join(", ");
-  });
-}
-
 function issueStatusText(
   item: IssueListItem & { mergePhase: StatusItem["mergePhase"] },
   waits: ReadonlyMap<string, StatusMergeEntry>,
@@ -456,8 +449,8 @@ function issueRow(
         : `${status} · ${phaseLine(phase, generatedAt)}`
       : status;
   const detail = time
-    ? `<span class="phase-text">${esc(shortIssueIds(status))}</span><span class="phase-time">${time}</span>`
-    : esc(shortIssueIds(status));
+    ? `<span class="phase-text">${esc(status)}</span><span class="phase-time">${time}</span>`
+    : esc(status);
   const isArchived = item.archivedAt !== undefined;
   const pick = item.archivable
     ? `<input type="checkbox" data-action="issue-pick" data-issue-pick="${esc(item.id)}" aria-label="Select ${esc(item.id)}">`

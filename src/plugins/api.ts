@@ -228,6 +228,7 @@ export type IssuePollResult = Readonly<{
 /** What the agent is told about the issue. */
 export type IssueProviderBrief = Readonly<{
   externalId: string;
+  /** One short key safe in a Git ref and dashboard address, independent of externalId. */
   key: string;
   title: string;
   description: string | null;

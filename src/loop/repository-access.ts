@@ -62,12 +62,10 @@ export async function workspaceAdministratorNames(
 }
 
 /**
- * The issue's team as Linear named it in the session webhook, or the team key from the issue
- * identifier when no stored payload names it. Never reads Linear.
+ * The team named in the session webhook or stored with the issue. Never reads Linear.
  */
 export function* issueTeamNameSteps(q: Q, item: WorkItemRecord): Steps<string> {
   const stored = item.sessionKey ? yield* sessionIssueTeamNameSteps(q, item.sessionKey) : undefined;
   if (typeof stored === "string" && stored.trim() !== "") return stored.trim();
-  const key = /^([A-Za-z][A-Za-z0-9_]*)-\d+$/.exec(item.key)?.[1];
-  return key ?? "this team";
+  return item.teamName?.trim() || "this team";
 }

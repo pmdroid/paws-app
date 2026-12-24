@@ -87,7 +87,7 @@ export async function publishCloseoutArtifact(input: {
   itemId: string;
   issue: string;
   /** `false` for work that has no issue to close: the body has no closing line. */
-  closes?: boolean;
+  closes?: boolean | string;
   head: string;
   title: string;
   description?: string;
@@ -102,7 +102,7 @@ export async function publishCloseoutArtifact(input: {
   const bodyOf = (evidence: string) =>
     publishedPullRequestBody({
       issue,
-      ...(input.closes === false ? { closes: false } : {}),
+      closes: input.closes ?? true,
       ...(description ? { description } : {}),
       evidence,
     });

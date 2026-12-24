@@ -2,6 +2,7 @@ import type { IssueBrief, WorkContextInput } from "../core";
 import { journalCaught } from "../journal";
 import { loadSettings, writeBriefTemplates, type BriefTemplates } from "../config";
 import {
+  isIssueKey,
   BRIEF_PLACEHOLDERS,
   BRIEF_RUN_SAMPLES,
   briefSectionSizes,
@@ -111,7 +112,7 @@ async function previewBrief(request: Request, options: BriefSettingsOptions): Pr
     return json({ error: "The brief template must be text." }, 400);
   const problem = briefTemplateProblem(body.template);
   if (problem) return json({ error: problem }, 400);
-  if (typeof body.identifier !== "string" || !/^[A-Za-z][A-Za-z0-9]*-\d+$/.test(body.identifier))
+  if (typeof body.identifier !== "string" || !isIssueKey(body.identifier))
     return json({ error: "Enter a Linear issue identifier such as PAS-864." }, 400);
   let run: WorkContextInput | null;
   let read: BriefIssuePreview | null = null;

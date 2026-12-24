@@ -11,6 +11,7 @@ export type DecisionScope = {
   teamId: string;
   repository: string;
   identifier: string;
+  issueUrl: string | null;
   itemId: string;
 };
 
@@ -50,6 +51,7 @@ export function* decisionScopeSteps(q: Q, questionId: string) {
         teamId: linearSession.teamId,
         repository,
         identifier: itemKeySql(workItem),
+        issueUrl: workItem.issueUrl,
         itemId: workItem.id,
       })
       .from(question)
