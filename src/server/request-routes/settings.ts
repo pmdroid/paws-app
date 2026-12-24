@@ -17,7 +17,10 @@ export const routes: readonly string[] = `
 /api/settings/issue-sources/:source/callback
 /api/settings/issue-sources/:source/connect
 /api/settings/issue-sources/:source/disconnect
+/api/settings/issue-sources/:source/link
 /api/settings/issue-sources/:source/settings
+/api/settings/issue-sources/:source/unlink
+/api/settings/issue-sources/identities
 /api/settings/issue-vm
 /api/settings/issue-vm/debug
 /api/settings/issue-vm/grants

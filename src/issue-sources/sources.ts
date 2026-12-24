@@ -1,3 +1,4 @@
+import { dashboardUrl } from "../dashboard-links";
 import Ajv2020, { type ValidateFunction } from "ajv/dist/2020";
 import { createHash, randomBytes } from "node:crypto";
 import {
@@ -11,6 +12,11 @@ import {
   issueSourceInstallsSteps,
   linkedIdentityMemberSteps,
   linkIdentitySteps,
+  memberSourceLinksSteps,
+  unlinkMemberSourceSteps,
+  takeIdentityStateSteps,
+  deleteIssueSourceValueSteps,
+  setIssueSourceValueSteps,
   revokeIssueSourceInstallSteps,
   setIssueSourceConfigSteps,
   type Db,
@@ -214,7 +220,7 @@ export function createIssueSources(options: IssueSourcesOptions) {
       return db.transaction(function* (q) {
         const member = yield* activeMemberOfWorkspaceByEmailSteps(q, install.workspaceId, email);
         if (member === null) return null;
-        yield* linkIdentitySteps(q, {
+        const claimed = yield* linkIdentitySteps(q, {
           installId: install.id,
           workspaceId: install.workspaceId,
           externalId: actor.id,
@@ -222,7 +228,7 @@ export function createIssueSources(options: IssueSourcesOptions) {
           linkedBy: "email",
           now: now(),
         });
-        return member;
+        return claimed ? member : null;
       });
     };
   }
@@ -258,6 +264,9 @@ export function createIssueSources(options: IssueSourcesOptions) {
     const authorize = authorizerOf(install);
     options.intake.register(entry, {
       authorize,
+      ...(source.identify && publicUrl
+        ? { linkAccountUrl: dashboardUrl(publicUrl, "/settings/account") }
+        : {}),
       install: { workspaceId: install.workspaceId, label: source.label },
       // The catch-up position lives in the install's storage area, so a disconnect clears it.
       cursor: {
@@ -372,6 +381,89 @@ export function createIssueSources(options: IssueSourcesOptions) {
   }
 
   return {
+    async identities(workspaceId: string, userId: string) {
+      const installs = await db.run((q) => issueSourceInstallsSteps(q, workspaceId));
+      const links = await db.run((q) => memberSourceLinksSteps(q, workspaceId, userId));
+      return installs.flatMap(({ source, state, id, revokedAt }) => {
+        const plugin = sources.get(source);
+        return plugin?.identify && state === "connected" && revokedAt === null
+          ? [{ source, label: plugin.label, linked: links.some((link) => link.installId === id) }]
+          : [];
+      });
+    },
+
+    async identity(
+      workspaceId: string,
+      userId: string,
+      name: string,
+      callbackUrl: string,
+      action: "link" | "unlink" | URLSearchParams,
+    ) {
+      const identify = sources.get(name)?.identify;
+      const install = await db.run((q) => issueSourceInstallSteps(q, workspaceId, name));
+      if (!identify || install?.state !== "connected" || install.revokedAt !== null) return false;
+      const key = "member-link:" + hashState(userId);
+      if (action === "unlink") {
+        await db.transaction(function* (q) {
+          yield* deleteIssueSourceValueSteps(q, install.id, "value", key);
+          yield* unlinkMemberSourceSteps(q, install.id, userId);
+        });
+        return true;
+      }
+      const context = contextOf(install);
+      try {
+        if (action === "link") {
+          const state = "link." + randomBytes(32).toString("base64url");
+          const redirect = await identify.start(context, { state, callbackUrl });
+          await db.transaction((q) =>
+            setIssueSourceValueSteps(q, install.id, "value", key, hashState(state), now()),
+          );
+          return redirect.url;
+        }
+        const state = action.get("state");
+        if (
+          !state ||
+          !(await db.run((q) =>
+            takeIdentityStateSteps(
+              q,
+              install.id,
+              key,
+              hashState(state),
+              now() - CONNECT_STATE_TTL_MS,
+            ),
+          )) ||
+          action.has("error")
+        )
+          return false;
+        const externalId = await identify.callback(context, {
+          state,
+          callbackUrl,
+          query: Object.fromEntries(action),
+        });
+        if (!externalId.trim()) return false;
+        return db.transaction(function* (q) {
+          const current = yield* issueSourceInstallSteps(q, workspaceId, name);
+          if (
+            current?.state !== "connected" ||
+            current.revokedAt !== null ||
+            current.connectedAt !== install.connectedAt
+          )
+            return false;
+          return yield* linkIdentitySteps(q, {
+            installId: install.id,
+            workspaceId,
+            externalId,
+            userId,
+            linkedBy: "connect",
+            now: now(),
+          });
+        });
+      } catch {
+        // Provider errors may contain a code or token.
+        return false;
+      }
+    },
+
     /** The names of the source plugins this Paws has. */
     names: () => [...sources.keys()],
 

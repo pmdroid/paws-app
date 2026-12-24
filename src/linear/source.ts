@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import { LINEAR_PROVIDER } from "../core";
 import { journalCaught } from "../journal";
 import {
@@ -765,9 +765,75 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
     };
   }
 
+  // A separate PKCE verifier per member flow, without sharing the app install's PKCE slot.
+  function memberGrant(context: IssueSourceContext, state: string) {
+    const { clientId, clientSecret } = settingsOf(context);
+    if (!clientId || !clientSecret) throw new Error("The Linear OAuth client is not set.");
+    const codeVerifier = createHmac("sha256", clientSecret)
+      .update("identify:" + state)
+      .digest("base64url");
+    return { clientId, clientSecret, codeVerifier };
+  }
+
   const source: LinearSource = {
     definition: linearSourceDefinition,
     label: "Linear",
+    identify: {
+      async start(context, { state, callbackUrl }) {
+        const { clientId, codeVerifier } = memberGrant(context, state);
+        return {
+          kind: "redirect",
+          url: linearAuthorizeUrl({
+            clientId,
+            redirectUri: callbackUrl,
+            state,
+            actor: "user",
+            scopes: "read",
+            codeChallenge: createHash("sha256").update(codeVerifier).digest("base64url"),
+          }),
+        };
+      },
+      async callback(context, { query, state, callbackUrl }) {
+        const code = query["code"];
+        if (query["error"] !== undefined || !code || code.length > 4096)
+          throw new Error("Linear sign-in was not completed.");
+        const install = installationOf(await context.state.get(INSTALLATION));
+        if (!install) throw new Error("Linear is not connected.");
+        const signal = AbortSignal.timeout(15_000);
+        const request: FetchLike = (url, init) =>
+          fetchImpl(url, { ...init, signal, redirect: "error" });
+        const { accessToken } = await exchangeLinearCode({
+          ...memberGrant(context, state),
+          code,
+          redirectUri: callbackUrl,
+          fetch: request,
+        });
+        const client = createLinearClient({
+          fetch: request,
+          auth: {
+            hasToken: async () => true,
+            ensureFresh: async () => accessToken,
+            async forceRefresh() {
+              throw new Error("Linear sign-in was refused.");
+            },
+          },
+        });
+        const data = await client.query(
+          `query PawsIdentifyMember { viewer { id active app organization { id } } }`,
+        );
+        const viewer = isRecord(data) && isRecord(data.viewer) ? data.viewer : null;
+        const id = viewer && readString(viewer, "id");
+        if (
+          !id ||
+          viewer?.active !== true ||
+          viewer.app !== false ||
+          !isRecord(viewer.organization) ||
+          viewer.organization.id !== install.organizationId
+        )
+          throw new Error("Sign in as a member of the connected Linear workspace.");
+        return id;
+      },
+    },
 
     async start(context, request) {
       const settings = settingsOf(context);

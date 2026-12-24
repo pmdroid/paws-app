@@ -67,6 +67,7 @@ export function linearAuthorizeUrl(input: {
   redirectUri: string;
   state: string;
   scopes?: string;
+  actor?: "app" | "user";
   codeChallenge?: string;
 }): string {
   const url = new URL(AUTHORIZE_URL);
@@ -74,7 +75,7 @@ export function linearAuthorizeUrl(input: {
   url.searchParams.set("client_id", input.clientId);
   url.searchParams.set("redirect_uri", input.redirectUri);
   url.searchParams.set("scope", input.scopes ?? LINEAR_APP_SCOPES);
-  url.searchParams.set("actor", LINEAR_ACTOR);
+  url.searchParams.set("actor", input.actor ?? LINEAR_ACTOR);
   url.searchParams.set("state", input.state);
   url.searchParams.set("prompt", "consent");
   if (input.codeChallenge) {

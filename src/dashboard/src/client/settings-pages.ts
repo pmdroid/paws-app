@@ -4,11 +4,12 @@ export const USER_SETTINGS_PAGES = [
   {
     id: "account",
     name: "Your account",
-    description: "Your sign-in and public GitHub credit.",
+    description: "Your sign-in, tracker accounts and public GitHub credit.",
 
     sections: [
       "Issue detail view",
       "Linear account",
+      "Tracker accounts",
       "Sign out",
       "Linear updates",
       "GitHub credit",

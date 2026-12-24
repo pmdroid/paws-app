@@ -1,3 +1,4 @@
+import { dashboardPath } from "../dashboard-links";
 import { timingSafeEqual } from "node:crypto";
 import { journalCaught } from "../journal";
 import type { IssueSourceFailure, IssueSources } from "./sources";
@@ -8,7 +9,11 @@ export const ISSUE_SOURCES_PATH = "/api/settings/issue-sources";
 const MAX_BODY_BYTES = 128 * 1024;
 
 export type IssueSourceRoutesOptions = {
-  sources: Pick<IssueSources, "list" | "saveSettings" | "connect" | "callback" | "disconnect">;
+  sources: Pick<
+    IssueSources,
+    "list" | "saveSettings" | "connect" | "callback" | "disconnect" | "identity" | "identities"
+  >;
+  memberOnly?: boolean;
   workspaceId: string;
   /** The signed-in member, or null on a local Paws with no sign-in. */
   userId: string | null;
@@ -66,8 +71,7 @@ export function issueSourceCallbackPath(source: string): string {
  * - `GET /api/settings/issue-sources/<source>/callback` finishes one the browser came back from.
  * - `POST /api/settings/issue-sources/<source>/disconnect` disconnects.
  *
- * The caller has already checked that the member administers the workspace. Returns null for any
- * other path.
+ * Members can only manage their own links. Workspace configuration requires an admin.
  */
 export async function handleIssueSourceRequest(
   request: Request,
@@ -77,12 +81,47 @@ export async function handleIssueSourceRequest(
   const path = url.pathname;
   if (path !== ISSUE_SOURCES_PATH && !path.startsWith(`${ISSUE_SOURCES_PATH}/`)) return null;
   const { sources, workspaceId } = options;
+  const { userId } = options;
+  if (userId && path === ISSUE_SOURCES_PATH + "/identities" && request.method === "GET")
+    return json({ sources: await sources.identities(workspaceId, userId) });
+  const [source, action, ...rest] = path.slice(ISSUE_SOURCES_PATH.length + 1).split("/");
+  if (userId && source && !rest.length) {
+    const callbackUrl = options.origin + issueSourceCallbackPath(source);
+    if (
+      action === "callback" &&
+      request.method === "GET" &&
+      url.searchParams.get("state")?.startsWith("link.")
+    ) {
+      const linked = await sources.identity(
+        workspaceId,
+        userId,
+        source,
+        callbackUrl,
+        url.searchParams,
+      );
+      return new Response(null, {
+        status: 303,
+        headers: {
+          Location: dashboardPath("/settings/account?tracker=" + (linked ? "linked" : "failed")),
+          "Cache-Control": "no-store",
+        },
+      });
+    }
+    if (action === "link" || action === "unlink") {
+      if (request.method !== "POST") return json({ error: "Method not allowed" }, 405);
+      if (!sameToken(request.headers.get("x-paws-csrf"), options.csrfToken))
+        return json({ error: "CSRF token missing" }, 403);
+      const result = await sources.identity(workspaceId, userId, source, callbackUrl, action);
+      if (!result) return json({ error: "This tracker account could not be linked." }, 409);
+      return json(typeof result === "string" ? { redirect: result } : {});
+    }
+  }
+  if (options.memberOnly) return json({ error: "Only workspace admins can connect sources." }, 403);
   const listing = async () => json({ sources: await sources.list(workspaceId) });
   if (path === ISSUE_SOURCES_PATH) {
     if (request.method !== "GET") return json({ error: "Method not allowed" }, 405);
     return listing();
   }
-  const [source, action, ...rest] = path.slice(ISSUE_SOURCES_PATH.length + 1).split("/");
   if (!source || !action || rest.length > 0) return json({ error: "Not found" }, 404);
   const callbackUrl = `${options.origin}${issueSourceCallbackPath(source)}`;
 

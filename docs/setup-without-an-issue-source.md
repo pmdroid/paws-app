@@ -75,8 +75,10 @@ The person who started an item and the workspace's admins decide on its question
 
 Workspace › Integrations shows the prerequisite checks under Prerequisites. While Linear is not connected, there are no Linear rows. The `workspace` check fails until the first admin has signed in with GitHub.
 
-## Connect Linear later
+## Link your tracker account later
 
-Connecting Linear to a workspace that signs in with GitHub is not available yet, and neither is linking a Linear account to a member who signs in with GitHub. To take work from Linear issues, set up Paws with Linear sign-in as [workspace access](workspace-access.md) describes.
+Once an admin connects a supported issue source in **Workspace › Integrations**, open **Settings › Your account › Tracker accounts**. Select **Link** for that source and sign in to your own tracker account within ten minutes. Paws uses the account ID to recognize issues you delegate and discards the sign-in token. Each tracker account can belong to only one member in the workspace.
+
+Select **Unlink** in the same place to remove the link. This leaves your Paws sign-in unchanged. Workspaces using [Linear sign-in](workspace-access.md) can still match members by email.
 
 Sign-in with GitHub asks GitHub only who the person is. It does not link their GitHub account for commit credit; that stays the separate, optional [credit link](github-app.md#credit-link).

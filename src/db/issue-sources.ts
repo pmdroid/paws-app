@@ -528,6 +528,46 @@ export function* unlinkIdentitySteps(q: Q, installId: string, externalId: string
   );
 }
 
+export function* memberSourceLinksSteps(q: Q, workspaceId: string, userId: string) {
+  const t = q.t.linkedIdentity;
+  return yield* q.all(
+    q.orm
+      .select({ installId: t.installId })
+      .from(t)
+      .where(and(eq(t.workspaceId, workspaceId), eq(t.userId, userId))),
+  );
+}
+
+export function* unlinkMemberSourceSteps(q: Q, installId: string, userId: string) {
+  const t = q.t.linkedIdentity;
+  yield* q.exec(q.orm.delete(t).where(and(eq(t.installId, installId), eq(t.userId, userId))));
+}
+
+// Consume only this member's challenge. Concurrent callbacks cannot both exchange a code.
+export function* takeIdentityStateSteps(
+  q: Q,
+  installId: string,
+  key: string,
+  hash: string,
+  after: number,
+) {
+  const t = q.t.issueSourceState;
+  return yield* q.one(
+    q.orm
+      .delete(t)
+      .where(
+        and(
+          eq(t.installId, installId),
+          eq(t.area, "value"),
+          eq(t.key, key),
+          eq(t.value, { v: hash }),
+          gt(t.updatedAt, after),
+        ),
+      )
+      .returning({ key: t.key }),
+  );
+}
+
 /** The active member of one workspace with this email address, matched without case. */
 export function* activeMemberOfWorkspaceByEmailSteps(
   q: Q,

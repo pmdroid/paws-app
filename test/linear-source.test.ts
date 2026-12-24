@@ -1,5 +1,5 @@
 import type { IssueIntake } from "../src/issue-intake";
-import { createHmac } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import { describe, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
@@ -157,6 +157,10 @@ function fakeLinear(): FakeLinear {
       };
       linear.queries.push({ query, variables, token });
       if (linear.refused.has(token)) return Response.json({ errors: [] }, { status: 401 });
+      if (query.includes("PawsIdentifyMember"))
+        return Response.json({
+          data: { viewer: { id: "member", active: true, app: false, organization: { id: "org" } } },
+        });
       if (query.includes("PawsSourceInstallation"))
         return Response.json({
           data: {
@@ -290,6 +294,39 @@ describe("Linear source settings", () => {
 });
 
 describe("Linear source connect flow", () => {
+  test("identifying a member uses their own read grant once and leaves the app install alone", async () => {
+    const linear = fakeLinear();
+    const { source, context } = await connected(linear);
+    const identify = source.identify!;
+    const saved = new Map(context.stored.secrets);
+    const request = { state: "member-state", callbackUrl: CALLBACK };
+    const params = new URL((await identify.start(context, request)).url).searchParams;
+    expect(params.get("actor")).toBe("user");
+    expect(params.get("scope")).toBe("read");
+    expect(params.get("state")).toBe(request.state);
+    await identify.start(context, { ...request, state: "another" });
+    const callback = { ...request, query: { code: "member-code" } };
+    expect(await identify.callback(context, callback)).toBe("member");
+    const verifier = linear.tokenRequests[1]!.get("code_verifier")!;
+    expect(params.get("code_challenge")).toBe(
+      createHash("sha256").update(verifier).digest("base64url"),
+    );
+    expect(linear.queries.map((q) => q.token)).toEqual(["access-1", "access-2"]);
+    expect(context.stored.secrets).toEqual(saved);
+    await expect(
+      identify.callback(context, { ...request, query: { error: "denied" } }),
+    ).rejects.toThrow("not completed");
+    expect(linear.tokenRequests).toHaveLength(2);
+    await context.state.set("installation", {
+      organizationId: "another",
+      organizationName: "Other",
+      appUserId: "other",
+    });
+    await expect(identify.callback(context, callback)).rejects.toThrow(
+      "connected Linear workspace",
+    );
+  });
+
   test("connecting installs the app with PKCE and keeps the token in the install", async () => {
     const linear = fakeLinear();
     const source = sourceWith(linear);
