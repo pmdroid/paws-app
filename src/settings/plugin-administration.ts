@@ -1,0 +1,195 @@
+import { createHash } from "node:crypto";
+import { z } from "zod";
+import { experimentalSettings, pawsPaths } from "../config";
+import { openSecret, sealSecret } from "../credentials";
+import {
+  auditWorkspaceAccess,
+  memberRepositoriesSteps,
+  workspaceMemberSteps,
+  workspaceMemberUsable,
+  readSecretSteps,
+  replaceSecretSteps,
+  type Db,
+  type VmProviderCheckState,
+} from "../db";
+import {
+  createPluginRegistry,
+  PluginConfigError,
+  resolvePluginInputs,
+  type PluginInstallation,
+} from "../plugins";
+import { trustedPluginOverrides, type RepositoryConfigReader } from "../repository-config";
+import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
+import { json, localRequest, readJson, sameToken } from "./handler";
+
+export const PLUGINS_SETTINGS_PATH = "/api/settings/plugins";
+
+type Health = { state: VmProviderCheckState; facts: readonly { name: string; text: string }[] };
+type Values = Record<string, unknown>;
+export type PluginAdministration = {
+  installations: readonly PluginInstallation[];
+  forWorkspace(workspaceId: string): {
+    current(): Promise<{ revision: number; values: Values }>;
+    update(role: string, revision: number, values: Values): Promise<unknown>;
+  };
+  checks?: ReadonlyMap<string, (workspaceId: string, signal: AbortSignal) => Promise<Health>>;
+};
+type RequestOptions = {
+  home: string;
+  store: Db;
+  principal: WorkspacePrincipal;
+  csrfToken: string;
+  trustedOrigin?: string;
+  plugins?: PluginAdministration;
+  readRepositoryConfig?: RepositoryConfigReader;
+};
+
+const revision = z.number().int().nonnegative();
+const save = z.strictObject({
+  expectedRevision: revision,
+  values: z.record(z.string(), z.unknown()),
+});
+const bind = z.strictObject({
+  id: z.string(),
+  slot: z.string(),
+  version: revision,
+  secret: z.string().trim().min(1).max(8192).optional(),
+});
+const check = z.strictObject({ id: z.string() });
+
+function bindingName(workspace: string, id: string, slot: string, kind: string) {
+  const hash = createHash("sha256")
+    .update(JSON.stringify([workspace, id, slot, kind]))
+    .digest("hex");
+  return "plugin-binding-" + hash;
+}
+
+export async function handlePluginSettings(request: Request, options: RequestOptions) {
+  const { store, home, principal, plugins } = options;
+  if (!plugins || !experimentalSettings(home).pluginSystem)
+    return json({ error: "Plugins unavailable." }, 404);
+  const { workspaceId, userId } = principal;
+  const denied = () => json({ error: "Workspace access denied." }, 403);
+  if (!localRequest(request, options.trustedOrigin)) return denied();
+  const member = await store.run((q) => workspaceMemberSteps(q, workspaceId, userId));
+  if (!workspaceMemberUsable(member)) return denied();
+  const admin = isWorkspaceAdmin(principal.role) && isWorkspaceAdmin(member.role);
+  if (
+    request.method !== "GET" &&
+    (!admin || !sameToken(request.headers.get("x-paws-csrf"), options.csrfToken))
+  )
+    return denied();
+  const registry = createPluginRegistry(plugins.installations);
+  const definitions = new Map(
+    plugins.installations.map(({ definition: d }) => [d.kind + ":" + d.name, d]),
+  );
+  const settings = plugins.forWorkspace(workspaceId);
+  const audit = (subject: string) =>
+    auditWorkspaceAccess(store, {
+      workspaceId,
+      userId,
+      action: "settings.plugins",
+      subject,
+      now: Date.now(),
+    });
+  const invalid = () => json({ error: "Check the plugin settings and try again." }, 400);
+  const stale = () => json({ error: "Settings changed. Reload before saving again." }, 409);
+  try {
+    if (request.method === "GET") {
+      const repositories = options.readRepositoryConfig
+        ? await store.run((q) => memberRepositoriesSteps(q, workspaceId, userId))
+        : [];
+      const repo = new URL(request.url).searchParams.get("repository");
+      if (repo && !repositories.includes(repo)) return denied();
+      const file = repo ? await options.readRepositoryConfig?.(repo) : undefined;
+      if (repo && (!file || file.error || !file.mainCommit))
+        return json({ error: "Cannot read the selected repository’s settings on main." }, 409);
+      const overrides = file && trustedPluginOverrides(file);
+      const { revision, values } = await settings.current();
+      const resolved = resolvePluginInputs(
+        registry,
+        values,
+        overrides && { ...overrides, source: "trusted-main" },
+      );
+      const entries = await Promise.all(
+        [...definitions].map(async ([id, d]) => {
+          const spec = d.configuration;
+          const effective = resolved.find((item) => item.pluginId === id);
+          const bindings = await Promise.all(
+            (spec?.secretSlots ?? []).map(async (slot) => {
+              const name = bindingName(workspaceId, id, slot.id, slot.credentialKind);
+              const row = await store.run((q) => readSecretSteps(q, name));
+              return { id: slot.id, version: row?.value ? row.version : 0 };
+            }),
+          );
+          return {
+            id,
+            version: d.implementationVersion,
+            schemaVersion: spec?.schemaVersion,
+            schema: spec ? d.configSchema : false,
+            workspace: values[id] ?? {},
+            defaults: spec?.defaults ?? {},
+            effective: effective?.values ?? {},
+            sources: effective?.provenanceByKey ?? {},
+            mainCommit: effective?.mainCommit,
+            bindings,
+            canCheck: plugins.checks?.has(id) === true,
+          };
+        }),
+      );
+      return json({ admin, revision, repositories, entries });
+    }
+    const body = await readJson(request).catch(() => null);
+    if (request.method === "PUT") {
+      const parsed = save.safeParse(body);
+      if (!parsed.success) return invalid();
+      await settings.update(member.role, parsed.data.expectedRevision, parsed.data.values);
+      await audit("Updated plugin settings");
+      return json({ saved: true });
+    }
+    if (request.method !== "POST" && request.method !== "DELETE")
+      return json({ error: "Method not allowed" }, 405);
+    const dir = pawsPaths(home).secretsDir;
+    const health = check.safeParse(body);
+    if (request.method === "POST" && health.success) {
+      const id = health.data.id;
+      const run = plugins.checks?.get(id);
+      const d = definitions.get(id);
+      if (!run || !d) return invalid();
+      const result = await run(workspaceId, AbortSignal.timeout(10000));
+      const facts = result.facts
+        .slice(0, 32)
+        .map(({ name, text }) => ({ name: String(name), text: String(text) }));
+      for (const slot of d.configuration?.secretSlots ?? []) {
+        const name = bindingName(workspaceId, id, slot.id, slot.credentialKind);
+        const row = await store.run((q) => readSecretSteps(q, name));
+        if (!row?.value) continue;
+        const secret = openSecret(dir, name, row.value);
+        for (const fact of facts) {
+          fact.name = fact.name.replaceAll(secret, "[redacted]");
+          fact.text = fact.text.replaceAll(secret, "[redacted]");
+        }
+      }
+      const state = z.enum(["working", "limited", "rejected", "unreachable"]).parse(result.state);
+      await audit("Checked " + id);
+      return json({ state, facts });
+    }
+    const parsed = bind.safeParse(body);
+    if (!parsed.success) return invalid();
+    const { id, slot, version, secret } = parsed.data;
+    const binding = definitions.get(id)?.configuration?.secretSlots?.find((s) => s.id === slot);
+    if (!binding || (request.method === "DELETE") !== (secret === undefined)) return invalid();
+    const name = bindingName(workspaceId, id, slot, binding.credentialKind);
+    const value = secret ? sealSecret(dir, name, secret) : null;
+    if ((await store.run((q) => replaceSecretSteps(q, name, value, version))) === null)
+      return stale();
+    await audit((secret ? "Saved" : "Removed") + " credential for " + id);
+    return json({ saved: true });
+  } catch (error) {
+    if (error instanceof PluginConfigError)
+      return error.message.includes("revision conflict")
+        ? stale()
+        : json({ error: error.message }, 400);
+    return json({ error: "Plugin settings unavailable. Reload and try again." }, 503);
+  }
+}

@@ -19,6 +19,7 @@ const WORKSPACE_PAGE_IDS = [
   "performance",
   "members",
   "audit",
+  "plugins",
   "experimental",
 ];
 

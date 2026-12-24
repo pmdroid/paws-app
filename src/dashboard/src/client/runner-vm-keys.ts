@@ -71,7 +71,7 @@ function button(label: string, attributes: string, disabled: boolean, quiet = fa
   return `<button class="btn" type="button"${quiet ? ' data-variant="ghost"' : ""} ${attributes}${disabled ? " disabled" : ""}>${label}</button>`;
 }
 
-export function createRunnerVmKeys() {
+export function createRunnerVmKeys(providersOnly = false) {
   let root: HTMLElement | undefined;
   let engine = "";
   let status: VmProviderStatus | null = null;
@@ -322,7 +322,7 @@ export function createRunnerVmKeys() {
           plugins()
             .map(({ id }) => row(id))
             .join("") || empty("No VM provider plugins are available.")
-        }${settingsSection("Network")}${row("tailscale")}`
+        }${providersOnly ? "" : settingsSection("Network") + row("tailscale")}`
       : loadError
         ? `<div class="settings-panel"><p class="settings-empty" role="alert">${esc(loadError)}</p><div class="settings-panel-actions">${button("Try again", "data-reload", busy !== null)}</div></div>`
         : '<p class="settings-empty" role="status">Loading VM providers…</p>';
@@ -333,7 +333,7 @@ export function createRunnerVmKeys() {
         : '<p class="settings-empty" role="status">Loading runner prices…</p>';
     renderMarkup(
       root,
-      `<div><form id="${FORM}" hidden></form>${settingsSection("VM providers")}${providers}${settingsSection("Runner prices")}${priceRows}</div>`,
+      `<div><form id="${FORM}" hidden></form>${settingsSection("VM providers")}${providers}${providersOnly ? "" : settingsSection("Runner prices") + priceRows}</div>`,
     );
     paintBar();
   };
@@ -374,10 +374,11 @@ export function createRunnerVmKeys() {
         (next) => (status = next),
         (error) => (loadError = failure(error)),
       ),
-      call(PRICES_PATH).then(
-        (next) => (prices = next.runners ?? []),
-        (error) => (pricesError = failure(error)),
-      ),
+      !providersOnly &&
+        call(PRICES_PATH).then(
+          (next) => (prices = next.runners ?? []),
+          (error) => (pricesError = failure(error)),
+        ),
     ]);
     busy = null;
     paint();

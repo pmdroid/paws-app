@@ -32,6 +32,10 @@ export async function startDashboardFixture(
     agentSettings?: boolean;
     workspaceId?: string;
     initialSettings?: string;
+    plugins?: (
+      store: import("../src/db").Db,
+      home: string,
+    ) => import("../src/settings").PluginAdministration;
     issueVmDebug?: (db: Db) => ServerOptions["issueVmDebug"];
     issueVmProviders?: ServerOptions["issueVmProviders"];
     runnerControl?: ServerOptions["runnerControl"];
@@ -207,6 +211,7 @@ export async function startDashboardFixture(
       ? {
           agentSettings: {
             home,
+            plugins: options.plugins?.(db, home),
             readRepositoryConfig: options.readRepositoryConfig,
             readRepositoryVm: options.readRepositoryVm,
           },

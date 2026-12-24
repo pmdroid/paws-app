@@ -5,6 +5,7 @@ import { createBriefSettings } from "./brief-settings";
 import { createDebugSettings } from "./debug-settings";
 import { createDoctorChecks } from "./doctor-checks";
 import { createHookSettings } from "./hooks";
+import { mountPlugins } from "./plugin-settings";
 import { createExperimentalSettings } from "./experimental-settings";
 import { createIssueSources } from "./issue-sources";
 import { createIssueVmSettings } from "./issue-vm-settings";
@@ -44,6 +45,7 @@ export function createSettingsMounts(paint: () => void) {
   const doctorChecks = createDoctorChecks();
   const itemLimitSettings = createItemLimitSettings();
   const limitSettings = createLimitSettings(() => settings.stale());
+  const pluginVms = createRunnerVmKeys(true);
   const experimentalSettings = createExperimentalSettings();
   const notebooks = createNotebooks();
   const agentAccountSettings = createAgentAccountSettings();
@@ -70,6 +72,10 @@ export function createSettingsMounts(paint: () => void) {
       const accountsRoot = document.querySelector<HTMLElement>("#agent-account-settings");
       if (accountsRoot) agentAccountSettings.mount(accountsRoot, engine);
       limitSettings.mount(document.querySelector<HTMLElement>("#limit-settings"), engine);
+      const pluginRoot = document.querySelector<HTMLElement>("#plugin-settings");
+      if (pluginRoot) mountPlugins(pluginRoot, engine);
+      const pluginProviders = document.querySelector<HTMLElement>("#plugin-vms");
+      if (pluginProviders) pluginVms.mount(pluginProviders, engine);
       const experimentalRoot = document.querySelector<HTMLElement>("#experimental-settings");
       if (experimentalRoot) experimentalSettings.mount(experimentalRoot, engine);
       notebooks.mount(document.querySelector<HTMLElement>("#notebooks-page"), engine);

@@ -36,6 +36,7 @@ const GLOBALS = [
 
 const RESPONSES: Record<string, unknown> = {
   "/api/auth/session": {
+    pluginSystem: true,
     role: "admin",
     workspaceId: "w",
     csrfToken: "t",

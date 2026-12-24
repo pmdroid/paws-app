@@ -75,7 +75,7 @@ test("settings search matches page names, descriptions and control labels withou
   ]);
   expect(searchSettings("tailnet").map((match) => match.id)).toEqual(["runner-vms"]);
   expect(searchSettings("no such control")).toEqual([]);
-  expect(searchSettings("  ").length).toBe(SETTINGS_PAGES.length);
+  expect(searchSettings("  ").length).toBe(SETTINGS_PAGES.length - 1);
   expect(searchSettings("allowed tools")).toEqual([]);
   setSettingsAdmin(false);
   expect(searchSettings("lane")).toEqual([]);
@@ -119,6 +119,7 @@ test("Agent instructions holds the brief, then skills, then hooks", () => {
 
 test("every Settings and Workspace page shows its title and description with no tab bar", () => {
   setSettingsAdmin(true);
+  setSettingsAdmin(true, true);
   for (const page of SETTINGS_PAGES) {
     const doc = new Window().document;
     doc.body.innerHTML = renderSettingsPage(page.id);

@@ -344,6 +344,7 @@ import {
   itemCiJob,
   type PullCommentFilter,
   attachOrchestrator,
+  pluginSettings,
   refreshCloseoutPolicySummary,
   reportIssueVmPhaseSteps,
   createLinearArtifactReader,
@@ -611,6 +612,7 @@ export type StartOptions = {
   issueProviders?: readonly IssueProviderInstance[];
   issueSources?: readonly IssueSource[];
   linearPlugin?: boolean;
+  pluginChecks?: import("./settings").PluginAdministration["checks"];
   pluginGrant?: NonNullable<OrchestratorOptions["pluginHost"]>["granted"];
   server?: Bun.Server<undefined>;
   hostClock?: Clock;
@@ -1592,6 +1594,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         console.log('Paws is ready for its first admin. Run "paws setup-link" for the setup link.');
       }
       workspace = startWorkspaceAccess({
+        pluginsEnabled: () =>
+          vmPlugins.experimental !== null && experimentalSettings(paths.home).pluginSystem,
         store,
         publicUrl: runtime.publicUrl!,
         clientId: "",
@@ -1643,6 +1647,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         });
       }
       workspace = startWorkspaceAccess({
+        pluginsEnabled: () =>
+          vmPlugins.experimental !== null && experimentalSettings(paths.home).pluginSystem,
         onMemberRevoked: async () => {
           await runnerReady;
           await runnerHttp?.control.expireConnections();
@@ -2616,6 +2622,16 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         updates: skillUpdates,
       },
       agentSettings: {
+        plugins: vmPlugins.experimental
+          ? {
+              installations: options?.pluginInstallations ?? [],
+              forWorkspace: (id) =>
+                pluginSettings(store, paths.home, async () => id, {
+                  installations: options?.pluginInstallations ?? [],
+                }),
+              checks: options?.pluginChecks,
+            }
+          : undefined,
         readRunValues: async (identifier, workspaceId) =>
           (await orchestrator?.readRunValues(identifier, workspaceId)) ?? null,
         applyToWaiting: async () => (await orchestrator?.applyAgentSettingsToWaiting()) ?? 0,

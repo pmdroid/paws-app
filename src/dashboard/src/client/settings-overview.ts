@@ -28,7 +28,7 @@ const GROUPS: readonly (readonly [string, readonly Destination[]])[] = [
   ["Services and access", ["integrations", "webhooks", "members", "audit"]],
   ["Agents and work", ["agents", "brief", "merging", "limits", "item-limits"]],
   ["Virtual machines", ["issue-vms", "runner-vms"]],
-  ["System", ["storage", "telemetry", "alerts", "performance", "experimental", "debug"]],
+  ["System", ["storage", "telemetry", "alerts", "performance", "plugins", "experimental", "debug"]],
 ];
 
 const SWITCH_NAMES: Record<string, string> = {
