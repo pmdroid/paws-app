@@ -467,6 +467,8 @@ export interface IssueSource {
   pollIntervalMs?: number;
   /* Invariant: Identify a member of the connected tracker. Never retain a sign-in token. */
   identify?: {
+    /* Invariant: False while the saved settings can't offer the sign-in. Left out: always offered. */
+    ready?(context: IssueSourceContext): boolean;
     start(
       context: IssueSourceContext,
       request: IssueSourceConnectRequest,
