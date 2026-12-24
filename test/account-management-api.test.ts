@@ -16,6 +16,7 @@ import {
   duplicateAgentAccountsSteps,
   listAgentBindingsSteps,
   recordAccountObservationSteps,
+  ownerHasSignedInAgentAccountSteps,
   providerUsageSteps,
   saveProviderUsageSteps,
   updateRunnerStatusSteps,
@@ -23,6 +24,7 @@ import {
   postgresDb,
   type Db,
 } from "../src/db";
+import { setJournalSink } from "../src/journal";
 import type { WorkspacePrincipal } from "../src/workspace";
 import {
   describePglite,
@@ -186,7 +188,7 @@ describePglite((connect) => {
       expect(await list()).toMatchObject({
         plugins: [{ id, label: "Sample agent", installed: true }],
       });
-      for (const action of ["device", "token", "api-key"])
+      for (const action of ["device", "token", "sign-in", "extra-usage"])
         expect(
           (
             await api(
@@ -201,6 +203,109 @@ describePglite((connect) => {
         accounts: [{ id: account.id, agent: id }],
       });
     } finally {
+      await close();
+    }
+  });
+
+  test("a member runs a plugin agent on their own checked API key, and nobody else can change it", async () => {
+    const { db, close } = await connect();
+    const secretsDir = mkdtempSync(join(tmpdir(), "plugin-key-"));
+    const logged: string[] = [];
+    const restore = setJournalSink((line) => logged.push(line));
+    try {
+      await withoutForeignKeys(db);
+      await seed(db, (q) =>
+        q.orm.insert(q.t.workspace).values({ id: "acme", name: "acme", createdAt: NOW }),
+      );
+      const id = "sample-agent";
+      let enabled = true;
+      let offline = false;
+      const store = postgresDb(db.orm, () =>
+        enabled ? new Map([[id, "Sample agent"]]) : undefined,
+      );
+      const base = createFakeAgentProvider();
+      const provider = {
+        ...base,
+        signIns: base.signIns.map((method) =>
+          method.kind === "api-key"
+            ? {
+                ...method,
+                check: async (key: string) => {
+                  if (offline) throw new Error("Refused key " + key);
+                  return method.check(key);
+                },
+              }
+            : method,
+        ),
+      };
+      const api = createAccountManagement({
+        store,
+        secretsDir,
+        now: () => NOW,
+        provider: () => provider,
+      });
+      const send = async (method: string, path = "", body?: unknown, as = principal) => {
+        const response = (await api(
+          new Request("http://localhost/api/runners/agent-accounts" + path, {
+            method,
+            ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+          }),
+          as,
+        ))!;
+        return { status: response.status, text: await response.text() };
+      };
+      expect((await send("POST", "", { agent: "unknown-agent", label: "X" })).status).toBe(404);
+      const created = await send("POST", "", { agent: id, label: "Mine" });
+      expect(created.status).toBe(201);
+      expect((await send("POST", "", { agent: id, label: "Second" })).text).toContain(
+        "already has a Sample agent account",
+      );
+      const account = "/" + JSON.parse(created.text).id;
+      const saved = () =>
+        store.run((q) => readAgentCredentialSteps(q, secretsDir, account.slice(1)));
+      const holder = { workspaceId: "acme", ownerUserId: "ada", types: {}, workspace: false };
+      const usable = () => store.run((q) => ownerHasSignedInAgentAccountSteps(q, holder, id));
+      expect(await send("PUT", account + "/api-key", { key: "wrong" })).toMatchObject({
+        status: 400,
+        text: expect.stringContaining("not accepted by Sample"),
+      });
+      offline = true;
+      expect(await send("PUT", account + "/api-key", { key: "hidden-value" })).toMatchObject({
+        status: 503,
+        text: expect.stringContaining("could not be reached"),
+      });
+      offline = false;
+      expect(await saved()).toBeNull();
+      expect(await usable()).toBe(false);
+      expect((await send("PUT", account + "/api-key", { key: "sample" })).status).toBe(200);
+      expect(await saved()).toMatchObject({ agent: id, version: 1 });
+      expect(await usable()).toBe(true);
+      const listed = await send("GET");
+      expect(JSON.parse(listed.text)).toMatchObject({
+        plugins: [{ id, installed: true, keyVendor: "Sample" }],
+        accounts: [{ agent: id, auth: "api_key", usage: { unavailable: "Billed per use" } }],
+      });
+      for (const role of ["member", "admin"] as const) {
+        const other = { ...principal, userId: "bea", role };
+        expect((await send("PUT", account + "/api-key", { key: "sample" }, other)).status).toBe(
+          403,
+        );
+        expect((await send("DELETE", account, undefined, other)).status).toBe(403);
+      }
+      enabled = false;
+      expect(await usable()).toBe(false);
+      expect((await send("PUT", account + "/api-key", { key: "sample" })).status).toBe(404);
+      expect((await send("POST", "", { agent: id, label: "Later" })).status).toBe(404);
+      expect(JSON.parse((await send("GET")).text)).toMatchObject({
+        plugins: [{ id, installed: false }],
+      });
+      expect((await send("DELETE", account)).status).toBe(200);
+      expect((await saved())?.blob ?? null).toBeNull();
+      expect(listed.text + logged.join()).not.toMatch(/hidden-value|"sample"/);
+      expect(logged.join()).toContain("could not check the key");
+    } finally {
+      restore();
+      rmSync(secretsDir, { recursive: true, force: true });
       await close();
     }
   });
