@@ -403,6 +403,7 @@ function fixtureGitHub(input: {
         .filter((pull) => pull.state === "open" && (!head || pull.head.ref === head));
       return { status: 200, body: open };
     }
+    if (method === "GET" && path.includes("/reviews?")) return { status: 200, body: [] };
     if (method === "GET" && path.includes("/comments"))
       return { status: 200, body: path.includes("page=2") ? [] : (comments.get(number) ?? []) };
     const edited = /\/issues\/comments\/(\d+)$/.exec(path)?.[1];
