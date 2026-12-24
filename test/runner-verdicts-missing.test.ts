@@ -35,7 +35,7 @@ const SOURCES: [RunnerVerdictsMissing, string][] = [
   [{ missing: "vm_intake" }, "Waiting for issue VM admission"],
   [
     { missing: "vm_disabled_no_runner" },
-    "No eligible runner. Issue VMs are off. Pair a runner or ask an admin to enable them.",
+    "No eligible runner. Issue VMs are off. Ask a workspace admin to enable issue VMs.",
   ],
   [{ missing: "session_missing" }, "Waiting for the item’s session."],
   [{ missing: "issue_missing" }, "The session has no linked issue."],

@@ -109,15 +109,16 @@ export function createRunnerControl(options: {
           });
           return true;
         }
-        const ownerUserId =
-          kind === "personal" && input.addedByAdmin
-            ? (input.ownerUserId ?? principal.userId)
-            : principal.userId;
+        // Only managed VM jobs can still mint an internal runner token.
         if (
-          !ownerUserId ||
-          !workspaceMemberUsable(yield* workspaceMemberSteps(q, principal.workspaceId, ownerUserId))
+          input.kind === "personal" ||
+          input.ownerUserId !== undefined ||
+          (input.addedByAdmin && kind !== "vm_host")
         )
-          throw new RunnerEnrollmentInvalid("An active workspace member ownerUserId is required.");
+          throw new RunnerEnrollmentInvalid(
+            "Personal runners are going away. Use a VM host for microVMs or a cloud provider for issue VMs.",
+          );
+        const ownerUserId = principal.userId;
         let vmHostSettings: VmHostSettings | undefined;
         if (kind === "vm_host")
           try {
@@ -386,7 +387,9 @@ export type RunnerControl = ReturnType<typeof createRunnerControl>;
 /** A used, expired or unknown enrollment token, or one whose member may no longer own a runner. */
 export class VmHostEnrollmentForbidden extends Error {
   constructor() {
-    super("Only workspace admins add runners");
+    super(
+      "Ask a workspace admin to set up a VM host for microVMs or a cloud provider for issue VMs.",
+    );
   }
 }
 

@@ -10,7 +10,6 @@ type Step = {
   /** What a finished step says at the end of its row. */
   result: (setup: SetupResponse) => string;
   action?: { label: string; href: string };
-  runnerHref?: string;
 };
 
 const AGENT_STEP: Step = {
@@ -42,14 +41,13 @@ const GITHUB_STEP: Step = {
 
 const ISSUE_VM_STEP: Step = {
   title: "Set up issue VMs",
-  hint: "Runs each issue on your Linux machine or a cloud provider.",
+  hint: "Work can't run yet. Set up a VM host or a cloud provider in Workspace › Issue VMs.",
   done: (setup) => setup.issueVms || setup.ownRunner,
   result: (setup) => (setup.issueVms ? "Ready" : "Using your own runner"),
   action: {
     label: "Set up VMs",
     href: routeHref({ view: "workspace", page: "issue-vms" }),
   },
-  runnerHref: routeHref({ view: "runners", id: null }),
 };
 
 const FIRST_WORK_DONE = {
@@ -126,13 +124,10 @@ export function renderSetupChecklist(setup: SetupResponse | null | undefined): s
     if (done[index])
       return setupStep({ state: "done", title: step.title, side: esc(step.result(setup)) });
     const current = index === next;
-    const runner = step.runnerHref
-      ? ` <a href="${step.runnerHref}">Or add a personal runner</a>`
-      : "";
     return setupStep({
       state: current ? "next" : "todo",
       title: step.title,
-      hint: esc(step.hint + note) + runner,
+      hint: esc(step.hint + note),
       side:
         step.action && (current || index < last)
           ? `<a class="btn${current ? " primary" : ""}" href="${step.action.href}">${esc(step.action.label)}</a>`
