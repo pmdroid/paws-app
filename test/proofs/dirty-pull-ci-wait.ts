@@ -9,6 +9,7 @@ export default {
   summary:
     "The item waits in the merge queue on CI, then GitHub reports its pull request DIRTY with no checks; the next lane turn sends it back to rebase with one merge-conflict thought instead of waiting for CI that never runs.",
   ciPending: true,
+  ciReadDebounceMs: 0,
   agent: (input) => {
     if (input.purpose !== "implement") return [];
     if (input.prompt.includes("no longer rebases cleanly")) {
