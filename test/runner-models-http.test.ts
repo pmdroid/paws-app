@@ -24,7 +24,6 @@ test.each([false, true])(
             models: [{ id: "opus" }, { id: "fable" }, { id: "sonnet" }, { id: "haiku" }],
           },
           { agent: "codex", defaultModel: "gpt-6.1-sol" },
-          { agent: "grok", defaultModel: "grok-4.7" },
         ],
       });
       expect(runnerControl).not.toHaveBeenCalled();

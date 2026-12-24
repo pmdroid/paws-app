@@ -2031,7 +2031,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const accountUsage = createAccountUsage({
     store,
     secretsDir: paths.secretsDir,
-    refresh: (id) => agentAuth.refresh(id),
   });
   periodic.push({
     queue: "agent.usage.poll",

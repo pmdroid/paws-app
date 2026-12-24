@@ -309,6 +309,7 @@ import {
   readQueueSettings,
   readAgentSettings,
   resolveAgentProfiles,
+  IMPLEMENTERS,
   isImplementer,
   resolveBriefTemplate,
   type AgentProfile,
@@ -4257,9 +4258,11 @@ export class Orchestrator {
         : null;
     await settleItemAwake(this.runnerWaitState(), item.id);
     const { itemRunners } = this.options;
+    const sessionFor = this.questionSession.bind(this);
     const asked = await this.store.transaction(function* (q) {
       const current = yield* getWorkItemSteps(q, item.id);
-      const sessionId = current?.sessionKey;
+      const sessionId =
+        current && reason === "retired_agent" ? sessionFor(current) : current?.sessionKey;
       if (
         !current ||
         !sessionId ||
@@ -4270,7 +4273,7 @@ export class Orchestrator {
         return false;
       let alternate: string | undefined;
       if (profile && itemRunners) {
-        for (const agent of ["claude", "codex", "grok", "opencode"]) {
+        for (const agent of IMPLEMENTERS) {
           if (agent === profile.agent) continue;
           const verdicts = runnerVerdictsOnly(yield* itemRunners(q, item.id, { agent }, now));
           if (
@@ -12446,6 +12449,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     }
     if (recoveryAgent && isImplementer(recoveryAgent))
       profiles.implementer = { agent: recoveryAgent, model: null };
+    if (profiles.reviewer.agent === "grok")
+      profiles.reviewer = resolveAgentProfiles(config).reviewer;
     return yield* applyModelAnswersSteps(q, item.id, profiles);
   }
 
@@ -12465,6 +12470,13 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       const item = await this.store.run((q) => getWorkItemSteps(q, id));
       if (!item || item.cancelRequested) continue;
       const missing = missingAccounts.get(id);
+      if (
+        (missing?.agent === "grok" && !("forReviews" in missing && missing.forReviews)) ||
+        (item.currentRunId && (await this.implementerAgent(item, config)) === "grok")
+      ) {
+        await this.askRetiredAgent(item);
+        continue;
+      }
       if (missing && item.state === "running") {
         await this.holdForRunnerSetup(item, missing);
         continue;
@@ -12957,11 +12969,24 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     };
   }
 
+  private askRetiredAgent(item: WorkItemRecord) {
+    return this.askUnchangingError(
+      item,
+      "Grok is no longer supported. Which agent should continue in a fresh session?",
+      "retired_agent",
+      [...IMPLEMENTERS, UNCHANGING_ERROR_STOP],
+    );
+  }
+
   /** Whether a run may go on with its saved profiles. Posts the profile notes once. */
   private async checkRunProfiles(item: WorkItemRecord, runId: string): Promise<boolean> {
     const saved = await this.readProfileSnapshot(runId);
     if (!saved) return true;
     const { implementer, reviewer } = saved.profiles;
+    if (implementer.agent === "grok") {
+      await this.askRetiredAgent(item);
+      return false;
+    }
     if (
       saved.sources?.reviewer === "override" &&
       implementer.agent === reviewer.agent &&
@@ -15887,13 +15912,24 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
 
   private async profileSnapshot(runId: string): Promise<AgentProfiles> {
     const stored = await this.storedProfiles(runId);
+    const defaultReviewer =
+      stored.reviewer.agent === "grok"
+        ? resolveAgentProfiles(loadSettings(this.options.pawsRoot)).reviewer
+        : undefined;
     return this.store.run(function* (q) {
       const itemId = (yield* getRunSteps(q, runId))?.itemId;
       if (!itemId) return stored;
       const profiles = { ...stored };
+      if (profiles.reviewer.agent === "grok") profiles.reviewer = defaultReviewer!;
+      if (
+        profiles.reviewerFallback?.agent === "grok" ||
+        profiles.reviewerFallback?.agent === profiles.reviewer.agent
+      )
+        delete profiles.reviewerFallback;
+      if (profiles.helper?.agent === "grok") delete profiles.helper;
       const answer = yield* answeredItemQuestionSteps(q, itemId, REVIEWER_MODEL_REASON);
       const [agent, model] = (answer ?? "").split(" ") as [AgentProfile["agent"], string?];
-      if (model) {
+      if (model && isImplementer(agent)) {
         const same = agent === profiles.reviewer.agent ? profiles.reviewer : {};
         profiles.reviewer = { ...same, agent, model };
         if (profiles.reviewerFallback?.agent === agent) delete profiles.reviewerFallback;

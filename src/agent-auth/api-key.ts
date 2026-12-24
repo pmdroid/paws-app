@@ -2,20 +2,21 @@ import type { RunnerCodingAgent } from "../runner-protocol";
 
 type Request = (url: string, init?: RequestInit) => Promise<Response>;
 
-export const API_KEY_PROVIDER: Record<RunnerCodingAgent, string> = {
+export const API_KEY_PROVIDER: Record<Exclude<RunnerCodingAgent, "grok">, string> = {
   claude: "Anthropic",
   codex: "OpenAI",
-  grok: "xAI",
   opencode: "OpenRouter",
 };
 
-const CHECK: Record<RunnerCodingAgent, (key: string) => [string, Record<string, string>]> = {
+const CHECK: Record<
+  Exclude<RunnerCodingAgent, "grok">,
+  (key: string) => [string, Record<string, string>]
+> = {
   claude: (key) => [
     "https://api.anthropic.com/v1/models",
     { "x-api-key": key, "anthropic-version": "2023-06-01" },
   ],
   codex: (key) => ["https://api.openai.com/v1/models", { Authorization: `Bearer ${key}` }],
-  grok: (key) => ["https://api.x.ai/v1/models", { Authorization: `Bearer ${key}` }],
   opencode: (key) => ["https://openrouter.ai/api/v1/key", { Authorization: `Bearer ${key}` }],
 };
 
@@ -24,6 +25,7 @@ export async function checkApiKey(
   key: string,
   request: Request = fetch,
 ): Promise<boolean> {
+  if (agent === "grok") return false;
   const [url, headers] = CHECK[agent](key);
   const response = await request(url, {
     headers,

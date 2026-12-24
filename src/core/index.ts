@@ -1,3 +1,4 @@
+export const SUPPORTED_AGENTS = ["claude", "codex", "opencode"] as const;
 export type { IssueBrief, WorkBrief } from "./brief";
 export { LINEAR_PROVIDER, type IssueRef } from "./identity";
 export {

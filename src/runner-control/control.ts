@@ -1,3 +1,4 @@
+import { SUPPORTED_AGENTS } from "../core";
 import { eq } from "drizzle-orm";
 import {
   certificateRunnerRevokedSteps,
@@ -204,12 +205,12 @@ export function createRunnerControl(options: {
         const byRunner = Map.groupBy(bindings, (binding) => binding.runnerId);
         const rows = [];
         for (const runner of overview) {
-          const agents: AgentSignIn[] = RUNNER_CODING_AGENTS.map((agent) => ({
+          const agents: AgentSignIn[] = SUPPORTED_AGENTS.map((agent) => ({
             agent,
             state: "needs-sign-in",
           }));
           for (const binding of byRunner.get(runner.id) ?? []) {
-            const index = RUNNER_CODING_AGENTS.indexOf(binding.agent);
+            const index = SUPPORTED_AGENTS.findIndex((agent) => agent === binding.agent);
             const previous = agents[index];
             if (binding.removedAt !== null || !previous || previous.state === "signed-in") continue;
             const readiness = yield* bindingReadinessSteps(q, {

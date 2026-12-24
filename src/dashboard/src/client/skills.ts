@@ -86,7 +86,7 @@ export function discoversSkills(draft: SkillDraft): boolean {
 }
 
 const AGENT_NAMES: Record<SkillAgent, string> = { claude: "Claude", codex: "Codex", grok: "Grok" };
-const ALL_AGENTS: SkillAgent[] = ["claude", "codex", "grok"];
+const ALL_AGENTS: SkillAgent[] = ["claude", "codex"];
 const PATH = "/api/settings/skills";
 
 /** An npm package (optionally `name@version`) or a git URL, read from the one source field. */

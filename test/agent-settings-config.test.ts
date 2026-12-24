@@ -86,12 +86,12 @@ describe("agent settings config", () => {
         PAWS_DEFAULT_IMPLEMENTER_EFFORT: "unknown",
       }),
     ).toThrow("PAWS_DEFAULT_IMPLEMENTER_EFFORT");
-    for (const agent of ["grok", "codex"])
+    for (const agent of ["opencode", "codex"])
       expect(() => loadEnv({ PAWS_DEFAULT_REVIEWER_FALLBACK_AGENT: agent })).toThrow(
         "PAWS_DEFAULT_REVIEWER_FALLBACK_AGENT",
       );
     expect(() =>
-      loadEnv({ PAWS_DEFAULT_HELPER_AGENT: "grok", PAWS_DEFAULT_HELPER_EFFORT: "ultra" }),
+      loadEnv({ PAWS_DEFAULT_HELPER_AGENT: "claude", PAWS_DEFAULT_HELPER_EFFORT: "ultra" }),
     ).toThrow("PAWS_DEFAULT_HELPER_EFFORT");
     expect(
       loadEnv({
@@ -113,12 +113,12 @@ describe("agent settings config", () => {
     });
   });
 
-  test("keeps legacy values without applying them", async () => {
+  test("clears a retired Grok default on save", async () => {
     const path = tempHome();
     useMemorySettings(path, '[agents]\nimplementer = "grok"\n');
     await writeAgentSettings(path, settings);
     const text = readConfigText(path);
-    expect(Bun.TOML.parse(text)).toMatchObject({ agents: { implementer: "grok" } });
+    expect(text).not.toContain("grok");
     const config = loadSettings(path);
     expect(readAgentSettings(config).defaults.implementer).toEqual({
       agent: "claude",
@@ -170,4 +170,35 @@ describe("agent settings config", () => {
     );
     expect(resolveAgentProfiles(loadSettings(path))).toEqual(env.defaults.profiles);
   });
+});
+
+test("retired Grok settings use defaults until saved and new settings reject Grok", async () => {
+  const path = tempHome();
+  const env = loadEnv({
+    PAWS_DEFAULT_IMPLEMENTER_AGENT: "grok",
+    PAWS_DEFAULT_REVIEWER_AGENT: "grok",
+    PAWS_DEFAULT_REVIEWER_FALLBACK_AGENT: "grok",
+  });
+  expect(env.defaults.profiles).toEqual({
+    implementer: { agent: "claude", model: null },
+    reviewer: { agent: "codex", model: null },
+  });
+  const stored = useMemorySettings(
+    path,
+    '[agents.presets.old]\nimplementer = { agent = "grok" }\nreviewer = { agent = "codex" }\n',
+  );
+  try {
+    const config = readAgentSettings(loadSettings(path));
+    expect(config.retiredAgent).toBe(true);
+    expect(config.presets?.old).toEqual(env.defaults.profiles);
+    await writeAgentSettings(path, { defaults: config.defaults, presets: config.presets });
+    expect(readAgentSettings(loadSettings(path)).retiredAgent).toBeUndefined();
+    expect(() =>
+      parseAgentSettings({
+        defaults: { ...config.defaults, implementer: { agent: "grok", model: null } },
+      }),
+    ).toThrow();
+  } finally {
+    stored.release();
+  }
 });

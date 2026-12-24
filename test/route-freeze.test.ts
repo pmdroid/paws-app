@@ -127,7 +127,7 @@ async function fixture(
         .where(eq(q.t.workItem.id, item.id)),
     );
     await writeAgentSettings(root, {
-      defaults: { implementer: { agent: "grok", model: "new" }, reviewer },
+      defaults: { implementer: { agent: "opencode", model: "new" }, reviewer },
       presets: { small: { implementer: small, reviewer } },
     });
     return orchestrator.applyAgentSettingsToWaiting();
@@ -170,10 +170,10 @@ test("applying Settings to a waiting run keeps the routed implementer", async ()
 });
 
 test("a scope restart keeps the unrouted pair through a refresh after main drops its declaration", async () => {
-  const options = { yaml: `agents:\n  implementer: { agent: grok, model: big }\n${ROUTING}` };
+  const options = { yaml: `agents:\n  implementer: { agent: opencode, model: big }\n${ROUTING}` };
   const f = await fixture(options);
   const { id, snapshot } = await f.start();
-  const declared = { agent: "grok", model: "big" };
+  const declared = { agent: "opencode", model: "big" };
   await f.save(id, {
     ...snapshot,
     routeDisabled: "scope_exceeded",
@@ -219,15 +219,15 @@ test("a route matching a paws.yaml reviewer's default model gives no route", asy
 });
 
 test.each([
-  ["a Grok reviewer's catalog default", true, "the routed implementer matches the reviewer"],
+  ["a OpenCode reviewer's catalog default", true, "the routed implementer matches the reviewer"],
   ["an unknown reviewer model", false, "model unknown"],
 ] as const)("a route against %s gives no route", async (_name, withCatalog, reason) => {
-  const fast = { agent: "grok", model: "fast" } as const;
+  const fast = { agent: "opencode", model: "fast" } as const;
   const f = await fixture({
-    reviewer: { agent: "grok", model: null },
+    reviewer: { agent: "opencode", model: null },
     presets: { small: { implementer: fast, reviewer } },
     ...(withCatalog
-      ? { catalogs: [{ agent: "grok", models: [{ id: "fast" }], defaultModel: "fast" }] }
+      ? { catalogs: [{ agent: "opencode", models: [{ id: "fast" }], defaultModel: "fast" }] }
       : {}),
   });
   const { snapshot } = await f.start();
@@ -238,12 +238,12 @@ test.each([
 
 test("a route beats the paws.yaml implementer", async () => {
   const f = await fixture({
-    yaml: `agents:\n  implementer: { agent: grok, model: big }\n${ROUTING}`,
+    yaml: `agents:\n  implementer: { agent: opencode, model: big }\n${ROUTING}`,
   });
   const { snapshot } = await f.start();
   expect(snapshot.profiles.implementer).toMatchObject(small);
   expect(snapshot.sources.implementer).toBe("route");
-  expect(snapshot.route).toMatchObject({ unrouted: { agent: "grok", model: "big" } });
+  expect(snapshot.route).toMatchObject({ unrouted: { agent: "opencode", model: "big" } });
   expect(snapshot.profileThoughts).toBeUndefined();
 });
 

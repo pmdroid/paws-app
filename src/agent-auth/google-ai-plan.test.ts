@@ -135,3 +135,15 @@ test("a valid paste stores the credential encrypted, refreshes with DPoP and sig
   });
   expect((await s.stored())!.ciphertext).toBe("");
 });
+
+test("removing a Google account forgets its login and revokes its refresh token", async () => {
+  const s = await setup();
+  await s.paste((await s.start()).searchParams.get("state")!);
+  expect(await s.auth.googleSignOut("w", s.id, true)).toBeNull();
+  expect(await s.db.run((q) => agentAccountOverviewSteps(q, "w", Date.now()))).toEqual([]);
+  expect((await s.stored())!.ciphertext).toBe("");
+  expect(s.fake.calls.at(-1)).toMatchObject({
+    path: "/revoke",
+    form: { token: "google-refresh-1" },
+  });
+});

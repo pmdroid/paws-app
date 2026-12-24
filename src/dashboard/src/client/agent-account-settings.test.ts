@@ -236,6 +236,7 @@ test("the add form omits an agent with an account and disappears when all agents
   expect(html).toContain("One account per agent. Sign in to it on each runner.");
   expect(html).not.toContain('<option value="claude">');
   expect(html).toContain('<option value="codex">');
+  expect(html).not.toContain('<option value="grok">');
   const accounts = (["claude", "codex", "grok", "opencode"] as const).map((kind) => ({
     ...account(kind, kind),
     agent: kind,
@@ -347,7 +348,9 @@ test("signed-out rows show their next action with no runners and their editors c
   expect(row("A2").querySelector('button[data-account-action="sign-in"]')?.textContent).toBe(
     "Sign in",
   );
-  expect(row("A3").querySelector('[data-account-action="sign-in"]')).not.toBeNull();
+  expect(row("A3").textContent).toContain("Grok is no longer supported");
+  expect(row("A3").querySelectorAll("button")).toHaveLength(1);
+  expect(row("A3").querySelector("button")?.textContent).toBe("Remove");
   expect(window.document.querySelector("[data-account-runnerless]")).toBeNull();
 });
 
@@ -489,7 +492,6 @@ for (const state of ["expired", "denied"]) {
 }
 
 for (const [provider, name, link] of [
-  ["grok", "Grok", "Open xAI sign-in"],
   ["opencode", "OpenCode", "Open OpenCode Console sign-in"],
 ] as const) {
   test(`${name} sign-in shows the device dialog with no terminal, even with no runner`, async () => {
@@ -628,10 +630,10 @@ test("adding an API key signs the account in, billed per use, and never shows th
 });
 
 test("a rejected API key shows the server's message and keeps the field", async () => {
-  agent = "grok";
+  agent = "codex";
   const root = await mount();
   await click(root, "A1", "api-key");
-  failure = "This key was not accepted by xAI.";
+  failure = "This key was not accepted by OpenAI.";
   status = 400;
   await submitKey(root, "xai-bad");
   const card = root.querySelector('[data-account-id="A1"]')!;
@@ -647,7 +649,6 @@ test("the API key placeholder names each agent's provider", () => {
   for (const [kind, provider] of [
     ["claude", "Anthropic"],
     ["codex", "OpenAI"],
-    ["grok", "xAI"],
     ["opencode", "OpenRouter"],
   ] as const)
     expect(
@@ -713,7 +714,7 @@ test("an open key field replaces the signed-out row's sign-in action", () => {
       confirm: null,
       ...view,
     });
-  const out = { ...account("A1", "Work"), agent: "grok" as const, credential: null, usage: null };
+  const out = { ...account("A1", "Work"), agent: "codex" as const, credential: null, usage: null };
   expect(html(out, {})).toContain('data-account-action="sign-in"');
   expect(html(out, { apiKey: "A1" })).not.toContain('data-account-action="sign-in"');
 });

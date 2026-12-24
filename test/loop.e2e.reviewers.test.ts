@@ -236,7 +236,7 @@ for (const sameModel of [true, false]) {
         };
         writeFileSync(scriptPath, JSON.stringify(script));
         if (input.purpose === "implement")
-          useFixtureSettings(configPath, `[agents]\nimplementer = "grok"\n`);
+          useFixtureSettings(configPath, `[agents]\nimplementer = "opencode"\n`);
         return { command: process.execPath, args: [fakeAgent, "", scriptPath], env: process.env };
       },
     });

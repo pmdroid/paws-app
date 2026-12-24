@@ -36,7 +36,7 @@ const withPresets: AgentSettings = {
   defaults: {
     ...settings.defaults,
     reviewerFallback: {
-      agent: "grok",
+      agent: "opencode",
       model: null,
       source: source("REVIEWER_FALLBACK"),
     },

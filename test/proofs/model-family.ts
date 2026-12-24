@@ -15,14 +15,14 @@ export default {
     PAWS_DEFAULT_IMPLEMENTER_EFFORT: "medium",
     PAWS_DEFAULT_REVIEWER_AGENT: "claude",
     PAWS_DEFAULT_REVIEWER_MODEL: "opus",
-    PAWS_DEFAULT_HELPER_AGENT: "grok",
+    PAWS_DEFAULT_HELPER_AGENT: "opencode",
     PAWS_DEFAULT_HELPER_MODEL: "fast",
   },
   modelCatalogs: () =>
     syncSteps(() => [
       { agent: "codex", models: [{ id: "gpt-6.2-sol" }, { id: newest }] },
       { agent: "claude", models: [{ id: "opus" }] },
-      { agent: "grok", models: turns === 0 ? [] : [{ id: "grok-4-fast" }] },
+      { agent: "opencode", models: turns === 0 ? [] : [{ id: "vendor-4-fast" }] },
     ]),
   agent(input) {
     if (input.purpose !== "implement") return [];
@@ -59,7 +59,7 @@ export default {
         Bun.deepEquals(saved?.profiles, {
           implementer: { agent: "codex", model, effort: "medium" },
           reviewer: { agent: "claude", model: "opus" },
-          helper: { agent: "grok", model: "grok-4-fast" },
+          helper: { agent: "opencode", model: "vendor-4-fast" },
         }) &&
           Bun.deepEquals(saved?.requestedModels, {
             implementer: "sol",

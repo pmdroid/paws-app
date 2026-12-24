@@ -1,3 +1,4 @@
+import { SUPPORTED_AGENTS } from "../src/core";
 import { afterEach, expect, test } from "bun:test";
 import { generateKeyPairSync, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -234,7 +235,7 @@ describePglite((connect) => {
       accountId: string;
       bindingId: string;
     }[] = [];
-    for (const agent of RUNNER_CODING_AGENTS)
+    for (const agent of SUPPORTED_AGENTS)
       for (const mode of RUNNER_AGENT_SIGN_INS[agent]) {
         const { id } = await db.transaction((q) =>
           createAgentAccountSteps(q, {

@@ -10,6 +10,7 @@ import {
   bindToOwnerRunnersSteps,
   googleSignInAccountSteps,
   signOutAgentAccountSteps,
+  removeAgentAccountSteps,
   type Db,
 } from "../db";
 import {
@@ -22,7 +23,6 @@ import {
   writeAgentCredentialSteps,
 } from "../credentials";
 import { createCodexProvider, type AuthProvider, type Device } from "./codex";
-import { createGrokProvider } from "./grok";
 import { createOpencodeProvider } from "./opencode";
 import {
   createGoogleAiPlanProvider,
@@ -36,12 +36,11 @@ export {
   GoogleSignInError,
 } from "./google-ai-plan";
 export { createCodexProvider } from "./codex";
-export { createGrokProvider } from "./grok";
 export { createOpencodeProvider } from "./opencode";
 export type { AuthProvider, Device, Tokens } from "./codex";
 export type { OpencodeTokens } from "./opencode";
 type Provider = AuthProvider<{ expiresAt: number }>;
-type Agent = "codex" | "grok" | "opencode";
+type Agent = "codex" | "opencode";
 type State = {
   state: "pending" | "signed-in" | "denied" | "expired";
   device?: Omit<Device, "deviceId"> & { deviceId?: string };
@@ -65,7 +64,6 @@ export function createAgentAuth(options: {
   const now = options.now ?? Date.now;
   const providers: Record<Agent, Provider> = {
     codex: createCodexProvider(),
-    grok: createGrokProvider(),
     opencode: createOpencodeProvider(),
     ...options.providers,
   };
@@ -226,11 +224,14 @@ export function createAgentAuth(options: {
       });
       return true;
     },
-    async googleSignOut(workspaceId: string, id: string) {
-      const credential = await store.run((q) => readAgentCredentialSteps(q, secretsDir, id));
-      await store.transaction((q) =>
-        signOutAgentAccountSteps(q, { workspaceId, accountId: id, now: now() }),
-      );
+    async googleSignOut(workspaceId: string, id: string, remove = false) {
+      const credential = await store.transaction(function* (q) {
+        const current = yield* readAgentCredentialSteps(q, secretsDir, id, true);
+        const input = { workspaceId, accountId: id, now: now() };
+        if (remove) yield* removeAgentAccountSteps(q, input);
+        else yield* signOutAgentAccountSteps(q, input);
+        return current;
+      });
       if (!credential?.blob?.includes(GOOGLE_AI_PLAN_FILE)) return null;
       try {
         await google.revoke(google.storedTokens(JSON.parse(credential.blob)).refresh);

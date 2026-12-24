@@ -4,8 +4,8 @@ import { type Q, type Steps, type Db } from "./db";
 import { jsonText } from "./json-text";
 
 /** Agents that load skills from their home directory. Every one of them supports skills today. */
-export const SKILL_AGENTS = ["claude", "codex", "grok"] as const;
-export type SkillAgent = (typeof SKILL_AGENTS)[number];
+export const SKILL_AGENTS = ["claude", "codex"] as const;
+export type SkillAgent = (typeof SKILL_AGENTS)[number] | "grok";
 
 /** Where a skill came from. The resolved version lives on the pin, not here. */
 export type SkillSource =

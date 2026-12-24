@@ -1,3 +1,4 @@
+import { SUPPORTED_AGENTS } from "../core";
 import { z } from "zod";
 import {
   AgentAccountError,
@@ -30,7 +31,6 @@ import {
 import {
   ClaudeOAuthTokenSchema,
   claudeTokenHealth,
-  RUNNER_CODING_AGENTS,
   runnerAgentSignInRefusal,
   type RunnerAgentSignIn,
   type RunnerCodingAgent,
@@ -41,7 +41,7 @@ import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
 const CENTRAL =
   /^\/api\/runners\/agent-accounts(?:\/(order)|\/([A-Za-z0-9][A-Za-z0-9_-]{0,127})(?:\/(extra-usage|enabled|sign-in|credential|device|token|api-key|google-sign-in|google-terms))?)?$/;
 
-const agent = z.enum(RUNNER_CODING_AGENTS);
+const agent = z.enum(SUPPORTED_AGENTS);
 const Rename = z.strictObject({ label: z.string().trim().min(1).max(80) });
 const Create = Rename.extend({ agent });
 const Order = z.strictObject({ agent, ids: z.array(z.string().min(1).max(128)).max(64) });
@@ -81,7 +81,7 @@ export function createAccountManagement(
       device(workspaceId: string, id: string, start: boolean): Promise<unknown>;
       googleStart?(workspaceId: string, id: string): Promise<{ url: string } | null>;
       googleFinish?(workspaceId: string, id: string, address: string): Promise<boolean>;
-      googleSignOut?(workspaceId: string, id: string): Promise<unknown>;
+      googleSignOut?(workspaceId: string, id: string, remove?: boolean): Promise<unknown>;
     };
     checkClaudeToken?: (token: string) => Promise<boolean>;
     checkApiKey?: (agent: RunnerCodingAgent, key: string) => Promise<boolean>;
@@ -108,6 +108,8 @@ export function createAccountManagement(
             "not-your-account",
             "Agent account belongs to another member",
           );
+        if (account.agent === "grok" && (action || method !== "DELETE"))
+          throw new AgentAccountError("removed", "Grok is no longer supported");
       };
       if (action === "google-terms" && method === "POST") {
         if (!isWorkspaceAdmin(principal.role))
@@ -130,6 +132,10 @@ export function createAccountManagement(
         const metadata = await store.transaction(function* (q) {
           const result = [];
           for (const account of accounts) {
+            if (account.agent === "grok") {
+              result.push(account);
+              continue;
+            }
             const stored =
               options.secretsDir && account.credential
                 ? yield* readAgentCredentialSteps(q, options.secretsDir, account.id, true)
@@ -270,6 +276,16 @@ export function createAccountManagement(
         );
         return json({ id: account.id, label: account.label });
       }
+      if (
+        accountId &&
+        method === "DELETE" &&
+        (!action || action === "credential") &&
+        options.agentAuth?.googleSignOut
+      ) {
+        const failed = await options.agentAuth.googleSignOut(workspaceId, accountId, !action);
+        if (failed) journalCaught(failed, "account-management.googleRevoke", null);
+        return json(failed ? { ok: true, revoked: false } : { ok: true });
+      }
       if (accountId && !action && method === "DELETE") {
         await store.transaction((q) =>
           removeAgentAccountSteps(q, { workspaceId, accountId, now: now() }),
@@ -286,10 +302,10 @@ export function createAccountManagement(
             },
             400,
           );
-        if (account.agent === "codex" || account.agent === "grok")
+        if (account.agent === "codex")
           return json(
             {
-              error: `${account.agent === "codex" ? "Codex" : "Grok"} signs in in the browser. Choose Sign in in Settings › Agent accounts and enter the code shown there.`,
+              error: `Codex signs in in the browser. Choose Sign in in Settings › Agent accounts and enter the code shown there.`,
             },
             400,
           );
@@ -352,6 +368,7 @@ export function createAccountManagement(
         if (refused) return refused;
         const account = await store.run((q) => getAgentAccountSteps(q, workspaceId, accountId!));
         const codingAgent = account.agent as RunnerCodingAgent;
+        if (codingAgent === "grok") return json({ error: "Grok is no longer supported" }, 400);
         const provider = API_KEY_PROVIDER[codingAgent];
         const { key } = PastedKey.parse(await request.json());
         const accepted = await checkApiKey(codingAgent, key).catch((error: unknown) => {
@@ -390,11 +407,6 @@ export function createAccountManagement(
         return json({ ok: true });
       }
       if (action === "credential" && method === "DELETE") {
-        if (options.agentAuth?.googleSignOut) {
-          const failed = await options.agentAuth.googleSignOut(workspaceId, accountId!);
-          if (failed) journalCaught(failed, "account-management.googleRevoke", null);
-          return json(failed ? { ok: true, revoked: false } : { ok: true });
-        }
         await store.transaction((q) =>
           signOutAgentAccountSteps(q, { workspaceId, accountId: accountId!, now: now() }),
         );
