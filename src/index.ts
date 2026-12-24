@@ -1198,9 +1198,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const probeCollection = createProbeCollection({
     store,
     pawsRoot: paths.home,
-    helpers: async () => (await runnerReady)?.helpers,
-    placement: createRunnerPlacement({ store, ...signInChecks }),
-    profile: () => resolveAgentProfiles(loadSettings(paths.home)).implementer,
+    secretsDir: paths.secretsDir,
     locate: (name) => {
       const binding = repositoryBinding(name);
       const provider = binding && authProvider(runtime, binding, "read", resolveApp);

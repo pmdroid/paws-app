@@ -166,6 +166,7 @@ type Result<T> =
         | "busy"
         | "cancelled"
         | "timeout"
+        | "context-limit"
         | "invalid-answer"
         | "unavailable";
     };
@@ -222,6 +223,16 @@ export async function callHelper(
       } catch (error) {
         if (deadline.aborted) return { reason: signal.aborted ? "cancelled" : "timeout" } as const;
         const status = APICallError.isInstance(error) ? error.statusCode : undefined;
+        if (
+          purpose === "probe_distill" &&
+          APICallError.isInstance(error) &&
+          (status === 413 ||
+            ((status === 400 || status === 422) &&
+              /context[ _](window|length)|too many tokens|prompt is too long|input token count/i.test(
+                error.message + " " + error.responseBody,
+              )))
+        )
+          return { reason: "context-limit" } as const;
         if (status === 401 || status === 403) {
           refused = true;
           return { reason: "refused" } as const;

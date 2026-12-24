@@ -71,6 +71,7 @@ const open =
   };
 
 export default [
+  { name: "workspace-merging-rules", path, api, ready, act: open("#rule-suggestions") },
   { name: "workspace-merging", path, api, ready },
   {
     name: "workspace-merging-more",
