@@ -1,4 +1,4 @@
-import { isIssueKey } from "../core";
+import { isIssueKey, LINEAR_PROVIDER } from "../core";
 import type { WorkItemRecord } from "../db";
 
 /**
@@ -17,7 +17,7 @@ export function itemPathId(item: { id?: string; taskKey?: string | null; key: st
 type BranchItem = Pick<
   WorkItemRecord,
   "id" | "taskKey" | "key" | "continuesBranch" | "linkedPull"
-> & { branchName?: string | null };
+> & { branchName?: string | null; issue?: WorkItemRecord["issue"] };
 
 /** An item that continues an earlier one pushes to that item's branch, so its pull request stays. */
 export function taskBranchKey(item: BranchItem): string {
@@ -26,7 +26,9 @@ export function taskBranchKey(item: BranchItem): string {
     : null;
   if (continued) return continued;
   const key = itemPathId(item);
-  return item.branchName === `paws/${key}` ? key : key.toLowerCase();
+  return item.issue && item.issue.provider !== LINEAR_PROVIDER && item.branchName === `paws/${key}`
+    ? key
+    : key.toLowerCase();
 }
 
 /** Where a new worktree starts: the linked pull request's head, the continued branch's tip, else main. */

@@ -1,3 +1,4 @@
+import { legacySessionTeam } from "./linear-routing";
 import {
   sessionIssueTeamNameSteps,
   teamRepositoryAllowedSteps,
@@ -67,5 +68,5 @@ export async function workspaceAdministratorNames(
 export function* issueTeamNameSteps(q: Q, item: WorkItemRecord): Steps<string> {
   const stored = item.sessionKey ? yield* sessionIssueTeamNameSteps(q, item.sessionKey) : undefined;
   if (typeof stored === "string" && stored.trim() !== "") return stored.trim();
-  return item.teamName?.trim() || "this team";
+  return item.teamName?.trim() || legacySessionTeam(item.linearIdentifier);
 }
