@@ -1,0 +1,172 @@
+import { experimentalSettings, type EnvSource, type PawsPaths } from "../config";
+import { openSecret, sealSecret } from "../credentials";
+import {
+  claimLinearDeliverySteps,
+  effectiveLinearPluginPathSteps,
+  recordLinearWatchSteps,
+  workspaceForOrganizationSteps,
+  type Db,
+} from "../db";
+import { authorizeWorkspaceMemberByEmail, createIssueIntake } from "../issue-intake";
+import { createIssueSources } from "../issue-sources";
+import {
+  createLinearAuth,
+  createLinearPathRouter,
+  createLinearSource,
+  gateLinearSource,
+  isLinearSourceInstance,
+  readStoredToken,
+  type LinearAuth,
+} from "../linear";
+import type { IssueProviderInstance, IssueSource } from "../plugins";
+import { createSessionMirror, type SessionMirrorActs } from "../session-mirror";
+import { linearWebhookSecret } from "../settings";
+import { startWorkFromIssue } from "../work-start";
+
+export type SourceWiringOptions = {
+  store: Db;
+  paths: Pick<PawsPaths, "home" | "secretsDir">;
+  env: EnvSource;
+  publicUrl: string | null;
+  runsJobs: boolean;
+  acts: SessionMirrorActs;
+  issueProviders?: readonly IssueProviderInstance[];
+  issueSources?: readonly IssueSource[];
+  linearPlugin?: boolean;
+  linearWebhooks: boolean;
+  linearClient: Parameters<typeof createLinearAuth>[0]["client"];
+};
+
+export async function createSourceWiring(options: SourceWiringOptions) {
+  const { store, paths, env } = options;
+  const providers = options.issueProviders ?? [];
+  // The source plugins Paws ships are offered while the experimental plugin system is on.
+  const issueSourcePlugins =
+    options.issueSources ??
+    (experimentalSettings(paths.home).pluginSystem
+      ? (await import("../plugins")).builtinIssueSources()
+      : []);
+  // What a source plugin's session mirror sends back is applied as the same act on the session page.
+  const sessionMirror = createSessionMirror({
+    db: store,
+    providers,
+    works: options.runsJobs,
+    acts: options.acts,
+  });
+  // Whether a workspace's Linear deliveries go to the plugin: its own choice or the default.
+  const onLinearPluginPath = async (workspaceId: string) =>
+    (await store.run((q) => effectiveLinearPluginPathSteps(q, workspaceId))).mode === "plugin";
+  let sharedLinearAuth: Promise<LinearAuth> | null = null;
+  const oldLinearAuth = () =>
+    (sharedLinearAuth ??= createLinearAuth({
+      db: store,
+      secretsDir: paths.secretsDir,
+      clientId: null,
+      clientSecret: null,
+      client: options.linearClient,
+    }));
+  // Both paths use the old path's one token while it is kept as a way back.
+  const linearAuthFacade: LinearAuth = {
+    hasToken: async () => (await readStoredToken(store, paths.secretsDir)) !== null,
+    ensureFresh: async () => (await oldLinearAuth()).ensureFresh(),
+    forceRefresh: async () => (await oldLinearAuth()).forceRefresh(),
+  };
+  const linearSource = options.linearPlugin
+    ? createLinearSource({ env, sharedAuth: () => linearAuthFacade })
+    : null;
+  const allIssueSources = [
+    ...issueSourcePlugins,
+    ...(linearSource ? [gateLinearSource(linearSource, onLinearPluginPath)] : []),
+  ];
+  const issueIntake =
+    providers.length > 0 || allIssueSources.length > 0
+      ? createIssueIntake({
+          db: store,
+          providers,
+          authorize: authorizeWorkspaceMemberByEmail(store),
+          sessionEvents: (mirrored, events) => sessionMirror.receive(mirrored, events),
+          handlers: {
+            start: async (request) => {
+              // A Linear start that the old path already took stays there.
+              if (
+                isLinearSourceInstance(request.instance) &&
+                (await store.transaction((q) =>
+                  claimLinearDeliverySteps(q, {
+                    dedupeKey: request.eventKey,
+                    sessionId: null,
+                    sessionStartKey: request.eventKey,
+                    workspaceId: request.owner.workspaceId,
+                    path: "plugin",
+                    now: Date.now(),
+                  }),
+                )) !== "plugin"
+              )
+                return {
+                  kind: "refused" as const,
+                  reason: "The built-in Linear path already took this start.",
+                };
+              return startWorkFromIssue(store, request);
+            },
+          },
+        })
+      : null;
+  const issueSources =
+    issueIntake && allIssueSources.length > 0
+      ? createIssueSources({
+          db: store,
+          sources: allIssueSources,
+          intake: issueIntake,
+          secrets: {
+            seal: (name, value) => sealSecret(paths.secretsDir, name, value),
+            open: (name, text) => openSecret(paths.secretsDir, name, text),
+          },
+          publicUrl: options.publicUrl,
+        })
+      : null;
+  // The plugin path takes a workspace's deliveries once its Linear install is connected and served.
+  const linearInstanceFor = async (workspaceId: string | null): Promise<string | null> => {
+    if (workspaceId === null || !linearSource || !issueSources) return null;
+    const install = linearSource.install(workspaceId);
+    if (install === null || !(await install.connection()).connected) return null;
+    return install.instance;
+  };
+  const linearPath = options.linearWebhooks
+    ? createLinearPathRouter({
+        webhookSecret: () => linearWebhookSecret(store, paths.home, env),
+        ...(linearSource && issueIntake
+          ? {
+              plugin: async (request: Request, workspaceId: string | null) => {
+                const linearInstance = await linearInstanceFor(workspaceId);
+                if (linearInstance === null)
+                  return Response.json({ ok: false, reason: "unavailable" }, { status: 503 });
+                return issueIntake.handleWebhook(linearInstance, request);
+              },
+              pluginReadyFor: async (workspaceId: string | null) =>
+                (await linearInstanceFor(workspaceId)) !== null,
+            }
+          : {}),
+        store: {
+          modeFor: (organizationId) =>
+            store.run(function* (q) {
+              const found =
+                organizationId === null
+                  ? null
+                  : yield* workspaceForOrganizationSteps(q, organizationId);
+              if (!found) return { workspaceId: null, mode: "builtin" as const };
+              const setting = yield* effectiveLinearPluginPathSteps(q, found.id);
+              return { workspaceId: found.id, mode: setting.mode };
+            }),
+          claim: (input) => store.transaction((q) => claimLinearDeliverySteps(q, input)),
+          record: (input) => store.run((q) => recordLinearWatchSteps(q, input)),
+        },
+      })
+    : undefined;
+  // Linear reaches its plugin through /webhooks/linear only, past the path switch.
+  const intakeWebhooks = issueIntake && {
+    handleWebhook: (target: string, request: Request) =>
+      linearSource && isLinearSourceInstance(target)
+        ? Promise.resolve(new Response("not found", { status: 404 }))
+        : issueIntake.handleWebhook(target, request),
+  };
+  return { sessionMirror, issueIntake, intakeWebhooks, issueSources, linearPath };
+}
