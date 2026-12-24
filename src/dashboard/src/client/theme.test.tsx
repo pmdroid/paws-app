@@ -200,6 +200,7 @@ describe("runner card", () => {
           serverVersion: "1.4.0",
           userId: "owner",
           role: "admin",
+          price: 20,
           busy: false,
         },
       ),
