@@ -1,4 +1,4 @@
-import type { Finding } from "../closeout-spec";
+import type { CloseoutFocus, Finding } from "../closeout-spec";
 import type { IssueBrief } from "../core";
 import type { JsonValue, PluginDefinition } from "./api";
 
@@ -45,7 +45,30 @@ export type CheckResults = Readonly<{
   items: readonly Readonly<{ id: string; kind: string; state: string; message: string }>[];
 }>;
 
+/* Invariant: Plain data that core read for this turn. The stage writes the prompt from it. */
+export type ImplementTask = Readonly<{
+  identifier: string;
+  title: string;
+  handoff?: string;
+  brief?: string;
+  hiddenPaths?: readonly string[];
+  continuesBranch?: string;
+  closeoutFocus?: CloseoutFocus;
+  conflictRun?: readonly string[];
+  ciFailed?: readonly string[];
+  arrived?: string;
+  pullRequestTemplate?: string;
+}>;
+
+export type ImplementerTurn =
+  | Readonly<{ ended: "finished" }>
+  | Readonly<{ ended: "asked"; question: QuestionDraft }>
+  | Readonly<{ ended: "stopped"; code: string }>;
+
 export interface VerifyContext {
+  readTask(): Promise<ImplementTask>;
+  /* Invariant: One turn of the configured implementer on the work item's own branch. Only the built-in implement stage gets it. */
+  runImplementer(prompt: string): Promise<ImplementerTurn>;
   readCheckResults(): Promise<CheckResults | undefined>;
   runChecks(): Promise<CheckResults>;
   launchTrustedCandidate(): Promise<ObservationHandle>;

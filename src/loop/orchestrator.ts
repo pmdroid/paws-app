@@ -36,10 +36,11 @@ import {
   getSessionMessageByKeySteps,
   pendingSessionMessageItemIds,
   agentLabel,
+  recoveryQuestionsSteps,
 } from "../db";
 import { resolvePipeline, checkPipeline, type Pipeline } from "./pipeline";
 import { pluginSettings, type PluginHost } from "./plugin-inputs";
-import { PluginConfigError, type PluginInputs } from "../plugins";
+import { PluginConfigError, type ImplementTask, type PluginInputs } from "../plugins";
 import { closeoutStages, type VerifyRegistration } from "./verify-stages";
 import { drainPendingSessionMessages } from "../session-controls";
 import { queueWaitingFor } from "./queue-waiting-for";
@@ -909,6 +910,7 @@ import { sweepHandMerges, type HandMergeSweep } from "./hand-merges";
 import { ciFailureDetails } from "./item-ci";
 import { turnPasses } from "./turn-passes";
 import { runChecksStage } from "./checks-stage";
+import { runImplementStage } from "./implement-stage";
 import { closeoutFocus } from "./closeout-focus";
 import { closeoutRouteFor, commandRoute } from "./closeout-route";
 import {
@@ -1006,7 +1008,6 @@ import {
   createAcpCodexReviewer,
   createReviewCommandReviewer,
   hiddenPathsPrompt,
-  implementPrompt,
   GITHUB_READ_PROMPT,
   POST_UPDATE_PROMPT,
   type AgentLaunch,
@@ -5722,7 +5723,7 @@ export class Orchestrator {
       const focus = await closeoutFocus(this.store, item.id, returned?.reason, conflict, ci);
       const route = await this.closeoutRoute(item.id);
       const draft = await this.savedDraft(item.id);
-      let prompt = implementPrompt({
+      const task: ImplementTask = {
         identifier: item.key,
         title: item.title,
         brief: await this.workContext(item, true),
@@ -5732,7 +5733,8 @@ export class Orchestrator {
         ...(focus ? { closeoutFocus: focus } : {}),
         ...(conflict ? { conflictRun: conflict.run } : {}),
         ...(ci ? { ciFailed: ci.failed } : {}),
-      });
+      };
+      let arrived = "";
       await this.flush();
       if (await this.stopped(item.id)) return;
       try {
@@ -5743,8 +5745,7 @@ export class Orchestrator {
           !(await this.heldByPublication(item))
         )
           await this.preflight(item, run.id, profiles, controller.signal, activity.onEvent);
-        const arrived = remote ? early : await this.adoptBranchArrivals(item, controller.signal);
-        if (arrived) prompt = `${arrived}\n\n${prompt}`;
+        arrived = remote ? early : await this.adoptBranchArrivals(item, controller.signal);
       } catch (error) {
         if (
           (await this.stopped(item.id)) ||
@@ -5781,66 +5782,91 @@ export class Orchestrator {
         return;
       }
       const main = await this.refreshMain(item, "orchestrator.runItem.fetchUpstreamMain");
-      prompt = await withPullRequestTemplate(
-        prompt,
+      const pullRequestTemplate = await withPullRequestTemplate(
+        "",
         mirrorPath(this.options.pawsRoot, repository.owner, repository.repo),
         this.mirrorsOff() ? main : null,
         (line) => (this.options.journal ?? journal)(`item ${item.key}: ${line}`),
       );
-      const launched = this.launchAgent({
-        role: "implementer",
-        profile: profiles.implementer,
-        purpose: returned?.reason === "findings" ? "fix" : "implement",
-        itemId: pathId,
-        worktree: worktreePath(this.options.pawsRoot, pathId),
-        prompt,
-      });
-
       const transcript = `${runDir(this.options.pawsRoot, run.id)}/acp.jsonl`;
       const turnStart = await transcriptOffset(transcript);
       workBefore = await workMark(this.sessionActivityState(), item.id);
-      const executed = await executeItem({
-        role: "implementer",
-        profile: profiles.implementer,
-        itemId: pathId,
-        runId: run.id,
-        prompt,
-        owner: repository.owner,
-        repo: repository.repo,
-        remoteUrl: repository.remoteUrl,
-        networkGit: await this.repositoryGit(item, repository, controller.signal, "write"),
-        pawsRoot: this.options.pawsRoot,
-        home: this.options.home ?? homedir(),
-        checkoutExclusions: checkout.agent,
-        ...(worktreeStartRef(item) ? { startRef: worktreeStartRef(item) } : {}),
-        ...(this.options.remoteExecution
-          ? { workspace: runnerWorkspace(this.runnerWaitState(), run.id) }
-          : {}),
-        ...(this.mirrorsOff() ? { storedCandidate: true } : {}),
-        signal: controller.signal,
-        promptRunner,
-        askTeam,
-        updatePlan: planHook(this.planStepState(), item, sessionProgress),
-        pullRequest: this.pullRequestHook(item, run.id),
-        postUpdate: this.updateHook(item),
-        reply: this.replyHook(item),
-        publishArtifact: await this.artifactPublisher(item),
-        closeoutProgress: this.agentCloseoutHook(item, run.id),
-        ...(focus ? { closeoutFocus: focus } : {}),
-        ...commandRoute(route),
-        ...(draft ? { pullRequestDraft: draft } : {}),
-        prepareInputFiles: this.prepareInputFiles(item, run.id),
-        onEvent: (event, origin) => {
-          if (event.type === "session_update" && event.update.sessionUpdate === "tool_call") {
-            if (!toolCalled) probeStarted(this.sessionActivityState(), item.id);
-            toolCalled = true;
-          }
-          activity.onEvent(event, origin);
+      const implement = async (prompt: string) => {
+        const launched = this.launchAgent({
+          role: "implementer",
+          profile: profiles.implementer,
+          purpose: returned?.reason === "findings" ? "fix" : "implement",
+          itemId: pathId,
+          worktree: worktreePath(this.options.pawsRoot, pathId),
+          prompt,
+        });
+        return executeItem({
+          role: "implementer",
+          profile: profiles.implementer,
+          itemId: pathId,
+          runId: run.id,
+          prompt,
+          owner: repository.owner,
+          repo: repository.repo,
+          remoteUrl: repository.remoteUrl,
+          networkGit: await this.repositoryGit(item, repository, controller.signal, "write"),
+          pawsRoot: this.options.pawsRoot,
+          home: this.options.home ?? homedir(),
+          checkoutExclusions: checkout.agent,
+          ...(worktreeStartRef(item) ? { startRef: worktreeStartRef(item) } : {}),
+          ...(this.options.remoteExecution
+            ? { workspace: runnerWorkspace(this.runnerWaitState(), run.id) }
+            : {}),
+          ...(this.mirrorsOff() ? { storedCandidate: true } : {}),
+          signal: controller.signal,
+          promptRunner,
+          askTeam,
+          updatePlan: planHook(this.planStepState(), item, sessionProgress),
+          pullRequest: this.pullRequestHook(item, run.id),
+          postUpdate: this.updateHook(item),
+          reply: this.replyHook(item),
+          publishArtifact: await this.artifactPublisher(item),
+          closeoutProgress: this.agentCloseoutHook(item, run.id),
+          ...(focus ? { closeoutFocus: focus } : {}),
+          ...commandRoute(route),
+          ...(draft ? { pullRequestDraft: draft } : {}),
+          prepareInputFiles: this.prepareInputFiles(item, run.id),
+          onEvent: (event, origin) => {
+            if (event.type === "session_update" && event.update.sessionUpdate === "tool_call") {
+              if (!toolCalled) probeStarted(this.sessionActivityState(), item.id);
+              toolCalled = true;
+            }
+            activity.onEvent(event, origin);
+          },
+          ...(launched.command ? { command: launched.command, args: launched.args ?? [] } : {}),
+          ...(launched.env ? { env: launched.env } : {}),
+          ...(launched.cancelGraceMs !== undefined
+            ? { cancelGraceMs: launched.cancelGraceMs }
+            : {}),
+        });
+      };
+      const executed = await runImplementStage(
+        {
+          ...task,
+          ...(arrived ? { arrived } : {}),
+          ...(pullRequestTemplate ? { pullRequestTemplate } : {}),
         },
-        ...(launched.command ? { command: launched.command, args: launched.args ?? [] } : {}),
-        ...(launched.env ? { env: launched.env } : {}),
-        ...(launched.cancelGraceMs !== undefined ? { cancelGraceMs: launched.cancelGraceMs } : {}),
-      });
+        {
+          run: implement,
+          ended: async ({ run: turn }) => {
+            if (!this.askedRuns.has(run.id))
+              return turn.stopReason === "end_turn"
+                ? { ended: "finished" }
+                : { ended: "stopped", code: turn.stopReason };
+            const asked = (await this.store.run((q) => recoveryQuestionsSteps(q, run.id)))
+              .filter((row) => row.answer === null)
+              .at(-1);
+            return asked
+              ? { ended: "asked", question: { body: asked.body } }
+              : { ended: "stopped", code: "taken_over" };
+          },
+        },
+      );
       if (await this.store.run((q) => hasOpenAgentCloseoutSteps(q, run.id)))
         await settleItemAwake(this.runnerWaitState(), item.id);
       if (executed.run.stopReason === "end_turn" || this.askedRuns.has(run.id))
