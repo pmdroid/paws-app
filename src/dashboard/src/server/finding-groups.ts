@@ -3,6 +3,9 @@ import {
   workspaceMemberUsable,
   auditWorkspaceAccessSteps,
   claimFindingGroupAction,
+  claimFindingGroupActionSteps,
+  type SaveFindingGroup,
+  memberRepositoriesSteps,
   closeFindingGroupSteps,
   enqueueJobOnce,
   findingGroupingEnabled,
@@ -84,6 +87,7 @@ export async function handleFindingGroupsRequest(
   request: Request,
   options: FindingsOptions & {
     services?: FindingGroupServices;
+    saveGroup?: SaveFindingGroup;
   },
 ): Promise<Response | null> {
   if (new URL(request.url).pathname !== FINDING_GROUPS_API_PATH) return null;
@@ -111,7 +115,12 @@ export async function handleFindingGroupsRequest(
           groups.flatMap((g) => g.memberIds),
         ),
       );
+      const repositories =
+        principal && !isAdmin
+          ? await store.run((q) => memberRepositoriesSteps(q, workspaceId, principal.userId))
+          : null;
       data.groups = groups.flatMap((group) => {
+        if (repositories && !repositories.includes(group.repository)) return [];
         const accessible = members(group, snapshot, options.sessionIds);
         if (!accessible) return [];
         const { items } = accessible;
@@ -162,7 +171,7 @@ export async function handleFindingGroupsRequest(
   const action = parsed.data;
   const now = (options.now ?? Date.now)();
   if (action.action === "run") {
-    if (!options.services)
+    if (!options.services && !options.saveGroup)
       return Response.json({ error: "Finding grouping is unavailable." }, { status: 503 });
     if (!(await findingGroupingEnabled(store, principal.workspaceId)))
       return Response.json(
@@ -209,26 +218,22 @@ export async function handleFindingGroupsRequest(
     );
   if (action.action === "add" && !group.suggestedIssue)
     return Response.json({ error: "No existing issue was suggested." }, { status: 400 });
-  if (action.action !== "dismiss" && !options.services)
+  const local = action.action === "file" && !group.action ? options.saveGroup : undefined;
+  if (action.action !== "dismiss" && !local && !options.services)
     return Response.json({ error: "Linear is unavailable." }, { status: 503 });
   if (activeActions.has(group.id))
     return Response.json({ error: "This group action is still running." }, { status: 409 });
   /* Invariant: Store the chosen action before the network write. Stable Linear ids make retries
    * safe.
    */
-  const claimed = await claimFindingGroupAction(
-    store,
-    group.id,
-    action.action,
-    rows.map((f) => f.id),
-  );
-  if (!claimed)
+  const ids = rows.map((f) => f.id);
+  if (!local && !(await claimFindingGroupAction(store, group.id, action.action, ids)))
     return Response.json({ error: "The group changed. Refresh the page." }, { status: 409 });
   activeActions.add(group.id);
   const by = member.name || member.email || principal.userId;
   let identifier: string | null = null;
   try {
-    if (action.action === "file")
+    if (action.action === "file" && !local)
       identifier = await options.services!.issues.file({
         key: group.id,
         teamId: group.teamId,
@@ -245,6 +250,20 @@ export async function handleFindingGroupsRequest(
       identifier = group.suggestedIssue;
     }
     await store.transaction(function* (q) {
+      if (local) {
+        if (!(yield* claimFindingGroupActionSteps(q, group.id, "file", ids)))
+          throw Object.assign(new Error("The group changed. Refresh the page."), {
+            findingConflict: true,
+          });
+        identifier = yield* local(q, {
+          group,
+          actor: principal,
+          rows,
+          items: accessible.items,
+          sessions: options.sessionIds,
+          now,
+        });
+      }
       for (const finding of rows) {
         if (action.action === "dismiss") {
           const changed = yield* setReviewFindingStatusSteps(q, {
@@ -294,6 +313,8 @@ export async function handleFindingGroupsRequest(
       await releaseFindingGroupAction(store, group.id, action.action);
     if (error instanceof Error && "findingConflict" in error)
       return Response.json({ error: error.message }, { status: 409 });
+    if (local)
+      return Response.json({ error: "Could not save the follow-up in Paws." }, { status: 500 });
     return Response.json(
       { error: "Linear could not finish this action. Retry the same action safely." },
       { status: 502 },

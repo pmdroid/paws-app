@@ -2140,17 +2140,13 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   void remote?.catch((caughtError4) => {
     journalCaught(caughtError4, "index.startPaws", null);
   });
-  const findingGrouping = linear?.findingIssues
-    ? await createFindingGrouping({
-        store,
-        issues: linear.findingIssues,
-        secretsDir: paths.secretsDir,
-        sources: async (workspaceId) => {
-          const clientId = await linearClientId();
-          return clientId ? workspaceGroupingSources(store, workspaceId, clientId) : [];
-        },
-      })
-    : null;
+  const findingGrouping = await createFindingGrouping({
+    store,
+    ...(linear?.findingIssues ? { issues: linear.findingIssues } : {}),
+    secretsDir: paths.secretsDir,
+    sources: async (workspaceId) =>
+      workspaceGroupingSources(store, workspaceId, await linearClientId()),
+  });
   const remoteExecution: OrchestratorOptions["remoteExecution"] = remote
     ? {
         dispatchOnAssignment: true,
@@ -3466,13 +3462,12 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           now: Date.now(),
         });
       }
-      if (findingGrouping)
-        await registerFindingGrouping(created.jobs, {
-          groupingTime: () => loadSettings(paths.home).findingsGroupingTime ?? "06:00",
-          workspaces: () => listWorkspaceIds(store),
-          run: (workspaceId, signal) =>
-            findingGrouping.run(workspaceId, AbortSignal.any([signal, abort.signal])),
-        });
+      await registerFindingGrouping(created.jobs, {
+        groupingTime: () => loadSettings(paths.home).findingsGroupingTime ?? "06:00",
+        workspaces: () => listWorkspaceIds(store),
+        run: (workspaceId, signal) =>
+          findingGrouping.run(workspaceId, AbortSignal.any([signal, abort.signal])),
+      });
       await registerScheduler(created.jobs, () => attached.reconcileExecution());
       await enqueueRunnerSetupChecks(store, Date.now());
       created.jobs.register("conversation.block.release", () => attached.releaseCleanupBlocks());
