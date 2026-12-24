@@ -13,6 +13,12 @@ export type LinearParityLine = Readonly<{
 
 export const LINEAR_PARITY: readonly LinearParityLine[] = [
   {
+    id: "delegated-children",
+    feature: "Delegating a parent starts its open children with their blockers.",
+    home: "plugin",
+    checkedBy: ["test/source-wiring.test.ts", "test/linear-plugin-watch.test.ts"],
+  },
+  {
     id: "linear-connected",
     feature:
       "Integrations › Linear shows whether Linear is connected, and Connect and Disconnect work.",
