@@ -848,7 +848,10 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
     ensureOpen();
     unchangedIdentity(identity);
     const trustedKeys = trustedSigningKeys(paired(), pins);
-    const accountBindings = new Set(heldBindings().map((binding) => binding.bindingId));
+    const providerBindings = heldBindings();
+    const accountBindings = new Set(
+      providerBindings.filter((b) => !b.provider).map((binding) => binding.bindingId),
+    );
     const rejected: RunnerCommandRejection[] = [];
     const deniedRepositories = new Set<string>();
     for (const envelope of response.commands) {
@@ -861,6 +864,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
             now: now(),
             allowedRepositories: options.allowedRepositories,
             accountBindings,
+            providerBindings,
             claimCommand,
           });
           if (
@@ -1575,7 +1579,9 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
       );
     },
     pollCommands: () =>
-      pollCommands("/v1/commands?closeoutStopLimits=1&reviewFallback=1&testRetries=1"),
+      pollCommands(
+        "/v1/commands?closeoutStopLimits=1&reviewFallback=1&testRetries=1&providerLaunch=1",
+      ),
     pollHelperCommands: () => pollCommands("/v1/helper-commands"),
     async helperLease(id: string) {
       helperCommand(id, true);

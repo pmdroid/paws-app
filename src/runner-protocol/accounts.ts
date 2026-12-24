@@ -11,10 +11,40 @@ const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/);
 
 export const RunnerAccountSchema = z.strictObject({ accountId: id, bindingId: id });
 
+export const ProviderCapabilitySchema = z.strictObject({
+  providerId: RunnerAgentIdSchema.refine((agent) => !legacyAgent(agent)),
+  implementationVersion: z
+    .string()
+    .max(64)
+    .regex(/^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$/),
+  runnerIntegrationId: z.literal("codex"),
+});
+export const ProviderLaunchRefSchema = ProviderCapabilitySchema.extend({
+  settingsSnapshotId: z.string().regex(/^[a-f0-9]{64}$/),
+});
+export type ProviderCapability = z.infer<typeof ProviderCapabilitySchema>;
+export type ProviderLaunchRef = z.infer<typeof ProviderLaunchRefSchema>;
+
+export function sameProvider(a: ProviderCapability | undefined, b: ProviderCapability | undefined) {
+  return (
+    a?.providerId === b?.providerId &&
+    a?.implementationVersion === b?.implementationVersion &&
+    a?.runnerIntegrationId === b?.runnerIntegrationId
+  );
+}
+
 export const RunnerAccountCapabilitySchema = z.object({
   protocol: z.number().int().min(1).max(1_000),
   bindings: z
-    .array(z.object({ bindingId: id, agent: RunnerAgentIdSchema }))
+    .array(
+      z
+        .object({
+          bindingId: id,
+          agent: RunnerAgentIdSchema,
+          provider: ProviderCapabilitySchema.optional(),
+        })
+        .refine((row) => !row.provider || row.provider.providerId === row.agent),
+    )
     .max(64)
     .refine(
       (bindings) => new Set(bindings.map((binding) => binding.bindingId)).size === bindings.length,

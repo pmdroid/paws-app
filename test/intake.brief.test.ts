@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { getWorkItem } from "../src/db";
+import { getWorkItem, acceptanceSnapshotSteps, saveUnstartedWorkTextSteps } from "../src/db";
 import { intakeDelegatedIssue } from "../src/intake";
 import { createFakeTracker, type EpicSnapshot } from "../src/linear";
 import { tempStore } from "./pglite";
@@ -79,6 +79,38 @@ test("lone issues preserve body acceptance criteria without duplicating the issu
       issue: { description: "## Acceptance criteria\nBody-only requirement" },
       epic: null,
     });
+  } finally {
+    await close();
+  }
+});
+
+test("refreshing before the first run updates the brief and scenarios together", async () => {
+  const { db, close } = await tempStore();
+  try {
+    const tracker = createFakeTracker([
+      {
+        linearIssueId: "scope",
+        identifier: "ENG-7",
+        title: "Scope",
+        description: "## Done\n- Keep ties",
+        subIssues: [],
+      },
+    ]);
+    const result = await intakeDelegatedIssue(db, tracker, { linearIssueId: "scope" });
+    if (!result.ok) throw new Error("Expected delegation");
+    const id = result.items[0]!.id;
+    const item = await getWorkItem(db, id);
+    if (!item?.brief) throw new Error("Expected a brief");
+    const before = await db.run((q) => acceptanceSnapshotSteps(q, id));
+    expect(before?.scenarios).toEqual([{ id: "scenario-1", text: "Keep ties" }]);
+    const issue = { ...item.brief.issue, description: "## Done\n- Drop ties" };
+    await db.run((q) =>
+      saveUnstartedWorkTextSteps(q, id, { title: item.title, brief: { ...item.brief!, issue } }),
+    );
+    expect((await getWorkItem(db, id))?.brief?.issue.description).toBe(issue.description);
+    const after = await db.run((q) => acceptanceSnapshotSteps(q, id));
+    expect(after?.scenarios).toEqual([{ id: "scenario-1", text: "Drop ties" }]);
+    expect(after?.hash).not.toBe(before?.hash);
   } finally {
     await close();
   }

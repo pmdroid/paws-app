@@ -86,6 +86,7 @@ export function createRunnerWorkHttp(
       if (path === "/v1/commands" && request.method === "GET")
         return jsonResponse({
           commands: await work.commands(runnerId, {
+            providerLaunch: searchParams.get("providerLaunch") === "1",
             closeoutStopLimits: searchParams.get("closeoutStopLimits") === "1",
             reviewFallback: searchParams.get("reviewFallback") === "1",
             testRetries: searchParams.get("testRetries") === "1",

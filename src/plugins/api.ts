@@ -262,6 +262,7 @@ export interface IssueProvider {
   webhook(request: IssueWebhookRequest): Promise<IssueWebhookResult>;
   poll(cursor: string | null, options?: IssueRequestOptions): Promise<IssuePollResult>;
   load(externalId: string, options?: IssueRequestOptions): Promise<IssueProviderBrief | null>;
+  canReadTeam?(teamId: string, options?: IssueRequestOptions): Promise<boolean>;
   dependencies?(
     externalId: string,
     options?: IssueRequestOptions,

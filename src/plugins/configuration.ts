@@ -132,24 +132,29 @@ export function resolvePluginInputs(
   return settings;
 }
 
+export function validatePluginInput(registry: Registry, input: PluginInputs) {
+  const { digest: saved, ...data } = input;
+  const entry = registry.list().find(({ kind, name }) => kind + ":" + name === input.pluginId);
+  const plugin = entry && registry.resolveInstalled(entry.kind, entry.name);
+  if (
+    !plugin?.configuration ||
+    plugin.implementationVersion !== input.implementationVersion ||
+    plugin.configuration.schemaVersion !== input.schemaVersion ||
+    saved !== digest(data) ||
+    !registry.validateConfig(input.pluginId, input.values)
+  )
+    throw new PluginConfigError("Plugin inputs changed. Start a new attempt.");
+  return plugin;
+}
+
 export async function checkPluginInputs(
   registry: Registry,
   inputs: PluginInputs[],
   grant?: (pluginId: string, slot: string, kind: string) => Promise<boolean>,
 ) {
   for (const input of inputs) {
-    const { digest: saved, ...data } = input;
-    const entry = registry.list().find(({ kind, name }) => kind + ":" + name === input.pluginId);
-    const plugin = entry && registry.resolveInstalled(entry.kind, entry.name);
-    if (
-      !plugin?.configuration ||
-      plugin.implementationVersion !== input.implementationVersion ||
-      plugin.configuration.schemaVersion !== input.schemaVersion ||
-      saved !== digest(data) ||
-      !registry.validateConfig(input.pluginId, input.values)
-    )
-      throw new PluginConfigError("Plugin inputs changed. Start a new attempt.");
-    for (const slot of plugin.configuration.secretSlots ?? [])
+    const plugin = validatePluginInput(registry, input);
+    for (const slot of plugin.configuration!.secretSlots ?? [])
       if (!(await grant?.(input.pluginId, slot.id, slot.credentialKind)))
         throw new PluginConfigError(input.pluginId + " credential grant unavailable");
     freeze(input);

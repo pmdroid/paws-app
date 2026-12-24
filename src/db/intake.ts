@@ -1,3 +1,4 @@
+import { freezeAcceptance } from "./acceptance";
 import {
   and,
   asc,
@@ -134,9 +135,14 @@ function linearIssueRefColumns(item: {
 export function* insertIntakeItemSteps(q: Q, item: IntakeItem, pending = false): Steps<void> {
   const brief = item.brief === undefined ? item.brief : JSON.parse(item.brief);
   const { workItem } = q.t;
-  const insert = q.orm
-    .insert(workItem)
-    .values({ ...item, ...linearIssueRefColumns(item), brief, state: "queued", version: 0 });
+  const insert = q.orm.insert(workItem).values({
+    ...item,
+    ...linearIssueRefColumns(item),
+    brief,
+    acceptanceSnapshot: pending ? null : freezeAcceptance(brief),
+    state: "queued",
+    version: 0,
+  });
   if (pending) yield* q.exec(insert.onConflictDoNothing());
   else yield* q.exec(insert);
 }
@@ -144,13 +150,15 @@ export function* insertIntakeItemSteps(q: Q, item: IntakeItem, pending = false):
 export function* hydrateWebhookIntakeSteps(q: Q, item: IntakeItem): Steps<void> {
   const { workItem } = q.t;
   const { id, createdAt: _createdAt, brief, ...fields } = item;
+  const parsed = brief === undefined ? null : JSON.parse(brief);
   const updated = yield* q.one(
     q.orm
       .update(workItem)
       .set({
         ...fields,
         ...linearIssueRefColumns(item),
-        brief: brief === undefined ? null : JSON.parse(brief),
+        brief: parsed,
+        acceptanceSnapshot: freezeAcceptance(parsed),
       })
       .where(
         and(

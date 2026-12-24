@@ -266,3 +266,4 @@ export * from "./issue-sources";
 export * from "./linear-plugin-state";
 export * from "./linear-plugin-path";
 export * from "./linear-watch-items";
+export * from "./provider-launch";

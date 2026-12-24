@@ -1,3 +1,4 @@
+import { freezeAcceptance } from "./acceptance";
 import { and, eq, exists, inArray, isNotNull, isNull, like, not, or, sql } from "drizzle-orm";
 import {
   isIssueKey,
@@ -330,7 +331,14 @@ export function* approveProposedWorkSteps(
 
 export function* markWorkStartedSteps(
   q: Q,
-  input: { itemId: string; version: number; startedBy: string; sessionId: string; now: number },
+  input: {
+    brief: WorkBrief | null;
+    itemId: string;
+    version: number;
+    startedBy: string;
+    sessionId: string;
+    now: number;
+  },
 ): Steps<boolean> {
   const { workItem, workStart } = q.t;
   const changed = yield* q.all(
@@ -355,7 +363,11 @@ export function* markWorkStartedSteps(
   yield* q.exec(
     q.orm
       .update(workItem)
-      .set({ sessionId: input.sessionId, ownerUserId: input.startedBy })
+      .set({
+        sessionId: input.sessionId,
+        ownerUserId: input.startedBy,
+        acceptanceSnapshot: freezeAcceptance(input.brief),
+      })
       .where(and(eq(workItem.id, input.itemId), eq(workItem.state, "proposed"))),
   );
   return true;
