@@ -1,5 +1,6 @@
 export default [
   "config",
+  "core",
   "credentials",
   "db",
   "issue-intake",

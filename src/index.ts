@@ -145,6 +145,7 @@ import {
   connectionChangeResetsAccess,
   isTransient,
   JOB_KIND,
+  type IssueClosedEvent,
 } from "./core";
 import {
   workspaceMemberUsable,
@@ -1141,6 +1142,18 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const abort = new AbortController();
   let orchestrator: Orchestrator | null = null;
   let reconciler: ReturnType<typeof createItemReconciler> | null = null;
+  const closeIssue = async (closed: IssueClosedEvent) => {
+    await closeClosedIssueTasks(store, closed, {
+      notify: (command) => {
+        if (orchestrator === null) throw new Error("The loop is not attached.");
+        orchestrator.bus.emit(command);
+      },
+      interrupt: async (sessionId) => {
+        if (orchestrator === null) throw new Error("The loop is not attached.");
+        await orchestrator.interruptLinearSession(sessionId);
+      },
+    });
+  };
   let blockerChecks: ReturnType<typeof createBlockerCheckRoute> | null = null;
   let publication: ReturnType<typeof createPublicationReadiness> | null = null;
   let executionControls: ReturnType<typeof createExecutionControls> | null = null;
@@ -1463,16 +1476,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         });
       const closedIssue = parseLinearIssueClosed(event);
       if (closedIssue) {
-        await closeClosedIssueTasks(store, linearIssueClosedEvent(closedIssue), {
-          notify: (command) => {
-            if (orchestrator === null) throw new Error("The loop is not attached.");
-            orchestrator.bus.emit(command);
-          },
-          interrupt: async (sessionId) => {
-            if (orchestrator === null) throw new Error("The loop is not attached.");
-            await orchestrator.interruptLinearSession(sessionId);
-          },
-        });
+        await closeIssue(linearIssueClosedEvent(closedIssue));
         if (event.source === "poll") return false;
       }
       if (issueEvent && reconciler) {
@@ -2330,6 +2334,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         submit: () => (orchestrator ? (input) => orchestrator!.answerFromPaws(input) : null),
         stop: () => executionControls?.stopAs ?? null,
       }),
+      closeIssue,
       issueProviders: options?.issueProviders,
       issueSources: options?.issueSources,
       linearPlugin: options?.linearPlugin,

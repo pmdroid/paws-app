@@ -1,4 +1,5 @@
 import { experimentalSettings, type EnvSource, type PawsPaths } from "../config";
+import type { IssueClosedEvent } from "../core";
 import { openSecret, sealSecret } from "../credentials";
 import {
   claimLinearDeliverySteps,
@@ -34,6 +35,8 @@ export type SourceWiringOptions = {
   publicUrl: string | null;
   runsJobs: boolean;
   acts: SessionMirrorActs;
+  /** Closes the open work of an issue that closed in its source. */
+  closeIssue: (closed: IssueClosedEvent) => Promise<void>;
   issueProviders?: readonly IssueProviderInstance[];
   issueSources?: readonly IssueSource[];
   linearPlugin?: boolean;
@@ -118,6 +121,20 @@ export async function createSourceWiring(options: SourceWiringOptions) {
                 };
               return startWorkFromIssue(store, request);
             },
+            closed: ({ issue, install, outcome, closedAtMs }) =>
+              options.closeIssue({
+                kind: "issue_closed",
+                issue: {
+                  source: issue.provider,
+                  sourceName: install?.label ?? issue.provider,
+                  externalId: issue.externalId,
+                  key: issue.key,
+                  organizationId: null,
+                  ...(install ? { workspaceId: install.workspaceId } : {}),
+                },
+                outcome,
+                closedAtMs,
+              }),
             ...options.handlers,
           },
           now,
