@@ -36,7 +36,6 @@ const CALLER_PRIORITY: Record<string, LinearPriority> = {
   events: "critical",
 };
 
-/** Latest Linear rate-limit headers seen for a client. Complexity and request budget. */
 export type LinearRateBudget = {
   requestsRemaining: number | null;
   requestsLimit: number | null;
@@ -479,7 +478,6 @@ export function resetRetryMs(headers: Headers, now = Date.now()): number | null 
   );
 }
 
-/** Null when the response is not a Linear `RATELIMITED` result. */
 export function rateLimitFrom(
   response: Response,
   json: unknown,
@@ -493,7 +491,6 @@ export function rateLimitFrom(
   return new LinearRateLimitError(delayMs, budget, ran?.endpoint ?? null);
 }
 
-/** How long to wait when the remaining request or complexity budget is already zero. */
 export function budgetHoldMs(budget: LinearRateBudget | null, now: number): number {
   if (budget === null) return 0;
   const requestsBlocked = budget.requestsRemaining === 0;
@@ -575,7 +572,6 @@ function headerTimestamp(headers: Headers, name: string): number | null {
   return value === null ? null : timestampMs(value);
 }
 
-/** Linear sends reset as epoch milliseconds. Small values are seconds. */
 function timestampMs(value: number): number {
   if (value > 0 && value < 1_000_000_000_000) return value * 1000;
   return value;

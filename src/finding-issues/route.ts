@@ -39,9 +39,7 @@ export type FileFindingIssue = (
 
 export type FindingIssueRouteOptions = {
   db: Db;
-  /** Each review of a work item, as the issue page shows it. */
   reviews: (itemId: string) => Promise<StatusReview[]>;
-  /** Linear's issue filer. Absent without a Linear connection. */
   file: FileFindingIssue | undefined;
   now?: () => number;
 };
@@ -49,17 +47,13 @@ export type FindingIssueRouteOptions = {
 export type FindingIssueAccess = {
   principal: { workspaceId: string; userId: string };
   session: WorkspaceSession;
-  /** The workspace origin: an unsafe request must come from it, and links back point to it. */
+  /* Invariant: The workspace origin: an unsafe request must come from it, and links back point to
+   * it.
+   */
   origin: string;
-  /** Sessions the signed-in person can see. */
   sessionIds: readonly string[];
 };
 
-/**
- * `POST /api/review-findings/issues` with `{ itemId, reviewId, location, explanation }`: file
- * the pre-existing finding as a Linear issue, or show the issue already filed for it. Any active
- * workspace member may file; the finding is read from the item's reviews, never from the body.
- */
 export function createFindingIssueRoute(options: FindingIssueRouteOptions) {
   const now = options.now ?? Date.now;
   const filing = new Map<string, Promise<ReviewFindingIssue>>();
@@ -92,7 +86,6 @@ export function createFindingIssueRoute(options: FindingIssueRouteOptions) {
     const member = await store.run((q) =>
       workspaceMemberSteps(q, principal.workspaceId, principal.userId),
     );
-    // A Linear guest never becomes an active member, so this covers "not a guest" too.
     if (!workspaceMemberUsable(member)) return refuse(FINDING_ISSUE_PATH, FINDING_ISSUE_FILERS);
     const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
     const { itemId, reviewId, location, explanation } = body ?? {};
@@ -143,7 +136,6 @@ export function createFindingIssueRoute(options: FindingIssueRouteOptions) {
     });
     const relatedIssueId = item.linearIssueId;
     if (relatedIssueId === null) {
-      // Work with no Linear issue keeps the finding as follow-up work in Paws.
       const followUp = {
         key,
         finding: { repository, location, text: explanation },
@@ -225,10 +217,7 @@ type KeptFinding = {
   description: string;
 };
 
-/**
- * Keep a finding on work with no Linear issue as a proposed follow-up work item, and record it
- * against the finding so the review shows it as filed. A refusal undoes the claim.
- */
+/* Why: Keep a finding on work with no Linear issue as a proposed follow-up work item, and record it against the finding so the review shows it as filed. A refusal undoes the claim. */
 function* keepFindingSteps(
   q: Q,
   item: WorkItemRecord,
@@ -281,7 +270,6 @@ function reply(issue: ReviewFindingIssue, filed: boolean) {
   return { identifier: issue.identifier, url: issue.url, filed };
 }
 
-/** The newest visible work item with public id `id`. */
 function* visibleItemSteps(q: Q, id: string, access: FindingIssueAccess) {
   const items: WorkItemRecord[] = yield* listWorkItemsSteps(q);
   const named = items.filter(
@@ -291,7 +279,6 @@ function* visibleItemSteps(q: Q, id: string, access: FindingIssueAccess) {
   return null;
 }
 
-/** The latest round's copy of the pre-existing finding, and the commit that round reviewed. */
 function latestPreExisting(
   reviews: readonly StatusReview[],
   reviewId: string,

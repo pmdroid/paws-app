@@ -5,7 +5,6 @@ import { runSecretsStep } from "./secrets";
 
 export const INSTALL_USAGE = "usage: paws install secrets [--env-file PATH]";
 
-/** `paws install secrets`. Returns the exit code. */
 export async function runInstallCli(
   argv: readonly string[],
   source: EnvSource,

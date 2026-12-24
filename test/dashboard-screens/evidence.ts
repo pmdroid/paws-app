@@ -9,7 +9,7 @@ import { SCREEN_NOW, statusApi, type Screen } from "./screen";
 const PROJECT = { name: "Acme", team: "ENG", repo: "acme/platform", workspace: "Acme" };
 const MINUTE = 60_000;
 
-/** A made-up export page, drawn so that no real screen is in the pictures. */
+/* Why: A made-up export page, drawn so that no real screen is in the pictures. */
 function drawing(options: { width: number; button: string; rows: number; dark?: boolean }): string {
   const { width, button, rows, dark } = options;
   const height = Math.round(width === 390 ? 700 : width * 0.5625);
@@ -100,7 +100,6 @@ const pictures = Object.fromEntries(
 );
 const api = statusApi();
 
-/** ENG-101 waiting for a person to look at two changed screens, after one round of changes. */
 function reviewApi(): Record<string, unknown> {
   const full = fullStatusFixture();
   full.generatedAt = SCREEN_NOW;

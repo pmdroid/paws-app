@@ -154,8 +154,9 @@ export async function acceptGitHubDelivery(
   comments?: PullCommentFilter,
   followUp?: (itemId: string, body: string) => boolean | Promise<boolean>,
 ): Promise<boolean> {
-  // Avoid provider callbacks for successful duplicates. The transactional insert remains
-  // authoritative when another connection accepts this delivery after the read.
+  /* Invariant: Avoid provider callbacks for successful duplicates. The transactional insert
+   * remains authoritative when another connection accepts this delivery after the read.
+   */
   if (await store.run((q) => githubDeliveryRecordedSteps(q, delivery.deliveryId))) {
     const body = deliveryBody(delivery);
     if (await store.transaction((q) => enqueueItemCiSteps(q, delivery.event, body, now)))
@@ -163,8 +164,9 @@ export async function acceptGitHubDelivery(
     return false;
   }
   const body = deliveryBody(delivery);
-  // Callbacks can resolve credentials and start an identity-cache refresh. Run them
-  // before taking the write lock; only synchronous database effects belong below.
+  /* Invariant: Callbacks can resolve credentials and start an identity-cache refresh. Run them
+   * before taking the write lock; only synchronous database effects belong below.
+   */
   const reviewed = delivery.event === "pull_request_review" ? reviewedRepository(body) : undefined;
   const wait = reviewed === undefined ? undefined : await comments?.commentWait?.(reviewed);
   const trust = comments ? await deliveryTrust(store, delivery.event, body, comments) : null;
@@ -280,7 +282,6 @@ export async function waitForCiWake(
   }
 }
 
-/** A push to the default branch, or a pull request merged into it: main's new commit. */
 function mainMove(event: string, body: unknown): QueueConflictSweep | null {
   const record = payloadRecord(body);
   const repository = payloadRecord(record.repository);
@@ -466,7 +467,7 @@ export async function askAboutSlowCi(
   itemId: string,
   input: { checks: string; now: number },
 ): Promise<boolean> {
-  // The read and the ask stay in one synchronous pass on SQLite, as before.
+  // Invariant: The read and the ask stay in one synchronous pass on SQLite, as before.
   return await store.transaction(function* (q) {
     const item = yield* getWorkItemSteps(q, itemId);
     if (!item?.sessionKey || item.cancelRequested || item.state !== "merge_queue") return false;
@@ -489,7 +490,6 @@ export async function askAboutSlowCi(
   });
 }
 
-/** `owner/repo` of a review delivery, read the way the comment receipt reads it. */
 function reviewedRepository(body: unknown): string | undefined {
   const repository = (body as { repository?: { owner?: { login?: unknown }; name?: unknown } })
     ?.repository;

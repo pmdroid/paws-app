@@ -2,15 +2,6 @@ import { PolicyReadUnavailable, type PolicyReadError } from "./policy/git";
 import { journalCaught } from "../journal";
 import { parseRepositoryConfig, REPOSITORY_CONFIG_PATH } from "../repository-config";
 import { decodeUtf8 } from "./policy/document";
-/**
- * In-process Closeout draft 0.1 operations.
- *
- * `validate`, `decision`, `run`, and `addReview` read the policy from
- * `origin/main` through {@link loadPolicy}.
- * `digest` hashes the policy files in the repository directory. The
- * conformance digest fixture appends a newline to a referenced file and
- * requires that hash to change without another commit.
- */
 
 import { createHash } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
@@ -130,14 +121,11 @@ export type DecisionInput = {
   gate: Gate;
   task?: string;
   candidate?: CandidateIdentity;
-  /** Defaults to `<repo>/.closeout`. */
   evidenceDir?: string;
   retryBaseline?: readonly string[];
   trust?: EvaluateTrust;
   env?: NodeJS.ProcessEnv;
-  /** The task's videos and screenshots, for `evidence` requirements. */
   published?: readonly PublishedEvidence[];
-  /** Visual reviews of those files, for `approval: human` requirements. */
   approvals?: readonly EvidenceApproval[];
   policyCommit?: string;
   route?: CloseoutRoute;
@@ -153,7 +141,6 @@ export type RunRequest = {
   task?: string;
   candidate: CandidateIdentity;
   evidenceDir?: string;
-  /** `~/.paws` override for the detached worktree. */
   pawsHome?: string;
   retryBaseline?: readonly string[];
   trust?: EvaluateTrust;
@@ -162,7 +149,6 @@ export type RunRequest = {
   commandRunner?: CloseoutCommandPort;
   published?: readonly PublishedEvidence[];
   approvals?: readonly EvidenceApproval[];
-  /** Command checks whose result comes from green CI at `head`. See {@link ciMappings}. */
   fromCi?: readonly CiSource[];
   fromTurn?: readonly TurnPass[];
   onReuseRejected?: CloseoutRunInput["onReuseRejected"];
@@ -185,7 +171,6 @@ export type AddReviewInput = {
   head: string;
   gate: Gate;
   task?: string;
-  /** Qualified id of the review requirement. */
   itemId: string;
   candidate: CandidateIdentity;
   reviewer: ReviewIntake;
@@ -346,7 +331,6 @@ export async function trustedRulecheckPass(
       pass.base === base,
   );
   if (candidates.length === 0) return undefined;
-  // A policy check named `rulecheck` is that check, not the built-in one.
   const input = { repo, git: gitReader };
   const loaded = await filled(input, () => loadCommitPolicy(input, base));
   if (
@@ -404,7 +388,6 @@ export async function trustedProbePassIds(
     return [];
   const loaded = await loadOrigin(repo);
   if (!loaded.ok || loaded.policy.source === "none") return [];
-  // Reserve room in the runner command for checks and rules carried by the existing paths.
   const limit = 200;
   const reserved = loaded.policy.items.length + (loaded.policy.rules?.length ?? 0);
   return reusableProbeChecks(loaded.policy, passes, base, head)
@@ -540,7 +523,6 @@ export function validateTree(root: string): ValidateResult {
   return presentValidate(loaded.policy, loaded.warnings);
 }
 
-/** Load `.agents/closeout.yaml` from `origin/main`. */
 export async function validate(repo: string): Promise<ValidateResult> {
   const loaded = await loadOrigin(repo);
   if (!loaded.ok) return { ok: false, message: loaded.message };
@@ -647,10 +629,6 @@ export async function reviewRequirements(
   };
 }
 
-/**
- * The command checks of the trusted policy that declare `ci:`, each with its CI check pattern.
- * Empty when the policy cannot be read.
- */
 export async function ciMappings(repo: string): Promise<Array<{ id: string; ci: string }>> {
   const loaded = await loadOrigin(repo);
   if (!loaded.ok) return [];
@@ -693,7 +671,6 @@ export async function broadTestCheck(input: {
   return { broad: count > BROAD_TEST_FILES, selection: `selected/${count}` };
 }
 
-/** Evidence requirements with `approval: human`, from the same trusted policy as Closeout. */
 export async function visualReviewRequirements(
   repo: string,
 ): Promise<{ ok: true; items: ResolvedEvidence[] } | { ok: false; message: string }> {
@@ -708,10 +685,6 @@ export async function visualReviewRequirements(
   };
 }
 
-/**
- * Rules with `onFail: approve`, from the same trusted policy as Closeout. Their findings wait for
- * a person instead of going back to the agent.
- */
 export async function approvalRules(repo: string): Promise<ResolvedRule[]> {
   const loaded = await loadOrigin(repo);
   if (!loaded.ok || loaded.policy.source === "none") return [];
@@ -812,12 +785,6 @@ async function commitPolicy(repo: string, commit: string) {
   return loaded.policy ?? undefined;
 }
 
-/**
- * Fix attempts the checks in `failed` still allow before the first of them is exhausted, if each
- * keeps failing: a check exhausts on the evaluation that spends its last failed attempt, so the
- * count equals the failed attempts it has left. Read from the same evidence and retry policy as
- * {@link decision}. `null` when none of them has a limit or the evidence cannot be read.
- */
 export async function fixesLeft(
   input: DecisionInput,
   failed: readonly string[],
@@ -847,7 +814,6 @@ export async function fixesLeft(
     root: input.evidenceDir ?? join(input.repo, ".closeout"),
   }).load();
   if (snapshot.invalid !== undefined) return null;
-  // Pre-existing review findings do not spend a review's attempts, as in decision().
   const lineRanges = items.some((item) => item.kind === "review")
     ? await reviewLineRanges(input, policy, snapshot.records, resolved.base, resolved.head)
     : undefined;
@@ -871,11 +837,6 @@ export async function fixesLeft(
   return least;
 }
 
-/**
- * The limit a fix-attempt line names for fix attempt `attempt`: whichever stops the item first,
- * the fix rounds or a failed check spending its attempts. `left` is {@link fixesLeft} from the
- * evaluation this fix answers, so the last fix a failing check allows is `attempt - 1 + left`.
- */
 export function fixAttemptLimit(fixRounds: number, attempt: number, left: number | null): number {
   return left === null ? fixRounds : Math.min(fixRounds, attempt - 1 + left);
 }
@@ -886,7 +847,6 @@ export async function retryBaseline(evidenceDir: string): Promise<string[]> {
   return snapshot.records.map(evidenceAttemptKey);
 }
 
-/** Review records stored since `baseline` was taken, in the order they were written. */
 export async function reviewRecordsSince(
   evidenceDir: string,
   baseline: readonly string[],
@@ -917,12 +877,6 @@ export async function setAsideUnreadableReviews(
   }
 }
 
-/**
- * Findings of every review item's stored rounds in `evidenceDir`, as {@link earlierFindings}
- * lists them for that item's latest policy and task: the latest round's are `open`, an older one
- * not reported again is `fixed`. `order` places a head in history; a larger number is later.
- * Empty when the evidence cannot be read.
- */
 export async function reviewRoundFindings(
   evidenceDir: string,
   order: (head: string) => number,
@@ -953,12 +907,6 @@ export async function reviewRoundFindings(
   );
 }
 
-/**
- * The digest Closeout records for a candidate, resolved the way a Closeout run resolves its policy,
- * with the digest of the checks marked `recheck: true` under it: `""` when none is.
- * {@link PolicyUnreadable} when main was read and its policy does not load; null when the policy
- * cannot be read for another reason, such as an unreachable origin.
- */
 export async function candidatePolicyDigests(
   repo: string,
   checkoutExclusions: readonly string[] = [],
@@ -983,7 +931,6 @@ export async function candidatePolicyDigests(
   };
 }
 
-/** A policy's digest and the digest of its checks marked `recheck: true`. */
 export type PolicyDigests = {
   digest: string;
   recheck: string;
@@ -1029,7 +976,6 @@ async function lastPolicyChange(repo: string, main: string): Promise<string | nu
   return commit.length > 0 ? commit : null;
 }
 
-/** Judge the evidence already stored for this candidate. Does not run commands. */
 export async function decision(input: DecisionInput): Promise<DecisionDocument> {
   const loaded = await loadOrigin(
     input.repo,
@@ -1049,10 +995,6 @@ export async function decision(input: DecisionInput): Promise<DecisionDocument> 
   return judge(input, loaded.policy, candidate);
 }
 
-/**
- * Load the origin policy, run in-scope setup steps and commands, then evaluate.
- * Review requirements stay missing until {@link addReview}.
- */
 export async function run(input: RunRequest): Promise<DecisionDocument> {
   const loaded = await loadOrigin(
     input.repo,
@@ -1144,10 +1086,6 @@ export async function run(input: RunRequest): Promise<DecisionDocument> {
   return result;
 }
 
-/**
- * Findings whose `path:line` was not added or changed in `base..head`.
- * Empty when the diff cannot be read, so every finding still counts.
- */
 export async function preExistingFindings<T extends Finding>(
   repo: string,
   base: string,
@@ -1160,7 +1098,6 @@ export async function preExistingFindings<T extends Finding>(
   return findings.filter((finding) => isPreExisting(finding, changed));
 }
 
-/** Run the reviewer and store the next review record. Does not decide acceptance. */
 export async function addReview(input: AddReviewInput): Promise<AddReviewResult> {
   const loaded = await loadOrigin(
     input.repo,
@@ -1269,7 +1206,6 @@ export async function addReview(input: AddReviewInput): Promise<AddReviewResult>
   });
 }
 
-/** Earlier review rounds of this item, ordered by how far each head is from base. */
 async function earlierRounds(
   repo: string,
   evidenceDir: string,
@@ -1522,10 +1458,9 @@ async function policyLoadError(
   return `main's ${PUBLIC_POLICY_PATH} is invalid (${loaded.message}); this branch fixes it, and Closeout can run once it merges`;
 }
 
-/**
- * Changed lines for this candidate and for every earlier review record of a
- * review at this gate, keyed by `base..head`. A range git cannot read is left
- * out, so that record's findings all count.
+/* Security: Changed lines for this candidate and for every earlier review record of a review at
+ * this gate, keyed by `base..head`. A range git cannot read is left out, so that record's
+ * findings all count.
  */
 async function reviewLineRanges(
   input: DecisionInput,

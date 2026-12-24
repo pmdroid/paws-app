@@ -145,7 +145,6 @@ function ShortcutsHelp({
   );
 }
 
-/** The workspace this dashboard belongs to, beside the Paws mark. */
 export function SidebarBrand({ workspace }: { workspace: string | null }) {
   return (
     <Link to="/" className="flex min-w-0 items-center gap-2">
@@ -157,7 +156,6 @@ export function SidebarBrand({ workspace }: { workspace: string | null }) {
   );
 }
 
-/** How many runners are online, at the foot of the sidebar; nothing while that isn't known. */
 export function SidebarRunners({ runners }: { runners: RunnerPresence | null }) {
   if (runners === null) return null;
   const { online } = runners;
@@ -171,7 +169,6 @@ export function SidebarRunners({ runners }: { runners: RunnerPresence | null }) 
   );
 }
 
-/** Pages whose entry carries a count, such as the tasks waiting to merge. */
 export type NavigationCounts = Partial<Record<Route["view"], number>>;
 
 export function Navigation({
@@ -268,14 +265,12 @@ export function Navigation({
   );
 }
 
-/** The detail a page names in the top bar; an issue page also gives its one view button. */
 interface PageDetail {
   issueId: string | null;
   entityId: string;
   view?: IssueViewToggle;
 }
 
-/** The issue page's Simple view, Detailed view or Back to issue button; main.ts handles the press. */
 function IssueViewButton({ view }: { view: IssueViewToggle }) {
   return (
     <Button

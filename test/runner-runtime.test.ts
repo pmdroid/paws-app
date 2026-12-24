@@ -845,7 +845,6 @@ for (const outcome of ["renewed", "expired", "refused"] as const)
       if (outcome === "expired") now = issued + 360_001;
       else link = outcome === "refused" ? "refused" : "up";
       await runtime.tick();
-      // The independent watchdog also runs while requests cannot complete.
       await Bun.sleep(300);
       if (outcome === "renewed") expect(calls).not.toContain("stop");
       else expect(calls).toContain("stop");

@@ -431,7 +431,6 @@ test("a verifying candidate with no commit and no session model restarts impleme
     await orchestrator.onLinearEvent(linearEvent("created", null, null, "empty-item"));
     await tickWithRestarts(jobs, orchestrator, db);
     const item = (await listWorkItems(db))[0]!;
-    // The implementation run died before it committed: the candidate is main, with no session model.
     const emptyCandidate = async () => {
       await write(db, (q) =>
         q.orm.delete(q.t.runProfile).where(eq(q.t.runProfile.runId, item.currentRunId!)),
@@ -557,22 +556,18 @@ for (const movedHead of [false, true]) {
       const restarted = attach();
       expect((await getWorkItem(db, item.id))?.state).toBe("merge_queue");
       for (let tick = 0; tick < 5; tick++) {
-        // A moved pull request head releases the lane to read it again. Skip the poll delay.
         await wakeJobs(db, JOB_KIND.merge);
         await tickWithRestarts(restarted.jobs, restarted.orchestrator, db);
       }
       expect((await getWorkItem(db, item.id))?.state, await debug(layout, db)).toBe("merged");
       expect(github.merged).toHaveLength(1);
       expect(rejectedHeads).toBe(movedHead ? 2 : 0);
-      // Polling the published pull request again never writes "publishing" back to the title.
       expect(await titleWrites()).toEqual([
         "ENG-31: publishing",
         "ENG-31: waiting to merge",
         ...(movedHead ? ["ENG-31: waiting for GitHub CI", "ENG-31: waiting to merge"] : []),
         "ENG-31: merged",
       ]);
-      // The waiting merge keeps its job. A moved head never sends the accepted head back to
-      // Closeout or merges another head.
       expect(
         (await listJobs(db))
           .filter((job) => job.queue === JOB_KIND.merge)
@@ -615,7 +610,6 @@ test("by default a rebased head merges on green CI without running Closeout agai
   expect(result.state, result.detail).toBe("merged");
   expect(result.merged, result.detail).toBe(1);
   expect(result.mergedOnMovedMain, result.detail).toBe(true);
-  // No Closeout round for the rebased head, and no second review.
   expect(result.rounds, result.detail).toEqual([]);
   expect(result.reviews, result.detail).toBe(result.reviewsBeforeUpdate);
   expect(afterPullRequest(result.summaries), result.detail).toEqual([

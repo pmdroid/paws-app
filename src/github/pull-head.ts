@@ -15,7 +15,6 @@ type HeadRead = {
   signal?: AbortSignal;
 };
 
-/** The head of open pull request `number`, or null when it is not open in this repository. */
 export async function readOpenPullHead(
   input: HeadRead & { number: number },
 ): Promise<string | null> {
@@ -104,7 +103,6 @@ export async function hasOpenPullOnPrefix(input: HeadRead & { prefix: string }):
   throw new Error(`${repository} has more open pull requests than Paws reads`);
 }
 
-/** The open pull request whose head is `branch` in this repository, or null when there is none. */
 export async function readOpenPullOnBranch(
   input: HeadRead & { branch: string },
 ): Promise<{ number: number; head: string | null; url: string | null } | null> {
@@ -147,10 +145,6 @@ export async function readOpenPullOnBranch(
   };
 }
 
-/**
- * The tip of `branch` on GitHub and whether it is `sha` or descends from it. A missing branch or
- * commit reads as `{ head: null, contains: false }`.
- */
 export async function branchContains(
   input: HeadRead & { branch: string; sha: string },
 ): Promise<{ head: string | null; contains: boolean; commits: BranchArrival[] }> {
@@ -191,11 +185,6 @@ export async function branchContains(
   };
 }
 
-/**
- * Whether `sha` is already on `branch` on GitHub and GitHub records it as a workspace member's
- * commit: authored by the member's account and committed by them, or signed by GitHub's web-flow.
- * The agent can't push to the branch, so a commit it made never passes.
- */
 export async function remoteMemberCommit(
   input: HeadRead & { branch: string; sha: string },
   members: readonly MemberGitHubIdentity[],
@@ -220,10 +209,6 @@ export async function remoteMemberCommit(
 
 export type BranchArrival = { sha: string; author: string; subject: string };
 
-/**
- * What GitHub holds for `branch`: the state of its latest pull request into main and how many of
- * its commits main lacks. A missing branch has no commits.
- */
 export async function readBranchWork(
   input: HeadRead & { branch: string },
 ): Promise<{ pull: "open" | "closed" | "merged" | null; commits: number }> {
@@ -275,7 +260,6 @@ export async function readBranchTip(input: HeadRead & { branch: string }): Promi
   return readRef({ ...input, ref: `refs/heads/${input.branch}` });
 }
 
-/** Each segment encoded, so a `#` or `?` in a branch name stays part of the path. */
 const refPath = (ref: string) =>
   ref.slice("refs/".length).split("/").map(encodeURIComponent).join("/");
 

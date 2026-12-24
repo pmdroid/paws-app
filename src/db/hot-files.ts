@@ -15,19 +15,14 @@ import {
 import { type Q, type Steps, type Db } from "./db";
 import { jsonText } from "./json-text";
 
-/** How many conflict restarts within how many days make a file hot. */
 export type ConflictProneRule = { conflicts: number; days: number };
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** A file that sent work back for merge-queue conflicts often enough within the rule's window. */
 export type HotFile = {
-  /** `owner/repo` as the item is bound to it. */
   repository: string;
   path: string;
-  /** Conflict restarts that named or touched the file. */
   conflicts: number;
-  /** Linear identifiers of the items those restarts sent back. */
   items: string[];
 };
 
@@ -46,7 +41,6 @@ export function* getCandidatePathsSteps(q: Q, itemId: string, head: string) {
   return paths as string[];
 }
 
-/** Same-millisecond candidates of an item are told apart by head, the table's natural key. */
 export function* latestCandidatePathsSteps(q: Q): Steps<Map<string, string[]>> {
   const { candidateRisk } = q.t;
   const later = aliasedTable(candidateRisk, "later");
@@ -65,10 +59,6 @@ export function* latestCandidatePathsSteps(q: Q): Steps<Map<string, string[]>> {
   return new Map(rows.map((row) => [row.itemId, JSON.parse(row.paths) as string[]]));
 }
 
-/**
- * The paths of the item's candidate `head`, or else of the latest candidate it published by `at`.
- * Later publications never change it, so a past conflict or merge keeps the files it had.
- */
 function* candidatePathsAtSteps(q: Q, itemId: string, head: string | null, at: number) {
   const { candidateRisk } = q.t;
   const row = yield* q.one(
@@ -111,7 +101,6 @@ export function* mergedPathsSinceSteps(q: Q, since: number): Steps<MergedPaths[]
   return found;
 }
 
-/** Lower-case `owner/repo`, the key hot files and the scheduler compare repositories by. */
 export function repositoryKey(owner: string, repo: string): string {
   return `${owner}/${repo}`.toLowerCase();
 }
@@ -237,13 +226,6 @@ export function* hotFilesSteps(q: Q, now: number, rule: ConflictProneRule): Step
     );
 }
 
-/**
- * Files that caused at least `rule.conflicts` conflicts with main in the `rule.days` before `now`, from merge and GitHub
- * merge queue restarts, most conflicts first. A restart records its conflicting files when the
- * lane's rebase named them. A restart without them counts the files the candidate it returned
- * shares with other pull requests that merged into the same repository after the candidate's
- * base merged and no later than the restart.
- */
 export async function hotFiles(
   store: Db,
   now: number,

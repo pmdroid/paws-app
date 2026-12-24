@@ -22,7 +22,6 @@ import {
 import type { CloseoutOutputStream } from "./progress";
 import { createStreamScrubber, scrubText } from "./scrub";
 
-/** Combined stdout and stderr are capped per stream. Past this, `truncated` is set. */
 const OUTPUT_CAP_BYTES = 256 * 1024;
 const OUTPUT_DRAIN_MS = 1_000;
 export const DIFF_OUTPUT_BYTES = 64 * 1024 * 1024;
@@ -30,20 +29,12 @@ export const DIFF_OUTPUT_BYTES = 64 * 1024 * 1024;
 const GIT_TIMEOUT_SECONDS = 30;
 
 export type CommandRunnerOptions = {
-  /** Parent environment. Credentials are removed before the child starts. */
   env?: NodeJS.ProcessEnv;
-  /**
-   * Candidate commit the worktree was checked out at.
-   * When omitted, `run` compares `HEAD` before the process with `HEAD` after it.
-   */
   expectedHead?: string;
-  /** Directory for logs created by {@link CommandRunner.run}. */
   logDir?: string;
-  /** `~/.paws` override used when `logDir` is omitted. */
   home?: string;
 };
 
-/** Extra fields the orchestrator sets so the log lands in the evidence directory. */
 export type LoggedCommandRequest = CommandRunRequest & {
   itemId?: string;
   signal?: AbortSignal;
@@ -161,11 +152,6 @@ export async function executeCommand(input: {
   };
 }
 
-/**
- * `git status --porcelain=v1 -z` before and after. New dirt is a non-empty
- * status that differs from the status before the process. An unreadable
- * status after the process counts as dirt.
- */
 function newDirt(before: Buffer | null, after: Buffer | null): boolean {
   if (after === null) return true;
   if (after.length === 0) return false;
@@ -269,7 +255,6 @@ export async function highRiskGlobsAt(
   );
 }
 
-/** Head lines added or changed in `base..head`, or undefined when the diff cannot be read. */
 export async function changedLineRanges(
   cwd: string,
   base: string,
@@ -323,10 +308,6 @@ export type Spawned = {
   truncated: boolean;
 };
 
-/**
- * Argv execution with no shell. `timeoutSeconds` kills the child's process
- * group, so grandchildren started by the command die with it.
- */
 export type StreamTap = {
   secrets: readonly string[];
   onText?: (stream: CloseoutOutputStream, text: string, truncated: boolean) => void;
@@ -452,7 +433,6 @@ function killGroup(pid: number | undefined): void {
       process.kill(pid, "SIGKILL");
     } catch (caughtError2) {
       journalCaught(caughtError2, "exec.killGroup.kill", null, "process may have exited");
-      // The process already exited.
     }
   }
 }

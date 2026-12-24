@@ -24,10 +24,6 @@ import {
   type JiraFetch,
 } from "./client";
 
-// Jira Cloud as a source plugin. A person adding the start label to an issue asks Paws to start;
-// the plugin verifies Jira's signed webhooks, catches up by search, and reports back with a
-// comment, a remote link for the pull request and a status change through the person's mapping.
-
 const NAME = "jira";
 const LABEL_PATTERN = "^[^\\s]{1,255}$";
 const PROJECTS_PATTERN = "^\\s*[A-Za-z][A-Za-z0-9_]*(\\s*,\\s*[A-Za-z][A-Za-z0-9_]*)*\\s*$";
@@ -108,7 +104,6 @@ export type JiraSettings = {
   statuses: Readonly<Partial<Record<IssueProviderStatus, string>>>;
 };
 
-/** The settings the plugin works from, or a message saying what is missing. */
 export function jiraSettings(config: JsonValue): JiraSettings | string {
   const values = object(config) ?? {};
   const host = typeof values.site === "string" ? jiraSiteHost(values.site) : null;
@@ -149,15 +144,13 @@ const ACCOUNT = "account";
 const WEBHOOK = "webhook";
 const BUDGET = { limit: 100, windowMs: 60_000 } as const;
 const POLL_INTERVAL_MS = 2 * 60_000;
-/** The first catch-up looks this far back. */
 const FIRST_POLL_LOOKBACK_MS = 60 * 60_000;
-/** Search may lag behind a change, so a poll reads only up to this long ago. */
+/* Why: Search may lag behind a change, so a poll reads only up to this long ago. */
 const POLL_LAG_MS = 2 * 60_000;
-/** A catch-up never looks further back than this. */
+/* Invariant: A catch-up never looks further back than this. */
 const MAX_POLL_LOOKBACK_MS = 7 * 24 * 60 * 60_000;
 const MAX_POLL_PAGES = 10;
 
-/** The JQL that picks the issues an install takes work from. */
 export function jiraFilter(settings: Pick<JiraSettings, "startLabel" | "projects">): string {
   const label = `labels = ${quote(settings.startLabel)}`;
   return settings.projects.length === 0
@@ -169,7 +162,6 @@ function quote(value: string): string {
   return `"${value.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
 }
 
-/** The labels in a changelog value: Jira writes a label list as names separated by spaces. */
 function labelsOf(value: unknown): Set<string> {
   return new Set(
     typeof value === "string" ? value.split(/\s+/).filter((label) => label.length > 0) : [],
@@ -202,10 +194,6 @@ function addsLabel(items: readonly ChangeItem[], label: string): boolean {
   );
 }
 
-/**
- * The person who acted, by Jira account id. An app, an automation or a customer account is not a
- * person who may start work, so it names no actor and core refuses the start.
- */
 function personOf(value: unknown): IssueProviderActor | null {
   const user = object(value);
   if (user === null) return null;
@@ -229,7 +217,6 @@ function timeOf(value: unknown): number | null {
 }
 
 export type JiraIssueSourceOptions = {
-  /** Replaces `fetch` for every Jira request. Tests pass a fake Jira here. */
   fetch?: JiraFetch;
   timeoutMs?: number;
 };
@@ -246,11 +233,7 @@ function storedWebhook(value: JsonValue | null): StoredWebhook | null {
   };
 }
 
-/**
- * The Jira Cloud source plugin. It connects from its saved settings with an account email and an
- * API token, registers a signed webhook when Paws has a public address and the account may, and
- * keeps the webhook's secret, its id and the connected site in the install's storage area.
- */
+/* Security: The Jira Cloud source plugin. It connects from its saved settings with an account email and an API token, registers a signed webhook when Paws has a public address and the account may, and keeps the webhook's secret, its id and the connected site in the install's storage area. */
 export function createJiraIssueSource(options: JiraIssueSourceOptions = {}): IssueSource {
   function clientOf(settings: JiraSettings, context: IssueSourceContext): JiraClient {
     const client = createJiraClient({
@@ -263,7 +246,6 @@ export function createJiraIssueSource(options: JiraIssueSourceOptions = {}): Iss
     return {
       host: client.host,
       async request(path, request) {
-        // One budget for the install, shared by every Paws process.
         const spent = await context.state.spend("api", BUDGET);
         if (!spent.ok)
           throw new JiraError(
@@ -290,7 +272,6 @@ export function createJiraIssueSource(options: JiraIssueSourceOptions = {}): Iss
     });
   }
 
-  /** Register the install's webhook, replacing one an earlier connect left at the same address. */
   async function registerWebhook(
     client: JiraClient,
     context: IssueSourceContext,
@@ -312,7 +293,7 @@ export function createJiraIssueSource(options: JiraIssueSourceOptions = {}): Iss
         if (hook?.url === url && id) await removeWebhook(client, id);
       }
       const secret = randomBytes(32).toString("base64url");
-      // Stored before Jira has it, so the first delivery can already be verified.
+      // Why: Stored before Jira has it, so the first delivery can already be verified.
       await context.state.setSecret(SECRET, secret);
       const created = object(
         await client.request("/rest/webhooks/1.0/webhook", {
@@ -351,7 +332,7 @@ export function createJiraIssueSource(options: JiraIssueSourceOptions = {}): Iss
     if (!signature) return { verified: false, reason: "missing_signature" };
     const secret = await context.state.secret(SECRET);
     if (!secret) return { verified: false, reason: "missing_secret" };
-    // `method=signature`; only sha256 is accepted, so a downgrade is refused.
+    // Why: `method=signature`; only sha256 is accepted, so a downgrade is refused.
     const [method, given] = signature.split("=", 2);
     if (method !== "sha256" || !given) return { verified: false, reason: "bad_signature" };
     const expected = Buffer.from(createHmac("sha256", secret).update(body).digest("hex"));
@@ -379,7 +360,6 @@ export function createJiraIssueSource(options: JiraIssueSourceOptions = {}): Iss
       const webhook = await registerWebhook(client, context, settings);
       await context.state.set(WEBHOOK, webhook);
       await context.state.set(ACCOUNT, account);
-      // The token's account is the person who connected Jira.
       return { kind: "connected", account, actor };
     },
 
@@ -396,7 +376,6 @@ export function createJiraIssueSource(options: JiraIssueSourceOptions = {}): Iss
         if (typeof settings !== "string")
           await removeWebhook(clientOf(settings, context), webhook.id);
       }
-      // A Jira API token belongs to the person; only they can revoke it at id.atlassian.com.
     },
 
     provider(context): IssueProvider {
@@ -406,7 +385,6 @@ export function createJiraIssueSource(options: JiraIssueSourceOptions = {}): Iss
       const browse = (host: string, key: string) =>
         `https://${host}/browse/${encodeURIComponent(key)}`;
 
-      /** The events one webhook payload stands for. */
       function eventsOf(payload: Record<string, unknown>, receivedAtMs: number) {
         const current = settings();
         const kind = payload.webhookEvent;
@@ -453,7 +431,6 @@ export function createJiraIssueSource(options: JiraIssueSourceOptions = {}): Iss
         });
       }
 
-      /** What one change in an issue's history stands for. `status` is the one it left behind. */
       function changeEvents(
         base: Omit<IssueProviderEvent, "eventId" | "event" | "outcome">,
         change: {
@@ -524,8 +501,6 @@ export function createJiraIssueSource(options: JiraIssueSourceOptions = {}): Iss
           }
           if (payload === null || typeof payload.webhookEvent !== "string")
             return { verified: false, reason: "bad_payload" };
-          // No time window: Jira retries a failed delivery for hours, with the same identifier.
-          // Core drops a redelivered event by its event id.
           return {
             verified: true,
             deliveryId: request.headers[JIRA_DELIVERY_HEADER] ?? null,
@@ -543,7 +518,7 @@ export function createJiraIssueSource(options: JiraIssueSourceOptions = {}): Iss
           );
           const until = now - POLL_LAG_MS;
           if (until <= since) return { events: [], cursor: String(since) };
-          // Relative minutes, so the search doesn't depend on the account's time zone.
+          // Why: Relative minutes, so the search doesn't depend on the account's time zone.
           const minutes = Math.ceil((now - since) / 60_000) + 1;
           const jql = `${jiraFilter(current)} AND updated >= "-${minutes}m" ORDER BY updated ASC`;
           const events: IssueProviderEvent[] = [];
@@ -575,13 +550,11 @@ export function createJiraIssueSource(options: JiraIssueSourceOptions = {}): Iss
                 if (changeId === null || at === null) return [];
                 return [{ changeId, at, author: history?.author, items: itemsOf(history?.items) }];
               });
-              // The search names only the current status, so it belongs to the last status change.
               const moved = histories
                 .filter(({ items }) => items.some((item) => item.field?.toLowerCase() === "status"))
                 .reduce<number | null>((last, { at }) => Math.max(last ?? at, at), null);
               for (const { changeId, at, author, items } of histories)
                 if (at >= since && at < until)
-                  // The same event ids a webhook gives the same change.
                   events.push(
                     ...changeEvents(
                       { instance, externalId, key, actor: personOf(author), occurredAtMs: at },
@@ -596,7 +569,6 @@ export function createJiraIssueSource(options: JiraIssueSourceOptions = {}): Iss
             pageToken = text(body?.nextPageToken);
             if (pageToken === null) return { events, cursor: String(until) };
           }
-          // More pages than one poll reads: start from the same place next time.
           return { events, cursor: String(since) };
         },
 
@@ -630,7 +602,6 @@ export function createJiraIssueSource(options: JiraIssueSourceOptions = {}): Iss
           };
         },
 
-        // The webhook covers only issues with the start label, and a blocker rarely has it.
         recheckBlockers: true,
 
         async dependencies(externalId, requestOptions) {
@@ -644,7 +615,6 @@ export function createJiraIssueSource(options: JiraIssueSourceOptions = {}): Iss
           const links = object(issue?.fields)?.issuelinks;
           return (Array.isArray(links) ? links : []).flatMap((entry) => {
             const link = object(entry);
-            // Only the issue on the inward side of a "Blocks" link blocks this one.
             const blocker = object(link?.inwardIssue);
             const id = idText(blocker?.id);
             if (id === null || text(object(link?.type)?.name)?.toLowerCase() !== "blocks")
@@ -667,7 +637,7 @@ export function createJiraIssueSource(options: JiraIssueSourceOptions = {}): Iss
           return {
             id: actor.id,
             name: text(user.displayName),
-            // Hidden unless the person shares it; core then needs a linked identity.
+            // Invariant: Hidden unless the person shares it; core then needs a linked identity.
             email: text(user.emailAddress),
           };
         },
@@ -698,7 +668,6 @@ export function createJiraIssueSource(options: JiraIssueSourceOptions = {}): Iss
         },
 
         async linkPullRequest(externalId, pull) {
-          // A remote link with a global id: Jira updates the link it already has.
           await client().request(`/rest/api/3/issue/${encodeURIComponent(externalId)}/remotelink`, {
             method: "POST",
             body: {
@@ -716,7 +685,6 @@ export function createJiraIssueSource(options: JiraIssueSourceOptions = {}): Iss
         },
 
         closingKeyword(issue) {
-          // Jira's GitHub integration links a pull request that names the key.
           return `Fixes ${issue.key}`;
         },
 

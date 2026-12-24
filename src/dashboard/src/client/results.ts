@@ -15,10 +15,6 @@ import { routeHref } from "./route";
 
 const NOT_HANDED = "In Linear, not handed to Paws";
 
-/**
- * `pull: false` leaves out the pull request and its queue lines, for the issue page that shows
- * the outcome block and the rail's Pull request group instead.
- */
 export function resultsSection(
   snapshot: IssueDetailResponse,
   item: StatusItem,
@@ -166,7 +162,6 @@ function followUpsCard(followUps: readonly StatusFollowUp[]): string {
   </section>`;
 }
 
-/** Start or Dismiss for follow-up work Paws keeps and nobody has started yet. */
 function followUpChoice(proposed: { itemId: string; version: number }): string {
   const data = `data-follow-up-item="${esc(proposed.itemId)}" data-follow-up-version="${proposed.version}"`;
   return `<span class="muted">Not started</span><span class="row"><button class="btn sm" type="button" data-action="follow-up-start" ${data}>Start</button><button class="btn sm ghost" type="button" data-action="follow-up-dismiss" ${data}>Dismiss</button></span>`;

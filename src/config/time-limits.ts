@@ -4,12 +4,10 @@ import { saveSettingsSection, type PawsConfigFile } from "./file";
 
 export const MAX_TIME_LIMIT_MINUTES = 7 * 24 * 60;
 
-/** The one saved time limit: the implementation stage. Fix rounds and Closeout are not limited. */
 export type StoredTimeLimits = { implementationMinutes?: number };
 export type TimeLimitSettings = {
   configured: boolean;
   default: { implementationMinutes: number };
-  /** What applies when nothing is saved: the deployment's `PAWS_MAX_AWAKE_MS`, or 3 hours. */
   unset: { implementationMinutes: number };
 };
 
@@ -22,7 +20,6 @@ const tomlSchema = z.object({
   time_limits: z
     .object({
       implementation_minutes: minutes.optional(),
-      // Retired keys still load and are ignored; the startup settings upgrade drops them.
       fixes_minutes: z.unknown().optional(),
       closeout_minutes: z.unknown().optional(),
     })

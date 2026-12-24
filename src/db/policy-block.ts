@@ -46,7 +46,6 @@ export function* savePolicyBlockSteps(q: Q, block: PolicyBlock) {
   );
 }
 
-/** Oldest first; blocks created in the same millisecond in item order. */
 export function* listOpenPolicyBlocksSteps(q: Q, repository?: string): Steps<PolicyBlock[]> {
   const { closeoutPolicyBlock, question } = q.t;
   const rows = yield* q.all(

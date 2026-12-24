@@ -53,14 +53,12 @@ export type PaletteItem = {
   title: string;
   path: string;
   issue: string | null;
-  /** What the identifier column shows, such as an issue id or a pull request number. */
   code?: string;
   state?: ItemState;
   icon?: LucideIcon;
   detail?: string;
   shortcut?: string;
   linearUrl?: string;
-  /** Runs once the palette has closed on the page at `path`. */
   run?(): void;
 };
 
@@ -142,7 +140,7 @@ function issueItems(needle: string, issues: IssueListItem[]): PaletteItem[] {
     .map((issue) => issueItem(issue, "Issues"));
 }
 
-/** The issues opened last in this browser. Before the list has loaded only their ids are known. */
+/* Invariant: The issues opened last in this browser. Before the list has loaded only their ids are known. */
 function recentItems(ids: string[], issues: IssueListItem[] | null): PaletteItem[] {
   return ids.flatMap((id) => {
     if (issues === null)
@@ -189,7 +187,6 @@ function pullItems(needle: string, queue: MergeQueueResponse | null): PaletteIte
     }));
 }
 
-/** What the signed-in person can do from any page. */
 function actionItems(): PaletteItem[] {
   const items: PaletteItem[] = [];
   if (document.querySelector("#new-work details"))
@@ -301,7 +298,6 @@ export function shortcutLabel(): string {
   return modifier("K");
 }
 
-/** Whether `/` already belongs to the page: its own filter, or the settings search. */
 function pageHasFilter(route: Route): boolean {
   return (
     route.view === "settings" ||
@@ -446,7 +442,6 @@ export function CommandPalette({ onNavigate }: { onNavigate(path: string): void 
       open={open}
       onOpenChange={setOpen}
       onOpenChangeComplete={(shown) => {
-        // The dialog and the new page move the focus first; an action has the last word.
         if (!shown && pending.current) setTimeout(pending.current);
         pending.current = undefined;
       }}

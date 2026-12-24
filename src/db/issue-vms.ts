@@ -215,12 +215,10 @@ export function hasLiveIssueVm(latest: IssueVm | null): boolean {
   );
 }
 
-/** The parts of a spec a VM was built for: its size and packages, not the agent to probe. */
 export function issueVmBuild({ vcpus, memoryGb, diskGb, packages }: IssueVmSpec): IssueVmSpec {
   return { vcpus, memoryGb, diskGb, packages };
 }
 
-/** A Postgres server stores the spec as a JSON string; PGlite stores the object. */
 function issueVmSpecObject(spec: AnyColumn) {
   return sql`(CASE jsonb_typeof(${spec})
     WHEN 'object' THEN ${spec}
@@ -546,7 +544,6 @@ export function* reportHostIssueVmUnitsSteps(
     );
 }
 
-/** Host issue VMs still creating with no enrolled runner, and whether their member may still own one. */
 export function* hostIssueVmsAwaitingEnrollmentSteps(q: Q, hostRunnerId: string) {
   const { issueVm: v, workspaceMember: m } = q.t;
   const rows = yield* q.all(
@@ -577,7 +574,6 @@ export function* hostIssueVmsAwaitingEnrollmentSteps(q: Q, hostRunnerId: string)
   }));
 }
 
-/** Notes that Paws gave the VM a bootstrap token, so its host enrolls it and create waits for that. */
 export function* markIssueVmTokenMintedSteps(q: Q, input: { id: string; now: number }) {
   const { issueVm: v } = q.t;
   yield* q.exec(q.orm.update(v).set({ tokenMintedAt: input.now }).where(eq(v.id, input.id)));
@@ -900,7 +896,6 @@ export function* undeletedFailedIssueVmsSteps(q: Q) {
   return rows as IssueVm[];
 }
 
-/** Retire a failed first-boot VM under the same deletion claim as an idle VM. */
 export function* moveFailedIssueVmToDeletingSteps(
   q: Q,
   input: { id: string; generation: number; now: number },
@@ -952,11 +947,7 @@ export function* liveIssueVmItemsSteps(q: Q) {
   return rows.map((row) => ({ vm: row.vm as IssueVm, itemState: row.itemState }));
 }
 
-/**
- * The runner of every issue VM that may still be running, with the item that owns it ("" once
- * released). A failed VM counts until it is deleted, because Paws can mark a VM failed while its
- * machine is awake and its runner still connected.
- */
+/* Why: The runner of every issue VM that may still be running, with the item that owns it ("" once released). A failed VM counts until it is deleted, because Paws can mark a VM failed while its machine is awake and its runner still connected. */
 export function* issueVmRunnersSteps(q: Q) {
   const { issueVm: v } = q.t;
   const rows = yield* q.all(
@@ -1021,11 +1012,6 @@ export function* failingIssueVmDeletesSteps(q: Q, workspaceId: string) {
   );
 }
 
-/**
- * Every issue VM the item has had, oldest first, for the issue page's setup history: the
- * recorded step times, the runner it enrolled and when, and when it was reused. Read-only.
- * The newest `limit` are kept; `attempt` counts from the item's first VM.
- */
 export function* itemIssueVmAttemptRowsSteps(
   q: Q,
   itemId: string,
@@ -1102,7 +1088,6 @@ export type IssueVmAttemptRow = {
   reusedAt: number | null;
 };
 
-/** One issue VM of an item with its awake intervals, for the issue page's runtime read model. */
 export type ItemIssueVmRuntime = {
   id: string;
   itemId: string;
@@ -1117,10 +1102,6 @@ export type ItemIssueVmRuntime = {
   awake: { id: string; startedAt: number; endedAt: number | null; hourlyUsd: number | null }[];
 };
 
-/**
- * Every issue VM the given items ever had, replaced and deleted ones included, with the
- * intervals each was awake, oldest first. Runtime comes from these records, not the item state.
- */
 export function* listItemIssueVmRuntimeSteps(
   q: Q,
   itemIds: readonly string[],

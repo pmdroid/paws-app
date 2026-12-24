@@ -41,7 +41,6 @@ async function migratedBefore(dir: string, tag: string) {
   return { store: postgresDb(pg), close: () => client.close() };
 }
 
-/** Two Linear workspaces with a member each, Linear cursors, a budget, settings and sessions. */
 async function seedLinear(db: Db) {
   await sqlRun(
     db,
@@ -159,7 +158,6 @@ test("migrating copies each workspace's Linear state into its Linear install and
   expect(twoState["cursor delegated:issue-2"]).toBe("500");
   expect(twoState["cursor delegated:issue-1"]).toBeUndefined();
 
-  // Rows that name no organization go nowhere while there is more than one Linear workspace.
   expect(await idsOf(db, one.id)).toEqual([
     "inbox-key session:session-1:created -> session-1",
     "session session-1 -> session-1",
@@ -180,7 +178,6 @@ test("migrating copies each workspace's Linear state into its Linear install and
     ),
   ).toEqual([{ external_id: "linear-user-1", user_id: "user-1", linked_by: "plugin" }]);
 
-  // The built-in Linear code still finds everything where it was.
   expect(await sqlRows(db, `SELECT name, cursor_ms FROM sync_cursor ORDER BY name`)).toHaveLength(
     7,
   );
@@ -210,7 +207,6 @@ test("copying again brings the plugin's copy up to date without moving it back o
   );
   const installId = (await db.transaction((q) => copyLinearStateToPluginSteps(q, "ws-1", 50)))!;
   expect(installId).not.toBeNull();
-  // With one Linear workspace, a session that names no organization is that workspace's.
   expect(await idsOf(db, installId)).toEqual(["session session-1 -> session-1"]);
 
   await sqlRun(db, `UPDATE sync_cursor SET cursor_ms = 150 WHERE name = 'linear:webhook'`);

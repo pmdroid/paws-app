@@ -1,11 +1,7 @@
 import { bigint, check, index, integer, pgTable, text } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 
-/**
- * Verified events from issue providers, one row per provider event. `dedupe_key` is the instance
- * and the provider's event id, so a redelivery or a poll that sees the same event again adds
- * nothing. Rows wait unhandled until the intake worker claims them; `outcome` says what core did.
- */
+/* Why: Verified events from issue providers, one row per provider event. `dedupe_key` is the instance and the provider's event id, so a redelivery or a poll that sees the same event again adds nothing. Rows wait unhandled until the intake worker claims them; `outcome` says what core did. */
 export const issueProviderEvent = pgTable(
   "issue_provider_event",
   {
@@ -18,7 +14,6 @@ export const issueProviderEvent = pgTable(
     outcome: text(),
     actorId: text("actor_id"),
     closeOutcome: text("close_outcome"),
-    /** `webhook` or `poll`. */
     source: text().notNull(),
     deliveryId: text("delivery_id"),
     occurredAtMs: bigint("occurred_at_ms", { mode: "number" }).notNull(),
@@ -48,7 +43,6 @@ export const issueProviderEvent = pgTable(
   ],
 );
 
-/** Each provider instance's catch-up position. The cursor is the provider's own, opaque to core. */
 export const issueProviderCursor = pgTable("issue_provider_cursor", {
   instance: text().primaryKey(),
   cursor: text(),

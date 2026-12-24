@@ -28,7 +28,6 @@ const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/);
 const generation = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 const empty = z.object({});
 const WORK_BODY_LIMIT = 73_728;
-// JSON can encode one output byte as a six-byte escape.
 const EVENT_BODY_LIMIT = 6 * CLOSEOUT_LIVE_OUTPUT_MAX_BYTES + 32_768;
 const heartbeat = RunnerHostStatusSchema.extend({
   upgradingTo: RunnerReleaseVersionSchema.optional(),
@@ -41,7 +40,6 @@ const heartbeat = RunnerHostStatusSchema.extend({
   runtimes: RunnerInstalledRuntimesSchema.optional(),
   agents: RunnerInstalledAgentsSchema.optional(),
   packages: RunnerPackageStatusSchema.optional(),
-  /** The work the runner still runs, from runners that report it. */
   live: z
     .array(z.object({ runId: id, generation, renew: z.literal(false).optional() }))
     .max(64)
@@ -72,7 +70,6 @@ function* strippedFields(raw: unknown, parsed: unknown, prefix = ""): Generator<
   }
 }
 
-/** `skillsRoot` holds registered bundles at `<name>/<version>/skill.tar.gz`. */
 export function createRunnerWorkHttp(
   work: RunnerWork,
   options: {

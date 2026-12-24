@@ -1,6 +1,5 @@
 import { Database } from "bun:sqlite";
 
-/** One connection. The process that calls this is the only writer. */
 export function openDatabase(path: string): Database {
   const db = new Database(path);
   db.run("PRAGMA busy_timeout = 5000");

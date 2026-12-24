@@ -68,7 +68,6 @@ const demote = (db: Db, userId: string) =>
       .set({ role: "member" })
       .where(eq(q.t.workspaceMember.userId, userId)),
   );
-// No Drizzle builder creates a trigger, so this one statement is raw SQL through the Db.
 const refuseActivation = async (db: Db) => {
   await db.orm.execute(
     sql.raw(

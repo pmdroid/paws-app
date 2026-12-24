@@ -51,7 +51,6 @@ import { runtimeProcess } from "./runner-runtime-process";
 import { waitFor } from "../wait-for";
 
 setJournalSink(() => {});
-// Match CI even when the parent runner has a restrictive umask.
 process.umask(0o022);
 const root = process.argv[2]!;
 const home = join(root, "paws");
@@ -68,10 +67,7 @@ Object.assign(process.env, identity);
 const realGit = acp.git;
 const git = (args: string[]) =>
   realGit(args, { env: { ...process.env, ...identity } }).then((s) => s.trim());
-// Closeout reads repository files from the local mirror the orchestrator keeps here, not
-// through GitHub's API, which this fixture has no fake for.
 spyOn(closeoutSpec, "useGitReader").mockImplementation(() => {});
-// Every GitHub Git operation goes to the disposable bare repository.
 spyOn(acp, "git").mockImplementation((args, options) =>
   realGit(
     args.map((arg) => (arg === remoteUrl ? origin : arg)),
@@ -439,7 +435,6 @@ const runtimeOptions: Parameters<typeof openRunnerRuntime>[0] = {
         token,
       });
       if (!receipt.duplicate) accepted.push(value);
-      // Lose the first receipt, requiring runtime replay of the same immutable result.
       if (!receipt.duplicate) throw new RunnerRequestError(503, "POST", "/result");
       return receipt;
     },
@@ -548,8 +543,6 @@ function activeCommand(type: string) {
       !accepted.some((r) => r.commandId === c.id),
   );
 }
-// Permission notices are public activities without post_update's intentional throttle.
-// Message chunks also exercise the transcript restored for the final answer.
 function say(command: RunnerCommand, text: string) {
   const id = executions.get(command.id)!;
   appendFileSync(
@@ -667,7 +660,6 @@ try {
         and(eq(q.t.runnerCommand.id, old.id), isNotNull(q.t.runnerCommand.acknowledgedAt)),
       )) === 1,
     );
-    // The turn has been running for longer than the grace Paws gives a fresh acknowledgment.
     await seed(paws.store, (q) =>
       q.orm
         .update(q.t.runnerCommand)

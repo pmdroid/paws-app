@@ -3,7 +3,6 @@ import { timingSafeEqual } from "node:crypto";
 import { journalCaught } from "../journal";
 import type { IssueSourceFailure, IssueSources } from "./sources";
 
-/** Lists every source plugin with the workspace's connect state. */
 export const ISSUE_SOURCES_PATH = "/api/settings/issue-sources";
 
 const MAX_BODY_BYTES = 128 * 1024;
@@ -15,14 +14,10 @@ export type IssueSourceRoutesOptions = {
   >;
   memberOnly?: boolean;
   workspaceId: string;
-  /** The signed-in member, or null on a local Paws with no sign-in. */
   userId: string | null;
   csrfToken: string;
-  /** The address the browser reaches Paws at. The source sends the browser back under it. */
   origin: string;
-  /** Where the browser lands after a sign-in at the source. */
   integrationsPath: string;
-  /** Records a connect, disconnect or settings change in the audit history. */
   audit?: (action: string, subject: string) => Promise<void>;
 };
 
@@ -57,22 +52,11 @@ function refused(failure: IssueSourceFailure): Response {
   );
 }
 
-/** The path the source sends the browser back to after a sign-in. */
 export function issueSourceCallbackPath(source: string): string {
   return `${ISSUE_SOURCES_PATH}/${source}/callback`;
 }
 
-/**
- * The source plugin routes of the Integrations page:
- *
- * - `GET /api/settings/issue-sources` lists each source with its connect state and settings.
- * - `PUT /api/settings/issue-sources/<source>/settings` saves settings checked by `configSchema`.
- * - `POST /api/settings/issue-sources/<source>/connect` begins a connect.
- * - `GET /api/settings/issue-sources/<source>/callback` finishes one the browser came back from.
- * - `POST /api/settings/issue-sources/<source>/disconnect` disconnects.
- *
- * Members can only manage their own links. Workspace configuration requires an admin.
- */
+/* Invariant: The source plugin routes of the Integrations page: - `GET /api/settings/issue-sources` lists each source with its connect state and settings. - `PUT /api/settings/issue-sources/<source>/settings` saves settings checked by `configSchema`. - `POST /api/settings/issue-sources/<source>/connect` begins a connect. - `GET /api/settings/issue-sources/<source>/callback` finishes one the browser came back from. - `POST /api/settings/issue-sources/<source>/disconnect` disconnects. Members can only manage their own links. Workspace configuration requires an admin. */
 export async function handleIssueSourceRequest(
   request: Request,
   options: IssueSourceRoutesOptions,

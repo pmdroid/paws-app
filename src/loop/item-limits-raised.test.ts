@@ -25,7 +25,6 @@ afterEach(() => close());
 async function setup() {
   const store = await tempStore();
   close = store.close;
-  // The limits a workspace that had both switches on keeps after the startup upgrade.
   await limits(store.db, { turns: 15, spend_usd: 60 });
   return store.db;
 }

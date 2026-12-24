@@ -16,25 +16,19 @@ import type { LinearSessionAdapter } from "./sessions";
 import { stableUuid } from "./sub-issues";
 import type { SelectOption, SessionUrl } from "./types";
 
-/** How much of a session the Linear agent session shows. */
 export const LINEAR_MIRROR_DETAILS = ["quiet", "standard", "detailed"] as const;
 export type LinearMirrorDetail = (typeof LINEAR_MIRROR_DETAILS)[number];
 
-/** The Linear plugin's settings for one workspace. */
 export type LinearMirrorSettings = Readonly<{
-  /** Off: the issue shows status changes and links only, and the agent session shows no work. */
   mirror: boolean;
-  /** "Linear updates": Quiet, Standard or Detailed. */
   detail: LinearMirrorDetail;
 }>;
 
-/** The settings the plugin keeps when a workspace saved none: the mirror on, Standard updates. */
 export const DEFAULT_LINEAR_MIRROR_SETTINGS: LinearMirrorSettings = {
   mirror: true,
   detail: "standard",
 };
 
-/** Read saved plugin settings, keeping the default for anything missing or malformed. */
 export function linearMirrorSettings(config: JsonValue | undefined): LinearMirrorSettings {
   const value =
     typeof config === "object" && config !== null && !Array.isArray(config)
@@ -49,10 +43,6 @@ export function linearMirrorSettings(config: JsonValue | undefined): LinearMirro
   };
 }
 
-/**
- * The storage the plugin keeps, survives restarts and shares with no other install. It has the
- * shape of a source plugin's own storage area, so an install's area can be handed in as it is.
- */
 export interface LinearMirrorState {
   get(key: string): Promise<JsonValue | null>;
   set(key: string, value: JsonValue): Promise<void>;
@@ -62,7 +52,6 @@ export interface LinearMirrorState {
   externalId(kind: string, localId: string): Promise<string | null>;
 }
 
-/** Plugin storage held in memory, for tests and a process that keeps nothing between runs. */
 export function createMemoryLinearMirrorState(): LinearMirrorState & {
   values: Map<string, JsonValue>;
 } {
@@ -95,72 +84,46 @@ export function createMemoryLinearMirrorState(): LinearMirrorState & {
   };
 }
 
-/** Which session entries each "Linear updates" level shows. */
 export type LinearActivityDetail = (kind: string, sourceKey: string) => LinearMirrorDetail;
 
 const DETAIL_ORDER: readonly LinearMirrorDetail[] = ["quiet", "standard", "detailed"];
 
-/** Responses and errors show at every level; thoughts and actions from Standard up. */
 const defaultActivityDetail: LinearActivityDetail = (kind) =>
   kind === "response" || kind === "error" ? "quiet" : "standard";
 
 export type LinearSessionMirrorOptions = {
-  /** The install's instance name. */
   instance: string;
   sessions: Pick<
     LinearSessionAdapter,
     "createActivity" | "createElicitation" | "updateSession" | "createSessionOnIssue"
   >;
   state: LinearMirrorState;
-  /** The workspace's settings for this work. An event that carries a level wins over `detail`. */
   settings: (target: { itemId: string; issueExternalId: string }) => Promise<LinearMirrorSettings>;
-  /**
-   * Which level shows a session entry. Paws decides it from the entry's kind and the key it was
-   * recorded under, as the Linear session shows it today.
-   */
   activityDetail?: LinearActivityDetail;
-  /** Whether questions show in the Linear session. Off, they are asked and answered in Paws only. */
   mirrorQuestions?: () => Promise<boolean>;
-  /**
-   * Whether a comment thread belongs to a Linear agent session. Linear sends a reply there as a
-   * prompt too, so the comment is left out.
-   */
+  /* Why: Whether a comment thread belongs to a Linear agent session. Linear sends a reply there as a prompt too, so the comment is left out. */
   sessionThread?: (commentId: string) => Promise<boolean>;
-  /** The Paws session page, linked from the Linear session. */
   sessionUrl?: (sessionId: string, itemId?: string) => string | null;
   now?: () => number;
 };
 
 export type LinearSessionMirror = SessionMirror & {
-  /**
-   * A delegation opened a Linear agent session on the issue. The next Paws session that starts
-   * on the issue is shown there. Posts the first acknowledgement at once, as Linear expects one
-   * within ten seconds; the same post on `session_started` then finds it and adds nothing.
-   */
   delegated(
     input: { linearSessionId: string; issueId: string; createdAtMs: number | null },
     options?: IssueRequestOptions,
   ): Promise<void>;
-  /** What a person did in a mirrored Linear session, from a verified webhook delivery. */
   fromWebhook(event: AcceptedLinearEvent): Promise<SessionMirrorInboundEvent[]>;
-  /** What a person did in mirrored Linear sessions, from the catch-up read. */
   fromPoll(
     sighting: Pick<IntakeSighting, "activities" | "sessions"> &
       Partial<Pick<IntakeSighting, "comments">>,
   ): Promise<SessionMirrorInboundEvent[]>;
-  /** Add a link to the issue's mirrored Linear session, such as its pull request. */
   addLink(issueId: string, link: SessionUrl, options?: IssueRequestOptions): Promise<void>;
-  /**
-   * The plugin's "Start Linear session" action: open a Linear agent session on the issue for a
-   * Paws session that has none, and show the Paws session there from then on.
-   */
   startSession(
     input: { sessionId: string; issueId: string },
     options?: IssueRequestOptions,
   ): Promise<{ linearSessionId: string }>;
 };
 
-/** Plugin storage kinds and keys. */
 const SESSION_KIND = "agent-session";
 const delegatedKey = (issueId: string) => `delegated:${issueId}`;
 const issueSessionKey = (issueId: string) => `issue-session:${issueId}`;
@@ -168,16 +131,15 @@ const issueStartedKey = (issueId: string) => `issue-started:${issueId}`;
 const openQuestionKey = (linearSessionId: string) => `open-question:${linearSessionId}`;
 const answeredHereKey = (questionId: string) => `answered-in-linear:${questionId}`;
 
-/** Linear sends one text as a comment and as the prompt made from it, so both are one event. */
 const commentEventId = (commentId: string) => `comment:${commentId}`;
 const promptEventId = (activityEventId: string, sourceCommentId: string | null) =>
   sourceCommentId === null ? activityEventId : commentEventId(sourceCommentId);
 
-/** The note an answer given in Paws leaves on the Linear session, as before the plugin. */
+/* Invariant: The note an answer given in Paws leaves on the Linear session, as before the plugin. */
 export const answeredInPawsNote = (name: string, answer: string): string =>
   `Answered in Paws by ${name}: ${answer}`;
 
-/** Linear's limit for a session summary: one line of at most 255 characters. */
+/* Invariant: Linear's limit for a session summary: one line of at most 255 characters. */
 function summaryLine(body: string): string | null {
   const line = body.replace(/\s+/g, " ").trim();
   if (line === "") return null;
@@ -185,7 +147,7 @@ function summaryLine(body: string): string | null {
   return chars.length <= 255 ? line : `${chars.slice(0, 254).join("")}…`;
 }
 
-/** Linear select options: 1 to 8 choices of at most 80 characters each. */
+/* Invariant: Linear select options: 1 to 8 choices of at most 80 characters each. */
 function selectOptions(
   options: readonly Readonly<{ value: string; label: string }>[],
 ): SelectOption[] | null {
@@ -195,12 +157,7 @@ function selectOptions(
   return options.map((option) => ({ label: option.label, value: option.value }));
 }
 
-/**
- * The Linear plugin's session mirror: the Paws session shown in the Linear agent session a
- * delegation opened, and what people do there sent back to Paws. Each post has an id made from
- * the Paws event id and is reconciled with Linear before it is made, so a restart or a
- * redelivery never posts twice. The plugin keeps which Linear session shows which Paws session.
- */
+/* Why: The Linear plugin's session mirror: the Paws session shown in the Linear agent session a delegation opened, and what people do there sent back to Paws. Each post has an id made from the Paws event id and is reconciled with Linear before it is made, so a restart or a redelivery never posts twice. The plugin keeps which Linear session shows which Paws session. */
 export function createLinearSessionMirror(
   options: LinearSessionMirrorOptions,
 ): LinearSessionMirror {
@@ -228,21 +185,18 @@ export function createLinearSessionMirror(
     await state.set(issueSessionKey(issueId), linearSessionId);
   }
 
-  /** The Linear session that shows this Paws session, binding a pending delegation on first use. */
   async function linearSessionFor(event: SessionMirrorEvent): Promise<{
     id: string;
     createdAtMs: number | null;
   } | null> {
     const bound = await state.externalId(SESSION_KIND, event.sessionId);
     if (bound !== null) return { id: bound, createdAtMs: null };
-    // A session the plugin has not seen start yet has nothing to show but its start.
     if (event.kind !== "session_started") return null;
     const pending = await state.get(delegatedKey(event.issue.externalId));
     if (typeof pending !== "object" || pending === null || Array.isArray(pending)) return null;
     const record = pending as Readonly<Record<string, JsonValue>>;
     const linearSessionId = record["linearSessionId"];
     if (typeof linearSessionId !== "string") return null;
-    // A Linear session shows one Paws session; a later Paws session needs a new delegation.
     const taken = await state.localId(SESSION_KIND, linearSessionId);
     if (taken !== null && taken !== event.sessionId) return null;
     const createdAtMs = typeof record["createdAtMs"] === "number" ? record["createdAtMs"] : null;
@@ -293,7 +247,6 @@ export function createLinearSessionMirror(
     });
     const id = activityId(linear.id, event.eventId);
     if (!settings.mirror) {
-      // Switched off: the delegation still gets its answer, and one pointer to Paws.
       if (event.kind === "session_started")
         await acknowledge(
           linear.id,
@@ -316,14 +269,12 @@ export function createLinearSessionMirror(
       case "action":
       case "response":
       case "error":
-        // What a person did in this Linear session already shows there.
         if (event.origin?.instance === instance) return;
         if (!shows(event.level ?? settings.detail, event.kind, event.eventId)) return;
         await sessions.createActivity(
           {
             id,
             sessionId: linear.id,
-            // Linear completes a session at its response.
             kind: event.interim ? "thought" : event.kind,
             body: event.body,
           },
@@ -365,7 +316,6 @@ export function createLinearSessionMirror(
           await state.delete(openQuestionKey(linear.id));
         const fromLinear = await state.get(answeredHereKey(event.questionId));
         await state.delete(answeredHereKey(event.questionId));
-        // Answered in this Linear session: Linear shows the answer already.
         if (fromLinear === event.answer) return;
         if (options.mirrorQuestions && !(await options.mirrorQuestions())) return;
         await sessions.createActivity(
@@ -386,7 +336,6 @@ export function createLinearSessionMirror(
         return;
       }
       case "waiting_on_person":
-        // The question that made the work wait is the elicitation Linear shows.
         return;
       case "session_ended":
         await state.delete(openQuestionKey(linear.id));
@@ -409,7 +358,6 @@ export function createLinearSessionMirror(
     }
   }
 
-  /** One prompt or stop from a Linear session, as Paws takes it. */
   async function inbound(input: {
     eventId: string;
     linearSessionId: string | null;
@@ -443,10 +391,7 @@ export function createLinearSessionMirror(
     return { ...base, kind: "message", body };
   }
 
-  /**
-   * A person's comment on the issue, for the Paws session it shows. An edit is the same event, and
-   * a comment is never the answer to a question.
-   */
+  /* Invariant: A person's comment on the issue, for the Paws session it shows. An edit is the same event, and a comment is never the answer to a question. */
   async function commented(event: AcceptedLinearEvent): Promise<SessionMirrorInboundEvent | null> {
     const comment = linearCommentOf(event);
     if (comment === null || comment.removed || comment.authorId === null) return null;
@@ -493,7 +438,6 @@ export function createLinearSessionMirror(
       try {
         await acknowledge(input.linearSessionId, input.createdAtMs, signal, null);
       } catch (error) {
-        // `session_started` posts the same acknowledgement again.
         journalCaught(error, "linearMirror.acknowledge", null);
       }
     },
@@ -527,7 +471,6 @@ export function createLinearSessionMirror(
       }
       for (const session of sighting.sessions) {
         if (session.endedAtMs || session.stoppedAtMs || session.stale) continue;
-        // A delegation the webhook missed: the next Paws session on the issue shows there.
         if ((await state.localId(SESSION_KIND, session.id)) === null)
           await state.set(delegatedKey(session.issueId), {
             linearSessionId: session.id,

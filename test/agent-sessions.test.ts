@@ -244,15 +244,11 @@ describe("agent session snapshots", () => {
       offset: AGENT_SESSION_CHUNK_BYTES,
       duplicate: true,
     });
-    // A retry that changes the bytes at an accepted offset is refused.
     await expect(sessions.upload(access, chunk(1, 0, tail))).rejects.toThrow();
-    // Out of order: offset 2 before offset 1.
     await expect(
       sessions.upload(access, chunk(1, 2 * AGENT_SESSION_CHUNK_BYTES, tail)),
     ).rejects.toThrow();
-    // Unaligned offset.
     await expect(sessions.upload(access, chunk(1, 1, tail))).rejects.toThrow();
-    // A sha256 that does not match the data.
     await expect(
       sessions.upload(access, {
         ...chunk(1, AGENT_SESSION_CHUNK_BYTES, full),
@@ -261,12 +257,10 @@ describe("agent session snapshots", () => {
     ).rejects.toThrow();
     await sessions.upload(access, chunk(1, AGENT_SESSION_CHUNK_BYTES, full));
     await sessions.upload(access, chunk(1, 2 * AGENT_SESSION_CHUNK_BYTES, tail));
-    // A short chunk ends the snapshot: nothing may follow it.
     await expect(
       sessions.upload(access, chunk(1, 3 * AGENT_SESSION_CHUNK_BYTES, tail)),
     ).rejects.toThrow();
 
-    // A finish whose whole-snapshot hash or size does not match is refused and leaves it open.
     await expect(
       sessions.finish(access, { ...finishFor(1, snapshot), sha256: sha(tail) }),
     ).rejects.toThrow();
@@ -339,7 +333,6 @@ describe("agent session snapshots", () => {
     expect(offset0.startsWith(`paws/agent-sessions/${f.workspaceId}/${run.runId}/1/`)).toBe(true);
     const reader = { ...access, generation: 1 };
 
-    // Offsets 0 and 1 hold the same plaintext; only the offset in the additional data differs.
     const original0 = objects.objects.get(offset0)!;
     const original1 = objects.objects.get(offset1)!;
     objects.objects.set(offset0, original1);
@@ -350,11 +343,9 @@ describe("agent session snapshots", () => {
     objects.objects.set(offset0, original0);
     objects.objects.set(offset1, original1);
 
-    // Another key cannot decrypt the chunks.
     const otherKey = createAgentSessions({ db, work, objects, key: randomBytes(32) });
     await expect(collect(otherKey.read(reader, 1))).rejects.toThrow();
 
-    // The same plaintext at the same offset in another run's snapshot does not decrypt here.
     const runnerB = await f.enroll("b");
     const second = await f.startRun("second");
     const secondAccess = await f.assign(second, runnerB, 1);
@@ -399,7 +390,6 @@ describe("agent session snapshots", () => {
     expect(await collect(sessions.read({ ...access, token: fresh, generation: 1 }, 1))).toEqual(
       snapshot,
     );
-    // Run two's grant cannot read or write run one.
     await expect(
       sessions.read({ ...secondAccess, runId: run.runId, generation: 1 }, 1),
     ).rejects.toThrow();
@@ -431,11 +421,9 @@ describe("agent session snapshots", () => {
     await expect(
       sessions.read({ ...access, token: moved.token, generation: 2 }, 1),
     ).rejects.toThrow();
-    // A snapshot from a later generation, or one never sealed, is not readable.
     await expect(sessions.read({ ...moved, generation: 2 }, 2)).rejects.toThrow();
     await expect(sessions.read({ ...moved, generation: 2 }, 3)).rejects.toThrow();
 
-    // A runner owned by another member never reads the owner's session.
     const other = await putWorkspaceUser(db, {
       id: workspaceId(),
       linearUserId: "other",
@@ -571,7 +559,6 @@ describe("agent session snapshots", () => {
     const next = await f.assign(run, runnerA, 2);
     const second = Buffer.concat([full, tail, MARKER]);
     await sessions.upload(next, chunk(2, 0, full));
-    // A newer snapshot still uploading does not discard the sealed one.
     await sessions.prune();
     expect((await sessions.snapshot(run.runId, 1))?.status).toBe("sealed");
     await sessions.upload(next, chunk(2, AGENT_SESSION_CHUNK_BYTES, Buffer.concat([tail, MARKER])));
@@ -584,7 +571,6 @@ describe("agent session snapshots", () => {
     expect((await sessions.snapshot(run.runId, 2))?.status).toBe("sealed");
     expect(objectsOf(run.runId, 2)).toHaveLength(2);
     expect(await collect(sessions.read({ ...next, generation: 2 }, 2))).toEqual(second);
-    // A discarded generation is never written or read again.
     await expect(sessions.read({ ...next, generation: 2 }, 1)).rejects.toThrow();
     await expect(sessions.upload(access, chunk(1, 0, full))).rejects.toThrow();
   });
@@ -622,8 +608,6 @@ describe("agent session snapshots", () => {
       expect(await chunkRows(run.runId, 1)).toBe(0);
       expect(objectsOf(run.runId)).toEqual([]);
     }
-    // A restart ends the run between turns and keeps it as the item's run, so its latest
-    // snapshot stays until the item finishes.
     expect((await sessions.snapshot(runs.between.runId, 1))?.status).toBe("sealed");
     expect(objectsOf(runs.between.runId)).toHaveLength(3);
     await setItemState("completed", runs.between.itemId);
@@ -643,7 +627,6 @@ describe("agent session snapshots", () => {
 
   test("a startup sweep deletes objects left by an interrupted prune", async () => {
     const { run } = await sealed();
-    // Paws stopped after discarding the row and before deleting any object.
     await discard(run.runId);
     expect(objectsOf(run.runId)).toHaveLength(3);
     const restarted = createAgentSessions({ db, work, objects, key });
@@ -710,7 +693,6 @@ describe("agent session snapshots", () => {
     await seal(sessions, await f.assign(run, runnerA, 2), 2);
     expect(await plan()).toMatchObject({ eligible: true, restoreSession: { generation: 2 } });
 
-    // The newest row discarded by an interrupted prune is skipped too.
     await discard(run.runId, 2);
     expect(await plan()).toEqual({ eligible: false, failure: "no_snapshot" });
   });

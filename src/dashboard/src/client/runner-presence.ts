@@ -1,8 +1,6 @@
 import { journalCaught } from "../journal";
 
-/** Runners heartbeat this often. */
 export const RUNNER_HEARTBEAT_MS = 15_000;
-/** Four missed beats mark a runner offline. */
 const RUNNER_OFFLINE_MS = 4 * RUNNER_HEARTBEAT_MS;
 
 type SeenRunner = { status: string; metrics: { reportedAt: number } | null };
@@ -14,7 +12,6 @@ export function runnerOnline(runner: SeenRunner, now: number): boolean {
   return runner.status !== "revoked" && seen !== undefined && now - seen <= RUNNER_OFFLINE_MS;
 }
 
-/** How many runners are online for the line under the sidebar, or null when that isn't known. */
 export function createRunnerPresence(
   changed: (presence: RunnerPresence | null) => void,
   fetchImpl: (path: string, init: RequestInit) => Promise<Response> = (path, init) =>

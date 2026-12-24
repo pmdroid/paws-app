@@ -58,12 +58,11 @@ type FirstBootOptions = {
   bootstrap: Extract<VmRunnerBootstrap, { kind: "first-boot" }>;
   size: NonNullable<IssueVm["provisionedSize"]>;
   runnerVersion: string;
-  /** A separate admission gate; changing it never removes the cleanup driver. */
+  // Security: A separate admission gate; changing it never removes the cleanup driver.
   canCreate(): boolean;
   now?: () => number;
   wait?: (ms: number, signal: AbortSignal) => Promise<void>;
   onPhase?: IssueVmPhaseObserver;
-  /** The provider's durable accounting and authoritative cleanup, if billable. */
   allocation?: {
     reserve(id: string, call: IssueVmCall): Promise<void>;
     confirm(id: string, vm: { id: string; name: string }, call: IssueVmCall): Promise<void>;
@@ -120,7 +119,6 @@ export function createFirstBootIssueVmDriver(options: FirstBootOptions): IssueVm
       return;
     }
     await adapter.delete(name);
-    // A successful delete request is not a deletion receipt.
     while ((await adapter.status(name)) !== "missing") {
       call.signal.throwIfAborted();
       await wait(1_000, call.signal);
@@ -138,7 +136,6 @@ export function createFirstBootIssueVmDriver(options: FirstBootOptions): IssueVm
         const vm = yield* current(q, id, call);
         const spec = vm.spec ?? DEFAULT_ISSUE_VM;
         requireIssueVmSize([options.size], spec);
-        // Running repository-supplied package installs is not part of the signed base bootstrap.
         if (spec.packages.length > 0)
           throw new Error(
             "This first-boot provider does not install repository-specified system packages.",
@@ -231,8 +228,9 @@ export function createFirstBootIssueVmDriver(options: FirstBootOptions): IssueVm
       }
       throw new Error("The VM runner did not check in before the create deadline.");
     },
-    // No direct shutdown or wake: guests can only be retired, since this mode
-    // does not yet have an authenticated guest credential-cleanup acknowledgement.
+    /* Invariant: No direct shutdown or wake: guests can only be retired, since this mode does not
+     * yet have an authenticated guest credential-cleanup acknowledgement.
+     */
     async sleep() {
       throw new Error("This first-boot VM must be deleted instead of suspended.");
     },
@@ -251,8 +249,9 @@ export function createFirstBootIssueVmDriver(options: FirstBootOptions): IssueVm
         return vm !== null && (yield* checkedIn(q, vm));
       });
       if (found === "running" && ready) return "awake";
-      // An off or never-enrolled server is still owned, not ready. Move it to
-      // the failed cleanup path rather than reusing it with a different token.
+      /* Why: An off or never-enrolled server is still owned, not ready. Move it to the failed
+       * cleanup path rather than reusing it with a different token.
+       */
       return "unready";
     },
   };

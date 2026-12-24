@@ -2,7 +2,6 @@ import type { ItemState } from "../contract";
 import { esc } from "./format";
 import { statusGlyph } from "./ui/design-markup";
 
-/** One compact line for something that did not load, with Retry when `retry` names its attribute. */
 export function errorBanner(title: string, detail = "", retry = ""): string {
   const text = [title && `<b>${esc(title)}</b>`, esc(detail)].filter(Boolean).join(" ");
   return `<div class="page-error" role="alert">${stateGlyph("needs_human")}<span>${text}</span>${retry ? `<button class="btn" type="button" ${retry}>Retry</button>` : ""}</div>`;
@@ -16,7 +15,6 @@ const STEP_GLYPHS = {
   todo: ["queued", "Not started"],
 } as const satisfies Record<SetupStepState, readonly [ItemState, string]>;
 
-/** One setup step. `hint` and `side` are markup: the line under the title and the row's right end. */
 export function setupStep(step: {
   state: SetupStepState;
   title: string;

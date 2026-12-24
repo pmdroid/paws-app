@@ -13,11 +13,7 @@ import { sql } from "drizzle-orm";
 import { jsonb } from "./types";
 import { workspace, workspaceMember, workspaceUser } from "./workspace";
 
-/**
- * One row per source plugin a workspace has settings for or has connected: at most one install of
- * each source per workspace. `instance` names the install in its webhook address and its events.
- * The row stays when the workspace disconnects, so its settings and its address survive.
- */
+/* Invariant: One row per source plugin a workspace has settings for or has connected: at most one install of each source per workspace. `instance` names the install in its webhook address and its events. The row stays when the workspace disconnects, so its settings and its address survive. */
 export const issueSourceInstall = pgTable(
   "issue_source_install",
   {
@@ -25,21 +21,16 @@ export const issueSourceInstall = pgTable(
     workspaceId: text("workspace_id")
       .notNull()
       .references(() => workspace.id),
-    /** The plugin's name. */
     source: text().notNull(),
     instance: text().notNull(),
     state: text().notNull(),
-    /** The saved settings, checked against the plugin's `configSchema`. */
     config: jsonb(),
     accountId: text("account_id"),
     accountName: text("account_name"),
-    /** Hash of the one-time state of a connect that is under way. */
     connectStateHash: text("connect_state_hash"),
     connectExpiresAt: bigint("connect_expires_at", { mode: "number" }),
-    /** Who started the connect, and so who connected it. Null on a Paws with no sign-in. */
     connectedBy: text("connected_by").references(() => workspaceUser.id),
     connectedAt: bigint("connected_at", { mode: "number" }),
-    /** When the source said it removed Paws. Null once the workspace connects again. */
     revokedAt: bigint("revoked_at", { mode: "number" }),
     createdAt: bigint("created_at", { mode: "number" }).notNull(),
     updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
@@ -57,10 +48,6 @@ export const issueSourceInstall = pgTable(
   ],
 );
 
-/**
- * The storage area of an install: named cursors, small values and sealed secrets. Emptied when the
- * workspace disconnects the source.
- */
 export const issueSourceState = pgTable(
   "issue_source_state",
   {
@@ -81,7 +68,6 @@ export const issueSourceState = pgTable(
   ],
 );
 
-/** Which Paws id a source id stands for, per install and kind of thing. */
 export const issueSourceId = pgTable(
   "issue_source_id",
   {
@@ -102,7 +88,6 @@ export const issueSourceId = pgTable(
   ],
 );
 
-/** An install's request budgets: what was spent in the current window of each. */
 export const issueSourceBudget = pgTable(
   "issue_source_budget",
   {
@@ -119,11 +104,6 @@ export const issueSourceBudget = pgTable(
   ],
 );
 
-/**
- * Linked identities: the workspace member a source account is. `linked_by` says how the link was
- * made: the source reported an invited member's email, the member connected the source, or the
- * plugin linked them.
- */
 export const linkedIdentity = pgTable(
   "linked_identity",
   {

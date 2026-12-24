@@ -1,10 +1,3 @@
-/**
- * Create or reset the paws-demo Linear epic and GitHub repo.
- *
- * Live runs use a Linear API key and the `gh` CLI. Tests pass a LinearClient
- * and a command runner, then read the epic back through the fake tracker.
- * Reset does not mint, open, or merge through the GitHub App.
- */
 import { execFile } from "node:child_process";
 import {
   chmodSync,
@@ -101,13 +94,7 @@ export type ResetDemoInput = {
   confirm: boolean;
   repo?: string;
   teamKey?: string;
-  /** When set, the epic and blocks edges are written here for intake. */
   tracker?: FakeTracker;
-  /**
-   * GitHub App fake. Reset refuses a fake that already minted, opened, or
-   * merged, and it never calls those methods. Branch and label changes go
-   * through `gh`.
-   */
   github?: FakeGitHub;
 };
 

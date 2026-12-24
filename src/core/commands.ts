@@ -1,4 +1,3 @@
-/** Stop and cancel requested from a Linear agent session. */
 export type LinearCommand = {
   type: "stop" | "cancel";
   itemId: string;

@@ -21,7 +21,6 @@ export type McpGrantRow = {
   label: string;
   scopes: string[];
   repositories: string[] | null;
-  /** Repositories where the member approved this client's starts in advance; empty for none. */
   startRepositories: string[];
   createdAt: number;
   expiresAt: number;
@@ -40,9 +39,8 @@ export type McpTokenRow = {
 };
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-/** Revoked and expired connections stay in the member's list this long. */
 const RECENT_MS = 30 * DAY_MS;
-/** last_used_at is rewritten at most once a minute per grant. */
+/* Invariant: last_used_at is rewritten at most once a minute per grant. */
 const TOUCH_MS = 60 * 1000;
 
 export function* upsertMcpClientSteps(q: Q, row: McpClientRow): Steps<void> {
@@ -196,7 +194,6 @@ export function* listMcpGrantsSteps(
   return rows.map(grantRow);
 }
 
-/** Revoke one grant and every token it issued. Returns false when it was already revoked. */
 function* revokeGrantByIdSteps(q: Q, grantId: string, now: number, reason: string): Steps<boolean> {
   return yield* q.transaction(function* (tx) {
     const g = tx.t.mcpGrant;
@@ -250,7 +247,6 @@ export function* revokeMcpGrantSteps(
   });
 }
 
-/** Revoke every grant the member has not already revoked, expired ones included. */
 export function* revokeMemberMcpGrantsSteps(
   q: Q,
   input: { workspaceId: string; userId: string; now: number; reason: string },
@@ -303,7 +299,6 @@ export function* createMcpAuthCodeSteps(
   yield* q.exec(q.orm.insert(q.t.mcpAuthCode).values(input));
 }
 
-/** The grant can still issue tokens: not revoked and not expired. */
 function* liveGrantSteps(q: Q, grantId: string, now: number): Steps<{ expiresAt: number } | null> {
   const g = q.t.mcpGrant;
   const row = yield* q.one(
@@ -393,10 +388,7 @@ export function* mcpTokenSteps(q: Q, tokenHash: string): Steps<McpTokenRow | nul
   return row === undefined ? null : { ...row, kind: row.kind as McpTokenRow["kind"] };
 }
 
-/**
- * Swap a refresh token for a new refresh and access token. Replaying a refresh token that
- * was already rotated revokes the whole grant. New tokens never outlive the grant.
- */
+/* Invariant: Swap a refresh token for a new refresh and access token. Replaying a refresh token that was already rotated revokes the whole grant. New tokens never outlive the grant. */
 export function* rotateMcpRefreshSteps(
   q: Q,
   input: {
@@ -487,7 +479,6 @@ export function* liveMcpGrantsForTokensSteps(
   );
 }
 
-/** RFC 7009 revocation. Revoking a refresh token also revokes the grant's access tokens. */
 export function* revokeMcpTokenSteps(q: Q, tokenHash: string, now: number): Steps<void> {
   yield* q.transaction(function* (tx) {
     const t = tx.t.mcpToken;
@@ -508,7 +499,6 @@ export function* revokeMcpTokenSteps(q: Q, tokenHash: string, now: number): Step
   });
 }
 
-/** Delete codes and tokens that expired more than a day ago. */
 export function* pruneMcpConnectionsSteps(q: Q, now: number): Steps<void> {
   const before = now - DAY_MS;
   const { mcpAuthCode, mcpToken } = q.t;
@@ -516,10 +506,6 @@ export function* pruneMcpConnectionsSteps(q: Q, now: number): Steps<void> {
   yield* q.exec(q.orm.delete(mcpToken).where(lt(mcpToken.expiresAt, before)));
 }
 
-/**
- * Set the repositories where the member approves this client's starts in advance. Only the
- * member's own live grant changes; each name is lower case `owner/name`.
- */
 export function* setMcpGrantStartRepositoriesSteps(
   q: Q,
   input: { workspaceId: string; userId: string; grantId: string; repositories: readonly string[] },

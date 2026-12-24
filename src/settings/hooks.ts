@@ -29,9 +29,7 @@ export type HookSettingsOptions = {
   store: Db;
   csrfToken: string;
   trustedOrigin?: string;
-  /** The signed-in member's workspace role. Absent on a local Paws without workspaces. */
   role?: string;
-  /** Records every hook change in the audit history. */
   audit: (action: string, subject: string) => Promise<void>;
   root?: string;
   resolver?: SkillResolver;
@@ -43,7 +41,6 @@ const AGENT_NAMES: Record<HookAgent, string> = { claude: "Claude", codex: "Codex
 
 type UploadedHook = { skill: string; path: string; command: string };
 
-/** `GET` lists the hooks; `POST` adds or removes one. */
 export async function handleHookSettingsRequest(
   request: Request,
   options: HookSettingsOptions,

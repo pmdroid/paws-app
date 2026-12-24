@@ -3,7 +3,6 @@ import { alias } from "drizzle-orm/pg-core";
 import { TERMINAL_WORK_ITEM_STATES } from "../core";
 import type { Q, Steps } from "./db";
 
-/** What `add_work` stores about how a work item came in through MCP. */
 export type McpWorkOriginInsert = {
   itemId: string;
   workspaceId: string;
@@ -12,20 +11,13 @@ export type McpWorkOriginInsert = {
   createdAt: number;
 };
 
-/**
- * How a work item came in through MCP: the connection that added it, the client name that
- * connection recorded, and a digest of the first `add_work` request. `clientName` is read through
- * the connection, whose row stays after it is revoked; it is untrusted text. A start the
- * connection asked for is an `mcp_start_request` row, not part of the origin.
- */
+/* Security: How a work item came in through MCP: the connection that added it, the client name that connection recorded, and a digest of the first `add_work` request. `clientName` is read through the connection, whose row stays after it is revoked; it is untrusted text. A start the connection asked for is an `mcp_start_request` row, not part of the origin. */
 export type McpWorkOrigin = McpWorkOriginInsert & {
   clientId: string | null;
   clientName: string | null;
-  /** The member behind the connection. */
   userId: string | null;
 };
 
-/** Store that `add_work` saved this item through this connection. Call in the save's transaction. */
 export function* insertMcpWorkOriginSteps(q: Q, input: McpWorkOriginInsert): Steps<void> {
   yield* q.exec(
     q.orm.insert(q.t.workMcpOrigin).values({
@@ -38,7 +30,6 @@ export function* insertMcpWorkOriginSteps(q: Q, input: McpWorkOriginInsert): Ste
   );
 }
 
-/** The MCP origin of one work item, or null when the item was not added through MCP. */
 export function* mcpWorkOriginSteps(q: Q, itemId: string): Steps<McpWorkOrigin | null> {
   const o = q.t.workMcpOrigin;
   const g = q.t.mcpGrant;
@@ -63,24 +54,15 @@ export function* mcpWorkOriginSteps(q: Q, itemId: string): Steps<McpWorkOrigin |
   return row ?? null;
 }
 
-/**
- * What a page shows about work added through MCP. `proposer` and `owner` are the member's verified
- * GitHub login, or their stored name when they have none.
- */
 export type McpWorkOriginView = {
-  /** The client's name, or its id when Paws holds no name. Untrusted text. */
+  /* Security: The client's name, or its id when Paws holds no name. Untrusted text. */
   clientName: string;
   proposer: string;
-  /** When a start asked through MCP began to wait for a person; null once it is decided. */
   startRequestedAt: number | null;
   owner: string | null;
   startedAt: number | null;
 };
 
-/**
- * What a page shows about the MCP origins of many work items, in one query, keyed by item id.
- * Items that were not added through MCP have no entry.
- */
 export function* listMcpWorkOriginViewsSteps(
   q: Q,
   itemIds: readonly string[],
@@ -153,11 +135,7 @@ export function* listMcpWorkOriginViewsSteps(
   return found;
 }
 
-/**
- * How many unfinished work items a member added through MCP, across all their connections in the
- * workspace. Proposed items count; items in a terminal state do not. Locks the member's row
- * first, so two adds by the same member count one after the other and the cap holds.
- */
+/* Invariant: How many unfinished work items a member added through MCP, across all their connections in the workspace. Proposed items count; items in a terminal state do not. Locks the member's row first, so two adds by the same member count one after the other and the cap holds. */
 export function* unfinishedMcpWorkCountSteps(
   q: Q,
   workspaceId: string,

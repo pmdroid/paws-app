@@ -24,7 +24,6 @@ const model = {
 
 test("sidebar exposes every page exactly once and all page links round-trip", () => {
   const views = NAVIGATION.flatMap((group) => [...group.views]);
-  // Settings and Workspace have their own entries, and an evidence page is opened from a run or a copied link.
   const linked = Object.keys(PAGES).filter(
     (view) => !["settings", "workspace", "evidence", "alias"].includes(view),
   );

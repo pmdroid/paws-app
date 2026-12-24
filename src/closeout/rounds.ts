@@ -1,9 +1,7 @@
 import type { Finding } from "./types";
 
-/** One review round: the commit reviewed and how many findings the reviews reported there. */
 export type ReviewRoundSummary = { head: string; findings: number };
 
-/** A finding of the last round, with the class of bug its explanation starts with and its first sentence. */
 export type OpenFinding = {
   severity: string;
   location: string;
@@ -14,31 +12,19 @@ export type OpenFinding = {
 export type ReviewRounds = {
   rounds: ReviewRoundSummary[];
   open: OpenFinding[];
-  /** The class reported most often on two or more heads that an open finding has; the later wins a tie. */
   bugClass: string | null;
 };
 
-/** The class a finding has when its explanation does not start with one. */
 export const UNCLASSIFIED = "unclassified";
 
 const CLASS_LIMIT = 60;
 
-/**
- * The class of bug a finding's explanation starts with, as the review prompt
- * asks: "unchecked null: the handler reads …" is `unchecked null`.
- */
 export function bugClass(explanation: string): string {
   const lead = /^\s*([^:.;\n—]+?)\s*(?::|—| - |\.|;|\n)/.exec(explanation)?.[1]?.trim() ?? "";
   if (lead === "" || lead.length > CLASS_LIMIT) return UNCLASSIFIED;
   return lead.toLowerCase();
 }
 
-/**
- * Groups review records into rounds, one per head in the order they were
- * written, or by `order` when given: a larger number is a later round.
- * A head reviewed more than once counts its latest attempt of each review.
- * The open findings are the last round's.
- */
 export function summarizeReviewRounds(
   records: readonly {
     itemId: string;

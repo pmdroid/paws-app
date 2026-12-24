@@ -65,7 +65,6 @@ function mergedOrder(h: MergeHarnessPg, ids: string[]): string[] {
   return h.github.merged.map((merge) => ids[merge.number - 1]!);
 }
 
-/** Lane passes until the task merges: a branch behind main is updated first, then merges. */
 async function passUntilMerged(h: MergeHarnessPg, id: string) {
   let step = await h.pass(id);
   for (let pass = 0; pass < 3 && step.kind === "wait" && step.reason === "ci"; pass++)
@@ -282,7 +281,6 @@ describe("advanceMerge in the repository merge queue", () => {
     );
     expect((await listJobs(h.db)).filter((job) => job.queue === JOB_KIND.reverify)).toEqual([]);
     h.state.ci = () => undefined;
-    // The front merges on the acceptance it already had; nothing ran through Closeout again.
     expect(await passUntilMerged(h, "ENG-161")).toEqual({ kind: "merged" });
     expect(mergedOrder(h, ids)).toEqual(["ENG-161"]);
     expect(h.verified).toEqual([]);
@@ -299,7 +297,6 @@ describe("advanceMerge in the repository merge queue", () => {
     }
     h.state.policyDigest = "sha256:changed-policy";
     h.state.recheckDigest = "sha256:changed-recheck";
-    // Behind the front, each waiting task sends itself to Closeout without waiting for its turn.
     for (const id of ids.toReversed()) expect(await h.pass(id)).toEqual({ kind: "returned" });
     expect(await Promise.all(ids.map(async (id) => (await getWorkItem(h.db, id))?.state))).toEqual(
       ids.map(() => "verifying"),
@@ -314,7 +311,6 @@ describe("advanceMerge in the repository merge queue", () => {
       ids.map((id) => [id, true]),
     );
     expect(h.github.merged).toEqual([]);
-    // The five Closeout re-runs are claimed side by side, not one after another.
     const running = [];
     for (const _ of ids)
       running.push(await claimNextJob(h.db, { queues: [JOB_KIND.reverify], now: h.clock.now() }));
@@ -328,7 +324,6 @@ describe("advanceMerge in the repository merge queue", () => {
     const ids = ["ENG-131", "ENG-132"];
     for (const id of ids) await h.addItem(id);
     h.state.blockedBy.set("ENG-131", ["ENG-132"]);
-    // ENG-131 joined before Linear's `blocks` relation reached Paws, and keeps its place.
     await joinMergeQueue(h.db, {
       itemId: "ENG-131",
       repository: "acme/app",
@@ -390,10 +385,10 @@ describe("advanceMerge in the repository merge queue", () => {
     h.state.ci = () => undefined;
     const accepted = await h.remoteHead("ENG-172");
     expect(await h.pass("ENG-171")).toEqual({ kind: "merged" });
-    // The fake records the squash; land it on main as GitHub would.
     await h.moveMain("lane-a.txt", "lane a\n");
-    // Lane B's head no longer contains main, so it is not mergeable: it goes through
-    // `main_moved = "ci"` (rebase, wait for CI) instead of squashing.
+    /* Why: Lane B's head no longer contains main, so it is not mergeable: it goes through
+     * `main_moved = "ci"` (rebase, wait for CI) instead of squashing.
+     */
     expect(await h.pass("ENG-172")).toMatchObject({ kind: "wait", reason: "ci" });
     expect(mergedOrder(h, ids)).toEqual(["ENG-171"]);
     const rebased = await h.remoteHead("ENG-172");
@@ -450,14 +445,12 @@ describe("advanceMerge in the repository merge queue", () => {
     expect(await h.pass("ENG-141")).toMatchObject({ kind: "wait", reason: "dependencies" });
     expect(h.published).toEqual(["ENG-142"]);
     expect(mergedOrder(h, ids)).toEqual(["ENG-142"]);
-    // ENG-141 keeps its row, so its place comes back when ENG-140 merges.
     expect(await queued(h)).toEqual(["ENG-141"]);
   });
 
   test("work with no issue waits for its dependencies under its Paws key", async () => {
     const h = await start({ settings: { order: "queue" } });
     await h.addItem("native-1");
-    // The item came from Paws itself: no Linear issue, a minted Paws key.
     await h.db.transaction(function* (q) {
       const pawsKey = yield* mintPawsKeySteps(q);
       yield* q.exec(
@@ -642,7 +635,6 @@ describe("advanceMerge on a CI failure", () => {
       }),
     ]);
 
-    // The fix fails again, now on a check that also fails on main.
     const fix = await h.requeue("ENG-1", "fix 1\n");
     h.state.ci = () => [{ name: "e2e", conclusion: "FAILURE", detailsUrl: null }];
     expect(await h.pass("ENG-1")).toEqual({ kind: "returned" });
@@ -1475,7 +1467,7 @@ test("acme head movement starts a fresh CI collection window", async () => {
   expect(await h.pass("ACME-1441")).toMatchObject({ kind: "wait", reason: "ci" });
   h.clock.advance(19 * 60_000);
   await h.db.run((q) => resetOtherLaneCiFailuresSteps(q, "ACME-1441", "another-head"));
-  // Returning to the original head must also start a new window.
+  // Invariant: Returning to the original head must also start a new window.
   expect(await h.pass("ACME-1441")).toMatchObject({ kind: "wait", head: item.accepted });
   h.clock.advance(60_000);
   expect(await h.pass("ACME-1441")).toMatchObject({ kind: "wait", reason: "ci" });

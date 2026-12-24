@@ -3,8 +3,7 @@ import { join } from "node:path";
 import { runAgent } from "../src/acp";
 import { attachOrchestrator, type OrchestratorOptions } from "../src/loop";
 
-// Reuse the scripted test responses, cancellation markers and prompt traces in
-// end-to-end fixtures as the model double. Never use this outside those fixtures.
+// Invariant: Reuse the scripted test responses, cancellation markers and prompt traces in end-to-end fixtures as the model double. Never use this outside those fixtures.
 export function attachWithScriptedIntake(options: OrchestratorOptions) {
   return attachOrchestrator({
     ...options,

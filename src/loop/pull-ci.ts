@@ -16,12 +16,6 @@ import { ciFixHandoff, ciFixQuestion, ciFixRoundLine } from "../merge";
 export const CI_REVIEW_WAIT_SOURCE =
   "The pull request's own checks failed on its current head while it waited in the merge lane. Fixing them does not approve the pull request: a review it needs still has to approve it before it merges.";
 
-/**
- * What a feedback job may hand the agent. `head` is the pull request's head read after the job's
- * last await: a failure on any other head is dropped, and null (no head read) hands over nothing
- * and drops nothing. A failure observed after `observedBy`, the time the job started, arrived
- * while it read GitHub and stays pending for its own collection window.
- */
 export type PullCiScope = { pullNumber?: number; head?: string | null; observedBy?: number };
 
 export function* currentPullCiSteps(
@@ -57,12 +51,6 @@ export function* currentPullCiSteps(
   return latest;
 }
 
-/**
- * The pull request's head when a CI failure waits to be handed over, read after every other
- * await so the failure is bound to the head the agent will fix. Null when no failure waits, so
- * one recorded during the job is left for the next; "unreadable" when GitHub cannot be read, and
- * the job waits rather than act on an unconfirmed head.
- */
 export async function pullCiHead(
   store: Db,
   item: WorkItemRecord,

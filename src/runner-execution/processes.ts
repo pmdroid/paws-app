@@ -8,7 +8,6 @@ import { ExecutionIdSchema } from "./jobs";
 
 export type ExecutionProcess = { pid: number; born: string; executionId: string };
 
-/** Start time in clock ticks since boot, or undefined once the process is gone or a zombie. */
 export function startTime(pid: number, proc = "/proc"): string | undefined {
   try {
     const stat = readFileSync(join(proc, String(pid), "stat"), "utf8");
@@ -26,7 +25,6 @@ export function startTime(pid: number, proc = "/proc"): string | undefined {
   }
 }
 
-/** Separates supervisors that share a host, such as the work and health runtimes, and tests. */
 export function executionScope(stateRoot: string): string {
   return createHash("sha256").update(resolve(stateRoot)).digest("hex").slice(0, 16);
 }
@@ -35,7 +33,6 @@ export function executionTag(scope: string, executionId: string): Record<string,
   return { [EXECUTION_TAG_ENV]: `${scope}/${ExecutionIdSchema.parse(executionId)}` };
 }
 
-/** Live processes tagged with an execution of this scope. Processes of other users are skipped. */
 export function listExecutionProcesses(scope: string, proc = "/proc"): ExecutionProcess[] {
   const prefix = `${EXECUTION_TAG_ENV}=${scope}/`;
   const found: ExecutionProcess[] = [];
@@ -75,10 +72,9 @@ function signal(targets: readonly ExecutionProcess[], name: NodeJS.Signals): voi
   }
 }
 
-/**
- * Stops every tagged process of the selected executions: SIGTERM, a grace period, then SIGKILL
- * until none are left. A sandbox that moved to its own session is still tagged, so it is found.
- * Returns how many processes were found.
+/* Why: Stops every tagged process of the selected executions: SIGTERM, a grace period, then
+ * SIGKILL until none are left. A sandbox that moved to its own session is still tagged, so it is
+ * found. Returns how many processes were found.
  */
 export async function stopExecutionProcesses(
   scope: string,

@@ -8,9 +8,7 @@ import { repoApiPath } from "./client";
 import { gitTempDirectory } from "./temp";
 import { BranchMovedError, GitCommandError, type GitExec, type GitHubClient } from "./types";
 
-/** A branch literally named `HEAD`, which some repositories carry by accident. */
 const HEAD_BRANCH = "refs/heads/HEAD";
-/** Where a candidate pushed from a named ref lands in the publication repository. */
 const STAGED_CANDIDATE = "refs/paws/staged-candidate";
 
 export async function moveBranchToCandidate(input: {
@@ -91,13 +89,8 @@ export function publicationRemote(url: string): void {
   }
 }
 
-/** Prefix of the stderr a {@link PublicationStagingError} carries, so callers that see only text know it. */
 export const PUBLICATION_STAGING_FAILURE = "Paws could not stage the candidate for publication";
 
-/**
- * Copying the candidate into the private publication repository failed, before any network push,
- * for a reason other than a full disk. Retrying cannot help, and GitHub was not involved.
- */
 class PublicationStagingError extends GitCommandError {
   constructor(args: string[], stderr: string) {
     super(args, `${PUBLICATION_STAGING_FAILURE}: ${stderr.trim() || "git failed"}`);
@@ -246,14 +239,6 @@ async function knownCommits(run: Run, repository: string): Promise<string[]> {
   return [...commits];
 }
 
-/**
- * A branch named `HEAD` makes the name ambiguous, and `git bundle` then leaves the checkout's HEAD
- * out, so HEAD is resolved to its commit ($GIT_DIR/HEAD wins over refs/heads/HEAD), carried in the
- * bundle by id, and the `HEAD` branch stays out of the publication repository.
- *
- * A `source` other than HEAD names the candidate in a shared bare mirror, such as
- * `refs/paws/candidates/<item>`: the bundle carries that ref alone, not every branch the mirror has.
- */
 async function stageCandidate(
   run: Run,
   candidate: string,
@@ -465,7 +450,6 @@ async function publish(
         ]
       : args;
   let publicationArgs = command === "clone" ? args : ["--git-dir", repository, ...commandArgs];
-  // The pushed refspec names the candidate in the caller's repository; staged, it is HEAD here.
   const pushed = command === "push" ? args.at(-1)?.split(":") : undefined;
   const source = pushed?.length === 2 && pushed[0]?.startsWith("refs/") ? pushed[0] : "HEAD";
   if (source !== "HEAD") publicationArgs = [...publicationArgs.slice(0, -1), `HEAD:${pushed![1]}`];

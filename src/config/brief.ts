@@ -1,7 +1,6 @@
 import { briefTemplateProblem } from "../core";
 import { saveSettingsSection, type PawsConfigFile } from "./file";
 
-/** The workspace template. Null means the built-in brief. */
 export type BriefTemplates = { template: string | null };
 
 function emptyBriefTemplates(): BriefTemplates {
@@ -23,7 +22,6 @@ function templateText(value: unknown, where: string): string | null {
   return value;
 }
 
-/** The workspace template. Null means the built-in brief. */
 export function resolveBriefTemplate(config: PawsConfigFile): string | null {
   return config.briefTemplate ?? null;
 }

@@ -136,7 +136,6 @@ The installer configures the signed Paws apt repository and installs the runner 
 ### Added
 
 - `retry.attempts_per_check` and `retry.fix_rounds_per_item` in the Closeout policy, both defaulting to 3. `maxFailedAttemptsPerItem` stays as an alias for `attempts_per_check`.
-- `restart(item, handoff)` and `ask(item, question)` in `src/loop`, the only ways to send an item back to the agent and to ask a person. Restart keeps the run and the Linear session and records a reason: `findings`, `ci`, `review`, `conflict`, `follow_up` or `answer`.
 - The merge lane squashes only when `mergeable(S)` holds, with GitHub's expected-head guard set to S. A rebase in the lane produces a new head that goes back to `verifying`.
 - A changes-requested review on the pull request restarts the item once per review id with the review and its threads. The agent fixes what it is confident about and asks in the session about the rest. A comment-only review posts its threads once.
 - Human visual review is a pending-human check inside `verifying`, bound to the head, and carried over a rebase that leaves the patch unchanged.

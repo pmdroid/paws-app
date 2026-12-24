@@ -150,7 +150,6 @@ test("a named account goes to the runner only once it reports the binding", asyn
     bindingId: binding.id,
     named: true,
   });
-  // Routine checks go to the runner one at a time: the named one follows the unnamed one's result.
   expect(await queued()).toEqual([{ id: unnamed, account: undefined }]);
   await seed(db, (q) =>
     q.orm

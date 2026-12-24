@@ -1,20 +1,15 @@
-/**
- * Check the repository's documentation:
- * - local markdown links resolve, in README.md, AGENTS.md, CHANGELOG.md and docs/
- * - every doc under docs/ is linked from another checkable document
- * - inline code paths such as `src/loop` name a file or directory that exists
- *
- * External URLs are skipped. Run from the repository root via `bun run links`.
- */
+import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+
+import docsRule from "../.rulecheck/rules/docs/user-facing-only.rule";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 const ROOT_DOCS = ["README.md", "AGENTS.md", "CHANGELOG.md"];
 
-/** Docs that describe a separate demo repository, so their `src/...` paths are not ours. */
+// Why: Docs that describe a separate demo repository, so their `src/...` paths are not ours.
 const DEMO_DOCS = new Set(["docs/closeout-policy.md"]);
 
 const INLINE_LINK = /!?\[[^\]]*]\((<[^>]+>|[^)\s]+)(?:\s+(?:"[^"]*"|'[^']*'))?\)/g;
@@ -92,7 +87,7 @@ function checkFile(file: string): Broken[] {
       broken.push({ file, dest, reason: "invalid encoding" });
       continue;
     }
-    // A leading slash is a site route such as `/dashboard/`, not a repository path.
+    // Why: A leading slash is a site route such as `/dashboard/`, not a repository path.
     if (decoded.startsWith("/")) continue;
     const absolute = path.resolve(path.dirname(file), decoded);
     const relative = path.relative(ROOT, absolute);
@@ -148,9 +143,37 @@ function inboundLinks(files: string[]): Map<string, Set<string>> {
   return inbound;
 }
 
+// Why: Closeout and CI run links even when the Rulecheck CLI isn't installed.
+function checkDocumentationPaths(): Broken[] {
+  const paths = docsRule.paths.map((pattern) => new Bun.Glob(pattern));
+  const allowed = (docsRule.exclude ?? []).map((pattern) => new Bun.Glob(pattern));
+  const files = execFileSync(
+    "git",
+    ["ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+    {
+      cwd: ROOT,
+      encoding: "utf8",
+    },
+  );
+  return files
+    .split("\0")
+    .filter(
+      (file) => paths.some((glob) => glob.match(file)) && !allowed.some((glob) => glob.match(file)),
+    )
+    .map((file) => ({
+      file: path.join(ROOT, file),
+      dest: docsRule.id,
+      reason: docsRule.remediation,
+    }));
+}
+
 function main(): void {
   const files = filesToCheck();
-  const broken = [...files.flatMap(checkFile), ...files.flatMap(checkSourcePaths)];
+  const broken = [
+    ...checkDocumentationPaths(),
+    ...files.flatMap(checkFile),
+    ...files.flatMap(checkSourcePaths),
+  ];
 
   const inbound = inboundLinks(files);
   const docs = docsUnder("docs");

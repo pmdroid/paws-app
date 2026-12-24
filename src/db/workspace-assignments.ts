@@ -4,7 +4,6 @@ import { jsonFromText, jsonText } from "./json-text";
 
 export type WorkspaceAssignmentStatus = "pending" | "ready" | "accepted" | "continued" | "invalid";
 
-/** A delegation held until its creator signs in. `event` is the verified event's JSON text. */
 export type WorkspaceAssignmentHold = {
   sessionId: string;
   generation: number;
@@ -73,7 +72,6 @@ export function* workspaceAssignmentTokenForLinkSteps(q: Q, linkId: string): Ste
 
 type PendingAssignments = { linked: boolean } | { workspaceId: string; actorId: string };
 
-/** Token hashes of pending holds, either with or without a link, or one person's in a workspace. */
 export function* pendingWorkspaceAssignmentTokensSteps(
   q: Q,
   scope: PendingAssignments,
@@ -98,7 +96,6 @@ type NewWorkspaceAssignment = Omit<WorkspaceAssignmentHold, "status" | "linkId">
   linkId: string;
 };
 
-/** Writes a pending hold. False when this session generation already has one. */
 export function* insertWorkspaceAssignmentSteps(q: Q, row: NewWorkspaceAssignment): Steps<boolean> {
   const { workspaceAssignment: hold } = q.t;
   const inserted = yield* q.all(
@@ -111,7 +108,6 @@ export function* insertWorkspaceAssignmentSteps(q: Q, row: NewWorkspaceAssignmen
   return inserted.length === 1;
 }
 
-/** Ends a hold that has not yet continued. */
 export function* invalidateWorkspaceAssignmentSteps(q: Q, tokenHash: string): Steps<void> {
   const { workspaceAssignment: hold } = q.t;
   yield* q.exec(
@@ -129,7 +125,6 @@ type AssignmentMove =
   | { from: "ready"; to: "accepted" }
   | { from: "accepted"; to: "continued" };
 
-/** Moves a hold one status forward, only while it is still in `from`. */
 export function* moveWorkspaceAssignmentSteps(
   q: Q,
   tokenHash: string,
@@ -144,7 +139,6 @@ export function* moveWorkspaceAssignmentSteps(
   );
 }
 
-/** Gives a pending hold written before link ids existed its link and new token hash. */
 export function* linkWorkspaceAssignmentSteps(
   q: Q,
   tokenHash: string,

@@ -31,18 +31,9 @@ export const SESSION_MIRROR_EVENT_KINDS = [
 ] as const;
 export type SessionMirrorEventKind = (typeof SESSION_MIRROR_EVENT_KINDS)[number];
 
-/** How a mirror delivery ended. */
-export type SessionMirrorDeliveryOutcome =
-  /** The plugin took it. */
-  | "delivered"
-  /** It kept failing and Paws stopped trying. The session record still holds it. */
-  | "failed"
-  /** No installed plugin can take it. */
-  | "skipped";
+export type SessionMirrorDeliveryOutcome = "delivered" | "failed" | "skipped";
 
-/** One session event on its way to a source plugin's mirror. */
 export type SessionMirrorEventRecord = {
-  /** The position in the store: later events have a higher number. */
   id: number;
   eventId: string;
   provider: string;
@@ -60,7 +51,6 @@ export type SessionMirrorEventRecord = {
 
 const listeners = new Set<() => void>();
 
-/** Tells the mirror worker of this process that a session event was stored. */
 export function onSessionMirrorEvent(listener: () => void): () => void {
   listeners.add(listener);
   return () => {
@@ -86,10 +76,6 @@ function eventRecord(row: typeof sessionMirrorEvent.$inferSelect): SessionMirror
   };
 }
 
-/**
- * Replace the list of issue provider plugins that mirror sessions with the ones this process
- * installed. Events are stored only for work whose source is on the list.
- */
 export function* syncSessionMirrorProvidersSteps(
   q: Q,
   providers: readonly string[],
@@ -111,7 +97,6 @@ export function* syncSessionMirrorProvidersSteps(
   );
 }
 
-/** Add a plugin a workspace connected while Paws runs. The next start drops the ones not in use. */
 export function* addSessionMirrorProviderSteps(q: Q, provider: string, now: number): Steps<void> {
   const table = q.t.sessionMirrorProvider;
   yield* q.exec(
@@ -130,7 +115,6 @@ type MirroredItem = {
   key: string;
 };
 
-/** The item, when its source is an issue provider plugin that mirrors sessions. */
 function* mirroredItemSteps(
   q: Q,
   match: { itemId: string } | { sessionKey: string },
@@ -149,7 +133,6 @@ function* mirroredItemSteps(
       .innerJoin(sessionMirrorProvider, eq(sessionMirrorProvider.provider, workItem.issueProvider))
       .where(
         and(
-          // Work with a session key posts to its outside session itself.
           isNull(workItem.sessionKey),
           "itemId" in match
             ? eq(workItem.id, match.itemId)
@@ -199,16 +182,12 @@ function* insertEventSteps(
   return true;
 }
 
-/**
- * Store a session event for the item's source plugin, in the transaction that made it happen.
- * Nothing is stored for work whose source mirrors no sessions, or for an event id already stored.
- */
 export function* emitSessionMirrorEventSteps(
   q: Q,
   event: {
     itemId: string;
     kind: SessionMirrorEventKind;
-    /** Stable for the same event, so a replay stores it once. */
+    /* Why: Stable for the same event, so a replay stores it once. */
     eventId: string;
     payload?: object;
     now: number;
@@ -219,7 +198,6 @@ export function* emitSessionMirrorEventSteps(
   return yield* insertEventSteps(q, item, { ...event, payload: event.payload ?? {} });
 }
 
-/** The states in which a session is over, or stopped with nothing to ask. */
 const ENDED_STATES: readonly string[] = ["completed", "merged", "cancelled", "failed"];
 
 type SessionStateChange = {
@@ -230,10 +208,6 @@ type SessionStateChange = {
   version: number;
 };
 
-/**
- * What a state change means for the session: it started, it waits on a person, or it ended. The
- * item's version makes each event id stable for the same change.
- */
 export function sessionMirrorTransitions(change: SessionStateChange) {
   const { itemId, from, to, version } = change;
   const events: { kind: SessionMirrorEventKind; eventId: string; payload?: object }[] = [];
@@ -259,7 +233,6 @@ export function sessionMirrorTransitions(change: SessionStateChange) {
   return events;
 }
 
-/** Store what a state change means for the session. */
 export function* emitSessionMirrorTransitionSteps(
   q: Q,
   change: SessionStateChange & { now: number },
@@ -268,10 +241,6 @@ export function* emitSessionMirrorTransitionSteps(
     yield* emitSessionMirrorEventSteps(q, { ...event, itemId: change.itemId, now: change.now });
 }
 
-/**
- * Store the session's plan or summary when it differs from the last one stored. `sessionKey` is
- * the key session updates are published under: the Paws session id, or the item id.
- */
 export function* emitSessionMirrorUpdateSteps(
   q: Q,
   update: { sessionKey: string; kind: "plan" | "summary"; payload: object; now: number },
@@ -297,7 +266,6 @@ export function* emitSessionMirrorUpdateSteps(
   });
 }
 
-/** Every stored event of a session, oldest first. */
 export function* sessionMirrorEventsSteps(
   q: Q,
   sessionId: string,
@@ -309,10 +277,7 @@ export function* sessionMirrorEventsSteps(
   return rows.map(eventRecord);
 }
 
-/**
- * Claim the next undelivered event of one of these plugins. A session's events are claimed one at
- * a time, oldest first, so the mirror sees them in order.
- */
+/* Why: Claim the next undelivered event of one of these plugins. A session's events are claimed one at a time, oldest first, so the mirror sees them in order. */
 export function* claimNextSessionMirrorEventSteps(
   q: Q,
   claim: { owner: string; now: number; leaseMs: number; providers: readonly string[] },
@@ -362,7 +327,6 @@ export function* claimNextSessionMirrorEventSteps(
   return row ? eventRecord(row) : null;
 }
 
-/** Record how a claimed delivery ended. Only the claim's owner can settle it. */
 export function* settleSessionMirrorEventSteps(
   q: Q,
   id: number,
@@ -385,10 +349,7 @@ export function* settleSessionMirrorEventSteps(
   return rows.length > 0;
 }
 
-/**
- * Count a failed delivery. Below `maxAttempts` the claim is released until `nextAttemptAt`; at the
- * limit the delivery is settled as failed, so the session's later events can go out.
- */
+/* Why: Count a failed delivery. Below `maxAttempts` the claim is released until `nextAttemptAt`; at the limit the delivery is settled as failed, so the session's later events can go out. */
 export function* retrySessionMirrorEventSteps(
   q: Q,
   id: number,
@@ -416,14 +377,7 @@ export function* retrySessionMirrorEventSteps(
   return failed ? "failed" : "retry";
 }
 
-/** What Paws did with an event a source plugin sent back. */
-export type SessionMirrorInboundOutcome =
-  /** Paws did what the person asked. */
-  | "applied"
-  /** Paws refused it: an unknown session, a person who may not act, a closed question. */
-  | "refused"
-  /** It kept failing and Paws stopped trying. */
-  | "failed";
+export type SessionMirrorInboundOutcome = "applied" | "refused" | "failed";
 
 export type SessionMirrorInboundKind = "message" | "answer" | "stop";
 
@@ -466,7 +420,6 @@ function inboundRecord(row: typeof sessionMirrorInbound.$inferSelect): SessionMi
   };
 }
 
-/** Store verified events from a mirror. An event already stored is left as it is. */
 export function* commitSessionMirrorInboundSteps(
   q: Q,
   events: readonly SessionMirrorInboundInsert[],
@@ -506,7 +459,6 @@ export function* sessionMirrorInboundSteps(
   return row ? inboundRecord(row) : null;
 }
 
-/** Claim the next unhandled event. A session's events are claimed one at a time, oldest first. */
 export function* claimNextSessionMirrorInboundSteps(
   q: Q,
   claim: { owner: string; now: number; leaseMs: number; instances: readonly string[] },
@@ -562,7 +514,6 @@ export function* claimNextSessionMirrorInboundSteps(
   return row ? inboundRecord(row) : null;
 }
 
-/** Record what Paws did with a claimed event. Only the claim's owner can settle it. */
 export function* settleSessionMirrorInboundSteps(
   q: Q,
   dedupeKey: string,
@@ -591,7 +542,7 @@ export function* settleSessionMirrorInboundSteps(
   return rows.length > 0;
 }
 
-/** Count a failed attempt: released until `nextAttemptAt`, or settled as failed at the limit. */
+/* Invariant: Count a failed attempt: released until `nextAttemptAt`, or settled as failed at the limit. */
 export function* retrySessionMirrorInboundSteps(
   q: Q,
   dedupeKey: string,
@@ -623,7 +574,6 @@ export function* retrySessionMirrorInboundSteps(
   return failed ? "failed" : "retry";
 }
 
-/** The work item behind a Paws session id, when it came from this issue provider plugin. */
 export function* mirroredSessionItemSteps(
   q: Q,
   input: { sessionId: string; provider: string },
@@ -642,7 +592,6 @@ export function* mirroredSessionItemSteps(
   return row?.id ?? null;
 }
 
-/** The instance whose start request began work on this issue, among the ones given. */
 export function* issueStartInstanceSteps(
   q: Q,
   input: { externalId: string; instances: readonly string[] },

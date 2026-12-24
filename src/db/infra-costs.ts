@@ -242,7 +242,6 @@ export function* aggregateInfraCostsSteps(q: Q, query: CostQuery) {
   );
 }
 
-/** One daily ledger row charged to an item: an issue VM's charge or its share of a runner. */
 export type ItemInfraCostRow = {
   day: string;
   kind: "runner" | "issue_vm";
@@ -253,11 +252,7 @@ export type ItemInfraCostRow = {
   currency: string;
 };
 
-/**
- * The daily infra cost ledger rows charged to the given items, and the ledger days written
- * since `fromDay`, so a reader can tell a day the ledger priced at zero from one it hasn't
- * priced yet.
- */
+/* Why: The daily infra cost ledger rows charged to the given items, and the ledger days written since `fromDay`, so a reader can tell a day the ledger priced at zero from one it hasn't priced yet. */
 export function* listItemInfraCostsSteps(
   q: Q,
   itemIds: readonly string[],

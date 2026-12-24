@@ -3,7 +3,6 @@ import { sql } from "drizzle-orm";
 import { workItem } from "./items";
 import { workspace, workspaceUser } from "./workspace";
 
-/** A saved local recurrence of a proposed brief. Occurrences only save proposals to start. */
 export const workSchedule = pgTable(
   "work_schedule",
   {
@@ -25,7 +24,6 @@ export const workSchedule = pgTable(
     frequency: text().notNull(),
     localTime: text("local_time").notNull(),
     timeZone: text("time_zone").notNull(),
-    /** Local weekday of a weekly schedule, Sunday = 0. */
     weekday: integer().notNull(),
     state: text().notNull(),
     nextOccurrence: bigint("next_occurrence", { mode: "number" }),

@@ -31,13 +31,12 @@ import {
   type SessionMirrorPlanStep,
 } from "../plugins";
 
-/** A failing delivery to a mirror is tried this many times before Paws moves on. */
+/* Invariant: A failing delivery to a mirror is tried this many times before Paws moves on. */
 export const MAX_MIRROR_DELIVERY_ATTEMPTS = 10;
 
-/** A failing act from a mirror is tried this many times before Paws stops. */
+/* Invariant: A failing act from a mirror is tried this many times before Paws stops. */
 export const MAX_MIRROR_ACT_ATTEMPTS = 5;
 
-/** The longest message or answer a mirror can send, as on the Paws session page. */
 export const MAX_MIRROR_BODY = 10_000;
 
 const CLAIM_LEASE_MS = 2 * 60_000;
@@ -46,7 +45,6 @@ const RETRY_CAP_MS = 10 * 60_000;
 const DEFAULT_DELIVERY_TIMEOUT_MS = 30_000;
 const DEFAULT_POLL_MS = 5_000;
 
-/** The workspace member a mirror's actor is. */
 export type SessionMirrorPerson = { workspaceId: string; userId: string };
 
 export type SessionMirrorActOutcome =
@@ -55,18 +53,13 @@ export type SessionMirrorActOutcome =
 
 type Act = { itemId: string; person: SessionMirrorPerson; at: number };
 
-/**
- * What a person can do to a session from the outside system. Each does what the same act on the
- * Paws session page does, with the same checks. A throw is retried.
- */
 export type SessionMirrorActs = {
-  /** `key` is stable for the message, so a replay sends it once. */
+  /* Why: `key` is stable for the message, so a replay sends it once. */
   message(input: Act & { body: string; key: string }): Promise<SessionMirrorActOutcome>;
   answer(input: Act & { questionId: string; body: string }): Promise<SessionMirrorActOutcome>;
   stop(input: Act): Promise<SessionMirrorActOutcome>;
 };
 
-/** What a connected install adds to its mirror: who may act, and the workspace it serves. */
 export type SessionMirrorInstallHooks = {
   authorize?: (actor: ResolvedIssueActor) => Promise<SessionMirrorPerson | null>;
   workspaceId?: string;
@@ -74,32 +67,19 @@ export type SessionMirrorInstallHooks = {
 
 export type SessionMirrorOptions = {
   db: Db;
-  /** The providers installed at startup. Only those with a `sessionMirror` take part. */
   providers: readonly IssueProviderInstance[];
   acts: SessionMirrorActs;
-  /**
-   * Whether this process delivers session events and applies what comes back. A process that only
-   * serves web requests stores what a mirror sends and leaves the rest to a worker.
-   */
   works?: boolean;
-  /** Maps a person the provider knows to a workspace member. Invited people only by default. */
   authorize?: (actor: ResolvedIssueActor) => Promise<SessionMirrorPerson | null>;
   now?: () => number;
-  /** Names this process's claims. */
   owner?: string;
-  /** How long one call to a mirror may take. */
   deliveryTimeoutMs?: number;
-  /** How often a worker looks for events another process stored and retries that are due. */
   pollMs?: number;
 };
 
-/** The marker between the item and the mirror's dedupe key in the key of an act from a mirror. */
 const MIRROR_ACT_MARKER = ":mirror:";
 
-/**
- * The key of a message a mirror sent in. The session page records the message under it, so the
- * timeline line it adds names the instance and event it came from.
- */
+/* Why: The key of a message a mirror sent in. The session page records the message under it, so the timeline line it adds names the instance and event it came from. */
 function mirrorActKey(input: {
   itemId: string;
   userId: string;
@@ -109,7 +89,6 @@ function mirrorActKey(input: {
   return `${input.itemId}:${input.userId}${MIRROR_ACT_MARKER}${input.instance}:${input.eventId}`;
 }
 
-/** The instance and event a session entry's event id says it came from, among the given ones. */
 function mirrorActOrigin(
   eventId: string,
   instances: readonly string[],
@@ -118,7 +97,6 @@ function mirrorActOrigin(
   const at = eventId.indexOf(MIRROR_ACT_MARKER);
   if (at === -1) return null;
   const rest = eventId.slice(at + MIRROR_ACT_MARKER.length);
-  // The longest name first, so one instance name that starts another can't claim its events.
   for (const instance of [...instances].sort((a, b) => b.length - a.length))
     if (rest.startsWith(`${instance}:`) && rest.length > instance.length + 1)
       return { instance, eventId: rest.slice(instance.length + 1) };
@@ -211,7 +189,7 @@ function retryAt(now: number, attempts: number): number {
   return now + Math.min(RETRY_BASE_MS * 2 ** attempts, RETRY_CAP_MS);
 }
 
-/** Runs `drain` until nothing is left; a wake during a pass makes one more pass. */
+/* Invariant: Runs `drain` until nothing is left; a wake during a pass makes one more pass. */
 function drainer(label: string, drain: () => Promise<void>, stopped: () => boolean) {
   let running: Promise<void> | null = null;
   let again = false;
@@ -238,13 +216,7 @@ function drainer(label: string, drain: () => Promise<void>, stopped: () => boole
   };
 }
 
-/**
- * The session mirror of issue provider plugins. Outward, a worker hands each stored session event
- * to the mirror of the work's source, one session at a time and in order, away from the work: a
- * mirror that fails is retried and then passed over, and the work never waits for it. Inward, it
- * stores the verified events a mirror sends back and applies each as the same act on the Paws
- * session page. The Paws session stays the record, and Paws stores no outside session id.
- */
+/* Invariant: The session mirror of issue provider plugins. Outward, a worker hands each stored session event to the mirror of the work's source, one session at a time and in order, away from the work: a mirror that fails is retried and then passed over, and the work never waits for it. Inward, it stores the verified events a mirror sends back and applies each as the same act on the Paws session page. The Paws session stays the record, and Paws stores no outside session id. */
 export function createSessionMirror(options: SessionMirrorOptions) {
   const now = options.now ?? Date.now;
   const db = options.db;
@@ -253,7 +225,6 @@ export function createSessionMirror(options: SessionMirrorOptions) {
   const timeoutMs = options.deliveryTimeoutMs ?? DEFAULT_DELIVERY_TIMEOUT_MS;
   const instances = new Map<string, IssueProviderInstance>();
   const hooks = new Map<string, SessionMirrorInstallHooks>();
-  // Every plugin and instance this process mirrored, so what a removed one left is settled.
   const knownProviders = new Set<string>();
   const knownInstances = new Set<string>();
   function add(entry: IssueProviderInstance, installHooks: SessionMirrorInstallHooks = {}) {
@@ -276,14 +247,12 @@ export function createSessionMirror(options: SessionMirrorOptions) {
   let timer: ReturnType<typeof setTimeout> | null = null;
   let unsubscribe: (() => void) | null = null;
 
-  /** An install mirrors only the work of its own workspace. */
   async function serves(entry: IssueProviderInstance, itemId: string): Promise<boolean> {
     const workspaceId = hooks.get(entry.instance)?.workspaceId;
     if (workspaceId === undefined) return true;
     return db.run((q) => pawsWorkInWorkspaceSteps(q, itemId, workspaceId));
   }
 
-  /** The installed instance behind a work item's source. */
   async function instanceFor(
     record: Pick<SessionMirrorEventRecord, "provider" | "issueExternalId" | "itemId">,
   ): Promise<IssueProviderInstance | null> {
@@ -292,7 +261,6 @@ export function createSessionMirror(options: SessionMirrorOptions) {
       if (entry.definition.name === record.provider && (await serves(entry, record.itemId)))
         candidates.push(entry);
     if (candidates.length <= 1) return candidates[0] ?? null;
-    // Two installations of one plugin: the one that asked for the work mirrors it.
     const instance = await db.run((q) =>
       issueStartInstanceSteps(q, {
         externalId: record.issueExternalId,
@@ -472,10 +440,6 @@ export function createSessionMirror(options: SessionMirrorOptions) {
     () => stopped,
   );
 
-  /**
-   * Store the verified events a mirror sent back. An event another instance speaks for, a
-   * malformed one and one already stored add nothing. Returns how many were new.
-   */
   async function receive(
     instance: string,
     events: readonly SessionMirrorInboundEvent[],
@@ -520,7 +484,6 @@ export function createSessionMirror(options: SessionMirrorOptions) {
     timer.unref?.();
   }
 
-  /** List this process's mirroring plugins, so session events are stored for their work. */
   const sync = () =>
     db.transaction((q) =>
       syncSessionMirrorProvidersSteps(
@@ -534,7 +497,6 @@ export function createSessionMirror(options: SessionMirrorOptions) {
     outbound.wake().catch((error: unknown) => journalCaught(error, "sessionMirror.deliver", null));
   };
 
-  /** Deliver and apply from now on. A process with no mirror starts this with its first one. */
   function run() {
     if (!started || stopped || !works || instances.size === 0) return;
     if (unsubscribe === null) {
@@ -546,28 +508,20 @@ export function createSessionMirror(options: SessionMirrorOptions) {
   }
 
   return {
-    /** The instance names that mirror sessions. */
     instances: () => [...instances.keys()],
     sync,
-    /**
-     * Mirror sessions through an instance from now on, as when a workspace connects a source.
-     * An instance already registered is replaced.
-     */
     async register(entry: IssueProviderInstance, installHooks: SessionMirrorInstallHooks = {}) {
       if (entry.sessionMirror === undefined) return;
       add(entry, installHooks);
       await db.transaction((q) => addSessionMirrorProviderSteps(q, entry.definition.name, now()));
       run();
     },
-    /** Send an instance nothing more. A call already under way ends by itself. */
     unregister(instance: string) {
       instances.delete(instance);
       hooks.delete(instance);
     },
     receive,
-    /** Deliver every session event that is due. */
     deliver: () => outbound.wake(),
-    /** Apply every stored event from a mirror that is due. */
     apply: () => inbound.wake(),
     async start() {
       stopped = false;

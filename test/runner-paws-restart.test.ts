@@ -5,7 +5,6 @@ import { join } from "node:path";
 
 const CHILD_TIMEOUT_MS = 120_000;
 
-// Startup spies belong to a separate process, away from parallel test files.
 test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.getgid!() === 0)(
   "Paws.stop preserves a real runner mid-implementation, mid-review and mid-answer",
   async () => {

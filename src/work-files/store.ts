@@ -28,7 +28,6 @@ import {
   type WorkFileRefusal,
 } from "./limits";
 
-/** Where the bytes of work item files live: the evidence object store, under its own folder. */
 export type WorkFileStorage = EvidenceStorage & {
   secrets?: ((text: string) => Promise<boolean>) | undefined;
 };
@@ -62,10 +61,7 @@ export type AddWorkFileResult =
 
 export type CheckedWorkFile = { filename: string; mediaType: string; bytes: Uint8Array };
 
-/**
- * Checks a set of files a person attaches to one item, against the item's files already stored.
- * All of them are refused when one is, so a person never ends up with half an upload.
- */
+/* Why: Checks a set of files a person attaches to one item, against the item's files already stored. All of them are refused when one is, so a person never ends up with half an upload. */
 export async function checkWorkFileInputs(
   store: Db,
   itemId: string | null,
@@ -107,10 +103,7 @@ export async function checkWorkFileInputs(
   return { ok: true, files: checked };
 }
 
-/**
- * Stores one file of a work item: its bytes first, then its row, so a row never names missing
- * bytes. A file with the same name and content in the same direction is kept once.
- */
+/* Why: Stores one file of a work item: its bytes first, then its row, so a row never names missing bytes. A file with the same name and content in the same direction is kept once. */
 export async function addWorkItemFile(
   store: Db,
   storage: WorkFileStorage,
@@ -156,8 +149,7 @@ export async function addWorkItemFile(
   try {
     const saved = await store.transaction(function* (q) {
       if (input.direction === "input") {
-        // Serialize with dismissal and other state changes so a late upload cannot attach to a
-        // closed item after its files were removed.
+        // Why: Serialize with dismissal and other state changes so a late upload cannot attach to a closed item after its files were removed.
         const item = yield* getWorkItemSteps(q, input.itemId, true);
         if (item === null || isTerminalWorkItemState(item.state)) return null;
       }
@@ -269,7 +261,6 @@ export async function listWorkItemFiles(
   return store.run((q) => workItemFilesSteps(q, itemId, direction));
 }
 
-/** The file's row and bytes, checked against the size and digest its row recorded. */
 export async function readWorkItemFile(
   store: Db,
   storage: WorkFileStorage,

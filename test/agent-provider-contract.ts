@@ -7,7 +7,6 @@ import { runAgent } from "../src/acp";
 import type { AgentProvider } from "../src/plugins";
 import { isImplementer } from "../src/config";
 
-// The stage supplies an opaque ID. Only the selected installed integration reaches runAgent.
 export async function runAgentProviderContract(
   provider: AgentProvider,
   loadSession: boolean,

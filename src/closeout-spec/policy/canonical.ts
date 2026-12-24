@@ -10,12 +10,6 @@ import {
   type ReviewFirstPolicy,
 } from "../types";
 
-/**
- * Canonical JSON for Closeout draft 0.1 section 6.
- * Object keys are sorted by UTF-16 code unit. Arrays keep their order.
- * Strings use JSON encoding. The only numbers are safe integers, in base 10,
- * with no exponent and no insignificant whitespace.
- */
 export function canonicalJson(value: unknown): string {
   return canonicalize(value);
 }
@@ -28,7 +22,6 @@ export function sha256Text(text: string): string {
   return createHash("sha256").update(text, "utf8").digest("hex");
 }
 
-/** `sha256:` plus the SHA-256 of the UTF-8 canonical policy identity. */
 export function policyCanonicalJson(policy: {
   files: readonly PolicyFile[];
   items: readonly ResolvedRequirement[];
@@ -66,11 +59,6 @@ export function policyCanonicalJson(policy: {
   return canonicalJson(body);
 }
 
-/**
- * `sha256:` plus the SHA-256 of the canonical checks marked `recheck: true`, with the files of
- * each such review's skill; `""` when no check is marked. A commit Closeout accepted stays
- * accepted through a policy change unless this changes.
- */
 export function recheckDigest(policy: {
   files: readonly PolicyFile[];
   items: readonly ResolvedRequirement[];

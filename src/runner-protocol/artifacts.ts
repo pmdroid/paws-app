@@ -1,12 +1,10 @@
 import { z } from "zod";
 
-/** Caps for remote artifacts. Evidence mirrors `EVIDENCE_LIMITS` in `src/evidence`. */
 export const RUNNER_ARTIFACT_LIMITS = {
   file: 10 * 1024 * 1024,
   video: 200 * 1024 * 1024,
   image: 20 * 1024 * 1024,
 } as const;
-/** How many artifacts one runner command may publish. */
 export const RUNNER_ARTIFACT_COUNT_LIMIT = 20;
 const EVIDENCE_TYPES = new Set([
   "video/webm",

@@ -1,5 +1,3 @@
-// A small Jira Cloud REST client: Basic auth with an account email and API token, one site.
-
 export type JiraFetch = (url: string, init: RequestInit) => Promise<Response>;
 
 export type JiraErrorCode =
@@ -20,7 +18,7 @@ export class JiraError extends Error {
     readonly status: number | null = null,
     readonly retryAfterMs: number | null = null,
   ) {
-    // Never attach the request, the response body or the token.
+    // Invariant: Never attach the request, the response body or the token.
     super(message);
     this.name = "JiraError";
   }
@@ -28,11 +26,7 @@ export class JiraError extends Error {
 
 const SITE_HOST = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.atlassian\.net$/;
 
-/**
- * The Jira Cloud host a site setting names: `acme`, `acme.atlassian.net` or
- * `https://acme.atlassian.net/`. Anything that isn't an Atlassian Cloud host is refused, so the
- * token is only ever sent to Atlassian.
- */
+/* Why: The Jira Cloud host a site setting names: `acme`, `acme.atlassian.net` or `https://acme.atlassian.net/`. Anything that isn't an Atlassian Cloud host is refused, so the token is only ever sent to Atlassian. */
 export function jiraSiteHost(site: string): string | null {
   const trimmed = site
     .trim()
@@ -53,7 +47,6 @@ export function text(value: unknown): string | null {
   return typeof value === "string" && value.length > 0 ? value : null;
 }
 
-/** A Jira id or key, as text. Jira sends ids as strings in some places and numbers in others. */
 export function idText(value: unknown): string | null {
   if (typeof value === "string" && value.length > 0) return value;
   if (typeof value === "number" && Number.isSafeInteger(value)) return String(value);
@@ -93,7 +86,6 @@ export type JiraRequest = {
 
 export type JiraClient = {
   host: string;
-  /** The response body, or null for 204 and for a 404 when `missingIsNull` is set. */
   request(path: string, request?: JiraRequest & { missingIsNull?: boolean }): Promise<unknown>;
 };
 

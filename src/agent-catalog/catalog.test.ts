@@ -89,7 +89,6 @@ describe("agent version catalog", () => {
     expect((await row("demo", "1.0.0"))?.reason).toContain("integrity of demo-agent@1.0.0 changed");
     expect((await row("demo", "1.0.0"))?.integrity).toBe(sha(1));
 
-    // Putting the original integrity back does not make it eligible again.
     npm.replaceIntegrity("demo-agent", "1.0.0", sha(1));
     await catalog.refresh();
     expect(await status("demo", "1.0.0")).toBe("refused");
@@ -106,7 +105,6 @@ describe("agent version catalog", () => {
     expect(npm.requests.slice(1)).toEqual([
       { package: "demo-agent", ifNoneMatch: '"demo-agent-1"', status: 304 },
     ]);
-    // The stored document is re-evaluated: the version is now 49 hours old.
     expect(await status("demo", "1.0.0")).toBe("eligible");
   });
 
@@ -194,7 +192,6 @@ describe("agent version catalog", () => {
     npm.publish("demo-agent", "1.0.0", { publishedAt: NOW - 47 * HOUR, integrity: sha(1) });
     await catalog.refresh();
     expect(await status("demo", "1.0.0")).toBe("waiting");
-    // npm pulls the version, but the next read fails, so only the old document is at hand.
     npm.unpublish("demo-agent", "1.0.0");
     const failing = createAgentCatalog({
       store: db,
@@ -258,7 +255,6 @@ describe("agent version catalog", () => {
       dependencies: { "core-cli": "^0.5.0" },
     });
     npm.publish("core-cli", "0.5.0", { publishedAt: old, integrity: sha(2) });
-    // 0.5.1 itself is old, but its platform package was published only 47 hours ago.
     npm.publish("core-cli", "0.5.1", {
       publishedAt: NOW - 49 * HOUR,
       integrity: sha(3),
@@ -271,8 +267,6 @@ describe("agent version catalog", () => {
       nativeVersion: "0.5.0",
     });
 
-    // A day later npm has pulled 0.5.1. The core-cli read fails; the platform read succeeds and
-    // its package is now old enough, so only the cached core-cli document still lists 0.5.1.
     npm.unpublish("core-cli", "0.5.1");
     const flaky = createAgentCatalog({
       store: db,
@@ -315,7 +309,6 @@ describe("agent version catalog", () => {
       nativeVersion: "0.5.1",
     });
 
-    // 0.5.1's tarball is replaced while its platform package cannot be read.
     npm.replaceIntegrity("core-cli", "0.5.1", sha(9));
     const flaky = createAgentCatalog({
       store: db,
@@ -333,7 +326,6 @@ describe("agent version catalog", () => {
     expect((await row("wrap", "1.0.0"))?.status).toBe("ineligible");
     expect((await row("wrap", "1.0.0"))?.reason).toContain("integrity of core-cli@0.5.1 changed");
 
-    // With every read fresh again, the adapter moves to the native version that still passes.
     await createAgentCatalog({
       store: db,
       agents,
@@ -359,7 +351,6 @@ describe("agent version catalog", () => {
     await catalog.refresh();
     expect((await row("wrap", "1.0.0"))?.status).toBe("eligible");
 
-    // The adapter's tarball is replaced while the core-cli read fails.
     npm.replaceIntegrity("wrap-acp", "1.0.0", sha(9));
     const flaky = createAgentCatalog({
       store: db,
@@ -394,7 +385,6 @@ describe("agent version catalog", () => {
       nativeVersion: "0.5.0",
     });
 
-    // npm pulls 0.5.1, but a day later the core-cli read fails and only the cached document is left.
     npm.unpublish("core-cli", "0.5.1");
     const flaky = createAgentCatalog({
       store: db,
@@ -414,7 +404,6 @@ describe("agent version catalog", () => {
       nativeVersion: "0.5.0",
     });
 
-    // A fresh read sees that 0.5.1 is gone, so 0.5.0 stays the native version.
     await createAgentCatalog({
       store: db,
       agents,
@@ -500,7 +489,6 @@ describe("agent version catalog", () => {
       },
       onError: (error) => errors.push(error),
     });
-    // The first agent is saved, but the second could not be read: the day's refresh is not done.
     expect(await catalog.refreshIfDue()).toBe(true);
     expect((await listAgentVersions(db)).map((entry) => entry.agent)).toEqual(["first"]);
     clock += HOUR;

@@ -1,8 +1,6 @@
-/** Keys on the Questions page: j and k move, enter opens the row, a answers the shown question. */
 export function questionShortcut(
   key: string,
   page: {
-    /** Whether the address names a question; then j and k open the next question's address. */
     open: boolean;
     select(key: string): void;
     navigate(href: string): void;

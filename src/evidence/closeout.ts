@@ -113,7 +113,6 @@ export async function publishCloseoutEvidence(
       }
       return true;
     }
-    // Another instance may have stored the file since `previous` was read.
     const replaced = await store.transaction(function* (q) {
       if (yield* insertCloseoutEvidenceObjectSteps(q, row)) return null;
       const current = yield* getCloseoutEvidenceObjectSteps(q, task, path, true);

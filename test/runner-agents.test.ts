@@ -1,10 +1,5 @@
 import { expect, test } from "bun:test";
 
-// The agent installer tests in linux-release-test.py, run against a local fake npm registry with
-// this Bun: an integrity mismatch is refused, install scripts don't run, a second version installs
-// beside the first, `current` waits for sessions on the old one, and every launcher runs a fake task.
-// The update tests apply requests forwarded from Paws: only the version and integrity Paws sent install,
-// and a running session keeps its version until it ends.
 test("the runner installer installs the coding agents from pinned, integrity-checked lockfiles", async () => {
   const child = Bun.spawn(
     [

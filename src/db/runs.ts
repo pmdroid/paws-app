@@ -100,7 +100,6 @@ export function* listRunsForItemsSteps(q: Q, itemIds: readonly string[]): Steps<
   return rows.map((row) => mapRun(q, row));
 }
 
-/** Every run, oldest first. Pass `itemId` to keep one work item. */
 export async function listRuns(store: Db, itemId?: string): Promise<StoredRun[]> {
   return store.run((q) => listRunsSteps(q, itemId));
 }
@@ -341,7 +340,6 @@ export function* latestRunningAnswerSteps(q: Q, runId: string): Steps<AnsweredRu
   return row ? { ...row, options: row.options as string | null, answer: row.answer! } : null;
 }
 
-/** When any of these items' runs last changed, or null when they have none. */
 export function* latestRunUpdateSteps(q: Q, itemIds: readonly string[]) {
   const { run } = q.t;
   const row = yield* q.one(

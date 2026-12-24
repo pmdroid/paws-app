@@ -43,9 +43,7 @@ export type VisualReviewChanges = (input: {
   answeredBy: string;
   note: string;
   marks: readonly VisualReviewMark[];
-  /** The Paws account for the Audit history row. */
   actor: { workspaceId: string; userId: string; name: string };
-  /** The open review the upload was checked against; the decision rechecks it in its transaction. */
   binding?: VisualReviewBinding;
 }) => Promise<"answered" | "forbidden" | "rejected">;
 

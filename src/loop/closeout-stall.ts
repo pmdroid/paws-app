@@ -86,10 +86,12 @@ export async function recoverStalledCloseout(
       ...agentCloseout.map((e) => e.at),
     );
     if (input.now - since < QUIET_WITHOUT_RUNNER_MS) continue;
-    // A failed cancel must not stop the sweep: the job would go dead and strand the other items.
+    /* Invariant: A failed cancel must not stop the sweep: the job would go dead and strand the
+     * other items.
+     */
     try {
       const limit = (await input.retryLimit?.(item)) ?? 1;
-      // Fence the old job before joining it, preventing a competing finalizer recovery.
+      // Invariant: Fence the old job before joining it, preventing a competing finalizer recovery.
       await store.run((q) =>
         cancelOpenJobsSteps(q, { itemId: id, reason: "Closeout stalled", now: input.now }),
       );

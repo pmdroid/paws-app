@@ -12,9 +12,7 @@ import { RUNNER_HEARTBEAT_MS, runnerOnline } from "./runner-presence";
 import { issueVmProviderLabel, issueVmsMarkup, type IssueVmRow } from "./issue-vms";
 import type { VmProviderStatus } from "./vm-provider-catalogue";
 
-/** The runner list refreshes this often while the page is visible. */
 export const RUNNER_POLL_MS = 10_000;
-/** Runner metrics older than two heartbeats are shown as stale. */
 export const RUNNER_STALE_MS = 2 * RUNNER_HEARTBEAT_MS;
 
 type RunnerStatus = "active" | "paused" | "draining" | "revoked";
@@ -22,7 +20,6 @@ export type Runner = {
   id: string;
   name: string;
   ownerUserId: string;
-  /** The owner's display name; older Paws releases do not send it. */
   ownerName?: string | null;
   status: RunnerStatus;
   isolation?: string;
@@ -30,7 +27,6 @@ export type Runner = {
   hasRunWork?: boolean;
   metrics: {
     cpuPercent: number | null;
-    /** Online CPUs; older runners do not report it. */
     cpuCount?: number | null;
     memoryTotalBytes: number | null;
     memoryAvailableBytes: number | null;
@@ -39,7 +35,6 @@ export type Runner = {
     load15: number | null;
     diskTotalBytes: number | null;
     diskFreeBytes: number | null;
-    /** Processes of the runner user outside any run; older runners do not report them. */
     strayProcesses?: StrayProcess[] | null;
     reportedAt: number;
   } | null;
@@ -51,18 +46,14 @@ export type Runner = {
   unhealthy?: string | null;
   slots?: { used: number; total: number };
   priority?: number;
-  /** Desired is chosen in Paws; applied and ceiling are what the runner last reported. */
   concurrency?: { desired: number | null; applied: number; ceiling: number | null } | null;
-  /** Sessions with a live work lease on this runner, oldest first. */
   running?: RunningSession[];
   skills?: RunnerSkill[];
-  /** Runtimes mise installed for tasks on this runner; older Paws releases do not list them. */
   runtimes?: RunnerRuntime[];
-  /** Coding agent versions the runner reports; older Paws releases do not list them. */
   codingAgents?: RunnerCodingAgent[];
   agents?: AgentSignIn[];
   repositories?: { admin: string[] | null; host: string[] | null };
-  /** Queued items held for this runner's slots; older Paws releases do not send it. */
+  /* Invariant: Queued items held for this runner's slots; older Paws releases do not send it. */
 };
 export type RunnerCodingAgent = {
   agent: string;
@@ -92,7 +83,6 @@ export type RunnerSkill = {
   waiting?: number | null;
   reportedAt: number | null;
 };
-/** Per agent: the newest version Paws offers runners, and each version it refused with why. */
 export type AgentCatalogEntry = {
   agent: string;
   offered: string | null;
@@ -106,9 +96,7 @@ export type RunningSession = {
   title: string;
   phase: "working" | "closeout" | "fixing" | "merging";
   startedAt: number;
-  /** The runner can hand it over now; older Paws releases do not say. */
   movable?: boolean;
-  /** Its move off this runner, with the reason it waits or stayed. */
   move?: { status: "moving" | "waiting" | "stayed"; reason: string | null } | null;
 };
 type TestCapacity = { cpus: number; memoryGb: number };
@@ -135,7 +123,6 @@ export type Usage = {
   title?: string | null;
   agent: string | null;
   resolvedModel: string | null;
-  /** The model entry's label, such as "Opus 5.5 · 1M context". */
   modelLabel?: string | null;
   purpose: string;
   outcome: string | null;
@@ -146,7 +133,6 @@ export type Usage = {
   accountPolicyRevision?: string | null;
   accountFallback?: string | null;
 };
-/** What Paws returns when a member asks to add a host. */
 export type HostEnrollment = {
   token: string;
   expiresAt: number;
@@ -157,14 +143,12 @@ export type HostEnrollment = {
   } | null;
 };
 
-/** The member's exe.dev VM as `GET /api/runners/vm` describes it. */
 type StepState = "done" | "running" | "failed" | "pending";
 export type MemberVmDeleteStep = "drain" | "tailnet" | "revoke" | "destroy" | "clear";
 export type MemberVm = {
   id: string;
   vmName: string;
   provider?: "exe-dev" | "boat";
-  /** The pool chosen in Create VM or moved to. Null: `[member_vm] pool` when it was created. */
   pool?: string | null;
   userId?: string;
   ownerName?: string | null;
@@ -185,7 +169,6 @@ export type MemberVm = {
     steps: { step: MemberVmDeleteStep; state: StepState; elapsedMs: number | null }[];
   } | null;
 };
-/** `[member_vm]` in config.toml. A missing field is exe.dev's default. */
 export type MemberVmSize = {
   cpu?: number;
   memoryGb?: number;
@@ -193,9 +176,7 @@ export type MemberVmSize = {
   image?: string;
   pool?: string;
 };
-/** One exe.dev pool from `pool list`, as `GET /api/runners/vm/pools` answers it. */
 export type ExeDevPool = { name: string; region: string | null; status: string | null };
-/** exe.dev's pools: not loaded yet, listed, or exe.dev's reason it could not list them. */
 export type PoolList =
   | { state: "loading" }
   | { state: "listed"; pools: ExeDevPool[] }
@@ -230,10 +211,6 @@ function poolLabel(pool: ExeDevPool): string {
   return [pool.name, pool.region, pool.status].filter(Boolean).join(" · ");
 }
 
-/**
- * Move to pool on a VM's runner page: exe.dev's `pool adopt`. Left out once exe.dev refused the
- * token, with exe.dev's words in its place.
- */
 export function memberVmMoveMarkup(
   vm: MemberVm,
   pools: PoolList,
@@ -390,7 +367,6 @@ const AGENT_LABELS: Record<string, string> = {
   opencode: "OpenCode",
 };
 
-/** Negative when `a` is older than `b`; null when either is not a dotted version. */
 export function compareVersions(a: string, b: string): number | null {
   const parts = (value: string) => /^\D*(\d+(?:\.\d+)*)/.exec(value)?.[1]?.split(".").map(Number);
   const left = parts(a);
@@ -527,7 +503,6 @@ function agentUpdatesMarkup(
     </form></section>`;
 }
 
-/** The header button that opens the coding agent versions dialog, with how many agents are behind. */
 export function codingAgentsButtonMarkup(behind: number): string {
   const label = behind
     ? `Update coding agents <span class="ds-count" aria-label="${behind} behind">${behind}</span>`
@@ -535,7 +510,6 @@ export function codingAgentsButtonMarkup(behind: number): string {
   return `<button class="btn" data-variant="ghost" data-agents-open aria-haspopup="dialog" data-focus="agents-open">${label}</button>`;
 }
 
-/** The agent versions Paws offers and the ones each runner runs: published on npm at least 48 hours ago, integrity unchanged. */
 export function agentCatalogMarkup(
   entries: readonly AgentCatalogEntry[],
   runners: readonly Runner[],
@@ -575,7 +549,6 @@ export function agentCatalogMarkup(
   return `<dialog id="agents-dialog" aria-labelledby="agents-heading"><div class="dialog-body"><div class="between"><h2 id="agents-heading">Coding agent versions</h2><button class="btn" data-agents-close data-focus="agents-close">Close</button></div>${update.notice ?? ""}<p class="muted">Paws offers a version once it has been on npm for 2 days, is not deprecated or a prerelease, and its integrity has not changed.</p>${behind}${all ? `<div class="settings-actions">${all}</div>` : ""}${sections}${update.settings ?? ""}</div></dialog>`;
 }
 
-/** The newest eligible version of `agent` when the runner runs an older one and has not asked for it. */
 export function codingAgentUpdate(
   entry: RunnerCodingAgent,
   catalog: readonly AgentCatalogEntry[],
@@ -592,7 +565,6 @@ export function listedRunners(runners: readonly Runner[]): Runner[] {
   return runners.filter((runner) => runner.status !== "revoked");
 }
 
-/** How many agents across these runners are behind the newest eligible version. */
 export function codingAgentsBehind(
   runners: readonly Runner[],
   catalog: readonly AgentCatalogEntry[],
@@ -603,7 +575,6 @@ export function codingAgentsBehind(
     .filter((entry) => codingAgentUpdate(entry, catalog) !== null).length;
 }
 
-/** Each runner's copy of one coding agent: its version, the newest eligible one, and an update in flight. */
 function codingAgentRows(
   agents: readonly (RunnerCodingAgent & { name: string })[],
   view: { catalog: readonly AgentCatalogEntry[] },
@@ -654,7 +625,6 @@ type RunnerListView = {
   minimumRunnerVersion?: string | null;
   memberVms?: ReadonlyMap<string, MemberVm>;
   issueVms?: readonly IssueVmRow[] | null;
-  /** Monthly prices by runner; left out for people who may not see them. */
   prices?: ReadonlyMap<string, number | null> | null;
   selected?: string | null;
 };
@@ -670,7 +640,6 @@ export type VmHost = {
   addedBy: string | null;
 };
 
-/** One row of the list: a runner, a VM host, or a VM host that is also a listed runner. */
 type RunnerLine = {
   id: string;
   name: string;
@@ -702,7 +671,6 @@ function runnerAgentNames(runner: Runner): string {
   return agents.map((entry) => AGENT_LABELS[entry.agent] ?? entry.agent).join(", ");
 }
 
-/** Agents this runner can't use now, with why. */
 function runnerAgentNotes(runner: Runner): RowTag[] {
   if (runner.status === "revoked") return [];
   const accounts = routeHref({ view: "settings", page: "agent-accounts" });
@@ -835,7 +803,6 @@ function priceLabel(monthlyUsd: number): string {
   return `$${Number.isInteger(monthlyUsd) ? monthlyUsd : monthlyUsd.toFixed(2)}/mo`;
 }
 
-/** A runner's monthly price and where an admin changes it. */
 function priceMarkup(price: number | null): string {
   return `<span>${price === null ? "Not set" : esc(priceLabel(price))}</span><a class="muted" href="${esc(routeHref({ view: "costs" }))}">Set in Costs › Settings</a>`;
 }
@@ -881,7 +848,6 @@ export function vmHostRowMarkup(
   return lineMarkup(hostLine(host, runner, view), view);
 }
 
-/** Runners online, slots in use and the monthly price, from the loaded list alone. */
 export function runnerTallyMarkup(
   runners: readonly Runner[],
   hosts: readonly VmHost[],
@@ -910,7 +876,6 @@ function columnHead(prices: boolean): string {
   return `<div class="ds-row ds-column-head" role="row"><span role="columnheader"><span class="sr-only">Status</span></span><span role="columnheader">Runner</span><span role="columnheader">Capacity</span><span class="runner-current" role="columnheader">Current issue</span><span class="runner-seen" role="columnheader">Seen</span><span class="runner-version" role="columnheader">Version</span>${prices ? '<span class="runner-price" role="columnheader">Price</span>' : ""}</div>`;
 }
 
-/** A group of the list: its name, how many it holds, the column names and its rows. */
 function groupMarkup(
   key: string,
   name: string,
@@ -962,7 +927,6 @@ export function vmHostsMarkup(
   );
 }
 
-/** Other members' runners, for admins, by owner. */
 export function membersRunnersMarkup(runners: readonly Runner[], view: RunnerListView): string {
   if (!runners.length) return "";
   const owner = (runner: Runner) => runner.ownerName ?? runner.ownerUserId;
@@ -999,7 +963,6 @@ function hostFacts(metrics: Runner["metrics"], os: string): string[] {
   ].filter(Boolean);
 }
 
-/** The selected row's side panel: its state, capacity, price, host, agents, issues and controls. */
 function lineRailMarkup(
   line: RunnerLine,
   view: RunnerListView & { manages: boolean; pauses: boolean; busy: boolean },
@@ -1182,7 +1145,6 @@ function elapsedLabel(ms: number): string {
   return `${Math.floor(minutes / 60)}h${minutes % 60 ? ` ${minutes % 60}m` : ""}`;
 }
 
-/** How a session's move stands, and Move to another runner for admins. */
 function sessionMoveMarkup(
   session: RunningSession,
   move: { runnerId: string; busy: boolean } | undefined,
@@ -1202,10 +1164,6 @@ function sessionMoveMarkup(
   return note || button ? `<div class="slot-move">${note}${button}</div>` : "";
 }
 
-/**
- * One row per busy slot with the session it holds, then one row for the free slots. With
- * `move`, a running session's row offers Move to another runner.
- */
 export function runnerRunningMarkup(
   sessions: readonly RunningSession[],
   now: number,
@@ -1244,7 +1202,6 @@ export function runnerSlotsLabel(
   return `${running} running · ${waiting} waiting for a free runner · ${slots.total} ${slots.total === 1 ? "slot" : "slots"}`;
 }
 
-/** A draining runner nothing runs on any more, not even a check or helper: safe to remove. */
 export function runnerDrained(
   runner: Pick<Runner, "status" | "running" | "slots" | "idle">,
 ): boolean {
@@ -1260,10 +1217,6 @@ function sessionCount(count: number): string {
   return `${count} ${count === 1 ? "session" : "sessions"}`;
 }
 
-/**
- * How a draining runner's work is moving off it: Drained once nothing runs there, otherwise
- * how many sessions move and wait, with Move running work for admins.
- */
 export function runnerDrainMarkup(
   runner: Pick<Runner, "id" | "status" | "running" | "slots" | "idle">,
   state: { manages: boolean; busy: boolean },
@@ -1298,7 +1251,6 @@ export function runnerDrainMarkup(
   return `<div class="runner-drain"><div class="runner-drain-state" role="status">${notes}</div>${button}</div>`;
 }
 
-/** Processes that outlived their run, busiest first, so someone can stop them. */
 export function runnerStrayMarkup(strays: readonly StrayProcess[]): string {
   const rows = strays
     .map((stray) => {
@@ -1310,7 +1262,6 @@ export function runnerStrayMarkup(strays: readonly StrayProcess[]): string {
   return `<p class="muted">Still running as the runner user after their work ended.</p><ul class="slot-list" role="list" aria-label="Stray processes">${rows}</ul>`;
 }
 
-/** Drain and Revoke access, for admins. */
 export function runnerActionsMarkup(
   runner: { id: string; status: RunnerStatus },
   state: { manages: boolean; busy: boolean },
@@ -1331,7 +1282,6 @@ function copyMarkup(runnerId: string): string {
   return `<button class="btn" data-variant="ghost" data-runner-copy="${id}" data-focus="copy:${id}" title="${id}" aria-label="Copy runner ID ${id}">Copy ID</button>`;
 }
 
-/** Everything a person may do to a runner: pause, drain, copy its ID and revoke it. */
 function controlsMarkup(
   runner: Pick<Runner, "id" | "status" | "hasRunWork">,
   state: { manages: boolean; pauses: boolean; busy: boolean },
@@ -1356,7 +1306,6 @@ function pauseMarkup(
   return `<button class="btn" data-runner-status="${next}" data-runner="${id}" data-focus="status:${id}:toggle"${state.busy ? " disabled" : ""}>${label}</button>`;
 }
 
-/** The concurrency field for admins, or the values for everyone else. */
 export function runnerConcurrencyMarkup(
   runner: Runner,
   state: { manages: boolean; busy: boolean; draft?: string },
@@ -1460,7 +1409,6 @@ export function runnerRepositoriesMarkup(
   return `${shown}<form data-runner-repositories="${id}"><label class="runner-consent"><input type="checkbox" name="all" data-focus="repositories:${id}:all"${chosen === null ? " checked" : ""}${disabled}><span>All repositories</span></label>${boxes}<div class="row"><button class="btn" type="submit" data-focus="repositories:${id}:save"${disabled}>Save</button></div></form>`;
 }
 
-/** "5 s ago", "3 min ago", "2 h ago", or the date for older values. */
 export function updatedLabel(at: number, now: number): string {
   const seconds = Math.floor(Math.max(0, now - at) / 1000);
   if (seconds < 60) return `${seconds} s ago`;
@@ -1483,7 +1431,6 @@ function gaugeMarkup(gauge: Gauge): string {
   return `<div class="runner-gauge" data-gauge="${esc(gauge.label.toLowerCase())}" data-level="${level}"><dt>${esc(gauge.label)}</dt><dd>${value}</dd><dd class="gauge-bar">${bar}</dd>${gauge.detail ? `<dd class="muted">${esc(gauge.detail)}</dd>` : ""}</div>`;
 }
 
-/** CPU, memory, disk and load from the latest heartbeat only, as bars that turn orange when high. */
 export function runnerMetricsMarkup(metrics: Runner["metrics"], now: number): string {
   if (!metrics)
     return '<section class="runner-host" aria-label="Runner metrics"><p class="muted">This runner has not reported runner metrics yet.</p></section>';
@@ -1960,7 +1907,6 @@ export function createRunners() {
       });
     return data as T;
   }
-  /** A quiet load refreshes in the background without disabling controls. */
   async function load(quiet = false) {
     const current = ++generation;
     const target = selected;
@@ -2065,7 +2011,6 @@ export function createRunners() {
           : null;
       if (current !== generation) return;
       packageListing = packages;
-      // A failed refresh keeps the last state.
       const vm: MemberVmState = await api<MemberVmState>("/api/runners/vm").catch(
         (caughtError2) => {
           journalCaught(caughtError2, "runners.load.api", null);
@@ -2074,7 +2019,6 @@ export function createRunners() {
       );
       if (current !== generation) return;
       memberVm = vm;
-      // Read the pools once for existing exe.dev VMs.
       if (
         vm.available &&
         pools.state === "loading" &&
@@ -2185,7 +2129,7 @@ export function createRunners() {
     const owns = session !== null && policies.get(runner.id)?.ownerUserId === session.userId;
     return runner.status !== "revoked" && (manages() || owns);
   }
-  /** Too narrow for the side panel, so a row opens the runner's page. */
+  /* Why: Too narrow for the side panel, so a row opens the runner's page. */
   function narrow(): boolean {
     return window.matchMedia?.("(max-width: 1023px)").matches ?? false;
   }
@@ -2472,11 +2416,9 @@ export function createRunners() {
         const pool = form.querySelector<HTMLSelectElement>("select")!.value;
         void change(async () => {
           try {
-            // exe.dev's /exec answers within 30 s, so wait a little longer than that.
             memberVm = await api<MemberVmState>("/api/runners/vm/pool", { id, pool }, 40_000);
             feedback = `exe.dev moved the VM to pool ${pool}.`;
           } catch (caught) {
-            // exe.dev refused the token: leave the action out and say why in exe.dev's words.
             if (!(caught instanceof Error && "status" in caught && caught.status === 403))
               throw caught;
             journalCaught(caught, "runners.move.api", null);
@@ -2592,7 +2534,7 @@ export function createRunners() {
     root!.querySelector("#runner-enrollment")?.addEventListener("submit", (event) => {
       event.preventDefault();
       void change(async () => {
-        // A refused request must not leave the previous command on screen.
+        // Invariant: A refused request must not leave the previous command on screen.
         enrollment = null;
         enrollment = await api<HostEnrollment>("/api/runners/enrollments", {
           name: hostName.trim(),
@@ -2622,7 +2564,6 @@ export function createRunners() {
     for (const button of root!.querySelectorAll<HTMLElement>("[data-runner-copy]"))
       button.addEventListener("click", () => {
         const value = button.dataset.runnerCopy!;
-        // The clipboard API is missing outside secure contexts, so failures say the ID instead.
         void Promise.resolve()
           .then(() => navigator.clipboard.writeText(value))
           .then(

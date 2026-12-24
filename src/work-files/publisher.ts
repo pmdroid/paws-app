@@ -4,20 +4,14 @@ import { addWorkItemFile, type WorkFileStorage } from "./store";
 
 export const WORK_FILES_API_PATH = "/api/work/files";
 
-/** The path a work item file downloads from. */
 export function workFilePath(id: string): string {
   return `${WORK_FILES_API_PATH}/${encodeURIComponent(id)}`;
 }
 
-/**
- * Keeps what the agent publishes for work with no issue as an output file of the item, which the
- * work item page offers for download. Nothing goes to Linear.
- */
 export function createWorkFileArtifactPublisher(options: {
   store: Db;
   storage: WorkFileStorage;
   itemId: string;
-  /** Where the dashboard is served, for the link the agent is told. Null gives a path. */
   origin: string | null;
   now?: () => number;
 }): PublishArtifactHook {

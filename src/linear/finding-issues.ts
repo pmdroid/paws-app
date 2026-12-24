@@ -3,11 +3,10 @@ import type { LinearClient } from "./graphql";
 import { isRecord, readNumber, readString } from "./read";
 import { stableUuid } from "./sub-issues";
 
-/**
- * File one issue from a review finding next to `relatedIssueId`: in its team and project, in
+/* Why: File one issue from a review finding next to `relatedIssueId`: in its team and project, in
  * the team's Triage state (Backlog without Triage), with the `review finding` label and a
- * `related` relation. Nothing is delegated. `key` names the finding; the issue and relation
- * ids derive from it, so a retried call finds what an earlier attempt filed.
+ * `related` relation. Nothing is delegated. `key` names the finding; the issue and relation ids
+ * derive from it, so a retried call finds what an earlier attempt filed.
  */
 export type FindingIssueRequest = {
   key: string;
@@ -18,14 +17,12 @@ export type FindingIssueRequest = {
 
 export type FiledFindingIssue = { id: string; identifier: string; url: string | null };
 
-/** A team's workflow state, as Linear lists it. */
 export type FindingIssueTeamState = { id: string; type: string; position: number };
 
 export const REVIEW_FINDING_LABEL = "review finding";
 
 export const findingIssueId = (key: string) => stableUuid(`paws:finding-issue:${key}`);
 
-/** The team's Triage state, else its first Backlog state. Null when it has neither. */
 export function findingIssueState(states: readonly FindingIssueTeamState[]): string | null {
   const ranked = (type: string) =>
     states
@@ -158,7 +155,6 @@ export function createLinearFindingIssueMethods(client: LinearClient) {
       }
       return { id, identifier, url: readString(issue, "url") };
 
-      /** The team's or the workspace's `review finding` label, created in the team when missing. */
       async function findingLabel(labelTeam: string): Promise<string> {
         const found = nodes(
           dig(await client.query(LABELS, { name: REVIEW_FINDING_LABEL }, options), "issueLabels"),

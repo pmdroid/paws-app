@@ -9,13 +9,6 @@ const DPKG_OPTIONS = "-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--fo
 const MERGE_CONFIG =
   'import json,sys; p="/etc/paws-runner/config.json"; c=json.load(open(p)); c.update(json.loads(sys.argv[1])); open(p,"w").write(json.dumps(c,indent=2)+"\\n")';
 
-/**
- * The one command a member runs on a fresh Linux host: install the runner, write its config for
- * this Paws, stage the token in a root-owned mode 0600 file, enroll and start the daemon. The
- * token reaches the file through the shell's printf builtin, never through a process's argv.
- * Docker for agent jobs is granted or denied explicitly, so the installer never needs a terminal
- * to ask.
- */
 export function hostEnrollmentCommand(
   enrollment: { token: string; name: string; config: object },
   docker: boolean,

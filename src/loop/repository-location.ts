@@ -3,7 +3,6 @@ import { getWorkItem, getWorkItemRepository, listWorkItems, type Db } from "../d
 import { githubHttpsUrl } from "../github";
 import { itemPathId } from "./sources";
 
-/** Resolve reader paths from Paws's own layout and stored repository bindings. */
 export async function repositoryAtPath(store: Db, home: string, path: string) {
   const name = relative(join(home, "worktrees"), path);
   if (name && !name.includes("/") && name !== "." && name !== "..") {

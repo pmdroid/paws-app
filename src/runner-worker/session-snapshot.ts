@@ -15,21 +15,17 @@ import { once } from "node:events";
 import { finished } from "node:stream/promises";
 import { createGzip } from "node:zlib";
 
-/** The bundle and its description in a run's output directory, for the runner runtime. */
 export const SESSION_BUNDLE_FILE = "session.ndjson.gz";
 export const SESSION_METADATA_FILE = "session.json";
 
-/** A file or folder name the restore accepts. */
 const BUNDLE_NAME = /^[A-Za-z0-9._-]{1,255}$/;
-/** A multiple of 3, so each piece but the last encodes to base64 without padding. */
+// Why: A multiple of 3, so each piece but the last encodes to base64 without padding.
 const READ_BYTES = 196_608;
 
 export class SessionTooLargeError extends Error {}
 
 export type SessionBundle = {
-  /** Relative to the agent home, as written in the bundle. */
   files: string[];
-  /** Files next to the session that the allowlist refused. */
   refused: number;
   sizeBytes: number;
   sha256: string;
@@ -47,7 +43,6 @@ function missing(error: unknown): boolean {
   return code === "ENOENT" || code === "ENOTDIR";
 }
 
-/** A regular file with one link, or null for anything the allowlist refuses. */
 function regular(directory: number, name: string): { fd: number; info: Stats } | null {
   let fd: number;
   try {
@@ -64,17 +59,14 @@ function regular(directory: number, name: string): { fd: number; info: Stats } |
 
 type SessionFile = { fd: number; info: Stats };
 
-/**
- * A gzipped NDJSON bundle written to `output` as entries are added. Each line is
- * `{path, mode, data}` with `data` in base64; files are read in pieces, never whole.
- */
 function bundleWriter(output: number, maxBytes: number, redact?: (text: string) => string) {
   const gzip = createGzip();
   const digest = createHash("sha256");
   let size = 0;
   let tooLarge = false;
-  // Gzip emits data outside any await, so a write failure ends the stream with that error
-  // and the next push, drain or finish rejects with it instead of escaping the worker.
+  /* Why: Gzip emits data outside any await, so a write failure ends the stream with that error
+   * and the next push, drain or finish rejects with it instead of escaping the worker.
+   */
   let failure: Error | undefined;
   gzip.on("error", (error: Error) => {
     failure ??= error;

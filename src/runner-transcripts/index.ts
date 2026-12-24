@@ -23,7 +23,6 @@ export {
 export { encryptRunnerTranscripts } from "./encrypt";
 export { createRunnerTranscriptsHttp } from "./http";
 
-// Transcripts are the `transcript` kind of run file; these name its key and objects.
 export type RunnerTranscriptObjects = RunFileObjects;
 export const RUNNER_TRANSCRIPT_KEY_FILE = RUN_FILE_KINDS.transcript.keyFile;
 export const loadRunnerTranscriptKey = (path: string) => loadRunFileKey("transcript", path);

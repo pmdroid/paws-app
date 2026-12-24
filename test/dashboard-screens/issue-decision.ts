@@ -1,4 +1,3 @@
-// The issue page's decisions, questions and failures, one screen per mock scenario.
 import type { Page } from "@playwright/test";
 import type {
   StatusLinkAsk,
@@ -12,7 +11,6 @@ const ITEM = "ENG-103";
 const ASKED_AT = "2026-10-09T22:01:00.000Z";
 const HEAD = "7f65200aa1b2c3d4e5f60718293a4b5c6d7e8f90";
 
-/** The fixture with `questions` as the only open questions, all on ENG-103. */
 function withQuestions(questions: (Partial<StatusQuestion> & { id: string; title: string })[]) {
   const full = fullStatusFixture();
   full.questions = questions.map((patch) => ({
@@ -33,7 +31,6 @@ function withQuestions(questions: (Partial<StatusQuestion> & { id: string; title
   return full;
 }
 
-/** One open link ask on ENG-103, the decision the page shows in its decision block. */
 function withAsk(id: string, linkAsk: StatusLinkAsk): FullStatus {
   return withQuestions([{ id, title: linkAsk.title, answerable: false, linkAsk }]);
 }
@@ -49,7 +46,6 @@ function spendAsk(id: string, spend: StatusSpendAsk): FullStatus {
   });
 }
 
-/** A blocked Closeout verdict on ENG-103, as when a failed check waits for a decision. */
 function blocked(full: FullStatus): FullStatus {
   const verdict = full.verdicts[0]!;
   full.verdicts.push({
@@ -188,7 +184,6 @@ const SCENARIOS: Record<string, { full: FullStatus; ready: string }> = {
   },
 };
 
-/** Switches to Detailed the way a person does. */
 async function detailed(page: Page): Promise<void> {
   await showIssueView(page, "detailed");
 }
@@ -211,7 +206,6 @@ export default Object.entries(SCENARIOS).flatMap(([scenario, { full, ready }]) =
   ];
 }) satisfies Screen[];
 
-// DEBUG: prints the questions form's computed layout and the rules that match it.
 const DEBUG_SELECTORS = [
   "#questions fieldset",
   "#questions fieldset label",

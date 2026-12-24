@@ -241,12 +241,6 @@ export function* itemAgentTurnsSteps(q: Q, itemId: string): Steps<number> {
   return row?.turns ?? 0;
 }
 
-/**
- * Every agent usage record of the given items, oldest first, for the issue page's time and cost
- * read model. `estimateMicros` prices a record that reported tokens but no cost at the
- * workspace's model price, as the costs page does; `turn` marks an agent turn as
- * `itemAgentTurnsSteps` counts them.
- */
 export type ItemAgentUsageRow = {
   id: string;
   itemId: string;
@@ -361,7 +355,9 @@ export function* aggregateAgentCostsSteps(q: Q, query: CostQuery) {
   const paid = inArray(u.billing, ["extra_usage", "pay_per_use"]);
   const micros = sql`round(sum(${amount}))`;
   const paidMicros = sql`coalesce(round(sum(${amount}) filter (where ${paid})), 0)`;
-  // Round cumulative amounts so the split reconciles to the total and paid stays the same in both modes.
+  /* Why: Round cumulative amounts so the split reconciles to the total and paid stays the same in
+   * both modes.
+   */
   const knownMicros = sql`coalesce(round(sum(${amount}) filter (where ${or(paid, eq(u.billing, "included"))})), 0)`;
   const currency = sql<string | null>`case when ${canEstimate} then 'USD' else ${u.currency} end`;
   const grouping = costGrouping(

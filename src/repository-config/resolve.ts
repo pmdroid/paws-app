@@ -40,7 +40,6 @@ export function resolveRepositorySettings(file: RepositoryConfig | undefined) {
   };
 }
 
-/** The repository's `merge` section from `.agents/paws.yaml`, with defaults for omitted keys. */
 export function resolveRepositoryMergeSettings(file: RepositoryConfig | undefined) {
   const merge = file?.error === undefined ? file?.merge : undefined;
   return {
@@ -55,15 +54,9 @@ export function resolveRepositoryMergeSettings(file: RepositoryConfig | undefine
   };
 }
 
-/**
- * How long Paws collects pull request comments and changes-requested reviews before it hands them
- * to the agent together: `quietSeconds` after the latest one, and never longer than
- * `maxWaitSeconds` after the first.
- */
 export type CommentWait = { quietSeconds: number; maxWaitSeconds: number };
 export const DEFAULT_COMMENT_WAIT: CommentWait = { quietSeconds: 60, maxWaitSeconds: 300 };
 
-/** The repository's comment wait, with the longest wait never below the quiet time. */
 function commentWait(quiet: number | undefined, max: number | undefined): CommentWait {
   const quietSeconds = quiet ?? DEFAULT_COMMENT_WAIT.quietSeconds;
   return {
@@ -79,7 +72,6 @@ export const DEFAULT_SPLIT_SETTINGS: SplitSettings = {
   approvalsBeforeAuto: 2,
 };
 
-/** The repository's `splits` section from `.agents/paws.yaml`, with defaults for omitted keys. */
 export function resolveRepositorySplitSettings(file: RepositoryConfig | undefined): SplitSettings {
   const splits = file?.error === undefined ? file?.splits : undefined;
   return {

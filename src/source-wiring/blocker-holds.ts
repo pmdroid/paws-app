@@ -6,14 +6,11 @@ import type { IssueProvider } from "../plugins";
 import { refreshWorkBlockers } from "../work-start";
 
 export const BLOCKER_HOLD_CHECK_MS = 2 * 60_000;
-/** The most waiting items whose blockers one check reads again, for each install. */
 const MAX_RECHECKS = 25;
 
-/** Whether a blocker labelled for a runner release or a deploy still holds its dependents. */
 export function createBlockerHolds(options: {
   store: Db;
   provider: (instance: string) => IssueProvider | undefined;
-  /** The installs in use. */
   instances?: () => readonly string[];
   releases?: RunnerReleases;
   deployed?: RunningDeploy;
@@ -39,13 +36,12 @@ export function createBlockerHolds(options: {
     });
   }
 
-  /** Reads the labels of a blocker that closed, so a late one still holds its dependents. */
+  /* Why: Reads the labels of a blocker that closed, so a late one still holds its dependents. */
   async function blockerClosed(blocker: DependencyNode, instance: string) {
     for (const work of await store.run((q) => sourceBlockedWorkSteps(q, blocker)))
       if (work.instance === instance) await reread(work);
   }
 
-  /** Work of sources that don't report a closed blocker, a limited number each time, in turn. */
   async function recheckWaiting() {
     for (const instance of options.instances?.() ?? []) {
       if (!options.provider(instance)?.recheckBlockers) continue;

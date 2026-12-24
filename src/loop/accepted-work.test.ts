@@ -21,7 +21,6 @@ import { tempStore } from "../../test/pglite";
 
 const ACCEPTED = "672c580b";
 
-/** An item Closeout accepted at ACCEPTED, sent back to the agent from the merge queue. */
 async function acceptedItem() {
   const db = (await tempStore()).db;
   const item = await insertQueuedItem(db, { id: "pas-814", sessionKey: "ses", now: 1_000 });
@@ -238,7 +237,6 @@ for (const decision of ["rejected", "blocked"] as const) {
     };
     await finishCloseoutProgress(db, itemId, identity, "accepted", 1_500);
     await finishCloseoutProgress(db, itemId, { ...identity, base: "newer" }, decision, 1_600);
-    // A database written before rejection retired accepted_head can still carry it.
     await markCloseoutAccepted(db, itemId, ACCEPTED);
     expect(await mergeAcceptedWork(db, itemId, { now: 2_000 })).toBe(false);
     expect(await mergeJobs(db)).toEqual([]);

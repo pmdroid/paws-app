@@ -141,10 +141,7 @@ export async function completeAnswerTask(
   await store.transaction((q) => completeAnswerTaskSteps(q, itemId, response, now, finish));
 }
 
-/**
- * Ends a plan for work with no source with its response on the Paws session. A plan from Linear
- * ends at its proposal instead, which asks before filing anything.
- */
+/* Invariant: Ends a plan for work with no source with its response on the Paws session. A plan from Linear ends at its proposal instead, which asks before filing anything. */
 export function* completePlanResponseTaskSteps(
   q: Q,
   itemId: string,
@@ -162,7 +159,6 @@ export function* completeArtifactTaskSteps(
   now = Date.now(),
   finish: ResultFinish = {},
 ) {
-  // Work with no source has nowhere to upload files: its deliverable is written in the response.
   const item = yield* getWorkItemSteps(q, itemId);
   if (
     !(item && pawsOnlyItem(item)) &&
@@ -173,7 +169,6 @@ export function* completeArtifactTaskSteps(
   yield* completeResultTaskSteps(q, itemId, response, "artifact", now, finish);
 }
 
-/** Work with no source: no Linear issue and no Linear session, only its Paws session. */
 const pawsOnlyItem = (item: { linearIssueId: string | null; sessionKey: string | null }) =>
   item.linearIssueId === null && item.sessionKey === null;
 
@@ -227,7 +222,6 @@ function* completeResultTaskSteps(
       sourceKey: `${mode}-completed:${itemId}`,
       now,
     });
-  // An answer does not finish the issue; a delivered artifact does.
   if (mode === "artifact")
     yield* enqueueIssueStatusSteps(q, (yield* getWorkItemSteps(q, itemId))!, "completed", now);
   if (finish.announce) yield* finish.announce(q);

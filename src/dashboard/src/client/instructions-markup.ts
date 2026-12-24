@@ -1,7 +1,6 @@
 import { esc } from "./format";
 import { settingsStatus } from "./settings-markup";
 
-/** What a list on the Agent instructions page says after a change that applied at once. */
 export function instructionsFeedback(view: {
   busy: string | null;
   error: string | null;
@@ -24,7 +23,6 @@ export function instructionsLoading(
   }</div>`;
 }
 
-/** A checkbox with a command or path under its label, which `settingsChoice` can't set in mono. */
 export function instructionsPick(pick: {
   name: string;
   value: string;

@@ -82,7 +82,6 @@ async function answerPermission(
   const question = await store.run((q) => getQuestionSteps(q, questionId));
   const item = question ? await getWorkItem(store, question.itemId) : null;
   if (question?.status !== "open" || item === null) return { status: "waiting" };
-  // Work with no Linear session is answered on the Paws session page.
   const pawsOnly = pawsOnlySession(item);
   const viewer = { workspaceId: principal.workspaceId, sessionIds };
   if (!(await store.run((q) => workspaceReachesItemSteps(q, item, viewer))))
@@ -94,7 +93,6 @@ async function answerPermission(
   const refused = { status: "refused", subject: `${item.key} ${kind}` } as const;
   if (!workspaceMemberUsable(member) || !answeredBy || !canAnswer({ kind }, { id: answeredBy }))
     return refused;
-  // Work with no issue is decided by the person who started it and the workspace's admins.
   if (
     pawsOnly &&
     item.issue === null &&
@@ -110,16 +108,11 @@ async function answerPermission(
   return { status: "allowed", linearUserId: answeredBy, name: member.name };
 }
 
-/**
- * Whether the item's session lives in Paws alone: it has no Linear issue and no Linear agent
- * session, so its questions are asked and answered on the Paws session page only.
- */
 export const pawsOnlySession = (item: {
   linearIssueId: string | null;
   sessionKey: string | null;
 }): boolean => item.linearIssueId === null && item.sessionKey === null;
 
-/** Who answered, for a member with no Linear account: their Paws account. */
 export const pawsAnswererId = (userId: string): string => `paws:${userId}`;
 
 export async function applyQueuedAnswer(
@@ -163,15 +156,13 @@ export async function applyQueuedAnswer(
     answeredByName: permission.name,
   });
   if (result === "answered") return result;
-  // Still open: this worker could not apply it yet (no live agent during replacement).
   return (await store.run((q) => getQuestionSteps(q, questionId)))?.status === "open"
     ? "retry"
     : "rejected";
 }
 
-/**
- * Job handler for a queued answer. An answer the worker could not apply while the question is
- * still open throws, so the job retries; a refused or superseded one cancels its job, so the
+/* Why: Job handler for a queued answer. An answer the worker could not apply while the question
+ * is still open throws, so the job retries; a refused or superseded one cancels its job, so the
  * same answer sent again is checked afresh. An applied answer's finished job absorbs replays.
  */
 export async function runQueuedAnswer(

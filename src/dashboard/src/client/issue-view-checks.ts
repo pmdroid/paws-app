@@ -35,17 +35,11 @@ import {
 } from "./issue-progress";
 import { ciRunsRail } from "./issue-ci";
 
-/** What the issue page knows beyond the verdict: the head Paws checks now, evidence, decision. */
 export interface IssueChecksContext {
   head: string | null;
   evidence: readonly StatusEvidence[];
   decisionHref: string;
-  /**
-   * `checks` heads the group "Checks" with a pass count. `closeout` follows the agent's own
-   * checks: "Verification" while Closeout runs or fails, "Closeout" and the commit once accepted.
-   */
   group?: "checks" | "closeout";
-  /** Decisions a person made for the shown revision, listed under the group. */
   decisions?: readonly KeptDecision[];
 }
 
@@ -67,7 +61,7 @@ function label(check: StatusCheck) {
   return check.id;
 }
 
-/** "2 of 3 passed", or what failed first: "1 failed, 2 passed". Not run never reads as passed. */
+/* Invariant: "2 of 3 passed", or what failed first: "1 failed, 2 passed". Not run never reads as passed. */
 export function passCount(kinds: readonly CheckProgressKind[]): string {
   if (!kinds.length) return "No checks recorded";
   const count = (kind: CheckProgressKind) => kinds.filter((entry) => entry === kind).length;
@@ -89,10 +83,7 @@ function summary(glyph: string, text: string, end: string): string {
   return `${glyph}<span class="issue-fold-label">${esc(text)}</span><small>${end}</small>`;
 }
 
-/**
- * The shown Closeout attempt's checks as rail folds: each check's state and time, with the open
- * check's latest output inline. Simple keeps only what fails or still runs, without output.
- */
+/* Invariant: The shown Closeout attempt's checks as rail folds: each check's state and time, with the open check's latest output inline. Simple keeps only what fails or still runs, without output. */
 export function issueViewChecks(
   verdict: StatusVerdict,
   view: CloseoutView,
@@ -171,7 +162,6 @@ export function issueViewChecks(
           )
           .join("")}</div>`
       : "";
-  // Simple lists only what fails or still runs: with nothing to list, the group is left out.
   if (!detailed && !rows) return "";
   const closeout = context.group === "closeout";
   const accepted = attempt.decision === "accepted" && !stale;
@@ -183,7 +173,6 @@ export function issueViewChecks(
   return `<section id="issue-closeout" class="issue-checks-group" data-closeout-item="${esc(verdict.itemId)}" aria-labelledby="issue-closeout-heading"><h2 id="issue-closeout-heading">${heading}</h2>${attempts}${rows ? `<div role="list" class="issue-folds">${rows}</div>` : ""}${keptDecisionsList(context.decisions ?? [])}</section>`;
 }
 
-/** The open check's output: its live tail while it runs, else its recorded log. */
 function foldOutput(
   verdict: StatusVerdict,
   attempt: ReturnType<typeof shownAttempt>,
@@ -232,12 +221,10 @@ const AGENT_LABELS: Record<StatusAgentCheck["state"], string> = {
   failed: "Failed",
 };
 
-/** The fold key that keeps an agent check open across refreshes. */
 export function agentCheckKey(check: Pick<StatusAgentCheck, "id" | "attempt">): string {
   return `agent-check:${check.id}:${check.attempt}`;
 }
 
-/** The checks the agent ran in its own turn, as rail folds with their recorded result. */
 export function agentChecksGroup(
   checks: readonly StatusAgentCheck[],
   generatedAt: string,
@@ -273,14 +260,9 @@ export interface RailChecksInput {
   detailed: boolean;
   context: IssueChecksContext;
   steps: readonly ProgressStep[];
-  /** Whether a fold the person can toggle is open, from the page's saved view. */
   open: (key: string, fallback: boolean) => boolean;
 }
 
-/**
- * The issue page rail's checks, in the mock's order: the agent's own checks, Closeout, the
- * merge, the pull request and GitHub CI. Simple shows only checks that fail or still run.
- */
 export function issueRailChecks(input: RailChecksInput): string {
   const { snapshot, item, verdict, detailed } = input;
   const agent = detailed

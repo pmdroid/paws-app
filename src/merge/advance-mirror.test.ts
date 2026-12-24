@@ -16,7 +16,6 @@ async function start(settings: NonNullable<Parameters<typeof mergeHarnessPg>[1]>
   return harness;
 }
 
-/** The mirror carries no linked worktree, so the lane never checked the item out. */
 async function checkouts(h: MergeHarness): Promise<string[]> {
   const listed = await h.git(h.mirror!, "worktree", "list", "--porcelain");
   return listed

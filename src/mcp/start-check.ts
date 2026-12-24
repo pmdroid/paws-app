@@ -1,38 +1,26 @@
 import { auditWorkspaceAccessSteps, type Q, type Steps } from "../db";
 
-/** The one answer when GitHub can't be read, or the read times out. */
 export const GITHUB_UNCONFIRMED = "GitHub could not confirm access to this repository. Try again.";
 
-/**
- * Whether the GitHub App can read `owner/repo` now, read live from GitHub. False when it can't;
- * throws when GitHub can't be read at all.
- */
 export type ReadRepositoryAccess = (repository: string, signal: AbortSignal) => Promise<boolean>;
 
-/** A reader for a Paws with no GitHub App wired: every repository fails closed. */
 export const unconfirmedRepositoryAccess: ReadRepositoryAccess = async () => {
   throw new Error("No GitHub repository reader is configured.");
 };
 
-/** How the start was approved: a person's decision in Paws, or the member's advance approval. */
 export type StartWayIn = "dashboard" | "mcp_advance";
 
 export type StartAuditEntry = {
   workspaceId: string;
-  /** The member who approved the start: the person deciding, or the connection's member. */
   userId: string;
   wayIn: StartWayIn;
   grantId: string;
   itemId: string;
-  /** Null for a start that went ahead; a fixed reason code for a refused one. */
   reason: string | null;
   now: number;
 };
 
-/**
- * One audit record for one start of MCP-added work, or one refused start. It holds ids and a
- * fixed reason code only: never a token, the brief or a refusal message.
- */
+/* Invariant: One audit record for one start of MCP-added work, or one refused start. It holds ids and a fixed reason code only: never a token, the brief or a refusal message. */
 export function* auditStartSteps(q: Q, entry: StartAuditEntry): Steps<void> {
   yield* auditWorkspaceAccessSteps(q, {
     workspaceId: entry.workspaceId,
@@ -59,7 +47,6 @@ export type GitHubCheck =
       message: string;
     };
 
-/** Read now whether the GitHub App can still read the repository. Nothing is written. */
 export async function checkGitHubRead(
   read: ReadRepositoryAccess,
   repository: string,
@@ -81,7 +68,6 @@ export async function checkGitHubRead(
       };
 }
 
-/** A refusal thrown out of a start's transaction, so what it wrote rolls back. */
 export class StartRefused<T> extends Error {
   constructor(
     readonly reason: string,

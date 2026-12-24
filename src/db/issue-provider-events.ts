@@ -19,16 +19,7 @@ import type { IssueClosedOutcome } from "../core";
 import type { Q, Steps } from "./db";
 import type { issueProviderEvent } from "./schema-pg";
 
-/** What core did with a provider event. */
-export type IssueProviderEventOutcome =
-  /** Core acted on it. */
-  | "handled"
-  /** Core refused it: the actor isn't allowed, the provider isn't connected, or similar. */
-  | "refused"
-  /** An event for the same issue that happened later was already handled. */
-  | "stale"
-  /** It kept failing and core stopped trying. */
-  | "failed";
+export type IssueProviderEventOutcome = "handled" | "refused" | "stale" | "failed";
 
 export type IssueProviderEventRecord = {
   dedupeKey: string;
@@ -59,7 +50,6 @@ export type IssueProviderEventInsert = {
   occurredAtMs: number;
 };
 
-/** The de-duplication key of a provider event: one row per instance and event id. */
 export function issueProviderEventKey(instance: string, eventId: string): string {
   return `${instance}:${eventId}`;
 }
@@ -84,11 +74,6 @@ function recordOf(row: typeof issueProviderEvent.$inferSelect): IssueProviderEve
   };
 }
 
-/**
- * Store verified provider events. An event already stored under the same instance and event id is
- * left as it is, except a start that waits for its actor: an event that names one completes it.
- * The result lists the keys this call added or completed.
- */
 export function* commitIssueProviderEventsSteps(
   q: Q,
   events: readonly IssueProviderEventInsert[],
@@ -150,10 +135,7 @@ export function* issueProviderEventSteps(
   return row ? recordOf(row) : null;
 }
 
-/**
- * Claim the next unhandled event. Events of one issue are claimed one at a time, oldest first, so a
- * close never overtakes the start it follows. A start that waits for its actor holds up nothing.
- */
+/* Why: Claim the next unhandled event. Events of one issue are claimed one at a time, oldest first, so a close never overtakes the start it follows. A start that waits for its actor holds up nothing. */
 export function* claimNextIssueProviderEventSteps(
   q: Q,
   claim: { owner: string; now: number; leaseMs: number },
@@ -209,10 +191,7 @@ export function* claimNextIssueProviderEventSteps(
   return row ? recordOf(row) : null;
 }
 
-/**
- * Whether a later event of the same issue already supersedes this one: a later close, or a later
- * event of the same kind. A later edit never makes an earlier start request stale.
- */
+/* Invariant: Whether a later event of the same issue already supersedes this one: a later close, or a later event of the same kind. A later edit never makes an earlier start request stale. */
 export function* newerIssueProviderEventHandledSteps(
   q: Q,
   record: Pick<
@@ -241,7 +220,6 @@ export function* newerIssueProviderEventHandledSteps(
   return row !== undefined;
 }
 
-/** Which of these issues have a close that Paws stored at or after `since`, handled or not. */
 export function* issuesClosedSinceSteps(
   q: Q,
   input: { instance: string; externalIds: readonly string[]; since: number },
@@ -257,7 +235,6 @@ export function* issuesClosedSinceSteps(
           eq(table.instance, input.instance),
           inArray(table.externalId, [...input.externalIds]),
           eq(table.event, "issue_closed"),
-          // A withdrawn issue is still open.
           or(isNull(table.closeOutcome), ne(table.closeOutcome, "withdrawn")),
           gte(table.receivedAt, input.since),
         ),
@@ -266,7 +243,6 @@ export function* issuesClosedSinceSteps(
   return new Set(rows.map((row) => row.externalId));
 }
 
-/** Record what core did with a claimed event. Only the claim's owner can settle it. */
 export function* settleIssueProviderEventSteps(
   q: Q,
   dedupeKey: string,
@@ -295,10 +271,7 @@ export function* settleIssueProviderEventSteps(
   return rows.length > 0;
 }
 
-/**
- * Let go of a claimed start that names no actor until `until`. When an event that names the actor
- * arrived meanwhile, the start can be claimed again at once.
- */
+/* Invariant: Let go of a claimed start that names no actor until `until`. When an event that names the actor arrived meanwhile, the start can be claimed again at once. */
 export function* waitForIssueActorSteps(
   q: Q,
   dedupeKey: string,
@@ -318,10 +291,7 @@ export function* waitForIssueActorSteps(
   );
 }
 
-/**
- * Count a failed attempt. Below `maxAttempts` the claim is released until `nextAttemptAt`; at the
- * limit the event is settled as failed. Returns the outcome, or null when the caller lost the claim.
- */
+/* Invariant: Count a failed attempt. Below `maxAttempts` the claim is released until `nextAttemptAt`; at the limit the event is settled as failed. Returns the outcome, or null when the caller lost the claim. */
 export function* retryIssueProviderEventSteps(
   q: Q,
   dedupeKey: string,
@@ -383,7 +353,7 @@ export function* setIssueProviderCursorSteps(
   );
 }
 
-/** The active member of a workspace with this email address, matched without case. */
+/* Invariant: The active member of a workspace with this email address, matched without case. */
 export function* activeWorkspaceMemberByEmailSteps(
   q: Q,
   email: string,

@@ -7,7 +7,6 @@ import {
   type DraftTarget,
 } from "./draft-store";
 
-/** What a person typed and the last status line, kept across the page's refreshes. */
 const statuses = new Map<string, string>();
 const sending = new Set<string>();
 
@@ -36,7 +35,6 @@ function messageTarget(itemId: string): DraftTarget | null {
   };
 }
 
-/** Notes the item session a painted message box belongs to. */
 export function rememberSessionMessageTarget(
   itemId: string,
   context: { sessionId?: string } = {},
@@ -82,17 +80,12 @@ export function sessionMessageDraft(itemId: string): string {
 export const sessionMessageSending = (itemId: string): boolean => sending.has(itemId);
 export const sessionMessageStatus = (itemId: string): string => statuses.get(itemId) ?? "";
 
-/** The status line, and whether the message is still on its way. */
 export function setSessionMessageStatus(itemId: string, message: string, busy: boolean): void {
   statuses.set(itemId, message);
   if (busy) sending.add(itemId);
   else sending.delete(itemId);
 }
 
-/**
- * The message box under the Session section. A message reaches a running agent, answers an open
- * question or starts the conversation helper, the same as a prompt in the Linear agent session.
- */
 export function sessionMessageForm(
   itemId: string,
   startFresh: boolean,

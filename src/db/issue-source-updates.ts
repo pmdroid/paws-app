@@ -9,10 +9,9 @@ type IssuePullRequestState = "open" | "closed" | "merged";
 
 export const ISSUE_SOURCE_TARGET = "issue_source";
 
-/** A disconnected source gets this many tries before Paws drops an update. */
+/* Invariant: A disconnected source gets this many tries before Paws drops an update. */
 const MAX_ATTEMPTS = 10;
 
-/** What Paws tells the source of a work item's issue. */
 export type IssueSourceUpdate =
   | { kind: "session"; title: string }
   | { kind: "status"; status: IssueProviderStatus }
@@ -29,7 +28,6 @@ export type IssueSourceUpdate =
       from: "plan" | "finding" | "left_for_later";
       repository: string | null;
       drafts: readonly SubIssueDraft[];
-      /** The work item Paws keeps for each draft. */
       itemIds: readonly string[];
     };
 
@@ -40,7 +38,6 @@ export type IssueSourceDelivery = {
   update: IssueSourceUpdate;
 };
 
-/** The issue a source plugin started this work from, or null for other work. */
 export function* sourceIssueOfItemSteps(q: Q, itemId: string) {
   const { workItem } = q.t;
   const item = yield* q.one(
@@ -58,10 +55,6 @@ export function* sourceIssueOfItemSteps(q: Q, itemId: string) {
   return { provider: item.provider, instance: item.instance, externalId: item.externalId };
 }
 
-/**
- * Queues updates for the issue behind an item, in order. Only work a source plugin started has an
- * instance, so nothing is queued for other work.
- */
 function* enqueueSteps(
   q: Q,
   itemId: string,
@@ -81,7 +74,6 @@ function* enqueueSteps(
   );
   if (!item || item.instance === null || item.externalId === null) return;
   const { instance, externalId } = item;
-  // An issue its source closed keeps the status it was given there.
   const closed = updates.some(({ update }) => update.kind === "status")
     ? (yield* issuesClosedSinceSteps(q, {
         instance,
@@ -103,7 +95,6 @@ function* enqueueSteps(
   }
 }
 
-/** Queues follow-up work to be filed as issues beside the one it came from. */
 export function* enqueueFollowUpIssuesSteps(
   q: Q,
   itemId: string,
@@ -115,7 +106,6 @@ export function* enqueueFollowUpIssuesSteps(
   ]);
 }
 
-/** The follow-ups that still wait for a person and have no issue yet. */
 export function* unfiledFollowUpsSteps(q: Q, itemIds: readonly string[]): Steps<string[]> {
   const { workItem } = q.t;
   const rows = yield* q.all(
@@ -133,7 +123,6 @@ export function* unfiledFollowUpsSteps(q: Q, itemIds: readonly string[]): Steps<
   return rows.map((row) => row.id);
 }
 
-/** Ties a waiting follow-up to the issue its source filed for it. False when it already moved on. */
 export function* linkFollowUpIssueSteps(
   q: Q,
   itemId: string,
@@ -141,7 +130,7 @@ export function* linkFollowUpIssueSteps(
   issue: IssueRef,
 ): Steps<boolean> {
   const { workItem } = q.t;
-  // Someone may delegate the new issue before Paws ties it to the work it was filed for.
+  // Invariant: Someone may delegate the new issue before Paws ties it to the work it was filed for.
   const taken = yield* q.one(
     q.orm
       .select({ id: workItem.id })
@@ -185,7 +174,6 @@ type IssueStateChange = {
   version: number;
 };
 
-/** What a state change means for the issue: its work started, was done or was cancelled. */
 export function issueStateUpdates({ title, from, to, version }: IssueStateChange) {
   const status = (value: IssueProviderStatus) => ({
     key: `status:${value}:${version}`,
@@ -195,12 +183,11 @@ export function issueStateUpdates({ title, from, to, version }: IssueStateChange
   if (from === "proposed" && to === "queued")
     return [{ key: "session", update: { kind: "session" as const, title } }, status("started")];
   if (to === "completed" || to === "merged") return [status("done")];
-  // Work cancelled before it started never showed anything on the issue.
+  // Invariant: Work cancelled before it started never showed anything on the issue.
   if (to === "cancelled" && from !== "proposed") return [status("cancelled")];
   return [];
 }
 
-/** Queues what a state change means for the issue. */
 export function* enqueueIssueStateUpdateSteps(
   q: Q,
   change: IssueStateChange & { itemId: string; now: number },
@@ -209,7 +196,6 @@ export function* enqueueIssueStateUpdateSteps(
   if (updates.length > 0) yield* enqueueSteps(q, change.itemId, change.now, updates);
 }
 
-/** Queues the pull request link when it opens, closes or merges. An open one is in review. */
 export function* enqueueIssuePullUpdateSteps(
   q: Q,
   pull: {

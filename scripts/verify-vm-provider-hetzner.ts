@@ -199,7 +199,6 @@ export async function verifyHetzner(
           match = await exact();
           if (!match && i !== 7) await deps.wait();
         }
-        // A timed-out create may still arrive: no match is not evidence of cleanup.
         if (match) {
           await plugin.adapter.delete(name);
           for (let i = 0; i < 12; i++) {
@@ -208,7 +207,7 @@ export async function verifyHetzner(
               for (const ip of knownIps) {
                 if ((await get(`/primary_ips/${ip}`, true)) !== null) ipsGone = false;
               }
-              // The dedicated empty project must again have zero primary IPs.
+              // Invariant: The dedicated empty project must again have zero primary IPs.
               if (
                 ipsGone &&
                 list((await get("/primary_ips?per_page=1"))?.primary_ips).length === 0
@@ -221,7 +220,9 @@ export async function verifyHetzner(
           }
         }
       } catch {
-        // Report sanitized identities below; never print provider response bodies or credentials.
+        /* Security: Report sanitized identities below; never print provider response bodies or
+         * credentials.
+         */
         cleanupVerified = false;
       }
       deps.report(
@@ -237,7 +238,7 @@ if (import.meta.main) {
     const config = options(process.argv.slice(2), process.env);
     if (!config) {
       console.log(
-        `DRY RUN: Hetzner ${SIZE}/${IMAGE}/${LOCATION}; no provider requests. See docs/create-vm.md.`,
+        `DRY RUN: Hetzner ${SIZE}/${IMAGE}/${LOCATION}; no provider requests. Live runs require explicit consent and --firewall-id and --max-monthly-eur.`,
       );
     } else {
       const result = await verifyHetzner(config, {
@@ -252,7 +253,9 @@ if (import.meta.main) {
       }
     }
   } catch {
-    console.error("Hetzner smoke refused. See docs/create-vm.md for required options.");
+    console.error(
+      "Hetzner smoke refused. Check consent, credentials and --firewall-id and --max-monthly-eur.",
+    );
     process.exitCode = 1;
   }
 }

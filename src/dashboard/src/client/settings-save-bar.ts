@@ -28,10 +28,6 @@ const chrome = () => document.querySelector<HTMLElement>("#page-chrome");
 const barForm = (region: HTMLElement | null) =>
   region?.querySelector<HTMLElement>("[data-save-bar]")?.dataset.saveBar ?? null;
 
-/**
- * Shows the save bar for the form with id `<prefix>-settings-form`. The buttons submit and reset that
- * form, and so do ⌘S and Escape. Pass `null` when the page has nothing to save.
- */
 export function paintSaveBar(prefix: string, state: SaveBarState | null): void {
   const region = chrome();
   if (!region) return;
@@ -44,7 +40,6 @@ export function paintSaveBar(prefix: string, state: SaveBarState | null): void {
   renderMarkup(region, saveBarMarkup(prefix, state));
 }
 
-/** Removes a save bar whose form left the page. */
 export function dropStaleSaveBar(): void {
   const region = chrome();
   const id = barForm(region);

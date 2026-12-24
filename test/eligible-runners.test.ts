@@ -492,7 +492,6 @@ test("an owner whose only runner is outdated is not told to add a runner", async
   }
 });
 
-/** Work `me` started in Paws on `repository`: it has no Linear session. */
 async function startWorkWithoutIssue(w: Awaited<ReturnType<typeof workspace>>, repository: string) {
   await seed(w.db, (q) =>
     q.orm.insert(q.t.repositoryCatalog).values({

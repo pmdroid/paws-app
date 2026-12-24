@@ -4,10 +4,6 @@ import { acquireOperationToken } from "./auth/provider";
 import type { GitHubTokenProvider } from "./auth/types";
 import type { GitHubClient } from "./types";
 
-/**
- * `approved` and `none` (the base branch needs no review) are ready to merge. `required` waits for
- * a review, including an approval a branch update dismissed. `unreadable` keeps what was known.
- */
 export type PullReview = "approved" | "none" | "required" | "changes_requested" | "unreadable";
 
 const responseSchema = z.object({

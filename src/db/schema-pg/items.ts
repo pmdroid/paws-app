@@ -40,7 +40,6 @@ export const run = pgTable(
   ],
 );
 
-/** The agent profiles, labels and candidate identity a run uses, readable by any instance. */
 export const runProfile = pgTable("run_profile", {
   runId: text("run_id")
     .primaryKey()
@@ -121,12 +120,6 @@ export const workItemSpecification = pgTable(
   ],
 );
 
-/**
- * One edge in the order of work: the blocked node waits for the blocker. A node is a Paws work
- * item (kind `item`, ref = the work item id) or an outside issue (kind = its source, such as
- * `linear`, ref = the source's issue id). A source can so record an edge to an issue that has no
- * work item yet.
- */
 export const workDependency = pgTable(
   "work_dependency",
   {
@@ -134,9 +127,8 @@ export const workDependency = pgTable(
     blockerRef: text("blocker_ref").notNull(),
     blockedKind: text("blocked_kind").notNull(),
     blockedRef: text("blocked_ref").notNull(),
-    /** What the blocker's label makes its dependent wait for after the merge. */
     hold: text(),
-    /** The runner release that has the merge, or the deployed merge commit. Null until then. */
+    /* Invariant: The runner release that has the merge, or the deployed merge commit. Null until then. */
     holdMet: text("hold_met"),
   },
   (table) => [
@@ -171,10 +163,8 @@ export const itemDependencySnapshot = pgTable(
       .references(() => workspace.id),
     generation: bigint({ mode: "number" }).notNull(),
     scope: jsonb().notNull(),
-    /** Each blocker's state in its source, as `[ref, state]` pairs. */
     blockerStates: jsonb("blocker_states").notNull(),
     externalEvidence: jsonb("external_evidence").default({}).notNull(),
-    /** Each blocker's key in its source, such as `PAS-12`, as `[ref, key]` pairs. */
     blockerKeys: jsonb("blocker_keys").default([]).notNull(),
   },
   () => [check("item_dependency_snapshot_check_1", sql`generation>0`)],
@@ -400,20 +390,15 @@ export const workItem = pgTable(
     delegationId: text("delegation_id").notNull(),
     linearIssueId: text("linear_issue_id"),
     linearIdentifier: text("linear_identifier"),
-    /** The Paws session id: the key of the item's questions and conversation. */
     sessionId: text("session_id")
       .notNull()
       .$defaultFn(() => ulid()),
-    /** The outside issue behind the item, when there is one. */
     issueProvider: text("issue_provider"),
     issueExternalId: text("issue_external_id"),
     issueKey: text("issue_key"),
     issueUrl: text("issue_url"),
-    /** The source install that started the work and gets its updates. Null for all other work. */
     issueInstance: text("issue_instance"),
-    /** The key Paws gave work that has no issue, such as `PAWS-12`. */
     pawsKey: text("paws_key"),
-    /** The parent work item when this item is one of a group's children. */
     parentItemId: text("parent_item_id").references((): AnyPgColumn => workItem.id),
     title: text().notNull(),
     state: text().notNull(),
@@ -441,15 +426,12 @@ export const workItem = pgTable(
     closeoutMs: bigint("closeout_ms", { mode: "number" }).default(0).notNull(),
     waitingMs: bigint("waiting_ms", { mode: "number" }).default(0).notNull(),
     recheckMs: bigint("recheck_ms", { mode: "number" }).default(0).notNull(),
-    /** The project the work belongs to, from its source or set when work starts. */
     projectId: text("project_id"),
     projectName: text("project_name"),
-    /** The team the work's issue belongs to in its source. */
     teamId: text("team_id"),
     teamName: text("team_name"),
-    /** Label names from the work's source or set when work starts. Settings match on these. */
     labels: jsonb().$type<string[]>().default([]).notNull(),
-    /** How a saved proposal is ranked before start. Null means normal and is unrelated to scheduling. */
+    /* Invariant: How a saved proposal is ranked before start. Null means normal and is unrelated to scheduling. */
     proposedPriority: text("proposed_priority"),
     implementMs: bigint("implement_ms", { mode: "number" }).default(0).notNull(),
     fixMs: bigint("fix_ms", { mode: "number" }).default(0).notNull(),
@@ -487,7 +469,6 @@ export const workItem = pgTable(
   ],
 );
 
-/** The last counter value Paws used for each key prefix, so every Paws key is new. */
 export const pawsKeyCounter = pgTable(
   "paws_key_counter",
   {

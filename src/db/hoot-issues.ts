@@ -76,8 +76,9 @@ export function* pruneHootStatesSteps(q: Q, now: number, grantMs: number, pendin
 
 const hootWriteKey = (issueId: string) => `integration.hoot.write:${issueId}`;
 
-/** Reserve the deterministic Linear issue ID before the write. This is also the
- * permanent review-only provenance, so never prune it with connection grants. */
+/* Invariant: Reserve the deterministic Linear issue ID before the write. This is also the
+ * permanent review-only provenance, so never prune it with connection grants.
+ */
 export function reserveHootWrite(store: Db, id: string, digest: string) {
   const key = hootWriteKey(id);
   return store.transaction(function* (q) {
@@ -92,7 +93,6 @@ export function reserveHootWrite(store: Db, id: string, digest: string) {
   });
 }
 
-/** Persist derived review-only IDs before a split can delegate them upstream. */
 export function* markHootSplitSteps(
   q: Q,
   parent: { linearIssueId: string; sessionKey: string | null },
@@ -114,14 +114,12 @@ export function* markHootSplitSteps(
   );
 }
 
-/** The originating Hoot issue and its Paws rows share review-only provenance. */
 export function* hootReviewOnlySteps(
   q: Q,
   item: { id?: string; linearIssueId: string | null; sessionKey: string | null },
 ): Steps<boolean> {
   const { issueSplit, issueSplitPart, linearSession, parentDelegationIssue, parentDelegation } =
     q.t;
-  // Paws work Hoot started carries the mark on the work item itself.
   if (item.id !== undefined && (yield* readSettingSteps(q, hootWriteKey(item.id))) !== null)
     return true;
   const issues = item.linearIssueId === null ? [] : [item.linearIssueId];
@@ -149,7 +147,7 @@ export function* hootReviewOnlySteps(
   while (issues.length > 0) {
     const id = issues.pop()!;
     if (seen.has(id)) continue;
-    if (seen.size >= 32) return true; // An unbounded ancestry must not permit an automatic merge.
+    if (seen.size >= 32) return true; // Invariant: An unbounded ancestry must not permit an automatic merge.
     seen.add(id);
     if ((yield* readSettingSteps(q, hootWriteKey(id))) !== null) return true;
     const split = yield* q.one(
@@ -164,7 +162,6 @@ export function* hootReviewOnlySteps(
   return false;
 }
 
-/** Minimal Hoot projection, scoped to the live issue's verified Linear installation. */
 export async function hootItemState(
   store: Db,
   scope: { organizationId: string; teamId: string; projectId: string; id: string },
@@ -191,11 +188,7 @@ export async function hootItemState(
   });
 }
 
-/**
- * Mark Paws work Hoot started, in the transaction that saves it and before it can start. The
- * mark is the work's permanent review-only provenance, like a Hoot issue's, and it scopes which
- * work items Hoot may read the status of.
- */
+/* Invariant: Mark Paws work Hoot started, in the transaction that saves it and before it can start. The mark is the work's permanent review-only provenance, like a Hoot issue's, and it scopes which work items Hoot may read the status of. */
 export function* markHootWorkSteps(q: Q, itemId: string, now: number): Steps<void> {
   yield* q.exec(
     q.orm
@@ -205,11 +198,6 @@ export function* markHootWorkSteps(q: Q, itemId: string, now: number): Steps<voi
   );
 }
 
-/**
- * The work item Hoot started, for Hoot's status read: only work with Hoot's mark, saved in the
- * one workspace this Hoot setup serves. A workspace named by its Linear organization is the one
- * that organization's Paws connection belongs to.
- */
 export function* hootWorkSteps(
   q: Q,
   itemId: string,

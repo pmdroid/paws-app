@@ -48,7 +48,6 @@ test("answering a blocking question queues question.answered once, and other que
           .set({ linearIdentifier: "EX-1", linearIssueId: ISSUE })
           .where(eq(workItem.id, "item-1")),
       );
-      // A verified, enabled subscription with no project, as the settings page stores it.
       yield* changeWorkspaceWebhooksSteps(q, workspaceId, () => ({
         rows: [
           {
@@ -109,7 +108,6 @@ test("answering a blocking question queues question.answered once, and other que
     expect(rows[1]!.event.id).not.toBe(rows[0]!.event.id);
     expect(JSON.stringify(rows)).not.toContain("Private");
 
-    // A wait that never announced question.opened does not announce an answer either.
     const wait = await db.transaction((q) =>
       askSteps(q, asker, "time-limit", "Keep going?", { now: NOW + 20 }),
     );
@@ -221,7 +219,6 @@ test("a blocked Closeout and spent review rounds use the same waiting event; oth
     });
     expect(opened[1]!.event.data.question_id).toBe(rounds.question.id);
 
-    // Deciding the rounds sends its clear once, and no second opening.
     for (let attempt = 0; attempt < 2; attempt++)
       await db.transaction((q) =>
         answerQuestionSteps(q, rounds.question.id, {

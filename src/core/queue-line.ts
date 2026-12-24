@@ -1,4 +1,3 @@
-/** "Queued, 2nd in line. 4 of 4 runner slots are busy." */
 export function queueLine(entry: {
   position: number;
   busySlots: number;
@@ -28,10 +27,6 @@ const PLACES = [
   "Tenth",
 ];
 
-/**
- * "Second in the acme/platform queue", or "Second in the acme/platform queue for Billing" in a
- * Linear project's lane.
- */
 export function mergeQueueLine(entry: {
   position: number;
   repository: string;

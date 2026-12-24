@@ -4,17 +4,15 @@ import { denied, transcriptPrefix } from "./store";
 
 const BATCH = 100;
 
-/**
- * The `runner-transcripts.encrypt` job: seals every transcript chunk without a key ID in each
- * store that may hold it (the local directory, then S3 when configured). Progress is the key ID
- * on each chunk row, so a restart resumes where it stopped while uploads and reads go on. A chunk
- * no store holds a readable copy of is counted as skipped and left; it was unreadable already.
- * The caller journals the counts.
+/* Why: The `runner-transcripts.encrypt` job: seals every transcript chunk without a key ID in
+ * each store that may hold it (the local directory, then S3 when configured). Progress is the key
+ * ID on each chunk row, so a restart resumes where it stopped while uploads and reads go on. A
+ * chunk no store holds a readable copy of is counted as skipped and left; it was unreadable
+ * already. The caller journals the counts.
  */
 export async function encryptRunnerTranscripts(options: {
   store: Db;
   stores: readonly RunFileObjects[];
-  /** The 32-byte key from `loadRunnerTranscriptKey`. */
   key: Buffer;
   signal?: AbortSignal;
 }) {

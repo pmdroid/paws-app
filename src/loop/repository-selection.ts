@@ -118,7 +118,6 @@ export function chooseRepository(
   return { ask: ranked.slice(0, OFFERED) };
 }
 
-/** The repositories a source plugin's stored issue names in its text and labels. */
 export function storedRepositoryHints(issue: {
   text: string;
   labels: readonly string[];

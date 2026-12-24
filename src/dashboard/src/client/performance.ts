@@ -194,11 +194,10 @@ function sparkline(chart: {
   const range = data.to - data.from;
   const highest = Math.max(...points.map((point) => point.v), warnAt ? warnAt * 1.2 : 0);
   const top = chart.top || highest || 1;
-  // The first bucket starts before the range does.
+  // Invariant: The first bucket starts before the range does.
   const x = (at: number) => (Math.max(0, (at - data.from) / range) * 600).toFixed(1);
   const y = (v: number) => (38 - (v / top) * 36).toFixed(1);
   const dots = points.map((point) => `${x(point.at)},${y(point.v)}`);
-  // A line with one point draws nothing; the same point twice draws a dot.
   const line = (dots.length === 1 ? [...dots, ...dots] : dots).join(" ");
   const marks = points
     .map(
@@ -361,7 +360,6 @@ type RateBudget = { left: number; limit: number | null; at: number };
 const lastGauge = (series: Series | undefined) =>
   series?.points.findLast((point) => point.gauge !== null);
 
-/** The budget with the smallest share left among those reported in the last hour, else the newest. */
 function tightestBudget(
   data: Data,
   service: string,
@@ -392,7 +390,7 @@ function budgetBar(label: string, left: number, limit: number | null): string {
   return settingsUsage({
     label,
     value: `${amount(left)} of ${amount(limit)} left`,
-    // One request of 5,000 would be thinner than a pixel.
+    // Why: One request of 5,000 would be thinner than a pixel.
     used: used > 0 ? Math.max(used, limit * 0.02) : 0,
     limit,
   });
@@ -411,7 +409,7 @@ type View = {
   error: string | null;
   repository?: string | null;
   repositories?: string[];
-  /** Null when Paws has no Linear budget, undefined until it was read. */
+  /* Invariant: Null when Paws has no Linear budget, undefined until it was read. */
   linearBudget?: StatusLinearBudget | null;
   budgetFailed?: boolean;
 };
@@ -518,7 +516,6 @@ function mergeTime(merged: StageItem[], ms: number): string {
   );
 }
 
-/** A table that moves under its row label when the page is too narrow to show every column beside it. */
 const wideTable = (table: Parameters<typeof settingsTable>[0]) =>
   `<div class="settings-perf-wide">${settingsTable(table)}</div>`;
 
@@ -827,7 +824,6 @@ export function createPerformance() {
   const known = new Set<string>();
 
   const paint = () => {
-    // The slot in the header belongs to whichever page is open now.
     if (!root?.isConnected) return;
     paintSettingsActions(rangeTabs({ range, loading: loading && data !== null }));
     renderMarkup(

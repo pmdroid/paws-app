@@ -53,10 +53,8 @@ const HOOK_TOOLS = new Set([
   "run_check",
 ]);
 const READ_ONLY_KINDS = new Set(["read", "search", "think", "switch_mode"]);
-/** Claude names a tool of the `paws` MCP server `mcp__paws__<tool>` in its permission requests. */
 const PAWS_MCP_PREFIX = "mcp__paws__";
 
-/** The Paws host tool `subject` calls, by its bare name or its `paws` MCP server name. */
 function hookTool(subject: PermissionSubject, ctx: GuardContext): string | undefined {
   const name = subject.name?.startsWith(PAWS_MCP_PREFIX)
     ? subject.name.slice(PAWS_MCP_PREFIX.length)
@@ -70,7 +68,6 @@ export function isInside(parent: string, child: string): boolean {
   return target === root || target.startsWith(root.endsWith(sep) ? root : root + sep);
 }
 
-/** A read-only session keeps the guard and also refuses anything that is not a read. */
 export function decideReadOnlyPermission(
   subject: PermissionSubject,
   ctx: GuardContext,

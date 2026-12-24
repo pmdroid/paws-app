@@ -7,30 +7,22 @@ import type {
   IssueWebhookRequest,
 } from "./api";
 
-/**
- * What a provider author supplies to run the contract against their provider with no Paws server:
- * a real issue and actor the provider can read, and deliveries built with synthetic credentials.
- */
+/* Security: What a provider author supplies to run the contract against their provider with no Paws server: a real issue and actor the provider can read, and deliveries built with synthetic credentials. */
 export type IssueProviderContractFixture = {
   provider: IssueProvider;
   instance: string;
   issue: { externalId: string; key: string };
-  /** An id the source has no issue for. */
   missingExternalId: string;
   actor: IssueProviderActor;
-  /** A correctly signed delivery that carries at least one event for `issue`. */
+  /* Invariant: A correctly signed delivery that carries at least one event for `issue`. */
   signedWebhook(): IssueWebhookRequest;
-  /** The same delivery with its body changed after signing. */
   tamperedWebhook(): IssueWebhookRequest;
-  /** A correctly signed delivery outside the provider's time window, when it has one. */
   staleWebhook?(): IssueWebhookRequest;
-  /** Reads the issue's status back from the source after `setStatus`, when the source can. */
   readStatus?(externalId: string): Promise<IssueProviderStatus | null>;
 };
 
 export type IssueProviderContractCheck = { name: string; ok: boolean; detail?: string };
 
-/** Collects a contract's checks. A body that returns text or throws fails its check. */
 export function contractChecks() {
   const checks: IssueProviderContractCheck[] = [];
   async function check(name: string, body: () => Promise<string | null | void>) {
@@ -48,7 +40,7 @@ export function contractChecks() {
   return { checks, check };
 }
 
-/** Method names that would put conversations into the shared contract. None may exist. */
+/* Why: Method names that would put conversations into the shared contract. None may exist. */
 const CONVERSATION_METHODS = [
   "askQuestion",
   "postProgress",
@@ -77,7 +69,7 @@ function eventProblem(event: IssueProviderEvent, instance: string): string | nul
   return null;
 }
 
-/** Core drops what is over these limits, so a provider must stay within them. */
+/* Why: Core drops what is over these limits, so a provider must stay within them. */
 const MAX_LABELS = 100;
 const MAX_NAME = 200;
 
@@ -96,7 +88,6 @@ function labelsProblem(labels: readonly string[] | undefined): string | null {
   return null;
 }
 
-/** What is wrong with a brief's optional fields, or null. Each may be left out. */
 function briefScopeProblem(brief: IssueProviderBrief): string | null {
   for (const field of ["team", "project"] as const) {
     const ref = brief[field];
@@ -113,11 +104,7 @@ function briefScopeProblem(brief: IssueProviderBrief): string | null {
   return labelsProblem(brief.labels);
 }
 
-/**
- * Run the issue provider contract: verification before normalisation, stable event ids across
- * redeliveries and polls, briefs and normalised errors, status, links and the closing keyword.
- * Authorisation, de-duplication and the work lifecycle belong to core and are tested there.
- */
+/* Invariant: Run the issue provider contract: verification before normalisation, stable event ids across redeliveries and polls, briefs and normalised errors, status, links and the closing keyword. Authorisation, de-duplication and the work lifecycle belong to core and are tested there. */
 export async function runIssueProviderContract(
   fixture: IssueProviderContractFixture,
 ): Promise<IssueProviderContractCheck[]> {

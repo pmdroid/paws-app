@@ -50,19 +50,7 @@ import {
   updateWorkSchedule,
 } from "./schedules";
 
-/**
- * `GET /api/work`: whether the signed-in person may start work, and the repositories and modes
- * the New work form offers. `POST /api/work`: save and start one work item from the form, sent as
- * JSON, or as a multipart form with the fields as JSON in `work` and the attached files in `file`.
- * A form with files answers 429 as `POST /api/work/files` does: with `retry-after` in seconds and
- * `{ error: "Too many uploads. Try again later." }` when its files would take the member past 120
- * in an hour, and with `retry-after: 5` and
- * `{ error: "Too many uploads at once. Try again in a few seconds." }` while 4 uploads are being
- * read. Neither saves or starts work.
- * `/api/work/proposals` lists, saves, revises, starts and dismisses saved proposals.
- * `/api/work/templates` lists and saves the caller's brief templates and
- * `/api/work/templates/:id` updates and removes them.
- */
+/* Why: `GET /api/work`: whether the signed-in person may start work, and the repositories and modes the New work form offers. `POST /api/work`: save and start one work item from the form, sent as JSON, or as a multipart form with the fields as JSON in `work` and the attached files in `file`. A form with files answers 429 as `POST /api/work/files` does: with `retry-after` in seconds and `{ error: "Too many uploads. Try again later." }` when its files would take the member past 120 in an hour, and with `retry-after: 5` and `{ error: "Too many uploads at once. Try again in a few seconds." }` while 4 uploads are being read. Neither saves or starts work. `/api/work/proposals` lists, saves, revises, starts and dismisses saved proposals. `/api/work/templates` lists and saves the caller's brief templates and `/api/work/templates/:id` updates and removes them. */
 export const WORK_API_PATH = "/api/work";
 export const WORK_PROPOSALS_PATH = "/api/work/proposals";
 export const WORK_TEMPLATES_PATH = "/api/work/templates";
@@ -72,22 +60,18 @@ const TEMPLATE_NOT_FOUND = "Paws has no such template in this workspace.";
 const MAX_NAME = 200;
 export const WORK_SCHEDULES_PATH = "/api/work/schedules";
 
-/** Whether a path is a lifecycle request for one schedule, or the schedule collection. */
 export function isWorkSchedulesPath(path: string): boolean {
   return path === WORK_SCHEDULES_PATH || path.startsWith(`${WORK_SCHEDULES_PATH}/`);
 }
 
-/** What the New work form needs before it is shown. */
+/* Invariant: What the New work form needs before it is shown. */
 export type WorkFormOptions = {
   canStart: boolean;
-  /** Why the form is not offered, for a person who may not start work. */
   reason: string | null;
-  /** Every repository the workspace connected, as `owner/repo`. */
   repositories: string[];
   modes: readonly TaskMode[];
 };
 
-/** The started item, with the key its session page opens at. */
 export type StartedWork = { itemId: string; key: string; created: boolean };
 
 const MAX_BODY = 64 * 1024;
@@ -98,12 +82,7 @@ type Form = Awaited<ReturnType<Request["formData"]>>;
 
 type Member = { workspaceId: string; userId: string };
 
-/**
- * Where the New work form's files go. `admit` takes an upload slot before the form is read;
- * `check` counts and reads the form's `file` fields before the work is saved; `keep` stores them
- * on the saved item, before it starts. Each answers why not, if not; `retryAfterSeconds` marks a
- * refusal for the upload rate or the slots.
- */
+/* Invariant: Where the New work form's files go. `admit` takes an upload slot before the form is read; `check` counts and reads the form's `file` fields before the work is saved; `keep` stores them on the saved item, before it starts. Each answers why not, if not; `retryAfterSeconds` marks a refusal for the upload rate or the slots. */
 export type WorkFormFiles = {
   admit(
     request: Request,
@@ -128,17 +107,14 @@ export type WorkRequestOptions = {
   principal: WorkspacePrincipal | undefined;
   session?: WorkspaceSession;
   sessionIds?: readonly string[];
-  /** Without it the form takes no files. */
+  /* Invariant: Without it the form takes no files. */
   files?: WorkFormFiles;
   now?: () => number;
 };
 
-/** A form with files: room for 15 MiB of files and the fields beside them. */
 const MAX_FORM = 16 * 1024 * 1024 + MAX_BODY;
-/** Forms with files read at once, and the bytes they may hold in memory together. */
 const readForm = createBodyReader({ slots: 4, maxBufferedBytes: 4 * MAX_FORM });
 
-/** The New work form's route, for a signed-in workspace member. Any other path returns null. */
 export async function handleWorkRequest(
   request: Request,
   options: WorkRequestOptions,
@@ -172,15 +148,11 @@ export async function handleWorkRequest(
   return startedResponse(result);
 }
 
-/** Keeps in-flight uploads unlisted and makes JSON and multipart retries share one key. */
 function immediateKey(clientToken: string): string {
   return `form-files:${clientToken}`;
 }
 
-/**
- * Internal key prefixes that are never a legacy raw client token. A raw fallback must not start
- * a saved proposal, an MCP item or another keyed start whose key the caller happens to name.
- */
+/* Invariant: Internal key prefixes that are never a legacy raw client token. A raw fallback must not start a saved proposal, an MCP item or another keyed start whose key the caller happens to name. */
 function internalStartKey(key: string): boolean {
   return (
     key.startsWith("form-files:") ||
@@ -191,10 +163,7 @@ function internalStartKey(key: string): boolean {
   );
 }
 
-/**
- * The key of an immediate start, falling back to a legacy raw client token stored before the
- * prefixed key existed, so a retry across deployment still starts the same item once.
- */
+/* Why: The key of an immediate start, falling back to a legacy raw client token stored before the prefixed key existed, so a retry across deployment still starts the same item once. */
 async function immediateKeyFor(store: Db, workspaceId: string, clientToken: string) {
   const key = immediateKey(clientToken);
   if (await store.run((q) => workStartForKeySteps(q, workspaceId, key))) return key;
@@ -206,7 +175,6 @@ async function immediateKeyFor(store: Db, workspaceId: string, clientToken: stri
   return key;
 }
 
-/** Keeps a saved proposal's key out of the immediate-start key space. */
 function proposalKey(clientToken: string): string {
   return `proposal:${clientToken}`;
 }
@@ -588,11 +556,6 @@ async function handleSchedulesRequest(
     : jsonResponse({ error: result.refusal.message }, refusalStatus(result.refusal));
 }
 
-/**
- * The form with files. The files are checked first, then the work is saved, the files are kept
- * on it and only then is it started, so its first turn already has them. A retry with the same
- * client token finds the saved item and its files, and starts it.
- */
 async function startWithFiles(
   request: Request,
   options: WorkRequestOptions,
@@ -697,13 +660,9 @@ function startedResponse(result: Awaited<ReturnType<typeof startWork>>): Respons
   return jsonResponse(started, result.started ? 201 : 200);
 }
 
-/**
- * Observers may follow work but not start it. The stored role allows `observer` while the typed
- * role names only admin and member, so the check reads the stored text.
- */
+/* Why: Observers may follow work but not start it. The stored role allows `observer` while the typed role names only admin and member, so the check reads the stored text. */
 const isObserver = (role: string): boolean => role === "observer";
 
-/** Null when the person may start work, else why not. */
 function* startAllowedSteps(q: Q, principal: WorkspacePrincipal): Steps<string | null> {
   if (isObserver(principal.role)) return OBSERVER;
   const member = yield* workspaceMemberSteps(q, principal.workspaceId, principal.userId);
@@ -730,7 +689,6 @@ type WorkInput = {
   proposedPriority: ProposedPriority | null;
 };
 
-/** The form's fields, or what is wrong with them. */
 function workInput(body: unknown): WorkInput | string {
   if (typeof body !== "object" || body === null || Array.isArray(body))
     return "Send the New work form as JSON.";

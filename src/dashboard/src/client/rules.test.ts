@@ -25,7 +25,6 @@ function page(closeout: CloseoutView = openedView(), full = withRuleResults(full
   }).content;
 }
 
-/** The HTML of one rule row, from its opening tag to the next row. */
 function row(html: string, id: string): string {
   const start = html.indexOf(`<div class="check-row rule-row" id="check-3-${id}">`);
   expect(start).toBeGreaterThan(-1);
@@ -72,7 +71,6 @@ describe("repository rules on the run page", () => {
     expect(passed).toContain("probe 3f9a1c27e4b0");
     expect(passed).toContain("exit 0 · 0.6s");
     expect(passed).toContain("Passed");
-    // A passing row starts closed.
     expect(passed).toContain('aria-expanded="false"');
   });
 
@@ -106,7 +104,6 @@ describe("repository rules on the run page", () => {
     expect(bypassed).toContain("Bypassed by <b>Grace Hopper</b> for commit");
     expect(bypassed).toContain("The policy digest changes on purpose in this commit.");
     expect(bypassed).not.toContain("<form");
-    // A decided rule starts closed; its decision stays in view.
     expect(approved).toContain('aria-expanded="false"');
     expect(bypassed).toContain('aria-expanded="false"');
   });

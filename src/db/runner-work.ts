@@ -302,7 +302,6 @@ export function* runnerWorkActiveForRunsSteps(q: Q, runIds: readonly string[]) {
   return new Map(rows.map((row) => [row.runId, row.agent === 1]));
 }
 
-/** Whether a helper that takes the runner's single health lane has not finished yet. */
 export function* runnerLaneHelperWaitingSteps(q: Q, runnerId: string, now: number) {
   const { runnerHelper } = q.t;
   const helper = yield* q.one(
@@ -323,7 +322,6 @@ export function* runnerLaneHelperWaitingSteps(q: Q, runnerId: string, now: numbe
   return helper !== undefined;
 }
 
-/** What the routine sign-in checks need to know about each agent on a runner. */
 export function* runnerAgentCheckStatesSteps(q: Q, runnerId: string) {
   const { runnerAgentPolicy } = q.t;
   return yield* q.all(
@@ -337,11 +335,6 @@ export function* runnerAgentCheckStatesSteps(q: Q, runnerId: string) {
   );
 }
 
-/**
- * The one probe or sign-in check the runner may be sent now, or null while another health
- * command runs, or a helper or a sign-in someone started waits. The runner keeps delivered
- * commands in arrival order and runs one at a time, so routine checks go out one by one, last.
- */
 export function* nextRoutineHealthCommandSteps(q: Q, runnerId: string, now: number) {
   const { runnerCommand, runnerHealthResult } = q.t;
   if (yield* runnerLaneHelperWaitingSteps(q, runnerId, now)) return null;
@@ -440,7 +433,6 @@ export function* runnerWorkAssignmentSteps(q: Q, runId: string): Steps<RunnerAss
   return row ?? null;
 }
 
-/** The runner's assignments that have not ended. */
 export function* openRunnerAssignmentsSteps(q: Q, runnerId: string): Steps<RunnerAssignment[]> {
   const { runnerWork: w } = q.t;
   return yield* q.all(
@@ -451,7 +443,6 @@ export function* openRunnerAssignmentsSteps(q: Q, runnerId: string): Steps<Runne
   );
 }
 
-/** Whether the runner's latest heartbeat named this run among the work it still runs. */
 export function* runnerWorkStillReportedSteps(q: Q, runnerId: string, runId: string) {
   const { runner: r, runnerWork: w } = q.t;
   const row = yield* q.one(
@@ -485,7 +476,6 @@ export function* runnerCommandAcknowledgedBySteps(q: Q, commandId: string, at: n
   return row !== undefined;
 }
 
-/** Whether an unexpired checkpoint request is open for this run. */
 export function* runnerCheckpointPendingSteps(q: Q, runId: string, now: number) {
   const { runnerCommand: c } = q.t;
   const row = yield* q.one(
@@ -498,7 +488,6 @@ export function* runnerCheckpointPendingSteps(q: Q, runId: string, now: number) 
   return row !== undefined;
 }
 
-/** Control-plane authority may outlive the signed delivery deadline after a host stall. */
 export function* runnerCommandAuthorityUntilSteps(q: Q, commandId: string): Steps<number> {
   const c = q.t.runnerCommand;
   const row = yield* q.one(q.orm.select({ until: c.expiresAt }).from(c).where(eq(c.id, commandId)));
@@ -544,7 +533,6 @@ type DeliverableRunnerCommand = {
 
 type CommandPage = { runnerId: string; now: number; after: number; leaseCutoff: number };
 
-/** The next page of unacknowledged commands; work commands only while their lease holds. */
 export function* deliverableRunnerCommandsSteps(
   q: Q,
   page: CommandPage,
@@ -582,7 +570,6 @@ export function* deliverableRunnerCommandsSteps(
   );
 }
 
-/** Records the receipt once; the count is 0 when the runner does not own the command. */
 export function* acknowledgeRunnerCommandSteps(
   q: Q,
   runnerId: string,
@@ -602,7 +589,6 @@ export function* acknowledgeRunnerCommandSteps(
 
 type NewAssignment = Omit<RunnerAssignment, "lastSequence" | "endedAt">;
 
-/** Places the run on a runner: a new generation starts its sequence and confirmations over. */
 export function* assignRunnerWorkSteps(q: Q, work: NewAssignment): Steps<void> {
   const { runnerWork: w } = q.t;
   const { runId: _runId, ...assigned } = work;
@@ -632,7 +618,7 @@ export function* assignRunnerWorkSteps(q: Q, work: NewAssignment): Steps<void> {
   );
 }
 
-/** Moves the lease forward and never back. */
+// Invariant: Moves the lease forward and never back.
 export function* extendRunnerWorkLeaseSteps(q: Q, runId: string, until: number): Steps<void> {
   const { runnerWork: w } = q.t;
   const later = sql`GREATEST`;
@@ -655,7 +641,6 @@ export function* endRunnerWorkSteps(q: Q, runId: string, generation: number, at:
   yield* closeRunnerTurnWaitSteps(q, runId, generation, "cancelled", "Runner work ended", at);
 }
 
-/** Ends work its runner no longer reports. */
 export function* loseRunnerWorkSteps(q: Q, runId: string, generation: number, at: number) {
   if (yield* awaitLostPublicationSteps(q, runId, generation, at)) return;
   const { runnerWork: w } = q.t;
@@ -677,7 +662,6 @@ export async function loseRunnerWork(
   await store.run((q) => loseRunnerWorkSteps(q, runId, generation, at));
 }
 
-/** Ends live work and confirms its teardown; the count is 0 when it already ended. */
 export function* finishRunnerWorkSteps(q: Q, runId: string, generation: number, at: number) {
   const { runnerWork: w } = q.t;
   const rows = yield* q.all(
@@ -717,7 +701,6 @@ type TeardownConfirmation = {
   at: number;
 };
 
-/** A generation-bound confirmation from the work's own command or a cancel sent for it. */
 export function* confirmRunnerWorkTeardownSteps(q: Q, input: TeardownConfirmation): Steps<void> {
   const { runnerWork: w } = q.t;
   yield* q.exec(
@@ -845,7 +828,6 @@ export function* insertRunnerEventSteps(
   );
 }
 
-/** The runner work of every run on this branch, whichever item ran it. */
 export function* branchRunnerWorkSteps(q: Q, branchName: string) {
   const { run, runnerWork, workItem } = q.t;
   return yield* q.all(
@@ -858,7 +840,6 @@ export function* branchRunnerWorkSteps(q: Q, branchName: string) {
   );
 }
 
-/** Compensate authority that was live at the last responsive control-plane sample. */
 export function* extendStalledRunnerWorkSteps(
   q: Q,
   startedAt: number,
@@ -998,13 +979,6 @@ export function* runCheckedAwaySteps(q: Q, runId: string, runnerId: string) {
   return row !== undefined;
 }
 
-/**
- * Deletes up to `limit` acknowledged commands of work that ended before `cutoff`, and returns how
- * many it deleted. It keeps the work's current command, the latest run command of each
- * generation, a cancel while the work's teardown is unconfirmed, every command of a run with an
- * unacknowledged one, and commands a result, transcript, health result, model probe or sign-in
- * still names.
- */
 export function* pruneEndedRunnerCommandsSteps(q: Q, cutoff: number, limit: number): Steps<number> {
   const { runnerCommand: c } = q.t;
   const prunable = sql`

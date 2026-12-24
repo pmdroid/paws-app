@@ -18,7 +18,6 @@ export function validatePublicTls(source: EnvSource): PublicTls {
   return validatePublicTlsFiles({ ...source, PAWS_PUBLIC_URL: runtime.publicUrl });
 }
 
-/** Validate only the public URL and certificate pair, without loading runtime configuration. */
 export function validatePublicTlsFiles(source: EnvSource): PublicTls {
   const url = new URL(source.PAWS_PUBLIC_URL!);
   if (

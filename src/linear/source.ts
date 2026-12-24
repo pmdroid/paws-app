@@ -46,18 +46,14 @@ import {
   type LinearSessionMirrorOptions,
 } from "./session-mirror";
 
-/** The environment variables the Linear source reads. Each one wins over the saved setting. */
 export const LINEAR_SOURCE_ENV = {
   clientId: "LINEAR_CLIENT_ID",
   clientSecret: "LINEAR_CLIENT_SECRET",
   webhookSecret: "LINEAR_WEBHOOK_SECRET",
-  /** The switch that also turns the webhook routes on. */
   webhooks: "PAWS_WEBHOOKS",
-  /** `LINEAR_TEAM_ID` wins over `LINEAR_TEAM`, as it does on the built-in path. */
   team: ["LINEAR_TEAM_ID", "LINEAR_TEAM"],
   appUserId: "LINEAR_APP_USER_ID",
   organizationId: "LINEAR_ORGANIZATION_ID",
-  /** A token to connect with when the install has none, as on the built-in path. */
   accessToken: "LINEAR_ACCESS_TOKEN",
   refreshToken: "LINEAR_REFRESH_TOKEN",
 } as const;
@@ -66,7 +62,6 @@ const TEXT = { type: "string", minLength: 1, maxLength: 4096, pattern: "^\\S+$" 
 
 export const linearSourceDefinition = definePlugin({
   kind: "issue-provider",
-  // Its settings, install and linked identities are kept under this name.
   name: LINEAR_PROVIDER,
   apiVersion: PLUGIN_API_VERSION,
   implementationVersion: "1",
@@ -113,19 +108,17 @@ export const linearSourceDefinition = definePlugin({
   },
 });
 
-/** The settings the source runs with: the environment first, then what the workspace saved. */
 export type LinearSourceSettings = {
   clientId: string | null;
   clientSecret: string | null;
   client: "environment" | "settings" | "unset";
-  /** Set when the client id and secret come from different places. */
+  /* Security: Set when the client id and secret come from different places. */
   clientError: string | null;
   webhookSecret: string | null;
   webhook: "environment" | "settings" | "unset";
   webhooks: boolean;
   team: string | null;
   appUserId: string | null;
-  /** The only Linear workspace this Paws may connect, from the environment. */
   organizationId: string | null;
 };
 
@@ -180,60 +173,38 @@ export function linearSourceSettings(config: JsonValue, env: EnvSource): LinearS
   };
 }
 
-/** A Linear token that a workspace already had before it moved to the plugin. */
+/* Invariant: A Linear token that a workspace already had before it moved to the plugin. */
 export type LinearAdoptedConnection = {
   token: StoredLinearToken;
-  /** The OAuth client the token was issued to, when known. */
   clientId: string | null;
 };
 
-/** What one connected workspace's Linear install can answer about people and teams. */
 export type LinearSourceInstall = {
   workspaceId: string;
   instance: string;
   organizationId: string | null;
   connection(): Promise<IssueProviderConnection>;
-  /** The Linear person in this workspace's organization, cached for 15 minutes. */
   member(linearUserId: string, signal?: AbortSignal): Promise<LinearMemberIdentity>;
-  /** The teams the Paws app may read. */
   teams(signal?: AbortSignal): Promise<{ id: string; name: string; key: string }[]>;
-  /** Whether the Paws app may read this team. */
   team(teamId: string, signal?: AbortSignal): Promise<boolean>;
 };
 
 export type LinearSourceOptions = {
-  /** Environment variables. They win over saved settings. */
   env?: EnvSource;
   fetch?: FetchLike;
-  /**
-   * The Linear token of a workspace that connected Linear before the plugin existed. Connecting
-   * the install adopts it, so the workspace keeps its connection with no new Linear sign-in.
-   */
+  /* Why: The Linear token of a workspace that connected Linear before the plugin existed. Connecting the install adopts it, so the workspace keeps its connection with no new Linear sign-in. */
   adopt?: (workspaceId: string) => Promise<LinearAdoptedConnection | null>;
-  /** How the plugin waits for another Paws process that is refreshing the token. */
   wait?: (ms: number) => Promise<void>;
-  /**
-   * The built-in Linear path's token, for a workspace that connected before the plugin. While the
-   * old path is kept as a way back, both paths use this one token, so a refresh by one never
-   * leaves the other with a refresh token Linear already rotated. No new sign-in is needed. An
-   * install that signed in to Linear itself uses its own token from then on.
-   */
+  /* Why: The built-in Linear path's token, for a workspace that connected before the plugin. While the old path is kept as a way back, both paths use this one token, so a refresh by one never leaves the other with a refresh token Linear already rotated. No new sign-in is needed. An install that signed in to Linear itself uses its own token from then on. */
   sharedAuth?: (workspaceId: string) => LinearAuth | null;
-  /** The webhook secret the setup link or the old path saved, for an install with none of its own. */
+  /* Security: The webhook secret the setup link or the old path saved, for an install with none of its own. */
   sharedWebhookSecret?: () => Promise<string | null>;
-  /** The Paws page of a session, and which level shows an entry, for the session mirror. */
   mirror?: Pick<LinearSessionMirrorOptions, "activityDetail" | "mirrorQuestions" | "sessionUrl">;
 };
 
 export type LinearSource = IssueSource & {
-  /** The connected install of a workspace, or null. */
   install(workspaceId: string): LinearSourceInstall | null;
-  /** The secrets the connected installs check deliveries with. */
   webhookSecrets(): Promise<string[]>;
-  /**
-   * Link a Linear sign-in to the workspace member it signed in as. Only an account of the
-   * organization the workspace's install is connected to is linked.
-   */
   signedIn(
     signIn: Readonly<{
       workspaceId: string;
@@ -255,7 +226,7 @@ const TOKEN = "token";
 const PKCE = "pkce";
 const INSTALLATION = "installation";
 const RECONNECT = "reconnect";
-/** Set once the install signed in to Linear itself, so it never goes back to the shared token. */
+/* Invariant: Set once the install signed in to Linear itself, so it never goes back to the shared token. */
 const OWN_TOKEN = "own-token";
 const WEBHOOK_SESSION = "webhook-session-at";
 const WEBHOOK_MISSED = "webhook-missed-at";
@@ -264,7 +235,6 @@ const REFRESH_LOCK = "token-refresh";
 const REFRESH_LOCK_MS = 30_000;
 const REFRESH_SKEW_MS = 60_000;
 const BOOTSTRAP_LIFETIME_MS = 23 * 60 * 60 * 1000;
-/** A polled session this much older than the poll should have come by webhook already. */
 const WEBHOOK_GRACE_MS = 2 * 60_000;
 const REVOKE_URL = "https://api.linear.app/oauth/revoke";
 
@@ -335,13 +305,7 @@ function refused(error: unknown): boolean {
   return false;
 }
 
-/**
- * Linear as a source plugin. It connects a workspace through the source connect flow: the Linear
- * app install with actor=app and PKCE, or the token the workspace already had. The token, its
- * refresh and the OAuth client stay inside the install; the client and webhook secret are the
- * plugin's settings, so saving new ones rotates them, and the Linear environment variables win
- * over them. Paws registers no Linear source yet: Linear still runs on its built-in path.
- */
+/* Security: Linear as a source plugin. It connects a workspace through the source connect flow: the Linear app install with actor=app and PKCE, or the token the workspace already had. The token, its refresh and the OAuth client stay inside the install; the client and webhook secret are the plugin's settings, so saving new ones rotates them, and the Linear environment variables win over them. Paws registers no Linear source yet: Linear still runs on its built-in path. */
 export function createLinearSource(options: LinearSourceOptions = {}): LinearSource {
   const env = options.env ?? {};
   const fetchImpl = options.fetch ?? fetch;
@@ -353,7 +317,6 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
     return settingsOf(context).webhookSecret ?? (await options.sharedWebhookSecret?.()) ?? null;
   }
 
-  /** The old path's token, while it has one and the install has none of its own. */
   async function sharedOf(context: IssueSourceContext): Promise<LinearAuth | null> {
     const shared = options.sharedAuth?.(context.install.workspaceId) ?? null;
     if (shared === null || (await context.state.get(OWN_TOKEN)) === true) return null;
@@ -402,7 +365,6 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
         }
         if (current.refreshToken === null)
           return reconnect("The Linear token expired and no refresh token is stored.");
-        // Linear rotates the refresh token, so one Paws process refreshes at a time.
         const lock = await state.spend(REFRESH_LOCK, { limit: 1, windowMs: REFRESH_LOCK_MS });
         if (!lock.ok) {
           await wait(Math.min(Math.max(lock.retryAtMs - context.now(), 0), REFRESH_LOCK_MS));
@@ -476,7 +438,6 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
             held = current;
             return current.accessToken;
           }
-        // The token in hand was refused: make the next read refresh it.
         if (current !== null) held = { ...current, expiresAtMs: 0 };
         return refresh();
       },
@@ -487,14 +448,12 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
     return createLinearClient({ auth: authOf(context), fetch: fetchImpl });
   }
 
-  /** Keep a token of the install's own, then name the organization it belongs to. */
   async function verify(context: IssueSourceContext, token: StoredToken) {
     await context.state.setSecret(TOKEN, JSON.stringify(token));
     await context.state.set(OWN_TOKEN, true);
     return confirm(context);
   }
 
-  /** Read who the token in use belongs to, and name the connected organization. */
   async function confirm(context: IssueSourceContext) {
     await context.state.delete(RECONNECT);
     const data = await clientOf(context).query(INSTALLATION_QUERY, undefined, {
@@ -640,7 +599,6 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
     return rows;
   }
 
-  /** One mirror for each install: its provider feeds it what Linear sends. */
   const mirrors = new WeakMap<IssueSourceContext, LinearSessionMirror>();
   function mirrorOf(context: IssueSourceContext): LinearSessionMirror {
     const client = clientOf(context);
@@ -710,7 +668,6 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
     let organizationId: string | null = null;
     const organization = async () => {
       organizationId ??= installationOf(await state.get(INSTALLATION))?.organizationId ?? null;
-      // An install that took over the old path's connection hasn't recorded its organization yet.
       if (organizationId === null && (await sharedOf(context)) !== null)
         try {
           organizationId = (await confirm(context)).account.id;
@@ -739,7 +696,6 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
       journalCaught(error, "linearSource.provider.organization", null),
     );
 
-    /** Membership, team access, app removal and notifications, from a verified delivery. */
     async function administration(
       raw: string,
       deliveryId: string,
@@ -790,7 +746,6 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
           result.deliveryId,
           request.receivedAtMs,
         );
-        // A start found through a notification says nothing about session webhooks arriving.
         if (connectionChanges.length > 0) return { ...result, connectionChanges };
         for (const event of result.events)
           if (event.event === "start_requested") {
@@ -814,7 +769,7 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
     };
   }
 
-  // A separate PKCE verifier per member flow, without sharing the app install's PKCE slot.
+  // Invariant: A separate PKCE verifier per member flow, without sharing the app install's PKCE slot.
   function memberGrant(context: IssueSourceContext, state: string) {
     const { clientId, clientSecret } = settingsOf(context);
     if (!clientId || !clientSecret) throw new Error("The Linear OAuth client is not set.");
