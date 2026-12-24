@@ -548,10 +548,31 @@ export function dependencyNodeKey(node: DependencyNode): string {
 
 /**
  * The work items behind each dependency end, oldest first: the work item itself, or every work
- * item that holds the outside issue. An end with no work item is missing from the map.
+ * item that holds the outside issue. An end with no work item is missing from the map. With
+ * `forItemId`, an outside issue finds no work started in another workspace than that item's,
+ * because two workspaces' sources can use the same issue id.
  */
-export function* listDependencyBlockerItemsSteps(q: Q, nodes: readonly DependencyNode[]) {
-  const { remoteMergeFact, workItem, workItemSpecification, workItemTask } = q.t;
+export function* listDependencyBlockerItemsSteps(
+  q: Q,
+  nodes: readonly DependencyNode[],
+  forItemId?: string,
+) {
+  const { remoteMergeFact, workItem, workItemSpecification, workItemTask, workStart } = q.t;
+  const own = alias(workStart, "own_start");
+  const elsewhere =
+    forItemId === undefined
+      ? undefined
+      : not(
+          exists(
+            q.orm
+              .select({ one: sql`1` })
+              .from(workStart)
+              .innerJoin(own, eq(own.itemId, forItemId))
+              .where(
+                and(eq(workStart.itemId, workItem.id), ne(workStart.workspaceId, own.workspaceId)),
+              ),
+          ),
+        );
   const itemIds = nodes.filter((node) => node.kind === ITEM_DEPENDENCY).map((node) => node.ref);
   const issues = nodes.filter((node) => node.kind !== ITEM_DEPENDENCY);
   const found = new Map<string, DependencyBlockerItem[]>();
@@ -578,7 +599,11 @@ export function* listDependencyBlockerItemsSteps(q: Q, nodes: readonly Dependenc
           or(
             itemIds.length ? inArray(workItem.id, itemIds) : undefined,
             ...issues.map((node) =>
-              and(eq(workItem.issueProvider, node.kind), eq(workItem.issueExternalId, node.ref)),
+              and(
+                eq(workItem.issueProvider, node.kind),
+                eq(workItem.issueExternalId, node.ref),
+                elsewhere,
+              ),
             ),
           ),
         ),

@@ -8,6 +8,8 @@ import { enqueueOutboxOnce, recordConfirmedRemoteMerge, type Db } from "../src/d
 import { ISSUE_SOURCES_PATH } from "../src/issue-sources";
 import { closeClosedIssueTasks } from "../src/loop";
 import { createFakeIssueSource, type IssueSource } from "../src/plugins";
+import { itemReadiness } from "../src/intake";
+import { saveAndStartWork } from "../src/work-start";
 import { projectLeadId } from "../src/scheduler";
 import { sessionPageActs } from "../src/session-mirror";
 import { createSourceWiring } from "../src/source-wiring";
@@ -163,6 +165,139 @@ test("a connected source starts one work item through its catch-up poll", async 
   await issueIntake.pollOnce(NAME);
   await issueIntake.drain();
   expect((await items()).map((item) => item.key)).toEqual(["FAKE-1"]);
+});
+
+async function blocked() {
+  const sources = await connected();
+  const { issueIntake, remote } = sources;
+  remote.blockers.set("iss-1", ["iss-0"]);
+  const start = async (externalId = "iss-1") => {
+    remote.record({ externalId, event: "start_requested", actorId: "actor-admin" });
+    await issueIntake.pollOnce(NAME);
+    await issueIntake.drain();
+  };
+  const close = async (outcome: "completed" | "cancelled" = "completed") => {
+    remote.record({ externalId: "iss-0", event: "issue_closed", outcome });
+    await issueIntake.pollOnce(NAME);
+    await issueIntake.drain();
+  };
+  const hold = async (key = "FAKE-1") => {
+    const rows = await store.db.run((q) => q.all(q.orm.select().from(q.t.workItem)));
+    const item = rows.find((row) => row.issueKey === key);
+    if (!item) throw new Error(`Expected work for ${key}.`);
+    return itemReadiness(store.db, item.id, "start");
+  };
+  return { ...sources, start, close, hold };
+}
+
+for (const outcome of ["completed", "cancelled"] as const)
+  test(`work waits for a blocker Paws has never seen, until it is ${outcome}`, async () => {
+    const { start, close, hold } = await blocked();
+    await start();
+    expect(await hold()).toBe("blocked");
+    await close(outcome);
+    expect(await hold()).toBeNull();
+  });
+
+test("a restart still releases waiting work when its blocker closes", async () => {
+  const { start, hold, source, remote, issueIntake, issueSources, sessionMirror } = await blocked();
+  await start();
+  await issueSources.stop();
+  await issueIntake.stop();
+  await sessionMirror.stop();
+  const again = await wire([source]);
+  await again.issueSources!.start();
+  expect(await hold()).toBe("blocked");
+  remote.record({ externalId: "iss-0", event: "issue_closed", outcome: "completed" });
+  await again.issueIntake!.pollOnce(NAME);
+  await again.issueIntake!.drain();
+  expect(await hold()).toBeNull();
+});
+
+test("a blocker that closes while the start is saved doesn't hold the work", async () => {
+  const { start, hold, remote, intakeWebhooks } = await blocked();
+  const load = remote.dependencies!.bind(remote);
+  remote.dependencies = async (externalId) => {
+    const open = await load(externalId);
+    const closed = remote.record({
+      externalId: "iss-0",
+      event: "issue_closed",
+      outcome: "completed",
+    });
+    const sent = await intakeWebhooks.handleWebhook(NAME, remote.deliver([closed]).request);
+    expect(sent.status).toBe(200);
+    return open;
+  };
+  await start();
+  expect(await hold()).toBeNull();
+});
+
+test("a failed blocker read is retried and starts nothing until it works", async () => {
+  const { start, hold, remote, issueIntake, items } = await blocked();
+  remote.failures.set("dependencies", [new Error("The source is down")]);
+  await start();
+  expect(await items()).toEqual([]);
+  skew = 60_000;
+  await issueIntake.drain();
+  expect(await hold()).toBe("blocked");
+});
+
+test("an issue with more than 100 open blockers is refused, not started unblocked", async () => {
+  const { start, remote, items } = await blocked();
+  remote.blockers.set(
+    "iss-1",
+    Array.from({ length: 101 }, (_, index) => `other-${index}`),
+  );
+  await start();
+  expect(await items()).toEqual([]);
+});
+
+test("another workspace's work on the same issue id doesn't release a blocker", async () => {
+  const { start, hold } = await blocked();
+  await start();
+  await seed(store.db, (q) =>
+    q.orm
+      .insert(q.t.workspace)
+      .values({ id: "other", linearOrganizationId: "org-2", name: "Two", createdAt: 1 }),
+  );
+  await seed(store.db, (q) =>
+    q.orm.insert(q.t.workspaceMember).values({
+      workspaceId: "other",
+      userId: "admin",
+      role: "admin",
+      source: "manual",
+      active: 1,
+      checkedAt: Date.now(),
+      revokedAt: null,
+    }),
+  );
+  const finish = async (workspaceId: string) => {
+    const saved = await saveAndStartWork(store.db, {
+      actor: { workspaceId, userId: "admin" },
+      title: "Blocker",
+      brief: "Blocker",
+      mode: "code",
+      source: { provider: "fake-source", externalId: "iss-0", key: "FAKE-0" },
+      idempotencyKey: `blocker:${workspaceId}`,
+    });
+    if (!saved.ok) throw new Error(saved.refusal.message);
+    await seed(store.db, (q) =>
+      q.orm.update(q.t.workItem).set({ state: "merged" }).where(eq(q.t.workItem.id, saved.item.id)),
+    );
+    await recordConfirmedRemoteMerge(store.db, {
+      itemId: saved.item.id,
+      repositoryOwner: "acme",
+      repositoryName: "app",
+      pullNumber: 7,
+      pullUrl: "https://github.com/acme/app/pull/7",
+      mergeSha: "b".repeat(40),
+      confirmedAt: Date.now(),
+    });
+  };
+  await finish("other");
+  expect(await hold()).toBe("blocked");
+  await finish("workspace");
+  expect(await hold()).toBeNull();
 });
 
 async function startScoped(lead: { id: string; email: string } | null) {

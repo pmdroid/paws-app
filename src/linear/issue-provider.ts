@@ -238,7 +238,10 @@ export function createLinearIssueProvider(options: LinearIssueProviderOptions): 
       return [
         ...new Set(
           edges
-            .filter((edge) => edge.blockedLinearIssueId === externalId)
+            .filter(
+              (edge) =>
+                edge.blockedLinearIssueId === externalId && !isClosedState(edge.blockerStateType),
+            )
             .map((edge) => edge.blockerLinearIssueId),
         ),
       ];
@@ -317,6 +320,11 @@ function stateType(status: IssueProviderStatus): "started" | "completed" | "canc
   if (status === "done") return "completed";
   if (status === "cancelled") return "canceled";
   return "started";
+}
+
+/** Linear keeps a blocking relation after the blocker closes. */
+function isClosedState(type: string | undefined): boolean {
+  return type === "completed" || type === "canceled" || type === "duplicate";
 }
 
 function closedEventId(issueId: string, closedAtMs: number): string {
