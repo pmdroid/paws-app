@@ -428,6 +428,22 @@ test("more than 20 blockers, finished work and a read-only connection are refuse
   ]);
 });
 
+test("the blockers of work that came from an issue can't be changed in Paws", async () => {
+  const db = await openStore();
+  const [target, other] = [await add(db), await add(db)];
+  await db.transaction((q) =>
+    q.exec(
+      q.orm
+        .update(q.t.workItem)
+        .set({ issueProvider: "jira", issueExternalId: "10001", issueKey: "ACME-1" })
+        .where(eq(q.t.workItem.id, target.id)),
+    ),
+  );
+  const call = await connect(db);
+  expect((await call(target.key, [other.key])).body.code).toBe("managed_relation");
+  expect(await blockersOf(db, target.id)).toEqual([]);
+});
+
 test("retrying identical relationships leaves versions and pending starts unchanged", async () => {
   const db = await openStore();
   const blocker = await add(db);

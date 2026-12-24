@@ -28,7 +28,7 @@ import type { IssueProviderInstance, IssueSource } from "../plugins";
 import { createSessionMirror, type SessionMirrorActs } from "../session-mirror";
 import { linearWebhookSecret } from "../settings";
 import { issueUpdateDeliverer } from "./issue-updates";
-import { startWorkFromIssue } from "../work-start";
+import { refreshWorkFromIssue, startWorkFromIssue } from "../work-start";
 
 export type SourceWiringOptions = {
   store: Db;
@@ -130,6 +130,7 @@ export async function createSourceWiring(options: SourceWiringOptions) {
                 };
               return startWorkFromIssue(store, request);
             },
+            changed: (changed) => refreshWorkFromIssue(store, changed),
             closed: async ({ issue, install, outcome, closedAtMs }) => {
               await options.closeIssue({
                 kind: "issue_closed",

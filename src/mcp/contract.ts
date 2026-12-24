@@ -457,6 +457,7 @@ export const RUNTIME_ERROR_CODES = [
   "work_finished",
   "dependency_cycle",
   "too_many_dependencies",
+  "managed_relation",
 ] as const;
 export type RuntimeErrorCode = (typeof RUNTIME_ERROR_CODES)[number];
 

@@ -13,6 +13,7 @@ export type {
   IssueIntake,
   IssueIntakeHandlers,
   IssueIntakeOptions,
+  IssueReading,
   IssueStartOutcome,
   IssueStartRequest,
   IssueWorkOwner,

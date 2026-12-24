@@ -1,6 +1,11 @@
 import { workItemSourceLabels, workItemSourceRef, type IssueRef } from "../core";
-import type { Db } from "../db";
-import { saveAndStartWork } from "./start";
+import {
+  openSourceIssueWorkSteps,
+  saveSourceIssueScopeSteps,
+  saveUnstartedWorkTextSteps,
+  type Db,
+} from "../db";
+import { saveAndStartWork, saveSourceBlockersSteps, saveSourceLeadSteps, workBrief } from "./start";
 
 /** The parts of issue intake's start request the start command reads. */
 export type IssueStart = {
@@ -29,6 +34,71 @@ export type IssueStartResult = { kind: "started" } | { kind: "refused"; reason: 
 
 const MAX_BLOCKERS = 100;
 
+type IssueContent = Pick<IssueStart, "issue" | "brief" | "blockersReadAt" | "projectLead"> & {
+  blockedBy?: IssueStart["blockedBy"] | null;
+};
+
+function blockerIds({ issue, blockedBy }: IssueContent) {
+  const ids = new Set((blockedBy ?? []).map((blocker) => blocker.externalId));
+  ids.delete(issue.externalId);
+  return [...ids];
+}
+
+function issueText(brief: IssueStart["brief"]) {
+  return {
+    title: (brief.title.trim() || brief.key).slice(0, 200),
+    brief: brief.description?.trim() || brief.title.trim() || brief.key,
+    acceptanceCriteria: brief.acceptanceCriteria ?? null,
+  };
+}
+
+function sourceScope({ brief, projectLead }: IssueContent, workspaceId: string) {
+  return {
+    team: workItemSourceRef(brief.team),
+    project: workItemSourceRef(brief.project),
+    labels: workItemSourceLabels(brief.labels),
+    leadUserId: projectLead?.workspaceId === workspaceId ? projectLead.userId : null,
+  };
+}
+
+/**
+ * Bring the open work of a changed issue up to date with its source: its team, project, labels,
+ * lead and blockers. Work no agent has run on also takes the new title and description. Paws reads
+ * the issue only when it has such work.
+ */
+export async function refreshWorkFromIssue(
+  store: Db,
+  changed: {
+    instance: string;
+    issue: IssueRef;
+    read: () => Promise<IssueContent | null>;
+  },
+): Promise<void> {
+  const target = { instance: changed.instance, externalId: changed.issue.externalId };
+  if ((await store.run((q) => openSourceIssueWorkSteps(q, target))).length === 0) return;
+  const content = await changed.read();
+  if (content === null) return;
+  await store.transaction(function* (q) {
+    for (const work of yield* openSourceIssueWorkSteps(q, target)) {
+      const scope = sourceScope(content, work.workspaceId);
+      yield* saveSourceIssueScopeSteps(q, work.itemId, scope);
+      yield* saveSourceLeadSteps(q, work.workspaceId, work.itemId, scope);
+      const text = issueText(content.brief);
+      yield* saveUnstartedWorkTextSteps(q, work.itemId, {
+        title: text.title,
+        brief: { ...work.brief, ...workBrief(work.itemId, { ...text, source: content.issue }) },
+      });
+      if (content.blockedBy)
+        yield* saveSourceBlockersSteps(q, work.itemId, {
+          externalIds: blockerIds(content),
+          readAt: content.blockersReadAt ?? 0,
+          provider: content.issue.provider,
+          instance: changed.instance,
+        });
+    }
+  });
+}
+
 /**
  * Start the work an issue provider's start request asks for, through the same start command as
  * the New work form and MCP. The request's key makes a repeat return the same work. The work keeps
@@ -40,29 +110,19 @@ export async function startWorkFromIssue(
   request: IssueStart,
   options: { now?: () => number } = {},
 ): Promise<IssueStartResult> {
-  const { brief, projectLead } = request;
-  const blockers = [...new Set((request.blockedBy ?? []).map((issue) => issue.externalId))].filter(
-    (externalId) => externalId !== request.issue.externalId,
-  );
+  const { brief } = request;
+  const blockers = blockerIds(request);
   if (blockers.length > MAX_BLOCKERS)
     return { kind: "refused", reason: `More than ${MAX_BLOCKERS} open issues block this one.` };
   const result = await saveAndStartWork(store, {
     actor: request.owner,
-    title: (brief.title.trim() || brief.key).slice(0, 200),
-    brief: brief.description?.trim() || brief.title.trim() || brief.key,
-    acceptanceCriteria: brief.acceptanceCriteria ?? null,
+    ...issueText(brief),
     repository: null,
     mode: "code",
     source: request.issue,
     sourceInstance: request.instance,
     sourceBlockers: { externalIds: blockers, readAt: request.blockersReadAt ?? 0 },
-    sourceScope: {
-      team: workItemSourceRef(brief.team),
-      project: workItemSourceRef(brief.project),
-      labels: workItemSourceLabels(brief.labels),
-      leadUserId:
-        projectLead?.workspaceId === request.owner.workspaceId ? projectLead.userId : null,
-    },
+    sourceScope: sourceScope(request, request.owner.workspaceId),
     idempotencyKey: `${request.instance}:${request.eventKey}`.slice(0, 200),
     ...(options.now ? { now: options.now() } : {}),
   });

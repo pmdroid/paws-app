@@ -48,20 +48,25 @@ const readBody = createBodyReader({ slots: 16 });
 export type IssueWorkOwner = { workspaceId: string; userId: string };
 
 /** A verified start that an authorised member asked for. */
-export type IssueStartRequest = {
+export type IssueStartRequest = Omit<IssueReading, "blockedBy"> & {
   instance: string;
   /** Stable for this start request: the same key must return the same work. */
   eventKey: string;
+  blockedBy: readonly IssueBlocker[];
+  owner: IssueWorkOwner;
+  actor: ResolvedIssueActor;
+};
+
+/** An issue as its source shows it now. */
+export type IssueReading = {
   issue: IssueRef;
   brief: IssueProviderBrief;
-  /** The issues that block this one, when the provider reads them. */
-  blockedBy: readonly IssueBlocker[];
+  /** The issues that block this one. Null when the provider doesn't read them. */
+  blockedBy: readonly IssueBlocker[] | null;
   /** When Paws began reading the blockers. A close it stored since then may be missing from them. */
   blockersReadAt: number;
-  owner: IssueWorkOwner;
   /** The project's lead, when they are a member who may act through this instance. */
   projectLead: IssueWorkOwner | null;
-  actor: ResolvedIssueActor;
 };
 
 export type IssueBlocker = { externalId: string; labels: readonly string[] };
@@ -80,7 +85,13 @@ export type IssueInstall = { workspaceId: string; label: string };
 /** What core does with provider events once they are verified, de-duplicated and authorised. */
 export type IssueIntakeHandlers = {
   start(request: IssueStartRequest): Promise<IssueStartOutcome>;
-  changed?(input: { instance: string; issue: IssueRef; occurredAtMs: number }): Promise<void>;
+  /** `read` loads the issue as it is now. Null means the source no longer shows it. */
+  changed(input: {
+    instance: string;
+    issue: IssueRef;
+    occurredAtMs: number;
+    read: () => Promise<IssueReading | null>;
+  }): Promise<void>;
   closed(input: {
     instance: string;
     issue: IssueRef;
@@ -286,11 +297,33 @@ export function createIssueIntake(options: IssueIntakeOptions) {
       externalId: record.externalId,
       key: record.key ?? record.externalId,
     };
+    const authorize = hooks.get(entry.instance)?.authorize ?? options.authorize;
+    const read = async (): Promise<IssueReading | null> => {
+      const brief = await provider.load(record.externalId);
+      if (brief === null) return null;
+      const blockersReadAt = now();
+      const blockers = provider.dependencies
+        ? await provider.dependencies(record.externalId)
+        : null;
+      const lead = brief.projectLead
+        ? await provider.resolveActor({ id: brief.projectLead })
+        : null;
+      return {
+        issue: { ...issue, key: brief.key, ...(brief.url ? { url: brief.url } : {}) },
+        brief,
+        blockedBy: blockers?.map(blockerOf) ?? null,
+        blockersReadAt,
+        projectLead: lead
+          ? await authorize(lead, { instance: entry.instance, event: record.event })
+          : null,
+      };
+    };
     if (record.event === "issue_changed") {
-      await options.handlers.changed?.({
+      await options.handlers.changed({
         instance: entry.instance,
         issue,
         occurredAtMs: record.occurredAtMs,
+        read,
       });
       return { outcome: "handled" };
     }
@@ -309,30 +342,20 @@ export function createIssueIntake(options: IssueIntakeOptions) {
     if (record.actorId === null) return { outcome: "refused", reason: NO_ACTOR };
     const actor = await provider.resolveActor({ id: record.actorId });
     if (actor === null) return { outcome: "refused", reason: "the source doesn't know the actor" };
-    const authorize = hooks.get(entry.instance)?.authorize ?? options.authorize;
     const ownerOfWork = await authorize(actor, {
       instance: entry.instance,
       event: record.event,
     });
     if (ownerOfWork === null)
       return { outcome: "refused", reason: "the actor isn't an invited workspace member" };
-    const brief = await provider.load(record.externalId);
-    if (brief === null) return { outcome: "refused", reason: "the issue can't be read" };
-    const blockersReadAt = now();
-    const blockedBy = ((await provider.dependencies?.(record.externalId)) ?? []).map(blockerOf);
-    const lead = brief.projectLead ? await provider.resolveActor({ id: brief.projectLead }) : null;
-    const projectLead = lead
-      ? await authorize(lead, { instance: entry.instance, event: record.event })
-      : null;
+    const reading = await read();
+    if (reading === null) return { outcome: "refused", reason: "the issue can't be read" };
     const started = await options.handlers.start({
+      ...reading,
+      blockedBy: reading.blockedBy ?? [],
       instance: entry.instance,
       eventKey: record.dedupeKey,
-      issue: { ...issue, key: brief.key, ...(brief.url ? { url: brief.url } : {}) },
-      brief,
-      blockedBy,
-      blockersReadAt,
       owner: ownerOfWork,
-      projectLead,
       actor,
     });
     if (started.kind === "refused") return { outcome: "refused", reason: started.reason };

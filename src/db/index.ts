@@ -255,6 +255,7 @@ export * from "./work-mcp-origin";
 export * from "./mcp-writes";
 export * from "./item-key";
 export * from "./issue-provider-events";
+export * from "./issue-refresh";
 export * from "./issue-source-updates";
 export * from "./issue-sources";
 export * from "./linear-plugin-state";

@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { LinearCommand } from "../src/core";
+import type { LinearCommand, WorkBrief } from "../src/core";
 import {
   applyWorkItemEvent,
   enqueueOutboxOnce,
@@ -326,6 +326,101 @@ test("a restart still releases waiting work when its blocker closes", async () =
   await again.issueIntake!.pollOnce(NAME);
   await again.issueIntake!.drain();
   expect(await hold()).toBeNull();
+});
+
+async function changing() {
+  const sources = await blocked();
+  const { issueIntake, remote, start } = sources;
+  remote.blockers.set("iss-1", []);
+  await start();
+  const change = async () => {
+    remote.record({ externalId: "iss-1", event: "issue_changed" });
+    await issueIntake.pollOnce(NAME);
+    await issueIntake.drain();
+  };
+  const item = async () => {
+    const [row] = await store.db.run((q) => q.all(q.orm.select().from(q.t.workItem)));
+    return { ...row!, text: (row!.brief as WorkBrief).issue!.description };
+  };
+  const edit = (description: string) =>
+    remote.addIssue({
+      externalId: "iss-1",
+      key: "FAKE-1",
+      title: "New title",
+      description,
+      project: { id: "p-2", name: "Next" },
+      labels: ["urgent"],
+    });
+  return { ...sources, change, item, edit };
+}
+
+test("a changed issue holds waiting work for a new blocker and releases it again", async () => {
+  const { remote, change, hold } = await changing();
+  expect(await hold()).toBeNull();
+  remote.blockers.set("iss-1", ["iss-0"]);
+  await change();
+  expect(await hold()).toBe("blocked");
+  remote.blockers.set("iss-1", []);
+  await change();
+  expect(await hold()).toBeNull();
+});
+
+test("a changed issue replaces the text of work no agent has run on", async () => {
+  const { change, item, edit } = await changing();
+  edit("New text");
+  await change();
+  expect(await item()).toMatchObject({
+    title: "New title",
+    text: "New text",
+    projectId: "p-2",
+    labels: ["urgent"],
+    state: "queued",
+  });
+});
+
+test("a changed issue leaves the text of started work alone", async () => {
+  const { change, item, edit } = await changing();
+  const before = await item();
+  await seed(store.db, (q) =>
+    q.orm.insert(q.t.run).values({
+      id: "run-1",
+      itemId: before.id,
+      kind: "initial",
+      agent: "codex",
+      status: "ended",
+      createdAt: 1,
+      updatedAt: 1,
+    }),
+  );
+  edit("New text");
+  await change();
+  expect(await item()).toMatchObject({
+    title: before.title,
+    text: before.text,
+    projectId: "p-2",
+    labels: ["urgent"],
+  });
+});
+
+test("a changed issue without open work isn't read", async () => {
+  const { issueIntake, remote } = await connected();
+  remote.failures.set("load", [new Error("Paws read the issue")]);
+  remote.record({ externalId: "iss-1", event: "issue_changed" });
+  await issueIntake.pollOnce(NAME);
+  await issueIntake.drain();
+  expect(remote.failures.get("load")).toHaveLength(1);
+});
+
+test("a failed reload keeps the stored values and is tried again", async () => {
+  const { issueIntake, remote, change, item, edit } = await changing();
+  const before = await item();
+  edit("New text");
+  remote.failures.set("load", [new Error("The source is down")]);
+  await change();
+  expect((await item()).text).toBe(before.text);
+  skew += 60 * 60_000;
+  await issueIntake.drain();
+  expect((await item()).text).toBe("New text");
 });
 
 test("a blocker that closes while the start is saved doesn't hold the work", async () => {
