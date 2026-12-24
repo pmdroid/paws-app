@@ -114,14 +114,11 @@ export function* markHootSplitSteps(
   );
 }
 
-export function* hootReviewOnlySteps(
+function* linearProvenanceSteps(
   q: Q,
-  item: { id?: string; linearIssueId: string | null; sessionKey: string | null },
-): Steps<boolean> {
-  const { issueSplit, issueSplitPart, linearSession, parentDelegationIssue, parentDelegation } =
-    q.t;
-  if (item.id !== undefined && (yield* readSettingSteps(q, hootWriteKey(item.id))) !== null)
-    return true;
+  item: { linearIssueId: string | null; sessionKey: string | null },
+): Steps<string[]> {
+  const { linearSession, parentDelegationIssue, parentDelegation } = q.t;
   const issues = item.linearIssueId === null ? [] : [item.linearIssueId];
   if (item.sessionKey) {
     const session = yield* q.one(
@@ -143,11 +140,43 @@ export function* hootReviewOnlySteps(
     if (session?.issueId) issues.push(session.issueId);
     if (parent?.issueId) issues.push(parent.issueId);
   }
+  return issues;
+}
+
+const MAX_ANCESTRY = 32;
+
+/* Invariant: Answers true when it can't rule Hoot out: a missing item, or a chain of parents that is too long or loops. */
+export function* hootReviewOnlySteps(
+  q: Q,
+  item: { id?: string; linearIssueId: string | null; sessionKey: string | null },
+): Steps<boolean> {
+  const { issueSplit, issueSplitPart, workItem } = q.t;
+  const issues = item.id === undefined ? yield* linearProvenanceSteps(q, item) : [];
+  let next = item.id ?? null;
+  for (let depth = 0; next !== null; depth++) {
+    if (depth >= MAX_ANCESTRY || (yield* readSettingSteps(q, hootWriteKey(next))) !== null)
+      return true;
+    const row = yield* q.one(
+      q.orm
+        .select({
+          linearIssueId: workItem.linearIssueId,
+          sessionKey: workItem.sessionKey,
+          sourceIssueId: workItem.issueExternalId,
+          parentItemId: workItem.parentItemId,
+        })
+        .from(workItem)
+        .where(eq(workItem.id, next)),
+    );
+    if (!row) return true;
+    if (row.sourceIssueId !== null) issues.push(row.sourceIssueId);
+    issues.push(...(yield* linearProvenanceSteps(q, row)));
+    next = row.parentItemId;
+  }
   const seen = new Set<string>();
   while (issues.length > 0) {
     const id = issues.pop()!;
     if (seen.has(id)) continue;
-    if (seen.size >= 32) return true; // Invariant: An unbounded ancestry must not permit an automatic merge.
+    if (seen.size >= MAX_ANCESTRY) return true; // Invariant: An unbounded ancestry must not permit an automatic merge.
     seen.add(id);
     if ((yield* readSettingSteps(q, hootWriteKey(id))) !== null) return true;
     const split = yield* q.one(
