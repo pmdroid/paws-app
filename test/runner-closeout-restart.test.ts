@@ -1297,3 +1297,68 @@ test("a lease recovered after reattachment mint failure is redacted and revoked"
     await f.close();
   }
 }, 60_000);
+
+test("a stage with its own name runs from its declared needs, and one the runner can't serve sends no command", async () => {
+  const setup = await fixture();
+  const controller = new AbortController();
+  const agent = setup.services.backend.forItem(setup.item.id);
+  const readOnly = {
+    workspace: "read-only",
+    tools: false,
+    checkpoint: false,
+    resume: false,
+  } as const;
+  try {
+    for (const [needs, reason] of [
+      [{ ...readOnly, tools: true, resume: true }, "needs tools, resume, which a read-only turn"],
+      [{ ...readOnly, workspace: "branch" }, "needs a branch workspace, not the reviewer's"],
+    ] as const)
+      expect(
+        await agent({
+          ...setup.review(controller.signal),
+          stage: { name: "black-box", needs },
+        }).catch(String),
+      ).toContain(`Stage black-box ${reason}`);
+    expect(await setup.commandCount()).toBe(0);
+
+    const turn = agent({
+      ...setup.review(controller.signal),
+      stage: { name: "black-box", needs: readOnly },
+    });
+    await setup.until(() => setup.placed.length === 1);
+    expect(setup.placed[0]!.type).toBe("review");
+    await setup.say(setup.placed[0]!, 1, REVIEW_TEXT);
+    await setup.finish(setup.placed[0]!, {});
+    expect((await turn).stopReason).toBe("end_turn");
+  } finally {
+    controller.abort();
+    await setup.close();
+  }
+}, 30_000);
+
+test("a branch stage gets a run command without the tools and checkpoints it does not need", async () => {
+  const setup = await fixture();
+  const controller = new AbortController();
+  try {
+    const turn = setup.services.backend
+      .forItem(setup.item.id)({
+        ...setup.checks(controller.signal),
+        profile: { agent: "claude", model: "review-model" },
+        checkpoint: true,
+        fromCi: ["test"],
+        stage: {
+          name: "format",
+          needs: { workspace: "branch", tools: false, checkpoint: false, resume: false },
+        },
+      })
+      .catch((error: unknown) => error);
+    await setup.until(() => setup.placed.length === 1);
+    expect(setup.placed[0]).toMatchObject({ type: "run", checkpoint: false });
+    expect(setup.placed[0]).not.toHaveProperty("fromCi");
+    controller.abort();
+    await turn;
+  } finally {
+    controller.abort();
+    await setup.close();
+  }
+}, 30_000);
