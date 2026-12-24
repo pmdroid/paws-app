@@ -129,7 +129,6 @@ export default [
       ...connected,
       "/api/auth/session": {
         role: "admin",
-        pluginSystem: true,
         signIn: "github",
         workspaceId: "workspace",
         userId: "admin",

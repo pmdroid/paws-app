@@ -17,7 +17,7 @@ export function initializeWorkspaceGitHub(
       void initializeGitHubAppSetup(root, csrfToken, (sources) => {
         initializeGitHubRepositorySetup(root, csrfToken, linear);
         if (root.matches("[data-setup-github]")) return;
-        if (plugins) void mountGitHubIssues(root, csrfToken);
+        if (!linear) void mountGitHubIssues(root, csrfToken, plugins);
         const variable = envVariable(sources, "webhookSecret");
         mountSecretRotations(root.querySelector("[data-github-secrets]"), csrfToken, [
           {

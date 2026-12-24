@@ -2323,7 +2323,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const forWorkspace = (id: string) =>
     pluginSettings(store, paths.home, async () => id, { installations: vmPlugins.installations });
   const githubIssues =
-    vmPlugins.experimental && githubSignIn && issueIntake
+    githubSignIn && issueIntake
       ? createGitHubIssueRoutes(
           store,
           issueIntake,
@@ -2660,14 +2660,16 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         updates: skillUpdates,
       },
       agentSettings: {
-        plugins: vmPlugins.experimental
-          ? {
-              installations: vmPlugins.installations,
-              forWorkspace,
-              githubIssues,
-              checks: options?.pluginChecks,
-            }
-          : undefined,
+        plugins:
+          vmPlugins.experimental || githubIssues
+            ? {
+                loaded: vmPlugins.experimental !== null,
+                installations: vmPlugins.installations,
+                forWorkspace,
+                githubIssues,
+                checks: options?.pluginChecks,
+              }
+            : undefined,
         readRunValues: async (identifier, workspaceId) =>
           (await orchestrator?.readRunValues(identifier, workspaceId)) ?? null,
         applyToWaiting: async () => (await orchestrator?.applyAgentSettingsToWaiting()) ?? 0,

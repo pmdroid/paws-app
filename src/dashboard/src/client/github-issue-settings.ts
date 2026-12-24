@@ -4,7 +4,7 @@ import { settingsRow } from "./ui/design-markup";
 import { renderMarkup } from "./theme";
 import { journalCaught } from "../journal";
 
-export async function mountGitHubIssues(root: HTMLElement, csrfToken: string) {
+export async function mountGitHubIssues(root: HTMLElement, csrfToken: string, plugins: boolean) {
   const parent = root.querySelector("#workspace-github-integration");
   if (!parent) return;
   const path = "/api/settings/plugins";
@@ -24,7 +24,7 @@ export async function mountGitHubIssues(root: HTMLElement, csrfToken: string) {
       settingsRow(
         {
           label: "GitHub Issues",
-          hint: "Choose repositories where collaborators with write access can request work. Set labels in Plugins. Restart Paws after enabling a repository or changing labels. Turning intake off takes effect immediately. Linear blocker labels and planning sessions do not apply.",
+          hint: `Choose repositories where collaborators with write access can request work. ${plugins ? "Set the labels in Plugins. Restart Paws after enabling a repository or changing labels." : "A label on the issue starts the work, paws:start by default. Restart Paws after enabling a repository."} Turning intake off takes effect immediately. Linear blocker labels and planning sessions do not apply.`,
         },
         '<div class="settings-stack">' +
           data.repositories

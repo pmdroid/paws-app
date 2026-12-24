@@ -41,7 +41,6 @@ export function pluginSettings(
   }
   return {
     async current() {
-      if (!enabled()) throw new PluginConfigError("Plugin settings unavailable");
       return parse(await readSetting(store, await storageKey()));
     },
     async read(role: string) {

@@ -1,4 +1,4 @@
-import { experimentalSettings, type EnvSource, type PawsPaths } from "../config";
+import type { EnvSource, PawsPaths } from "../config";
 import type { ConnectionChangedEvent, IssueClosedEvent } from "../core";
 import { openSecret, sealSecret } from "../credentials";
 import {
@@ -74,10 +74,7 @@ export async function createSourceWiring(options: SourceWiringOptions) {
   const providers = options.issueProviders ?? [];
   const { now, owner } = options;
   const issueSourcePlugins =
-    options.issueSources ??
-    (experimentalSettings(paths.home).pluginSystem
-      ? (await import("../plugins")).builtinIssueSources()
-      : []);
+    options.issueSources ?? (await import("../plugins")).builtinIssueSources();
   const sessionMirror = createSessionMirror({
     db: store,
     providers,

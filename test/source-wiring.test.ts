@@ -794,11 +794,12 @@ function setState(itemId: string, state: string) {
   );
 }
 
-test("with the plugin system off, nothing is built for issue sources", async () => {
-  const { issueIntake, intakeWebhooks, issueSources, linearPath } = await wire();
-  expect(issueIntake).toBeNull();
-  expect(intakeWebhooks).toBeNull();
-  expect(issueSources).toBeNull();
+test("Jira is offered with the plugin system off, and stays unconnected until an admin connects it", async () => {
+  const { issueSources, linearPath } = await wire();
+  const sources = await issueSources!.list("workspace");
+  expect(sources.map(({ label, connectedAt }) => ({ label, connectedAt }))).toEqual([
+    { label: "Jira", connectedAt: null },
+  ]);
   expect(linearPath).toBeUndefined();
 });
 
