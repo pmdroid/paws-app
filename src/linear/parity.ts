@@ -87,9 +87,9 @@ export const LINEAR_PARITY: readonly LinearParityLine[] = [
     home: "plugin",
     checkedBy: [
       "test/linear-session-settings.test.ts",
+      "test/linear-session-mirror.test.ts",
       "src/dashboard/src/client/linear-settings.test.ts",
     ],
-    note: `${OLD_PATH} the plugin's mirror reads one detail level from its install settings, not each member's choice or the admin's default.`,
   },
   {
     id: "doctor-linear-client",
@@ -150,8 +150,11 @@ export const LINEAR_PARITY: readonly LinearParityLine[] = [
     feature:
       "Merging › When Paws finishes the Linear session picks when the session ends: when the pull request opens, when CI is green, or once comments settle.",
     home: "plugin",
-    checkedBy: ["test/session-done.test.ts", "src/dashboard/src/client/merge-settings.test.ts"],
-    note: `${OLD_PATH} the plugin's mirror doesn't read this setting.`,
+    checkedBy: [
+      "test/session-done.test.ts",
+      "test/linear-session-mirror.test.ts",
+      "src/dashboard/src/client/merge-settings.test.ts",
+    ],
   },
   {
     id: "start-linear-session",

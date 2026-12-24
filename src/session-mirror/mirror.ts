@@ -5,6 +5,7 @@ import {
   claimNextSessionMirrorInboundSteps,
   commitSessionMirrorInboundSteps,
   issueStartInstanceSteps,
+  itemSessionDetailSteps,
   mirroredSessionItemSteps,
   onSessionMirrorEvent,
   pawsWorkInWorkspaceSteps,
@@ -26,6 +27,7 @@ import {
   type ResolvedIssueActor,
   type SessionMirrorEvent,
   type SessionMirrorInboundEvent,
+  type SessionMirrorLevel,
   type SessionMirrorPlanStep,
 } from "../plugins";
 
@@ -125,7 +127,11 @@ function mirrorActOrigin(
 
 function eventOf(
   record: SessionMirrorEventRecord,
-  context: { instances: readonly string[]; answeredByName?: string | null } = { instances: [] },
+  context: {
+    instances: readonly string[];
+    answeredByName?: string | null;
+    level?: SessionMirrorLevel;
+  } = { instances: [] },
 ): SessionMirrorEvent {
   const payload = record.payload;
   const text = (key: string): string => {
@@ -139,6 +145,7 @@ function eventOf(
     issue: { externalId: record.issueExternalId, key: record.issueKey },
     sequence: record.id,
     occurredAtMs: record.occurredAt,
+    ...(context.level === undefined ? {} : { level: context.level }),
   };
   switch (record.kind) {
     case "session_started":
@@ -148,7 +155,13 @@ function eventOf(
     case "response":
     case "error": {
       const origin = mirrorActOrigin(record.eventId, context.instances);
-      return { ...base, kind: record.kind, body: text("body"), ...(origin ? { origin } : {}) };
+      return {
+        ...base,
+        kind: record.kind,
+        body: text("body"),
+        ...(origin ? { origin } : {}),
+        ...(payload["interim"] === true ? { interim: true } : {}),
+      };
     }
     case "summary":
       return { ...base, kind: record.kind, body: text("body") };
@@ -308,6 +321,7 @@ export function createSessionMirror(options: SessionMirrorOptions) {
       const answeredBy = record.payload["answeredBy"];
       const event = eventOf(record, {
         instances: [...instances.keys()],
+        level: await db.run((q) => itemSessionDetailSteps(q, record.itemId)),
         ...(record.kind === "question_answered" && typeof answeredBy === "string"
           ? { answeredByName: await db.run((q) => questionAnswererNameSteps(q, answeredBy)) }
           : {}),

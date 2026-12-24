@@ -331,7 +331,14 @@ type SessionMirrorEventBase = Readonly<{
   /** The position among all session events Paws stored: a later event has a higher number. */
   sequence: number;
   occurredAtMs: number;
+  /**
+   * How much of the session the person who asked for the work wants to see: their own choice, or
+   * the workspace default. Without it the mirror uses its own setting.
+   */
+  level?: SessionMirrorLevel;
 }>;
+
+export type SessionMirrorLevel = "quiet" | "standard" | "detailed";
 
 export type SessionMirrorPlanStep = Readonly<{
   content: string;
@@ -351,6 +358,11 @@ export type SessionMirrorEvent = SessionMirrorEventBase &
          * the outside session already shows the act.
          */
         origin?: Readonly<{ instance: string; eventId: string }>;
+        /**
+         * Set on a response that comes before the one that finishes the session. A mirror whose
+         * system ends a session at a response shows it without ending the session.
+         */
+        interim?: true;
       }>
     | Readonly<{ kind: "plan"; steps: readonly SessionMirrorPlanStep[] }>
     | Readonly<{
@@ -402,7 +414,7 @@ export interface SessionMirror {
   /**
    * Show one session event in the outside system. Core calls it for one session at a time, in
    * order, away from the work: a throw is retried later and never delays or fails the work item.
-   * How much of the session it shows is the provider's own setting.
+   * The event's `level` says how much of the session to show; a mirror may ignore it.
    */
   deliver(event: SessionMirrorEvent, options?: IssueRequestOptions): Promise<void>;
 }

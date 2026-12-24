@@ -110,7 +110,7 @@ export type LinearSessionMirrorOptions = {
     "createActivity" | "createElicitation" | "updateSession" | "createSessionOnIssue"
   >;
   state: LinearMirrorState;
-  /** The workspace's settings for this work: the switch and the "Linear updates" level. */
+  /** The workspace's settings for this work. An event that carries a level wins over `detail`. */
   settings: (target: { itemId: string; issueExternalId: string }) => Promise<LinearMirrorSettings>;
   /**
    * Which level shows a session entry. Paws decides it from the entry's kind and the key it was
@@ -118,7 +118,7 @@ export type LinearSessionMirrorOptions = {
    */
   activityDetail?: LinearActivityDetail;
   /** The Paws session page, linked from the Linear session. */
-  sessionUrl?: (sessionId: string) => string | null;
+  sessionUrl?: (sessionId: string, itemId?: string) => string | null;
   now?: () => number;
 };
 
@@ -250,8 +250,8 @@ export function createLinearSessionMirror(
     );
   }
 
-  function sessionLink(sessionId: string): SessionUrl | null {
-    const url = options.sessionUrl?.(sessionId) ?? null;
+  function sessionLink(sessionId: string, itemId?: string): SessionUrl | null {
+    const url = options.sessionUrl?.(sessionId, itemId) ?? null;
     return url === null ? null : { label: "Paws session", url };
   }
 
@@ -271,12 +271,22 @@ export function createLinearSessionMirror(
     if (!settings.mirror) {
       // Switched off: the delegation still gets its answer, and one pointer to Paws.
       if (event.kind === "session_started")
-        await acknowledge(linear.id, linear.createdAtMs, signal, sessionLink(event.sessionId));
+        await acknowledge(
+          linear.id,
+          linear.createdAtMs,
+          signal,
+          sessionLink(event.sessionId, event.itemId),
+        );
       return;
     }
     switch (event.kind) {
       case "session_started":
-        await acknowledge(linear.id, linear.createdAtMs, signal, sessionLink(event.sessionId));
+        await acknowledge(
+          linear.id,
+          linear.createdAtMs,
+          signal,
+          sessionLink(event.sessionId, event.itemId),
+        );
         return;
       case "thought":
       case "action":
@@ -284,9 +294,15 @@ export function createLinearSessionMirror(
       case "error":
         // What a person did in this Linear session already shows there.
         if (event.origin?.instance === instance) return;
-        if (!shows(settings.detail, event.kind, event.eventId)) return;
+        if (!shows(event.level ?? settings.detail, event.kind, event.eventId)) return;
         await sessions.createActivity(
-          { id, sessionId: linear.id, kind: event.kind, body: event.body },
+          {
+            id,
+            sessionId: linear.id,
+            // Linear completes a session at its response.
+            kind: event.interim ? "thought" : event.kind,
+            body: event.body,
+          },
           request(signal),
         );
         return;

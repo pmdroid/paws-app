@@ -26,8 +26,10 @@ import {
   isLinearSource,
   isLinearSourceInstance,
   readStoredToken,
+  type LinearActivityDetail,
   type LinearAuth,
 } from "../linear";
+import { dashboardUrl } from "../dashboard-links";
 import type { IssueProviderInstance, IssueSource } from "../plugins";
 import { createSessionMirror, type SessionMirrorActs } from "../session-mirror";
 import { linearWebhookSecret } from "../settings";
@@ -51,6 +53,8 @@ export type SourceWiringOptions = {
   linearWebhooks: boolean;
   linearClient: Parameters<typeof createLinearAuth>[0]["client"];
   linearFetch?: typeof fetch;
+  /** Which "Linear updates" level shows a session entry, by its kind and the key it was posted under. */
+  activityDetail: LinearActivityDetail;
   /** Replaces single core handlers, for a test of one intake detail. */
   handlers?: Partial<IssueIntakeHandlers>;
   secrets?: IssueSourceSecrets;
@@ -102,6 +106,17 @@ export async function createSourceWiring(options: SourceWiringOptions) {
         fetch: options.linearFetch,
         sharedAuth: () => linearAuthFacade,
         sharedWebhookSecret: () => linearWebhookSecret(store, paths.home, env),
+        mirror: {
+          activityDetail: (kind, key) =>
+            options.activityDetail(kind, key.replace(/^(outbox|post):/, "")),
+          sessionUrl: (sessionId, itemId) =>
+            options.publicUrl === null
+              ? null
+              : dashboardUrl(
+                  new URL(options.publicUrl).origin,
+                  `/issues/${encodeURIComponent(itemId ?? sessionId)}`,
+                ),
+        },
       })
     : null;
   if (linearSource && (await linearAuthFacade.hasToken())) await adoptNewLinearWorkspaces();

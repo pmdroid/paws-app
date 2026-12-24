@@ -5,6 +5,8 @@ import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { sealSecret } from "../src/credentials";
 import {
+  beginImplementRun,
+  recordSessionActivitySteps,
   setLinearPathDefaultSteps,
   setLinearPluginPathSteps,
   writeSecretSteps,
@@ -196,6 +198,17 @@ function fakeLinear(): FakeLinear {
             },
           },
         });
+      if (query.includes("AgentActivityByCallerId"))
+        return Response.json({ data: { agentActivities: none } });
+      if (query.startsWith("mutation Agent")) {
+        const activity = variables["input"] as { id?: string };
+        return Response.json({
+          data: {
+            agentActivityCreate: { success: true, agentActivity: { id: activity.id } },
+            agentSessionUpdate: { success: true, agentSession: { id: variables["id"] } },
+          },
+        });
+      }
       return Response.json({ data: {} });
     }) as typeof fetch,
   };
@@ -825,6 +838,38 @@ describe("Linear source in the source host", () => {
     } finally {
       await host.stop();
       await intake.stop();
+      await store.close();
+    }
+  });
+
+  test("a connected Linear acknowledges a delegation and shows the Paws session", async () => {
+    const store = await tempStore();
+    const linear = fakeLinear();
+    const wired = await wireLinear(store.db, linear);
+    try {
+      await wired.signInToLinear();
+      await wired.delegate(1);
+      const [item] = await store.db.run((q) => q.all(q.orm.select().from(q.t.workItem)));
+      await beginImplementRun(store.db, item!.id, Date.now());
+      await store.db.transaction((q) =>
+        recordSessionActivitySteps(q, {
+          sessionId: item!.sessionId,
+          itemId: item!.id,
+          kind: "thought",
+          body: "Reading the issue.",
+          sourceKey: "post:reading",
+          now: Date.now(),
+        }),
+      );
+      await wired.sessionMirror.deliver();
+      const sent = JSON.stringify(linear.queries.map((entry) => entry.variables));
+      expect(sent).toContain("session-1");
+      expect(sent).toContain("Reading the issue.");
+      expect(sent).toContain(`https://paws.example.test/dashboard/issues/${item!.id}`);
+    } finally {
+      await wired.host.stop();
+      await wired.intake.stop();
+      await wired.sessionMirror.stop();
       await store.close();
     }
   });

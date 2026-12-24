@@ -338,6 +338,7 @@ import {
   type LinearRunning,
 } from "./linear";
 import {
+  activityDetail,
   acceptGitHubDelivery,
   itemCiJob,
   type PullCommentFilter,
@@ -2326,6 +2327,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     env: envSource,
     publicUrl: runtime.publicUrl,
     runsJobs: roleRunsJobs(runtime.role),
+    activityDetail,
     acts: sessionPageActs({
       db: store,
       send: () => (orchestrator ? (input) => orchestrator!.sendFromPaws(input) : null),

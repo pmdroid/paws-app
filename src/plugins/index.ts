@@ -59,6 +59,7 @@ export {
   type SessionMirror,
   type SessionMirrorEvent,
   type SessionMirrorEventKind,
+  type SessionMirrorLevel,
   type SessionMirrorInboundEvent,
   type SessionMirrorPlanStep,
 } from "./api";
