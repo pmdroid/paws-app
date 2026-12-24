@@ -1443,6 +1443,13 @@
       "when": 1798135242928,
       "tag": "0205_work_payer_backfill",
       "breakpoints": true
+    },
+    {
+      "idx": 206,
+      "version": "7",
+      "when": 1798141010482,
+      "tag": "0206_freeze_acceptance",
+      "breakpoints": true
     }
   ]
 }
