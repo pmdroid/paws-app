@@ -14,7 +14,7 @@ import type { RunnerAgentLimit } from "./runners";
 
 export type AgentAccountOverview = {
   id: string;
-  agent: RunnerCodingAgent;
+  agent: string;
   label: string;
   position: number;
   extraUsage: boolean;
@@ -124,7 +124,7 @@ export function* agentAccountOverviewSteps(
   for (const row of accounts) if (yield* agentAuthFailureSteps(q, row.id)) expired.add(row.id);
   return accounts.map((row) => ({
     id: row.id,
-    agent: row.agent as RunnerCodingAgent,
+    agent: row.agent,
     label: row.label,
     position: row.position,
     extraUsage: row.extraUsage === 1,

@@ -242,6 +242,7 @@ import {
   type Steps,
   githubBlobCache,
   memberVmProviderId,
+  postgresDb,
   observeDb,
   onCommittedTransition,
   standaloneWorkspace,
@@ -481,7 +482,7 @@ import {
   SKILL_BUNDLE_LIMIT,
   SKILL_UPDATE_INTERVAL,
 } from "./skills";
-import { createAgentCatalog, createNpmRegistry } from "./agent-catalog";
+import { AGENT_PACKAGES, createAgentCatalog, createNpmRegistry } from "./agent-catalog";
 import { AGENT_UPDATES_JOB, AGENT_UPDATES_TICK_MS, createAgentUpdates } from "./agent-updates";
 import {
   loadPublicTls,
@@ -610,6 +611,10 @@ export type PawsProcess = {
 export type StartOptions = {
   // Security: Trusted registrations supplied by the host, never by repository config.
   pluginInstallations?: readonly PluginInstallation[];
+  agentProviders?: Pick<
+    Parameters<typeof import("./plugins").createAgentProviderRegistry>[0],
+    "experimental" | "allowed"
+  >;
   issueProviders?: readonly IssueProviderInstance[];
   issueSources?: readonly IssueSource[];
   linearPlugin?: boolean;
@@ -760,7 +765,13 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   let repositoryAccess = options?.runnerRepositoryAccess;
   const placeOnRunner = runnerDispatch !== null;
   const recordDbCall = observeDbCalls({ log: journal });
-  const store = observeDb(database.store, (ms, site) => {
+  let agentLabels: ReadonlyMap<string, string> | undefined;
+  const agentStore = options?.agentProviders
+    ? postgresDb(database.store.orm, () =>
+        experimentalSettings(paths.home).pluginSystem ? agentLabels : undefined,
+      )
+    : database.store;
+  const store = observeDb(agentStore, (ms, site) => {
     recordDuration("db.transaction", {}, ms);
     recordDbCall(ms, site);
   });
@@ -875,6 +886,15 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     const experimental = experimentalSettings(paths.home).pluginSystem
       ? pluginModule.createPluginRegistry(options?.pluginInstallations ?? [])
       : null;
+    if (experimental && options?.agentProviders)
+      agentLabels = pluginModule
+        .createAgentProviderRegistry({
+          ...options.agentProviders,
+          integrations: AGENT_PACKAGES,
+          builtins: [],
+          pluginSystem: true,
+        })
+        .labels();
     const hetznerUi = await openHetznerUiProfile(store, envSource);
     const hetznerConfig = hetznerUi.config;
     const hetznerTokenPath = vmProviderTokenPath(paths.home, "hetzner");
