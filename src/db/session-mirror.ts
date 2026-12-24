@@ -111,6 +111,17 @@ export function* syncSessionMirrorProvidersSteps(
   );
 }
 
+/** Add a plugin a workspace connected while Paws runs. The next start drops the ones not in use. */
+export function* addSessionMirrorProviderSteps(q: Q, provider: string, now: number): Steps<void> {
+  const table = q.t.sessionMirrorProvider;
+  yield* q.exec(
+    q.orm
+      .insert(table)
+      .values({ provider, updatedAt: now })
+      .onConflictDoUpdate({ target: table.provider, set: { updatedAt: now } }),
+  );
+}
+
 type MirroredItem = {
   id: string;
   sessionId: string;
@@ -488,8 +499,9 @@ export function* sessionMirrorInboundSteps(
 /** Claim the next unhandled event. A session's events are claimed one at a time, oldest first. */
 export function* claimNextSessionMirrorInboundSteps(
   q: Q,
-  claim: { owner: string; now: number; leaseMs: number },
+  claim: { owner: string; now: number; leaseMs: number; instances: readonly string[] },
 ): Steps<SessionMirrorInboundRecord | null> {
+  if (claim.instances.length === 0) return null;
   const table = q.t.sessionMirrorInbound;
   const candidate = alias(table, "candidate");
   const earlier = alias(table, "earlier");
@@ -499,6 +511,7 @@ export function* claimNextSessionMirrorInboundSteps(
     .where(
       and(
         isNull(candidate.handledAt),
+        inArray(candidate.instance, [...claim.instances]),
         or(isNull(candidate.claimExpiresAt), lte(candidate.claimExpiresAt, claim.now)),
         or(isNull(candidate.nextAttemptAt), lte(candidate.nextAttemptAt, claim.now)),
         notExists(

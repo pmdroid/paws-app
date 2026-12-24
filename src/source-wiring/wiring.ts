@@ -154,6 +154,7 @@ export async function createSourceWiring(options: SourceWiringOptions) {
           db: store,
           sources: allIssueSources,
           intake: issueIntake,
+          mirror: sessionMirror,
           secrets: options.secrets ?? {
             seal: (name, value) => sealSecret(paths.secretsDir, name, value),
             open: (name, text) => openSecret(paths.secretsDir, name, text),

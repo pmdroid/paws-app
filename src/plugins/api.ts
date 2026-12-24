@@ -511,6 +511,8 @@ export interface IssueSource {
    * rows show in Doctor only while the install is connected.
    */
   provider(context: IssueSourceContext): IssueProvider;
+  /** The session mirror of a connected install, for a source that shows Paws sessions. */
+  sessionMirror?(context: IssueSourceContext): SessionMirror;
 }
 
 // Agent providers implement vendor operations. The host owns storage, eligibility and scheduling.
