@@ -3,8 +3,8 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { Db, Q } from "../src/db";
-import { createIssueIntake, type IssueIntake, type IssueStartRequest } from "../src/issue-intake";
-import { createIssueSources, type IssueSources } from "../src/issue-sources";
+import { type IssueIntake, type IssueStartRequest } from "../src/issue-intake";
+import type { IssueSources } from "../src/issue-sources";
 import {
   builtinIssueSources,
   createJiraIssueSource,
@@ -18,6 +18,7 @@ import {
 } from "../src/plugins";
 import { tempStore } from "./pglite";
 import { seed } from "./pglite-fixtures";
+import { wireSourceHost } from "./wire-sources";
 
 const NOW = Date.parse("2026-12-21T12:00:00.000Z");
 const HOST = "acme.atlassian.net";
@@ -318,12 +319,10 @@ function member(userId: string, email: string) {
 }
 
 /** One Paws process with the Jira source over a fake Jira. */
-function boot(jira: FakeJira, publicUrl: string | null = "https://paws.example.test") {
+async function boot(jira: FakeJira, publicUrl: string | null = "https://paws.example.test") {
   const starts: IssueStartRequest[] = [];
-  const intake = createIssueIntake({
-    db: store.db,
-    providers: [],
-    authorize: async () => null,
+  const { intake, host } = await wireSourceHost(store.db, {
+    issueSources: [createJiraIssueSource({ fetch: (url, init) => jira.fetch(url, init) })],
     handlers: {
       async start(request) {
         starts.push(request);
@@ -333,17 +332,11 @@ function boot(jira: FakeJira, publicUrl: string | null = "https://paws.example.t
         };
       },
     },
-    now: () => NOW,
-  });
-  intakes.push(intake);
-  const host = createIssueSources({
-    db: store.db,
-    sources: [createJiraIssueSource({ fetch: (url, init) => jira.fetch(url, init) })],
-    intake,
     secrets,
     publicUrl,
     now: () => NOW,
   });
+  intakes.push(intake);
   return { intake, host, starts };
 }
 
@@ -414,7 +407,7 @@ describe("the Jira source plugin", () => {
   test("it connects from its settings, registers a signed webhook and passes the provider contract", async () => {
     const jira = fakeJira();
     seedIssues(jira);
-    const { intake, host } = boot(jira);
+    const { intake, host } = await boot(jira);
     await connect(host);
     expect((await host.list("workspace"))[0]).toMatchObject({
       state: "connected",
@@ -473,7 +466,7 @@ describe("the Jira source plugin", () => {
   test("a label a member adds starts work, then shows the session link, the status and the pull request", async () => {
     const jira = fakeJira();
     seedIssues(jira);
-    const { intake, host, starts } = boot(jira);
+    const { intake, host, starts } = await boot(jira);
     await connect(host);
     const response = await intake.handleWebhook(
       INSTANCE,
@@ -523,7 +516,7 @@ describe("the Jira source plugin", () => {
       accountType: "atlassian",
       active: true,
     });
-    const { intake, host, starts } = boot(jira);
+    const { intake, host, starts } = await boot(jira);
     await connect(host);
     await intake.handleWebhook(
       INSTANCE,
@@ -550,7 +543,7 @@ describe("the Jira source plugin", () => {
       displayName: "Stranger",
       active: true,
     });
-    const { intake, host, starts } = boot(jira);
+    const { intake, host, starts } = await boot(jira);
     await connect(host);
     const provider = intake.provider(INSTANCE)!;
     const fromApp = await provider.webhook(
@@ -582,7 +575,7 @@ describe("the Jira source plugin", () => {
   test("a delivery is checked with Jira's signature and only names issues in the chosen projects", async () => {
     const jira = fakeJira();
     seedIssues(jira);
-    const { intake, host } = boot(jira);
+    const { intake, host } = await boot(jira);
     await connect(host);
     const provider = intake.provider(INSTANCE)!;
     const signed = delivery(jira.secret(), labelAdded({ id: "10001", key: "PAS-7" }));
@@ -620,7 +613,7 @@ describe("the Jira source plugin", () => {
   test("a status change to a done status closes the issue, and a delete cancels it", async () => {
     const jira = fakeJira();
     seedIssues(jira);
-    const { intake, host } = boot(jira);
+    const { intake, host } = await boot(jira);
     await connect(host);
     const provider = intake.provider(INSTANCE)!;
     const statusChange = (name: string, changeId: number) => ({
@@ -661,7 +654,7 @@ describe("the Jira source plugin", () => {
   test("a catch-up search finds a start label the webhook missed, once", async () => {
     const jira = fakeJira();
     seedIssues(jira);
-    const { intake, host, starts } = boot(jira);
+    const { intake, host, starts } = await boot(jira);
     await connect(host);
     expect(await intake.pollOnce(INSTANCE)).toBe(1);
     // The same change by webhook is the same event.
@@ -686,7 +679,7 @@ describe("the Jira source plugin", () => {
   test("without a public address or webhook permission it connects to poll, and Doctor says why", async () => {
     const jira = fakeJira();
     jira.denyWebhooks();
-    const { host } = boot(jira);
+    const { host } = await boot(jira);
     await connect(host);
     expect(await host.health("workspace")).toEqual([
       expect.objectContaining({ id: "jira.connection", ok: true }),
@@ -700,7 +693,7 @@ describe("the Jira source plugin", () => {
     await host.disconnect("workspace", "jira");
 
     const offline = fakeJira();
-    const second = boot(offline, null);
+    const second = await boot(offline, null);
     await connect(second.host);
     expect(offline.webhooks.size).toBe(0);
     expect((await second.host.health("workspace"))[1]?.detail).toStartWith(
@@ -710,7 +703,7 @@ describe("the Jira source plugin", () => {
 
   test("a site outside Atlassian Cloud is refused before any request", async () => {
     const jira = fakeJira();
-    const { host } = boot(jira);
+    const { host } = await boot(jira);
     expect(
       await host.saveSettings("workspace", "jira", { ...SETTINGS, site: "jira.evil.test" }),
     ).toMatchObject({ ok: false, reason: "invalid_settings" });
@@ -720,7 +713,7 @@ describe("the Jira source plugin", () => {
   test("a token Jira refuses fails the connect and leaves nothing stored", async () => {
     const jira = fakeJira();
     jira.revoke();
-    const { host } = boot(jira);
+    const { host } = await boot(jira);
     expect(await host.saveSettings("workspace", "jira", SETTINGS)).toMatchObject({ ok: true });
     expect(
       await host.connect("workspace", "jira", { userId: "admin", callbackUrl: CALLBACK }),
@@ -734,7 +727,7 @@ describe("the Jira source plugin", () => {
 
   test("disconnecting removes the webhook from Jira", async () => {
     const jira = fakeJira();
-    const { host } = boot(jira);
+    const { host } = await boot(jira);
     await connect(host);
     expect(jira.webhooks.size).toBe(1);
     await host.disconnect("workspace", "jira");

@@ -19,7 +19,6 @@ import {
   type Db,
 } from "../src/db";
 import { createExecutionControls } from "../src/execution-controls";
-import { authorizeWorkspaceMemberByEmail, createIssueIntake } from "../src/issue-intake";
 import { attachOrchestrator } from "../src/loop";
 import {
   createFakeIssueProvider,
@@ -36,13 +35,13 @@ import { getQuestion } from "../src/questions";
 import {
   MAX_MIRROR_ACT_ATTEMPTS,
   MAX_MIRROR_DELIVERY_ATTEMPTS,
-  createSessionMirror,
   sessionPageActs,
   type SessionMirrorActs,
 } from "../src/session-mirror";
 import { askPg, openQuestionPg } from "./questions";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
+import { wireSources } from "./wire-sources";
 import { sessionTimeline } from "./session-timeline";
 
 const START = 1_700_000_000_000;
@@ -104,7 +103,7 @@ function mirroring(entry: FakeIssueProvider): IssueProviderInstance {
 }
 
 /** Paws wired as a worker runs it: the mirror, the session page's acts and the provider's intake. */
-function paws(options: { works?: boolean; acts?: SessionMirrorActs } = {}) {
+async function paws(options: { works?: boolean; acts?: SessionMirrorActs } = {}) {
   const followUps: { itemId: string; body: string }[] = [];
   const fake = new FakeClock(START + 1_000);
   const orchestrator = attachOrchestrator({
@@ -125,10 +124,8 @@ function paws(options: { works?: boolean; acts?: SessionMirrorActs } = {}) {
     getPort: () => orchestrator,
     now,
   });
-  const providers = [mirroring(provider)];
-  const mirror = createSessionMirror({
-    db,
-    providers,
+  const { intake, sessionMirror: mirror } = await wireSources(db, {
+    issueProviders: [mirroring(provider)],
     now,
     acts:
       options.acts ??
@@ -139,19 +136,7 @@ function paws(options: { works?: boolean; acts?: SessionMirrorActs } = {}) {
         stop: () => controls.stopAs,
         now,
       }),
-    ...(options.works === undefined ? {} : { works: options.works }),
-  });
-  const intake = createIssueIntake({
-    db,
-    providers,
-    handlers: {
-      start: async () => ({ kind: "started" }),
-      changed: async () => {},
-      closed: async () => {},
-    },
-    authorize: authorizeWorkspaceMemberByEmail(db),
-    sessionEvents: (instance, events) => mirror.receive(instance, events),
-    now,
+    runsJobs: options.works ?? true,
   });
   stops.push(mirror, intake);
   return { mirror, intake, followUps };
@@ -252,7 +237,7 @@ describe("the session mirror contract", () => {
   });
 
   test("the fake source plugin mirrors a whole session and sends a message, an answer and a stop back", async () => {
-    const { mirror, intake, followUps } = paws();
+    const { mirror, intake, followUps } = await paws();
     await mirror.sync();
     const item = await sourcedItem("sourced-1");
     const send = async (events: SessionMirrorInboundEvent[]) => {
@@ -366,7 +351,7 @@ describe("the session mirror contract", () => {
   });
 
   test("how much the mirror shows is the plugin's own setting", async () => {
-    const { mirror } = paws();
+    const { mirror } = await paws();
     await mirror.sync();
     provider.sessionMirror.detail = "milestones";
     const item = await sourcedItem("sourced-quiet");
@@ -387,7 +372,7 @@ describe("the session mirror contract", () => {
 
 describe("a failing mirror", () => {
   test("a mirror that fails every call does not delay or fail the work item", async () => {
-    const { mirror, intake } = paws();
+    const { mirror, intake } = await paws();
     await mirror.sync();
     provider.sessionMirror.failing = true;
     const item = await sourcedItem("sourced-2");
@@ -449,7 +434,7 @@ describe("a failing mirror", () => {
   });
 
   test("the work does not wait while a call to the mirror hangs", async () => {
-    const { mirror } = paws();
+    const { mirror } = await paws();
     await mirror.sync();
     let release = () => {};
     let entered = () => {};
@@ -482,7 +467,7 @@ describe("a failing mirror", () => {
   });
 
   test("a failed delivery is retried later, in order, and shows once", async () => {
-    const { mirror } = paws();
+    const { mirror } = await paws();
     await mirror.sync();
     const item = await sourcedItem("sourced-4");
     await says(item.id, "thought", "Reading the issue.");
@@ -519,12 +504,11 @@ describe("a failing mirror", () => {
   });
 
   test("an event stored for a plugin that is no longer installed is passed over", async () => {
-    const { mirror } = paws();
+    const { mirror } = await paws();
     await mirror.sync();
     const item = await sourcedItem("sourced-6");
-    const later = createSessionMirror({
-      db,
-      providers: [
+    const { sessionMirror: later } = await wireSources(db, {
+      issueProviders: [
         {
           instance: "other",
           definition: { ...fakeIssueProviderDefinition, name: "other-issues" },
@@ -532,7 +516,6 @@ describe("a failing mirror", () => {
           sessionMirror: provider.sessionMirror,
         },
       ],
-      acts: sessionPageActs({ db, send: () => null, submit: () => null, stop: () => null }),
       now,
     });
     stops.push(later);
@@ -544,7 +527,7 @@ describe("a failing mirror", () => {
 
 describe("only work from a mirroring source is mirrored", () => {
   test("work with no source and work from Linear store no session events", async () => {
-    const { mirror } = paws();
+    const { mirror } = await paws();
     await mirror.sync();
     await insertQueuedItem(db, { id: "linear-1", sessionKey: "ses_1", title: "Policy" });
     await beginImplementRun(db, "linear-1", clock);
@@ -566,7 +549,7 @@ describe("only work from a mirroring source is mirrored", () => {
 
 describe("what a mirror sends back", () => {
   test("a redelivered event is applied once", async () => {
-    const { mirror, intake, followUps } = paws();
+    const { mirror, intake, followUps } = await paws();
     await mirror.sync();
     const item = await sourcedItem("sourced-7");
     const said = provider.recordSessionEvent({
@@ -590,7 +573,7 @@ describe("what a mirror sends back", () => {
   });
 
   test("the catch-up poll brings in an event a lost delivery carried", async () => {
-    const { mirror, intake, followUps } = paws();
+    const { mirror, intake, followUps } = await paws();
     await mirror.sync();
     const item = await sourcedItem("sourced-8");
     provider.recordSessionEvent({
@@ -605,7 +588,7 @@ describe("what a mirror sends back", () => {
   });
 
   test("a tampered delivery is refused and nothing is stored", async () => {
-    const { mirror, intake, followUps } = paws();
+    const { mirror, intake, followUps } = await paws();
     await mirror.sync();
     const item = await sourcedItem("sourced-9");
     const said = provider.recordSessionEvent({
@@ -627,7 +610,7 @@ describe("what a mirror sends back", () => {
   });
 
   test("an act is refused for a stranger, a non-member, another source's session and idle work", async () => {
-    const { mirror, intake, followUps } = paws();
+    const { mirror, intake, followUps } = await paws();
     await mirror.sync();
     const item = await sourcedItem("sourced-10");
     await insertQueuedItem(db, { id: "linear-2", sessionKey: "ses_2", title: "Policy" });
@@ -692,7 +675,7 @@ describe("what a mirror sends back", () => {
   });
 
   test("an event from an instance that mirrors nothing, or a malformed one, is dropped", async () => {
-    const { mirror } = paws();
+    const { mirror } = await paws();
     await mirror.sync();
     const event: SessionMirrorInboundEvent = {
       instance: "fake",
@@ -716,7 +699,7 @@ describe("what a mirror sends back", () => {
   });
 
   test("a web process stores the event and a worker applies it", async () => {
-    const web = paws({ works: false });
+    const web = await paws({ works: false });
     await web.mirror.sync();
     const item = await sourcedItem("sourced-11");
     const said = provider.recordSessionEvent({
@@ -727,7 +710,7 @@ describe("what a mirror sends back", () => {
     });
     await web.intake.handleWebhook("fake", provider.deliver([], { sessionEvents: [said] }).request);
     expect(await inbound(said.eventId)).toMatchObject({ outcome: null, attempts: 0 });
-    const worker = paws();
+    const worker = await paws();
     await worker.mirror.apply();
     expect((await inbound(said.eventId))?.outcome).toBe("applied");
     expect(worker.followUps).toEqual([{ itemId: item.id, body: "Use the blue palette." }]);
@@ -744,7 +727,7 @@ describe("what a mirror sends back", () => {
       answer: async () => ({ outcome: "applied" }),
       stop: async () => ({ outcome: "applied" }),
     };
-    const { mirror } = paws({ acts: refusing });
+    const { mirror } = await paws({ acts: refusing });
     await mirror.sync();
     const item = await sourcedItem("sourced-12");
     const said = provider.recordSessionEvent({

@@ -7,8 +7,12 @@ import {
   workspaceForOrganizationSteps,
   type Db,
 } from "../db";
-import { authorizeWorkspaceMemberByEmail, createIssueIntake } from "../issue-intake";
-import { createIssueSources } from "../issue-sources";
+import {
+  authorizeWorkspaceMemberByEmail,
+  createIssueIntake,
+  type IssueIntakeHandlers,
+} from "../issue-intake";
+import { createIssueSources, type IssueSourceSecrets } from "../issue-sources";
 import {
   createLinearAuth,
   createLinearPathRouter,
@@ -35,11 +39,17 @@ export type SourceWiringOptions = {
   linearPlugin?: boolean;
   linearWebhooks: boolean;
   linearClient: Parameters<typeof createLinearAuth>[0]["client"];
+  /** Replaces single core handlers, for a test of one intake detail. */
+  handlers?: Partial<IssueIntakeHandlers>;
+  secrets?: IssueSourceSecrets;
+  now?: () => number;
+  owner?: string;
 };
 
 export async function createSourceWiring(options: SourceWiringOptions) {
   const { store, paths, env } = options;
   const providers = options.issueProviders ?? [];
+  const { now, owner } = options;
   // The source plugins Paws ships are offered while the experimental plugin system is on.
   const issueSourcePlugins =
     options.issueSources ??
@@ -52,6 +62,7 @@ export async function createSourceWiring(options: SourceWiringOptions) {
     providers,
     works: options.runsJobs,
     acts: options.acts,
+    now,
   });
   // Whether a workspace's Linear deliveries go to the plugin: its own choice or the default.
   const onLinearPluginPath = async (workspaceId: string) =>
@@ -97,7 +108,7 @@ export async function createSourceWiring(options: SourceWiringOptions) {
                     sessionStartKey: request.eventKey,
                     workspaceId: request.owner.workspaceId,
                     path: "plugin",
-                    now: Date.now(),
+                    now: (now ?? Date.now)(),
                   }),
                 )) !== "plugin"
               )
@@ -107,7 +118,10 @@ export async function createSourceWiring(options: SourceWiringOptions) {
                 };
               return startWorkFromIssue(store, request);
             },
+            ...options.handlers,
           },
+          now,
+          owner,
         })
       : null;
   const issueSources =
@@ -116,11 +130,12 @@ export async function createSourceWiring(options: SourceWiringOptions) {
           db: store,
           sources: allIssueSources,
           intake: issueIntake,
-          secrets: {
+          secrets: options.secrets ?? {
             seal: (name, value) => sealSecret(paths.secretsDir, name, value),
             open: (name, text) => openSecret(paths.secretsDir, name, text),
           },
           publicUrl: options.publicUrl,
+          now,
         })
       : null;
   // The plugin path takes a workspace's deliveries once its Linear install is connected and served.

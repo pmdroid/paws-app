@@ -14,7 +14,6 @@ import {
   type Db,
 } from "../src/db";
 import { createExecutionControls } from "../src/execution-controls";
-import { authorizeWorkspaceMemberByEmail, createIssueIntake } from "../src/issue-intake";
 import {
   createFakeTracker,
   createLinearIssueProvider,
@@ -38,10 +37,11 @@ import {
   type SessionMirrorEvent,
 } from "../src/plugins";
 import { getQuestion } from "../src/questions";
-import { createSessionMirror, sessionPageActs } from "../src/session-mirror";
+import { sessionPageActs } from "../src/session-mirror";
 import { askPg } from "./questions";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
+import { wireSources } from "./wire-sources";
 
 const NOW = Date.parse("2026-12-21T12:00:00.000Z");
 const SECRET = "fake-linear-webhook-secret";
@@ -672,7 +672,7 @@ describe("the Linear plugin in Paws", () => {
     await store.close();
   });
 
-  function paws() {
+  async function paws() {
     const { tracker, sessions } = reconcilingTracker();
     const state = createMemoryLinearMirrorState();
     const linearMirror = createLinearSessionMirror({
@@ -711,9 +711,8 @@ describe("the Linear plugin in Paws", () => {
       getPort: () => orchestrator,
       now,
     });
-    const mirror = createSessionMirror({
-      db,
-      providers: [linear],
+    const { intake, sessionMirror: mirror } = await wireSources(db, {
+      issueProviders: [linear],
       now,
       acts: sessionPageActs({
         db,
@@ -722,18 +721,6 @@ describe("the Linear plugin in Paws", () => {
         stop: () => controls.stopAs,
         now,
       }),
-    });
-    const intake = createIssueIntake({
-      db,
-      providers: [linear],
-      handlers: {
-        start: async () => ({ kind: "started" }),
-        changed: async () => {},
-        closed: async () => {},
-      },
-      authorize: authorizeWorkspaceMemberByEmail(db),
-      sessionEvents: (instance, events) => mirror.receive(instance, events),
-      now,
     });
     stops.push(mirror, intake);
     const send = async (payload: Record<string, unknown>, deliveryId: string) => {
@@ -782,7 +769,7 @@ describe("the Linear plugin in Paws", () => {
     });
 
   test("a delegated Linear issue's agent session shows the Paws session and takes a message, an answer and a stop", async () => {
-    const { mirror, tracker, followUps, send } = paws();
+    const { mirror, tracker, followUps, send } = await paws();
     await mirror.sync();
     await send(sessionCreated(), "delivery-created");
     const item = await linearItem("linear-item-1");

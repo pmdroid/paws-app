@@ -52,7 +52,7 @@ async function wire(issueSources?: readonly IssueSource[]) {
   return wiring;
 }
 
-test("a connected source starts one work item through its webhook", async () => {
+async function connected() {
   await seed(store.db, (q) =>
     q.orm
       .insert(q.t.workspace)
@@ -110,6 +110,17 @@ test("a connected source starts one work item through its webhook", async () => 
     name: "Admin",
     email: "admin@example.test",
   });
+  const items = () =>
+    store.db.run((q) =>
+      q.all(
+        q.orm.select({ key: q.t.workItem.issueKey, state: q.t.workItem.state }).from(q.t.workItem),
+      ),
+    );
+  return { issueIntake, intakeWebhooks, remote, items };
+}
+
+test("a connected source starts one work item through its webhook", async () => {
+  const { issueIntake, intakeWebhooks, remote, items } = await connected();
   const event = remote.record({
     externalId: "iss-1",
     event: "start_requested",
@@ -119,11 +130,31 @@ test("a connected source starts one work item through its webhook", async () => 
   expect((await send()).status).toBe(200);
   expect((await send()).status).toBe(200);
 
-  const items = () =>
-    store.db.run((q) => q.all(q.orm.select({ key: q.t.workItem.issueKey }).from(q.t.workItem)));
   await waitFor(async () => (await items()).length > 0);
   await issueIntake.stop();
-  expect(await items()).toEqual([{ key: "FAKE-1" }]);
+  expect((await items()).map((item) => item.key)).toEqual(["FAKE-1"]);
+});
+
+test("a connected source starts one work item through its catch-up poll", async () => {
+  const { issueIntake, remote, items } = await connected();
+  remote.record({ externalId: "iss-1", event: "start_requested", actorId: "actor-admin" });
+  await issueIntake.pollOnce(NAME);
+  await issueIntake.pollOnce(NAME);
+  await issueIntake.drain();
+  expect((await items()).map((item) => item.key)).toEqual(["FAKE-1"]);
+});
+
+test("closing an issue leaves its work as it is until PAS-4481", async () => {
+  const { issueIntake, remote, items } = await connected();
+  remote.record({ externalId: "iss-1", event: "start_requested", actorId: "actor-admin" });
+  await issueIntake.pollOnce(NAME);
+  await issueIntake.drain();
+  const before = await items();
+  expect(before).toHaveLength(1);
+  remote.record({ externalId: "iss-1", event: "issue_closed", outcome: "completed" });
+  await issueIntake.pollOnce(NAME);
+  await issueIntake.drain();
+  expect(await items()).toEqual(before);
 });
 
 test("with the plugin system off, nothing is built for issue sources", async () => {

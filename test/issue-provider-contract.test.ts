@@ -19,9 +19,8 @@ import {
   type IssueProviderContractFixture,
   type IssueWebhookRequest,
 } from "../src/plugins";
-import { createIssueIntake } from "../src/issue-intake";
-import { createIssueSources } from "../src/issue-sources";
 import { tempStore } from "./pglite";
+import { wireSourceHost } from "./wire-sources";
 import { seed } from "./pglite-fixtures";
 
 const NOW = Date.parse("2026-12-21T12:00:00.000Z");
@@ -125,28 +124,18 @@ describe("the issue provider contract", () => {
         open: (name: string) => sealed.get(name) ?? "",
       };
       // One Paws process over the shared database.
-      const boot = (source: ReturnType<typeof createFakeIssueSource>) => {
-        const intake = createIssueIntake({
-          db: store.db,
-          providers: [],
-          authorize: async () => null,
-          handlers: { start: async () => ({ kind: "started" }) },
+      const boot = async (source: ReturnType<typeof createFakeIssueSource>) => {
+        const { intake, host } = await wireSourceHost(store.db, {
+          issueSources: [source],
+          secrets,
           now: () => NOW,
         });
         stops.push(() => intake.stop());
-        const host = createIssueSources({
-          db: store.db,
-          sources: [source],
-          intake,
-          secrets,
-          publicUrl: "https://paws.example.test",
-          now: () => NOW,
-        });
         return { intake, host };
       };
 
       const source = createFakeIssueSource({ now: () => NOW });
-      const first = boot(source);
+      const first = await boot(source);
       const callbackUrl =
         "https://paws.example.test/api/settings/issue-sources/fake-source/callback";
       // Not connected: no webhook address and no health row.
@@ -240,7 +229,7 @@ describe("the issue provider contract", () => {
       await first.host.stop();
 
       const restarted = createFakeIssueSource({ remotes: source.remotes, now: () => NOW });
-      const second = boot(restarted);
+      const second = await boot(restarted);
       await second.host.start();
       expect(second.intake.instances()).toEqual(["fake-source"]);
       await second.intake.pollOnce("fake-source");
