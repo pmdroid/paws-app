@@ -23,9 +23,8 @@ import {
   readSecretFile,
   writeAgentCredentialSteps,
 } from "../credentials";
-import { createAccountUsage, createUsageReader, createAgentAuth } from "./index";
-import { createCodexProvider } from "../plugins";
-import { UsageAuthExpired, UsageUnavailable } from "./usage";
+import { createAccountUsage, createAgentAuth } from "./index";
+import { createCodexProvider, type AgentProvider, type AgentUsageResult } from "../plugins";
 import { fakeCodexOAuth } from "./fake";
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => {
@@ -306,7 +305,7 @@ test("provider usage persists per account, polls five minutes, rereads after run
     store: s.db,
     secretsDir: s.dir,
     now: s.now,
-    readUsage: createUsageReader({ codex: server.url.origin, claude: server.url.origin }, s.now),
+    provider: () => createCodexProvider(undefined, s.now, undefined, server.url.origin),
   });
   await usage.tick();
   const read = () => s.db.run((q) => providerUsageSteps(q, s.id));
@@ -345,15 +344,17 @@ test("poll latency does not skip the next five-minute read and overlapping run c
     store: s.db,
     secretsDir: s.dir,
     now: s.now,
-    readUsage: async () => {
-      calls++;
-      if (calls === 2) {
-        entered.resolve();
-        await release.promise;
-      }
-      s.advance(1000);
-      return [{ window: "5-hour", usedPercent: calls, resetsAt: null }];
-    },
+    provider: () => ({
+      usage: async () => {
+        calls++;
+        if (calls === 2) {
+          entered.resolve();
+          await release.promise;
+        }
+        s.advance(1000);
+        return { state: "ok", limits: [{ window: "5-hour", usedPercent: calls, resetsAt: null }] };
+      },
+    }),
   });
   await usage.tick();
   s.advance(299000);
@@ -420,9 +421,12 @@ test.each(["claude", "codex"] as const)(
       store: s.db,
       secretsDir: s.dir,
       now: () => clock.now(),
-      readUsage: async () => {
-        throw new UsageAuthExpired();
-      },
+      provider: () => ({
+        usage: async () => ({
+          state: "sign-in-refused",
+          retryAfterMs: agent === "codex" ? 300_000 : null,
+        }),
+      }),
     }).tick(s.id);
     const retryAt = agent === "codex" ? start + 300_000 : undefined;
     expect(JSON.parse((await s.db.run((q) => readAgentAuthSteps(q, s.id)))!).retryAt).toBe(retryAt);
@@ -441,8 +445,8 @@ test.each(["claude", "codex"] as const)(
     }
   },
 );
-for (const error of [new UsageAuthExpired(), new Error("provider unavailable")])
-  test(`replaced credential ignores in-flight ${error.constructor.name}`, async () => {
+for (const refused of [true, false])
+  test(`replaced credential ignores an in-flight ${refused ? "refusal" : "failure"}`, async () => {
     const s = await setup(true);
     const entered = Promise.withResolvers<void>(),
       release = Promise.withResolvers<void>();
@@ -451,14 +455,17 @@ for (const error of [new UsageAuthExpired(), new Error("provider unavailable")])
       store: s.db,
       secretsDir: s.dir,
       now: s.now,
-      readUsage: async () => {
-        if (fail) {
-          entered.resolve();
-          await release.promise;
-          throw error;
-        }
-        return [];
-      },
+      provider: () => ({
+        usage: async () => {
+          if (fail) {
+            entered.resolve();
+            await release.promise;
+            if (refused) return { state: "sign-in-refused", retryAfterMs: null };
+            throw new Error("provider unavailable");
+          }
+          return { state: "ok", limits: [] };
+        },
+      }),
     });
     await usage.tick();
     fail = true;
@@ -515,10 +522,12 @@ test("every scheduled poll reads later accounts despite changing latency", async
     store: s.db,
     secretsDir: s.dir,
     now: s.now,
-    readUsage: async () => {
-      if (++calls === 1) s.advance(1000);
-      return [];
-    },
+    provider: () => ({
+      usage: async () => {
+        if (++calls === 1) s.advance(1000);
+        return { state: "ok", limits: [] };
+      },
+    }),
   });
   await usage.tick();
   expect(calls).toBe(2);
@@ -553,10 +562,17 @@ test("a refused read stores the reason and the poll still reads the other accoun
     store: s.db,
     secretsDir: s.dir,
     now: s.now,
-    readUsage: async () => {
-      if (++calls === 1 && refuse) throw new UsageUnavailable("Usage unavailable (HTTP 429)");
-      return [{ window: "5-hour", usedPercent: 10, resetsAt: null }];
-    },
+    provider: () => ({
+      usage: async () => {
+        if (++calls === 1 && refuse)
+          return {
+            state: "unavailable",
+            code: "vendor-error",
+            message: "Usage unavailable (HTTP 429)",
+          };
+        return { state: "ok", limits: [{ window: "5-hour", usedPercent: 10, resetsAt: null }] };
+      },
+    }),
   });
   await usage.tick();
   expect(calls).toBe(2);
@@ -587,14 +603,61 @@ test("a read that fails without an HTTP status still stores that usage is unavai
     store: s.db,
     secretsDir: s.dir,
     now: s.now,
-    readUsage: async () => {
-      throw new Error("The operation timed out.");
-    },
+    provider: () => ({
+      usage: async () => {
+        throw new Error("The operation timed out.");
+      },
+    }),
   });
   await usage.tick();
   expect(
     JSON.parse((await s.db.run((q) => providerUsageSteps(q, s.id)))!.limitsJson!).unavailable,
   ).toBe("Usage unavailable");
+});
+test("an expired token leaves the account ready while a refused sign-in stops it", async () => {
+  const s = await setup(true);
+  const poll = (result: AgentUsageResult) =>
+    createAccountUsage({
+      store: s.db,
+      secretsDir: s.dir,
+      now: s.now,
+      provider: () => ({ usage: async () => result }),
+    }).tick();
+  const usable = async () =>
+    (await s.db.run((q) => centralAgentAccountsSteps(q, "workspace", "codex"))).length;
+  await poll({
+    state: "unavailable",
+    code: "token-expired",
+    message: "Sign in again to see usage",
+  });
+  expect(await usable()).toBe(1);
+  await poll({ state: "sign-in-refused", retryAfterMs: null });
+  expect(await usable()).toBe(0);
+});
+test("a usage reader that hangs, sends bad data or is missing marks only the reading", async () => {
+  const s = await setup(true);
+  const reason = async (provider: Pick<AgentProvider, "usage">) => {
+    await createAccountUsage({
+      store: s.db,
+      secretsDir: s.dir,
+      now: s.now,
+      provider: () => provider,
+      readTimeoutMs: 1,
+    }).tick();
+    const row = await s.db.run((q) => providerUsageSteps(q, s.id));
+    return JSON.parse(row!.limitsJson!).unavailable as string;
+  };
+  expect(await reason({ usage: () => new Promise(() => {}) })).toBe("Usage unavailable");
+  expect(
+    await reason({
+      usage: async () => ({
+        state: "ok",
+        limits: [{ window: "", usedPercent: Number.NaN, resetsAt: null }],
+      }),
+    }),
+  ).toBe("Usage unavailable");
+  expect(await reason({})).toBe("This agent does not report usage");
+  expect(await s.db.run((q) => centralAgentAccountsSteps(q, "workspace", "codex"))).toHaveLength(1);
 });
 const pendingGrant = async (s: Awaited<ReturnType<typeof setup>>) => ({
   setting: await s.db.run((q) => readAgentAuthSteps(q, "device:" + s.id)),

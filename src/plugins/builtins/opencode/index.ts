@@ -8,6 +8,7 @@ import {
   type AgentCredential,
 } from "../../api";
 import { z } from "zod";
+import { opencodeUsage } from "./usage";
 import { googlePlan, createGoogleAiPlanProvider } from "./google-ai-plan";
 
 const metadata = z.object({
@@ -42,6 +43,7 @@ export function createOpencodeProvider(
   now = Date.now,
   request?: (url: string, init?: RequestInit) => Promise<Response>,
   google = createGoogleAiPlanProvider({}, now),
+  usageOrigin?: string,
 ): AgentProvider & {
   signIns: readonly [AgentDeviceSignIn, AgentBrowserSignIn, AgentApiKeySignIn];
 } {
@@ -191,6 +193,7 @@ export function createOpencodeProvider(
     runnerIntegrationId: "opencode",
     settings: { scope: "workspace", restartRequired: false, fields: [] },
     restoresSessions: true,
+    usage: (saved) => opencodeUsage(saved, now, usageOrigin),
     signIns: [
       signIn,
       googlePlan(google),

@@ -7,6 +7,7 @@ import {
   type AgentCredential,
 } from "../../api";
 import { z } from "zod";
+import { codexUsage } from "./usage";
 export type Tokens = z.infer<typeof shape> & { expiresAt: number };
 const CLIENT = "app_EMoamEEZ73f0CkXaXp7hrann";
 const shape = z.object({
@@ -23,6 +24,7 @@ export function createCodexProvider(
   issuer = "https://auth.openai.com",
   now = Date.now,
   request?: (url: string, init?: RequestInit) => Promise<Response>,
+  usageOrigin?: string,
 ): AgentProvider & { signIns: readonly [AgentDeviceSignIn, AgentApiKeySignIn] } {
   async function post(url: string, body: Record<string, string>, form = false) {
     return fetch(url, {
@@ -162,6 +164,7 @@ export function createCodexProvider(
     runnerIntegrationId: "codex",
     settings: { scope: "workspace", restartRequired: false, fields: [] },
     restoresSessions: true,
+    usage: (saved) => codexUsage(saved, now, usageOrigin),
     signIns: [
       signIn,
       defineApiKeySignIn(

@@ -239,6 +239,7 @@ export function createAgentProviderRegistry(options: {
   return {
     labels: () => new Map([...available].map(([name, p]) => [name, p.label])),
     list: () => registry.list().filter(({ name }) => available.has(name)),
+    find: (id: string) => available.get(id),
     resolve(id: string) {
       const provider = available.get(id);
       if (!provider) throw new Error("Unknown or disallowed agent provider.");

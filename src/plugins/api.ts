@@ -491,6 +491,7 @@ export interface IssueSource {
 
 export type * from "./agent-api";
 export { defineApiKeySignIn } from "./key-check";
+export { credentialJson, usageHttpError, usageTokenExpired } from "./usage-response";
 export type * from "./vm-api";
 
 export type * from "./stage-api";

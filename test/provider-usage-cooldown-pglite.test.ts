@@ -217,10 +217,12 @@ test("turning extra usage on re-checks a spent account at once and places the he
     store: db,
     secretsDir,
     now: () => at,
-    readUsage: async () => {
-      reads++;
-      return limits;
-    },
+    provider: () => ({
+      usage: async () => {
+        reads++;
+        return { state: "ok", limits };
+      },
+    }),
   }).tick((usageJobs[0]!.payload as { accountId: string }).accountId);
   expect(reads).toBe(1);
   expect(

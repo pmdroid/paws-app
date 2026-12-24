@@ -332,7 +332,6 @@ export function createAgentAuth(options: {
   };
 }
 export { createAccountUsage } from "./account-usage";
-export { createUsageReader } from "./usage";
 export {
   checkApiKey,
   fakeApiKeyProvider,

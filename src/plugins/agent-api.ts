@@ -17,6 +17,7 @@ export interface AgentProvider {
   defaultSignIn: Readonly<{ subscription?: string; api_key?: string }>;
   restoresSessions: boolean;
   models?(): readonly AgentModel[];
+  /* Invariant: "sign-in-refused" stops new work on the account. An expired token never does. */
   usage?(credential: AgentCredential): Promise<AgentUsageResult>;
 }
 
