@@ -15,6 +15,7 @@ import {
   setupLink,
   setupToken,
 } from "./onboarding";
+import { createRepositorySummaries, repositorySummaryAllowedSteps } from "./repository-summaries";
 import {
   createFindingGrouping,
   registerFindingGrouping,
@@ -242,6 +243,7 @@ import {
   observeDb,
   onCommittedTransition,
   standaloneWorkspace,
+  ISSUE_SOURCE_TARGET,
 } from "./db";
 import {
   METRICS_FLUSH_EVERY_MS,
@@ -571,9 +573,6 @@ import {
 import {
   createRemoteAgentRunner,
   createConversationTurns,
-  createRepositorySummaries,
-  repositorySummaryAllowedSteps,
-  createFindingGroupHelper,
   fetchRunnerCandidate,
   type GitHubCommits,
   PUBLICATION_RECOVERY_JOB,
@@ -582,6 +581,7 @@ import {
   remoteCommandsGoneSteps,
   type StoredCheckpoint,
   storedSessionMoveSteps,
+  restoreForRun,
 } from "./runner-backend";
 
 const ACCEPTED: IntakeDecision = { outcome: "accepted" };
@@ -1182,6 +1182,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     run: (signal: AbortSignal) => Promise<unknown>;
   }[] = [];
   const signInChecks = {
+    restoreForRun,
     apiKeySteps: function* (q: Q, accountId: string) {
       const stored = yield* readAgentCredentialSteps(q, paths.secretsDir, accountId);
       return stored?.blob?.includes(".paws/api-key.json") ?? false;
@@ -1191,9 +1192,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     store,
     reader: snapshotReader,
     readConfig: readRepositoryConfig,
-    helpers: async () => (await runnerReady)?.helpers,
-    placement: createRunnerPlacement({ store, ...signInChecks }),
-    profile: () => resolveAgentProfiles(loadSettings(paths.home)).implementer,
+    secretsDir: paths.secretsDir,
   });
   const probeCollection = createProbeCollection({
     store,
@@ -2139,21 +2138,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   void remote?.catch((caughtError4) => {
     journalCaught(caughtError4, "index.startPaws", null);
   });
-  const readOnlyHelper = createFindingGroupHelper({
-    store,
-    helpers: async () => {
-      const coordinator = await runnerReady;
-      if (!coordinator) throw new Error("A paired runner is required for finding grouping.");
-      return coordinator.helpers;
-    },
-    placement: createRunnerPlacement({ store, ...signInChecks }),
-    profile: () => resolveAgentProfiles(loadSettings(paths.home)).implementer,
-  });
   const findingGrouping = linear?.findingIssues
     ? await createFindingGrouping({
         store,
         issues: linear.findingIssues,
-        helper: readOnlyHelper,
+        secretsDir: paths.secretsDir,
         sources: async (workspaceId) => {
           const clientId = await linearClientId();
           return clientId ? workspaceGroupingSources(store, workspaceId, clientId) : [];
@@ -2301,26 +2290,32 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   };
   let jobLoop: JobLoop | null = null;
   const linearWebhookDeps = linear?.webhook ?? (webhooks ? { store: inbox } : undefined);
-  const { sessionMirror, issueIntake, intakeWebhooks, issueSources, linearPath } =
-    await createSourceWiring({
-      store,
-      paths,
-      env: envSource,
-      publicUrl: runtime.publicUrl,
-      runsJobs: roleRunsJobs(runtime.role),
-      acts: sessionPageActs({
-        db: store,
-        send: () => (orchestrator ? (input) => orchestrator!.sendFromPaws(input) : null),
-        submit: () => (orchestrator ? (input) => orchestrator!.answerFromPaws(input) : null),
-        stop: () => executionControls?.stopAs ?? null,
-      }),
-      closeIssue,
-      issueProviders: options?.issueProviders,
-      issueSources: options?.issueSources,
-      linearPlugin: options?.linearPlugin,
-      linearWebhooks: linearWebhookDeps !== undefined,
-      linearClient,
-    });
+  const {
+    sessionMirror,
+    issueIntake,
+    intakeWebhooks,
+    issueSources,
+    linearPath,
+    deliverIssueUpdate,
+  } = await createSourceWiring({
+    store,
+    paths,
+    env: envSource,
+    publicUrl: runtime.publicUrl,
+    runsJobs: roleRunsJobs(runtime.role),
+    acts: sessionPageActs({
+      db: store,
+      send: () => (orchestrator ? (input) => orchestrator!.sendFromPaws(input) : null),
+      submit: () => (orchestrator ? (input) => orchestrator!.answerFromPaws(input) : null),
+      stop: () => executionControls?.stopAs ?? null,
+    }),
+    closeIssue,
+    issueProviders: options?.issueProviders,
+    issueSources: options?.issueSources,
+    linearPlugin: options?.linearPlugin,
+    linearWebhooks: linearWebhookDeps !== undefined,
+    linearClient,
+  });
   let server: TlsServer;
   try {
     server = startServer({
@@ -2761,6 +2756,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       return value;
     },
     async prepare(created) {
+      created.outbox.setTargetHandler(ISSUE_SOURCE_TARGET, deliverIssueUpdate);
       created.outbox.setTargetHandler(
         "webhook",
         workspaceWebhookDeliverer({

@@ -1,8 +1,8 @@
-import type { AgentSessionSupport } from "../../api";
+import type { AgentFileSession } from "../../api";
 
 const rollout =
   /^rollout-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-([A-Za-z0-9][A-Za-z0-9_-]{0,127})\.jsonl$/;
-export const codexSession: AgentSessionSupport = {
+export const codexSession: AgentFileSession = {
   kind: "files",
   validId: (id) => /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(id),
   find(list, { sessionId }) {

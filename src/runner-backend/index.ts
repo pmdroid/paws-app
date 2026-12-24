@@ -211,6 +211,7 @@ import {
   BINDING_REASON_TEXT,
   isInRunnerScope,
   sessionHolderSteps,
+  sessionPreferenceSteps,
   handedOverFromSteps,
   runRunnerSteps,
   PlacementRaceError,
@@ -287,6 +288,15 @@ function reviewContext(
     base: review.base,
     ...(brief ? { brief } : {}),
     ...(earlier.length > 0 ? { earlier } : {}),
+  };
+}
+
+export function restoreForRun(runId: string, agent: string) {
+  return function* (q: Q, targetRunnerId: string, targetAccount?: PlacementAccount) {
+    const plan = yield* planSessionRestoreSteps(q, { runId, agent, targetRunnerId, targetAccount });
+    return plan.eligible
+      ? { sameVersion: plan.restoreSession.agentVersion === plan.targetVersion }
+      : null;
   };
 }
 
@@ -499,10 +509,9 @@ export function createRemoteAgentRunner(options: {
         )))
       : null;
     const heldForSession =
-      !placement.pinnedRunnerId &&
-      placement.session !== undefined &&
+      (placement.previousRunnerId ?? placement.session?.runnerId) !== undefined &&
       offered.length === 1 &&
-      offered[0] === placement.session.runnerId;
+      offered[0] === (placement.previousRunnerId ?? placement.session?.runnerId);
     const modelProbeRunners = rejected
       .filter(({ code }) => code === "model_not_offered")
       .map(({ runnerId }) => runnerId);
@@ -690,9 +699,8 @@ export function createRemoteAgentRunner(options: {
       return null;
     });
     if (!need || !options.placement) return null;
-    const { pinnedRunnerId: _pinned, ...unpinned } = placement;
     const probe = await options.placement.candidates({
-      ...unpinned,
+      ...placement,
       session: undefined,
       skipAdmission: true,
       reserved: held,
@@ -729,10 +737,7 @@ export function createRemoteAgentRunner(options: {
         code: "other" as const,
         detail: `${TEST_UNFIT} ${capacity.cpus} CPUs / ${capacity.memoryGb} GB is below ${need.cpus} CPUs / ${need.memoryGb} GB`,
       }));
-    const pinned = placement.pinnedRunnerId;
-    if (pinned ? fits(await store.run((q) => runnerTestCapacitySteps(q, pinned))) : !unfit.length)
-      return null;
-    return { placement: { ...unpinned, skipAdmission: true }, unfit };
+    return unfit.length ? { placement: { ...placement, skipAdmission: true }, unfit } : null;
   }
   async function place(
     itemId: string,
@@ -765,25 +770,20 @@ export function createRemoteAgentRunner(options: {
         (runner) => !moved.unfit.some((unfit) => unfit.runnerId === runner.id),
       );
     }
-    const pinnedOnline = Boolean(
-      placement.purpose !== "prepare" &&
-      placement.pinnedRunnerId &&
-      placement.pinnedRunnerId !== placement.handedOverFrom &&
-      (await store.run((q) =>
-        runnerOnlineSteps(q, placement.pinnedRunnerId!, now() - RUNNER_ONLINE_MS),
-      )),
-    );
-    if (
-      pinnedOnline &&
-      !(options.placement && placement.role === "reviewer") &&
-      (!options.placement || candidates.some((runner) => runner.id === placement.pinnedRunnerId))
-    )
-      candidates = candidates.filter((runner) => runner.id === placement.pinnedRunnerId);
-    else if (placement.preferRunnerId)
-      candidates = [
-        ...candidates.filter((runner) => runner.id === placement.preferRunnerId),
-        ...candidates.filter((runner) => runner.id !== placement.preferRunnerId),
-      ];
+    if (!options.placement) {
+      const { priority, waiting } = await store.run(function* (q) {
+        return yield* sessionPreferenceSteps(
+          q,
+          store,
+          { ...placement, reserved: yield* unassignedSteps(q, item.currentRunId!) },
+          candidates,
+          now(),
+          item.currentRunId!,
+        );
+      });
+      candidates = [...candidates].sort((a, b) => priority(a.id) - priority(b.id));
+      if (waiting) candidates = candidates.slice(0, 1);
+    }
     placement.signal?.throwIfAborted();
     offered.push(...new Set(candidates.map((runner) => runner.id)));
     for (const runner of candidates) {
@@ -794,7 +794,8 @@ export function createRemoteAgentRunner(options: {
         continue;
       }
       if (
-        (placement.excludeRunnerIds?.includes(runner.id) && !pinnedOnline) ||
+        (placement.excludeRunnerIds?.includes(runner.id) &&
+          (!placement.previousRunnerId || placement.handedOverFrom)) ||
         (runner.account && placement.excludeRunnerIds?.includes(runner.account.bindingId))
       ) {
         refuse({ code: "other", detail: EXCLUDED_AFTER_FAILURE });
@@ -1071,9 +1072,13 @@ export function createRemoteAgentRunner(options: {
           profile && holder?.agent === profile.agent ? holder.runnerId : undefined;
         const session =
           profile && holder?.agent === profile.agent && holder.bindingId !== null
-            ? { runnerId: holder.runnerId, bindingId: holder.bindingId }
+            ? {
+                runnerId: holder.runnerId,
+                bindingId: holder.bindingId,
+                accountId: holder.account?.accountId,
+              }
             : undefined;
-        const { pinnedRunnerId, preferRunnerId } =
+        const { previousRunnerId, preferRunnerId } =
           !input.prepareOnly && runId
             ? await store.run((q) =>
                 runRunnerSteps(q, {
@@ -1094,31 +1099,12 @@ export function createRemoteAgentRunner(options: {
           role: input.role,
           purpose: input.prepareOnly ? "prepare" : "work",
           excludeRunnerIds: move.exclude ? [...excluded, ...move.exclude] : excluded,
-          ...(pinnedRunnerId ? { pinnedRunnerId } : {}),
+          ...(previousRunnerId ? { previousRunnerId } : {}),
           ...(preferRunnerId ? { preferRunnerId } : {}),
           ...(move.from ? { handedOverFrom: move.from } : {}),
           ...(session ? { session } : {}),
-          // A moved run prefers a runner that can continue its saved agent session.
-          ...(profile &&
-          pinnedRunnerId &&
-          runId &&
-          !isChecks &&
-          !responseTask &&
-          input.role === "implementer" &&
-          input.checkpoint !== false
-            ? {
-                restore: function* (q: Q, runnerId: string, account?: PlacementAccount) {
-                  const plan = yield* planSessionRestoreSteps(q, {
-                    runId,
-                    agent: profile.agent,
-                    targetRunnerId: runnerId,
-                    ...(account ? { targetAccount: account } : {}),
-                  });
-                  return plan.eligible
-                    ? { sameVersion: plan.restoreSession.agentVersion === plan.targetVersion }
-                    : null;
-                },
-              }
+          ...(profile && previousRunnerId && runId && continuesSession
+            ? { restore: restoreForRun(runId, profile.agent) }
             : {}),
           signal: input.signal,
         };
@@ -1773,15 +1759,15 @@ export function createRemoteAgentRunner(options: {
                 await owned((q) => recordItemCandidateSteps(q, candidate));
               }
               phase("start_commit");
-              // A run that leaves its pinned runner may continue its saved agent session there.
+              // A run that leaves its previous runner may continue its saved agent session there.
               let restorePlan: SessionRestorePlan | undefined =
                 !isChecks &&
                 !taskScope &&
                 profile &&
                 input.role === "implementer" &&
                 input.checkpoint !== false &&
-                pinnedRunnerId &&
-                pinnedRunnerId !== selected.id
+                previousRunnerId &&
+                previousRunnerId !== selected.id
                   ? await store.run((q) =>
                       planSessionRestoreSteps(q, {
                         runId: selected.runId,
@@ -1907,7 +1893,7 @@ export function createRemoteAgentRunner(options: {
                 !isChecks &&
                 profile &&
                 !excluded.includes(selected.id) &&
-                (!pinnedRunnerId || pinnedRunnerId === selected.id) &&
+                (!previousRunnerId || previousRunnerId === selected.id) &&
                 !taskScope &&
                 input.role === "implementer" &&
                 input.checkpoint !== false
@@ -2068,11 +2054,11 @@ export function createRemoteAgentRunner(options: {
                   await options.placement.candidates({
                     ...placementRequest,
                     ...("testMoved" in selected && selected.testMoved
-                      ? { pinnedRunnerId: undefined, skipAdmission: true }
+                      ? { skipAdmission: true }
                       : {}),
                     // Session grace chooses the initial runner. Recheck the selected runner's
                     // authority without starting a new grace wait during preparation.
-                    session: undefined,
+                    skipSessionWait: true,
                     reserved: await unassigned(selected.runId),
                   })
                 ).some(
@@ -2354,22 +2340,33 @@ export function createRemoteAgentRunner(options: {
               }${runtimes ? `, ${runtimes.map((runtime) => `${runtime.tool} ${runtime.version}`).join(", ")}` : ""}`;
               // One notice per move. A restore waits for the runner to say whether it loaded.
               const restoreNotice =
-                restorePlan && pinnedRunnerId && profile
+                restorePlan && previousRunnerId && profile
                   ? {
-                      from: pinnedRunnerId,
+                      from: previousRunnerId,
                       to: selected.id,
-                      ...(pinnedRunnerId === move.from
+                      ...(previousRunnerId === move.from
                         ? {}
                         : {
                             gone: await runnerGoneReason(
                               store,
-                              pinnedRunnerId,
+                              previousRunnerId,
                               now() - RUNNER_ONLINE_MS,
                             ),
                           }),
                       agent: profile.agent,
                     }
                   : undefined;
+              // Reviews prefer the previous host but still announce a move if it went away.
+              const noticeFrom =
+                previousRunnerId ??
+                (input.role === "reviewer" &&
+                preferRunnerId &&
+                preferRunnerId !== selected.id &&
+                !(await store.run((q) =>
+                  runnerOnlineSteps(q, preferRunnerId, now() - RUNNER_ONLINE_MS),
+                ))
+                  ? preferRunnerId
+                  : undefined);
               if (restoreNotice) {
                 // An eligible restore waits for the runner's session_restore event.
                 if (restorePlan && !restorePlan.eligible) {
@@ -2386,15 +2383,15 @@ export function createRemoteAgentRunner(options: {
                     }),
                   });
                 }
-              } else if (pinnedRunnerId && pinnedRunnerId !== selected.id)
+              } else if (noticeFrom && noticeFrom !== selected.id)
                 await emit({
                   type: "progress",
-                  text: `Starting a new session on ${where}; ${await runnerName(pinnedRunnerId)} is unavailable.\n`,
+                  text: `Starting a new session on ${where}; ${await runnerName(noticeFrom)} is unavailable.\n`,
                 });
               else if (
                 session &&
                 profile &&
-                (!pinnedRunnerId || session.runnerId === pinnedRunnerId)
+                (!previousRunnerId || session.runnerId === previousRunnerId)
               )
                 await emit({
                   type: "progress",
@@ -3855,7 +3852,6 @@ async function handoverWaitNotice(store: Db, move: HandoverMove, why: string): P
 }
 
 export { UsageLimitPause } from "./failover";
-export { createFindingGroupHelper } from "./finding-groups";
 
 async function hiddenCheckpoint(
   mirror: string,
@@ -3919,7 +3915,6 @@ function toolAnswerText(text: string): string {
   }
   return end === text.length ? text : text.slice(0, end);
 }
-export { createRepositorySummaries, repositorySummaryAllowedSteps } from "./repository-summary";
 export {
   PUBLICATION_RECOVERY_JOB,
   publicationRecoveryHandler,

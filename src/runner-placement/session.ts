@@ -79,15 +79,7 @@ export function* sessionHolderSteps(q: Q, itemId: string): Steps<SessionHolder |
   return undefined;
 }
 
-/**
- * Where a command for the run goes. A turn that continues the agent session is pinned to the
- * run's runner. Merge-queue work that continues no session, such as a re-verify's checks and
- * review, is not pinned: it prefers the run's runner and takes any eligible one. So when such
- * work last ran on another runner, the merge-queue item's next turn is pinned to the runner
- * holding its session. A run that moved because its runner went away keeps its new runner.
- * A turn whose agent differs from the one holding the item's last session continues no session,
- * so it is not pinned either: it prefers the run's runner and takes any eligible one.
- */
+/** Checks and reviews may run away from the session. Remember its host for the next turn. */
 export function* runRunnerSteps(
   q: Q,
   input: {
@@ -98,11 +90,11 @@ export function* runRunnerSteps(
     /** The item's last session belongs to another agent. */
     agentChanged?: boolean;
   },
-): Steps<{ pinnedRunnerId?: string; preferRunnerId?: string }> {
+): Steps<{ previousRunnerId?: string; preferRunnerId?: string }> {
   const row = yield* runPlacementCommandSteps(q, input.runId);
   if (!row) return {};
   const merging = yield* inMergeQueueSteps(q, input.itemId);
-  if (!input.continuesSession && merging) return { preferRunnerId: row.runnerId };
+  if (!input.continuesSession) return { preferRunnerId: row.runnerId };
   if (
     input.agentChanged &&
     !(yield* slotMovedFromSteps(q, input.itemId, input.runId, row.runnerId))
@@ -116,7 +108,7 @@ export function* runRunnerSteps(
       (row.kind === "review" &&
         (yield* runCheckedAwaySteps(q, input.runId, input.sessionRunnerId))))
   )
-    return { pinnedRunnerId: input.sessionRunnerId };
+    return { previousRunnerId: input.sessionRunnerId };
   const backToSession =
     input.continuesSession &&
     input.sessionRunnerId !== undefined &&
@@ -132,7 +124,7 @@ export function* runRunnerSteps(
             ).toString("utf8"),
           ) as { checkpoint?: boolean }
         ).checkpoint === false));
-  return { pinnedRunnerId: backToSession ? input.sessionRunnerId : row.runnerId };
+  return { previousRunnerId: backToSession ? input.sessionRunnerId : row.runnerId };
 }
 
 export function* handedOverFromSteps(q: Q, itemId: string, runId?: string | null) {
@@ -185,7 +177,11 @@ export function* itemWorkPlacementSteps(q: Q, itemId: string, agent: string) {
   const sessionRunnerId = holder?.agent === agent ? holder.runnerId : undefined;
   const session =
     holder?.agent === agent && holder.bindingId !== null
-      ? { runnerId: holder.runnerId, bindingId: holder.bindingId }
+      ? {
+          runnerId: holder.runnerId,
+          bindingId: holder.bindingId,
+          accountId: holder.account?.accountId,
+        }
       : undefined;
   const runId = (yield* getWorkItemSteps(q, itemId))?.currentRunId;
   const ownVm = hasLiveIssueVm(yield* latestItemIssueVmSteps(q, itemId));
@@ -198,17 +194,18 @@ export function* itemWorkPlacementSteps(q: Q, itemId: string, agent: string) {
         agentChanged: holder !== undefined && holder.agent !== agent,
       })
     : {};
-  if (ownVm) delete placement.pinnedRunnerId;
+  if (ownVm) delete placement.previousRunnerId;
   const move = yield* handedOverFromSteps(q, itemId, runId);
   const handedOverFrom =
     move?.from ??
     (runId &&
-    placement.pinnedRunnerId &&
-    (yield* slotMovedFromSteps(q, itemId, runId, placement.pinnedRunnerId))
-      ? placement.pinnedRunnerId
+    placement.previousRunnerId &&
+    (yield* slotMovedFromSteps(q, itemId, runId, placement.previousRunnerId))
+      ? placement.previousRunnerId
       : undefined);
   return {
     ...placement,
+    runId,
     handedOverFrom,
     excludeRunnerIds: move?.exclude,
     needsMoreMemory: move?.needsMoreMemory,

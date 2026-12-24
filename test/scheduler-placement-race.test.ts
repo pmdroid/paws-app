@@ -39,7 +39,7 @@ test("pinned items dispatch after an upgrade and a race loop yields one pass", a
       );
       expect(
         await db.run((q) => runRunnerSteps(q, { itemId, runId, continuesSession: true })),
-      ).toEqual({ pinnedRunnerId: runnerId });
+      ).toEqual({ previousRunnerId: runnerId });
     }
     await recordRunnerHostStatus(
       db,

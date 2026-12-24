@@ -29,6 +29,7 @@ import { journalCaught } from "../journal";
 import { haltSteps } from "./halt";
 import { jsonField } from "./json-text";
 import { wakeMergesBehindSteps } from "./merge-queue";
+import { enqueueIssueStateUpdateSteps } from "./issue-source-updates";
 import { emitSessionMirrorTransitionSteps } from "./session-mirror";
 import { enqueueWorkspaceWebhookSteps } from "./workspace-webhooks";
 import {
@@ -387,15 +388,17 @@ export function* applyWorkItemEventSteps(
       itemId: id,
       now: record.now ?? Date.now(),
     });
-  if (next.issue !== null && next.state !== current.state)
-    yield* emitSessionMirrorTransitionSteps(q, {
+  if (next.issue !== null && next.state !== current.state) {
+    const change = {
       itemId: id,
       from: current.state,
       to: next.state,
-      event,
       version: next.version,
       now: record.now ?? Date.now(),
-    });
+    };
+    yield* enqueueIssueStateUpdateSteps(q, { ...change, title: next.title });
+    yield* emitSessionMirrorTransitionSteps(q, { ...change, event });
+  }
   const listener = transitionListener;
   if (listener !== null) {
     const { workItemRepository: repo, runnerWork } = q.t;

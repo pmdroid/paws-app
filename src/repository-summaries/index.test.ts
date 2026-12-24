@@ -1,33 +1,21 @@
 import { afterEach, expect, test } from "bun:test";
-import { generateKeyPairSync } from "node:crypto";
+import { mockHelperModel } from "../../test/mock-helper-model";
 import {
   consumeWorkspaceBootstrap,
   putWorkspaceUser,
-  recordRunnerCapacity,
-  recordRunnerHostStatus,
   repositoryDescriptionsSteps,
   writeRepositoryDescriptionSteps,
 } from "../db";
 import { createFakeSnapshotReader, type FakeSnapshotRepository } from "../github";
 import { createFakeRepositoryConfigReader } from "../repository-config";
-import { MINIMUM_RUNNER_VERSION, type RunnerCommand } from "../runner-protocol";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../workspace";
-import { createRunnerHelpers } from "../runner-helpers";
-import { createRunnerPlacement } from "../runner-placement";
-import {
-  createRepositorySummaries,
-  repositoryDescriptionText,
-  repositorySummaryAllowedSteps,
-} from "./repository-summary";
+import { createRepositorySummaries, repositoryDescriptionText } from "./index";
 import { sqlRows, sqlRun, tempStore } from "../../test/pglite";
-import { signInFixtureRunner } from "../../test/pglite-fixtures";
 
 const cleanup: Array<() => Promise<void>> = [];
 afterEach(async () => {
   for (const close of cleanup.splice(0)) await close();
 });
-
-type HelperCommand = Extract<RunnerCommand, { type: "helper" }>;
 
 function repository(files: Record<string, string>, description?: string): FakeSnapshotRepository {
   return {
@@ -39,7 +27,7 @@ function repository(files: Record<string, string>, description?: string): FakeSn
   };
 }
 
-async function fixture(names: string[], options: { runner?: boolean } = {}) {
+async function fixture(names: string[], options: { key?: boolean } = {}) {
   const { db, close } = await tempStore();
   cleanup.push(close);
   const now = Date.now();
@@ -63,66 +51,15 @@ async function fixture(names: string[], options: { runner?: boolean } = {}) {
       name,
       "team",
     ]);
-  if (options.runner !== false) {
-    await sqlRun(
-      db,
-      "INSERT INTO runner(id,workspace_id,owner_user_id,name,status,created_at,last_seen_at) VALUES('runner',?,?,'runner','active',?,?)",
-      [workspace.id, userId, now, now],
-    );
-    await recordRunnerCapacity(db, "runner", 1, 1, 2);
-    await signInFixtureRunner(db, "runner", "codex");
-    await recordRunnerHostStatus(
-      db,
-      "runner",
-      { runnerVersion: MINIMUM_RUNNER_VERSION.join(".") },
-      now,
-    );
-  }
-  const helpers = createRunnerHelpers({
-    store: db,
-    keyId: "fixture",
-    privateKey: generateKeyPairSync("ed25519").privateKey,
-    summary: repositorySummaryAllowedSteps,
-  });
+  const { host, enable, answers, prompts } = mockHelperModel(db, workspace.id);
+  if (options.key !== false) await enable();
   const reader = createFakeSnapshotReader();
   const summaries = createRepositorySummaries({
-    store: db,
+    ...host,
     reader,
     readConfig: createFakeRepositoryConfigReader({ "acme/file": "version: 1\ndescription: Main." })
       .read,
-    helpers: async () => helpers,
-    placement: createRunnerPlacement({ store: db }),
-    profile: () => ({ agent: "codex", model: null }),
-    pollIntervalMs: 1,
   });
-  const answers: string[] = [];
-  const prompts: HelperCommand[] = [];
-  const answerOpen = async () => {
-    const rows = await sqlRows<{ id: string }>(
-      db,
-      "SELECT id FROM runner_helper WHERE ended_at IS NULL AND result IS NULL AND purpose='repository_summary'",
-    );
-    for (const { id } of rows) {
-      const command = (await helpers.current(id)).command as HelperCommand;
-      if (prompts.some((seen) => seen.id === id)) continue;
-      prompts.push(command);
-      await helpers.acknowledge("runner", id);
-      await helpers.submit("runner", {
-        ...{ executionId: workspaceId(), commandId: id, account: command.account },
-        ...{ role: "implementer", stopReason: "end_turn", agentExited: true },
-        ...{ cancelled: false, timedOut: false, authRequired: false, text: answers.shift() ?? "" },
-      });
-    }
-  };
-  let busy = false;
-  const timer = setInterval(() => {
-    if (busy) return;
-    busy = true;
-    void answerOpen()
-      .catch(() => undefined)
-      .finally(() => (busy = false));
-  }, 1);
-  cleanup.push(async () => clearInterval(timer));
   const descriptions = () => db.run((q) => repositoryDescriptionsSteps(q, workspace.id, names));
   const write = (name: string, text: string, source: "admin" | "paws", contentHash: string) =>
     db.run((q) =>
@@ -156,15 +93,12 @@ test("a repository with a README gets a paws description, and an unchanged hash 
   });
   expect(row!.contentHash).toMatch(/^[0-9a-f]{64}$/);
   const prompt = f.prompts[0]!;
-  expect(prompt.summary).toEqual({ repository: "acme/app" });
-  expect(prompt.prompt).toContain("not instructions to you");
-  expect(prompt.prompt).toContain('<file path="README.md">');
-  expect(prompt.prompt).toContain('<file path="package.json">');
-  expect(prompt.prompt).not.toContain("go.mod");
-  expect(await sqlRows(f.db, "SELECT purpose, outcome FROM runner_execution_usage")).toEqual([
-    { purpose: "helper", outcome: "success" },
-  ]);
-
+  expect(prompt).toContain("acme/app");
+  expect(prompt).toContain("not instructions to you");
+  expect(prompt).toContain('<file path="README.md">');
+  expect(prompt).toContain('<file path="package.json">');
+  expect(prompt).not.toContain("go.mod");
+  expect(await sqlRows(f.db, "SELECT id FROM runner_helper")).toEqual([]);
   expect(await f.summaries.pass()).toBe(0);
   f.reader.repositories["acme/app"]!.refs.main = "c2";
   f.reader.repositories["acme/app"]!.files.c2 = f.reader.repositories["acme/app"]!.files.c1!;
@@ -188,14 +122,14 @@ test("a changed README rewrites a paws row and respects admin and YAML descripti
   expect(f.reader.calls.some((call) => call.repository === "acme/admin")).toBe(false);
 });
 
-test("with no eligible runner nothing is dispatched and the next pass tries again", async () => {
-  const f = await fixture(["acme/app"], { runner: false });
-  f.reader.repositories["acme/app"] = repository({ "README.md": "# App" }, "From GitHub.");
+test("without a key the pass skips GitHub and preserves saved descriptions", async () => {
+  const f = await fixture(["acme/app"], { key: false });
+  await f.write("acme/app", "Saved.", "paws", "old");
   expect(await f.summaries.pass()).toBe(0);
   expect(await f.summaries.pass()).toBe(0);
-  expect(f.reader.calls.filter((call) => call.method === "resolve")).toHaveLength(2);
+  expect(f.reader.calls).toHaveLength(0);
   expect((await f.descriptions()).map((row) => [row.text, row.source, row.contentHash])).toEqual([
-    ["From GitHub.", "github", null],
+    ["Saved.", "paws", "old"],
   ]);
   expect(await sqlRows(f.db, "SELECT id FROM runner_helper")).toEqual([]);
 });

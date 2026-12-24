@@ -2,7 +2,7 @@ import { createHmac } from "node:crypto";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import type { Db, Q } from "../src/db";
+import type { Db, IssueSourceUpdate, OutboxDeliveryContext, OutboxRow, Q } from "../src/db";
 import { type IssueIntake, type IssueStartRequest } from "../src/issue-intake";
 import type { IssueSources } from "../src/issue-sources";
 import {
@@ -323,15 +323,12 @@ function member(userId: string, email: string) {
 /** One Paws process with the Jira source over a fake Jira. */
 async function boot(jira: FakeJira, publicUrl: string | null = "https://paws.example.test") {
   const starts: IssueStartRequest[] = [];
-  const { intake, host } = await wireSourceHost(store.db, {
+  const { intake, host, deliverIssueUpdate } = await wireSourceHost(store.db, {
     issueSources: [createJiraIssueSource({ fetch: (url, init) => jira.fetch(url, init) })],
     handlers: {
       async start(request) {
         starts.push(request);
-        return {
-          kind: "started",
-          session: { url: "https://paws.example.test/sessions/one", title: "Paws session" },
-        };
+        return { kind: "started" };
       },
     },
     secrets,
@@ -339,7 +336,7 @@ async function boot(jira: FakeJira, publicUrl: string | null = "https://paws.exa
     now: () => NOW,
   });
   intakes.push(intake);
-  return { intake, host, starts };
+  return { intake, host, starts, deliverIssueUpdate };
 }
 
 async function connect(host: IssueSources, settings: Record<string, unknown> = SETTINGS) {
@@ -472,7 +469,7 @@ describe("the Jira source plugin", () => {
   test("a label a member adds starts work, then shows the session link, the status and the pull request", async () => {
     const jira = fakeJira();
     seedIssues(jira);
-    const { intake, host, starts } = await boot(jira);
+    const { intake, host, starts, deliverIssueUpdate } = await boot(jira);
     await connect(host);
     const response = await intake.handleWebhook(
       INSTANCE,
@@ -495,11 +492,25 @@ describe("the Jira source plugin", () => {
         url: `https://${HOST}/browse/PAS-7`,
       },
     });
+    const send = (update: IssueSourceUpdate) =>
+      deliverIssueUpdate(
+        {
+          attempts: 1,
+          maxAttempts: 10,
+          payload: { itemId: "item-1", instance: INSTANCE, externalId: "10001", update },
+        } as OutboxRow,
+        { signal: new AbortController().signal } as OutboxDeliveryContext,
+      );
+    await send({ kind: "session", title: "Add widgets" });
+    await send({ kind: "status", status: "started" });
     const [comment] = [...jira.comments.values()];
-    expect(JSON.stringify(comment?.body)).toContain("https://paws.example.test/sessions/one");
+    expect(JSON.stringify(comment?.body)).toContain(
+      "https://paws.example.test/dashboard/issues/item-1",
+    );
     expect(jira.issues.get("10001")?.status.name).toBe("In Progress");
 
-    await intake.provider(INSTANCE)!.linkPullRequest("10001", {
+    await send({
+      kind: "pull_request",
       repository: "acme/widgets",
       number: 12,
       url: "https://github.com/acme/widgets/pull/12",

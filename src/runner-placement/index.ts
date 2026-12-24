@@ -98,8 +98,6 @@ export type PlacementRefusal = {
 };
 export type PlacementCandidate = { id: string; workspaceId: string; account?: PlacementAccount };
 export type PlacementRequest = {
-  /** Workspace maintenance helpers run only on active admins own runners. */
-  findingGroups?: boolean;
   helperPurpose?: string;
   itemId?: string;
   repository?: { owner: string; repo: string };
@@ -107,18 +105,20 @@ export type PlacementRequest = {
   profile?: PlacementProfile;
   role: "implementer" | "reviewer";
   purpose: PlacementPurpose;
-  /** Failed hosts to avoid for new placement; an online pin retries a fresh session there. */
+  /** Failed hosts go last on retries. Excluded account bindings are never retried. */
   excludeRunnerIds?: readonly string[];
-  /** Runner assigned to this run. Work moves only when unavailable; preparation is unpinned. */
-  pinnedRunnerId?: string;
-  /** For unpinned work: the runner tried first when it has a free slot, the run's own. */
+  /** The runner of the previous turn, when this turn may resume its session. */
+  previousRunnerId?: string;
+  /** Authority recheck of an already chosen runner. */
+  skipSessionWait?: boolean;
+  /** For work that continues no session, try this runner first. */
   preferRunnerId?: string;
-  /** The runner a handed-over run left: the pin no longer holds there, and the run avoids it. */
+  /** The runner a handed-over run left: never return to it. */
   handedOverFrom?: string;
   /** The runner holding the item's last agent session, for implementer work. */
-  session?: { runnerId: string; bindingId?: string };
+  session?: { runnerId: string; bindingId?: string; accountId?: string };
   /**
-   * For implementer work leaving its pinned runner: whether `runnerId` may restore the run's
+   * For implementer work leaving its previous runner: whether `runnerId` may restore the run's
    * sealed session snapshot, and whether it runs the agent version that wrote it. Null when it
    * may not, or there is no snapshot.
    */
@@ -179,6 +179,7 @@ export type PlacementReason = "session_restore" | "extra_usage";
 
 export {
   createRunnerPlacement,
+  sessionPreferenceSteps,
   LOAD_HALF_LIFE_MS,
   LOAD_HISTORY_MS,
   PlacementRaceError,
