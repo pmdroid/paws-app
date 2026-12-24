@@ -290,7 +290,7 @@ export {
 } from "./source";
 export { builtinActs, compareLinearPaths, pluginActs } from "./plugin-watch";
 export type { LinearPathAct, LinearPathComparison } from "./plugin-watch";
-export { LINEAR_PARITY, openParityLines } from "./parity";
+export { LINEAR_PARITY } from "./parity";
 export type { LinearParityHome, LinearParityLine } from "./parity";
 export { createLinearPathRouter } from "./plugin-path";
 export type {

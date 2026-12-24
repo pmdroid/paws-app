@@ -14,7 +14,7 @@ import {
 } from "../db";
 import { journalCaught } from "../journal";
 import { JsonBodyError, readBoundedJson } from "../webhook-body";
-import { LINEAR_PARITY, openParityLines } from "./parity";
+import { LINEAR_PARITY } from "./parity";
 
 export const LINEAR_PATH_SETTINGS_PATH = "/api/settings/linear-path";
 
@@ -63,10 +63,7 @@ export async function manageLinearPluginPath(
     return json({
       ...setting,
       watch,
-      parity: {
-        lines: LINEAR_PARITY.length,
-        open: openParityLines().map((line) => ({ id: line.id, feature: line.feature })),
-      },
+      parity: { lines: LINEAR_PARITY.length },
     });
   }
   if (request.method !== "PUT") return json({ error: "Method not allowed." }, 405);

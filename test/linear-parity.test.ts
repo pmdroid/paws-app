@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { LINEAR_PARITY, openParityLines, type LinearParityLine } from "../src/linear";
+import { LINEAR_PARITY, type LinearParityLine } from "../src/linear";
 
 const ROOT = join(import.meta.dir, "..");
 
@@ -34,15 +34,10 @@ test("each Doctor row has a line", () => {
   expect(DOCTOR_ROWS.filter((row) => !ids.has(`doctor-${row}`))).toEqual([]);
 });
 
-test("open lines are exactly the lines no test proves", () => {
-  expect(openParityLines()).toEqual(LINEAR_PARITY.filter((line) => line.checkedBy.length === 0));
-  const lines: LinearParityLine[] = [
-    { id: "a", feature: "A", home: "core", checkedBy: ["test/a.test.ts"] },
-    { id: "b", feature: "B", home: "plugin", checkedBy: [] },
-  ];
-  expect(openParityLines(lines).map((line) => line.id)).toEqual(["b"]);
-});
+const unchecked = (lines: readonly LinearParityLine[]) =>
+  lines.filter((line) => line.checkedBy.length === 0).map((line) => line.id);
 
-test("an open line says what is missing", () => {
-  expect(openParityLines().filter((line) => !line.note)).toEqual([]);
+test("every line names a test", () => {
+  expect(unchecked(LINEAR_PARITY)).toEqual([]);
+  expect(unchecked([{ id: "b", feature: "B", home: "plugin", checkedBy: [] }])).toEqual(["b"]);
 });
