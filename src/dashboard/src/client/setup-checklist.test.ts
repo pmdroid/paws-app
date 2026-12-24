@@ -134,3 +134,20 @@ test("members get one existing sign-in link per unmet requirement even after sta
   expect(checklist?.textContent).not.toContain("Add your agent account");
   expect((await overview(Response.json({ ...member, accountNeeds: [] }))).checklist).toBeNull();
 });
+
+test("when the workspace pays, nobody is asked for an agent account", async () => {
+  const pays = { ...admin, issueVms: true, workspacePays: true };
+  const forAdmin = await overview(Response.json(pays));
+  expect(forAdmin.checklist?.textContent).not.toContain("agent account");
+  expect(forAdmin.checklist?.querySelector('[aria-current="step"]')?.textContent).toContain(
+    "Delegate your first issue",
+  );
+  const member = { ...pays, role: "member" };
+  const forMember = await overview(Response.json(member));
+  expect(forMember.checklist?.textContent).toBe("Your workspace pays for agent work.");
+  expect(forMember.checklist?.querySelector("a")).toBeNull();
+  const waiting = await overview(Response.json({ ...member, issueVms: false }));
+  expect(waiting.checklist?.textContent).toContain("wait until an admin sets up issue VMs");
+  const started = await overview(Response.json({ ...member, delegated: true }));
+  expect(started.checklist).toBeNull();
+});
