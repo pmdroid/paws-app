@@ -2,6 +2,7 @@ import { createHmac } from "node:crypto";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { listItemBlockerNodesSteps } from "../src/db";
 import type { Db, IssueSourceUpdate, OutboxDeliveryContext, OutboxRow, Q } from "../src/db";
 import { type IssueIntake, type IssueStartRequest } from "../src/issue-intake";
 import type { IssueSources } from "../src/issue-sources";
@@ -44,6 +45,9 @@ type FakeIssue = {
   description: unknown;
   labels: string[];
   status: Status;
+  /** Ids of the issues that block this one, and of those it blocks. */
+  blockedBy: string[];
+  blocks: string[];
   histories: {
     id: string;
     created: string;
@@ -87,6 +91,8 @@ function fakeJira() {
         labels: [],
         status: STATUSES[0]!,
         histories: [],
+        blockedBy: [],
+        blocks: [],
         ...issue,
       });
     },
@@ -106,6 +112,18 @@ function fakeJira() {
       const path = parsed.pathname;
       calls.push({ method, path, ...(body === undefined ? {} : { body }) });
       if (!authorized) return new Response("", { status: 401 });
+      const statusOf = ({ status }: FakeIssue) => ({
+        id: status.id,
+        name: status.name,
+        statusCategory: { key: status.category },
+      });
+      const link = (side: string, id: string) => {
+        const other = issues.get(id)!;
+        return {
+          type: { name: "Blocks", inward: "is blocked by", outward: "blocks" },
+          [side]: { id, key: other.key, fields: { status: statusOf(other) } },
+        };
+      };
       const issueOf = (id: string) =>
         issues.get(id) ?? [...issues.values()].find((i) => i.key === id);
 
@@ -151,7 +169,7 @@ function fakeJira() {
           issues: found.map((issue) => ({
             id: issue.id,
             key: issue.key,
-            fields: { labels: issue.labels },
+            fields: { labels: issue.labels, status: statusOf(issue) },
             changelog: { histories: issue.histories },
           })),
         });
@@ -168,7 +186,12 @@ function fakeJira() {
             fields: {
               summary: issue.summary,
               description: issue.description,
-              status: { id: issue.status.id, name: issue.status.name },
+              status: statusOf(issue),
+              issuelinks: [
+                ...issue.blockedBy.map((id) => link("inwardIssue", id)),
+                ...issue.blocks.map((id) => link("outwardIssue", id)),
+                { ...link("inwardIssue", issue.id), type: { name: "Relates" } },
+              ],
               labels: issue.labels,
               project: { id: "20001", key: "PAS", name: "Widgets" },
             },
@@ -691,6 +714,69 @@ describe("the Jira source plugin", () => {
     // The position is kept: the next poll has nothing new to read and doesn't search again.
     expect(await intake.pollOnce(INSTANCE)).toBe(0);
     expect(jira.calls.filter((call) => call.path === "/rest/api/3/search/jql")).toHaveLength(1);
+  });
+
+  test("a catch-up search also finds a close and an edit, with the webhook's event ids", async () => {
+    const jira = fakeJira();
+    seedIssues(jira);
+    const { intake, host } = await boot(jira);
+    await connect(host);
+    const issue = jira.issues.get("10001")!;
+    const change = (id: string, minutes: number, item: Record<string, unknown>) =>
+      issue.histories.push({
+        id,
+        created: new Date(NOW - minutes * 60_000).toISOString(),
+        author: { accountId: "sam-account", accountType: "atlassian" },
+        items: [item],
+      });
+    change("20002", 8, { field: "summary", fromString: "Add", toString: "Add widgets" });
+    change("20003", 7, { field: "status", fromString: "Done", toString: "To Do" });
+    change("20004", 6, { field: "status", fromString: "To Do", toString: "Done" });
+    issue.status = STATUSES[3]!;
+    const { events } = await intake.provider(INSTANCE)!.poll(null);
+    expect(events.map(({ eventId, event }) => [eventId, event])).toEqual([
+      ["change:20001:start", "start_requested"],
+      ["change:20002", "issue_changed"],
+      ["change:20003", "issue_changed"],
+      ["change:20004:closed", "issue_closed"],
+    ]);
+    // A later close, still too fresh to read, doesn't mark the earlier change as a close.
+    change("20005", 0, { field: "status", fromString: "Done", toString: "Done" });
+    const again = await intake.provider(INSTANCE)!.poll(null);
+    expect(again.events.some(({ event }) => event === "issue_closed")).toBe(false);
+  });
+
+  test("work waits for an open blocking issue and is freed once Jira shows it done", async () => {
+    const jira = fakeJira();
+    seedIssues(jira);
+    jira.addIssue({ id: "10002", key: "PAS-8", summary: "Build the shelf" });
+    jira.addIssue({ id: "10003", key: "PAS-9", summary: "Old shelf", status: STATUSES[3]! });
+    jira.addIssue({ id: "10004", key: "PAS-10", summary: "Fill the shelf" });
+    Object.assign(jira.issues.get("10001")!, { blockedBy: ["10002", "10003"], blocks: ["10004"] });
+    const { intake, host, blockerHolds } = await wireSourceHost(store.db, {
+      issueSources: [createJiraIssueSource({ fetch: (url, init) => jira.fetch(url, init) })],
+      secrets,
+      publicUrl: "https://paws.example.test",
+      now: () => NOW,
+    });
+    intakes.push(intake);
+    await connect(host);
+    const { request } = delivery(jira.secret(), labelAdded({ id: "10001", key: "PAS-7" }));
+    await intake.handleWebhook(INSTANCE, request);
+    await intake.drain();
+    const blockers = async () => {
+      const [item] = await store.db.run((q) => q.all(q.orm.select().from(q.t.workItem)));
+      const nodes = await store.db.run((q) => listItemBlockerNodesSteps(q, { id: item!.id }));
+      return nodes.map(({ kind, ref }) => [kind, ref]);
+    };
+    expect(await blockers()).toEqual([["jira", "10002"]]);
+    await blockerHolds.check();
+    expect(await blockers()).toEqual([["jira", "10002"]]);
+
+    // The blocker has no start label, so no webhook tells Paws that it closed.
+    jira.issues.get("10002")!.status = STATUSES[3]!;
+    await blockerHolds.check();
+    expect(await blockers()).toEqual([]);
   });
 
   test("without a public address or webhook permission it connects to poll, and Doctor says why", async () => {

@@ -446,12 +446,28 @@ export function createJiraIssueSource(options: JiraIssueSourceOptions = {}): Iss
         const changelog = object(payload.changelog);
         const changeId = idText(changelog?.id);
         if (changeId === null) return [];
-        const items = itemsOf(changelog?.items);
+        return changeEvents(base, {
+          changeId,
+          items: itemsOf(changelog?.items),
+          status: object(fields?.status),
+        });
+      }
+
+      /** What one change in an issue's history stands for. `status` is the one it left behind. */
+      function changeEvents(
+        base: Omit<IssueProviderEvent, "eventId" | "event" | "outcome">,
+        change: {
+          changeId: string;
+          items: readonly ChangeItem[];
+          status: Record<string, unknown> | null;
+        },
+      ): IssueProviderEvent[] {
+        const { changeId, items, status: statusField } = change;
+        const current = settings();
         const events: IssueProviderEvent[] = [];
         if (addsLabel(items, current.startLabel))
           events.push({ ...base, eventId: `change:${changeId}:start`, event: "start_requested" });
         const statusChanged = items.some((item) => item.field?.toLowerCase() === "status");
-        const statusField = object(fields?.status);
         const category = text(object(statusField?.statusCategory)?.key);
         if (statusChanged && category === "done") {
           const name = text(statusField?.name)?.toLowerCase();
@@ -538,7 +554,7 @@ export function createJiraIssueSource(options: JiraIssueSourceOptions = {}): Iss
                 method: "POST",
                 body: {
                   jql,
-                  fields: ["labels"],
+                  fields: ["labels", "status"],
                   expand: "changelog",
                   maxResults: 50,
                   ...(pageToken ? { nextPageToken: pageToken } : {}),
@@ -551,24 +567,31 @@ export function createJiraIssueSource(options: JiraIssueSourceOptions = {}): Iss
               const externalId = idText(issue?.id);
               const key = text(issue?.key);
               if (externalId === null || !inProjects(key, current.projects)) continue;
-              const histories = object(issue?.changelog)?.histories;
-              for (const value of Array.isArray(histories) ? histories : []) {
+              const found = object(issue?.changelog)?.histories;
+              const histories = (Array.isArray(found) ? found : []).flatMap((value) => {
                 const history = object(value);
                 const changeId = idText(history?.id);
                 const at = timeOf(history?.created);
-                if (changeId === null || at === null || at < since || at >= until) continue;
-                if (!addsLabel(itemsOf(history?.items), current.startLabel)) continue;
-                // The same event id a webhook gives the same change.
-                events.push({
-                  instance,
-                  eventId: `change:${changeId}:start`,
-                  externalId,
-                  key,
-                  event: "start_requested",
-                  actor: personOf(history?.author),
-                  occurredAtMs: at,
-                });
-              }
+                if (changeId === null || at === null) return [];
+                return [{ changeId, at, author: history?.author, items: itemsOf(history?.items) }];
+              });
+              // The search names only the current status, so it belongs to the last status change.
+              const moved = histories
+                .filter(({ items }) => items.some((item) => item.field?.toLowerCase() === "status"))
+                .reduce<number | null>((last, { at }) => Math.max(last ?? at, at), null);
+              for (const { changeId, at, author, items } of histories)
+                if (at >= since && at < until)
+                  // The same event ids a webhook gives the same change.
+                  events.push(
+                    ...changeEvents(
+                      { instance, externalId, key, actor: personOf(author), occurredAtMs: at },
+                      {
+                        changeId,
+                        items,
+                        status: at === moved ? object(object(issue?.fields)?.status) : null,
+                      },
+                    ),
+                  );
             }
             pageToken = text(body?.nextPageToken);
             if (pageToken === null) return { events, cursor: String(until) };
@@ -605,6 +628,30 @@ export function createJiraIssueSource(options: JiraIssueSourceOptions = {}): Iss
               ? { labels: fields.labels.flatMap((label) => text(label) ?? []) }
               : {}),
           };
+        },
+
+        // The webhook covers only issues with the start label, and a blocker rarely has it.
+        recheckBlockers: true,
+
+        async dependencies(externalId, requestOptions) {
+          const issue = object(
+            await client().request(`/rest/api/3/issue/${encodeURIComponent(externalId)}`, {
+              query: { fields: "issuelinks" },
+              missingIsNull: true,
+              ...(requestOptions?.signal ? { signal: requestOptions.signal } : {}),
+            }),
+          );
+          const links = object(issue?.fields)?.issuelinks;
+          return (Array.isArray(links) ? links : []).flatMap((entry) => {
+            const link = object(entry);
+            // Only the issue on the inward side of a "Blocks" link blocks this one.
+            const blocker = object(link?.inwardIssue);
+            const id = idText(blocker?.id);
+            if (id === null || text(object(link?.type)?.name)?.toLowerCase() !== "blocks")
+              return [];
+            const state = object(object(blocker?.fields)?.status);
+            return text(object(state?.statusCategory)?.key) === "done" ? [] : [id];
+          });
         },
 
         async resolveActor(actor, requestOptions) {
