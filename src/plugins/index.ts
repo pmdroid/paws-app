@@ -27,6 +27,7 @@ export {
   type VmSettingsDescription,
   type IssueLifecycleEvent,
   type IssuePollResult,
+  type IssueConnectionChange,
   type IssueProvider,
   type IssueProviderActor,
   type IssueDependency,

@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { LinearCommand, WorkBrief } from "../src/core";
+import type { ConnectionChangedEvent, LinearCommand, WorkBrief } from "../src/core";
 import {
   applyWorkItemEvent,
   enqueueOutboxOnce,
@@ -31,6 +31,7 @@ const CALLBACK = `https://paws.example.test${ISSUE_SOURCES_PATH}/${NAME}/callbac
 let home: string;
 let store: { db: Db; close(): Promise<void> };
 let skew = 0;
+let accessChanges: ConnectionChangedEvent[] = [];
 let messages: { itemId: string; userId: string; body: string }[] = [];
 let notify: (command: LinearCommand) => void;
 let wiring: Awaited<ReturnType<typeof createSourceWiring>> | null;
@@ -41,6 +42,7 @@ beforeEach(async () => {
   wiring = null;
   notify = () => {};
   skew = 0;
+  accessChanges = [];
   messages = [];
 });
 
@@ -74,6 +76,7 @@ async function wire(issueSources?: readonly IssueSource[]) {
     closeIssue: async (closed) => {
       await closeClosedIssueTasks(store.db, closed, { notify });
     },
+    connectionChanged: async (changed) => void accessChanges.push(changed),
     issueSources,
     now: () => Date.now() + skew,
     linearWebhooks: false,
@@ -400,6 +403,74 @@ test("a changed issue leaves the text of started work alone", async () => {
     projectId: "p-2",
     labels: ["urgent"],
   });
+});
+
+for (const path of ["webhook", "poll"] as const)
+  test(`a source that removes Paws starts nothing more and says why, by ${path}`, async () => {
+    const { issueIntake, issueSources, intakeWebhooks, source, remote, items } = await connected();
+    remote.record({ externalId: "iss-1", event: "start_requested", actorId: "actor-admin" });
+    await issueIntake.pollOnce(NAME);
+    await issueIntake.drain();
+    const running = await items();
+    expect(running).toHaveLength(1);
+
+    remote.addIssue({ externalId: "iss-2", key: "FAKE-2", title: "Later" });
+    const removed = remote.recordConnectionChange("revoked", { occurredAtMs: Date.now() + 1000 });
+    const start = remote.record({
+      externalId: "iss-2",
+      event: "start_requested",
+      actorId: "actor-admin",
+    });
+    const send = () =>
+      intakeWebhooks.handleWebhook(
+        NAME,
+        remote.deliver([start], { connectionChanges: [removed] }).request,
+      );
+    if (path === "poll") await issueIntake.pollOnce(NAME);
+    else expect((await send()).status).toBe(200);
+    await issueIntake.drain();
+
+    expect(await items()).toEqual(running);
+    expect(accessChanges).toEqual([
+      { kind: "connection_changed", source: NAME, change: "revoked" },
+    ]);
+    const problem = "Fake source removed Paws. Disconnect and connect Fake source again.";
+    expect((await issueSources.list("workspace"))[0]).toMatchObject({
+      state: "connected",
+      problem,
+    });
+    expect((await send()).status).toBe(503);
+
+    await wiring!.issueSources!.stop();
+    await issueIntake.stop();
+    await wiring!.sessionMirror.stop();
+    const restarted = await wire([source]);
+    await restarted.issueSources!.start();
+    expect((await restarted.issueSources!.list("workspace"))[0]!.problem).toBe(problem);
+  });
+
+test("a late removal from before the current connection changes nothing", async () => {
+  const { issueIntake, issueSources, remote, items } = await connected();
+  remote.recordConnectionChange("revoked", { occurredAtMs: Date.now() - 60_000 });
+  remote.record({ externalId: "iss-1", event: "start_requested", actorId: "actor-admin" });
+  await issueIntake.pollOnce(NAME);
+  await issueIntake.drain();
+  expect(await items()).toHaveLength(1);
+  expect((await issueSources.list("workspace"))[0]!.problem).toBeNull();
+});
+
+test("a notification reads its issue again, and changed access needs no issue", async () => {
+  const { issueIntake, remote, item, edit } = await changing();
+  edit("New text");
+  remote.recordConnectionChange("access_changed");
+  remote.recordConnectionChange("notification", {
+    externalId: "iss-1",
+    occurredAtMs: Date.now() + 1000,
+  });
+  await issueIntake.pollOnce(NAME);
+  await issueIntake.drain();
+  expect((await item()).text).toBe("New text");
+  expect(accessChanges.map(({ change }) => change)).toEqual(["access_changed", "notification"]);
 });
 
 test("a changed issue without open work isn't read", async () => {

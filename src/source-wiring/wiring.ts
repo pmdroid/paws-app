@@ -1,5 +1,5 @@
 import { experimentalSettings, type EnvSource, type PawsPaths } from "../config";
-import type { IssueClosedEvent } from "../core";
+import type { ConnectionChangedEvent, IssueClosedEvent } from "../core";
 import { openSecret, sealSecret } from "../credentials";
 import {
   claimLinearDeliverySteps,
@@ -39,6 +39,8 @@ export type SourceWiringOptions = {
   acts: SessionMirrorActs;
   /** Closes the open work of an issue that closed in its source. */
   closeIssue: (closed: IssueClosedEvent) => Promise<void>;
+  /** Reads people's access again when a source's connection changed it. */
+  connectionChanged: (changed: ConnectionChangedEvent) => Promise<void>;
   issueProviders?: readonly IssueProviderInstance[];
   issueSources?: readonly IssueSource[];
   linearPlugin?: boolean;
@@ -153,6 +155,12 @@ export async function createSourceWiring(options: SourceWiringOptions) {
                 ),
               );
             },
+            connectionChanged: ({ source, change }) =>
+              options.connectionChanged({
+                kind: "connection_changed",
+                source,
+                change: change.change,
+              }),
             ...options.handlers,
           },
           now,

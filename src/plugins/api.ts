@@ -178,6 +178,21 @@ export type IssueWebhookRequest = Readonly<{
   receivedAtMs: number;
 }>;
 
+/** A change to the source's connection to Paws. It names no person, and an issue only at times. */
+export type IssueConnectionChange = Readonly<{
+  instance: string;
+  /** Stable across redeliveries. */
+  eventId: string;
+  /**
+   * `revoked`: the source removed Paws. `access_changed`: what Paws or a person may read changed.
+   * `notification`: the source told Paws about an issue.
+   */
+  change: "revoked" | "access_changed" | "notification";
+  /** The issue a notification is about. */
+  externalId?: string;
+  occurredAtMs: number;
+}>;
+
 /**
  * What the provider made of a webhook. Events exist only on a verified delivery: an unverified one
  * names why and carries nothing.
@@ -194,6 +209,7 @@ export type IssueWebhookResult =
       events: readonly IssueProviderEvent[];
       /** What people did in mirrored sessions, when the provider mirrors sessions. */
       sessionEvents?: readonly SessionMirrorInboundEvent[];
+      connectionChanges?: readonly IssueConnectionChange[];
     }>;
 
 /** A catch-up read. `cursor` is opaque to core and comes back on the next poll. */
@@ -202,6 +218,7 @@ export type IssuePollResult = Readonly<{
   cursor: string | null;
   /** What people did in mirrored sessions since `cursor`, when the provider mirrors sessions. */
   sessionEvents?: readonly SessionMirrorInboundEvent[];
+  connectionChanges?: readonly IssueConnectionChange[];
 }>;
 
 /** What the agent is told about the issue. */

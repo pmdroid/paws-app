@@ -1,0 +1,1 @@
+ALTER TABLE "issue_source_install" ADD COLUMN "revoked_at" bigint;

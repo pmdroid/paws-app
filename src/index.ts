@@ -143,6 +143,7 @@ import {
   type GitCommitPolicy,
   type Clock,
   connectionChangeResetsAccess,
+  type ConnectionChangedEvent,
   isTransient,
   JOB_KIND,
   type IssueClosedEvent,
@@ -1337,6 +1338,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     linearTaskAccess?.invalidate(scope);
     await orchestrator?.invalidateGitHubAuthorization(scope);
   };
+  const connectionChanged = async (changed: ConnectionChangedEvent): Promise<void> => {
+    if (connectionChangeResetsAccess(changed)) await invalidateAuthorization();
+  };
   let workspace: ReturnType<typeof startWorkspaceAccess> | undefined;
   let assignments: ReturnType<typeof createWorkspaceAssignments> | undefined;
   let members: ReturnType<typeof cacheLinearMemberships> | null = null;
@@ -1535,11 +1539,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         })
       ) {
         const administration = parseLinearAdministration(event);
-        if (
-          administration &&
-          connectionChangeResetsAccess(linearConnectionChangedEvent(administration))
-        )
-          await invalidateAuthorization();
+        if (administration) await connectionChanged(linearConnectionChangedEvent(administration));
         return false;
       }
       const sessionId = event.sessionId;
@@ -2341,6 +2341,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       stop: () => executionControls?.stopAs ?? null,
     }),
     closeIssue,
+    connectionChanged,
     issueProviders: options?.issueProviders,
     issueSources: options?.issueSources,
     linearPlugin: options?.linearPlugin,

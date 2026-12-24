@@ -11,6 +11,7 @@ import {
   issueSourceInstallsSteps,
   linkedIdentityMemberSteps,
   linkIdentitySteps,
+  revokeIssueSourceInstallSteps,
   setIssueSourceConfigSteps,
   type Db,
   type IssueSourceInstallRecord,
@@ -59,6 +60,8 @@ export type IssueSourceListing = {
   state: "disconnected" | "connecting" | "connected";
   account: IssueSourceAccount | null;
   connectedAt: number | null;
+  /** Why a connected source takes no work now. Null when it does. */
+  problem: string | null;
   /** The path the source sends webhooks to. Null until the workspace has an install. */
   webhookPath: string | null;
   webhookUrl: string | null;
@@ -227,7 +230,23 @@ export function createIssueSources(options: IssueSourcesOptions) {
   async function activate(install: IssueSourceInstallRecord, source: IssueSource) {
     deactivate(install.instance);
     const context = contextOf(install);
-    const provider = source.provider(context);
+    const own = source.provider(context);
+    const provider: IssueProvider = {
+      ...own,
+      async connection() {
+        const connection = await own.connection();
+        if (!connection.connected) return connection;
+        const current = await db.run((q) =>
+          issueSourceInstallSteps(q, install.workspaceId, install.source),
+        );
+        return current?.revokedAt == null
+          ? connection
+          : {
+              connected: false,
+              reason: `${source.label} removed Paws. Disconnect and connect ${source.label} again.`,
+            };
+      },
+    };
     const sessionMirror = source.sessionMirror?.(context);
     const entry = {
       instance: install.instance,
@@ -245,6 +264,8 @@ export function createIssueSources(options: IssueSourcesOptions) {
         read: () => context.state.cursor(POLL_CURSOR),
         write: (cursor) => context.state.setCursor(POLL_CURSOR, cursor),
       },
+      revoked: (at) =>
+        db.run((q) => revokeIssueSourceInstallSteps(q, install.id, { revokedAt: at, now: now() })),
     });
     active.set(install.instance, { install, source, provider });
     await options.mirror.register(entry, { authorize, workspaceId: install.workspaceId });
@@ -302,10 +323,25 @@ export function createIssueSources(options: IssueSourcesOptions) {
     await db.transaction((q) => disconnectIssueSourceSteps(q, install.id, now()));
   }
 
-  function listingOf(
+  /** Why a connected install takes no work now, or null when it does. */
+  async function connectionProblem(
+    install: IssueSourceInstallRecord | null,
+  ): Promise<string | null> {
+    const served = install?.state === "connected" ? active.get(install.instance) : undefined;
+    if (served === undefined) return null;
+    try {
+      const connection = await served.provider.connection();
+      return connection.connected ? null : connection.reason;
+    } catch (error) {
+      journalCaught(error, "issueSources.connectionProblem", null);
+      return "Paws could not check this connection.";
+    }
+  }
+
+  async function listingOf(
     source: IssueSource,
     install: IssueSourceInstallRecord | null,
-  ): IssueSourceListing {
+  ): Promise<IssueSourceListing> {
     const schema = source.definition.configSchema;
     const hidden = new Set(writeOnlyKeys(schema));
     const saved = recordOf(install?.config);
@@ -315,6 +351,7 @@ export function createIssueSources(options: IssueSourcesOptions) {
       state: install?.state ?? "disconnected",
       account: install?.state === "connected" ? install.account : null,
       connectedAt: install?.state === "connected" ? install.connectedAt : null,
+      problem: await connectionProblem(install),
       webhookPath: install === null ? null : webhookPath(install.instance),
       webhookUrl:
         install === null || publicUrl === null
@@ -360,9 +397,12 @@ export function createIssueSources(options: IssueSourcesOptions) {
     async list(workspaceId: string): Promise<IssueSourceListing[]> {
       const installs = await db.run((q) => issueSourceInstallsSteps(q, workspaceId));
       const bySource = new Map(installs.map((install) => [install.source, install]));
-      return [...sources.values()]
-        .map((source) => listingOf(source, bySource.get(source.definition.name) ?? null))
-        .sort((a, b) => a.label.localeCompare(b.label));
+      const listings = await Promise.all(
+        [...sources.values()].map((source) =>
+          listingOf(source, bySource.get(source.definition.name) ?? null),
+        ),
+      );
+      return listings.sort((a, b) => a.label.localeCompare(b.label));
     },
 
     /**
@@ -391,7 +431,7 @@ export function createIssueSources(options: IssueSourcesOptions) {
       await db.run((q) => setIssueSourceConfigSteps(q, install.id, next, now()));
       const current = await db.run((q) => issueSourceInstallSteps(q, workspaceId, name));
       if (current !== null && current.state === "connected") await activate(current, source);
-      return { ok: true, listing: listingOf(source, current) };
+      return { ok: true, listing: await listingOf(source, current) };
     },
 
     /**

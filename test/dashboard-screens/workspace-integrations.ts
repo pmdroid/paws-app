@@ -26,6 +26,7 @@ const jira = {
   state: "connected",
   account: { id: "acme", name: "acme.atlassian.net" },
   connectedAt: now - 86_400_000,
+  problem: null,
   webhookPath: "/webhooks/sources/jira",
   webhookUrl: "https://paws.example.com/webhooks/sources/jira",
   settings: {
@@ -125,6 +126,16 @@ export default [
     name: "workspace-integrations-source",
     path: "/workspace/integrations",
     api: { ...connected, "/api/settings/issue-sources": { sources: [jira] } },
+  },
+  {
+    name: "workspace-integrations-source-removed",
+    path: "/workspace/integrations",
+    api: {
+      ...connected,
+      "/api/settings/issue-sources": {
+        sources: [{ ...jira, problem: "Jira removed Paws. Disconnect and connect Jira again." }],
+      },
+    },
   },
   {
     name: "workspace-integrations-open",

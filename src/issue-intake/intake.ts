@@ -15,6 +15,7 @@ import {
 } from "../db";
 import { journal, journalCaught } from "../journal";
 import type {
+  IssueConnectionChange,
   IssueProvider,
   IssueDependency,
   IssueProviderBrief,
@@ -100,6 +101,8 @@ export type IssueIntakeHandlers = {
     outcome: "completed" | "cancelled";
     closedAtMs: number;
   }): Promise<void>;
+  /** The source's connection changed. The same change can arrive more than once. */
+  connectionChanged(input: { source: string; change: IssueConnectionChange }): Promise<void>;
 };
 
 /** Maps a person the provider knows to a workspace member, or null when they may not act. */
@@ -132,6 +135,8 @@ export type IssueInstanceHooks = {
   authorize?: IssueActorAuthorizer;
   cursor?: IssueCursorStore;
   install?: IssueInstall;
+  /** Keeps that the source removed Paws, so `connection()` refuses from then on. */
+  revoked?: (at: number) => Promise<void>;
 };
 
 export type IssueIntakeOptions = {
@@ -211,6 +216,37 @@ export function createIssueIntake(options: IssueIntakeOptions) {
     return added.length;
   }
 
+  /**
+   * Connection changes come before events: they name no person, and a removal must stop the starts
+   * beside it. Each step can run twice, and a throw makes the source deliver again.
+   */
+  async function connectionChanges(
+    entry: IssueProviderInstance,
+    changes: readonly IssueConnectionChange[] = [],
+  ): Promise<IssueProviderEvent[]> {
+    const reload: IssueProviderEvent[] = [];
+    for (const change of changes) {
+      if (change.instance !== entry.instance || !validChange(change)) {
+        journal(`issue intake dropped a malformed connection change from ${entry.instance}`);
+        continue;
+      }
+      if (change.change === "revoked")
+        await hooks.get(entry.instance)?.revoked?.(change.occurredAtMs);
+      await options.handlers.connectionChanged({ source: entry.definition.name, change });
+      if (change.change === "notification" && change.externalId)
+        reload.push({
+          instance: entry.instance,
+          eventId: change.eventId,
+          externalId: change.externalId,
+          key: null,
+          event: "issue_changed",
+          actor: null,
+          occurredAtMs: change.occurredAtMs,
+        });
+    }
+    return reload;
+  }
+
   async function handleWebhook(instance: string, request: Request): Promise<Response> {
     const entry = instances.get(instance);
     if (entry === undefined) return new Response("not found", { status: 404 });
@@ -242,10 +278,12 @@ export function createIssueIntake(options: IssueIntakeOptions) {
         { ok: false, reason: result.reason },
         { status: result.reason === "bad_payload" ? 400 : 401 },
       );
-    const added = await commit(instance, result.events, "webhook", result.deliveryId);
+    const reload = await connectionChanges(entry, result.connectionChanges);
+    const events = [...result.events, ...reload];
+    const added = await commit(instance, events, "webhook", result.deliveryId);
     if (result.sessionEvents?.length) await options.sessionEvents?.(instance, result.sessionEvents);
     if (added > 0) wake().catch((error: unknown) => journalCaught(error, "issueIntake.wake", null));
-    return Response.json({ ok: true, events: result.events.length, added });
+    return Response.json({ ok: true, events: events.length, added });
   }
 
   async function pollOnce(instance: string): Promise<number> {
@@ -257,7 +295,8 @@ export function createIssueIntake(options: IssueIntakeOptions) {
       ? await own.read()
       : ((await options.db.run((q) => issueProviderCursorSteps(q, instance)))?.cursor ?? null);
     const result = await entry.provider.poll(cursor);
-    const added = await commit(instance, result.events, "poll", null);
+    const reload = await connectionChanges(entry, result.connectionChanges);
+    const added = await commit(instance, [...result.events, ...reload], "poll", null);
     if (result.sessionEvents?.length) await options.sessionEvents?.(instance, result.sessionEvents);
     // The cursor moves only after the events it covers are stored.
     if (own) await own.write(result.cursor);
@@ -493,6 +532,15 @@ export function issueWebhookInstance(path: string): string | null {
   if (!path.startsWith(ISSUE_WEBHOOK_PREFIX)) return null;
   const instance = path.slice(ISSUE_WEBHOOK_PREFIX.length);
   return INSTANCE_NAME.test(instance) ? instance : null;
+}
+
+function validChange(change: IssueConnectionChange): boolean {
+  return (
+    typeof change.eventId === "string" &&
+    change.eventId.length > 0 &&
+    ["revoked", "access_changed", "notification"].includes(change.change) &&
+    Number.isFinite(change.occurredAtMs)
+  );
 }
 
 function validEvent(event: IssueProviderEvent): boolean {

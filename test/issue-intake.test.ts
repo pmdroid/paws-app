@@ -98,6 +98,7 @@ async function makeIntake(
         closedAtMs: input.closedAtMs,
       });
     },
+    async connectionChanged() {},
   };
   const { intake } = await wireSources(store.db, {
     issueProviders: options.providers ?? [instanceOf(provider)],
@@ -993,7 +994,7 @@ describe("instances added while Paws runs", () => {
 
     // The catch-up position is the hook's, not core's own cursor table.
     expect(await intake.pollOnce("added")).toBe(0);
-    expect(cursors).toEqual(["1:0"]);
+    expect(cursors).toEqual(["1:0:0"]);
     const kept = await store.db.run(function* (q) {
       return yield* q.all(q.orm.select().from(q.t.issueProviderCursor));
     });

@@ -7,7 +7,6 @@ import {
   isLinearSource,
   linearSourceSettings,
   type LinearAuth,
-  type LinearSourceConnectionChange,
   type LinearSourceOptions,
 } from "../src/linear";
 import {
@@ -499,10 +498,7 @@ describe("Linear source sign-in and access", () => {
 
   test("removing the app and changing team access tell core", async () => {
     const linear = fakeLinear();
-    const changes: LinearSourceConnectionChange[] = [];
-    const { provider, context } = await connected(linear, {
-      onConnectionChanged: (change) => void changes.push(change),
-    });
+    const { provider, context } = await connected(linear);
     const scope = { organizationId: "org", oauthClientId: "client-1", appUserId: "app-user" };
     const createdAt = new Date(NOW).toISOString();
     const teams = await provider.webhook(
@@ -519,7 +515,12 @@ describe("Linear source sign-in and access", () => {
         "delivery-teams",
       ),
     );
-    expect(teams.verified).toBe(true);
+    expect(teams).toMatchObject({
+      verified: true,
+      connectionChanges: [
+        { eventId: "delivery-teams", change: "access_changed", occurredAtMs: NOW },
+      ],
+    });
     const other = await provider.webhook(
       delivery(
         {
@@ -533,14 +534,15 @@ describe("Linear source sign-in and access", () => {
       ),
     );
     expect(other.verified).toBe(true);
+    expect(other).not.toHaveProperty("connectionChanges");
     expect(context.stored.values.has("reconnect")).toBe(false);
-    await provider.webhook(
+    const revoked = await provider.webhook(
       delivery(
         { ...scope, appUserId: undefined, type: "OAuthApp", action: "revoked", createdAt },
         "delivery-revoked",
       ),
     );
-    await provider.webhook(
+    const member = await provider.webhook(
       delivery(
         {
           type: "TeamMembership",
@@ -552,11 +554,12 @@ describe("Linear source sign-in and access", () => {
         "delivery-member",
       ),
     );
-    expect(changes.map((change) => [change.change, change.linearUserId])).toEqual([
-      ["access_changed", null],
-      ["revoked", null],
-      ["members_changed", "linear-ada"],
-    ]);
+    expect(revoked).toMatchObject({
+      connectionChanges: [{ eventId: "delivery-revoked", change: "revoked", occurredAtMs: NOW }],
+    });
+    expect(member).toMatchObject({
+      connectionChanges: [{ eventId: "delivery-member", change: "access_changed" }],
+    });
     expect(await provider.connection()).toEqual({
       connected: false,
       reason: "Linear app access was revoked. Disconnect and connect Linear again.",
@@ -565,17 +568,15 @@ describe("Linear source sign-in and access", () => {
 
   test("an unsigned delivery changes nothing", async () => {
     const linear = fakeLinear();
-    const changes: LinearSourceConnectionChange[] = [];
-    const { provider } = await connected(linear, {
-      onConnectionChanged: (change) => void changes.push(change),
-    });
+    const { provider } = await connected(linear);
     const request = delivery({ type: "OAuthApp", action: "revoked", organizationId: "org" }, "d");
     const result = await provider.webhook({
       ...request,
       headers: { ...request.headers, "linear-signature": "0".repeat(64) },
     });
     expect(result.verified).toBe(false);
-    expect(changes).toEqual([]);
+    expect(result).not.toHaveProperty("connectionChanges");
+    expect(await provider.connection()).toEqual({ connected: true });
   });
 });
 
