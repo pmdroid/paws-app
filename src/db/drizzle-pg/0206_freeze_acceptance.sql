@@ -1,0 +1,1 @@
+ALTER TABLE "work_item" ADD COLUMN "acceptance_snapshot" jsonb;
