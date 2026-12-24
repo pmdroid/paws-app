@@ -17,8 +17,6 @@ export type LinearParityLine = Readonly<{
   note?: string;
 }>;
 
-const OLD_PATH = "Old path only:";
-
 export const LINEAR_PARITY: readonly LinearParityLine[] = [
   // Settings and pages
   {
