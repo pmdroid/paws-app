@@ -30,7 +30,6 @@ export type {
   OnboardingPageInput,
   OnboardingReadiness,
   OnboardingReadinessReader,
-  OnboardingVmStep,
 } from "./onboarding-page";
 export { handleWorkspaceGitHubIntegration } from "./github-integration";
 export { GITHUB_SIGN_IN_CALLBACK } from "./github-sign-in";

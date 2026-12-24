@@ -79,7 +79,7 @@ Onboarding counts only agent accounts the member signed in themselves. Linear gu
 
 ### Automatic start
 
-The resume never waits on a clock. A runner heartbeat, an agent sign-in becoming ready or a member VM reaching `ready` queues one `runner_setup.check` for the delegator, which reads the database only. If an eligible runner now has the agent ready, the item leaves its hold and the scheduler places it by the normal checks.
+The resume never waits on a clock. A runner heartbeat or an agent sign-in becoming ready queues one `runner_setup.check` for the delegator, which reads the database only. If an eligible runner now has the agent ready, the item leaves its hold and the scheduler places it by the normal checks.
 
 ### Repository access
 

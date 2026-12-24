@@ -60,7 +60,7 @@ export function createRunnerControl(options: {
   const { store } = options;
   const now = options.now ?? Date.now;
   const serverVersion =
-    options.serverVersion === undefined ? installedVersion() : options.serverVersion;
+    options.serverVersion === undefined ? installedRunnerVersion() : options.serverVersion;
   function* adminSteps(q: Q, principal: WorkspacePrincipal) {
     const member = yield* workspaceMemberSteps(q, principal.workspaceId, principal.userId);
     if (!workspaceMemberUsable(member) || !isWorkspaceAdmin(member.role))
@@ -391,7 +391,7 @@ function runnerName(name: string): string {
   return name.trim();
 }
 
-function installedVersion() {
+export function installedRunnerVersion() {
   try {
     return releaseVersionFromPath(realpathSync(import.meta.dir));
   } catch (caughtError1) {

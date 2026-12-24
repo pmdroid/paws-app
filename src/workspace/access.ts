@@ -339,7 +339,6 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
           })) ?? {
             runner: { state: "needed" },
             agents: { claude: "waiting", codex: "waiting" },
-            memberVm: false,
           },
           github: credit,
           githubLink:

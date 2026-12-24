@@ -259,7 +259,7 @@ const api = {
     agentNames: ["claude", "codex"],
     lastDaily: "2026-10-09",
   },
-  "/api/runners/vm": { available: false, vm: null },
+  "/api/runners/vm": { vms: [] },
   "/api/runners/usage": {
     usage: [
       usage(

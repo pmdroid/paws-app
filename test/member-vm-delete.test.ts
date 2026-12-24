@@ -8,6 +8,7 @@ import {
   consumeWorkspaceBootstrap,
   enqueueJob,
   getRunner,
+  insertMemberVmSteps,
   insertRun,
   JobLoop,
   listJobs,
@@ -17,21 +18,19 @@ import {
 } from "../src/db";
 import {
   createMemberVmHttp,
-  findMemberVm,
   getMemberVm,
   MEMBER_VM_DELETE_POLL_MS,
   MEMBER_VM_DELETE_QUEUE,
-  MEMBER_VM_POLL_MS,
   MEMBER_VM_QUEUE,
   MEMBER_VM_TAILNET_LOGOUT,
   registerMemberVmDeleteJob,
-  registerMemberVmJob,
-  startMemberVm,
+  registerRetiredMemberVmJob,
+  MEMBER_VM_RETIRED,
   type MemberVm,
   type MemberVmResponse,
   type MemberVmView,
 } from "../src/member-vm";
-import { createFakeBootstrap, createFakeExeDev, type ExeDev } from "../src/provisioning";
+import { createFakeExeDev } from "../src/provisioning";
 import { createRunnerControl } from "../src/runner-control";
 import { createRunnerKey, initializeRunnerAuthority } from "../src/runner-identity";
 import {
@@ -42,8 +41,8 @@ import {
 } from "../src/workspace";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
-import { waitFor } from "./wait-for";
 
+const VM = "ada-lovelace-paws";
 const roots: string[] = [];
 const closers: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -58,8 +57,6 @@ const temp = (prefix: string) => {
 };
 
 type Role = WorkspacePrincipal["role"];
-
-type Fixture = Awaited<ReturnType<typeof fixture>>;
 
 async function fixture() {
   const root = mkdtempSync(join(tmpdir(), "paws-member-vm-delete-"));
@@ -120,53 +117,9 @@ async function fixture() {
   });
   let hosts = 0;
   const exeDev = createFakeExeDev();
-  const hold: {
-    create: Promise<void> | null;
-    createCalls: number;
-    enroll: Promise<void> | null;
-    enrollDies: boolean;
-    stalled: string | null;
-    enrollStalls: boolean;
-  } = {
-    create: null,
-    createCalls: 0,
-    enroll: null,
-    enrollDies: false,
-    stalled: null,
-    enrollStalls: false,
-  };
-  const provisioningExeDev: ExeDev = {
-    ...exeDev,
-    async createVm(name) {
-      hold.createCalls += 1;
-      await hold.create;
-      return exeDev.createVm(name);
-    },
-  };
-  const bootstrap = createFakeBootstrap({
-    installPolls: 1,
-    async enroll(vm, token) {
-      if (hold.enrollStalls) {
-        hold.stalled = token;
-        throw new Error("Paws stopped before the VM enrolled.");
-      }
-      hosts += 1;
-      const key = await createRunnerKey(join(root, `host-${hosts}`));
-      const identity = await control.enroll({ token, name: vm, csr: key.csr });
-      await hold.enroll;
-      if (hold.enrollDies) throw new Error("Paws stopped before it recorded the runner.");
-      return { runnerId: identity.runnerId, workspaceId: identity.workspaceId };
-    },
-  });
   const stopped: string[] = [];
   const loop = new JobLoop(db, clock, { leaseMs: 60_000 });
-  registerMemberVmJob(loop, {
-    provider: provisioningExeDev,
-    bootstrap,
-    mintEnrollment: (ref, request) =>
-      control.createEnrollment(principal(ref.userId, "member"), request),
-    now: () => clock.now(),
-  });
+  registerRetiredMemberVmJob(loop, () => clock.now());
   registerMemberVmDeleteJob(loop, {
     providers: [exeDev],
     async stopTask(itemId) {
@@ -182,11 +135,8 @@ async function fixture() {
     now: () => clock.now(),
     pollMs: MEMBER_VM_DELETE_POLL_MS,
   });
-  let available = true;
   const http = createMemberVmHttp({
     store: db,
-    available: () => available,
-    provider: () => "exe-dev",
     now: () => clock.now(),
   });
   const call = async (who: WorkspacePrincipal, path: string, body?: unknown) => {
@@ -205,22 +155,60 @@ async function fixture() {
   const remove = (who: WorkspacePrincipal, id: string, force?: boolean) =>
     call(who, "/api/runners/vm/delete", force === undefined ? { id } : { id, force });
 
+  const set = (id: string, fields: Partial<MemberVm>) =>
+    seed(db, (q) => q.orm.update(q.t.memberVm).set(fields).where(eq(q.t.memberVm.id, id)));
+  const row = async (fields: Partial<MemberVm> = {}): Promise<MemberVm> => {
+    const id = workspaceId();
+    await db.run((q) =>
+      insertMemberVmSteps(q, {
+        id,
+        workspaceId: workspace.id,
+        userId: member.userId,
+        vmName: VM,
+        pool: null,
+        now: clock.now(),
+      }),
+    );
+    if (Object.keys(fields).length) await set(id, fields);
+    return (await getMemberVm(db, id))!;
+  };
+  const mint = async (vm: MemberVm) => {
+    const { token } = await control.createEnrollment(principal(member.userId, "member"), {
+      name: vm.vmName,
+    });
+    await seed(db, (q) =>
+      q.orm.insert(q.t.memberVmEnrollment).values({
+        tokenHash: workspaceTokenHash(token),
+        memberVmId: vm.id,
+        createdAt: clock.now(),
+      }),
+    );
+    return token;
+  };
+  const enroll = async (vm: MemberVm) => {
+    const key = await createRunnerKey(join(root, `host-${++hosts}`));
+    const { runnerId } = await control.enroll({
+      token: await mint(vm),
+      name: vm.vmName,
+      csr: key.csr,
+    });
+    await seed(db, (q) =>
+      q.orm
+        .update(q.t.runner)
+        .set({ status: "active", lastSeenAt: clock.now() })
+        .where(eq(q.t.runner.id, runnerId)),
+    );
+    return runnerId;
+  };
   const ready = async (): Promise<MemberVm> => {
-    await startMemberVm(db, { ...member, now: clock.now() });
-    for (let index = 0; index < 500; index++) {
-      const row = (await findMemberVm(db, member))!;
-      if (row.failure !== null) throw new Error(row.failure);
-      if (row.step === "health" && row.runnerId)
-        await seed(db, (q) =>
-          q.orm
-            .update(q.t.runner)
-            .set({ lastSeenAt: clock.now() })
-            .where(eq(q.t.runner.id, row.runnerId!)),
-        );
-      if (row.step === "ready") return row;
-      if ((await loop.tick()) === null) clock.advance(MEMBER_VM_POLL_MS);
-    }
-    throw new Error("member VM did not turn ready");
+    const vm = await row();
+    exeDev.addVm(vm.vmName);
+    await set(vm.id, {
+      step: "ready",
+      createRequestedAt: clock.now(),
+      runnerId: await enroll(vm),
+    });
+    return (await getMemberVm(db, vm.id))!;
   };
   const settle = async () => {
     for (let index = 0; index < 50; index++) if ((await loop.tick()) === null) return;
@@ -259,7 +247,6 @@ async function fixture() {
   return {
     db,
     clock,
-    hold,
     control,
     principal,
     workspace,
@@ -268,7 +255,6 @@ async function fixture() {
     admin,
     inactive,
     exeDev,
-    bootstrap,
     loop,
     stopped,
     disconnected,
@@ -277,16 +263,14 @@ async function fixture() {
     ready,
     settle,
     task,
-    disableProvider: () => {
-      available = false;
-    },
+    row,
+    mint,
+    enroll,
   };
 }
 
-const viewOf = (body: Record<string, unknown>) => {
-  const answer = body as Extract<MemberVmResponse, { available: true }>;
-  return (answer.vm ?? answer.vms[0]) as MemberVmView;
-};
+const vmsOf = (body: Record<string, unknown>) => (body as MemberVmResponse).vms;
+const viewOf = (body: Record<string, unknown>): MemberVmView => vmsOf(body)[0]!;
 const deleteStates = (vm: MemberVmView) =>
   vm.deleting!.steps.map((entry) => `${entry.step}:${entry.state}`);
 const audits = async (db: Db, action: string) =>
@@ -390,14 +374,13 @@ describe("Delete VM", () => {
     expect(await audits(f.db, "member_vm.deleted")).toBe(1);
     expect(await f.call(f.member, "/api/runners/vm")).toEqual({
       status: 200,
-      body: { available: true, vm: null, vms: [] },
+      body: { vms: [] },
     });
   });
 
-  test("a VM on a provider that is turned off is still read and deleted", async () => {
+  test("its owner still sees the VM an admin deletes", async () => {
     const f = await fixture();
     const vm = await f.ready();
-    f.disableProvider();
     expect(viewOf((await f.call(f.member, "/api/runners/vm")).body).id).toBe(vm.id);
     expect((await f.remove(f.admin, vm.id)).status).toBe(200);
     await f.settle();
@@ -551,8 +534,7 @@ describe("Delete VM", () => {
     expect((await f.remove(f.admin, "01NOSUCHVM0000000000000000")).status).toBe(404);
     expect((await f.call(f.admin, "/api/runners/vm/delete", { id: 7 })).status).toBe(400);
 
-    const listed = (body: Record<string, unknown>) =>
-      (body as Extract<MemberVmResponse, { available: true }>).vms.map((entry) => entry.id);
+    const listed = (body: Record<string, unknown>) => vmsOf(body).map((entry) => entry.id);
     expect(listed((await f.call(f.admin, "/api/runners/vm")).body)).toEqual([vm.id]);
     expect(listed((await f.call(f.colleague, "/api/runners/vm")).body)).toEqual([]);
     expect(listed((await f.call(f.member, "/api/runners/vm")).body)).toEqual([vm.id]);
@@ -601,184 +583,112 @@ describe("Delete VM", () => {
     expect(f.exeDev.calls).toHaveLength(before);
     expect(await audits(f.db, "member_vm.deleted")).toBe(1);
   });
-
-  test("a deleted VM cannot be recreated", async () => {
-    const f = await fixture();
-    const vm = await f.ready();
-    await f.remove(f.admin, vm.id);
-    await f.settle();
-    expect(await getMemberVm(f.db, vm.id)).toBeNull();
-
-    const created = await f.call(f.admin, "/api/runners/vm", {
-      memberUserId: f.member.userId,
-      provider: "exe-dev",
-    });
-    expect(created.status).toBe(409);
-  });
-
-  test("deleting before exe.dev was asked to create stops provisioning and touches nothing", async () => {
-    const f = await fixture();
-    f.exeDev.addVm("ada-lovelace-paws");
-    const row = await startMemberVm(f.db, { ...f.member, now: f.clock.now() });
-    expect(await openJobs(f.db, MEMBER_VM_QUEUE)).toHaveLength(1);
-    await f.remove(f.admin, row.id);
-    expect(await openJobs(f.db, MEMBER_VM_QUEUE)).toHaveLength(0);
-    await f.settle();
-    expect(await getMemberVm(f.db, row.id)).toBeNull();
-    expect(f.exeDev.calls).toEqual([]);
-    expect(f.exeDev.vms.has("ada-lovelace-paws")).toBe(true);
-  });
-
-  test("Retry and Create leave a VM being deleted alone", async () => {
-    const f = await fixture();
-    const vm = await f.ready();
-    await f.remove(f.admin, vm.id);
-    expect((await f.call(f.admin, "/api/runners/vm/retry", { id: vm.id })).status).toBe(409);
-    expect((await f.call(f.admin, "/api/runners/vm/retry", {})).status).toBe(409);
-    await f.call(f.admin, "/api/runners/vm", {
-      memberUserId: f.member.userId,
-      provider: "exe-dev",
-    });
-    const answer = (await f.call(f.member, "/api/runners/vm")).body as Extract<
-      MemberVmResponse,
-      { available: true }
-    >;
-    expect(answer.vms.find((entry) => entry.id === vm.id)!.deleting!.step).toBe("drain");
-    expect(await openJobs(f.db, MEMBER_VM_QUEUE)).toHaveLength(0);
-  });
 });
 
-test("an admin sees and deletes another member's VM that never got a runner", async () => {
+test("a setup that was waiting during the update ends, and an admin sees and deletes the VM", async () => {
   const f = await fixture();
-  const row = await startMemberVm(f.db, { ...f.member, now: f.clock.now() });
-  f.exeDev.fail("createVm", "rate_limited");
+  f.exeDev.addVm(VM);
+  const row = await f.row();
+  const requeue = () =>
+    enqueueJob(f.db, {
+      queue: MEMBER_VM_QUEUE,
+      payload: { memberVmId: row.id },
+      now: f.clock.now(),
+    });
+  await requeue();
   await f.settle();
-  expect((await getMemberVm(f.db, row.id))!.failure).toContain("rate_limited");
-  expect((await getMemberVm(f.db, row.id))!.runnerId).toBeNull();
+  expect((await getMemberVm(f.db, row.id))!.failure).toBe(MEMBER_VM_RETIRED);
+  expect(await openJobs(f.db, MEMBER_VM_QUEUE)).toHaveLength(0);
+  expect(f.exeDev.calls).toEqual([]);
 
-  const seen = (await f.call(f.admin, "/api/runners/vm")).body as Extract<
-    MemberVmResponse,
-    { available: true }
-  >;
-  expect(seen.vm).toBeNull();
-  expect(seen.vms.map((entry) => [entry.id, entry.ownerName, entry.runnerId])).toEqual([
-    [row.id, "Ada Lovelace", null],
-  ]);
+  expect(
+    vmsOf((await f.call(f.admin, "/api/runners/vm")).body).map((entry) => [
+      entry.id,
+      entry.ownerName,
+      entry.failure,
+    ]),
+  ).toEqual([[row.id, "Ada Lovelace", MEMBER_VM_RETIRED]]);
   expect((await f.remove(f.admin, row.id)).status).toBe(200);
+  await requeue();
   await f.settle();
   expect(await getMemberVm(f.db, row.id)).toBeNull();
+  expect(f.exeDev.calls).toEqual([]);
+  expect(f.exeDev.vms.has(VM)).toBe(true);
 });
 
-describe("Delete VM while a provisioning step is still running", () => {
-  const gate = () => {
-    let open!: () => void;
-    const promise = new Promise<void>((resolve) => (open = resolve));
-    return { promise, open };
-  };
-  const pump = async (f: Fixture, limit = 20) => {
-    for (let index = 0; index < limit; index++)
-      if ((await f.loop.tick()) === null) f.clock.advance(MEMBER_VM_DELETE_POLL_MS);
-  };
-
-  test("waits for an outstanding create and leaves a VM exe.dev refused as taken", async () => {
-    const f = await fixture();
-    f.exeDev.addVm("ada-lovelace-paws");
-    const row = await startMemberVm(f.db, { ...f.member, now: f.clock.now() });
-    const held = gate();
-    f.hold.create = held.promise;
-    const creating = f.loop.tick();
-    await waitFor(() => f.hold.createCalls > 0, { what: "the VM create request" });
-    expect((await getMemberVm(f.db, row.id))!.createRequestedAt).not.toBeNull();
-
-    expect((await f.remove(f.admin, row.id)).status).toBe(200);
-    await pump(f, 3);
-    expect((await getMemberVm(f.db, row.id))!.deleteStep).toBe("drain");
-    expect(f.exeDev.calls.filter((call) => call.operation !== "createVm")).toEqual([]);
-
-    held.open();
-    await creating;
-    expect((await getMemberVm(f.db, row.id))!.createRequestedAt).toBeNull();
-    await pump(f);
-    expect(await getMemberVm(f.db, row.id)).toBeNull();
-    expect(f.exeDev.calls.map((call) => call.operation)).toEqual(["createVm"]);
-    expect(f.exeDev.vms.has("ada-lovelace-paws")).toBe(true);
+test("a leftover setup job changes nothing on a ready VM", async () => {
+  const f = await fixture();
+  const vm = await f.ready();
+  await enqueueJob(f.db, {
+    queue: MEMBER_VM_QUEUE,
+    payload: { memberVmId: vm.id },
+    now: f.clock.now(),
   });
+  await f.settle();
+  expect(await getMemberVm(f.db, vm.id)).toEqual(vm);
+});
 
-  test("waits for an outstanding create that succeeds, then destroys the VM", async () => {
-    const f = await fixture();
-    const row = await startMemberVm(f.db, { ...f.member, now: f.clock.now() });
-    const held = gate();
-    f.hold.create = held.promise;
-    const creating = f.loop.tick();
-    await waitFor(() => f.hold.createCalls > 0, { what: "the VM create request" });
-    await f.remove(f.admin, row.id);
-    await pump(f, 3);
-    expect((await getMemberVm(f.db, row.id))!.deleteStep).toBe("drain");
-    held.open();
-    await creating;
-    await pump(f);
-    expect(await getMemberVm(f.db, row.id)).toBeNull();
-    expect(f.exeDev.vms.has("ada-lovelace-paws")).toBe(false);
-    expect(f.exeDev.calls.at(-1)).toEqual({ operation: "deleteVm", vm: "ada-lovelace-paws" });
-    expect(await openJobs(f.db, MEMBER_VM_QUEUE)).toHaveLength(0);
+test("creating, retrying and moving VMs are gone, and a member's delete is refused with an audit row", async () => {
+  const f = await fixture();
+  const vm = await f.ready();
+  for (const path of ["/api/runners/vm/retry", "/api/runners/vm/pool", "/api/runners/vm/pools"])
+    await expect(f.call(f.admin, path, { id: vm.id })).rejects.toThrow("was not handled");
+  expect((await f.call(f.admin, "/api/runners/vm", {})).status).toBe(405);
+  expect((await f.call(f.inactive, "/api/runners/vm")).status).toBe(403);
+  expect(await f.remove(f.member, vm.id)).toEqual({
+    status: 403,
+    body: { error: "Ask a workspace admin to delete this VM." },
   });
+  expect(await audits(f.db, "member_vm.refused")).toBe(1);
+  expect((await getMemberVm(f.db, vm.id))!.deleteStep).toBeNull();
+});
 
-  test("revokes a runner whose enrollment finishes after the delete was confirmed", async () => {
+test("the provider's VM id is for admins only", async () => {
+  const f = await fixture();
+  await f.row({
+    provider: "absent" as MemberVm["provider"],
+    providerVmId: "server-123",
+    failure: "No driver",
+  });
+  const seen = async (who: WorkspacePrincipal) =>
+    viewOf((await f.call(who, "/api/runners/vm")).body);
+  expect(await seen(f.member)).not.toHaveProperty("providerVmId");
+  expect(await seen(f.admin)).toMatchObject({ installed: false, providerVmId: "server-123" });
+});
+
+describe("Delete VM that was still being set up", () => {
+  test("waits while an older Paws process still runs the setup, then destroys the VM", async () => {
     const f = await fixture();
-    const row = await startMemberVm(f.db, { ...f.member, now: f.clock.now() });
-    for (
-      let index = 0;
-      index < 100 && (await getMemberVm(f.db, row.id))!.step !== "enroll";
-      index++
-    )
-      if ((await f.loop.tick()) === null) f.clock.advance(MEMBER_VM_POLL_MS);
-    expect((await getMemberVm(f.db, row.id))!.step).toBe("enroll");
-    const held = gate();
-    f.hold.enroll = held.promise;
-    const enrolling = f.loop.tick();
-    await waitFor(async () => !!(await runnerNamed(f.db, "ada-lovelace-paws")), {
-      what: "the runner enrollment",
+    const row = await f.row({ createRequestedAt: 1, step: "install" });
+    f.exeDev.addVm(VM);
+    await enqueueJob(f.db, {
+      queue: MEMBER_VM_QUEUE,
+      payload: { memberVmId: row.id },
+      now: f.clock.now(),
     });
-    const runner = (await runnerNamed(f.db, "ada-lovelace-paws"))!;
-    expect((await getMemberVm(f.db, row.id))!.runnerId).toBeNull();
-
+    await seed(f.db, (q) =>
+      q.orm
+        .update(q.t.job)
+        .set({ status: "running", lockedBy: "old", lockedUntil: f.clock.now() + 90_000 })
+        .where(eq(q.t.job.queue, MEMBER_VM_QUEUE)),
+    );
     await f.remove(f.admin, row.id);
-    expect((await getMemberVm(f.db, row.id))!.deleteRunnerId).toBeNull();
-    await pump(f, 3);
+    await f.settle();
     expect((await getMemberVm(f.db, row.id))!.deleteStep).toBe("drain");
+    expect(f.exeDev.vms.has(VM)).toBe(true);
 
-    held.open();
-    await enrolling;
-    await pump(f);
+    f.clock.advance(91_000);
+    await f.settle();
     expect(await getMemberVm(f.db, row.id)).toBeNull();
-    expect((await getRunner(f.db, runner.id))!.status).toBe("revoked");
-    const live = (await f.db.run((q) =>
-      q.one(
-        q.orm
-          .select({ n: count() })
-          .from(q.t.runnerCertificate)
-          .where(
-            and(
-              eq(q.t.runnerCertificate.runnerId, runner.id),
-              isNull(q.t.runnerCertificate.revokedAt),
-            ),
-          ),
-      ),
-    ))!.n;
-    expect(live).toBe(0);
+    expect(f.exeDev.vms.has(VM)).toBe(false);
+    expect(await openJobs(f.db, MEMBER_VM_QUEUE)).toHaveLength(0);
   });
 
   test("drains, blocks on and revokes a runner the VM enrolled that the row never recorded", async () => {
     const f = await fixture();
-    const row = await startMemberVm(f.db, { ...f.member, now: f.clock.now() });
-    f.hold.enrollDies = true;
-    for (let index = 0; index < 100 && (await getMemberVm(f.db, row.id))!.failure === null; index++)
-      if ((await f.loop.tick()) === null) f.clock.advance(MEMBER_VM_POLL_MS);
-    const stuck = (await getMemberVm(f.db, row.id))!;
-    expect(stuck.step).toBe("enroll");
-    expect(stuck.runnerId).toBeNull();
-    const orphan = (await runnerNamed(f.db, "ada-lovelace-paws", true))!;
-    expect((await getRunner(f.db, orphan.id))!.status).toBe("active");
+    const row = await f.row({ createRequestedAt: 1, step: "enroll", failure: "stopped" });
+    f.exeDev.addVm(VM);
+    const orphan = { id: await f.enroll(row) };
     const itemId = await f.task(orphan.id, "PAS-902");
 
     const manual = await f.control.createEnrollment(f.principal(f.member.userId, "member"), {
@@ -809,13 +719,9 @@ describe("Delete VM while a provisioning step is still running", () => {
 
   test("a token the VM still holds cannot enroll a runner once the delete has run", async () => {
     const f = await fixture();
-    const row = await startMemberVm(f.db, { ...f.member, now: f.clock.now() });
-    f.hold.enrollStalls = true;
-    for (let index = 0; index < 100 && (await getMemberVm(f.db, row.id))!.failure === null; index++)
-      if ((await f.loop.tick()) === null) f.clock.advance(MEMBER_VM_POLL_MS);
-    const token = f.hold.stalled!;
-    expect(token).toBeTruthy();
-    expect((await getMemberVm(f.db, row.id))!.step).toBe("enroll");
+    const row = await f.row({ createRequestedAt: 1, step: "enroll", failure: "stopped" });
+    f.exeDev.addVm(VM);
+    const token = await f.mint(row);
 
     await f.remove(f.admin, row.id);
     for (
@@ -837,11 +743,9 @@ describe("Delete VM while a provisioning step is still running", () => {
 
   test("a VM made before tokens were recorded stops while an unrecorded runner of its name lives", async () => {
     const f = await fixture();
-    const row = await startMemberVm(f.db, { ...f.member, now: f.clock.now() });
-    f.hold.enrollDies = true;
-    for (let index = 0; index < 100 && (await getMemberVm(f.db, row.id))!.failure === null; index++)
-      if ((await f.loop.tick()) === null) f.clock.advance(MEMBER_VM_POLL_MS);
-    const orphan = (await runnerNamed(f.db, "ada-lovelace-paws", true))!;
+    const row = await f.row({ createRequestedAt: 1, step: "enroll", failure: "stopped" });
+    f.exeDev.addVm(VM);
+    const orphan = { id: await f.enroll(row) };
     await untrackEnrollments(f.db, row.id);
 
     await f.remove(f.admin, row.id);
@@ -880,20 +784,7 @@ describe("Delete VM while a provisioning step is still running", () => {
   test("a create cut off by a restart never removes a VM Paws cannot prove it made", async () => {
     const f = await fixture();
     f.exeDev.addVm("ada-lovelace-paws");
-    const row = await startMemberVm(f.db, { ...f.member, now: f.clock.now() });
-    await seed(
-      f.db,
-      (q) =>
-        q.orm
-          .update(q.t.memberVm)
-          .set({ createRequestedAt: f.clock.now() })
-          .where(eq(q.t.memberVm.id, row.id)),
-      (q) =>
-        q.orm
-          .update(q.t.job)
-          .set({ status: "cancelled" })
-          .where(eq(q.t.job.queue, MEMBER_VM_QUEUE)),
-    );
+    const row = await f.row({ createRequestedAt: f.clock.now() });
 
     await f.remove(f.admin, row.id);
     await f.settle();

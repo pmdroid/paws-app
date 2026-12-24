@@ -1,4 +1,4 @@
-import { canCreateIssueVmSteps, openHetznerUiProfile } from "./issue-vm";
+import { createIssueVmBootstrap, canCreateIssueVmSteps, openHetznerUiProfile } from "./issue-vm";
 import { mcpConnectionLive } from "./mcp-oauth";
 import { verifyVmWorkspaceAdmin, type VmPluginSettings } from "./settings";
 import { workspaceWebhookDeliverer } from "./workspace-webhooks";
@@ -28,6 +28,7 @@ import { handleUnhandledRejection } from "./process";
 import { startBrowserOnboarding } from "./onboarding-start";
 import { createBrowserOnboarding } from "./onboarding";
 import { runRunnerCli } from "./runner-cli";
+import { installedRunnerVersion } from "./runner-control";
 import { createAccountManagement, recheckWorkspaceKeys } from "./account-management";
 import { X509Certificate } from "node:crypto";
 import { join } from "node:path";
@@ -36,11 +37,8 @@ import { hostname, tmpdir } from "node:os";
 import { createOnboardingReadiness } from "./onboarding-readiness";
 import {
   createMemberVmHttp,
-  createMemberVmProvisioning,
-  chooseVmProvider,
   registerMemberVmDeleteJob,
-  registerMemberVmJob,
-  type VmProviderUsabilitySource,
+  registerRetiredMemberVmJob,
 } from "./member-vm";
 import {
   boatKeyCheck,
@@ -118,8 +116,6 @@ import {
   readSettingSections,
   ignoredAgentDefaults,
   MEMBER_VM_PROVIDERS,
-  memberVmKeyReadable,
-  readMemberVmSizes,
   vmProviderTokenPath,
   vmProviderInfo,
   readVmProviderToken,
@@ -514,7 +510,6 @@ import {
   type RunnerServiceOptions,
   type RunnerServices,
 } from "./runner-coordinator";
-import { memberVmRunnerControl } from "./member-vm-control";
 import { moveWorkItemFilesToObjects } from "./work-files";
 import { cacheRepositoryCredentials } from "./runner-repository-access";
 import { rebaseCommitTitle, rebaseOnRunner } from "./runner-repository-commands";
@@ -629,7 +624,7 @@ export type StartOptions = {
   evidenceObjects?: EvidenceObjects;
   refreshRepositories?: boolean;
   refreshAgentCatalog?: boolean;
-  memberVm?: { exeDev: ExeDev; bootstrap: ExeDevBootstrap; pollMs?: number };
+  memberVm?: { exeDev: ExeDev; bootstrap: ExeDevBootstrap };
   issueVmDrivers?: IssueVmDrivers;
   healthStatfs?: (path: string) => { bavail: number; blocks: number; bsize: number };
 };
@@ -715,7 +710,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const envSource = source ?? process.env;
   const hootConfig = loadHootIntegration(envSource);
   const issueVmDebugScope = parseIssueVmDebugScope(envSource.PAWS_ISSUE_VM_DEBUG);
-  const memberVmSizes = readMemberVmSizes(envSource);
+  const ignoredVmSizes = Object.keys(envSource).filter((key) => key.startsWith("PAWS_MEMBER_VM_"));
+  if (ignoredVmSizes.length)
+    journal(`member_vm_settings_ignored variables=${ignoredVmSizes.sort().join(",")}`);
   const execution = envSource.PAWS_EXECUTION;
   if (execution === "local") throw new Error("Paws places work on a remote runner.");
   if (execution !== undefined && execution !== "remote")
@@ -1588,8 +1585,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
 
   const exeDevToken = exeDevTokenReader(paths.home);
   const memberVmSettings = () => loadSettings(paths.home).vmSizes;
-  const createVmAvailable = async () =>
-    options?.memberVm !== undefined || memberVmKeyReadable(paths.home);
   const vmProviderKeys = () =>
     MEMBER_VM_PROVIDERS.map((provider) =>
       Promise.resolve()
@@ -1926,7 +1921,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     exeDevVmAdapter,
     boatVmAdapter: boatAdapter,
     readToken: (provider) => readVmProviderToken(paths.home, provider),
-    bootstrap: async (provider) => (await provisionMemberVm(provider)).bootstrap,
+    bootstrap: (provider) => issueVmBootstrap(provider),
     onPhase: reportIssueVmPhaseSteps,
   });
   if (hetznerRuntime && !options?.issueVmDrivers) issueVmDrivers.hetzner = hetznerRuntime.driver;
@@ -1938,11 +1933,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           ...(hetznerRuntime?.placement() ? (["hetzner"] as const) : []),
         ];
   const MEMBER_VM_STOP_WAIT_MS = 15_000;
-  const memberVmControl = memberVmRunnerControl({
-    store,
-    dispatchRoot: runnerConfig === null ? (runnerDispatch?.root ?? null) : null,
-    listener: () => runnerHttp,
-  });
   const exeDevMemberProvider: VmProvider = {
     id: "exe-dev",
     createVm: (name, size, request) =>
@@ -1955,11 +1945,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     deleteVm: exeDevVmAdapter.delete,
     execVm: exeDevVmAdapter.exec,
   };
-  const provisionMemberVm = createMemberVmProvisioning({
-    sizes: memberVmSizes,
+  const issueVmBootstrap = createIssueVmBootstrap({
     tailscaleAuthKey,
     providers: [boatProvider],
-    requireInboundBeforeBootstrap: new Set<VmProvider["id"]>(["boat"]),
     guardBootstrap: (id, name, action) =>
       id === "boat" ? boatAdapter.bootstrap.withBootstrapFirewall(name, action) : action(),
     exeDev: exeDevMemberProvider,
@@ -1982,7 +1970,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     latestRelease: () => latestRunnerRelease(),
     runnerControl: async () => {
       await runnerReady;
-      return memberVmControl();
+      if (runnerHttp)
+        return { port: runnerHttp.port, serverVersion: runnerHttp.control.serverVersion() };
+      return runnerConfig === null && runnerDispatch?.root
+        ? { serverVersion: installedRunnerVersion() }
+        : null;
     },
   });
   const parents =
@@ -2050,18 +2042,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     requiredAgents: () =>
       Object.values(resolveAgentProfiles(loadSettings(paths.home))).map((profile) => profile.agent),
   });
-  const memberVmUsability: VmProviderUsabilitySource = {
-    store,
-    keySaved: (id) =>
-      options?.memberVm !== undefined || readVmProviderToken(paths.home, id) !== null,
-    offProviders: () => memberVmSettings()?.offProviders,
-  };
-  const memberVmHttp = createMemberVmHttp({
-    store,
-    available: createVmAvailable,
-    provider: async () => (await chooseVmProvider(memberVmUsability)).provider,
-    exeDev: options?.memberVm?.exeDev ?? memberVmExeDev,
-  });
+  const memberVmHttp = createMemberVmHttp({ store });
   const githubRead = (repository: { owner: string; repo: string }) => () => {
     const binding = githubBinding(
       authProvider(
@@ -2435,7 +2416,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             },
             canCheck: true,
             canPlace: true,
-            canCreateMemberVm: true,
             configuration: vmPlugins.settings.exeDev,
           },
           {
@@ -2448,7 +2428,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             },
             canCheck: true,
             canPlace: true,
-            canCreateMemberVm: true,
             configuration: vmPlugins.settings.boat,
           },
           {
@@ -2884,11 +2863,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       void parents
         ?.register(created.jobs)
         .catch((error: unknown) => journalCaught(error, "index.startPaws.parents", null));
-      registerMemberVmJob(created.jobs, {
-        provision: provisionMemberVm,
-        secrets: () => [...vmProviderKeys(), tailscaleAuthKey()],
-        ...(options?.memberVm?.pollMs === undefined ? {} : { pollMs: options.memberVm.pollMs }),
-      });
+      registerRetiredMemberVmJob(created.jobs);
       registerMemberVmDeleteJob(created.jobs, {
         providers: [exeDevMemberProvider, boatProvider],
         stopTask: async (itemId) => {

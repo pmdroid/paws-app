@@ -18,11 +18,7 @@ export const RUNNERS_ROUTES: RouteEntry[] = [
     ["GET", "/api/runners/:id/health"],
     ["PUT", "/api/runners/:id/repositories"],
     ["GET", "/api/runners/vm"],
-    ["POST", "/api/runners/vm"],
     ["POST", "/api/runners/vm/delete"],
-    ["POST", "/api/runners/vm/retry"],
-    ["POST", "/api/runners/vm/pool"],
-    ["GET", "/api/runners/vm/pools"],
   ].map(([method, pattern]) =>
     api(method!, pattern!, "delegated", "src/runner-control", {
       sample: pattern!.replaceAll(":id", "01JRUNNER0000000000000000A"),

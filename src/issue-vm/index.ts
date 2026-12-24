@@ -24,6 +24,8 @@ export {
 export type { IssueVmGrantView, IssueVmHttpOptions, IssueVmMemberView } from "./http";
 export { BoatIssueVmError, createBoatIssueVms } from "./boat";
 export type { BoatIssueVm, BoatIssueVmCreate, BoatIssueVmOptions, BoatIssueVms } from "./boat";
+export { createIssueVmBootstrap } from "./bootstrap";
+export type { IssueVmBootstrapSource } from "./bootstrap";
 export { createExeDevIssueVms } from "./exe-dev";
 export { createStartQueue } from "./start-queue";
 export type { StartQueue, StartQueueOptions } from "./start-queue";

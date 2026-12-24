@@ -81,12 +81,6 @@ export function vmProviderTokenStatus(home: string, id: string): ExeDevTokenStat
   }
 }
 
-export function memberVmKeyReadable(home: string): boolean {
-  return vmProviders.some(
-    (p) => "member" in p && p.member && readVmProviderToken(home, p.id) !== null,
-  );
-}
-
 export type VmRegistry = { resolveInstalled(kind: "vm-provider", name: string): unknown };
 export function requireVmProvider(name: string, registry?: VmRegistry) {
   if (name === "host") return;

@@ -24,7 +24,6 @@ export {
 export type { SettingSections } from "./settings-store";
 export { checkMemberVmSize, MEMBER_VM_PROVIDERS, memberVmSection } from "./member-vm";
 export type { MemberVmProviderName, MemberVmSize, VmSizes } from "./member-vm";
-export { readMemberVmSizes } from "./member-vm-env";
 export {
   issueVmSettings,
   parseIssueVmSettings,
@@ -149,12 +148,7 @@ export {
 } from "./vm-provider-tokens";
 export { exeDevTokenPath, exeDevTokenStatus, readExeDevToken } from "./exe-dev";
 export type { ExeDevTokenStatus } from "./exe-dev";
-export {
-  boatTokenPath,
-  memberVmKeyReadable,
-  readVmProviderToken,
-  vmProviderTokenStatus,
-} from "./vm-provider-tokens";
+export { boatTokenPath, readVmProviderToken, vmProviderTokenStatus } from "./vm-provider-tokens";
 export {
   isTailnetUrl,
   readTailscaleAuthKey,

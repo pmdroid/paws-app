@@ -1,19 +1,7 @@
-import {
-  and,
-  desc,
-  eq,
-  getTableColumns,
-  inArray,
-  isNotNull,
-  isNull,
-  or,
-  sql,
-  type SQL,
-} from "drizzle-orm";
+import { and, eq, getTableColumns, inArray, isNull, sql, type SQL } from "drizzle-orm";
 import { checkVmProviderState, type VmProviderState } from "./vm-provider";
 import { type Q, type Db } from "./db";
 import { jsonText } from "./json-text";
-import { enqueueRunnerSetupChecksSteps } from "./runner-setup-hold";
 
 export const MEMBER_VM_DELETE_STEPS = ["drain", "tailnet", "revoke", "destroy", "clear"] as const;
 export type MemberVmDeleteStep = (typeof MEMBER_VM_DELETE_STEPS)[number];
@@ -62,13 +50,6 @@ export type MemberVm = {
   enrollmentsTracked: number;
 };
 
-const STEP_AT = {
-  install: "installAt",
-  enroll: "enrollAt",
-  health: "healthAt",
-  ready: "readyAt",
-} as const satisfies Record<Exclude<MemberVmStep, "create">, string>;
-
 function columns(q: Q) {
   const { memberVm: m } = q.t;
   return {
@@ -82,31 +63,6 @@ export function* memberVmByIdSteps(q: Q, id: string) {
   const { memberVm: m } = q.t;
   const row = yield* q.one(q.orm.select(columns(q)).from(m).where(eq(m.id, id)));
   return (row ?? null) as MemberVm | null;
-}
-
-export function* lockMemberVmsSteps(q: Q, workspaceId: string, userId: string) {
-  const key = `member-vm:${workspaceId}:${userId}`;
-  yield* q.exec(
-    q.orm
-      .select({ lock: sql`pg_advisory_xact_lock(hashtextextended(${key}, 0))` })
-      .from(sql`(SELECT 1) AS lock_scope`),
-  );
-}
-
-export function* memberVmsForMemberSteps(q: Q, workspaceId: string, userId: string) {
-  const { memberVm: m } = q.t;
-  const rows = yield* q.all(
-    q.orm
-      .select(columns(q))
-      .from(m)
-      .where(and(eq(m.workspaceId, workspaceId), eq(m.userId, userId)))
-      .orderBy(desc(m.createdAt), desc(m.id)),
-  );
-  return rows as MemberVm[];
-}
-
-export function* memberVmForMemberSteps(q: Q, workspaceId: string, userId: string) {
-  return (yield* memberVmsForMemberSteps(q, workspaceId, userId))[0] ?? null;
 }
 
 export function* workspaceMemberVmsSteps(q: Q, workspaceId: string) {
@@ -149,11 +105,6 @@ export function* memberVmReportedSizesSteps(q: Q, workspaceId: string, ids: stri
   );
 }
 
-export function* memberVmNameTakenSteps(q: Q, name: string) {
-  const { memberVm: m } = q.t;
-  return (yield* q.one(q.orm.select({ id: m.id }).from(m).where(eq(m.vmName, name)))) !== undefined;
-}
-
 export function* memberVmProviderIdSteps(q: Q, name: string) {
   const { memberVm: m } = q.t;
   const row = yield* q.one(q.orm.select({ id: m.providerVmId }).from(m).where(eq(m.vmName, name)));
@@ -185,145 +136,10 @@ export function* insertMemberVmSteps(q: Q, input: NewMemberVm) {
   );
 }
 
-export function* readyMemberVmIdsSteps(q: Q, provider: MemberVmProvider) {
-  const { memberVm: m } = q.t;
-  const rows = yield* q.all(
-    q.orm
-      .select({ id: m.id })
-      .from(m)
-      .where(
-        and(eq(m.provider, provider), eq(m.step, "ready"), isNull(m.failure), isNull(m.deleteStep)),
-      )
-      .orderBy(m.createdAt, m.id),
-  );
-  return rows.map((row) => row.id);
-}
-
 export function* memberVmProvidersSteps(q: Q) {
   const { memberVm: m } = q.t;
   const rows = yield* q.all(q.orm.selectDistinct({ provider: m.provider }).from(m));
   return rows.map((row) => row.provider as MemberVmProvider);
-}
-
-export function* returnMemberVmToEnrollSteps(q: Q, id: string, now: number) {
-  const { memberVm: m } = q.t;
-  yield* q.exec(
-    q.orm
-      .update(m)
-      .set({
-        step: "enroll",
-        stepStartedAt: now,
-        tokenExpiresAt: null,
-        enrollAt: now,
-        healthAt: null,
-        readyAt: null,
-        updatedAt: now,
-      })
-      .where(eq(m.id, id)),
-  );
-}
-
-export function* retryMemberVmStepSteps(q: Q, id: string, now: number) {
-  const { memberVm: m } = q.t;
-  const unenrolled = sql`${m.step}='health' AND ${m.runnerId} IS NULL`;
-  yield* q.exec(
-    q.orm
-      .update(m)
-      .set({
-        failure: null,
-        stepStartedAt: now,
-        updatedAt: now,
-        enrollAt: sql`CASE WHEN ${unenrolled} THEN ${now} ELSE ${m.enrollAt} END`,
-        healthAt: sql`CASE WHEN ${unenrolled} THEN NULL ELSE ${m.healthAt} END`,
-        step: sql`CASE WHEN ${unenrolled} THEN 'enroll' ELSE ${m.step} END`,
-        installStartedAt: sql`CASE WHEN ${m.step}='install' THEN NULL ELSE ${m.installStartedAt} END`,
-      })
-      .where(eq(m.id, id)),
-  );
-}
-
-export function* releaseRevokedMemberVmRunnerSteps(
-  q: Q,
-  workspaceId: string,
-  userId: string,
-  now: number,
-) {
-  const { memberVm: m, runner: r } = q.t;
-  yield* q.exec(
-    q.orm
-      .update(m)
-      .set({ runnerId: null, updatedAt: now })
-      .where(
-        and(
-          eq(m.workspaceId, workspaceId),
-          eq(m.userId, userId),
-          inArray(
-            m.runnerId,
-            q.orm
-              .select({ id: r.id })
-              .from(r)
-              .where(or(eq(r.status, "revoked"), isNotNull(r.revokedAt))),
-          ),
-        ),
-      ),
-  );
-}
-
-export function* setMemberVmPoolSteps(q: Q, id: string, pool: string, now: number) {
-  const { memberVm: m } = q.t;
-  yield* q.exec(q.orm.update(m).set({ pool, updatedAt: now }).where(eq(m.id, id)));
-}
-
-export type MemberVmStepFields = {
-  vmName?: string;
-  providerVmId?: string;
-  createRequestedAt?: number | null;
-  installStartedAt?: number;
-  tokenExpiresAt?: number | null;
-  runnerId?: string;
-};
-
-export function* updateMemberVmStepSteps(
-  q: Q,
-  input: { id: string; step: string; fields: MemberVmStepFields; now: number },
-) {
-  const { memberVm: m } = q.t;
-  const rows = yield* q.all(
-    q.orm
-      .update(m)
-      .set({ ...input.fields, updatedAt: input.now })
-      .where(and(eq(m.id, input.id), eq(m.step, input.step), isNull(m.failure)))
-      .returning({ id: m.id }),
-  );
-  return rows.length;
-}
-
-export function* restoreMemberVmCreateRequestSteps(q: Q, id: string, at: number | null) {
-  const { memberVm: m } = q.t;
-  yield* q.exec(
-    q.orm
-      .update(m)
-      .set({ createRequestedAt: at })
-      .where(and(eq(m.id, id), eq(m.step, "create"), isNull(m.failure))),
-  );
-}
-
-export function* advanceMemberVmStepSteps(
-  q: Q,
-  input: { id: string; from: string; to: Exclude<MemberVmStep, "create">; now: number },
-) {
-  const { memberVm: m } = q.t;
-  const { id, from, to, now } = input;
-  const rows = yield* q.all(
-    q.orm
-      .update(m)
-      .set({ step: to, stepStartedAt: now, [STEP_AT[to]]: now, updatedAt: now })
-      .where(and(eq(m.id, id), eq(m.step, from), isNull(m.failure)))
-      .returning({ runnerId: m.runnerId, ownerUserId: m.userId }),
-  );
-  if (to === "ready" && from !== "ready")
-    for (const row of rows) yield* enqueueRunnerSetupChecksSteps(q, now, row);
-  return rows.length;
 }
 
 export function* failMemberVmStepSteps(
@@ -377,18 +193,5 @@ export function* retryMemberVmDeleteSteps(q: Q, id: string, force: number, now: 
         updatedAt: now,
       })
       .where(eq(m.id, id)),
-  );
-}
-
-export function* recordMemberVmEnrollmentSteps(
-  q: Q,
-  input: { tokenHash: string; memberVmId: string; now: number },
-) {
-  const { tokenHash, memberVmId, now } = input;
-  yield* q.exec(
-    q.orm
-      .insert(q.t.memberVmEnrollment)
-      .values({ tokenHash, memberVmId, createdAt: now })
-      .onConflictDoNothing(),
   );
 }

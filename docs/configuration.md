@@ -199,9 +199,11 @@ On the Findings page, an admin sets **Daily grouping time (UTC)**, `06:00` by de
 
 Each workspace spends at most one helper turn per UTC day, including **Run now**; failed or interrupted attempts consume it. Unchanged findings skip the helper. Grouping uses the workspace helper key. A member chooses **File as one issue**, **Add to** the suggested issue, or **Dismiss group** with a reason. Filing creates an undelegated Triage issue with the `review finding` label.
 
-### Member VM
+### VM providers
 
-`[vm_sizes]` names the providers turned off for new VMs (`off_providers`). Create VM makes new VMs on the first usable provider; see [Choose the provider](create-vm.md#choose-the-provider). A `provider` saved there by an older Paws is dropped when Paws starts. Set per-provider CPU, memory and disk defaults through [the VM sizing environment variables](create-vm.md#choose-the-size). Sizing changes affect new VMs only. Save each provider's API key and the Tailscale auth key on Workspace › Runner VMs.
+`[vm_sizes]` names the providers turned off for new issue VMs (`off_providers`). A `provider` saved there by an older Paws is dropped when Paws starts. Save each provider's API key and the Tailscale auth key on Workspace › Runner VMs.
+
+Paws ignores the `PAWS_MEMBER_VM_*` variables of older versions and names them in its journal at startup (`member_vm_settings_ignored`). You can remove them.
 
 ### Telemetry
 

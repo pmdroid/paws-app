@@ -11,22 +11,13 @@ import {
   consumeWorkspaceBootstrap,
   ensureLinearSession,
   insertQueuedItem,
-  JobLoop,
   putWorkspaceUser,
   recordLinearInstallation,
   syncWorkspaceMember,
   type Db,
 } from "../src/db";
-import {
-  createMemberVmHttp,
-  findMemberVm,
-  MEMBER_VM_POLL_MS,
-  registerMemberVmJob,
-  startMemberVm,
-  type MemberVm,
-} from "../src/member-vm";
+import { createMemberVmHttp } from "../src/member-vm";
 import { createOnboardingReadiness } from "../src/onboarding-readiness";
-import { createFakeBootstrap, createFakeExeDev } from "../src/provisioning";
 import { createRunnerControl, createRunnerHttp } from "../src/runner-control";
 import { createRunnerKey, initializeRunnerAuthority } from "../src/runner-identity";
 import { createRunnerPlacement, itemOwnerHasEligibleRunnerSteps } from "../src/runner-placement";
@@ -109,12 +100,6 @@ function load(html: string, fetch: (input: string, init?: RequestInit) => Promis
       [...document.querySelectorAll("button[data-action]")].map((button) =>
         button.getAttribute("data-action"),
       ),
-    async click(action: string) {
-      const button = document.querySelector(`button[data-action="${action}"]`);
-      if (!button) throw new Error(`No ${action} button`);
-      (button as unknown as { click(): void }).click();
-      await settle();
-    },
   };
 }
 
@@ -126,11 +111,7 @@ function heartbeat(db: Db, runnerId: string, at: number) {
   );
 }
 
-async function fixture({
-  active = true,
-  available = true,
-  admin = false,
-}: { active?: boolean; available?: boolean; admin?: boolean } = {}) {
+async function fixture({ active = true }: { active?: boolean } = {}) {
   const root = mkdtempSync(join(tmpdir(), "paws-onboarding-runner-"));
   roots.push(root);
   const clock = new FakeClock(Date.UTC(2026, 9, 25));
@@ -161,7 +142,7 @@ async function fixture({
   await syncWorkspaceMember(db, {
     workspaceId: workspace.id,
     userId,
-    role: admin ? "admin" : "member",
+    role: "member",
     active,
     teamIds: ["team"],
     now: clock.now(),
@@ -169,7 +150,7 @@ async function fixture({
   const member: WorkspacePrincipal = {
     workspaceId: workspace.id,
     userId,
-    role: admin ? "admin" : "member",
+    role: "member",
     authenticatedAt: clock.now(),
     teamIds: ["team"],
   };
@@ -180,25 +161,7 @@ async function fixture({
     now: () => clock.now(),
   });
   const runnerHttp = createRunnerHttp(control, { hostConfig: async () => HOST_CONFIG });
-  const loop = new JobLoop(db, clock, { leaseMs: 60_000 });
-  registerMemberVmJob(loop, {
-    provider: createFakeExeDev(),
-    bootstrap: createFakeBootstrap({
-      installPolls: 1,
-      async enroll(vm, token) {
-        const key = await createRunnerKey(join(root, `host-${vm}`));
-        const identity = await control.enroll({ token, name: vm, csr: key.csr });
-        return { runnerId: identity.runnerId, workspaceId: identity.workspaceId };
-      },
-    }),
-    mintEnrollment: (_ref, request) => control.createEnrollment(member, request),
-    now: () => clock.now(),
-  });
-  const vmHttp = createMemberVmHttp({
-    store: db,
-    available: () => available,
-    now: () => clock.now(),
-  });
+  const vmHttp = createMemberVmHttp({ store: db, now: () => clock.now() });
   await seedSettings(db, "[issue_vm]\nper_member = 0\n");
   const read = createOnboardingReadiness(db);
   const page = async () =>
@@ -235,14 +198,6 @@ async function fixture({
     );
   };
   const open = async () => load(await (await page()).text(), fetch);
-  const drive = async (until: (row: MemberVm) => boolean) => {
-    for (let index = 0; index < 500; index++) {
-      const row = (await findMemberVm(db, member))!;
-      if (until(row)) return row;
-      if ((await loop.tick()) === null) clock.advance(MEMBER_VM_POLL_MS);
-    }
-    throw new Error("member VM did not settle");
-  };
   const heldItem = async () => {
     const item = await insertQueuedItem(db, {
       id: "held",
@@ -273,7 +228,7 @@ async function fixture({
         itemOwnerHasEligibleRunnerSteps(q, { itemId: "held", agent: "claude", now: clock.now() }),
       );
   };
-  return { db, clock, control, member, fetch, open, page, drive, heldItem, requests };
+  return { db, clock, control, member, fetch, open, page, heldItem, requests };
 }
 
 const WAITING = { claude: "waiting", codex: "waiting" } as const;
@@ -283,7 +238,7 @@ const base: OnboardingPageInput = {
   teamName: "Platform",
   member: { name: "Mia Chen", email: "mia@example.invalid" },
   memberOfTeam: true,
-  readiness: { runner: { state: "needed" }, agents: WAITING, memberVm: false },
+  readiness: { runner: { state: "needed" }, agents: WAITING },
   github: null,
   csrfToken: CSRF,
 };
@@ -298,7 +253,6 @@ test("an issue VM allowance and none render the runner step", async () => {
     {
       runner: { state: "issue-vm" },
       agents: { claude: "connected", codex: "connected" },
-      memberVm: false,
     },
   );
   expect(own.detail()).toBe("Paws runs this task in an issue VM from your allowance.");
@@ -320,7 +274,6 @@ test("a missing account links to Agent accounts", async () => {
     {
       runner: { state: "issue-vm" },
       agents: { claude: "connected", codex: "expired" },
-      memberVm: false,
     },
   );
   const agents = own.document.querySelectorAll("#steps > li")[3]!;
@@ -332,18 +285,16 @@ test("a missing account links to Agent accounts", async () => {
   expect(link?.textContent).toBe("Open Agent accounts");
 });
 
-test("a member's Create VM is refused, and an admin's VM for them runs no work", async () => {
+test("a member's own runner runs no work, and the page asks for an issue VM allowance", async () => {
   const f = await fixture();
   const ready = await f.heldItem();
-  await f.fetch("/api/runners/vm", { method: "POST", headers: { "x-paws-csrf": CSRF } });
-  expect(await findMemberVm(f.db, f.member)).toBeNull();
-  await startMemberVm(f.db, { ...f.member, now: f.clock.now() });
-  const health = await f.drive((row) => row.step === "health" && row.runnerId !== null);
-  await heartbeat(f.db, health.runnerId!, f.clock.now());
-  const vm = await f.drive((row) => row.step === "ready");
-  await heartbeat(f.db, vm.runnerId!, f.clock.now());
-  await bindFixtureAccounts(f.db, vm.runnerId!);
-  await offerFixtureModels(f.db, vm.runnerId!, "claude", ["test"]);
+  const { token } = await f.control.createEnrollment(f.member, { name: "ada-paws" });
+  const key = await createRunnerKey(join(roots.at(-1)!, "ada-paws"));
+  const vm = await f.control.enroll({ token, name: "ada-paws", csr: key.csr });
+  await f.control.setStatus(f.member, vm.runnerId, "active");
+  await heartbeat(f.db, vm.runnerId, f.clock.now());
+  await bindFixtureAccounts(f.db, vm.runnerId);
+  await offerFixtureModels(f.db, vm.runnerId, "claude", ["test"]);
   expect(await ready()).not.toBe(true);
   const placement = createRunnerPlacement({ store: f.db, now: () => f.clock.now() });
   expect(
@@ -359,10 +310,10 @@ test("a member's Create VM is refused, and an admin's VM for them runs no work",
   expect(page.buttons()).toEqual([]);
 });
 
-test("an inactive member's Create VM and Add a host requests are refused", async () => {
+test("an inactive member's VM delete and Add a host requests are refused", async () => {
   const f = await fixture({ active: false });
   for (const [path, body] of [
-    ["/api/runners/vm", "{}"],
+    ["/api/runners/vm/delete", JSON.stringify({ id: "vm" })],
     ["/api/runners/enrollments", JSON.stringify({ name: "watcher-host" })],
   ] as const) {
     const response = await f.fetch(path, {
@@ -372,7 +323,6 @@ test("an inactive member's Create VM and Add a host requests are refused", async
     });
     expect(response.status).toBe(403);
   }
-  expect(await findMemberVm(f.db, f.member)).toBeNull();
 });
 
 test("the page's inline script and style are the only ones its policy allows", async () => {
@@ -400,7 +350,6 @@ test("a poll updates the runner step but keeps a GitHub consent the member is fi
   readiness = {
     runner: { state: "issue-vm" },
     agents: WAITING,
-    memberVm: false,
   };
   await page.poll();
   expect(page.detail()).toBe("Paws runs this task in an issue VM from your allowance.");

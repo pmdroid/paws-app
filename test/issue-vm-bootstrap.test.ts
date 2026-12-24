@@ -1,10 +1,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import {
-  createMemberVmProvisioning,
-  type MemberVmProvisioningSource,
-  type MemberVmRunnerControl,
-} from "../src/member-vm";
+import { createIssueVmBootstrap, type IssueVmBootstrapSource } from "../src/issue-vm";
+import { loadEnv, loadRunnerUrl } from "../src/config";
 import {
   createFakeBoat,
   createFakeBootstrap,
@@ -20,20 +17,15 @@ import { createBoatVmPlugin } from "../src/plugins";
 const INSTALLER = readFileSync(new URL("../deploy/linux/install.sh", import.meta.url), "utf8");
 const VM = "ada-paws";
 
-function source(overrides: Partial<MemberVmProvisioningSource> = {}) {
+function source(overrides: Partial<IssueVmBootstrapSource> = {}) {
   const exeDev = createFakeExeDev();
   exeDev.addVm(VM);
   exeDev.scriptExec(VM, /.*/, {});
-  const minted: string[] = [];
-  const control: MemberVmRunnerControl = {
+  const control: { port?: number; serverVersion: string | null } = {
     port: 8788,
     serverVersion: "1.4.0",
-    mintEnrollment: (member) => {
-      minted.push(member.userId);
-      return { token: "t".repeat(43), expiresAt: 1 };
-    },
   };
-  const value: MemberVmProvisioningSource = {
+  const value: IssueVmBootstrapSource = {
     installer: () => INSTALLER,
     publicUrl: "https://paws.example.invalid",
     runnerControl: async () => control,
@@ -41,7 +33,7 @@ function source(overrides: Partial<MemberVmProvisioningSource> = {}) {
     exeDev,
     ...overrides,
   };
-  return { value, exeDev, minted, control };
+  return { value, exeDev, control };
 }
 
 test("the pinned mise release matches the one the runner package ships", () => {
@@ -54,7 +46,7 @@ test("the pinned mise release matches the one the runner package ships", () => {
 });
 
 test("each missing prerequisite is named before any exe.dev call", async () => {
-  const cases: [Partial<MemberVmProvisioningSource>, RegExp][] = [
+  const cases: [Partial<IssueVmBootstrapSource>, RegExp][] = [
     [{ publicUrl: null }, /PAWS_PUBLIC_URL/],
     [{ runnerControl: async () => null }, /runner control/],
     [
@@ -62,7 +54,6 @@ test("each missing prerequisite is named before any exe.dev call", async () => {
         runnerControl: async () => ({
           port: 8788,
           serverVersion: null,
-          mintEnrollment: () => ({ token: "x", expiresAt: 0 }),
         }),
       },
       /latest runner release/,
@@ -71,17 +62,15 @@ test("each missing prerequisite is named before any exe.dev call", async () => {
   ];
   for (const [overrides, message] of cases) {
     const { value, exeDev } = source(overrides);
-    await expect(createMemberVmProvisioning(value)("exe-dev")).rejects.toThrow(message);
+    await expect(createIssueVmBootstrap(value)("exe-dev")).rejects.toThrow(message);
     expect(exeDev.calls).toHaveLength(0);
   }
 });
 
 test("the bootstrap points the VM at this Paws and the runner API port", async () => {
-  const { value, exeDev, minted } = source();
-  const provisioning = await createMemberVmProvisioning(value)("exe-dev");
-  provisioning.mintEnrollment({ workspaceId: "w", userId: "u" }, { name: VM });
-  expect(minted).toEqual(["u"]);
-  const error = await provisioning.bootstrap.startInstall(VM, "t".repeat(43)).catch((e) => e);
+  const { value, exeDev } = source();
+  const bootstrap = await createIssueVmBootstrap(value)("exe-dev");
+  const error = await bootstrap.startInstall(VM, "t".repeat(43)).catch((e) => e);
   expect(isBootstrapError(error)).toBe(true);
   const staged = exeDev.calls
     .map((call) => (call.operation === "execVm" ? call.command : ""))
@@ -95,8 +84,8 @@ test("the bootstrap points the VM at this Paws and the runner API port", async (
 test("a source checkout installs the latest runner release on the VM", async () => {
   const { value, exeDev, control } = source({ latestRelease: async () => "0.1.40" });
   control.serverVersion = null;
-  const provisioning = await createMemberVmProvisioning(value)("exe-dev");
-  await provisioning.bootstrap.startInstall(VM, "t".repeat(43)).catch(() => undefined);
+  const bootstrap = await createIssueVmBootstrap(value)("exe-dev");
+  await bootstrap.startInstall(VM, "t".repeat(43)).catch(() => undefined);
   const commands = exeDev.calls.map((call) => (call.operation === "execVm" ? call.command : ""));
   expect(commands.some((command) => command.includes("'0.1.40'"))).toBe(true);
 });
@@ -140,11 +129,11 @@ test("a Paws on a .ts.net host without a Tailscale auth key is refused before an
     "https://AGENTBOX.TAILE07E4.TS.NET",
   ]) {
     const { value, exeDev } = source({ publicUrl, tailscaleAuthKey: () => null });
-    await expect(createMemberVmProvisioning(value)("exe-dev")).rejects.toThrow(
+    await expect(createIssueVmBootstrap(value)("exe-dev")).rejects.toThrow(
       /Workspace › Runner VMs/,
     );
     const absent = source({ publicUrl });
-    await expect(createMemberVmProvisioning(absent.value)("exe-dev")).rejects.toThrow(
+    await expect(createIssueVmBootstrap(absent.value)("exe-dev")).rejects.toThrow(
       /Tailscale auth key/,
     );
     expect(exeDev.calls).toHaveLength(0);
@@ -154,8 +143,8 @@ test("a Paws on a .ts.net host without a Tailscale auth key is refused before an
 
 test("a public Paws without an auth key provisions as before and skips the tailnet step", async () => {
   const { value, exeDev } = source({ tailscaleAuthKey: () => null });
-  const provisioning = await createMemberVmProvisioning(value)("exe-dev");
-  expect(await provisioning.bootstrap.joinTailnet(VM)).toBe("skipped");
+  const bootstrap = await createIssueVmBootstrap(value)("exe-dev");
+  expect(await bootstrap.joinTailnet(VM)).toBe("skipped");
   expect(exeDev.calls).toHaveLength(0);
 });
 
@@ -164,8 +153,8 @@ test("with an auth key the bootstrap joins the VM to the tailnet with the pinned
     publicUrl: "https://agentbox.taile07e4.ts.net:8787",
     tailscaleAuthKey: () => "tskey-auth-kAbCdEf1CNTRL-0123456789",
   });
-  const provisioning = await createMemberVmProvisioning(value)("exe-dev");
-  await provisioning.bootstrap.joinTailnet(VM).catch(() => undefined);
+  const bootstrap = await createIssueVmBootstrap(value)("exe-dev");
+  await bootstrap.joinTailnet(VM).catch(() => undefined);
   const commands = exeDev.calls.map((call) => (call.operation === "execVm" ? call.command : ""));
   expect(commands.some((command) => command.includes(PINNED_TAILSCALE.amd64.sha256))).toBe(true);
   expect(commands.some((command) => command.includes("tskey-"))).toBe(false);
@@ -174,7 +163,7 @@ test("with an auth key the bootstrap joins the VM to the tailnet with the pinned
 test("a .ts.net PAWS_RUNNER_URL needs an auth key and becomes the runner API URL", async () => {
   const runnerUrl = "https://paws.example.ts.net:8788";
   const refused = source({ runnerUrl, tailscaleAuthKey: () => null });
-  await expect(createMemberVmProvisioning(refused.value)("exe-dev")).rejects.toThrow(
+  await expect(createIssueVmBootstrap(refused.value)("exe-dev")).rejects.toThrow(
     /PAWS_RUNNER_URL is on a tailnet/,
   );
   expect(refused.exeDev.calls).toHaveLength(0);
@@ -182,9 +171,9 @@ test("a .ts.net PAWS_RUNNER_URL needs an auth key and becomes the runner API URL
     runnerUrl,
     tailscaleAuthKey: () => "tskey-auth-kAbCdEf1CNTRL-0123456789",
   });
-  const provisioning = await createMemberVmProvisioning(value)("exe-dev");
-  await provisioning.bootstrap.startInstall(VM, "t".repeat(43)).catch(() => undefined);
-  await provisioning.bootstrap.joinTailnet(VM).catch(() => undefined);
+  const bootstrap = await createIssueVmBootstrap(value)("exe-dev");
+  await bootstrap.startInstall(VM, "t".repeat(43)).catch(() => undefined);
+  await bootstrap.joinTailnet(VM).catch(() => undefined);
   const commands = exeDev.calls.map((call) => (call.operation === "execVm" ? call.command : ""));
   const staged = commands.find((command) => command.includes("controlPlaneUrl"));
   expect(staged).toContain('"controlPlaneUrl":"https://paws.example.invalid"');
@@ -207,7 +196,7 @@ test.each([undefined, "bsh_member"])(
   },
 );
 
-test("Boat's install guard is used again after member provisioning is reconstructed", async () => {
+test("Boat's install guard is used again after the bootstrap is reconstructed", async () => {
   const boat = createFakeBoat();
   const bootstrap = createFakeBootstrap();
   const visits: string[] = [];
@@ -224,35 +213,62 @@ test("Boat's install guard is used again after member provisioning is reconstruc
     },
     () => false,
   );
-  const { value, minted } = source({
+  const { value } = source({
     providers: [boat],
     bootstrap,
     guardBootstrap: (id, name, action) =>
       id === "boat" ? plugin.adapter.bootstrap.withBootstrapFirewall(name, action) : action(),
   });
-  const first = await createMemberVmProvisioning(value)("boat");
-  expect(await first.bootstrap.startInstall(VM, "synthetic-token")).toBe("started");
+  const first = await createIssueVmBootstrap(value)("boat");
+  expect(await first.startInstall(VM, "synthetic-token")).toBe("started");
   inboundProtected = false;
-  const afterRestart = await createMemberVmProvisioning(value)("boat");
-  await expect(afterRestart.bootstrap.installStatus(VM)).rejects.toThrow(
+  const afterRestart = await createIssueVmBootstrap(value)("boat");
+  await expect(afterRestart.installStatus(VM)).rejects.toThrow(
     "Inbound policy no longer enforced.",
   );
   expect(bootstrap.calls.map(({ step }) => step)).toEqual(["startInstall"]);
   expect(visits).toEqual([VM, VM]);
-  await expect(
-    Promise.resolve(afterRestart.mintEnrollment({ workspaceId: "w", userId: "u" }, { name: VM })),
-  ).rejects.toThrow("Inbound policy no longer enforced.");
-  expect(minted).toEqual([]);
   for (const operation of [
-    () => afterRestart.bootstrap.stageToken(VM, "test"),
-    () => afterRestart.bootstrap.joinTailnet(VM),
-    () => afterRestart.bootstrap.enroll(VM),
-    () => afterRestart.bootstrap.startRunner(VM),
+    () => afterRestart.stageToken(VM, "test"),
+    () => afterRestart.joinTailnet(VM),
+    () => afterRestart.enroll(VM),
+    () => afterRestart.startRunner(VM),
   ]) {
     await expect(operation()).rejects.toThrow("Inbound policy no longer enforced.");
   }
   expect(bootstrap.calls.map(({ step }) => step)).toEqual(["startInstall"]);
   inboundProtected = true;
-  expect(await afterRestart.bootstrap.installStatus(VM)).toBe("running");
+  expect(await afterRestart.installStatus(VM)).toBe("running");
   expect(bootstrap.calls.map(({ step }) => step)).toEqual(["startInstall", "installStatus"]);
+});
+
+test("a worker without the runner listener needs PAWS_RUNNER_URL and points the VM at it", async () => {
+  for (const provider of ["exe-dev", "boat"] as const) {
+    const refused = source({
+      providers: [createFakeBoat()],
+      runnerControl: async () => ({ serverVersion: "1.4.0" }),
+    });
+    await expect(createIssueVmBootstrap(refused.value)(provider)).rejects.toThrow(
+      "PAWS_RUNNER_URL",
+    );
+    expect(refused.exeDev.calls).toHaveLength(0);
+  }
+  const runnerUrl = "https://runner.example.invalid";
+  const { value, exeDev } = source({
+    runnerUrl,
+    runnerControl: async () => ({ serverVersion: "1.4.0" }),
+  });
+  const bootstrap = await createIssueVmBootstrap(value)("exe-dev");
+  await bootstrap.startInstall(VM, "t".repeat(43)).catch(() => undefined);
+  const commands = exeDev.calls.map((call) => (call.operation === "execVm" ? call.command : ""));
+  expect(commands.some((command) => command.includes(`"runnerApiUrl":"${runnerUrl}"`))).toBe(true);
+});
+
+test("the runner URL is read from the environment for every role", () => {
+  const env = loadEnv({ PAWS_HOME: "/tmp/paws-runner-url" });
+  const url = "https://runner.example.invalid";
+  expect(
+    loadRunnerUrl({ PAWS_RUNNER_HOST: "runner.example.invalid", PAWS_RUNNER_URL: url }, env),
+  ).toBe(url);
+  expect(loadRunnerUrl({}, env)).toBeNull();
 });

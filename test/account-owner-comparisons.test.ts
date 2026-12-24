@@ -51,7 +51,6 @@ const NOT_BILLING: Record<string, { count: number; why: string }> = {
     count: 4,
     why: "permission: what a removed member leaves behind",
   },
-  "member-vm/job.ts": { count: 1, why: "permission: a member VM belongs to its member" },
   "runner-control/control.ts": { count: 1, why: "permission: a member manages their own runners" },
   "runner-placement/browser.ts": { count: 1, why: "permission: who may change a machine" },
   "vm-hosts/http.ts": { count: 1, why: "permission: who may change a machine" },
