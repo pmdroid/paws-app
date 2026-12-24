@@ -32,6 +32,8 @@ export {
   type IssueLifecycleEvent,
   type IssuePollResult,
   type IssueConnectionChange,
+  type FiledFollowUp,
+  type IssueFollowUps,
   type IssueProvider,
   type IssueProviderActor,
   type IssueDependency,

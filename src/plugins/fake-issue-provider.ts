@@ -2,6 +2,8 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import {
   definePlugin,
   PLUGIN_API_VERSION,
+  type FiledFollowUp,
+  type IssueFollowUps,
   type IssueLifecycleEvent,
   type IssueProvider,
   type IssueProviderActor,
@@ -96,6 +98,10 @@ export type FakeIssueProvider = IssueProvider & {
   issues: Map<string, IssueProviderBrief>;
   blockers: Map<string, IssueDependency[]>;
   overviews: Map<string, string>;
+  /** The suggested repositories of an issue. */
+  repositorySuggestions: Map<string, { repository: string; confidence: number }[]>;
+  /** What was filed, by request key. */
+  filed: Map<string, { request: IssueFollowUps; issues: FiledFollowUp[] }>;
   users: Map<string, ResolvedIssueActor>;
   statuses: { externalId: string; status: IssueProviderStatus }[];
   sessionLinks: { externalId: string; url: string; title: string }[];
@@ -217,6 +223,8 @@ export function createFakeIssueProvider(
     issues: new Map(),
     blockers: new Map(),
     overviews: new Map(),
+    repositorySuggestions: new Map(),
+    filed: new Map(),
     users: new Map(),
     statuses: [],
     sessionLinks: [],
@@ -357,6 +365,25 @@ export function createFakeIssueProvider(
     async projectOverview(externalId) {
       fail("projectOverview");
       return provider.overviews.get(externalId) ?? null;
+    },
+    async suggestRepositories(externalId, repositories) {
+      fail("suggestRepositories");
+      return (provider.repositorySuggestions.get(externalId) ?? []).filter(({ repository }) =>
+        repositories.includes(repository),
+      );
+    },
+    async fileFollowUps(request) {
+      fail("fileFollowUps");
+      const known = provider.filed.get(request.key);
+      if (known) return known.issues;
+      const issues = request.drafts.map((draft, index) => {
+        const n = provider.filed.size * 100 + index + 1;
+        const issue = { externalId: `filed-${n}`, key: `FILED-${n}`, title: draft.title };
+        provider.addIssue({ ...issue, description: draft.description });
+        return { externalId: issue.externalId, key: issue.key, url: null };
+      });
+      provider.filed.set(request.key, { request, issues });
+      return issues;
     },
     async resolveActor(actor: IssueProviderActor) {
       fail("resolveActor");

@@ -1,0 +1,214 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { asc, eq } from "drizzle-orm";
+import { FakeClock } from "../src/core";
+import {
+  getWorkItem,
+  ISSUE_SOURCE_TARGET,
+  OutboxDispatcher,
+  workStartSteps,
+  type Db,
+} from "../src/db";
+import { saveFollowUpsSteps, type FollowUpKind } from "../src/follow-ups";
+import { createFakeTracker, createLinearIssueProvider } from "../src/linear";
+import {
+  createFakeIssueProvider,
+  fakeIssueProviderDefinition,
+  type FakeIssueProvider,
+} from "../src/plugins";
+import { dismissWork, startWork } from "../src/work-start";
+import { tempStore } from "./pglite";
+import { seed } from "./pglite-fixtures";
+import { wireSources } from "./wire-sources";
+
+const ADA = { workspaceId: "workspace", userId: "ada" };
+const DRAFTS = [
+  { title: "Add the key", description: "Store it.", acceptanceCriteria: ["Stored"], blockedBy: [] },
+  { title: "Sort", description: "Sort by it.", acceptanceCriteria: ["Sorted"], blockedBy: [0] },
+];
+
+let store: { db: Db; close(): Promise<void> };
+let provider: FakeIssueProvider;
+let wired: Awaited<ReturnType<typeof wireSources>>;
+let outbox: OutboxDispatcher;
+let clock: FakeClock;
+
+beforeEach(async () => {
+  store = await tempStore();
+  await seed(
+    store.db,
+    (q) =>
+      q.orm
+        .insert(q.t.workspace)
+        .values({ id: "workspace", linearOrganizationId: "org", name: "Acme", createdAt: 1 }),
+    (q) =>
+      q.orm
+        .insert(q.t.workspaceUser)
+        .values({ id: "ada", linearUserId: "linear-ada", name: "Ada", email: "ada@example.test" }),
+    (q) =>
+      q.orm.insert(q.t.workspaceMember).values({
+        ...{ workspaceId: "workspace", userId: "ada", role: "admin", source: "manual" },
+        ...{ active: 1, checkedAt: 1 },
+      }),
+  );
+  provider = createFakeIssueProvider({ instance: "fake" });
+  provider.users.set("actor", { id: "actor", name: "Ada", email: "ada@example.test" });
+  wired = await wireSources(store.db, {
+    issueProviders: [{ instance: "fake", definition: fakeIssueProviderDefinition, provider }],
+  });
+  clock = new FakeClock(Date.now() + 1_000);
+  outbox = new OutboxDispatcher(store.db, clock, { claims: true, backoffBaseMs: 1 });
+  outbox.setHandler(async () => {});
+  outbox.setTargetHandler(ISSUE_SOURCE_TARGET, wired.deliverIssueUpdate);
+});
+
+afterEach(async () => {
+  await wired.intake.stop();
+  await store.close();
+});
+
+const items = () =>
+  store.db.run((q) =>
+    q.all(
+      q.orm
+        .select({ id: q.t.workItem.id, issue: q.t.workItem.issueKey, state: q.t.workItem.state })
+        .from(q.t.workItem)
+        .orderBy(asc(q.t.workItem.createdAt), asc(q.t.workItem.id)),
+    ),
+  );
+
+async function delegate(externalId: string) {
+  provider.record({ externalId, event: "start_requested", actorId: "actor" });
+  await wired.intake.pollOnce("fake");
+  await wired.intake.drain();
+}
+
+async function deliver() {
+  for (let pass = 0; pass < 6; pass += 1) {
+    clock.advance(60 * 60_000);
+    await outbox.tick();
+    await outbox.idle();
+  }
+}
+
+/** Work a fake issue started, with follow-ups of one kind. */
+async function followUps(kind: FollowUpKind = "plan") {
+  provider.addIssue({ externalId: "iss-1", key: "FAKE-1", title: "Plan the sort" });
+  await delegate("iss-1");
+  const origin = (await items())[0]!.id;
+  const savedAt = Date.now();
+  const save = () =>
+    store.db.transaction((q) =>
+      saveFollowUpsSteps(q, {
+        ...{ originItemId: origin, kind, key: `${kind}:1`, drafts: DRAFTS, now: savedAt },
+      }),
+    );
+  const saved = await save();
+  if (!saved.ok) throw new Error(saved.refusal.message);
+  return {
+    ids: saved.items.map((item) => item.id),
+    keys: saved.items.map((i) => i.identifier),
+    save,
+  };
+}
+
+test("a plan's steps are filed as issues in order, once, and keep their Paws keys", async () => {
+  const { ids, keys, save } = await followUps();
+  await save();
+  await deliver();
+  expect([...provider.filed.keys()]).toEqual(["plan:1"]);
+  const { request } = provider.filed.get("plan:1")!;
+  expect(request).toMatchObject({ externalId: "iss-1", kind: "plan", repository: null });
+  expect(request.drafts.map((draft) => [draft.title, draft.blockedBy])).toEqual([
+    ["Add the key", []],
+    ["Sort", [0]],
+  ]);
+  const works = await Promise.all(ids.map((id) => getWorkItem(store.db, id)));
+  expect(works.map((work) => [work?.key, work?.issue?.key, work?.issue?.provider])).toEqual([
+    [keys[0], "FILED-1", "fake-issues"],
+    [keys[1], "FILED-2", "fake-issues"],
+  ]);
+  expect(works.map((work) => work?.state)).toEqual(["proposed", "proposed"]);
+});
+
+test("delegating a filed issue starts the work Paws already keeps for it", async () => {
+  const { ids } = await followUps();
+  await deliver();
+  await delegate("filed-1");
+  expect((await items()).length).toBe(3);
+  expect((await getWorkItem(store.db, ids[0]!))?.state).toBe("queued");
+  expect(await store.db.run((q) => workStartSteps(q, ids[0]!))).toMatchObject({ startedBy: "ada" });
+});
+
+test("an issue delegated before Paws links it keeps its own work", async () => {
+  const { ids } = await followUps();
+  provider.addIssue({ externalId: "filed-1", key: "FILED-1", title: "Add the key" });
+  await delegate("filed-1");
+  await deliver();
+  expect((await getWorkItem(store.db, ids[0]!))?.issue).toBeNull();
+  expect((await getWorkItem(store.db, ids[1]!))?.issue?.key).toBe("FILED-2");
+});
+
+test("closing a filed issue closes the work that waits in Paws", async () => {
+  const { ids } = await followUps();
+  await deliver();
+  provider.record({ externalId: "filed-1", event: "issue_closed", outcome: "cancelled" });
+  await wired.intake.pollOnce("fake");
+  await wired.intake.drain();
+  expect((await getWorkItem(store.db, ids[0]!))?.state).toBe("cancelled");
+  expect((await getWorkItem(store.db, ids[1]!))?.state).toBe("proposed");
+});
+
+test("nothing is filed once a person has decided on every follow-up", async () => {
+  const { ids } = await followUps("left_for_later");
+  await dismissWork(store.db, { actor: ADA, itemId: ids[0]!, now: clock.now() });
+  const started = await startWork(store.db, { actor: ADA, itemId: ids[1]!, now: clock.now() });
+  expect(started.ok).toBe(true);
+  await deliver();
+  expect(provider.filed.size).toBe(0);
+});
+
+test("a source that can't file issues leaves the follow-ups in Paws", async () => {
+  delete (provider as { fileFollowUps?: unknown }).fileFollowUps;
+  const { ids } = await followUps();
+  await deliver();
+  expect((await getWorkItem(store.db, ids[0]!))?.issue).toBeNull();
+  const waiting = await store.db.run((q) =>
+    q.all(q.orm.select().from(q.t.outbox).where(eq(q.t.outbox.op, "follow_ups"))),
+  );
+  expect(waiting.map((row) => row.status)).toEqual(["sent"]);
+});
+
+test("Linear files plan steps as sub-issues and a finding as a related issue", async () => {
+  const tracker = createFakeTracker();
+  const linear = createLinearIssueProvider({
+    tracker,
+    webhookSecret: async () => null,
+    connection: async () => ({ connected: true }),
+  });
+  tracker.findingIssueTargets.set("issue-1", { teamId: "team", projectId: null, states: [] });
+  const base = { externalId: "issue-1", repository: "acme/widgets" };
+  const steps = await linear.fileFollowUps!({
+    ...base,
+    key: "plan:1",
+    kind: "plan",
+    drafts: DRAFTS,
+  });
+  const again = await linear.fileFollowUps!({
+    ...base,
+    key: "plan:1",
+    kind: "plan",
+    drafts: DRAFTS,
+  });
+  expect(steps).toHaveLength(2);
+  expect(again).toEqual(steps);
+  const finding = { ...base, key: "finding:1", kind: "finding" as const, drafts: [DRAFTS[0]!] };
+  expect(await linear.fileFollowUps!(finding)).toHaveLength(1);
+  expect(tracker.findingIssueRequests).toEqual([
+    {
+      key: "finding:1:0",
+      relatedIssueId: "issue-1",
+      title: "Add the key",
+      description: "Store it.",
+    },
+  ]);
+});

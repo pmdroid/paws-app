@@ -284,6 +284,24 @@ export type IssueProviderHealthRow = Readonly<{
 
 export type IssueRequestOptions = Readonly<{ signal?: AbortSignal }>;
 
+/** Follow-up work of one issue: a plan's steps, a review finding, or parts left for later. */
+export type IssueFollowUps = Readonly<{
+  key: string;
+  /** The issue the work came from. */
+  externalId: string;
+  kind: "plan" | "finding" | "left_for_later";
+  repository: string | null;
+  drafts: readonly Readonly<{
+    title: string;
+    description: string;
+    acceptanceCriteria: readonly string[];
+    /** Positions of the drafts that come first. */
+    blockedBy: readonly number[];
+  }>[];
+}>;
+
+export type FiledFollowUp = Readonly<{ externalId: string; key: string; url: string | null }>;
+
 export interface IssueProvider {
   /** Verify a delivery, then normalise it. Never returns events for an unverified body. */
   webhook(request: IssueWebhookRequest): Promise<IssueWebhookResult>;
@@ -298,6 +316,12 @@ export interface IssueProvider {
   ): Promise<readonly IssueDependency[]>;
   /** Background on the project the issue belongs to, as text for the agent's brief. */
   projectOverview?(externalId: string, options?: IssueRequestOptions): Promise<string | null>;
+  /** Which of these `owner/name` repositories the issue is about, with a confidence from 0 to 1. */
+  suggestRepositories?(
+    externalId: string,
+    repositories: readonly string[],
+    options?: IssueRequestOptions,
+  ): Promise<readonly Readonly<{ repository: string; confidence: number }>[]>;
   /** Who the actor is, or null when the source doesn't know them. */
   resolveActor(
     actor: IssueProviderActor,
@@ -320,6 +344,14 @@ export interface IssueProvider {
     pull: IssuePullRequestLink,
     options?: IssueRequestOptions,
   ): Promise<void>;
+  /**
+   * File follow-up work Paws keeps for an issue as issues of its own, in the order given. Nobody is
+   * assigned: a person starts them. The same `key` files nothing twice.
+   */
+  fileFollowUps?(
+    request: IssueFollowUps,
+    options?: IssueRequestOptions,
+  ): Promise<readonly FiledFollowUp[]>;
   /** The line a pull request body needs to close the issue, such as `Fixes PAS-123`. */
   closingKeyword(issue: Readonly<{ externalId: string; key: string }>): string;
   connection(): Promise<IssueProviderConnection>;
