@@ -153,7 +153,6 @@ const work = (request_id = "1".repeat(64), extra: Record<string, unknown> = {}) 
   ...extra,
 });
 
-/** Link a Paws member to Hoot with no Linear step, as Hoot's connect flow does. */
 async function link(handle: ReturnType<typeof route>, session = ada) {
   const started = await handle(service(LINK_START, { state, code_challenge }));
   expect(started.status).toBe(200);
@@ -245,11 +244,9 @@ test("with no tracker connected, a linked member starts Paws work through Hoot a
   expect(stored.item?.title).toBe("Fix the login page");
   expect(stored.item?.linearIssueId).toBeNull();
   expect(stored.item?.key).toBe(body.key!);
-  // The person behind the Slack user starts the work, so they own it.
   expect(stored.owner).toBe("ada");
-  // Work Hoot starts never merges on its own, as with a Hoot issue.
+  // Invariant: Work Hoot starts never merges on its own, as with a Hoot issue.
   expect(stored.reviewOnly).toBe(true);
-  // Its webhook events belong to the workspace the work was saved in, so Hoot receives them.
   expect(stored.scope).toEqual({ workspaceId, mapped: false });
 
   const again = await handle(service(HOOT_WORK_PATH, work(), grant!));
@@ -262,7 +259,6 @@ test("with no tracker connected, a linked member starts Paws work through Hoot a
   const status = await handle(service(`${HOOT_WORK_PATH}/${body.item_id}`));
   expect(await status.json()).toEqual(body);
   expect((await handle(service(`${HOOT_WORK_PATH}/01JZ0000000000000000000000`))).status).toBe(404);
-  // Filing a Linear issue is not what this setup does.
   expect((await handle(service(HOOT_ISSUES_PATH, work("2".repeat(64)), grant!))).status).toBe(409);
 });
 
@@ -289,7 +285,7 @@ test("only members of the configured workspace can link, and other work reads as
     q.all(q.orm.select({ id: q.t.workItem.id }).from(q.t.workItem)),
   );
   expect(unrelated.length).toBeGreaterThan(0);
-  // A different workspace's setup cannot read this workspace's Hoot work.
+  // Invariant: A different workspace's setup cannot read this workspace's Hoot work.
   const otherToken = "c".repeat(64);
   const other = createHootIntegration({
     config: loadHootIntegration({
@@ -311,7 +307,6 @@ test("only members of the configured workspace can link, and other work reads as
     }),
   );
   expect(read.status).toBe(404);
-  // The bearer of one workspace's setup does not open another's.
   expect((await other(service(HOOT_CONNECTION_PATH))).status).toBe(401);
 });
 
@@ -337,7 +332,7 @@ test("with Linear connected, Hoot files Linear issues by default and the setting
     enabled: async () => true,
     member: async () => null,
   });
-  // Filing Linear issues still needs the Linear tracker, as before.
+  // Invariant: Filing Linear issues still needs the Linear tracker, as before.
   expect((await filing(service(HOOT_CONNECTION_PATH))).status).toBe(503);
 
   const config = { ...byDefault, creates: "paws_work" as const };
@@ -348,7 +343,6 @@ test("with Linear connected, Hoot files Linear issues by default and the setting
     store: store.db,
     secretsDir,
     enabled: async () => true,
-    // Linear's member check still applies, with the team, when Linear is connected.
     member: async (scope, principal) => {
       checked.push(scope.teamId);
       return principal.workspaceId === "linear-workspace" && principal.userId === "ada"
@@ -356,7 +350,7 @@ test("with Linear connected, Hoot files Linear issues by default and the setting
         : null;
     },
   });
-  // The same bearer works, so switching the setting keeps the credential.
+  // Security: The same bearer works, so switching the setting keeps the credential.
   expect(await (await handle(service(HOOT_CONNECTION_PATH))).json()).toEqual({
     ok: true,
     creates: "paws_work",
@@ -366,7 +360,6 @@ test("with Linear connected, Hoot files Linear issues by default and the setting
   const started = await handle(service(HOOT_WORK_PATH, work("6".repeat(64)), grant!));
   expect(started.status).toBe(200);
   const { item_id } = (await started.json()) as { item_id: string };
-  // Status reads are scoped to the workspace of the Linear organization.
   expect((await handle(service(`${HOOT_WORK_PATH}/${item_id}`))).status).toBe(200);
   expect((await filing(service(`${HOOT_WORK_PATH}/${item_id}`))).status).toBe(503);
   expect((await handle(service(HOOT_ISSUES_PATH, work("7".repeat(64)), grant!))).status).toBe(409);

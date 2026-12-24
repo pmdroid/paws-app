@@ -22,7 +22,6 @@ const DAYS = 30;
 const TODAY = Date.parse(SCREEN_NOW.slice(0, 10));
 const dayKey = (offset: number) => new Date(TODAY - offset * 86_400_000).toISOString().slice(0, 10);
 
-/** Agent dollars per day, from today back. */
 const agentDollars = [
   38.42, 61.75, 54.1, 72.36, 47.9, 6.15, 3.4, 58.83, 66.2, 49.57, 43.08, 35.66, 0, 4.82, 41.3,
   52.94, 78.61, 63.12, 39.75, 2.1, 5.36, 33.48, 45.9, 57.27, 40.66, 29.84, 0, 3.95, 36.71, 27.5,
@@ -81,7 +80,6 @@ function sum(rows: CostRow[]): CostTotals {
 
 const total = sum(days);
 
-/** The month's totals, split by share of the agent, runner and VM cost. */
 const split = (rows: [Partial<CostRow> & { key: string | null }, number, number, number][]) =>
   rows.map(([row, agent, runner, vm]): CostRow => {
     const all = total.agent.costs[0]!.micros / USD;

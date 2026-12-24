@@ -38,8 +38,6 @@ export function storageFull(error: unknown) {
   );
 }
 
-// The kernel releases the admission lock on a crash. Never use a shared
-// accounting file: the mount's actual available blocks include live turns.
 function exclusive<T>(root: string, body: () => Promise<T>) {
   return withFileLock(root, { directory: true, waitMs: 120_000 }, body);
 }
@@ -105,10 +103,8 @@ export async function prepareOpenCodeExecution(
     hasRoom: () => free(root) >= RESERVE,
     async admit(bytes: number, run: () => Promise<void>) {
       await exclusive(root, async () => {
-        // Import creates the database and a journal. Leave margin above the
-        // measured ~2x peak and enough space for an empty turn and handoff.
         if (free(root) < RESERVE + Math.ceil(bytes * 2.25)) throw new SessionStorageFull();
-        // A killed importer releases its lock before its CLI necessarily exits.
+
         for (const name of readdirSync(root)) {
           const parts = pattern.exec(name);
           if (parts && startTime(Number(parts[1])) !== parts[2] && live(parts[3]!, parts[4]!))
@@ -124,7 +120,7 @@ export async function prepareOpenCodeExecution(
             free(root) >= RESERVE
           )
             throw error;
-          // No sign-in has been placed yet. Discard only this private, partial import.
+
           clean();
           rmSync(join(env.XDG_DATA_HOME, "opencode"), { recursive: true, force: true });
           throw new SessionStorageFull("Saved session exceeded the remaining temporary storage");

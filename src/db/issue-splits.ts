@@ -78,7 +78,6 @@ export function* issueSplitForQuestionSteps(q: Q, questionId: string): Steps<Iss
   return splitOf(yield* q.one(selectSplits(q).where(eq(q.t.issueSplit.questionId, questionId))));
 }
 
-/** Every split proposed for one work item, oldest first. */
 export function* itemIssueSplitsSteps(q: Q, itemId: string): Steps<IssueSplit[]> {
   const table = q.t.issueSplit;
   const rows = yield* q.all(
@@ -160,7 +159,6 @@ export function* splitPartOfIssueSteps(q: Q, issueId: string): Steps<boolean> {
   );
 }
 
-/** The split that filed `issueId` as a sub-issue, and the sub-issue's place in it. */
 export function* splitOfPartSteps(
   q: Q,
   issueId: string,
@@ -201,8 +199,7 @@ export function* closeMergedSplitSteps(
     q.orm.select({ splitId: part.splitId }).from(part).where(eq(part.issueId, issueId)),
   );
   if (found === undefined) return null;
-  // Serialize closure across concurrent merges of this split's children: each merge updates its
-  // own part, and locking the split row before reading the parts makes the last one see them all.
+  // Invariant: Serialize closure across concurrent merges of this split's children: each merge updates its own part, and locking the split row before reading the parts makes the last one see them all.
   yield* q.one(
     q.orm
       .select({ id: q.t.issueSplit.id })

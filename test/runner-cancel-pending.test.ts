@@ -171,7 +171,6 @@ test("real cancellation retains ownership through receipt, expiry, live reports 
       expiresAt: now + 600_000,
     };
     await expect(work.assign(next)).rejects.toThrow(RunnerTeardownPending);
-    // Absence also cannot erase the durable cleanup obligation.
     await work.heartbeat("box", 1, host, undefined, undefined, undefined, undefined, []);
     expect((await runnerOccupancy(db, "box", now)).occupied).toBe(1);
     const termination = { runId: run.id, generation: 1, commandId: command.id };
@@ -188,7 +187,6 @@ test("real cancellation retains ownership through receipt, expiry, live reports 
     expect(((await response!.json()) as { terminated: unknown }).terminated).toEqual([termination]);
     expect(await runnerCancelPending(db, "box")).toBe(false);
     expect((await runnerOccupancy(db, "box", now)).occupied).toBe(0);
-    // Between-command ownership survives until the owning run ends.
     expect(await runnerSlotsHeldBetweenCommands(db, "box", now)).toBe(1);
     const { confirmed } = await runnerWork(db);
     now++;
@@ -231,7 +229,6 @@ test("real cancellation retains ownership through receipt, expiry, live reports 
     );
     expect(await runnerCancelPending(db, "box")).toBe(true);
     expect((await runnerOccupancy(db, "box", now)).occupied).toBe(1);
-    // Generic release/recovery paths end authority but keep the slot until confirmation.
     await releaseRunCapacity(db, run.id, now);
     expect(await runnerSlotFree(db, ["box"], now)).toBe(false);
     await work.heartbeat(

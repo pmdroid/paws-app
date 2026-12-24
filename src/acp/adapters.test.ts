@@ -19,7 +19,6 @@ test("a runner release without bundled agents runs the installed agent launchers
   expect(adapterBinPath("reviewer", join(base, "current"), base)).toBe(
     join(base, "bin", "codex-acp"),
   );
-  // A checkout keeps its own node_modules/.bin even on a host with installed launchers.
   const checkout = mkdtempSync(join(tmpdir(), "paws-checkout-"));
   expect(adapterBinPath("implementer", checkout, base)).toBe(
     join(checkout, "node_modules", ".bin", "claude-agent-acp"),

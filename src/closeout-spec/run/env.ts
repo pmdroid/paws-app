@@ -1,12 +1,3 @@
-/**
- * Environment for a command started by the runner.
- *
- * Same idea as `closeoutEnv` in `src/closeout`: copy the parent environment
- * and drop credentials before the child starts. This module does not import
- * `src/closeout`. GitHub tokens, the OAuth token, the ssh-agent socket, and
- * cloud keys stay out of the command.
- */
-
 import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

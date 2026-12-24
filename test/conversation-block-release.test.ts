@@ -46,10 +46,6 @@ function linearEvent(key: string, body: string | null): AcceptedLinearEvent {
   };
 }
 
-/**
- * A task whose run failed on a runner with "Git process cleanup could not be verified": the
- * conversation is blocked and the runner still holds the acknowledged command.
- */
 async function blockedAfterCleanupFailure() {
   const home = tempHome();
   const { db, close } = await tempStore();
@@ -155,7 +151,6 @@ async function blockedAfterCleanupFailure() {
     orchestrator,
     itemId,
     runId: run.id,
-    /** One runner heartbeat naming the work it still runs, `later` ms from the last. */
     async heartbeat(live: { runId: string; generation: number }[], later = RUNNER_LIVE_GRACE_MS) {
       now += later;
       await work.heartbeat("agentbox", 1, {}, undefined, undefined, undefined, undefined, live);
@@ -195,13 +190,11 @@ test("a blocked reply waits, then is delivered once after the restarted runner r
   try {
     await f.orchestrator.onLinearEvent(linearEvent("reply-1", "Please continue"));
     await f.orchestrator.onLinearEvent(linearEvent("reply-2", "And add a test"));
-    // The replies wait instead of failing; the session hears why once.
     expect(await listPendingLinearTurns(f.db, "session")).toHaveLength(2);
     expect(await f.restarts()).toEqual([]);
     expect(await f.notices()).toBe(1);
     expect((await getConversation(f.db, f.itemId)).blocked).toBe(true);
 
-    // The runner restarted for an update and no longer names the command.
     await f.heartbeat([]);
     await f.orchestrator.releaseCleanupBlocks();
     expect((await getConversation(f.db, f.itemId)).blocked).toBe(false);
@@ -230,7 +223,6 @@ test("a runner that still reports the command keeps the block", async () => {
     expect(await listPendingLinearTurns(f.db, "session")).toHaveLength(1);
     expect(await f.restarts()).toEqual([]);
 
-    // Once a later report leaves it out, the old agent is gone.
     await f.heartbeat([]);
     await f.orchestrator.releaseCleanupBlocks();
     expect((await getConversation(f.db, f.itemId)).blocked).toBe(false);

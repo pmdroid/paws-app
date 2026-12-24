@@ -118,11 +118,9 @@ export function readDefaultProfiles(env: EnvSource): AgentProfiles {
 
 export const repositoryAgentProfileSchema = profileSchema.extend({
   model: profileSchema.shape.model.default(null),
-  /** Fast mode is retired: a repository file that still sets it loads, and the value is ignored. */
   fast: z.boolean().optional(),
 });
 
-/** A saved or repository profile without the retired `fast` key. */
 export function withoutFast<T extends object>(profile: T): Omit<T, "fast"> {
   const { fast: _fast, ...rest } = profile as T & { fast?: unknown };
   return rest;
@@ -213,8 +211,6 @@ export function parseAgentSettingsSection(
   section: unknown,
   profiles: AgentProfiles,
 ): AgentSettings | null {
-  // The retired `allowed` list and `failover_context` choice still load and are ignored; the
-  // startup settings upgrade drops them.
   const agents = section as
     | {
         implementer?: unknown;

@@ -31,7 +31,6 @@ export class HostSupervisor {
     readonly clock: Clock,
     readonly detector: WakeDetector,
     readonly pollMs = 250,
-    /** Stops a live agent whose run ended at the time limit. */
     readonly stopAgent?: (itemId: string) => void,
   ) {}
 
@@ -81,7 +80,6 @@ export class HostSupervisor {
       for (const item of yield* listAwakeAccrualItemsSteps(q)) {
         observed.set(item.id, mono);
         if (!countsAwakeTime(item.state, item.checkpoint, item.acceptedHead)) continue;
-        // Skipped ticks still advance the baseline in memory, excluding parked time.
         const since = Math.max(
           item.lastMonoMs ?? lastObservedMono.get(item.id) ?? mono,
           lastObservedMono.get(item.id) ?? -Infinity,
@@ -100,12 +98,11 @@ export class HostSupervisor {
     for (const id of stops) this.stopAgent?.(id);
   }
 
-  /**
-   * A wall-clock gap is only an observation: it does not prove that a worker stopped, that a
-   * candidate went stale, or that a person's hold or a parked wait ended. Each item keeps its
-   * owner, accepted head, checkpoint and jobs; leases, generation fences, startup recovery and the
-   * merge lane's own checks of head, verdict and policy decide what happens next. The gap is
-   * recorded once and Linear is caught up.
+  /* Invariant: A wall-clock gap is only an observation: it does not prove that a worker stopped,
+   * that a candidate went stale, or that a person's hold or a parked wait ended. Each item keeps
+   * its owner, accepted head, checkpoint and jobs; leases, generation fences, startup recovery
+   * and the merge lane's own checks of head, verdict and policy decide what happens next. The gap
+   * is recorded once and Linear is caught up.
    */
   private async handleWake(sample: WakeSample): Promise<void> {
     const now = this.clock.now();

@@ -53,7 +53,6 @@ export function setupOrigin(value: string): string | null | undefined {
 }
 
 export function webhookSetupMarkup(options: {
-  /** `undefined` when this Paws can't issue setup tokens. */
   invite: WebhookSetupInvite | null | undefined;
   projects: readonly { id: string; name: string }[];
   eventTypes: readonly string[];

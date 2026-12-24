@@ -57,7 +57,6 @@ type Runner = {
   capacity?: number;
 };
 
-/** An active runner with a ready agent, plus its capacity when given. */
 async function insertRunner(db: Db, { agent = "codex", capacity, ...runner }: Runner) {
   await seed(
     db,
@@ -97,7 +96,6 @@ function updateRunnerWork(
 
 type RunnerValues = { status?: string; lastSeenAt?: number; revokedAt?: number };
 
-/** Updates one runner, or every runner when `id` is undefined. */
 function setRunner(db: Db, id: string | undefined, values: RunnerValues) {
   return seed(db, (q) =>
     q.orm
@@ -114,7 +112,6 @@ type AgentPolicy = {
   resolvedModel?: string;
 };
 
-/** Updates the agent policy of the given runners, or of every runner when none are given. */
 async function setAgentPolicy(
   db: Db,
   runnerIds: string[] | string | undefined,
@@ -665,7 +662,6 @@ test("a continuing task lands on the runner of its last session, or elsewhere af
     await updateRunnerWork(placed.db, { teardownConfirmedAt: 1, endedAt: Date.now() }, (q) =>
       eq(q.t.runnerWork.runId, run.id),
     );
-    // An active run retains its slot between commands until its lifetime ends.
     expect(await placed.ids(session)).toEqual(["own", "second"]);
     await endRun(placed.db, run.id);
     expect(await placed.ids(session)).toEqual(["second", "own"]);
@@ -708,7 +704,6 @@ test("session affinity waits for other runs' held slots and unassigned reservati
       isNotNull(q.t.runnerWork.endedAt),
     );
     const session = { session: { runnerId: "second" } };
-    // One held slot and one in-flight reservation fill the holder, excluding our own work.
     expect(await placed.ids({ ...session, reserved: new Map([["second", 1]]) })).toEqual([
       "second",
     ]);
@@ -722,12 +717,11 @@ test("session affinity waits for other runs' held slots and unassigned reservati
       },
     });
     expect(await placed.ids(session)).toEqual(["second"]);
-    // A post-preparation authority recheck must not restart session selection or grace.
+    // Invariant: A post-preparation authority recheck must not restart session selection or grace.
     expect(await placed.ids({ session: undefined })).toEqual(["own", "second"]);
     await seed(db, (q) =>
       q.orm.update(q.t.job).set({ status: "cancelled" }).where(eq(q.t.job.id, pin)),
     );
-    // The held slot alone leaves room for this run to keep its session.
     expect(await placed.ids(session)).toEqual(["second", "own"]);
     await endRun(db, other.id);
     expect(await placed.ids({ ...session, reserved: new Map([["second", 1]]) })).toEqual([
@@ -821,7 +815,6 @@ test("a task waiting for a runner retries after 5 s, 15 s, 30 s, then every minu
   ]);
 });
 
-/** Three runners of the item owner, so placement chooses among equals on load alone. */
 async function ownerPool(capacities: Record<string, number> = { a: 2, b: 2, c: 2 }) {
   const placed = await placeItem();
   const { db } = placed;
@@ -838,7 +831,6 @@ async function ownerPool(capacities: Record<string, number> = { a: 2, b: 2, c: 2
   let commands = 0;
   return {
     ...placed,
-    /** Leases one slot on the runner for the next hour. */
     async occupy(runnerId: string) {
       const run = await insertRun(db, {
         itemId: "item",
@@ -853,7 +845,6 @@ async function ownerPool(capacities: Record<string, number> = { a: 2, b: 2, c: 2
         leaseUntil: placed.now() + 60 * 60_000,
       });
     },
-    /** Records the runner's host report of `cpuPercent`, `ageMs` ago. */
     cpu(runnerId: string, cpuPercent: number | undefined, ageMs = 0) {
       return recordRunnerHostStatus(
         db,
@@ -862,7 +853,6 @@ async function ownerPool(capacities: Record<string, number> = { a: 2, b: 2, c: 2
         placed.now() - ageMs,
       );
     },
-    /** Records a finished execution that kept the runner busy from `startedAt` to `endedAt`. */
     worked(runnerId: string, startedAt: number, endedAt: number) {
       return insertUsage(db, {
         commandId: `usage-${++commands}`,
@@ -1046,7 +1036,6 @@ test("a runner with quota left goes before one running on extra usage, which nam
       await setAgentPolicy(pool.db, "a", { quotaState: "spent_extra" });
       await pool.worked("b", pool.now() - 30 * 60_000, pool.now());
       expect(await pool.ids()).toEqual(["b", "a"]);
-      // b is busy and no other runner is free: a, still last, is the only one with a slot.
       await pool.occupy("b");
       expect(await pool.ids()).toEqual(["b", "a"]);
       const profile = { agent: "codex" as const, model: "implementation-model" };
@@ -1400,7 +1389,7 @@ test("the previous runner leads when free, trails after a failure and must still
       expect(await placed.ids({ previousRunnerId, role })).toEqual(["second", "own"]);
       await placed.tick(3 * SESSION_GRACE_MS);
     }
-    // A busy runner gets a short grace period unless it just failed.
+    // Invariant: A busy runner gets a short grace period unless it just failed.
     const reserved = new Map([["second", 1]]);
     expect(await placed.ids({ previousRunnerId, reserved })).toEqual(["second"]);
     expect(await placed.ids({ previousRunnerId, excludeRunnerIds: ["second"] })).toEqual([
@@ -1428,7 +1417,6 @@ for (const revoked of [false, true]) {
         now: at,
         status: "active",
       });
-      // Implementation on own, review on second, with the run still pointing at its last host.
       await insertRunnerWork(placed.db, {
         runId: run.id,
         runnerId: "second",
@@ -1454,7 +1442,6 @@ for (const revoked of [false, true]) {
           resolvedModel,
         });
       if (revoked) await setRunner(placed.db, "second", { revokedAt: at, status: "revoked" });
-      // A cached default model is historical evidence, not the result of the upcoming probe.
       await setAgentPolicy(placed.db, undefined, { resolvedModel: "implementation-model" });
       const request = {
         role: "reviewer" as const,
@@ -1463,7 +1450,9 @@ for (const revoked of [false, true]) {
       };
       expect(await placed.ids({ ...request, purpose: "work" })).toEqual([]);
       expect(await placed.ids({ ...request, purpose: "prepare" })).toContain("own");
-      // Even an explicitly matching profile must be probed so preflight can explain the policy failure.
+      /* Invariant: Even an explicitly matching profile must be probed so preflight can explain
+       * the policy failure.
+       */
       expect(
         await placed.ids({
           ...request,
@@ -1505,7 +1494,6 @@ test("placement reports every rejected runner and capacity waits include their r
   }
 });
 
-/** A run pinned to `gone`, an owner's runner that went offline, so the run must move. */
 async function movingRun() {
   const placed = await placeItem();
   await insertRunner(placed.db, {
@@ -1522,7 +1510,6 @@ async function movingRun() {
   });
   await setCurrentRun(placed.db, "item", run.id);
   const asked: string[] = [];
-  /** A fake restore check: the listed runners may restore, `same` with the snapshot's version. */
   const restore = (eligible: Record<string, "same" | "other">) => (_q: Q, runnerId: string) =>
     syncSteps((): { sameVersion: boolean } | null => {
       asked.push(runnerId);
@@ -1543,7 +1530,6 @@ test("a moved run goes to the idle runner that can continue its agent session", 
     expect(
       await placed.ids({ previousRunnerId, session: { runnerId: previousRunnerId, accountId } }),
     ).toEqual(["second", "own"]);
-    // Both may restore: the runner on the snapshot's agent version goes first.
     expect(
       await placed.ids({
         previousRunnerId,
@@ -1557,7 +1543,6 @@ test("a moved run goes to the idle runner that can continue its agent session", 
       }),
     ).toEqual(["own", "second"]);
 
-    // The usage receipt and the runner history say why the runner was preferred.
     const profile = { agent: "codex" as const, model: "implementation-model" };
     await placed.placement.candidates({
       itemId: "item",
@@ -1624,12 +1609,10 @@ test("a moved run whose restoring runner is busy goes to another runner at once"
       leaseUntil: placed.now() + 60 * 60_000,
     });
     const restore = placed.restore({ second: "same" });
-    // No wait for the busy runner, now or after the old session grace period.
     expect(await placed.ids({ previousRunnerId, restore })).toEqual(["own", "second"]);
     await placed.tick(SESSION_GRACE_MS);
     await setRunner(placed.db, "gone", { lastSeenAt: 0 });
     expect(await placed.ids({ previousRunnerId, restore })).toEqual(["own", "second"]);
-    // Once it is free it goes first again; slots the caller reserved count as busy.
     await seed(placed.db, (q) =>
       q.orm.delete(q.t.runnerWork).where(eq(q.t.runnerWork.runId, other.id)),
     );
@@ -1714,11 +1697,8 @@ test("only continuing implementer turns consider restoring, after the free sessi
   const placed = await movingRun();
   try {
     const restore = placed.restore({ second: "same" });
-    // A new run has no session to move.
     expect(await placed.ids({ restore })).toEqual(["own", "second"]);
-    // The free session holder comes first.
     expect(await placed.ids({ previousRunnerId: "own", restore })).toEqual(["own", "second"]);
-    // Only implementer work restores a session.
     expect(await placed.ids({ previousRunnerId: "gone", restore, role: "reviewer" })).toEqual([
       "own",
       "second",
@@ -1869,11 +1849,6 @@ test("a pinned implementer leaves a runner whose skills fault and disabled accou
   }
 });
 
-/**
- * A workspace with no Linear organization, as a GitHub sign-in makes it: a starter, a colleague
- * and an admin, each with a runner, and one connected repository. Work is started in Paws from
- * the New work form or through the start command, so it has no Linear session.
- */
 async function placeStartedWork(input: {
   via: "form" | "api";
   starter?: "member" | "admin";
@@ -2054,7 +2029,6 @@ for (const via of ["form", "api"] as const)
           ["admin-box", "not_yours"],
           ["colleague-box", "not_yours"],
         ]);
-        // With the starter's runner gone, the work waits rather than moving to someone else's.
         await setRunner(started.db, "starter-box", { status: "revoked", revokedAt: Date.now() });
         expect((await started.place()).offered).toEqual([]);
       } finally {

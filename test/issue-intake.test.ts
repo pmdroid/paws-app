@@ -33,7 +33,6 @@ import { wireSources } from "./wire-sources";
 const START = 1_700_000_000_000;
 
 type Calls = {
-  /** Every handler call in order, as `<handler>:<externalId>`. */
   sequence: string[];
   start: IssueStartRequest[];
   changed: { instance: string; externalId: string; occurredAtMs: number }[];
@@ -330,7 +329,6 @@ describe("issue intake de-duplication and order", () => {
       provider.deliver([event], { deliveryId: "d-2" }).request,
     );
     expect(await again.json()).toEqual({ ok: true, events: 1, added: 0 });
-    // The poll reads the source's log, which holds the same event.
     expect(await intake.pollOnce("fake")).toBe(0);
     await intake.drain();
 
@@ -372,8 +370,7 @@ describe("issue intake de-duplication and order", () => {
     await seedWorkspace();
     provider.addIssue({ externalId: "iss-1", key: "FAKE-1", title: "Do it" });
     const { intake, calls } = await makeIntake();
-    // The newer event is recorded first, so it has the lower event id, and the delivery lists it
-    // first; the stored order alone would pick it.
+    // Why: The newer event is recorded first, so it has the lower event id, and the delivery lists it first; the stored order alone would pick it.
     const newer = provider.record({
       externalId: "iss-1",
       event: "issue_closed",
@@ -439,12 +436,10 @@ describe("issue intake de-duplication and order", () => {
 
     const draining = first.intake.drain();
     await blocked;
-    // Worker A holds iss-1's start; worker B finds nothing of iss-1 it may take.
     await second.intake.drain();
     expect(second.calls.changed).toEqual([]);
     expect(handled).toEqual([]);
 
-    // Worker B still takes another issue's event.
     provider.record({
       externalId: "iss-2",
       event: "start_requested",
@@ -723,7 +718,7 @@ describe("issue intake outcomes", () => {
     expect(record?.attempts).toBe(1);
     expect(record?.lastError).toBe("not yet");
 
-    // Before the back-off ends nothing is tried.
+    // Invariant: Before the back-off ends nothing is tried.
     clock += 29_999;
     await intake.drain();
     expect(calls.start).toHaveLength(1);
@@ -776,7 +771,6 @@ describe("issue intake outcomes", () => {
       const record = await storedEvent(event.eventId);
       expect(record?.attempts).toBe(attempt);
       expect(record?.outcome).toBe(null);
-      // The back-off doubles each time.
       clock += 30_000 * 2 ** (attempt - 1);
       await intake.drain();
     }
@@ -969,7 +963,7 @@ describe("instances added while Paws runs", () => {
     const cursors: (string | null)[] = [];
     let cursor: string | null = "0";
     intake.register(instanceOf(added), {
-      // The intake's own rule would refuse this actor: the source shares no email.
+      // Why: The intake's own rule would refuse this actor: the source shares no email.
       authorize: async (actor, context) => {
         asked.push(`${context.instance}:${actor.id}`);
         return { workspaceId: "workspace", userId: "member-1" };
@@ -992,7 +986,6 @@ describe("instances added while Paws runs", () => {
       { workspaceId: "workspace", userId: "member-1" },
     ]);
 
-    // The catch-up position is the hook's, not core's own cursor table.
     expect(await intake.pollOnce("added")).toBe(0);
     expect(cursors).toEqual(["1:0:0"]);
     const kept = await store.db.run(function* (q) {
@@ -1011,7 +1004,7 @@ describe("instances added while Paws runs", () => {
       event: "start_requested",
       actorId: "actor-1",
     });
-    // The first try fails, so the event is still stored when the instance goes away.
+    // Why: The first try fails, so the event is still stored when the instance goes away.
     provider.failures.set("load", [new Error("source down")]);
     expect((await intake.handleWebhook("fake", provider.deliver([event]).request)).status).toBe(
       200,

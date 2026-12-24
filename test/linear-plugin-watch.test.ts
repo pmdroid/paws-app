@@ -40,7 +40,6 @@ function signed(
   };
 }
 
-/** Runs one delivery through both paths, the old one at the given HTTP status. */
 async function bothPaths(request: IssueWebhookRequest, status = 200) {
   const raw = new TextDecoder().decode(request.body);
   const event = parseAgentEvent(raw, request.headers["linear-delivery"]!, NOW);

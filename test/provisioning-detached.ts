@@ -1,6 +1,5 @@
 import { BOOTSTRAP_LOG_DIR, type ExeDev, type FakeExeDev } from "../src/provisioning";
 
-/** A bootstrap call as it reached exe.dev: a plain command, or a detached step's start, poll or stop. */
 export type OuterCall = {
   kind: "exec" | "start" | "poll" | "stop";
   step: string | null;
@@ -13,7 +12,6 @@ const unquote = (value: string) => value.replaceAll(`'\\''`, "'");
 const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const DIR = escape(BOOTSTRAP_LOG_DIR);
 
-/** The command that starts `script` detached as step `name`, as the bootstrap writes it. */
 export function detachCommand(name: string, script: string): string {
   const base = `${BOOTSTRAP_LOG_DIR}/${name}`;
   const run = `sh -c ${quote(script)}; code=$?; printf '%s\\n' "$code" > ${base}.exit.tmp && mv ${base}.exit.tmp ${base}.exit`;
@@ -28,7 +26,6 @@ export function detachCommand(name: string, script: string): string {
   )}`;
 }
 
-/** The command that polls step `name`. */
 export function pollCommand(name: string): string {
   const base = `${BOOTSTRAP_LOG_DIR}/${name}`;
   return `sudo sh -c ${quote(
@@ -41,7 +38,6 @@ export function pollCommand(name: string): string {
   )}`;
 }
 
-/** The command that stops step `name` after its budget ran out. */
 export function stopCommand(name: string): string {
   const base = `${BOOTSTRAP_LOG_DIR}/${name}`;
   return `sudo sh -c ${quote(
@@ -70,7 +66,6 @@ function parse(command: string): Omit<OuterCall, "command" | "timeoutMs"> {
   return { kind: "exec", step: null };
 }
 
-/** The script a start command runs detached. */
 export function detachedScript(command: string): string | null {
   const body = /^sudo sh -c '([\s\S]*)'$/.exec(command)?.[1];
   if (body === undefined) return null;
@@ -80,11 +75,6 @@ export function detachedScript(command: string): string | null {
   return script === undefined ? null : unquote(script);
 }
 
-/**
- * The fake exe.dev as a VM runs detached steps: a start runs the step's script through the fake
- * at once, and the first poll reports its exit status and output as the log. Plain commands go
- * straight to the fake, so `exe.calls` lists the scripts the VM ran; `outer` lists what was sent.
- */
 export function detaching(exe: FakeExeDev): ExeDev & { outer: OuterCall[] } {
   const outer: OuterCall[] = [];
   const runs = new Map<string, { exitCode: number; log: string }>();
@@ -117,7 +107,6 @@ export function detaching(exe: FakeExeDev): ExeDev & { outer: OuterCall[] } {
   };
 }
 
-/** A clock whose sleeps only move time forward. */
 export function fakeClock(start = 1_000_000) {
   let now = start;
   const sleeps: number[] = [];

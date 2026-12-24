@@ -73,7 +73,6 @@ test("a workspace with no choice of its own follows the default, and the old pat
     }),
   );
   expect((await db.run((q) => effectiveLinearPluginPathSteps(q, "ws-1"))).mode).toBe("plugin");
-  // A workspace that switched back keeps the old path.
   expect((await db.run((q) => effectiveLinearPluginPathSteps(q, "ws-2"))).mode).toBe("builtin");
 });
 

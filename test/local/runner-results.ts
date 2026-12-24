@@ -307,8 +307,6 @@ export async function probeRunnerResults(root: string, observe: Observe) {
       ]);
       assert.deepEqual(await results.answers({ ...access, after: 4 }), []);
       if (type === "run" || type === "task") {
-        // v0.1.147 still ignores task follow-ups. Check that the immediately preceding
-        // runner release is refused and that the actual capability floor is accepted.
         const [major, minor, patch] = TASK_FOLLOW_UPS_RUNNER_VERSION;
         assert.equal(runnerReleaseAtLeast("0.1.147", TASK_FOLLOW_UPS_RUNNER_VERSION), false);
         const oldVersion = type === "run" ? "0.1.11" : [major, minor, patch - 1].join(".");

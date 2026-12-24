@@ -3,14 +3,10 @@ import { applyQueuedAnswer, getQuestionSteps, type QuestionAnswer } from "../que
 import { sendSessionMessageAs, type SendSessionMessage } from "../session-controls";
 import type { SessionMirrorActs } from "./mirror";
 
-/** The process isn't ready to act yet, so the act is retried. */
+/* Why: The process isn't ready to act yet, so the act is retried. */
 class NotReady extends Error {}
 
-/**
- * The acts of the Paws session page, for a mirror: each runs the code the page's own request
- * runs on the worker that owns the run, so the person is checked and the act recorded the same way.
- * `send`, `submit` and `stop` return null until the process can act.
- */
+/* Why: The acts of the Paws session page, for a mirror: each runs the code the page's own request runs on the worker that owns the run, so the person is checked and the act recorded the same way. `send`, `submit` and `stop` return null until the process can act. */
 export function sessionPageActs(input: {
   db: Db;
   send: () => SendSessionMessage | null;
@@ -58,7 +54,6 @@ export function sessionPageActs(input: {
         now,
       );
       if (outcome === "answered") return { outcome: "applied" };
-      // Still open, with no live agent to take it yet: the same answer is tried again.
       if (outcome === "retry") throw new NotReady("The question is still open.");
       return {
         outcome: "refused",

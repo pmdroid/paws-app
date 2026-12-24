@@ -99,7 +99,6 @@ export async function placeOpenCodeCredential(
   return value;
 }
 
-// Never replace the shared file. A sign-out or another login supersedes this execution.
 export function refreshOpenCodeReturn(
   files: RunnerAgentCredentialFiles,
   directory: string,

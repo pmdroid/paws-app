@@ -323,7 +323,6 @@ export async function probeRunnerCoordinatorData(
     };
     const receipt = await daemon.finishTranscript(run.id, finish, grant.token);
     assert(receipt.uri.startsWith("paws-run-file:transcript/paws/transcripts/"));
-    // S3 holds only sealed chunks; the transcript's plaintext never reaches the bucket.
     assert(
       ![...objectBytes.values()].some((stored) =>
         Buffer.from(stored).includes(transcriptBytes.subarray(0, 64)),

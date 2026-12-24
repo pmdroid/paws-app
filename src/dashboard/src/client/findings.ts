@@ -45,11 +45,8 @@ export type FindingsView = {
   filter: FindingFilter;
   busy: boolean;
   error: string | null;
-  /** The last change's outcome, read out to screen readers. */
   message: string;
-  /** Whether this page can change findings: it reads a live engine on its own origin. */
   local: boolean;
-  /** The time ages are counted to; the current time when absent. */
   now?: number;
 } & Partial<FindingsPosition>;
 
@@ -73,7 +70,6 @@ const FINDINGS_KEYS = [
   ["?", "all shortcuts"],
 ] as const;
 
-/** The Findings page: a toolbar, a filter bar, then one row per finding or per group. */
 export function renderFindings(view: FindingsView): string {
   const groups = view.mode === "groups";
   const bars = `${toolbar("Findings", modeTabs(view), renderGrouping(view.groups, view.local, view.busy, view.groupingTime))}${groups ? groupsBar(view) : filterBar(view)}`;
@@ -88,7 +84,7 @@ function severityTotal(data: FindingsResponse): number {
   return FINDING_SEVERITIES.reduce((sum, severity) => sum + (data.counts[severity] ?? 0), 0);
 }
 
-/** A tab that shows no count until its data is here. */
+/* Invariant: A tab that shows no count until its data is here. */
 function tab(attributes: string, label: string, count: number | undefined, active: boolean) {
   return `<button class="ds-tab" type="button" ${attributes} aria-pressed="${active}">${label}${count === undefined ? "" : `<span class="ds-count">${count}</span>`}</button>`;
 }
@@ -191,7 +187,7 @@ function options(
     .join("")}</div>`;
 }
 
-/** A filter value the list no longer offers stays selectable, so the choices show what is applied. */
+/* Why: A filter value the list no longer offers stays selectable, so the choices show what is applied. */
 function withSelected(values: readonly string[], selected: string): string[] {
   return selected && !values.includes(selected) ? [...values, selected] : [...values];
 }
@@ -307,7 +303,6 @@ function actions(finding: FindingView, busy: boolean): string {
   return `<div class="findings-actions">${body}</div>`;
 }
 
-/** `GET /api/findings` with the filter, or a dismiss or reopen with the CSRF token. */
 export async function findingsRequest(
   engine: string,
   request: { filter: FindingFilter } | { action: FindingAction; csrf: string },
@@ -340,10 +335,8 @@ export async function findingsRequest(
   return body as FindingsResponse | { finding: FindingView };
 }
 
-/** Mounts the Findings page into `#findings-page` and keeps its filters in the address bar. */
 export function createFindings(): {
   mount(root: HTMLElement, engine: string | null, source: string | undefined): void;
-  /** Handles a key pressed on the page and says whether it did something. */
   key(key: string): boolean;
 } {
   let root: HTMLElement | null = null;

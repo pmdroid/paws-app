@@ -138,7 +138,6 @@ export function createExperimentalSettings() {
         "",
       )}</div>${settingsAreEditable() ? "" : '<p class="settings-empty" id="experimental-admin">Only a workspace admin can change this.</p>'}`,
     );
-    // A switch whose save failed goes back to the stored value.
     if (!busy)
       for (const entry of GROUPS.flatMap(([, switches]) => switches)) {
         const input = root.querySelector<HTMLInputElement>(`#${entry.id}`);
@@ -173,7 +172,6 @@ export function createExperimentalSettings() {
       .finally(() => {
         busy = false;
         paint();
-        // The switch was disabled while it saved, which drops its focus.
         if (document.activeElement === document.body)
           root?.querySelector<HTMLElement>(`#${id}`)?.focus();
       });

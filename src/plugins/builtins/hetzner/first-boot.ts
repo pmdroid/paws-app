@@ -86,8 +86,6 @@ export function createHetznerFirstBoot(
       )
         refuse("Hetzner runner enrollment does not match the approved release or create deadline.");
 
-      // Reuse the runner package's own guest preparation and service. Do not start an SSH,
-      // vsock or other guest-control listener or assume an image has live tmpfs mounts.
       const script = [
         "#!/bin/bash",
         "set -euo pipefail",
@@ -96,7 +94,9 @@ export function createHetznerFirstBoot(
         "stage=prepare",
         "work=$(mktemp -d /run/paws-first-boot.XXXXXXXX)",
         "exec 3>&2 1>/dev/null 2>/dev/null",
-        // Keep diagnostics restricted to known stage names, never a command or provider error.
+        /* Security: Keep diagnostics restricted to known stage names, never a command or provider
+         * error.
+         */
         'trap \'rc=$?; rm -rf -- "$work"; if [ "$rc" -ne 0 ]; then printf "Paws first boot failed: %s\\n" "$stage" >&3; fi; exit "$rc"\' EXIT',
         'test "$(id -u)" = 0',
         'test "$(findmnt -n -o FSTYPE -T "$work")" = tmpfs',

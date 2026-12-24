@@ -55,7 +55,6 @@ function workEnded(db: Db, runId: string) {
 const RENEWAL_MS = 60_000;
 const checkpoint: Checkpoint = { phase: "running", wipCommit: "wip", turn: 2, baseSha: "base" };
 
-/** One running item whose runner renewed its lease at the start time, as `renew()` does. */
 const closes: (() => Promise<void>)[] = [];
 
 afterEach(async () => {
@@ -74,8 +73,6 @@ async function leased() {
   return { clock, db, item, run, leaseUntil };
 }
 
-// Paws away for 59 s, for 59 s past the lease (the old 60 s cutoff), at the last grace
-// millisecond, and past the grace.
 const INSIDE = [
   ["59 s after the renewal", 59_000],
   ["59 s after the lease", RENEWAL_MS + 59_000],
@@ -142,7 +139,6 @@ describe("the runner lease grace", () => {
       occupied: 0,
     });
     expect(await runnerSlotsHeldBetweenCommands(db, "runner", clock.now())).toBe(0);
-    // Counting is read-only, including the caller's excluded run.
     expect(await runnerSlotsHeldBetweenCommands(db, "runner", clock.now(), run.id)).toBe(0);
     expect((await getRun(db, run.id))?.status).toBe("active");
     expect(await closeExpiredRunnerLeases(db, clock.now())).toEqual([run.id]);

@@ -14,20 +14,10 @@ import { mib } from "./limits";
 import { agentWorkFiles, type McpConnectionLive } from "./agent-files";
 import { readWorkItemFile, type WorkFileStorage } from "./store";
 
-/**
- * Where the files a person attached to work with no issue go in the workspace. It sits inside
- * Paws' attachment folder, so checkpoints, the commit check and every runner already keep it out
- * of Git.
- */
 export { WORK_FILE_INPUT_DIRECTORY };
 
 type Request = { workspace: string; prompt: string; signal: AbortSignal };
 
-/**
- * Gives the agent the files people attached to the item that `agentWorkFiles` lets through: each goes into the workspace under
- * `.paws-linear-inputs/files/`, kept out of Git, and the prompt names them. On a remote runner the files
- * travel with the turn's inputs; the coordinator writes them only where the workspace is its own.
- */
 export function createWorkFileInputLoader(options: {
   store: Db;
   storage: WorkFileStorage;

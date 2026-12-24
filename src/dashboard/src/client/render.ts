@@ -144,7 +144,6 @@ import {
   toolbar,
 } from "./ui/design-markup";
 
-/** The Findings page loads its own data into this root. */
 const FINDINGS_ROOT = '<div id="findings-page"></div>';
 const PAGE_ROOTS: Partial<Record<Route["view"], string>> = {
   notebooks: `<div class="notebooks-page"><h1>${PAGES.notebooks.title}</h1><p class="notebooks-lede">${PAGES.notebooks.description}</p><div id="notebooks-page"></div></div>`,
@@ -254,7 +253,6 @@ function viewIssues(
       })),
       "",
     )}`;
-  // The issue page renders from its own detail; the list does not carry its Closeout attempts.
   if (selected) return issuePending();
   const phases = new Map(merge?.issues.map((item) => [item.id, item.mergePhase]));
   const waits = new Map(merge?.entries.map((entry) => [entry.itemId, entry]));
@@ -503,10 +501,6 @@ function issueLinks(ids: readonly string[], separator = ""): string {
     .join(separator);
 }
 
-/**
- * Everything about one issue: its state, the timeline of every engine run, Closeout, reviews,
- * questions, fix rounds, and the pull request and merge.
- */
 function issuePage(
   snapshot: IssueDetailResponse,
   closeout: CloseoutView,
@@ -668,8 +662,7 @@ function issuePage(
       ci: Boolean(ciWait),
       merge: Boolean(item.pr) || !["completed", "stopped", "needs_human"].includes(item.state),
     });
-    // While the issue VM is set up, the VM view replaces agent work: no agent work shows
-    // before the VM's runner is online and the agent starts.
+    // Invariant: While the issue VM is set up, the VM view replaces agent work: no agent work shows before the VM's runner is online and the agent starts.
     const vmPage = vmSetup?.settingUp
       ? issueVmPageView({
           state: item.state,
@@ -775,8 +768,6 @@ function issuePage(
         : ""
     }`;
     const restart = linear ? "Restart it from its Linear session." : "Start it again to continue.";
-    // A plain next line reads under the Simple view's short heading; panels and callouts stay in
-    // the page in both views.
     let simple = "";
     const line = (lead: string, text: string) => {
       simple = `<p class="issue-next" data-issue-next="${layoutStatus.kind}"><strong>${esc(lead)}</strong>${text ? ` ${esc(text)}` : ""}</p>`;
@@ -920,10 +911,6 @@ function issuePage(
   </article>`;
 }
 
-/**
- * Where the Files section of work with no issue goes; the page fills it from the item's files.
- * Work from Linear keeps its files in Linear and gets no slot.
- */
 function workFilesSlot(snapshot: IssueDetailResponse): string {
   if (!snapshot.session?.pawsOnly || !snapshot.costItemId) return "";
   return `<div id="issue-work-files" data-item="${esc(snapshot.costItemId)}" hidden></div>`;
@@ -1018,7 +1005,6 @@ function agentChecksSection({ agentChecks, generatedAt }: IssueDetailResponse): 
   return `<section aria-labelledby="agent-checks-heading"><h2 id="agent-checks-heading">Checks in the agent's turn</h2>${rows.join("")}</section>`;
 }
 
-/** The kept approval, unless a risk ask on the item is open again. */
 function riskCarryOverSection(snapshot: IssueDetailResponse, item: StatusItem): string {
   if (!item.riskCarryOver) return "";
   const asking = snapshot.questions.some(
@@ -1031,7 +1017,7 @@ function waitingCiStatus(): string {
   return `<span class="ds-status issue-ci-status"><span aria-hidden="true">${detailGlyph("verifying")}</span>Waiting for CI</span>`;
 }
 
-/** The VM view's slots, keeping the notices that apply to an item before its agent starts. */
+/* Invariant: The VM view's slots, keeping the notices that apply to an item before its agent starts. */
 function issueVmLayout(
   slots: ReturnType<typeof issueVmPageSlots>,
   snapshot: IssueDetailResponse,
@@ -1051,7 +1037,6 @@ function issueProperties(
   run: StatusRun | undefined,
   linear: string | null,
   time: string | null,
-  /** Set on the issue layout: checks to lead the rail; drops what the header already shows. */
   layoutChecks?: string,
 ): string {
   const layout = layoutChecks !== undefined;
@@ -1115,7 +1100,6 @@ function issueProperties(
     </aside>`;
 }
 
-/** "8m 00s" under an hour, "1h 05m" above it, as the run details read. */
 function elapsedLabel(ms: number): string {
   const seconds = Math.max(0, Math.floor(ms / 1000));
   if (seconds < 60) return `${seconds}s`;
@@ -1124,7 +1108,6 @@ function elapsedLabel(ms: number): string {
   return `${Math.floor(minutes / 60)}h ${String(minutes % 60).padStart(2, "0")}m`;
 }
 
-/** "Started at 21:34 UTC" today, "Started Dec 20 at 21:34 UTC" on an earlier day. */
 function startedLine(at: string | undefined, verb: "Started" | "Queued", now: string): string {
   if (!at) return "";
   const clockText = utcClock(at);
@@ -1138,10 +1121,6 @@ function startedLine(at: string | undefined, verb: "Started" | "Queued", now: st
   return `${verb} ${day} at ${clockText} UTC`;
 }
 
-/**
- * The issue layout's rail: the checks, then Run details (runner, attempt, elapsed time and where
- * the work came from), the files the pull request changes, relations and session links.
- */
 function issueRail(
   snapshot: IssueDetailResponse,
   item: StatusItem,
@@ -1238,7 +1217,6 @@ const RESTART_REASON_LABELS: Record<string, string> = {
   answer: "an answer",
 };
 
-/** Every committed state change of the item and its agent's CI re-runs, oldest first. */
 function itemTimeline(item: StatusItem): string {
   if (!item.timeline?.length) return "";
   return `<section class="item-timeline" aria-labelledby="item-timeline-heading"><h3 id="item-timeline-heading">State changes</h3>
@@ -1275,7 +1253,6 @@ export function timelineGroups(entries: readonly StatusItemEvent[]): StatusItemE
 
 const plainWords = (value: string) => esc(value.replaceAll("_", " "));
 
-/** `event → state` in mono: what happened and the state it led to. */
 function timelineMove(event: string, to: string, extra = ""): string {
   return `<p class="timeline-move font-mono text-xs">${plainWords(event)} <span class="text-muted-foreground"><span aria-hidden="true">→</span><span class="sr-only">to</span> ${esc(itemLabel(to as ItemState) ?? to.replaceAll("_", " "))}</span>${extra}</p>`;
 }
@@ -1284,7 +1261,6 @@ function timelineTime(at: string): string {
   return `<time datetime="${esc(at)}" title="${esc(at)}">${esc(clock24(at))}</time>`;
 }
 
-/** The dot takes its `to` state's color in the theme, as the state badge does. */
 function timelineDot(to: string): string {
   return `<span class="timeline-dot" data-state="${esc(to)}" aria-hidden="true"></span>`;
 }
@@ -1431,7 +1407,6 @@ function historySection(
   return `<section class="issue-line-section history-section" aria-label="History"><div class="issue-section-heading"><h2 id="activity-heading">History</h2>${transcript}</div>${list}${sectionToggle(key, open, `<b>Every event (${run?.activity.length ?? 0})</b>`, "")}${open ? `<div class="issue-fold-body">${details}</div>` : ""}</section>`;
 }
 
-/** CI reads that failed on the pull request, and what Paws did next. */
 function fixRounds(
   snapshot: IssueDetailResponse,
   item: StatusItem,
@@ -1461,7 +1436,6 @@ function activityLog(key: string, run: StatusRun): string {
   return `<div class="log" data-log="${esc(key)}" data-follow="">${run.activity.map((line) => `<div class="ln ${esc(line.kind)}"><span class="ts">${esc(clock(line.at))}</span><span class="ty">${esc(line.kind)}</span><span class="tx">${esc(plainTask(line.text))}</span></div>`).join("")}</div>`;
 }
 
-/** The run of this attempt. An issue delegated twice has one run per Linear session. */
 function itemRun(
   snapshot: IssueDetailResponse,
   item: StatusItem,
@@ -1521,22 +1495,16 @@ export function runSetupSection(setup: StatusRunSetup): string {
   return `<section class="run-setup" aria-labelledby="setup-heading"><h3 id="setup-heading">Skills and hooks</h3><div class="run-setup-group"><h4>Skills</h4>${skills}</div><div class="run-setup-group"><h4>Hooks</h4>${hooks}</div></section>`;
 }
 
-/**
- * A proposed item, which the dashboard shows as planning: the client asks whether an MCP
- * client's start request waits on it.
- */
 function mcpStartRequestSlot(item: StatusItem): string {
   return item.state === "planning" && item.workItemId
     ? `<div id="mcp-start-request" data-work-item="${esc(item.workItemId)}" hidden></div>`
     : "";
 }
 
-/** The client asks which controls apply; `data-version` and `data-no-controls` spare that question. */
 function executionControls(item: StatusItem, run: StatusRun): string {
   return `<div id="execution-controls" data-item="${esc(run.itemId)}"${item.workItemId === undefined ? "" : ` data-work-item="${esc(item.workItemId)}"`}${item.version === undefined ? "" : ` data-version="${item.version}"`}${item.noControls ? ' data-no-controls=""' : ""} hidden></div>`;
 }
 
-/** The run waits for its agent's usage limit to reset. Resume now and Stop sit beside the heading. */
 function usagePauseSection(item: StatusItem, run: StatusRun, pause: StatusUsagePause): string {
   const at = utcClock(pause.resumeAt);
   return `<section class="usage-pause" aria-labelledby="usage-pause-heading">
@@ -1560,7 +1528,6 @@ function hostDiskFullNotice(item: StatusItem): string {
   return `<section class="closeout-result blocked" aria-labelledby="disk-${esc(item.id)}" data-host-disk-full><span class="result-icon" aria-hidden="true">!</span><div><h3 id="disk-${esc(item.id)}">${esc(item.hostDiskFull)}</h3><p>Paws retries when space is free.</p></div></section>`;
 }
 
-/** Where a queued item stands while every runner slot is busy. */
 function queueNotice(item: StatusItem, generatedAt: string): string {
   if (item.state !== "queued") return "";
   const held = heldLine(item);
@@ -1587,7 +1554,6 @@ function blockerCheck(item: StatusItem, generatedAt: string): string {
   return `<div id="blocker-check" class="row wrap"><span class="muted" data-blocker-checked>${esc(`${checked}; checked every minute while blocked, every 5 minutes while Linear's request budget is low.`)}</span><button class="btn sm" type="button" data-check-blockers="${esc(item.id)}" hidden>Check blockers now</button><span class="muted" role="status" data-blocker-message></span></div>`;
 }
 
-/** The transcript and the run's own links, as one row of buttons above the log. */
 function activityActions(transcriptHref: string | null, links: StatusLink[]): string {
   const transcript =
     transcriptHref === null

@@ -2,10 +2,6 @@ import { bigint, boolean, check, pgTable, primaryKey, text } from "drizzle-orm/p
 import { sql } from "drizzle-orm";
 import { workItem } from "./items";
 
-/**
- * Follow-up work filed from a work item. `source_kind` is where it lives: `item` for a proposed
- * work item in Paws, whose id is `source_ref`, or a source such as `linear`, with its issue id.
- */
 export const itemFiledIssue = pgTable(
   "item_filed_issue",
   {

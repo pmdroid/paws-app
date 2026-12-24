@@ -40,11 +40,6 @@ export function* eligibleRunnerRowsSteps(
   );
 }
 
-/**
- * The scope columns of a work item. An item from Linear takes its workspace and team from its
- * Linear session. An item started in Paws has no Linear session: its workspace comes from its
- * start record, `startedBy` names who started it, and its team is left to the caller.
- */
 export function* itemOwnerScopeRowSteps(q: Q, itemId: string) {
   const { workItem: i, linearSession: s, workspace: w, workStart: ws } = q.t;
   return yield* q.one(

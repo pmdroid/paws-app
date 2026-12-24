@@ -6,14 +6,12 @@ import type { workspaceSession } from "./schema-pg";
 export type WorkspaceRole = "admin" | "member";
 type WorkspaceRecord = {
   id: string;
-  // Null for a workspace whose people sign in with GitHub and that has no Linear organization.
   organizationId: string | null;
   name: string;
 };
 export type WorkspaceMember = {
   workspaceId: string;
   userId: string;
-  // Null for a person who signed in with GitHub after an invite and has no Linear account here.
   linearUserId: string | null;
   name: string;
   email: string;
@@ -27,10 +25,6 @@ export type WorkspaceMember = {
 };
 export const MEMBERSHIP_BACKSTOP_MS = 6 * 60 * 60_000;
 
-/**
- * The one team of a workspace with no Linear organization. Every invited member and every
- * connected repository is in it, so each member works on every connected repository.
- */
 export function standaloneTeamId(workspaceId: string): string {
   return workspaceId;
 }
@@ -66,7 +60,6 @@ export function* workspaceForOrganizationSteps(q: Q, organizationId: string) {
   return yield* findWorkspaceSteps(q, "linearOrganizationId", organizationId);
 }
 
-// The one workspace whose people sign in with GitHub. It has no Linear organization.
 export function* standaloneWorkspaceSteps(q: Q) {
   const { workspace } = q.t;
   const row = yield* q.one(
@@ -281,7 +274,6 @@ export function* applyLinearUserChangeSteps(q: Q, input: LinearUserChange) {
   const workspace = yield* workspaceForOrganizationSteps(q, input.organizationId);
   const member = workspace && (yield* workspaceLinearMemberSteps(q, workspace.id, input.userId));
   if (!member) return false;
-  // A Linear guest has no access to Paws, the same as a deactivated account.
   if (input.active === false || input.guest === true)
     return yield* syncWorkspaceMemberSteps(q, {
       workspaceId: member.workspaceId,
@@ -387,10 +379,7 @@ export async function saveWorkspaceSession(store: Db, session: WorkspaceSession)
   await store.run((q) => saveWorkspaceSessionSteps(q, session));
 }
 
-/**
- * `hold` locks the row until the surrounding transaction ends, so a sign-out waits for a write
- * that was checked against this session.
- */
+/* Why: `hold` locks the row until the surrounding transaction ends, so a sign-out waits for a write that was checked against this session. */
 export function* readWorkspaceSessionSteps(
   q: Q,
   tokenHash: string,
@@ -535,7 +524,6 @@ export function* workspaceInLinearOrganizationSteps(
   return row !== undefined;
 }
 
-/** Linear membership and the administrator's access decision are independent. */
 export function workspaceMemberUsable<
   T extends { active: boolean | number; revokedAt: number | null },
 >(member: T | null | undefined): member is T {

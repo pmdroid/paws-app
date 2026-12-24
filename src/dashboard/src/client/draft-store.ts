@@ -1,13 +1,7 @@
 import { journalCaught } from "../journal";
 import { workspaceScope } from "./workspace-identity";
 
-/**
- * Private, per-tab text drafts kept in sessionStorage. Each entry is scoped by the signed-in
- * workspace and user, the form, the item and target (question, proposal or message box), and a
- * revision or head commit. The session envelope also carries the session, revision and head so a
- * changed target is invalidated instead of shown again. When storage fails the last known entries
- * stay in memory.
- */
+/* Why: Private, per-tab text drafts kept in sessionStorage. Each entry is scoped by the signed-in workspace and user, the form, the item and target (question, proposal or message box), and a revision or head commit. The session envelope also carries the session, revision and head so a changed target is invalidated instead of shown again. When storage fails the last known entries stay in memory. */
 const STORAGE_KEY = "paws.drafts.v1";
 
 export interface DraftTarget {
@@ -44,7 +38,6 @@ const dirty = new Set<string>();
 const tombstones = new Set<string>();
 const clearListeners = new Set<() => void>();
 
-/** Registers a module callback to drop its in-memory draft targets when all drafts are cleared. */
 export function onClearTextDrafts(listener: () => void): void {
   clearListeners.add(listener);
 }
@@ -118,7 +111,7 @@ function draftKey(target: DraftTarget): string {
   ]);
 }
 
-// A draft written before an authoritative identity or target is available is only in memory.
+// Invariant: A draft written before an authoritative identity or target is available is only in memory.
 function mayPersist(target: DraftTarget): boolean {
   const [workspace, user] = identityKey();
   return !!workspace && !!user && (target.form === "new-work" || !!target.itemId);
@@ -196,7 +189,6 @@ function removeKey(key: string): void {
   flush();
 }
 
-/** The stored text for `target`, after checking its session, revision and head still match. */
 export function readTextDraft(target: DraftTarget): string {
   const key = draftKey(target);
   const entry = mayPersist(target) ? readState()[key] : unbound.get(key);
@@ -209,7 +201,6 @@ export function readTextDraft(target: DraftTarget): string {
   return entry.text;
 }
 
-/** Stores private text for `target`, or removes it with null or empty text. */
 export function writeTextDraft(target: DraftTarget, text: string | null): void {
   const key = draftKey(target);
   if (text === null || text === "") {
@@ -233,10 +224,6 @@ export function writeTextDraft(target: DraftTarget, text: string | null): void {
   flush();
 }
 
-/**
- * Removes drafts for one form target in the current workspace and user. With `itemId`, an
- * unbound legacy entry and that item's entries are removed, while another item's stay.
- */
 export function clearTextDrafts(form: string, targetId: string, itemId?: string): void {
   const state = readState();
   const [workspaceId, userId] = identityKey();
@@ -262,7 +249,6 @@ export function clearTextDrafts(form: string, targetId: string, itemId?: string)
   if (changed) flush();
 }
 
-/** Removes drafts of one item whose target is no longer open. */
 export function pruneTextDrafts(
   form: string,
   itemId: string,
@@ -292,7 +278,6 @@ export function pruneTextDrafts(
   if (changed) flush();
 }
 
-/** Clears every private draft in this tab, on logout or revoked access. */
 export function clearAllTextDrafts(): void {
   cache.clear();
   unbound.clear();

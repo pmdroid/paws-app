@@ -328,7 +328,6 @@ test("a candidate ref pushed from a bare mirror bundles that ref alone", async (
   ).toBe("");
 });
 
-/** Move main on the remote with a commit the candidate does not have, then fetch it as the lane does. */
 async function moveMain(f: Awaited<ReturnType<typeof fixture>>) {
   const upstream = path.join(f.root, "upstream");
   await exec("git", ["clone", "--quiet", f.remotes[WIDGETS]!, upstream]);
@@ -367,7 +366,6 @@ test("a detached rebased head is staged when its branches are objects the reposi
   const f = await fixture();
   await f.commit("first");
   await f.push("paws/acme-1");
-  // A second item's checkout of the same repository moves main in the shared publication repository.
   const other = path.join(f.root, "other");
   await exec("git", ["clone", "--quiet", f.remotes[WIDGETS]!, other]);
   await writeFile(path.join(other, "gadget"), "acme-2\n");

@@ -4,7 +4,6 @@ import { type Q, type Db } from "./db";
 export type TaskMergeSettings = {
   order: "queue" | "ci-green";
   mainMoved: "overlap" | "green" | "ci" | "closeout";
-  /** Where each choice came from and the matched rule, as resolved when the task started. */
   resolved: Record<string, unknown>;
 };
 
@@ -28,7 +27,6 @@ export function* keepTaskMergeSettingsSteps(
   );
 }
 
-/** Keep the first resolution: a task merges with the settings it started with. */
 export async function keepTaskMergeSettings(
   store: Db,
   itemId: string,
@@ -84,10 +82,6 @@ export function* listTaskMergeSettingsSteps(q: Q, itemIds: readonly string[]) {
   );
 }
 
-/**
- * A task kept with the retired `github-queue` order merges like `ci-green`: that is how it merged on a
- * branch without a GitHub merge queue, and a branch with one always uses it.
- */
 function storedOrder(order: string): TaskMergeSettings["order"] {
   return order === "ci-green" || order === "github-queue" ? "ci-green" : "queue";
 }

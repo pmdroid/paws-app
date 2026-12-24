@@ -115,8 +115,9 @@ export async function postWebhook(
     : publicAddress;
   if (!address || addresses.length > 32 || !addresses.every(allowed))
     throw new Error("Webhook destination did not resolve exclusively to public addresses.");
-  // Both the connection address and TLS identity are fixed from this lookup.
-  // Fetch cannot re-resolve the hostname or pass the secret to a redirect.
+  /* Security: Both the connection address and TLS identity are fixed from this lookup. Fetch
+   * cannot re-resolve the hostname or pass the secret to a redirect.
+   */
   const pinned = new URL(url);
   pinned.hostname = address.family === 6 ? `[${address.address}]` : address.address;
   const timestamp = String(Math.floor(input.timestamp / 1000));
@@ -150,7 +151,7 @@ export async function postWebhook(
     tls: { serverName: string; checkServerIdentity: typeof checkServerIdentity };
   };
   const response = await (transport.post ?? fetch)(pinned, options);
-  // Never read, store, or echo a receiver-controlled response body.
+  // Security: Never read, store, or echo a receiver-controlled response body.
   void response.body?.cancel().catch(() => undefined);
   if (input.challenge && response.headers.get("paws-webhook-challenge") !== input.challenge)
     throw new Error("Webhook destination did not acknowledge the test challenge.");

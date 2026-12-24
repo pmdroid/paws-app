@@ -14,7 +14,6 @@ export type SignedInAccount = {
   role: string;
   workspace: string;
   csrfToken: string;
-  /** Linear updates and the Linear wording only apply while people sign in with Linear. */
   linear: boolean;
 };
 
@@ -35,7 +34,6 @@ function signedInMarkup(account: SignedInAccount): string {
   )}`;
 }
 
-/** Fills Settings › Your account for the person who signed in. */
 export function initializeAccountSettings(
   root: HTMLElement,
   account: SignedInAccount,

@@ -21,10 +21,6 @@ const finding = {
   evidence: "app.txt reads two.",
 };
 
-/**
- * A review command on the runner: base and head commits in a bundle, and a fake CLI that
- * records its argv, cwd, HEAD and home, then prints the given JSON Lines events.
- */
 async function reviewOnRunner(input: {
   agent: "codex" | "claude";
   events: unknown[];
@@ -246,7 +242,6 @@ test("a Codex review command runs codex exec review of base..head in the run's c
   expect(ran?.argv).not.toContain("--dangerously-bypass-approvals-and-sandbox");
   expect(ran?.cwd).toBe(worktree);
   expect(ran?.head).toBe(head);
-  // The runner's own login, not the host's.
   expect(ran?.home).toBe(accountHome);
   expect(ran?.codexHome).toBe(join(accountHome, ".codex"));
   expect(result.run).toMatchObject({

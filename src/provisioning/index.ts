@@ -81,7 +81,7 @@ export function exeDevTokenReader(home: string): ExeDevTokenReader {
   return () => readExeDevToken(home);
 }
 
-/** Reads the `tailscale-authkey` key each time, so a key saved later is picked up. */
+// Why: Reads the `tailscale-authkey` key each time, so a key saved later is picked up.
 export function tailscaleAuthKeyReader(home: string): () => string | null {
   return () => readTailscaleAuthKey(home);
 }

@@ -86,7 +86,6 @@ export async function getLinearSession(
   return store.run((q) => getLinearSessionSteps(q, sessionId));
 }
 
-/** The Linear team and OAuth client a session was observed under, or null without a session. */
 export function* linearSessionInstallationSteps(q: Q, sessionId: string) {
   const { linearSession: s } = q.t;
   const row = yield* q.one(
@@ -309,7 +308,6 @@ export async function workItemForSession(
   return store.run((q) => workItemForSessionSteps(q, sessionId));
 }
 
-/** The delegator rule shared by item reads and bulk access revocation. Aliases are internal SQL. */
 export function delegatedLinearUserIdSql(item: string, session: string): string {
   return `COALESCE((SELECT u.linear_user_id FROM workspace_user u WHERE u.id=${item}.owner_user_id), ${item}.delegated_by, ${session}.creator_id)`;
 }
@@ -479,8 +477,9 @@ export async function getLinearSessionGeneration(store: Db, sessionId: string): 
   return store.run((q) => getLinearSessionGenerationSteps(q, sessionId));
 }
 
-// SQLite's write transaction serializes these operations. Postgres needs the same
-// session-wide exclusion before any turn, receipt or stopped-generation reads.
+/* Invariant: SQLite's write transaction serializes these operations. Postgres needs the same
+ * session-wide exclusion before any turn, receipt or stopped-generation reads.
+ */
 function* lockLinearSessionSteps(q: Q, sessionId: string): Steps<void> {
   yield* q.exec(
     q.orm
@@ -941,7 +940,6 @@ export function* deleteCancelledLinearTurnSteps(q: Q, turn: LinearTurnKey) {
   );
 }
 
-/** Whether Stop was recorded for a generation of this session newer than `generation`. */
 export function* linearStoppedAfterSteps(q: Q, sessionId: string, generation: number) {
   const { linearStopReceipt } = q.t;
   const row = yield* q.one(
@@ -959,7 +957,6 @@ export function* linearStoppedAfterSteps(q: Q, sessionId: string, generation: nu
   return row !== undefined;
 }
 
-/** The newest live session on this issue while a sub-issue delegated under it has open work. */
 export function* parentIssueSessionSteps(q: Q, issueId: string) {
   const { linearSession } = q.t;
   const w = alias(q.t.workItem, "w");
@@ -991,11 +988,6 @@ export function* parentIssueSessionSteps(q: Q, issueId: string) {
   return row?.sessionId ?? null;
 }
 
-/**
- * The Linear agent session that shows a question asked under a Paws session, or null when the
- * item has no Linear session. A question keyed by something other than the item's Paws session
- * (an old row, or an item that is gone) keeps the key it was asked under.
- */
 export function* linearSessionForQuestionSteps(
   q: Q,
   question: { itemId: string; sessionId: string },
@@ -1011,7 +1003,6 @@ export function* linearSessionForQuestionSteps(
   return item.sessionKey || null;
 }
 
-/** The Paws session of the work bound to a Linear agent session. */
 export function* pawsSessionForLinearSessionSteps(q: Q, linearSessionId: string): Steps<string> {
   const { workItem } = q.t;
   const row = yield* q.one(

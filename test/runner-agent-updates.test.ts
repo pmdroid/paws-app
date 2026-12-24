@@ -96,7 +96,6 @@ async function fixture() {
   });
   const http = createRunnerWorkHttp(work, {});
   const browser = createRunnerHttp(control);
-  // The catalog: Claude 2.1.0 eligible, 2.2.0 still inside its 48 hours, 1.9.0 refused.
   const row = (agent: string, version: string, status: AgentVersionRow["status"], seed: string) =>
     ({
       agent,
@@ -116,7 +115,6 @@ async function fixture() {
     row("claude", "1.9.0", "refused", "D"),
     row("codex", "0.9.0", "eligible", "E"),
   ]);
-  // The native build packages the catalog checked, and the platform package Claude's pins.
   const npm = async (
     name: string,
     versions: Record<string, Record<string, string>>,
@@ -203,7 +201,6 @@ const installed = [
 
 test("a heartbeat with agents is stored and shown on the runner card", async () => {
   const runner = await fixture();
-  // A runner that does not report agents gets no agent targets back.
   expect((await runner.heartbeat({}))?.body).not.toHaveProperty("agents");
   const reply = await runner.heartbeat({ agents: installed });
   expect(reply.status).toBe(200);
@@ -275,7 +272,6 @@ test("Update sends the eligible version with its integrity, and the card follows
   });
   expect(await pending()).toMatchObject({ status: "installing", sessions: null });
 
-  // A running session keeps 2.0.0: the runner waits, and Paws keeps sending the target.
   const waiting = await runner.heartbeat({
     agents: [
       ...installed,
@@ -285,7 +281,6 @@ test("Update sends the eligible version with its integrity, and the card follows
   expect(waiting.body!.agents).toHaveLength(1);
   expect(await pending()).toMatchObject({ status: "waiting", sessions: 2 });
 
-  // Once the sessions end the runner switches; the target is done and no longer sent.
   const done = await runner.heartbeat({
     agents: [
       { agent: "claude", version: "2.1.0", status: "current" },
@@ -354,7 +349,6 @@ test("a version that is not eligible cannot be chosen", async () => {
   expect((await runner.update("claude", "latest")).status).toBe(403);
   expect((await runner.heartbeat({ agents: installed })).body!.agents).toEqual([]);
 
-  // A version that stops being eligible after it was chosen is no longer sent.
   await runner.update("claude", "2.1.0");
   await runner.db.run((q) =>
     q.exec(
@@ -405,14 +399,12 @@ test("Update all runners sends every runner the newest eligible version it lacks
     ).map((target) => `${target.agent}@${target.version}`);
   expect(await versions(runner.runnerId)).toEqual(["claude@2.1.0"]);
   expect(await versions(second)).toEqual(["codex@0.9.0"]);
-  // Asking again does not replace a request already on its way.
   expect((await runner.updateAll()).body).toEqual({ requested: 0 });
 });
 
 test("Update all runners never moves a runner back, and asks again after a failed update", async () => {
   const runner = await fixture();
   const ahead = await runner.pair("silverbox");
-  // silverbox already runs 2.2.0, newer than the newest eligible 2.1.0 (it is inside its 48 hours).
   const aheadAgents = [{ agent: "claude", version: "2.2.0", status: "current" }] as const;
   await runner.heartbeat({ agents: aheadAgents }, ahead);
   await runner.heartbeat({ agents: installed });
@@ -422,7 +414,6 @@ test("Update all runners never moves a runner back, and asks again after a faile
   const [first] = (await runner.heartbeat({ agents: installed })).body!.agents as {
     id: string;
   }[];
-  // While the request is on its way, Update all leaves it alone.
   expect((await runner.updateAll()).body).toEqual({ requested: 0 });
   const failed = [
     ...installed,
@@ -436,7 +427,6 @@ test("Update all runners never moves a runner back, and asks again after a faile
   ];
   await runner.heartbeat({ agents: failed });
   runner.advance(1000);
-  // After it failed, Update all asks again under a new id, which the installer treats as new.
   expect((await runner.updateAll()).body).toEqual({ requested: 1 });
   const [second] = (await runner.heartbeat({ agents: failed })).body!.agents as {
     id: string;

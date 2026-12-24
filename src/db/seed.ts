@@ -31,7 +31,6 @@ function* configureQueuedItemSteps(q: Q, id: string, input: QueuedItemInput) {
   return item;
 }
 
-/** Insert a queued work item. New columns keep their defaults so intake inserts stay valid. */
 export async function insertQueuedItem(
   db: Db,
   input: QueuedItemInput = {},

@@ -3,12 +3,6 @@ import type { Q, Steps, WorkItemRecord } from "../db";
 import { saveFollowUpsSteps } from "../follow-ups";
 import { journal } from "../journal";
 
-/**
- * Work with no Linear issue keeps the parts its merged pull request left for later as follow-up
- * work in Paws: each part becomes a proposed work item linked to the merged item, waiting for a
- * person to start or dismiss it. The item's key saves nothing twice when the merge step runs
- * again, and nothing starts by itself.
- */
 export function keepLeftForLaterSteps(now: () => number) {
   return function* (q: Q, item: WorkItemRecord, drafts: SubIssueDraft[]): Steps<void> {
     const saved = yield* saveFollowUpsSteps(q, {

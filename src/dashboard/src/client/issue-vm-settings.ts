@@ -159,7 +159,6 @@ function since(ms: number) {
   return minutes < 2880 ? `${Math.floor(minutes / 60)}h` : `${Math.floor(minutes / 1440)}d`;
 }
 
-/** The size Paws makes when a repository asks for none: the one the provider's price is for. */
 function usualSize({ catalog, prices }: Spend, provider: string) {
   return catalog?.sizes[provider]?.find((size) => size.hourlyUsd === prices?.[provider]);
 }
@@ -231,7 +230,6 @@ export function createIssueVmSettings() {
   let error: string | null = null;
   let saved: string | null = null;
   let recipient = "";
-  /** What each saved field shows while it differs from what Paws has, by element id. */
   let draft = new Map<string, string>();
 
   const admin = () => settingsAreEditable();
@@ -610,7 +608,6 @@ export function createIssueVmSettings() {
   };
 
   const editable = () => limits !== null || spend !== null || hosts.size > 0;
-  /** Every field the save bar covers, with what Paws has for it. */
   const fields = () =>
     [...(root?.querySelectorAll<HTMLInputElement | HTMLSelectElement>("[data-saved]") ?? [])]
       .map((field) => [field, field.dataset.saved!] as const)
@@ -639,7 +636,6 @@ export function createIssueVmSettings() {
       renderMarkup(root, `<div>${intro}${memberSizesSection()}</div>`);
       return;
     }
-    // Grants and new hosts apply at once, so their fields belong to forms outside the saved one.
     renderMarkup(
       root,
       `<form id="issue-vm-settings-form">${intro}${grantsSection()}${hostsSection()}${providersSection()}</form><form id="${GRANT_FORM}" data-grant novalidate></form><form id="${HOST_FORM}" data-add-host></form>`,
@@ -746,7 +742,6 @@ export function createIssueVmSettings() {
       root.querySelector("#vm-sizes")?.scrollIntoView();
   };
 
-  /** Runs one action that applies at once and tells the result beside it. */
   const run = async (key: string, done: string, work: () => Promise<unknown>) => {
     busy = "Working…";
     delete notes[key];
@@ -892,7 +887,7 @@ export function createIssueVmSettings() {
     for (const [index, key] of ["vmVcpus", "vmMemoryGb", "vmDiskGb"].entries())
       root!.querySelector<HTMLInputElement>(`#${hostField(id, key)}`)!.value = size[index]!;
   };
-  /** Keeps a host's size list in step with its number fields without a repaint while typing. */
+  /* Invariant: Keeps a host's size list in step with its number fields without a repaint while typing. */
   const input = (event: Event) => {
     const id = /^vm-host-(.+)-vm(?:Vcpus|MemoryGb|DiskGb)$/.exec((event.target as Element).id)?.[1];
     if (!id) return;

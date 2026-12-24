@@ -1,6 +1,3 @@
-// The issue page's Review findings card: File an issue on a pre-existing finding, Linear's
-// error beside the button, then the "PAS-123 filed" link, against the real status handler.
-// Usage: bun run build:dashboard && bun --no-env-file scripts/verify-finding-issues-ui.ts <screenshot dir>
 import { chromium, expect } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -143,10 +140,9 @@ try {
       const card = page.locator("section.review-findings");
       await expect(card.getByRole("heading", { name: "Review findings" })).toBeVisible();
       const buttons = card.getByRole("button", { name: "File an issue" });
-      // One per pre-existing finding, from both reviews; none on the blocking finding.
       await expect(buttons).toHaveCount(2);
       const shot = async (name: string) => {
-        // Away from the button, so the shot shows its resting state, not its hover.
+        // Why: Away from the button, so the shot shows its resting state, not its hover.
         await page.mouse.move(0, 0);
         await expect
           .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
@@ -162,7 +158,6 @@ try {
       await expect(card.getByRole("link", { name: "PAS-123 filed" })).toBeVisible();
       await expect(buttons).toHaveCount(1);
       await shot("after");
-      // A reload reads the filed issue from the issue page's data.
       await page.reload();
       await expect(card.getByRole("link", { name: "PAS-123 filed" })).toBeVisible();
       await page.close();

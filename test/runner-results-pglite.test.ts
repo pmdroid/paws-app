@@ -327,8 +327,6 @@ describePglite((connect) => {
     const results = createRunnerResults({ store: db, work, now: () => 3 });
     expect(await results.deliverFollowUp(item.id, row.body, row.requestKey)).toBe(true);
     expect(await getSessionMessageByKey(db, row.requestKey)).toMatchObject({ state: "delivered" });
-    // Simulate a process disappearing immediately after the runner accepted the row.
-    // Even if there is no current runner left, replay acknowledges the completed handoff.
     await seed(db, (q) =>
       q.orm.update(q.t.workItem).set({ currentRunId: null }).where(eq(q.t.workItem.id, item.id)),
     );

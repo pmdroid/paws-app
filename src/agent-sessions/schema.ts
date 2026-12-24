@@ -3,7 +3,6 @@ import { z } from "zod";
 import { RUN_FILE_CHUNK_BYTES } from "../run-files";
 
 export const AGENT_SESSION_CHUNK_BYTES = RUN_FILE_CHUNK_BYTES;
-/** The largest sealed (gzipped) snapshot Paws accepts: 1 GiB. */
 export const AGENT_SESSION_MAX_BYTES = 1_073_741_824;
 
 const generation = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
@@ -17,7 +16,6 @@ export const AgentSessionChunkSchema = z.strictObject({
 });
 export const RestorableAgentSchema = z.enum(sessionAgents);
 
-// Older runners can still finish an upload for the retired Grok integration.
 export const AgentSessionFinishSchema = z.strictObject({
   generation,
   sizeBytes: z.number().int().nonnegative().max(AGENT_SESSION_MAX_BYTES),
@@ -33,7 +31,6 @@ export const AgentSessionFinishSchema = z.strictObject({
   commitSha: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/),
   turn: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
 });
-/** `generation` is the reader's current grant; `snapshotGeneration` is the snapshot to read. */
 export const AgentSessionReadSchema = z.strictObject({
   generation,
   snapshotGeneration: generation,

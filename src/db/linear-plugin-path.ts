@@ -3,11 +3,9 @@ import { ulid } from "../core";
 import type { Q, Steps } from "./db";
 import { readSettingSteps, updateSettingSteps } from "./settings";
 
-/** Which path takes a workspace's Linear deliveries. */
 export const LINEAR_PLUGIN_PATH_MODES = ["builtin", "watch", "plugin"] as const;
 export type LinearPluginPathMode = (typeof LINEAR_PLUGIN_PATH_MODES)[number];
 
-/** The path that acted on one delivery. Watch mode acts on the old path. */
 export type LinearDeliveryPath = "builtin" | "plugin";
 
 export type LinearPluginPathSetting = {
@@ -20,19 +18,17 @@ export function isLinearPluginPathMode(value: unknown): value is LinearPluginPat
   return (LINEAR_PLUGIN_PATH_MODES as readonly unknown[]).includes(value);
 }
 
-/** The setting that holds the path every workspace without its own choice uses. */
+/* Invariant: The setting that holds the path every workspace without its own choice uses. */
 export const LINEAR_PATH_DEFAULT_SETTING = "linear.path.default";
 
-/** How long the old path stays a way back after the default moves to the plugin: decision 10. */
 export const LINEAR_PATH_ROLLBACK_MS = 14 * 24 * 60 * 60_000;
 
-/** Every workspace's path unless it chose its own. With no setting, the old path. */
+/* Invariant: Every workspace's path unless it chose its own. With no setting, the old path. */
 export function* linearPathDefaultSteps(q: Q): Steps<LinearPluginPathSetting> {
   const stored = yield* readSettingSteps(q, LINEAR_PATH_DEFAULT_SETTING);
   return parseDefault(stored);
 }
 
-/** Set every workspace's default path. A workspace with its own choice keeps it. */
 export function* setLinearPathDefaultSteps(
   q: Q,
   input: { mode: LinearPluginPathMode; changedBy: string | null; now: number },
@@ -59,12 +55,10 @@ function parseDefault(stored: string | null): LinearPluginPathSetting {
       changedAt: typeof record["changedAt"] === "number" ? record["changedAt"] : null,
     };
   } catch {
-    // A setting this code can't read keeps the old path.
     return none;
   }
 }
 
-/** The workspaces that have a Linear organization, so their Linear state can be copied. */
 export function* linearWorkspaceIdsSteps(q: Q): Steps<string[]> {
   const { workspace } = q.t;
   const rows = yield* q.all(
@@ -77,7 +71,6 @@ export function* linearWorkspaceIdsSteps(q: Q): Steps<string[]> {
   return rows.map((row) => row.id);
 }
 
-/** Drop a workspace's own choice, so it follows the default again. */
 export function* clearLinearPluginPathSteps(q: Q, workspaceId: string): Steps<void> {
   const { linearPluginPath } = q.t;
   yield* q.exec(
@@ -86,14 +79,12 @@ export function* clearLinearPluginPathSteps(q: Q, workspaceId: string): Steps<vo
 }
 
 export type EffectiveLinearPluginPath = {
-  /** The path the workspace's deliveries take. */
   mode: LinearPluginPathMode;
-  /** The workspace's own choice, or null when it follows the default. */
   override: LinearPluginPathSetting | null;
   default: LinearPluginPathSetting;
 };
 
-/** The workspace's path: its own choice when it made one, otherwise the default. */
+/* Why: The workspace's path: its own choice when it made one, otherwise the default. */
 export function* effectiveLinearPluginPathSteps(
   q: Q,
   workspaceId: string,
@@ -104,7 +95,6 @@ export function* effectiveLinearPluginPathSteps(
   return { mode: override?.mode ?? fallback.mode, override, default: fallback };
 }
 
-/** The workspace's own switch. With no row, the workspace follows the default. */
 export function* linearPluginPathSteps(q: Q, workspaceId: string): Steps<LinearPluginPathSetting> {
   const { linearPluginPath } = q.t;
   const row = yield* q.one(
@@ -129,11 +119,7 @@ export function* setLinearPluginPathSteps(
   );
 }
 
-/**
- * Claims the delivery's repeat key for a path, and returns the path that has it. A key that is
- * already claimed keeps its path. So does a delivery for a session whose start one path took, so
- * the switch moves only sessions that start after it flips.
- */
+/* Why: Claims the delivery's repeat key for a path, and returns the path that has it. A key that is already claimed keeps its path. So does a delivery for a session whose start one path took, so the switch moves only sessions that start after it flips. */
 export function* claimLinearDeliverySteps(
   q: Q,
   input: {
@@ -177,7 +163,6 @@ export function* claimLinearDeliverySteps(
       .returning({ path: linearDeliveryRoute.path }),
   );
   if (inserted) return asPath(inserted.path);
-  // Another process claimed it between the read and the insert.
   const raced = yield* q.one(
     q.orm
       .select({ path: linearDeliveryRoute.path })
@@ -202,7 +187,6 @@ export type LinearWatchRecordInput = {
   differences: readonly string[];
 };
 
-/** Keeps the first comparison for a delivery; a redelivery adds nothing. */
 export function* recordLinearWatchSteps(q: Q, input: LinearWatchRecordInput): Steps<void> {
   const { linearWatchRecord } = q.t;
   yield* q.exec(
@@ -233,14 +217,12 @@ export type LinearWatchDifference = {
 export type LinearWatchSummary = {
   compared: number;
   matched: number;
-  /** How many records name each kind of difference. Text differences alone still match. */
   kinds: Record<string, number>;
-  /** The newest differences first, at most `limit`. */
+  /* Invariant: The newest differences first, at most `limit`. */
   differences: LinearWatchDifference[];
   firstAt: number | null;
 };
 
-/** What watch mode recorded for the workspace since `sinceMs`. */
 export function* linearWatchSummarySteps(
   q: Q,
   input: { workspaceId: string | null; sinceMs: number; limit?: number },
@@ -286,7 +268,6 @@ export function* linearWatchSummarySteps(
   };
 }
 
-/** A difference between sends starts with its kind; the others are about reading a delivery. */
 function differenceKind(difference: string): string {
   return /^([a-z ]+): /.exec(difference)?.[1] ?? "delivery";
 }

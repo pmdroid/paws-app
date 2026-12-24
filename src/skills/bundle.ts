@@ -7,7 +7,6 @@ import { withTarModes } from "../runner-protocol";
 
 export type SkillFile = Uint8Array & { executable?: true };
 
-/** Skill files keyed by their path inside the skill folder, `/`-separated. */
 export type SkillFiles = Map<string, SkillFile>;
 
 export function skillFile(bytes: Uint8Array, mode: number): SkillFile {
@@ -18,14 +17,12 @@ export type SkillBundle = { path: string; sha256: string; sizeBytes: number };
 type BundleId = { name: string; version: string };
 type Durable = { objects: RunFileObjects; workspaceId: string };
 
-/** Bundles over this are refused, and so are sources whose files add up to more. */
 export const SKILL_BUNDLE_LIMIT = 50 * 1024 * 1024;
 
 export const SKILL_FILE_LIMIT = 1000;
 
 export const SKILL_BUNDLE_FILE = "skill.tar.gz";
 
-/** A refused source or request. The message is safe to show the person who added the skill. */
 export class SkillError extends Error {
   constructor(
     message: string,
@@ -41,7 +38,6 @@ export function validSkillName(name: string): boolean {
   return NAME.test(name) && !name.includes("..");
 }
 
-/** A relative path that stays inside the skill folder, or null. */
 export function skillPath(path: string): string | null {
   const parts = path.replaceAll("\\", "/").split("/");
   if (parts[0] === "" && parts.length > 1) return null;
@@ -50,7 +46,6 @@ export function skillPath(path: string): string | null {
   return kept.join("/");
 }
 
-/** Keep the files under `subfolder`, re-rooted there. Paths that escape are dropped. */
 export function skillSubfolder(files: SkillFiles, subfolder: string | undefined): SkillFiles {
   const prefix = subfolder === undefined ? "" : skillPath(subfolder);
   if (prefix === null) throw new SkillError("The subfolder must be a relative path.");
@@ -64,7 +59,6 @@ export function skillSubfolder(files: SkillFiles, subfolder: string | undefined)
   return kept;
 }
 
-/** Read a checked-out folder, skipping `.git` and anything that is not a regular file. */
 export function readSkillFolder(
   root: string,
   limit = SKILL_BUNDLE_LIMIT,
@@ -93,7 +87,6 @@ export function readSkillFolder(
   return files;
 }
 
-/** The `name:` in SKILL.md front matter, when it is a usable skill name. */
 export function skillManifestName(files: SkillFiles): string | null {
   const name = frontMatter(files)
     .map((line) => /^name:\s*["']?([^"'#]+?)["']?\s*$/.exec(line)?.[1])
@@ -123,7 +116,6 @@ function frontMatter(files: SkillFiles): string[] {
   return /^---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1]?.split(/\r?\n/) ?? [];
 }
 
-/** A content checksum that does not depend on file order or tar metadata. Uploads pin to it. */
 export function skillContentHash(files: SkillFiles): string {
   const hash = createHash("sha256");
   for (const path of [...files.keys()].sort()) {
@@ -134,10 +126,6 @@ export function skillContentHash(files: SkillFiles): string {
   return hash.digest("hex");
 }
 
-/**
- * Check the files and write `<root>/<name>/<version>/skill.tar.gz`. A skill needs `SKILL.md`
- * at its top level, and neither its files nor the bundle may exceed `limit`.
- */
 export async function writeSkillBundle(
   files: SkillFiles,
   options: BundleId & { root: string; limit?: number; durable?: Durable },

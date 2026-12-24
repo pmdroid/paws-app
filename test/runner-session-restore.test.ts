@@ -37,7 +37,6 @@ const RUN = "01J0000000000000000000RUN2";
 
 type Entry = { path: string; data: string };
 
-/** A bundle in the shape `writeClaudeSessionBundle` writes. */
 function bundleOf(entries: Entry[]): Buffer {
   return gzipSync(
     entries
@@ -77,7 +76,6 @@ async function fixture(
   const repositoryBundle = join(root, "source.bundle");
   await git(["-C", source, "bundle", "create", repositoryBundle, "--all"]);
   chmodSync(repositoryBundle, 0o600);
-  // The run checks out at the same path on every runner, so the project folder matches.
   const checkout = join(workRoot, RUN);
   const projectName = checkout.replace(/[^a-zA-Z0-9]/g, "-");
   const base = `.claude/projects/${projectName}`;
@@ -126,7 +124,6 @@ async function fixture(
   }
   async function execute(options: {
     bundle: Buffer;
-    /** The bytes on disk, when they differ from what the command names. */
     stored?: Buffer | null;
     restore?: boolean;
     script?: Partial<FakeScript>;
@@ -192,7 +189,6 @@ async function fixture(
       restores: events.filter((event) => event.type === "session_restore"),
     };
   }
-  /** Files under the agent's Claude projects folder, relative to the home. */
   function restoredFiles(): string[] {
     const found: string[] = [];
     const walk = (directory: string, relative: string) => {
@@ -446,7 +442,6 @@ for (const signIn of ["subscription", "api_key", "google-ai-plan"]) {
     async () => {
       const source = await openCodeHome();
       const secret = "fake-" + signIn + "-secret";
-      // At export time the fake account has an API key file or an OAuth login in its database.
       if (signIn === "api_key") {
         mkdirSync(join(source.home, ".paws"), { recursive: true });
         writeFileSync(

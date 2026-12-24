@@ -10,12 +10,10 @@ export function renderWorkBrief(brief: WorkBrief | null): string {
   ].join("\n\n");
 }
 
-/** The acceptance-criteria block, or nothing when the issue has none. */
 export function acceptanceCriteriaSection(value: string | null): string {
   return value === null ? "" : `Acceptance criteria:\n${value}`;
 }
 
-/** The parent issue, rendered the way the brief has always shown it. Empty when there is none. */
 export function renderParentBrief(epic: IssueBrief | null): string {
   return epic === null ? "" : renderIssue("Delegation context", epic);
 }

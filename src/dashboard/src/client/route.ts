@@ -103,10 +103,6 @@ export type RouteResource =
   | "evidence"
   | null;
 
-/**
- * The resource the page loads and polls. Runners, Findings and Settings load their own APIs, and
- * an alias resolves once through `/api/aliases`.
- */
 export function routeResource(route: Route): RouteResource {
   if (route.view === "overview") return "overview";
   if (route.view === "issues") return route.id === null ? "issues" : "issue";

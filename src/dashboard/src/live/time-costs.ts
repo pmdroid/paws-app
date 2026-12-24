@@ -22,10 +22,8 @@ import type {
 const DAY_MS = 86_400_000;
 const HOUR_MS = 3_600_000;
 const MICRO = 1_000_000;
-/** The newest state intervals each item lists. Per-state totals read every one. */
 export const TIME_COST_INTERVAL_LIMIT = 200;
 
-/** One work item in scope, already authorized for the reader. */
 export interface TimeCostSubject {
   workItemId: string;
   role: StatusTimeCostItem["role"];
@@ -33,7 +31,6 @@ export interface TimeCostSubject {
   title: string;
   state: WorkItemState;
   createdAt: number;
-  /** Its `work_item_event` rows, oldest first. */
   events: readonly Pick<
     WorkItemEventRow,
     "at" | "fromState" | "toState" | "event" | "kind" | "reason"
@@ -44,11 +41,9 @@ export interface TimeCostRecords {
   agent: readonly ItemAgentUsageRow[];
   vms: readonly ItemIssueVmRuntime[];
   ledger: readonly ItemInfraCostRow[];
-  /** Days the infra cost ledger has written. */
   ledgerDays: readonly string[];
 }
 
-/** The hourly USD rate of one awake interval, null when Paws can't price it. */
 export type VmRate = (
   vm: ItemIssueVmRuntime,
   interval: ItemIssueVmRuntime["awake"][number],
@@ -72,7 +67,6 @@ type Piece = Span & { vmId: string; itemId: string; rate: number | null; host: b
 const day = (at: number) => new Date(at).toISOString().slice(0, 10);
 const iso = (at: number) => new Date(at).toISOString();
 
-/** Splits an item's life into stays in each state; a state entered twice gets two. */
 function segmentsOf(subject: TimeCostSubject, now: number): { segments: Segment[]; end: number } {
   const segments: Segment[] = [];
   const entries = new Map<WorkItemState, number>();
@@ -131,7 +125,6 @@ function overlap(spans: readonly Span[], from: number, to: number): number {
   return ms;
 }
 
-/** Each awake interval, cut at UTC midnights so ledger days can replace estimates. */
 function piecesOf(vm: ItemIssueVmRuntime, now: number, rate: VmRate): Piece[] {
   const pieces: Piece[] = [];
   const live = vm.state === "awake" || vm.state === "deleting";
@@ -186,7 +179,6 @@ function statusOf(records: number, unknown: number, estimated: boolean): AmountS
   return estimated ? "estimated" : "reported";
 }
 
-/** Distinct turns, each counted at its first usage record. */
 function firstTurns(rows: readonly ItemAgentUsageRow[]): ItemAgentUsageRow[] {
   const seen = new Set<string>();
   return rows.filter((row) => row.turn && !seen.has(row.commandId) && seen.add(row.commandId));
@@ -322,7 +314,6 @@ function totalsFor(
   return { elapsed, agent, vm, runner, combined: combine(agent, vm) };
 }
 
-/** The segment a moment falls in: the last one started by then, else the first. */
 function segmentAt(segments: readonly Segment[], at: number): number {
   let found = 0;
   segments.forEach((segment, index) => {
@@ -331,7 +322,7 @@ function segmentAt(segments: readonly Segment[], at: number): number {
   return found;
 }
 
-/** A segment's reach for attribution: the first takes time before it, the last time after. */
+/* Invariant: A segment's reach for attribution: the first takes time before it, the last time after. */
 function reach(segments: readonly Segment[], index: number): Span {
   return {
     start: index === 0 ? Number.NEGATIVE_INFINITY : segments[index]!.start,
@@ -414,11 +405,7 @@ function stateCosts(
   };
 }
 
-/**
- * The issue page's time and cost model for authorized work items. The first `issue` subject is
- * the issue shown; `earlier` ones are its earlier sessions; `sibling` ones were delegated with
- * it. Records are deduplicated by their own ids, so a record reached twice counts once.
- */
+/* Why: The issue page's time and cost model for authorized work items. The first `issue` subject is the issue shown; `earlier` ones are its earlier sessions; `sibling` ones were delegated with it. Records are deduplicated by their own ids, so a record reached twice counts once. */
 export function timeCostFor(
   subjects: readonly TimeCostSubject[],
   input: TimeCostRecords,

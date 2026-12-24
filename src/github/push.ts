@@ -5,7 +5,6 @@ import { BranchMovedError, GitCommandError, type GitExec } from "./types";
 
 type PushInput = {
   worktree: string;
-  /** The ref that names the pushed commit in `worktree`; `HEAD` when unset. */
   ref?: string;
   url: string;
   branch: string;
@@ -60,18 +59,13 @@ async function currentRemote(input: PushInput): Promise<string | null | undefine
   }
 }
 
-/** The token a push used, as a denial names it. Never the token itself. */
+// Security: The token a push used, as a denial names it. Never the token itself.
 export type PushTokenLabel = {
   owner: string;
   repo: string;
-  /** Empty when an injected provider supplied the token. */
   installationId?: string;
 };
 
-/**
- * Explain a push GitHub refused with HTTP 403 or a workflow refusal: which token pushed and the
- * permission it lacked. Null when the push failed for another reason.
- */
 export function pushDenial(stderr: string, token: PushTokenLabel): string | null {
   const scope = `${token.owner}/${token.repo}`;
   const installation = token.installationId ? ` (installation ${token.installationId})` : "";

@@ -268,7 +268,6 @@ test("twelve items ready at once on ten slots start ten and leave two queued", a
     for (const [index, id] of ids.entries()) await insertQueuedItem(db, { id, now: index + 1 });
     const admitted = await workspaceDispatch(db, { now: NOW });
     expect(admitted).toEqual(ids.slice(0, 10));
-    // A second pass before anything is placed finds no slot either.
     expect(await workspaceDispatch(db, { now: NOW + 1 })).toEqual([]);
     const states = await listWorkItems(db);
     expect(states.every(({ state }) => state === "queued")).toBe(true);

@@ -1,6 +1,5 @@
 import { journal } from "./db";
 
-/** Cleanup groups keep the total async wait below systemd's stop deadline. */
 const STOP_WAIT_MS = 5_000;
 
 type StopStage = { name: string; stop: () => unknown; waitMs?: number };
@@ -16,7 +15,6 @@ export class PawsStopError extends Error {
   }
 }
 
-/** Attempt every cleanup, including the durable state flush, even after a failure. */
 export async function stopPawsComponents(input: {
   groups: readonly (readonly StopStage[])[];
   flush: () => unknown;
@@ -57,7 +55,6 @@ export async function stopPawsComponents(input: {
   if (failures.length > 0) throw new PawsStopError(failures, stateFlushed);
 }
 
-/** Shared by signal shutdown and startup failure so stop rejections reach the journal. */
 export async function shutdownPaws(
   paws: { stop: () => Promise<void> },
   requestedCode = 0,
@@ -76,8 +73,7 @@ export async function shutdownPaws(
   exit(code);
 }
 
-/**
- * The error with its stack frames. Bun does not always put `Name: message` at the top of
+/* Why: The error with its stack frames. Bun does not always put `Name: message` at the top of
  * `stack`, so the cause leads the line whatever the stack holds.
  */
 function errorDetail(error: unknown): string {

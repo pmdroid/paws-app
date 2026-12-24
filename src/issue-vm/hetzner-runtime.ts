@@ -134,7 +134,6 @@ export function createHetznerIssueVmRuntime(
       },
       async remove(vmId, name, call) {
         const allocation = await store.transaction((q) => hetznerAllocationForUpdateSteps(q, vmId));
-        // No reserve means the provider couldn't have received a create request.
         if (allocation === null || allocation.endedAt !== null) return;
         if (allocation.installationId !== config.installationId)
           throw new Error(

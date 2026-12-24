@@ -19,7 +19,7 @@ test("task classification accepts supported modes and explicit clarification", (
   expect(classification({ mode: "code" })).toEqual({ mode: "code" });
   expect(classification({ mode: "answer" })).toEqual({ mode: "answer" });
   expect(classification({ mode: "artifact" })).toEqual({ mode: "artifact" });
-  // A plan always reads the repository it splits the work for.
+  // Invariant: A plan always reads the repository it splits the work for.
   expect(classification({ mode: "plan" })).toEqual({ mode: "plan", repository: true });
   expect(classification({ mode: "plan", repository: false })).toEqual({
     mode: "plan",

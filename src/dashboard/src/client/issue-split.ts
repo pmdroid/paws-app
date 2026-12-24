@@ -8,12 +8,10 @@ import {
   rememberQuestionTarget,
 } from "./question-answer";
 
-/** The issue page's anchor for the split card. */
 export const SPLIT_ANCHOR = "issue-split";
 
 const KEEP_OPTION = "Keep as one issue";
 
-/** The draft each split card shows, by split id. Previewing a draft changes nothing stored. */
 const selected = new Map<string, number>();
 
 export function selectSplitDraft(splitId: string, index: number): void {
@@ -27,13 +25,9 @@ export function selectedSplitDraft(split: StatusSplit): number {
 
 export interface SplitCardInput {
   split: StatusSplit;
-  /** The issue's identifier, such as ENG-12. */
   identifier: string;
-  /** The open split question, when the item still waits for it. */
   question?: StatusQuestion;
-  /** Whether the issue has a Linear source that can file sub-issues. */
   linear: boolean;
-  /** Whether this is native work in Paws that can keep its split children in Paws. */
   native?: boolean;
 }
 
@@ -65,11 +59,9 @@ const ORDINALS = [
   "tenth",
 ];
 
-/** "two sub-issues": the count in words up to ten, as the mock writes it. */
 const counted = (count: number, word: string) =>
   `${NUMBER_WORDS[count] ?? count} ${word}${count === 1 ? "" : "s"}`;
 
-/** "01": a draft's position as the list shows it. */
 const code = (position: number) => String(position + 1).padStart(2, "0");
 
 const ordinal = (position: number) => ORDINALS[position] ?? `issue ${position + 1}`;
@@ -77,23 +69,16 @@ const ordinal = (position: number) => ORDINALS[position] ?? `issue ${position + 
 const joinAnd = (parts: readonly string[]) =>
   parts.length < 2 ? parts.join("") : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`;
 
-/** Feedback panels opened with Suggest edits or closed with Cancel, by question id. */
 const feedbackOpen = new Map<string, boolean>();
 
 export function openSplitFeedback(questionId: string, open: boolean): void {
   feedbackOpen.set(questionId, open);
 }
 
-/** Whether the feedback panel shows: as the person last left it, else when a draft is kept. */
 function feedbackShown(questionId: string): boolean {
   return feedbackOpen.get(questionId) ?? questionAnswerDraft(questionId).trim() !== "";
 }
 
-/**
- * The split card on the parent issue: the proposal's drafts with one selected in full, what
- * happened to the decision, the filed children, and the decision form while the split
- * question is open. Answers go through the existing question answer path.
- */
 export function splitCard(input: SplitCardInput): string {
   const { split, identifier } = input;
   if (splitFamily(split))
@@ -154,7 +139,6 @@ function lede(input: SplitCardInput): string {
   }
 }
 
-/** How the drafts run relative to each other, from their stored order. */
 function orderLine(split: StatusSplit): string {
   const count = split.drafts.length;
   if (count < 2) return "";
@@ -170,14 +154,12 @@ function orderLine(split: StatusSplit): string {
     : " Some changes touch the same files, so they wait for the ones before them to merge.";
 }
 
-/** Whether a later draft waits for the draft at `position`. */
 const runsFirst = (split: StatusSplit, position: number) =>
   split.drafts.some((draft) => draft.waitsFor.includes(position));
 
 const waitsOf = (split: StatusSplit, draft: StatusSplitDraft) =>
   draft.waitsFor.filter((position) => split.drafts[position] !== undefined);
 
-/** The short state a filed sub-issue shows in the list. */
 const CHILD_STATES: Partial<Record<string, string>> = {
   merged: "Merged",
   completed: "Merged",
@@ -212,7 +194,6 @@ function draftList(split: StatusSplit): string {
     .join("")}</div>`;
 }
 
-/** "Draft 1 of 2", the order and the size budget, joined by ideographic spaces as in the mock. */
 function draftHeader(split: StatusSplit, draft: StatusSplitDraft, index: number): string {
   const count = split.drafts.length;
   const child = split.children.find((entry) => entry.position === index);
@@ -250,7 +231,6 @@ function draftDetail(split: StatusSplit, index: number): string {
   return `<div id="${SPLIT_ANCHOR}-draft" class="issue-split-draft" aria-live="polite" aria-label="Sub-issue ${index + 1}"><small>${esc(draftHeader(split, draft, index))}</small><h3>${esc(draft.title)}</h3>${para(draft.problem)}${para(draft.evidence)}${steps("Proposed change", draft.change)}${text("Hard cases", draft.hardCases)}${list("Acceptance criteria", draft.acceptance)}${text("Out of scope", draft.leaveAlone)}${text("Other notes", draft.other)}</div>`;
 }
 
-/** "Approving creates both sub-issues in Linear and assigns them to agents. ENG-1 waits for both to merge." */
 function approveLine(count: number, identifier: string, linear: boolean): string {
   const where = linear ? " in Linear" : "";
   if (count === 1)
@@ -300,10 +280,7 @@ function decisionForm(input: SplitCardInput): string {
   return `<form class="question-answer issue-split-decision" data-question-answer="${esc(id)}" data-split-feedback=""><p>${esc(explain)}</p><div class="row wrap issue-split-choices"${open ? " hidden" : ""}>${buttons}</div><div class="issue-split-feedback"${open ? "" : " hidden"}><textarea name="answer" rows="2" maxlength="10000" aria-label="Proposal feedback" placeholder="What should the agent change in these drafts?"${disabled}>${esc(draft)}</textarea><div class="row wrap"><button class="btn" type="submit" data-split-send=""${sendDisabled}>Send feedback</button><button class="btn" type="button" data-action="split-feedback" data-question-id="${esc(id)}" data-open="false"${disabled}>Cancel</button>${draft ? `<button class="btn" type="button" data-discard-question-answer="${esc(id)}">Discard draft</button>` : ""}</div></div><p class="muted" role="status">${esc(questionAnswerMessage(id))}</p></form>`;
 }
 
-/**
- * Feedback text the split workflow would read as a decision instead of a note: the approve and
- * keep options and their short words. The buttons send those; the feedback field does not.
- */
+/* Why: Feedback text the split workflow would read as a decision instead of a note: the approve and keep options and their short words. The buttons send those; the feedback field does not. */
 export function splitDecisionWord(answer: string): boolean {
   return /^(split|approve|reject|keep as one issue|split into \d+ sub-issues?)$/i.test(
     answer.trim().replace(/[.!]$/, ""),

@@ -177,10 +177,9 @@ export function* beginMergeCallSteps(q: Q, itemId: string, head: string, now: nu
   );
 }
 
-/**
- * Marks the GitHub merge call for the item's head as in flight, just before the lane makes it.
- * A marker left when Paws stops means the call may have reached GitHub, so the next start asks
- * GitHub before the item merges or re-verifies.
+/* Why: Marks the GitHub merge call for the item's head as in flight, just before the lane makes
+ * it. A marker left when Paws stops means the call may have reached GitHub, so the next start
+ * asks GitHub before the item merges or re-verifies.
  */
 export async function beginMergeCall(
   store: Db,
@@ -195,7 +194,6 @@ export function* endMergeCallSteps(q: Q, itemId: string) {
   yield* q.exec(q.orm.delete(q.t.mergeCall).where(eq(q.t.mergeCall.itemId, itemId)));
 }
 
-/** The merge call returned, or its outcome was read from GitHub after a restart. */
 export async function endMergeCall(store: Db, itemId: string): Promise<void> {
   await store.run((q) => endMergeCallSteps(q, itemId));
 }

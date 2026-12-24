@@ -69,7 +69,6 @@ const jira = {
   },
 };
 
-/** `null` is an answer the page can't read, so GitHub shows as unavailable. */
 const api = {
   ...statusApi(),
   "/api/settings/doctor": { checks: [...PASSING, WEBHOOK_MISSING] },

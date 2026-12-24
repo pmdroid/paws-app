@@ -92,7 +92,7 @@ function request(key: string, userId = "ada"): SaveWorkInput {
   };
 }
 
-/** Save a proposed item as `add_work` would: the start command's save, then its MCP origin. */
+/* Why: Save a proposed item as `add_work` would: the start command's save, then its MCP origin. */
 async function addThroughMcp(db: Db, key: string, grantId: string, userId = "ada") {
   const saved = await saveWork(db, request(key, userId));
   if (!saved.ok) throw new Error(saved.refusal.message);

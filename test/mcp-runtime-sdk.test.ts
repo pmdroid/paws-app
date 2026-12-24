@@ -38,7 +38,6 @@ let server: ReturnType<typeof Bun.serve>;
 let url: URL;
 
 beforeAll(() => {
-  // Stands in for PAS-1029's HTTP layer: it authenticates first and passes the scope through.
   server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,

@@ -1,14 +1,7 @@
 import { eq, sql } from "drizzle-orm";
 import { type Q, type Steps } from "./db";
 
-/**
- * Copy what Paws stores about a workspace's Linear connection into the storage the Linear source
- * plugin owns, and return the install it went to. Migration 0175 runs this once for every
- * workspace; the switch to the plugin runs it again just before, so the copy is current. A second
- * run never moves a cursor or a budget window back and keeps mappings and links the plugin made.
- * It returns null, and copies nothing, for a workspace without a Linear organization or whose
- * Linear install is disconnected, connecting or connected to another organization.
- */
+/* Why: Copy what Paws stores about a workspace's Linear connection into the storage the Linear source plugin owns, and return the install it went to. Migration 0175 runs this once for every workspace; the switch to the plugin runs it again just before, so the copy is current. A second run never moves a cursor or a budget window back and keeps mappings and links the plugin made. It returns null, and copies nothing, for a workspace without a Linear organization or whose Linear install is disconnected, connecting or connected to another organization. */
 export function* copyLinearStateToPluginSteps(
   q: Q,
   workspaceId: string,
@@ -28,22 +21,11 @@ export function* copyLinearStateToPluginSteps(
   return row?.installId ?? null;
 }
 
-/**
- * What happens to each piece of Linear-named storage before the old Linear code and tables go:
- *
- * - `neutral`: core keeps the fact under a source-neutral name, written beside the old one.
- * - `plugin`: copied into the Linear plugin's storage (install, cursors, values, id mappings,
- *   budgets, linked identities) by migration 0175 and again at the switch.
- * - `rebuilt`: a cache, a record of what was posted, or short-lived bookkeeping. Not copied; the
- *   plugin reads Linear again or keeps its own from the switch on.
- * - `rename`: Paws' own data that only carries a Linear name. It stays in core and is renamed,
- *   with its data kept, when the old Linear tables go.
- */
+/* Invariant: What happens to each piece of Linear-named storage before the old Linear code and tables go: - `neutral`: core keeps the fact under a source-neutral name, written beside the old one. - `plugin`: copied into the Linear plugin's storage (install, cursors, values, id mappings, budgets, linked identities) by migration 0175 and again at the switch. - `rebuilt`: a cache, a record of what was posted, or short-lived bookkeeping. Not copied; the plugin reads Linear again or keeps its own from the switch on. - `rename`: Paws' own data that only carries a Linear name. It stays in core and is renamed, with its data kept, when the old Linear tables go. */
 export type LinearStateDecision = "neutral" | "plugin" | "rebuilt" | "rename";
 
 export type LinearStateEntry = { decision: LinearStateDecision; where: string };
 
-/** Every table whose name says Linear. The removal of the old Linear tables works from this list. */
 export const LINEAR_TABLES: Readonly<Record<string, LinearStateEntry>> = {
   linear_access_event: {
     decision: "rebuilt",
@@ -116,7 +98,6 @@ export const LINEAR_TABLES: Readonly<Record<string, LinearStateEntry>> = {
   work_item_linear_read: { decision: "rebuilt", where: "Cache of what an item read from Linear." },
 };
 
-/** Every column outside those tables whose name says Linear, keyed `table.column`. */
 export const LINEAR_COLUMNS: Readonly<Record<string, LinearStateEntry>> = {
   "agent_usage.linear_project_id": { decision: "rename", where: "Cost history: project_id." },
   "agent_usage.linear_project_name": { decision: "rename", where: "Cost history: project_name." },
@@ -147,7 +128,6 @@ export const LINEAR_COLUMNS: Readonly<Record<string, LinearStateEntry>> = {
   },
 };
 
-/** Linear state kept under names that don't say Linear, in rows of shared tables. */
 export const LINEAR_VALUES: Readonly<Record<string, LinearStateEntry>> = {
   "sync_cursor linear:webhook": { decision: "plugin", where: "Cursor webhook." },
   "sync_cursor linear:webhook-session": { decision: "plugin", where: "Cursor webhook-session." },

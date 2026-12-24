@@ -182,7 +182,6 @@ export async function runPairedDaemon(
       workers: () => [
         runtime.workerLogs,
         healthNow.workerLogs,
-        // Logs an older runner's retros left here.
         { root: join(root, "retro", "workers"), finished: () => undefined },
       ],
     });

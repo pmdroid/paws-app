@@ -1,9 +1,7 @@
 import { deflateSync } from "node:zlib";
 
-/** A screen in a test: a flat background with filled rectangles on it. */
 export type Rect = { x: number; y: number; width: number; height: number; rgb: number };
 
-/** An 8-bit RGB PNG of `width` × `height` with the rectangles painted in order. */
 export function screenshotPng(
   width: number,
   height: number,

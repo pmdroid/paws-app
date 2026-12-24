@@ -352,16 +352,9 @@ test("a unique violation in a running turn still fails the item with run_error",
 }, 90_000);
 
 async function runPreflight(fault: {
-  /** The policy read fails with this message. */
   policy?: string;
-  /**
-   * The mirror is served over HTTPS and its first fetches answer with this status. The run stops
-   * at the implementer turn, as remote preparation does.
-   */
   mirror?: number;
-  /** Remote agent preparation times out, or throws this error. */
   preparation?: true | (() => Error);
-  /** The implementer turn ends with an install error, or throws, before or after a tool call. */
   startup?: {
     afterToolCall?: boolean;
     atLaunch?: boolean;
@@ -379,7 +372,6 @@ async function runPreflight(fault: {
   pauses: StartupPause[];
   holds: Awaited<ReturnType<typeof listItemHolds>>;
   state: string | null;
-  /** The implementer turn started. Remote runs stop here, since Closeout would also run remotely. */
   implemented: boolean;
   retries: number[];
   deferrals: number[];
@@ -510,8 +502,6 @@ async function runPreflight(fault: {
                     agentExited: true,
                   };
                 }
-                // The implementer turn started, so preflight passed. Hold the turn until
-                // shutdown, since Closeout would also run on the runner.
                 implemented = true;
                 onStarted();
                 return new Promise<never>((_resolve, reject) => {
@@ -629,17 +619,12 @@ async function runPreflight(fault: {
   }
 }
 
-/**
- * Serves the bare origin over HTTPS, as GitHub serves the mirror, and answers its first
- * `times` fetches with `status`.
- */
 async function serveMirror(
   layout: { root: string; bare: string; pawsRoot: string },
   status: number,
   times: number,
 ): Promise<{ remoteUrl: string; close: () => void }> {
   execFileSync("git", ["--git-dir", layout.bare, "update-server-info"]);
-  // An existing mirror, so the first request is its refresh.
   execFileSync("git", [
     ...["clone", "--bare", layout.bare],
     path.join(layout.pawsRoot, "repos", "acme", "widgets.git"),
@@ -655,7 +640,6 @@ async function serveMirror(
     { stdout: "pipe", stderr: "pipe" },
   );
   expect(certificate.exitCode).toBe(0);
-  // The server runs in its own process: the policy read fetches origin/main synchronously.
   const server = Bun.spawn(
     [
       process.execPath,

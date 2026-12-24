@@ -48,7 +48,6 @@ async function send(body: BulkArchiveTarget & { archived: boolean }): Promise<Bu
 
 export function createBulkArchive(options: {
   selected: Set<string>;
-  /** Reloads the list and resolves true only when fresh rows were painted. */
   reload: () => Promise<boolean>;
   confirm?: (message: string) => boolean;
 }) {

@@ -62,7 +62,6 @@ async function workspace(db: Db) {
   );
 }
 
-/** Work with no issue that Sam started. */
 async function item(db: Db, id: string) {
   await insertQueuedItem(db, { id, title: `Work ${id}`, sessionKey: `ses-${id}` });
   await seed(db, (q) =>
@@ -112,7 +111,6 @@ test("a risk approval before the merge announces one waiting event and shows onc
         now: NOW,
       }),
     );
-    // The same opening queued again, as a retried step does, is still one event.
     await db.transaction((q) =>
       enqueueWorkspaceWebhookSteps(q, {
         type: "question.opened",
@@ -143,12 +141,9 @@ test("a risk approval before the merge announces one waiting event and shows onc
       ],
     });
 
-    // The 24-hour reminder notifies nobody new: work with no Linear session gets no Linear
-    // reminder at all, and no second waiting event.
     expect(await remindLinkAsk(db, risk.question.id, NOW + 86_400_000)).toBe(false);
     expect(await webhooks(db)).toHaveLength(1);
 
-    // Approving sends the clear once and no second opening, and the wait leaves the list.
     for (let attempt = 0; attempt < 2; attempt++)
       await db.transaction((q) =>
         answerQuestionSteps(q, risk.question.id, {

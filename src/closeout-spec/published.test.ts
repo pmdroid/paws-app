@@ -36,7 +36,6 @@ function edit(lines: readonly string[], at: number, text: string): string[] {
   return lines.map((line, index) => (index === at ? text : line));
 }
 
-/** Main and a task that changes the page, approved at its head. */
 function taskApproved(): { approved: string } {
   git("init", "-q", "-b", "main");
   write("web/page.tsx", PAGE);
@@ -47,7 +46,6 @@ function taskApproved(): { approved: string } {
   return { approved: commit("task: change the page") };
 }
 
-/** Main moves under the check's paths and elsewhere, then the task rebases onto it. */
 function mainMovesAndTaskRebases(): { head: string; base: string } {
   git("checkout", "-q", "main");
   write("web/page.tsx", edit(PAGE, 24, "main line 25"));
@@ -87,7 +85,6 @@ describe("an accepted visual review across a rebase", () => {
     expect(await approvalsAtHead(repo, head, approvals, ITEMS, scrubCommandEnv(), base)).toEqual(
       approvals,
     );
-    // Comparing whole trees still sees main's page change, which is why the base is needed.
     expect(await approvalsAtHead(repo, head, approvals, ITEMS, scrubCommandEnv())).toEqual([]);
   });
 
@@ -118,7 +115,7 @@ describe("an accepted visual review across a rebase", () => {
     write("web/page.tsx", edit(PAGE, 2, "main line 3"));
     commit("main: same line");
     git("checkout", "-q", "task");
-    // In a rebase "ours" is main, so the task's edit to line 3 is dropped.
+    // Why: In a rebase "ours" is main, so the task's edit to line 3 is dropped.
     git("rebase", "-q", "-X", "ours", "main");
     const head = git("rev-parse", "HEAD");
     const base = git("merge-base", "HEAD", "main");

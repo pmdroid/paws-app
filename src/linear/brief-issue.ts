@@ -23,7 +23,6 @@ const QUERY = `query BriefPreview($id: String!) {
   }
 }`;
 
-/** One Linear read of an issue and its parent. No pagination and no second request. */
 export async function readLinearBriefIssue(
   client: LinearClient,
   identifier: string,

@@ -11,9 +11,9 @@ export interface AuthCheckResult {
   agentName?: string;
   agentVersion?: string;
   authMethods: AuthMethodSummary[];
-  /** Paws never sends `authenticate`. */
+  // Security: Paws never sends `authenticate`.
   authenticateCalled: false;
-  /** Credential files and keychains are not read to perform this check. */
+  // Security: Credential files and keychains are not read to perform this check.
   credentialsRead: false;
   protocolAuthAdvertised: boolean;
   terminalAuthAdvertised: boolean;

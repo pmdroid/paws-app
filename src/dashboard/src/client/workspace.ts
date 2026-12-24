@@ -23,7 +23,7 @@ type BrowserSession = {
   csrfToken: string;
   workspaces: { id: string; name: string; role: string }[];
   setup?: { complete: boolean };
-  /** How people sign in: with Linear, or with GitHub when Paws runs without Linear. */
+  /* Invariant: How people sign in: with Linear, or with GitHub when Paws runs without Linear. */
   signIn?: "linear" | "github";
 };
 
@@ -33,12 +33,12 @@ let signedInWorkspace: string | null = null;
 
 export { workspaceReader, workspaceUserId } from "./workspace-identity";
 
-/** The name of the signed-in reader's workspace, or null without workspace sign-in. */
+/* Invariant: The name of the signed-in reader's workspace, or null without workspace sign-in. */
 export function workspaceName(): string | null {
   return signedInWorkspace;
 }
 
-/** Sign-in always lands on the overview, so the page a signed-out reader opened is kept here. */
+// Why: Sign-in always lands on the overview, so the page a signed-out reader opened is kept here.
 function rememberSignInReturn(): void {
   const path = `${location.pathname}${location.search}${location.hash}`;
   try {
@@ -229,7 +229,6 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
     () => signOut(session.csrfToken),
   );
   if (session.role === "admin") {
-    // The Linear connection and its secrets only apply while Linear is connected.
     if (linear) initializeLinearRotations(root, session.csrfToken);
     initializeWorkspaceGitHub(root, session.csrfToken, linear);
   }

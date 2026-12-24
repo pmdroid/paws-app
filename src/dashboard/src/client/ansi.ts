@@ -18,18 +18,15 @@ const PLAIN: Style = {
   bg: null,
 };
 
-// CSI sequences. SGR (`m`) changes the style; every other CSI command is dropped.
 // oxlint-disable-next-line no-control-regex -- terminal escapes are the input
 const CSI = /\u001b\[([0-9;:?]*)([@-~])/g;
-// Other escapes (OSC titles and links, charset selection, lone ESC) carry no text.
 // oxlint-disable-next-line no-control-regex -- terminal escapes are the input
 const OTHER = /\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)?|\u001b[()][0-9A-Za-z]|\u001b[@-_]?/g;
 
-/**
- * Turns terminal output into HTML. Each text run is HTML-escaped before it is
- * wrapped in a span, so output can never inject markup. Colors are the 16
- * standard ANSI colors (256-color indexes 0–15 map onto them); other extended
- * colors are ignored because the theme strips inline styles.
+/* Why: Turns terminal output into HTML. Each text run is HTML-escaped before it is wrapped in a
+ * span, so output can never inject markup. Colors are the 16 standard ANSI colors (256-color
+ * indexes 0–15 map onto them); other extended colors are ignored because the theme strips inline
+ * styles.
  */
 export function ansiToHtml(input: string): string {
   let style = PLAIN;
@@ -52,7 +49,6 @@ function run(chunk: string, style: Style): string {
   return classes ? `<span class="${classes}">${esc(clean)}</span>` : esc(clean);
 }
 
-/** A bare carriage return redraws the line (progress bars); keep what was drawn last. */
 function overwrite(chunk: string): string {
   if (!chunk.includes("\r")) return chunk;
   return chunk

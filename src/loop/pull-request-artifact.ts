@@ -86,7 +86,6 @@ export async function publishCloseoutArtifact(input: {
   pull: PullTarget;
   itemId: string;
   issue: string;
-  /** `false` for work that has no issue to close: the body has no closing line. */
   closes?: boolean;
   head: string;
   title: string;

@@ -25,7 +25,6 @@ const tokenProvider = { mode: "token" as const, tokenFor: async () => "token" };
 
 type Call = { method: string; path: string; body?: unknown };
 
-/** A GitHub client that answers from `routes` by method and path prefix and records each call. */
 function fakeClient(
   routes: Record<string, { status: number; body: unknown }>,
 ): GitHubClient & { calls: Call[] } {
@@ -44,7 +43,6 @@ function fakeClient(
   } as GitHubClient & { calls: Call[] };
 }
 
-/** The first delegation's item ran on its own branch and then ended with `state`. */
 async function earlierAttempt(db: Db, state: string): Promise<string> {
   const tracker = createFakeTracker([issue]);
   const first = await intakeDelegatedIssue(db, tracker, {
@@ -111,7 +109,6 @@ describe("re-delegating an issue", () => {
     expect(item.continuesItemId).toBe(earlierId);
     expect(item.continuesBranch).toBe(earlierBranch);
     expect(item.branchName).toBe(earlierBranch);
-    // The new item's own key would be a new branch; the continued branch wins.
     expect(worktreeBranch(item)).toBe(earlierBranch);
     const prompt = implementPrompt({
       identifier: "ENG-9",
@@ -124,7 +121,6 @@ describe("re-delegating an issue", () => {
       "continues earlier work",
     );
 
-    // GitHub refuses a second pull request for the branch, so Paws updates the open one.
     const client = fakeClient({
       "POST /repos/o/r/pulls": { status: 422, body: { message: "A pull request already exists" } },
       "GET /repos/o/r/pulls?": { status: 200, body: [{ number: 1056 }] },

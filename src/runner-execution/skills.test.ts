@@ -63,7 +63,6 @@ async function bundle(
   return { skill, bytes };
 }
 
-/** `homes` are the agent homes the installer serves; only `created` exist at the start. */
 function setup(homes: string[] = [homeA, homeB], created: string[] = homes) {
   const root = mkdtempSync(join(tmpdir(), "paws-skills-"));
   roots.push(root);
@@ -148,7 +147,6 @@ describe("runner skill installer", () => {
     ]);
     const manifest = join(skills(home(homeA)), ".claude/skills/impeccable/SKILL.md");
     expect(readFileSync(manifest, "utf8")).toContain("v1");
-    // A refused bundle is not fetched again on every heartbeat.
     await installer.sync([next.skill]);
     expect(downloads.filter((entry) => entry === "impeccable@2.5.0")).toHaveLength(1);
     expect(errors).toHaveLength(1);
@@ -274,7 +272,6 @@ describe("runner skill installer", () => {
     expect(skill(homeA)).toContain("v1");
     expect(skill(homeB)).toContain("v2");
     expect(installer.installed()[0]).toMatchObject({ version: "2.5.0", status: "pending" });
-    // A resumed worker for the same run is admitted again and stays on its version.
     installer.prepareHome(home(homeA));
     expect(skill(homeA)).toContain("v1");
     installer.release("execution-1");

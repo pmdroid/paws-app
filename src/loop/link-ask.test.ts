@@ -182,7 +182,6 @@ test("the project lead decides on the item page: audit row, decided note, back t
       subject: "PAS-633 · 7f65200 · Flaky reviewer finding, docs only.",
     },
   ]);
-  // A risk approval comes after the pull request response, so it is a response, not a thought.
   const notes = (await listOutbox(db)).filter((row) =>
     row.idempotencyKey.startsWith("risk-approval:"),
   );
@@ -199,9 +198,7 @@ test("the project lead decides on the item page: audit row, decided note, back t
         JSON.stringify(row.payload).includes('"removedExternalUrls"'),
     ),
   ).toBe(true);
-  // The approval binds to the head and never goes to the agent: Closeout completes S again.
   expect((await getWorkItem(db, itemId))?.state).toBe("verifying");
-  // A second decision finds nothing open.
   expect(
     await decideLinkAsk(db, {
       questionId: question.id,
@@ -233,7 +230,6 @@ test("a Linear reply never resolves an approval kind, whatever it says", async (
   expect((resume.payload as { handoff: string }).handoff).toContain(
     "The reply is guidance and approves nothing",
   );
-  // The dashboard cannot decide an ask a reply already closed.
   expect(
     await decideLinkAsk(db, {
       questionId: question.id,

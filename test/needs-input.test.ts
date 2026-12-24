@@ -14,7 +14,6 @@ import { tempStore } from "./pglite";
 
 const NOW = 1_700_000_000_000;
 
-/** A workspace with two members, Sam (user-1) and Pat (user-2). */
 async function workspace(db: Db) {
   await seed(
     db,
@@ -44,9 +43,7 @@ const member = (db: Db, userId: string, active: boolean) =>
     now: NOW,
   });
 
-/** An item the given person started; with no session key it is work with no source. */
 async function item(db: Db, id: string, owner: string, sessionKey: string | null) {
-  // Each item gets its own session: work with no source keeps the one it was stored with.
   await insertQueuedItem(db, { id, title: `Work ${id}`, sessionKey: sessionKey ?? `ses-${id}` });
   await seed(db, (q) =>
     q.orm
@@ -101,7 +98,6 @@ test("Needs your input lists the actionable waits on work the person started, on
         now: NOW,
       }),
     );
-    // A second wait on the same session queues behind the first and is not listed yet.
     await db.transaction((q) =>
       askSteps(q, native, "agent", "Which colour?", { options: ["Red", "Blue"], now: NOW + 1 }),
     );
@@ -123,7 +119,6 @@ test("Needs your input lists the actionable waits on work the person started, on
     await link(bypass, "bypass");
     const rounds = await link(other, "rounds");
 
-    // Pat sees the wait on work with no source; the Linear one only in a session Pat can see.
     const pat = await list(db, "user-2");
     expect(pat.body).toEqual({
       count: 1,
@@ -144,12 +139,10 @@ test("Needs your input lists the actionable waits on work the person started, on
       [help.question.id, "closeout"],
       [asked.question.id, "question"],
     ]);
-    // Sam started other work: the review rounds are Sam's to decide, not Pat's.
     expect((await list(db, "user-1", ["ses-linear"])).body?.items).toMatchObject([
       { questionId: rounds.question.id, wait: "rounds", itemId: "native-3" },
     ]);
 
-    // Answering the wait takes it off; the queued question behind it takes its place.
     await db.transaction((q) =>
       answerQuestionSteps(q, help.question.id, {
         answer: "Stop",
@@ -161,7 +154,6 @@ test("Needs your input lists the actionable waits on work the person started, on
     expect(next.body?.count).toBe(1);
     expect(next.body?.items[0]).toMatchObject({ itemId: "native-1", wait: "question" });
 
-    // A person who loses access to the workspace has nothing listed.
     await member(db, "user-2", false);
     expect((await list(db, "user-2", ["ses-linear"])).body).toEqual({ count: 0, items: [] });
   } finally {

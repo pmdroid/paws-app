@@ -428,7 +428,6 @@ function replace(node: DOMNode): ReactElement | undefined {
       ),
     );
   if (has("attempts")) return styled("flex items-center gap-2");
-  // Size each duration segment by its share of the bar.
   if (has("time-seg") || has("merged-duration-segment"))
     return createElement(
       name,
@@ -509,7 +508,6 @@ function replace(node: DOMNode): ReactElement | undefined {
     );
   if (name === "table")
     return (
-      // The table takes its look from the Table component, not from its class names.
       <Table {...props} className={undefined}>
         {children()}
       </Table>

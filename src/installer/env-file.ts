@@ -1,6 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
 
-/** The `KEY=value` file the Paws user service reads. Mode 0600. */
 export type EnvFile = {
   path: string;
   values(): Record<string, string>;

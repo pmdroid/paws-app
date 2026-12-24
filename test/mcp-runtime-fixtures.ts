@@ -27,7 +27,6 @@ function base(id: string, overrides: Partial<WorkFacts>): WorkFacts {
   };
 }
 
-/** The contract examples PAS-1028 asks for, one per runtime situation. */
 export const EXAMPLES = {
   queued: base("PAS-1", {
     state: "queued",
@@ -79,9 +78,7 @@ export const EXAMPLES = {
     },
     stateTimes: { since: ago(300), until: ago(30), current: null, states: [] },
   }),
-  /** A `running` row with no lease and no claimed job: not proof of execution. */
   staleRunning: base("PAS-8", { state: "running" }),
-  /** A live lease whose agent has said nothing for twenty minutes. */
   silentRunner: base("PAS-9", {
     state: "running",
     doing: { kind: "running", runners: ["mac-mini-2"], since: ago(40), phase: "agent" },

@@ -19,16 +19,11 @@ const PLAN_RULES = [
   '```json\n{"subIssues":[{"title":"...","problem":"...","evidence":"...","change":["decided: ..."],"hardCases":"...","acceptance":["..."],"leaveAlone":"...","sizeBudget":200,"blockedBy":[]}]}\n```',
 ];
 
-/** The instruction for a read-only plan turn. The drafts come back as one JSON block. */
 export const PLAN_PROMPT = [
   "Plan the requested work as sub-issues of this issue. Do not change any files; this turn is read-only.",
   ...PLAN_RULES,
 ].join("\n\n");
 
-/**
- * The plan turn for work with no source. The plan is the same, but there is no issue tracker to
- * file it in: Paws shows it on the Paws session as the work's response.
- */
 export const PAWS_PLAN_PROMPT = [
   "Plan the requested work as a list of pieces of work, each small enough for one pull request. Do not change any files; this turn is read-only. The plan is shown on this Paws session as your answer; nothing is filed from it.",
   ...PLAN_RULES,
@@ -62,7 +57,6 @@ function planDrafts(entries: unknown): SubIssueDraft[] {
   );
 }
 
-/** Read the summary and the drafts from the plan turn's final message. */
 export function parsePlanResult(text: string): PlanResult {
   const { summary, value } = planBlock(text, "sub-issues");
   const subIssues =
@@ -88,11 +82,6 @@ export function planOptions(count: number, project = false): QuestionOption[] {
 
 export type PlanDecision = "create" | "create-delegate" | "discard" | "edit-ask" | "edit";
 
-/**
- * Only an exact choice files or discards: the button label, or the bare word
- * Create or Discard. A bare Edit asks what to change. Any other reply, even one
- * that starts with "Create a fourth sub-issue", is an edit for the next turn.
- */
 function planText(answer: string): string {
   return answer.trim().replace(/[.!]$/, "").replace(/\s+/g, " ").toLowerCase();
 }
@@ -121,10 +110,6 @@ function planDraftLines(plan: PlanResult): string[] {
   return lines;
 }
 
-/**
- * The response that ends a plan for work with no source: its summary and its pieces of work in
- * blocks order. A final message whose plan can't be read is shown as the agent wrote it.
- */
 export function planSessionResponse(identifier: string, body: string): string {
   let plan: PlanResult;
   try {
@@ -140,10 +125,6 @@ export function planSessionResponse(identifier: string, body: string): string {
   ].join("\n");
 }
 
-/**
- * The elicitation body: the proposal, in blocks order, then the choice. `inPaws` is work with no
- * Linear issue, whose steps are saved as work items in Paws.
- */
 export function planProposalBody(identifier: string, plan: PlanResult, inPaws = false): string {
   const { project } = plan;
   const lines = project
@@ -172,7 +153,6 @@ export function planProposalBody(identifier: string, plan: PlanResult, inPaws = 
   return lines.join("\n");
 }
 
-/** The next turn after an edit: the proposal on the table and the requested change. */
 export function planEditHandoff(
   drafts: readonly SubIssueDraft[],
   change: string,
@@ -186,7 +166,6 @@ export function planEditHandoff(
   ].join("\n");
 }
 
-/** The one response that ends the session after Create. */
 export function planFiledResponse(identifier: string, filed: readonly FiledSubIssue[]): string {
   const links = filed.map((issue) =>
     issue.url ? `[${issue.identifier}](<${issue.url}>)` : issue.identifier,
@@ -216,7 +195,6 @@ export function planProjectResponse(
 
 export const PLAN_DISCARDED = "Discarded the proposal. Nothing was filed.";
 
-/** The one response that ends the session after Create, for steps saved as work in Paws. */
 export function planSavedResponse(
   identifier: string,
   saved: readonly { identifier: string; title: string }[],

@@ -147,7 +147,6 @@ test("issue VM enrollment activates the runner, sets issue_vm isolation, binds s
 
   await db.transaction((q) => markIssueVmAwakeSteps(q, { id: vmId, now: NOW + 2 }));
 
-  // Before the VM runner sends its first heartbeat, issueVmPlacementSteps waits instead of dispatching.
   const waitingOffline = await db.transaction((q) =>
     issueVmPlacementSteps(q, {
       workspaceId: workspace.id,
@@ -190,7 +189,9 @@ test("issue VM enrollment activates the runner, sets issue_vm isolation, binds s
   expect(ready).toEqual({ runnerId });
 
   const placement = createRunnerPlacement({ store: db, now: () => NOW + 5 });
-  // Because isolation = 'issue_vm' is now set, protocol < RUNNER_MEMORY_ACCOUNT_PROTOCOL is rejected.
+  /* Why: Because isolation = 'issue_vm' is now set, protocol < RUNNER_MEMORY_ACCOUNT_PROTOCOL is
+   * rejected.
+   */
   expect(
     await db.run((q) =>
       bindingReadinessSteps(q, { bindingId: bindings[0]!.id, now: NOW + 5, runnerCapacity: false }),
@@ -213,7 +214,6 @@ test("issue VM enrollment activates the runner, sets issue_vm isolation, binds s
     eligibilityReason: "sign-ins-on-disk",
   });
 
-  // With memory-only account protocol reported, placement selects the issue VM runner with Claude bound.
   await db.transaction((q) =>
     recordRunnerAccountCapabilitySteps(
       q,

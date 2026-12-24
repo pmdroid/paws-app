@@ -17,10 +17,6 @@ const TIMEOUT_MS = 30_000;
 
 type FollowUps = Extract<IssueSourceUpdate, { kind: "follow_ups" }>;
 
-/**
- * Files follow-up work in the source its origin came from, and ties each piece still waiting in
- * Paws to its issue. A source that can't file issues leaves the work in Paws only.
- */
 async function fileFollowUps(
   store: Db,
   provider: IssueProvider,
@@ -35,7 +31,7 @@ async function fileFollowUps(
   const { itemId, instance, externalId, update, signal } = input;
   const { key, from, repository, drafts, itemIds } = update;
   if (!provider.fileFollowUps) return;
-  // Someone started or dismissed all of it before the source got it.
+  // Invariant: Someone started or dismissed all of it before the source got it.
   if ((await store.run((q) => unfiledFollowUpsSteps(q, itemIds))).length === 0) return;
   const filed = await provider.fileFollowUps(
     { key, externalId, kind: from, repository, drafts },
@@ -55,10 +51,7 @@ async function fileFollowUps(
   });
 }
 
-/**
- * Hands queued updates to the source of an item's issue. The outbox retries a failed one and holds
- * the item's later updates until it is delivered or out of tries.
- */
+/* Invariant: Hands queued updates to the source of an item's issue. The outbox retries a failed one and holds the item's later updates until it is delivered or out of tries. */
 export function issueUpdateDeliverer(options: {
   provider: (instance: string) => IssueProvider | undefined;
   publicUrl: string | null;
@@ -88,7 +81,7 @@ export function issueUpdateDeliverer(options: {
           update,
           signal,
         });
-      // Without a public address there is no page to link to.
+      // Invariant: Without a public address there is no page to link to.
       if (options.publicUrl === null) return;
       const url = `${options.publicUrl.replace(/\/+$/, "")}${dashboardIssuePath(itemId)}`;
       await provider.postSessionLink(externalId, { url, title: update.title }, { signal });

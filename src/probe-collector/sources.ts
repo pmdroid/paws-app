@@ -11,7 +11,6 @@ import type { Source, StoredFinding } from "./types";
 
 export const DEFAULT_SINCE_DAYS = 90;
 
-/** Longest text one source carries into the distill prompt. */
 const MAX_SOURCE_CHARS = 20_000;
 
 export type PullReading = {
@@ -23,7 +22,6 @@ export type PullReading = {
   signal?: AbortSignal;
 };
 
-/** Review threads, resolved or not, and top-level comments on pull requests merged since `since`. */
 export async function collectPullSources(
   input: PullReading,
 ): Promise<{ pulls: MergedPull[]; sources: Omit<Source, "id">[] }> {
@@ -68,15 +66,13 @@ export async function collectPullSources(
   return { pulls, sources };
 }
 
-/** The repository files a team writes its rules in. */
 export function isRuleDoc(path: string): boolean {
   if (path === "AGENTS.md" || path === "CLAUDE.md") return true;
   if (path.startsWith("docs/") && path.endsWith(".md")) return true;
   return /^\.agents\/skills\/.+\/SKILL\.md$/.test(path);
 }
 
-/**
- * `AGENTS.md`, `CLAUDE.md`, `docs/**\/*.md` and `.agents/skills/**\/SKILL.md` at `commit` in
+/* Why: `AGENTS.md`, `CLAUDE.md`, `docs/**\/*.md` and `.agents/skills/**\/SKILL.md` at `commit` in
  * `gitDir`. Each line is numbered so the distill turn can cite it.
  */
 export async function collectDocSources(input: {
@@ -132,7 +128,6 @@ export function findingSources(findings: readonly StoredFinding[]): Omit<Source,
   return sources;
 }
 
-/** Number the sources `S1`, `S2`, … in the order given. */
 export function numberSources(sources: readonly Omit<Source, "id">[]): Source[] {
   return sources.map((source, index) => ({ id: `S${index + 1}`, ...source }));
 }

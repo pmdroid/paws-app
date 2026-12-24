@@ -11,13 +11,11 @@ import { dashboardPath } from "../dashboard-links";
 export type VerifiedGitHubAttribution = { id: number; login: string; name: string; email: string };
 export type AttributionBinding = { workspaceId: string; userId: string; sessionHash: string };
 
-/** Where a GitHub credit link returns when nothing else is stored. */
 export const ATTRIBUTION_SETTINGS_PATH = dashboardPath("/settings/account");
 const ONBOARDING_RETURN = /^\/onboard\/[A-Za-z0-9]{26}$/;
 
-/**
- * The page a GitHub credit callback may return to: Settings → Account or one onboarding page.
- * Anything else, including a forged or damaged stored value, becomes Settings → Account.
+/* Security: The page a GitHub credit callback may return to: Settings → Account or one onboarding
+ * page. Anything else, including a forged or damaged stored value, becomes Settings → Account.
  */
 export function attributionReturnPath(value: string | null | undefined): string {
   return typeof value === "string" && ONBOARDING_RETURN.test(value)
@@ -64,7 +62,7 @@ type BeginInput = {
   stateHash: string;
   browserHash: string;
   now: number;
-  /** Set by the server from the route that started the link, never from the URL. */
+  // Security: Derive the callback target from the initiating route, never from the callback query.
   returnPath?: string;
 };
 
@@ -144,7 +142,6 @@ export function* consumeGitHubAttributionRequestSteps(
   return { revision: pending.revision, returnPath: attributionReturnPath(pending.returnPath) };
 }
 
-/** Uses up one pending link and says where its callback returns. */
 export async function consumeGitHubAttributionRequest(
   store: Db,
   binding: AttributionBinding,
@@ -271,11 +268,7 @@ export async function githubAttribution(
 
 const GITHUB_LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/;
 
-/**
- * The GitHub account a person signed in to Paws with, from the no-reply address the sign-in
- * stored for them. Null for anyone else: a stored address that is not that account's no-reply
- * address is never used, so a private address never reaches a commit.
- */
+/* Why: The GitHub account a person signed in to Paws with, from the no-reply address the sign-in stored for them. Null for anyone else: a stored address that is not that account's no-reply address is never used, so a private address never reaches a commit. */
 function signInAttribution(user: {
   githubId: number | null;
   name: string;
@@ -296,11 +289,6 @@ function signInAttribution(user: {
   };
 }
 
-/**
- * The credit for work started in Paws, which has no Linear delegator: the person who started
- * it. Their linked GitHub account when they linked one, else the account they signed in with.
- * A revoked link gives no credit, and so does a starter who is no longer a usable member.
- */
 export function* startedWorkCreditSteps(q: Q, itemId: string) {
   const { workItem, workStart, workspaceUser: user, verifiedGithubAttribution: v } = q.t;
   const started = yield* q.one(
@@ -360,7 +348,7 @@ export function* attributionItemScopeSteps(q: Q, itemId: string) {
       .innerJoin(workspace, eq(workspace.linearOrganizationId, linearSession.organizationId))
       .where(eq(workItem.id, itemId)),
   );
-  // The join matches a Linear organization, so the workspace always has one here.
+  // Why: The join matches a Linear organization, so the workspace always has one here.
   if (row === undefined || row.organizationId === null) return null;
   return { ...row, organizationId: row.organizationId };
 }

@@ -46,7 +46,6 @@ async function store(): Promise<Db> {
   return db;
 }
 
-/** The unit fixture holds a real job while its simulated agent is running. */
 async function agentJob(db: Db, itemId: string, now: number) {
   const id = await enqueueJob(db, {
     queue: JOB_KIND.resume,
@@ -129,7 +128,6 @@ async function startRun(db: Db, clock: FakeClock, overrides: { maxAwakeMs?: numb
   return await beginImplementRun(db, "eng-9", clock.now(), checkpoint);
 }
 
-/** A job that holds the item's lease, as one does while Closeout verifies it. */
 async function verifyingJob(db: Db, clock: FakeClock) {
   await enqueueJob(db, {
     queue: JOB_KIND.reverify,
@@ -182,7 +180,6 @@ describe("supervisor accrual writes", () => {
         clock.advance(60 * 60_000);
         await host.tick();
       }
-      // A changes-requested review sends the item back; it waits a tick for a runner.
       await applyWorkItemEvent(db, "eng-9", "restart", { kind: "restart", reason: "review" });
       await host.tick();
       await applyWorkItemEvent(db, "eng-9", "dispatched");
@@ -334,7 +331,6 @@ describe("host suspension and clock gaps", () => {
     "awaiting_input",
   ] as const;
 
-  /** Puts eng-9 where `held` names and returns what a clock gap must leave as it is. */
   async function hold(db: Db, clock: FakeClock, held: (typeof HELD)[number]) {
     const { run } = await startRun(db, clock);
     if (held === "paused") await applyWorkItemEvent(db, "eng-9", "pause");
@@ -394,7 +390,6 @@ describe("host suspension and clock gaps", () => {
           await host.tick();
           await host.tick();
 
-          // No reset, no new implementer, no cancelled job and no rewritten hold.
           expect(await snapshot(db, run.id)).toEqual(before);
           expect(await activities(db)).toEqual([]);
           expect((await listJobs(db)).filter((job) => job.queue === JOB_KIND.catchup)).toHaveLength(
@@ -402,7 +397,6 @@ describe("host suspension and clock gaps", () => {
           );
           expect(await wakes(db)).toEqual([gapMs]);
           if (held === "merge_queue" || held === "merge_call") {
-            // The merge job that was working when the host slept still owns the outcome.
             const merge = before.jobs.find((job) => job.queue === JOB_KIND.merge)!;
             expect(await completeJob(db, merge, clock.now())).toBe(true);
           }
@@ -420,11 +414,9 @@ describe("host suspension and clock gaps", () => {
       const { run } = await startRun(db, new FakeClock(wall.now));
       await host.tick();
       const before = await snapshot(db, run.id);
-      // NTP steps the wall clock three hours ahead while monotonic time moves one second.
       wall.now += 3 * 60 * 60_000 + 1_000;
       wall.mono += 1_000;
       await host.tick();
-      // And back again: a negative gap is no wake at all.
       wall.now -= 3 * 60 * 60_000;
       wall.mono += 1_000;
       await host.tick();
@@ -515,7 +507,6 @@ describe("host suspension and clock gaps", () => {
         now: clock.now(),
       });
       const handling = new Promise<void>((resolve) => (started = resolve));
-      // The claim is awaited; the handler then holds the job until finish().
       const running = jobs.tick([JOB_KIND.reverify]);
       await handling;
       return { running };
@@ -526,12 +517,10 @@ describe("host suspension and clock gaps", () => {
       clock.advance(40 * 60_000);
       await host.tick();
       await applyWorkItemEvent(db, "eng-9", "turn_ended");
-      // Two idle hours pass without a tick, then a job claims the item.
       clock.advance(2 * 60 * 60_000);
       const { running } = await verify();
       clock.advance(20 * 60_000);
       await host.tick();
-      // The job ends between ticks, and the item sits in verifying for two hours.
       clock.advance(5 * 60_000);
       finish();
       await running;

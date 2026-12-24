@@ -241,7 +241,6 @@ export function* wakeUsageLimitWaitsSteps(q: Q, agent: string, now: number) {
   );
 }
 
-/** When to look again at the quota limit a command's result recorded. */
 export function* quotaRecheckAtSteps(q: Q, commandId: string, workspaceId: string) {
   const { agentAccountHealth: h } = q.t;
   const row = yield* q.one(
@@ -312,7 +311,6 @@ export async function bindingAccountHealth(
   return store.run((q) => bindingAccountHealthSteps(q, bindingId, model));
 }
 
-/** Attempts still running on the binding's account (or the binding itself) that began at or after `since`. */
 export function* accountAttemptsInFlightSteps(
   q: Q,
   binding: string | { accountId: string },
@@ -380,7 +378,7 @@ export function* resumeAccountCredentialSteps(q: Q, accountId: string, now: numb
   const { agentAccount: a, agentAccountBinding: b, runnerAgentPolicy: p } = q.t;
   const account = yield* q.one(q.orm.select({ agent: a.agent }).from(a).where(eq(a.id, accountId)));
   if (!account) return;
-  // Only a new login invalidates previous sessions. Rotating access tokens keeps them.
+
   if (account.agent === "opencode")
     yield* updateSettingSteps(q, `opencode-sign-in:${accountId}`, () => String(now), now);
   yield* resumeAccountHealthNowSteps(q, account.agent, null, now, accountId);

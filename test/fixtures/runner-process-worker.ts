@@ -2,7 +2,6 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { executeRunnerCommand } from "../../src/runner-worker";
 
-// A runner worker that runs one repository-free task with the fake agent and its script.
 const [root, executionId] = process.argv.slice(2) as [string, string];
 await executeRunnerCommand({
   job: {

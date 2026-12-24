@@ -10,7 +10,6 @@ export type SourceIssueWork = {
   brief: WorkBrief | null;
 };
 
-/** The open work a source install started from one of its issues, locked against other writers. */
 export function* openSourceIssueWorkSteps(
   q: Q,
   issue: { instance: string; externalId: string },
@@ -59,7 +58,6 @@ export function* saveSourceIssueScopeSteps(
   );
 }
 
-/** Takes the source's new text while no agent has run on the item. */
 export function* saveUnstartedWorkTextSteps(
   q: Q,
   itemId: string,

@@ -59,11 +59,6 @@ const OPENCODE_REPLY_DRAIN_MS = 250;
 
 const CLIENT_INFO = { name: "paws", version: "0.0.0" };
 
-/**
- * `session/new` + `session/prompt` against the selected implementer
- * (Claude Code, OpenCode, or Codex) or the Codex reviewer.
- * Session updates are forwarded through `onEvent`.
- */
 export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult> {
   if (options.signal?.aborted) {
     return {
@@ -954,8 +949,9 @@ function answerPermission(
     name: tool.name,
   });
   if (selected) return { outcome: { outcome: "selected", optionId: selected.optionId } };
-  // A "cancelled" outcome cancels the whole prompt turn in ACP. Without a matching
-  // option, fail only this tool call so the agent continues without it.
+  /* Why: A "cancelled" outcome cancels the whole prompt turn in ACP. Without a matching option,
+   * fail only this tool call so the agent continues without it.
+   */
   throw RequestError.internalError(
     { toolCallId: tool.toolCallId },
     `Paws refused this tool call: ${reason}`,

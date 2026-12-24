@@ -5,7 +5,6 @@ import type { issueSourceInstall } from "./schema-pg";
 
 export type IssueSourceInstallState = "disconnected" | "connecting" | "connected";
 
-/** One source plugin in one workspace. */
 export type IssueSourceInstallRecord = {
   id: string;
   workspaceId: string;
@@ -16,11 +15,9 @@ export type IssueSourceInstallRecord = {
   account: { id: string; name: string | null } | null;
   connectedBy: string | null;
   connectedAt: number | null;
-  /** When the source said it removed Paws. */
   revokedAt: number | null;
 };
 
-/** The parts of an install's storage area. */
 export type IssueSourceStateArea = "cursor" | "value" | "secret";
 
 export type LinkedIdentityOrigin = "email" | "connect" | "plugin";
@@ -55,7 +52,6 @@ export function* issueSourceInstallSteps(
   return row ? installOf(row) : null;
 }
 
-/** A workspace's installs, or every connected install when no workspace is named. */
 export function* issueSourceInstallsSteps(
   q: Q,
   workspaceId: string | null,
@@ -73,11 +69,7 @@ export function* issueSourceInstallsSteps(
   return rows.map(installOf);
 }
 
-/**
- * The workspace's install of a source, created disconnected when it has none. The first workspace
- * to install a source gets the plugin's name as its instance; a later workspace gets the name
- * with a suffix, because the instance names the webhook address and must be unique.
- */
+/* Why: The workspace's install of a source, created disconnected when it has none. The first workspace to install a source gets the plugin's name as its instance; a later workspace gets the name with a suffix, because the instance names the webhook address and must be unique. */
 export function* ensureIssueSourceInstallSteps(
   q: Q,
   input: { workspaceId: string; source: string; now: number },
@@ -120,7 +112,6 @@ export function* setIssueSourceConfigSteps(
   yield* q.exec(q.orm.update(table).set({ config, updatedAt: now }).where(eq(table.id, installId)));
 }
 
-/** Mark a connect as under way. Only a disconnected or connecting install can begin one. */
 export function* beginIssueSourceConnectSteps(
   q: Q,
   installId: string,
@@ -143,7 +134,6 @@ export function* beginIssueSourceConnectSteps(
   return rows.length > 0;
 }
 
-/** The install a browser came back for, when its connect state is known and has not expired. */
 export function* issueSourceInstallByConnectStateSteps(
   q: Q,
   stateHash: string,
@@ -165,10 +155,6 @@ export function* issueSourceInstallByConnectStateSteps(
   return row ? installOf(row) : null;
 }
 
-/**
- * Finish a connect. With `stateHash` it succeeds once, for the connect that state began; a second
- * use of the same state, or a connect that was replaced, changes nothing.
- */
 export function* completeIssueSourceConnectSteps(
   q: Q,
   installId: string,
@@ -200,10 +186,7 @@ export function* completeIssueSourceConnectSteps(
   return rows.length > 0;
 }
 
-/**
- * Note that the source removed Paws. A removal from before the current connect is a late or
- * repeated delivery and changes nothing.
- */
+/* Invariant: Note that the source removed Paws. A removal from before the current connect is a late or repeated delivery and changes nothing. */
 export function* revokeIssueSourceInstallSteps(
   q: Q,
   installId: string,
@@ -225,11 +208,6 @@ export function* revokeIssueSourceInstallSteps(
   );
 }
 
-/**
- * Disconnect an install and empty everything it stored: its storage area, id mappings, budgets
- * and linked identities, and the events and catch-up position core kept under its instance. The
- * install row keeps its settings and its webhook address.
- */
 export function* disconnectIssueSourceSteps(q: Q, installId: string, now: number): Steps<void> {
   const t = q.t;
   const install = yield* q.one(
@@ -266,7 +244,6 @@ export function* disconnectIssueSourceSteps(q: Q, installId: string, now: number
   );
 }
 
-/** A stored value, or undefined when the install holds nothing under that key. */
 export function* issueSourceValueSteps(
   q: Q,
   installId: string,
@@ -285,7 +262,7 @@ export function* issueSourceValueSteps(
   return { value: boxed?.v ?? null };
 }
 
-/** Store a value. A disconnected install stores nothing, so a late write can't outlive it. */
+/* Why: Store a value. A disconnected install stores nothing, so a late write can't outlive it. */
 export function* setIssueSourceValueSteps(
   q: Q,
   installId: string,
@@ -304,7 +281,7 @@ export function* setIssueSourceValueSteps(
       .for("update"),
   );
   if (live === undefined) return;
-  // Boxed, because a bare JSON string that reads as a number or a word comes back as that.
+  // Why: Boxed, because a bare JSON string that reads as a number or a word comes back as that.
   const boxed = { v: value ?? null };
   yield* q.exec(
     q.orm
@@ -331,7 +308,6 @@ export function* deleteIssueSourceValueSteps(
   );
 }
 
-/** Remember which Paws id a source id stands for. A second mapping of the same id replaces it. */
 export function* mapIssueSourceIdSteps(
   q: Q,
   installId: string,
@@ -391,10 +367,6 @@ export function* issueSourceExternalIdSteps(
   return row?.externalId ?? null;
 }
 
-/**
- * Take `cost` from an install's request budget. Run it in a transaction: the row is locked, so two
- * processes can't both take the last request of a window.
- */
 export function* spendIssueSourceBudgetSteps(
   q: Q,
   installId: string,
@@ -423,7 +395,6 @@ export function* spendIssueSourceBudgetSteps(
   return { ok: true, remaining: input.limit - spent - input.cost };
 }
 
-/** The active member a source account is linked to in the install's workspace. */
 export function* linkedIdentityMemberSteps(
   q: Q,
   installId: string,
@@ -453,10 +424,6 @@ export function* linkedIdentityMemberSteps(
   return row ?? null;
 }
 
-/**
- * Link a source account to a member of the install's workspace. Returns false when that person
- * isn't an active member of it, or when another active member has the account.
- */
 export function* linkIdentitySteps(
   q: Q,
   input: {
@@ -543,7 +510,7 @@ export function* unlinkMemberSourceSteps(q: Q, installId: string, userId: string
   yield* q.exec(q.orm.delete(t).where(and(eq(t.installId, installId), eq(t.userId, userId))));
 }
 
-// Claim before exchanging the code. Unlinking or starting again cancels a pending exchange.
+// Invariant: Claim before exchanging the code. Unlinking or starting again cancels a pending exchange.
 export function* takeIdentityStateSteps(
   q: Q,
   installId: string,
@@ -565,7 +532,7 @@ export function* takeIdentityStateSteps(
   return yield* q.one(change.where(match).returning());
 }
 
-/** The active member of one workspace with this email address, matched without case. */
+/* Invariant: The active member of one workspace with this email address, matched without case. */
 export function* activeMemberOfWorkspaceByEmailSteps(
   q: Q,
   workspaceId: string,

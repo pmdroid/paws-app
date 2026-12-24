@@ -5,32 +5,24 @@ import {
   type RuntimeReadScope,
 } from "./contract";
 
-/**
- * One consented MCP connection: a member let one client read their runtime view. A grant
- * never adds access: every request intersects it with the member's access as it is now.
- */
+/* Invariant: One consented MCP connection: a member let one client read their runtime view. A grant never adds access: every request intersects it with the member's access as it is now. */
 export interface McpGrant {
   id: string;
   workspaceId: string;
   userId: string;
   clientId: string;
   scopes: readonly string[];
-  /** `owner/name`, lower case. Null: every repository the member can see. */
   repositories: readonly string[] | null;
   sessions: readonly string[] | null;
-  /** Repositories where the member approved this client's starts in advance. */
   startRepositories?: readonly string[];
   expiresAt: string;
   revokedAt: string | null;
 }
 
-/** The member behind a grant, read fresh for each request. */
 export interface McpMember {
   workspaceId: string;
   userId: string;
-  /** False when the member left, was removed or revoked. */
   usable: boolean;
-  /** Repositories the member can see now, lower case `owner/name`. */
   repositories: readonly string[];
 }
 
@@ -48,11 +40,7 @@ export type RuntimeAuthorization =
   | { ok: true; scope: RuntimeReadScope }
   | { ok: false; reason: RuntimeDenial };
 
-/**
- * Decide one request. Pure, so the HTTP layer calls it on every request and every tool call
- * with the grant and member it just read; nothing here is cached. An admin's role gives no
- * wider read: the scope is the member's own repositories narrowed by the grant.
- */
+/* Why: Decide one request. Pure, so the HTTP layer calls it on every request and every tool call with the grant and member it just read; nothing here is cached. An admin's role gives no wider read: the scope is the member's own repositories narrowed by the grant. */
 export function authorizeRuntimeRead(
   grant: McpGrant | null,
   member: McpMember | null,

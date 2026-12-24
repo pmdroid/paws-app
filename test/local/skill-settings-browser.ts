@@ -1,5 +1,3 @@
-// Screenshots Settings → Agent instructions → Skills at desktop width and 390 px, after adding a skill
-// through the form. Run `bun run build:dashboard` first. Prints the output directory.
 import { chromium } from "@playwright/test";
 import { mkdtempSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -103,13 +101,12 @@ try {
   await page.waitForTimeout(200);
   const widths = await scroll();
   await section.screenshot({ path: `${output}/skills-390.png` });
-  // The section screenshot scrolls it into view; the full page starts at the top.
   await page.evaluate(() =>
     (globalThis as unknown as { scrollTo(x: number, y: number): void }).scrollTo(0, 0),
   );
   await page.screenshot({ path: `${output}/agents-390.png`, fullPage: true });
   console.log(JSON.stringify({ output, desktop, widths }));
-  // On a phone the table scrolls inside its own region; the page never does.
+  // Invariant: On a phone the table scrolls inside its own region; the page never does.
   for (const measured of [desktop, widths])
     if (
       measured.document > measured.viewport ||

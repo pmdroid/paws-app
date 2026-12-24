@@ -92,9 +92,8 @@ export function* stopInstanceSteps(q: Q, id: string, now: number) {
   );
 }
 
-/**
- * Record a clean stop at `now`. The row keeps the last heartbeat, so the instance that takes over
- * its runs can credit runner leases for the time no instance was alive.
+/* Why: Record a clean stop at `now`. The row keeps the last heartbeat, so the instance that takes
+ * over its runs can credit runner leases for the time no instance was alive.
  */
 export async function stopInstance(store: Db, id: string, now: number): Promise<void> {
   await store.run((q) => stopInstanceSteps(q, id, now));

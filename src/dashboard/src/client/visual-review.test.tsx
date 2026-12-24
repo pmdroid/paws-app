@@ -358,7 +358,6 @@ describe("visual review asked with a link", () => {
     expect(html).toContain('data-visual-review-stop="');
     expect(html).toContain("A reply in Linear never approves; it requests changes.");
     expect(html).toContain("any other new commit asks again");
-    // The Linear answer link is gone: Linear only carries the link ask.
     expect(html).not.toContain("Answer in Linear");
   });
 

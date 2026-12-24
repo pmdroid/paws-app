@@ -22,6 +22,4 @@ Read the failed check and its output before choosing an action. When review roun
 
 After verification accepts the candidate, the pull request enters the merge queue. Paws waits for required CI and reviews. If the target branch moves or a reviewer requests changes, Paws follows your [merge settings](configuration.md#merging) and may ask the agent to fix or recheck the work.
 
-To compare Rulecheck's CI receipts with Closeout without changing what Closeout decides, see [Rulecheck shadow comparison](rulecheck-shadow.md).
-
 When the pull request merges, each part it left for later becomes a Linear issue under the item's issue, delegated to Paws. Work with no Linear issue keeps those parts as follow-up work in Paws instead, linked to the merged item. That follow-up work waits for a person to start or dismiss it. When a tracker plugin brought the work in and can file issues, Paws also files each part there without assigning it. Delegating that issue starts the same work.

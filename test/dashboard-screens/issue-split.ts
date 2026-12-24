@@ -7,9 +7,6 @@ import type {
 import { fullStatusFixture } from "../../src/dashboard/test/fixtures";
 import { showIssueView, statusApi, type Screen } from "./screen";
 
-// The split proposal review on the parent issue, as the mock's `proposal` and `rejected`
-// scenarios show it: two drafts where the second waits for the first.
-
 const ID = "ENG-102";
 const QUESTION = "Q-SPLIT";
 
@@ -79,7 +76,6 @@ const question: StatusQuestion = {
   links: [{ label: "Answer in Linear", href: `https://linear.app/acme/issue/${ID}` }],
 };
 
-/** What every address answers while ENG-102 shows `value`, waiting on its question when asked. */
 function apiFor(value: StatusSplit): Record<string, unknown> {
   const full = fullStatusFixture();
   if (value.status === "asked") {

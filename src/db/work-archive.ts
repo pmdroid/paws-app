@@ -77,11 +77,7 @@ export type ArchiveEligibleItem = Pick<
 
 export type ArchiveEligibilityViewer = { workspaceId: string; userId: string };
 
-/**
- * The native finished items the viewer may archive or restore right now, matching the archive
- * command's checks: membership, starter or admin rights, no open decisions and no unfinished item
- * in the item's group. Empty without a viewer or candidates.
- */
+/* Invariant: The native finished items the viewer may archive or restore right now, matching the archive command's checks: membership, starter or admin rights, no open decisions and no unfinished item in the item's group. Empty without a viewer or candidates. */
 export function* archiveEligibleItemIdsSteps(
   q: Q,
   items: readonly ArchiveEligibleItem[],
@@ -157,7 +153,6 @@ export function* archiveEligibleItemIdsSteps(
         .where(inArray(workItem.id, [...eligible])),
     ),
   );
-  // Walk up to each group's root, reading only ancestors of the eligible items.
   let pending = new Set<string>();
   for (const id of loaded) {
     const parent = parentOf.get(id);
@@ -199,7 +194,6 @@ export function* archiveEligibleItemIdsSteps(
     if (state !== undefined && !isTerminalWorkItemState(state as WorkItemState))
       unfinished.add(root);
   }
-  // Check each group's descendants once, breadth first, skipping subtrees already known unfinished.
   const ownerOf = new Map<string, string>();
   let frontier: string[] = [];
   for (const root of roots) {
@@ -228,7 +222,6 @@ export function* archiveEligibleItemIdsSteps(
   return new Set([...eligible].filter((id) => !unfinished.has(rootFor(id))));
 }
 
-/** Move a finished native item into or out of the archive; null when its guards no longer hold. */
 export function* setWorkItemArchivedSteps(
   q: Q,
   input: { itemId: string; version: number; archived: boolean; now: number },

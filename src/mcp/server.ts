@@ -80,7 +80,7 @@ const SERVER_INFO = { name: "paws", version: "1" } as const;
 const FINISHED = new Set(["merged", "completed", "stopped"]);
 const FINISHED_WINDOW_MS = 24 * 60 * 60_000;
 
-/** Read-only, idempotent, and closed-world: nothing here changes Paws or reaches outside it. */
+/* Invariant: Read-only, idempotent, and closed-world: nothing here changes Paws or reaches outside it. */
 const READ_ONLY = {
   readOnlyHint: true,
   destructiveHint: false,
@@ -88,7 +88,6 @@ const READ_ONLY = {
   openWorldHint: false,
 } as const;
 
-/** Writes into Paws only: no tracker, GitHub or runner is called, and nothing runs unapproved. */
 const WRITE = {
   readOnlyHint: false,
   destructiveHint: false,
@@ -98,9 +97,8 @@ const WRITE = {
 
 export interface RuntimeServerOptions {
   reader: RuntimeReader;
-  /** Adds and starts work for scopes with the write scope. Without it the endpoint is read-only. */
+  /* Invariant: Adds and starts work for scopes with the write scope. Without it the endpoint is read-only. */
   writer?: WorkWriter;
-  /** Asks to pause, resume and stop work for scopes with the control scope. */
   control?: WorkControl;
   now?: () => Date;
   attachments?: RuntimeAttachments;
@@ -144,7 +142,6 @@ function bytes(value: unknown): number {
   return new TextEncoder().encode(JSON.stringify(value)).length;
 }
 
-/** Opaque page cursors: an offset, bound to the tool that issued it. */
 export function encodeCursor(tool: string, offset: number): string {
   return Buffer.from(JSON.stringify({ t: tool, o: offset })).toString("base64url");
 }
@@ -185,7 +182,7 @@ function selectWork(
   });
 }
 
-/** Drop trailing items until the page fits the byte budget. */
+/* Invariant: Drop trailing items until the page fits the byte budget. */
 function fitPage<T>(build: (items: T[]) => Record<string, unknown>, items: T[]) {
   let kept = items;
   let output = build(kept);
@@ -196,10 +193,6 @@ function fitPage<T>(build: (items: T[]) => Record<string, unknown>, items: T[]) 
   return { output, kept: kept.length };
 }
 
-/**
- * The runtime MCP server for one request, bound to the scope that request was authorized for.
- * Tools see only that scope; no argument widens it.
- */
 export function createRuntimeMcpServer(
   scope: RuntimeReadScope,
   options: RuntimeServerOptions,
@@ -695,7 +688,6 @@ function registerControlTools(server: McpServer, scope: RuntimeReadScope, contro
     );
 }
 
-/** Key in `AuthInfo.extra` under which the HTTP layer passes the authorized scope. */
 export const RUNTIME_SCOPE_KEY = "pawsRuntimeScope";
 
 export function runtimeAuthInfo(
@@ -718,12 +710,7 @@ function scopeFrom(authInfo: AuthInfo | undefined): RuntimeReadScope | null {
   return value as RuntimeReadScope;
 }
 
-/**
- * The `/mcp` request handler. It serves the current protocol per request and keeps a stateless
- * fallback for clients that still open with `initialize`. The caller authenticates and
- * authorizes first and passes the scope through `runtimeAuthInfo`; a request without one gets
- * no tools.
- */
+/* Invariant: The `/mcp` request handler. It serves the current protocol per request and keeps a stateless fallback for clients that still open with `initialize`. The caller authenticates and authorizes first and passes the scope through `runtimeAuthInfo`; a request without one gets no tools. */
 export function createRuntimeMcpHandler(options: RuntimeServerOptions): McpHttpHandler {
   return createMcpHandler(
     (context) => {

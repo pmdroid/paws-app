@@ -127,7 +127,7 @@ function* reachSteps(
     grant.repositories === null
       ? visible
       : new Set(grant.repositories.map((name) => name.toLowerCase()).filter((n) => visible.has(n)));
-  // Work with no source has no Linear session; without a Linear app there are no sessions.
+  // Invariant: Work with no source has no Linear session; without a Linear app there are no sessions.
   const sessions =
     clientId === null
       ? []
@@ -149,7 +149,6 @@ function* reachSteps(
     )?.toLowerCase();
     if (!item || !repository || !allowed.has(repository)) continue;
     if (item.sessionKey === null) {
-      // Work with no source: the member who started it may ask to control it.
       if (item.linearIssueId !== null) continue;
       return { itemId, repository, sessionIds: [] };
     }

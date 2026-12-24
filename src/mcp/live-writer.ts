@@ -48,16 +48,14 @@ import type { AddWorkRequest, StartWorkRequest, WorkWriter, WriteRefusal } from 
 
 export interface LiveWorkWriterOptions {
   store: Db;
-  /** The public origin of this Paws, for work item addresses. Null leaves them out. */
   origin: () => string | null;
   now?: () => number;
-  /** Reads live whether the GitHub App can still read a repository. Without one, starts fail closed. */
+  /* Invariant: Reads live whether the GitHub App can still read a repository. Without one, starts fail closed. */
   readRepository?: ReadRepositoryAccess;
 }
 
 const NOT_FOUND = "No work item with that id is visible to this connection.";
 
-/** The fixed answers `add_work` refuses with. None repeats text the client sent. */
 const ADD_REFUSALS = {
   title: `The title must be 1 to ${WORK_WRITE_LIMITS.maxTitleChars} characters.`,
   brief: `The brief must be 1 to ${WORK_WRITE_LIMITS.maxBriefChars} characters.`,
@@ -74,7 +72,6 @@ function refusal(code: WriteRefusal["code"], message: string): WriteRefusal {
   return { refused: true, code, message };
 }
 
-/** Input the contract bounds, checked again here so nothing over a limit is ever written. */
 function invalidAdd(input: AddWorkRequest): WriteRefusal | null {
   const L = WORK_WRITE_LIMITS;
   const invalid = (message: string) => refusal("invalid_input", message);
@@ -94,10 +91,7 @@ function invalidAdd(input: AddWorkRequest): WriteRefusal | null {
   return null;
 }
 
-/**
- * A digest of what one `add_work` call asks for, in a fixed field order. A retry under the same
- * key is compared with the first call's digest, never with the item as a person changed it.
- */
+/* Invariant: A digest of what one `add_work` call asks for, in a fixed field order. A retry under the same key is compared with the first call's digest, never with the item as a person changed it. */
 function addWorkDigest(input: AddWorkRequest): string {
   const fields = [
     input.repository?.toLowerCase() ?? null,
@@ -113,11 +107,6 @@ function addWorkDigest(input: AddWorkRequest): string {
 
 type Added = { item: WorkItemRecord; start: WorkStartRecord; replayed: boolean };
 
-/**
- * One `add_work` call in one transaction: lock and count the member's unfinished MCP work, answer
- * a replay from the stored item, resolve the repository among the workspace's connected ones and
- * the connection's consent list, then save the item and its origin.
- */
 function* addSteps(
   q: Q,
   scope: RuntimeReadScope,
@@ -173,7 +162,6 @@ function* addSteps(
   return { item: saved.item, start: saved.start, replayed: false };
 }
 
-/** A client's key, kept apart from every other connection's keys. */
 function connectionKey(scope: RuntimeReadScope, key: string): string {
   return `mcp:${scope.grantId}:${key}`;
 }
@@ -186,7 +174,6 @@ function visible(scope: RuntimeReadScope, repository: string | null): boolean {
   return repository === null || scope.repositories.includes(repository.toLowerCase());
 }
 
-/** The answer for work that has left `proposed`. */
 function started(item: WorkItemRecord, already: boolean): StartWorkResult {
   return {
     id: item.key,
@@ -201,18 +188,14 @@ function refused(id: string, message: string, state: string | null = null): Star
   return { id, status: "refused", message, approvalUrl: null, state };
 }
 
-/**
- * One start asked through MCP, in one transaction: start at once when the request is approved
- * already or the member approved this repository in advance; otherwise record the request,
- * which waits for a person's approval in Paws.
- */
+/* Why: One start asked through MCP, in one transaction: start at once when the request is approved already or the member approved this repository in advance; otherwise record the request, which waits for a person's approval in Paws. */
 function* startSteps(
   q: Q,
   scope: RuntimeReadScope,
   input: StartWorkRequest,
   origin: string | null,
   now: number,
-  /** The repository the live check read before this transaction, for an advance start. */
+  /* Invariant: The repository the live check read before this transaction, for an advance start. */
   checkedRepository: string | null,
 ): Steps<StartWorkResult> {
   yield* lockWorkRelationsSteps(q, scope.workspaceId);
@@ -299,10 +282,7 @@ function* startSteps(
   return started(result.item, !result.started);
 }
 
-/**
- * The item and repository of a start that would go ahead on the member's advance approval, read
- * now; null when this call would not start work on an advance approval.
- */
+/* Why: The item and repository of a start that would go ahead on the member's advance approval, read now; null when this call would not start work on an advance approval. */
 function* advanceStartSteps(
   q: Q,
   scope: RuntimeReadScope,
@@ -319,10 +299,7 @@ function* advanceStartSteps(
   return { itemId: start.itemId, key: item.key, state: item.state, repository };
 }
 
-/**
- * The live check before an advance start writes anything: the connection's member is still an
- * active member who may start work, and the repository is still connected. A refusal is audited.
- */
+/* Invariant: The live check before an advance start writes anything: the connection's member is still an active member who may start work, and the repository is still connected. A refusal is audited. */
 function* advanceGateSteps(
   q: Q,
   scope: RuntimeReadScope,
@@ -354,11 +331,6 @@ function* advanceGateSteps(
   );
 }
 
-/**
- * One workspace access audit record for one `add_work` call, accepted or refused, in the call's
- * transaction when it saved something. It holds the connection, the tool, the work item and a
- * fixed code: no token, brief or other text from the call.
- */
 function* auditAddWorkSteps(
   q: Q,
   scope: RuntimeReadScope,
@@ -375,7 +347,6 @@ function* auditAddWorkSteps(
   });
 }
 
-/** The MCP write tools over the start command. No tracker, GitHub or runner is called. */
 export function createLiveWorkWriter(options: LiveWorkWriterOptions): WorkWriter {
   const { store } = options;
   const now = options.now ?? Date.now;
@@ -490,9 +461,7 @@ type DecisionInput = {
   deciderId: string;
   itemId: string;
   decision: StartDecision;
-  /** The pending request the dashboard showed the person deciding. */
   expected?: { connectionId: string; version: number; requestedAt: string };
-  /** Reads live whether the GitHub App can still read the repository. */
   readRepository: ReadRepositoryAccess;
   now?: number;
 };
@@ -534,12 +503,7 @@ function sameRequest(left: McpStartRequestRow, right: McpStartRequestRow): boole
   );
 }
 
-/**
- * The checks a decision reads now, before an approval writes anything: the request still waits,
- * the decider is the member who asked or an admin and is still an active member, and the
- * repository is still connected. A refusal of a visible request is audited; a refuse decision
- * ends the request here.
- */
+/* Invariant: The checks a decision reads now, before an approval writes anything: the request still waits, the decider is the member who asked or an admin and is still an active member, and the repository is still connected. A refusal of a visible request is audited; a refuse decision ends the request here. */
 function* decisionCheckSteps(
   q: Q,
   input: DecisionInput,
@@ -619,14 +583,6 @@ function* decisionCheckSteps(
   return { request, start };
 }
 
-/**
- * A person's decision on a start an MCP client asked for. The member who asked, or a workspace
- * admin, decides. Approving first reads, now, that the decider may still act, that the repository
- * is still connected and that the GitHub App can still read it, live from GitHub; a GitHub read
- * that fails refuses with `GITHUB_UNCONFIRMED` and leaves the request waiting. It then approves
- * the version the client asked to start and starts it with the member who asked as its owner.
- * Refusing starts nothing. Each start and each refused start is audited.
- */
 export async function decideMcpStart(
   store: Db,
   input: DecisionInput,

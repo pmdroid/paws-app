@@ -45,7 +45,6 @@ test("mergeable(S) blocks a high-risk head nobody approved, after Closeout's acc
   });
   expect(mergeable(facts({ riskApproval: "approved" }))).toEqual({ ok: true });
   expect(mergeable(facts({ riskApproval: "not_required" }))).toEqual({ ok: true });
-  // A head Closeout never accepted goes back through Closeout before anyone is asked.
   expect(mergeable(facts({ riskApproval: "missing", accept: null }))).toEqual({
     ok: false,
     block: "not_accepted",
@@ -154,7 +153,6 @@ test("an approved high-risk head joins the queue and merges", async () => {
 test("under ci, a head the lane rebased onto main keeps the approval of the head it came from", async () => {
   const h = (harness = await mergeHarnessPg(await tempStore(), { settings: { mainMoved: "ci" } }));
   const item = await h.addItem("ENG-1");
-  // Approved for the accepted head only; the lane's rebase makes a new head.
   h.state.risk = (head) => (head === item.accepted ? "approved" : "missing");
   await h.moveMain("side.txt", "side\n");
   expect(await h.pass("ENG-1")).toMatchObject({ kind: "wait", reason: "ci" });
@@ -178,7 +176,6 @@ test("under ci, a high-risk head nobody approved is rebased and asked about once
   expect(h.github.merged).toEqual([]);
 });
 
-/** ENG-1 came in through an external agent's MCP connection. */
 async function addedThroughMcp(h: MergeHarnessPg) {
   await seed(
     h.db,
@@ -226,18 +223,15 @@ test("under ci, MCP-added work rebased onto main waits for a person to approve t
   const h = (harness = await mergeHarnessPg(await tempStore(), { settings: { mainMoved: "ci" } }));
   const item = await h.addItem("ENG-1");
   await addedThroughMcp(h);
-  // A person approved the accepted head S only.
   const approved = new Set([item.accepted]);
   h.state.risk = (head) => (approved.has(head) ? "approved" : "missing");
   await h.moveMain("side.txt", "side\n");
   expect(await h.pass("ENG-1")).toMatchObject({ kind: "wait", reason: "ci" });
   const rebased = await h.remoteHead("ENG-1");
   expect(rebased).not.toBe(item.accepted);
-  // No squash at S': the approval of S does not carry, and the ask names S'.
   expect(await h.pass("ENG-1")).toEqual({ kind: "asked" });
   expect(h.state.riskAsked).toEqual([rebased]);
   expect(h.github.merged).toEqual([]);
-  // Once a person approves S', it merges at S'.
   approved.add(rebased);
   expect(await h.pass("ENG-1")).toEqual({ kind: "merged" });
   expect(h.github.merged.map((merge) => merge.expectedHeadSha)).toEqual([rebased]);

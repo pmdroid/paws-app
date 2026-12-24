@@ -42,11 +42,7 @@ async function member(db: Db, userId: string, teamIds: string[]): Promise<void> 
   });
 }
 
-/**
- * `member` is on team-a (session s-mine); `other` is on team-b (session s-other). PAS-1 is in
- * acme/app with pull request 7, PAS-2 in acme/secret, PAS-3 is another team's work in
- * acme/app, PAS-4 has no repository yet.
- */
+/* Security: `member` is on team-a (session s-mine); `other` is on team-b (session s-other). PAS-1 is in acme/app with pull request 7, PAS-2 in acme/secret, PAS-3 is another team's work in acme/app, PAS-4 has no repository yet. */
 async function workspace(): Promise<Db> {
   const { db, close } = await tempStore();
   closes.push(close);
