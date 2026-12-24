@@ -129,7 +129,7 @@ export function renderAgentSettings(view: SettingsView): string {
       ${settingsSection("Routing presets")}${settingsRow(
         {
           label: "Presets",
-          hint: "A routing rule in a repository's .agents/paws.yaml names a preset to run matching changes with it.",
+          hint: "A routing rule in a repository's .agents/paws.yaml names a preset to run matching changes with it. Linear label presets do not apply to GitHub issues.",
         },
         `${rows.length ? "" : '<p class="settings-empty">No presets yet.</p>'}<button class="btn compact" id="add-preset" type="button" data-settings="add-preset">Add preset</button>`,
       )}${rows.map((row, index) => presetFold(view, row, index)).join("")}

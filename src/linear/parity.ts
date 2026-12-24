@@ -13,6 +13,13 @@ export type LinearParityLine = Readonly<{
 
 export const LINEAR_PARITY: readonly LinearParityLine[] = [
   {
+    id: "finding-groups",
+    feature:
+      "Group review findings by workspace and repository and file follow-up work without Linear.",
+    home: "core",
+    checkedBy: ["test/finding-groups.test.ts"],
+  },
+  {
     id: "delegated-children",
     feature: "Delegating a parent starts its open children with their blockers.",
     home: "plugin",

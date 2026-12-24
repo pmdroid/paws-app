@@ -1,6 +1,20 @@
 import { and, desc, eq, inArray, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
 import { type Q, type Steps, type Db } from "./db";
 import { workspaceMemberUsableWhere } from "./workspace";
+import { nativeItemVisibilityKey } from "./visible-items";
+import type { ReviewFindingRecord, ReviewFindingItem } from "./review-findings";
+
+export type SaveFindingGroup = (
+  q: Q,
+  input: {
+    group: FindingGroup;
+    actor: { workspaceId: string; userId: string };
+    rows: ReviewFindingRecord[];
+    items: Map<number, ReviewFindingItem[]>;
+    sessions: readonly string[] | undefined;
+    now: number;
+  },
+) => Steps<string>;
 
 export type FindingGroup = {
   id: string;
@@ -178,8 +192,8 @@ type FindingGroupSource = { id: number; teamId: string; sessionId: string };
  * model text.
  */
 export function* findingGroupSourcesSteps(q: Q, workspaceId: string): Steps<FindingGroupSource[]> {
-  const { linearSession, reviewFindingItem, workItem, workspace } = q.t;
-  return yield* q.all(
+  const { linearSession, reviewFindingItem, workItem, workspace, workStart } = q.t;
+  const linear = yield* q.all(
     q.orm
       .selectDistinct({
         id: reviewFindingItem.findingId,
@@ -193,6 +207,19 @@ export function* findingGroupSourcesSteps(q: Q, workspaceId: string): Steps<Find
       .where(and(eq(workspace.id, workspaceId), isNotNull(linearSession.teamId)))
       .orderBy(linearSession.sessionId),
   );
+  const local = yield* q.all(
+    q.orm
+      .selectDistinct({ id: reviewFindingItem.findingId, item: workItem.id })
+      .from(reviewFindingItem)
+      .innerJoin(workItem, eq(workItem.id, reviewFindingItem.itemId))
+      .innerJoin(workStart, eq(workStart.itemId, workItem.id))
+      .where(and(isNull(workItem.sessionKey), eq(workStart.workspaceId, workspaceId)))
+      .orderBy(workItem.id),
+  );
+  return [
+    ...linear,
+    ...local.map(({ id, item }) => ({ id, teamId: "", sessionId: nativeItemVisibilityKey(item) })),
+  ];
 }
 
 export function* findingGroupingAdminsSteps(

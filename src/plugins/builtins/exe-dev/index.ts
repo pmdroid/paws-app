@@ -93,6 +93,30 @@ export function createExeDevVmPlugin(
       client.execVm(name, command, options),
   } satisfies VmAdapter;
 
+  async function createIssueVm(
+    name: string,
+    size: Omit<VmCreateSpec, "runnerImage">,
+    operationId: string,
+    image: {
+      runnerVersion: string | undefined;
+      onFallback(error: unknown): void;
+      beforeFallback(): void;
+    },
+    reporter?: VmLifecycleReporter,
+  ) {
+    if (image.runnerVersion !== undefined) {
+      const runnerImage = `ghcr.io/pmdroid/paws-runner-vm:${image.runnerVersion}`;
+      try {
+        const vm = await adapter.create(name, { ...size, runnerImage }, operationId, reporter);
+        return { vm, image: "yes" as const };
+      } catch (error) {
+        image.onFallback(error);
+      }
+    }
+    image.beforeFallback();
+    return { vm: await adapter.create(name, size, operationId, reporter), image: "no" as const };
+  }
+
   const bootstrap = {
     kind: "remote-exec",
     async install(context) {
@@ -119,7 +143,19 @@ export function createExeDevVmPlugin(
       }
       await context.reporter?.report({ stage: "waiting_for_runner" });
     },
-  } satisfies VmRunnerBootstrap;
+    async start<Runner>(runner: {
+      stageToken(): Promise<void>;
+      joinTailnet(): Promise<unknown>;
+      enroll(): Promise<Runner>;
+      start(): Promise<void>;
+    }): Promise<Runner> {
+      await runner.stageToken();
+      await runner.joinTailnet();
+      const enrolled = await runner.enroll();
+      await runner.start();
+      return enrolled;
+    },
+  } satisfies VmRunnerBootstrap & Record<"start", unknown>;
 
   const plugin = {
     catalogue: exeDevCatalogue,
@@ -127,7 +163,7 @@ export function createExeDevVmPlugin(
     definition: exeDevVmDefinition,
     secret: exeDevVmDefinition.vm.secret,
     capabilities: { sleep: true, exec: true, snapshot: false } as const,
-    adapter: { ...adapter, bootstrap, inspect, listVms: () => client.listVms() },
+    adapter: { ...adapter, bootstrap, createIssueVm, inspect, listVms: () => client.listVms() },
   };
   return plugin satisfies VmProviderPlugin;
 }
