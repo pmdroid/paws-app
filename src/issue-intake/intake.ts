@@ -10,6 +10,7 @@ import {
   settleIssueProviderEventSteps,
   type Db,
   type IssueProviderEventOutcome,
+  waitForIssueActorSteps,
   type IssueProviderEventRecord,
 } from "../db";
 import { journal, journalCaught } from "../journal";
@@ -34,6 +35,9 @@ export const MAX_EVENT_ATTEMPTS = 5;
 
 const CLAIM_LEASE_MS = 2 * 60_000;
 const RETRY_BASE_MS = 30_000;
+const NO_ACTOR = "the source named no actor";
+/** How long a start that names no actor waits for an event that does. */
+const ACTOR_WAIT_MS = 24 * 60 * 60_000;
 const MAX_WEBHOOK_BYTES = 1024 * 1024;
 const INSTANCE_NAME = /^[a-z][a-z0-9-]*$/;
 
@@ -284,7 +288,7 @@ export function createIssueIntake(options: IssueIntakeOptions) {
     }
     const connection = await provider.connection();
     if (!connection.connected) return { outcome: "refused", reason: "not connected" };
-    if (record.actorId === null) return { outcome: "refused", reason: "the source named no actor" };
+    if (record.actorId === null) return { outcome: "refused", reason: NO_ACTOR };
     const actor = await provider.resolveActor({ id: record.actorId });
     if (actor === null) return { outcome: "refused", reason: "the source doesn't know the actor" };
     const authorize = hooks.get(entry.instance)?.authorize ?? options.authorize;
@@ -337,6 +341,15 @@ export function createIssueIntake(options: IssueIntakeOptions) {
       journal(`issue intake skipped stale ${record.event} ${record.dedupeKey}`);
       await settle("stale");
       return;
+    }
+    if (record.event === "start_requested" && record.actorId === null) {
+      const until = record.receivedAt + ACTOR_WAIT_MS;
+      if (now() < until) {
+        await options.db.transaction((q) =>
+          waitForIssueActorSteps(q, record.dedupeKey, { owner, until, reason: NO_ACTOR }),
+        );
+        return;
+      }
     }
     try {
       const { outcome, reason } = await dispatch(entry, record);
