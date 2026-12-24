@@ -13,7 +13,11 @@ import {
   type Db,
   type WorkItemRecord,
 } from "../src/db";
-import { createFakeTracker, createLinearIssueProvider } from "../src/linear";
+import {
+  createFakeTracker,
+  createLinearIssueProvider,
+  createLinearRepositoryMethods,
+} from "../src/linear";
 import { attachOrchestrator } from "../src/loop";
 import {
   createFakeIssueProvider,
@@ -102,6 +106,7 @@ async function chosen(
   sourceRepositorySuggestions?: Awaited<
     ReturnType<typeof wireSources>
   >["sourceRepositorySuggestions"],
+  sourceRepositoryHints?: Awaited<ReturnType<typeof wireSources>>["sourceRepositoryHints"],
 ): Promise<string | null> {
   const clock = new FakeClock(Date.now() + 1_000);
   const jobs = new JobLoop(store.db, clock);
@@ -113,6 +118,7 @@ async function chosen(
     pawsRoot: tempHome(),
     clock,
     repositories: [],
+    ...(sourceRepositoryHints ? { sourceRepositoryHints } : {}),
     ...(sourceRepositorySuggestions ? { sourceRepositorySuggestions } : {}),
     launch: () => {
       throw new Error("Fixture stops before agent launch");
@@ -168,6 +174,83 @@ test("the source's suggestion picks the repository when the issue names none", a
     { repository: "acme/one", confidence: 0.2 },
   ]);
   expect(await chosen(await start({}), wired.sourceRepositorySuggestions)).toBe("acme/two");
+});
+
+const repoLabel = (name: string) => ({ labels: { nodes: [{ name, parent: { name: "repo" } }] } });
+const project = repoLabel("acme/three");
+const parent = repoLabel("acme/two");
+for (const [kind, issue, expected] of [
+  [
+    "last eligible comment",
+    {
+      ...repoLabel("acme/one"),
+      comments: {
+        nodes: [
+          { body: "[repo=outside/other]", createdAt: "2026-01-03" },
+          { body: "[repo=acme/three]", createdAt: "2026-01-02" },
+          { body: "[repo=acme/two]", createdAt: "2026-01-01" },
+        ],
+      },
+    },
+    "acme/three",
+  ],
+  ["parent label", { parent, project }, "acme/two"],
+  ["project label", { project }, "acme/three"],
+] as const) {
+  test("the plugin reads the repository from the " + kind, async () => {
+    const linear = createLinearIssueProvider({
+      tracker: {
+        ...createFakeTracker(),
+        ...createLinearRepositoryMethods({
+          query: async (_query, variables) => (variables?.["id"] === "iss-1" ? { issue } : null),
+        }),
+      },
+      webhookSecret: async () => null,
+      connection: async () => ({ connected: true }),
+    });
+    const wired = await wireSources(store.db, {
+      issueProviders: [
+        {
+          instance: "fake",
+          definition: fakeIssueProviderDefinition,
+          provider: { ...provider, repositoryHints: linear.repositoryHints! },
+        },
+      ],
+    });
+    stops.push(() => wired.intake.stop());
+    expect(await chosen(await start({}), undefined, wired.sourceRepositoryHints)).toBe(expected);
+  });
+}
+
+test("cancelling a hints read stops waiting even if the plugin ignores the signal", async () => {
+  const pending = Promise.withResolvers<null>();
+  const wired = await wireSources(store.db, {
+    issueProviders: [
+      {
+        instance: "fake",
+        definition: fakeIssueProviderDefinition,
+        provider: { ...provider, repositoryHints: () => pending.promise },
+      },
+    ],
+  });
+  stops.push(() => wired.intake.stop());
+  const controller = new AbortController();
+  const result = wired.sourceRepositoryHints(
+    { instance: "fake", externalId: "iss-1" },
+    controller.signal,
+  );
+  controller.abort();
+  pending.resolve(null);
+  await expect(result).rejects.toThrow();
+});
+
+test("an unavailable hints read keeps the saved issue labels", async () => {
+  const itemId = await start({ labels: ["acme/one"] });
+  expect(
+    await chosen(itemId, undefined, async () => {
+      throw new Error("offline");
+    }),
+  ).toBe("acme/one");
 });
 
 test("Linear's own suggestions reach Paws through the plugin", async () => {

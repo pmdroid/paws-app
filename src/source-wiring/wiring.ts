@@ -41,7 +41,7 @@ import { linearWebhookSecret } from "../settings";
 import { createBlockerHolds } from "./blocker-holds";
 import { issueUpdateDeliverer } from "./issue-updates";
 import { projectOverviewReader } from "./project-overview";
-import { repositorySuggestionReader } from "./repository-suggestions";
+import { repositoryHintsReader, repositorySuggestionReader } from "./repository-suggestions";
 import { refreshWorkFromIssue, startWorkFromIssue } from "../work-start";
 
 export type SourceWiringOptions = {
@@ -287,6 +287,7 @@ export async function createSourceWiring(options: SourceWiringOptions) {
     linearPath,
     deliverIssueUpdate,
     sourceProjectOverview: projectOverviewReader((instance) => issueIntake?.provider(instance)),
+    sourceRepositoryHints: repositoryHintsReader((instance) => issueIntake?.provider(instance)),
     sourceRepositorySuggestions: repositorySuggestionReader((instance) =>
       issueIntake?.provider(instance),
     ),
