@@ -1,5 +1,6 @@
 import type { SubIssueDraft } from "../core";
 import {
+  enqueueFollowUpIssuesSteps,
   getWorkItemRepositorySteps,
   getWorkItemSteps,
   ITEM_DEPENDENCY,
@@ -159,6 +160,19 @@ export function* saveFollowUpsSteps(q: Q, input: SaveFollowUpsInput): Steps<Save
     runId: input.runId ?? null,
     now: input.now,
   });
+  if (saved.created)
+    yield* enqueueFollowUpIssuesSteps(
+      q,
+      origin.id,
+      {
+        key: input.key,
+        from: input.kind,
+        repository,
+        drafts: input.drafts,
+        itemIds: saved.items.map((item) => item.id),
+      },
+      input.now,
+    );
   return { ok: true, created: saved.created, items: savedFollowUps(saved.items) };
 }
 

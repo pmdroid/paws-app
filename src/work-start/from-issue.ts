@@ -4,8 +4,17 @@ import {
   saveSourceIssueScopeSteps,
   saveUnstartedWorkTextSteps,
   type Db,
+  type Q,
+  type SourceIssueWork,
+  type Steps,
 } from "../db";
-import { saveAndStartWork, saveSourceBlockersSteps, saveSourceLeadSteps, workBrief } from "./start";
+import {
+  saveAndStartWork,
+  saveSourceBlockersSteps,
+  saveSourceLeadSteps,
+  startWorkSteps,
+  workBrief,
+} from "./start";
 
 /** The parts of issue intake's start request the start command reads. */
 export type IssueStart = {
@@ -69,6 +78,56 @@ function sourceScope({ brief, projectLead }: IssueContent, workspaceId: string) 
   };
 }
 
+function* takeIssueContentSteps(
+  q: Q,
+  work: SourceIssueWork,
+  content: IssueContent,
+  instance: string,
+): Steps<void> {
+  const scope = sourceScope(content, work.workspaceId);
+  yield* saveSourceIssueScopeSteps(q, work.itemId, scope);
+  yield* saveSourceLeadSteps(q, work.workspaceId, work.itemId, scope);
+  const text = issueText(content.brief);
+  yield* saveUnstartedWorkTextSteps(q, work.itemId, {
+    title: text.title,
+    brief: { ...work.brief, ...workBrief(work.itemId, { ...text, source: content.issue }) },
+  });
+  if (content.blockedBy)
+    yield* saveSourceBlockersSteps(q, work.itemId, {
+      issues: issuesBlocking(content),
+      readAt: content.blockersReadAt ?? 0,
+      provider: content.issue.provider,
+      instance,
+    });
+}
+
+/**
+ * Start the follow-up Paws already keeps for this issue. Null when it keeps none: the issue then
+ * gets new work.
+ */
+async function startKeptFollowUp(
+  store: Db,
+  request: IssueStart,
+  now: number | undefined,
+): Promise<IssueStartResult | null> {
+  const target = { instance: request.instance, externalId: request.issue.externalId };
+  return store.transaction(function* (q): Steps<IssueStartResult | null> {
+    for (const work of yield* openSourceIssueWorkSteps(q, target)) {
+      if (work.state !== "proposed" || work.workspaceId !== request.owner.workspaceId) continue;
+      yield* takeIssueContentSteps(q, work, request, request.instance);
+      const started = yield* startWorkSteps(q, {
+        actor: request.owner,
+        itemId: work.itemId,
+        ...(now === undefined ? {} : { now }),
+      });
+      return started.ok
+        ? { kind: "started" }
+        : { kind: "refused", reason: started.refusal.message };
+    }
+    return null;
+  });
+}
+
 /**
  * Bring the open work of a changed issue up to date with its source: its team, project, labels,
  * lead and blockers. Work no agent has run on also takes the new title and description. Paws reads
@@ -87,23 +146,8 @@ export async function refreshWorkFromIssue(
   const content = await changed.read();
   if (content === null) return;
   await store.transaction(function* (q) {
-    for (const work of yield* openSourceIssueWorkSteps(q, target)) {
-      const scope = sourceScope(content, work.workspaceId);
-      yield* saveSourceIssueScopeSteps(q, work.itemId, scope);
-      yield* saveSourceLeadSteps(q, work.workspaceId, work.itemId, scope);
-      const text = issueText(content.brief);
-      yield* saveUnstartedWorkTextSteps(q, work.itemId, {
-        title: text.title,
-        brief: { ...work.brief, ...workBrief(work.itemId, { ...text, source: content.issue }) },
-      });
-      if (content.blockedBy)
-        yield* saveSourceBlockersSteps(q, work.itemId, {
-          issues: issuesBlocking(content),
-          readAt: content.blockersReadAt ?? 0,
-          provider: content.issue.provider,
-          instance: changed.instance,
-        });
-    }
+    for (const work of yield* openSourceIssueWorkSteps(q, target))
+      yield* takeIssueContentSteps(q, work, content, changed.instance);
   });
 }
 
@@ -145,6 +189,8 @@ export async function startWorkFromIssue(
   const blockers = issuesBlocking(request);
   if (blockers.length > MAX_BLOCKERS)
     return { kind: "refused", reason: `More than ${MAX_BLOCKERS} open issues block this one.` };
+  const kept = await startKeptFollowUp(store, request, options.now?.());
+  if (kept) return kept;
   const result = await saveAndStartWork(store, {
     actor: request.owner,
     ...issueText(brief),

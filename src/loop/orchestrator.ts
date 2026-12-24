@@ -752,6 +752,7 @@ import type {
   LinearActivitySnapshot,
   LinearFileTransfer,
   RepositoryHints,
+  CandidateRepository,
   RepositorySuggestion,
   LinearMergeContext,
   LinearProject,
@@ -1148,6 +1149,12 @@ export type OrchestratorOptions = {
   tracker?: TrackerAdapter | null;
   /** The project background of an issue a source plugin brought in. */
   sourceProjectOverview?: (issue: { instance: string; externalId: string }) => Promise<string>;
+  /** Which of these repositories the issue's source thinks it is about. */
+  sourceRepositorySuggestions?: (
+    issue: { instance: string; externalId: string },
+    candidates: readonly CandidateRepository[],
+    signal: AbortSignal,
+  ) => Promise<readonly RepositorySuggestion[]>;
   linearTaskModes?: boolean;
   intakeHelper?: IntakeHelper;
   linearAccess?: LinearTaskAccess;
@@ -5143,9 +5150,36 @@ export class Orchestrator {
     return hints;
   }
 
+  /** Asks the issue's source which repository fits it. Null when no source can say. */
+  private async repositorySuggester(item: WorkItemRecord) {
+    const named = (candidates: readonly RepositoryBinding[]) =>
+      candidates.map((candidate) => ({
+        hostname: "github.com",
+        repositoryFullName: `${candidate.owner}/${candidate.repo}`,
+      }));
+    const { tracker } = this;
+    const issueId = item.linearIssueId;
+    if (issueId !== null)
+      return tracker?.issueRepositorySuggestions
+        ? (candidates: readonly RepositoryBinding[], signal: AbortSignal) =>
+            linearCaller("repository-hints", () =>
+              tracker.issueRepositorySuggestions!(
+                { issueId, candidateRepositories: named(candidates) },
+                { signal },
+              ),
+            )
+        : null;
+    const read = this.options.sourceRepositorySuggestions;
+    const issue = read && (await this.store.run((q) => sourceIssueOfItemSteps(q, item.id)));
+    return read && issue
+      ? (candidates: readonly RepositoryBinding[], signal: AbortSignal) =>
+          read(issue, named(candidates), signal)
+      : null;
+  }
+
   private async suggestedRepository(item: WorkItemRecord): Promise<RepositoryBinding | null> {
-    const linearIssueId = item.linearIssueId;
-    if (linearIssueId === null || !this.tracker?.issueRepositorySuggestions) return null;
+    const suggest = await this.repositorySuggester(item);
+    if (suggest === null) return null;
     const candidates = await listRepositoryCandidates(
       this.store,
       item,
@@ -5160,18 +5194,7 @@ export class Orchestrator {
     )) as { pool: string[]; suggestions: RepositorySuggestion[] } | undefined;
     let suggestions: readonly RepositorySuggestion[] | undefined = kept?.suggestions;
     if (!kept || !pool.every((name) => kept.pool.includes(name))) {
-      const read = await linearCaller("repository-hints", () =>
-        this.tracker!.issueRepositorySuggestions!(
-          {
-            issueId: linearIssueId,
-            candidateRepositories: candidates.map((candidate) => ({
-              hostname: "github.com",
-              repositoryFullName: `${candidate.owner}/${candidate.repo}`,
-            })),
-          },
-          { signal: this.authRecoveryController.signal },
-        ),
-      );
+      const read = await suggest(candidates, this.authRecoveryController.signal);
       suggestions = read;
       await this.store.run((q) =>
         keepTaskLinearReadSteps(
@@ -17037,7 +17060,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       };
       candidates.sort((left, right) => recency(left) - recency(right));
       let hinted: ReturnType<typeof hintedRepository> = null;
-      const linearIssueId = item.linearIssueId;
+      const suggest = await this.repositorySuggester(item);
       try {
         const hints = await this.repositoryHints(item, controller.signal);
         hinted = hints && hintedRepository(candidates, hints);
@@ -17066,27 +17089,11 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         for (const suggestion of keptSuggestions.suggestions)
           best.set(suggestion.repositoryFullName.toLowerCase(), suggestion);
       const attempts =
-        !reuseSuggestions &&
-        !(hinted && "bind" in hinted) &&
-        linearIssueId !== null &&
-        this.tracker?.issueRepositorySuggestions
-          ? 3
-          : 0;
+        !reuseSuggestions && !(hinted && "bind" in hinted) && suggest !== null ? 3 : 0;
       let suggested = false;
       for (let attempt = 1; attempt <= attempts; attempt++) {
         try {
-          const read = await linearCaller("repository-hints", () =>
-            this.tracker!.issueRepositorySuggestions!(
-              {
-                issueId: linearIssueId!,
-                candidateRepositories: pool.map((candidate) => ({
-                  hostname: "github.com",
-                  repositoryFullName: `${candidate.owner}/${candidate.repo}`,
-                })),
-              },
-              { signal: controller.signal },
-            ),
-          );
+          const read = await suggest!(pool, controller.signal);
           suggested = true;
           for (const suggestion of read) {
             const key = suggestion.repositoryFullName.toLowerCase();
