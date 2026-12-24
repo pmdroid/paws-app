@@ -6,7 +6,13 @@ import {
   readAlerts,
   sharedCheckFailures,
 } from "../src/alerts";
-import { insertInboxEvent, insertMetricMinutesSteps, type Db, type Q } from "../src/db";
+import {
+  insertInboxEvent,
+  insertMetricMinutesSteps,
+  setWorkspacePayerSteps,
+  type Db,
+  type Q,
+} from "../src/db";
 import { insertWorkItemSteps, seed, withoutForeignKeys } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 
@@ -617,6 +623,20 @@ test("a workspace key cannot mask an exhausted implementer quota", async () => {
     }),
   );
   expect(await critical()).toBeUndefined();
+
+  await db.transaction((q) =>
+    setWorkspacePayerSteps(q, {
+      workspaceId: "ws-1",
+      userId: "owner",
+      payer: "workspace",
+      now: NOW,
+    }),
+  );
+  await seed(db, (q) => q.orm.update(q.t.agentAccountHealth).set({ scopeId: "workspace" }));
+  expect(await critical()).toMatchObject({
+    severity: "critical",
+    detail: expect.stringContaining("Workspace API key"),
+  });
 });
 
 test("readAlerts raises agent_quota_exhausted until the account's quota row clears", async () => {

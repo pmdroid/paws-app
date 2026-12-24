@@ -1,4 +1,9 @@
 import {
+  closeIssueVmAwakeSteps,
+  moveIssueVmSteps,
+  runnerWorkSettledSteps,
+  runPlacementCommandSteps,
+  type Q,
   errorText,
   getWorkItemSteps,
   issueVmWasAwakeSteps,
@@ -30,6 +35,45 @@ export type IssueVmReplacement =
 export type IssueVmReplacementResult = IssueVmReplacement & { oldDeleted: boolean };
 
 export type IssueVmReplacer = { sweep(): Promise<IssueVmReplacementResult[]> };
+
+function* retireForReplacementSteps(q: Q, vm: IssueVm, now: number) {
+  const input = { id: vm.id, generation: vm.generation, now };
+  const moved =
+    vm.state === "failed"
+      ? yield* moveFailedIssueVmToDeletingSteps(q, input)
+      : yield* moveIssueVmSteps(q, {
+          ...input,
+          set: { state: "deleting", operation: null, deadlineAt: null, failure: null },
+        });
+  if (!moved) return false;
+  yield* closeIssueVmAwakeSteps(q, { issueVmId: vm.id, now });
+  yield* revokeIssueVmRunnerSteps(q, vm, now);
+  return true;
+}
+
+export function* requestIssueVmReplacementSteps(
+  q: Q,
+  itemId: string,
+  runId: string,
+  askedAt: number,
+  now: number,
+) {
+  const vm = yield* latestItemIssueVmSteps(q, itemId);
+  if (
+    !vm ||
+    vm.createdAt > askedAt ||
+    !vm.runnerId ||
+    !["awake", "asleep", "unknown"].includes(vm.state)
+  )
+    return;
+  const command = yield* runPlacementCommandSteps(q, runId);
+  if (command?.runnerId !== vm.runnerId) return;
+  if (!(yield* runnerWorkSettledSteps(q, runId, now)))
+    throw new Error("The VM still has active work.");
+  // Why: Re-enter normal admission after deletion so the next VM uses current settings.
+  if (!(yield* retireForReplacementSteps(q, vm, now)))
+    throw new Error("The VM changed while answering. Please try again.");
+}
 
 export function createIssueVmReplacer(
   store: Db,
@@ -87,18 +131,7 @@ export function createIssueVmReplacer(
     if (driver === undefined) return null;
     if (driver.retireInsteadOfSleep) {
       const at = now();
-      const retiring = await store.transaction(function* (q) {
-        if (
-          !(yield* moveFailedIssueVmToDeletingSteps(q, {
-            id: failed.id,
-            generation: failed.generation,
-            now: at,
-          }))
-        )
-          return false;
-        yield* revokeIssueVmRunnerSteps(q, failed, at);
-        return true;
-      });
+      const retiring = await store.transaction((q) => retireForReplacementSteps(q, failed, at));
       if (retiring) journal(`issue_vm_deleting vm=${failed.id} item=${failed.itemId} from=failed`);
       return null;
     }

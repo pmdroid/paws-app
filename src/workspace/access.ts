@@ -60,6 +60,7 @@ const CLEAR_LOGIN_COOKIE = "__Host-paws-login=; Path=/; Secure; HttpOnly; SameSi
 
 export type WorkspaceAccessOptions = {
   store: Db;
+  pluginsEnabled?: () => boolean;
   assignments?: WorkspaceAssignments;
   onboardingReadiness?: OnboardingReadinessReader;
   publicUrl: string;
@@ -768,6 +769,7 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
       );
       return json({
         ...access.principal,
+        ...(options.pluginsEnabled?.() ? { pluginSystem: true } : {}),
         user: member ? { name: member.name, email: member.email } : null,
         csrfToken: access.session.csrfToken,
         workspaces: await userWorkspaces(access.principal.userId),

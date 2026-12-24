@@ -4,16 +4,18 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import { ulid } from "../src/core";
-import { insertQueuedItem, type Db } from "../src/db";
+import { insertQueuedItem, workStartForItemSteps, type Db } from "../src/db";
 import {
   addWorkItemFile,
+  listWorkItemFiles,
+  WORK_FILE_MAX_BYTES,
   agentWorkFiles,
   createWorkFileInputLoader,
   memberMayAddWorkFiles,
   type MayAddWorkFiles,
   type WorkFileStorage,
 } from "../src/work-files";
-import { saveAndStartWork } from "../src/work-start";
+import { saveAndStartWork, startWorkFromIssue } from "../src/work-start";
 import { tempStore } from "./pglite";
 import { seed } from "./pglite-fixtures";
 
@@ -282,4 +284,115 @@ describe("the files the agent receives", () => {
     expect(files).toEqual([]);
     expect(calls).toBe(0);
   });
+});
+
+test("a plugin brief gives the agent its issue files once and identifies missing inputs", async () => {
+  const { db, storage } = await setup();
+  const origin = "https://files.example.test";
+  const foreign = "https://files.example.test.evil.test/no";
+  const urls = ["bad.txt", "shot.gif", "huge.txt", "notes.txt", "archive.zip"].map(
+    (name) => origin + "/" + name,
+  );
+  const description = `![screenshot](${urls[1]}?temporary=1) [notes](${urls[3]}) ${foreign} ${urls.join(" ")}`;
+  const key = "DEMO-1";
+  expect(
+    await startWorkFromIssue(db, {
+      instance: "demo-install",
+      eventKey: "evt",
+      issue: { provider: "demo", externalId: "1", key },
+      owner: { workspaceId: "workspace", userId: "ada" },
+      brief: { title: "Files", description, key },
+    }),
+  ).toEqual({ kind: "started" });
+  const itemId = (await db.run((q) => workStartForItemSteps(q, "workspace", key)))!.itemId;
+  const fetched: string[] = [];
+  const files = {
+    origin,
+    async download({ url }: { url: string }) {
+      fetched.push(url);
+      const filename = url.split("/").at(-1)!;
+      if (filename === "bad.txt") throw new Error("private provider error");
+      const bytes =
+        filename === "huge.txt"
+          ? new Uint8Array(WORK_FILE_MAX_BYTES + 1)
+          : Buffer.from(
+              filename === "shot.gif"
+                ? "GIF89a"
+                : filename === "archive.zip"
+                  ? "PK\x03\x04"
+                  : "hello",
+            );
+      return { filename, bytes };
+    },
+  };
+  const options = {
+    store: db,
+    storage,
+    itemId,
+    issueFiles: async (instance: string) => (instance === "demo-install" ? files : undefined),
+  };
+  const load = () =>
+    createWorkFileInputLoader(options)({
+      workspace: "/remote/work/tree",
+      prompt: description + " " + origin + "/injected",
+      signal: new AbortController().signal,
+    });
+  const loaded = await load();
+  expect(loaded.inputFiles.map((i) => i.mimeType).sort()).toEqual(["image/gif", "text/plain"]);
+  for (const input of loaded.inputFiles)
+    expect(loaded.prompt).toContain(input.path.replace("/remote/work/tree/", "./"));
+  expect(loaded.prompt).toContain(foreign);
+  expect(loaded.prompt).not.toContain("temporary=1");
+  expect(loaded.prompt).not.toContain("private provider error");
+  for (const name of ["bad.txt", "huge.txt", "archive.zip"])
+    expect(loaded.prompt).toContain("Missing file: " + name);
+  expect(fetched.sort()).toEqual([...urls].sort());
+  expect((await load()).inputFiles).toHaveLength(2);
+  expect(await listWorkItemFiles(db, itemId, "input")).toHaveLength(2);
+  expect(fetched.filter((u) => u === urls[1])).toHaveLength(1);
+  expect(loaded.prompt.split("\n")[0]).toContain("![screenshot](./.paws-linear-inputs/files/");
+  const attempts = fetched.length;
+  await setMember(db, "ada", { active: 0 });
+  expect((await load()).inputFiles).toHaveLength(0);
+  expect(fetched).toHaveLength(attempts);
+});
+
+test("issue files share the work's input count limit with personal attachments", async () => {
+  const { db, storage } = await setup();
+  const origin = "https://files.example.test";
+  const description = Array.from({ length: 10 }, (_, i) => origin + "/" + i + ".txt").join(" ");
+  const result = await saveAndStartWork(db, {
+    actor: { workspaceId: "workspace", userId: "ada" },
+    source: { provider: "demo", externalId: "count", key: "DEMO-2" },
+    sourceInstance: "files-demo",
+    title: "Read these files",
+    brief: description,
+    mode: "code",
+    idempotencyKey: "count",
+  });
+  if (!result.ok) throw new Error(result.refusal.message);
+  const itemId = result.item.id;
+  await file(db, storage, itemId, {
+    filename: "notes.md",
+    body: "memo",
+    addedBy: "ada",
+    now: 2000,
+  });
+  const load = createWorkFileInputLoader({
+    store: db,
+    storage,
+    itemId,
+    issueFiles: async () => ({
+      origin,
+      download: async ({ url }) => ({ filename: "input.txt", bytes: Buffer.from(url) }),
+    }),
+  });
+  const resultFiles = await load({
+    workspace: "/remote/work/tree",
+    prompt: description,
+    signal: new AbortController().signal,
+  });
+  expect(resultFiles.inputFiles).toHaveLength(10);
+  expect(resultFiles.prompt).toContain("Missing file: 9.txt");
+  expect(await listWorkItemFiles(db, itemId, "input")).toHaveLength(10);
 });

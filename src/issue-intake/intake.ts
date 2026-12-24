@@ -61,6 +61,10 @@ export type IssueStartRequest = Omit<IssueReading, "blockedBy"> & {
   blockedBy: readonly IssueBlocker[];
   owner: IssueWorkOwner;
   actor: ResolvedIssueActor;
+  children?: readonly (IssueReading & {
+    closingLine: string;
+    blockedBy: readonly IssueBlocker[];
+  })[];
 };
 
 export type IssueReading = {
@@ -314,18 +318,16 @@ export function createIssueIntake(options: IssueIntakeOptions) {
       key: record.key ?? record.externalId,
     };
     const authorize = hooks.get(entry.instance)?.authorize ?? options.authorize;
-    const read = async (): Promise<IssueReading | null> => {
-      const brief = await provider.load(record.externalId);
+    const read = async (externalId = record.externalId): Promise<IssueReading | null> => {
+      const brief = await provider.load(externalId);
       if (brief === null) return null;
       const blockersReadAt = now();
-      const blockers = provider.dependencies
-        ? await provider.dependencies(record.externalId)
-        : null;
+      const blockers = provider.dependencies ? await provider.dependencies(externalId) : null;
       const lead = brief.projectLead
         ? await provider.resolveActor({ id: brief.projectLead })
         : null;
       return {
-        issue: { ...issue, key: brief.key, ...(brief.url ? { url: brief.url } : {}) },
+        issue: { ...issue, externalId, key: brief.key, ...(brief.url ? { url: brief.url } : {}) },
         brief,
         blockedBy: blockers && issueBlockers(blockers),
         blockersReadAt,
@@ -376,20 +378,58 @@ export function createIssueIntake(options: IssueIntakeOptions) {
     }
     const reading = await read();
     if (reading === null) return { outcome: "refused", reason: "the issue can't be read" };
-    if (!isIssueKey(reading.issue.key))
-      return { outcome: "refused", reason: "The source returned an unsafe issue key." };
-    const closingLine = provider.closingKeyword({
-      externalId: reading.issue.externalId,
-      key: reading.issue.key,
-    });
-    if (
-      !isClosingLine(closingLine) ||
-      (!closingLine.includes(reading.issue.key) && !closingLine.includes(reading.issue.externalId))
-    )
-      return { outcome: "refused", reason: "The source returned an invalid closing line." };
+    function closing(item: IssueReading) {
+      if (!isIssueKey(item.issue.key)) return null;
+      const line = provider.closingKeyword({
+        externalId: item.issue.externalId,
+        key: item.issue.key,
+      });
+      return isClosingLine(line) &&
+        (line.includes(item.issue.key) || line.includes(item.issue.externalId))
+        ? line
+        : null;
+    }
+    const closingLine = closing(reading);
+    if (!closingLine)
+      return {
+        outcome: "refused",
+        reason: isIssueKey(reading.issue.key)
+          ? "The source returned an invalid closing line."
+          : "The source returned an unsafe issue key.",
+      };
+    const ids = reading.brief.openChildIds ?? [];
+    if (ids.length > 25)
+      return { outcome: "refused", reason: "Paws can start at most 25 open sub-issues at once." };
+    if (ids.includes(record.externalId) || new Set(ids).size !== ids.length)
+      return { outcome: "refused", reason: "The source repeated an issue in the group." };
+    const children = [];
+    for (const id of ids) {
+      const child = await read(id);
+      const line = child && closing(child);
+      if (
+        !child ||
+        !line ||
+        child.brief.externalId !== id ||
+        child.brief.team?.id !== reading.brief.team?.id
+      )
+        return {
+          outcome: "refused",
+          reason: "Paws could not read a valid sub-issue in the same team.",
+        };
+      children.push({ ...child, blockedBy: child.blockedBy ?? [], closingLine: line });
+    }
+    const pending = new Map(children.map((child) => [child.issue.externalId, child.blockedBy]));
+    while (pending.size) {
+      const ready = [...pending].find(([, deps]) =>
+        deps.every((dep) => !pending.has(dep.externalId) && dep.externalId !== record.externalId),
+      );
+      if (!ready) return { outcome: "refused", reason: "The sub-issues have circular blockers." };
+      pending.delete(ready[0]);
+    }
     const started = await options.handlers.start({
       ...reading,
       closingLine,
+      ...(children.length ? { children } : {}),
       blockedBy: reading.blockedBy ?? [],
       instance: entry.instance,
       eventKey: record.dedupeKey,

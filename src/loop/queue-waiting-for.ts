@@ -20,7 +20,6 @@ export function queueWaitingFor(
     const text = runnerVerdictsMissingLine(runnerVerdictsMissing(outcome)!);
     return text === null ? { kind: "slots", text: slots } : { kind: "runner", text };
   }
-  if (verdicts.waitingForMoreMemory) return { kind: "runner", text: verdicts.waitingForMoreMemory };
   if (verdicts.runnerHold) return { kind: "runner", text: verdicts.runnerHold.text };
   const subject = verdicts.repository ?? "this item";
   if (!verdicts.runners.length)

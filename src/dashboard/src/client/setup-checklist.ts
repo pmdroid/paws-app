@@ -93,13 +93,35 @@ const STANDALONE_STEPS: readonly Step[] = [
   },
 ];
 
+const ACCOUNT_NAMES: Record<string, string> = {
+  claude: "Claude",
+  codex: "Codex",
+  opencode: "OpenCode",
+};
+const TYPES = {
+  either: "a subscription or API key",
+  api_key: "an API key",
+  subscription: "a subscription",
+};
+const REASONS = {
+  wrong_type: "Your account uses a different sign-in type. ",
+  expired: "Your sign-in expired. ",
+  missing: "",
+};
 const COUNTS = ["", "One thing is", "Two things are", "Three things are"];
 
 export function renderSetupChecklist(setup: SetupResponse | null | undefined): string {
   if (!setup) return "";
   const admin = setup.role === "admin";
   const [all, own] = setup.linear ? [STEPS, AGENT_STEP] : [STANDALONE_STEPS, STANDALONE_AGENT_STEP];
-  const steps = admin ? all : [own];
+  const needs = setup.accountNeeds?.map(({ agent, type, state }): Step => ({
+    ...own,
+    title: "Connect " + (ACCOUNT_NAMES[agent] ?? agent),
+    hint: REASONS[state] + "Sign in with " + TYPES[type] + ".",
+    action: { ...own.action!, label: state === "expired" ? "Sign in again" : "Add account" },
+    done: () => false,
+  }));
+  const steps = (admin ? all : [own]).flatMap((step) => (step === own && needs ? needs : [step]));
   const done = steps.map((step) => step.done(setup));
   const next = done.indexOf(false);
   if (next === -1) return "";
@@ -116,7 +138,9 @@ export function renderSetupChecklist(setup: SetupResponse | null | undefined): s
     : setup.linear
       ? "run your issues"
       : "run your work";
-  const lede = left ? `${COUNTS[left]} left before Paws can ${goal}.` : `Paws is ready to ${goal}.`;
+  const lede = left
+    ? `${COUNTS[left] ?? left + " things are"} left before Paws can ${goal}.`
+    : `Paws is ready to ${goal}.`;
   const rows = steps.map((step, index) => {
     if (done[index])
       return setupStep({ state: "done", title: step.title, side: esc(step.result(setup)) });

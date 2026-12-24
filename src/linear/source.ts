@@ -17,6 +17,7 @@ import { createLinearAccessReads } from "./access";
 import { parseLinearAdministration } from "./administration";
 import { createIntakePollSource } from "./catchup";
 import { createLinearClient, LinearHttpError, type LinearClient } from "./graphql";
+import { createLinearFileTransfer } from "./files";
 import { createLinearIssueProvider } from "./issue-provider";
 import {
   cacheLinearMemberships,
@@ -738,6 +739,11 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
 
     return {
       ...base,
+      files: {
+        origin: "https://uploads.linear.app",
+        download: createLinearFileTransfer({ client, auth: authOf(context), fetch: fetchImpl })
+          .download,
+      },
       async webhook(request) {
         const result = await base.webhook(request);
         if (!result.verified || result.deliveryId === null) return result;
