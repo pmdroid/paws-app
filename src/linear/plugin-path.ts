@@ -41,6 +41,11 @@ export type LinearPathRouterOptions = {
   store: LinearPathRouterStore;
   webhookSecret: () => Promise<string | null>;
   /**
+   * The secrets of the plugin's installs. A delivery signed with any of them is routed, and the
+   * path that takes it checks it again with its own secret.
+   */
+  pluginWebhookSecrets?: () => Promise<readonly string[]>;
+  /**
    * The plugin path's handler: issue intake for the Linear provider instance. Without it the
    * plugin path isn't ready, and every delivery stays on the old path whatever the switch says.
    */
@@ -135,8 +140,15 @@ export function createLinearPathRouter(options: LinearPathRouterOptions) {
     const signature = request.headers.get("linear-signature");
     const deliveryId = request.headers.get("linear-delivery");
     if (!signature || !deliveryId) return null;
-    const secret = await options.webhookSecret();
-    if (!verifyLinearDelivery({ signature, secret, rawBody: bytes, now: receivedAt }).ok)
+    const secrets = [
+      await options.webhookSecret(),
+      ...((await options.pluginWebhookSecrets?.()) ?? []),
+    ];
+    if (
+      !secrets.some(
+        (secret) => verifyLinearDelivery({ signature, secret, rawBody: bytes, now: receivedAt }).ok,
+      )
+    )
       return null;
     const raw = Buffer.from(bytes).toString("utf8");
     const event = parseAgentEvent(raw, deliveryId, receivedAt);

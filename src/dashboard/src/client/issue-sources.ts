@@ -243,12 +243,17 @@ function readIssueSourceSettings(
   return config;
 }
 
-function connectNotice(source: string, connect: string, label: string): IssueSourcesView["notice"] {
+function connectNotice(
+  source: string,
+  connect: string,
+  label: string,
+  problem: string | null,
+): IssueSourcesView["notice"] {
   if (connect === "connected") return null;
   const text =
     connect === "expired"
       ? "That sign-in expired. Connect again."
-      : `${label} could not be connected. Try again.`;
+      : (problem ?? `${label} could not be connected. Try again.`);
   return { source, text, failed: true };
 }
 
@@ -318,11 +323,8 @@ export function createIssueSources() {
       if (returned) {
         const { source, connect } = returned;
         returned = null;
-        notice = connectNotice(
-          source,
-          connect,
-          sources.find((item) => item.source === source)?.label ?? source,
-        );
+        const item = sources.find((entry) => entry.source === source);
+        notice = connectNotice(source, connect, item?.label ?? source, item?.problem ?? null);
       }
     } catch (caught) {
       if (current !== generation || root !== target) return;

@@ -3,6 +3,9 @@ import type { ConnectionChangedEvent, IssueClosedEvent } from "../core";
 import { openSecret, sealSecret } from "../credentials";
 import {
   claimLinearDeliverySteps,
+  copyLinearStateToPluginSteps,
+  issueSourceInstallSteps,
+  linearWorkspaceIdsSteps,
   releaseClosedIssueBlockerSteps,
   effectiveLinearPluginPathSteps,
   recordLinearWatchSteps,
@@ -98,8 +101,21 @@ export async function createSourceWiring(options: SourceWiringOptions) {
         env,
         fetch: options.linearFetch,
         sharedAuth: () => linearAuthFacade,
+        sharedWebhookSecret: () => linearWebhookSecret(store, paths.home, env),
       })
     : null;
+  if (linearSource && (await linearAuthFacade.hasToken())) await adoptNewLinearWorkspaces();
+  /** The setup link connects Linear before the plugin runs, so the plugin takes that connection. */
+  async function adoptNewLinearWorkspaces() {
+    await store.transaction(function* (q) {
+      for (const id of yield* linearWorkspaceIdsSteps(q)) {
+        if ((yield* effectiveLinearPluginPathSteps(q, id)).mode !== "plugin") continue;
+        // An install that an admin disconnected stays disconnected.
+        if ((yield* issueSourceInstallSteps(q, id, "linear")) !== null) continue;
+        yield* copyLinearStateToPluginSteps(q, id, (now ?? Date.now)());
+      }
+    });
+  }
   const allIssueSources = [
     ...issueSourcePlugins,
     ...(linearSource ? [gateLinearSource(linearSource, onLinearPluginPath)] : []),
@@ -195,6 +211,7 @@ export async function createSourceWiring(options: SourceWiringOptions) {
         webhookSecret: () => linearWebhookSecret(store, paths.home, env),
         ...(linearSource && issueIntake
           ? {
+              pluginWebhookSecrets: () => linearSource.webhookSecrets(),
               plugin: async (request: Request, workspaceId: string | null) => {
                 const linearInstance = await linearInstanceFor(workspaceId);
                 if (linearInstance === null)

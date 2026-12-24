@@ -277,6 +277,9 @@ export function createIssueSources(options: IssueSourcesOptions) {
     options.mirror.unregister(instance);
   }
 
+  /** Why the last browser sign-in of an install failed. The page shows it when it comes back. */
+  const connectFailures = new Map<string, string>();
+
   async function finishConnect(
     install: IssueSourceInstallRecord,
     source: IssueSource,
@@ -351,7 +354,9 @@ export function createIssueSources(options: IssueSourcesOptions) {
       state: install?.state ?? "disconnected",
       account: install?.state === "connected" ? install.account : null,
       connectedAt: install?.state === "connected" ? install.connectedAt : null,
-      problem: await connectionProblem(install),
+      problem:
+        (await connectionProblem(install)) ??
+        (install === null ? null : (connectFailures.get(install.id) ?? null)),
       webhookPath: install === null ? null : webhookPath(install.instance),
       webhookUrl:
         install === null || publicUrl === null
@@ -464,6 +469,7 @@ export function createIssueSources(options: IssueSourcesOptions) {
         }),
       );
       if (!began) return failure("already_connected", `${source.label} is already connected.`);
+      connectFailures.delete(install.id);
       const connecting = { ...install, state: "connecting" as const, connectedBy: request.userId };
       try {
         const started = await source.start(contextOf(connecting), {
@@ -522,6 +528,7 @@ export function createIssueSources(options: IssueSourcesOptions) {
         return { ok: true, workspaceId: install.workspaceId, source: name };
       } catch (error) {
         journalCaught(error, "issueSources.callback", null);
+        connectFailures.set(install.id, `${source.label} could not connect: ${messageOf(error)}`);
         const current = await db.run((q) =>
           issueSourceInstallByConnectStateSteps(q, stateHash, now()),
         );

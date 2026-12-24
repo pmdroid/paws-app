@@ -50,6 +50,7 @@ export const LINEAR_SOURCE_ENV = {
   /** `LINEAR_TEAM_ID` wins over `LINEAR_TEAM`, as it does on the built-in path. */
   team: ["LINEAR_TEAM_ID", "LINEAR_TEAM"],
   appUserId: "LINEAR_APP_USER_ID",
+  organizationId: "LINEAR_ORGANIZATION_ID",
   /** A token to connect with when the install has none, as on the built-in path. */
   accessToken: "LINEAR_ACCESS_TOKEN",
   refreshToken: "LINEAR_REFRESH_TOKEN",
@@ -118,6 +119,8 @@ export type LinearSourceSettings = {
   webhooks: boolean;
   team: string | null;
   appUserId: string | null;
+  /** The only Linear workspace this Paws may connect, from the environment. */
+  organizationId: string | null;
 };
 
 export function linearSourceSettings(config: JsonValue, env: EnvSource): LinearSourceSettings {
@@ -167,6 +170,7 @@ export function linearSourceSettings(config: JsonValue, env: EnvSource): LinearS
         : saved["webhooks"] === true,
     team: LINEAR_SOURCE_ENV.team.map(fromEnv).find((value) => value !== null) ?? fromSaved("team"),
     appUserId: fromEnv(LINEAR_SOURCE_ENV.appUserId) ?? fromSaved("appUserId"),
+    organizationId: fromEnv(LINEAR_SOURCE_ENV.organizationId),
   };
 }
 
@@ -209,11 +213,15 @@ export type LinearSourceOptions = {
    * install that signed in to Linear itself uses its own token from then on.
    */
   sharedAuth?: (workspaceId: string) => LinearAuth | null;
+  /** The webhook secret the setup link or the old path saved, for an install with none of its own. */
+  sharedWebhookSecret?: () => Promise<string | null>;
 };
 
 export type LinearSource = IssueSource & {
   /** The connected install of a workspace, or null. */
   install(workspaceId: string): LinearSourceInstall | null;
+  /** The secrets the connected installs check deliveries with. */
+  webhookSecrets(): Promise<string[]>;
   /**
    * Link a Linear sign-in to the workspace member it signed in as. Only an account of the
    * organization the workspace's install is connected to is linked.
@@ -331,6 +339,10 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
   const wait = options.wait ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)));
   const installs = new Map<string, LinearSourceInstall & { context: IssueSourceContext }>();
   const settingsOf = (context: IssueSourceContext) => linearSourceSettings(context.config, env);
+
+  async function webhookSecretOf(context: IssueSourceContext): Promise<string | null> {
+    return settingsOf(context).webhookSecret ?? (await options.sharedWebhookSecret?.()) ?? null;
+  }
 
   /** The old path's token, while it has one and the install has none of its own. */
   async function sharedOf(context: IssueSourceContext): Promise<LinearAuth | null> {
@@ -490,6 +502,11 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
     const appUser = settingsOf(context).appUserId;
     if (appUser !== null && appUser !== appUserId)
       throw new Error("The Linear app user does not match LINEAR_APP_USER_ID.");
+    const only = settingsOf(context).organizationId;
+    if (only !== null && only !== organizationId)
+      throw new Error(
+        `This Paws only connects to the Linear workspace in ${LINEAR_SOURCE_ENV.organizationId}. Sign in to that workspace and connect again.`,
+      );
     const installation: Installation = {
       organizationId,
       organizationName: organizationName ?? "",
@@ -590,9 +607,13 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
       }
     if (settings.webhooks) {
       rows.push(
-        settings.webhook === "unset"
+        (await webhookSecretOf(context)) === null
           ? row("linear-webhook", false, "LINEAR_WEBHOOK_SECRET is empty", FIX.webhook)
-          : row("linear-webhook", true, `secret configured (${settings.webhook})`),
+          : row(
+              "linear-webhook",
+              true,
+              `secret configured (${settings.webhook === "unset" ? "settings" : settings.webhook})`,
+            ),
       );
       const session = await context.state.get(WEBHOOK_SESSION);
       const missed = await context.state.get(WEBHOOK_MISSED);
@@ -619,7 +640,7 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
     const base = createLinearIssueProvider({
       instance: install.instance,
       tracker: createLinearTracker(client),
-      webhookSecret: async () => settingsOf(context).webhookSecret,
+      webhookSecret: () => webhookSecretOf(context),
       pollSource: createIntakePollSource(client, {
         teamId: settings.team,
         appUserId: settings.appUserId,
@@ -642,6 +663,13 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
     let organizationId: string | null = null;
     const organization = async () => {
       organizationId ??= installationOf(await state.get(INSTALLATION))?.organizationId ?? null;
+      // An install that took over the old path's connection hasn't recorded its organization yet.
+      if (organizationId === null && (await sharedOf(context)) !== null)
+        try {
+          organizationId = (await confirm(context)).account.id;
+        } catch (error) {
+          journalCaught(error, "linearSource.provider.confirm", null);
+        }
       return organizationId;
     };
     installs.set(install.workspaceId, {
@@ -831,6 +859,13 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
     provider: providerOf,
 
     install: (workspaceId) => installs.get(workspaceId) ?? null,
+
+    async webhookSecrets() {
+      const secrets = await Promise.all(
+        [...installs.values()].map(({ context }) => webhookSecretOf(context)),
+      );
+      return [...new Set(secrets.filter((secret) => secret !== null))];
+    },
 
     async signedIn(signIn) {
       const current = installs.get(signIn.workspaceId);
