@@ -20,6 +20,7 @@ import {
   getTaskMergeSettingsSteps,
   getTaskLinearReadEntrySteps,
   getTaskLinearReadSteps,
+  sourceIssueHintsSteps,
   keepTaskLinearReadSteps,
   keepTaskMergeSettingsSteps,
   mergeCallInFlightSteps,
@@ -1121,6 +1122,7 @@ import {
   interpretRepositoryAnswer,
   chooseRepository,
   hintedRepository,
+  storedRepositoryHints,
   repositoryAnswer,
 } from "./repository-selection";
 
@@ -5112,12 +5114,13 @@ export class Orchestrator {
     if (bound) return bound;
     const candidates = await listRepositoryCandidates(
       this.store,
-      item.sessionKey,
+      item,
       this.options.repositories ?? [],
     );
     if (candidates.length === 1) return candidates[0]!;
-    const linearIssueId = item.linearIssueId;
-    if (candidates.length === 0 || !this.tracker?.issueRepositoryHints || linearIssueId === null)
+    if (candidates.length === 0) return null;
+    const stored = await this.store.run((q) => sourceIssueHintsSteps(q, item.id));
+    if (!stored && (!this.tracker?.issueRepositoryHints || item.linearIssueId === null))
       return null;
     const chosen = await this.store.run(function* (q) {
       const remembered = yield* getWorkItemRepositoryChoiceSteps(q, item.id);
@@ -5126,22 +5129,31 @@ export class Orchestrator {
       return answer ? repositoryAnswer(answer.answer, answer.candidates) : null;
     });
     if (chosen && candidates.some((candidate) => sameRepository(candidate, chosen))) return chosen;
+    const hints = await this.repositoryHints(item, this.authRecoveryController.signal);
+    const hinted = hints && hintedRepository(candidates, hints);
+    return hinted && "bind" in hinted ? hinted.bind : null;
+  }
+
+  /** What the issue says about its repository: as its source plugin stored it, else from Linear. */
+  private async repositoryHints(
+    item: WorkItemRecord,
+    signal: AbortSignal,
+  ): Promise<RepositoryHints | null> {
+    const stored = await this.store.run((q) => sourceIssueHintsSteps(q, item.id));
+    if (stored) return storedRepositoryHints(stored);
+    const linearIssueId = item.linearIssueId;
+    if (!this.tracker?.issueRepositoryHints || linearIssueId === null) return null;
     const kept = (await this.store.run((q) =>
       getTaskLinearReadSteps(q, item.id, "repository_hints"),
     )) as RepositoryHints | undefined;
-    const hints =
-      kept ??
-      (await linearCaller("repository-hints", () =>
-        this.tracker!.issueRepositoryHints!(linearIssueId, {
-          signal: this.authRecoveryController.signal,
-        }),
-      ));
-    if (kept === undefined)
-      await this.store.run((q) =>
-        keepTaskLinearReadSteps(q, item.id, "repository_hints", hints, this.now()),
-      );
-    const hinted = hintedRepository(candidates, hints);
-    return hinted && "bind" in hinted ? hinted.bind : null;
+    if (kept !== undefined) return kept;
+    const hints = await linearCaller("repository-hints", () =>
+      this.tracker!.issueRepositoryHints!(linearIssueId, { signal }),
+    );
+    await this.store.run((q) =>
+      keepTaskLinearReadSteps(q, item.id, "repository_hints", hints, this.now()),
+    );
+    return hints;
   }
 
   private async suggestedRepository(item: WorkItemRecord): Promise<RepositoryBinding | null> {
@@ -5149,7 +5161,7 @@ export class Orchestrator {
     if (linearIssueId === null || !this.tracker?.issueRepositorySuggestions) return null;
     const candidates = await listRepositoryCandidates(
       this.store,
-      item.sessionKey,
+      item,
       this.options.repositories ?? [],
     );
     if (candidates.length < 2) return null;
@@ -16892,7 +16904,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         }),
       );
       const configured = await this.store.run((q) =>
-        listRepositoryCandidatesSteps(q, item.sessionKey, this.options.repositories ?? []),
+        listRepositoryCandidatesSteps(q, item, this.options.repositories ?? []),
       );
       const listed = (candidate: RepositoryBinding) =>
         catalog.some((entry) => sameRepository(entry, candidate));
@@ -17031,33 +17043,18 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       candidates.sort((left, right) => recency(left) - recency(right));
       let hinted: ReturnType<typeof hintedRepository> = null;
       const linearIssueId = item.linearIssueId;
-      if (this.tracker?.issueRepositoryHints && linearIssueId !== null) {
-        try {
-          const kept = (await this.store.run((q) =>
-            getTaskLinearReadSteps(q, item.id, "repository_hints"),
-          )) as RepositoryHints | undefined;
-          const hints =
-            kept ??
-            (await linearCaller("repository-hints", () =>
-              this.tracker!.issueRepositoryHints!(linearIssueId, {
-                signal: controller.signal,
-              }),
-            ));
-          if (kept === undefined)
-            await this.store.run((q) =>
-              keepTaskLinearReadSteps(q, item.id, "repository_hints", hints, this.now()),
-            );
-          hinted = hintedRepository(candidates, hints);
-        } catch (error) {
-          journalCaught(
-            error,
-            "orchestrator.selectRepository.getTaskLinearRead",
-            live.itemId,
-            undefined,
-            this.options.journal,
-          );
-          controller.signal.throwIfAborted();
-        }
+      try {
+        const hints = await this.repositoryHints(item, controller.signal);
+        hinted = hints && hintedRepository(candidates, hints);
+      } catch (error) {
+        journalCaught(
+          error,
+          "orchestrator.selectRepository.getTaskLinearRead",
+          live.itemId,
+          undefined,
+          this.options.journal,
+        );
+        controller.signal.throwIfAborted();
       }
       const best = new Map<string, RepositorySuggestion>();
       const pool = hinted && "ask" in hinted ? hinted.ask : candidates;

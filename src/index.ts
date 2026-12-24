@@ -1398,7 +1398,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           linearTaskAccess.accept(event, request, "enrich"),
           linearTaskAccess.assertOpenIssue(event, true),
           store
-            .run((q) => listRepositoryCandidatesSteps(q, event.sessionId, repositories))
+            .run((q) =>
+              listRepositoryCandidatesSteps(q, { sessionKey: event.sessionId }, repositories),
+            )
             .then((candidates) =>
               candidates.length > 1
                 ? linearCaller("repository-hints", () =>
@@ -2987,7 +2989,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                 const candidates = unknown
                   ? yield* listRepositoryCandidatesSteps(
                       q,
-                      (yield* getWorkItemSteps(q, itemId))?.sessionKey ?? null,
+                      (yield* getWorkItemSteps(q, itemId)) ?? { sessionKey: null },
                       repositories,
                     )
                   : [];
@@ -3149,11 +3151,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
               const selected =
                 (yield* getWorkItemRepositoryChoiceSteps(q, item.id)) ??
                 (answer ? repositoryAnswer(answer.answer, answer.candidates) : null);
-              const configured = yield* listRepositoryCandidatesSteps(
-                q,
-                item.sessionKey,
-                repositories,
-              );
+              const configured = yield* listRepositoryCandidatesSteps(q, item, repositories);
               return selected
                 ? (configured.find(
                     (candidate) =>

@@ -380,8 +380,8 @@ function* itemReleaseRepositoriesSteps(q: Q, itemId: string): Steps<string[]> {
     (yield* getWorkItemRepositorySteps(q, itemId)) ??
     (yield* getWorkItemRepositoryChoiceSteps(q, itemId));
   if (binding) return [`${binding.owner}/${binding.repo}`];
-  const sessionKey = (yield* getWorkItemSteps(q, itemId))?.sessionKey ?? null;
-  return (yield* listRepositoryCandidatesSteps(q, sessionKey, [])).map(
+  const item = (yield* getWorkItemSteps(q, itemId)) ?? { sessionKey: null };
+  return (yield* listRepositoryCandidatesSteps(q, item, [])).map(
     (candidate) => `${candidate.owner}/${candidate.repo}`,
   );
 }
