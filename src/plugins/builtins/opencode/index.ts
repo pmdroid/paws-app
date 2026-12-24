@@ -1,5 +1,7 @@
 import {
   PLUGIN_API_VERSION,
+  defineApiKeySignIn,
+  type AgentApiKeySignIn,
   type AgentProvider,
   type AgentDeviceSignIn,
   type AgentCredential,
@@ -36,7 +38,8 @@ const stored = z.object({
 export function createOpencodeProvider(
   server = "https://opencode.ai/console",
   now = Date.now,
-): AgentProvider & { signIns: readonly [AgentDeviceSignIn] } {
+  request?: (url: string, init?: RequestInit) => Promise<Response>,
+): AgentProvider & { signIns: readonly [AgentDeviceSignIn, AgentApiKeySignIn] } {
   async function post(path: string, body: Record<string, string | boolean>) {
     return fetch(`${server}/${path}`, {
       method: "POST",
@@ -183,7 +186,15 @@ export function createOpencodeProvider(
     runnerIntegrationId: "opencode",
     settings: { scope: "workspace", restartRequired: false, fields: [] },
     restoresSessions: false,
-    signIns: [signIn],
-    defaultSignIn: { subscription: "device" },
+    signIns: [
+      signIn,
+      defineApiKeySignIn(
+        "OpenRouter",
+        "https://openrouter.ai/api/v1/key",
+        (key) => ({ Authorization: `Bearer ${key}` }),
+        request,
+      ),
+    ],
+    defaultSignIn: { subscription: "device", api_key: "api-key" },
   };
 }

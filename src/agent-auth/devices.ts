@@ -18,8 +18,8 @@ export function deviceRegistry(providers: readonly AgentProvider[] = builtinDevi
     pluginSystem: false,
     allowed: new Set(),
   });
-  return (agent: string) => {
-    const method = agentSignIn(registry.resolve(agent), "subscription");
+  return (agent: string, storedId?: string | null) => {
+    const method = agentSignIn(registry.resolve(agent), "subscription", storedId);
     if (method.kind !== "device") throw new Error("Device sign-in is unavailable");
     return method;
   };

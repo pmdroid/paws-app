@@ -1,0 +1,2 @@
+ALTER TABLE "agent_account" DROP CONSTRAINT "agent_account_sign_in_method_check";--> statement-breakpoint
+ALTER TABLE "agent_account" ADD CONSTRAINT "agent_account_sign_in_method_check" CHECK ("agent_account"."sign_in_method" ~ '^[a-z][a-z0-9-]{0,63}$');

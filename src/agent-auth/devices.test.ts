@@ -72,7 +72,11 @@ test("a new device grant can serve as the subscription default without a host br
     },
   };
   const method = deviceRegistry([
-    { ...base, signIns: [...base.signIns, extra], defaultSignIn: { subscription: extra.id } },
+    {
+      ...base,
+      signIns: [...base.signIns, extra],
+      defaultSignIn: { ...base.defaultSignIn, subscription: extra.id },
+    },
   ])("codex");
   expect(await method.poll(await method.start())).toEqual({
     state: "signed-in",

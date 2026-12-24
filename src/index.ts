@@ -6,7 +6,7 @@ import { registerCostExport } from "./cost-export";
 import { registerInfraCosts } from "./infra-costs";
 import { revokeTokensInText } from "./mcp-oauth";
 import { assetPath, buildVersion, compiled } from "./assets";
-import { checkApiKey, checkClaudeToken, createAccountUsage, createAgentAuth } from "./agent-auth";
+import { accountProvider, createAccountUsage, createAgentAuth } from "./agent-auth";
 import {
   browserSetupRuntime,
   forgetSetupToken,
@@ -2036,8 +2036,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     store,
     agentAuth,
     secretsDir: paths.secretsDir,
-    checkClaudeToken: (token) => checkClaudeToken(token),
-    checkApiKey: (agent, key) => checkApiKey(agent, key),
+    provider: accountProvider,
   });
   const sessionMovesStop = new AbortController();
   const memberVmUsability: VmProviderUsabilitySource = {

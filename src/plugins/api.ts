@@ -517,3 +517,4 @@ export interface IssueSource {
 
 // Agent providers implement vendor operations. The host owns storage, eligibility and scheduling.
 export type * from "./agent-api";
+export { defineApiKeySignIn } from "./key-check";
