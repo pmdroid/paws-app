@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { updateSetting } from "../src/db";
-import { AGENT_PACKAGES } from "../src/agent-catalog";
 import {
   AGENT_UPDATE_SETTINGS_PATH,
   handleAgentUpdateSettingsRequest,
@@ -11,7 +10,7 @@ import { tempStore } from "./pglite";
 let store: Awaited<ReturnType<typeof tempStore>>;
 let audits: string[];
 const url = `http://127.0.0.1:8787${AGENT_UPDATE_SETTINGS_PATH}`;
-const agentNames = Object.keys(AGENT_PACKAGES);
+const agentNames = ["claude", "codex", "opencode"];
 const defaults = {
   newRunners: true,
   daily: true,

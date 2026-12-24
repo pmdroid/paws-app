@@ -4,7 +4,7 @@ import { statusApi, type Screen } from "./screen";
 
 const path = "/workspace/brief";
 const commit = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678";
-const agents = ["claude", "codex", "grok"];
+const agents = ["claude", "codex"];
 const hookAgents = ["claude", "codex"];
 const settled = { installing: [], outOfDate: [], failed: [] };
 const pin = { sizeBytes: 4096, removedAt: null };

@@ -228,7 +228,7 @@ export async function probeAgentModels(
       ((await empty!.json()) as { catalogs: Array<{ agent: string }> }).catalogs.map(
         (entry) => entry.agent,
       ),
-      ["claude", "codex", "grok"],
+      ["claude", "codex"],
     );
     assert.equal(await count(), 0);
     observe("cached HTTP reads do not dispatch ACP", true, { commands: await count() });
