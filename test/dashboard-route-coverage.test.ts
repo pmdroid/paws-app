@@ -172,13 +172,15 @@ describe("dashboard routes on the production server", () => {
   });
 
   test.each([
+    ["POST", "/api/runners/01M9PMDF0GH5QVAHTMZNWFT83S/sessions/run-1/move"],
+    ["POST", "/api/runners/01M9PMDF0GH5QVAHTMZNWFT83S/sessions/move"],
     ["GET", "/api/workspaces/sentry"],
     ["POST", "/api/workspaces/sentry/install"],
     ["POST", "/api/workspaces/sentry/service-account"],
     ["PUT", "/api/workspaces/sentry/01M9PMDF0GH5QVAHTMZNWFT83S/projects"],
     ["GET", "/oauth/sentry/callback"],
     ["POST", "/webhooks/sentry"],
-  ])("the removed Sentry route %s %s returns 404", async (method, route) => {
+  ])("the removed route %s %s returns 404", async (method, route) => {
     const response = await request(method, route, {
       cookie: fixture.adminCookie,
       origin: fixture.origin,

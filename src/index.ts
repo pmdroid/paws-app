@@ -510,7 +510,6 @@ import {
   type RunnerServiceOptions,
   type RunnerServices,
 } from "./runner-coordinator";
-import { createRunnerSessionMoves } from "./runner-control";
 import { memberVmRunnerControl } from "./member-vm-control";
 import { moveWorkItemFilesToObjects } from "./work-files";
 import { cacheRepositoryCredentials } from "./runner-repository-access";
@@ -2012,7 +2011,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     requiredAgents: () =>
       Object.values(resolveAgentProfiles(loadSettings(paths.home))).map((profile) => profile.agent),
   });
-  const sessionMovesStop = new AbortController();
   const memberVmUsability: VmProviderUsabilitySource = {
     store,
     keySaved: (id) =>
@@ -2142,16 +2140,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         },
       }
     : unavailableRemoteExecution();
-  const sessionMoves = remote
-    ? createRunnerSessionMoves({
-        store,
-        signal: sessionMovesStop.signal,
-        handOver: async (itemId, signal) => (await remote).agents.handOverItem(itemId, signal),
-      })
-    : undefined;
   async function stopRunner() {
     runnerStopping = true;
-    sessionMovesStop.abort();
     await runnerReady.catch((caughtError5) => {
       journalCaught(caughtError5, "index.stopRunner", null);
     });
@@ -2512,7 +2502,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             ) =>
               (await memberVmHttp(request, principal)) ??
               (await placementBrowser(request, principal)) ??
-              (await sessionMoves?.fetch(request, principal)) ??
               (runnerHttp
                 ? await runnerHttp.browser(request, principal, sessionIds)
                 : Response.json({ error: "Runner control is starting." }, { status: 503 })),

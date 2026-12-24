@@ -351,6 +351,12 @@ describe("runner list rows", () => {
     expect(listed).toContain('<span class="runner-facts">ubuntu 24.04 · Ada · VM host · Claude');
     const offline = { ...host, online: false };
     expect(glyph(vmHostRowMarkup(offline, row))).toEqual(["offline", "Offline"]);
+    const draining = { ...offline, status: "draining" as const };
+    expect(glyph(vmHostRowMarkup(draining, row))).toEqual(["draining", "Draining"]);
+    expect(glyph(vmHostRowMarkup({ ...draining, slots: { used: 0, total: 2 } }, row))).toEqual([
+      "drained",
+      "Drained",
+    ]);
     expect(vmHostsMarkup([], { ...row, allowance: null })).toBe("");
     expect(vmHostsMarkup([], { ...row, allowance: 1 })).toContain(
       "You can run 1 issue at once in issue VMs",
@@ -619,73 +625,6 @@ describe("what a runner is running now", () => {
     expect(labels[0]).toContain(">under a minute</span>");
   });
 
-  test("admins can move a running session; members see no button", () => {
-    const busy = {
-      ...runner,
-      idle: false,
-      slots: { used: 2, total: 3 },
-      running: [
-        { ...working, movable: true, move: null },
-        { ...closeout, movable: false, move: null },
-      ],
-    };
-    const slotsOf = (role: string) =>
-      /<section class="[^"]*" aria-labelledby="[^"]+-slots">.*?<\/section>/.exec(
-        runnerDetailMarkup(busy, { ...view, userId: "someone", role }),
-      )?.[0] ?? "";
-    const admin = slotsOf("admin");
-    expect(admin.match(/data-session-move=/g)).toHaveLength(1);
-    expect(admin).toContain(
-      `<button class="btn" data-session-move="run-1" data-runner="${runner.id}" data-focus="move:run-1">Move to another runner</button>`,
-    );
-    const member = slotsOf("member");
-    expect(member).not.toContain("<button");
-    expect(member).not.toContain("Move to another runner");
-  });
-
-  test("a moving session says so, with the reason while no runner is eligible", () => {
-    const moving = runnerRunningMarkup(
-      [{ ...working, movable: true, move: { status: "moving", reason: null } }],
-      now,
-      undefined,
-      { runnerId: runner.id, busy: false },
-    );
-    expect(moving).toContain(
-      '<p class="slot-note" role="status"><b>Moving to another runner</b></p>',
-    );
-    expect(moving).not.toContain("<button");
-    const waiting = runnerRunningMarkup(
-      [
-        {
-          ...working,
-          movable: false,
-          move: { status: "waiting", reason: "Sign in to Claude on another runner." },
-        },
-      ],
-      now,
-      undefined,
-      { runnerId: runner.id, busy: false },
-    );
-    expect(waiting).toContain(
-      "<b>Moving to another runner</b> · Sign in to Claude on another runner.</p>",
-    );
-    expect(waiting).not.toContain("<button");
-    const stayed = runnerRunningMarkup(
-      [
-        {
-          ...working,
-          movable: true,
-          move: { status: "stayed", reason: "The runner did not answer in time." },
-        },
-      ],
-      now,
-      undefined,
-      { runnerId: runner.id, busy: true },
-    );
-    expect(stayed).toContain("Not moved. The runner did not answer in time.");
-    expect(stayed).toContain('data-focus="move:run-1" disabled>Move to another runner</button>');
-  });
-
   describe("a draining runner", () => {
     const slotsOf = (html: string) =>
       /<section class="[^"]*" aria-labelledby="[^"]+-slots">.*?<\/section>/.exec(html)?.[0] ?? "";
@@ -697,39 +636,17 @@ describe("what a runner is running now", () => {
       running,
     });
     const two = [
-      { ...working, movable: true, move: null },
-      { ...closeout, runId: "run-3", phase: "working" as const, movable: true, move: null },
+      { ...working, movable: true },
+      { ...closeout, runId: "run-3", phase: "working" as const, movable: true },
     ];
 
-    test("Move running work moves both sessions and the card ends Drained", () => {
-      const before = slotsOf(runnerDetailMarkup(draining(two), view));
-      expect(before).toContain("2 sessions still run here.");
-      expect(before).toContain(
-        `<button class="btn" data-runner-move-all="${runner.id}" data-focus="move-all:${runner.id}">Move running work</button>`,
-      );
+    test("drain keeps issue links until work finishes without move actions", () => {
+      const before = runnerDetailMarkup(draining(two), view);
+      expect(slotsOf(before)).toContain("select Stop");
+      expect(slotsOf(before)).toContain("/issues/ENG-7");
       expect(before).not.toContain("Drained");
-
-      const moving = slotsOf(
-        runnerDetailMarkup(
-          draining(
-            two.map((session) => ({ ...session, move: { status: "moving", reason: null } })),
-          ),
-          view,
-        ),
-      );
-      expect(moving).toContain("<p><b>Moving 2 sessions</b></p>");
-      expect(moving).not.toContain("data-runner-move-all");
-      expect(moving.match(/Moving to another runner/g)).toHaveLength(2);
-
-      const one = slotsOf(
-        runnerDetailMarkup(
-          draining([{ ...two[1]!, move: { status: "moving", reason: null } }]),
-          view,
-        ),
-      );
-      expect(one).toContain("<p><b>Moving 1 session</b></p>");
-      expect(one).not.toContain("Drained");
-
+      expect(before).not.toContain("Move running work");
+      expect(before).not.toContain("Move to another runner");
       const drained = runnerDetailMarkup(draining([]), view);
       expect(slotsOf(drained)).toContain(
         '<div class="runner-drain-state" role="status"><span class="runner-state ok">Drained</span><p>Nothing runs here any more. It is safe to remove this runner.</p></div>',
@@ -741,48 +658,6 @@ describe("what a runner is running now", () => {
       );
       expect(runnerRowMarkup(draining(two), row)).toContain(
         '<span class="runner-state warn">Draining</span>',
-      );
-    });
-
-    test("with no eligible runner the card shows the waiting count and reason, not Drained", () => {
-      const reason = "Sign in to Claude on another runner.";
-      const html = slotsOf(
-        runnerDetailMarkup(
-          draining(
-            two.map((session) => ({
-              ...session,
-              movable: false,
-              move: { status: "waiting" as const, reason },
-            })),
-          ),
-          view,
-        ),
-      );
-      expect(html).toContain(
-        "<p><b>2 sessions waiting for another runner</b>. Each row says why.</p>",
-      );
-      expect(
-        html.match(new RegExp(`<b>Moving to another runner</b> · ${reason}`, "g")),
-      ).toHaveLength(2);
-      expect(html).not.toContain("Drained");
-      expect(html).not.toContain("Moving 2 sessions");
-      expect(html).not.toContain("data-runner-move-all");
-    });
-
-    test("only admins see Move running work, and only while draining", () => {
-      expect(
-        slotsOf(runnerDetailMarkup(draining(two), { ...view, userId: "someone", role: "admin" })),
-      ).toContain("Move running work</button>");
-      const html = slotsOf(
-        runnerDetailMarkup(draining(two), { ...view, userId: "someone", role: "member" }),
-      );
-      expect(html).toContain("2 sessions still run here.");
-      expect(html).not.toContain("<button");
-      const active = { ...draining(two), status: "active" as const };
-      expect(runnerDetailMarkup(active, view)).not.toContain("Move running work");
-      expect(runnerDetailMarkup(active, view)).not.toContain("runner-drain");
-      expect(runnerDetailMarkup(draining(two), { ...view, busy: true })).toContain(
-        'data-focus="move-all:01JRUNNER0000000000000000A" disabled>Move running work</button>',
       );
     });
   });

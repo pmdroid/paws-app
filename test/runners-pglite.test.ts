@@ -313,15 +313,6 @@ describePglite((connect) => {
             progress("p4", "item-run-4", "accepted", 9),
           ]),
       );
-      yield* q.exec(
-        q.orm.insert(q.t.runnerSessionMove).values({
-          runId: "run-4",
-          runnerId: "box",
-          status: "waiting",
-          reason: "busy",
-          updatedAt: 1,
-        }),
-      );
       yield* q.exec(q.orm.insert(linearSession).values({ sessionId: "s", createdAt: 0 }));
       const helper = (id: string, purpose: string | null) => ({
         id,
@@ -365,23 +356,21 @@ describePglite((connect) => {
       codingAgents: [],
     });
     expect(
-      runner!.running.map(({ runId, phase, startedAt, movable, move }) => ({
+      runner!.running.map(({ runId, phase, startedAt, movable }) => ({
         runId,
         phase,
         startedAt,
         movable,
-        move,
       })),
     ).toEqual([
-      { runId: "run-1", phase: "closeout", startedAt: 1, movable: true, move: null },
-      { runId: "run-2", phase: "merging", startedAt: 2, movable: false, move: null },
-      { runId: "run-3", phase: "fixing", startedAt: 3, movable: true, move: null },
+      { runId: "run-1", phase: "closeout", startedAt: 1, movable: true },
+      { runId: "run-2", phase: "merging", startedAt: 2, movable: false },
+      { runId: "run-3", phase: "fixing", startedAt: 3, movable: true },
       {
         runId: "run-4",
         phase: "working",
         startedAt: 4,
         movable: true,
-        move: { status: "waiting", reason: "busy" },
       },
     ]);
     expect(runner!.running[0]).toMatchObject({

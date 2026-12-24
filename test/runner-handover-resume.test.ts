@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { and, eq, gt, inArray, isNull, sql } from "drizzle-orm";
-import { JOB_KIND, PawsShutdown, RunnerCapacityWait, RunnerUnavailableError } from "../src/core";
+import { JOB_KIND, PawsShutdown, RunnerCapacityWait } from "../src/core";
 import { candidateRef, mirrorPath, type RunAgentOptions } from "../src/acp";
 import { setJournalSink } from "../src/journal";
 import { createAgentSessions, createFakeAgentSessionObjects } from "../src/agent-sessions";
@@ -33,15 +33,13 @@ import {
   finishCloseoutProgress,
   insertQueuedItem,
   listAgentBindings,
-  listRunnerOverview,
   putWorkspaceUser,
   recordLinearInstallation,
-  syncWorkspaceMember,
   type Db,
   type Q,
 } from "../src/db";
 import { askSteps } from "../src/loop";
-import { createRunnerControl, createRunnerSessionMoves } from "../src/runner-control";
+import { createRunnerControl } from "../src/runner-control";
 import { createRunnerHealth } from "../src/runner-health";
 import { createRunnerPlacement, runRunnerSteps } from "../src/runner-placement";
 import { verifyRunnerCommand, type RunnerCommand, type RunnerEvent } from "../src/runner-protocol";
@@ -378,9 +376,7 @@ async function setup() {
       },
     });
   }
-  async function handOver(command: RunCommand, handover?: RunnerCommand | null) {
-    handover ??= await next(runners.a);
-    expect(handover).toMatchObject({ type: "handover", runId: command.runId });
+  async function handOver(command: RunCommand) {
     writeFileSync(join(checkout, "result.txt"), `half done in ${command.runId}`);
     git(["-C", checkout, "commit", "-q", "-am", "Save work in progress"]);
     const wip = git(["-C", checkout, "rev-parse", "HEAD"]);
@@ -568,9 +564,7 @@ async function setup() {
       },
     ]);
     if (question) await until(() => openedQuestion(db, record.runId));
-    const handing = backend.handOverItem(record.id);
     const wip = await handOver(onA);
-    expect(await handing).toEqual({ status: "handed_over", wipCommit: wip });
     return { record, onA, wip, notices, prompts, running, stop };
   }
   return {
@@ -770,28 +764,21 @@ test("with no eligible runner the session waits, says why once, and moves when o
   );
   expect(await context.next(runners.b, 300)).toBeNull();
   expect(await context.next(runners.a, 10)).toBeNull();
-  expect(notices.filter((notice) => notice.startsWith("Waiting"))).toEqual([
-    "Waiting to move this session from A: Sign in to Claude on another runner. Paws moves it as soon as a runner fits.\n",
-  ]);
-  expect(await Promise.race([running, delay(1, "waiting")])).toBe("waiting");
+  expect(notices.join("")).not.toContain("Waiting to move");
   await setAgentReady(db, runners.b, 1);
   const onB = (await context.next(runners.b)) as RunCommand;
   expect(onB.runId).toBe(onA.runId);
   expect(onB.repository.baseSha).toBe(wip);
   await context.submit(onB, runners.b, { candidateSha: wip });
   expect(await running).toMatchObject({ stopReason: "end_turn", candidateSha: wip });
-  expect(notices.filter((notice) => notice.startsWith("Waiting"))).toHaveLength(1);
 });
 
 test("a run that stops while it waits for a runner ends with the stop, not a failure", async () => {
   const { db, runners } = context;
-  const { running, stop, notices } = await context.handOverTurn(() =>
+  const { running, stop, record, wip } = await context.handOverTurn(() =>
     setRunner(db, runners.b, { status: "paused" }),
   );
-  await until(() => notices.some((notice) => notice.startsWith("Waiting")));
-  expect(notices.filter((notice) => notice.startsWith("Waiting"))).toEqual([
-    "Waiting to move this session from A: No other runner is online. Paws moves it as soon as a runner fits.\n",
-  ]);
+  await until(async () => (await getWorkItem(db, record.id))?.checkpoint?.wipCommit === wip);
   stop.abort();
   const error = await running;
   expect(error).toBeInstanceOf(Error);
@@ -963,19 +950,15 @@ test("a Paws shutdown while the run waits on its question keeps the turn's work 
 
 test("after a restart the handed-over run still avoids the runner it left and waits", async () => {
   const { db, runners } = context;
-  const { record, onA, wip, notices, stop, running } = await context.handOverTurn(() =>
+  const { record, onA, wip, stop, running } = await context.handOverTurn(() =>
     setRunner(db, runners.b, { status: "paused" }),
   );
-  await until(() => notices.some((notice) => notice.startsWith("Waiting")));
+  await until(async () => (await getWorkItem(db, record.id))?.checkpoint?.wipCommit === wip);
   stop.abort();
   await running;
   const again: string[] = [];
   const resumed = context.turn(record, again);
   expect(await context.next(runners.a, 300)).toBeNull();
-  await until(() => again.length > 0);
-  expect(again.filter((notice) => notice.startsWith("Waiting"))).toEqual([
-    "Waiting to move this session from A: No other runner is online. Paws moves it as soon as a runner fits.\n",
-  ]);
   await setRunner(db, runners.b, { status: "active" });
   const onB = (await context.next(runners.b)) as RunCommand;
   expect(onB.runId).toBe(onA.runId);
@@ -986,20 +969,10 @@ test("after a restart the handed-over run still avoids the runner it left and wa
 
 test("a checks command after a handover waits for a busy runner's slot and records no move", async () => {
   const { db, runners } = context;
-  const { record, notices, stop, running } = await context.handOverTurn(() =>
+  const { record, wip, stop, running } = await context.handOverTurn(() =>
     setRunner(db, runners.b, { status: "paused" }),
   );
-  await until(() => notices.some((notice) => notice.startsWith("Waiting")));
-  const moves = (runId: string) =>
-    db.run((q) =>
-      q.all(
-        q.orm
-          .select({ status: q.t.runnerSessionMove.status })
-          .from(q.t.runnerSessionMove)
-          .where(eq(q.t.runnerSessionMove.runId, runId)),
-      ),
-    );
-  expect(await moves(record.runId)).toEqual([{ status: "waiting" }]);
+  await until(async () => (await getWorkItem(db, record.id))?.checkpoint?.wipCommit === wip);
   stop.abort();
   await running;
   const other = await context.item();
@@ -1029,7 +1002,7 @@ test("a checks command after a handover waits for a busy runner's slot and recor
       })
       .catch((error: unknown) => error);
   expect(await checks(new AbortController().signal)).toBeInstanceOf(RunnerCapacityWait);
-  expect(await moves(checksRunId)).toEqual([]);
+
   await setRunner(db, runners.a, { status: "paused" });
   expect(await checks(new AbortController().signal)).toBeInstanceOf(RunnerCapacityWait);
   await setRunner(db, runners.a, { status: "active" });
@@ -1040,98 +1013,9 @@ test("a checks command after a handover waits for a busy runner's slot and recor
   let command = await context.next(runners.a);
   while (command?.type !== "checks") command = await context.next(runners.a);
   expect(command).toMatchObject({ type: "checks", runId: record.runId });
-  expect(await moves(checksRunId)).toEqual([]);
+
   await context.submit(command as unknown as RunCommand, runners.a, {});
   expect(await placed).toMatchObject({ stopReason: "end_turn" });
-  expect(await moves(checksRunId)).toEqual([]);
-});
-
-test("non-run checks ids hitting handover wait skip runner_session_move while real runs record it", async () => {
-  const { db, runners } = context;
-  const moves = (runId: string) =>
-    db.run((q) =>
-      q.all(
-        q.orm
-          .select({ status: q.t.runnerSessionMove.status })
-          .from(q.t.runnerSessionMove)
-          .where(eq(q.t.runnerSessionMove.runId, runId)),
-      ),
-    );
-  const short = context.base.slice(0, 7);
-
-  const real = await context.handOverTurn(() => setRunner(db, runners.b, { status: "paused" }));
-  await until(() => real.notices.some((notice) => notice.startsWith("Waiting")));
-  expect(await moves(real.record.runId)).toEqual([{ status: "waiting" }]);
-  await setRunner(db, runners.b, { status: "active" });
-  const realOnB = (await context.next(runners.b)) as RunCommand;
-  expect(realOnB.runId).toBe(real.record.runId);
-  await until(async () => (await moves(real.record.runId)).length === 0);
-  await context.submit(realOnB, runners.b, { candidateSha: real.wip });
-  expect(await real.running).toMatchObject({ stopReason: "end_turn", candidateSha: real.wip });
-  await endRun(db, real.record.runId);
-
-  const afterHandover = await context.handOverTurn(() =>
-    setRunner(db, runners.b, { status: "paused" }),
-  );
-  await until(() => afterHandover.notices.some((notice) => notice.startsWith("Waiting")));
-  afterHandover.stop.abort();
-  await afterHandover.running;
-  await setRunner(db, runners.a, { status: "paused" });
-  const closeoutChecksId = `checks-command-${afterHandover.record.id}-${short}-1`;
-  const closeoutWait = await context.backend
-    .forItem(afterHandover.record.id)({
-      profile: { agent: "claude", model: "model" },
-      role: "implementer",
-      itemId: `display-${afterHandover.record.id}`,
-      runId: closeoutChecksId,
-      prompt: "Run checks",
-      checkpoint: false,
-      mainSha: context.base,
-      worktreePath: join(context.root, "workspace"),
-      pawsRoot: context.root,
-      networkGit: async () => "",
-      signal: new AbortController().signal,
-    })
-    .catch((error: unknown) => error);
-  expect(closeoutWait).toBeInstanceOf(RunnerUnavailableError);
-  expect(await moves(closeoutChecksId)).toEqual([]);
-
-  const record = await context.item();
-  const syntheticRunId = `checks-command-${record.id}-${short}-1`;
-  const notices: string[] = [];
-  const stop = new AbortController();
-  await setRunner(db, runners.b, { status: "paused" });
-  const running = context.backend
-    .forItem(record.id)({
-      profile: { agent: "claude", model: "model" },
-      role: "implementer",
-      itemId: `display-${record.id}`,
-      runId: syntheticRunId,
-      prompt: "Run checks",
-      mainSha: context.base,
-      worktreePath: join(context.root, "workspace"),
-      pawsRoot: context.root,
-      networkGit: async () => "",
-      signal: stop.signal,
-      onEvent(event) {
-        if (event.type === "progress") notices.push(event.text);
-      },
-    })
-    .catch((error: unknown) => error);
-  const onA = (await context.next(runners.a)) as RunCommand;
-  const handing = context.backend.handOverItem(record.id);
-  const wip = await context.handOver(onA);
-  expect(await handing).toEqual({ status: "handed_over", wipCommit: wip });
-  await until(() => notices.some((notice) => notice.startsWith("Waiting")));
-  expect(await moves(syntheticRunId)).toEqual([]);
-  expect(await moves(record.runId)).toEqual([]);
-  await setRunner(db, runners.b, { status: "active" });
-  const onB = (await context.next(runners.b)) as RunCommand;
-  await context.submit(onB, runners.b, { candidateSha: wip });
-  expect(await running).toMatchObject({ stopReason: "end_turn", candidateSha: wip });
-  expect(await moves(syntheticRunId)).toEqual([]);
-  expect(await moves(record.runId)).toEqual([]);
-  await endRun(db, record.runId);
 });
 
 async function sizedChecks(
@@ -1295,22 +1179,6 @@ test.each([
   }
 });
 
-function moveRequest(runnerId: string, runId: string) {
-  return new Request(`https://paws.test/api/runners/${runnerId}/sessions/${runId}/move`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: "{}",
-  });
-}
-
-async function card(runnerId: string) {
-  return (
-    (await listRunnerOverview(context.db, context.workspaceId, context.now)).find(
-      (runner) => runner.id === runnerId,
-    )?.running ?? []
-  );
-}
-
 async function runningOnA(notices: string[] = []) {
   const { db, runners } = context;
   const record = await context.item();
@@ -1326,229 +1194,6 @@ async function finish(onA: RunCommand, running: Promise<unknown>) {
   await context.submit(onA, context.runners.a, { candidateSha: base });
   expect(await running).toMatchObject({ stopReason: "end_turn", candidateSha: base });
 }
-
-function sessionMoves() {
-  const stop = new AbortController();
-  const moves = createRunnerSessionMoves({
-    store: context.db,
-    handOver: (itemId, signal) => context.backend.handOverItem(itemId, signal),
-    now: () => context.now,
-    signal: stop.signal,
-  });
-  moveRoutes.add({ stop, settled: moves.settled });
-  return {
-    settled: moves.settled,
-    async fetch(...args: Parameters<typeof moves.fetch>) {
-      const response = await moves.fetch(...args);
-      if (!response) throw new Error("The move route did not answer.");
-      return response;
-    },
-  };
-}
-
-test("an admin moves a session from its runner card, and it continues on the second runner", async () => {
-  const { runners } = context;
-  const moves = sessionMoves();
-  const { record, running, onA } = await runningOnA();
-  expect(await card(runners.a)).toMatchObject([{ runId: record.runId, movable: true, move: null }]);
-
-  const response = await moves.fetch(moveRequest(runners.a, record.runId), context.principal);
-  expect(response.status).toBe(202);
-  expect((await card(runners.a))[0]?.move).toEqual({ status: "moving", reason: null });
-  expect((await moves.fetch(moveRequest(runners.a, record.runId), context.principal)).status).toBe(
-    202,
-  );
-
-  const wip = await context.handOver(onA);
-  const onB = (await context.next(runners.b)) as RunCommand;
-  await moves.settled();
-  expect(onB.runId).toBe(onA.runId);
-  expect(onB.repository.baseSha).toBe(wip);
-  expect(onB.prompt).toContain("Paws moved this session to another runner");
-  expect(await card(runners.a)).toEqual([]);
-  expect(await card(runners.b)).toMatchObject([{ runId: record.runId, movable: true, move: null }]);
-  expect(await context.next(runners.a, 10)).toBeNull();
-
-  await context.submit(onB, runners.b, { candidateSha: wip });
-  expect(await running).toMatchObject({ stopReason: "end_turn", candidateSha: wip });
-});
-
-test("with no eligible runner the card row says why, as Linear hears it", async () => {
-  const { db, runners } = context;
-  const moves = sessionMoves();
-  const notices: string[] = [];
-  const { record, onA } = await runningOnA(notices);
-  await setAgentReady(db, runners.b, 0);
-  expect((await moves.fetch(moveRequest(runners.a, record.runId), context.principal)).status).toBe(
-    202,
-  );
-  await context.handOver(onA);
-  await moves.settled();
-  await until(() => notices.some((n) => n.startsWith("Waiting")));
-  expect(notices).toContain(
-    "Waiting to move this session from A: Sign in to Claude on another runner. Paws moves it as soon as a runner fits.\n",
-  );
-  expect(await card(runners.a)).toMatchObject([
-    {
-      runId: record.runId,
-      movable: false,
-      move: { status: "waiting", reason: "Sign in to Claude on another runner." },
-    },
-  ]);
-});
-
-test("a member's or inactive admin's move request is refused and the runner is not asked", async () => {
-  const { db, runners } = context;
-  const moves = sessionMoves();
-  const { record, running, onA } = await runningOnA();
-  for (const [name, role, active] of [
-    ["member", "member", true],
-    ["inactive", "admin", false],
-  ] as const) {
-    const userId = await putWorkspaceUser(db, {
-      id: workspaceId(),
-      linearUserId: `${name}-${record.id}`,
-      name,
-      email: `${name}-${record.id}@example.invalid`,
-    });
-    await syncWorkspaceMember(db, {
-      workspaceId: context.workspaceId,
-      userId,
-      role,
-      active,
-      teamIds: [],
-      now: context.now,
-    });
-    const response = await moves.fetch(moveRequest(runners.a, record.runId), {
-      ...context.principal,
-      userId,
-      role,
-    });
-    expect(response.status).toBe(403);
-    expect(await response.json()).toEqual({
-      error: "Only workspace admins can move running work.",
-    });
-  }
-  await moves.settled();
-  expect(await card(runners.a)).toMatchObject([{ runId: record.runId, movable: true, move: null }]);
-  expect(await context.next(runners.a, 50)).toBeNull();
-  await finish(onA, running);
-});
-
-test("a session that is not running on that runner is not moved", async () => {
-  const { runners } = context;
-  const moves = sessionMoves();
-  const { record, running, onA } = await runningOnA();
-  const response = await moves.fetch(moveRequest(runners.b, record.runId), context.principal);
-  expect(response.status).toBe(409);
-  expect((await card(runners.a))[0]?.move).toBeNull();
-  expect(await context.next(runners.a, 50)).toBeNull();
-  await finish(onA, running);
-});
-
-function moveAllRequest(runnerId: string) {
-  return new Request(`https://paws.test/api/runners/${runnerId}/sessions/move`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: "{}",
-  });
-}
-
-test("Move running work on a draining runner moves its session to the second runner, and A is drained", async () => {
-  const { db, runners } = context;
-  const moves = sessionMoves();
-  const { running, onA } = await runningOnA();
-  await setRunner(db, runners.a, { status: "draining" });
-  await setRunner(db, runners.b, { status: "active" });
-  expect(await card(runners.a)).toHaveLength(1);
-
-  const response = await moves.fetch(moveAllRequest(runners.a), context.principal);
-  expect(response.status).toBe(202);
-  expect(await response.json()).toEqual({ ok: true, moving: 1 });
-  expect((await card(runners.a)).map((session) => session.move)).toEqual([
-    { status: "moving", reason: null },
-  ]);
-  expect(await (await moves.fetch(moveAllRequest(runners.a), context.principal)).json()).toEqual({
-    ok: true,
-    moving: 0,
-  });
-
-  const wip = await context.handOver(onA);
-  const onB = (await context.next(runners.b)) as RunCommand;
-  expect(onB).toMatchObject({ type: "run", runId: onA.runId });
-  await moves.settled();
-  expect(await card(runners.a)).toEqual([]);
-  expect(await card(runners.b)).toMatchObject([{ runId: onA.runId, movable: true, move: null }]);
-  const overview = await listRunnerOverview(db, context.workspaceId, context.now);
-  expect(overview.find((runner) => runner.id === runners.a)).toMatchObject({
-    status: "draining",
-    slots: { used: 0 },
-    running: [],
-  });
-  expect(await context.next(runners.a, 10)).toBeNull();
-
-  await context.submit(onB, runners.b, { candidateSha: wip });
-  expect(await running).toMatchObject({ stopReason: "end_turn" });
-});
-
-test("with no eligible runner the session stays on the draining card with the reason", async () => {
-  const { db, runners } = context;
-  const moves = sessionMoves();
-  const notices: string[] = [];
-  const { record, onA } = await runningOnA(notices);
-  await setRunner(db, runners.a, { status: "draining" });
-  await setRunner(db, runners.b, { status: "active" });
-  await setAgentReady(db, runners.b, 0);
-  expect((await moves.fetch(moveAllRequest(runners.a), context.principal)).status).toBe(202);
-  await context.handOver(onA);
-  await moves.settled();
-  await until(() => notices.some((notice) => notice.startsWith("Waiting")));
-  expect(await card(runners.a)).toMatchObject([
-    {
-      runId: record.runId,
-      movable: false,
-      move: { status: "waiting", reason: "Sign in to Claude on another runner." },
-    },
-  ]);
-  expect(await context.next(runners.b, 10)).toBeNull();
-});
-
-test("Move running work needs a draining runner and an admin", async () => {
-  const { db, runners } = context;
-  const moves = sessionMoves();
-  const { record, running, onA } = await runningOnA();
-  const refused = await moves.fetch(moveAllRequest(runners.a), context.principal);
-  expect(refused.status).toBe(409);
-  expect(await refused.json()).toEqual({
-    error: "Drain this runner before moving all of its running work.",
-  });
-  await setRunner(db, runners.a, { status: "draining" });
-  const userId = await putWorkspaceUser(db, {
-    id: workspaceId(),
-    linearUserId: `inactive-all-${record.id}`,
-    name: "inactive",
-    email: `inactive-all-${record.id}@example.invalid`,
-  });
-  await syncWorkspaceMember(db, {
-    workspaceId: context.workspaceId,
-    userId,
-    role: "admin",
-    active: false,
-    teamIds: [],
-    now: context.now,
-  });
-  const inactive = await moves.fetch(moveAllRequest(runners.a), {
-    ...context.principal,
-    userId,
-    role: "admin",
-  });
-  expect(inactive.status).toBe(403);
-  await moves.settled();
-  expect(await card(runners.a)).toMatchObject([{ runId: record.runId, move: null }]);
-  expect(await context.next(runners.a, 50)).toBeNull();
-  await setRunner(db, runners.a, { status: "active" });
-  await finish(onA, running);
-});
 
 test("the work turn after start_work waits for a slot on the session's runner, then resumes the same session", async () => {
   const { db, runners } = context;
