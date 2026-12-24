@@ -42,11 +42,11 @@ const RELATIONS_QUERY = `query IssueRelations($id: String!, $relationsAfter: Str
   issue(id: $id) {
     id
     relations(first: 50, after: $relationsAfter) @include(if: $includeRelations) {
-      nodes { type issue { id } relatedIssue { id } }
+      nodes { type issue { id state { type } } relatedIssue { id } }
       pageInfo { hasNextPage endCursor }
     }
     inverseRelations(first: 50, after: $inverseAfter) @include(if: $includeInverse) {
-      nodes { type issue { id } relatedIssue { id } }
+      nodes { type issue { id state { type } } relatedIssue { id } }
       pageInfo { hasNextPage endCursor }
     }
   }
@@ -393,7 +393,12 @@ function pushEdges(
     const key = `${blockerLinearIssueId}|${blockedLinearIssueId}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    edges.push({ blockerLinearIssueId, blockedLinearIssueId });
+    const stateType = readString(dig(issue, ["state"]) ?? {}, "type");
+    edges.push({
+      blockerLinearIssueId,
+      blockedLinearIssueId,
+      ...(stateType === null ? {} : { blockerStateType: stateType }),
+    });
   }
 }
 

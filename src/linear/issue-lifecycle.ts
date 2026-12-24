@@ -49,7 +49,7 @@ const ISSUE = `query IssueOwnership($id: String!) {
 }`;
 
 const PAGE = "pageInfo { hasNextPage endCursor }";
-const RELATION = "nodes { type issue { id } relatedIssue { id } }";
+const RELATION = "nodes { type issue { id state { type } } relatedIssue { id } }";
 const START = `query IssueStart($id: String!, $actor: String!, $hasActor: Boolean!, $fromWebhook: Boolean = false, $knownDescription: Boolean = false) {
   issue(id: $id) {
     id url priority

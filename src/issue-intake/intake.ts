@@ -56,6 +56,8 @@ export type IssueStartRequest = {
   brief: IssueProviderBrief;
   /** The issues that block this one, when the provider reads them. */
   blockedBy: readonly IssueBlocker[];
+  /** When Paws began reading the blockers. A close it stored since then may be missing from them. */
+  blockersReadAt: number;
   owner: IssueWorkOwner;
   /** The project's lead, when they are a member who may act through this instance. */
   projectLead: IssueWorkOwner | null;
@@ -318,6 +320,7 @@ export function createIssueIntake(options: IssueIntakeOptions) {
       return { outcome: "refused", reason: "the actor isn't an invited workspace member" };
     const brief = await provider.load(record.externalId);
     if (brief === null) return { outcome: "refused", reason: "the issue can't be read" };
+    const blockersReadAt = now();
     const blockedBy = ((await provider.dependencies?.(record.externalId)) ?? []).map(blockerOf);
     const lead = brief.projectLead ? await provider.resolveActor({ id: brief.projectLead }) : null;
     const projectLead = lead
@@ -329,6 +332,7 @@ export function createIssueIntake(options: IssueIntakeOptions) {
       issue: { ...issue, key: brief.key, ...(brief.url ? { url: brief.url } : {}) },
       brief,
       blockedBy,
+      blockersReadAt,
       owner: ownerOfWork,
       projectLead,
       actor,

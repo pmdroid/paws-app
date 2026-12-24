@@ -288,6 +288,44 @@ export function* lockWorkRelationsSteps(q: Q, workspaceId: string) {
   );
 }
 
+/** Orders a start that waits for an outside issue against that issue's close. */
+export function* lockIssueBlockerSteps(q: Q, blocker: DependencyNode) {
+  yield* lockWorkRelationsSteps(q, `${blocker.kind}:${blocker.ref}`);
+}
+
+/**
+ * Drops a closed outside issue from the blockers of the work items it holds, in one workspace
+ * when given. Work with no blocker left can start.
+ */
+export function* releaseClosedIssueBlockerSteps(
+  q: Q,
+  blocker: DependencyNode,
+  workspaceId: string | null,
+) {
+  const { workDependency, workStart } = q.t;
+  yield* lockIssueBlockerSteps(q, blocker);
+  yield* q.exec(
+    q.orm
+      .delete(workDependency)
+      .where(
+        and(
+          eq(workDependency.blockerKind, blocker.kind),
+          eq(workDependency.blockerRef, blocker.ref),
+          eq(workDependency.blockedKind, ITEM_DEPENDENCY),
+          workspaceId === null
+            ? undefined
+            : inArray(
+                workDependency.blockedRef,
+                q.orm
+                  .select({ id: workStart.itemId })
+                  .from(workStart)
+                  .where(eq(workStart.workspaceId, workspaceId)),
+              ),
+        ),
+      ),
+  );
+}
+
 /**
  * Replaces the blockers of work item `itemId` with `blockers`, which are work items or outside
  * issues. Refuses an edge to the item itself and any set that would close a cycle through edges
