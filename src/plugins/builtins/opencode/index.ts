@@ -190,7 +190,7 @@ export function createOpencodeProvider(
     label: "OpenCode",
     runnerIntegrationId: "opencode",
     settings: { scope: "workspace", restartRequired: false, fields: [] },
-    restoresSessions: false,
+    restoresSessions: true,
     signIns: [
       signIn,
       googlePlan(google),

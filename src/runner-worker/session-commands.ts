@@ -39,7 +39,11 @@ async function withCommands<T>(
   action: (
     directory: string,
     ref: AgentSessionRef,
-    run: (args: readonly string[], output?: number) => Promise<number | null>,
+    run: (
+      args: readonly string[],
+      output?: number,
+      confirmation?: string,
+    ) => Promise<number | null>,
   ) => Promise<T>,
 ) {
   const { command, executionId } = options.job;
@@ -54,7 +58,7 @@ async function withCommands<T>(
     join(options.workRoot, ".paws", "runs", executionId, "tmp", "session-"),
   );
   try {
-    return await action(directory, { sessionId, cwd }, async (args, output) => {
+    return await action(directory, { sessionId, cwd }, async (args, output, confirmation) => {
       const deadline = AbortSignal.timeout(Math.min(60_000, options.sessionCommandMs ?? 60_000));
       const signal = options.signal ? AbortSignal.any([options.signal, deadline]) : deadline;
       signal.throwIfAborted();
@@ -74,7 +78,13 @@ async function withCommands<T>(
         child.stdin?.end();
         child.stderr?.resume();
         const closed = once(child, "close", { signal });
-        if (output === undefined) child.stdout?.resume();
+        let response = "";
+        if (confirmation !== undefined) {
+          child.stdout?.on("data", (bytes: Buffer) => {
+            size += bytes.length;
+            if (size <= 1024) response += bytes.toString("utf8");
+          });
+        } else if (output === undefined) child.stdout?.resume();
         else
           child.stdout?.on("data", (bytes: Buffer) => {
             if (failure) return;
@@ -89,6 +99,11 @@ async function withCommands<T>(
           });
         await closed;
         if (failure) throw failure;
+        if (
+          confirmation !== undefined &&
+          (child.exitCode !== 0 || size > 1024 || response.trim() !== confirmation)
+        )
+          throw new Error("Session import was not confirmed");
         return child.exitCode;
       } finally {
         await child.stop(100);
@@ -133,8 +148,9 @@ export async function importSession(
     if (!statSync(path).size) throw new Error("Empty session export");
     const commands = sessionCallbacks()(() => support.importArgs(ref, path));
     checkArgs(commands);
-    // A preliminary delete may fail on a fresh runner. Only ACP session/load confirms success.
-    for (const args of commands) await run(args);
+    const expected = sessionCallbacks()(() => support.importConfirmation?.(ref));
+    for (const [index, args] of commands.entries())
+      await run(args, undefined, index === commands.length - 1 ? expected : undefined);
     return { files: [], directories: [] };
   });
 }

@@ -1,3 +1,4 @@
+import { opencodeSession } from "./builtins/opencode/session";
 import { claudeSession } from "./builtins/claude/session";
 import { codexSession } from "./builtins/codex/session";
 
@@ -178,7 +179,7 @@ export type { PluginSettingsSpec } from "./api";
 export { agentSignIn } from "./agent-provider";
 export { createFakeAgentProvider } from "./fake-agent-provider";
 
-const agentSessions = { claude: claudeSession, codex: codexSession };
+const agentSessions = { claude: claudeSession, codex: codexSession, opencode: opencodeSession };
 export const sessionAgents = Object.keys(agentSessions) as (keyof typeof agentSessions)[];
 export function sessionFor<A extends keyof typeof agentSessions>(
   agent: A,
