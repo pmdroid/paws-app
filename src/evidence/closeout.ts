@@ -111,8 +111,16 @@ export async function publishCloseoutEvidence(
         await removeEvidenceChunks(objects, prefix, sizeBytes);
         return false;
       }
-    } else await store.run((q) => saveCloseoutEvidenceObjectSteps(q, row));
-    if (previous) await removeEvidenceChunks(objects, previous.prefix, previous.sizeBytes);
+      return true;
+    }
+    // Another instance may have stored the file since `previous` was read.
+    const replaced = await store.transaction(function* (q) {
+      if (yield* insertCloseoutEvidenceObjectSteps(q, row)) return null;
+      const current = yield* getCloseoutEvidenceObjectSteps(q, task, path, true);
+      yield* saveCloseoutEvidenceObjectSteps(q, row);
+      return current;
+    });
+    if (replaced) await removeEvidenceChunks(objects, replaced.prefix, replaced.sizeBytes);
     return true;
   };
   const pending = options.paths ? listed(options.paths) : files(directory);

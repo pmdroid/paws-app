@@ -1,5 +1,5 @@
 {
-  "id": "41947e19-e563-4d99-a996-7d02705fa0e5",
+  "id": "7e305f8d-26e5-44b3-a55e-927818bb30e9",
   "prevId": "17ada7f2-5946-45f9-aea3-b3e4783c57c4",
   "version": "7",
   "dialect": "postgresql",
@@ -3607,7 +3607,7 @@
         },
         "agent_session_snapshot_check_2": {
           "name": "agent_session_snapshot_check_2",
-          "value": "agent IS NULL OR agent IN ('claude','codex','grok','opencode')"
+          "value": "agent IS NULL OR agent IN ('claude','codex','grok')"
         },
         "agent_session_snapshot_check_3": {
           "name": "agent_session_snapshot_check_3",
@@ -6032,6 +6032,18 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true
+        },
+        "hold": {
+          "name": "hold",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "hold_met": {
+          "name": "hold_met",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {
@@ -6070,6 +6082,10 @@
         "work_dependency_not_self": {
           "name": "work_dependency_not_self",
           "value": "blocker_kind <> blocked_kind OR blocker_ref <> blocked_ref"
+        },
+        "work_dependency_hold": {
+          "name": "work_dependency_hold",
+          "value": "(hold IS NULL OR hold IN ('runner_release', 'deploy')) AND (hold_met IS NULL OR hold IS NOT NULL)"
         },
         "work_dependency_kind": {
           "name": "work_dependency_kind",

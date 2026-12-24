@@ -1391,8 +1391,15 @@
     {
       "idx": 198,
       "version": "7",
-      "when": 1798086515983,
-      "tag": "0198_opencode_session_snapshots",
+      "when": 1798085454755,
+      "tag": "0198_blocker_holds",
+      "breakpoints": true
+    },
+    {
+      "idx": 199,
+      "version": "7",
+      "when": 1798087560419,
+      "tag": "0199_opencode_session_snapshots",
       "breakpoints": true
     }
   ]

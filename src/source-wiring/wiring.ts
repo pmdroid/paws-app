@@ -15,9 +15,11 @@ import {
 import {
   authorizeWorkspaceMemberByEmail,
   createIssueIntake,
+  type IssueIntake,
   type IssueIntakeHandlers,
 } from "../issue-intake";
 import { createIssueSources, type IssueSourceSecrets } from "../issue-sources";
+import type { RunnerReleases, RunningDeploy } from "../intake";
 import {
   createLinearAuth,
   createLinearPathRouter,
@@ -31,6 +33,7 @@ import {
 import type { IssueProviderInstance, IssueSource } from "../plugins";
 import { createSessionMirror, type SessionMirrorActs } from "../session-mirror";
 import { linearWebhookSecret } from "../settings";
+import { createBlockerHolds } from "./blocker-holds";
 import { issueUpdateDeliverer } from "./issue-updates";
 import { refreshWorkFromIssue, startWorkFromIssue } from "../work-start";
 
@@ -51,6 +54,9 @@ export type SourceWiringOptions = {
   linearWebhooks: boolean;
   linearClient: Parameters<typeof createLinearAuth>[0]["client"];
   linearFetch?: typeof fetch;
+  /** The first release that has a merge, and whether the running Paws has it. */
+  releases?: RunnerReleases;
+  deployed?: RunningDeploy;
   /** Replaces single core handlers, for a test of one intake detail. */
   handlers?: Partial<IssueIntakeHandlers>;
   secrets?: IssueSourceSecrets;
@@ -120,7 +126,14 @@ export async function createSourceWiring(options: SourceWiringOptions) {
     ...issueSourcePlugins,
     ...(linearSource ? [gateLinearSource(linearSource, onLinearPluginPath)] : []),
   ];
-  const issueIntake =
+  const blockerHolds = createBlockerHolds({
+    store,
+    provider: (instance) => issueIntake?.provider(instance),
+    releases: options.releases,
+    deployed: options.deployed,
+    now,
+  });
+  const issueIntake: IssueIntake | null =
     providers.length > 0 || allIssueSources.length > 0
       ? createIssueIntake({
           db: store,
@@ -150,7 +163,7 @@ export async function createSourceWiring(options: SourceWiringOptions) {
               return startWorkFromIssue(store, request);
             },
             changed: (changed) => refreshWorkFromIssue(store, changed),
-            closed: async ({ issue, install, outcome, closedAtMs }) => {
+            closed: async ({ instance, issue, install, outcome, closedAtMs }) => {
               await options.closeIssue({
                 kind: "issue_closed",
                 issue: {
@@ -164,12 +177,11 @@ export async function createSourceWiring(options: SourceWiringOptions) {
                 outcome,
                 closedAtMs,
               });
+              const blocker = { kind: issue.provider, ref: issue.externalId };
+              const completed = outcome === "completed";
+              if (completed) await blockerHolds.blockerClosed(blocker, instance);
               await store.transaction((q) =>
-                releaseClosedIssueBlockerSteps(
-                  q,
-                  { kind: issue.provider, ref: issue.externalId },
-                  install?.workspaceId ?? null,
-                ),
+                releaseClosedIssueBlockerSteps(q, blocker, install?.workspaceId ?? null, completed),
               );
             },
             connectionChanged: ({ source, change }) =>
@@ -252,6 +264,7 @@ export async function createSourceWiring(options: SourceWiringOptions) {
   return {
     sessionMirror,
     issueIntake,
+    blockerHolds,
     intakeWebhooks,
     issueSources,
     linearPath,

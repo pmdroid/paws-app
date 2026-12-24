@@ -1,3 +1,4 @@
+export { checkBlockerHolds } from "./item-order";
 export { asksForFreshStart, intakeDelegatedIssue, cycleMessage, queueMessage } from "./intake";
 export type { EarlierBranch, IntakeResult } from "./intake";
 export { orderByBlocks } from "./order";
@@ -15,7 +16,12 @@ export {
   readyItemsSteps,
   syncItemDependencies,
 } from "./dependencies";
-export type { DependencyReadiness, DependencyReads } from "./dependencies";
+export type {
+  DependencyReadiness,
+  DependencyReads,
+  RunnerReleases,
+  RunningDeploy,
+} from "./dependencies";
 export {
   blockingIssuesSteps,
   delegationReadinessSteps,
