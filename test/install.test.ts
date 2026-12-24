@@ -528,3 +528,43 @@ test("installer prefers apt when a host has both apt-get and dnf", async () => {
     expect(existsSync(join(directory, "yum.repos.d/paws.repo"))).toBe(false);
   });
 });
+
+test("RPM smoke checks retry only Fedora updates metadata drift and still require a successful retry", () => {
+  const directory = mkdtempSync(join(tmpdir(), "rpm-mirror-"));
+  try {
+    const repo = join(directory, "fedora-updates.repo");
+    const metalink =
+      "https://mirrors.fedoraproject.org/metalink?repo=updates-released-f45&arch=x86_64";
+    const template = metalink.replace("45", "$releasever").replace("x86_64", "$basearch");
+    const original = `[updates]\nmetalink=${template}\ngpgcheck=1\n[updates-source]\nmetalink=${template}-source\n`;
+    const drift = `>>> Downloading successful, but checksum doesn't match.\nFailed to download metadata (metalink: "${metalink}") for repository "updates": Usable URL not found`;
+    const run = (error: string, second: number) => {
+      writeFileSync(repo, original);
+      return Bun.spawnSync([
+        "bash",
+        resolve(import.meta.dir, "../deploy/linux/test-rpm-command.sh"),
+        repo,
+        "bash",
+        "-c",
+        'echo attempt; if grep -q country=DE "$0"; then exit "$2"; fi; echo "$1" >&2; exit 7',
+        repo,
+        error,
+        String(second),
+      ]);
+    };
+    expect(run(drift, 0).exitCode).toBe(0);
+    expect(readFileSync(repo, "utf8")).toBe(original.replace(template, template + "&country=DE"));
+    expect(run(drift, 8).exitCode).toBe(8);
+    for (const error of [
+      drift.replace(metalink, metalink + "&country=DE"),
+      drift.replace('"updates"', '"paws"'),
+      drift + "\nInvalid signature",
+      "checksum mismatch",
+    ]) {
+      expect(run(error, 0).exitCode).toBe(7);
+      expect(readFileSync(repo, "utf8")).toBe(original);
+    }
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
