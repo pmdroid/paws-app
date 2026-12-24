@@ -1,3 +1,4 @@
+import { requireAgentId } from "./agent-id";
 import { and, eq, isNull, lt } from "drizzle-orm";
 import type { Q } from "./db";
 import { ACCOUNT_RESET_SLACK_MS, wakeUsageLimitWaitsSteps } from "./agent-account-health";
@@ -75,6 +76,7 @@ export function* saveProviderUsageSteps(
   limits: RunnerAgentLimit[],
   now: number,
 ) {
+  requireAgentId(q, account.agent);
   const previous = yield* providerUsageSteps(q, account.id, true);
   if (previous && now <= previous.observedAt) return;
   const h = q.t.agentAccountHealth;
@@ -100,6 +102,7 @@ export function* staleProviderUsageSteps(
   unavailable: string,
   now: number,
 ) {
+  requireAgentId(q, account.agent);
   const previous = yield* providerUsageSteps(q, account.id);
   const h = q.t.agentAccountHealth;
   if (!previous)

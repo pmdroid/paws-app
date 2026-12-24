@@ -1,3 +1,4 @@
+import { requireAgentId } from "./agent-id";
 import {
   and,
   desc,
@@ -188,6 +189,7 @@ type AgentModelEntry = ProbeOwner & { model: string; resultJson: string; updated
 
 export function* saveAgentModelCatalogSteps(q: Q, entry: AgentModelEntry) {
   const { agentModelCatalog: m } = q.t;
+  requireAgentId(q, entry.agent);
   const agentVersion = yield* runnerAgentCurrentVersionSteps(q, entry.runnerId, entry.agent);
   yield* q.exec(
     q.orm
@@ -217,6 +219,7 @@ export function* finishAgentModelProbeSteps(q: Q, commandId: string, at: number)
 type NewAgentModelProbe = ProbeOwner & { commandId: string; model: string; requestedAt: number };
 
 export function* insertAgentModelProbeSteps(q: Q, probe: NewAgentModelProbe) {
+  requireAgentId(q, probe.agent);
   yield* q.exec(q.orm.insert(q.t.agentModelProbe).values({ ...probe, finishedAt: null }));
 }
 

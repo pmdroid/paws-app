@@ -81,6 +81,18 @@ const screen = {
 
 export default [
   { ...screen, name: "settings-agent-accounts" },
+  {
+    ...screen,
+    name: "settings-agent-accounts-plugin",
+    widths: [1440, 390],
+    api: {
+      ...screen.api,
+      "/api/runners/agent-accounts": {
+        ...screen.api["/api/runners/agent-accounts"],
+        plugins: [{ id: "sample-agent", label: "Sample agent", installed: true }],
+      },
+    },
+  },
   { ...screen, name: "settings-agent-accounts-manage", act: manage("Aisha · Max") },
   {
     ...screen,

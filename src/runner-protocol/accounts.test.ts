@@ -131,3 +131,40 @@ test("every runner agent declares whether it can run as a named account", () => 
     expect(runnerAccountAgentUnsupported(agent)).toBeNull();
   expect(runnerAccountAgentUnsupported("other" as "claude")).toMatch(/no isolated account/);
 });
+
+test("wire round trips provider IDs but the runner rejects unsupported agents before claiming", () => {
+  for (const agent of ["sample-agent", "unknown"]) {
+    const input = { ...probe, profile: { agent, model: null } };
+    expect(RunnerCommandSchema.parse(JSON.parse(JSON.stringify(input)))).toEqual(input);
+    const { verifier, claims } = context();
+    expect(verifyRunnerCommand(signed(input), verifier)).toEqual({
+      ok: false,
+      reason: "unknown_agent",
+    });
+    expect(claims()).toBe(0);
+  }
+  for (const agent of ["", "bad id", "bad/id", "~", "a".repeat(65)])
+    expect(
+      RunnerCommandSchema.safeParse({ ...probe, profile: { agent, model: null } }).success,
+    ).toBe(false);
+});
+
+test("legacy reports round trip between old and new endpoints, including retired Grok", () => {
+  const oldAgents = ["claude", "codex", "grok", "opencode"];
+  const oldReport = {
+    protocol: 1,
+    bindings: oldAgents.map((agent) => ({ bindingId: "binding-" + agent, agent })),
+  };
+  const newReport = RunnerAccountCapabilitySchema.parse(JSON.parse(JSON.stringify(oldReport)));
+  expect(newReport).toEqual(oldReport);
+  expect(newReport.bindings.every(({ agent }) => oldAgents.includes(agent))).toBe(true);
+  const { verifier } = context();
+  for (const agent of oldAgents) {
+    const result = verifyRunnerCommand(
+      signed({ ...probe, profile: { agent, model: null } }),
+      verifier,
+    );
+    if (agent === "grok") expect(result).toEqual({ ok: false, reason: "grok_no_longer_supported" });
+    else expect(result.ok).toBe(true);
+  }
+});

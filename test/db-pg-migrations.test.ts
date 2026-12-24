@@ -111,6 +111,47 @@ async function spawnPaws(home: string) {
 }
 
 describe("Postgres drizzle-kit migrations", () => {
+  test("agent identifiers preserve legacy reports and constrain all eight storage sites", async () => {
+    await withPglite(join(tempHome(), "pglite"), async (client) => {
+      const names = [
+        ["agent_account", 2],
+        ["agent_account_health", 5],
+        ["agent_model_catalog", 1],
+        ["agent_model_probe", 1],
+        ["runner_login", 1],
+        ["runner_agent_policy", 1],
+        ["runner_execution_usage", 1],
+        ["agent_session_snapshot", 2],
+      ] as const;
+      const nullable = new Set(["runner_execution_usage", "agent_session_snapshot"]);
+      const agents = ["claude", "codex", "grok", "opencode"];
+      for (const [name, index] of names) {
+        await client.exec(
+          `CREATE TABLE ${name} (agent text ${nullable.has(name) ? "" : "NOT NULL"} CONSTRAINT ${name}_check_${index} CHECK (agent IN ('claude','codex','grok','opencode'))); INSERT INTO ${name} VALUES ('claude'),('codex'),('grok'),('opencode')`,
+        );
+      }
+      const migration = await Bun.file(
+        join(PG_MIGRATIONS_FOLDER, "0203_agent_identifiers.sql"),
+      ).text();
+      expect(migration).not.toContain("sample-agent");
+      await client.exec(migration);
+      for (const [name] of names) {
+        await client.exec(`INSERT INTO ${name} VALUES ('sample-agent')`);
+        expect((await client.query(`SELECT agent FROM ${name} ORDER BY agent`)).rows).toEqual(
+          [...agents, "sample-agent"].map((agent) => ({ agent })),
+        );
+        for (const invalid of ["", "bad id", "a".repeat(65), "../other", "NotLowercase"]) {
+          await expect(client.query(`INSERT INTO ${name} VALUES ($1)`, [invalid])).rejects.toThrow(
+            /check constraint/,
+          );
+        }
+        const insert = client.exec(`INSERT INTO ${name} VALUES (NULL)`);
+        if (nullable.has(name)) await insert;
+        else await expect(insert).rejects.toThrow(/null value/);
+      }
+    });
+  });
+
   test("sign-in IDs keep a Google plan and an account without a recorded method", async () => {
     await withPglite(join(tempHome(), "pglite"), async (client) => {
       await client.exec(
