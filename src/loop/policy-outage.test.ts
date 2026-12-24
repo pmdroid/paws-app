@@ -194,7 +194,10 @@ test("an invalid repository config holds a new start while an existing run stays
   expect(await questions(db)).toHaveLength(1);
 });
 
-test("a plugin namespace missing from the host holds the queued item without logging YAML values", async () => {
+test.each([
+  ["plugins:\n  stage:unknown:\n    token: marker", "Unknown plugin namespace"],
+  ["pipeline: [{use: unknown, with: {key: marker}}]", "unknown is not an installed verify stage"],
+])("%s holds the queued item without logging YAML values", async (yaml, reason) => {
   const { db, close } = await tempStore();
   open.push(close);
   const home = "/tmp/paws-plugin-outage-test";
@@ -208,7 +211,7 @@ test("a plugin namespace missing from the host holds the queued item without log
   });
   open.push(async () => settings.release());
   const git = createFakeGitReader({
-    ".agents/paws.yaml": "version: 1\nplugins:\n  stage:unknown:\n    token: marker\n",
+    ".agents/paws.yaml": "version: 1\n" + yaml + "\n",
   });
   const lines: string[] = [];
   const orchestrator = attachOrchestrator({
@@ -227,7 +230,7 @@ test("a plugin namespace missing from the host holds the queued item without log
   open.unshift(() => orchestrator.shutdown());
   await insertQueuedItem(db, { id: "queued", sessionKey: "ses-queued", now: Date.now() });
   await orchestrator.reconcileExecution();
-  await waitFor(() => lines.some((line) => line.includes("Unknown plugin namespace")));
+  await waitFor(() => lines.some((line) => line.includes(reason)));
   expect(await getWorkItem(db, "queued")).toMatchObject({ state: "queued", currentRunId: null });
   expect(
     JSON.stringify([lines, await getPolicyOutage(db, REPOSITORY), await questions(db)]),

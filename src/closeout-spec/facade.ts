@@ -1287,6 +1287,18 @@ async function finish(
   evidenceDir: string,
   execute = false,
 ): Promise<DecisionDocument> {
+  const pipeline = input.verifyStages?.pipeline;
+  if (pipeline?.length && policy.source === "repo" && input.gate === "beforePR") {
+    const reserved = new Set(
+      [...policy.items, ...policy.setup, ...(policy.rules ?? [])].map((item) => item.id),
+    );
+    const extra = pipeline.map(({ stageId, config }, index) => {
+      let id = "pipeline-" + (index + 1);
+      while (reserved.has(id)) id += "-";
+      return { kind: "verify" as const, gate: "beforePR" as const, id, stageId, config };
+    });
+    policy = { ...policy, items: [...policy.items, ...extra] };
+  }
   const evidence = createEvidenceStore({ root: evidenceDir });
   const snapshot = await evidence.load();
   if (snapshot.invalid !== undefined) {

@@ -615,6 +615,7 @@ export type StartOptions = {
   >;
   issueProviders?: readonly IssueProviderInstance[];
   issueSources?: readonly IssueSource[];
+  verifyStages?: OrchestratorOptions["verifyStages"];
   linearPlugin?: boolean;
   pluginGrant?: NonNullable<OrchestratorOptions["pluginHost"]>["granted"];
   server?: Bun.Server<undefined>;
@@ -2896,6 +2897,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         : Promise.resolve(null);
       const githubClient = createFetchGitHubClient();
       const attached = attachOrchestrator({
+        verifyStages: vmPlugins.experimental ? options?.verifyStages : undefined,
         pluginHost:
           vmPlugins.experimental && options?.pluginInstallations
             ? {
