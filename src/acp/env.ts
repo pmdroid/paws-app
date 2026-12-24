@@ -86,7 +86,6 @@ export function isBlockedEnv(key: string): boolean {
 /**
  * Environment for a spawned adapter.
  * `HOME` is kept so the adapter can use the developer's existing login.
- * This function does not read credential files or `~/.grok/auth.json`.
  */
 export function minimalAgentEnv(base: NodeJS.ProcessEnv = process.env): Record<string, string> {
   const env: Record<string, string> = {};
@@ -149,7 +148,6 @@ export function accountHomeEnv(
 const API_KEY_ENV: Readonly<Record<string, string>> = {
   claude: "ANTHROPIC_API_KEY",
   codex: "OPENAI_API_KEY",
-  grok: "XAI_API_KEY",
   opencode: "OPENROUTER_API_KEY",
 };
 

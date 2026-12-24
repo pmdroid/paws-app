@@ -133,11 +133,11 @@ test("codex overlay config forces hooks on and records only the stop hook trust"
   expect(config("")).toContain("[features]\nhooks = true");
 });
 
-test("Grok skips file-based stop hook installation", async () => {
+test("OpenCode skips file-based stop hook installation", async () => {
   const root = temp();
   expect(
     await installCloseoutStopHook({
-      agent: "grok",
+      agent: "opencode",
       runDirectory: join(root, "run"),
       socketPath: join(root, "run", "ask-team.sock"),
       sourceEnv: {},

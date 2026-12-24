@@ -131,9 +131,9 @@ export function* agentAccountOverviewSteps(
     enabled: row.enabled === 1,
     signingIn: signingIn.has(row.id),
     ...(row.googleTermsAcceptedAt === null ? {} : { googleTermsAccepted: true as const }),
-    ...(row.signInMethod
+    ...(row.signInMethod === "google-ai-plan"
       ? {
-          signInMethod: row.signInMethod,
+          signInMethod: "google-ai-plan" as const,
           allowance: allowances.get(row.id) ?? { reached: false, resetsAt: null, recheckAt: null },
         }
       : {}),

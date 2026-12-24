@@ -1,11 +1,13 @@
 import {
   activeWorkspaceMemberByEmailSteps,
+  addSessionMirrorProviderSteps,
   claimNextSessionMirrorEventSteps,
   claimNextSessionMirrorInboundSteps,
   commitSessionMirrorInboundSteps,
   issueStartInstanceSteps,
   mirroredSessionItemSteps,
   onSessionMirrorEvent,
+  pawsWorkInWorkspaceSteps,
   questionAnswererNameSteps,
   retrySessionMirrorEventSteps,
   retrySessionMirrorInboundSteps,
@@ -62,9 +64,15 @@ export type SessionMirrorActs = {
   stop(input: Act): Promise<SessionMirrorActOutcome>;
 };
 
+/** What a connected install adds to its mirror: who may act, and the workspace it serves. */
+export type SessionMirrorInstallHooks = {
+  authorize?: (actor: ResolvedIssueActor) => Promise<SessionMirrorPerson | null>;
+  workspaceId?: string;
+};
+
 export type SessionMirrorOptions = {
   db: Db;
-  /** The installed issue providers. Only those with a `sessionMirror` take part. */
+  /** The providers installed at startup. Only those with a `sessionMirror` take part. */
   providers: readonly IssueProviderInstance[];
   acts: SessionMirrorActs;
   /**
@@ -231,9 +239,17 @@ export function createSessionMirror(options: SessionMirrorOptions) {
   const works = options.works ?? true;
   const timeoutMs = options.deliveryTimeoutMs ?? DEFAULT_DELIVERY_TIMEOUT_MS;
   const instances = new Map<string, IssueProviderInstance>();
-  for (const entry of options.providers)
-    if (entry.sessionMirror !== undefined) instances.set(entry.instance, entry);
-  const providerNames = [...new Set([...instances.values()].map((entry) => entry.definition.name))];
+  const hooks = new Map<string, SessionMirrorInstallHooks>();
+  // Every plugin and instance this process mirrored, so what a removed one left is settled.
+  const knownProviders = new Set<string>();
+  const knownInstances = new Set<string>();
+  function add(entry: IssueProviderInstance, installHooks: SessionMirrorInstallHooks = {}) {
+    instances.set(entry.instance, entry);
+    hooks.set(entry.instance, installHooks);
+    knownProviders.add(entry.definition.name);
+    knownInstances.add(entry.instance);
+  }
+  for (const entry of options.providers) if (entry.sessionMirror !== undefined) add(entry);
   const authorize =
     options.authorize ??
     (async (actor: ResolvedIssueActor) => {
@@ -243,16 +259,25 @@ export function createSessionMirror(options: SessionMirrorOptions) {
       return member === null ? null : { workspaceId: member.workspaceId, userId: member.userId };
     });
   let stopped = false;
+  let started = false;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let unsubscribe: (() => void) | null = null;
 
+  /** An install mirrors only the work of its own workspace. */
+  async function serves(entry: IssueProviderInstance, itemId: string): Promise<boolean> {
+    const workspaceId = hooks.get(entry.instance)?.workspaceId;
+    if (workspaceId === undefined) return true;
+    return db.run((q) => pawsWorkInWorkspaceSteps(q, itemId, workspaceId));
+  }
+
   /** The installed instance behind a work item's source. */
   async function instanceFor(
-    record: Pick<SessionMirrorEventRecord, "provider" | "issueExternalId">,
+    record: Pick<SessionMirrorEventRecord, "provider" | "issueExternalId" | "itemId">,
   ): Promise<IssueProviderInstance | null> {
-    const candidates = [...instances.values()].filter(
-      (entry) => entry.definition.name === record.provider,
-    );
+    const candidates: IssueProviderInstance[] = [];
+    for (const entry of instances.values())
+      if (entry.definition.name === record.provider && (await serves(entry, record.itemId)))
+        candidates.push(entry);
     if (candidates.length <= 1) return candidates[0] ?? null;
     // Two installations of one plugin: the one that asked for the work mirrors it.
     const instance = await db.run((q) =>
@@ -328,7 +353,7 @@ export function createSessionMirror(options: SessionMirrorOptions) {
             owner,
             now: now(),
             leaseMs: CLAIM_LEASE_MS,
-            providers: providerNames,
+            providers: [...knownProviders],
           }),
         );
         if (record === null || stopped) return;
@@ -348,14 +373,14 @@ export function createSessionMirror(options: SessionMirrorOptions) {
         provider: entry.definition.name,
       }),
     );
-    if (itemId === null)
+    if (itemId === null || !(await serves(entry, itemId)))
       return { outcome: "refused", reason: "the session isn't one of this source's" };
     const body = record.body ?? "";
     if (body.length > MAX_MIRROR_BODY)
       return { outcome: "refused", reason: "the text is too long" };
     const actor = await entry.provider.resolveActor({ id: record.actorId });
     if (actor === null) return { outcome: "refused", reason: "the source doesn't know the actor" };
-    const person = await authorize(actor);
+    const person = await (hooks.get(entry.instance)?.authorize ?? authorize)(actor);
     if (person === null)
       return { outcome: "refused", reason: "the actor isn't an invited workspace member" };
     const act = { itemId, person, at: record.occurredAtMs };
@@ -419,7 +444,12 @@ export function createSessionMirror(options: SessionMirrorOptions) {
     async () => {
       for (;;) {
         const record = await db.transaction((q) =>
-          claimNextSessionMirrorInboundSteps(q, { owner, now: now(), leaseMs: CLAIM_LEASE_MS }),
+          claimNextSessionMirrorInboundSteps(q, {
+            owner,
+            now: now(),
+            leaseMs: CLAIM_LEASE_MS,
+            instances: [...knownInstances],
+          }),
         );
         if (record === null || stopped) return;
         await handleOne(record);
@@ -478,12 +508,48 @@ export function createSessionMirror(options: SessionMirrorOptions) {
 
   /** List this process's mirroring plugins, so session events are stored for their work. */
   const sync = () =>
-    db.transaction((q) => syncSessionMirrorProvidersSteps(q, providerNames, now()));
+    db.transaction((q) =>
+      syncSessionMirrorProvidersSteps(
+        q,
+        [...instances.values()].map((entry) => entry.definition.name),
+        now(),
+      ),
+    );
+
+  const wakeOutbound = () => {
+    outbound.wake().catch((error: unknown) => journalCaught(error, "sessionMirror.deliver", null));
+  };
+
+  /** Deliver and apply from now on. A process with no mirror starts this with its first one. */
+  function run() {
+    if (!started || stopped || !works || instances.size === 0) return;
+    if (unsubscribe === null) {
+      unsubscribe = onSessionMirrorEvent(wakeOutbound);
+      schedule(options.pollMs ?? DEFAULT_POLL_MS);
+    }
+    wakeOutbound();
+    inbound.wake().catch((error: unknown) => journalCaught(error, "sessionMirror.apply", null));
+  }
 
   return {
     /** The instance names that mirror sessions. */
     instances: () => [...instances.keys()],
     sync,
+    /**
+     * Mirror sessions through an instance from now on, as when a workspace connects a source.
+     * An instance already registered is replaced.
+     */
+    async register(entry: IssueProviderInstance, installHooks: SessionMirrorInstallHooks = {}) {
+      if (entry.sessionMirror === undefined) return;
+      add(entry, installHooks);
+      await db.transaction((q) => addSessionMirrorProviderSteps(q, entry.definition.name, now()));
+      run();
+    },
+    /** Send an instance nothing more. A call already under way ends by itself. */
+    unregister(instance: string) {
+      instances.delete(instance);
+      hooks.delete(instance);
+    },
     receive,
     /** Deliver every session event that is due. */
     deliver: () => outbound.wake(),
@@ -492,20 +558,12 @@ export function createSessionMirror(options: SessionMirrorOptions) {
     async start() {
       stopped = false;
       await sync();
-      if (!works || instances.size === 0) return;
-      unsubscribe = onSessionMirrorEvent(() => {
-        outbound
-          .wake()
-          .catch((error: unknown) => journalCaught(error, "sessionMirror.deliver", null));
-      });
-      schedule(options.pollMs ?? DEFAULT_POLL_MS);
-      outbound
-        .wake()
-        .catch((error: unknown) => journalCaught(error, "sessionMirror.deliver", null));
-      inbound.wake().catch((error: unknown) => journalCaught(error, "sessionMirror.apply", null));
+      started = true;
+      run();
     },
     async stop() {
       stopped = true;
+      started = false;
       unsubscribe?.();
       unsubscribe = null;
       if (timer) clearTimeout(timer);

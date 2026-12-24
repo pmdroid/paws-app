@@ -1,3 +1,7 @@
+import { runnerAgentSignInRefusal, runnerAgentSignIns, accountProvider } from "../src/agent-auth";
+// The retired integration still has a wire format for older runners.
+const modes = (agent: string) =>
+  agent === "grok" ? (["central", "api_key"] as const) : runnerAgentSignIns(accountProvider(agent));
 import { SUPPORTED_AGENTS } from "../src/core";
 import { afterEach, expect, test } from "bun:test";
 import { generateKeyPairSync, randomBytes } from "node:crypto";
@@ -26,13 +30,11 @@ import {
   agentCredentialContext,
   openForRunner,
   RUNNER_AGENT_CREDENTIAL_FILES,
-  RUNNER_AGENT_SIGN_INS,
   RUNNER_CODING_AGENTS,
   RUNNER_MEMORY_ACCOUNT_PROTOCOL,
   RunnerAgentCredentialFilesSchema,
   RunnerCommandSchema,
   runnerAccountAgentUnsupported,
-  runnerAgentSignInRefusal,
   runnerCommandAccount,
   signRunnerCommand,
   verifyRunnerCommand,
@@ -172,13 +174,13 @@ test("the matrix names every agent, sign-in and command type that carries an acc
   expect(Object.keys(SIGN_INS).sort()).toEqual([...RUNNER_CODING_AGENTS].sort());
   for (const agent of RUNNER_CODING_AGENTS) {
     expect(runnerAccountAgentUnsupported(agent)).toBeNull();
-    expect(Object.keys(SIGN_INS[agent]).sort()).toEqual([...RUNNER_AGENT_SIGN_INS[agent]].sort());
-    for (const mode of RUNNER_AGENT_SIGN_INS[agent])
+    expect(Object.keys(SIGN_INS[agent]).sort()).toEqual([...modes(agent)].sort());
+    for (const mode of modes(agent))
       for (const file of SIGN_INS[agent][mode]!)
         expect(RUNNER_AGENT_CREDENTIAL_FILES[agent]).toContain(file.path);
   }
   expect(Object.keys(LAUNCH_PATHS).sort()).toEqual(launchPaths.toSorted());
-  expect(runnerAgentSignInRefusal("claude", "central")).toBe(
+  expect(runnerAgentSignInRefusal(accountProvider("claude"), "central")).toBe(
     "Claude accounts can't sign in with a browser sign-in. Use a setup token or an API key.",
   );
 });
@@ -236,7 +238,7 @@ describePglite((connect) => {
       bindingId: string;
     }[] = [];
     for (const agent of SUPPORTED_AGENTS)
-      for (const mode of RUNNER_AGENT_SIGN_INS[agent]) {
+      for (const mode of modes(agent)) {
         const { id } = await db.transaction((q) =>
           createAgentAccountSteps(q, {
             ownerUserId: "owner",

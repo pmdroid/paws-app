@@ -19,7 +19,6 @@ import type { AgentProfile } from "../config";
 const SESSION_DIRECTORIES: Partial<Record<AgentProfile["agent"], string>> = {
   claude: ".claude/projects",
   codex: ".codex/sessions",
-  grok: ".grok/sessions",
 };
 
 const OPENCODE_CREDENTIAL = ".paws/opencode-credential.json";

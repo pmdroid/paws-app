@@ -31,11 +31,16 @@ import {
 import {
   ClaudeOAuthTokenSchema,
   claudeTokenHealth,
-  runnerAgentSignInRefusal,
   type RunnerAgentSignIn,
   type RunnerCodingAgent,
 } from "../runner-protocol";
-import { API_KEY_PROVIDER, GOOGLE_AI_PLAN_NOTICE, GoogleSignInError } from "../agent-auth";
+import { agentSignIn, type AgentProvider } from "../plugins";
+import {
+  accountProvider,
+  runnerAgentSignInRefusal,
+  GOOGLE_AI_PLAN_NOTICE,
+  GoogleSignInError,
+} from "../agent-auth";
 import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
 
 const CENTRAL =
@@ -56,7 +61,6 @@ const PastedKey = z.strictObject({
     .trim()
     .regex(/^\S{1,512}$/),
 });
-const TOKEN_DAYS = 365;
 
 const STATUS: Record<string, number> = {
   "not-your-account": 403,
@@ -83,11 +87,14 @@ export function createAccountManagement(
       googleFinish?(workspaceId: string, id: string, address: string): Promise<boolean>;
       googleSignOut?(workspaceId: string, id: string, remove?: boolean): Promise<unknown>;
     };
+    provider?: (agent: string) => AgentProvider;
     checkClaudeToken?: (token: string) => Promise<boolean>;
     checkApiKey?: (agent: RunnerCodingAgent, key: string) => Promise<boolean>;
   } = {},
 ) {
   const now = options.now ?? Date.now;
+  const resolve =
+    options.provider ?? ((id: string) => accountProvider(id, now, options.checkClaudeToken));
   return async function browser(
     request: Request,
     principal: WorkspacePrincipal,
@@ -122,7 +129,7 @@ export function createAccountManagement(
       if (accountId) await requireOwner(accountId);
       const refusal = async (signIn: RunnerAgentSignIn) => {
         const account = await store.run((q) => getAgentAccountSteps(q, workspaceId, accountId!));
-        const refused = runnerAgentSignInRefusal(account.agent as RunnerCodingAgent, signIn);
+        const refused = runnerAgentSignInRefusal(resolve(account.agent), signIn);
         return refused ? json({ error: refused }, 400) : null;
       };
       if (!order && !accountId && method === "GET") {
@@ -294,56 +301,43 @@ export function createAccountManagement(
       }
       if (action === "sign-in" && method === "POST") {
         const account = await store.run((q) => getAgentAccountSteps(q, workspaceId, accountId!));
-        if (account.agent === "claude")
-          return json(
-            {
-              error:
-                "Claude signs in with a pasted setup token. Run claude setup-token and paste it.",
-            },
-            400,
-          );
-        if (account.agent === "codex")
-          return json(
-            {
-              error: `Codex signs in in the browser. Choose Sign in in Settings › Agent accounts and enter the code shown there.`,
-            },
-            400,
-          );
-        if (account.agent === "opencode")
-          return json(
-            {
-              error:
-                "OpenCode signs in in the browser. Choose Sign in in Settings › Agent accounts and enter the code shown there.",
-            },
-            400,
-          );
+        const provider = resolve(account.agent);
+        const { label } = provider;
+        const signIn = agentSignIn(provider, "subscription");
+        return json(
+          {
+            error:
+              signIn.kind === "token"
+                ? `${label} signs in with a pasted setup token. ${signIn.help}`
+                : `${label} signs in in the browser. Choose Sign in in Settings › Agent accounts and enter the code shown there.`,
+          },
+          400,
+        );
       }
       if (action === "token" && method === "PUT") {
         const { secretsDir } = options;
-        if (!secretsDir || !options.checkClaudeToken)
+        if (!secretsDir || (!options.provider && !options.checkClaudeToken))
           return json({ error: "Token sign-in is unavailable." }, 503);
         const refused = await refusal("oauth_token");
         if (refused) return refused;
         const createdAt = now();
-        const value = ClaudeOAuthTokenSchema.parse({
-          kind: "oauth_token",
-          token: PastedToken.parse(await request.json()).token,
-          createdAt,
-          expiresAt: createdAt + TOKEN_DAYS * 86_400_000,
+        const account = await store.run((q) => getAgentAccountSteps(q, workspaceId, accountId!));
+        const provider = resolve(account.agent);
+        const signIn = agentSignIn(provider, "subscription");
+        if (signIn.kind !== "token") return json({ error: "Token sign-in is unavailable." }, 503);
+        const { token } = PastedToken.parse(await request.json());
+        const accepted = await signIn.check(token).catch((error: unknown) => {
+          journalCaught(error, "account-management.token", null);
+          return undefined;
         });
-        const accepted = await options.checkClaudeToken(value.token).catch((error: unknown) => {
-          journalCaught(error, "account-management.checkClaudeToken", null);
-          return null;
-        });
-        if (accepted === null)
-          return json({ error: "Claude could not be reached to check the token. Try again." }, 503);
-        if (!accepted) return json({ error: "This token was not accepted by Claude." }, 400);
-        const blob = JSON.stringify([
-          {
-            path: ".claude/paws-oauth.json",
-            data: Buffer.from(JSON.stringify(value)).toString("base64"),
-          },
-        ]);
+        if (accepted === undefined)
+          return json(
+            { error: `${provider.label} could not be reached to check the token. Try again.` },
+            503,
+          );
+        if (!accepted)
+          return json({ error: `This token was not accepted by ${provider.label}.` }, 400);
+        const blob = JSON.stringify(accepted.files);
         await store.transaction(function* (q) {
           const previous = yield* agentCredentialCiphertextSteps(q, accountId!);
           const written = yield* writeAgentCredentialSteps(q, secretsDir, {
@@ -353,6 +347,7 @@ export function createAccountManagement(
             blob,
             now: createdAt,
             replaced: true,
+            signInMethod: signIn.id,
             auth: "subscription",
           });
           if (written !== "written") throw new Error("Agent credential write conflicted");
@@ -362,16 +357,21 @@ export function createAccountManagement(
       }
       if (action === "api-key" && method === "PUT") {
         const { secretsDir, checkApiKey } = options;
-        if (!secretsDir || !checkApiKey)
+        if (!secretsDir || (!options.provider && !checkApiKey))
           return json({ error: "API key sign-in is unavailable." }, 503);
         const refused = await refusal("api_key");
         if (refused) return refused;
         const account = await store.run((q) => getAgentAccountSteps(q, workspaceId, accountId!));
         const codingAgent = account.agent as RunnerCodingAgent;
         if (codingAgent === "grok") return json({ error: "Grok is no longer supported" }, 400);
-        const provider = API_KEY_PROVIDER[codingAgent];
+        const signIn = agentSignIn(resolve(codingAgent), "api_key");
+        if (signIn.kind !== "api-key")
+          return json({ error: "API key sign-in is unavailable." }, 503);
+        const provider = signIn.vendor;
         const { key } = PastedKey.parse(await request.json());
-        const accepted = await checkApiKey(codingAgent, key).catch((error: unknown) => {
+        const accepted = await (
+          checkApiKey ? checkApiKey(codingAgent, key) : signIn.check(key)
+        ).catch((error: unknown) => {
           journalCaught(error, "account-management.checkApiKey", null);
           return null;
         });
@@ -399,6 +399,7 @@ export function createAccountManagement(
             blob,
             now: createdAt,
             replaced: true,
+            signInMethod: signIn.id,
             auth: "api_key",
           });
           if (written !== "written") throw new Error("Agent credential write conflicted");

@@ -16,8 +16,6 @@ import type { FakeResult, FakeScript, FakeStep } from "./script";
 
 /**
  * Stdio ACP agent used by tests. It speaks JSON-RPC newline messages.
- * `authenticate` is answered when a Grok script asks for it; Claude scripts
- * leave that method unused.
  */
 
 const resultPath = process.argv[2];
@@ -220,7 +218,6 @@ async function handle(message: {
           mcpCapabilities: { http: false, sse: false },
           promptCapabilities: script.promptCapabilities,
           loadSession: script.loadSession === true,
-          ...(script.grokStopHook ? { _meta: { "x.ai/hooks": { blockingEvents: ["stop"] } } } : {}),
         },
         authMethods: script.authMethods ?? [],
       },
@@ -469,16 +466,9 @@ async function runSteps(steps: FakeStep[], prompt: number | string | null): Prom
       continue;
     }
     if (step.type === "closeout_stop") {
-      const stop = (
-        state.sessionMeta as { "x.ai/hooks"?: { Stop: { hookCallbackIds: string[] }[] } }
-      )?.["x.ai/hooks"]?.Stop[0];
-      const decision = step.scriptPath
-        ? JSON.parse(await Bun.$`${process.execPath} ${step.scriptPath}`.quiet().text())
-        : await request("_x.ai/hooks/run", {
-            hookEventName: "stop",
-            hookCallbackId: stop?.hookCallbackIds[0],
-            sessionId,
-          });
+      const decision = JSON.parse(
+        await Bun.$`${process.execPath} ${step.scriptPath}`.quiet().text(),
+      );
       state.stopDecisions = [...(state.stopDecisions ?? []), decision];
       persist();
       continue;

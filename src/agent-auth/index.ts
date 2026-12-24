@@ -89,6 +89,7 @@ export function createAgentAuth(options: {
     state: State,
     tokens?: AgentCredential,
     deviceSession = false,
+    signInMethod?: string,
   ) {
     delete state.lock;
     delete state.lockUntil;
@@ -113,6 +114,7 @@ export function createAgentAuth(options: {
           blob: JSON.stringify(tokens.files),
           now: now(),
           replaced: deviceSession,
+          signInMethod,
           auth: "subscription",
         });
         if (result !== "written") throw new Error("Agent credential write conflicted");
@@ -121,7 +123,10 @@ export function createAgentAuth(options: {
       return state.state;
     });
   }
-  async function refresh(row: { id: string; agent: string; value: string }, force: boolean) {
+  async function refresh(
+    row: { id: string; agent: string; value: string; signInMethod: string | null },
+    force: boolean,
+  ) {
     const state = JSON.parse(row.value) as State;
     if (
       state.state !== "signed-in" ||
@@ -141,12 +146,15 @@ export function createAgentAuth(options: {
       if (credential.blob.includes(GOOGLE_AI_PLAN_FILE)) {
         const refreshed = await google.refresh({ ...google.storedTokens(files), expiresAt });
         tokens = { files: google.credentialFiles(refreshed), expiresAt: refreshed.expiresAt };
-      } else tokens = await deviceProvider(row.agent).refresh({ files, expiresAt });
+      } else
+        tokens = await deviceProvider(row.agent, row.signInMethod).refresh({ files, expiresAt });
       return await save(
         row.id,
         locked,
         { ...state, expiresAt: tokens.expiresAt, failures: 0, retryAt: 0, health: "ok" },
         tokens,
+        false,
+        row.signInMethod ?? undefined,
       );
     } catch {
       const failures = state.failures + 1;
@@ -293,6 +301,7 @@ export function createAgentAuth(options: {
           next,
           result.state === "signed-in" ? result.credential : undefined,
           true,
+          provider.id,
         );
         if (saved && saved !== "pending") await forget(id);
         return { state: saved || "pending" };
@@ -319,22 +328,11 @@ export function createAgentAuth(options: {
 }
 export { createAccountUsage } from "./account-usage";
 export { createUsageReader } from "./usage";
-export { API_KEY_PROVIDER, checkApiKey, fakeApiKeyProvider } from "./api-key";
-
-export async function checkClaudeToken(
-  token: string,
-  request: (url: string, init?: RequestInit) => Promise<Response> = fetch,
-) {
-  const response = await request("https://api.anthropic.com/v1/models", {
-    headers: {
-      Authorization: `Bearer ${token}`,
-      "anthropic-beta": "oauth-2025-04-20",
-      "anthropic-version": "2023-06-01",
-    },
-    redirect: "error",
-    signal: AbortSignal.timeout(15_000),
-  });
-  if (response.status === 401) return false;
-  if (response.ok) return true;
-  throw new Error(`Claude token check failed with status ${response.status}`);
-}
+export {
+  checkApiKey,
+  fakeApiKeyProvider,
+  accountProvider,
+  runnerAgentSignInRefusal,
+  runnerAgentSignIns,
+} from "./api-key";
+export { checkClaudeToken } from "../plugins";

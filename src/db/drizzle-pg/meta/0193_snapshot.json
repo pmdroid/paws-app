@@ -1,5 +1,5 @@
 {
-  "id": "c729a519-f41e-4d12-abb7-5981960710a9",
+  "id": "6d4844bb-5d53-4929-9b57-7efc516608b6",
   "prevId": "69fa28e0-1cb5-47d1-abaf-53f115148668",
   "version": "7",
   "dialect": "postgresql",
@@ -6322,18 +6322,6 @@
         },
         "project_name": {
           "name": "project_name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "team_id": {
-          "name": "team_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "team_name": {
-          "name": "team_name",
           "type": "text",
           "primaryKey": false,
           "notNull": false
@@ -15890,7 +15878,7 @@
         },
         "agent_account_sign_in_method_check": {
           "name": "agent_account_sign_in_method_check",
-          "value": "\"agent_account\".\"sign_in_method\" IN ('google-ai-plan')"
+          "value": "\"agent_account\".\"sign_in_method\" ~ '^[a-z][a-z0-9-]{0,63}$'"
         }
       },
       "isRLSEnabled": false

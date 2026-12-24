@@ -204,6 +204,7 @@ export function createAgentProviderRegistry(options: {
 }
 
 export { createCodexProvider, createOpencodeProvider };
+export { createClaudeProvider, checkClaudeToken } from "./builtins/claude";
 
 export function builtinDeviceProviders(): AgentProvider[] {
   return [createCodexProvider(), createOpencodeProvider()];

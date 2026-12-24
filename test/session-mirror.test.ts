@@ -717,6 +717,27 @@ describe("what a mirror sends back", () => {
     expect(web.followUps).toEqual([]);
   });
 
+  test("a worker leaves an event for an instance it doesn't know yet", async () => {
+    const web = await paws({ works: false });
+    await web.mirror.sync();
+    const item = await sourcedItem("sourced-20");
+    const said = provider.recordSessionEvent({
+      sessionId: item.sessionId,
+      actorId: "outside-pat",
+      kind: "message",
+      body: "Use the blue palette.",
+    });
+    await web.mirror.receive("fake", [said]);
+    const other = createFakeIssueProvider({ instance: "other", now });
+    const { sessionMirror: worker } = await wireSources(db, {
+      issueProviders: [mirroring(other)],
+      now,
+    });
+    stops.push(worker);
+    await worker.apply();
+    expect((await inbound(said.eventId))?.outcome).toBeNull();
+  });
+
   test("an act that keeps failing is retried a bounded number of times and never applied twice", async () => {
     let calls = 0;
     const refusing: SessionMirrorActs = {

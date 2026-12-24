@@ -86,7 +86,7 @@ jobs:
         shard: [1, 2, 3, 4, 5, 6]
     services: &postgres-service
       postgres:
-        image: public.ecr.aws/docker/library/postgres:17
+        image: mirror.gcr.io/library/postgres:17
         env:
           POSTGRES_PASSWORD: postgres
         ports:
