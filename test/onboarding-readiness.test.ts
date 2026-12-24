@@ -238,17 +238,17 @@ test("the page lists Linear, membership, runner, coding agents, then the optiona
   const ready = onboardingSteps({
     ...base,
     readiness: {
-      runner: { state: "ready", id: "R", name: "mia-paws" },
+      runner: { state: "issue-vm" },
       agents: { claude: "connected", codex: "expired" },
       memberVm: true,
     },
     github: { login: "mia-chen" },
   });
   expect(ready.slice(2).map((step) => [step.label, step.detail])).toEqual([
-    ["Ready", "mia-paws will run this task."],
+    ["Ready", "Paws runs this task in an issue VM from your allowance."],
     [
       "Sign-in expired",
-      "Ask a workspace admin to add or reconnect Codex in Settings › Agent accounts for mia-paws. The Codex account sign-in expired.",
+      "Ask a workspace admin to add or reconnect Codex in Settings › Agent accounts for issue VMs. The Codex account sign-in expired.",
     ],
     ["Linked", "Commits will credit @mia-chen."],
   ]);
@@ -258,7 +258,8 @@ test("with no usable runner and no allowance the step asks an admin and has no C
   const [needed] = onboardingSteps(base).slice(2);
   expect(needed).toMatchObject({
     state: "needed",
-    detail: "An admin sets up where work runs. Ask a workspace admin to enable issue VMs.",
+    detail:
+      "You have no issue VM allowance. A workspace admin must give you one before Paws can run your tasks.",
   });
   const [issueVm] = onboardingSteps({
     ...base,
@@ -279,14 +280,14 @@ test("a fully set up member sees no remaining steps and the page stops reloading
   const page = onboardingPage({
     ...base,
     readiness: {
-      runner: { state: "ready", id: "R", name: "mia-paws" },
+      runner: { state: "issue-vm" },
       agents: { claude: "connected", codex: "connected" },
       memberVm: true,
     },
   });
   const html = await page.text();
   expect(html).toContain("Welcome, Mia");
-  expect(html).toContain("You're set up. Paws runs <strong>TEST-1</strong> on mia-paws.");
+  expect(html).toContain("You're set up. Paws runs <strong>TEST-1</strong> in an issue VM.");
   expect(html).not.toContain("http-equiv");
   expect(html).toContain('<main data-poll="">');
 });

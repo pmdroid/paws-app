@@ -1141,10 +1141,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     );
   };
   const commentFilter = pullCommentFilter(runtime, paths.home, resolveApp, readRepositoryConfig);
-  const readRepositoryVm = async (name: string) => {
-    const { vm, error } = await readRepositoryConfig(name);
-    return { ...vm, ...(error === undefined ? {} : { error }) };
-  };
   const issueVmRepositoryFile = createRepositoryVmReader(githubGitReader, (error) =>
     journalCaught(error, "index.issueVmRepositoryFile", null),
   );
@@ -1824,7 +1820,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     checkSignIn: false,
     root,
     repositoryAccess,
-    readRepositoryVm,
     transcripts: transcriptObjects && {
       objects: transcriptObjects,
       key: loadRunnerTranscriptKey(join(paths.secretsDir, RUNNER_TRANSCRIPT_KEY_FILE)),
@@ -2700,7 +2695,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         home: paths.home,
         repos: repositories.map((value) => `${value.owner}/${value.repo}`),
         readRepositoryConfig,
-        readRepositoryVm,
         riskGate: riskGateOn(runtime.publicUrl)
           ? { on: true }
           : { on: false, reason: RISK_GATE_NEEDS_PUBLIC_URL },

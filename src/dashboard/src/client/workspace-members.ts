@@ -258,7 +258,7 @@ export function createMembersSettings() {
     else
       void change(
         { userId: member.id, revoked: false },
-        `${member.name} can sign in again. Their runners stay revoked until they pair them again.`,
+        `${member.name} can sign in again. Their removed runners stay removed.`,
       );
   }
 

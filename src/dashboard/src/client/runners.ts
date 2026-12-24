@@ -51,8 +51,6 @@ export type Runner = {
   helpersUndelivered?: boolean;
   unhealthy?: string | null;
   slots?: { used: number; total: number };
-  priority?: number;
-  concurrency?: { desired: number | null; applied: number; ceiling: number | null } | null;
   running?: RunningSession[];
   skills?: RunnerSkill[];
   runtimes?: RunnerRuntime[];
@@ -103,12 +101,6 @@ export type RunningSession = {
   phase: "working" | "closeout" | "fixing" | "merging";
   startedAt: number;
   movable?: boolean;
-};
-type TestCapacity = { cpus: number; memoryGb: number };
-export type HostPolicy = {
-  ownerUserId: string;
-  fixSlots?: number;
-  testLane?: TestCapacity & { capacity: TestCapacity & { override: TestCapacity | null } };
 };
 type Session = { userId: string; role: string };
 const KVM =
@@ -728,11 +720,7 @@ function runnerNotes(runner: Runner, view: RunnerListView): RowTag[] {
   ];
 }
 
-function personalRunner(runner: Runner, vm: MemberVm | undefined) {
-  return !vm && runner.status !== "revoked" && runner.isolation !== "issue_vm";
-}
-
-function runnerLine(runner: Runner, view: RunnerListView, host = false): RunnerLine {
+function runnerLine(runner: Runner, view: RunnerListView): RunnerLine {
   const slots = runner.status === "revoked" ? undefined : runner.slots;
   return {
     id: runner.id,
@@ -746,14 +734,8 @@ function runnerLine(runner: Runner, view: RunnerListView, host = false): RunnerL
       [runner.os?.id, runner.os?.version].filter(Boolean).join(" "),
       runner.ownerName ?? "",
       runnerAgentNames(runner),
-      runner.priority ? `Priority ${runner.priority}` : "",
     ].filter(Boolean),
-    notes: [
-      ...runnerNotes(runner, view),
-      ...(!host && personalRunner(runner, view.memberVms?.get(runner.id))
-        ? [["warn", "Personal runners are going away"] as RowTag]
-        : []),
-    ],
+    notes: runnerNotes(runner, view),
     capacity: slots ? { ...slots, label: runnerSlotsLabel(runner.running ?? [], slots) } : null,
     current: (runner.running ?? []).map((session) => session.identifier),
   };
@@ -775,7 +757,7 @@ function hostedIssues(host: VmHost, vms?: readonly IssueVmRow[] | null) {
 }
 
 function hostLine(host: VmHost, runner: Runner | undefined, view: RunnerListView): RunnerLine {
-  const line = runner && runnerLine(runner, view, true);
+  const line = runner && runnerLine(runner, view);
   const [glyph, state] = hostState(host);
   const owner = runner?.ownerName;
   const os = [runner?.os?.id, runner?.os?.version].filter(Boolean).join(" ");
@@ -907,16 +889,31 @@ function groupMarkup(
 }
 
 export function yourRunnersMarkup(runners: readonly Runner[], view: RunnerListView): string {
+  if (!runners.length) return "";
   return groupMarkup(
     "yours",
     "Your runners",
     runners.map((runner) => runnerRowMarkup(runner, view)),
-    {
-      prices: Boolean(view.prices),
-      empty:
-        '<p class="runner-line-note" data-runners-empty>Ask a workspace admin to set up where work runs.</p>',
-    },
+    { prices: Boolean(view.prices) },
   );
+}
+
+export function personalRunnersMarkup(
+  runners: readonly Runner[],
+  view: { now: number; manages: boolean; busy: boolean },
+): string {
+  if (!runners.length) return "";
+  const rows = runners
+    .map((runner) => {
+      const seen = runner.metrics?.reportedAt;
+      const contact = seen === undefined ? "Never" : updatedLabel(seen, view.now);
+      const remove = view.manages
+        ? `<div class="row runner-actions">${removeMarkup(runner.id, "Disconnect this runner from Paws. Nothing changes on the machine.", view.busy)}</div>`
+        : "";
+      return `<li class="ds-row runner-vm" data-personal-runner="${esc(runner.id)}">${glyphMarkup("paused")}<div class="runner-row-name"><b>${esc(runner.name)}</b><span class="runner-facts">Last contact: ${esc(contact)}</span></div>${remove}</li>`;
+    })
+    .join("");
+  return `<section aria-labelledby="personal-heading" data-runners-section="personal"><h2 class="ds-group" id="personal-heading">Personal runners<span class="ds-count">${runners.length}</span></h2><p class="runner-line-note">Personal runners take no new work. ${view.manages ? "Remove them here" : "Ask a workspace admin to remove them"}, then uninstall the package on the machine with <code>sudo apt-get remove paws-runner</code>.</p><ul role="list" aria-labelledby="personal-heading">${rows}</ul></section>`;
 }
 
 export function vmHostsMarkup(
@@ -939,7 +936,7 @@ export function vmHostsMarkup(
       aside:
         view.allowance === null
           ? ""
-          : `<span class="runner-aside" data-vm-allowance>You can run ${view.allowance} ${view.allowance === 1 ? "issue" : "issues"} at once in issue VMs</span>`,
+          : `<span class="runner-aside" data-vm-allowance>${view.allowance === 0 ? "You have no issue VM allowance. A workspace admin must give you one." : `You can run ${view.allowance} ${view.allowance === 1 ? "issue" : "issues"} at once in issue VMs`}</span>`,
       empty: '<p class="runner-line-note">No machine hosts issue VMs yet.</p>',
     },
   );
@@ -1247,7 +1244,12 @@ export function runnerActionsMarkup(
     runner.status !== "draining"
       ? `<button class="btn" data-runner-status="draining" data-runner="${id}" data-focus="status:${id}:draining"${disabled}>Drain</button>`
       : "";
-  return `${drain}${copy}<details data-details="revoke:${id}"><summary data-focus="revoke:${id}">Remove</summary><p>Disconnect this runner and stop accepting its work.</p><button class="btn destructive" data-runner-status="revoked" data-runner="${id}" data-focus="status:${id}:revoked"${disabled}>Remove runner</button></details>`;
+  return `${drain}${copy}${removeMarkup(runner.id, "Disconnect this runner and stop accepting its work.", state.busy)}`;
+}
+
+function removeMarkup(runnerId: string, effect: string, busy: boolean): string {
+  const id = esc(runnerId);
+  return `<details data-details="revoke:${id}"><summary data-focus="revoke:${id}">Remove</summary><p>${effect}</p><button class="btn destructive" data-runner-status="revoked" data-runner="${id}" data-focus="status:${id}:revoked"${busy ? " disabled" : ""}>Remove runner</button></details>`;
 }
 
 function copyMarkup(runnerId: string): string {
@@ -1277,74 +1279,6 @@ function pauseMarkup(
       ? ["paused", "Pause"]
       : ["active", firstActivation(runner) ? "Turn on" : "Resume"];
   return `<button class="btn" data-runner-status="${next}" data-runner="${id}" data-focus="status:${id}:toggle"${state.busy ? " disabled" : ""}>${label}</button>`;
-}
-
-export function runnerConcurrencyMarkup(
-  runner: Runner,
-  state: { manages: boolean; busy: boolean; draft?: string },
-): string {
-  if (runner.status === "revoked") return "";
-  if (runner.isolation === "issue_vm") return "1 slot · issue VM";
-  const concurrency = runner.concurrency;
-  if (!concurrency) return "";
-  const { desired, applied, ceiling } = concurrency;
-  const value = Math.min(desired ?? applied, ceiling ?? 16);
-  const id = esc(runner.id);
-  const reported =
-    ceiling === null
-      ? "Set in the runner config. Update the runner to change it here."
-      : `Runner limit ${ceiling}. Runner applied ${applied}.`;
-  if (!state.manages || ceiling === null)
-    return `${esc(String(value))} <span class="muted">${esc(reported)}</span>`;
-  const disabled = state.busy ? " disabled" : "";
-  return `<form class="row" data-runner-concurrency="${id}"><input class="concurrency-input" name="concurrency" inputmode="numeric" pattern="[0-9]*" maxlength="2" size="3" required aria-label="Slots, from 1 to ${ceiling}" value="${esc(state.draft ?? String(value))}" data-focus="concurrency:${id}"${disabled}><button class="btn" type="submit" data-focus="concurrency:${id}:save"${disabled}>Save</button><span class="muted">${esc(reported)}</span></form>`;
-}
-
-export function runnerFixSlotsMarkup(
-  runner: Runner,
-  policy: HostPolicy | null,
-  state: { edits: boolean; busy: boolean; draft?: string },
-): string {
-  if (policy === null || runner.status === "revoked") return "";
-  const value = String(policy.fixSlots ?? 1);
-  const most = runner.slots?.total;
-  const help =
-    '<p class="muted">Held back only while a pull request sent back from the merge queue waits for a slot. 0 turns it off.</p>';
-  if (!state.edits) return `${esc(value)}${help}`;
-  const id = esc(runner.id);
-  const disabled = state.busy ? " disabled" : "";
-  return `<form class="row" data-runner-fix-slots="${id}"><input class="concurrency-input" name="fixSlots" inputmode="numeric" pattern="[0-9]*" maxlength="2" size="3" required aria-label="Slots kept for merge-queue fixes${most === undefined ? "" : `, from 0 to ${most}`}" value="${esc(state.draft ?? value)}" data-focus="fix-slots:${id}"${disabled}><button class="btn" type="submit" data-focus="fix-slots:${id}:save"${disabled}>Save</button></form>${help}`;
-}
-
-export function runnerPriorityMarkup(
-  runner: Runner,
-  state: { manages: boolean; busy: boolean; draft?: string; error?: string },
-): string {
-  if (runner.status === "revoked") return "";
-  const value = String(runner.priority ?? 0);
-  if (!state.manages) return runner.priority ? `Priority ${esc(value)}` : "";
-  const id = esc(runner.id);
-  const disabled = state.busy ? " disabled" : "";
-  const error = state.error ? `<p role="alert" class="err">${esc(state.error)}</p>` : "";
-  return `<form class="row" data-runner-priority="${id}"><input class="concurrency-input" name="priority" inputmode="numeric" pattern="[0-9]*" maxlength="3" size="3" required aria-label="Priority, from 0 to 100" value="${esc(state.draft ?? value)}" data-focus="priority:${id}"${disabled}><button class="btn" type="submit" data-focus="priority:${id}:save"${disabled}>Save</button></form>${error}<p class="muted">Higher runs first when several runners have a free slot. 0 to 100; default 0.</p>`;
-}
-
-export function runnerTestLaneMarkup(
-  runner: Runner,
-  policy: HostPolicy | null,
-  state: { manages: boolean; busy: boolean },
-): string {
-  const lane = policy?.testLane;
-  if (!lane || runner.status === "revoked") return "";
-  const n = (value: number) => String(Math.round(value * 10) / 10);
-  const { capacity } = lane;
-  const usage = `<p>test lane: ${n(lane.cpus)} of ${n(capacity.cpus)} CPUs, ${n(lane.memoryGb)} of ${n(capacity.memoryGb)} GB in use</p>`;
-  if (!state.manages) return usage;
-  const id = esc(runner.id);
-  const disabled = state.busy ? " disabled" : "";
-  const field = (name: keyof TestCapacity, label: string) =>
-    `<input class="concurrency-input" name="${name}" inputmode="decimal" size="4" aria-label="${label}" placeholder="${n(capacity[name])}" value="${capacity.override ? n(capacity.override[name]) : ""}" data-focus="test-capacity:${name}:${id}"${disabled}>`;
-  return `${usage}<form class="row" data-runner-test-capacity="${id}">${field("cpus", "Test capacity CPUs")}<span>CPUs</span>${field("memoryGb", "Test capacity memory in GB")}<span>GB</span><button class="btn" type="submit" data-focus="test-capacity:${id}:save"${disabled}>Save</button></form><p class="muted">Leave both blank to use the runner's cores and memory less 2 CPUs and 4 GB kept for agent turns.</p>`;
 }
 
 export function runnerRepositoriesMarkup(
@@ -1531,54 +1465,6 @@ function runtimeCountLabel(runtimes: readonly RunnerRuntime[]): string {
   return [`${installed} installed`, failed ? `${failed} failed` : ""].filter(Boolean).join(", ");
 }
 
-type RunnerPackages = {
-  runnerId: string;
-  requested: { name: string; repositories: string[] }[];
-  states: {
-    name: string;
-    state: "installed" | "failed";
-    version: string | null;
-    error: string | null;
-  }[];
-  errors: { repository: string; error: string }[];
-};
-
-type RunnerPackageListing = RunnerPackages | { runnerId: string; error: string };
-
-function runnerPackagesPath(runnerId: string): string {
-  return `/api/settings/runner-packages?runner=${encodeURIComponent(runnerId)}`;
-}
-
-function runnerPackagesMarkup(list: RunnerPackageListing): string {
-  if ("error" in list) return `<p role="status">${esc(list.error)}</p>`;
-  const states = new Map(list.states.map((state) => [state.name, state]));
-  const rows = list.requested
-    .map(({ name, repositories }) => {
-      const state = states.get(name);
-      const status =
-        state?.state === "installed"
-          ? state.version
-            ? `Installed ${state.version}`
-            : "Installed"
-          : state?.state === "failed"
-            ? state.error
-              ? `Failed: ${state.error}`
-              : "Failed"
-            : "Waiting";
-      return `<li class="runner-skill"><span class="runner-skill-name"><b>${esc(name)}</b><span class="muted">${esc(repositories.join(", "))}</span></span><span class="runner-state${state?.state === "failed" ? " bad" : ""}">${esc(status)}</span></li>`;
-    })
-    .join("");
-  const errors = list.errors
-    .map(
-      ({ repository, error }) =>
-        `<p class="muted wrap-anywhere">${esc(repository)} · ${esc(error)}</p>`,
-    )
-    .join("");
-  return `<p class="muted">Installed from <code>vm.packages</code> in <code>.agents/paws.yaml</code> of the repositories this runner worked on in the last 30 days.</p>
-    ${rows ? `<ul class="runner-skill-list" role="list" aria-label="Packages">${rows}</ul>` : '<p class="muted">No repository asks for packages.</p>'}
-    ${errors}`;
-}
-
 export function runnerDetailMarkup(
   runner: Runner,
   view: {
@@ -1586,19 +1472,13 @@ export function runnerDetailMarkup(
     issueVms?: readonly IssueVmRow[] | null;
     now: number;
     serverVersion: string | null;
-    policy: HostPolicy | null;
     userId: string | null;
     role: string | null;
     busy: boolean;
     open?: ReadonlySet<string>;
-    concurrencyDraft?: string;
-    fixSlotsDraft?: string;
-    priorityDraft?: string;
-    priorityError?: string;
     repositoryDraft?: readonly string[] | null;
     workspaceRepositories?: readonly string[];
     catalog?: readonly AgentCatalogEntry[];
-    packages?: RunnerPackageListing | null;
     price?: number | null;
   },
 ): string {
@@ -1616,7 +1496,6 @@ export function runnerDetailMarkup(
     runner.version ? `Runner ${runner.version}` : "Version not reported",
     os || "OS not reported",
     metrics ? `Seen ${updatedLabel(metrics.reportedAt, view.now)}` : "Never seen",
-    runner.priority ? `Priority ${runner.priority}` : "",
     runner.agentUser
       ? `Agents run as: ${runner.agentUser === "paws-agent" ? "paws-agent" : "paws-runner"}`
       : "",
@@ -1624,19 +1503,14 @@ export function runnerDetailMarkup(
     .filter(Boolean)
     .map((part) => `<span>${esc(part)}</span>`)
     .join("");
-  const owns =
-    view.policy !== null &&
-    view.userId === view.policy.ownerUserId &&
-    view.role !== null &&
-    !revoked;
-  const accountOwner = view.userId !== null && runner.ownerUserId === view.userId;
+  const owns = view.userId !== null && runner.ownerUserId === view.userId;
   const slots = runner.slots;
   const capacity = slots
     ? `<span class="gauge-value${slots.total > 0 && slots.used >= slots.total ? " high" : ""}">${esc(runnerSlotsLabel(runner.running ?? [], slots))}</span>`
     : "";
   const controls = controlsMarkup(runner, {
     manages,
-    pauses: manages || owns,
+    pauses: manages || (owns && view.role !== null),
     busy: view.busy,
   });
   const head = `<div class="runner-head"><div class="runner-title"><h2 id="runner-${id}-name">${esc(runner.name)}</h2>${statusLine(runner, view)}<p class="runner-meta" title="${esc(metrics ? new Date(metrics.reportedAt).toLocaleString() : "")}">${meta}</p></div>${controls}</div>`;
@@ -1669,8 +1543,7 @@ export function runnerDetailMarkup(
             : "",
           runnerRuntimesMarkup(runner.runtimes),
         );
-  const packages = manages && !revoked && view.packages ? runnerPackagesMarkup(view.packages) : "";
-  const card = `<section class="runner-detail-body" data-runner-card="${id}" aria-labelledby="runner-${id}-name">${head}${hostWarnings}${activationMarkup(runner, accountOwner)}${
+  const card = `<section class="runner-detail-body" data-runner-card="${id}" aria-labelledby="runner-${id}-name">${head}${hostWarnings}${activationMarkup(runner, owns)}${
     revoked
       ? ""
       : block(
@@ -1695,31 +1568,14 @@ export function runnerDetailMarkup(
       : block(
           "agents",
           "Agents",
-          agentAccountsAside(runner, accountOwner),
+          agentAccountsAside(runner, owns),
           runnerAgentsMarkup(runner, view.catalog ?? []),
         )
-  }${skills}${runtimes}${packages ? block("packages", "Packages", "", packages) : ""}${block("host", "Runner", "", runnerMetricsMarkup(metrics, view.now))}${
+  }${skills}${runtimes}${block("host", "Runner", "", runnerMetricsMarkup(metrics, view.now))}${
     metrics?.strayProcesses?.length
       ? block("strays", "Stray processes", "", runnerStrayMarkup(metrics.strayProcesses))
       : ""
   }</section>`;
-  const concurrency = runnerConcurrencyMarkup(runner, {
-    manages,
-    busy: view.busy,
-    ...(view.concurrencyDraft === undefined ? {} : { draft: view.concurrencyDraft }),
-  });
-  const fixSlots = runnerFixSlotsMarkup(runner, view.policy, {
-    edits: owns || manages,
-    busy: view.busy,
-    ...(view.fixSlotsDraft === undefined ? {} : { draft: view.fixSlotsDraft }),
-  });
-  const priority = runnerPriorityMarkup(runner, {
-    manages,
-    busy: view.busy,
-    ...(view.priorityDraft === undefined ? {} : { draft: view.priorityDraft }),
-    ...(view.priorityError === undefined ? {} : { error: view.priorityError }),
-  });
-  const testLane = runnerTestLaneMarkup(runner, view.policy, { manages, busy: view.busy });
   const repositories = runnerRepositoriesMarkup(runner, {
     manages,
     busy: view.busy,
@@ -1727,12 +1583,6 @@ export function runnerDetailMarkup(
     ...(view.repositoryDraft === undefined ? {} : { draft: view.repositoryDraft }),
   });
   const settings = [
-    concurrency ? `<div class="ds-setting"><h3>Slots</h3><div>${concurrency}</div></div>` : "",
-    fixSlots
-      ? `<div class="ds-setting"><h3>Slots kept for merge-queue fixes</h3><div>${fixSlots}</div></div>`
-      : "",
-    priority ? `<div class="ds-setting"><h3>Priority</h3><div>${priority}</div></div>` : "",
-    testLane ? `<div class="ds-setting"><h3>Test capacity</h3><div>${testLane}</div></div>` : "",
     repositories
       ? `<div class="ds-setting"><h3>Repositories</h3><div>${repositories}</div></div>`
       : "",
@@ -1752,9 +1602,7 @@ export function createRunners() {
   let latestRunnerVersion: string | null = null;
   let minimumRunnerVersion: string | null = null;
   let agentCatalog: AgentCatalogEntry[] = [];
-  let policies = new Map<string, HostPolicy>();
   let session: Session | null = null;
-  let packageListing: RunnerPackageListing | null = null;
   let setupRequired = false;
   let workspaceReady = false;
   let usage: Usage[] = [];
@@ -1770,6 +1618,7 @@ export function createRunners() {
   };
   let memberVm: MemberVmState = { available: false };
   let vmHosts: VmHost[] = [];
+  let hostsKnown = false;
   let issueVms: IssueVmRow[] | null = null;
   let issueVmsNeedSetup = false;
   let allowance: number | null = null;
@@ -1785,10 +1634,6 @@ export function createRunners() {
   let available = false;
   let painted = "";
   let pendingFocus: string | null = null;
-  const concurrencyDrafts = new Map<string, string>();
-  const fixSlotsDrafts = new Map<string, string>();
-  const priorityDrafts = new Map<string, string>();
-  const priorityErrors = new Map<string, string>();
   const repositoryDrafts = new Map<string, string[] | null>();
   let workspaceRepositories: string[] = [];
   let agentUpdates: AgentUpdateSettings | null = null;
@@ -1806,10 +1651,8 @@ export function createRunners() {
     prices = null;
     highlighted = null;
     railOpen = false;
-    packageListing = null;
     loaded = false;
     runners = [];
-    policies = new Map();
     serverVersion = null;
     latestRunnerVersion = null;
     agentCatalog = [];
@@ -1823,6 +1666,7 @@ export function createRunners() {
     enrollment = null;
     memberVm = { available: false };
     vmHosts = [];
+    hostsKnown = false;
     issueVms = null;
     issueVmsNeedSetup = false;
     allowance = null;
@@ -1925,24 +1769,11 @@ export function createRunners() {
               return null;
             })
           : null;
-      const [identity, activity, hosts, hostListing, limits] = await Promise.all([
+      const [identity, activity, hostListing, limits] = await Promise.all([
         api<Session>("/api/auth/session"),
         target === null
           ? { usage: [] }
           : api<{ usage: Usage[] }>(`/api/runners/usage?runner=${encodeURIComponent(target)}`),
-        Promise.all(
-          list.runners
-            .filter((runner) => runner.status !== "revoked")
-            .map((runner) =>
-              api<HostPolicy>(`/api/runners/${encodeURIComponent(runner.id)}/policy`).then(
-                (value) => [runner.id, value] as const,
-                (caughtError1) => {
-                  journalCaught(caughtError1, "runners.load.api", null);
-                  return null;
-                },
-              ),
-            ),
-        ),
         api<{ hosts?: VmHost[]; grant?: { limit: number } | null }>("/api/vm-hosts").catch(
           (caught) => {
             journalCaught(caught, "runners.load.hosts", null);
@@ -1956,7 +1787,10 @@ export function createRunners() {
       ]);
       const issueVmListing = await listedIssueVms;
       if (current !== generation) return;
-      if (hostListing?.hosts) vmHosts = hostListing.hosts;
+      if (hostListing?.hosts) {
+        vmHosts = hostListing.hosts;
+        hostsKnown = true;
+      }
       const providers =
         identity.role === "admin" &&
         hostListing?.hosts?.length === 0 &&
@@ -1984,19 +1818,6 @@ export function createRunners() {
           },
         );
       if (current !== generation) return;
-      const packages =
-        identity.role === "admin" &&
-        target !== null &&
-        list.runners.some((runner) => runner.id === target && runner.status !== "revoked") &&
-        hostListing?.hosts &&
-        !hostListing.hosts.some((host) => host.id === target)
-          ? await api<RunnerPackages>(runnerPackagesPath(target)).catch((caught) => {
-              journalCaught(caught, "runners.load.packages", null);
-              return { runnerId: target, error: "System packages could not be loaded." };
-            })
-          : null;
-      if (current !== generation) return;
-      packageListing = packages;
       const vm: MemberVmState = await api<MemberVmState>("/api/runners/vm").catch(
         (caughtError2) => {
           journalCaught(caughtError2, "runners.load.api", null);
@@ -2057,7 +1878,6 @@ export function createRunners() {
       latestRunnerVersion = list.latestRunnerVersion ?? null;
       minimumRunnerVersion = list.minimumRunnerVersion ?? null;
       agentCatalog = list.agentVersions ?? [];
-      policies = new Map(hosts.filter((entry) => entry !== null));
       session = identity;
       usage = activity.usage;
       usageRunner = target;
@@ -2112,8 +1932,19 @@ export function createRunners() {
     }
   }
   function pauses(runner: Pick<Runner, "id" | "status">): boolean {
-    const owns = session !== null && policies.get(runner.id)?.ownerUserId === session.userId;
+    const owns = runners.some(
+      (entry) => entry.id === runner.id && entry.ownerUserId === session?.userId,
+    );
     return runner.status !== "revoked" && (manages() || owns);
+  }
+  /* Why: VM hosts also report no isolation, so nothing is personal until the hosts are known. */
+  function personal(runner: Runner): boolean {
+    return (
+      hostsKnown &&
+      runner.isolation !== "issue_vm" &&
+      !vmHosts.some((host) => host.id === runner.id) &&
+      !deletableVms().some((vm) => vm.runnerId === runner.id)
+    );
   }
   /* Why: Too narrow for the side panel, so a row opens the runner's page. */
   function narrow(): boolean {
@@ -2125,13 +1956,15 @@ export function createRunners() {
     const dialog = adding ? addDialog(now, disabled, alert) : "";
     const add =
       '<button class="btn" data-runner-add aria-haspopup="dialog" data-focus="add">Add a machine</button>';
-    const listed = runners.length > 0;
-    const behind = codingAgentsBehind(runners, agentCatalog);
+    const old = runners.filter(personal);
+    const current = runners.filter((runner) => !old.includes(runner));
+    const listed = runners.length > 0 || Boolean(issueVms?.length);
+    const behind = codingAgentsBehind(current, agentCatalog);
     const agents = agentCatalog.length || agentUpdates ? codingAgentsButtonMarkup(behind) : "";
     const adds = addsHosts() && (listed || vmHosts.length || busy || error) ? add : "";
     const empty = addsHosts()
       ? `<section aria-labelledby="runners-empty-heading"><h2 id="runners-empty-heading">No runners are enrolled</h2><p class="muted">Add a Linux machine with KVM as a VM host or configure a cloud provider in <a href="/workspace/issue-vms">Workspace › Issue VMs</a>.</p>${add}</section>`
-      : "<p>Ask a workspace admin to set up where work runs.</p>";
+      : `<p>${allowance === 0 ? "You have no issue VM allowance. A workspace admin must give you one before your work can run." : allowance === null ? "Ask a workspace admin to set up where work runs." : `Nothing is running. Each issue you start runs in its own issue VM, up to ${allowance} at once.`}</p>`;
     const vms = deletableVms();
     const vmSection =
       session !== null
@@ -2160,12 +1993,11 @@ export function createRunners() {
       selected: highlighted,
     };
     const hostIds = new Set(vmHosts.map((host) => host.id));
-    const own = runners.filter(
-      (runner) => runner.ownerUserId === session?.userId && !hostIds.has(runner.id),
+    const shown = current.filter(
+      (runner) => runner.isolation !== "issue_vm" && !hostIds.has(runner.id),
     );
-    const others = runners.filter(
-      (runner) => runner.ownerUserId !== session?.userId && !hostIds.has(runner.id),
-    );
+    const own = shown.filter((runner) => runner.ownerUserId === session?.userId);
+    const others = shown.filter((runner) => runner.ownerUserId !== session?.userId);
     const issueVmRows = issueVmsMarkup(issueVms, issueVmsNeedSetup, now, (runnerId) => {
       const runner = runners.find((entry) => entry.id === runnerId);
       return runner ? runnerAgentNotes(runner).map(noteMarkup).join("") : "";
@@ -2174,8 +2006,8 @@ export function createRunners() {
       ? ""
       : !listed && !vmHosts.length && empty
         ? issueVmRows
-        : `${yourRunnersMarkup(own, rows)}${vmHostsMarkup(vmHosts, { ...rows, runners, allowance })}${issueVmRows}${manages() ? membersRunnersMarkup(others, rows) : ""}`;
-    const tally = loaded ? runnerTallyMarkup(runners, vmHosts, rows) : "";
+        : `${vmHostsMarkup(vmHosts, { ...rows, runners, allowance })}${issueVmRows}${yourRunnersMarkup(own, rows)}${manages() ? membersRunnersMarkup(others, rows) : ""}${personalRunnersMarkup(old, { now, manages: manages(), busy })}`;
+    const tally = loaded ? runnerTallyMarkup(shown, vmHosts, rows) : "";
     const chosen = railOpen ? highlighted : null;
     const host = vmHosts.find((entry) => entry.id === chosen);
     const runner = runners.find((entry) => entry.id === chosen);
@@ -2192,8 +2024,8 @@ export function createRunners() {
         ? runnerRailMarkup(runner, controls)
         : "";
     const settings = manages() ? agentUpdatesMarkup(agentUpdates, agentUpdateDraft, busy, now) : "";
-    const keys = target || listed || vmHosts.length ? ROW_SHORTCUTS : [];
-    return `<div class="runner-page"${prices ? " data-prices" : ""}${rail ? " data-rail" : ""}>${toolbar("Runners", "", `${agents}${adds}`, tally)}<div class="runner-list"><div class="runner-notices">${adding || showingAgents ? "" : alert + status}</div>${vmSection}${sections}${!busy && !listed && !vmHosts.length && !error ? empty : ""}</div>${rail}${keyboardFooter({ shortcuts: [...keys, ["?", "all shortcuts"]] })}${showingAgents && agents ? agentCatalogMarkup(agentCatalog, runners, now, { manages: manages(), busy, behind, notice: alert + status, settings }) : ""}${dialog}${deleteDialog()}</div>`;
+    const keys = shown.length || vmHosts.length ? ROW_SHORTCUTS : [];
+    return `<div class="runner-page"${prices ? " data-prices" : ""}${rail ? " data-rail" : ""}>${toolbar("Runners", "", `${agents}${adds}`, tally)}<div class="runner-list"><div class="runner-notices">${adding || showingAgents ? "" : alert + status}</div>${vmSection}${sections}${!busy && !listed && !vmHosts.length && !error ? empty : ""}</div>${rail}${keyboardFooter({ shortcuts: [...keys, ["?", "all shortcuts"]] })}${showingAgents && agents ? agentCatalogMarkup(agentCatalog, current, now, { manages: manages(), busy, behind, notice: alert + status, settings }) : ""}${dialog}${deleteDialog()}</div>`;
   }
   function detailView(id: string, now: number, notices: string): string {
     const list = routeHref({ view: "runners", id: null });
@@ -2202,41 +2034,30 @@ export function createRunners() {
     if (!runner)
       return `<div class="runner-detail"><h1 class="sr-only">Runners</h1>${back}${notices}${loaded ? `<p>This runner is not enrolled with your workspace. <a href="${list}">Choose another runner</a>.</p>` : ""}</div>`;
     const runnerVm = deletableVms().find((entry) => entry.runnerId === runner.id);
-    const personal = personalRunner(runner, runnerVm) && !vmHosts.some((host) => host.id === id);
-    const convert = personal && runner.idle && manages() && session?.userId === runner.ownerUserId;
-    const notice = personal
-      ? `<p>Personal runners are going away. ${manages() ? "" : "Ask a workspace admin to remove this runner."}</p>${convert ? KVM + `<button class="btn" data-convert-host="${esc(id)}"${busy ? " disabled" : ""}>Turn into a VM host</button>` : ""}`
-      : "";
-    return `<div class="runner-detail"><h1 class="sr-only">Runners</h1>${back}${notices}${notice}${runnerDetailMarkup(
+    if (personal(runner))
+      return `<div class="runner-detail"><h1 class="sr-only">Runners</h1>${back}${notices}<div class="runner-list">${personalRunnersMarkup([runner], { now, manages: manages(), busy })}</div></div>`;
+    return `<div class="runner-detail"><h1 class="sr-only">Runners</h1>${back}${notices}${runnerDetailMarkup(
       runner,
       {
         host: vmHosts.find((host) => host.id === id),
         issueVms,
         now,
         serverVersion,
-        policy: policies.get(runner.id) ?? null,
         userId: session?.userId ?? null,
         role: session?.role ?? null,
         busy,
-        ...(concurrencyDrafts.has(runner.id)
-          ? { concurrencyDraft: concurrencyDrafts.get(runner.id)! }
-          : {}),
-        ...(fixSlotsDrafts.has(runner.id) ? { fixSlotsDraft: fixSlotsDrafts.get(runner.id)! } : {}),
-        ...(priorityDrafts.has(runner.id) ? { priorityDraft: priorityDrafts.get(runner.id)! } : {}),
-        ...(priorityErrors.has(runner.id) ? { priorityError: priorityErrors.get(runner.id)! } : {}),
         ...(repositoryDrafts.has(runner.id)
           ? { repositoryDraft: repositoryDrafts.get(runner.id)! }
           : {}),
         workspaceRepositories,
         catalog: agentCatalog,
-        packages: packageListing?.runnerId === id ? packageListing : null,
         ...(prices ? { price: prices.get(runner.id) ?? null } : {}),
       },
     )}${runnerVm ? runnerVmMarkup(runnerVm, { busy, pools, denied: adoptDenied }) : ""}<section class="runner-block" aria-labelledby="runner-history-heading"><div class="runner-block-head"><h3 id="runner-history-heading">Execution history</h3></div>${usageRunner === id ? runnerHistoryMarkup(usage) : '<p class="muted">Loading execution history…</p>'}</section>${deleteDialog()}</div>`;
   }
   function markup(open: ReadonlySet<string>): string {
     if (setupRequired)
-      return `<div class="runner-page">${toolbar("Runners", "", "")}<section class="runner-panel" aria-labelledby="runner-setup-heading"><h2 id="runner-setup-heading">Set up remote runners</h2><p class="muted">Connect a Linux runner to execute work for Paws.</p><ol>${workspaceReady ? "" : '<li>Configure workspace sign-in over HTTPS. <a href="https://github.com/pmdroid/paws-app/blob/main/docs/workspace-access.md" target="_blank" rel="noopener noreferrer">Open the workspace setup guide</a>.</li>'}<li>Set <code>PAWS_RUNNER_HOST</code> to the address runners connect to, and <code>PAWS_RUNNER_PORT</code> (usually 8788), in the Paws service environment, then restart Paws.</li></ol><button class="btn" data-runners-setup data-focus="setup"${busy ? " disabled" : ""}>${busy ? "Checking setup…" : "Check setup"}</button>${error ? `<p role="alert" class="err">${esc(error)}</p>` : ""}<details data-details="runner-setup-details"><summary>Setup details</summary><p>After setup, select <b>Add a machine</b> and run its command on the Linux runner.</p></details></section></div>`;
+      return `<div class="runner-page">${toolbar("Runners", "", "")}<section class="runner-panel" aria-labelledby="runner-setup-heading"><h2 id="runner-setup-heading">Set up runners</h2><p class="muted">VM hosts and issue VMs connect to Paws at a runner address.</p><ol>${workspaceReady ? "" : '<li>Configure workspace sign-in over HTTPS. <a href="https://github.com/pmdroid/paws-app/blob/main/docs/workspace-access.md" target="_blank" rel="noopener noreferrer">Open the workspace setup guide</a>.</li>'}<li>Set <code>PAWS_RUNNER_HOST</code> to the address runners connect to, and <code>PAWS_RUNNER_PORT</code> (usually 8788), in the Paws service environment, then restart Paws.</li></ol><button class="btn" data-runners-setup data-focus="setup"${busy ? " disabled" : ""}>${busy ? "Checking setup…" : "Check setup"}</button>${error ? `<p role="alert" class="err">${esc(error)}</p>` : ""}<details data-details="runner-setup-details"><summary>Setup details</summary><p>After setup, select <b>Add a machine</b> and run its command on the Linux machine.</p></details></section></div>`;
     const disabled = busy ? " disabled" : "";
     const now = Date.now();
     const status = `${stale ? `<p class="muted">${esc(stale)}</p>` : ""}<p role="status">${busy && !loaded ? "Loading runners…" : esc(feedback)}</p>`;
@@ -2342,7 +2163,10 @@ export function createRunners() {
   function setStatus(id: string, status: string) {
     void change(async () => {
       await api(`/api/runners/${encodeURIComponent(id)}/status`, { status });
-      feedback = "Runner status updated.";
+      feedback =
+        status === "revoked"
+          ? "Runner removed from Paws. Nothing changed on the machine."
+          : "Runner status updated.";
     });
   }
   function bind() {
@@ -2475,15 +2299,6 @@ export function createRunners() {
             refocus(`vm-delete-progress:${id}`);
           }, false);
         });
-    const convert = root!.querySelector<HTMLButtonElement>("[data-convert-host]");
-    convert?.addEventListener(
-      "click",
-      () =>
-        void change(async () => {
-          await api(`/api/runners/${convert.dataset.convertHost}/vm-host`, {}, undefined, "PUT");
-          feedback = "This machine is now a VM host.";
-        }),
-    );
     const openAddRunner = () => {
       addingHost = true;
       enrollment = null;
@@ -2566,92 +2381,6 @@ export function createRunners() {
           )
           .finally(paint);
       });
-    for (const form of root!.querySelectorAll<HTMLFormElement>("form[data-runner-concurrency]")) {
-      const runnerId = form.dataset.runnerConcurrency!;
-      const input = form.querySelector<HTMLInputElement>('input[name="concurrency"]')!;
-      input.addEventListener("input", () => concurrencyDrafts.set(runnerId, input.value));
-      form.addEventListener("submit", (event) => {
-        event.preventDefault();
-        const ceiling = runners.find((entry) => entry.id === runnerId)?.concurrency?.ceiling;
-        const value = Number(input.value);
-        if (
-          !/^\d+$/.test(input.value.trim()) ||
-          value < 1 ||
-          (ceiling != null && value > ceiling)
-        ) {
-          error = `Slots must be from 1 to ${ceiling ?? 16}, the limit set on the runner.`;
-          paint();
-          return;
-        }
-        void change(async () => {
-          await api(`/api/runners/${encodeURIComponent(runnerId)}/concurrency`, {
-            concurrency: value,
-          });
-          concurrencyDrafts.delete(runnerId);
-          feedback = "Slots saved. The runner applies it to new work at its next heartbeat.";
-        });
-      });
-    }
-    for (const form of root!.querySelectorAll<HTMLFormElement>("form[data-runner-fix-slots]")) {
-      const runnerId = form.dataset.runnerFixSlots!;
-      const input = form.querySelector<HTMLInputElement>('input[name="fixSlots"]')!;
-      input.addEventListener("input", () => fixSlotsDrafts.set(runnerId, input.value));
-      form.addEventListener("submit", (event) => {
-        event.preventDefault();
-        void change(async () => {
-          await api(`/api/runners/${encodeURIComponent(runnerId)}/fix-slots`, {
-            fixSlots: Number(input.value),
-          });
-          fixSlotsDrafts.delete(runnerId);
-          feedback = "Runner settings saved.";
-        }, false);
-      });
-    }
-    for (const form of root!.querySelectorAll<HTMLFormElement>("form[data-runner-priority]")) {
-      const runnerId = form.dataset.runnerPriority!;
-      const input = form.querySelector<HTMLInputElement>('input[name="priority"]')!;
-      input.addEventListener("input", () => priorityDrafts.set(runnerId, input.value));
-      form.addEventListener("submit", (event) => {
-        event.preventDefault();
-        priorityDrafts.set(runnerId, input.value);
-        priorityErrors.delete(runnerId);
-        void change(async () => {
-          try {
-            await api(
-              `/api/runners/${encodeURIComponent(runnerId)}/priority`,
-              { priority: Number(input.value) },
-              15_000,
-              "PUT",
-            );
-          } catch (caught) {
-            journalCaught(caught, "runners.priority.save", null);
-            priorityErrors.set(
-              runnerId,
-              caught instanceof Error ? caught.message : "The priority change failed.",
-            );
-            return;
-          }
-          priorityDrafts.delete(runnerId);
-          feedback = "Runner priority saved.";
-        });
-      });
-    }
-    for (const form of root!.querySelectorAll<HTMLFormElement>("form[data-runner-test-capacity]")) {
-      const runnerId = form.dataset.runnerTestCapacity!;
-      form.addEventListener("submit", (event) => {
-        event.preventDefault();
-        const [cpus, memoryGb] = ["cpus", "memoryGb"].map((name) =>
-          form.querySelector<HTMLInputElement>(`input[name="${name}"]`)!.value.trim(),
-        );
-        void change(async () => {
-          await api(`/api/runners/${encodeURIComponent(runnerId)}/policy`, {
-            testCapacity:
-              cpus || memoryGb ? { cpus: Number(cpus), memoryGb: Number(memoryGb) } : null,
-          });
-          feedback = "Test capacity saved. It applies to the next test check that starts.";
-        });
-      });
-    }
     for (const form of root!.querySelectorAll<HTMLFormElement>("form[data-runner-repositories]")) {
       const runnerId = form.dataset.runnerRepositories!;
       const all = form.querySelector<HTMLInputElement>('input[name="all"]')!;

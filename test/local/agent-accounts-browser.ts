@@ -58,8 +58,6 @@ const server = Bun.serve({
         workspaceReady: true,
       });
     if (url.pathname === "/api/runners/usage") return Response.json({ usage: [] });
-    if (url.pathname === "/api/runners/runner-a/policy")
-      return Response.json({ ownerUserId: "person" });
     if (url.pathname === "/api/runners/runner-a/accounts")
       return Response.json({
         accounts: ["claude", "codex", "opencode"].map((agent) => ({

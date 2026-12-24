@@ -8,7 +8,6 @@ import {
   linearSessionInstallationSteps,
   quotaRecheckAtSteps,
   runnerAgentQuotaSteps,
-  runnerExecutionHistorySteps,
   runnerExecutionReceiptSteps,
   runnerPlacementPolicySteps,
   setRunnerAgentCooldownSteps,
@@ -142,22 +141,6 @@ describeSharedPglite((store) => {
     expect(policy.teams.map((team) => team.teamId)).toEqual(["t1", "t2"]);
     const hostOnly = await db.run((q) => runnerPlacementPolicySteps(q, "box"));
     expect(hostOnly.agent).toBeNull();
-  });
-
-  test("execution history keeps what ended inside the window on that runner", async () => {
-    const db = store();
-    await start(db, "before");
-    await start(db, "inside");
-    await start(db, "edge");
-    await start(db, "unfinished");
-    await start(db, "other", { runnerId: "other-box" });
-    await finish(db, "before", 100);
-    await finish(db, "inside", 150);
-    await finish(db, "edge", 200);
-    await finish(db, "other", 150);
-    const history = await db.run((q) => runnerExecutionHistorySteps(q, "box", 100, 200));
-    expect(history.map((row) => row.endedAt).sort()).toEqual([150, 200]);
-    expect(history[0]!.startedAt).toBe(10);
   });
 
   test("the last implementation is the newest successful implementer turn", async () => {

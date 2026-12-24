@@ -336,7 +336,6 @@ type TaskSlots = {
   busy: number;
   open: Map<string, number>;
   capacity: Map<string, number>;
-  fix: Map<string, number>;
   terms: Map<string, string>;
   openExcluding: (runId: string) => Map<string, number>;
 };
@@ -369,7 +368,6 @@ function* taskSlots(q: Q, now: number): Steps<TaskSlots | null> {
     busy: total - [...open.values()].reduce((sum, free) => sum + free, 0),
     open,
     capacity: new Map(runners.map(({ id }) => [id, fleet.get(id)!.capacity])),
-    fix: new Map(runners.map((runner) => [runner.id, runner.fixSlots])),
     terms: new Map(
       runners.map(({ id }) => {
         const runner = fleet.get(id)!;
@@ -820,8 +818,7 @@ async function admit(
           continue;
         }
         anyEligible = true;
-        if (open(runner.id) - (yield* fixSlotsKept(itemId, runner.id)) > 0)
-          return { kind: "runner", runnerId: runner.id };
+        if (open(runner.id) > 0) return { kind: "runner", runnerId: runner.id };
       }
       if (verdicts.sessionWaitRunnerId) return { kind: "blocked" };
       if (anyEligible) return { kind: "full" };
@@ -838,24 +835,6 @@ async function admit(
       const available = yield* runnerAvailability(itemId);
       if (available.kind === "unconstrained") return undefined;
       return available.kind === "runner" ? available.runnerId : null;
-    }
-    function* fixSlotsKept(itemId: string, runnerId: string): Steps<number> {
-      const kept = slots?.fix.get(runnerId) ?? 0;
-      if (!kept || byId.get(itemId)?.mergeAt !== null) return 0;
-      for (const wait of priority)
-        if (
-          byId.get(wait.itemId)!.mergeAt !== null &&
-          !reservedSlots.has(wait.jobId) &&
-          wait.runnerIds.includes(runnerId)
-        )
-          return kept;
-      for (const item of candidates) {
-        if (item.mergeAt === null || held.some((entry) => entry.itemId === item.id)) continue;
-        const verdicts = yield* verdictsFor(item.id);
-        if (verdicts?.runners.some((runner) => runner.id === runnerId && runner.rejection === null))
-          return kept;
-      }
-      return 0;
     }
     const choices = new Map<string, string>();
     function* takeSlot(itemId: string): Steps<boolean> {
@@ -994,7 +973,7 @@ async function admit(
     }
     const overflows = new Map<string, string>();
     const overflowTried = new Set<string>();
-    function* overflowLine(item: Item, availability: RunnerAvailability): Steps<string> {
+    function overflowLine(item: Item, availability: RunnerAvailability): string {
       const runners = runnerVerdictsOnly(answers.get(item.id))?.runners ?? [];
       const runnerId =
         availability.kind === "runner"
@@ -1006,7 +985,6 @@ async function admit(
         ? [
             `runner=${runners.find((runner) => runner.id === runnerId)?.name ?? runnerId}`,
             slots?.terms.get(runnerId) ?? "capacity=0 work=0 helpers=0 reservations=0",
-            `fixKept=${yield* fixSlotsKept(item.id, runnerId)}`,
             `open=${slots?.open.get(runnerId) ?? 0}`,
           ]
         : ["runner=none"];
@@ -1147,7 +1125,7 @@ async function admit(
         overflowTried.add(item.id);
         const journaledAt = overflowJournaled.get(store)?.get(item.id);
         if (journaledAt === undefined || journaledAt <= now - OVERFLOW_JOURNAL_MS)
-          overflows.set(item.id, yield* overflowLine(item, availability));
+          overflows.set(item.id, overflowLine(item, availability));
         vm = yield* vmFor(item.id);
         countVmSlot(item.id, vm);
       }

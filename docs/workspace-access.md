@@ -33,7 +33,7 @@ Subsequent members use **Sign in with Linear** to open the workspace. A connecte
 
 Paws has two workspace roles: `admin` and `member`. Admins assign roles on Workspace > Members lists workspace members and lets administrators filter active or revoked access, change roles, revoke access and restore it. Before revoking someone, review the confirmation naming the runners and work it will stop. Changes appear in Workspace > Audit history.
 
-You cannot revoke yourself or remove the last active administrator. Restoring a member does not restore their runners; they must pair them again. Ask an administrator to change members or roles.
+You cannot revoke yourself or remove the last active administrator. Restoring a member does not restore their runners. Their new work runs in issue VMs. Ask an administrator to change members or roles.
 
 ## Sign in with GitHub, without Linear
 
@@ -69,13 +69,13 @@ A Linear member who has never signed in to Paws can delegate an issue anyway. Pa
 | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
 | Linear           | Always, once signed in: "Signed in as <email>."                                                                                    | —                                                                                                                                               |
 | Membership       | Active member of the issue's team: "Member of <team>."                                                                             | A Linear guest is refused. Someone outside the team is asked to have a team admin add them.                                                     |
-| Runner           | An issue VM allowance above 0 (the per-member limit or an active grant): "Paws runs this task in an issue VM from your allowance." | "An admin sets up where work runs. Ask a workspace admin to enable issue VMs."                                                                  |
+| Runner           | An issue VM allowance above 0 (the per-member limit or an active grant): "Paws runs this task in an issue VM from your allowance." | "You have no issue VM allowance. A workspace admin must give you one before Paws can run your tasks."                                           |
 | Claude and Codex | The member's own account is signed in                                                                                              | **Open Agent accounts**, with the agents an admin has to add or reconnect. Without an allowance, the step reads "After the runner".             |
 | GitHub credit    | Linked: "Commits will credit @<login>."                                                                                            | Optional. A consent box and **Link GitHub**; GitHub returns the member to this page. Skipping it is fine: the commits are by the Paws App only. |
 
-The heading reads "Welcome, <first name>" and the lead line counts the remaining steps ("2 more steps before Paws starts PAS-n."). Once nothing is missing it reads "You're set up. Paws runs PAS-n in an issue VM." The member can close the tab: Paws starts the task by itself once the runner and its agents are ready (see [Automatic start](#automatic-start)).
+The heading reads "Welcome, <first name>" and the lead line counts the remaining steps ("2 more steps before Paws starts PAS-n."). Once nothing is missing it reads "You're set up. Paws runs PAS-n in an issue VM." The member can close the tab: Paws starts the task by itself once the allowance and the agents are ready (see [Automatic start](#automatic-start)).
 
-Onboarding counts only agent accounts the member signed in themselves; an existing personal runner doesn't count, because new work runs in issue VMs. Linear guests never reach this page. The credit link is in [GitHub App](github-app.md#credit-link).
+Onboarding counts only agent accounts the member signed in themselves. Linear guests never reach this page. The credit link is in [GitHub App](github-app.md#credit-link).
 
 ### Automatic start
 

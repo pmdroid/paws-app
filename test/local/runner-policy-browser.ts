@@ -68,7 +68,7 @@ export async function probeRunnerPolicyBrowser(
     authenticatedAt: now,
     teamIds: ["team"],
   });
-  const browser = createRunnerPlacementBrowser({ store: db, now: () => now });
+  const browser = createRunnerPlacementBrowser({ store: db });
   const request = async (path: string, actor: WorkspacePrincipal, value?: unknown) =>
     browser(
       new Request("https://paws.example.invalid" + path, {
@@ -79,56 +79,8 @@ export async function probeRunnerPolicyBrowser(
       }),
       actor,
     );
-  const policy = {};
   try {
     const memberPrincipal = principal(member, "member");
-    const refused = (await request(`/api/runners/${runnerId}/policy`, memberPrincipal, {
-      sharing: true,
-    }))!;
-    assert.equal(refused.status, 400);
-    assert.deepEqual(await refused.json(), { error: "Choose a valid setting." });
-    const saved = (await (await request(
-      `/api/runners/${runnerId}/policy`,
-      memberPrincipal,
-    ))!.json()) as Record<string, unknown>;
-    assert.deepEqual(saved, {
-      ownerUserId: member,
-      fixSlots: 1,
-      testLane: { cpus: 0, memoryGb: 0, capacity: { cpus: 4, memoryGb: 8, override: null } },
-    });
-    observe("The policy route refuses sharing and reports none", true, {
-      sharingRejected: true,
-      sharingRead: false,
-    });
-    for (const removed of [
-      { agent: "codex", seat: "organization" },
-      { hostOwner: "member" },
-      { fallback: true },
-    ])
-      assert.equal(
-        (await request(`/api/runners/${runnerId}/policy`, memberPrincipal, removed))!.status,
-        400,
-      );
-    assert.equal(
-      await request("/api/runners/policy", principal(admin, "admin"), {
-        personalOrganizationHost: true,
-      }),
-      null,
-    );
-    observe(
-      "Account type, workspace permission, host owner and fallback fields are no longer accepted",
-      true,
-      { removedFieldsRejected: true, workspacePolicyRouteRemoved: true },
-    );
-    assert.equal(
-      (await request(
-        `/api/runners/${runnerId}/policy`,
-        { ...memberPrincipal, workspaceId: "other" },
-        policy,
-      ))!.status,
-      403,
-    );
-    observe("Cross-workspace settings changes fail closed", true, { denied: 1 });
     const ownRunner = workspaceId();
     await seed(
       db,
@@ -190,7 +142,7 @@ export async function probeRunnerPolicyBrowser(
       );
     });
     assert.equal((await request("/api/runners/usage", memberPrincipal))!.status, 403);
-    observe("Removed membership revokes both settings and usage access", true, { revoked: true });
+    observe("Removed membership revokes usage access", true, { revoked: true });
   } finally {
     await close();
   }

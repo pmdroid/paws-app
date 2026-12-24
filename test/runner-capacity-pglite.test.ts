@@ -10,7 +10,6 @@ import {
   runnerCancelPendingSteps,
   runnerConversationLaneSteps,
   runnerFleetOccupancySteps,
-  RunnerConcurrencyError,
   runnerHasCapacitySteps,
   runnerHelperAvailabilitySteps,
   runnerOccupancySteps,
@@ -19,7 +18,6 @@ import {
   runnerTaskSlots,
   runTeardownOwnerSteps,
   savePrioritySlotsSteps,
-  setRunnerConcurrencySteps,
   slotWaitRunnersSteps,
   unfinishedConversationHelpersSteps,
   type Db,
@@ -290,62 +288,10 @@ describeSharedPglite((store) => {
     expect(await record()).toBe(1);
     expect(await record(16)).toBe(1);
     expect(await available()).toBe(false);
-    const set = db.transaction((q) =>
-      setRunnerConcurrencySteps(q, {
-        runnerId: "box",
-        workspaceId: "acme",
-        userId: "admin",
-        concurrency: 4,
-        now: NOW,
-      }),
-    );
-    await expect(set).rejects.toBeInstanceOf(RunnerConcurrencyError);
-    await expect(set).rejects.toThrow("An issue VM runs one item at a time.");
     const rows = await db.run((q) => q.all(q.orm.select().from(q.t.runnerCapacity)));
     expect(rows).toEqual([
       { runnerId: "box", capacity: 4, ceiling: 16, desired: 1, conversation: 2 },
     ]);
-    expect(await db.run((q) => q.all(q.orm.select().from(q.t.workspaceAccessAudit)))).toEqual([]);
-  });
-
-  test("setting concurrency checks the runner and ceiling, then audits", async () => {
-    const db = store();
-    await seedRunner(db, "box");
-    const set = (concurrency: number, workspaceId = "acme") =>
-      db.transaction((q) =>
-        setRunnerConcurrencySteps(q, {
-          runnerId: "box",
-          workspaceId,
-          userId: "admin",
-          concurrency,
-          now: NOW,
-        }),
-      );
-    await expect(set(2, "elsewhere")).rejects.toThrow("Runner is unavailable.");
-    await expect(set(2)).rejects.toBeInstanceOf(RunnerConcurrencyError);
-    await seedCapacity(db, "box", { capacity: 2, ceiling: 4 });
-    await expect(set(5)).rejects.toThrow("Concurrency must be from 1 to 4");
-    await set(3);
-    const rows = await db.run((q) =>
-      q.all(
-        q.orm
-          .select({ desired: q.t.runnerCapacity.desired })
-          .from(q.t.runnerCapacity)
-          .where(eq(q.t.runnerCapacity.runnerId, "box")),
-      ),
-    );
-    expect(rows).toEqual([{ desired: 3 }]);
-    const audit = await db.run((q) =>
-      q.all(
-        q.orm
-          .select({
-            action: q.t.workspaceAccessAudit.action,
-            subject: q.t.workspaceAccessAudit.subject,
-          })
-          .from(q.t.workspaceAccessAudit),
-      ),
-    );
-    expect(audit).toEqual([{ action: "runner.concurrency", subject: "box" }]);
   });
 
   test("legacy session slots count for nothing and disappear at the next pass", async () => {

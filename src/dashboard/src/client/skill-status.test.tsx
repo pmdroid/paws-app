@@ -109,7 +109,6 @@ describe("runner page skills", () => {
     const detail = runnerDetailMarkup(runner, {
       now,
       serverVersion: "1.2.0",
-      policy: null,
       userId: null,
       role: null,
       busy: false,
@@ -124,7 +123,6 @@ describe("runner page skills", () => {
       runnerDetailMarkup(older, {
         now,
         serverVersion: null,
-        policy: null,
         userId: null,
         role: null,
         busy: false,
@@ -151,7 +149,7 @@ describe("skills waiting on running items", () => {
   const detail = (entry: typeof waiting) =>
     runnerDetailMarkup(
       { ...runner, skills: [entry] },
-      { now, serverVersion: "1.2.0", policy: null, userId: null, role: null, busy: false },
+      { now, serverVersion: "1.2.0", userId: null, role: null, busy: false },
     );
 
   test("the runner card says how many running items hold the earlier version", () => {

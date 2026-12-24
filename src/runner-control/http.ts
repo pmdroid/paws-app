@@ -2,7 +2,7 @@ import { runnerFailureStatus, MINIMUM_RUNNER_VERSION } from "../runner-protocol"
 import { jsonResponse, readBoundedJson } from "../webhook-body";
 import { journalCaught } from "../journal";
 import { z } from "zod";
-import { RunnerAgentUpdateError, RunnerConcurrencyError } from "../db";
+import { RunnerAgentUpdateError } from "../db";
 import { RUNNER_CODING_AGENTS, RunnerAgentVersionSchema } from "../runner-protocol";
 import type { RunnerPeer } from "../runner-identity";
 import type { WorkspacePrincipal } from "../workspace";
@@ -37,7 +37,6 @@ const certificate = z.object({ csr: z.string().max(16_384) });
 const runnerStatus = z
   .object({ status: z.enum(["active", "paused", "draining", "revoked"]) })
   .strict();
-const runnerConcurrency = z.object({ concurrency: z.number().int().min(1).max(16) }).strict();
 const runnerRepositories = z
   .object({
     repositories: z
@@ -130,15 +129,6 @@ export function createRunnerHttp(
           );
           return jsonResponse({ ok: true });
         }
-        const concurrency = /^\/api\/runners\/([0-9A-HJKMNP-TV-Z]{26})\/concurrency$/.exec(path);
-        if (concurrency && request.method === "POST") {
-          await control.setConcurrency(
-            principal,
-            concurrency[1]!,
-            runnerConcurrency.parse(await readBoundedJson(request, CONTROL_BODY_LIMIT)).concurrency,
-          );
-          return jsonResponse({ ok: true });
-        }
         const repositories = /^\/api\/runners\/([0-9A-HJKMNP-TV-Z]{26})\/repositories$/.exec(path);
         if (repositories && request.method === "POST") {
           const parsed = runnerRepositories.safeParse(
@@ -164,11 +154,7 @@ export function createRunnerHttp(
         return null;
       } catch (error) {
         journalCaught(error, "http.browser.json", null);
-        if (
-          error instanceof RunnerConcurrencyError ||
-          error instanceof RunnerAgentUpdateError ||
-          error instanceof RunnerEnrollmentInvalid
-        )
+        if (error instanceof RunnerAgentUpdateError || error instanceof RunnerEnrollmentInvalid)
           return jsonResponse({ error: error.message }, 400);
         if (error instanceof VmHostEnrollmentForbidden)
           return jsonResponse({ error: error.message }, 403);

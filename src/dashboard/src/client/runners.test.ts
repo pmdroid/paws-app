@@ -75,86 +75,10 @@ function gauge(html: string, name: string): string {
 const view = {
   now,
   serverVersion: "1.2.0",
-  policy: {
-    ownerUserId: "owner",
-  },
   userId: "owner",
   role: "admin",
   busy: false,
 };
-
-describe("fix slots setting", () => {
-  const fixRunner = { ...runner, slots: { used: 0, total: 3 } };
-  test("the owner or an admin edits the saved value; others read it", () => {
-    const owner = runnerDetailMarkup(fixRunner, {
-      ...view,
-      role: "member",
-      policy: { ownerUserId: "owner", fixSlots: 2 },
-    });
-    expect(owner).toContain("<h3>Slots kept for merge-queue fixes</h3>");
-    expect(owner).toContain('aria-label="Slots kept for merge-queue fixes, from 0 to 3" value="2"');
-    expect(owner).toContain("0 turns it off.");
-    const admin = runnerDetailMarkup(fixRunner, { ...view, userId: "someone" });
-    expect(admin).toContain('data-runner-fix-slots="01JRUNNER0000000000000000A"');
-    expect(admin).toContain('value="1"');
-    const member = runnerDetailMarkup(fixRunner, {
-      ...view,
-      userId: "someone",
-      role: "member",
-      policy: { ownerUserId: "owner", fixSlots: 0 },
-    });
-    expect(member).not.toContain("data-runner-fix-slots");
-    expect(member).toContain("<h3>Slots kept for merge-queue fixes</h3><div>0<p");
-  });
-});
-
-describe("priority setting", () => {
-  test("an admin edits the saved value; a member reads it only when it isn't 0", () => {
-    const admin = runnerDetailMarkup({ ...runner, priority: 20 }, view);
-    expect(admin).toContain('data-runner-priority="01JRUNNER0000000000000000A"');
-    expect(admin).toContain('name="priority" inputmode="numeric"');
-    expect(admin).toContain('aria-label="Priority, from 0 to 100" value="20"');
-    expect(admin).toContain("Higher runs first when several runners have a free slot.");
-    expect(admin).toContain("<span>Priority 20</span>");
-    const draft = runnerDetailMarkup(runner, {
-      ...view,
-      priorityDraft: "300",
-      priorityError: "Choose 0 to 100.",
-    });
-    expect(draft).toContain('value="300"');
-    expect(draft).toContain('<p role="alert" class="err">Choose 0 to 100.</p>');
-    const member = { ...view, role: "member" };
-    const preferred = runnerDetailMarkup({ ...runner, priority: 20 }, member);
-    expect(preferred).not.toContain("data-runner-priority");
-    expect(preferred).toContain("<h3>Priority</h3><div>Priority 20</div>");
-    const plain = runnerDetailMarkup({ ...runner, priority: 0 }, member);
-    expect(plain).not.toContain("Priority");
-  });
-  test("the list row shows a priority that isn't 0", () => {
-    const row = { now, serverVersion: "1.2.0", latestRunnerVersion: null };
-    expect(runnerRowMarkup({ ...runner, priority: 20 }, row)).toContain("Priority 20");
-    expect(runnerRowMarkup({ ...runner, priority: 0 }, row)).not.toContain("Priority");
-  });
-});
-
-test("the runner details show the test lane in use, and an admin sets its capacity", () => {
-  const testLane = {
-    cpus: 4,
-    memoryGb: 8,
-    capacity: { cpus: 14, memoryGb: 28.3, override: null },
-  };
-  const policy = { ownerUserId: "owner", testLane };
-  const member = runnerDetailMarkup(runner, { ...view, role: "member", policy });
-  expect(member).toContain(
-    "<h3>Test capacity</h3><div><p>test lane: 4 of 14 CPUs, 8 of 28.3 GB in use</p></div>",
-  );
-  expect(member).not.toContain("data-runner-test-capacity");
-  const admin = runnerDetailMarkup(runner, { ...view, policy });
-  expect(admin).toContain('data-runner-test-capacity="01JRUNNER0000000000000000A"');
-  expect(admin).toContain(
-    'name="cpus" inputmode="decimal" size="4" aria-label="Test capacity CPUs" placeholder="14" value=""',
-  );
-});
 
 describe("runner list rows", () => {
   const row = {
@@ -184,7 +108,6 @@ describe("runner list rows", () => {
     expect(html).toContain('title="0 of 4 slots in use">0/4 slots</span>');
     expect(html).toContain(">5s</span>");
     expect(html).toContain('<span class="mono">1.2.0</span>');
-    expect(html).toContain("Personal runners are going away");
     expect(html).not.toContain("runner-price");
     expect(html).not.toContain("<dl");
   });
@@ -941,55 +864,6 @@ describe("runner details", () => {
       expect(all).toMatch(/value="acme\/paws"[^>]* disabled/);
       expect(runnerDetailMarkup({ ...listed, status: "revoked" }, view)).not.toContain(
         "<h3>Repositories</h3>",
-      );
-    });
-  });
-
-  describe("concurrency", () => {
-    const tuned: Runner = {
-      ...runner,
-      slots: { used: 1, total: 2 },
-      concurrency: { desired: 2, applied: 2, ceiling: 4 },
-    };
-
-    test("admins edit it next to the slots, up to the host limit", () => {
-      const html = runnerDetailMarkup(tuned, view);
-      expect(html).toContain('<h3>Slots</h3><div><form class="row" data-runner-concurrency=');
-      expect(html).toContain(`data-runner-concurrency="${runner.id}"`);
-      expect(html).toContain('aria-label="Slots, from 1 to 4" value="2"');
-      expect(html).toContain("Runner limit 4. Runner applied 2.");
-      expect(runnerDetailMarkup(tuned, { ...view, busy: true })).toMatch(
-        /name="concurrency"[^>]* disabled/,
-      );
-      expect(runnerDetailMarkup(tuned, { ...view, concurrencyDraft: "3" })).toContain('value="3"');
-    });
-
-    test("members see the value without a field", () => {
-      const html = runnerDetailMarkup(tuned, { ...view, userId: "member", role: "member" });
-      expect(html).toContain(
-        '<h3>Slots</h3><div>2 <span class="muted">Runner limit 4. Runner applied 2.</span></div>',
-      );
-      expect(html).not.toContain("data-runner-concurrency");
-    });
-
-    test("issue VMs show one fixed slot even before reporting capacity", () => {
-      for (const concurrency of [null, tuned.concurrency]) {
-        const html = runnerDetailMarkup({ ...tuned, isolation: "issue_vm", concurrency }, view);
-        expect(html).toContain("<h3>Slots</h3><div>1 slot · issue VM</div>");
-        expect(html).not.toContain("data-runner-concurrency");
-        expect(html).not.toContain("Runner limit");
-      }
-    });
-
-    test("a runner without a reported ceiling keeps its config value", () => {
-      const html = runnerDetailMarkup(
-        { ...tuned, concurrency: { desired: null, applied: 2, ceiling: null } },
-        view,
-      );
-      expect(html).toContain("Update the runner to change it here.");
-      expect(html).not.toContain("data-runner-concurrency");
-      expect(runnerDetailMarkup({ ...tuned, status: "revoked" }, view)).not.toContain(
-        "<h3>Slots</h3>",
       );
     });
   });

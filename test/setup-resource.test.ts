@@ -57,7 +57,7 @@ test("setup facts use configured providers and the viewer's VM allowance", async
       createdAt: 0,
     }),
   );
-  expect((await readSetup(f.adminCookie)).ownRunner).toBe(true);
+  expect((await readSetup(f.adminCookie)).issueVms).toBe(false);
   await f.db.run((q) =>
     saveVmHostSteps(q, {
       runnerId: "host",
@@ -71,12 +71,19 @@ test("setup facts use configured providers and the viewer's VM allowance", async
       updatedBy: "admin",
     }),
   );
-  expect(await readSetup(f.adminCookie)).toMatchObject({ issueVms: true, ownRunner: false });
+  expect(await readSetup(f.adminCookie)).toMatchObject({
+    issueVms: true,
+    issueVmAllowance: true,
+  });
   expect((await readSetup(f.cookie)).issueVms).toBe(true);
 
   await seedSettings(f.db, "[issue_vm]\nper_member = 0\n");
   expect(await readSetup(f.cookie)).not.toHaveProperty("helperKey");
-  expect(await readSetup(f.cookie)).toMatchObject({ role: "member", issueVms: false });
+  expect(await readSetup(f.cookie)).toMatchObject({
+    role: "member",
+    issueVms: false,
+    issueVmAllowance: false,
+  });
   const now = Date.now();
   await f.db.run((q) =>
     insertIssueVmGrantSteps(q, {
@@ -88,13 +95,13 @@ test("setup facts use configured providers and the viewer's VM allowance", async
       now,
     }),
   );
-  expect((await readSetup(f.cookie)).issueVms).toBe(true);
+  expect(await readSetup(f.cookie)).toMatchObject({ issueVms: true, issueVmAllowance: true });
 
   providers = ["boat"];
   expect((await readSetup(f.cookie)).issueVms).toBe(true);
 });
 
-test("setup facts scope credentials, runners and delegation to the viewer", async () => {
+test("setup facts scope credentials and delegation to the viewer", async () => {
   const account = await createAgentAccount(f.db, {
     workspaceId: "workspace",
     ownerUserId: "member",
@@ -102,9 +109,9 @@ test("setup facts scope credentials, runners and delegation to the viewer", asyn
     label: "Codex",
     now: 1,
   });
-  expect(await readSetup(f.cookie)).toMatchObject({ agent: false, ownRunner: false });
+  expect(await readSetup(f.cookie)).toMatchObject({ agent: false });
   await seedCredential(f.db, account.id, "codex");
-  expect(await readSetup(f.cookie)).toMatchObject({ agent: true, ownRunner: false });
+  expect(await readSetup(f.cookie)).toMatchObject({ agent: true });
   expect((await readSetup(f.adminCookie)).agent).toBe(false);
 
   await seed(f.db, (q) => q.orm.update(q.t.workItem).set({ ownerUserId: "admin" }));
