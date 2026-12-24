@@ -149,6 +149,7 @@ export async function createSourceWiring(options: SourceWiringOptions) {
   const blockerHolds = createBlockerHolds({
     store,
     provider: (instance) => issueIntake?.provider(instance),
+    instances: () => issueIntake?.instances() ?? [],
     releases: options.releases,
     deployed: options.deployed,
     now,

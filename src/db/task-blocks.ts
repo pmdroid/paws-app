@@ -436,8 +436,14 @@ export function* itemDependencyCycleSteps(
   return false;
 }
 
-/** Open work whose blockers its source keeps: held by a label, or waiting for `blocker`. */
-export function* sourceBlockedWorkSteps(q: Q, blocker: DependencyNode | null) {
+/**
+ * Open work whose blockers its source keeps: held by a label, waiting for `blocker`, or waiting for
+ * any issue of one install.
+ */
+export function* sourceBlockedWorkSteps(
+  q: Q,
+  blocker: DependencyNode | { waitingIn: string } | null,
+) {
   const { workDependency, workItem } = q.t;
   return yield* q.all(
     q.orm
@@ -458,12 +464,14 @@ export function* sourceBlockedWorkSteps(q: Q, blocker: DependencyNode | null) {
       .where(
         and(
           eq(workDependency.blockedKind, ITEM_DEPENDENCY),
-          blocker
-            ? and(
-                eq(workDependency.blockerKind, blocker.kind),
-                eq(workDependency.blockerRef, blocker.ref),
-              )
-            : isNotNull(workDependency.hold),
+          blocker && "waitingIn" in blocker
+            ? eq(workItem.issueInstance, blocker.waitingIn)
+            : blocker
+              ? and(
+                  eq(workDependency.blockerKind, blocker.kind),
+                  eq(workDependency.blockerRef, blocker.ref),
+                )
+              : isNotNull(workDependency.hold),
           isNotNull(workItem.issueInstance),
           isNotNull(workItem.issueExternalId),
           notInArray(workItem.state, ["merged", "completed", "cancelled"]),

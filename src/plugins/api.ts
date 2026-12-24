@@ -314,6 +314,11 @@ export interface IssueProvider {
     externalId: string,
     options?: IssueRequestOptions,
   ): Promise<readonly IssueDependency[]>;
+  /**
+   * The source doesn't say when a blocker closes, so Paws reads the blockers of waiting work again
+   * every few minutes.
+   */
+  readonly recheckBlockers?: boolean;
   /** Background on the project the issue belongs to, as text for the agent's brief. */
   projectOverview?(externalId: string, options?: IssueRequestOptions): Promise<string | null>;
   /** Which of these `owner/name` repositories the issue is about, with a confidence from 0 to 1. */
