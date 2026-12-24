@@ -9,7 +9,6 @@ import { minimalAgentEnv } from "./env";
 import { executeItem } from "./executor";
 import { runAgent, withTimeout } from "./run";
 import { createUpdateLimiter } from "./ask-team";
-import { loadDeploymentDefaults, useMemorySettings } from "../config";
 import * as closeoutSpec from "../closeout-spec";
 import { createAcpPromptLifecycle } from "./lifecycle";
 import type { ArtifactSnapshot, PublishArtifactContext } from "./artifacts";
@@ -1654,7 +1653,6 @@ test("follow-up interrupts initialization without waiting for an agent response"
 
 test("grok authenticates with cached_token, scrubs the key, and denies a path outside the worktree", async () => {
   const layout = await layoutRepo();
-  writeGrokConfig(layout.pawsRoot);
   const outside = join(layout.home, ".ssh", "id_rsa");
   const script: FakeScript = {
     authMethods: [{ id: "cached_token", name: "Cached login" }],
@@ -1683,6 +1681,7 @@ test("grok authenticates with cached_token, scrubs the key, and denies a path ou
   const files = await writeScript(layout.root, script);
   const result = await runAgent({
     role: "implementer",
+    profile: { agent: "grok", model: null },
     itemId: "ENG-1",
     runId: "run-grok",
     prompt: "edit the readme",
@@ -1721,7 +1720,6 @@ test("grok authenticates with cached_token, scrubs the key, and denies a path ou
 
 test("grok never receives XAI_API_KEY and signs in with its cached login when an API key method is offered", async () => {
   const layout = await layoutRepo();
-  writeGrokConfig(layout.pawsRoot);
   const script: FakeScript = {
     authMethods: [
       { id: "cached_token", name: "Cached login" },
@@ -1732,6 +1730,7 @@ test("grok never receives XAI_API_KEY and signs in with its cached login when an
   const files = await writeScript(layout.root, script);
   const result = await runAgent({
     role: "implementer",
+    profile: { agent: "grok", model: null },
     itemId: "ENG-1",
     runId: "run-grok-key",
     prompt: "hi",
@@ -1759,12 +1758,12 @@ test("grok never receives XAI_API_KEY and signs in with its cached login when an
 
 test("grok with no auth method posts the login line and does not hang", async () => {
   const layout = await layoutRepo();
-  writeGrokConfig(layout.pawsRoot);
   const events: AcpEvent[] = [];
   const script: FakeScript = { authMethods: [], steps: [{ type: "hang" }] };
   const files = await writeScript(layout.root, script);
   const result = await runAgent({
     role: "implementer",
+    profile: { agent: "grok", model: null },
     itemId: "ENG-1",
     runId: "run-grok-login",
     prompt: "hi",
@@ -1791,10 +1790,10 @@ test("grok with no auth method posts the login line and does not hang", async ()
 
 test("grok is not spawned with --yolo", async () => {
   const layout = await layoutRepo();
-  writeGrokConfig(layout.pawsRoot);
   await expect(
     runAgent({
       role: "implementer",
+      profile: { agent: "grok", model: null },
       itemId: "ENG-1",
       runId: "run-yolo",
       prompt: "hi",
@@ -1810,7 +1809,6 @@ test("grok is not spawned with --yolo", async () => {
 
 test("cancel still stops a grok session", async () => {
   const layout = await layoutRepo();
-  writeGrokConfig(layout.pawsRoot);
   const script: FakeScript = {
     authMethods: [{ id: "cached_token", name: "Cached login" }],
     steps: [{ type: "hang" }],
@@ -1819,6 +1817,7 @@ test("cancel still stops a grok session", async () => {
   const controller = new AbortController();
   const running = runAgent({
     role: "implementer",
+    profile: { agent: "grok", model: null },
     itemId: "ENG-1",
     runId: "run-grok-cancel",
     prompt: "stop me",
@@ -2876,14 +2875,6 @@ test("a read-only session does not install a closeout stop hook", async () => {
   const script = join(layout.pawsRoot, "runs", "readonly-stop", "closeout-stop.ts");
   await expect(lstat(script)).rejects.toThrow();
 });
-
-function writeGrokConfig(pawsRoot: string): void {
-  useMemorySettings(
-    pawsRoot,
-    undefined,
-    loadDeploymentDefaults({ PAWS_DEFAULT_IMPLEMENTER_AGENT: "grok" }),
-  );
-}
 
 async function writeScript(
   root: string,
