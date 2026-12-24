@@ -78,11 +78,30 @@ const catalogs: AgentModelCatalog[] = [
 const api = (body: AgentSettings, models: AgentModelCatalog[]) => ({
   ...statusApi(),
   "/api/settings/agents": body,
+  "/api/settings/helpers": {
+    revision: 1,
+    provider: "anthropic",
+    model: "claude-haiku-5-5",
+    limit: 10000000,
+    enabled: true,
+    configured: true,
+    status: "ready",
+    used: 25400,
+  },
   "/api/runners/models": { catalogs: models },
 });
 const ready = "#agent-settings-form";
 
 export default [
+  {
+    name: "workspace-agents-helpers",
+    path,
+    ready: "#helper-form",
+    api: api(settings, []),
+    async act(page) {
+      await page.locator("#helper-form").scrollIntoViewIfNeeded();
+    },
+  },
   { name: "workspace-agents", path, ready, api: api(settings, []) },
   { name: "workspace-agents-presets", path, ready, api: api(withPresets, catalogs) },
   {
