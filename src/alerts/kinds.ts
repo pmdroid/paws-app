@@ -34,6 +34,7 @@ export const ALERT_KINDS = [
   { id: "shared_failure_cause", label: "The same error affected multiple items" },
   { id: "startup_pause", label: "New starts are paused for a repository" },
   { id: "test_timeouts", label: "Closeout tests repeatedly timed out" },
+  { id: "workspace_key_failed", label: "A workspace API key was refused or is used up" },
 ] as const;
 
 export function alertKind(id: string): string {

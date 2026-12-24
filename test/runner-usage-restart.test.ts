@@ -128,6 +128,23 @@ for (const wake of ["foreign-workspace", "foreign-owner"] as const) {
   }, 20_000);
 }
 
+test("a used-up workspace key holds the work for an admin instead of pausing or retrying it", async () => {
+  const failure = usageLimitScenario(
+    false,
+    "workspace-key",
+    "Your credit balance is too low to access the Anthropic API.",
+  );
+  expect(
+    await failure.then(
+      () => null,
+      (error: unknown) => error,
+    ),
+  ).toMatchObject({
+    name: "RunnerSetupRequired",
+    need: { reason: "sign-in-expired", agent: "claude", workspaceKey: true },
+  });
+}, 60_000);
+
 async function usageLimitScenario(
   restart: boolean,
   wake:
@@ -136,7 +153,8 @@ async function usageLimitScenario(
     | "profiles"
     | "foreign-workspace"
     | "foreign-owner"
-    | "before-pause" = "resume",
+    | "before-pause"
+    | "workspace-key" = "resume",
   limitMessage = LIMIT,
 ) {
   const switchProfiles = wake === "profiles";
@@ -307,6 +325,10 @@ async function usageLimitScenario(
   let recoveredBeforePause = false;
   let limitedPlacementReads = 0;
   await boundPlacementAccounts(db);
+  if (wake === "workspace-key") {
+    await exec(sql`UPDATE agent_account SET owner_user_id=NULL, auth='api_key'`);
+    await exec(sql`UPDATE work_item SET paid_by='workspace' WHERE id=${item.id}`);
+  }
   for (const id of foreignRunnerIds)
     await exec(sql`UPDATE runner SET isolation='none' WHERE id=${id}`);
   async function open() {

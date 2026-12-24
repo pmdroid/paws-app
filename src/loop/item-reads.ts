@@ -66,6 +66,7 @@ export function* missingAgentAccountSteps(
       reason: "sign-in-expired",
       agent: implementer.agent,
       accountLabel: signIn.expiredLabel,
+      ...(payer.workspace ? { workspaceKey: true as const } : {}),
     };
   if (
     reviewer.agent !== implementer.agent &&
