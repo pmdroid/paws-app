@@ -12,7 +12,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { gzipSync, gunzipSync } from "node:zlib";
 import { createHash } from "node:crypto";
 import { git } from "../src/acp";
@@ -572,6 +572,18 @@ esac
       });
       expect(result.run.stopReason).toBe("end_turn");
       expect(readFileSync(join(trace.sessionCwd!, "original.txt"), "utf8")).toBe("original");
+      const cache = join(vmHome, ".paws-account-caches", basename(f.home));
+      const tmp = join(f.root, "work", ".paws", "runs", EXECUTION, "tmp");
+      expect(trace.temp).toEqual([tmp, tmp, tmp]);
+      expect(trace.openCodePaths).toEqual({
+        XDG_CACHE_HOME: cache,
+        XDG_DATA_HOME: execution.env.XDG_DATA_HOME,
+        XDG_STATE_HOME: execution.env.XDG_STATE_HOME,
+        OPENCODE_DB: execution.env.OPENCODE_DB,
+        BUN_INSTALL_CACHE_DIR: join(cache, "bun"),
+        npm_config_cache: join(cache, "npm"),
+        PIP_CACHE_DIR: join(cache, "pip"),
+      });
       if (mode === "restore") {
         expect(trace.loadedFile).toBe(content);
         expect(JSON.stringify(trace.prompts)).not.toContain("Recovery note");

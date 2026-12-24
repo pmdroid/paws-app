@@ -1830,7 +1830,7 @@ export async function executeRunnerCommand(
     if (!binding) throw new Error("Runner agent account is missing");
     const homeEnv = accountHomeEnv(
       home,
-      temporary ? null : runnerAccountCache(options.home, home, undefined, job.executionId),
+      runnerAccountCache(options.home, home, issueVm || issueOpenCode, job.executionId),
     );
     let reviewText = "";
     let agentLimits: AgentLimit[] = [];

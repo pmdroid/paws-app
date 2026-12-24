@@ -90,10 +90,6 @@ export async function prepareOpenCodeExecution(
     OPENCODE_DB: database,
     XDG_DATA_HOME: join(directory, ".local/share"),
     XDG_STATE_HOME: join(directory, ".local/state"),
-    XDG_CACHE_HOME: join(directory, ".cache"),
-    TMPDIR: directory,
-    TMP: directory,
-    TEMP: directory,
   };
   mkdirSync(join(env.XDG_DATA_HOME, "opencode"), { recursive: true, mode: 0o700 });
   return {
