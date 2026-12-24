@@ -148,6 +148,14 @@ export function usageLimitCause(resetsAt: number | null): string {
     : `usage limit reached; resets ${new Date(resetsAt).toISOString()}.`;
 }
 
+const KEY_USED_UP =
+  /credit\s+balance\s+is\s+too\s+low|insufficient[\s_]+(?:quota|credits?|funds|balance)|used\s+all\s+(?:available\s+)?credits|requires\s+more\s+credits|exceeded\s+your\s+current\s+quota|spending\s+limit/i;
+
+// Why: An API key without credit, which waiting does not fix, unlike a rate limit.
+export function apiKeyUsedUp(message: string | undefined): boolean {
+  return message !== undefined && KEY_USED_UP.test(message.slice(0, 16_384));
+}
+
 export const USAGE_LIMIT_RETRY_MS = 15 * 60_000;
 
 export function usageLimitNotice(agent: string, resetsAt: number): string {

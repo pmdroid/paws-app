@@ -2,6 +2,7 @@ import { requireAgentId } from "./agent-id";
 import { updateSettingSteps } from "./settings";
 import { enqueueRunnerSetupChecksSteps } from "./runner-setup-hold";
 import { agentAuthFailureSteps } from "./agent-auth";
+import { isWorkspaceKeySteps, recordWorkspaceKeyFailureSteps } from "./workspace-key-health";
 import { and, count, eq, gt, gte, inArray, isNull, or, sql } from "drizzle-orm";
 import { JOB_KIND } from "../core";
 import { emitJobReady } from "./jobs";
@@ -50,7 +51,8 @@ export type AccountObservation = {
   model?: string | null;
 } & (
   | { state: "exhausted"; resetsAt: number | null }
-  | { state: "low" | "auth_required" | "restricted" | "runner_fault" }
+  | { state: "low" | "restricted" | "runner_fault" }
+  | { state: "auth_required"; startedAt?: number; usedUp?: boolean }
   | { state: "unsupported_model"; model: string }
   | { state: "ok"; clears: readonly AccountHealthKind[] }
 );
@@ -143,6 +145,18 @@ export function* recordAccountObservationSteps(q: Q, observation: AccountObserva
   const binding = yield* bindingForSteps(q, observation.bindingId);
   if (!binding) throw new Error("Agent account binding is unavailable");
   requireAgentId(q, binding.agent);
+  /* Why: Every VM uses the same workspace key, so its failure belongs to the account, not to one VM's binding. */
+  if (observation.state === "auth_required" && (yield* isWorkspaceKeySteps(q, binding.accountId))) {
+    const recorded = yield* recordWorkspaceKeyFailureSteps(q, {
+      accountId: binding.accountId,
+      usedUp: observation.usedUp === true,
+      startedAt: observation.startedAt ?? observation.observedAt,
+      now: observation.now,
+    });
+    return { auth: recorded ? "applied" : "stale" } as Partial<
+      Record<AccountHealthKind, AccountObservationOutcome>
+    >;
+  }
   const kinds: readonly AccountHealthKind[] =
     observation.state === "ok"
       ? observation.clears.filter((kind) => kind !== "model" || observation.model)

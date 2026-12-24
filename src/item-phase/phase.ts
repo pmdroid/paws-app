@@ -4,6 +4,7 @@ import {
   itemPhaseSourcesSteps,
   runnerAgentName,
   runnerVerdictsMissingLine,
+  workspaceKeyWaitLine,
   type ItemHoldReason,
   type ItemPhaseHold,
   type ItemPhaseItem,
@@ -223,6 +224,13 @@ function queuedPhase(
   if (started) return started;
   const setup = sources.setupHolds.get(item.id);
   if (setup) {
+    if (setup.reason === "sign-in-expired" && setup.workspacePays)
+      return {
+        code: "setup_workspace-key",
+        text: workspaceKeyWaitLine(setup.agent ?? "agent"),
+        kind: "waiting",
+        since: setup.since,
+      };
     const runner = seesRunner(audience, setup.runnerName) ? setup.runnerName : "your runner";
     const text =
       setup.reason === "no-runner"

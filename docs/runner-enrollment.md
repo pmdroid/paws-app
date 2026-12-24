@@ -163,7 +163,7 @@ A workspace pays for new work in one of two ways. By default each member's own a
 - Paws needs a valid key for every agent in use, and a cloud provider or VM host that can create issue VMs, before it accepts the change.
 - Members then need no agent account. They stay the requester: they answer questions and see the results.
 - The change applies to work that has no issue VM yet. Started work stays on the account it began with.
-- When a key is missing or stops working, the work waits. Paws never uses a member's account instead.
+- When a key is missing or stops working, the work waits. Paws never uses a member's account instead. Admins see a refused or used-up key in the health alerts and in Doctor, and saving a valid key lets the waiting work go on. Paws checks a refused key again every 10 minutes. After adding credit to a used-up key, save the key again.
 
 An agent can read the key it runs with. Create a separate key for Paws and set a spending limit at the provider ([Security considerations](security-considerations.md)).
 

@@ -133,7 +133,9 @@ export function* itemPhaseSourcesSteps(
       .leftJoin(runner, eq(runner.id, runnerSetupHold.runnerId))
       .where(inArray(runnerSetupHold.itemId, ids)),
   );
-  const unsigned = setupHolds.filter((hold) => hold.reason === "no-agent-account");
+  const unsigned = setupHolds.filter(
+    ({ reason }) => reason === "no-agent-account" || reason === "sign-in-expired",
+  );
   const workspacePays = yield* workspacePaidItemsSteps(
     q,
     unsigned.map((hold) => hold.itemId),

@@ -13,6 +13,7 @@ import {
   getWorkItemRepositorySteps,
   getWorkItemSteps,
   insertRunnerExecutionUsageSteps,
+  isWorkspaceKeySteps,
   issueVmRunnersSteps,
   hasLiveIssueVm,
   latestItemIssueVmSteps,
@@ -49,6 +50,7 @@ import {
   type Steps,
   lockAgentAccountSteps,
 } from "../db";
+import { apiKeyUsedUp } from "../core";
 import type { RunnerCodingAgent } from "../runner-protocol";
 import type {
   EligibleRunner,
@@ -413,11 +415,15 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
       });
     return started;
   }
+  function* usedWorkspaceKeySteps(q: Q, commandId: string): Steps<boolean> {
+    return yield* isWorkspaceKeySteps(q, (yield* commandAccountSteps(q, commandId))?.accountId);
+  }
   function* observeAccountSteps(
     q: Q,
     commandId: string,
     input: {
       classified: ReturnType<typeof classifyAgentFailure>;
+      usedUp: boolean;
       model: string | null;
       observedAt: number;
       startedAt: number;
@@ -435,7 +441,13 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
     };
     const { kind, quota } = input.classified;
     const observations: AccountObservation[] = [];
-    if (kind === "auth") observations.push({ ...base, state: "auth_required" });
+    if (kind === "auth")
+      observations.push({
+        ...base,
+        state: "auth_required",
+        startedAt: input.startedAt,
+        usedUp: input.usedUp,
+      });
     else if (kind === "quota")
       observations.push({ ...base, state: "exhausted", resetsAt: quota!.resetsAt });
     else if (kind === "provider") observations.push({ ...base, state: "restricted" });
@@ -826,16 +838,26 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
         ...(usage.outcome === "quota_exhausted"
           ? { usageLimit: { resetsAt: usage.resetsAt } }
           : {}),
+        ...(usage.outcome === "auth_required" && (yield* usedWorkspaceKeySteps(q, input.commandId))
+          ? { workspaceKeyFailed: true }
+          : {}),
       };
-    const classified = classifyAgentFailure({
+    const found = classifyAgentFailure({
       ...(result ? { result } : {}),
       ...(input.failure ? { failure: input.failure } : {}),
       now: input.finishedAt,
     });
+    const usedUp =
+      found.kind === "quota" &&
+      found.quota?.resetsAt === null &&
+      apiKeyUsedUp(result?.errorMessage);
+    const workspaceKeyFailed =
+      (found.kind === "auth" || usedUp) && (yield* usedWorkspaceKeySteps(q, input.commandId));
+    const classified: typeof found = workspaceKeyFailed ? { kind: "auth", quota: null } : found;
     const quota = classified.quota;
     const retryable =
       input.failure === "heartbeat_lost" ||
-      result?.authRequired === true ||
+      classified.kind === "auth" ||
       quota?.state === "exhausted";
     const success =
       !input.failure &&
@@ -862,7 +884,7 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
         ? "model_conflict"
         : success
           ? "success"
-          : result?.authRequired
+          : classified.kind === "auth"
             ? "auth_required"
             : quota?.state === "exhausted"
               ? "quota_exhausted"
@@ -903,6 +925,7 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
       ? null
       : yield* observeAccountSteps(q, input.commandId, {
           classified,
+          usedUp,
           model: input.profile?.model ?? model,
           observedAt: input.finishedAt,
           startedAt: usage.startedAt,
@@ -926,6 +949,7 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
     return {
       ...(missing ? { modelMissing: missing } : {}),
       retryable: retryable || modelConflict,
+      ...(workspaceKeyFailed ? { workspaceKeyFailed } : {}),
       ...(quota?.state === "exhausted"
         ? {
             usageLimit: {
