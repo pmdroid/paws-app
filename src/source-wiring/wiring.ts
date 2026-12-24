@@ -3,6 +3,7 @@ import type { IssueClosedEvent } from "../core";
 import { openSecret, sealSecret } from "../credentials";
 import {
   claimLinearDeliverySteps,
+  releaseClosedIssueBlockerSteps,
   effectiveLinearPluginPathSteps,
   recordLinearWatchSteps,
   workspaceForOrganizationSteps,
@@ -128,8 +129,8 @@ export async function createSourceWiring(options: SourceWiringOptions) {
                 };
               return startWorkFromIssue(store, request);
             },
-            closed: ({ issue, install, outcome, closedAtMs }) =>
-              options.closeIssue({
+            closed: async ({ issue, install, outcome, closedAtMs }) => {
+              await options.closeIssue({
                 kind: "issue_closed",
                 issue: {
                   source: issue.provider,
@@ -141,7 +142,15 @@ export async function createSourceWiring(options: SourceWiringOptions) {
                 },
                 outcome,
                 closedAtMs,
-              }),
+              });
+              await store.transaction((q) =>
+                releaseClosedIssueBlockerSteps(
+                  q,
+                  { kind: issue.provider, ref: issue.externalId },
+                  install?.workspaceId ?? null,
+                ),
+              );
+            },
             ...options.handlers,
           },
           now,

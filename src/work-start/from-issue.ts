@@ -16,6 +16,9 @@ export type IssueStart = {
     project?: SourceRef | null;
     labels?: readonly string[];
   };
+  /** The open issues that block this one, and when Paws began reading them. */
+  blockedBy?: readonly { externalId: string }[];
+  blockersReadAt?: number;
   owner: { workspaceId: string; userId: string };
   projectLead?: { workspaceId: string; userId: string } | null;
 };
@@ -24,10 +27,13 @@ type SourceRef = { id: string; name: string | null };
 
 export type IssueStartResult = { kind: "started" } | { kind: "refused"; reason: string };
 
+const MAX_BLOCKERS = 100;
+
 /**
  * Start the work an issue provider's start request asks for, through the same start command as
  * the New work form and MCP. The request's key makes a repeat return the same work. The work keeps
  * the provider's issue as its source, has no repository until one is chosen and runs in code mode.
+ * While an issue that blocks it is open, the started work waits.
  */
 export async function startWorkFromIssue(
   store: Db,
@@ -35,6 +41,11 @@ export async function startWorkFromIssue(
   options: { now?: () => number } = {},
 ): Promise<IssueStartResult> {
   const { brief, projectLead } = request;
+  const blockers = [...new Set((request.blockedBy ?? []).map((issue) => issue.externalId))].filter(
+    (externalId) => externalId !== request.issue.externalId,
+  );
+  if (blockers.length > MAX_BLOCKERS)
+    return { kind: "refused", reason: `More than ${MAX_BLOCKERS} open issues block this one.` };
   const result = await saveAndStartWork(store, {
     actor: request.owner,
     title: (brief.title.trim() || brief.key).slice(0, 200),
@@ -43,6 +54,11 @@ export async function startWorkFromIssue(
     repository: null,
     mode: "code",
     source: request.issue,
+    sourceBlockers: {
+      instance: request.instance,
+      externalIds: blockers,
+      readAt: request.blockersReadAt ?? 0,
+    },
     sourceScope: {
       team: workItemSourceRef(brief.team),
       project: workItemSourceRef(brief.project),

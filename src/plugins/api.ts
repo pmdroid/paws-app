@@ -265,7 +265,7 @@ export interface IssueProvider {
   poll(cursor: string | null, options?: IssueRequestOptions): Promise<IssuePollResult>;
   /** The issue as a brief, or null when it no longer exists or can't be read. */
   load(externalId: string, options?: IssueRequestOptions): Promise<IssueProviderBrief | null>;
-  /** The issues that block this one. */
+  /** The issues that block this one and are still open. */
   dependencies?(
     externalId: string,
     options?: IssueRequestOptions,

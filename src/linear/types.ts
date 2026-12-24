@@ -35,6 +35,8 @@ export type EpicSnapshot = LinearSchedulingMetadata & {
 export type DependencyEdge = {
   blockerLinearIssueId: string;
   blockedLinearIssueId: string;
+  /** The blocker's state type, when the read included it. */
+  blockerStateType?: string;
 };
 
 export type ActivityKind = "thought" | "action" | "elicitation" | "response" | "error";

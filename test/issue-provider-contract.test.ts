@@ -513,12 +513,17 @@ describe("the Linear issue provider", () => {
     });
   });
 
-  test("dependencies are the issue's blockers only", async () => {
+  test("dependencies are the issue's open blockers only", async () => {
     const { provider, tracker } = linearFixture();
     tracker.deps.set("issue-1", [
       { blockerLinearIssueId: "issue-0", blockedLinearIssueId: "issue-1" },
       { blockerLinearIssueId: "issue-0", blockedLinearIssueId: "issue-1" },
       { blockerLinearIssueId: "issue-1", blockedLinearIssueId: "issue-2" },
+      ...["completed", "canceled", "duplicate"].map((blockerStateType) => ({
+        blockerLinearIssueId: `issue-${blockerStateType}`,
+        blockedLinearIssueId: "issue-1",
+        blockerStateType,
+      })),
     ]);
     expect(await provider.dependencies!("issue-1")).toEqual(["issue-0"]);
   });

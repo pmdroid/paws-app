@@ -3,6 +3,7 @@ import {
   desc,
   eq,
   gt,
+  gte,
   inArray,
   isNotNull,
   isNull,
@@ -237,6 +238,29 @@ export function* newerIssueProviderEventHandledSteps(
       .limit(1),
   );
   return row !== undefined;
+}
+
+/** Which of these issues have a close that Paws stored at or after `since`, handled or not. */
+export function* issuesClosedSinceSteps(
+  q: Q,
+  input: { instance: string; externalIds: readonly string[]; since: number },
+): Steps<Set<string>> {
+  if (input.externalIds.length === 0) return new Set();
+  const table = q.t.issueProviderEvent;
+  const rows = yield* q.all(
+    q.orm
+      .select({ externalId: table.externalId })
+      .from(table)
+      .where(
+        and(
+          eq(table.instance, input.instance),
+          inArray(table.externalId, [...input.externalIds]),
+          eq(table.event, "issue_closed"),
+          gte(table.receivedAt, input.since),
+        ),
+      ),
+  );
+  return new Set(rows.map((row) => row.externalId));
 }
 
 /** Record what core did with a claimed event. Only the claim's owner can settle it. */

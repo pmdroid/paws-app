@@ -26,6 +26,9 @@ import {
   workStartForKeySteps,
   workStartSteps,
   WorkStartKeyTakenError,
+  issuesClosedSinceSteps,
+  lockIssueBlockerSteps,
+  saveItemDependenciesSteps,
   saveItemSchedulingSteps,
   type Db,
   type ProposedWorkScope,
@@ -65,6 +68,8 @@ export type SaveWorkInput = {
   source?: IssueRef | null;
   /** Where that issue sits in its source, and the member who leads its project. */
   sourceScope?: ProposedWorkScope & { leadUserId: string | null };
+  /** The open issues in that source that hold the work, as read at `readAt`. */
+  sourceBlockers?: { instance: string; externalIds: readonly string[]; readAt: number };
   /** The same key in the same workspace returns the same work item. */
   idempotencyKey: string;
   /** Refuse instead of returning an existing item saved under the same key. */
@@ -217,7 +222,34 @@ export function* saveWorkSteps(q: Q, input: SaveWorkInput): Steps<SaveWorkResult
       projectLeadId: lead.linearUserId,
       replaceLead: 1,
     });
+  if (input.source && input.sourceBlockers)
+    yield* saveSourceBlockersSteps(q, itemId, input.source.provider, input.sourceBlockers);
   return { ok: true, created: true, ...saved };
+}
+
+/**
+ * Stores the issues that hold a new item. The locks and the stored closes settle a blocker that
+ * closes meanwhile: either this sees its close, or its close sees the stored edge.
+ */
+function* saveSourceBlockersSteps(
+  q: Q,
+  itemId: string,
+  provider: string,
+  blockers: NonNullable<SaveWorkInput["sourceBlockers"]>,
+): Steps<void> {
+  const nodes = blockers.externalIds.toSorted().map((ref) => ({ kind: provider, ref }));
+  if (nodes.length === 0) return;
+  for (const node of nodes) yield* lockIssueBlockerSteps(q, node);
+  const closed = yield* issuesClosedSinceSteps(q, {
+    instance: blockers.instance,
+    externalIds: blockers.externalIds,
+    since: blockers.readAt,
+  });
+  yield* saveItemDependenciesSteps(
+    q,
+    itemId,
+    nodes.filter((node) => !closed.has(node.ref)),
+  );
 }
 
 /** The saved item and its request, when the item belongs to the actor's workspace. */

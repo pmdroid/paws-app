@@ -33,7 +33,7 @@ export function* itemOrderBlockersSteps(
   item: ItemDependencyTarget,
 ): Steps<ItemOrderBlocker[]> {
   const nodes = yield* listItemBlockerNodesSteps(q, item);
-  const found = yield* listDependencyBlockerItemsSteps(q, nodes);
+  const found = yield* listDependencyBlockerItemsSteps(q, nodes, item.id);
   const unmet: ItemOrderBlocker[] = [];
   for (const node of nodes) {
     const blocker = activeBlocker(found.get(dependencyNodeKey(node)) ?? []);
