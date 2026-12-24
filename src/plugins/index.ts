@@ -145,6 +145,7 @@ export {
   implementPrompt,
   POST_UPDATE_PROMPT,
 } from "./builtins/implement/prompt";
+export { reviewStage } from "./builtins/review";
 export { createExeDevVmPlugin, exeDevVmDefinition, exeDevVmSettings } from "./builtins/exe-dev";
 export {
   createBoatVmPlugin,

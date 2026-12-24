@@ -897,6 +897,15 @@ test("plugin agents offer a member API key, and an uninstalled one only offers R
   expect(open).toContain("Sample &lt;vendor&gt; API key");
   expect(open).not.toContain("Extra usage");
   expect(open).not.toContain('data-account-action="sign-in"');
+  const both = [{ ...plugin, keyVendor: "Sample", signIn: "device" as const }];
+  const device = renderAgentAccountSettings({ ...view, open: "p", plugins: both });
+  expect(device).toContain('data-account-action="sign-in"');
+  expect(device).toContain('data-account-action="api-key"');
+  const pasted = [{ ...plugin, signIn: "token" as const, tokenHelp: "Run <sample>." }];
+  const token = renderAgentAccountSettings({ ...view, open: "p", plugins: pasted });
+  expect(token).toContain("data-account-token");
+  expect(token).toContain("Run &lt;sample&gt;.");
+  expect(token).not.toContain('data-account-action="api-key"');
   const empty = { ...view, accounts: [] };
   expect(renderAgentAccountSettings(empty)).toContain('value="sample-agent"');
   expect(renderAgentAccountSettings({ ...empty, plugins: [plugin] })).not.toContain(

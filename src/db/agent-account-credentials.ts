@@ -156,11 +156,7 @@ export function* writeAgentCredentialCiphertextSteps(
       .where(and(eq(agentAccount.id, input.accountId), isNull(agentAccount.removedAt))),
   );
   if (!account) throw new AgentAccountError("not_found", "Agent account is unavailable");
-  if (!legacyAgent(account.agent)) {
-    if (input.auth !== "api_key")
-      throw new AgentAccountError("invalid", "Plugin agents accept only an API key.");
-    requireAgentId(q, account.agent, "active");
-  }
+  if (!legacyAgent(account.agent)) requireAgentId(q, account.agent, "active");
   const stored = yield* agentCredentialCiphertextSteps(q, input.accountId);
   if ((stored?.version ?? 0) + 1 !== input.version) return "stale_version";
   const written = {

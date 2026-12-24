@@ -1,3 +1,4 @@
+import { providerCredentialSteps } from "./provider-credential";
 import { resolveProviderLaunch, type ProviderPilot } from "./provider";
 import { runnerAccessFiles } from "../agent-auth";
 import { randomUUID, type KeyObject } from "node:crypto";
@@ -111,6 +112,7 @@ import {
   RUNNER_LIVE_GRACE_MS,
   RUNNER_OFFLINE_BUDGET_MS,
   CONTROL_PLANE_PROTOCOL_LEVEL,
+  PROVIDER_ACCESS_FILE,
   RunnerCommandSchema,
   RunnerEventSchema,
   type RunnerEvent,
@@ -468,6 +470,8 @@ export function createRunnerWork(options: {
     command: Extract<RunnerCommand, { type: "run" }>,
     recordAt?: number,
   ) {
+    if (options.secretsDir && !options.providerPilot?.credentials)
+      throw new RunnerWorkFencedError("This plugin needs a newer runner.");
     const standing = yield* runnerStandingSteps(q, command.runnerId);
     if (!standing?.lastSeenAt || standing.lastSeenAt < now() - RUNNER_LIVE_GRACE_MS)
       throw new Error("Provider runner is offline.");
@@ -698,6 +702,75 @@ export function createRunnerWork(options: {
   function openEventSteps(q: Q, row: StoredRunnerEvent): Steps<RunnerEvent> {
     return openRunnerEventSteps(q, eventKey, row);
   }
+  async function pluginCredential(
+    runnerId: string,
+    accountId: string,
+    commandId: string,
+    afterVersion?: number,
+    expectedPayload?: string,
+  ) {
+    const { providerPilot: pilot, secretsDir } = options;
+    const delivery = pilot?.credentials;
+    if (!pilot || !delivery || !secretsDir)
+      throw new RunnerWorkFencedError("This plugin needs a newer runner.");
+    const read = () =>
+      store.transaction(function* (q) {
+        if (
+          !runnerReleaseAtLeast(yield* runnerHostVersionSteps(q, runnerId), MINIMUM_RUNNER_VERSION)
+        )
+          throw new RunnerWorkFencedError("This plugin needs a newer runner.");
+        const envelope = yield* runnerCommandEnvelopeSteps(q, commandId);
+        if (!envelope) throw new RunnerWorkFencedError();
+        const { payload } = JSON.parse(envelope);
+        if (expectedPayload !== undefined && expectedPayload !== payload)
+          throw new RunnerWorkFencedError();
+        const command = RunnerCommandSchema.parse(
+          JSON.parse(Buffer.from(payload, "base64url").toString()),
+        );
+        if (
+          command.id !== commandId ||
+          command.runnerId !== runnerId ||
+          command.type !== "run" ||
+          !command.provider ||
+          command.account?.accountId !== accountId ||
+          !(yield* activeAccountRunnerWorkSteps(q, runnerId, accountId, now(), commandId))
+        )
+          throw new RunnerWorkFencedError();
+        yield* providerSteps(q, command);
+        const stored = yield* readAgentCredentialSteps(q, secretsDir, accountId, true);
+        const pem = yield* currentRunnerCertificatePemSteps(q, runnerId, now());
+        if (
+          !stored?.blob ||
+          stored.agent !== command.provider.providerId ||
+          !pem ||
+          (afterVersion !== undefined && afterVersion > stored.version)
+        )
+          throw new RunnerWorkFencedError();
+        const { version, blob } = stored;
+        const view = yield* providerCredentialSteps(q, pilot, command, { version, blob }, now());
+        if (view.renew) return { state: "renew" as const, version };
+        if (view.wait || afterVersion === version) return { state: "wait" as const };
+        const data = Buffer.from(JSON.stringify(view.access)).toString("base64");
+        const sealed = sealForRunner(
+          pem,
+          JSON.stringify([{ path: PROVIDER_ACCESS_FILE, data }]),
+          agentCredentialContext(commandId, accountId, version),
+        );
+        return { state: "ready" as const, version, sealed };
+      });
+    const first = await read();
+    if (first.state !== "renew") return first;
+    // Invariant: Agent auth owns the refresh lease. Recheck the command and version after network I/O.
+    try {
+      await delivery.refresh(accountId);
+    } catch {
+      throw new RunnerWorkFencedError("Plugin agent refresh failed. Sign in again.");
+    }
+    const next = await read();
+    if (next.state === "renew" || (next.state === "ready" && next.version <= first.version))
+      throw new RunnerWorkFencedError("Plugin agent refresh failed. Sign in again.");
+    return next;
+  }
   const api = {
     identity(runnerId: string) {
       return store.run((q) => runnerSteps(q, runnerId));
@@ -841,9 +914,26 @@ export function createRunnerWork(options: {
         );
       return api.attachCredentials(runnerId, result);
     },
-    attachCredentials(runnerId: string, envelopes: SignedRunnerCommand[]) {
+    async attachCredentials(
+      runnerId: string,
+      envelopes: SignedRunnerCommand[],
+    ): Promise<SignedRunnerCommand[]> {
       const { secretsDir } = options;
       if (!secretsDir || envelopes.length === 0) return Promise.resolve(envelopes);
+      const delivery = new Map<string, { version: number; sealed: string }>();
+      for (const { payload } of envelopes) {
+        const command = JSON.parse(Buffer.from(payload, "base64url").toString()) as RunnerCommand;
+        if (command.type !== "run" || !command.provider || !command.account) continue;
+        const result = await pluginCredential(
+          runnerId,
+          command.account.accountId,
+          command.id,
+          undefined,
+          payload,
+        );
+        if (result.state === "ready")
+          delivery.set(payload, { version: result.version, sealed: result.sealed });
+      }
       return store.transaction(function* (q) {
         const pem = yield* currentRunnerCertificatePemSteps(q, runnerId, now());
         const onDisk = yield* runnerSignInsOnDiskSteps(q, runnerId);
@@ -856,6 +946,11 @@ export function createRunnerWork(options: {
           const command = JSON.parse(
             Buffer.from(envelope.payload, "base64url").toString("utf8"),
           ) as RunnerCommand;
+          if (command.type === "run" && command.provider) {
+            const credential = delivery.get(envelope.payload);
+            if (credential) sent.push({ ...envelope, credential });
+            continue;
+          }
           const named = runnerCommandAccount(command);
           if (named && onDisk) continue;
           const stored = named
@@ -914,7 +1009,11 @@ export function createRunnerWork(options: {
         const account = yield* getAgentAccountSteps(q, runner.workspaceId, accountId);
         if (!(yield* activeAccountRunnerWorkSteps(q, runnerId, accountId, now())))
           throw new RunnerWorkFencedError();
-        if (account.agent === "claude" || !(yield* readAgentAuthSteps(q, accountId)))
+        if (
+          !legacyAgent(account.agent) ||
+          account.agent === "claude" ||
+          !(yield* readAgentAuthSteps(q, accountId))
+        )
           throw new RunnerWorkFencedError();
         if (yield* runnerSignInsOnDiskSteps(q, runnerId)) throw new RunnerWorkFencedError();
         const stored = yield* readAgentCredentialSteps(q, secretsDir, accountId);
@@ -936,12 +1035,18 @@ export function createRunnerWork(options: {
         };
       });
     },
-    refreshCredential(
+    async refreshCredential(
       runnerId: string,
       input: z.infer<typeof RunnerCredentialRefreshRequestSchema>,
     ) {
       const { secretsDir } = options;
       if (!secretsDir) throw new RunnerWorkFencedError();
+      const agent = await store.run(function* (q) {
+        const runner = yield* runnerSteps(q, runnerId);
+        return (yield* getAgentAccountSteps(q, runner.workspaceId, input.accountId)).agent;
+      });
+      if (!legacyAgent(agent))
+        return pluginCredential(runnerId, input.accountId, input.commandId, input.afterVersion);
       return store.transaction(function* (q) {
         const { accountId, commandId, afterVersion } = input;
         yield* runnerSteps(q, runnerId);
@@ -954,6 +1059,7 @@ export function createRunnerWork(options: {
           (stored.agent === "codex" && (yield* readAgentAuthSteps(q, accountId)))
         )
           throw new RunnerWorkFencedError();
+        if (!legacyAgent(stored.agent)) throw new RunnerWorkFencedError();
         const files = RunnerAgentCredentialFilesSchema.parse(JSON.parse(stored.blob));
         const oauth = rotatingRunnerCredential(files);
         const pem = yield* currentRunnerCertificatePemSteps(q, runnerId, at);
@@ -1038,7 +1144,10 @@ export function createRunnerWork(options: {
       return store.transaction(function* (q) {
         const runner = yield* runnerSteps(q, runnerId);
         const account = yield* getAgentAccountSteps(q, runner.workspaceId, input.accountId);
-        if (account.agent !== "claude" && (yield* readAgentAuthSteps(q, input.accountId)))
+        if (
+          !legacyAgent(account.agent) ||
+          (account.agent !== "claude" && (yield* readAgentAuthSteps(q, input.accountId)))
+        )
           throw new RunnerWorkFencedError();
         const current = yield* readAgentCredentialSteps(q, secretsDir, input.accountId, true);
         if ((current?.refreshLease?.expiresAt ?? 0) > now()) return "stale_version";

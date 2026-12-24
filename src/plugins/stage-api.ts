@@ -71,6 +71,8 @@ export interface VerifyContext {
   runImplementer(prompt: string): Promise<ImplementerTurn>;
   readCheckResults(): Promise<CheckResults | undefined>;
   runChecks(): Promise<CheckResults>;
+  /* Invariant: One turn of the configured reviewer on a read-only checkout. Only the built-in review stage gets it. */
+  runReviewer(): Promise<Readonly<{ findings: readonly Finding[] }>>;
   launchTrustedCandidate(): Promise<ObservationHandle>;
   runIndependentVerifier(handle: ObservationHandle): Promise<VerifierObservation>;
   storeEvidence(artifact: EvidenceDraft): Promise<EvidenceRef>;
@@ -81,5 +83,7 @@ export type StageNeed = keyof VerifyContext;
 export type StagePlugin<N extends StageNeed> = {
   readonly definition: PluginDefinition & { kind: "stage"; needs: readonly N[] };
   readonly phase: "work" | "verify";
+  /* Invariant: Core refuses the stage when its agent uses the same model as one of these. */
+  readonly independentOf?: readonly "implementer"[];
   run(input: VerifyInput, context: Pick<VerifyContext, N>): Promise<VerifyVerdict>;
 };

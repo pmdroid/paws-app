@@ -2012,7 +2012,13 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     ...(parents ? { sessionActorSteps: parents.actorSteps } : {}),
   });
   const placementBrowser = createRunnerPlacementBrowser({ store });
-  const agentAuth = createAgentAuth({ store, secretsDir: paths.secretsDir });
+  const pluginAgent = (agent: string) =>
+    experimentalSettings(paths.home).pluginSystem ? agentPlugins?.find(agent) : undefined;
+  const agentAuth = createAgentAuth({
+    store,
+    secretsDir: paths.secretsDir,
+    plugins: pluginAgent,
+  });
   periodic.push({
     queue: "agent.auth.refresh",
     everyMs: 60_000,
@@ -2022,8 +2028,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const accountUsage = createAccountUsage({
     store,
     secretsDir: paths.secretsDir,
-    provider: (agent) =>
-      experimentalSettings(paths.home).pluginSystem ? agentPlugins?.find(agent) : undefined,
+    provider: pluginAgent,
   });
   periodic.push({
     queue: "agent.usage.poll",
@@ -2041,12 +2046,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     store,
     agentAuth,
     secretsDir: paths.secretsDir,
-    provider: (agent) => {
-      const plugin = experimentalSettings(paths.home).pluginSystem
-        ? agentPlugins?.find(agent)
-        : undefined;
-      return plugin ?? accountProvider(agent);
-    },
+    provider: (agent) => pluginAgent(agent) ?? accountProvider(agent),
     canRunWork: ({ workspaceId, userId }) =>
       store.run((q) =>
         canCreateIssueVmSteps(q, {

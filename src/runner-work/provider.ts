@@ -10,6 +10,10 @@ import { ProviderLaunchRefSchema, type RunnerCommand } from "../runner-protocol"
 
 export type ProviderPilot = {
   home: string;
+  // Security: Supplied only after the release supporting credential delivery is required.
+  credentials?: {
+    refresh(accountId: string): Promise<boolean>;
+  };
   forWorkspace(
     workspaceId: string,
   ): Pick<ReturnType<typeof createAgentProviderRegistry>, "resolve"> | undefined;

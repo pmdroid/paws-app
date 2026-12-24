@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { readFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
@@ -20,10 +20,18 @@ import {
   saveRunProfileSteps,
   commandAccount,
   setAgentAccountEnabled,
+  setAgentAccountAuthSteps,
+  writeAgentAuthSteps,
 } from "../src/db";
+import { createRunnerKey, initializeRunnerAuthority } from "../src/runner-identity";
+import { writeAgentCredentialSteps } from "../src/credentials";
 import { createRunnerWork } from "../src/runner-work";
 import {
   RunnerCommandSchema,
+  agentCredentialContext,
+  openForRunner,
+  providerAccess,
+  providerAccessFiles,
   verifyRunnerCommand,
   type RunnerCommand,
 } from "../src/runner-protocol";
@@ -271,6 +279,169 @@ test("provider commands require a dedicated current binding, frozen profile and 
     expect(await poll()).toEqual([]);
     provider.definition = { ...provider.definition, implementationVersion: "0.2.0" };
     expect(await poll()).toEqual([envelope]);
+    const authority = await initializeRunnerAuthority(join(root, "issuer"));
+    const key = await createRunnerKey(root);
+    const issued = await authority.issue(key.csr);
+    await seed(db, (q) =>
+      q.orm.insert(q.t.runnerCertificate).values({
+        fingerprint: issued.fingerprint,
+        serial: issued.serial,
+        runnerId: "box",
+        pem: issued.pem,
+        notBefore: 0,
+        notAfter: now * 2,
+        acceptedUntil: now * 2,
+      }),
+    );
+    const secretsDir = join(root, "secrets");
+    const request = { accountId: account.id, commandId: command.id };
+    const encode = (data: unknown) => Buffer.from(JSON.stringify(data)).toString("base64");
+    const apiKey = { kind: "api_key" as const, agent, key: "member-secret" };
+    const credential = (revision: number, expiresAt?: number) =>
+      db.transaction(function* (q) {
+        const result = yield* writeAgentCredentialSteps(q, secretsDir, {
+          accountId: account.id,
+          runnerId: null,
+          version: revision,
+          now,
+          auth: "api_key",
+          signInMethod: expiresAt ? "device" : "key",
+          blob: JSON.stringify(
+            expiresAt
+              ? [{ path: "private.json", data: encode({ refreshToken: "never-send" }) }]
+              : [{ path: ".paws/api-key.json", data: encode(apiKey) }],
+          ),
+        });
+        expect(result).toBe("written");
+        if (expiresAt) yield* setAgentAccountAuthSteps(q, account.id, "subscription");
+        if (expiresAt)
+          yield* writeAgentAuthSteps(
+            q,
+            account.id,
+            JSON.stringify({ state: "signed-in", expiresAt, version: revision }),
+          );
+      });
+    let refreshes = 0;
+    let failRefresh = false;
+    const restart = (supported = true) =>
+      createRunnerWork({
+        store: db,
+        secretsDir,
+        keyId: "fixture",
+        privateKey: keys.privateKey,
+        eventKey: Buffer.alloc(32, 7),
+        now: () => now,
+        providerPilot: {
+          home: root,
+          forWorkspace: () => (allowed ? installed : undefined),
+          ...(supported
+            ? {
+                credentials: {
+                  async refresh(id: string) {
+                    expect(id).toBe(account.id);
+                    refreshes++;
+                    if (failRefresh) throw Error("never-send");
+                    await credential(3, now + 600_000);
+                    return true;
+                  },
+                },
+              }
+            : {}),
+        },
+      });
+    const decrypt = (received: { version: number; sealed?: string }) =>
+      JSON.parse(
+        openForRunner(
+          readFileSync(key.keyPath, "utf8"),
+          received.sealed!,
+          agentCredentialContext(command.id, account.id, received.version),
+        ),
+      );
+    await credential(1);
+    await expect(restart(false).refreshCredential("box", request)).rejects.toThrow(/newer runner/);
+    const [delivery] = await restart().commands("box", { providerLaunch: true });
+    expect(delivery?.credential?.version).toBe(1);
+    const keyFiles = decrypt(delivery!.credential!);
+    expect(
+      providerAccess({ provider: cap, auth: "api-key", publicFields: {} }, keyFiles, now),
+    ).toEqual(apiKey);
+    expect(() =>
+      providerAccess({ provider: cap, auth: "access-only", publicFields: {} }, keyFiles, now),
+    ).toThrow();
+    expect(JSON.stringify(delivery)).not.toContain(apiKey.key);
+    await version("0.1.10");
+    await expect(restart().refreshCredential("box", request)).rejects.toThrow(/newer runner/);
+    await version("1.0.0");
+    const policy = { provider: cap, auth: "access-only" as const, publicFields: {} };
+    provider.signIns = [
+      ...provider.signIns,
+      {
+        id: "device",
+        kind: "device",
+        billing: "subscription",
+        async start() {
+          throw Error();
+        },
+        async poll() {
+          throw Error();
+        },
+        async refresh() {
+          throw Error();
+        },
+        runnerFiles({ expiresAt }) {
+          return providerAccessFiles(
+            policy,
+            { expiresAt, accessToken: "short-lived", fields: {} },
+            now,
+          );
+        },
+      },
+    ];
+    await credential(2, now - 1);
+    const markLease = (lockUntil: number) =>
+      db.transaction((q) =>
+        writeAgentAuthSteps(
+          q,
+          account.id,
+          JSON.stringify({ state: "signed-in", expiresAt: now - 1, version: 2, lockUntil }),
+        ),
+      );
+    await markLease(now + 10000);
+    expect(await restart().refreshCredential("box", request)).toEqual({ state: "wait" });
+    expect(refreshes).toBe(0);
+    await markLease(now - 1);
+    const refreshed = await restart().refreshCredential("box", { ...request, afterVersion: 2 });
+    if (refreshed.state !== "ready") throw Error("Expected central rotation");
+    expect(refreshed.version).toBe(3);
+    expect(providerAccess(policy, decrypt(refreshed), now)).toMatchObject({
+      accessToken: "short-lived",
+    });
+    expect(refreshes).toBe(1);
+    expect(await restart().refreshCredential("box", request)).toMatchObject({
+      state: "ready",
+      version: 3,
+    });
+    expect(await restart().refreshCredential("box", { ...request, afterVersion: 3 })).toEqual({
+      state: "wait",
+    });
+    await expect(
+      restart().refreshCredential("box", { ...request, commandId: "other" }),
+    ).rejects.toThrow();
+    await expect(
+      restart().refreshCredential("box", { ...request, afterVersion: 4 }),
+    ).rejects.toThrow();
+    await expect(
+      restart().storeCredential("box", { accountId: account.id, version: 4, files: [] }),
+    ).rejects.toThrow();
+    await expect(restart().currentCredential("box", account.id)).rejects.toThrow();
+    allowed = false;
+    await expect(restart().refreshCredential("box", request)).rejects.toThrow();
+    allowed = true;
+    await credential(4, now - 1);
+    failRefresh = true;
+    await expect(restart().refreshCredential("box", request)).rejects.toThrow(
+      "Plugin agent refresh failed. Sign in again.",
+    );
     await setAgentAccountEnabled(db, {
       workspaceId: "ws",
       accountId: account.id,

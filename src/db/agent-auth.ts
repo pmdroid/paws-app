@@ -4,12 +4,9 @@ import { AgentAccountError } from "./agent-accounts";
 import { readSettingSteps, updateSettingSteps } from "./settings";
 import type { Q, Steps } from "./db";
 const key = (id: string) => `agent-auth:${id}`;
-const DEVICE_AGENTS = ["codex", "opencode"] as const;
-export function* deviceAccountSteps(
-  q: Q,
-  workspaceId: string,
-  id: string,
-): Steps<(typeof DEVICE_AGENTS)[number]> {
+/* Invariant: A plugin agent counts only while its plugin is installed and on. */
+const signInAgents = (q: Q) => ["codex", "opencode", ...(q.agentProviders?.()?.keys() ?? [])];
+export function* deviceAccountSteps(q: Q, workspaceId: string, id: string): Steps<string> {
   const a = q.t.agentAccount;
   const row = yield* q.one(
     q.orm
@@ -19,13 +16,13 @@ export function* deviceAccountSteps(
         and(
           eq(a.id, id),
           eq(a.workspaceId, workspaceId),
-          inArray(a.agent, [...DEVICE_AGENTS]),
+          inArray(a.agent, signInAgents(q)),
           isNull(a.removedAt),
         ),
       ),
   );
   if (!row) throw new AgentAccountError("not_found", "Device sign-in account is unavailable");
-  return row.agent as (typeof DEVICE_AGENTS)[number];
+  return row.agent;
 }
 export function* readAgentAuthSteps(q: Q, id: string) {
   return yield* readSettingSteps(q, key(id));
@@ -52,14 +49,13 @@ export function* claimAgentAuthSteps(
 export function* listAgentAuthSteps(q: Q) {
   const s = q.t.setting;
   const a = q.t.agentAccount;
-  const rows = yield* q.all(
+  return yield* q.all(
     q.orm
       .select({ id: a.id, agent: a.agent, value: s.value, signInMethod: a.signInMethod })
       .from(a)
       .innerJoin(s, eq(s.key, sql`'agent-auth:' || ${a.id}`))
-      .where(and(inArray(a.agent, [...DEVICE_AGENTS]), isNull(a.removedAt))),
+      .where(and(inArray(a.agent, signInAgents(q)), isNull(a.removedAt))),
   );
-  return rows.map((row) => ({ ...row, agent: row.agent as (typeof DEVICE_AGENTS)[number] }));
 }
 export function* listDeviceAgentAuthSteps(q: Q) {
   const s = q.t.setting;
