@@ -133,14 +133,14 @@ When implementation reaches its limit, Paws stops the agent and asks in the Line
 Workspace › Agents. Repositories inherit the [deployment defaults](#deployment-defaults) unless they specify their own profiles.
 
 - **Global defaults** shows the effective implementer and reviewer. They come only from the [service environment](#deployment-defaults), so the Settings API refuses a change to them with HTTP 409. Extra usage is a runner setting under Settings › Runners.
-- **Reviewer fallback** and **Helper** are shown read-only under the global defaults: the profile and the `PAWS_DEFAULT_REVIEWER_FALLBACK_*` or `PAWS_DEFAULT_HELPER_*` variables that set it, or **None** and **Same as implementer** when unset. They come only from the [service environment](#deployment-defaults); the Settings API refuses them in a save with HTTP 400.
+- **Reviewer fallback** shows the read-only profile from the service environment or **None**.
 - **Presets**: each has a **Name** (1–40 letters, digits, spaces, dots, underscores or hyphens; matching ignores case) and its own implementer and reviewer. A routing rule in a repository's [`.agents/paws.yaml`](closeout-policy.md#configure-a-repository-in-agentspawsyaml) names a preset to run matching changes with its implementer. Linear labels don't choose a preset.
 - When work moves to another agent, for example after a runner failure or a usage limit, the new agent starts fresh with a short recovery note: why the last attempt stopped, the work-in-progress commit and the latest checks.
 - Only workspace admins can read and change these settings.
 
 ### Background helper key
 
-Admins can save a separate key for background helpers through `/api/settings/helpers`. Choose Anthropic (default model `claude-haiku-5-5`), OpenAI or OpenRouter. Pick a model for OpenAI or OpenRouter. The key stays on the Paws server and never pays for coding or review. Existing runner helpers still use their current profiles.
+Admins can save a separate key for background helpers under **Workspace › Agents › Background helpers**. Choose Anthropic (default model `claude-haiku-5-5`), OpenAI or OpenRouter. Pick a model for OpenAI or OpenRouter. The key stays on the Paws server and never pays for coding or review. Set a monthly token limit and check this month’s use here. Turn helpers off to keep the key, or choose **Remove** to delete it. Changing providers requires a replacement key. Without one, new work defaults to a code task and Paws asks which repository to use.
 
 The default limit is 10 million tokens per workspace per UTC month. Calls already in progress can take usage over the limit. Set a spending limit at the provider too.
 
