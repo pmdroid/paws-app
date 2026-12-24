@@ -1,9 +1,12 @@
-import { isBlockerSatisfied, isTerminalWorkItemState } from "../core";
+import { isBlockerSatisfied, isTerminalWorkItemState, type BlockerHold } from "../core";
 import {
   dependencyNodeKey,
+  getConfirmedRemoteMergeSteps,
   listDependencyBlockerItemsSteps,
   listItemBlockerNodesSteps,
+  meetBlockerHoldSteps,
   readItemDependencyTargetSteps,
+  type Db,
   type DependencyBlockerItem,
   type DependencyNode,
   type ItemDependencyTarget,
@@ -11,7 +14,8 @@ import {
   type ReadinessInputs,
   type Steps,
 } from "../db";
-import type { DependencyReadiness } from "./dependencies";
+import { itemRunnerOnReleaseSteps } from "../runner-placement";
+import type { DependencyReadiness, RunnerReleases, RunningDeploy } from "./dependencies";
 
 type Target = { itemId: string; inputs?: ReadinessInputs };
 
@@ -37,15 +41,66 @@ export function* itemOrderBlockersSteps(
   const unmet: ItemOrderBlocker[] = [];
   for (const node of nodes) {
     const blocker = activeBlocker(found.get(dependencyNodeKey(node)) ?? []);
+    const key = blocker?.key ?? node.ref;
+    if (node.hold) {
+      // What met the hold came from the blocker's confirmed merge.
+      if (
+        node.holdMet &&
+        (node.hold === "deploy" || (yield* itemRunnerOnReleaseSteps(q, item.id, node.holdMet)))
+      )
+        continue;
+      unmet.push({ node, key: blocker?.mergeSha ? HOLD_TEXT[node.hold](key) : key });
+      continue;
+    }
     if (
       blocker &&
       !blocker.cancelRequested &&
       (isBlockerSatisfied(blocker) || (blocker.splitClosed && blocker.state === "completed"))
     )
       continue;
-    unmet.push({ node, key: blocker?.key ?? node.ref });
+    unmet.push({ node, key });
   }
   return unmet;
+}
+
+const HOLD_TEXT: Record<BlockerHold, (key: string) => string> = {
+  runner_release: (key) => `waiting for a runner release with ${key}`,
+  deploy: (key) => `waiting for the ${key} fix to be deployed`,
+};
+
+/** Looks for the release or the deploy that has the merge of each labelled blocker of `itemId`. */
+export async function checkBlockerHolds(
+  store: Db,
+  itemId: string,
+  checks: { releases?: RunnerReleases; deployed?: RunningDeploy },
+): Promise<void> {
+  const waiting = await store.run(function* (q) {
+    const nodes = (yield* listItemBlockerNodesSteps(q, { id: itemId })).flatMap((node) =>
+      node.hold && !node.holdMet ? [{ ...node, hold: node.hold }] : [],
+    );
+    const found = yield* listDependencyBlockerItemsSteps(q, nodes, itemId);
+    const merged = [];
+    for (const node of nodes) {
+      const blocker = activeBlocker(found.get(dependencyNodeKey(node)) ?? []);
+      const merge = blocker && (yield* getConfirmedRemoteMergeSteps(q, blocker.id));
+      if (merge?.mergeSha)
+        merged.push({
+          node,
+          mergeSha: merge.mergeSha,
+          repository: `${merge.repositoryOwner}/${merge.repositoryName}`,
+        });
+    }
+    return merged;
+  });
+  for (const { node, mergeSha, repository } of waiting) {
+    const met =
+      node.hold === "runner_release"
+        ? await checks.releases?.(repository, mergeSha)
+        : (await checks.deployed?.(mergeSha)) === true
+          ? mergeSha
+          : null;
+    if (met) await store.transaction((q) => meetBlockerHoldSteps(q, itemId, node, met));
+  }
 }
 
 /**

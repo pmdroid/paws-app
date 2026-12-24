@@ -134,6 +134,10 @@ export const workDependency = pgTable(
     blockerRef: text("blocker_ref").notNull(),
     blockedKind: text("blocked_kind").notNull(),
     blockedRef: text("blocked_ref").notNull(),
+    /** What the blocker's label makes its dependent wait for after the merge. */
+    hold: text(),
+    /** The runner release that has the merge, or the deployed merge commit. Null until then. */
+    holdMet: text("hold_met"),
   },
   (table) => [
     primaryKey({
@@ -144,6 +148,10 @@ export const workDependency = pgTable(
     check(
       "work_dependency_not_self",
       sql`blocker_kind <> blocked_kind OR blocker_ref <> blocked_ref`,
+    ),
+    check(
+      "work_dependency_hold",
+      sql`(hold IS NULL OR hold IN ('runner_release', 'deploy')) AND (hold_met IS NULL OR hold IS NOT NULL)`,
     ),
     check(
       "work_dependency_kind",

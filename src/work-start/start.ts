@@ -3,6 +3,7 @@ import {
   PROPOSED_PRIORITIES,
   TASK_MODES,
   ulid,
+  type BlockerHold,
   type IssueRef,
   type ProposedPriority,
   type RepositoryBinding,
@@ -72,7 +73,10 @@ export type SaveWorkInput = {
   /** The source install that starts the work. It is told how the work goes. */
   sourceInstance?: string;
   /** The open issues in that source that hold the work, as read at `readAt`. */
-  sourceBlockers?: { externalIds: readonly string[]; readAt: number };
+  sourceBlockers?: {
+    issues: readonly { externalId: string; hold: BlockerHold | null }[];
+    readAt: number;
+  };
   /** The same key in the same workspace returns the same work item. */
   idempotencyKey: string;
   /** Refuse instead of returning an existing item saved under the same key. */
@@ -253,19 +257,28 @@ export function* saveSourceBlockersSteps(
   itemId: string,
   blockers: NonNullable<SaveWorkInput["sourceBlockers"]> & { provider: string; instance: string },
 ): Steps<void> {
-  const nodes = blockers.externalIds.toSorted().map((ref) => ({ kind: blockers.provider, ref }));
+  const nodes = blockers.issues
+    .toSorted((a, b) => (a.externalId < b.externalId ? -1 : 1))
+    .map(({ externalId, hold }) => ({ kind: blockers.provider, ref: externalId, hold }));
   for (const node of nodes) yield* lockIssueBlockerSteps(q, node);
   const closed = yield* issuesClosedSinceSteps(q, {
     instance: blockers.instance,
-    externalIds: blockers.externalIds,
+    externalIds: nodes.map((node) => node.ref),
     since: blockers.readAt,
   });
-  const others = (yield* listItemBlockerNodesSteps(q, { id: itemId })).filter(
-    (node) => node.kind !== blockers.provider,
+  const stored = yield* listItemBlockerNodesSteps(q, { id: itemId });
+  const others = stored.filter((node) => node.kind !== blockers.provider);
+  const metBefore = new Map(
+    stored
+      .filter((node) => node.kind === blockers.provider)
+      .map((node) => [`${node.ref}:${node.hold}`, node.holdMet]),
   );
   yield* saveItemDependenciesSteps(q, itemId, [
     ...others,
-    ...nodes.filter((node) => !closed.has(node.ref)),
+    ...nodes.flatMap(({ hold, ...node }) => {
+      if (hold) return [{ ...node, hold, holdMet: metBefore.get(`${node.ref}:${hold}`) ?? null }];
+      return closed.has(node.ref) ? [] : [node];
+    }),
   ]);
 }
 

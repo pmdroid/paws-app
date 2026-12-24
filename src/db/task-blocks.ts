@@ -1,7 +1,20 @@
 import { itemKeySql } from "./item-key";
-import { and, asc, desc, eq, inArray, ne, notExists, notInArray, or, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  inArray,
+  isNotNull,
+  isNull,
+  ne,
+  notExists,
+  notInArray,
+  or,
+  sql,
+} from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
-import { LINEAR_PROVIDER } from "../core";
+import { LINEAR_PROVIDER, type BlockerHold } from "../core";
 import { type Q, type Db, type Steps } from "./db";
 import { jsonText } from "./json-text";
 
@@ -195,6 +208,9 @@ export const ITEM_DEPENDENCY = "item";
  */
 export type DependencyNode = { kind: string; ref: string };
 
+/** A blocker, with what its label makes the dependent wait for and what met that. */
+export type DependencyBlocker = DependencyNode & { hold?: BlockerHold; holdMet?: string | null };
+
 /** The work items blocking `itemId` that have finished, for handing their results on. */
 export function* landedItemBlockersSteps(q: Q, itemId: string) {
   const { run, workDependency, workItem } = q.t;
@@ -256,7 +272,12 @@ export function* listItemBlockerNodesSteps(
   );
   const rows = yield* q.all(
     q.orm
-      .select({ kind: workDependency.blockerKind, ref: workDependency.blockerRef })
+      .select({
+        kind: workDependency.blockerKind,
+        ref: workDependency.blockerRef,
+        hold: workDependency.hold,
+        holdMet: workDependency.holdMet,
+      })
       .from(workDependency)
       .where(
         item.issue
@@ -271,11 +292,13 @@ export function* listItemBlockerNodesSteps(
       )
       .orderBy(asc(workDependency.blockerKind), asc(workDependency.blockerRef)),
   );
-  const seen = new Set<string>();
-  return rows.filter((row) => {
-    const key = `${row.kind}\u0000${row.ref}`;
-    return seen.has(key) ? false : (seen.add(key), true);
-  }) satisfies DependencyNode[];
+  const found = new Map<string, DependencyBlocker>();
+  for (const { kind, ref, hold, holdMet } of rows) {
+    const key = `${kind}\u0000${ref}`;
+    if (!found.has(key) || (hold !== null && !found.get(key)!.hold))
+      found.set(key, { kind, ref, ...(hold ? { hold: hold as BlockerHold, holdMet } : {}) });
+  }
+  return [...found.values()];
 }
 
 /** Serializes relationship edits in one workspace, so two edits cannot make a cycle together. */
@@ -295,12 +318,14 @@ export function* lockIssueBlockerSteps(q: Q, blocker: DependencyNode) {
 
 /**
  * Drops a closed outside issue from the blockers of the work items it holds, in one workspace
- * when given. Work with no blocker left can start.
+ * when given. Work with no blocker left can start. With `keepHeld`, an edge whose label waits for
+ * a release or a deploy stays.
  */
 export function* releaseClosedIssueBlockerSteps(
   q: Q,
   blocker: DependencyNode,
   workspaceId: string | null,
+  keepHeld = false,
 ) {
   const { workDependency, workStart } = q.t;
   yield* lockIssueBlockerSteps(q, blocker);
@@ -312,6 +337,7 @@ export function* releaseClosedIssueBlockerSteps(
           eq(workDependency.blockerKind, blocker.kind),
           eq(workDependency.blockerRef, blocker.ref),
           eq(workDependency.blockedKind, ITEM_DEPENDENCY),
+          keepHeld ? isNull(workDependency.hold) : undefined,
           workspaceId === null
             ? undefined
             : inArray(
@@ -334,10 +360,10 @@ export function* releaseClosedIssueBlockerSteps(
 export function* saveItemDependenciesSteps(
   q: Q,
   itemId: string,
-  blockers: readonly DependencyNode[],
+  blockers: readonly DependencyBlocker[],
 ) {
   const { workDependency, workItem } = q.t;
-  const unique = new Map<string, DependencyNode>();
+  const unique = new Map<string, DependencyBlocker>();
   for (const blocker of blockers) {
     if (!/^[a-z][a-z0-9_-]*$/.test(blocker.kind) || !blocker.ref)
       throw new Error("A dependency needs a kind and a ref");
@@ -374,6 +400,8 @@ export function* saveItemDependenciesSteps(
           blockerRef: blocker.ref,
           blockedKind: ITEM_DEPENDENCY,
           blockedRef: itemId,
+          hold: blocker.hold ?? null,
+          holdMet: (blocker.hold && blocker.holdMet) ?? null,
         })
         .onConflictDoNothing(),
     );
@@ -406,4 +434,65 @@ export function* itemDependencyCycleSteps(
     frontier = [...new Set(rows.map((row) => row.blocker))].filter((id) => !seen.has(id));
   }
   return false;
+}
+
+/** Open work whose blockers its source keeps: held by a label, or waiting for `blocker`. */
+export function* sourceBlockedWorkSteps(q: Q, blocker: DependencyNode | null) {
+  const { workDependency, workItem } = q.t;
+  return yield* q.all(
+    q.orm
+      .selectDistinct({
+        itemId: workItem.id,
+        instance: sql<string>`${workItem.issueInstance}`,
+        provider: workDependency.blockerKind,
+        externalId: sql<string>`${workItem.issueExternalId}`,
+      })
+      .from(workDependency)
+      .innerJoin(
+        workItem,
+        and(
+          eq(workItem.id, workDependency.blockedRef),
+          eq(workItem.issueProvider, workDependency.blockerKind),
+        ),
+      )
+      .where(
+        and(
+          eq(workDependency.blockedKind, ITEM_DEPENDENCY),
+          blocker
+            ? and(
+                eq(workDependency.blockerKind, blocker.kind),
+                eq(workDependency.blockerRef, blocker.ref),
+              )
+            : isNotNull(workDependency.hold),
+          isNotNull(workItem.issueInstance),
+          isNotNull(workItem.issueExternalId),
+          notInArray(workItem.state, ["merged", "completed", "cancelled"]),
+        ),
+      )
+      .orderBy(asc(workItem.id)),
+  );
+}
+
+/** Records what met a blocker's hold, while the blocker still has that hold. */
+export function* meetBlockerHoldSteps(
+  q: Q,
+  itemId: string,
+  blocker: DependencyNode & { hold: BlockerHold },
+  met: string,
+) {
+  const { workDependency } = q.t;
+  yield* q.exec(
+    q.orm
+      .update(workDependency)
+      .set({ holdMet: met })
+      .where(
+        and(
+          eq(workDependency.blockedKind, ITEM_DEPENDENCY),
+          eq(workDependency.blockedRef, itemId),
+          eq(workDependency.blockerKind, blocker.kind),
+          eq(workDependency.blockerRef, blocker.ref),
+          eq(workDependency.hold, blocker.hold),
+        ),
+      ),
+  );
 }

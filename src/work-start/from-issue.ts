@@ -1,4 +1,4 @@
-import { workItemSourceLabels, workItemSourceRef, type IssueRef } from "../core";
+import { workItemSourceLabels, workItemSourceRef, type BlockerHold, type IssueRef } from "../core";
 import {
   openSourceIssueWorkSteps,
   saveSourceIssueScopeSteps,
@@ -22,7 +22,7 @@ export type IssueStart = {
     labels?: readonly string[];
   };
   /** The open issues that block this one, and when Paws began reading them. */
-  blockedBy?: readonly { externalId: string }[];
+  blockedBy?: readonly { externalId: string; hold?: BlockerHold | null }[];
   blockersReadAt?: number;
   owner: { workspaceId: string; userId: string };
   projectLead?: { workspaceId: string; userId: string } | null;
@@ -38,10 +38,18 @@ type IssueContent = Pick<IssueStart, "issue" | "brief" | "blockersReadAt" | "pro
   blockedBy?: IssueStart["blockedBy"] | null;
 };
 
-function blockerIds({ issue, blockedBy }: IssueContent) {
-  const ids = new Set((blockedBy ?? []).map((blocker) => blocker.externalId));
-  ids.delete(issue.externalId);
-  return [...ids];
+function issuesBlocking({
+  issue,
+  blockedBy,
+}: {
+  issue: { externalId: string };
+  blockedBy?: IssueContent["blockedBy"];
+}) {
+  const found = new Map<string, { externalId: string; hold: BlockerHold | null }>();
+  for (const { externalId, hold } of blockedBy ?? [])
+    if (externalId !== issue.externalId)
+      found.set(externalId, { externalId, hold: hold ?? found.get(externalId)?.hold ?? null });
+  return [...found.values()];
 }
 
 function issueText(brief: IssueStart["brief"]) {
@@ -90,12 +98,35 @@ export async function refreshWorkFromIssue(
       });
       if (content.blockedBy)
         yield* saveSourceBlockersSteps(q, work.itemId, {
-          externalIds: blockerIds(content),
+          issues: issuesBlocking(content),
           readAt: content.blockersReadAt ?? 0,
           provider: content.issue.provider,
           instance: changed.instance,
         });
     }
+  });
+}
+
+/** Replace the stored blockers of an issue's open work with the ones its source names now. */
+export async function refreshWorkBlockers(
+  store: Db,
+  input: {
+    instance: string;
+    issue: { provider: string; externalId: string };
+    blockedBy: NonNullable<IssueContent["blockedBy"]>;
+    blockersReadAt: number;
+  },
+): Promise<void> {
+  const { instance, issue } = input;
+  await store.transaction(function* (q) {
+    const target = { instance, externalId: issue.externalId };
+    for (const work of yield* openSourceIssueWorkSteps(q, target))
+      yield* saveSourceBlockersSteps(q, work.itemId, {
+        issues: issuesBlocking(input),
+        readAt: input.blockersReadAt,
+        provider: issue.provider,
+        instance,
+      });
   });
 }
 
@@ -111,7 +142,7 @@ export async function startWorkFromIssue(
   options: { now?: () => number } = {},
 ): Promise<IssueStartResult> {
   const { brief } = request;
-  const blockers = blockerIds(request);
+  const blockers = issuesBlocking(request);
   if (blockers.length > MAX_BLOCKERS)
     return { kind: "refused", reason: `More than ${MAX_BLOCKERS} open issues block this one.` };
   const result = await saveAndStartWork(store, {
@@ -121,7 +152,7 @@ export async function startWorkFromIssue(
     mode: "code",
     source: request.issue,
     sourceInstance: request.instance,
-    sourceBlockers: { externalIds: blockers, readAt: request.blockersReadAt ?? 0 },
+    sourceBlockers: { issues: blockers, readAt: request.blockersReadAt ?? 0 },
     sourceScope: sourceScope(request, request.owner.workspaceId),
     idempotencyKey: `${request.instance}:${request.eventKey}`.slice(0, 200),
     ...(options.now ? { now: options.now() } : {}),

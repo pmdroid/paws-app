@@ -381,6 +381,27 @@ test("a startup upload that loses to a concurrent publish keeps the published co
   expect(prefixes.size).toBe(2);
 });
 
+test("a publish that another instance overtakes removes the object it replaces", async () => {
+  const { db, s3, objects, storageA, storageB } = await setup();
+  let raced = false;
+  const racing = () => {
+    const sealed = objects();
+    return {
+      ...sealed,
+      async write(key: string, bytes: Uint8Array) {
+        await sealed.write(key, bytes);
+        if (raced || !key.includes(LOG)) return;
+        raced = true;
+        await publishCloseoutEvidence(db, storageA, ITEM);
+      },
+    };
+  };
+  await publishCloseoutEvidence(db, { root: storageA.root, objects: racing }, ITEM);
+  await hydrateCloseoutEvidence(db, storageB, [ITEM], { strict: true });
+  const prefixes = new Set([...s3.objects.keys()].map((key) => key.replace(/\/\d+$/, "")));
+  expect(prefixes.size).toBe(2);
+});
+
 test("a restore that started before a file was replaced reads the replacement", async () => {
   const { db, objects, storageA, storageB } = await setup();
   await publishCloseoutEvidence(db, storageA, ITEM);
@@ -486,11 +507,8 @@ function countedRuns(db: Db) {
   const counts = { runs: 0 };
   const counted = new Proxy(db, {
     get(target, key, receiver) {
-      if (key !== "run") return Reflect.get(target, key, receiver);
-      return (...args: Parameters<Db["run"]>) => {
-        counts.runs++;
-        return target.run(...args);
-      };
+      if (key === "run" || key === "transaction") counts.runs++;
+      return Reflect.get(target, key, receiver);
     },
   });
   return { counts, db: counted };

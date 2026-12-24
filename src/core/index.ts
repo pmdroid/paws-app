@@ -254,6 +254,7 @@ export { linearBudgetIsLow, LOW_BUDGET_FRACTION } from "./linear-budget";
 export { assertQuestionOwner, StaleQuestionOwner } from "./question-owner";
 export {
   blockerLabelHold,
+  type BlockerHold,
   isRepositoryName,
   repositoryMentions,
   MAX_WORK_ITEM_PROJECT_LENGTH,

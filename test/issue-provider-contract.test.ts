@@ -513,7 +513,7 @@ describe("the Linear issue provider", () => {
     });
   });
 
-  test("dependencies are the issue's open blockers only", async () => {
+  test("dependencies are the issue's blockers with their labels, a completed one marked closed", async () => {
     const { provider, tracker } = linearFixture();
     tracker.deps.set("issue-1", [
       { blockerLinearIssueId: "issue-0", blockedLinearIssueId: "issue-1" },
@@ -523,9 +523,13 @@ describe("the Linear issue provider", () => {
         blockerLinearIssueId: `issue-${blockerStateType}`,
         blockedLinearIssueId: "issue-1",
         blockerStateType,
+        blockerLabels: ["needs deploy"],
       })),
     ]);
-    expect(await provider.dependencies!("issue-1")).toEqual(["issue-0"]);
+    expect(await provider.dependencies!("issue-1")).toEqual([
+      { externalId: "issue-0" },
+      { externalId: "issue-completed", labels: ["needs deploy"], closed: true },
+    ]);
   });
 
   test("posting a session link twice updates one attachment", async () => {
