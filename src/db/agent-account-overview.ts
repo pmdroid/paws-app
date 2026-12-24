@@ -1,7 +1,6 @@
 import { providerUsageSteps } from "./account-provider-usage";
 import { agentAuthFailureSteps, setAgentAccountSignInMethodSteps } from "./agent-auth";
 import { and, asc, eq, gt, inArray, isNull } from "drizzle-orm";
-import { type RunnerCodingAgent } from "../runner-protocol";
 import { AgentAccountError, listAgentBindingsSteps } from "./agent-accounts";
 import {
   agentCredentialSecretJoin,
@@ -169,7 +168,7 @@ export function* orderAgentAccountsSteps(
   q: Q,
   input: {
     workspaceId: string;
-    agent: RunnerCodingAgent;
+    agent: string;
     ids: string[];
     now: number;
     ownerUserId?: string;

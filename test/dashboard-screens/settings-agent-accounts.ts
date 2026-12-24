@@ -7,7 +7,7 @@ const minutesAgo = (minutes: number) => at(now) - minutes * 60_000;
 
 const account = (
   id: string,
-  agent: "claude" | "codex" | "grok" | "opencode",
+  agent: "claude" | "codex" | "grok" | "opencode" | "sample-agent",
   label: string,
   change: Record<string, unknown> = {},
 ) => ({
@@ -57,6 +57,10 @@ const states = [
   account("A5", "grok", "Build keys", { auth: "api_key" }),
   account("A6", "opencode", "Shared", { credential: null }),
 ];
+const sample = account("A7", "sample-agent", "Aisha · Key", {
+  auth: "api_key",
+  usage: { limits: [], observedAt: minutesAgo(40), unavailable: "Billed per use" },
+});
 const api = (accounts: object[], canManage = true) => ({
   ...statusApi(),
   "/api/runners/agent-accounts": {
@@ -85,11 +89,14 @@ export default [
     ...screen,
     name: "settings-agent-accounts-plugin",
     widths: [1440, 390],
+    act: manage("Aisha · Key"),
     api: {
       ...screen.api,
       "/api/runners/agent-accounts": {
-        ...screen.api["/api/runners/agent-accounts"],
-        plugins: [{ id: "sample-agent", label: "Sample agent", installed: true }],
+        ...api([claude, codex, sample])["/api/runners/agent-accounts"],
+        plugins: [
+          { id: "sample-agent", label: "Sample agent", installed: true, keyVendor: "Sample" },
+        ],
       },
     },
   },

@@ -20,7 +20,6 @@ import {
   type Q,
 } from "../db";
 import { agentSignIn, type AgentProvider } from "../plugins";
-import type { RunnerCodingAgent } from "../runner-protocol";
 import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
 
 const agentSchema = z.enum(SUPPORTED_AGENTS);
@@ -36,7 +35,7 @@ export function* saveApiKeySteps(
   q: Q,
   secretsDir: string,
   accountId: string,
-  agent: RunnerCodingAgent,
+  agent: string,
   key: string,
   method: string,
   now: number,

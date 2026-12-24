@@ -156,7 +156,7 @@ An agent's state belongs to the user agents run as. With `"agentUser": "paws-age
 
 ## Sign in to agent accounts
 
-Sign in to coding agents in **Settings › Agent accounts**. Add an account and choose **Sign in**, and Paws saves the account for all your issue VMs. A Claude account takes the token that `claude setup-token` prints. A Codex or OpenCode account signs in in the browser: the dialog shows a code and a link to OpenAI or OpenCode Console, Paws itself completes the sign-in and refreshes the credentials, and no runner takes part. Paws places work only through healthy agent accounts in issue VMs with access to the repository. If none is available, the item waits and the dashboard shows why.
+Sign in to coding agents in **Settings › Agent accounts**. Add an account and choose **Sign in**, and Paws saves the account for all your issue VMs. A Claude account takes the token that `claude setup-token` prints. A Codex or OpenCode account signs in in the browser: the dialog shows a code and a link to OpenAI or OpenCode Console, Paws itself completes the sign-in and refreshes the credentials, and no runner takes part. Paws places work only through healthy agent accounts in issue VMs with access to the repository. If none is available, the item waits and the dashboard shows why. An agent added by an installed plugin runs on your own API key if the plugin supports it: choose **Add account**, pick the agent and paste the key. Only you can replace or remove it.
 
 An account's extra usage setting is in **Settings › Agent accounts** too. When it is on and a usage window is spent, Paws keeps running work on that account and the provider bills the extra usage.
 

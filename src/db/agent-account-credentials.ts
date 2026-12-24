@@ -4,6 +4,7 @@ import { agentAuthFailureSteps } from "./agent-auth";
 import { and, asc, eq, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import { legacyAgent, CENTRAL_CREDENTIAL_AGENTS, type RunnerCodingAgent } from "../runner-protocol";
 import { AgentAccountError, listAgentBindingsSteps } from "./agent-accounts";
+import { requireAgentId } from "./agent-id";
 import { readSecretSteps, writeSecretSteps } from "./credentials";
 import { type Q, type Steps } from "./db";
 import type { RunnerAgentLimit } from "./runners";
@@ -155,8 +156,11 @@ export function* writeAgentCredentialCiphertextSteps(
       .where(and(eq(agentAccount.id, input.accountId), isNull(agentAccount.removedAt))),
   );
   if (!account) throw new AgentAccountError("not_found", "Agent account is unavailable");
-  if (!legacyAgent(account.agent))
-    throw new AgentAccountError("invalid", "Member sign-in is unavailable for plugin agents.");
+  if (!legacyAgent(account.agent)) {
+    if (input.auth !== "api_key")
+      throw new AgentAccountError("invalid", "Plugin agents accept only an API key.");
+    requireAgentId(q, account.agent, "active");
+  }
   const stored = yield* agentCredentialCiphertextSteps(q, input.accountId);
   if ((stored?.version ?? 0) + 1 !== input.version) return "stale_version";
   const written = {

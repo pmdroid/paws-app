@@ -360,7 +360,7 @@ export async function createAgentAccount(
 
 export function* ownerHasAgentAccountSteps(
   q: Q,
-  input: { workspaceId: string; ownerUserId: string; agent: RunnerCodingAgent },
+  input: { workspaceId: string; ownerUserId: string; agent: string },
 ) {
   const { agentAccount: a, workspace } = q.t;
   yield* q.all(
@@ -672,7 +672,7 @@ function signedInAccounts(
       and(
         eq(a.workspaceId, workspaceId),
         ownerFilter,
-        inArray(a.agent, [...SUPPORTED_AGENTS]),
+        inArray(a.agent, [...SUPPORTED_AGENTS, ...(q.agentProviders?.()?.keys() ?? [])]),
         agent === undefined ? undefined : eq(a.agent, agent),
         eq(a.enabled, 1),
         isNull(a.removedAt),

@@ -878,26 +878,32 @@ test("a longer status widens the status column on every row", () => {
   expect(page({ ...codex, health: "expiring" })).toBe(true);
 });
 
-test("plugin accounts show the registered label and stay read-only after uninstall", () => {
+test("plugin agents offer a member API key, and an uninstalled one only offers Remove", () => {
+  const plugin = { id: "sample-agent", label: "Sample <harness>", installed: true };
   const view = {
-    accounts: [{ ...account("p", "Saved account"), agent: "sample-agent" }],
+    accounts: [{ ...account("p", "Saved account"), agent: "sample-agent", credential: null }],
     canManage: true,
     runners: null,
     busy: null,
     error: null,
     confirm: null,
-    plugins: [{ id: "sample-agent", label: "Sample <harness>", installed: true }],
+    plugins: [{ ...plugin, keyVendor: "Sample <vendor>" }],
   };
   const shown = renderAgentAccountSettings(view);
   expect(shown).toContain("Sample &lt;harness&gt;");
-  expect(shown).toContain("workspace secret");
-  expect(shown).toContain("Saved account");
-  expect(shown).not.toContain('data-account-id="p"');
+  expect(shown).toContain("Add API key");
   expect(shown).not.toContain('value="sample-agent"');
-  expect(
-    renderAgentAccountSettings({
-      ...view,
-      plugins: [{ id: "sample-agent", label: "sample-agent", installed: false }],
-    }),
-  ).toContain("saved accounts cannot run");
+  const open = renderAgentAccountSettings({ ...view, open: "p", apiKey: "p" });
+  expect(open).toContain("Sample &lt;vendor&gt; API key");
+  expect(open).not.toContain("Extra usage");
+  expect(open).not.toContain('data-account-action="sign-in"');
+  const empty = { ...view, accounts: [] };
+  expect(renderAgentAccountSettings(empty)).toContain('value="sample-agent"');
+  expect(renderAgentAccountSettings({ ...empty, plugins: [plugin] })).not.toContain(
+    'value="sample-agent"',
+  );
+  const gone = renderAgentAccountSettings({ ...view, plugins: [{ ...plugin, installed: false }] });
+  expect(gone).toContain("saved accounts cannot run");
+  expect(gone).toContain('data-account-action="remove"');
+  expect(gone).not.toContain("Add API key");
 });

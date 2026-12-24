@@ -2041,7 +2041,12 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     store,
     agentAuth,
     secretsDir: paths.secretsDir,
-    provider: accountProvider,
+    provider: (agent) => {
+      const plugin = experimentalSettings(paths.home).pluginSystem
+        ? agentPlugins?.find(agent)
+        : undefined;
+      return plugin ?? accountProvider(agent);
+    },
     canRunWork: ({ workspaceId, userId }) =>
       store.run((q) =>
         canCreateIssueVmSteps(q, {
