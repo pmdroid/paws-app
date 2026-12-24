@@ -1,9 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
+import { eq } from "drizzle-orm";
 import { RUNNER_LEASE_GRACE_MS } from "../runner-protocol";
 import {
   releaseTestPermit,
-  runnerTestLaneSteps,
-  setRunnerTestCapacitySteps,
+  runnerTestCapacitySteps,
   takeTestPermit,
   TEST_PERMIT_TTL_MS,
   type Db,
@@ -158,10 +158,10 @@ test("a 16-core, 32 GB runner runs three 4/8 checks, or five 1/1 beside one 4/8"
   const db = await host(16, 32);
   for (const run of ["a", "b", "c"]) expect(await sized(db, run, 4, 8)).toEqual({ granted: true });
   expect(await sized(db, "d", 4, 8)).toMatchObject({ granted: false, holder: "a", oversize: null });
-  expect(await db.run((q) => runnerTestLaneSteps(q, "r1"))).toEqual({
-    cpus: 12,
-    memoryGb: 24,
-    capacity: { cpus: 14, memoryGb: 28, override: null },
+  expect(await db.run((q) => runnerTestCapacitySteps(q, "r1"))).toEqual({
+    cpus: 14,
+    memoryGb: 28,
+    override: null,
   });
   const light = await host(16, 32);
   expect(await sized(light, "heavy", 4, 8)).toEqual({ granted: true });
@@ -189,16 +189,18 @@ test("an oversize check waits for an empty lane, runs alone and says why", async
   expect(await sized(db, "b", 1, 1, NOW + 4)).toMatchObject({ granted: false, holder: "big" });
 });
 
-test("an admin's test capacity takes effect at the next grant; no host status means 4/8", async () => {
+test("a stored test capacity takes effect at the next grant; no host status means 4/8", async () => {
   const db = await host();
   expect(await sized(db, "a", 2, 4)).toEqual({ granted: true });
   expect(await sized(db, "b", 4, 8)).toMatchObject({ granted: false });
-  await db.run((q) => setRunnerTestCapacitySteps(q, "r1", { cpus: 8, memoryGb: 16 }));
+  await seed(db, (q) =>
+    q.orm.update(q.t.runner).set({ testCpus: 8, testMemoryGb: 16 }).where(eq(q.t.runner.id, "r1")),
+  );
   expect(await sized(db, "b", 4, 8)).toEqual({ granted: true });
 });
 
 test("a runner's test capacity keeps fractional GB of reported memory", async () => {
   const db = await host(8, 16.75);
   expect(await sized(db, "a", 4, 12.7)).toEqual({ granted: true });
-  expect((await db.run((q) => runnerTestLaneSteps(q, "r1"))).capacity.memoryGb).toBe(12.7);
+  expect((await db.run((q) => runnerTestCapacitySteps(q, "r1"))).memoryGb).toBe(12.7);
 });

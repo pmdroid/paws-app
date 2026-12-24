@@ -117,7 +117,7 @@ export function issueVmsMarkup(
         vm.installed === false
           ? recoveryNote(vm)
           : (vm.detail ?? (failed ? vm.failure?.split(/\r?\n/, 1)[0] : null));
-      return `<li class="ds-row runner-vm">${detailGlyph(glyph)}<div class="runner-row-name"><a class="work-title" href="${esc(issue)}"><span class="lin-id">${esc(vm.identifier)}</span> ${esc(vm.title)}</a><span class="runner-facts">${esc(details.join(" · "))}</span>${notes}${detail ? `<span class="runner-note${failed ? " bad" : ""}">${esc(detail)}</span>` : ""}</div><span class="runner-state${failed ? " bad" : ""}">${esc(label)}</span></li>`;
+      return `<li class="ds-row runner-vm">${detailGlyph(glyph)}<div class="runner-row-name"><a class="work-title" href="${esc(issue)}"><span class="lin-id">${esc(vm.identifier)}</span> ${esc(vm.title)}</a><span class="runner-facts">${esc(details.join(" · "))}${vm.runnerId ? ` · <a href="${esc(routeHref({ view: "runners", id: vm.runnerId }))}">Runner</a>` : ""}</span>${notes}${detail ? `<span class="runner-note${failed ? " bad" : ""}">${esc(detail)}</span>` : ""}</div><span class="runner-state${failed ? " bad" : ""}">${esc(label)}</span></li>`;
     })
     .join("");
   if (!rows && !message) return "";

@@ -140,17 +140,13 @@ async function fixture() {
       const { runners } = (await response!.json()) as { runners: Listed[] };
       return runners.find((row) => row.id === id)!;
     },
-    async set(concurrency: unknown, as = admin) {
-      const response = (await browser.browser(
-        new Request(`https://paws.invalid/api/runners/${runnerId}/concurrency`, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ concurrency }),
-        }),
-        as,
-        [],
-      ))!;
-      return { status: response.status, body: (await response.json()) as { error?: string } };
+    choose(desired: number) {
+      return seed(db, (q) =>
+        q.orm
+          .update(q.t.runnerCapacity)
+          .set({ desired })
+          .where(eq(q.t.runnerCapacity.runnerId, runnerId)),
+      );
     },
   };
 }
@@ -204,19 +200,13 @@ test("the heartbeat reply carries the chosen concurrency only to runners that re
   expect(reply).toEqual({
     leases: [],
     fenced: [],
-    packages: [],
     protocolLevel: CONTROL_PLANE_PROTOCOL_LEVEL,
   });
   expect((await runner.list()).concurrency).toEqual({ desired: null, applied: 4, ceiling: null });
-  const old = await runner.set(2);
-  expect(old.status).toBe(400);
-  expect(old.body.error).toContain("Update this runner");
-
   expect(await runner.heartbeat({ capacity: 4, ceiling: 4 })).toEqual({
     leases: [],
     fenced: [],
     concurrency: 4,
-    packages: [],
     protocolLevel: CONTROL_PLANE_PROTOCOL_LEVEL,
   });
   expect(await runner.list()).toMatchObject({
@@ -225,52 +215,18 @@ test("the heartbeat reply carries the chosen concurrency only to runners that re
   });
 });
 
-test("admins change concurrency within one heartbeat and cannot exceed the ceiling", async () => {
+test("the heartbeat applies a stored concurrency up to the host's ceiling", async () => {
   const runner = await fixture();
   await runner.heartbeat({ capacity: 4, ceiling: 4 });
-
-  const above = await runner.set(5);
-  expect(above.status).toBe(400);
-  expect(above.body.error).toBe("Concurrency must be from 1 to 4, the limit set on the host.");
-  expect((await runner.set(0)).status).toBe(403);
-
-  expect((await runner.set(2)).status).toBe(200);
+  await runner.choose(2);
   expect((await runner.list()).slots.total).toBe(2);
   expect((await runner.heartbeat({ capacity: 4, ceiling: 4 })).concurrency).toBe(2);
-  await runner.heartbeat({ capacity: 2, ceiling: 4 });
-  expect((await runner.list()).concurrency).toEqual({ desired: 2, applied: 2, ceiling: 4 });
-
-  expect((await runner.set(3)).status).toBe(200);
-  expect((await runner.list()).slots.total).toBe(2);
+  await runner.choose(3);
   expect((await runner.heartbeat({ capacity: 2, ceiling: 4 })).concurrency).toBe(3);
-  await runner.heartbeat({ capacity: 3, ceiling: 4 });
-  expect((await runner.list()).slots.total).toBe(3);
-
   expect((await runner.heartbeat({ capacity: 2, ceiling: 2 })).concurrency).toBe(2);
-  expect(
-    await runner.db.run((q) =>
-      q.all(
-        q.orm
-          .select({ action: q.t.workspaceAccessAudit.action })
-          .from(q.t.workspaceAccessAudit)
-          .where(eq(q.t.workspaceAccessAudit.action, "runner.concurrency")),
-      ),
-    ),
-  ).toHaveLength(2);
 });
 
-test("members see concurrency but cannot change it", async () => {
-  const runner = await fixture();
-  await runner.heartbeat({ capacity: 3, ceiling: 3 });
-  expect((await runner.set(1, runner.member)).status).toBe(403);
-  expect((await runner.list(runner.member)).concurrency).toEqual({
-    desired: null,
-    applied: 3,
-    ceiling: 3,
-  });
-});
-
-test("lowering concurrency below running work holds back new placement", async () => {
+test("a stored concurrency below running work holds back new placement", async () => {
   const runner = await fixture();
   await runner.heartbeat({ capacity: 3, ceiling: 3 });
   for (const index of [0, 1]) {
@@ -305,7 +261,7 @@ test("lowering concurrency below running work holds back new placement", async (
     );
   }
   expect(await runnerHasCapacity(runner.db, runner.runnerId, runner.now)).toBe(true);
-  expect((await runner.set(1)).status).toBe(200);
+  await runner.choose(1);
   expect(await runnerHasCapacity(runner.db, runner.runnerId, runner.now)).toBe(false);
   expect((await runner.list()).slots).toEqual({ used: 2, total: 1 });
   expect(

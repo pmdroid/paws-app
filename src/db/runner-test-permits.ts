@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNotNull, isNull, lte } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, lte } from "drizzle-orm";
 import type { Db, Q, Steps } from "./db";
 import { runnerLeaseCutoff, runnerWorkSettledSteps } from "./runner-lease";
 
@@ -44,27 +44,6 @@ export function* runnerTestCapacitySteps(
       ? 8
       : Math.max(0, Math.floor((row.memoryBytes / 1024 ** 3 - 4) * 10) / 10);
   return { ...(override ?? { cpus, memoryGb }), override };
-}
-
-export function* setRunnerTestCapacitySteps(q: Q, runnerId: string, value: TestCapacity | null) {
-  const { runner } = q.t;
-  yield* q.exec(
-    q.orm
-      .update(runner)
-      .set({ testCpus: value?.cpus ?? null, testMemoryGb: value?.memoryGb ?? null })
-      .where(eq(runner.id, runnerId)),
-  );
-}
-
-export function* runnerTestLaneSteps(q: Q, runnerId: string) {
-  const { runnerTestPermit: permit } = q.t;
-  const granted = yield* q.all(
-    q.orm
-      .select({ cpus: permit.cpus, memoryGb: permit.memoryGb })
-      .from(permit)
-      .where(and(eq(permit.runnerId, runnerId), isNotNull(permit.grantedAt))),
-  );
-  return { ...total(granted), capacity: yield* runnerTestCapacitySteps(q, runnerId) };
 }
 
 function* leaseLostSteps(q: Q, runId: string, now: number): Steps<boolean> {

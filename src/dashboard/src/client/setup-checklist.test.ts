@@ -11,7 +11,7 @@ const admin: SetupResponse = {
   linear: true,
   github: true,
   issueVms: false,
-  ownRunner: false,
+  issueVmAllowance: true,
   agent: false,
   delegated: false,
 };
@@ -79,18 +79,34 @@ test("an admin with issue VMs moves on to the agent account", async () => {
   expect(checklist?.querySelector('a[href="/runners"]')).toBeNull();
 });
 
-test("a member sees only the agent account step and waits if compute is unavailable", async () => {
-  const { checklist } = await overview(Response.json({ ...admin, role: "member", github: false }));
-  expect(checklist?.querySelectorAll("li")).toHaveLength(1);
-  const step = checklist?.querySelector("li");
-  expect(step?.querySelector(".setup-step-title")?.textContent).toBe("Add your agent account");
-  expect(step?.querySelector("a")?.getAttribute("href")).toBe("/settings/agent-accounts");
-  expect(step?.textContent).toContain("Your issues wait until an admin sets up issue VMs.");
+test.each([
+  [false, "You have no issue VM allowance. An admin must give you one before your work can run."],
+  [true, "Your work waits until an admin sets up issue VMs."],
+])(
+  "a member is told who can get them an issue VM (allowance %s)",
+  async (issueVmAllowance, hint) => {
+    const member = { ...admin, role: "member", github: false, issueVmAllowance };
+    const { checklist } = await overview(Response.json(member));
+    const [agent, vm, ...rest] = checklist?.querySelectorAll("li") ?? [];
+    expect(rest).toEqual([]);
+    expect(agent?.querySelector(".setup-step-title")?.textContent).toBe("Add your agent account");
+    expect(agent?.querySelector("a")?.getAttribute("href")).toBe("/settings/agent-accounts");
+    expect(vm?.querySelector(".setup-step-title")?.textContent).toBe("Get an issue VM");
+    expect(vm?.textContent).toContain(hint);
+    expect(vm?.querySelector("a")).toBeNull();
+  },
+);
+
+test("an admin without an allowance is sent to set one", async () => {
+  const { checklist } = await overview(Response.json({ ...admin, issueVmAllowance: false }));
+  expect(checklist?.querySelector('[aria-current="step"]')?.textContent).toContain(
+    "You have no issue VM allowance. Set one in Workspace › Issue VMs.",
+  );
 });
 
-test("a member with an agent account sees no checklist", async () => {
-  const { checklist } = await overview(Response.json({ ...admin, role: "member", agent: true }));
-  expect(checklist).toBeNull();
+test("a member with an agent account and an issue VM sees no checklist", async () => {
+  const ready = { ...admin, role: "member", agent: true, issueVms: true };
+  expect((await overview(Response.json(ready))).checklist).toBeNull();
 });
 
 test("a failed setup request leaves Overview visible without the checklist", async () => {

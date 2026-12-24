@@ -184,7 +184,7 @@ test("an empty repository scope or a missing Linear app hides everything", async
   expect(await reader(db, null).getWork(scope(), "PAS-1")).toBeNull();
 });
 
-test("capacity counts the member's runners and shared issue VMs, and names no work", async () => {
+test("capacity counts issue VMs only, and names no work", async () => {
   const db = await workspace();
   await seed(
     db,
@@ -246,10 +246,10 @@ test("capacity counts the member's runners and shared issue VMs, and names no wo
   });
 
   const facts = await reader(db).capacity(scope());
-  expect(facts.runners).toEqual({ online: 2, total: 3 });
-  expect(facts.slots).toEqual({ used: 0, total: 3 });
+  expect(facts.runners).toEqual({ online: 1, total: 1 });
+  expect(facts.slots).toEqual({ used: 0, total: 1 });
   expect(facts.accounts).toEqual([{ agent: "claude", state: "needs_sign_in", resetsAt: null }]);
-  expect(facts.observedAt).toBe(new Date(NOW - 1_000).toISOString());
+  expect(facts.observedAt).toBe(new Date(NOW - 2_000).toISOString());
   const text = JSON.stringify(facts);
   for (const secret of [
     "PAS-",

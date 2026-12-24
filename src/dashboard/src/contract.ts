@@ -1276,7 +1276,7 @@ export interface SetupResponse {
   workspace?: string;
   github: boolean;
   issueVms: boolean;
-  ownRunner: boolean;
+  issueVmAllowance: boolean;
   agent: boolean;
   delegated: boolean;
 }
@@ -1293,7 +1293,7 @@ export function parseSetupResponse(input: unknown) {
         github: boolean(body, "github", path),
         ...(body["helperKey"] === undefined ? {} : { helperKey: boolean(body, "helperKey", path) }),
         issueVms: boolean(body, "issueVms", path),
-        ownRunner: boolean(body, "ownRunner", path),
+        issueVmAllowance: boolean(body, "issueVmAllowance", path),
         agent: boolean(body, "agent", path),
         delegated: boolean(body, "delegated", path),
       };

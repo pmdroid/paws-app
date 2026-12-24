@@ -60,7 +60,6 @@ beforeEach(() => {
     requests.push({ url: path, init });
     if (path === "/api/runners") return Response.json({ runners: [runner], serverVersion: null });
     if (path === "/api/auth/session") return Response.json({ userId: "owner", role: "member" });
-    if (path === `/api/runners/${RUNNER}/policy`) return Response.json({ ownerUserId: "owner" });
     if (path === "/api/runners/usage") return Response.json({ usage: [] });
     if (path === "/api/runners/agent-accounts")
       return Response.json({ accounts: [{ agent: "claude", credential: {}, usage: null }] });
@@ -121,50 +120,6 @@ test("the Agents block lists agents and versions without sign-in or usage", asyn
   expect(requests.some((request) => String(request.init?.body ?? "").includes("sharing"))).toBe(
     false,
   );
-});
-
-test("Packages shows repository requests and install states without editing", async () => {
-  asAdmin();
-  const fallback = globalThis.fetch;
-  globalThis.fetch = (async (url: URL | string, init?: RequestInit) => {
-    const path = new URL(String(url), ORIGIN).pathname;
-    if (path === "/api/vm-hosts") return Response.json({ hosts: [] });
-    if (path !== "/api/settings/runner-packages") return fallback(url as string, init);
-    requests.push({ url: path, init });
-    return Response.json({
-      runnerId: RUNNER,
-      packages: ["manual-only"],
-      requested: [
-        { name: "git", repositories: ["acme/app"] },
-        { name: "libpq-dev", repositories: ["acme/app"] },
-        { name: "jq", repositories: ["acme/app", "acme/tools"] },
-      ],
-      states: [
-        { name: "git", state: "installed", version: "2.43", error: null },
-        { name: "libpq-dev", state: "failed", version: null, error: "Unavailable" },
-      ],
-      errors: [],
-    });
-  }) as unknown as typeof fetch;
-  const root = window.document.createElement("div") as unknown as HTMLElement;
-  window.document.body.append(root as unknown as Parameters<typeof window.document.body.append>[0]);
-  createRunners().mount(root, ORIGIN, "live", RUNNER);
-  const section = await waitFor(() =>
-    root.querySelector(`section[aria-labelledby="runner-${RUNNER}-packages"]`),
-  );
-  if (!section) throw new Error("Packages section was not rendered");
-  expect(section.querySelector("h3")?.textContent).toBe("Packages");
-  expect([...section.querySelectorAll("li")].map((row) => row.textContent)).toEqual([
-    "gitacme/appInstalled 2.43",
-    "libpq-devacme/appFailed: Unavailable",
-    "jqacme/app, acme/toolsWaiting",
-  ]);
-  expect(section.querySelector("form, input, button")).toBeNull();
-  expect(
-    requests
-      .filter(({ url }) => url === "/api/settings/runner-packages")
-      .map(({ init }) => init?.method ?? "GET"),
-  ).toEqual(["GET"]);
 });
 
 test("Add a machine shows the server's refusal instead of a command", async () => {
@@ -249,7 +204,7 @@ test("the setup state asks only for the runner listener environment", async () =
   createRunners().mount(root, ORIGIN, "live", null);
   await settle();
   const setup = root.querySelector('[aria-labelledby="runner-setup-heading"]');
-  expect(setup?.querySelector("h2")?.textContent).toBe("Set up remote runners");
+  expect(setup?.querySelector("h2")?.textContent).toBe("Set up runners");
   expect([...(setup?.querySelectorAll("ol > li") ?? [])].map((li) => li.textContent)).toEqual([
     "Set PAWS_RUNNER_HOST to the address runners connect to, and PAWS_RUNNER_PORT (usually 8788), in the Paws service environment, then restart Paws.",
   ]);
@@ -260,7 +215,7 @@ test("the setup state asks only for the runner listener environment", async () =
   const details = setup?.querySelector("details");
   expect(details?.querySelector("summary")?.textContent).toBe("Setup details");
   expect(details?.textContent).toContain(
-    "After setup, select Add a machine and run its command on the Linux runner.",
+    "After setup, select Add a machine and run its command on the Linux machine.",
   );
   expect(setup?.textContent).not.toContain("runner-authority init");
 });
@@ -422,24 +377,6 @@ test("only VMs that are not Ready get a card, and Retry posts the card's id", as
 const fire = (element: Element, type: string) =>
   element.dispatchEvent(new window.Event(type, { bubbles: true }) as unknown as Event);
 
-test("only an admin owner can turn a personal runner into a VM host", async () => {
-  const root = await mountWithVms([], RUNNER, undefined, true);
-  expect(root.textContent).toContain("Personal runners are going away");
-  root.querySelector<HTMLElement>("[data-convert-host]")!.click();
-  await settle();
-  expect(
-    requests.some(
-      (r) => r.url === "/api/runners/" + RUNNER + "/vm-host" && r.init?.method === "PUT",
-    ),
-  ).toBe(true);
-});
-
-test("members see the retirement warning without conversion", async () => {
-  const root = await mountWithVms([], RUNNER);
-  expect(root.textContent).toContain("Personal runners are going away");
-  expect(root.querySelector("[data-convert-host]")).toBeNull();
-});
-
 test("Add a machine enrolls only a VM host", async () => {
   const root = await mountWithVms([], null, undefined, true);
   expect(root.querySelector("[data-vm-create]")).toBeNull();
@@ -530,6 +467,7 @@ const agentUpdates = {
 
 type SectionOptions = {
   runners: Runner[];
+  memberVms?: MemberVm[];
   grant?: { limit: number } | null;
   defaultLimit?: number;
   updates?: typeof agentUpdates;
@@ -552,7 +490,15 @@ function serveSections(role: string, options: SectionOptions) {
     if (path === "/api/runners")
       return Response.json({ runners: options.runners, serverVersion: null });
     if (path === "/api/runners/vm")
-      return Response.json({ available: true, vm: null, vms: [], size: {} });
+      return Response.json({
+        available: true,
+        vm: null,
+        vms: options.memberVms ?? [
+          memberVm("mine", "ready", { runnerId: RUNNER }),
+          memberVm("dana", "ready", { runnerId: othersRunner.id }),
+        ],
+        size: {},
+      });
     if (path === "/api/runners/vm/pools") return Response.json({ available: true, pools: [] });
     if (path === "/api/runners/issue-vms") return Response.json({ vms: options.vms ?? [] });
     if (path === "/api/settings/vm-providers")
@@ -590,11 +536,15 @@ function serveSections(role: string, options: SectionOptions) {
   }) as unknown as typeof fetch;
 }
 
-async function mountSections(role: string, options: SectionOptions) {
+async function mountSections(
+  role: string,
+  options: SectionOptions,
+  selected: string | null = null,
+) {
   serveSections(role, options);
   const root = window.document.createElement("div") as unknown as HTMLElement;
   window.document.body.append(root as unknown as Parameters<typeof window.document.body.append>[0]);
-  createRunners().mount(root, ORIGIN, "live", null);
+  createRunners().mount(root, ORIGIN, "live", selected);
   await settle();
   return root;
 }
@@ -613,20 +563,17 @@ test("an admin sees their runners, the hosts and members' runners, and the add c
   const root = await mountSections("admin", { runners: [runner, hostRunner, othersRunner] });
   const sections = [...root.querySelectorAll<HTMLElement>("[data-runners-section]")];
   expect(sections.map((section) => section.dataset.runnersSection)).toEqual([
-    "yours",
     "hosts",
+    "yours",
     "members",
   ]);
-  const [yours, hosts, members] = sections;
+  const [hosts, yours, members] = sections;
   expect(sections.map((section) => section.querySelector("h2")!.textContent)).toEqual([
-    "Your runners1",
     "Workspace VM hosts1You can run 2 issues at once in issue VMs",
+    "Your runners1",
     "Members' runners1",
   ]);
   expect(yours!.querySelector(".runner-note.bad")?.textContent).toBe("Claude needs sign-in");
-  expect(members!.querySelector(".runner-note")?.textContent).toBe(
-    "Personal runners are going away",
-  );
   expect([...yours!.querySelectorAll("[data-runner-row]")].map((row) => row.textContent)).toEqual([
     expect.stringContaining("build-box"),
   ]);
@@ -712,11 +659,11 @@ test("j and k move through the rows, enter opens one, p pauses it and escape clo
   expect(page.shortcut("Enter")).toBe(false);
   expect(page.shortcut("p")).toBe(false);
   expect(page.shortcut("k")).toBe(true);
-  expect(chosen()).toBe(RUNNER);
-  page.shortcut("k");
-  expect(chosen()).toBe(RUNNER);
-  page.shortcut("j");
   expect(chosen()).toBe(HOST);
+  page.shortcut("k");
+  expect(chosen()).toBe(HOST);
+  page.shortcut("j");
+  expect(chosen()).toBe(RUNNER);
   page.shortcut("j");
   page.shortcut("j");
   expect(chosen()).toBe(othersRunner.id);
@@ -757,9 +704,9 @@ test("a member sees their runners, the hosts and their allowance, without add or
     grant: { limit: 5 },
   });
   const sections = [...root.querySelectorAll<HTMLElement>("[data-runners-section]")];
-  expect(sections.map((section) => section.dataset.runnersSection)).toEqual(["yours", "hosts"]);
-  expect(sections[0]!.querySelectorAll("[data-runner-row]")).toHaveLength(1);
-  expect(sections[0]!.querySelector(`[data-runner-row="${RUNNER}"]`)).not.toBeNull();
+  expect(sections.map((section) => section.dataset.runnersSection)).toEqual(["hosts", "yours"]);
+  expect(sections[1]!.querySelectorAll("[data-runner-row]")).toHaveLength(1);
+  expect(sections[1]!.querySelector(`[data-runner-row="${RUNNER}"]`)).not.toBeNull();
   expect(root.querySelector("[data-vm-allowance]")?.textContent).toBe(
     "You can run 5 issues at once in issue VMs",
   );
@@ -861,16 +808,78 @@ test.each([true, false])("empty Issue VMs with provider configured: %s", async (
   expect(root.querySelector("#runner-add-dialog")?.textContent).toContain("KVM: not known");
 });
 
-test("a member with no runner of their own sees the empty state and the default allowance", async () => {
+test("a member sees the hosts and the default allowance, and no runner of their own", async () => {
   const root = await mountSections("member", { runners: [hostRunner], defaultLimit: 1 });
-  expect(
-    root.querySelector('[data-runners-section="yours"] [data-runners-empty]')?.textContent,
-  ).toBe("Ask a workspace admin to set up where work runs.");
   expect(root.querySelector("[data-vm-allowance]")?.textContent).toBe(
     "You can run 1 issue at once in issue VMs",
   );
-  expect(root.querySelector('[data-runners-section="yours"] [data-runner-row]')).toBeNull();
+  expect(root.querySelector('[data-runners-section="yours"]')).toBeNull();
   expect(root.querySelector("[data-runner-add]")).toBeNull();
+});
+
+test("a member without an allowance is told that an admin must give one", async () => {
+  const empty = await mountSections("member", { runners: [], noHosts: true, defaultLimit: 0 });
+  expect(empty.textContent).toContain(
+    "You have no issue VM allowance. A workspace admin must give you one before your work can run.",
+  );
+  const listed = await mountSections("member", { runners: [hostRunner], defaultLimit: 0 });
+  expect(listed.querySelector("[data-vm-allowance]")?.textContent).toBe(
+    "You have no issue VM allowance. A workspace admin must give you one.",
+  );
+});
+
+test.each([null, RUNNER])(
+  "a personal runner shows only its name, last contact and Remove (%s)",
+  async (selected) => {
+    const root = await mountSections(
+      "admin",
+      { runners: [runner, hostRunner], memberVms: [] },
+      selected,
+    );
+    const section = root.querySelector('[data-runners-section="personal"]')!;
+    expect(section.querySelector("li b")?.textContent).toBe("build-box");
+    expect(section.querySelector(".runner-facts")?.textContent).toBe("Last contact: Never");
+    expect(section.querySelectorAll("li button")).toHaveLength(1);
+    expect(section.textContent).toContain("Nothing changes on the machine.");
+    expect(section.textContent).toContain("sudo apt-get remove paws-runner");
+    expect(root.querySelector(`[data-runner-row="${RUNNER}"]`)).toBeNull();
+    expect(root.textContent).not.toContain("Execution history");
+    section.querySelector<HTMLElement>("[data-runner-status]")!.click();
+    await waitFor(() => root.textContent!.includes("Runner removed from Paws."));
+    expect(posted(`/api/runners/${RUNNER}/status`)).toEqual([{ status: "revoked" }]);
+  },
+);
+
+test("a member can't remove a personal runner and is sent to an admin", async () => {
+  const root = await mountSections("member", { runners: [runner], memberVms: [] });
+  const section = root.querySelector('[data-runners-section="personal"]')!;
+  expect(section.textContent).toContain("Ask a workspace admin to remove them");
+  expect(section.querySelector("button")).toBeNull();
+});
+
+test("an issue VM's runner is listed once, under Issue VMs, with a link to its page", async () => {
+  const row: IssueVmRow = {
+    state: "awake",
+    stateSince: Date.now(),
+    identifier: "PAS-7",
+    title: "Sort the list",
+    memberName: "Dana",
+    provider: "boat",
+    hostRunnerName: null,
+    spec: null,
+    failure: null,
+    runnerId: RUNNER,
+  };
+  const root = await mountSections("admin", {
+    runners: [{ ...runner, isolation: "issue_vm" }],
+    memberVms: [],
+    noHosts: true,
+    vms: [row],
+  });
+  expect(root.querySelector("[data-runner-row], [data-personal-runner]")).toBeNull();
+  expect(
+    root.querySelector('[data-runners-section="issue-vms"] .runner-facts a')?.getAttribute("href"),
+  ).toBe(`/dashboard/runners/${RUNNER}`);
 });
 
 async function openAgentUpdates(root: HTMLElement) {
@@ -974,75 +983,4 @@ test("a waiting agent row shows the session count", async () => {
   await settle();
   const block = root.querySelector(`section[aria-labelledby="runner-${RUNNER}-agents"]`)!;
   expect(block.textContent).toContain("Update to 2.1.0 waiting for 2 sessions to end");
-});
-
-async function mountPriority(answer: (priority: number) => Response) {
-  asAdmin();
-  let stored = 5;
-  const fallback = globalThis.fetch;
-  globalThis.fetch = (async (url: URL | string, init?: RequestInit) => {
-    const path = new URL(String(url), ORIGIN).pathname;
-    if (path === "/api/runners")
-      return Response.json({ runners: [{ ...runner, priority: stored }], serverVersion: null });
-    if (path !== `/api/runners/${RUNNER}/priority`) return fallback(url as string, init);
-    requests.push({ url: path, init });
-    const { priority } = JSON.parse(String(init!.body)) as { priority: number };
-    const response = answer(priority);
-    if (response.ok) stored = priority;
-    return response;
-  }) as unknown as typeof fetch;
-  const root = window.document.createElement("div") as unknown as HTMLElement;
-  window.document.body.append(root as unknown as Parameters<typeof window.document.body.append>[0]);
-  createRunners().mount(root, ORIGIN, "live", RUNNER);
-  await waitFor(() => root.querySelector("form[data-runner-priority]") !== null);
-  return root;
-}
-
-function savePriority(root: HTMLElement, value: string) {
-  const input = root.querySelector<HTMLInputElement>('input[name="priority"]')!;
-  input.value = value;
-  input.dispatchEvent(new window.Event("input") as unknown as Event);
-  root
-    .querySelector<HTMLFormElement>("form[data-runner-priority]")!
-    .dispatchEvent(new window.Event("submit", { cancelable: true }) as unknown as Event);
-}
-
-test("an admin saves a runner priority with PUT and sees the new value", async () => {
-  const root = await mountPriority((priority) => Response.json({ priority }));
-  expect(root.querySelector<HTMLInputElement>('input[name="priority"]')!.value).toBe("5");
-  savePriority(root, "20");
-  await waitFor(() => root.textContent!.includes("Runner priority saved."));
-  const put = requests.find((request) => request.url === `/api/runners/${RUNNER}/priority`);
-  expect(put?.init?.method).toBe("PUT");
-  expect(JSON.parse(String(put!.init!.body))).toEqual({ priority: 20 });
-  expect(root.querySelector<HTMLInputElement>('input[name="priority"]')!.value).toBe("20");
-  expect(root.querySelector(".runner-meta")!.textContent).toContain("Priority 20");
-});
-
-test("a refused priority shows the server's error by the field and keeps the draft", async () => {
-  const root = await mountPriority(() =>
-    Response.json({ error: "Choose a priority from 0 to 100." }, { status: 400 }),
-  );
-  savePriority(root, "300");
-  await waitFor(() => root.querySelector("form[data-runner-priority] + [role=alert]") !== null);
-  expect(root.querySelector("form[data-runner-priority] + [role=alert]")!.textContent).toBe(
-    "Choose a priority from 0 to 100.",
-  );
-  expect(root.querySelector<HTMLInputElement>('input[name="priority"]')!.value).toBe("300");
-});
-
-test("a member sees a runner priority as text, without the field", async () => {
-  const fallback = globalThis.fetch;
-  globalThis.fetch = (async (url: URL | string, init?: RequestInit) =>
-    new URL(String(url), ORIGIN).pathname === "/api/runners"
-      ? Response.json({ runners: [{ ...runner, priority: 20 }], serverVersion: null })
-      : fallback(url as string, init)) as unknown as typeof fetch;
-  const root = window.document.createElement("div") as unknown as HTMLElement;
-  window.document.body.append(root as unknown as Parameters<typeof window.document.body.append>[0]);
-  createRunners().mount(root, ORIGIN, "live", RUNNER);
-  await waitFor(() => root.querySelector(`[aria-labelledby="runner-${RUNNER}-settings"]`) !== null);
-  expect(root.querySelector("form[data-runner-priority]")).toBeNull();
-  expect(
-    root.querySelector(`[aria-labelledby="runner-${RUNNER}-settings"]`)!.textContent,
-  ).toContain("Priority 20");
 });

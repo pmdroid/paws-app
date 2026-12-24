@@ -203,7 +203,7 @@ export function createLiveRuntimeReader(options: LiveRuntimeReaderOptions): Runt
 
 function* capacitySteps(q: Q, scope: RuntimeReadScope, at: number): Steps<CapacityFacts> {
   const usable = (yield* eligibleRunnerRowsSteps(q, scope.workspaceId, "", false)).filter(
-    (runner) => runner.ownerId === scope.userId || runner.isolation === "issue_vm",
+    (runner) => runner.isolation === "issue_vm",
   );
   const online = usable.filter(
     (runner) => runner.status === "active" && (runner.lastSeenAt ?? 0) > at - RUNNER_ONLINE_MS,

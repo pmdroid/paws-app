@@ -28,7 +28,6 @@ import { schedulerRunnerSlotsSteps } from "./scheduling";
 import { runnerLeaseCutoff } from "./runner-lease";
 import { runnerSlotCapacitySql } from "./runner-slot-capacity";
 import { runnerUpgradingToSteps } from "./runners";
-import { auditWorkspaceAccessSteps } from "./workspace";
 
 export const ciWaitingSql = (q: Q, run: string): SQL =>
   sql.raw(
@@ -170,30 +169,6 @@ export function* runnerSlotMetricsSteps(q: Q, now: number) {
         desc(runner.id),
       ),
   );
-}
-
-export function* runnerFixSlotsSteps(q: Q, runnerId: string) {
-  const { runner: r, runnerCapacity: c } = q.t;
-  return yield* q.one(
-    q.orm
-      .select({
-        fixSlots: r.fixSlots,
-        capacity: runnerSlotCapacitySql(r.isolation, c.capacity, c.desired),
-      })
-      .from(r)
-      .leftJoin(c, eq(c.runnerId, r.id))
-      .where(eq(r.id, runnerId)),
-  );
-}
-
-export function* setRunnerFixSlotsSteps(q: Q, runnerId: string, fixSlots: number) {
-  const { runner: r } = q.t;
-  yield* q.exec(q.orm.update(r).set({ fixSlots }).where(eq(r.id, runnerId)));
-}
-
-export function* setRunnerPrioritySteps(q: Q, runnerId: string, priority: number) {
-  const { runner: r } = q.t;
-  yield* q.exec(q.orm.update(r).set({ priority }).where(eq(r.id, runnerId)));
 }
 
 export async function runnerOccupancy(
@@ -564,61 +539,6 @@ export async function recordRunnerCapacity(
   if ((await store.run((q) => runnerOccupancyCapacitySteps(q, runnerId))) > before)
     await wakeRunnerSlotWaits(store, runnerId, now);
   return result;
-}
-
-export class RunnerConcurrencyError extends Error {}
-
-type RunnerConcurrencyInput = {
-  runnerId: string;
-  workspaceId: string;
-  userId: string;
-  concurrency: number;
-  now: number;
-};
-
-export function* setRunnerConcurrencySteps(q: Q, input: RunnerConcurrencyInput) {
-  const { runner, runnerCapacity } = q.t;
-  const row = yield* q.one(
-    q.orm
-      .select({ ceiling: runnerCapacity.ceiling, isolation: runner.isolation })
-      .from(runner)
-      .leftJoin(runnerCapacity, eq(runnerCapacity.runnerId, runner.id))
-      .where(
-        and(
-          eq(runner.id, input.runnerId),
-          eq(runner.workspaceId, input.workspaceId),
-          isNull(runner.revokedAt),
-        ),
-      ),
-  );
-  if (!row) throw new Error("Runner is unavailable.");
-  if (row.isolation === "issue_vm")
-    throw new RunnerConcurrencyError("An issue VM runs one item at a time.");
-  if (row.ceiling === null)
-    throw new RunnerConcurrencyError(
-      "Update this runner to set its concurrency from Paws. It uses its config value until then.",
-    );
-  if (
-    !Number.isSafeInteger(input.concurrency) ||
-    input.concurrency < 1 ||
-    input.concurrency > row.ceiling
-  )
-    throw new RunnerConcurrencyError(
-      `Concurrency must be from 1 to ${row.ceiling}, the limit set on the host.`,
-    );
-  yield* q.exec(
-    q.orm
-      .update(runnerCapacity)
-      .set({ desired: input.concurrency })
-      .where(eq(runnerCapacity.runnerId, input.runnerId)),
-  );
-  yield* auditWorkspaceAccessSteps(q, {
-    workspaceId: input.workspaceId,
-    userId: input.userId,
-    action: "runner.concurrency",
-    subject: input.runnerId,
-    now: input.now,
-  });
 }
 
 export type PrioritySlot = { runnerId: string; order: number };

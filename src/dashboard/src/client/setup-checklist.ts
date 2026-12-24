@@ -5,7 +5,7 @@ import { routeHref } from "./route";
 
 type Step = {
   title: string;
-  hint: string;
+  hint: string | ((setup: SetupResponse) => string);
   done: (setup: SetupResponse) => boolean;
   result: (setup: SetupResponse) => string;
   action?: { label: string; href: string };
@@ -38,15 +38,30 @@ const GITHUB_STEP: Step = {
   },
 };
 
+const NO_ALLOWANCE = "You have no issue VM allowance. Set one in Workspace › Issue VMs.";
+
 const ISSUE_VM_STEP: Step = {
   title: "Set up issue VMs",
-  hint: "Work can't run yet. Set up a VM host or a cloud provider in Workspace › Issue VMs.",
+  hint: (setup) =>
+    setup.issueVmAllowance
+      ? "Work can't run yet. Set up a VM host or a cloud provider in Workspace › Issue VMs."
+      : NO_ALLOWANCE,
   done: (setup) => setup.issueVms,
   result: () => "Ready",
   action: {
     label: "Set up VMs",
     href: routeHref({ view: "workspace", page: "issue-vms" }),
   },
+};
+
+const MEMBER_ISSUE_VM_STEP: Step = {
+  title: "Get an issue VM",
+  hint: (setup) =>
+    setup.issueVmAllowance
+      ? "Your work waits until an admin sets up issue VMs."
+      : "You have no issue VM allowance. An admin must give you one before your work can run.",
+  done: (setup) => setup.issueVms,
+  result: () => "Ready",
 };
 
 const FIRST_WORK_DONE = {
@@ -83,7 +98,13 @@ const STANDALONE_STEPS: readonly Step[] = [
     title: "Connect the GitHub App and choose repositories",
     hint: "Every member works on every repository you choose.",
   },
-  { ...ISSUE_VM_STEP, hint: "Runs each piece of work on your Linux machine or a cloud provider." },
+  {
+    ...ISSUE_VM_STEP,
+    hint: (setup) =>
+      setup.issueVmAllowance
+        ? "Runs each piece of work on your Linux machine or a cloud provider."
+        : NO_ALLOWANCE,
+  },
   STANDALONE_AGENT_STEP,
   {
     ...FIRST_WORK_DONE,
@@ -99,14 +120,10 @@ export function renderSetupChecklist(setup: SetupResponse | null | undefined): s
   if (!setup) return "";
   const admin = setup.role === "admin";
   const [all, own] = setup.linear ? [STEPS, AGENT_STEP] : [STANDALONE_STEPS, STANDALONE_AGENT_STEP];
-  const steps = admin ? all : [own];
+  const steps = admin ? all : [own, MEMBER_ISSUE_VM_STEP];
   const done = steps.map((step) => step.done(setup));
   const next = done.indexOf(false);
   if (next === -1) return "";
-  const note =
-    !admin && !setup.issueVms
-      ? ` Your ${setup.linear ? "issues wait" : "work waits"} until an admin sets up issue VMs.`
-      : "";
   const last = admin ? steps.length - 1 : steps.length;
   const left = done.slice(0, last).filter((finished) => !finished).length;
   const goal = admin
@@ -124,7 +141,7 @@ export function renderSetupChecklist(setup: SetupResponse | null | undefined): s
     return setupStep({
       state: current ? "next" : "todo",
       title: step.title,
-      hint: esc(step.hint + note),
+      hint: esc(typeof step.hint === "string" ? step.hint : step.hint(setup)),
       side:
         step.action && (current || index < last)
           ? `<a class="btn${current ? " primary" : ""}" href="${step.action.href}">${esc(step.action.label)}</a>`

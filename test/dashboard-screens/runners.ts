@@ -52,7 +52,8 @@ const codex = agent("codex", "0.61.0");
 const runners = [
   {
     id: BUILD,
-    name: "build-01",
+    name: "eng-101-vm",
+    isolation: "issue_vm",
     ownerUserId: "admin",
     ownerName: "Aisha Khan",
     status: "active",
@@ -61,8 +62,7 @@ const runners = [
     version,
     agentUser: "paws-agent",
     idle: false,
-    slots: { used: 2, total: 4 },
-    concurrency: { desired: 4, applied: 4, ceiling: 8 },
+    slots: { used: 1, total: 1 },
     metrics: metrics(12, [31, 8], [32, 19], [480, 312], 2.41),
     running: [
       session(
@@ -71,14 +71,6 @@ const runners = [
         "Rate limit the public search endpoint",
         "working",
         minutes(28),
-      ),
-      session(
-        "run-108",
-        "ENG-108",
-        "Retry webhook deliveries with backoff",
-        "closeout",
-        minutes(9),
-        false,
       ),
     ],
     agents: signedIn("claude", "codex"),
@@ -124,6 +116,7 @@ const runners = [
     version,
     idle: false,
     slots: { used: 0, total: 4 },
+    repositories: { admin: ["acme/platform", "acme/web"], host: null },
     metrics: metrics(8, [18, 16], [64, 41], [960, 702], 1.86),
     running: [],
     codingAgents: [claude, codex],
@@ -194,7 +187,7 @@ const usage = (
 ) => ({
   commandId: `command-${id}`,
   runnerId: BUILD,
-  runnerName: "build-01",
+  runnerName: "eng-101-vm",
   runId: `run-${id}`,
   identifier,
   title,
@@ -224,6 +217,20 @@ const api = {
       {
         state: "awake",
         phase: "ready",
+        stateSince: minutes(28),
+        identifier: "ENG-101",
+        title: "Rate limit the public search endpoint",
+        memberName: "Aisha Khan",
+        provider: "exe-dev",
+        hostRunnerName: null,
+        runnerId: BUILD,
+        spec: { vcpus: 8, memoryGb: 32 },
+        detail: null,
+        failure: null,
+      },
+      {
+        state: "awake",
+        phase: "ready",
         stateSince: minutes(14),
         identifier: "ENG-112",
         title: "Show the build number in the footer",
@@ -239,7 +246,6 @@ const api = {
   },
   "/api/settings/runner-prices": {
     runners: [
-      { runnerId: BUILD, monthlyUsd: 89 },
       { runnerId: HOSTS[0], monthlyUsd: 164 },
       { runnerId: HOSTS[1], monthlyUsd: 89 },
       { runnerId: OTHER, monthlyUsd: null },
@@ -252,18 +258,6 @@ const api = {
     agents: { claude: true, codex: true },
     agentNames: ["claude", "codex"],
     lastDaily: "2026-10-09",
-  },
-  "/api/settings/runner-packages": {
-    runnerId: BUILD,
-    requested: [
-      { name: "libpq-dev", repositories: ["acme/platform"] },
-      { name: "jq", repositories: ["acme/platform", "acme/web"] },
-    ],
-    states: [
-      { name: "libpq-dev", state: "installed", version: "16.10", error: null },
-      { name: "jq", state: "installed", version: "1.7.1", error: null },
-    ],
-    errors: [],
   },
   "/api/runners/vm": { available: false, vm: null },
   "/api/runners/usage": {
@@ -288,12 +282,6 @@ const api = {
       ),
     ],
   },
-  ...Object.fromEntries(
-    runners.map((runner) => [
-      `/api/runners/${runner.id}/policy`,
-      { ownerUserId: runner.ownerUserId, fixSlots: 1 },
-    ]),
-  ),
   "/api/workspaces/members": {
     members: [
       { id: "admin", name: "Aisha Khan", active: 1, revokedAt: null },
@@ -316,7 +304,7 @@ const noRunners = {
 };
 
 async function openRow(page: Page) {
-  await page.locator(`[data-runner-row="${BUILD}"] a`).first().click();
+  await page.locator(`[data-runner-row="${HOSTS[0]}"] a`).first().click();
 }
 
 async function addRunner(page: Page) {
@@ -352,6 +340,8 @@ export default [
   { name: "runners", path: "/runners", api },
   { name: "runners-open", path: "/runners", api, act: openRow },
   { name: "runners-detail", path: `/runners/${BUILD}`, api },
+  { name: "runners-host", path: `/runners/${HOSTS[0]}`, api },
+  { name: "runners-personal", path: `/runners/${OTHER}`, api },
   { name: "runners-add-machine", path: "/runners", api, act: addRunner },
   { name: "runners-error", path: "/runners", api, act: failList },
   { name: "runners-empty", path: "/runners", api: noRunners },

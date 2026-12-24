@@ -301,6 +301,7 @@ async function verifyAgentUpdates() {
   const runner = {
     id: "agent-updates-runner",
     name: "build-box",
+    isolation: "issue_vm",
     ownerUserId: "admin",
     status: "active",
     metrics: null,
@@ -388,7 +389,7 @@ async function verifyAgentUpdates() {
       if (request.url().endsWith(settings)) memberReads.push(request.method());
     });
     await member.goto(`${f.origin}${path}`);
-    await expect(member.getByRole("heading", { name: "Your runners" })).toBeVisible();
+    await expect(member.getByRole("heading", { name: "Runners", exact: true })).toBeVisible();
     await expect(member.getByRole("region", { name: "Agent updates" })).toHaveCount(0);
     expect(memberReads).toEqual([]);
     await member.context().close();

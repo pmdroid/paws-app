@@ -13,7 +13,7 @@ const setup: SetupResponse = {
   workspace: "Acme",
   github: false,
   issueVms: false,
-  ownRunner: false,
+  issueVmAllowance: true,
   agent: false,
   delegated: false,
 };
@@ -92,7 +92,7 @@ export default [
   {
     name: "setup-overview-member",
     path: "/",
-    api: { ...api, "/api/setup": { ...setup, role: "member" } },
+    api: { ...api, "/api/setup": { ...setup, role: "member", issueVmAllowance: false } },
     ready: "[data-setup-checklist]",
   },
   {

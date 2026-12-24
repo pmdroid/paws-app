@@ -207,6 +207,7 @@ import {
 import { createNotebookHttp } from "../notebook";
 import {
   canCreateIssueVmSteps,
+  issueVmAllowanceSteps,
   handleIssueVmGrantRequest,
   handleIssueVmListRequest,
   ISSUE_VMS_PATH,
@@ -955,16 +956,12 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         const at = (secrets.dashboardNow?.() ?? new Date()).getTime();
         const setup = await store.run(function* (q): Steps<SetupResponse> {
           const facts = yield* viewerSetupFactsSteps(q, workspaceId, userId, admin);
-          const issueVms = yield* canCreateIssueVmSteps(q, {
-            workspaceId,
-            memberUserId: userId,
-            providers,
-            at,
-          });
+          const viewer = { workspaceId, memberUserId: userId, at };
           return {
             role: admin ? "admin" : "member",
             ...facts,
-            issueVms,
+            issueVms: yield* canCreateIssueVmSteps(q, { ...viewer, providers }),
+            issueVmAllowance: (yield* issueVmAllowanceSteps(q, viewer)) > 0,
             ...(admin ? { helperKey: yield* hasHelperKeySteps(q, workspaceId) } : {}),
           };
         });

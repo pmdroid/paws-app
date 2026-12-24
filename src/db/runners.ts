@@ -56,7 +56,6 @@ export type RunnerRecord = {
   name: string;
   status: "active" | "paused" | "draining" | "revoked";
   fence: number;
-  priority: number;
 };
 type StoredRunnerCertificate = {
   fingerprint: string;
@@ -74,7 +73,6 @@ function runnerColumns({ t: { runner } }: Q) {
     name: runner.name,
     status: sql<RunnerRecord["status"]>`${runner.status}`,
     fence: runner.fence,
-    priority: runner.priority,
   };
 }
 
@@ -471,7 +469,6 @@ export function* listRunnerOverviewSteps(
       status: row.status,
       isolation: row.isolation,
       fence: row.fence,
-      priority: row.priority,
       metrics:
         row.reportedAt === null
           ? null
@@ -1219,23 +1216,6 @@ export function* activeRunnerFilesystemsSteps(q: Q, workspaceId?: string) {
   }));
 }
 
-export function* runnerCpuPercentSteps(q: Q, runnerId: string, since: number) {
-  const { runner, runnerHostStatus } = q.t;
-  const row = yield* q.one(
-    q.orm
-      .select({
-        cpuPercent: runnerHostStatus.cpuPercent,
-        reportedAt: runnerHostStatus.reportedAt,
-        lastSeenAt: runner.lastSeenAt,
-      })
-      .from(runnerHostStatus)
-      .innerJoin(runner, eq(runner.id, runnerHostStatus.runnerId))
-      .where(eq(runnerHostStatus.runnerId, runnerId)),
-  );
-  if (!row || Math.max(row.reportedAt, row.lastSeenAt ?? 0) < since) return null;
-  return row.cpuPercent;
-}
-
 export function* runnerTargetForRestoreSteps(q: Q, runnerId: string) {
   const { runner, runnerHostStatus } = q.t;
   const row = yield* q.one(
@@ -1438,17 +1418,6 @@ export function* runnerPlacementPolicySteps(q: Q, runnerId: string, agent?: stri
     membership: membership ?? null,
     teams,
   };
-}
-
-export function* runnerExecutionHistorySteps(q: Q, runnerId: string, from: number, to: number) {
-  const { runnerExecutionUsage: u } = q.t;
-  const rows = yield* q.all(
-    q.orm
-      .select({ startedAt: u.startedAt, endedAt: u.endedAt })
-      .from(u)
-      .where(and(eq(u.runnerId, runnerId), gt(u.endedAt, from), lte(u.endedAt, to))),
-  );
-  return rows.map((row) => ({ startedAt: row.startedAt, endedAt: row.endedAt as number }));
 }
 
 export function* recentReviewerExecutionSteps(q: Q, itemId: string, since: number) {
