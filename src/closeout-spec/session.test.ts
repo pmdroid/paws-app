@@ -589,3 +589,24 @@ test("the runner runs an applicable setup step even when no command matches the 
   const report = JSON.parse(await session.runRemaining()) as Report;
   expect(report.required.find((item) => item.id === "install")?.status).toBe("passed");
 });
+
+test("a verify stage is listed for Closeout but the implementer cannot run it or see its configuration", async () => {
+  const root = repo();
+  policy(root, [
+    "  - id: user-flow",
+    "    kind: browser-check",
+    "    gate: beforePR",
+    "    config: {scenario: private-scenario}",
+  ]);
+  const session = createCloseoutSession(root, { policy: async () => workspacePolicyFiles(root) });
+  const listed = await session.report();
+  const report = JSON.parse(listed) as Report;
+  expect(report.required.find((entry) => entry.id === "user-flow")).toMatchObject({
+    kind: "verify",
+    status: "pending",
+    holds_turn: false,
+  });
+  expect(report.pending).not.toContain("user-flow");
+  expect(listed).not.toContain("private-scenario");
+  expect(await session.run("user-flow")).toBe("Closeout runs browser-check after this turn.");
+});

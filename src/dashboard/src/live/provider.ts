@@ -2894,11 +2894,13 @@ function toLiveCheck(
   row: CloseoutProgressRecord,
 ): StatusCheck {
   const end = step.finishedAt ?? nowMs;
+  const prefix = "Verify stage · ";
+  const stage = step.kind === "review" && step.command.startsWith(prefix);
   return {
     id: step.id,
-    kind: isRuleStep(step, row) ? "rule" : step.kind,
+    kind: stage ? "verify" : isRuleStep(step, row) ? "rule" : step.kind,
     state: step.state,
-    command: step.command,
+    command: stage ? step.command.slice(prefix.length).trim() || step.id : step.command,
     detail: step.detail,
     attempt: step.attempt,
     timeoutSeconds: step.timeoutSeconds,
@@ -3688,6 +3690,7 @@ function parseChecks(summary: string): StatusCheck[] {
 function checkKind(kind: string): CheckKind {
   const value = kind.toLowerCase();
   if (value === "review") return "review";
+  if (value === "verify") return "verify";
   if (value === "setup") return "setup";
   if (value === "evidence") return "evidence";
   if (value === "rule") return "rule";

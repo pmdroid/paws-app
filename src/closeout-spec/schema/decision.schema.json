@@ -46,6 +46,82 @@
             "enum": ["passed", "failed", "missing", "stale", "unsupported", "independence", "untrusted", "invalid", "skipped", "exhausted"]
           },
           "message": { "type": "string" },
+          "stage": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "displayName",
+              "stageId",
+              "findings",
+              "evidence"
+            ],
+            "properties": {
+              "displayName": {
+                "type": "string"
+              },
+              "stageId": {
+                "type": "string"
+              },
+              "findings": {
+                "type": "array",
+                "maxItems": 200,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "severity",
+                    "location",
+                    "explanation",
+                    "evidence"
+                  ],
+                  "properties": {
+                    "severity": {
+                      "enum": [
+                        "P0",
+                        "P1",
+                        "P2",
+                        "P3"
+                      ]
+                    },
+                    "location": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 512
+                    },
+                    "explanation": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 8000
+                    },
+                    "evidence": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 8000
+                    }
+                  }
+                }
+              },
+              "evidence": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "id",
+                    "sha256"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "sha256": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
           "attempt": { "type": "integer", "minimum": 1 }
         }
       }

@@ -38,6 +38,7 @@ export type {
   PolicyImport,
   PolicyItem,
   PolicyPreview,
+  PolicyVerify,
   PolicyLoadResult,
   PolicyPaths,
   PolicyReview,
@@ -50,6 +51,7 @@ export type {
   ResolvedCommand,
   ResolvedEvidence,
   ResolvedPreview,
+  ResolvedVerify,
   ResolvedItem,
   ResolvedPolicy,
   ResolvedPolicyAbsent,
@@ -223,3 +225,4 @@ export { ciPattern } from "./ci-pattern";
 export { createFakeGitReader, type GitReader } from "./policy/git";
 
 export { PolicyReadUnavailable, type PolicyReadError } from "./policy/git";
+export type { StageVerdict, VerifyStages } from "./verify";

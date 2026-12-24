@@ -136,7 +136,7 @@ function queueRows({ draft }: LimitView): string {
 function timeRows({ draft, stored }: LimitView): string {
   return limitRow(
     "Implementation",
-    "Stop the implementation stage after this long and ask a person whether to continue.",
+    "When implementation reaches this limit, ask a person whether to continue. Closeout, including verify stages, and fix rounds run outside this limit.",
     {
       id: "time-default-implementation",
       name: "time-default-implementation",

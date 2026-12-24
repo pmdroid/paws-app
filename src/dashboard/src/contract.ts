@@ -47,7 +47,7 @@ export const CHECK_STATES = [
   "exhausted",
   "stopped",
 ] as const;
-export const CHECK_KINDS = ["setup", "command", "review", "evidence", "rule"] as const;
+export const CHECK_KINDS = ["setup", "command", "review", "evidence", "rule", "verify"] as const;
 export const RULE_APPROVAL_STATES = ["waiting", "approved", "bypassed"] as const;
 export const STEP_STATES = ["done", "run", "wait"] as const;
 export const ACTIVITY_KINDS = [

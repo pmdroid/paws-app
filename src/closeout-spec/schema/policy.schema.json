@@ -94,7 +94,8 @@
         { "$ref": "#/$defs/command" },
         { "$ref": "#/$defs/review" },
         { "$ref": "#/$defs/evidence" },
-        { "$ref": "#/$defs/preview" }
+        { "$ref": "#/$defs/preview" },
+        { "$ref": "#/$defs/verify" }
       ]
     },
     "command": {
@@ -207,6 +208,25 @@
         "minimum": { "type": "integer", "minimum": 1, "maximum": 100 },
         "hint": { "type": "string", "minLength": 1, "maxLength": 500 },
         "approval": { "const": "human" },
+        "except": { "$ref": "#/$defs/paths" },
+        "paths": { "$ref": "#/$defs/paths" },
+        "recheck": { "type": "boolean" }
+      }
+    },
+    "verify": {
+      "type": "object",
+      "additionalProperties": false,
+      "dependentRequired": { "except": ["paths"] },
+      "required": ["id", "kind", "gate", "config"],
+      "properties": {
+        "id": { "$ref": "#/$defs/slug" },
+        "kind": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]*$",
+          "not": { "enum": ["command", "review", "evidence", "preview", "setup", "rule", "rulecheck"] }
+        },
+        "gate": { "const": "beforePR" },
+        "config": {},
         "except": { "$ref": "#/$defs/paths" },
         "paths": { "$ref": "#/$defs/paths" },
         "recheck": { "type": "boolean" }

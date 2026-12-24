@@ -158,6 +158,19 @@ function requirementJson(item: ResolvedRequirement): Record<string, unknown> {
       item.except,
     );
   }
+  if (item.kind === "verify") {
+    return withPaths(
+      {
+        id: item.id,
+        kind: item.stageId,
+        gate: item.gate,
+        config: item.config,
+        ...(item.recheck === true ? { recheck: true } : {}),
+      },
+      item.paths,
+      item.except,
+    );
+  }
   if (item.kind === "preview") {
     return withPaths(
       {

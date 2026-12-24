@@ -17,7 +17,15 @@ const PATH = `/issues/${ID}`;
 const WIDTHS = [1440, 390];
 const MERGED_AT = "2026-10-09T22:12:00.000Z";
 
-type Scenario = "closeout" | "ready" | "queue" | "conflict" | "merged" | "paused" | "stopped";
+type Scenario =
+  | "verify"
+  | "closeout"
+  | "ready"
+  | "queue"
+  | "conflict"
+  | "merged"
+  | "paused"
+  | "stopped";
 
 function event(at: string, from: string, to: string, name: string): StatusItemEvent {
   return { at, kind: "transition", from, to, event: name, reason: null, actor: null };
@@ -67,6 +75,7 @@ function mutate(full: FullStatus, scenario: Scenario): StatusItem {
   const queue = () => full.mergeQueue.filter((entry) => entry.itemId === ID);
   const others = () => full.mergeQueue.filter((entry) => entry.itemId !== ID);
   switch (scenario) {
+    case "verify":
     case "closeout": {
       item.state = "verifying";
       item.timeline = IMPLEMENTED;
@@ -87,7 +96,23 @@ function mutate(full: FullStatus, scenario: Scenario): StatusItem {
         decision: "running",
         sealed: false,
         summary: "",
-        checks: [typecheck, running, waiting],
+        checks:
+          scenario === "verify"
+            ? [
+                typecheck,
+                {
+                  id: "export",
+                  kind: "verify",
+                  command: "Export validator",
+                  state: "failed",
+                  detail: "Export validation found a problem.",
+                  elapsedMs: 12000,
+                  findings:
+                    "P1 · Manifest missing from the archive.\nEvidence export-replay · 718ab8af",
+                },
+                waiting,
+              ]
+            : [typecheck, running, waiting],
         attempts: undefined,
       });
       break;
@@ -191,6 +216,10 @@ function view(mode: "simple" | "detailed") {
 }
 
 const READY: Record<Scenario, { simple: string; detailed: string }> = {
+  verify: {
+    simple: ".issue-layout .issue-title",
+    detailed: '[aria-label="Findings and evidence"]',
+  },
   closeout: { simple: ".issue-layout .issue-title", detailed: "#issue-agent-checks" },
   ready: { simple: "#issue-outcome", detailed: "#issue-outcome" },
   queue: { simple: "#issue-outcome", detailed: "#issue-outcome" },
@@ -202,6 +231,7 @@ const READY: Record<Scenario, { simple: string; detailed: string }> = {
 
 const SIMPLE: readonly Scenario[] = ["closeout", "merged"];
 const SCENARIOS: readonly Scenario[] = [
+  "verify",
   "closeout",
   "ready",
   "queue",
@@ -232,7 +262,9 @@ export default SCENARIOS.flatMap((scenario): Screen[] => [
     ready: READY[scenario].simple,
     act: async (page) => {
       await view("detailed")(page);
-      await page.locator(READY[scenario].detailed).first().waitFor();
+      const target = page.locator(READY[scenario].detailed).first();
+      await target.waitFor();
+      if (scenario === "verify") await target.scrollIntoViewIfNeeded();
     },
   },
 ]) satisfies Screen[];

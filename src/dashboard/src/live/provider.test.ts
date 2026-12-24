@@ -1746,6 +1746,32 @@ describe("live status provider", () => {
         },
         at,
       );
+      await upsertCloseoutStep(
+        db,
+        item.id,
+        identity,
+        {
+          id: "export",
+          kind: "review",
+          command: "Verify stage · Export validator",
+          state: index === 0 ? "failed" : "passed",
+          detail: null,
+          attempt: index + 1,
+          timeoutSeconds: null,
+          startedAt: at,
+          finishedAt: at,
+          exitCode: null,
+          timedOut: false,
+          timeoutReason: null,
+          truncated: false,
+          logPath: null,
+          evidencePath: null,
+          findingSeverities: index === 0 ? ["P1"] : [],
+          findings: index === 0 ? "Missing file\nEvidence export · abc" : null,
+          ordinal: 1,
+        },
+        at,
+      );
       await appendCloseoutOutput(db, item.id, identity, "test", "stderr", "secret log", false, at);
       await finishCloseoutProgress(
         db,
@@ -1783,6 +1809,12 @@ describe("live status provider", () => {
     expect(response.status).toBe(200);
     const parsed = parseIssueDetailResponse(await response.json());
     expect(parsed.ok && parsed.response.issue.id).toBe("ENG-8");
+    expect(parsed.ok && parsed.response.verdicts[0]!.attempts?.[0]?.checks[1]).toMatchObject({
+      kind: "verify",
+      command: "Export validator",
+      state: "failed",
+      findings: "Missing file\nEvidence export · abc",
+    });
     expect((await get("ENG-10"))?.status).toBe(404);
     expect((await get("ENG-404"))?.status).toBe(404);
   });
