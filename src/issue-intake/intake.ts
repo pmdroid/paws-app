@@ -136,8 +136,8 @@ export type IssueCursorStore = {
 /** What an instance added while Paws runs brings with it. */
 export type IssueInstanceHooks = {
   /** Decides who may act through this instance, in place of the intake's own rule. */
-  linkAccountUrl?: string;
   authorize?: IssueActorAuthorizer;
+  linkAccountUrl?: string;
   cursor?: IssueCursorStore;
   install?: IssueInstall;
   /** Keeps that the source removed Paws, so `connection()` refuses from then on. */

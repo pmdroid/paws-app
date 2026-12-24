@@ -11,7 +11,7 @@ const MAX_BODY_BYTES = 128 * 1024;
 export type IssueSourceRoutesOptions = {
   sources: Pick<
     IssueSources,
-    "list" | "saveSettings" | "connect" | "callback" | "disconnect" | "identity" | "identities"
+    "list" | "saveSettings" | "connect" | "callback" | "disconnect" | "identity"
   >;
   memberOnly?: boolean;
   workspaceId: string;
@@ -80,10 +80,7 @@ export async function handleIssueSourceRequest(
   const url = new URL(request.url);
   const path = url.pathname;
   if (path !== ISSUE_SOURCES_PATH && !path.startsWith(`${ISSUE_SOURCES_PATH}/`)) return null;
-  const { sources, workspaceId } = options;
-  const { userId } = options;
-  if (userId && path === ISSUE_SOURCES_PATH + "/identities" && request.method === "GET")
-    return json({ sources: await sources.identities(workspaceId, userId) });
+  const { sources, workspaceId, userId } = options;
   const [source, action, ...rest] = path.slice(ISSUE_SOURCES_PATH.length + 1).split("/");
   if (userId && source && !rest.length) {
     const callbackUrl = options.origin + issueSourceCallbackPath(source);
@@ -92,19 +89,12 @@ export async function handleIssueSourceRequest(
       request.method === "GET" &&
       url.searchParams.get("state")?.startsWith("link.")
     ) {
-      const linked = await sources.identity(
-        workspaceId,
-        userId,
-        source,
-        callbackUrl,
-        url.searchParams,
-      );
+      const params = url.searchParams;
+      const linked = await sources.identity(workspaceId, userId, source, callbackUrl, params);
+      const target = dashboardPath("/settings/account?tracker=" + (linked ? "linked" : "failed"));
       return new Response(null, {
         status: 303,
-        headers: {
-          Location: dashboardPath("/settings/account?tracker=" + (linked ? "linked" : "failed")),
-          "Cache-Control": "no-store",
-        },
+        headers: { Location: target, "Cache-Control": "no-store" },
       });
     }
     if (action === "link" || action === "unlink") {

@@ -55,9 +55,14 @@ afterEach(async () => {
 function memberSteps(workspaceId: string, userId: string, email: string, role = "member") {
   return function* (q: Q) {
     yield* q.exec(
-      q.orm
-        .insert(q.t.workspaceUser)
-        .values({ id: userId, linearUserId: `linear-${userId}`, name: userId, email }),
+      q.orm.insert(q.t.workspaceUser).values({
+        id: userId,
+        ...(email.endsWith("@users.noreply.github.com")
+          ? { githubId: 123 }
+          : { linearUserId: `linear-${userId}` }),
+        name: userId,
+        email,
+      }),
     );
     yield* q.exec(
       q.orm.insert(q.t.workspaceMember).values({
@@ -885,7 +890,8 @@ describe("the source plugin routes", () => {
     await host.start();
     const begin = async (request = call) => {
       const response = await request("POST", path + "/link");
-      return path + "/callback" + new URL((await response!.json()).redirect).search;
+      const { redirect } = (await response!.json()) as { redirect: string };
+      return path + "/callback" + new URL(redirect).search;
     };
     const finish = async (url: string, request = call) =>
       (await request("GET", url))?.headers.get("Location");
@@ -899,7 +905,8 @@ describe("the source plugin routes", () => {
     expect(await finish(aborted)).toContain("failed");
     const state = await begin();
     expect(await finish(state, other)).toContain("failed");
-    expect(await finish(state)).toContain("linked");
+    const raced = await Promise.all([finish(state), finish(state)]);
+    expect(raced.filter((url) => url?.includes("linked"))).toHaveLength(1);
     expect(await finish(state)).toContain("failed");
     expect(await finish(await begin(other), other)).toContain("failed");
     const remote = source.remote(NAME);

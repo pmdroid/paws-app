@@ -421,20 +421,11 @@ export function createIssueSources(options: IssueSourcesOptions) {
           return redirect.url;
         }
         const state = action.get("state");
-        if (
-          !state ||
-          !(await db.run((q) =>
-            takeIdentityStateSteps(
-              q,
-              install.id,
-              key,
-              hashState(state),
-              now() - CONNECT_STATE_TTL_MS,
-            ),
-          )) ||
-          action.has("error")
-        )
-          return false;
+        if (!state) return false;
+        const ticket = [install.id, key, hashState(state)] as const;
+        const cutoff = () => now() - CONNECT_STATE_TTL_MS;
+        const claim = await db.run((q) => takeIdentityStateSteps(q, ...ticket, cutoff()));
+        if (!claim || action.has("error")) return false;
         const externalId = await identify.callback(context, {
           state,
           callbackUrl,
@@ -442,6 +433,7 @@ export function createIssueSources(options: IssueSourcesOptions) {
         });
         if (!externalId.trim()) return false;
         return db.transaction(function* (q) {
+          if (!(yield* takeIdentityStateSteps(q, ...ticket, cutoff(), true))) return false;
           const current = yield* issueSourceInstallSteps(q, workspaceId, name);
           if (
             current?.state !== "connected" ||
