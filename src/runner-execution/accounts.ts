@@ -32,8 +32,14 @@ import { z } from "zod";
 import {
   RUNNER_AGENT_CREDENTIAL_FILES,
   RUNNER_CODING_AGENTS,
+  ProviderCapabilitySchema,
+  sameProvider,
+  type ProviderCapability,
+  type RunnerAccountCapability,
   RunnerAccountSchema,
   runnerAccountAgentUnsupported,
+  runnerCommandAccount,
+  type RunnerCommand,
   type RunnerAccount,
   type RunnerAgentCredentialFiles,
   type RunnerAgentCredentialStore,
@@ -92,6 +98,7 @@ const ManifestSchema = z.strictObject({
   bindingId: RunnerAccountSchema.shape.bindingId,
   accountId: RunnerAccountSchema.shape.accountId,
   agent: z.enum(RUNNER_CODING_AGENTS),
+  provider: ProviderCapabilitySchema.optional(),
 });
 const ScopeSchema = z.string().regex(/^[a-f0-9]{16}$/);
 const PidSchema = z.number().int().min(2);
@@ -118,6 +125,13 @@ export class RunnerAccountHomeError extends Error {
   override readonly name = "RunnerAccountHomeError";
 }
 
+// Security: Only the local worker resolves an integration. The credential relay must never treat a provider as its underlying agent.
+export function executionAccount(command: RunnerCommand) {
+  if (command.type === "run" && command.provider && command.account)
+    return { account: command.account, agent: command.provider.runnerIntegrationId };
+  return runnerCommandAccount(command);
+}
+
 export function runnerAccountHome(agentHome: string, account: RunnerAccount): string {
   return join(agentHome, RUNNER_ACCOUNT_HOMES, RunnerAccountSchema.parse(account).bindingId);
 }
@@ -126,7 +140,12 @@ export function openRunnerAccountHome(
   agentHome: string,
   account: RunnerAccount,
   agent: RunnerCodingAgent,
-  options: { signIn?: boolean; folders?: boolean; owners?: RunnerAccountOwners } = {},
+  options: {
+    provider?: ProviderCapability;
+    signIn?: boolean;
+    folders?: boolean;
+    owners?: RunnerAccountOwners;
+  } = {},
 ): string {
   const owners = options.owners ?? processOwners();
   const { accountId, bindingId } = RunnerAccountSchema.parse(account);
@@ -144,7 +163,8 @@ export function openRunnerAccountHome(
   } else if (
     manifest.bindingId !== bindingId ||
     manifest.accountId !== accountId ||
-    manifest.agent !== agent
+    manifest.agent !== agent ||
+    !sameProvider(options.provider, manifest.provider)
   )
     throw new RunnerAccountHomeError("Agent account binding belongs to another account");
   if (options.folders !== false)
@@ -158,11 +178,18 @@ export function markRunnerAccountSignedIn(
   account: RunnerAccount,
   agent: RunnerCodingAgent,
   owners: RunnerAccountOwners = processOwners(),
+  provider?: ProviderCapability,
 ): void {
-  const manifest = ManifestSchema.parse({ ...RunnerAccountSchema.parse(account), agent });
+  const manifest = ManifestSchema.parse({ ...RunnerAccountSchema.parse(account), agent, provider });
+  if (provider && provider.runnerIntegrationId !== agent)
+    throw new RunnerAccountHomeError("Provider integration mismatch");
   const current = readManifest(home, false, owners);
   if (current) {
-    if (current.accountId !== manifest.accountId || current.agent !== manifest.agent)
+    if (
+      !sameProvider(current.provider, provider) ||
+      current.accountId !== manifest.accountId ||
+      current.agent !== manifest.agent
+    )
       throw new RunnerAccountHomeError("Agent account binding belongs to another account");
     return;
   }
@@ -452,7 +479,7 @@ function readCredentialFile(path: string, limit = CREDENTIAL_LIMIT): Buffer | nu
 export function runnerAccountBindings(
   agentHome: string,
   owners: RunnerAccountOwners = processOwners(),
-): { bindingId: string; agent: RunnerCodingAgent }[] {
+): RunnerAccountCapability["bindings"] {
   const root = join(agentHome, RUNNER_ACCOUNT_HOMES);
   let names: string[];
   try {
@@ -465,7 +492,7 @@ export function runnerAccountBindings(
     }
     throw error;
   }
-  const held: { bindingId: string; agent: RunnerCodingAgent }[] = [];
+  const held: RunnerAccountCapability["bindings"] = [];
   for (const name of names) {
     if (held.length >= 64) break;
     if (!RunnerAccountSchema.shape.bindingId.safeParse(name).success) continue;
@@ -474,7 +501,11 @@ export function runnerAccountBindings(
       privateDirectory(home, false, owners);
       const manifest = readManifest(home, false, owners);
       if (manifest?.bindingId === name && !runnerAccountAgentUnsupported(manifest.agent))
-        held.push({ bindingId: name, agent: manifest.agent });
+        held.push(
+          manifest.provider
+            ? { bindingId: name, agent: manifest.provider.providerId, provider: manifest.provider }
+            : { bindingId: name, agent: manifest.agent },
+        );
     } catch (error) {
       journalCaught(error, "accounts.runnerAccountBindings.binding", null);
     }

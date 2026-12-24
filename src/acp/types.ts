@@ -105,6 +105,7 @@ export interface RunAgentOptions {
   workspaceHooks?: readonly WorkspaceHook[];
   checkoutExclusions?: readonly string[];
   networkGit?: (args: string[]) => Promise<string>;
+  requireProviderSession?: boolean;
   profile?: AgentProfile;
   fallbackProfile?: AgentProfile;
   reviewFallback?: true;

@@ -13,7 +13,7 @@ import {
   writeSync,
 } from "node:fs";
 import { basename, dirname, isAbsolute, join } from "node:path";
-import { runnerCommandAccount, type RunnerAgentUser } from "../runner-protocol";
+import type { RunnerAgentUser } from "../runner-protocol";
 import { ExecutionIdSchema } from "./jobs";
 import { executionScope, executionTag, startTime, stopExecutionProcesses } from "./processes";
 import { readRunnerJob, type RunnerSpool } from "./spool";
@@ -25,6 +25,7 @@ import {
   confirmRunnerAccountHold,
   holdRunnerAccountHome,
   openRunnerAccountHome,
+  executionAccount,
   releaseRunnerAccountHome,
   runnerAccountHome,
   prepareRunnerWorkRoot,
@@ -216,12 +217,14 @@ export function createDirectWorkerSupervisor(options: {
   function homeFor(executionId: string, asAgent: boolean): string | undefined {
     if (!options.spool || !options.results) return process.env.HOME ?? "/var/lib/paws-agent";
     const job = readRunnerJob(options.spool, executionId);
-    const named = runnerCommandAccount(job.command);
+    const named = executionAccount(job.command);
     if (job.command.type === "task")
       ensureDirectory(join(taskRoot, executionId), options.spool.agentGid, 0o770);
-    if (!named || !job.credentials) return undefined;
+    const provider = job.command.type === "run" ? job.command.provider : undefined;
+    if (!named || (!provider && !job.credentials)) return undefined;
     return openRunnerAccountHome(agentHome, named.account, named.agent, {
       folders: !asAgent,
+      provider,
       owners: { runnerUid: options.spool.runnerUid, agentGid: options.spool.agentGid },
     });
   }
@@ -229,7 +232,7 @@ export function createDirectWorkerSupervisor(options: {
     if (!options.spool) return;
     try {
       const { command } = readRunnerJob(options.spool, executionId);
-      const named = runnerCommandAccount(command);
+      const named = executionAccount(command);
       return named ? runnerAccountHome(agentHome, named.account) : undefined;
     } catch (caughtError3) {
       journalCaught(caughtError3, "supervisor.recordedHome.readRunnerJob", null);
@@ -487,8 +490,10 @@ export function createDirectWorkerSupervisor(options: {
         );
         held.set(executionId, home);
         const { command } = readRunnerJob(options.spool, executionId);
-        options.restoreCredentials?.(command.id);
-        await options.prepareCredentials?.(command.id);
+        if (command.type !== "run" || !command.provider) {
+          options.restoreCredentials?.(command.id);
+          await options.prepareCredentials?.(command.id);
+        }
       }
       if (asAgent && options.spool) {
         const { command } = readRunnerJob(options.spool, executionId);

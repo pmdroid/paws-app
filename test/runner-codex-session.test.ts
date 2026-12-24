@@ -17,11 +17,17 @@ import { gunzipSync, gzipSync } from "node:zlib";
 import { createHash } from "node:crypto";
 import { git } from "../src/acp";
 import type { FakeResult, FakeScript } from "../src/acp/testing/script";
-import type { RunnerJob } from "../src/runner-execution";
+import {
+  markRunnerAccountSignedIn,
+  openRunnerAccountHome,
+  runnerAccountBindings,
+  type RunnerJob,
+} from "../src/runner-execution";
 import { executeRunnerCommand } from "../src/runner-worker";
 import { withoutJournalTime } from "../src/runner-protocol";
 import { RUNNER_ACCOUNT, signInRunnerAccount } from "./runner-account-home";
 
+import { waitFor } from "./wait-for";
 const linux = process.platform === "linux" && process.getuid!() !== 0;
 const roots: string[] = [];
 afterEach(() => {
@@ -49,7 +55,12 @@ function bundleOf(entries: Entry[]): Buffer {
   );
 }
 
-async function fixture() {
+const provider = {
+  providerId: "sample-agent",
+  runnerIntegrationId: "codex" as const,
+  implementationVersion: "0.2.0",
+};
+async function fixture(pilot = false) {
   const root = mkdtempSync(join(tmpdir(), "paws-codex-session-"));
   roots.push(root);
   const source = join(root, "source");
@@ -72,12 +83,16 @@ async function fixture() {
   const repositoryBundle = join(root, "source.bundle");
   await git(["-C", source, "bundle", "create", repositoryBundle, "--all"]);
   chmodSync(repositoryBundle, 0o600);
-  const accountHome = signInRunnerAccount(home, "codex");
+  if (pilot) chmodSync(home, 0o700);
+  const accountHome = pilot
+    ? openRunnerAccountHome(home, RUNNER_ACCOUNT, "codex", { signIn: true, provider })
+    : signInRunnerAccount(home, "codex");
+  if (pilot) markRunnerAccountSignedIn(accountHome, RUNNER_ACCOUNT, "codex", undefined, provider);
   const codex = join(accountHome, ".codex");
   mkdirSync(codex, { recursive: true, mode: 0o700 });
   const rollout = join(accountHome, ROLLOUT_PATH);
   const sessionBundle = join(root, "session.ndjson.gz");
-  function command(restore?: Buffer): RunnerJob["command"] {
+  function command(restore?: Buffer, resume?: boolean): RunnerJob["command"] {
     return {
       id: "cmd",
       type: "run",
@@ -88,7 +103,9 @@ async function fixture() {
       generation: 5,
       issuedAt: 1,
       expiresAt: Date.now() + 60_000,
-      profile: { agent: "codex", model: "fixture-model" },
+      profile: { agent: pilot ? provider.providerId : "codex", model: "fixture-model" },
+      ...(pilot ? { provider: { ...provider, settingsSnapshotId: "a".repeat(64) } } : {}),
+      ...(resume ? { resumeSessionId: THREAD } : {}),
       account: RUNNER_ACCOUNT,
       repository: {
         owner: "acme",
@@ -113,21 +130,27 @@ async function fixture() {
         : {}),
     };
   }
-  async function execute(options: { restore?: Buffer; script?: Partial<FakeScript> }) {
+  async function execute(options: {
+    restore?: Buffer;
+    script?: Partial<FakeScript>;
+    resume?: boolean;
+    signal?: AbortSignal;
+  }) {
     writeFileSync(
       join(root, "script.json"),
       JSON.stringify({
         model: "fixture-model",
         sessionId: THREAD,
         loadSession: true,
-        loadFile: rollout,
+        loadFile: pilot ? undefined : rollout,
         steps: [{ type: "end" }],
         ...options.script,
       }),
     );
     if (options.restore) writeFileSync(sessionBundle, options.restore);
     const result = await executeRunnerCommand({
-      job: { executionId: EXECUTION, command: command(options.restore) },
+      job: { executionId: EXECUTION, command: command(options.restore, options.resume) },
+      signal: options.signal,
       repositoryBundle,
       ...(options.restore ? { sessionBundle } : {}),
       outputDirectory: output,
@@ -154,6 +177,7 @@ async function fixture() {
     return {
       result,
       trace,
+      events,
       restores: events.filter((event) => event.type === "session_restore"),
     };
   }
@@ -319,3 +343,104 @@ for (const [name, extra] of [
     expect(existsSync(join(codex, "auth.json"))).toBe(false);
     expect(existsSync(join(codex, "config.toml"))).toBe(false);
   });
+
+test.skipIf(!linux)(
+  "a signed provider launches in its dedicated account and follows the ACP permission policy",
+  async () => {
+    const { home, execute, codex } = await fixture(true);
+    writeFileSync(join(codex, "auth.json"), "{}", { mode: 0o600 });
+    expect(runnerAccountBindings(home)).toEqual([
+      { agent: provider.providerId, provider, bindingId: RUNNER_ACCOUNT.bindingId },
+    ]);
+    expect(() => openRunnerAccountHome(home, RUNNER_ACCOUNT, "codex")).toThrow(/another account/);
+    const { result, trace, events } = await execute({
+      script: {
+        steps: [
+          {
+            type: "update",
+            update: {
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: "status from pilot" },
+            },
+          },
+          {
+            type: "permission",
+            toolCall: {
+              toolCallId: "ssh",
+              kind: "read",
+              locations: [{ path: join(home, ".ssh", "id_rsa") }],
+            },
+          },
+          { type: "end" },
+        ],
+      },
+    });
+    expect(result.run.stopReason).toBe("end_turn");
+    expect(trace.codexAuthPath).toBe(join(codex, "auth.json"));
+    expect(trace.methods).toContain("session/new");
+    expect(trace.methods.filter((m) => m === "session/prompt")).toHaveLength(1);
+    expect(trace.permissions[0]).toMatchObject({
+      toolCallId: "ssh",
+      outcome: { outcome: { optionId: "deny" } },
+    });
+    expect(JSON.stringify(events)).toContain("status from pilot");
+  },
+);
+
+test.skipIf(!linux)(
+  "provider resumes only after a successful load, never by starting over",
+  async () => {
+    const { execute } = await fixture(true);
+    const { result, trace } = await execute({ resume: true });
+    expect(result.run.stopReason).toBe("end_turn");
+    expect(trace.methods).toContain("session/load");
+    expect(trace.methods).not.toContain("session/new");
+    expect(trace.methods.filter((m) => m === "session/prompt")).toHaveLength(1);
+  },
+);
+for (const script of [{ protocolVersion: 999 }, { loadSession: false }, { loadError: "gone" }]) {
+  test.skipIf(!linux)(
+    "provider refuses incompatible handshake or resume " + JSON.stringify(script),
+    async () => {
+      const { execute } = await fixture(true);
+      const { result, trace } = await execute({ resume: true, script });
+      expect(result.run.stopReason).toBe("error");
+      expect(result.run.agentExited).toBe(true);
+      expect(trace.methods).not.toContain("session/new");
+      expect(trace.methods).not.toContain("session/prompt");
+    },
+  );
+}
+test.skipIf(!linux)(
+  "a cancelled provider turn shuts down the child",
+  async () => {
+    const { root, execute } = await fixture(true);
+    const controller = new AbortController();
+    const running = execute({ signal: controller.signal, script: { steps: [{ type: "hang" }] } });
+    try {
+      await waitFor(
+        () => {
+          const path = join(root, "trace.json");
+          return existsSync(path) && readFileSync(path, "utf8").includes("session/prompt");
+        },
+        { what: "scripted provider prompt" },
+      );
+    } finally {
+      controller.abort();
+    }
+    const { result } = await running;
+    expect(result.run.cancelled).toBe(true);
+    expect(result.run.agentExited).toBe(true);
+  },
+  20000,
+);
+test.skipIf(!linux)(
+  "a crashed provider does not leave a child or issue a second prompt",
+  async () => {
+    const { execute } = await fixture(true);
+    const { result, trace } = await execute({ script: { steps: [{ type: "crash" }] } });
+    expect(result.run.stopReason).toBe("error");
+    expect(result.run.agentExited).toBe(true);
+    expect(trace.methods.filter((m) => m === "session/prompt")).toHaveLength(1);
+  },
+);

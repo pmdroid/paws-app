@@ -57,6 +57,7 @@ export {
   type RunnerAccountOwners,
   markRunnerAccountSignedIn,
   openRunnerAccountHome,
+  executionAccount,
   publishRunnerAccountHome,
   runnerAccountBindings,
   runnerAccountCache,

@@ -23,7 +23,6 @@ import {
   testLaneWaitReason,
   redactGitHubTokens,
   redactedJson,
-  runnerCommandAccount,
   legacyAgent,
   requireRunnerAgent,
   isRunnerToken,
@@ -122,6 +121,7 @@ import {
   shareRunnerWorkRoot,
   createRunnerResultDirectory,
   openRunnerAccountHome,
+  executionAccount,
   runnerAccountHome,
   ISSUE_VM_MARKER,
   RUNNER_ACCOUNT_HOMES,
@@ -1253,12 +1253,13 @@ export async function executeRunnerCommand(
     (task && command.repository !== undefined) !== (options.repositorySnapshot !== undefined)
   )
     throw new Error("Invalid runner worker configuration");
-  if (!checks) {
+  const provider = command.type === "run" ? command.provider : undefined;
+  if (!checks && !provider) {
     const id = command.type === "login_check" ? command.agent : command.profile.agent;
     if (!legacyAgent(id))
       return refuseSignIn(options, job.executionId, command, "Unknown agent on this runner: " + id);
   }
-  const binding = runnerCommandAccount(command);
+  const binding = executionAccount(command);
   if (
     !checks &&
     (command.type === "login_check" ? command.agent : command.profile.agent) === "grok"
@@ -1278,6 +1279,7 @@ export async function executeRunnerCommand(
     return refuseSignIn(options, job.executionId, command);
   const home = binding
     ? openRunnerAccountHome(options.home, binding.account, binding.agent, {
+        provider,
         ...(options.owners ? { owners: options.owners } : {}),
       })
     : options.workRoot;
@@ -1321,8 +1323,8 @@ export async function executeRunnerCommand(
       );
     }
   };
-  for (const provider of checks ? [] : [".codex", ".claude", ".grok"]) {
-    const folder = join(home, provider);
+  for (const agentFolder of checks ? [] : [".codex", ".claude", ".grok"]) {
+    const folder = join(home, agentFolder);
     mkdirSync(folder, { recursive: true, mode: 0o700 });
     const info = lstatSync(folder);
     const self = process.getuid?.();
@@ -2018,6 +2020,7 @@ export async function executeRunnerCommand(
           : talk?.resumeSessionId;
     const agent: RunAgentOptions = {
       ...options.launch,
+      requireProviderSession: !!provider,
       ...(temporary
         ? {
             openCodeHome: temporary.directory,
@@ -2026,10 +2029,14 @@ export async function executeRunnerCommand(
             },
           }
         : {}),
-      hostAccess: !(
-        command.type === "helper" &&
-        ["repository_summary", "probe_distill", "probe_write", "consult"].includes(command.purpose)
-      ),
+      hostAccess:
+        !provider &&
+        !(
+          command.type === "helper" &&
+          ["repository_summary", "probe_distill", "probe_write", "consult"].includes(
+            command.purpose,
+          )
+        ),
       ...(command.type === "helper" && command.purpose === "probe_distill" ? { sandbox: {} } : {}),
       ...(probeWrite ? { sandbox: { writable: RUNNER_PROBE_DIRECTORY } } : {}),
       skillsRoot,
@@ -2070,7 +2077,10 @@ export async function executeRunnerCommand(
                 agent: requireRunnerAgent(command.profile.agent),
                 model: googleAiPlanModel(command.profile.model),
               }
-            : { ...command.profile, agent: requireRunnerAgent(command.profile.agent) },
+            : {
+                ...command.profile,
+                agent: provider?.runnerIntegrationId ?? requireRunnerAgent(command.profile.agent),
+              },
       role: command.type === "review" ? "reviewer" : "implementer",
       readOnly:
         command.type === "task"
@@ -3351,7 +3361,7 @@ export async function runRunnerWorker(options: {
   };
   const job = readRunnerJob(spool, options.executionId);
   const outputDirectory = createRunnerResultDirectory(options.results, options.executionId);
-  const binding = runnerCommandAccount(job.command);
+  const binding = executionAccount(job.command);
   const signInError =
     binding && !job.credentials
       ? `No sign-in for ${binding.agent} account ${binding.account.accountId}: sign in under Settings › Agent accounts in Paws`
