@@ -19,6 +19,7 @@ import {
   AGENT_SESSION_CHUNK_BYTES,
   AGENT_SESSION_MAX_BYTES,
   AgentSessionFinishSchema,
+  RestorableAgentSchema,
 } from "../agent-sessions";
 import {
   GitHubReadExpiryError,
@@ -242,7 +243,7 @@ const GITHUB_READ_RETRY_MS = [5_000, 15_000, 30_000, 60_000];
 const SessionMetadataSchema = AgentSessionFinishSchema.omit({
   generation: true,
   agentVersion: true,
-}).extend({ agent: z.enum(["claude", "codex"]) });
+}).extend({ agent: RestorableAgentSchema });
 const SESSION_UPLOAD_TRIES = 5;
 const LEASE_PASSED = "lease deadline passed";
 const fencedRefusal = (error: unknown): error is RunnerRequestError =>
