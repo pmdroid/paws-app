@@ -53,6 +53,16 @@ const ProviderFiles = z.tuple([
   z.strictObject({ path: z.literal(PROVIDER_ACCESS_FILE), data: z.base64().max(262_144) }),
 ]);
 
+const ProviderKey = z.strictObject({
+  agent: ProviderCapabilitySchema.shape.providerId,
+  kind: z.literal("api_key"),
+  key: z
+    .string()
+    .min(1)
+    .max(4096)
+    .regex(/^[!-~]+$/),
+});
+
 const ProviderAccess = z.strictObject({
   agent: ProviderCapabilitySchema.shape.providerId,
   accessToken: z
@@ -72,16 +82,16 @@ const ProviderAccess = z.strictObject({
 
 export type ProviderAccessPolicy = {
   provider: ProviderCapability;
-  auth: "access-only";
+  auth: "access-only" | "api-key";
   publicFields: Readonly<Record<string, readonly string[]>>;
 };
 
 function parseProviderAccess(files: unknown) {
   const decoded = ProviderFiles.safeParse(files);
   if (decoded.success) {
-    const payload = ProviderAccess.safeParse(
-      parseCredentialJson(Buffer.from(decoded.data[0].data, "base64").toString()),
-    );
+    const payload = z
+      .union([ProviderAccess, ProviderKey])
+      .safeParse(parseCredentialJson(Buffer.from(decoded.data[0].data, "base64").toString()));
     if (payload.success) return payload.data;
   }
   throw new Error("Invalid plugin agent credential");
@@ -89,6 +99,15 @@ function parseProviderAccess(files: unknown) {
 
 export function providerAccess(policy: ProviderAccessPolicy, files: unknown, now: number) {
   const access = parseProviderAccess(files);
+  if ("key" in access) {
+    if (
+      policy.auth !== "api-key" ||
+      !ProviderCapabilitySchema.safeParse(policy.provider).success ||
+      access.agent !== policy.provider.providerId
+    )
+      throw new Error("Invalid plugin agent credential");
+    return access;
+  }
   if (policy.auth !== "access-only") throw new Error("This harness cannot use access-only sign-in");
   if (
     access.agent !== policy.provider.providerId ||
@@ -237,8 +256,10 @@ export function retiredAgentAccess(agent: string, files: RunnerAgentCredentialFi
 }
 
 export function accessCredentialExpiry(files: RunnerAgentCredentialFiles): number | null {
-  if (files.some((file) => file.path === PROVIDER_ACCESS_FILE))
-    return parseProviderAccess(files).expiresAt;
+  if (files.some((file) => file.path === PROVIDER_ACCESS_FILE)) {
+    const access = parseProviderAccess(files);
+    return "key" in access ? null : access.expiresAt;
+  }
   const claude = files.find((entry) => entry.path === ".claude/.credentials.json");
   if (claude) {
     const oauth = parseCredentialJson(Buffer.from(claude.data, "base64").toString())?.claudeAiOauth;

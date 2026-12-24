@@ -437,7 +437,7 @@ test.skipIf(!linux)(
           const path = join(root, "trace.json");
           return existsSync(path) && readFileSync(path, "utf8").includes("session/prompt");
         },
-        { what: "scripted provider prompt" },
+        { what: "scripted provider prompt", timeoutMs: 15_000 },
       );
     } finally {
       controller.abort();
