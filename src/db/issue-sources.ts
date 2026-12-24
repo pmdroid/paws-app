@@ -1,4 +1,9 @@
 import { and, asc, eq, gt, isNull, lte, notExists, or, sql } from "drizzle-orm";
+import {
+  lockLinearOrganizationSteps,
+  linearTrackerWorkspaceSteps,
+  workspaceForOrganizationSteps,
+} from "./workspace";
 import { ulid } from "../core";
 import type { Q, Steps } from "./db";
 import type { issueSourceInstall } from "./schema-pg";
@@ -175,6 +180,20 @@ export function* completeIssueSourceConnectSteps(
   input: { stateHash: string; account: { id: string; name: string | null }; now: number },
 ): Steps<boolean> {
   const table = q.t.issueSourceInstall;
+  const install = yield* q.one(
+    q.orm
+      .select({ source: table.source, workspaceId: table.workspaceId })
+      .from(table)
+      .where(eq(table.id, installId)),
+  );
+  if (install?.source === "linear") {
+    yield* lockLinearOrganizationSteps(q, input.account.id);
+    const owner =
+      (yield* workspaceForOrganizationSteps(q, input.account.id)) ??
+      (yield* linearTrackerWorkspaceSteps(q, input.account.id));
+    if (owner && owner.id !== install.workspaceId)
+      throw new Error("This Linear organization is already connected to another workspace.");
+  }
   const rows = yield* q.all(
     q.orm
       .update(table)

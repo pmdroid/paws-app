@@ -1,5 +1,6 @@
 import {
   auditWorkspaceAccessSteps,
+  getWorkspaceSteps,
   clearLinearPluginPathSteps,
   copyLinearStateToPluginSteps,
   effectiveLinearPluginPathSteps,
@@ -72,6 +73,8 @@ export async function manageLinearPluginPath(
     });
   }
   if (request.method !== "PUT") return json({ error: "Method not allowed." }, 405);
+  if ((await store.run((q) => getWorkspaceSteps(q, workspaceId)))?.organizationId === null)
+    return json({ error: "Workspaces with GitHub sign-in always use the Linear plugin." }, 409);
   let body: unknown;
   try {
     body = await readBoundedJson(request, 1024);

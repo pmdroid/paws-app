@@ -5,6 +5,7 @@ import {
   claimLinearDeliverySteps,
   copyLinearStateToPluginSteps,
   issueSourceInstallSteps,
+  linearTrackerWorkspaceSteps,
   linearQuestionMirrorSteps,
   linearWorkspaceIdsSteps,
   releaseClosedIssueBlockerSteps,
@@ -56,6 +57,7 @@ export type SourceWiringOptions = {
   connectionChanged: (changed: ConnectionChangedEvent) => Promise<void>;
   issueProviders?: readonly IssueProviderInstance[];
   issueSources?: readonly IssueSource[];
+  githubSignIn?: boolean;
   linearPlugin?: boolean;
   linearWebhooks: boolean;
   linearClient: Parameters<typeof createLinearAuth>[0]["client"];
@@ -110,27 +112,29 @@ export async function createSourceWiring(options: SourceWiringOptions) {
     ensureFresh: async () => (await oldLinearAuth()).ensureFresh(),
     forceRefresh: async () => (await oldLinearAuth()).forceRefresh(),
   };
-  const linearSource = options.linearPlugin
-    ? createLinearSource({
-        env,
-        fetch: options.linearFetch,
-        sharedAuth: () => linearAuthFacade,
-        sharedWebhookSecret: () => linearWebhookSecret(store, paths.home, env),
-        mirror: {
-          mirrorQuestions: () => store.run(linearQuestionMirrorSteps),
-          activityDetail: (kind, key) =>
-            options.activityDetail(kind, key.replace(/^(outbox|post):/, "")),
-          sessionUrl: (sessionId, itemId) =>
-            options.publicUrl === null
-              ? null
-              : dashboardUrl(
-                  new URL(options.publicUrl).origin,
-                  `/issues/${encodeURIComponent(itemId ?? sessionId)}`,
-                ),
-        },
-      })
-    : null;
-  if (linearSource && (await linearAuthFacade.hasToken())) await adoptNewLinearWorkspaces();
+  const linearSource =
+    options.githubSignIn || options.linearPlugin
+      ? createLinearSource({
+          env,
+          fetch: options.linearFetch,
+          sharedAuth: () => (options.githubSignIn ? null : linearAuthFacade),
+          sharedWebhookSecret: () => linearWebhookSecret(store, paths.home, env),
+          mirror: {
+            mirrorQuestions: () => store.run(linearQuestionMirrorSteps),
+            activityDetail: (kind, key) =>
+              options.activityDetail(kind, key.replace(/^(outbox|post):/, "")),
+            sessionUrl: (sessionId, itemId) =>
+              options.publicUrl === null
+                ? null
+                : dashboardUrl(
+                    new URL(options.publicUrl).origin,
+                    `/issues/${encodeURIComponent(itemId ?? sessionId)}`,
+                  ),
+          },
+        })
+      : null;
+  if (!options.githubSignIn && linearSource && (await linearAuthFacade.hasToken()))
+    await adoptNewLinearWorkspaces();
   /** The setup link connects Linear before the plugin runs, so the plugin takes that connection. */
   async function adoptNewLinearWorkspaces() {
     await store.transaction(function* (q) {
@@ -242,6 +246,7 @@ export async function createSourceWiring(options: SourceWiringOptions) {
   };
   const linearPath = options.linearWebhooks
     ? createLinearPathRouter({
+        pluginOnly: options.githubSignIn,
         webhookSecret: () => linearWebhookSecret(store, paths.home, env),
         ...(linearSource && issueIntake
           ? {
@@ -262,7 +267,9 @@ export async function createSourceWiring(options: SourceWiringOptions) {
               const found =
                 organizationId === null
                   ? null
-                  : yield* workspaceForOrganizationSteps(q, organizationId);
+                  : options.githubSignIn
+                    ? yield* linearTrackerWorkspaceSteps(q, organizationId)
+                    : yield* workspaceForOrganizationSteps(q, organizationId);
               if (!found) return { workspaceId: null, mode: "builtin" as const };
               const setting = yield* effectiveLinearPluginPathSteps(q, found.id);
               return { workspaceId: found.id, mode: setting.mode };
@@ -273,11 +280,14 @@ export async function createSourceWiring(options: SourceWiringOptions) {
         },
       })
     : undefined;
-  // Linear reaches its plugin through /webhooks/linear only, past the path switch.
+  // The Integrations page also advertises the install URL. Standalone deliveries
+  // there must pass the same signature and organization checks as /webhooks/linear.
   const intakeWebhooks = issueIntake && {
     handleWebhook: (target: string, request: Request) =>
       linearSource && isLinearSourceInstance(target)
-        ? Promise.resolve(new Response("not found", { status: 404 }))
+        ? options.githubSignIn && linearPath
+          ? linearPath.route(request, async () => new Response(null, { status: 404 }))
+          : Promise.resolve(new Response("not found", { status: 404 }))
         : issueIntake.handleWebhook(target, request),
   };
   const deliverIssueUpdate = issueUpdateDeliverer({

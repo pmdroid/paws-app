@@ -7,6 +7,10 @@ import { join } from "node:path";
 import { sealSecret } from "../src/credentials";
 import {
   beginImplementRun,
+  effectiveLinearPluginPathSteps,
+  getWorkItemSteps,
+  standaloneWorkspaceSteps,
+  applyWorkItemEventSteps,
   recordSessionActivitySteps,
   setLinearPathDefaultSteps,
   setLinearPluginPathSteps,
@@ -31,6 +35,7 @@ import { tempHome } from "./helpers";
 import { tempStore } from "./pglite";
 import { waitFor } from "./wait-for";
 import { wireSourceHost } from "./wire-sources";
+import { saveAndStartWork } from "../src/work-start";
 import { seed } from "./pglite-fixtures";
 
 const NOW = Date.parse("2026-12-21T12:00:00.000Z");
@@ -775,13 +780,20 @@ describe("Linear source in the source host", () => {
     await seed(
       db,
       (q) =>
-        q.orm
-          .insert(q.t.workspace)
-          .values({ id: "workspace", linearOrganizationId: "org", name: "Acme", createdAt: 1 }),
+        q.orm.insert(q.t.workspace).values({
+          id: "workspace",
+          linearOrganizationId: options.githubSignIn ? null : "org",
+          name: "Acme",
+          createdAt: 1,
+        }),
       (q) =>
-        q.orm
-          .insert(q.t.workspaceUser)
-          .values({ id: "ada", linearUserId: "linear-ada", name: "Ada", email }),
+        q.orm.insert(q.t.workspaceUser).values({
+          id: "ada",
+          linearUserId: options.githubSignIn ? null : "linear-ada",
+          githubId: options.githubSignIn ? 123 : null,
+          name: "Ada",
+          email,
+        }),
       (q) =>
         q.orm.insert(q.t.workspaceMember).values({
           workspaceId: "workspace",
@@ -793,17 +805,18 @@ describe("Linear source in the source host", () => {
           revokedAt: null,
         }),
     );
-    await db.transaction((q) =>
-      setLinearPluginPathSteps(q, {
-        workspaceId: "workspace",
-        mode: "plugin",
-        changedBy: "ada",
-        now: Date.now(),
-      }),
-    );
+    if (!options.githubSignIn)
+      await db.transaction((q) =>
+        setLinearPluginPathSteps(q, {
+          workspaceId: "workspace",
+          mode: "plugin",
+          changedBy: "ada",
+          now: Date.now(),
+        }),
+      );
     const wiring = await wireSourceHost(db, {
       env: { LINEAR_WEBHOOK_SECRET: WEBHOOK_SECRET },
-      linearPlugin: true,
+      linearPlugin: !options.githubSignIn,
       linearWebhooks: true,
       linearFetch: linear.fetch,
       secrets: {
@@ -829,20 +842,23 @@ describe("Linear source in the source host", () => {
         }),
       ).toMatchObject({ ok: true });
     };
-    const post = async ({ headers, body }: IssueWebhookRequest) => {
-      const response = await wiring.linearPath!.route(
-        new Request("https://paws.example/webhooks/linear", {
-          method: "POST",
-          headers,
-          body: Buffer.from(body),
-        }),
-        async () => new Response("old path", { status: 401 }),
-      );
+    const post = async ({ headers, body }: IssueWebhookRequest, installUrl?: string) => {
+      const request = new Request(installUrl ?? "https://paws.example/webhooks/linear", {
+        method: "POST",
+        headers,
+        body: Buffer.from(body),
+      });
+      const response = installUrl
+        ? await wiring.intakeWebhooks!.handleWebhook(installUrl.split("/").at(-1)!, request)
+        : await wiring.linearPath!.route(
+            request,
+            async () => new Response("old path", { status: 401 }),
+          );
       await wiring.intake.drain();
       return response.status;
     };
     /** Ada delegates the issue in Linear. Returns how Paws answers the delivery. */
-    const deliver = async (number: number, secret = WEBHOOK_SECRET) => {
+    const deliver = async (number: number, secret = WEBHOOK_SECRET, installUrl?: string) => {
       const at = new Date().toISOString();
       const request = delivery(
         {
@@ -854,18 +870,18 @@ describe("Linear source in the source host", () => {
           agentSession: {
             id: `session-${number}`,
             issue: { id: `issue-${number}`, identifier: `ENG-${number}` },
-            creatorId: "linear-ada",
+            creatorId: options.githubSignIn ? "member" : "linear-ada",
             createdAt: at,
           },
         },
         `delivery-${number}`,
         secret,
       );
-      return post(request);
+      return post(request, installUrl);
     };
     /** The same, and returns the work Paws has then. */
-    const delegate = async (number: number) => {
-      expect(await deliver(number)).toBe(200);
+    const delegate = async (number: number, installUrl?: string) => {
+      expect(await deliver(number, WEBHOOK_SECRET, installUrl)).toBe(200);
       return db.run((q) =>
         q.all(
           q.orm
@@ -876,6 +892,117 @@ describe("Linear source in the source host", () => {
     };
     return { ...wiring, connect, signInToLinear, post, deliver, delegate };
   }
+
+  test("GitHub sign-in keeps native work separate when an admin connects and disconnects Linear", async () => {
+    const store = await tempStore();
+    const { db } = store;
+    const { host, intake, signInToLinear, delegate } = await wireLinear(
+      db,
+      fakeLinear(),
+      undefined,
+      { githubSignIn: true },
+    );
+    try {
+      await seed(db, (q) =>
+        q.orm.insert(q.t.repositoryCatalog).values({
+          repository: "acme/widgets",
+          owner: "acme",
+          repo: "widgets",
+          remoteUrl: "https://github.com/acme/widgets.git",
+          defaultBranch: "main",
+          refreshedAt: 1,
+        }),
+      );
+      const start = (idempotencyKey: string) =>
+        saveAndStartWork(db, {
+          actor: { workspaceId: "workspace", userId: "ada" },
+          title: "Sort widgets",
+          brief: "Sort by colour",
+          acceptanceCriteria: "Grey last",
+          repository: "acme/widgets",
+          mode: "answer",
+          idempotencyKey,
+          now: Date.now(),
+        });
+      const native = await start("before-connect");
+      if (!native.ok) throw new Error(native.refusal.message);
+      const { item } = await beginImplementRun(db, native.item.id, Date.now());
+      expect((await db.run((q) => effectiveLinearPluginPathSteps(q, "workspace"))).mode).toBe(
+        "plugin",
+      );
+      await signInToLinear();
+      expect(await db.run(standaloneWorkspaceSteps)).toMatchObject({
+        id: "workspace",
+        organizationId: null,
+      });
+      expect(await delegate(1)).toHaveLength(1);
+      const args = ["workspace", "ada", "linear", CALLBACK] as const;
+      const link = await host.identity(...args, "link");
+      if (typeof link !== "string") throw new Error("Expected member redirect");
+      const state = new URL(link).searchParams.get("state")!;
+      expect(
+        await host.identity(...args, new URLSearchParams({ state, code: "member-code" })),
+      ).toBe(true);
+      const [listing] = await host.list("workspace");
+      expect(listing!.webhookUrl).toEndWith("/webhooks/issues/linear");
+      expect(await delegate(2, listing!.webhookUrl!)).toContainEqual({
+        key: "ENG-1",
+        owner: "ada",
+      });
+      const delegated = await db.run((q) =>
+        q.one(
+          q.orm
+            .select({ id: q.t.workItem.id })
+            .from(q.t.workItem)
+            .where(eq(q.t.workItem.issueKey, "ENG-1")),
+        ),
+      );
+      await beginImplementRun(db, delegated!.id, Date.now());
+      await host.disconnect("workspace", "linear");
+      expect((await db.run((q) => getWorkItemSteps(q, delegated!.id)))?.state).toBe("running");
+      expect(await db.run((q) => getWorkItemSteps(q, item.id))).toMatchObject({
+        state: item.state,
+        issue: null,
+        currentRunId: item.currentRunId,
+      });
+      await db.transaction((q) => applyWorkItemEventSteps(q, item.id, "answer_completed"));
+      expect((await start("after-disconnect")).ok).toBe(true);
+    } finally {
+      await host.stop();
+      await intake.stop();
+      await store.close();
+    }
+  });
+
+  test("a standalone workspace cannot take another workspace's Linear organization", async () => {
+    const store = await tempStore();
+    const { host, intake, connect } = await wireLinear(store.db, fakeLinear(), undefined, {
+      githubSignIn: true,
+    });
+    try {
+      await seed(store.db, (q) =>
+        q.orm
+          .insert(q.t.workspace)
+          .values({ id: "second", linearOrganizationId: "org", name: "Other", createdAt: 2 }),
+      );
+      const signIn = await connect();
+      if (!signIn.ok || signIn.kind !== "redirect") throw new Error("Expected sign-in");
+      const state = new URL(signIn.url).searchParams.get("state")!;
+      expect(
+        await host.callback("linear", {
+          query: { state, code: "code" },
+          callbackUrl: CALLBACK,
+          userId: "ada",
+        }),
+      ).toMatchObject({ ok: false });
+      expect(await host.list("workspace")).toMatchObject([{ state: "disconnected" }]);
+      expect(await store.db.run(standaloneWorkspaceSteps)).toMatchObject({ id: "workspace" });
+    } finally {
+      await host.stop();
+      await intake.stop();
+      await store.close();
+    }
+  });
 
   test("a new workspace signs in to Linear and starts work from a delegated issue", async () => {
     const store = await tempStore();

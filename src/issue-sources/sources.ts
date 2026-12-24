@@ -12,6 +12,7 @@ import {
   issueSourceInstallsSteps,
   linkedIdentityMemberSteps,
   linkIdentitySteps,
+  getWorkspaceSteps,
   memberSourceLinksSteps,
   unlinkMemberSourceSteps,
   takeIdentityStateSteps,
@@ -218,6 +219,8 @@ export function createIssueSources(options: IssueSourcesOptions) {
       const email = actor.email?.trim() ?? "";
       if (email.length === 0) return null;
       return db.transaction(function* (q) {
+        if ((yield* getWorkspaceSteps(q, install.workspaceId))?.organizationId === null)
+          return null;
         const member = yield* activeMemberOfWorkspaceByEmailSteps(q, install.workspaceId, email);
         if (member === null) return null;
         const claimed = yield* linkIdentitySteps(q, {

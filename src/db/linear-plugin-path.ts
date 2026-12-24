@@ -1,4 +1,5 @@
 import { and, desc, eq, gte, isNotNull, isNull } from "drizzle-orm";
+import { getWorkspaceSteps } from "./workspace";
 import { ulid } from "../core";
 import type { Q, Steps } from "./db";
 import { readSettingSteps, updateSettingSteps } from "./settings";
@@ -100,6 +101,8 @@ export function* effectiveLinearPluginPathSteps(
 ): Steps<EffectiveLinearPluginPath> {
   const own = yield* linearPluginPathSteps(q, workspaceId);
   const fallback = yield* linearPathDefaultSteps(q);
+  if ((yield* getWorkspaceSteps(q, workspaceId))?.organizationId === null)
+    return { mode: "plugin", override: null, default: fallback };
   const override = own.changedAt === null ? null : own;
   return { mode: override?.mode ?? fallback.mode, override, default: fallback };
 }
