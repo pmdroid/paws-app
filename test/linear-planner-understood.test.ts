@@ -1,49 +1,22 @@
 import { expect, test } from "bun:test";
-import { join } from "node:path";
-import type { RunAgentOptions, RunAgentResult } from "../src/acp";
 import { ensureLinearSession, getTaskClassification, listOutbox } from "../src/db";
 import { createTaskPlanner } from "../src/loop";
-import { tempHome } from "./helpers";
 import { tempStore } from "./pglite";
 
-function replying(text: string) {
-  let runs = 0;
-  const agent = async (options: RunAgentOptions): Promise<RunAgentResult> => {
-    runs++;
-    options.onEvent?.({
-      type: "session_update",
-      update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } },
-    } as never);
-    return {
-      role: options.role,
-      stopReason: "end_turn",
-      timedOut: false,
-      cancelled: false,
-      authRequired: false,
-      agentExited: true,
-    };
-  };
-  return { agent, runs: () => runs };
-}
-
 async function planOnce(reply: string) {
-  const home = tempHome();
   const { db, close } = await tempStore();
   await ensureLinearSession(db, { sessionId: "session" });
-  const fake = replying(reply);
+  let runs = 0;
   const planner = createTaskPlanner({
     store: db,
-    home,
-    pawsRoot: join(home, "paws"),
-    launch: () => {
-      throw new Error("The planner must use the session agent");
+    helper: async () => {
+      runs++;
+      return JSON.parse(reply);
     },
-    agentForSession: () => fake.agent,
-    profile: () => ({ agent: "codex", model: null }),
   });
   const plan = () =>
     planner.plan({ taskKey: "task", sessionId: "session", request: async () => "Fix the build." });
-  return { db, close, plan, runs: fake.runs };
+  return { db, close, plan, runs: () => runs };
 }
 
 test("a classification with what it understood posts one Linear thought and stores no sentence", async () => {

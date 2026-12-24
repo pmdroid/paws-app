@@ -1,9 +1,5 @@
-import { createHash } from "node:crypto";
-import type { runAgent } from "../acp";
-import type { AgentProfile } from "../config";
 import {
   assertLinearSessionCleanupSteps,
-  blockLinearSessionCleanup,
   enqueueOutboxOnceSteps,
   getLinearSessionSteps,
   getTaskClassificationSteps,
@@ -12,22 +8,10 @@ import {
   type StoredTaskClassification,
 } from "../db";
 import { publicToolText } from "./activity";
-import type { AgentLaunch } from "./agents";
 import type { PromptPart } from "./prompt-fit";
-import { classifyTask } from "./task-classifier";
+import { classifyTask, type IntakeHelper } from "./task-classifier";
 
-export function createTaskPlanner(options: {
-  store: Db;
-  pawsRoot: string;
-  home?: string;
-  launch: AgentLaunch;
-  agentForSession?: (
-    sessionId: string,
-    onLaneWait?: (waiting: boolean) => Promise<void>,
-    itemId?: string,
-  ) => typeof runAgent;
-  profile: () => AgentProfile;
-}) {
+export function createTaskPlanner(options: { store: Db; helper: IntakeHelper }) {
   const store = options.store;
   let stopVersion = 0;
   const sessionStopVersions = new Map<string, number>();
@@ -44,10 +28,7 @@ export function createTaskPlanner(options: {
     async plan(input: {
       taskKey: string;
       sessionId: string;
-      profile?: AgentProfile;
-      helper?: AgentProfile;
       request: (signal: AbortSignal) => Promise<string | readonly PromptPart[]>;
-      agentRunner?: typeof runAgent;
     }): Promise<StoredTaskClassification> {
       const initialStopVersion = stopVersion;
       const initialSessionStop = sessionStopVersions.get(input.sessionId);
@@ -91,17 +72,10 @@ export function createTaskPlanner(options: {
         const request = await input.request(controller.signal);
         await current();
         const classification = await classifyTask({
-          itemId: createHash("sha256").update(input.taskKey).digest("hex"),
-          runId: "classification",
+          sessionId: input.sessionId,
           request,
-          pawsRoot: options.pawsRoot,
-          home: options.home,
-          profile: input.profile ?? options.profile(),
-          helper: input.helper,
+          helper: options.helper,
           signal: controller.signal,
-          launch: options.launch,
-          agentRunner: input.agentRunner ?? options.agentForSession?.(input.sessionId),
-          onCleanupFailure: () => blockLinearSessionCleanup(store, input.sessionId),
         });
         await current();
         const understood =

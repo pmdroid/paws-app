@@ -1469,6 +1469,7 @@ export function parseIssueCheckLogResponse(input: unknown): IssueCheckLogParseRe
 export const SETUP_API_PATH = "/api/setup";
 
 export interface SetupResponse {
+  helperKey?: boolean;
   role: "admin" | "member";
   /** The workspace is connected to a Linear organization. */
   linear: boolean;
@@ -1491,6 +1492,7 @@ export function parseSetupResponse(input: unknown) {
         linear: body["linear"] === undefined ? true : boolean(body, "linear", path),
         ...(body["workspace"] === undefined ? {} : { workspace: string(body, "workspace", path) }),
         github: boolean(body, "github", path),
+        ...(body["helperKey"] === undefined ? {} : { helperKey: boolean(body, "helperKey", path) }),
         issueVms: boolean(body, "issueVms", path),
         ownRunner: boolean(body, "ownRunner", path),
         agent: boolean(body, "agent", path),

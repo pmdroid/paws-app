@@ -1,3 +1,4 @@
+import { attachWithScriptedIntake as attachOrchestrator } from "./scripted-intake";
 import { expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -17,7 +18,7 @@ import {
   createLinearFileTransfer,
   type AcceptedLinearEvent,
 } from "../src/linear";
-import { attachOrchestrator, type AgentLaunch } from "../src/loop";
+import { type AgentLaunch } from "../src/loop";
 import { findOpenQuestion } from "../src/questions";
 import { tempHome } from "./helpers";
 import { tempStore } from "./pglite";

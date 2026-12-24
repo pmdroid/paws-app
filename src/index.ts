@@ -574,7 +574,6 @@ import {
 import {
   createRemoteAgentRunner,
   createConversationTurns,
-  createRemoteSessionAgentRunner,
   fetchRunnerCandidate,
   type GitHubCommits,
   PUBLICATION_RECOVERY_JOB,
@@ -2134,11 +2133,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             placement,
             instanceId: instance.id,
           }),
-          sessions: createRemoteSessionAgentRunner({
-            store,
-            helpers: coordinator.helpers,
-            placement,
-          }),
         };
       })
     : undefined;
@@ -2178,19 +2172,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           const backend = await remote;
           input.signal?.throwIfAborted();
           return backend.agents.forItem(itemId, onDispatch)(input);
-        },
-        agentForSession: (sessionId, purpose, onLaneWait, itemId, runnerId) => async (input) => {
-          input.signal?.throwIfAborted();
-          await ready;
-          const backend = await remote;
-          input.signal?.throwIfAborted();
-          return backend.sessions.forSession(
-            sessionId,
-            purpose,
-            onLaneWait,
-            itemId,
-            runnerId,
-          )(input);
         },
       }
     : unavailableRemoteExecution();
@@ -3851,7 +3832,6 @@ export function unavailableRemoteExecution(): NonNullable<OrchestratorOptions["r
   const required = () => Promise.reject(new Error("A remote runner is required."));
   return {
     cancelItem: async () => {},
-    agentForSession: () => required,
     agentForItem: () => required,
   };
 }

@@ -1,4 +1,4 @@
-export { classifyTask, parseTaskClassification } from "./task-classifier";
+export { classification } from "./task-classifier";
 export { parsePlanResult, planDecision } from "./plan-proposal";
 export { highRiskPathsFileAt } from "./candidate-risk";
 export {

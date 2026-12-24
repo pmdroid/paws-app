@@ -1,3 +1,4 @@
+import { attachWithScriptedIntake as attachOrchestrator } from "./scripted-intake";
 import { execFile } from "node:child_process";
 import { createHmac, generateKeyPairSync } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -17,7 +18,7 @@ import {
   linearCallerFor,
   openLinear,
 } from "../src/linear";
-import { attachOrchestrator, LinearTaskAccess, type AgentLaunch } from "../src/loop";
+import { LinearTaskAccess, type AgentLaunch } from "../src/loop";
 import { findOpenQuestion } from "../src/questions";
 import {
   emptyReview,

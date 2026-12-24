@@ -1,3 +1,4 @@
+import { attachWithScriptedIntake as attachOrchestrator } from "./scripted-intake";
 // Shared helpers for the loop end-to-end tests.
 import { generateKeyPairSync } from "node:crypto";
 
@@ -65,7 +66,6 @@ import { handleStatusRequest, parseIssueDetailResponse } from "../src/dashboard"
 
 import {
   acceptGitHubDelivery,
-  attachOrchestrator,
   itemPathId,
   FakeGitHubIntegration,
   type OrchestratorOptions,

@@ -439,7 +439,6 @@ import {
   type RepositoryBinding,
   PawsShutdown,
   RunnerSlotsBusyError,
-  RunnerUpgradeWait,
   assertQuestionOwner,
   AgentServiceError,
   isAgentServiceError,
@@ -915,7 +914,6 @@ import { ciCarried, ciChecksFor, type CiChecks, type CiSince } from "./ci-checks
 import { followUpCi, unavailableCi, type FollowUpCi } from "./follow-up-ci";
 import {
   capacityWaitIn,
-  helperRunner,
   nextRunnerWait,
   ownerRunnerInsteadSteps,
   readString,
@@ -929,7 +927,6 @@ import {
 } from "./runner-waits";
 import {
   itemRunnersSteps,
-  needsIssueVmForIntake,
   ownerHasRunnerSteps,
   placeAndReportIssueVmSteps,
   prepareIssueVm,
@@ -1027,7 +1024,7 @@ import {
 } from "./artifacts";
 import { createLinearInputLoader, createReviewMarkLoader } from "./input-files";
 import { createTaskPlanner } from "./task-planner";
-import { classifyTask } from "./task-classifier";
+import { classifyTask, createIntakeHelper, type IntakeHelper } from "./task-classifier";
 import { boundRunnerError, type PromptPart } from "./prompt-fit";
 import { withPullRequestTemplate } from "./pull-request-template";
 import { PAWS_PLAN_PROMPT, PLAN_PROMPT, planSessionResponse } from "./plan-proposal";
@@ -1149,6 +1146,7 @@ export type OrchestratorOptions = {
   ciReadDebounceMs?: number;
   tracker?: TrackerAdapter | null;
   linearTaskModes?: boolean;
+  intakeHelper?: IntakeHelper;
   linearAccess?: LinearTaskAccess;
   authorizeLinearEvent?: (
     event: AcceptedLinearEvent,
@@ -1224,8 +1222,8 @@ export type OrchestratorOptions = {
     slotFree?(): Promise<boolean>;
     /** An importer already owns this run, including backend preparation before attachment. */
     runInProgress?(runId: string): Promise<boolean>;
-    /** `onLaneWait` reports when the helper waits for a runner's helper lane, which is not work. */
-    agentForSession(
+    /** Legacy runner adapters may still provide this method. Intake does not use it. */
+    agentForSession?(
       sessionId: string,
       purpose: "classify" | "select_repository",
       onLaneWait?: (waiting: boolean) => Promise<void>,
@@ -1453,6 +1451,7 @@ export class Orchestrator {
   private readonly updates = createUpdateLimiter(() => this.now());
   private readonly replies = new Map<string, { turn: string; count: number }>();
   private readonly inputLoader: ReturnType<typeof createLinearInputLoader> | null;
+  private readonly intakeHelper: IntakeHelper;
   private readonly taskPlanner: ReturnType<typeof createTaskPlanner>;
   private readonly githubAuth: GitHubInstallationCheck | null;
   private readonly authRecoveryController = new AbortController();
@@ -1498,16 +1497,10 @@ export class Orchestrator {
           cacheDir: join(options.secretsDir ?? join(options.pawsRoot, "secrets"), "linear-inputs"),
         })
       : null;
-    this.taskPlanner = createTaskPlanner({
-      store: this.store,
-      pawsRoot: options.pawsRoot,
-      home: options.home,
-      launch: (input) => this.launchAgent(input),
-      agentForSession: options.remoteExecution
-        ? (sessionId) => options.remoteExecution!.agentForSession(sessionId, "classify")
-        : undefined,
-      profile: () => resolveAgentProfiles(loadSettings(options.pawsRoot)).implementer,
-    });
+    this.intakeHelper =
+      options.intakeHelper ??
+      createIntakeHelper(this.store, options.secretsDir ?? join(options.pawsRoot, "secrets"));
+    this.taskPlanner = createTaskPlanner({ store: this.store, helper: this.intakeHelper });
     this.catchUpFn = options.catchUp ?? (() => Promise.resolve());
     this.bus.subscribe((command) => {
       void this.githubAuth
@@ -2430,48 +2423,19 @@ export class Orchestrator {
       this.options.intakePlacement &&
       taskKey &&
       (await this.store.run((q) => readDelegatedIntakeSteps(q, issueId, taskKey!)));
-    const issueVmIntake = Boolean(
-      this.options.linearTaskModes &&
-      !alreadyAccepted &&
-      !savedRequest &&
-      sessionId &&
-      taskKey &&
-      (await needsIssueVmForIntake(this.issueVmPlacementState(), sessionId)),
-    );
-    const deferred =
-      alreadyAccepted ||
-      issueVmIntake ||
-      (!savedRequest && (await this.options.remoteExecution?.slotFree?.()) === false);
     const snapshot =
-      this.options.linearTaskModes && sessionId && taskKey && !deferred
+      this.options.linearTaskModes && sessionId && taskKey && !alreadyAccepted
         ? await authorizeSnapshot(await tracker.loadEpic(issueId))
         : null;
     if (snapshot) intakeTracker = { ...progressTracker, listDeps, loadEpic: async () => snapshot };
     const openSubIssues = snapshot?.subIssues.some(openSubIssue);
     const classification =
       sessionId && taskKey && snapshot && (savedRequest || openSubIssues)
-        ? await this.taskPlanner
-            .plan({
-              taskKey,
-              sessionId,
-              request: (signal) => this.classificationRequest(sessionId, snapshot, signal, options),
-            })
-            .catch((error: unknown) => {
-              if (
-                (error instanceof RunnerSlotsBusyError || error instanceof RunnerUpgradeWait) &&
-                !savedRequest
-              ) {
-                journalCaught(
-                  error,
-                  "orchestrator.intakeLinearTask.plan",
-                  redirect?.itemId,
-                  undefined,
-                  this.options.journal,
-                );
-                return null;
-              }
-              throw error;
-            })
+        ? await this.taskPlanner.plan({
+            taskKey,
+            sessionId,
+            request: (signal) => this.classificationRequest(sessionId, snapshot, signal, options),
+          })
         : null;
     if (!(await isCurrent())) throw new Error("The Linear request changed before intake");
     const now = () => this.now();
@@ -2549,13 +2513,11 @@ export class Orchestrator {
             });
       },
       ...(taskKey ? { taskKey } : {}),
-      issueVmIntake:
-        issueVmIntake ||
-        Boolean(
-          redirect &&
-          (await this.store.run((q) => getWorkItemSteps(q, redirect.itemId)))?.brief?.issueVmIntake,
-        ),
-      singleIssue: issueVmIntake || Boolean(classification && classification.mode !== "code"),
+      issueVmIntake: Boolean(
+        redirect &&
+        (await this.store.run((q) => getWorkItemSteps(q, redirect.itemId)))?.brief?.issueVmIntake,
+      ),
+      singleIssue: Boolean(classification && classification.mode !== "code"),
       adoptParent: this.options.adoptLinearParent,
     });
     if (!(await isCurrent())) throw new Error("The Linear request changed during intake");
@@ -2573,6 +2535,22 @@ export class Orchestrator {
             saveTaskModeSteps(q, item.id, mode, generation, repository),
           );
         }
+      }
+    }
+    // Placement can leave work queued indefinitely without an account or a runner.
+    // Resolve the intake question before that gate, including a solo request.
+    if (
+      result.ok &&
+      this.options.itemRunners &&
+      sessionId &&
+      taskKey &&
+      this.options.linearTaskModes &&
+      (!classification || classification.mode === "clarify")
+    ) {
+      for (const accepted of result.items) {
+        const item = await this.store.run((q) => getWorkItemSteps(q, accepted.id));
+        if (item?.state === "queued" && !item.cancelRequested && item.sessionKey === sessionId)
+          await this.resolveTaskMode(item);
       }
     }
     return result;
@@ -5266,18 +5244,9 @@ export class Orchestrator {
         );
         return true;
       }
-      const config = loadSettings(this.options.pawsRoot);
-      const profiles = this.repositoryAdmissions.has(item.id)
-        ? await this.store.run((q) => this.admissionProfilesSteps(q, item, config))
-        : undefined;
       classification = await this.taskPlanner.plan({
         taskKey,
         sessionId: sessionKey,
-        profile: profiles?.implementer,
-        helper: profiles
-          ? profiles.helper
-          : await this.resolveHelperProfile(item.id, readAgentSettings(config).defaults.helper),
-        agentRunner: helperRunner(this.runnerWaitState(), item, "classify"),
         request: async (signal) =>
           this.classificationRequest(
             sessionKey,
@@ -5345,7 +5314,6 @@ export class Orchestrator {
     if (!running) return false;
     item = running;
     const run = await this.ensureRun(item);
-    if (!(await this.checkRunProfiles(item, run.id))) return false;
     if (!handoff) {
       if (classification?.mode !== "clarify") throw new Error("Task clarification is missing");
       return requestTaskClarification(this.planStepState(), item, run.id, classification.question);
@@ -5353,23 +5321,21 @@ export class Orchestrator {
     const live = await this.beginLive(item.id, run.id);
     const controller = live.controller;
     try {
-      const { implementer, helper } = await this.profileSnapshot(run.id);
       const resolved = await classifyTask({
-        itemId: itemPathId(item),
-        runId: run.id,
+        sessionId: sessionKey ?? undefined,
+        helper: this.intakeHelper,
+        fallback: saved
+          ? {
+              mode: saved,
+              repository: await this.store.run((q) => taskRequiresRepositorySteps(q, item.id)),
+            }
+          : undefined,
         request: [
           { text: await this.workContext(item) },
           { text: (await this.store.run((q) => getConversationSteps(q, item.id))).entries },
           { text: handoff, keep: true },
         ],
-        pawsRoot: this.options.pawsRoot,
-        home: this.options.home,
-        profile: implementer,
-        helper,
         signal: controller.signal,
-        launch: (input) => this.launchAgent(input),
-        agentRunner: helperRunner(this.runnerWaitState(), item, "classify"),
-        onCleanupFailure: () => this.blockConversation(item.id),
       });
       controller.signal.throwIfAborted();
       if (
@@ -15743,13 +15709,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     return saved.candidate;
   }
 
-  private async resolveHelperProfile(itemId: string, profile?: AgentProfile) {
-    const { modelCatalogs } = this.options;
-    if (!profile?.model || !modelCatalogs) return profile;
-    const catalogs = await this.store.run((q) => modelCatalogs(q, itemId));
-    return resolveProfileModel(profile, catalogs ?? [], "helper");
-  }
-
   private async resolveProfileModels(
     itemId: string,
     requested: AgentProfiles,
@@ -16948,21 +16907,17 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
               previous.remoteUrl === candidate.remoteUrl,
           ),
         );
-        const profiles = resolveAgentProfiles(loadSettings(this.options.pawsRoot));
         selected = await interpretRepositoryAnswer({
           answer: savedAnswer?.answer ?? (await this.workContext(item)).slice(0, 16_000),
           issueContext: inferFromIssue === true,
           candidates: offered,
           offered: original,
-          itemId: item.id,
-          pawsRoot: this.options.pawsRoot,
-          home: this.options.home,
-          profile: profiles.implementer,
-          helper: await this.resolveHelperProfile(item.id, profiles.helper),
+          sessionId: item.sessionKey ?? undefined,
+          workspaceId: await this.store.run((q) =>
+            delegationWorkspaceIdSteps(q, item.delegationId),
+          ),
+          helper: this.intakeHelper,
           signal: controller.signal,
-          launch: this.launchAgent,
-          agentRunner: helperRunner(waits, item, "select_repository"),
-          onCleanupFailure: () => this.blockConversation(item.id),
         });
         controller.signal.throwIfAborted();
         if (await this.stopped(item.id)) return false;

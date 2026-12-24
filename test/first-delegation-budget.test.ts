@@ -1,3 +1,4 @@
+import { attachWithScriptedIntake as attachOrchestrator } from "./scripted-intake";
 import { bindFixtureAccounts } from "./pglite-fixtures";
 import { createHmac, generateKeyPairSync } from "node:crypto";
 import { writeFileSync } from "node:fs";
@@ -26,7 +27,7 @@ import {
   linearCallerFor,
   openLinear,
 } from "../src/linear";
-import { attachOrchestrator, LinearTaskAccess, type AgentLaunch } from "../src/loop";
+import { LinearTaskAccess, type AgentLaunch } from "../src/loop";
 import {
   itemOwnerEligibleRunnerSteps,
   itemOwnerHasEligibleRunnerSteps,

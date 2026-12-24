@@ -158,7 +158,11 @@ export function viewOverview(
   markup: (html: string) => ReactNode,
   selection?: string,
 ) {
-  const warnings = `${renderSetupChecklist(setup)}${renderPushOutages(overview)}${renderIntakeAlerts(overview)}`;
+  const helperNotice =
+    setup?.role === "admin" && setup.helperKey === false
+      ? '<p class="muted">New requests default to code. Choose a mode in New work or <a href="/workspace/agents#helper-settings">add a helper key</a> for automatic selection.</p>'
+      : "";
+  const warnings = `${renderSetupChecklist(setup)}${helperNotice}${renderPushOutages(overview)}${renderIntakeAlerts(overview)}`;
   const stats = mergedTimesSection(overview.mergedTimes ?? undefined);
   if (!overview.issues.length && !overview.questions.length)
     return (

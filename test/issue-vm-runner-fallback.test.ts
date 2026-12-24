@@ -4,7 +4,6 @@ import { generateKeyPairSync } from "node:crypto";
 import type { AgentProfiles } from "../src/config";
 import {
   beginImplementRun,
-  getWorkItem,
   insertIssueVmSteps,
   latestItemIssueVmSteps,
   recordRunnerHostStatus,
@@ -14,7 +13,6 @@ import {
 } from "../src/db";
 import { canCreateIssueVmSteps } from "../src/issue-vm";
 import { itemRunnersSteps, type IssueVmPlacementState } from "../src/loop/issue-vm-placement";
-import { helperRunner, type RunnerWaitState } from "../src/loop/runner-waits";
 import { createRunnerHelpers } from "../src/runner-helpers";
 import { createRunnerPlacement, itemRunnerVerdictsSteps } from "../src/runner-placement";
 import { dispatch } from "../src/scheduler";
@@ -96,45 +94,6 @@ for (const { name, providers, perMember, admitted, full = false } of cases)
         await close();
       }
     });
-
-for (const providers of [false, true])
-  test(`classification of an issue-VM intake item ${providers ? "waits for its VM" : "runs on a runner when issue VMs are off"}`, async () => {
-    const { db, close } = await tempStore();
-    try {
-      const { queue } = await workspaceWithRunners(db);
-      await queue("item");
-      await seed(db, (q) =>
-        q.orm
-          .update(q.t.workItem)
-          .set({ brief: { issueVmIntake: true } })
-          .where(eq(q.t.workItem.id, "item")),
-      );
-      const sessions: string[] = [];
-      const state = {
-        store: db,
-        options: {
-          issueVm: () => syncSteps(() => null),
-          issueVmProvidersAvailable: () => providers,
-          remoteExecution: {
-            agentForSession: (sessionId: string) => async () => {
-              sessions.push(sessionId);
-            },
-          },
-        },
-        now: () => NOW,
-      } as unknown as RunnerWaitState;
-      const item = (await getWorkItem(db, "item"))!;
-      const run = helperRunner(state, item, "classify")!;
-      const result = run({} as never).then(
-        () => "ran",
-        (error: Error) => error.message,
-      );
-      expect(await result).toBe(providers ? "Waiting for its issue VM to be created" : "ran");
-      expect(sessions).toEqual(providers ? [] : ["session-item"]);
-    } finally {
-      await close();
-    }
-  });
 
 test("a new item whose owner's only runner is full is classified there, then asks for an issue VM", async () => {
   const { db, close } = await tempStore();
