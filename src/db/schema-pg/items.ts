@@ -421,6 +421,8 @@ export const workItem = pgTable(
     brief: jsonb(),
     acceptanceSnapshot: jsonb("acceptance_snapshot").$type<AcceptanceSnapshot>(),
     ownerUserId: text("owner_user_id").references(() => workspaceUser.id),
+    /* Invariant: Set once, when Paws first asks for the item's VM. Null means that no VM was asked for yet. */
+    paidBy: text("paid_by", { enum: ["member", "workspace"] }),
     delegatedBy: text("delegated_by"),
     resumedAt: bigint("resumed_at", { mode: "number" }),
     acceptedHead: text("accepted_head"),
@@ -454,6 +456,7 @@ export const workItem = pgTable(
       .on(table.pawsKey)
       .where(sql`paws_key IS NOT NULL`),
     index("work_item_session").on(table.sessionId),
+    check("work_item_paid_by", sql`paid_by IN ('member','workspace')`),
     index("work_item_parent").on(table.parentItemId),
     index("work_item_delegation_position").on(table.delegationId, table.position),
     check(

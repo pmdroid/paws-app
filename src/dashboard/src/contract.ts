@@ -1270,6 +1270,11 @@ export function parseIssueCheckLogResponse(input: unknown): IssueCheckLogParseRe
 export const SETUP_API_PATH = "/api/setup";
 
 export interface SetupResponse {
+  accountNeeds?: {
+    agent: string;
+    type: "subscription" | "api_key" | "either";
+    state: "wrong_type" | "missing" | "expired";
+  }[];
   helperKey?: boolean;
   role: "admin" | "member";
   linear: boolean;
@@ -1291,6 +1296,26 @@ export function parseSetupResponse(input: unknown) {
         linear: body["linear"] === undefined ? true : boolean(body, "linear", path),
         ...(body["workspace"] === undefined ? {} : { workspace: string(body, "workspace", path) }),
         github: boolean(body, "github", path),
+        ...(body.accountNeeds === undefined
+          ? {}
+          : {
+              accountNeeds: array(body, "accountNeeds", path).map((value) => {
+                const need = object(value, path);
+                return {
+                  agent: string(need, "agent", path),
+                  type: oneOf(
+                    string(need, "type", path),
+                    ["subscription", "api_key", "either"] as const,
+                    path,
+                  ),
+                  state: oneOf(
+                    string(need, "state", path),
+                    ["wrong_type", "missing", "expired"] as const,
+                    path,
+                  ),
+                };
+              }),
+            }),
         ...(body["helperKey"] === undefined ? {} : { helperKey: boolean(body, "helperKey", path) }),
         issueVms: boolean(body, "issueVms", path),
         ownRunner: boolean(body, "ownRunner", path),

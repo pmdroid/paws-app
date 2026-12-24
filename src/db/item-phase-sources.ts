@@ -8,6 +8,7 @@ import { jsonField } from "./json-text";
 import { runnerLeaseCutoff } from "./runner-lease";
 import { type RunnerSetupHold } from "./runner-setup-hold";
 import { usagePausesSteps } from "./usage-pause";
+import { workspacePaidItemsSteps } from "./work-payer";
 
 export type ItemPhaseItem = {
   id: string;
@@ -31,7 +32,13 @@ export type ItemPhaseSources = {
   live: Set<string>;
   setupHolds: Map<
     string,
-    { reason: RunnerSetupHold["reason"]; runnerName: string | null; since: number }
+    {
+      reason: RunnerSetupHold["reason"];
+      agent: string | null;
+      runnerName: string | null;
+      since: number;
+      workspacePays: boolean;
+    }
   >;
   holds: Map<string, ItemPhaseHold>;
   positions: Map<string, number>;
@@ -118,12 +125,18 @@ export function* itemPhaseSourcesSteps(
       .select({
         itemId: runnerSetupHold.itemId,
         reason: sql<RunnerSetupHold["reason"]>`${runnerSetupHold.reason}`,
+        agent: runnerSetupHold.agent,
         runnerName: runner.name,
         since: runnerSetupHold.since,
       })
       .from(runnerSetupHold)
       .leftJoin(runner, eq(runner.id, runnerSetupHold.runnerId))
       .where(inArray(runnerSetupHold.itemId, ids)),
+  );
+  const unsigned = setupHolds.filter((hold) => hold.reason === "no-agent-account");
+  const workspacePays = yield* workspacePaidItemsSteps(
+    q,
+    unsigned.map((hold) => hold.itemId),
   );
   const holds = yield* q.all(
     q.orm
@@ -149,7 +162,12 @@ export function* itemPhaseSourcesSteps(
   return {
     items,
     live: new Set([...jobs, ...leases].flatMap((row) => (row.itemId ? [row.itemId] : []))),
-    setupHolds: new Map(setupHolds.map(({ itemId, ...hold }) => [itemId, hold])),
+    setupHolds: new Map(
+      setupHolds.map(({ itemId, ...hold }) => [
+        itemId,
+        { ...hold, workspacePays: workspacePays.has(itemId) },
+      ]),
+    ),
     holds: new Map(
       holds.map(({ itemId, ...hold }) => [
         itemId,

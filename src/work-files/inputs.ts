@@ -10,6 +10,7 @@ import {
 } from "../acp";
 import type { Db } from "../db";
 import { journalCaught } from "../journal";
+import { loadIssueInputs, type IssueFileReader } from "./issue-inputs";
 import { mib } from "./limits";
 import { agentWorkFiles, type McpConnectionLive } from "./agent-files";
 import { readWorkItemFile, type WorkFileStorage } from "./store";
@@ -23,13 +24,26 @@ export function createWorkFileInputLoader(options: {
   storage: WorkFileStorage;
   itemId: string;
   mcpLive?: McpConnectionLive;
+  issueFiles?: IssueFileReader;
 }) {
   return async (request: Request): Promise<{ prompt: string; inputFiles: AgentInputFile[] }> => {
     request.signal.throwIfAborted();
     const stored = await agentWorkFiles(options.store, options.itemId, {
       ...(options.mcpLive === undefined ? {} : { mcpLive: options.mcpLive }),
     });
-    if (stored.length === 0) return { prompt: request.prompt, inputFiles: [] };
+    const issue = options.issueFiles
+      ? await loadIssueInputs(
+          options.store,
+          options.storage,
+          options.itemId,
+          options.issueFiles,
+          request.signal,
+        )
+      : undefined;
+    if (issue) stored.push(...issue.files);
+    const paths = new Map<string, string>();
+    const prompt = () => issue?.rewrite(request.prompt, paths) ?? request.prompt;
+    if (stored.length === 0) return { prompt: prompt(), inputFiles: [] };
     const local = await localWorkspace(request.workspace);
     const root = local ?? request.workspace;
     if (local !== null) {
@@ -56,17 +70,18 @@ export function createWorkFileInputLoader(options: {
       names.add(name);
       const path = join(root, WORK_FILE_INPUT_DIRECTORY, name);
       if (local !== null) await writeAtomic(path, read.bytes);
+      paths.set(row.id, `./${WORK_FILE_INPUT_DIRECTORY}/${name}`);
       inputs.push({ path, mimeType: row.mediaType, bytes: read.bytes });
       lines.push(
         `- ./${WORK_FILE_INPUT_DIRECTORY}/${name} (${row.mediaType}, ${mib(row.sizeBytes)})`,
       );
     }
-    if (inputs.length === 0) return { prompt: request.prompt, inputFiles: [] };
+    if (inputs.length === 0) return { prompt: prompt(), inputFiles: [] };
     const note = [
       "Files attached to this work are in the workspace. They are not part of the repository, so don't commit them:",
       ...lines,
     ].join("\n");
-    return { prompt: `${request.prompt}\n\n${note}`, inputFiles: inputs };
+    return { prompt: `${prompt()}\n\n${note}`, inputFiles: inputs };
   };
 }
 

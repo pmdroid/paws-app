@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { WorkItemState } from "../core";
 import {
   itemPhaseSourcesSteps,
+  runnerAgentName,
   runnerVerdictsMissingLine,
   type ItemHoldReason,
   type ItemPhaseHold,
@@ -227,7 +228,9 @@ function queuedPhase(
       setup.reason === "no-runner"
         ? "Waiting for an admin to set up issue VMs"
         : setup.reason === "no-agent-account"
-          ? "Add an agent account"
+          ? setup.workspacePays
+            ? `Waiting for the workspace's ${runnerAgentName(setup.agent ?? "agent")} key`
+            : "Add an agent account"
           : setup.reason === "sign-in-expired"
             ? "Sign in again"
             : `Sign in on ${runner}`;

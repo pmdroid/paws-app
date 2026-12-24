@@ -1,3 +1,4 @@
+import { applyVmRetrySteps } from "./vm-retry";
 import { IMPLEMENTERS } from "../config";
 import { mergeAcceptedWorkSteps } from "./accepted-work";
 import { SLOW_CI_REASON } from "./merge-jobs";
@@ -196,6 +197,7 @@ export function questionEffects(
       ...(recoveryAgent ? { carried: { recoveryAgent } } : {}),
     });
     if (restarted !== null) {
+      yield* applyVmRetrySteps(q, question, item, input.now);
       if (feedback !== null)
         yield* deliverFeedbackSteps(q, item, feedback, {
           jobKey,

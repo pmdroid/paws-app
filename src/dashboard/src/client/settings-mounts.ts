@@ -5,10 +5,12 @@ import { createBriefSettings } from "./brief-settings";
 import { createDebugSettings } from "./debug-settings";
 import { createDoctorChecks } from "./doctor-checks";
 import { createHookSettings } from "./hooks";
+import { mountPlugins } from "./plugin-settings";
 import { createExperimentalSettings } from "./experimental-settings";
 import { createIssueSources } from "./issue-sources";
 import { createIssueVmSettings } from "./issue-vm-settings";
 import { createAuditSettings } from "./workspace-audit";
+import { createRequiredAccounts } from "./required-accounts";
 import { createMembersSettings } from "./workspace-members";
 import { createMergeSettings } from "./merge-settings";
 import { createNotebooks } from "./notebooks";
@@ -44,10 +46,12 @@ export function createSettingsMounts(paint: () => void) {
   const doctorChecks = createDoctorChecks();
   const itemLimitSettings = createItemLimitSettings();
   const limitSettings = createLimitSettings(() => settings.stale());
+  const pluginVms = createRunnerVmKeys(true);
   const experimentalSettings = createExperimentalSettings();
   const notebooks = createNotebooks();
   const agentAccountSettings = createAgentAccountSettings();
   const overview = createSettingsOverview();
+  const required = createRequiredAccounts();
   const membersSettings = createMembersSettings();
   const auditSettings = createAuditSettings();
 
@@ -70,6 +74,10 @@ export function createSettingsMounts(paint: () => void) {
       const accountsRoot = document.querySelector<HTMLElement>("#agent-account-settings");
       if (accountsRoot) agentAccountSettings.mount(accountsRoot, engine);
       limitSettings.mount(document.querySelector<HTMLElement>("#limit-settings"), engine);
+      const pluginRoot = document.querySelector<HTMLElement>("#plugin-settings");
+      if (pluginRoot) mountPlugins(pluginRoot, engine);
+      const pluginProviders = document.querySelector<HTMLElement>("#plugin-vms");
+      if (pluginProviders) pluginVms.mount(pluginProviders, engine);
       const experimentalRoot = document.querySelector<HTMLElement>("#experimental-settings");
       if (experimentalRoot) experimentalSettings.mount(experimentalRoot, engine);
       notebooks.mount(document.querySelector<HTMLElement>("#notebooks-page"), engine);
@@ -93,6 +101,8 @@ export function createSettingsMounts(paint: () => void) {
       const doctorRoot = document.querySelector<HTMLElement>("#doctor-checks");
       if (doctorRoot) doctorChecks.mount(doctorRoot, engine);
       itemLimitSettings.mount(document.querySelector<HTMLElement>("#item-limit-settings"), engine);
+      const requiredRoot = document.querySelector<HTMLElement>("#required-accounts-settings");
+      if (requiredRoot) required.mount(requiredRoot, engine);
       const membersRoot = document.querySelector<HTMLElement>("#members-settings");
       if (membersRoot) membersSettings.mount(membersRoot);
       const auditRoot = document.querySelector<HTMLElement>("#audit-settings");
