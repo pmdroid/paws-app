@@ -9,6 +9,7 @@ import {
   closeoutTestFailuresSteps,
   closeoutTestPassesSteps,
   failureOccurrencesSteps,
+  failedWorkspaceKeysSteps,
   firstWorkspaceIdSteps,
   inboxBacklogSteps,
   activeIssueVmProviderHoldsSteps,
@@ -36,7 +37,9 @@ import {
   type OrphanedBlockerRow,
   type StartupPause,
   type QuotaExhaustionFacts,
+  type FailedWorkspaceKey,
   type Steps,
+  runnerAgentName,
   workAccountPolicySteps,
 } from "../db";
 import { formatBytes, JOB_KIND, normalizeFailure } from "../core";
@@ -390,6 +393,23 @@ export function agentQuotaExhausted(
       detail: `${waiting.length === 0 ? "No issue waits for it yet. " : ""}Paws continues on its own as soon as the quota is free again.${hint}`,
       since: account.since,
       ...(waiting.length > 0 ? { count: waiting.length } : {}),
+    };
+  });
+}
+
+export function workspaceKeyAlerts(keys: readonly FailedWorkspaceKey[]): Alert[] {
+  return keys.map(({ agent, reason, since }) => {
+    const name = runnerAgentName(agent);
+    return {
+      id: `workspace_key_failed:${agent}`,
+      severity: "critical",
+      title: `The workspace's ${name} key ${reason === "used-up" ? "has no credit left" : "was refused"}`,
+      detail: `${name} work that the workspace pays for waits. ${
+        reason === "used-up"
+          ? "Add credit with the provider and save the key again, or save another key."
+          : "Save a new key. Paws also checks this key again every 10 minutes."
+      }`,
+      since,
     };
   });
 }
@@ -868,12 +888,13 @@ export async function readAlerts(
   const disks = await db.run((q) => activeRunnerFilesystemsSteps(q, workspaceId));
   const closeout = await db.run((q) => closeoutAlertFactsSteps(q, now - 60 * MINUTE_MS, now));
   const paused = await db.run((q) => listStartupPausesSteps(q));
-  const { oversize, holds } = await db.run(function* (q) {
+  const { oversize, holds, keys } = await db.run(function* (q) {
     const id = workspaceId ?? (yield* firstWorkspaceIdSteps(q));
-    if (id === null) return { oversize: [], holds: [] };
+    if (id === null) return { oversize: [], holds: [], keys: [] };
     return {
       oversize: yield* listIssueVmOversizeSteps(q, id),
       holds: yield* activeIssueVmProviderHoldsSteps(q, id, now),
+      keys: yield* failedWorkspaceKeysSteps(q, id),
     };
   });
   const failures = await db.run((q) =>
@@ -912,6 +933,7 @@ export async function readAlerts(
   );
   const outages = await db.run(policyOutageAlertFactsSteps);
   return [
+    ...workspaceKeyAlerts(keys),
     ...setup,
     ...outages.map(({ repository, since, error, path, waiting }): Alert => ({
       id: `closeout_policy_missing:${repository}`,
