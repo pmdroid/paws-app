@@ -1,4 +1,4 @@
-import { workItemSourceLabels, type IssueRef } from "../core";
+import { blockerLabelHold, workItemSourceLabels, type BlockerHold, type IssueRef } from "../core";
 import {
   activeWorkspaceMemberByEmailSteps,
   claimNextIssueProviderEventSteps,
@@ -70,12 +70,16 @@ export type IssueReading = {
   projectLead: IssueWorkOwner | null;
 };
 
-export type IssueBlocker = { externalId: string; labels: readonly string[] };
+/** A blocker, with what its label makes its dependents wait for after it merged. */
+export type IssueBlocker = { externalId: string; hold: BlockerHold | null };
 
-function blockerOf(dependency: IssueDependency): IssueBlocker {
-  return typeof dependency === "string"
-    ? { externalId: dependency, labels: [] }
-    : { externalId: dependency.externalId, labels: workItemSourceLabels(dependency.labels) };
+/** The issues a source names as blockers, without the closed ones no label keeps. */
+export function issueBlockers(dependencies: readonly IssueDependency[]): IssueBlocker[] {
+  return dependencies.flatMap((dependency) => {
+    if (typeof dependency === "string") return [{ externalId: dependency, hold: null }];
+    const hold = blockerLabelHold(workItemSourceLabels(dependency.labels));
+    return dependency.closed && hold === null ? [] : [{ externalId: dependency.externalId, hold }];
+  });
 }
 
 export type IssueStartOutcome = { kind: "started" } | { kind: "refused"; reason: string };
@@ -350,7 +354,7 @@ export function createIssueIntake(options: IssueIntakeOptions) {
       return {
         issue: { ...issue, key: brief.key, ...(brief.url ? { url: brief.url } : {}) },
         brief,
-        blockedBy: blockers?.map(blockerOf) ?? null,
+        blockedBy: blockers && issueBlockers(blockers),
         blockersReadAt,
         projectLead: lead
           ? await authorize(lead, { instance: entry.instance, event: record.event })

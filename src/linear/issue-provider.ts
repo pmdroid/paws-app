@@ -1,5 +1,6 @@
 import { LINEAR_PROVIDER } from "../core";
 import type {
+  IssueDependency,
   IssueProvider,
   IssueProviderConnection,
   IssueProviderEvent,
@@ -235,16 +236,18 @@ export function createLinearIssueProvider(options: LinearIssueProviderOptions): 
 
     async dependencies(externalId) {
       const edges = await options.tracker.listDeps(externalId);
-      return [
-        ...new Set(
-          edges
-            .filter(
-              (edge) =>
-                edge.blockedLinearIssueId === externalId && !isClosedState(edge.blockerStateType),
-            )
-            .map((edge) => edge.blockerLinearIssueId),
-        ),
-      ];
+      const blockers = new Map<string, IssueDependency>();
+      for (const edge of edges) {
+        const { blockerLinearIssueId: id, blockerStateType: state, blockerLabels: labels } = edge;
+        if (edge.blockedLinearIssueId !== externalId || blockers.has(id)) continue;
+        if (state === "canceled" || state === "duplicate") continue;
+        blockers.set(id, {
+          externalId: id,
+          ...(labels ? { labels } : {}),
+          ...(state === "completed" ? { closed: true } : {}),
+        });
+      }
+      return [...blockers.values()];
     },
 
     async resolveActor(actor) {
@@ -320,11 +323,6 @@ function stateType(status: IssueProviderStatus): "started" | "completed" | "canc
   if (status === "done") return "completed";
   if (status === "cancelled") return "canceled";
   return "started";
-}
-
-/** Linear keeps a blocking relation after the blocker closes. */
-function isClosedState(type: string | undefined): boolean {
-  return type === "completed" || type === "canceled" || type === "duplicate";
 }
 
 function closedEventId(issueId: string, closedAtMs: number): string {

@@ -37,6 +37,8 @@ export type DependencyEdge = {
   blockedLinearIssueId: string;
   /** The blocker's state type, when the read included it. */
   blockerStateType?: string;
+  /** The blocker's labels, when the read included them. */
+  blockerLabels?: readonly string[];
 };
 
 export type ActivityKind = "thought" | "action" | "elicitation" | "response" | "error";

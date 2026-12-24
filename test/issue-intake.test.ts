@@ -199,7 +199,7 @@ describe("issue intake webhooks", () => {
       description: "Body",
       url: "https://issues.example.test/FAKE-1",
     });
-    expect(request.blockedBy).toEqual([{ externalId: "iss-0", labels: [] }]);
+    expect(request.blockedBy).toEqual([{ externalId: "iss-0", hold: null }]);
     expect(request.projectLead).toBeNull();
     expect(request.owner).toEqual({ workspaceId: "workspace", userId: "member-1" });
     expect(request.actor).toEqual({
