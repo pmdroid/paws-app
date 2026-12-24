@@ -542,6 +542,12 @@ describe("status views", () => {
     expect(archivedRow).toContain('data-work-archive="restore"');
     expect(issueRow(html, "ENG-96")).not.toContain("data-work-archive");
     expect(issueRow(html, "ENG-97")).not.toContain("data-work-archive");
+    expect(archivedRow).toContain('data-issue-pick="ENG-98"');
+    expect(archivedRow).toContain('data-issue-version="4"');
+    expect(issueRow(html, "ENG-96")).not.toContain("data-issue-pick");
+    expect(html).toContain('data-issue-bulk="archive"');
+    expect(html).toContain('data-issue-bulk="restore"');
+    expect(html).toContain("Retry failed");
   });
 
   test("CI waits have their own issue group and count as waiting to merge on Overview", () => {

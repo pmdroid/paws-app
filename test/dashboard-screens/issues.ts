@@ -281,6 +281,13 @@ export function issuesApi(issues: IssueListItem[] = ISSUES): Record<string, unkn
 }
 
 const api = issuesApi();
+const archivable = issuesApi(
+  ISSUES.map((item) =>
+    item.state === "merged" && item.ownerId === "admin"
+      ? { ...item, archivable: true, version: 3 }
+      : item,
+  ),
+);
 const press = async (page: Page, keys: string) => {
   for (const key of keys) await page.keyboard.press(key);
 };
@@ -297,6 +304,16 @@ export default [
     path: "/issues",
     api,
     act: async (page) => await press(page, "jxjjxjxj"),
+  },
+  {
+    name: "issues-bulk-archive",
+    path: "/issues",
+    api: archivable,
+    widths: [1440, 1024, 390],
+    act: async (page) => {
+      for (const id of ["ENG-107", "ENG-106"])
+        await page.locator(`input[data-issue-pick="${id}"]`).check();
+    },
   },
   { name: "issues-empty", path: "/issues", api: issuesApi([]) },
 ] satisfies Screen[];
