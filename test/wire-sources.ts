@@ -1,4 +1,5 @@
 import type { Db } from "../src/db";
+import { closeClosedIssueTasks } from "../src/loop";
 import { sessionPageActs } from "../src/session-mirror";
 import { createSourceWiring } from "../src/source-wiring";
 
@@ -13,6 +14,9 @@ export async function wireSources(db: Db, options: Options) {
     publicUrl: "https://paws.example.test/",
     runsJobs: true,
     acts: sessionPageActs({ db, send: () => null, submit: () => null, stop: () => null }),
+    closeIssue: async (closed) => {
+      await closeClosedIssueTasks(db, closed, { notify: () => {} });
+    },
     issueSources: [],
     linearWebhooks: false,
     linearClient: async () => ({ clientId: null, clientSecret: null }),

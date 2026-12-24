@@ -15,6 +15,7 @@ import {
   getWorkItemSteps,
   issueItemsCreatedBySteps,
   journal,
+  pawsWorkInWorkspaceSteps,
   type Db,
   type Q,
   type Steps,
@@ -148,7 +149,7 @@ function* openIssueTasksSteps(
   closed: IssueClosedEvent,
 ): Steps<{ id: string; identifier: string; state: WorkItemState; sessionKey: string | null }[]> {
   const { issue } = closed;
-  return (yield* issueItemsCreatedBySteps(
+  const open = (yield* issueItemsCreatedBySteps(
     q,
     { provider: issue.source, externalId: issue.externalId },
     closed.closedAtMs,
@@ -161,4 +162,10 @@ function* openIssueTasksSteps(
           row.organizationId === null ||
           row.organizationId === issue.organizationId),
     );
+  if (issue.workspaceId === undefined) return open;
+  const own = [];
+  for (const row of open)
+    if (row.sessionKey !== null || (yield* pawsWorkInWorkspaceSteps(q, row.id, issue.workspaceId)))
+      own.push(row);
+  return own;
 }

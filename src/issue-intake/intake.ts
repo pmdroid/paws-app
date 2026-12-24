@@ -59,13 +59,18 @@ export type IssueStartOutcome =
   | { kind: "started"; session?: { url: string; title: string } }
   | { kind: "refused"; reason: string };
 
+/** The workspace that connected an instance, and how people name the source. */
+export type IssueInstall = { workspaceId: string; label: string };
+
 /** What core does with provider events once they are verified, de-duplicated and authorised. */
 export type IssueIntakeHandlers = {
   start(request: IssueStartRequest): Promise<IssueStartOutcome>;
   changed?(input: { instance: string; issue: IssueRef; occurredAtMs: number }): Promise<void>;
-  closed?(input: {
+  closed(input: {
     instance: string;
     issue: IssueRef;
+    /** The install the event came through. Null for an instance Paws started with. */
+    install: IssueInstall | null;
     outcome: "completed" | "cancelled";
     closedAtMs: number;
   }): Promise<void>;
@@ -100,6 +105,7 @@ export type IssueInstanceHooks = {
   /** Decides who may act through this instance, in place of the intake's own rule. */
   authorize?: IssueActorAuthorizer;
   cursor?: IssueCursorStore;
+  install?: IssueInstall;
 };
 
 export type IssueIntakeOptions = {
@@ -274,9 +280,10 @@ export function createIssueIntake(options: IssueIntakeOptions) {
       return { outcome: "handled" };
     }
     if (record.event === "issue_closed") {
-      await options.handlers.closed?.({
+      await options.handlers.closed({
         instance: entry.instance,
         issue,
+        install: hooks.get(entry.instance)?.install ?? null,
         outcome: record.closeOutcome ?? "completed",
         closedAtMs: record.occurredAtMs,
       });

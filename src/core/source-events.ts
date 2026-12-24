@@ -2,7 +2,8 @@
  * The issue a source event names. `source` is the provider name stored on the work item's issue
  * reference, `sourceName` is how people name the source ("Linear"), and `externalId` is the
  * source's own immutable issue id. `organizationId` scopes the event to one installation of the
- * source; it is `null` when the event is already scoped to it, as a polled event is.
+ * source; it is `null` when the event is already scoped to it, as a polled event is. `workspaceId`
+ * names the workspace whose connected source sent the event, when one install did.
  */
 export type SourceIssue = Readonly<{
   source: string;
@@ -10,6 +11,7 @@ export type SourceIssue = Readonly<{
   externalId: string;
   key: string | null;
   organizationId: string | null;
+  workspaceId?: string;
 }>;
 
 /** How an issue closed in its source. A duplicate closes as `cancelled`. */

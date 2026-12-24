@@ -1,9 +1,12 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
+import { eq } from "drizzle-orm";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Db } from "../src/db";
+import type { LinearCommand } from "../src/core";
+import { recordConfirmedRemoteMerge, type Db } from "../src/db";
 import { ISSUE_SOURCES_PATH } from "../src/issue-sources";
+import { closeClosedIssueTasks } from "../src/loop";
 import { createFakeIssueSource, type IssueSource } from "../src/plugins";
 import { sessionPageActs } from "../src/session-mirror";
 import { createSourceWiring } from "../src/source-wiring";
@@ -16,12 +19,16 @@ const CALLBACK = `https://paws.example.test${ISSUE_SOURCES_PATH}/${NAME}/callbac
 
 let home: string;
 let store: { db: Db; close(): Promise<void> };
+let skew = 0;
+let notify: (command: LinearCommand) => void;
 let wiring: Awaited<ReturnType<typeof createSourceWiring>> | null;
 
 beforeEach(async () => {
   home = await mkdtemp(join(tmpdir(), "paws-source-wiring-"));
   store = await tempStore();
   wiring = null;
+  notify = () => {};
+  skew = 0;
 });
 
 afterEach(async () => {
@@ -45,7 +52,11 @@ async function wire(issueSources?: readonly IssueSource[]) {
       submit: () => null,
       stop: () => null,
     }),
+    closeIssue: async (closed) => {
+      await closeClosedIssueTasks(store.db, closed, { notify });
+    },
     issueSources,
+    now: () => Date.now() + skew,
     linearWebhooks: false,
     linearClient: async () => ({ clientId: null, clientSecret: null }),
   });
@@ -144,18 +155,115 @@ test("a connected source starts one work item through its catch-up poll", async 
   expect((await items()).map((item) => item.key)).toEqual(["FAKE-1"]);
 });
 
-test("closing an issue leaves its work as it is until PAS-4481", async () => {
-  const { issueIntake, remote, items } = await connected();
+async function startedThenClosed(outcome: "completed" | "cancelled") {
+  const sources = await connected();
+  const { issueIntake, remote } = sources;
   remote.record({ externalId: "iss-1", event: "start_requested", actorId: "actor-admin" });
   await issueIntake.pollOnce(NAME);
   await issueIntake.drain();
-  const before = await items();
-  expect(before).toHaveLength(1);
-  remote.record({ externalId: "iss-1", event: "issue_closed", outcome: "completed" });
-  await issueIntake.pollOnce(NAME);
+  const [item] = await store.db.run((q) => q.all(q.orm.select().from(q.t.workItem)));
+  if (!item) throw new Error("Expected started work.");
+  const close = async () => {
+    remote.record({
+      externalId: "iss-1",
+      event: "issue_closed",
+      outcome,
+      occurredAtMs: Date.now() + 1_000,
+    });
+    await issueIntake.pollOnce(NAME);
+    await issueIntake.drain();
+  };
+  return { ...sources, itemId: item.id, close };
+}
+
+test("closing an issue cancels its queued work and tells the loop", async () => {
+  const told: string[] = [];
+  notify = (command) => told.push(`${command.type} ${command.itemId}`);
+  const { items, itemId, close } = await startedThenClosed("completed");
+  await close();
+  expect(await items()).toEqual([{ key: "FAKE-1", state: "cancelled" }]);
+  expect(told).toEqual([`cancel ${itemId}`]);
+  await close();
+  expect(told).toHaveLength(1);
+});
+
+test("closing an issue interrupts its running work", async () => {
+  const told: string[] = [];
+  notify = (command) => told.push(command.itemId);
+  const { items, itemId, close } = await startedThenClosed("cancelled");
+  await setState(itemId, "running");
+  await close();
+  expect(await items()).toEqual([{ key: "FAKE-1", state: "cancelled" }]);
+  expect(told).toEqual([itemId]);
+});
+
+test("closing an issue completes work whose merge is confirmed as merged", async () => {
+  const { items, itemId, close } = await startedThenClosed("completed");
+  await setState(itemId, "merge_queue");
+  await recordConfirmedRemoteMerge(store.db, {
+    itemId,
+    repositoryOwner: "acme",
+    repositoryName: "app",
+    pullNumber: 7,
+    pullUrl: "https://github.com/acme/app/pull/7",
+    mergeSha: "b".repeat(40),
+    confirmedAt: Date.now(),
+  });
+  await close();
+  expect(await items()).toEqual([{ key: "FAKE-1", state: "merged" }]);
+});
+
+test("a close the loop couldn't take is retried, not settled", async () => {
+  let attached = false;
+  notify = () => {
+    if (!attached) throw new Error("The loop is not attached.");
+  };
+  const { issueIntake, items, close } = await startedThenClosed("completed");
+  const settled = () =>
+    store.db.run((q) =>
+      q.all(
+        q.orm
+          .select({
+            error: q.t.issueProviderEvent.lastError,
+            handledAt: q.t.issueProviderEvent.handledAt,
+          })
+          .from(q.t.issueProviderEvent)
+          .where(eq(q.t.issueProviderEvent.event, "issue_closed")),
+      ),
+    );
+  await close();
+  expect(await settled()).toEqual([{ error: "The loop is not attached.", handledAt: null }]);
+  attached = true;
+  skew = 60_000;
   await issueIntake.drain();
+  expect((await settled())[0]?.handledAt).not.toBeNull();
+  expect(await items()).toEqual([{ key: "FAKE-1", state: "cancelled" }]);
+});
+
+test("closing an issue leaves another workspace's issue with the same id alone", async () => {
+  const { items, itemId, close } = await startedThenClosed("completed");
+  await seed(
+    store.db,
+    (q) =>
+      q.orm
+        .insert(q.t.workspace)
+        .values({ id: "other", linearOrganizationId: "org-2", name: "Two", createdAt: 1 }),
+    (q) =>
+      q.orm
+        .update(q.t.workStart)
+        .set({ workspaceId: "other" })
+        .where(eq(q.t.workStart.itemId, itemId)),
+  );
+  const before = await items();
+  await close();
   expect(await items()).toEqual(before);
 });
+
+function setState(itemId: string, state: string) {
+  return seed(store.db, (q) =>
+    q.orm.update(q.t.workItem).set({ state }).where(eq(q.t.workItem.id, itemId)),
+  );
+}
 
 test("with the plugin system off, nothing is built for issue sources", async () => {
   const { issueIntake, intakeWebhooks, issueSources, linearPath } = await wire();

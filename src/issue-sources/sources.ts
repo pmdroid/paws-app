@@ -231,6 +231,7 @@ export function createIssueSources(options: IssueSourcesOptions) {
       },
       {
         authorize: authorizerOf(install),
+        install: { workspaceId: install.workspaceId, label: source.label },
         // The catch-up position lives in the install's storage area, so a disconnect clears it.
         cursor: {
           read: () => context.state.cursor(POLL_CURSOR),
