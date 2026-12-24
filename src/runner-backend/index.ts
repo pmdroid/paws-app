@@ -1719,11 +1719,11 @@ export function createRemoteAgentRunner(options: {
                * GitHub.
                */
               let restoreCheckpoint =
-                !taskScope && turnNeeds(input).checkpoint && input.networkGit
+                !taskScope && turnNeeds(input).workspace === "branch" && input.networkGit
                   ? await importCheckpoint(input.networkGit)
                   : undefined;
               const lostNote =
-                !taskScope && turnNeeds(input).checkpoint && input.networkGit
+                !taskScope && turnNeeds(input).workspace === "branch" && input.networkGit
                   ? await remoteStart(scoped, input.networkGit)
                   : undefined;
               if (!taskScope && scoped.repository && scoped.item.branchName) {
@@ -1782,7 +1782,7 @@ export function createRemoteAgentRunner(options: {
                   ? snapshotCommit(input.worktreePath, taskScope.repository)
                   : undefined
                 : head;
-              if (!taskScope && !scoped.item.checkpoint && turnNeeds(input).checkpoint)
+              if (!taskScope && !scoped.item.checkpoint && turnNeeds(input).workspace === "branch")
                 await owned((q) =>
                   saveCheckpointSteps(q, itemId, { phase: "running", baseSha, wipCommit: baseSha }),
                 );
@@ -2169,7 +2169,8 @@ export function createRemoteAgentRunner(options: {
                           checkoutExclusions,
                           ...(mainSha ? { mainSha } : {}),
                         },
-                        ...(turnNeeds(input).checkpoint && input.checkpoint === false
+                        ...(turnNeeds(input).workspace === "branch" &&
+                        (input.checkpoint === false || !turnNeeds(input).checkpoint)
                           ? { checkpoint: false as const }
                           : {}),
                         ...(turnNeeds(input).tools && input.fromCi?.length

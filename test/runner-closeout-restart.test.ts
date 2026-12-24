@@ -1336,7 +1336,7 @@ test("a stage with its own name runs from its declared needs, and one the runner
   }
 }, 30_000);
 
-test("a branch stage without tools gets a run command that offers none", async () => {
+test("a branch stage gets a run command without the tools and checkpoints it does not need", async () => {
   const setup = await fixture();
   const controller = new AbortController();
   try {
@@ -1344,15 +1344,16 @@ test("a branch stage without tools gets a run command that offers none", async (
       .forItem(setup.item.id)({
         ...setup.checks(controller.signal),
         profile: { agent: "claude", model: "review-model" },
+        checkpoint: true,
         fromCi: ["test"],
         stage: {
           name: "format",
-          needs: { workspace: "branch", tools: false, checkpoint: true, resume: false },
+          needs: { workspace: "branch", tools: false, checkpoint: false, resume: false },
         },
       })
       .catch((error: unknown) => error);
     await setup.until(() => setup.placed.length === 1);
-    expect(setup.placed[0]!.type).toBe("run");
+    expect(setup.placed[0]).toMatchObject({ type: "run", checkpoint: false });
     expect(setup.placed[0]).not.toHaveProperty("fromCi");
     controller.abort();
     await turn;
