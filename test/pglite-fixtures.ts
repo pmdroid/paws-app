@@ -14,7 +14,7 @@ import {
 } from "../src/db";
 import {
   MINIMUM_RUNNER_VERSION,
-  RUNNER_MEMORY_ACCOUNT_PROTOCOL,
+  RUNNER_OPENCODE_MEMORY_PROTOCOL,
   type RunnerCodingAgent,
 } from "../src/runner-protocol";
 import { rows, tempStore } from "./pglite";
@@ -255,7 +255,7 @@ export async function reportFixtureBindings(
     db,
     runnerId,
     {
-      protocol: RUNNER_MEMORY_ACCOUNT_PROTOCOL,
+      protocol: RUNNER_OPENCODE_MEMORY_PROTOCOL,
       bindings: (await listAgentBindings(db, workspaceId))
         .filter((b) => b.runnerId === runnerId && b.removedAt === null)
         .map((b) => ({ bindingId: b.id, agent: b.agent })),

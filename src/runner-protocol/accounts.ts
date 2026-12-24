@@ -4,6 +4,8 @@ import type { RunnerCommand } from "./commands";
 
 export const RUNNER_ACCOUNT_PROTOCOL = 1;
 export const RUNNER_MEMORY_ACCOUNT_PROTOCOL = 2;
+/* Security: a runner reports this only when it gives each OpenCode turn a private in-memory home, so no sign-in reaches the VM's disk. */
+export const RUNNER_OPENCODE_MEMORY_PROTOCOL = 3;
 
 const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/);
 

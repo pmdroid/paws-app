@@ -4,6 +4,7 @@ import {
   insertRunSteps,
   listAgentBindings,
   recordAccountObservation,
+  recordRunnerAccountCapability,
   saveRunProfileSteps,
   setAgentAccountSignInMethodSteps,
   setCurrentRunSteps,
@@ -11,7 +12,7 @@ import {
 } from "../src/db";
 import { createRunnerPlacement } from "../src/runner-placement";
 import { createRunnerModelCatalog } from "../src/runner-models";
-import { GOOGLE_AI_PLAN_MODELS } from "../src/runner-protocol";
+import { GOOGLE_AI_PLAN_MODELS, RUNNER_OPENCODE_MEMORY_PROTOCOL } from "../src/runner-protocol";
 import { tempStore } from "./pglite";
 import { seed, signInFixtureRunner } from "./pglite-fixtures";
 import { NOW, workspaceWithRunners } from "./runner-slot-fixture";
@@ -149,4 +150,25 @@ test("a repository with google_ai_plan: false is never placed on a plan account"
     ids: [],
     rejected: ["other: the repository refuses Google AI plan accounts"],
   });
+});
+
+test("an issue VM runs OpenCode only when its runner keeps the OpenCode home in memory", async () => {
+  const { db, runnerId, binding, candidates } = await fixture();
+  await seed(db, (q) => q.orm.update(q.t.runner).set({ isolation: "issue_vm" }));
+  const report = (protocol: number) =>
+    recordRunnerAccountCapability(
+      db,
+      runnerId,
+      { protocol, bindings: [{ bindingId: binding.id, agent: "opencode" }] },
+      NOW,
+    );
+  await report(RUNNER_OPENCODE_MEMORY_PROTOCOL - 1);
+  expect(await candidates(NOW)).toEqual({
+    ids: [],
+    rejected: [
+      "other: The issue VM runner is too old for OpenCode: it can't keep OpenCode's sign-in in memory only",
+    ],
+  });
+  await report(RUNNER_OPENCODE_MEMORY_PROTOCOL);
+  expect((await candidates(NOW)).ids).toEqual([runnerId]);
 });

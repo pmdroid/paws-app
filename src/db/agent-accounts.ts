@@ -28,6 +28,7 @@ import {
 import {
   RUNNER_ACCOUNT_PROTOCOL,
   RUNNER_MEMORY_ACCOUNT_PROTOCOL,
+  RUNNER_OPENCODE_MEMORY_PROTOCOL,
   RunnerAccountCapabilitySchema,
   runnerAccountAgentUnsupported,
   type RunnerAccountCapability,
@@ -846,8 +847,8 @@ export function* runnerAccountUnsupportedSteps(
   const issueVm = row.isolation === "issue_vm";
   if (issueVm && row.protocol < RUNNER_MEMORY_ACCOUNT_PROTOCOL)
     return "The issue VM runner can't keep agent sign-ins in memory only";
-  if (issueVm && agent === "opencode")
-    return "OpenCode sign-ins are refused on an issue VM: OpenCode keeps its token in opencode.db";
+  if (issueVm && agent === "opencode" && row.protocol < RUNNER_OPENCODE_MEMORY_PROTOCOL)
+    return "The issue VM runner is too old for OpenCode: it can't keep OpenCode's sign-in in memory only";
   const agentUnsupported = runnerAccountAgentUnsupported(agent);
   if (agentUnsupported) return agentUnsupported;
   if (typeof target !== "string")
