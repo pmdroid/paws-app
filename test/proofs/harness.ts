@@ -624,6 +624,7 @@ export type Proof = {
   gitFault?: (args: string[], itemState: string | null) => string | null;
   agent(input: LaunchInput): FakeStep[];
   agentOptions?(input: LaunchInput): Partial<FakeScript>;
+  intakeHelper?: OrchestratorOptions["intakeHelper"];
   linearTaskModes?: boolean;
   startupGates?: (db: Db) => Required<Pick<OrchestratorOptions, "admission" | "publicationReady">>;
   commitPolicyForItem?: (db: Db) => OrchestratorOptions["commitPolicyForItem"];
@@ -819,6 +820,7 @@ export async function runProof(name: string, proof: Proof, dir: string) {
       publicUrl: proof.publicUrl,
       githubMirrors: mirrorsOff ? false : undefined,
       ...(proof.restoreCandidateCommits ? { repositoryToken: async () => "proof-fake-token" } : {}),
+      intakeHelper: proof.intakeHelper,
       ...(proof.linearTaskModes ? { linearTaskModes: true } : {}),
       ...(proof.member ? { pullRequestMember: async () => proof.member! } : {}),
       ...(proof.runnerSignIn ? { runnerSignIn: async () => proof.runnerSignIn! } : {}),
