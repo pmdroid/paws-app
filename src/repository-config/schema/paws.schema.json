@@ -26,6 +26,9 @@
   "properties": {
     "version": { "const": 1 },
     "plugins": { "type": "object" },
+    "pipeline": {
+      "description": "Optional ordered verify stages. Validated against installed stages when experimental plugins are enabled."
+    },
     "description": { "type": "string", "minLength": 1, "maxLength": 2000 },
     "agents": {
       "type": "object",

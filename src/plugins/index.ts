@@ -261,6 +261,7 @@ export type * from "./stage-api";
 export {
   checkPluginInputs,
   resolvePluginInputs,
+  safeStageConfig,
   PluginConfigError,
   type PluginInputs,
 } from "./configuration";

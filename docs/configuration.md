@@ -13,6 +13,22 @@ version: 1
 
 The [Closeout policy](closeout-policy.md) of each repository, `.agents/closeout.yaml` on `origin/main`, sets the checks and the [fix budgets](#closeout-retry).
 
+### Add verification stages
+
+With the experimental plugin system enabled, you can add installed verification stages to `.agents/paws.yaml`. For example, if your installation provides a stage named `verify-widgets` that accepts a count, use the following configuration.
+
+```yaml
+version: 1
+pipeline:
+  - use: verify-widgets
+    with:
+      count: 2
+```
+
+Paws takes the list from the trusted main branch and saves the stage versions and settings for each attempt. A change on the candidate branch cannot change its own checks. Closeout keeps every existing requirement and runs the added checks in list order. You cannot remove, replace or reorder existing checks here.
+
+An unknown stage or invalid settings hold new work until you correct the file on main. Keep credentials and commands out of `with`. If a stage version changes, start a new attempt. Omit `pipeline` to use the existing checks alone.
+
 ## Environment variables
 
 | Variable                                      | What it sets                                                                                                                                                                                                                                                                                                                                                                                                                        | Default                                |
