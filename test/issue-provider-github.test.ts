@@ -17,6 +17,7 @@ import {
   OutboxDispatcher,
   recordConfirmedRemoteMerge,
   recordItemPullRequest,
+  replaceSetting,
 } from "../src/db";
 import { type IssueStartRequest } from "../src/issue-intake";
 import { createGitHubIssueRoutes, registerGitHubIssues } from "../src/source-wiring";
@@ -395,6 +396,7 @@ test("routing pins the signing App, rejects changed installations and rechecks q
   try {
     await seed(
       db,
+      (q) => q.orm.insert(q.t.workspace).values({ id: "damaged", name: "Damaged", createdAt: 0 }),
       (q) =>
         q.orm.insert(q.t.workspace).values({ id: workspaceId, name: "Workspace", createdAt: 1 }),
       (q) =>
@@ -461,6 +463,7 @@ test("routing pins the signing App, rejects changed installations and rechecks q
     installation.events = ["issues"];
     expect(await routes.toggle(workspaceId, repository, true)).toBe(true);
     expect(await routes.toggle(workspaceId, "demo/api", true)).toBe(true);
+    expect(await replaceSetting(db, "github-issues.v1:damaged", null, "{")).toBe(true);
     await routes.start(async () => ({}));
     expect(intake.instances()).toHaveLength(2);
     const send = async (key: string, body: unknown) => {
