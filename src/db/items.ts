@@ -164,6 +164,17 @@ function selectItems(q: Q, columns: object = q.t.workItem) {
     .$dynamic();
 }
 
+export function* acceptanceSnapshotSteps(q: Q, id: string) {
+  const { workItem } = q.t;
+  const row = yield* q.one(
+    q.orm
+      .select({ snapshot: workItem.acceptanceSnapshot })
+      .from(workItem)
+      .where(eq(workItem.id, id)),
+  );
+  return row?.snapshot ?? null;
+}
+
 export function* getWorkItemSteps(q: Q, id: string, lock = false) {
   const items = selectItems(q).where(eq(q.t.workItem.id, id));
   const row = yield* q.one(lock ? items.for("update", { of: q.t.workItem }) : items);

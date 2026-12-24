@@ -14,6 +14,7 @@ import { jsonb } from "./types";
 import { sql } from "drizzle-orm";
 import { question } from "./asks";
 import { workspace, workspaceUser } from "./workspace";
+import type { AcceptanceSnapshot } from "../acceptance";
 import { ulid } from "../../core";
 
 export const run = pgTable(
@@ -418,6 +419,7 @@ export const workItem = pgTable(
     sessionKey: text("session_key"),
     currentRunId: text("current_run_id"),
     brief: jsonb(),
+    acceptanceSnapshot: jsonb("acceptance_snapshot").$type<AcceptanceSnapshot>(),
     ownerUserId: text("owner_user_id").references(() => workspaceUser.id),
     delegatedBy: text("delegated_by"),
     resumedAt: bigint("resumed_at", { mode: "number" }),
