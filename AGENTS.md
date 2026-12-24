@@ -81,7 +81,7 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/metrics`                                            | Metrics recorder, per-minute rollups, flush job and series reads      |
 | `src/merge`                                              | Merge lane: `mergeable(S)`, squash at head S, rebase returns, CI      |
 | `src/onboarding`                                         | Onboarding routes and reconnection                                    |
-| `src/probe-collector`                                    | Runner probe collection and result storage                            |
+| `src/probe-collector`                                    | Helper rule suggestions and code task creation                        |
 | `src/process`                                            | Owned child processes and process anchors                             |
 | `src/project-context`                                    | Secret-free text for prompts and notes                                |
 | `src/provisioning`                                       | Remote VM bootstrap, releases, mise and Tailscale setup               |
