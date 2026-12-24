@@ -194,6 +194,7 @@ export type IssuePollResult = Readonly<{
 }>;
 
 export type IssueProviderBrief = Readonly<{
+  openChildIds?: readonly string[];
   externalId: string;
   key: string;
   title: string;
@@ -266,6 +267,14 @@ export interface IssueProvider {
     options?: IssueRequestOptions,
   ): Promise<readonly IssueDependency[]>;
   readonly recheckBlockers?: boolean;
+  // Security: Downloads must independently enforce the declared HTTPS origin and refuse redirects.
+  readonly files?: {
+    origin: string;
+    download(input: {
+      url: string;
+      signal: AbortSignal;
+    }): Promise<{ filename: string; bytes: Uint8Array }>;
+  };
   projectOverview?(externalId: string, options?: IssueRequestOptions): Promise<string | null>;
   suggestRepositories?(
     externalId: string,

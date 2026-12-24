@@ -254,7 +254,13 @@ export function createLinearIssueProvider(options: LinearIssueProviderOptions): 
     async load(externalId) {
       try {
         const epic = await options.tracker.loadEpic(externalId);
+        const openChildIds = epic.subIssues
+          .filter(
+            (child) => !["completed", "canceled", "duplicate"].includes(child.stateType ?? ""),
+          )
+          .map((child) => child.linearIssueId);
         return {
+          ...(openChildIds.length ? { openChildIds } : {}),
           externalId: epic.linearIssueId,
           key: epic.identifier,
           title: epic.title,

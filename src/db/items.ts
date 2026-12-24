@@ -29,7 +29,7 @@ import { journalCaught } from "../journal";
 import { haltSteps } from "./halt";
 import { jsonField } from "./json-text";
 import { wakeMergesBehindSteps } from "./merge-queue";
-import { enqueueIssueStateUpdateSteps } from "./issue-source-updates";
+import { enqueueIssueStateUpdateSteps, finishSourceSplitSteps } from "./issue-source-updates";
 import { emitSessionMirrorTransitionSteps } from "./session-mirror";
 import { enqueueWorkspaceWebhookSteps } from "./workspace-webhooks";
 import {
@@ -97,6 +97,7 @@ export type WorkItemRecord = {
   delegationId: string;
   sessionId: string;
   issue: IssueRef | null;
+  issueInstance?: string;
   key: string;
   pawsKey: string | null;
   linearIssueId: string | null;
@@ -379,6 +380,8 @@ export function* applyWorkItemEventSteps(
     yield* enqueueIssueStateUpdateSteps(q, { ...change, title: next.title });
     yield* emitSessionMirrorTransitionSteps(q, { ...change, event });
   }
+  if (next.state !== current.state && ["completed", "cancelled", "merged"].includes(next.state))
+    yield* finishSourceSplitSteps(q, id, record.now ?? Date.now());
   const listener = transitionListener;
   if (listener !== null) {
     const { workItemRepository: repo, runnerWork } = q.t;
@@ -1955,6 +1958,7 @@ function mapItem({
     delegationId: row.delegationId,
     sessionId: row.sessionId,
     issue: issueRefOf(row),
+    ...(row.issueInstance ? { issueInstance: row.issueInstance } : {}),
     key: itemKeyOf(row),
     pawsKey: row.pawsKey,
     linearIssueId: row.linearIssueId,

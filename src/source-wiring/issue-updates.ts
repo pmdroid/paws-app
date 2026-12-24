@@ -31,23 +31,32 @@ async function fileFollowUps(
   const { itemId, instance, externalId, update, signal } = input;
   const { key, from, repository, drafts, itemIds } = update;
   if (!provider.fileFollowUps) return;
+  const split = from === "split";
   // Invariant: Someone started or dismissed all of it before the source got it.
-  if ((await store.run((q) => unfiledFollowUpsSteps(q, itemIds))).length === 0) return;
+  if ((await store.run((q) => unfiledFollowUpsSteps(q, itemIds, split))).length === 0) return;
   const filed = await provider.fileFollowUps(
-    { key, externalId, kind: from, repository, drafts },
+    { key, externalId, kind: from === "split" ? "plan" : from, repository, drafts },
     { signal },
   );
+  if (split && filed.length !== itemIds.length)
+    throw new Error("Some split issues are still missing.");
   await store.transaction(function* (q) {
     const origin = yield* sourceIssueOfItemSteps(q, itemId);
     if (!origin) return;
     for (const [index, issue] of filed.entries())
       if (itemIds[index])
-        yield* linkFollowUpIssueSteps(q, itemIds[index], instance, {
-          provider: origin.provider,
-          externalId: issue.externalId,
-          key: issue.key,
-          ...(issue.url ? { url: issue.url } : {}),
-        });
+        yield* linkFollowUpIssueSteps(
+          q,
+          itemIds[index],
+          instance,
+          {
+            provider: origin.provider,
+            externalId: issue.externalId,
+            key: issue.key,
+            ...(issue.url ? { url: issue.url } : {}),
+          },
+          split,
+        );
   });
 }
 

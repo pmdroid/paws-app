@@ -34,6 +34,11 @@ export function trustedPluginOverrides(file: RepositoryConfig) {
   return overrides.get(file);
 }
 
+const pipelines = new WeakMap<RepositoryConfig, { commit: string; entries: unknown }>();
+export function trustedPipeline(file: RepositoryConfig) {
+  return pipelines.get(file);
+}
+
 const reads = new Map<
   Parameters<typeof trustedMainFile>[2],
   Map<string, Promise<RepositoryConfig>>
@@ -49,11 +54,20 @@ export async function readMirrorRepositoryConfig(
   if (existing) return existing;
   const read = trustedMainFile(mirror, REPOSITORY_CONFIG_PATH, remote).then((file) => {
     let values: Record<string, unknown> | undefined;
-    const config = repositoryConfigFrom(file, (plugins) => {
-      values = plugins;
-    });
+    let entries: unknown;
+    const config = repositoryConfigFrom(
+      file,
+      (plugins) => {
+        values = plugins;
+      },
+      (value) => {
+        entries = value;
+      },
+    );
     if (file.ok) {
       config.mainCommit = file.commit;
+      if (entries !== undefined && !config.error)
+        pipelines.set(config, { commit: file.commit, entries });
       if (values && !config.error) overrides.set(config, { commit: file.commit, values });
     }
     return config;
@@ -103,6 +117,7 @@ export function createRepositoryVmReader(
 function repositoryConfigFrom(
   read: Awaited<ReturnType<typeof trustedMainFile>> | Awaited<ReturnType<typeof upstreamMainFile>>,
   receivePlugins?: (value: Record<string, unknown>) => void,
+  receivePipeline?: (value: unknown) => void,
 ): RepositoryConfig {
   if (!read.ok) {
     const kind = "kind" in read ? read.kind : undefined;
@@ -129,5 +144,5 @@ function repositoryConfigFrom(
   } catch {
     return invalidRepositoryConfig("not UTF-8 text");
   }
-  return parseRepositoryConfig(text, "all", receivePlugins);
+  return parseRepositoryConfig(text, "all", receivePlugins, receivePipeline);
 }

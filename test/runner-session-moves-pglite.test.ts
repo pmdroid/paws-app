@@ -1,48 +1,14 @@
 import { expect, test } from "bun:test";
 import {
-  clearRunnerSessionMoveSteps,
   currentRunnerAgentVersionSteps,
   lastRunCommandAccountSteps,
   latestSealedSnapshotSteps,
-  noteRunnerSessionMoveSteps,
-  requestRunnerSessionMoveSteps,
-  runnerSessionMoveSteps,
 } from "../src/db";
 import { describePglite, withoutForeignKeys, insertRunnerBindingSteps } from "./pglite-fixtures";
 
 const HASH = "a".repeat(64);
 
 describePglite((open) => {
-  test("a session move is requested, noted and cleared per run and runner", async () => {
-    const { db, close } = await open();
-    try {
-      await withoutForeignKeys(db);
-      const move = () => db.run((q) => runnerSessionMoveSteps(q, "run", "box"));
-      expect(await move()).toBeNull();
-      await db.run((q) =>
-        noteRunnerSessionMoveSteps(q, {
-          runId: "run",
-          runnerId: "box",
-          status: "waiting",
-          reason: "no runner",
-          now: 1,
-        }),
-      );
-      expect(await move()).toEqual({ status: "waiting", reason: "no runner" });
-      await db.run((q) =>
-        requestRunnerSessionMoveSteps(q, { runId: "run", runnerId: "box", userId: "u", now: 2 }),
-      );
-      expect(await move()).toEqual({ status: "moving", reason: null });
-      expect(await db.run((q) => runnerSessionMoveSteps(q, "run", "other"))).toBeNull();
-      await db.run((q) => clearRunnerSessionMoveSteps(q, "run", "other"));
-      expect(await move()).not.toBeNull();
-      await db.run((q) => clearRunnerSessionMoveSteps(q, "run", "box"));
-      expect(await move()).toBeNull();
-    } finally {
-      await close();
-    }
-  });
-
   test("a move reads the latest sealed snapshot, the run's account and the runner's agent", async () => {
     const { db, close } = await open();
     try {

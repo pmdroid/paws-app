@@ -9,7 +9,13 @@ import { routeHref } from "./route";
 import { livePoll } from "./poll";
 import { hostEnrollmentCommand } from "./host-command";
 import { RUNNER_HEARTBEAT_MS, runnerOnline } from "./runner-presence";
-import { recoveryNote, issueVmProviderLabel, issueVmsMarkup, type IssueVmRow } from "./issue-vms";
+import {
+  recoveryNote,
+  issueVmProviderLabel,
+  issueVmsMarkup,
+  issueVmStatus,
+  type IssueVmRow,
+} from "./issue-vms";
 import type { VmProviderStatus } from "./vm-provider-catalogue";
 
 export const RUNNER_POLL_MS = 10_000;
@@ -97,7 +103,6 @@ export type RunningSession = {
   phase: "working" | "closeout" | "fixing" | "merging";
   startedAt: number;
   movable?: boolean;
-  move?: { status: "moving" | "waiting" | "stayed"; reason: string | null } | null;
 };
 type TestCapacity = { cpus: number; memoryGb: number };
 export type HostPolicy = {
@@ -756,12 +761,17 @@ function runnerLine(runner: Runner, view: RunnerListView, host = false): RunnerL
 
 function hostState(host: VmHost): [GlyphName, RowTag] {
   if (host.status === "revoked") return ["revoked", ["bad", "Revoked"]];
+  if (host.status === "draining")
+    return host.slots.used ? ["draining", ["warn", "Draining"]] : ["drained", ["ok", "Drained"]];
   if (!host.online) return ["offline", ["bad", "Offline"]];
-  if (host.status === "draining") return ["draining", ["warn", "Draining"]];
   if (host.status === "paused") return ["paused", ["", "Paused"]];
   return host.slots.used
     ? ["running", ["running", `Running ${host.slots.used}`]]
     : ["idle", ["ok", "Idle"]];
+}
+
+function hostedIssues(host: VmHost, vms?: readonly IssueVmRow[] | null) {
+  return (vms ?? []).filter((vm) => vm.hostRunnerName === host.name && vm.state !== "failed");
 }
 
 function hostLine(host: VmHost, runner: Runner | undefined, view: RunnerListView): RunnerLine {
@@ -770,9 +780,7 @@ function hostLine(host: VmHost, runner: Runner | undefined, view: RunnerListView
   const owner = runner?.ownerName;
   const os = [runner?.os?.id, runner?.os?.version].filter(Boolean).join(" ");
   const facts = (line?.facts ?? []).filter((fact) => fact !== os && fact !== owner);
-  const vms = (view.issueVms ?? [])
-    .filter((vm) => vm.hostRunnerName === host.name)
-    .map((vm) => vm.identifier);
+  const vms = hostedIssues(host, view.issueVms).map((vm) => vm.identifier);
   return {
     id: host.id,
     name: host.name,
@@ -1155,30 +1163,10 @@ function elapsedLabel(ms: number): string {
   return `${Math.floor(minutes / 60)}h${minutes % 60 ? ` ${minutes % 60}m` : ""}`;
 }
 
-function sessionMoveMarkup(
-  session: RunningSession,
-  move: { runnerId: string; busy: boolean } | undefined,
-): string {
-  const runId = esc(session.runId);
-  const status = session.move?.status;
-  const note =
-    status === "moving" || status === "waiting"
-      ? `<p class="slot-note" role="status"><b>Moving to another runner</b>${status === "waiting" && session.move?.reason ? ` · ${esc(session.move.reason)}` : ""}</p>`
-      : status === "stayed"
-        ? `<p class="runner-skill-error" role="note">Not moved. ${esc(session.move?.reason ?? "The runner kept the session.")}</p>`
-        : "";
-  const button =
-    move && session.movable && status !== "moving" && status !== "waiting"
-      ? `<button class="btn" data-session-move="${runId}" data-runner="${esc(move.runnerId)}" data-focus="move:${runId}"${move.busy ? " disabled" : ""}>Move to another runner</button>`
-      : "";
-  return note || button ? `<div class="slot-move">${note}${button}</div>` : "";
-}
-
 export function runnerRunningMarkup(
   sessions: readonly RunningSession[],
   now: number,
   slots?: { used: number; total: number },
-  move?: { runnerId: string; busy: boolean },
 ): string {
   const total = Math.max(slots?.total ?? 0, sessions.length);
   const free = total - Math.max(slots?.used ?? 0, sessions.length);
@@ -1186,9 +1174,9 @@ export function runnerRunningMarkup(
   const rows = sessions
     .map((session) => {
       if (session.movable === false)
-        return `<li class="slot-row" data-waiting-run="${esc(session.runId)}">${detailGlyph("queued")}${issueLink(session.identifier, session.title)}<span class="slot-facts">Waiting for a free runner</span>${sessionMoveMarkup(session, move)}</li>`;
+        return `<li class="slot-row" data-waiting-run="${esc(session.runId)}">${detailGlyph("queued")}${issueLink(session.identifier, session.title)}<span class="slot-facts">Waiting for a free runner</span></li>`;
       const [glyph, phase] = PHASES[session.phase] ?? PHASES.working;
-      return `<li class="slot-row" data-running-run="${esc(session.runId)}">${detailGlyph(glyph)}${issueLink(session.identifier, session.title)}<span class="slot-facts"><span>${phase}</span><span class="muted" title="Started ${esc(new Date(session.startedAt).toLocaleString())}">${esc(elapsedLabel(now - session.startedAt))}</span></span>${sessionMoveMarkup(session, move)}</li>`;
+      return `<li class="slot-row" data-running-run="${esc(session.runId)}">${detailGlyph(glyph)}${issueLink(session.identifier, session.title)}<span class="slot-facts"><span>${phase}</span><span class="muted" title="Started ${esc(new Date(session.startedAt).toLocaleString())}">${esc(elapsedLabel(now - session.startedAt))}</span></span></li>`;
     })
     .join("");
   const other = Math.max(0, (slots?.used ?? 0) - sessions.length);
@@ -1229,36 +1217,11 @@ function sessionCount(count: number): string {
 
 export function runnerDrainMarkup(
   runner: Pick<Runner, "id" | "status" | "running" | "slots" | "idle">,
-  state: { manages: boolean; busy: boolean },
 ): string {
   if (runner.status !== "draining") return "";
   if (runnerDrained(runner))
-    return '<div class="runner-drain"><div class="runner-drain-state" role="status"><span class="runner-state ok">Drained</span><p>Nothing runs here any more. It is safe to remove this runner.</p></div></div>';
-  const sessions = runner.running ?? [];
-  const moving = sessions.filter((session) => session.move?.status === "moving").length;
-  const waiting = sessions.filter((session) => session.move?.status === "waiting").length;
-  const running = Math.max(sessions.length, runner.slots?.used ?? 0);
-  const notes = [
-    moving ? `<p><b>Moving ${sessionCount(moving)}</b></p>` : "",
-    waiting
-      ? `<p><b>${sessionCount(waiting)} waiting for another runner</b>. Each row says why.</p>`
-      : "",
-    moving || waiting
-      ? ""
-      : running
-        ? `<p>${sessionCount(running)} still ${running === 1 ? "runs" : "run"} here. Move them, or wait for them to finish.</p>`
-        : "<p>Finishing its last commands. It shows Drained once they end.</p>",
-  ].join("");
-  const movable = sessions.some(
-    (session) =>
-      session.movable && session.move?.status !== "moving" && session.move?.status !== "waiting",
-  );
-  const id = esc(runner.id);
-  const button =
-    state.manages && movable
-      ? `<button class="btn" data-runner-move-all="${id}" data-focus="move-all:${id}"${state.busy ? " disabled" : ""}>Move running work</button>`
-      : "";
-  return `<div class="runner-drain"><div class="runner-drain-state" role="status">${notes}</div>${button}</div>`;
+    return '<div class="runner-drain"><div class="runner-drain-state" role="status"><span class="runner-state ok">Drained</span><p>No work is running here.</p></div></div>';
+  return '<div class="runner-drain"><div class="runner-drain-state" role="status"><p>No new work starts here. Wait for the work below to finish, or open an issue and select Stop.</p></div></div>';
 }
 
 export function runnerStrayMarkup(strays: readonly StrayProcess[]): string {
@@ -1619,6 +1582,8 @@ function runnerPackagesMarkup(list: RunnerPackageListing): string {
 export function runnerDetailMarkup(
   runner: Runner,
   view: {
+    host?: VmHost;
+    issueVms?: readonly IssueVmRow[] | null;
     now: number;
     serverVersion: string | null;
     policy: HostPolicy | null;
@@ -1637,6 +1602,11 @@ export function runnerDetailMarkup(
     price?: number | null;
   },
 ): string {
+  const host = view.host;
+  const hosted = host && runner.status === "draining" ? hostedIssues(host, view.issueVms) : [];
+  if (host && runner.status === "draining") {
+    runner = { ...runner, slots: host.slots, idle: host.slots.used === 0 && !hosted.length };
+  }
   const id = esc(runner.id);
   const metrics = runner.metrics;
   const revoked = runner.status === "revoked";
@@ -1707,13 +1677,17 @@ export function runnerDetailMarkup(
           "slots",
           "Running issues",
           capacity,
-          runnerDrainMarkup(runner, { manages, busy: view.busy }) +
-            runnerRunningMarkup(
-              runner.running ?? [],
-              view.now,
-              slots,
-              manages ? { runnerId: runner.id, busy: view.busy } : undefined,
-            ),
+          runnerDrainMarkup(runner) +
+            (hosted.length
+              ? '<ul class="slot-list" aria-label="Hosted issues">' +
+                hosted
+                  .map((vm) => {
+                    const [glyph, status] = issueVmStatus(vm);
+                    return `<li class="slot-row">${detailGlyph(glyph)}${issueLink(vm.identifier, vm.title)}<span class="slot-facts">${esc(status)}</span></li>`;
+                  })
+                  .join("") +
+                "</ul>"
+              : runnerRunningMarkup(runner.running ?? [], view.now, slots)),
         )
   }${
     revoked
@@ -1945,7 +1919,7 @@ export function createRunners() {
         return;
       }
       const listedIssueVms =
-        target === null
+        target === null || list.runners.some((r) => r.id === target && r.status === "draining")
           ? api<{ vms: IssueVmRow[] }>("/api/runners/issue-vms").catch((caught) => {
               journalCaught(caught, "runners.load.issueVms", null);
               return null;
@@ -2236,6 +2210,8 @@ export function createRunners() {
     return `<div class="runner-detail"><h1 class="sr-only">Runners</h1>${back}${notices}${notice}${runnerDetailMarkup(
       runner,
       {
+        host: vmHosts.find((host) => host.id === id),
+        issueVms,
         now,
         serverVersion,
         policy: policies.get(runner.id) ?? null,
@@ -2739,33 +2715,6 @@ export function createRunners() {
             : "Every runner already runs or is installing the newest eligible versions.";
         }),
     );
-    for (const button of root!.querySelectorAll<HTMLElement>("[data-session-move]"))
-      button.addEventListener(
-        "click",
-        () =>
-          void change(async () => {
-            await api(
-              `/api/runners/${encodeURIComponent(button.dataset.runner!)}/sessions/${encodeURIComponent(button.dataset.sessionMove!)}/move`,
-              {},
-            );
-            feedback =
-              "Asked the runner to hand the session over. It moves at the agent's next safe point.";
-          }),
-      );
-    for (const button of root!.querySelectorAll<HTMLElement>("[data-runner-move-all]"))
-      button.addEventListener(
-        "click",
-        () =>
-          void change(async () => {
-            const result = await api<{ moving: number }>(
-              `/api/runners/${encodeURIComponent(button.dataset.runnerMoveAll!)}/sessions/move`,
-              {},
-            );
-            feedback = result.moving
-              ? `Asked the runner to hand over ${sessionCount(result.moving)}. Each moves at the agent's next safe point.`
-              : "Every session on this runner is already moving.";
-          }),
-      );
     for (const button of root!.querySelectorAll<HTMLElement>("[data-runner-status]"))
       button.addEventListener("click", () =>
         setStatus(button.dataset.runner!, button.dataset.runnerStatus!),
