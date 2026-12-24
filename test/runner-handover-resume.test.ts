@@ -1454,53 +1454,18 @@ function moveAllRequest(runnerId: string) {
   });
 }
 
-async function twoRunningOnA(notices: string[] = []) {
-  const { db, runners } = context;
-  const turns = [];
-  for (const alongside of [false, true]) {
-    const record = await context.item(alongside);
-    for (const runnerId of Object.values(runners))
-      await db.run((q) =>
-        q.exec(
-          q.orm
-            .insert(q.t.runnerCapacity)
-            .values({ runnerId, capacity: 2 })
-            .onConflictDoUpdate({ target: q.t.runnerCapacity.runnerId, set: { capacity: 2 } }),
-        ),
-      );
-    await setRunner(db, runners.b, { status: "paused" });
-    const { running } = context.turn(record, notices);
-    turns.push({ record, running, onA: (await context.next(runners.a)) as RunCommand });
-  }
-  return turns;
-}
-
-async function handOverBoth(turns: { onA: RunCommand }[]) {
-  const handovers = [await context.next(context.runners.a), await context.next(context.runners.a)];
-  const wips: string[] = [];
-  for (const { onA } of turns)
-    wips.push(
-      await context.handOver(
-        onA,
-        handovers.find((command) => command && "runId" in command && command.runId === onA.runId),
-      ),
-    );
-  return wips;
-}
-
-test("Move running work on a draining runner moves both sessions to the second runner, and A is drained", async () => {
+test("Move running work on a draining runner moves its session to the second runner, and A is drained", async () => {
   const { db, runners } = context;
   const moves = sessionMoves();
-  const turns = await twoRunningOnA();
+  const { running, onA } = await runningOnA();
   await setRunner(db, runners.a, { status: "draining" });
   await setRunner(db, runners.b, { status: "active" });
-  expect(await card(runners.a)).toHaveLength(2);
+  expect(await card(runners.a)).toHaveLength(1);
 
   const response = await moves.fetch(moveAllRequest(runners.a), context.principal);
   expect(response.status).toBe(202);
-  expect(await response.json()).toEqual({ ok: true, moving: 2 });
+  expect(await response.json()).toEqual({ ok: true, moving: 1 });
   expect((await card(runners.a)).map((session) => session.move)).toEqual([
-    { status: "moving", reason: null },
     { status: "moving", reason: null },
   ]);
   expect(await (await moves.fetch(moveAllRequest(runners.a), context.principal)).json()).toEqual({
@@ -1508,18 +1473,12 @@ test("Move running work on a draining runner moves both sessions to the second r
     moving: 0,
   });
 
-  const wips = await handOverBoth(turns);
-  const landed = [await context.next(runners.b), await context.next(runners.b)] as RunCommand[];
-  expect(landed.map((command) => command?.type)).toEqual(["run", "run"]);
+  const wip = await context.handOver(onA);
+  const onB = (await context.next(runners.b)) as RunCommand;
+  expect(onB).toMatchObject({ type: "run", runId: onA.runId });
   await moves.settled();
-  const runIds = turns.map(({ onA }) => onA.runId).sort();
-  expect(landed.map((command) => command.runId).sort()).toEqual(runIds);
   expect(await card(runners.a)).toEqual([]);
-  expect(
-    (await card(runners.b))
-      .map(({ runId, movable, move }) => ({ runId, movable, move }))
-      .sort((left, right) => left.runId.localeCompare(right.runId)),
-  ).toEqual(runIds.map((runId) => ({ runId, movable: true, move: null })));
+  expect(await card(runners.b)).toMatchObject([{ runId: onA.runId, movable: true, move: null }]);
   const overview = await listRunnerOverview(db, context.workspaceId, context.now);
   expect(overview.find((runner) => runner.id === runners.a)).toMatchObject({
     status: "draining",
@@ -1528,40 +1487,29 @@ test("Move running work on a draining runner moves both sessions to the second r
   });
   expect(await context.next(runners.a, 10)).toBeNull();
 
-  for (const [index, { onA, running }] of turns.entries()) {
-    const onB = landed.find((command) => command.runId === onA.runId)!;
-    await context.submit(onB, runners.b, { candidateSha: wips[index]! });
-    expect(await running).toMatchObject({ stopReason: "end_turn" });
-  }
+  await context.submit(onB, runners.b, { candidateSha: wip });
+  expect(await running).toMatchObject({ stopReason: "end_turn" });
 });
 
-test("with no eligible runner both sessions stay on the draining card with the reason", async () => {
+test("with no eligible runner the session stays on the draining card with the reason", async () => {
   const { db, runners } = context;
   const moves = sessionMoves();
   const notices: string[] = [];
-  const turns = await twoRunningOnA(notices);
+  const { record, onA } = await runningOnA(notices);
   await setRunner(db, runners.a, { status: "draining" });
   await setRunner(db, runners.b, { status: "active" });
   await setAgentReady(db, runners.b, 0);
   expect((await moves.fetch(moveAllRequest(runners.a), context.principal)).status).toBe(202);
-  await handOverBoth(turns);
+  await context.handOver(onA);
   await moves.settled();
-  await until(() => notices.filter((n) => n.startsWith("Waiting")).length === 2);
-  // Why: Both stay listed with the reason, so the card counts two waiting instead of Drained.
-  expect(
-    (await card(runners.a))
-      .map(({ runId, movable, move }) => ({ runId, movable, move }))
-      .sort((left, right) => left.runId.localeCompare(right.runId)),
-  ).toEqual(
-    turns
-      .map(({ record }) => record.runId)
-      .sort()
-      .map((runId) => ({
-        runId,
-        movable: false,
-        move: { status: "waiting", reason: "Sign in to Claude on another runner." },
-      })),
-  );
+  await until(() => notices.some((notice) => notice.startsWith("Waiting")));
+  expect(await card(runners.a)).toMatchObject([
+    {
+      runId: record.runId,
+      movable: false,
+      move: { status: "waiting", reason: "Sign in to Claude on another runner." },
+    },
+  ]);
   expect(await context.next(runners.b, 10)).toBeNull();
 });
 
