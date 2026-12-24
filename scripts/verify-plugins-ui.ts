@@ -1,0 +1,90 @@
+import { chromium, expect } from "@playwright/test";
+import { pluginFixture } from "../test/plugin-admin-fixture";
+const site = await pluginFixture();
+const browser = await chromium.launch({
+  executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE,
+});
+try {
+  for (const width of [1440, 390]) {
+    const context = await browser.newContext({ viewport: { width, height: 900 } });
+    await context.setExtraHTTPHeaders({ cookie: site.adminCookie });
+    const page = await context.newPage();
+    page.setDefaultTimeout(12000);
+    const errors: string[] = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    await page.route("**/*", async (r) => {
+      const url = new URL(r.request().url());
+      if (url.origin !== site.origin) return await r.abort();
+      if (url.pathname !== "/api/auth/session") return await r.continue();
+      const response = await r.fetch();
+      await r.fulfill({
+        response,
+        json: { ...(await response.json()), setup: { complete: true } },
+      });
+    });
+    await page.goto(site.origin + "/dashboard/workspace/plugins");
+    const form = page.locator("#plugin-settings");
+    const button = (name: string) => form.getByRole("button", { name, exact: true });
+    const count = form.getByLabel("Count", { exact: true });
+    const toggle = form.locator("input[type=checkbox]");
+    await count.fill("0");
+    await button("Save settings").click();
+    await expect(form.getByRole("alert")).toBeVisible();
+    await count.fill("3");
+    await toggle.setChecked(width !== 1440);
+    await button("Save settings").click();
+    await expect(form.getByText("Settings saved.")).toBeVisible();
+    await page.reload();
+    await expect(toggle).toBeChecked({ checked: width !== 1440 });
+    await expect(count).toHaveValue("3");
+    await page.locator("#plugin-repository").selectOption("acme/web");
+    await expect(count).toBeDisabled();
+    await expect(count).toHaveValue("4");
+    await expect(form.getByText(/Set on main/)).toBeVisible();
+    for (const label of ["Connect", "Replace"]) {
+      await form.getByLabel("access", { exact: true }).fill("private-marker");
+      await button(label).click();
+      await expect(form.getByText("Credential saved.")).toBeVisible();
+      await expect(form.getByLabel("access", { exact: true })).toHaveValue("");
+    }
+    await button("Check now").click();
+    await expect(form.getByText(/echo · \[redacted\]/)).toBeVisible();
+    await expect(form).not.toContainText("private-marker");
+    await button("Remove").click();
+    await expect(button("Connect")).toBeVisible();
+    await page.reload();
+    await count.fill("5");
+    const url = site.origin + "/api/settings/plugins";
+    const headers = {
+      cookie: site.adminCookie,
+      origin: site.origin,
+      "x-paws-csrf": site.adminCsrfToken,
+      "content-type": "application/json",
+    };
+    const { revision, entries } = await (await fetch(url, { headers })).json();
+    expect(
+      (
+        await fetch(url, {
+          method: "PUT",
+          headers,
+          body: JSON.stringify({
+            expectedRevision: revision,
+            values: { "vm-provider:fake": entries[0].workspace },
+          }),
+        })
+      ).ok,
+    ).toBe(true);
+    await button("Save settings").click();
+    await expect(form.getByText(/Settings changed/)).toBeVisible();
+    await context.setExtraHTTPHeaders({ cookie: site.cookie });
+    await page.reload();
+    await expect(count).toBeDisabled();
+    await expect(form.locator('input[type="password"]')).toHaveCount(0);
+    expect(errors).toEqual([]);
+    await context.close();
+    console.log("Plugin settings verified at", width);
+  }
+} finally {
+  await browser.close();
+  await site.close();
+}

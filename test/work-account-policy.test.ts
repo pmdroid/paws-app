@@ -1,7 +1,9 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import {
+  bindToOwnerRunnersSteps,
   listAgentBindings,
+  setWorkspacePayerSteps,
   standaloneTeamId,
   updateSettingSteps,
   viewerSetupFactsSteps,
@@ -12,7 +14,12 @@ import { createOnboardingReadiness } from "../src/onboarding-readiness";
 import { createRunnerPlacement, type PlacementRefusal } from "../src/runner-placement";
 import { saveWork, startWork } from "../src/work-start";
 import { tempStore } from "./pglite";
-import { bindFixtureAccounts, seed } from "./pglite-fixtures";
+import {
+  bindFixtureAccounts,
+  reportFixtureBindings,
+  seed,
+  seedCredential,
+} from "./pglite-fixtures";
 
 const NOW = Date.now();
 const TEAM = standaloneTeamId("acme");
@@ -307,4 +314,116 @@ test("work that already ran a turn keeps its account when the rule gets stricter
       }),
   );
   expect(await placed("claude")).toEqual(usable);
+});
+
+async function workspacePays() {
+  await onlyRequesterVm("subscription");
+  await seed(
+    db,
+    (q) =>
+      q.orm.insert(q.t.issueVm).values({
+        id: "vm",
+        workspaceId: "acme",
+        itemId,
+        memberUserId: "requester",
+        provider: "host",
+        runnerId: "requester-runner",
+        state: "awake",
+        want: "awake",
+        stateAt: NOW,
+        createdAt: NOW,
+      }),
+    (q) =>
+      q.orm.update(q.t.workItem).set({ paidBy: "workspace" }).where(eq(q.t.workItem.id, itemId)),
+  );
+}
+
+const payerOf = async (agent: (typeof AGENTS)[number]) => {
+  const placement = createRunnerPlacement({ store: db, now: () => NOW });
+  const request = { itemId, profile: { agent }, role: "reviewer", purpose: "work" } as const;
+  return (await placement.candidates(request))[0]?.account?.accountId;
+};
+
+test("the workspace key pays for every agent, and personal work stays personal", async () => {
+  await workspacePays();
+  const need = { reason: "no-agent-account" as const, agent: "claude", workspace: true };
+  expect(await placed("claude")).toEqual({ offered: false, need, missing: need });
+
+  const keys = new Map<string, string>();
+  for (const agent of AGENTS) {
+    const id = `key-${agent}`;
+    keys.set(agent, id);
+    await seed(db, (q) =>
+      q.orm.insert(q.t.agentAccount).values({
+        id,
+        workspaceId: "acme",
+        ownerUserId: null,
+        agent,
+        auth: "api_key",
+        label: "Workspace API key",
+        createdAt: NOW,
+        updatedAt: NOW,
+      }),
+    );
+    await seedCredential(db, id, agent, NOW);
+    await db.transaction((q) => bindToOwnerRunnersSteps(q, id, NOW));
+  }
+  await reportFixtureBindings(db, "acme", "requester-runner", NOW);
+  const bound = (await listAgentBindings(db, "acme")).filter((row) => keys.has(row.agent));
+  expect(
+    bound.filter((row) => row.accountId.startsWith("key-")).map((row) => row.runnerId),
+  ).toEqual(AGENTS.map(() => "requester-runner"));
+
+  // The requester has no account of their own and still gets the work done.
+  await seed(db, (q) =>
+    q.orm
+      .update(q.t.agentAccount)
+      .set({ enabled: 0 })
+      .where(eq(q.t.agentAccount.ownerUserId, "requester")),
+  );
+  for (const agent of AGENTS) {
+    expect(await placed(agent)).toEqual(usable);
+    expect(await payerOf(agent)).toBe(`key-${agent}`);
+  }
+
+  // A lost key never falls back to the requester's own account.
+  await seed(
+    db,
+    (q) => q.orm.update(q.t.agentAccount).set({ enabled: 1 }),
+    (q) =>
+      q.orm
+        .update(q.t.agentAccount)
+        .set({ enabled: 0 })
+        .where(eq(q.t.agentAccount.id, "key-claude")),
+  );
+  expect(await placed("claude")).toEqual({ offered: false, need, missing: need });
+
+  // Work that started on the member's account keeps it, whatever the setting says now.
+  await seed(db, (q) =>
+    q.orm.update(q.t.workItem).set({ paidBy: "member" }).where(eq(q.t.workItem.id, itemId)),
+  );
+  await db.transaction((q) =>
+    setWorkspacePayerSteps(q, {
+      workspaceId: "acme",
+      userId: "requester",
+      payer: "workspace",
+      now: NOW,
+    }),
+  );
+  expect(await placed("codex")).toEqual(usable);
+  expect(await payerOf("codex")).not.toBe("key-codex");
+
+  // Work without a VM follows the setting, and so does the setup checklist.
+  await seed(db, (q) =>
+    q.orm.update(q.t.workItem).set({ paidBy: null }).where(eq(q.t.workItem.id, itemId)),
+  );
+  expect(await payerOf("codex")).toBe("key-codex");
+  await seed(db, (q) =>
+    q.orm
+      .update(q.t.agentAccount)
+      .set({ enabled: 0 })
+      .where(eq(q.t.agentAccount.ownerUserId, "requester")),
+  );
+  const facts = await db.run((q) => viewerSetupFactsSteps(q, "acme", "requester", false));
+  expect(facts.agent).toBe(true);
 });

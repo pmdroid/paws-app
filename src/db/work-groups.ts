@@ -20,7 +20,12 @@ export function listWorkGroupChildren(store: Db, parentItemId: string): Promise<
 }
 
 /* Why: Puts `itemId` in the group of `parentItemId`, or takes it out of its group when the parent is null. Refuses an unknown item or parent, an item that would be its own parent, and a parent that is already inside the item's own group. */
-export function* setWorkGroupParentSteps(q: Q, itemId: string, parentItemId: string | null) {
+export function* setWorkGroupParentSteps(
+  q: Q,
+  itemId: string,
+  parentItemId: string | null,
+  position?: number,
+) {
   const { workItem } = q.t;
   if (parentItemId === itemId) throw new Error(`work item ${itemId} can't be its own parent`);
   const found = yield* q.one(
@@ -36,7 +41,12 @@ export function* setWorkGroupParentSteps(q: Q, itemId: string, parentItemId: str
     if (!row) throw new Error(`unknown parent work item ${next}`);
     next = row.parent;
   }
-  yield* q.exec(q.orm.update(workItem).set({ parentItemId }).where(eq(workItem.id, itemId)));
+  yield* q.exec(
+    q.orm
+      .update(workItem)
+      .set({ parentItemId, ...(position === undefined ? {} : { position }) })
+      .where(eq(workItem.id, itemId)),
+  );
 }
 
 export function setWorkGroupParent(

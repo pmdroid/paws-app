@@ -1,0 +1,133 @@
+import { and, eq, isNull, sql } from "drizzle-orm";
+import { SUPPORTED_AGENTS } from "../core";
+import { agentCredentialCiphertextSteps } from "./agent-account-credentials";
+import {
+  agentAuthFailureSteps,
+  claimAgentAuthSteps,
+  readAgentAuthSteps,
+  writeAgentAuthSteps,
+} from "./agent-auth";
+import type { Q, Steps } from "./db";
+import { runnerAgentName } from "./runner-agents";
+import { enqueueRunnerSetupChecksSteps } from "./runner-setup-hold";
+
+export const WORKSPACE_KEY_RECHECK_MS = 10 * 60_000;
+
+export function workspaceKeyWaitLine(agent: string): string {
+  return `Waiting for the workspace's ${runnerAgentName(agent)} key. An admin has been told.`;
+}
+
+type KeyState = {
+  health: "auth-expired" | "ok";
+  version: number;
+  failures: number;
+  reason?: "refused" | "used-up";
+  since?: number;
+  // Invariant: Null when only an admin can end the failure.
+  checkAt?: number | null;
+  passedAt?: number;
+};
+
+export type FailedWorkspaceKey = {
+  id: string;
+  agent: (typeof SUPPORTED_AGENTS)[number];
+  reason: "refused" | "used-up";
+  since: number;
+  checkAt: number | null;
+  raw: string;
+};
+
+function workspaceKeyWhere(q: Q) {
+  const a = q.t.agentAccount;
+  return and(isNull(a.ownerUserId), eq(a.auth, "api_key"), isNull(a.removedAt));
+}
+
+export function* isWorkspaceKeySteps(q: Q, accountId: string | undefined): Steps<boolean> {
+  if (!accountId) return false;
+  const a = q.t.agentAccount;
+  const row = yield* q.one(
+    q.orm
+      .select({ id: a.id })
+      .from(a)
+      .where(and(eq(a.id, accountId), workspaceKeyWhere(q)))
+      .for("no key update"),
+  );
+  return row !== undefined;
+}
+
+// Invariant: False when the failed turn began before the current key was saved or last passed a check.
+export function* recordWorkspaceKeyFailureSteps(
+  q: Q,
+  input: { accountId: string; usedUp: boolean; startedAt: number; now: number },
+): Steps<boolean> {
+  const { accountId, usedUp, startedAt, now } = input;
+  const credential = yield* agentCredentialCiphertextSteps(q, accountId);
+  if (!credential?.ciphertext || credential.updatedAt > startedAt) return false;
+  const raw = yield* readAgentAuthSteps(q, accountId);
+  const state = raw ? (JSON.parse(raw) as KeyState) : null;
+  if (state?.version === credential.version) {
+    if (state.health === "auth-expired") return true;
+    if ((state.passedAt ?? 0) > startedAt) return false;
+  }
+  const failed: KeyState = {
+    health: "auth-expired",
+    version: credential.version,
+    failures: 1,
+    reason: usedUp ? "used-up" : "refused",
+    since: now,
+    /* Why: A provider's key check accepts a key that has no credit left, so a pass would restart all the work only for it to fail again. */
+    checkAt: usedUp ? null : now + WORKSPACE_KEY_RECHECK_MS,
+  };
+  yield* writeAgentAuthSteps(q, accountId, JSON.stringify(failed));
+  return true;
+}
+
+export function* failedWorkspaceKeysSteps(q: Q, workspaceId?: string): Steps<FailedWorkspaceKey[]> {
+  const { agentAccount: a, setting: s } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .select({ id: a.id, agent: a.agent, raw: s.value })
+      .from(a)
+      .innerJoin(s, eq(s.key, sql`'agent-auth:' || ${a.id}`))
+      .where(
+        and(
+          workspaceKeyWhere(q),
+          workspaceId === undefined ? undefined : eq(a.workspaceId, workspaceId),
+        ),
+      )
+      .orderBy(a.agent),
+  );
+  const failed: FailedWorkspaceKey[] = [];
+  for (const row of rows) {
+    const agent = SUPPORTED_AGENTS.find((name) => name === row.agent);
+    const { reason, since, checkAt } = JSON.parse(row.raw) as KeyState;
+    if (!agent || !reason || since === undefined) continue;
+    if (!(yield* agentAuthFailureSteps(q, row.id))) continue;
+    failed.push({ id: row.id, agent, raw: row.raw, reason, since, checkAt: checkAt ?? null });
+  }
+  return failed;
+}
+
+// Invariant: Takes the next check of a failed key, or null when it is not due or another process took it.
+export function* claimWorkspaceKeyCheckSteps(
+  q: Q,
+  key: FailedWorkspaceKey,
+  now: number,
+): Steps<string | null> {
+  if (key.checkAt === null || key.checkAt > now) return null;
+  const state = JSON.parse(key.raw) as KeyState;
+  const next = JSON.stringify({ ...state, checkAt: now + WORKSPACE_KEY_RECHECK_MS });
+  return (yield* claimAgentAuthSteps(q, key.id, key.raw, next)) ? next : null;
+}
+
+export function* workspaceKeyPassedSteps(
+  q: Q,
+  accountId: string,
+  claimed: string,
+  passedAt: number,
+): Steps<void> {
+  const { version } = JSON.parse(claimed) as KeyState;
+  const passed: KeyState = { health: "ok", version, failures: 0, passedAt };
+  if (yield* claimAgentAuthSteps(q, accountId, claimed, JSON.stringify(passed)))
+    yield* enqueueRunnerSetupChecksSteps(q, passedAt);
+}

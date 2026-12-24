@@ -1,6 +1,13 @@
 import { workItemSourceLabels, workItemSourceRef, type BlockerHold, type IssueRef } from "../core";
 import {
   openSourceIssueWorkSteps,
+  setWorkGroupParentSteps,
+  workItemParentSteps,
+  listWorkGroupChildrenSteps,
+  saveItemDependenciesSteps,
+  listItemBlockerNodesSteps,
+  lockWorkRelationsSteps,
+  ITEM_DEPENDENCY,
   saveSourceIssueScopeSteps,
   saveUnstartedWorkTextSteps,
   type Db,
@@ -9,7 +16,9 @@ import {
   type Steps,
 } from "../db";
 import {
-  saveAndStartWork,
+  retryRacedWrite,
+  saveAndStartWorkSteps,
+  type SaveWorkInput,
   saveSourceBlockersSteps,
   saveSourceLeadSteps,
   startWorkSteps,
@@ -17,6 +26,7 @@ import {
 } from "./start";
 
 export type IssueStart = {
+  children?: readonly (IssueContent & { closingLine: string })[];
   instance: string;
   eventKey: string;
   closingLine?: string;
@@ -100,29 +110,6 @@ function* takeIssueContentSteps(
     });
 }
 
-async function startKeptFollowUp(
-  store: Db,
-  request: IssueStart,
-  now: number | undefined,
-): Promise<IssueStartResult | null> {
-  const target = { instance: request.instance, externalId: request.issue.externalId };
-  return store.transaction(function* (q): Steps<IssueStartResult | null> {
-    for (const work of yield* openSourceIssueWorkSteps(q, target)) {
-      if (work.state !== "proposed" || work.workspaceId !== request.owner.workspaceId) continue;
-      yield* takeIssueContentSteps(q, work, request, request.instance);
-      const started = yield* startWorkSteps(q, {
-        actor: request.owner,
-        itemId: work.itemId,
-        ...(now === undefined ? {} : { now }),
-      });
-      return started.ok
-        ? { kind: "started" }
-        : { kind: "refused", reason: started.refusal.message };
-    }
-    return null;
-  });
-}
-
 export async function refreshWorkFromIssue(
   store: Db,
   changed: {
@@ -163,19 +150,30 @@ export async function refreshWorkBlockers(
   });
 }
 
-/* Invariant: Start the work an issue provider's start request asks for, through the same start command as the New work form and MCP. The request's key makes a repeat return the same work. The work keeps the provider's issue as its source, has no repository until one is chosen and runs in code mode. While an issue that blocks it is open, the started work waits. */
-export async function startWorkFromIssue(
-  store: Db,
-  request: IssueStart,
-  options: { now?: () => number } = {},
-): Promise<IssueStartResult> {
+class GroupRefusal extends Error {}
+
+function* startOne(q: Q, request: IssueStart, grouped: boolean, now: number): Steps<string> {
   const { brief } = request;
   const blockers = issuesBlocking(request);
   if (blockers.length > MAX_BLOCKERS)
-    return { kind: "refused", reason: `More than ${MAX_BLOCKERS} open issues block this one.` };
-  const kept = await startKeptFollowUp(store, request, options.now?.());
-  if (kept) return kept;
-  const result = await saveAndStartWork(store, {
+    throw new GroupRefusal(`More than ${MAX_BLOCKERS} open issues block this one.`);
+  const target = { instance: request.instance, externalId: request.issue.externalId };
+  for (const work of yield* openSourceIssueWorkSteps(q, target)) {
+    if (work.workspaceId !== request.owner.workspaceId) continue;
+    if (work.state === "proposed") {
+      yield* takeIssueContentSteps(q, work, request, request.instance);
+      const started = yield* startWorkSteps(q, { actor: request.owner, itemId: work.itemId, now });
+      if (!started.ok) throw new GroupRefusal(started.refusal.message);
+      return work.itemId;
+    }
+    if (
+      grouped ||
+      (yield* workItemParentSteps(q, work.itemId)) ||
+      (yield* listWorkGroupChildrenSteps(q, work.itemId)).length
+    )
+      return work.itemId;
+  }
+  const input: SaveWorkInput = {
     actor: request.owner,
     ...issueText(brief),
     repository: null,
@@ -186,7 +184,49 @@ export async function startWorkFromIssue(
     sourceBlockers: { issues: blockers, readAt: request.blockersReadAt ?? 0 },
     sourceScope: sourceScope(request, request.owner.workspaceId),
     idempotencyKey: `${request.instance}:${request.eventKey}`.slice(0, 200),
-    ...(options.now ? { now: options.now() } : {}),
-  });
-  return result.ok ? { kind: "started" } : { kind: "refused", reason: result.refusal.message };
+    now,
+  };
+  const result = yield* saveAndStartWorkSteps(q, input);
+  if (!result.ok) throw new GroupRefusal(result.refusal.message);
+  return result.item.id;
+}
+
+export async function startWorkFromIssue(
+  store: Db,
+  request: IssueStart,
+  options: { now?: () => number } = {},
+): Promise<IssueStartResult> {
+  const now = (options.now ?? Date.now)();
+  const children = request.children ?? [];
+  try {
+    await retryRacedWrite(store, function* (q) {
+      yield* lockWorkRelationsSteps(q, request.owner.workspaceId);
+      const parent = yield* startOne(q, request, children.length > 0, now);
+      if (!children.length || (yield* listWorkGroupChildrenSteps(q, parent)).length) return;
+      const dependencies = yield* listItemBlockerNodesSteps(q, { id: parent });
+      for (const [index, child] of children.entries()) {
+        const id = yield* startOne(
+          q,
+          {
+            ...child,
+            owner: request.owner,
+            blockedBy: child.blockedBy ?? [],
+            instance: request.instance,
+            eventKey: "child:" + parent + ":" + index,
+          },
+          true,
+          now,
+        );
+        if (yield* workItemParentSteps(q, id))
+          throw new GroupRefusal("A sub-issue already belongs to another group.");
+        yield* setWorkGroupParentSteps(q, id, parent, index);
+        dependencies.push({ kind: ITEM_DEPENDENCY, ref: id });
+      }
+      yield* saveItemDependenciesSteps(q, parent, dependencies);
+    });
+    return { kind: "started" };
+  } catch (error) {
+    if (error instanceof GroupRefusal) return { kind: "refused", reason: error.message };
+    throw error;
+  }
 }

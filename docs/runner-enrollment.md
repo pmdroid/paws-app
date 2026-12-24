@@ -158,6 +158,15 @@ An agent's state belongs to the user agents run as. With `"agentUser": "paws-age
 
 Sign in to coding agents in **Settings › Agent accounts**. Add an account and choose **Sign in**, and Paws saves the account for all your runners. A Claude account takes the token that `claude setup-token` prints. A Codex or OpenCode account signs in in the browser: the dialog shows a code and a link to OpenAI or OpenCode Console, Paws itself completes the sign-in and refreshes the credentials, and no runner takes part. Paws places work only through healthy agent accounts on eligible online runners with access to the repository. A runner runs every task as one Unix user and can't keep one member's work apart from another's, so it takes only its owner's work, whatever the owner's role in the issue's Linear project. If none is available, the item waits and the dashboard shows why.
 
+A workspace pays for new work in one of two ways. By default each member's own accounts pay for the work they ask for. A workspace admin can let the workspace pay instead, with one API key per agent:
+
+- Paws needs a valid key for every agent in use, and a cloud provider or VM host that can create issue VMs, before it accepts the change.
+- Members then need no agent account. They stay the requester: they answer questions and see the results.
+- The change applies to work that has no issue VM yet. Started work stays on the account it began with.
+- When a key is missing or stops working, the work waits. Paws never uses a member's account instead. Admins see a refused or used-up key in the health alerts and in Doctor, and saving a valid key lets the waiting work go on. Paws checks a refused key again every 10 minutes. After adding credit to a used-up key, save the key again.
+
+An agent can read the key it runs with. Create a separate key for Paws and set a spending limit at the provider ([Security considerations](security-considerations.md)).
+
 The runner's page on **Runners** has an **Agents** table with one row per agent (Claude, Codex and OpenCode). It shows the runner's own sign-in status, the latest usage windows, such as "5-hour 62% · weekly 3%", with **Usage limit** or **Running on extra usage** once a window is spent, and the **Keep running on extra usage** switch: when a window is spent, Paws keeps sending that agent work on this runner if no runner with quota left is free, and the provider bills the extra usage. The owner and workspace admins change the switch; everyone else sees the table read-only. The table has no sign-in controls.
 
 ## Add the host

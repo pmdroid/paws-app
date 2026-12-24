@@ -16,6 +16,7 @@ import { settingsStatus } from "./settings-markup";
 import { settingsRow, settingsSection } from "./ui/design-markup";
 
 type BrowserSession = {
+  pluginSystem?: boolean;
   userId?: string;
   role: string;
   user?: { name: string; email: string } | null;
@@ -193,7 +194,7 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
   setWorkspaceReader(JSON.stringify([session.userId ?? null, session.workspaceId, session.role]));
   signedInWorkspace =
     session.workspaces.find((workspace) => workspace.id === session.workspaceId)?.name ?? null;
-  setSettingsAdmin(session.role === "admin");
+  setSettingsAdmin(session.role === "admin", session.pluginSystem === true);
   const named = signedInWorkspace ?? "Workspace";
   const csrf = document.querySelector('meta[name="paws-csrf"]');
   csrf?.setAttribute("content", session.csrfToken);

@@ -1,4 +1,4 @@
-import { openHetznerUiProfile } from "./issue-vm";
+import { canCreateIssueVmSteps, openHetznerUiProfile } from "./issue-vm";
 import { mcpConnectionLive } from "./mcp-oauth";
 import { verifyVmWorkspaceAdmin, type VmPluginSettings } from "./settings";
 import { workspaceWebhookDeliverer } from "./workspace-webhooks";
@@ -28,7 +28,7 @@ import { handleUnhandledRejection } from "./process";
 import { startBrowserOnboarding } from "./onboarding-start";
 import { createBrowserOnboarding } from "./onboarding";
 import { runRunnerCli } from "./runner-cli";
-import { createAccountManagement } from "./account-management";
+import { createAccountManagement, recheckWorkspaceKeys } from "./account-management";
 import { X509Certificate } from "node:crypto";
 import { join } from "node:path";
 import { readFileSync, realpathSync } from "node:fs";
@@ -239,6 +239,7 @@ import {
   stopInstanceSteps,
   takeOverGoneRuns,
   enqueueRunnerSetupChecks,
+  failedWorkspaceKeysSteps,
   type Steps,
   githubBlobCache,
   memberVmProviderId,
@@ -269,6 +270,7 @@ import {
   exportAlerts,
   readAlertExportWorkspaceId,
   runningDeployIncludes,
+  workspaceKeyAlerts,
 } from "./alerts";
 import { runInstallCli } from "./installer";
 import {
@@ -345,6 +347,7 @@ import {
   itemCiJob,
   type PullCommentFilter,
   attachOrchestrator,
+  pluginSettings,
   refreshCloseoutPolicySummary,
   reportIssueVmPhaseSteps,
   createLinearArtifactReader,
@@ -616,6 +619,7 @@ export type StartOptions = {
   issueSources?: readonly IssueSource[];
   verifyStages?: OrchestratorOptions["verifyStages"];
   linearPlugin?: boolean;
+  pluginChecks?: import("./settings").PluginAdministration["checks"];
   pluginGrant?: NonNullable<OrchestratorOptions["pluginHost"]>["granted"];
   server?: Bun.Server<undefined>;
   hostClock?: Clock;
@@ -1612,6 +1616,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         console.log('Paws is ready for its first admin. Run "paws setup-link" for the setup link.');
       }
       workspace = startWorkspaceAccess({
+        pluginsEnabled: () =>
+          vmPlugins.experimental !== null && experimentalSettings(paths.home).pluginSystem,
         store,
         publicUrl: runtime.publicUrl!,
         clientId: "",
@@ -1663,6 +1669,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         });
       }
       workspace = startWorkspaceAccess({
+        pluginsEnabled: () =>
+          vmPlugins.experimental !== null && experimentalSettings(paths.home).pluginSystem,
         onMemberRevoked: async () => {
           await runnerReady;
           await runnerHttp?.control.expireConnections();
@@ -2024,11 +2032,26 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     atStartup: true,
     run: () => accountUsage.tick(),
   });
+  periodic.push({
+    queue: "agent.workspace-key.recheck",
+    everyMs: 60_000,
+    run: () =>
+      recheckWorkspaceKeys({ store, secretsDir: paths.secretsDir, provider: accountProvider }),
+  });
   const accountManagement = createAccountManagement({
     store,
     agentAuth,
     secretsDir: paths.secretsDir,
     provider: accountProvider,
+    canRunWork: ({ workspaceId, userId }) =>
+      store.run((q) =>
+        canCreateIssueVmSteps(q, {
+          workspaceId,
+          memberUserId: userId,
+          providers: issueVmProviders(),
+          at: Date.now(),
+        }),
+      ),
     requiredAgents: () =>
       Object.values(resolveAgentProfiles(loadSettings(paths.home))).map((profile) => profile.agent),
   });
@@ -2378,9 +2401,18 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                 },
               ]
             : [];
+        const failedKeys = await store.run((q) =>
+          failedWorkspaceKeysSteps(q, scope?.workspaceId ?? undefined),
+        );
+        const keyChecks = workspaceKeyAlerts(failedKeys).map(({ title, detail }) => ({
+          name: title,
+          ok: false,
+          detail,
+        }));
         return realProbe(envSource, store, githubGitReader).then(
           async (probe) => [
             ...doctorChecks(probe, { deployLagUnavailable: await deployLagUnavailable(deployLag) }),
+            ...keyChecks,
             ...pluginChecks,
             ...sourceChecks,
           ],
@@ -2390,6 +2422,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
               ok: false,
               detail: error instanceof Error ? error.message : String(error),
             },
+            ...keyChecks,
             ...pluginChecks,
             ...sourceChecks,
           ],
@@ -2626,6 +2659,16 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         updates: skillUpdates,
       },
       agentSettings: {
+        plugins: vmPlugins.experimental
+          ? {
+              installations: options?.pluginInstallations ?? [],
+              forWorkspace: (id) =>
+                pluginSettings(store, paths.home, async () => id, {
+                  installations: options?.pluginInstallations ?? [],
+                }),
+              checks: options?.pluginChecks,
+            }
+          : undefined,
         readRunValues: async (identifier, workspaceId) =>
           (await orchestrator?.readRunValues(identifier, workspaceId)) ?? null,
         applyToWaiting: async () => (await orchestrator?.applyAgentSettingsToWaiting()) ?? 0,
@@ -3257,6 +3300,12 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         closeoutEvidenceObjects: evidenceObjects,
         closeoutLogs,
         workFiles,
+        issueFiles: async (sourceInstance) => {
+          const provider = issueIntake?.provider(sourceInstance);
+          return provider?.files && (await provider.connection()).connected
+            ? provider.files
+            : undefined;
+        },
         mcpConnectionLive: mcpConnectionLive(store),
         evidence: runtime.publicUrl
           ? {

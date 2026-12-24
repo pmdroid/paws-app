@@ -1,28 +1,17 @@
 import {
-  answeredRunQuestionSteps,
   getWorkItemSteps,
   hasLiveIssueVm,
   latestItemIssueVmSteps,
-  largerRunnerIdsSteps,
   lastRunResultSteps,
-  workspaceRunnerIdsSteps,
   itemSessionResultsSteps,
   runPlacementCommandSteps,
   runCheckedAwaySteps,
   inMergeQueueSteps,
-  listWorkItemEventRowsSteps,
   restartedFromMergeQueueSteps,
   type Q,
   type Steps,
 } from "../db";
-import { createHash } from "node:crypto";
-import {
-  OUT_OF_MEMORY_MOVE_BODY,
-  OUT_OF_MEMORY_REASON,
-  quotaSignal,
-  RUNNER_MOVE,
-  RUNNER_OVERLOADED_REASON,
-} from "../core";
+import { quotaSignal } from "../core";
 type SessionHolder = {
   runnerId: string;
   agent: string;
@@ -120,41 +109,18 @@ export function* runRunnerSteps(
 export function* handedOverFromSteps(q: Q, itemId: string, runId?: string | null) {
   const row = yield* lastRunResultSteps(q, itemId);
   if (!row) return null;
-  const result = JSON.parse(row.payload) as { handedOver?: boolean; failureReason?: string };
-  const outOfMemory = result.failureReason === OUT_OF_MEMORY_REASON;
+  if ((JSON.parse(row.payload) as { handedOver?: boolean }).handedOver !== true) return null;
   const command = JSON.parse(
     Buffer.from((JSON.parse(row.envelope) as { payload: string }).payload, "base64url").toString(
       "utf8",
     ),
-  ) as { issuedAt?: number; repository?: { owner?: string; repo?: string } };
-  const reason = outOfMemory ? OUT_OF_MEMORY_REASON : RUNNER_OVERLOADED_REASON;
-  const retryElsewhere =
-    result.handedOver !== true &&
-    ((yield* answeredRunQuestionSteps(q, row.runId, { reason }, command.issuedAt)) ===
-      RUNNER_MOVE ||
-      (outOfMemory && (yield* movedForMemorySteps(q, itemId))));
-  if (
-    result.handedOver !== true &&
-    !retryElsewhere &&
-    (yield* answeredRunQuestionSteps(q, row.runId, { kind: "agent" }, command.issuedAt)) !==
-      "quieter-runner"
-  )
-    return null;
+  ) as { repository?: { owner?: string; repo?: string } };
   const current = runId ? yield* runPlacementCommandSteps(q, runId) : undefined;
   if (current && current.runnerId !== row.runnerId) return null;
 
   const repository = command.repository;
-  const needsMoreMemory = outOfMemory && retryElsewhere;
-  const larger = needsMoreMemory ? new Set(yield* largerRunnerIdsSteps(q, row.runnerId)) : null;
-  const exclude = larger
-    ? (yield* workspaceRunnerIdsSteps(q, row.runnerId)).filter(
-        (id) => id !== row.runnerId && !larger.has(id),
-      )
-    : [];
   return {
     from: row.runnerId,
-    needsMoreMemory,
-    exclude,
     ...(repository?.owner && repository.repo
       ? { repository: `${repository.owner}/${repository.repo}` }
       : {}),
@@ -189,18 +155,6 @@ export function* itemWorkPlacementSteps(q: Q, itemId: string, agent: string) {
     ...placement,
     runId,
     handedOverFrom: move?.from,
-    excludeRunnerIds: move?.exclude,
-    needsMoreMemory: move?.needsMoreMemory,
     ...(session ? { session } : {}),
   };
-}
-
-function* movedForMemorySteps(q: Q, itemId: string) {
-  const restarts = (yield* listWorkItemEventRowsSteps(q, itemId)).filter(
-    (event) => event.event === "restart",
-  );
-  return (
-    restarts.at(-1)?.payloadDigest ===
-    createHash("sha256").update(OUT_OF_MEMORY_MOVE_BODY).digest("hex")
-  );
 }

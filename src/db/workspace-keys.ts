@@ -1,7 +1,7 @@
 import { and, eq, isNull } from "drizzle-orm";
 import { SUPPORTED_AGENTS, ulid } from "../core";
 import { workspaceMemberUsableWhere } from "./workspace";
-import { listAgentBindingsSteps, removeAgentAccountSteps } from "./agent-accounts";
+import { removeAgentAccountSteps } from "./agent-accounts";
 import type { Q } from "./db";
 
 export function* workspaceKeyAccountsSteps(q: Q, workspaceId: string) {
@@ -58,9 +58,6 @@ export function* editWorkspaceKeySteps(
   if (matching.length > 1) throw new Error("Ambiguous workspace account");
   const existing = matching[0];
   if (existing) {
-    const bindings = yield* listAgentBindingsSteps(q, workspaceId, existing.id);
-    if (bindings.some((row) => row.removedAt === null))
-      throw new Error("Unexpected runner binding");
     if (input.remove)
       yield* removeAgentAccountSteps(q, { workspaceId, accountId: existing.id, now });
     return existing;

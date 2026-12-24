@@ -38,6 +38,21 @@ export function* readRequiredAccountsSteps(q: Q, workspaceId: string) {
   return stored === null ? {} : requirements.parse(JSON.parse(stored));
 }
 
+export function* viewerAccountNeedsSteps(q: Q, workspaceId: string, userId: string) {
+  const rules = Object.entries(yield* readRequiredAccountsSteps(q, workspaceId));
+  if (!rules.length) return {};
+  const own = (yield* personalSignInsSteps(q, workspaceId)).filter((row) => row.userId === userId);
+  const accountNeeds = rules.flatMap(([agent, type]) => {
+    if (!type) return [];
+    const state = accountRequirementState(
+      own.filter((row) => row.agent === agent),
+      type,
+    );
+    return state === "ready" ? [] : [{ agent, type, state }];
+  });
+  return { accountNeeds };
+}
+
 export function* requiredAccountsViewSteps(
   q: Q,
   principal: { workspaceId: string; userId: string },

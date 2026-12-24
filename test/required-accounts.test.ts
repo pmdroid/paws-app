@@ -113,6 +113,20 @@ test("workspace admins can set requirements and see only active members and thei
       ],
     });
     expect(await db.run((q) => readRequiredAccountsSteps(q, "other"))).toEqual({});
+    const setup = await fetch(origin + "/api/setup", { headers: { cookie: fixture.cookie } });
+    const body = (await setup.json()) as { accountNeeds: unknown[] };
+    expect(body.accountNeeds).toHaveLength(2);
+    expect(body.accountNeeds).toContainEqual({
+      agent: "claude",
+      type: "api_key",
+      state: "wrong_type",
+    });
+    expect(body.accountNeeds).toContainEqual({
+      agent: "codex",
+      type: "subscription",
+      state: "expired",
+    });
+    expect(body).not.toHaveProperty("members");
     await expired(0);
     const refreshed = (await (await send()).json()) as { members: { states: { codex: string } }[] };
     expect(refreshed.members[1]?.states.codex).toBe("ready");
