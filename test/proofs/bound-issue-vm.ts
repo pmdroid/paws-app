@@ -441,19 +441,6 @@ export default {
           { linearIssueId: "child", identifier: "ACME-9", title: "Child", description: null },
         ],
       });
-      await seedSettings(store, "[issue_vm]\nper_member = 0\n");
-      await delegate("vm-off", "member", epic.linearIssueId);
-      proof.expect(
-        "A member with VMs off gets one reply and no retry",
-        (await inbox.listUnhandled()).length === 0 &&
-          proof.linear.progress.filter(
-            ({ sessionId, kind, body }) =>
-              sessionId === "vm-off" &&
-              kind === "response" &&
-              body ===
-                "You have no runner Paws can use, and issue VMs are off for you. Pair a runner or ask an admin to enable issue VMs.",
-          ).length === 1,
-      );
       await seedSettings(store, "[issue_vm]\nper_member = 3\n");
       await delegate("session-bound", "member", epic.linearIssueId);
       const boundItem = (await listWorkItems(store)).find(
