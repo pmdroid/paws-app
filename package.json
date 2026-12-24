@@ -21,6 +21,7 @@
     "verify:local": "bun --no-env-file scripts/verify-local.ts",
     "verify:vm-contract": "bun --no-env-file scripts/verify-vm-contract.ts",
     "verify:proof": "bun --no-env-file scripts/verify-proof.ts",
+    "verify:pilot": "bun --no-env-file scripts/verify-pilot.ts",
     "verify:issue-contract": "bun --no-env-file scripts/verify-issue-contract.ts",
     "bench:closeout": "bun --no-env-file scripts/bench-closeout.ts",
     "verify:capacity": "bun --no-env-file scripts/capacity-load.ts",
