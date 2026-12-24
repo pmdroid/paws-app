@@ -747,12 +747,12 @@ async function setupAndQuotaAlerts(
     if (id === null) return null;
     const vms = yield* issueVmSetupFactsSteps(q, id, hourAgo, stalled);
     const stops = yield* agentQuotaStopsSteps(q, id, now - 15 * MINUTE_MS, now);
-    const { mayPay } = yield* workAccountPolicySteps(q, { workspaceId: id, requesterId: null });
+    const { paysAs } = yield* workAccountPolicySteps(q, { workspaceId: id, requesterId: null });
     const accounts = implementer
       ? (yield* listAgentAccountsSteps(q, id)).filter(
           (account) =>
             account.agent === implementer &&
-            mayPay({ ...account, auth: null }) &&
+            paysAs(account) &&
             account.enabled &&
             account.removedAt === null,
         )
