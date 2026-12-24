@@ -295,3 +295,97 @@ describe("plugin import boundary", () => {
     expect(violations).toEqual([]);
   });
 });
+
+/** Files outside `src/linear` that still import it. Only remove lines: new code goes through the plugin. */
+const LINEAR_IMPORTERS = [
+  "doctor/probe.ts",
+  "finding-groups/index.ts",
+  "finding-issues/route.ts",
+  "index.ts",
+  "intake/dependencies.ts",
+  "intake/intake.ts",
+  "intake/order.ts",
+  "intake/parent-delegation.ts",
+  "intake/project.ts",
+  "intake/reconciliation.ts",
+  "intake/scope.ts",
+  "intake/store.ts",
+  "loop/activity.ts",
+  "loop/artifacts.ts",
+  "loop/dispatch.ts",
+  "loop/failed-issue-sweep.ts",
+  "loop/github-integration.ts",
+  "loop/input-files.ts",
+  "loop/issue-split.ts",
+  "loop/issue-vm-placement.ts",
+  "loop/linear-administration.ts",
+  "loop/linear-comments.ts",
+  "loop/linear-link-ask.ts",
+  "loop/linear-notification-context.ts",
+  "loop/linear-routing.ts",
+  "loop/linear-task-access.ts",
+  "loop/linear-tools.ts",
+  "loop/linked-pull.ts",
+  "loop/orchestrator.ts",
+  "loop/progress-posts.ts",
+  "loop/project-teams.ts",
+  "loop/repository-selection.ts",
+  "loop/session-activity.ts",
+  "loop/session-progress.ts",
+  "loop/untrusted-feedback.ts",
+  "loop/wait-notes.ts",
+  "onboarding/reconnect.ts",
+  "onboarding/route.ts",
+  "server/hoot-integration.ts",
+  "server/hoot-links.ts",
+  "server/issue-vm-debug.ts",
+  "server/serve.ts",
+  "source-wiring/wiring.ts",
+  "workspace/access.ts",
+  "workspace/administration.ts",
+  "workspace/assignments.ts",
+  "workspace/eligibility.ts",
+  "workspace/linear-actions.ts",
+  "workspace/member-sync.ts",
+  "workspace/runtime.ts",
+];
+
+function importsLinear(file: string, source: string): boolean {
+  return imports(source).some((spec) => {
+    if (!spec.startsWith(".")) return false;
+    const target = relative(SRC, resolve(dirname(file), spec));
+    return target === "linear" || target.startsWith("linear/");
+  });
+}
+
+function linearImportViolations(importers: readonly string[], listed: readonly string[]): string[] {
+  return [
+    ...importers
+      .filter((file) => !listed.includes(file))
+      .map((file) => `${file} must not import src/linear`),
+    ...listed
+      .filter((file) => !importers.includes(file))
+      .map((file) => `${file} no longer imports src/linear; remove it from LINEAR_IMPORTERS`),
+  ];
+}
+
+describe("Linear imports", () => {
+  test("no new file outside src/linear imports it", () => {
+    const importers = walk(SRC)
+      .filter((file) => file.endsWith(".ts") && !file.endsWith(".test.ts"))
+      .filter((file) => moduleOf(file) !== "linear")
+      .filter((file) => importsLinear(file, readFileSync(file, "utf8")))
+      .map((file) => relative(SRC, file));
+    expect(linearImportViolations(importers, LINEAR_IMPORTERS)).toEqual([]);
+  });
+
+  test("names a new importer and a stale entry", () => {
+    const file = join(SRC, "merge", "example.ts");
+    expect(importsLinear(file, 'import type { Tracker } from "../linear";')).toBe(true);
+    expect(importsLinear(file, 'import { linearUrl } from "./linear";')).toBe(false);
+    expect(linearImportViolations(["merge/example.ts"], ["loop/gone.ts"])).toEqual([
+      "merge/example.ts must not import src/linear",
+      "loop/gone.ts no longer imports src/linear; remove it from LINEAR_IMPORTERS",
+    ]);
+  });
+});
