@@ -17,6 +17,7 @@ import type {
   PolicyItem,
   PolicyPreview,
   PolicyReview,
+  PolicyVerify,
   PolicyRule,
   PolicySetupStep,
   RerunPolicy,
@@ -504,7 +505,32 @@ function decodeItem(value: unknown): PolicyItem {
     if (recheck !== undefined) item.recheck = recheck;
     return item;
   }
-  throw new Error("document does not match the schema");
+  if (!isVerifyConfig(value.config))
+    throw new Error(`item ${value.id}: config must be JSON with safe integer numbers`);
+  const item: PolicyVerify = {
+    id: value.id,
+    kind: "verify",
+    stageId: expectString(value.kind),
+    gate: "beforePR",
+    config: value.config,
+  };
+  if (paths !== undefined) item.paths = paths;
+  if (value.except !== undefined) item.except = expectStrings(value.except);
+  if (recheck !== undefined) item.recheck = recheck;
+  return item;
+}
+
+function isVerifyConfig(
+  value: unknown,
+  ancestors = new Set<object>(),
+): value is PolicyVerify["config"] {
+  if (value === null || typeof value === "string" || typeof value === "boolean") return true;
+  if (typeof value === "number") return Number.isSafeInteger(value);
+  if (typeof value !== "object" || ancestors.has(value)) return false;
+  ancestors.add(value);
+  const valid = Object.values(value).every((entry) => isVerifyConfig(entry, ancestors));
+  ancestors.delete(value);
+  return valid;
 }
 
 function expectReviewScope(value: unknown): ReviewScope {

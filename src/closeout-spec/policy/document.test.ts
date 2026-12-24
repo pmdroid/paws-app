@@ -142,3 +142,61 @@ describe("command dir", () => {
     }
   });
 });
+
+describe("verify stage policy", () => {
+  const stage = (config: string, kind = "browser-check") =>
+    policyWith(`  - id: user-flow
+    kind: ${kind}
+    gate: beforePR
+    config: ${config}
+    recheck: true
+    paths: ["src/**"]
+    except: ["src/examples/**"]
+`);
+
+  test("a stage keeps its name, filters and JSON config, and rechecks use canonical inputs", () => {
+    const files = stage("{browser: [one, two], config: {number: 3, strict: true}}");
+    const loaded = loadMemoryPolicy(files);
+    expect(loaded).toMatchObject({
+      ok: true,
+      policy: {
+        items: [
+          {
+            id: "user-flow",
+            kind: "verify",
+            stageId: "browser-check",
+            gate: "beforePR",
+            config: { browser: ["one", "two"], config: { number: 3, strict: true } },
+            paths: ["src/**"],
+            except: ["src/examples/**"],
+            recheck: true,
+          },
+        ],
+      },
+    });
+    const { recheck } = digestOf(files);
+    expect(recheck).not.toBe("");
+    expect(
+      digestOf(stage("{config: {strict: true, number: 3}, browser: [one, two]}")).recheck,
+    ).toBe(recheck);
+    expect(
+      digestOf(stage("{browser: [two, one], config: {number: 3, strict: true}}")).recheck,
+    ).not.toBe(recheck);
+    expect(digestOf(stage("{}", "second-stage")).recheck).not.toBe(digestOf(stage("{}")).recheck);
+  });
+
+  test("a stage cannot shadow a built-in, supply an executable or store non-canonical config", () => {
+    for (const kind of ["command", "review", "setup", "rule", "rulecheck", "invalid name"]) {
+      expect(loadMemoryPolicy(stage("{}", kind)).ok).toBe(false);
+    }
+    for (const value of [
+      "{}\n    exec: [true]",
+      "{depth: 0.2}",
+      "{limit: .inf}",
+      "&cycle [*cycle]",
+      "{}\n    unknown_key: true",
+    ]) {
+      expect(loadMemoryPolicy(stage(value)).ok).toBe(false);
+    }
+  });
+});

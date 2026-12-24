@@ -18,12 +18,14 @@ export const POLICY_SCHEMA_SUMMARY = `Closeout policy schema (.agents/closeout.y
 - items[] kind "review": requires id, gate="beforePR", skill, independence, failOn=P0|P1|P2|P3; optional scope, parallel, minChangedLines, except, paths, recheck
 - items[] kind "evidence": requires id, gate="beforePR"; optional media, minimum, hint, approval, except, paths, recheck
 - items[] kind "preview": requires id, gate="beforePR", approval="human"; optional hint, except, paths, recheck
+- items[] kind <registered verify stage name>: requires id, gate="beforePR", config; optional except, paths, recheck
 - setup[]: requires id, exec, timeoutSeconds; optional except, paths`;
 
 export function summarizePolicySchema(schema: PolicySchemaDocument): string {
   const kinds = schema.$defs.item.oneOf.map((entry) => {
     const name = entry.$ref.slice(entry.$ref.lastIndexOf("/") + 1);
-    return `- items[] kind "${name}": ${fields(schema.$defs[name] as SchemaObject, "kind")}`;
+    const kind = name === "verify" ? "<registered verify stage name>" : JSON.stringify(name);
+    return `- items[] kind ${kind}: ${fields(schema.$defs[name] as SchemaObject, "kind")}`;
   });
   return [
     "Closeout policy schema (.agents/closeout.yaml). No other keys or kinds exist.",

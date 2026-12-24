@@ -38,7 +38,8 @@ export function applyBypasses(
         decision.items.some(
           (item) =>
             item.id === id &&
-            (bypassable(item) || ["missing", "passed", "skipped"].includes(item.state)),
+            (bypassable(item) ||
+              (item.kind !== "verify" && ["missing", "passed", "skipped"].includes(item.state))),
         ),
       ),
   );

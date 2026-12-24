@@ -188,7 +188,7 @@ export function evaluate(
   return document;
 }
 
-function decide(items: readonly DecisionItem[]): DecisionName {
+export function decide(items: readonly DecisionItem[]): DecisionName {
   if (items.some((item) => BLOCKING.includes(item.state))) return "blocked";
   if (items.some((item) => item.state === "failed")) return "rejected";
   return "accepted";
@@ -228,6 +228,8 @@ function judgeItem(
   if (isUnsupported(item)) {
     return row(item, "unsupported", `kind ${item.kind} is not supported`);
   }
+  if (item.kind === "verify")
+    return row(item, "unsupported", `Verify stage ${item.stageId} is not registered`);
   if (item.kind === "evidence") {
     return judgeEvidence(item, request.published ?? [], request.approvals ?? [], taskOf(request));
   }

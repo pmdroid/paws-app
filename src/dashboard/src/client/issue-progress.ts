@@ -52,6 +52,8 @@ export function checkProgress(check: StatusCheck, stale: boolean): CheckProgress
     return { kind: "stale", label: KIND_LABELS.stale };
   if (decided === "approved" || decided === "bypassed")
     return { kind: "passed", label: decided === "approved" ? "Approved" : "Bypassed" };
+  if (check.kind === "verify" && (check.state === "blocked" || check.state === "exhausted"))
+    return { kind: "inconclusive", label: check.state === "blocked" ? "Blocked" : "Exhausted" };
   switch (check.state) {
     case "pending":
     case "running":
@@ -113,6 +115,8 @@ export function failedCheckGuidance(
 ): string {
   if (check.approval?.state === "waiting")
     return `Waiting for a decision on commit ${check.approval.head.slice(0, 7)}.`;
+  if (check.kind === "verify" && check.state === "blocked")
+    return "This stage is blocked. It does not count as a failed round.";
   if (verdict.decision === "blocked" || verdict.decision === "exhausted")
     return decisionHref
       ? "No automatic retry is left. Your decision is below."

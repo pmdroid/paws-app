@@ -35,6 +35,7 @@ import {
   getSessionMessageByKeySteps,
   pendingSessionMessageItemIds,
 } from "../db";
+import { closeoutStages, type VerifyRegistration } from "./verify-stages";
 import { drainPendingSessionMessages } from "../session-controls";
 import { queueWaitingFor } from "./queue-waiting-for";
 import { readLegacyRunProfile } from "./run-profile-backfill";
@@ -1136,6 +1137,7 @@ export type OrchestratorOptions = {
   pawsRoot: string;
   home?: string;
   linearSessionDetail?: () => LinearSessionDetail;
+  verifyStages?: readonly VerifyRegistration[];
   closeoutGate?: (options: CloseoutGateOptions) => CloseoutGate;
   reviewRequirements?: typeof reviewRequirements;
   ciRecheckWait?: { pollMs: number; maxWaitMs: number };
@@ -6391,6 +6393,11 @@ export class Orchestrator {
         const acceptedHead = this.storedCandidates()
           ? acceptedRef
           : (await git(["-C", worktree, "rev-parse", acceptedRef])).trim();
+        if (
+          verdict.result?.decision?.items.some((check) => check.kind === "verify") &&
+          acceptedHead !== verdict.result.decision.head
+        )
+          throw new Error("The candidate changed after verification");
         const mergeJob = await acceptCloseout(this.store, {
           itemId: item.id,
           expected: verdict.owner,
@@ -7260,6 +7267,19 @@ export class Orchestrator {
     };
     const reportDir = `${this.options.pawsRoot}/runs/${itemPathId(item)}`;
     const gate = (this.options.closeoutGate ?? createCloseoutGate)({
+      verifyStages:
+        this.options.verifyStages &&
+        closeoutStages(this.options.verifyStages, {
+          store: this.store,
+          evidence: this.options.evidence?.store,
+          item,
+          base,
+          head,
+          assertCurrent,
+          signal: deps.signal,
+          repository: repository ? `${repository.owner}/${repository.repo}` : undefined,
+          reportProgress: async (note) => report(note),
+        }),
       checkoutExclusions,
       candidate,
       published: () => publishedEvidence(this.store, item.id),

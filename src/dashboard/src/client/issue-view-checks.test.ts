@@ -182,3 +182,31 @@ test("simple leaves the checks group out when every check passed", () => {
     "2 of 2 passed",
   );
 });
+
+test("verify stages show the registered name, verdict, findings and evidence without shell output", () => {
+  const stage = check("export", {
+    kind: "verify",
+    command: "Export <validator>",
+    state: "failed",
+    detail: "Sent back for fixes",
+    findings: "P1: Missing <file>\nEvidence replay · abc",
+  });
+  const html = issueViewChecks(verdict([stage]), emptyCloseoutView(), null, generatedAt, true);
+  expect(html).toContain("Export &lt;validator&gt;");
+  expect(html).toContain("Failed · 12s");
+  expect(html).toContain("Sent back for fixes");
+  expect(html).toContain("Missing &lt;file&gt;");
+  expect(html).toContain("Evidence replay · abc");
+  expect(html).not.toContain("closeout review --independent");
+  expect(html).not.toContain("Output stream");
+  const blocked = issueViewChecks(
+    verdict([{ ...stage, state: "blocked", detail: "Waiting for input", findings: null }]),
+    emptyCloseoutView(),
+    null,
+    generatedAt,
+    false,
+  );
+  expect(blocked).toContain("Blocked · 12s");
+  expect(blocked).toContain("Waiting for input");
+  expect(blocked).toContain("does not count as a failed round");
+});

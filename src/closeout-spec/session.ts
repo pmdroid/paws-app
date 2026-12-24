@@ -849,7 +849,7 @@ function reportOf(
   };
   const status = (item: Listed) =>
     prepared.skipped.get(item.id) ??
-    (item.kind === "preview"
+    (item.kind === "preview" || item.kind === "verify"
       ? "pending"
       : item.evidence
         ? evidenceStatus(item.evidence, prepared.published)
@@ -1254,6 +1254,7 @@ function commandsPassed(
 }
 
 function holdsTurn(prepared: Extract<Prepared, { kind: "ready" }>, item: Listed): boolean {
+  if (item.kind === "verify") return false;
   if (prepared.policy.review_first === undefined) return true;
   return item.kind === "setup" || (item.kind === "command" && item.fast === true);
 }
@@ -1367,6 +1368,7 @@ async function runId(
   if (item.kind === "review") {
     return `Review ${id} requires a different model. An independent reviewer runs it after this turn.`;
   }
+  if (item.kind === "verify") return item.hint;
   if (item.kind === "preview") return `${id} runs nothing. ${item.hint}`;
   if (item.evidence) {
     const found = countEvidence(item.evidence, prepared.published);
@@ -1830,6 +1832,17 @@ function describeItem(item: ResolvedSetup | ResolvedRequirement, paths: readonly
       ...(item.paths !== undefined ? { paths: item.paths } : {}),
       matched,
       evidence: item,
+    };
+  }
+  if (item.kind === "verify") {
+    return {
+      id: item.id,
+      kind: item.kind,
+      hint: `Closeout runs ${item.stageId} after this turn.`,
+      differentModel: false,
+      matched,
+      ...(item.paths !== undefined ? { paths: item.paths } : {}),
+      ...(item.except !== undefined ? { except: item.except } : {}),
     };
   }
   if (item.kind === "preview") {

@@ -598,6 +598,7 @@ export type Proof = {
   files?: Record<string, string>;
   evidenceUploads?: NonNullable<OrchestratorOptions["files"]>;
   reviewer?: CodexReviewer;
+  verifyStages?: OrchestratorOptions["verifyStages"];
   clock?: Clock;
   ciReadDebounceMs?: OrchestratorOptions["ciReadDebounceMs"];
   retryBaseMs?: OrchestratorOptions["retryBaseMs"];
@@ -759,6 +760,7 @@ export async function runProof(name: string, proof: Proof, dir: string) {
         : {}),
       store: db,
       clock,
+      verifyStages: proof.verifyStages,
       ciReadDebounceMs: proof.ciReadDebounceMs,
       retryBaseMs: proof.retryBaseMs,
       linearSessionDetail: proof.linearSessionDetail,

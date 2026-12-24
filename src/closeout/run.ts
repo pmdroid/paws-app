@@ -60,6 +60,7 @@ import {
 } from "../closeout-spec";
 
 export type EvaluateInput = {
+  verifyStages?: import("../closeout-spec").VerifyStages;
   rulecheck?: RulecheckEvaluation;
   signal?: AbortSignal;
   checkoutExclusions?: readonly string[];
@@ -103,6 +104,7 @@ export type Evaluation = {
 export type GateInput = {
   ciFailureDetails?: (ci: CiProvenance) => Promise<string[]>;
   rulecheck?: RulecheckEvaluation;
+  verifyStages?: import("../closeout-spec").VerifyStages;
   rulecheckItemUrl?: string;
   signal?: AbortSignal;
   checkoutExclusions?: readonly string[];
@@ -255,6 +257,7 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
       base: input.base,
       ...policyAt(input),
       ...routeOf(input),
+      verifyStages: input.verifyStages,
       head: input.head,
       gate: CLOSEOUT_GATE,
       task: input.taskId,
@@ -357,6 +360,7 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
       base: input.base,
       ...policyAt(input),
       ...routeOf(input),
+      verifyStages: input.verifyStages,
       head: input.head,
       gate: CLOSEOUT_GATE,
       task: input.taskId,
@@ -467,6 +471,7 @@ async function decideRecorded(input: EvaluateInput): Promise<Evaluation> {
       base: input.base,
       ...policyAt(input),
       ...routeOf(input),
+      verifyStages: input.verifyStages,
       head: input.head,
       gate: CLOSEOUT_GATE,
       task: input.taskId,
@@ -803,6 +808,7 @@ async function decideAt(input: EvaluateInput): Promise<DecisionDocument> {
     base: input.base,
     ...policyAt(input),
     ...routeOf(input),
+    verifyStages: input.verifyStages,
     head: input.head,
     gate: CLOSEOUT_GATE,
     task: input.taskId,
@@ -835,6 +841,7 @@ async function startParallelReviews(
         base: input.base,
         ...policyAt(input),
         ...routeOf(input),
+        verifyStages: input.verifyStages,
         head: input.head,
         gate: CLOSEOUT_GATE,
         task: input.taskId,
@@ -1016,6 +1023,7 @@ async function addReviewEvidence(
           base: input.base,
           ...policyAt(input),
           ...routeOf(input),
+          verifyStages: input.verifyStages,
           head: input.head,
           gate: CLOSEOUT_GATE,
           task: input.taskId,
@@ -1123,6 +1131,32 @@ async function publishReviews(
   );
   const failOn = new Map(required.ok ? required.items.map((item) => [item.id, item.failOn]) : []);
   for (const item of decision.items) {
+    if (item.kind === "verify") {
+      const stage = item.stage;
+      const findings = stage?.findings ?? [];
+      const text = [
+        findingText({ itemId: item.id, findings }),
+        ...(stage?.evidence ?? []).map((ref) => `Evidence ${ref.id} · ${ref.sha256}`),
+      ]
+        .filter(Boolean)
+        .join("\n");
+      await noteReview(
+        input,
+        identity,
+        item.id,
+        reviewStepState(item.state),
+        item.message,
+        text || null,
+        1,
+        null,
+        undefined,
+        {
+          command: `Verify stage · ${stage?.displayName ?? item.id}`,
+          findingSeverities: findings.map((f) => f.severity),
+        },
+      );
+      continue;
+    }
     if (item.kind !== "review") continue;
     const found = reviewFindings.find((entry) => entry.itemId === item.id);
     const attempt = item.attempt ?? reviewAttempts.get(item.id);
@@ -1261,6 +1295,14 @@ function finish(
   requestedHead: string,
   reviewFindings: Evaluation["reviewFindings"],
 ): Evaluation {
+  reviewFindings = [
+    ...reviewFindings,
+    ...decision.items.flatMap((item) =>
+      item.stage?.findings.length && item.state === "failed"
+        ? [{ itemId: item.id, findings: item.stage.findings }]
+        : [],
+    ),
+  ];
   const exitCode = exitOf(decision.decision);
   if (decision.base !== requestedBase || decision.head !== requestedHead) {
     const reason = decision.message ? ` (${scrub(decision.message)})` : "";

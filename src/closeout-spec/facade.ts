@@ -1,3 +1,4 @@
+import { verifyItems, type VerifyStages } from "./verify";
 import { PolicyReadUnavailable, type PolicyReadError } from "./policy/git";
 import { journalCaught } from "../journal";
 import { parseRepositoryConfig, REPOSITORY_CONFIG_PATH } from "../repository-config";
@@ -7,7 +8,13 @@ import { createHash } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
 import { rename } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { attemptsLeft, evaluate, ruleRequirement, type EvaluateRequest } from "./evaluate/evaluate";
+import {
+  decide,
+  attemptsLeft,
+  evaluate,
+  ruleRequirement,
+  type EvaluateRequest,
+} from "./evaluate/evaluate";
 import { PAWS_CLOSEOUT_NAME, PAWS_CLOSEOUT_VERSION, type EvaluateTrust } from "./evaluate/trust";
 import { createEvidenceStore } from "./evidence/store";
 import { evidenceAttemptKey } from "./retry";
@@ -114,6 +121,7 @@ export type ValidateResult =
   | { ok: false; message: string };
 
 export type DecisionInput = {
+  verifyStages?: VerifyStages;
   checkoutExclusions?: readonly string[];
   repo: string;
   base: string;
@@ -132,6 +140,7 @@ export type DecisionInput = {
 };
 
 export type RunRequest = {
+  verifyStages?: VerifyStages;
   signal?: AbortSignal;
   checkoutExclusions?: readonly string[];
   repo: string;
@@ -1078,7 +1087,7 @@ export async function run(input: RunRequest): Promise<DecisionDocument> {
     );
   }
   const { base, head } = resolved;
-  const result = await finish(input, loaded.policy, candidate, base, head, evidenceDir);
+  const result = await finish(input, loaded.policy, candidate, base, head, evidenceDir, true);
   for (const item of result.items) {
     const detail = rejections.get(item.id);
     if (detail && item.state !== "skipped") item.message += ` ${detail}`;
@@ -1276,6 +1285,7 @@ async function finish(
   base: string,
   head: string,
   evidenceDir: string,
+  execute = false,
 ): Promise<DecisionDocument> {
   const evidence = createEvidenceStore({ root: evidenceDir });
   const snapshot = await evidence.load();
@@ -1344,7 +1354,7 @@ async function finish(
           scrubCommandEnv(input.env),
           base,
         );
-  return evaluate(
+  const result = evaluate(
     policy,
     snapshot.records,
     requestOf(input, candidate, {
@@ -1361,6 +1371,11 @@ async function finish(
     }),
     input.trust,
   );
+  if (result.items.some((item) => item.kind === "verify" && item.state === "unsupported")) {
+    await verifyItems(result, policy, input.verifyStages, input.evidenceDir, execute);
+    result.decision = decide(result.items);
+  }
+  return result;
 }
 
 async function candidatePolicyError(
