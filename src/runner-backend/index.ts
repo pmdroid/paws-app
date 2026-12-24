@@ -1052,7 +1052,7 @@ export function createRemoteAgentRunner(options: {
           ...(profile ? { profile } : {}),
           role: input.role,
           purpose: input.prepareOnly ? "prepare" : "work",
-          excludeRunnerIds: move.exclude ? [...excluded, ...move.exclude] : excluded,
+          excludeRunnerIds: excluded,
           ...(previousRunnerId ? { previousRunnerId } : {}),
           ...(preferRunnerId ? { preferRunnerId } : {}),
           ...(move.from ? { handedOverFrom: move.from } : {}),
@@ -3724,7 +3724,7 @@ const HANDOVER_FAILURE_STEP = {
   publication: "publish its work in progress and session",
 } as const;
 
-type HandoverMove = { from?: string; exclude?: string[] };
+type HandoverMove = { from?: string };
 
 function journalStaleQuestion(error: StaleQuestionOwner, runId: string) {
   journal(

@@ -1,5 +1,5 @@
 import { createCostsHandler } from "../src/costs";
-import { useMemorySettings } from "../src/config";
+import { useMemorySettings, experimentalSettings } from "../src/config";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -32,6 +32,7 @@ export async function startDashboardFixture(
     agentSettings?: boolean;
     workspaceId?: string;
     initialSettings?: string;
+    plugins?: (store: Db, home: string) => import("../src/settings").PluginAdministration;
     issueVmDebug?: (db: Db) => ServerOptions["issueVmDebug"];
     issueVmProviders?: ServerOptions["issueVmProviders"];
     runnerControl?: ServerOptions["runnerControl"];
@@ -159,6 +160,7 @@ export async function startDashboardFixture(
   const access = createWorkspaceAccess({
     store: db,
     publicUrl: origin,
+    pluginsEnabled: () => !!options.plugins && experimentalSettings(home).pluginSystem,
     clientId: "fixture",
     installedOrganization: { id: "org", name: "Workspace" },
     memberships: {
@@ -206,6 +208,7 @@ export async function startDashboardFixture(
       ? {
           agentSettings: {
             home,
+            plugins: options.plugins?.(db, home),
             readRepositoryConfig: options.readRepositoryConfig,
           },
         }

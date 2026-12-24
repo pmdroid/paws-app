@@ -133,3 +133,20 @@ test("an admin of a workspace with no Linear sets up with GitHub and starts the 
   expect(next?.querySelector(".setup-step-title")?.textContent).toBe("Start your first work");
   expect(next?.querySelector("a")?.getAttribute("href")).toBe("/issues");
 });
+
+test("members get one existing sign-in link per unmet requirement even after starting work", async () => {
+  const member = { ...admin, role: "member", agent: true, delegated: true, issueVms: true };
+  const accountNeeds = [
+    { agent: "claude", type: "api_key", state: "wrong_type" },
+    { agent: "codex", type: "subscription", state: "expired" },
+    { agent: "opencode", type: "either", state: "missing" },
+  ];
+  const { checklist } = await overview(Response.json({ ...member, accountNeeds }));
+  expect(checklist?.querySelectorAll('a[href="/settings/agent-accounts"]')).toHaveLength(3);
+  expect(checklist?.textContent).toContain("Connect Claude");
+  expect(checklist?.textContent).toContain("different sign-in type. Sign in with an API key.");
+  expect(checklist?.textContent).toContain("expired. Sign in with a subscription.");
+  expect(checklist?.textContent).toContain("Connect OpenCode");
+  expect(checklist?.textContent).not.toContain("Add your agent account");
+  expect((await overview(Response.json({ ...member, accountNeeds: [] }))).checklist).toBeNull();
+});

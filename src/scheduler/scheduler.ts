@@ -829,9 +829,7 @@ async function admit(
         ...vmOwners.filter((vm) => vm.itemId !== itemId).map((vm) => vm.runnerId),
       ]);
       const usable = verdicts.runners.filter((runner) => !foreign.has(runner.id));
-      return usable.length === 0 && !verdicts.waitingForMoreMemory
-        ? { kind: "no_runner" }
-        : { kind: "blocked" };
+      return usable.length === 0 ? { kind: "no_runner" } : { kind: "blocked" };
     }
     function* openRunner(itemId: string): Steps<string | null | undefined> {
       const available = yield* runnerAvailability(itemId);
@@ -1219,7 +1217,6 @@ async function admit(
         missingVerdicts.set(itemId, missing);
         return runnerVerdictsMissingLine(missing);
       }
-      if (verdicts.waitingForMoreMemory) return verdicts.waitingForMoreMemory;
       const hold = verdicts.runnerHold;
       if (hold?.reminderKey) runnerReminders.set(itemId, hold.reminderKey);
       if (hold) return hold.text;

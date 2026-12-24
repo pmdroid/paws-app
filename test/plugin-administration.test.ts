@@ -1,0 +1,88 @@
+import { expect, test } from "bun:test";
+import { pluginFixture } from "./plugin-admin-fixture";
+
+const id = "vm-provider:fake";
+test("plugin administration requires the experimental switch", async () => {
+  const site = await pluginFixture(false);
+  try {
+    expect(
+      (
+        await fetch(site.origin + "/api/settings/plugins", {
+          headers: { cookie: site.adminCookie },
+        })
+      ).status,
+    ).toBe(404);
+  } finally {
+    await site.close();
+  }
+}, 30000);
+
+test("installed provider settings validate on save, resolve trusted main and never echo bindings", async () => {
+  const site = await pluginFixture();
+  const request = (
+    method: string,
+    body?: unknown,
+    member = false,
+    query = "",
+    csrf = member ? site.csrfToken : site.adminCsrfToken,
+  ) =>
+    fetch(site.origin + "/api/settings/plugins" + query, {
+      method,
+      headers: {
+        cookie: member ? site.cookie : site.adminCookie,
+        origin: site.origin,
+        "x-paws-csrf": csrf,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify(body),
+    });
+  try {
+    const data = await (await request("GET", undefined, true)).json();
+    expect(data).toMatchObject({
+      admin: false,
+      revision: 0,
+      entries: [{ id, effective: { allow: true, count: 2 }, sources: { count: "default" } }],
+    });
+    const save = { expectedRevision: 0, values: { [id]: { allow: false, count: 3 } } };
+    expect((await request("PUT", save, true)).status).toBe(403);
+    expect((await request("PUT", save, false, "", "wrong")).status).toBe(403);
+    for (const values of [{ unknown: {} }, { [id]: { count: -1 } }, { [id]: { access: "plain" } }])
+      expect((await request("PUT", { ...save, values })).status).toBe(400);
+    expect((await request("PUT", save)).status).toBe(200);
+    expect((await request("PUT", save)).status).toBe(409);
+    expect((await request("GET", undefined, false, "?repository=another/project")).status).toBe(
+      403,
+    );
+    const repo = await (await request("GET", undefined, false, "?repository=acme/web")).json();
+    expect(repo).toMatchObject({
+      entries: [
+        {
+          effective: { allow: false, count: 4 },
+          sources: { allow: "workspace", count: "trusted-main" },
+        },
+      ],
+    });
+    const binding = { id, slot: "access", version: 0, secret: "private-marker" };
+    expect((await request("POST", binding)).status).toBe(200);
+    expect((await request("POST", binding)).status).toBe(409);
+    expect(
+      (await request("POST", { ...binding, version: 1, secret: "new-private-marker" })).status,
+    ).toBe(200);
+    const check = await (await request("POST", { id })).json();
+    expect(check).toMatchObject({
+      state: "working",
+      facts: [
+        { name: "key", text: "working" },
+        { name: "echo", text: "[redacted]" },
+      ],
+    });
+    expect(await (await request("GET")).text()).not.toContain("private-marker");
+    expect((await request("DELETE", { id, slot: "access", version: 2 })).status).toBe(200);
+    expect(await (await request("GET")).json()).toMatchObject({
+      entries: [{ bindings: [{ id: "access", version: 0 }] }],
+    });
+    expect(site.driver.vms.size).toBe(0);
+  } finally {
+    await site.close();
+  }
+}, 30000);

@@ -5,6 +5,11 @@ export {
 } from "./agent-updates";
 export type { AgentUpdateSettings } from "./agent-updates";
 export { handleAgentSettingsRequest, json, localRequest, readJson, sameToken } from "./handler";
+export {
+  PLUGINS_SETTINGS_PATH,
+  handlePluginSettings,
+  type PluginAdministration,
+} from "./plugin-administration";
 export { BRIEF_SETTINGS_PATH, handleBriefSettingsRequest } from "./brief";
 export type { BriefSettingsOptions } from "./brief";
 export type { AgentSettingsOptions } from "./handler";

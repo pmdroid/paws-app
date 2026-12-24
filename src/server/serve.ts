@@ -137,6 +137,9 @@ import {
   handleMemberVmSettingsRequest,
   handleIssueVmSettingsRequest,
   ISSUE_VM_SETTINGS_PATH,
+  handlePluginSettings,
+  PLUGINS_SETTINGS_PATH,
+  type PluginAdministration,
   EXPERIMENTAL_SETTINGS_PATH,
   handleRunnerVmKeysSettingsRequest,
   RUNNER_VM_KEYS_SETTINGS_PATH,
@@ -190,6 +193,7 @@ import {
   listWorkspaceRepositoryNamesSteps,
   workspaceSessionIdsSteps,
   viewerSetupFactsSteps,
+  viewerAccountNeedsSteps,
   type Db,
   type Q,
   type Steps,
@@ -364,6 +368,7 @@ export type ServerOptions = {
     ) => ReturnType<NonNullable<BriefSettingsOptions["readRunValues"]>>;
     upToDateRules?: (signal: AbortSignal) => Promise<string[]>;
     riskGate?: { on: boolean; reason?: string };
+    plugins?: PluginAdministration;
     readRepositoryConfig?: MergeSettingsOptions["readRepositoryConfig"];
   };
   skillSettings?: {
@@ -861,6 +866,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
               path === ISSUE_VM_ORDER_PATH ||
               path === ISSUE_VM_SPEND_PATH ||
               path === "/api/settings/agents" ||
+              path === PLUGINS_SETTINGS_PATH ||
               path === EXPERIMENTAL_SETTINGS_PATH ||
               path === ITEM_LIMIT_SETTINGS_PATH) &&
             request.method === "GET"
@@ -960,6 +966,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
           return {
             role: admin ? "admin" : "member",
             ...facts,
+            ...(yield* viewerAccountNeedsSteps(q, workspaceId, userId)),
             issueVms: yield* canCreateIssueVmSteps(q, { ...viewer, providers }),
             issueVmAllowance: (yield* issueVmAllowanceSteps(q, viewer)) > 0,
             ...(admin ? { helperKey: yield* hasHelperKeySteps(q, workspaceId) } : {}),
@@ -1489,6 +1496,18 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
     });
   }
 
+  if (path === PLUGINS_SETTINGS_PATH && principal && secrets.agentSettings && secrets.store) {
+    const { home, plugins, readRepositoryConfig } = secrets.agentSettings;
+    return handlePluginSettings(request, {
+      store: secrets.store,
+      home,
+      principal,
+      csrfToken,
+      plugins,
+      readRepositoryConfig,
+      trustedOrigin: workspace?.origin,
+    });
+  }
   if (path === EXPERIMENTAL_SETTINGS_PATH && secrets.agentSettings && secrets.store) {
     const store = secrets.store;
     return (await handleExperimentalSettingsRequest(request, {

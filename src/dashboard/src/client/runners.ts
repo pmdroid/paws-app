@@ -910,7 +910,7 @@ export function personalRunnersMarkup(
       const remove = view.manages
         ? `<div class="row runner-actions">${removeMarkup(runner.id, "Disconnect this runner from Paws. Nothing changes on the machine.", view.busy)}</div>`
         : "";
-      return `<li class="ds-row runner-vm" data-personal-runner="${esc(runner.id)}">${glyphMarkup("offline")}<div class="runner-row-name"><b>${esc(runner.name)}</b><span class="runner-facts">Last contact: ${esc(contact)}</span></div>${remove}</li>`;
+      return `<li class="ds-row runner-vm" data-personal-runner="${esc(runner.id)}">${glyphMarkup("paused")}<div class="runner-row-name"><b>${esc(runner.name)}</b><span class="runner-facts">Last contact: ${esc(contact)}</span></div>${remove}</li>`;
     })
     .join("");
   return `<section aria-labelledby="personal-heading" data-runners-section="personal"><h2 class="ds-group" id="personal-heading">Personal runners<span class="ds-count">${runners.length}</span></h2><p class="runner-line-note">Personal runners take no new work. ${view.manages ? "Remove them here" : "Ask a workspace admin to remove them"}, then uninstall the package on the machine with <code>sudo apt-get remove paws-runner</code>.</p><ul role="list" aria-labelledby="personal-heading">${rows}</ul></section>`;

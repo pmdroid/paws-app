@@ -883,3 +883,82 @@ test("an install mirrors only the work of its own workspace", async () => {
   await sessionMirror.apply();
   expect(messages).toEqual([]);
 });
+
+test("plugin parent groups three children and waits for them while the second waits for the first", async () => {
+  const { issueIntake, remote } = await connected();
+  const parent = { ...remote.issues.get("iss-1")!, openChildIds: ["a", "b", "c"] };
+  remote.issues.set("iss-1", parent);
+  for (const externalId of parent.openChildIds)
+    remote.addIssue({ externalId, key: "FAKE-" + externalId, title: externalId });
+  remote.blockers.set("b", ["a"]);
+  const start = async (externalId: string) => {
+    remote.record({ externalId, event: "start_requested", actorId: "actor-admin" });
+    await issueIntake.pollOnce(NAME);
+    await issueIntake.drain();
+  };
+  await start("iss-1");
+  const rows = () => store.db.run((q) => q.all(q.orm.select().from(q.t.workItem)));
+  const all = await rows();
+  expect(all).toHaveLength(4);
+  const item = (externalId: string) => all.find((row) => row.issueExternalId === externalId)!;
+  for (const [position, child] of parent.openChildIds.entries())
+    expect(item(child)).toMatchObject({ parentItemId: item("iss-1").id, position });
+  const hold = (id: string) => itemReadiness(store.db, item(id).id, "start");
+  expect(await hold("a")).toBeNull();
+  expect(await hold("b")).toBe("blocked");
+  expect(await hold("c")).toBeNull();
+  expect(await hold("iss-1")).toBe("blocked");
+  await start("iss-1");
+  expect(await rows()).toHaveLength(4);
+  remote.record({ externalId: "a", event: "issue_closed", outcome: "completed" });
+  await issueIntake.pollOnce(NAME);
+  await issueIntake.drain();
+  expect(await hold("b")).toBeNull();
+  expect(await hold("iss-1")).toBe("blocked");
+});
+
+test.each(["limit", "different team", "cycle", "late refusal"])(
+  "no partial plugin group on %s",
+  async (failure) => {
+    const { issueIntake, remote, items } = await connected();
+    const openChildIds =
+      failure === "limit" ? Array.from({ length: 26 }, (_, i) => String(i)) : ["a", "b"];
+    for (const externalId of openChildIds)
+      remote.addIssue({
+        externalId,
+        key: "FAKE-" + externalId,
+        title: externalId,
+        ...(failure === "different team" && externalId === "b"
+          ? { team: { id: "other", name: null } }
+          : {}),
+      });
+    const parent = { ...remote.issues.get("iss-1")!, openChildIds };
+    remote.issues.set("iss-1", parent);
+    if (failure === "cycle") {
+      remote.blockers.set("a", ["b"]);
+      remote.blockers.set("b", ["a"]);
+    }
+    if (failure === "late refusal")
+      remote.blockers.set(
+        "b",
+        Array.from({ length: 101 }, (_, i) => String(i)),
+      );
+    remote.record({ externalId: "iss-1", event: "start_requested", actorId: "actor-admin" });
+    await issueIntake.pollOnce(NAME);
+    await issueIntake.drain();
+    expect(await items()).toEqual([]);
+  },
+);
+
+test("a delegated child is reused when its parent starts and on later delivery", async () => {
+  const { issueIntake, remote, items } = await connected();
+  const parent = { ...remote.issues.get("iss-1")!, openChildIds: ["a"] };
+  remote.issues.set("iss-1", parent);
+  remote.addIssue({ externalId: "a", key: "FAKE-A", title: "Child" });
+  for (const externalId of ["a", "iss-1", "a"]) {
+    remote.record({ externalId, event: "start_requested", actorId: "actor-admin" });
+    await issueIntake.pollOnce(NAME);
+    await issueIntake.drain();
+  }
+  expect((await items()).map((x) => x.key).sort()).toEqual(["FAKE-1", "FAKE-A"]);
+});

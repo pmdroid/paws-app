@@ -29,6 +29,7 @@ export type {
 } from "./store";
 export { agentWorkFiles } from "./agent-files";
 export type { McpConnectionLive, MayAddWorkFiles } from "./agent-files";
+export type { IssueFileReader } from "./issue-inputs";
 export { createWorkFileInputLoader, WORK_FILE_INPUT_DIRECTORY } from "./inputs";
 export { createWorkFileArtifactPublisher, WORK_FILES_API_PATH, workFilePath } from "./publisher";
 export {
