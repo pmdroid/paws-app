@@ -1,4 +1,5 @@
 import { signOutAgentAccountSteps } from "./agent-account-overview";
+import { runnerPayerSteps } from "./work-payer";
 import {
   agentCredentialCiphertextSteps,
   agentCredentialSecretJoin,
@@ -529,7 +530,14 @@ export async function removeAgentAccount(
 
 export function* bindAgentAccountSteps(
   q: Q,
-  input: { workspaceId: string; userId: string; accountId: string; runnerId: string; now: number },
+  input: {
+    workspaceId: string;
+    /** Null for a workspace key, which has no owner. */
+    userId: string | null;
+    accountId: string;
+    runnerId: string;
+    now: number;
+  },
 ) {
   const { agentAccountBinding: b } = q.t;
   const row = yield* liveAccountSteps(q, input.workspaceId, input.accountId);
@@ -538,8 +546,12 @@ export function* bindAgentAccountSteps(
   const runner = yield* runnerWorkspaceSteps(q, input.runnerId);
   if (runner.workspaceId !== input.workspaceId)
     throw new AgentAccountError("foreign_workspace", "Runner belongs to another workspace");
-  if (runner.ownerUserId !== row.ownerUserId)
-    throw new AgentAccountError("not-your-runner", "Runner belongs to another member");
+  // Security: A workspace key goes only to a VM that Paws made for work the workspace pays for.
+  const allowed =
+    row.ownerUserId === null
+      ? (yield* runnerPayerSteps(q, input.runnerId)) === "workspace"
+      : runner.ownerUserId === row.ownerUserId;
+  if (!allowed) throw new AgentAccountError("not-your-runner", "Runner belongs to another member");
   if (runner.revokedAt !== null) throw new AgentAccountError("removed", "Runner was revoked");
   const bound = yield* q.one(
     q.orm
@@ -566,7 +578,7 @@ export function* bindAgentAccountSteps(
   return (yield* bindingRowSteps(q, id))!;
 }
 
-function* lockOwnerAccountBindingsSteps(
+export function* lockOwnerAccountBindingsSteps(
   q: Q,
   owner: { workspaceId: string; ownerUserId: string | null },
 ) {
@@ -586,7 +598,7 @@ export function* bindToOwnerRunnersSteps(q: Q, accountId: string, now: number) {
       .from(a)
       .where(and(eq(a.id, accountId), isNull(a.removedAt))),
   );
-  if (!owned || owned.ownerUserId === null) return;
+  if (!owned) return;
   yield* lockOwnerAccountBindingsSteps(q, owned);
   const runners = yield* q.all(
     q.orm
@@ -595,7 +607,9 @@ export function* bindToOwnerRunnersSteps(q: Q, accountId: string, now: number) {
       .where(
         and(
           eq(r.workspaceId, owned.workspaceId),
-          eq(r.ownerUserId, owned.ownerUserId),
+          owned.ownerUserId === null
+            ? eq(r.isolation, "issue_vm")
+            : eq(r.ownerUserId, owned.ownerUserId),
           eq(r.status, "active"),
           isNull(r.revokedAt),
           notVmHostEnrollmentWhere(q, r.id),
@@ -603,7 +617,9 @@ export function* bindToOwnerRunnersSteps(q: Q, accountId: string, now: number) {
       )
       .orderBy(asc(r.id)),
   );
+  const payer = owned.ownerUserId === null ? "workspace" : "member";
   for (const runner of runners) {
+    if ((yield* runnerPayerSteps(q, runner.id)) !== payer) continue;
     if (yield* liveAccountBindingSteps(q, runner.id, accountId)) continue;
     yield* bindAgentAccountSteps(q, {
       workspaceId: owned.workspaceId,
@@ -613,10 +629,14 @@ export function* bindToOwnerRunnersSteps(q: Q, accountId: string, now: number) {
       now,
     });
   }
-  yield* enqueueRunnerSetupChecksSteps(q, now, { runnerId: null, ownerUserId: owned.ownerUserId });
+  yield* enqueueRunnerSetupChecksSteps(
+    q,
+    now,
+    owned.ownerUserId === null ? undefined : { runnerId: null, ownerUserId: owned.ownerUserId },
+  );
 }
 
-function signedInPersonalAccounts(
+function signedInAccounts(
   q: Q,
   workspaceId: string,
   ownerFilter: SQL,
@@ -668,22 +688,6 @@ function signedInPersonalAccounts(
     );
 }
 
-export function signedInAgentAccounts(
-  q: Q,
-  workspaceId: string,
-  ownerUserId: string,
-  agent?: string,
-  unboundRunnerId?: string,
-) {
-  return signedInPersonalAccounts(
-    q,
-    workspaceId,
-    eq(q.t.agentAccount.ownerUserId, ownerUserId),
-    agent,
-    unboundRunnerId,
-  );
-}
-
 function signInExpired({ auth, version }: { auth: string | null; version: number }) {
   const state = auth
     ? (JSON.parse(auth) as { health?: string; version?: number; retryAt?: number })
@@ -695,7 +699,7 @@ function signInExpired({ auth, version }: { auth: string | null; version: number
 
 export function* personalSignInsSteps(q: Q, workspaceId: string) {
   const rows = yield* q.all(
-    signedInPersonalAccounts(q, workspaceId, isNotNull(q.t.agentAccount.ownerUserId)),
+    signedInAccounts(q, workspaceId, isNotNull(q.t.agentAccount.ownerUserId)),
   );
   return rows.map((row) => ({
     userId: row.userId!,
@@ -705,54 +709,6 @@ export function* personalSignInsSteps(q: Q, workspaceId: string) {
   }));
 }
 
-export function* unboundSignedInAccountsSteps(
-  q: Q,
-  workspaceId: string,
-  ownerId: string,
-  runnerId: string,
-  agent?: string,
-) {
-  return yield* q.all(
-    signedInAgentAccounts(q, workspaceId, ownerId, agent, runnerId).orderBy(
-      asc(q.t.agentAccount.id),
-    ),
-  );
-}
-
-export function* bindSignedInAccountsToRunnerSteps(q: Q, runnerId: string, now: number) {
-  const { runner: r } = q.t;
-  const owner = yield* q.one(
-    q.orm
-      .select({ workspaceId: r.workspaceId, ownerUserId: r.ownerUserId })
-      .from(r)
-      .where(
-        and(
-          eq(r.id, runnerId),
-          eq(r.status, "active"),
-          isNull(r.revokedAt),
-          notVmHostEnrollmentWhere(q, r.id),
-        ),
-      ),
-  );
-  if (!owner || owner.ownerUserId === null) return;
-  yield* lockOwnerAccountBindingsSteps(q, owner);
-  const accounts = yield* unboundSignedInAccountsSteps(
-    q,
-    owner.workspaceId,
-    owner.ownerUserId,
-    runnerId,
-  );
-  for (const signedIn of accounts) {
-    yield* bindAgentAccountSteps(q, {
-      workspaceId: owner.workspaceId,
-      userId: owner.ownerUserId,
-      accountId: signedIn.id,
-      runnerId,
-      now,
-    });
-  }
-}
-
 type AccountType = "subscription" | "api_key";
 
 /** Whose accounts count, and the only sign-in type that counts for an agent, if there is one. */
@@ -760,6 +716,8 @@ export type AccountHolder = {
   workspaceId: string;
   ownerUserId: string | null;
   types: Partial<Record<string, AccountType>>;
+  /** The workspace's own keys count instead of a member's accounts. */
+  workspace: boolean;
 };
 
 /* Why: An account without a stored type was signed in before Paws recorded one, so it still counts. */
@@ -767,10 +725,22 @@ export function accountTypeAllowed(required: AccountType | undefined, type: Acco
   return required === undefined || type === null || type === required;
 }
 
-export function* holderSignInsSteps(q: Q, holder: AccountHolder, agent?: string) {
-  if (holder.ownerUserId === null) return [];
+export function* holderSignInsSteps(
+  q: Q,
+  holder: AccountHolder,
+  agent?: string,
+  unboundRunnerId?: string,
+) {
+  const owner = q.t.agentAccount.ownerUserId;
+  if (holder.ownerUserId === null && !holder.workspace) return [];
   const rows = yield* q.all(
-    signedInAgentAccounts(q, holder.workspaceId, holder.ownerUserId, agent),
+    signedInAccounts(
+      q,
+      holder.workspaceId,
+      holder.ownerUserId === null ? isNull(owner) : eq(owner, holder.ownerUserId),
+      agent,
+      unboundRunnerId,
+    ).orderBy(asc(q.t.agentAccount.id)),
   );
   return rows.filter((row) => accountTypeAllowed(holder.types[row.agent], row.type));
 }

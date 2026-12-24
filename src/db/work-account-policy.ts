@@ -2,6 +2,7 @@ import { and, eq } from "drizzle-orm";
 import { accountTypeAllowed, type AccountHolder } from "./agent-accounts";
 import type { Q, Steps } from "./db";
 import { readRequiredAccountsSteps } from "./required-accounts";
+import { workPayerSteps } from "./work-payer";
 
 type PolicyRunner = { ownerId: string; isolation: string };
 
@@ -51,15 +52,20 @@ export function* workAccountPolicySteps(
   const carriesPayer = (runner: Pick<PolicyRunner, "ownerId">) =>
     requesterId !== null && runner.ownerId === requesterId;
   // Why: Without a requester this is upkeep, such as a model probe or an alert, and no work to refuse.
-  const types = requesterId === null ? {} : yield* requiredTypesSteps(q, workspaceId, input.itemId);
+  const workspace = (yield* workPayerSteps(q, workspaceId, input.itemId)) === "workspace";
+  const types =
+    requesterId === null || workspace
+      ? {}
+      : yield* requiredTypesSteps(q, workspaceId, input.itemId);
   return {
-    payer: { workspaceId, ownerUserId: requesterId, types },
+    payer: { workspaceId, ownerUserId: workspace ? null : requesterId, types, workspace },
     // Invariant: Work runs only in a VM made for it. A personal runner keeps the turn it has and takes no other.
     runnerRefusal: (runner) =>
       runner.isolation === "issue_vm" ? null : carriesPayer(runner) ? "personal" : "not-yours",
     carriesPayer,
     /* Why: A VM carries the accounts of the member it was made for. When its item passes to another member, that VM and those accounts finish the work, so any member's account counts here. */
     mayPay: (account) =>
-      account.ownerUserId !== null && accountTypeAllowed(types[account.agent], account.auth),
+      (requesterId === null || (account.ownerUserId === null) === workspace) &&
+      accountTypeAllowed(types[account.agent], account.auth),
   };
 }

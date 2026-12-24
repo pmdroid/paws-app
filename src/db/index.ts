@@ -161,6 +161,7 @@ export * from "./review-finding-issues";
 export * from "./risk-auto-context";
 export * from "./repository-commands";
 export * from "./agent-accounts";
+export * from "./work-payer";
 export * from "./workspace-keys";
 export * from "./required-accounts";
 export * from "./agent-account-credentials";

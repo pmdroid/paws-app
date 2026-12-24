@@ -1,0 +1,64 @@
+import { and, eq, isNull } from "drizzle-orm";
+import type { Q, Steps } from "./db";
+import { enqueueRunnerSetupChecksSteps } from "./runner-setup-hold";
+import { readSettingSteps, updateSettingSteps } from "./settings";
+import { auditWorkspaceAccessSteps } from "./workspace";
+
+/** "member": the account of the person who asked for the work. "workspace": the workspace's own API key. */
+export type WorkPayer = "member" | "workspace";
+
+const key = (workspaceId: string) => `work-payer:${workspaceId}`;
+
+export function* workspacePayerSteps(q: Q, workspaceId: string) {
+  const stored = yield* readSettingSteps(q, key(workspaceId));
+  return (stored === "workspace" ? "workspace" : "member") satisfies WorkPayer;
+}
+
+export function* workPayerSteps(q: Q, workspaceId: string, itemId?: string) {
+  const w = q.t.workItem;
+  const item = itemId
+    ? yield* q.one(q.orm.select({ paidBy: w.paidBy }).from(w).where(eq(w.id, itemId)))
+    : undefined;
+  return item?.paidBy ?? (yield* workspacePayerSteps(q, workspaceId));
+}
+
+/* Why: The payer is fixed when Paws first asks for the item's VM, because that VM gets only the payer's accounts. A later change of the setting applies to work that has no VM yet. */
+export function* fixWorkPayerSteps(q: Q, workspaceId: string, itemId: string) {
+  const w = q.t.workItem;
+  const paidBy = yield* workPayerSteps(q, workspaceId, itemId);
+  yield* q.exec(
+    q.orm
+      .update(w)
+      .set({ paidBy })
+      .where(and(eq(w.id, itemId), isNull(w.paidBy))),
+  );
+  return paidBy;
+}
+
+export function* runnerPayerSteps(q: Q, runnerId: string): Steps<WorkPayer> {
+  const { issueVm: v, workItem: w } = q.t;
+  const row = yield* q.one(
+    q.orm
+      .select({ paidBy: w.paidBy })
+      .from(v)
+      .innerJoin(w, eq(w.id, v.itemId))
+      .where(eq(v.runnerId, runnerId)),
+  );
+  return row?.paidBy ?? "member";
+}
+
+export function* setWorkspacePayerSteps(
+  q: Q,
+  input: { workspaceId: string; userId: string; payer: WorkPayer; now: number },
+) {
+  const { workspaceId, userId, payer, now } = input;
+  yield* updateSettingSteps(q, key(workspaceId), () => payer);
+  yield* auditWorkspaceAccessSteps(q, {
+    workspaceId,
+    userId,
+    action: "settings.work-payer",
+    subject: payer === "workspace" ? "The workspace pays for new work" : "Members pay for new work",
+    now,
+  });
+  yield* enqueueRunnerSetupChecksSteps(q, now);
+}
