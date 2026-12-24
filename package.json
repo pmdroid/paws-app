@@ -20,6 +20,7 @@
     "build:dashboard": "bun src/dashboard/build.ts",
     "verify:local": "bun --no-env-file scripts/verify-local.ts",
     "verify:proof": "bun --no-env-file scripts/verify-proof.ts",
+    "verify:issue-contract": "bun --no-env-file scripts/verify-issue-contract.ts",
     "bench:closeout": "bun --no-env-file scripts/bench-closeout.ts",
     "verify:capacity": "bun --no-env-file scripts/capacity-load.ts",
     "verify:github-deliveries": "bun --no-env-file scripts/github-delivery-load.ts",

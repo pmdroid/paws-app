@@ -221,8 +221,9 @@ export async function runIssueProviderContract(
     return actor.id === fixture.actor.id ? null : `id is ${actor.id}`;
   });
 
-  await check("every status can be set", async () => {
+  await check("every status is safe to repeat", async () => {
     for (const status of STATUSES) {
+      await provider.setStatus(fixture.issue.externalId, status);
       await provider.setStatus(fixture.issue.externalId, status);
       const read = await fixture.readStatus?.(fixture.issue.externalId);
       if (read !== undefined && read !== status) return `${status} read back as ${read}`;
