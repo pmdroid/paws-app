@@ -60,6 +60,8 @@ import {
   createRunnerRepositories,
 } from "../runner-repositories";
 import {
+  PLUGIN_SIGN_IN,
+  PLUGIN_RETRY,
   creditedLeaseUntil,
   executionAuthorityUntil,
   PAWS_ALIVE_LEASE_SKEW_MS,
@@ -230,7 +232,8 @@ const SessionMetadataSchema = AgentSessionFinishSchema.omit({
   agentVersion: true,
 }).extend({ agent: RestorableAgentSchema });
 const SESSION_UPLOAD_TRIES = 5;
-const PLUGIN_SIGN_IN = "Plugin agent sign-in unavailable. Sign in again.";
+const pluginFailure = (error: unknown) =>
+  error instanceof Error && error.message === PLUGIN_SIGN_IN ? PLUGIN_SIGN_IN : PLUGIN_RETRY;
 const LEASE_PASSED = "lease deadline passed";
 const fencedRefusal = (error: unknown): error is RunnerRequestError =>
   error instanceof RunnerRequestError &&
@@ -910,7 +913,7 @@ export async function openRunnerRuntime(options: {
     )
       return;
     const authRequired = command.type === "run" && !!command.provider && reason === PLUGIN_SIGN_IN;
-    const tail = (authRequired ? "" : (broker.log?.(execution.id) ?? ""))
+    const tail = (authRequired || reason === PLUGIN_RETRY ? "" : (broker.log?.(execution.id) ?? ""))
       .replace(/gh[opsu]_[A-Za-z0-9]{10,}/g, "[redacted]")
       .replace(/:\/\/[^\s/@]+@/g, "://[redacted]@");
     returnCredentials(execution);
@@ -1554,9 +1557,9 @@ export async function openRunnerRuntime(options: {
             if (phase === "running" && command.type === "run" && command.provider) {
               void options.daemon
                 .prepareCredentials?.(command.id)
-                .catch(async () => {
+                .catch(async (error: unknown) => {
                   if (!entry.abort.signal.aborted && entry.execution.phase === "running")
-                    await interrupt(entry, PLUGIN_SIGN_IN, true);
+                    await interrupt(entry, pluginFailure(error), true);
                 })
                 .catch(journalRejection("runner-runtime.pulse.provider", report, command.itemId));
             }
@@ -1664,9 +1667,9 @@ export async function openRunnerRuntime(options: {
         throw new Error("Runner command expired before dispatch");
       const command = entry.execution.command;
       if (command.type === "run" && command.provider) {
-        if (!options.daemon.prepareCredentials) throw new Error(PLUGIN_SIGN_IN);
-        await options.daemon.prepareCredentials(command.id).catch(() => {
-          throw new Error(PLUGIN_SIGN_IN);
+        if (!options.daemon.prepareCredentials) throw new Error(PLUGIN_RETRY);
+        await options.daemon.prepareCredentials(command.id).catch((error: unknown) => {
+          throw new Error(pluginFailure(error));
         });
         check(entry);
       }

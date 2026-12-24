@@ -336,6 +336,7 @@ test("plugin sign-in stays sealed until preparation, refetches after restart and
       now,
     );
   let at = Date.now();
+  let fault = 0;
   await withRunner(
     async ({ daemon, restart, plane, home, uploads }) => {
       const run: RunnerCommand = {
@@ -374,11 +375,23 @@ test("plugin sign-in stays sealed until preparation, refetches after restart and
       await daemon.prepareCredentials(run.id);
       expect(read()).toBe("recovered");
       plane.now = at += 55_000;
+      fault = 503;
+      await daemon.prepareCredentials(run.id);
+      expect(read()).toBe("recovered");
+      fault = 0;
       await Promise.all([daemon.prepareCredentials(run.id), daemon.prepareCredentials(run.id)]);
       expect(read()).toBe("rotated");
-      expect(calls).toEqual([undefined, undefined, 4]);
-      plane.now = at += 101_000;
+      expect(calls).toEqual([undefined, undefined, 4, 4]);
+      plane.now = at += 55_000;
+      fault = 403;
+      await expect(daemon.prepareCredentials(run.id)).rejects.toThrow("Retry");
+      fault = 409;
       await expect(daemon.prepareCredentials(run.id)).rejects.toThrow("Sign in again");
+      fault = 503;
+      plane.now = at += 45_000;
+      await expect(daemon.prepareCredentials(run.id)).rejects.toThrow("Retry");
+      fault = 0;
+      await expect(daemon.prepareCredentials(run.id)).rejects.toThrow("Retry");
       expect(read()).toBe("rotated");
       daemon.returnCredentials(run.id, EXECUTION, null);
       await sync(daemon);
@@ -396,7 +409,14 @@ test("plugin sign-in stays sealed until preparation, refetches after restart and
         );
         calls.push(afterVersion);
         if (calls.length === 1) return Response.json({ state: "wait" });
-        const version = calls.length === 4 ? 3 : calls.length + 2;
+        if (fault)
+          return Response.json(
+            {
+              error: fault === 409 ? "Plugin agent sign-in unavailable. Sign in again." : "private",
+            },
+            { status: fault },
+          );
+        const version = calls.length > 4 ? 3 : calls.length + 2;
         return Response.json({
           state: "ready",
           version,

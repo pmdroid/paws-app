@@ -25,7 +25,7 @@ import {
 } from "../src/db";
 import { createRunnerKey, initializeRunnerAuthority } from "../src/runner-identity";
 import { writeAgentCredentialSteps } from "../src/credentials";
-import { createRunnerWork } from "../src/runner-work";
+import { createRunnerWork, createRunnerWorkHttp } from "../src/runner-work";
 import {
   RunnerCommandSchema,
   agentCredentialContext,
@@ -324,6 +324,7 @@ test("provider commands require a dedicated current binding, frozen profile and 
       });
     let refreshes = 0;
     let failRefresh = false;
+    let refused = false;
     const restart = (supported = true) =>
       createRunnerWork({
         store: db,
@@ -342,6 +343,7 @@ test("provider commands require a dedicated current binding, frozen profile and 
                     expect(signal.aborted).toBe(false);
                     expect(id).toBe(account.id);
                     refreshes++;
+                    if (refused) return false;
                     if (failRefresh) throw Error("never-send");
                     await credential(3, now + 600_000);
                     return true;
@@ -463,9 +465,27 @@ test("provider commands require a dedicated current binding, frozen profile and 
       envelope,
       builtin,
     ]);
-    await expect(restart().refreshCredential("box", request)).rejects.toThrow(
-      "Plugin agent refresh failed. Sign in again.",
-    );
+    const refreshHttp = async (commandId = command.id) => {
+      const response = await createRunnerWorkHttp(restart())(
+        new Request("https://runner.test/v1/agent-credentials/refresh", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ ...request, commandId }),
+        }),
+        "box",
+      );
+      return [response!.status, await response!.json()];
+    };
+    expect(await refreshHttp()).toEqual([503, { error: "Paws is busy. Retry the request." }]);
+    refused = true;
+    expect(await refreshHttp()).toEqual([
+      409,
+      { error: "Plugin agent sign-in unavailable. Sign in again." },
+    ]);
+    expect(await refreshHttp("other")).toEqual([
+      409,
+      { error: "Runner work is fenced.", code: "fenced" },
+    ]);
     await setAgentAccountEnabled(db, {
       workspaceId: "ws",
       accountId: account.id,

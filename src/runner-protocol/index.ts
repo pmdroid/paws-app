@@ -308,6 +308,10 @@ export {
 
 export {
   RunnerWorkFencedError,
+  PLUGIN_SIGN_IN,
+  PLUGIN_RETRY,
+  ProviderSignInRefused,
+  ProviderRefreshUnavailable,
   runnerFailureStatus,
   runnerRequestUnavailable,
 } from "./http-errors";
