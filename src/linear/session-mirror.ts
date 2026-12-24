@@ -8,6 +8,8 @@ import type {
 } from "../plugins";
 import { acknowledgementBody } from "./acknowledge";
 import type { IntakeSighting, PolledActivity } from "./catchup";
+import { linearCommentOf, linearSourceCommentId, polledCommentEvent } from "./comments";
+import { isPawsStop } from "./event-dispatch";
 import type { AcceptedLinearEvent } from "./events";
 import { activityKey } from "./events";
 import type { LinearSessionAdapter } from "./sessions";
@@ -117,6 +119,11 @@ export type LinearSessionMirrorOptions = {
    * recorded under, as the Linear session shows it today.
    */
   activityDetail?: LinearActivityDetail;
+  /**
+   * Whether a comment thread belongs to a Linear agent session. Linear sends a reply there as a
+   * prompt too, so the comment is left out.
+   */
+  sessionThread?: (commentId: string) => Promise<boolean>;
   /** The Paws session page, linked from the Linear session. */
   sessionUrl?: (sessionId: string, itemId?: string) => string | null;
   now?: () => number;
@@ -136,7 +143,8 @@ export type LinearSessionMirror = SessionMirror & {
   fromWebhook(event: AcceptedLinearEvent): Promise<SessionMirrorInboundEvent[]>;
   /** What a person did in mirrored Linear sessions, from the catch-up read. */
   fromPoll(
-    sighting: Pick<IntakeSighting, "activities" | "sessions">,
+    sighting: Pick<IntakeSighting, "activities" | "sessions"> &
+      Partial<Pick<IntakeSighting, "comments">>,
   ): Promise<SessionMirrorInboundEvent[]>;
   /** Add a link to the issue's mirrored Linear session, such as its pull request. */
   addLink(issueId: string, link: SessionUrl, options?: IssueRequestOptions): Promise<void>;
@@ -154,8 +162,14 @@ export type LinearSessionMirror = SessionMirror & {
 const SESSION_KIND = "agent-session";
 const delegatedKey = (issueId: string) => `delegated:${issueId}`;
 const issueSessionKey = (issueId: string) => `issue-session:${issueId}`;
+const issueStartedKey = (issueId: string) => `issue-started:${issueId}`;
 const openQuestionKey = (linearSessionId: string) => `open-question:${linearSessionId}`;
 const answeredHereKey = (questionId: string) => `answered-in-linear:${questionId}`;
+
+/** Linear sends one text as a comment and as the prompt made from it, so both are one event. */
+const commentEventId = (commentId: string) => `comment:${commentId}`;
+const promptEventId = (activityEventId: string, sourceCommentId: string | null) =>
+  sourceCommentId === null ? activityEventId : commentEventId(sourceCommentId);
 
 /** The note an answer given in Paws leaves on the Linear session, as before the plugin. */
 export const answeredInPawsNote = (name: string, answer: string): string =>
@@ -201,8 +215,14 @@ export function createLinearSessionMirror(
   const acknowledgementId = (linearSessionId: string) =>
     stableUuid(`linear-mirror:${linearSessionId}:acknowledged`);
 
-  async function bind(sessionId: string, linearSessionId: string, issueId: string) {
+  async function bind(
+    sessionId: string,
+    linearSessionId: string,
+    issueId: string,
+    startedAtMs: number,
+  ) {
     await state.mapId(SESSION_KIND, linearSessionId, sessionId);
+    await state.set(issueStartedKey(issueId), startedAtMs);
     await state.set(issueSessionKey(issueId), linearSessionId);
   }
 
@@ -223,13 +243,15 @@ export function createLinearSessionMirror(
     // A Linear session shows one Paws session; a later Paws session needs a new delegation.
     const taken = await state.localId(SESSION_KIND, linearSessionId);
     if (taken !== null && taken !== event.sessionId) return null;
-    await bind(event.sessionId, linearSessionId, event.issue.externalId);
+    const createdAtMs = typeof record["createdAtMs"] === "number" ? record["createdAtMs"] : null;
+    await bind(
+      event.sessionId,
+      linearSessionId,
+      event.issue.externalId,
+      createdAtMs ?? event.occurredAtMs,
+    );
     await state.delete(delegatedKey(event.issue.externalId));
-    const createdAtMs = record["createdAtMs"];
-    return {
-      id: linearSessionId,
-      createdAtMs: typeof createdAtMs === "number" ? createdAtMs : null,
-    };
+    return { id: linearSessionId, createdAtMs };
   }
 
   async function acknowledge(
@@ -417,9 +439,37 @@ export function createLinearSessionMirror(
     return { ...base, kind: "message", body };
   }
 
+  /**
+   * A person's comment on the issue, for the Paws session it shows. An edit is the same event, and
+   * a comment is never the answer to a question.
+   */
+  async function commented(event: AcceptedLinearEvent): Promise<SessionMirrorInboundEvent | null> {
+    const comment = linearCommentOf(event);
+    if (comment === null || comment.removed || comment.authorId === null) return null;
+    if (comment.botActor !== null || (comment.actorType ?? "user") !== "user") return null;
+    const body = comment.body.trim();
+    if (body === "" || isPawsStop(body)) return null;
+    const linearSessionId = await state.get(issueSessionKey(comment.issueId));
+    if (typeof linearSessionId !== "string") return null;
+    const sessionId = await state.localId(SESSION_KIND, linearSessionId);
+    if (sessionId === null) return null;
+    const startedAtMs = await state.get(issueStartedKey(comment.issueId));
+    if (typeof startedAtMs === "number" && comment.createdAtMs < startedAtMs) return null;
+    if (comment.parentId !== null && (await options.sessionThread?.(comment.parentId))) return null;
+    return {
+      instance,
+      eventId: commentEventId(comment.commentId),
+      sessionId,
+      actor: { id: comment.authorId },
+      occurredAtMs: comment.createdAtMs,
+      kind: "message",
+      body,
+    };
+  }
+
   function polledActivity(activity: PolledActivity) {
     return inbound({
-      eventId: activityKey(activity.id),
+      eventId: promptEventId(activityKey(activity.id), activity.sourceCommentId ?? null),
       linearSessionId: activity.sessionId,
       actorId: activity.actorId ?? null,
       body: activity.body,
@@ -445,9 +495,12 @@ export function createLinearSessionMirror(
     },
 
     async fromWebhook(event) {
-      if (event.action !== "prompted") return [];
+      if (event.action !== "prompted") {
+        const comment = await commented(event);
+        return comment === null ? [] : [comment];
+      }
       const found = await inbound({
-        eventId: event.dedupeKey,
+        eventId: promptEventId(event.dedupeKey, linearSourceCommentId(event)),
         linearSessionId: event.sessionId,
         actorId: event.actorId ?? null,
         body: event.body,
@@ -461,6 +514,11 @@ export function createLinearSessionMirror(
       const found: SessionMirrorInboundEvent[] = [];
       for (const activity of sighting.activities) {
         const event = await polledActivity(activity);
+        if (event !== null) found.push(event);
+      }
+      for (const comment of sighting.comments ?? []) {
+        const polled = polledCommentEvent(comment);
+        const event = polled === null ? null : await commented(polled);
         if (event !== null) found.push(event);
       }
       for (const session of sighting.sessions) {
@@ -492,7 +550,7 @@ export function createLinearSessionMirror(
         { issueId: input.issueId, ...(link ? { externalUrls: [link] } : {}) },
         signal?.signal ? { signal: signal.signal } : undefined,
       );
-      await bind(input.sessionId, created.id, input.issueId);
+      await bind(input.sessionId, created.id, input.issueId, now());
       return { linearSessionId: created.id };
     },
   };

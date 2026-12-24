@@ -181,9 +181,9 @@ export const LINEAR_PARITY: readonly LinearParityLine[] = [
   {
     id: "issue-comments",
     feature: "Comments on the Linear issue reach the work.",
-    home: "linear-extra",
-    checkedBy: ["test/linear-poller.test.ts", "test/db-linear-comments.test.ts"],
-    note: `${OLD_PATH} the plugin checks a comment delivery's signature but turns it into no event.`,
+    home: "plugin",
+    checkedBy: ["test/linear-session-mirror.test.ts"],
+    note: "On the plugin path a comment reaches running work only, as a session message does.",
   },
   {
     id: "app-revoked",
@@ -203,8 +203,7 @@ export const LINEAR_PARITY: readonly LinearParityLine[] = [
     id: "app-notifications",
     feature: "Linear app notifications refresh the sessions they are about.",
     home: "plugin",
-    checkedBy: ["test/linear-notification-context.test.ts"],
-    note: `${OLD_PATH} the plugin doesn't act on notifications; test/source-events.test.ts only checks that one resets no access.`,
+    checkedBy: ["test/linear-source.test.ts", "test/source-events.test.ts"],
   },
   {
     id: "catch-up-poll",

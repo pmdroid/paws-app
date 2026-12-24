@@ -188,6 +188,7 @@ function prompted(input: {
   activityId: string;
   body: string;
   actorId?: string | null;
+  sourceCommentId?: string;
 }): Record<string, unknown> {
   return {
     type: "AgentSessionEvent",
@@ -202,7 +203,42 @@ function prompted(input: {
       id: input.activityId,
       createdAt: new Date(NOW).toISOString(),
       content: { type: "prompt", body: input.body },
+      ...(input.sourceCommentId ? { sourceCommentId: input.sourceCommentId } : {}),
       ...(input.actorId === null ? {} : { userId: input.actorId ?? "linear-2" }),
+    },
+    webhookTimestamp: NOW,
+  };
+}
+
+function commented(
+  input: {
+    id?: string;
+    body?: string;
+    userId?: string;
+    parentId?: string;
+    createdAtMs?: number;
+    data?: Record<string, unknown>;
+    actorType?: string;
+    action?: string;
+  } = {},
+): Record<string, unknown> {
+  const at = new Date(input.createdAtMs ?? NOW).toISOString();
+  const userId = input.userId ?? "linear-2";
+  return {
+    type: "Comment",
+    action: input.action ?? "create",
+    organizationId: "org-1",
+    createdAt: at,
+    actor: { id: userId, type: input.actorType ?? "user" },
+    data: {
+      id: input.id ?? "comment-1",
+      body: input.body ?? "Keep the old name.",
+      issueId: ISSUE.externalId,
+      userId,
+      createdAt: at,
+      updatedAt: at,
+      ...(input.parentId ? { parentId: input.parentId } : {}),
+      ...input.data,
     },
     webhookTimestamp: NOW,
   };
@@ -634,6 +670,31 @@ describe("the Linear session mirror", () => {
         occurredAtMs: NOW,
       },
     ]);
+    // A missed comment has the event id its webhook would have.
+    expect(
+      await mirror.fromPoll({
+        sessions: [],
+        activities: [],
+        comments: [
+          {
+            id: "c-1",
+            issueId: ISSUE.externalId,
+            body: "Keep the old name.",
+            updatedAtMs: NOW,
+            authorId: "linear-2",
+            authorApp: false,
+          },
+          {
+            id: "c-2",
+            issueId: ISSUE.externalId,
+            body: "Done.",
+            updatedAtMs: NOW,
+            authorId: "app-user",
+            authorApp: true,
+          },
+        ],
+      }),
+    ).toMatchObject([{ eventId: "comment:c-1", kind: "message", body: "Keep the old name." }]);
   });
 
   test("Start Linear session opens one on the issue and shows the Paws session there", async () => {
@@ -705,6 +766,7 @@ describe("the Linear plugin in Paws", () => {
       sessions,
       state,
       settings: async () => ({ mirror: true, detail: "standard" }),
+      sessionThread: async (commentId) => commentId === "session-root",
       now,
     });
     const linear = linearInstance({
@@ -837,6 +899,51 @@ describe("the Linear plugin in Paws", () => {
     expect((await getWorkItem(db, item.id))!.state).toBe("cancelled");
     await mirror.deliver();
     expect(bodies(tracker.progress).at(-1)).toBe("Stopped.");
+  });
+
+  test("a member's comment on the issue reaches the running work once", async () => {
+    const { mirror, followUps, send } = await paws();
+    await mirror.sync();
+    await send(sessionCreated(), "delivery-created");
+    const item = await linearItem("linear-item-1");
+    await mirror.deliver();
+
+    await send(commented({ id: "early", createdAtMs: NOW - 60_000 }), "early");
+    await send(commented({ id: "own", userId: "app-user", actorType: "app" }), "own");
+    await send(commented({ id: "bot", data: { botActor: { id: "github" } } }), "bot");
+    await send(commented({ id: "stranger", userId: "linear-9" }), "stranger");
+    await send(commented({ id: "stop", body: "/paws stop" }), "stop");
+    await send(commented({ id: "gone", action: "remove" }), "gone");
+    await send(commented({ id: "thread", parentId: "session-root" }), "thread");
+    await send(commented({ id: "elsewhere", data: { issueId: "issue-2" } }), "elsewhere");
+    expect(followUps).toEqual([]);
+
+    await send(commented(), "comment");
+    await send(commented(), "comment");
+    await send(commented({ action: "update", body: "Keep the old name, please." }), "edited");
+    await send(commented({ id: "reply", body: "And its tests.", parentId: "person" }), "reply");
+    expect(followUps).toEqual([
+      { itemId: item.id, body: "Keep the old name." },
+      { itemId: item.id, body: "And its tests." },
+    ]);
+  });
+
+  test("one text that comes as a comment and a prompt reaches the work once", async () => {
+    const { mirror, followUps, send } = await paws();
+    await mirror.sync();
+    await send(sessionCreated(), "delivery-created");
+    const item = await linearItem("linear-item-1");
+    await mirror.deliver();
+    const both = (id: string) => [
+      commented({ id, body: id }),
+      prompted({ activityId: `prompt-${id}`, body: id, sourceCommentId: id }),
+    ];
+    for (const payload of [...both("first"), ...both("second").reverse()])
+      await send(payload, `delivery-${JSON.stringify(payload).length}-${followUps.length}`);
+    expect(followUps).toEqual([
+      { itemId: item.id, body: "first" },
+      { itemId: item.id, body: "second" },
+    ]);
   });
 
   async function choose(userId: string | null, detail: LinearSessionDetail) {
