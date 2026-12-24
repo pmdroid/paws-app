@@ -7,8 +7,11 @@ import {
   getWorkItemSteps,
   hootReviewOnlySteps,
   itemOwnerUserIdSteps,
+  reserveHootWrite,
   webhookItemScopeSteps,
 } from "../db";
+import { saveAndStartSplitChildrenSteps, saveFollowUpsSteps } from "../follow-ups";
+import { startWorkFromIssue } from "../work-start";
 import { tempStore } from "../../test/pglite";
 import { seed } from "../../test/pglite-fixtures";
 import { issueWorkspaceSession, workspaceSessionCookie } from "../workspace";
@@ -276,6 +279,57 @@ test("Hoot starts work in a connected repository and refuses one the workspace h
   expect(
     (await handle(service(HOOT_WORK_PATH, work("5".repeat(64), { owner: "eve" }), grant!))).status,
   ).toBe(400);
+});
+
+test("steps, split parts and plugin issues that come from Hoot stay review-only", async () => {
+  const handle = route();
+  const { grant } = await link(handle);
+  const started = await handle(service(HOOT_WORK_PATH, work("6".repeat(64)), grant!));
+  const { item_id: originItemId } = (await started.json()) as { item_id: string };
+  const actor = { workspaceId, userId: "ada" };
+  const drafts = [
+    { title: "Part", description: "Do it.", acceptanceCriteria: ["Done."], blockedBy: [] },
+  ];
+  const shared = { originItemId, drafts, actor, now: Date.now() };
+  const children = await store.db.transaction(function* (q) {
+    const plan = yield* saveFollowUpsSteps(q, { ...shared, kind: "plan", key: "plan:hoot" });
+    const split = yield* saveAndStartSplitChildrenSteps(q, {
+      ...shared,
+      splitId: "hoot",
+      repository: null,
+    });
+    if (!plan.ok || !split.ok) throw new Error("The children were not saved.");
+    return [...plan.items, ...split.items].map((item) => item.id);
+  });
+  expect(children).toHaveLength(2);
+
+  const delegate = (externalId: string) =>
+    startWorkFromIssue(store.db, {
+      instance: "linear-one",
+      eventKey: `delegated:${externalId}`,
+      issue: { provider: "linear", externalId, key: externalId },
+      brief: { key: externalId, title: "From Linear", description: null },
+      owner: actor,
+    });
+  await reserveHootWrite(store.db, "hoot-filed", "digest");
+  expect(await delegate("hoot-filed")).toEqual({ kind: "started" });
+  expect(await delegate("person-filed")).toEqual({ kind: "started" });
+  const verdicts = await store.db.run(function* (q) {
+    const issues = yield* q.all(
+      q.orm.select({ id: q.t.workItem.id, issue: q.t.workItem.issueExternalId }).from(q.t.workItem),
+    );
+    const found: Record<string, boolean> = {};
+    for (const { id, issue } of issues)
+      if (issue !== null || children.includes(id))
+        found[issue ?? id] = yield* hootReviewOnlySteps(q, (yield* getWorkItemSteps(q, id))!);
+    return found;
+  });
+  expect(verdicts).toEqual({
+    [children[0]!]: true,
+    [children[1]!]: true,
+    "hoot-filed": true,
+    "person-filed": false,
+  });
 });
 
 test("only members of the configured workspace can link, and other work reads as not found", async () => {
