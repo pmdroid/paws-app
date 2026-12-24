@@ -1,4 +1,5 @@
 export default [
+  "plugins",
   "runner-failure",
   "github",
   "runner-repositories",

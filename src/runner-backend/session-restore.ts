@@ -1,3 +1,4 @@
+import { AgentSessionFinishSchema } from "../agent-sessions";
 import {
   currentRunnerAgentVersionSteps,
   lastRunCommandAccountSteps,
@@ -12,8 +13,6 @@ import {
 import type { RunnerCommand } from "../runner-protocol";
 import { itemRunnerAccountSteps } from "../runner-placement";
 import type { StoredSessionMove } from "../scheduler";
-
-const RESTORABLE_AGENTS = new Set(["claude", "codex", "grok"]);
 
 type RestoreSession = NonNullable<Extract<RunnerCommand, { type: "run" }>["restoreSession"]>;
 
@@ -62,7 +61,7 @@ export function* planSessionRestoreSteps(
   // Another agent's snapshot is not this run's session.
   if (
     !snapshot ||
-    !RESTORABLE_AGENTS.has(snapshot.agent) ||
+    !AgentSessionFinishSchema.shape.agent.safeParse(snapshot.agent).success ||
     snapshot.agent !== input.agent ||
     !/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(snapshot.sessionId)
   )

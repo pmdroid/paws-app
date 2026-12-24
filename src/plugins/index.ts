@@ -1,3 +1,7 @@
+import { claudeSession } from "./builtins/claude/session";
+import { codexSession } from "./builtins/codex/session";
+import type { AgentSessionSupport } from "./api";
+
 import { validateAgentProvider } from "./agent-provider";
 import type { AgentProvider } from "./api";
 import Ajv2020 from "ajv/dist/2020";
@@ -198,4 +202,12 @@ export function createAgentProviderRegistry(options: {
       return provider;
     },
   };
+}
+
+const fileSessions = { claude: claudeSession, codex: codexSession };
+export const fileSessionAgents = Object.keys(fileSessions) as (keyof typeof fileSessions)[];
+export function fileSessionFor(agent: string): AgentSessionSupport | undefined {
+  return Object.hasOwn(fileSessions, agent)
+    ? fileSessions[agent as keyof typeof fileSessions]
+    : undefined;
 }
