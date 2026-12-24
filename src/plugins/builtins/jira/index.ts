@@ -371,6 +371,10 @@ export function createJiraIssueSource(options: JiraIssueSourceOptions = {}): Iss
 
   return {
     definition: jiraIssueSourceDefinition,
+    site(config) {
+      const site = object(config)?.site;
+      return typeof site === "string" ? jiraSiteHost(site) : null;
+    },
     label: "Jira",
     pollIntervalMs: POLL_INTERVAL_MS,
 

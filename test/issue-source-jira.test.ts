@@ -2,6 +2,7 @@ import { createHmac } from "node:crypto";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { startWorkFromIssue } from "../src/work-start";
 import { listItemBlockerNodesSteps } from "../src/db";
 import type { Db, IssueSourceUpdate, OutboxDeliveryContext, OutboxRow, Q } from "../src/db";
 import { type IssueIntake, type IssueStartRequest } from "../src/issue-intake";
@@ -93,8 +94,8 @@ function fakeJira() {
       });
     },
     /* Security: The secret Jira signs deliveries to Paws with. */
-    secret(): string {
-      const hook = [...webhooks.values()].find((entry) => entry.url === WEBHOOK_URL);
+    secret(url = WEBHOOK_URL): string {
+      const hook = [...webhooks.values()].find((entry) => entry.url === url);
       if (typeof hook?.secret !== "string") throw new Error("No webhook is registered for Paws.");
       return hook.secret;
     },
@@ -552,6 +553,96 @@ describe("the Jira source plugin", () => {
     expect(intake.provider(INSTANCE)!.closingKeyword({ externalId: "10001", key: "PAS-7" })).toBe(
       "Fixes PAS-7",
     );
+  });
+
+  test("an older connection with changed settings cannot silently reconnect to another site", async () => {
+    const jira = fakeJira();
+    const { host, intake } = await boot(jira);
+    await connect(host);
+    await host.stop();
+    await store.db.run((q) =>
+      q.exec(q.orm.update(q.t.issueSourceInstall).set({ config: { ...SETTINGS, site: "other" } })),
+    );
+    await host.start();
+    expect(intake.provider(INSTANCE)).toBeUndefined();
+    await host.disconnect("workspace", "jira");
+    expect(
+      await host.connect("workspace", "jira", { userId: "admin", callbackUrl: CALLBACK }),
+    ).toMatchObject({ ok: false, reason: "invalid_settings" });
+    await connect(host);
+  });
+
+  test("a Jira site stays bound while work or outgoing updates remain, including after disconnect", async () => {
+    const first = fakeJira();
+    const second = fakeJira();
+    seedIssues(first);
+    seedIssues(second);
+    const sites = {
+      ...first,
+      fetch(url: string, init: RequestInit) {
+        return new URL(url).hostname === "other.atlassian.net"
+          ? second.fetch(url.replace("other.atlassian.net", HOST), init)
+          : first.fetch(url, init);
+      },
+    };
+    const { intake, host, starts, deliverIssueUpdate } = await boot(sites);
+    await connect(host);
+    const oldProvider = intake.provider(INSTANCE)!;
+    const label = labelAdded({ id: "10001", key: "PAS-7" });
+    await intake.handleWebhook(INSTANCE, delivery(first.secret(), label).request);
+    await intake.drain();
+    const start = starts[0]!;
+    expect(await startWorkFromIssue(store.db, start)).toEqual({ kind: "started" });
+    const switchSite = () => host.saveSettings("workspace", "jira", { ...SETTINGS, site: "other" });
+    const running = {
+      ok: false,
+      message: expect.stringContaining("acme.atlassian.net has 1 active work item"),
+    };
+    expect(await switchSite()).toMatchObject(running);
+    await host.disconnect("workspace", "jira");
+    expect(await switchSite()).toMatchObject(running);
+    await store.db.run((q) => q.exec(q.orm.update(q.t.workItem).set({ state: "merged" })));
+    expect(await switchSite()).toMatchObject({
+      ok: false,
+      message: expect.stringContaining("pending update"),
+    });
+    await connect(host, { ...SETTINGS, site: "https://ACME.atlassian.net/" });
+    const updates = await store.db.run((q) => q.all(q.orm.select().from(q.t.outbox)));
+    const pending = updates.find((row) => row.op === "session");
+    const send = () =>
+      deliverIssueUpdate(
+        { ...pending, attempts: 1, maxAttempts: 10 } as OutboxRow,
+        { signal: new AbortController().signal } as OutboxDeliveryContext,
+      );
+    await send();
+    expect(first.comments.size).toBe(1);
+    await host.disconnect("workspace", "jira");
+    await store.db.run((q) => q.exec(q.orm.update(q.t.outbox).set({ status: "dead" })));
+    const { apiToken: _, ...noToken } = SETTINGS;
+    expect(
+      await host.saveSettings("workspace", "jira", { ...noToken, site: "other" }),
+    ).toMatchObject({ ok: false });
+    await connect(host, { ...SETTINGS, site: "other" });
+    await host.stop();
+    await host.start();
+    await expect(send()).rejects.toThrow("not connected");
+    await expect(oldProvider.load("10001")).rejects.toThrow();
+    expect(second.comments.size).toBe(0);
+    expect(await startWorkFromIssue(store.db, { ...start, eventKey: "delayed" })).toMatchObject({
+      kind: "refused",
+    });
+    const listing = (await host.list("workspace"))[0]!;
+    const instance = listing.webhookPath!.split("/").at(-1)!;
+    expect(instance).not.toBe(INSTANCE);
+    await intake.handleWebhook(
+      instance,
+      delivery(second.secret(listing.webhookUrl!), label).request,
+    );
+    await intake.drain();
+    expect(starts).toHaveLength(2);
+    expect(await startWorkFromIssue(store.db, starts[1]!)).toEqual({ kind: "started" });
+    const items = await store.db.run((q) => q.all(q.orm.select().from(q.t.workItem)));
+    expect(items.map((row) => row.issueInstance).sort()).toEqual([INSTANCE, instance]);
   });
 
   test("the person who connected Jira is linked to its account", async () => {
