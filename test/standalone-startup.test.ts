@@ -1,3 +1,5 @@
+import { githubSignIn } from "./github-sign-in";
+import { tempStore } from "./pglite";
 import { expect, test } from "bun:test";
 import { createFakeGitReader } from "../src/closeout-spec";
 import { doctorChecks, realProbe } from "../src/doctor";
@@ -33,3 +35,15 @@ test("a workspace with no Linear connection starts and Doctor fails no Linear ro
     await paws.stop();
   }
 }, 60_000);
+
+test("GitHub setup and an invitation admit two members without Linear", async () => {
+  const { db, close } = await tempStore();
+  try {
+    const { principal, member } = await githubSignIn(db, tempHome());
+    expect(principal.role).toBe("admin");
+    expect(member).toMatchObject({ workspaceId: principal.workspaceId, role: "member" });
+    expect(member.userId).not.toBe(principal.userId);
+  } finally {
+    await close();
+  }
+});

@@ -9,7 +9,7 @@ import type { Proof } from "./harness";
 
 export const checks: { fromCi?: readonly string[]; report: string }[] = [];
 
-async function runner(options: RunAgentOptions): Promise<RunAgentResult> {
+export async function runner(options: RunAgentOptions): Promise<RunAgentResult> {
   if (options.checkpoint !== false) return runAgent(options);
   const session = createCloseoutSession(options.worktreePath, {
     policy: async () => workspacePolicyFiles(options.worktreePath),

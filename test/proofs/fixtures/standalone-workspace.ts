@@ -39,7 +39,12 @@ export async function seedStandaloneWorkspace(proof: ProofContext): Promise<void
         .insert(q.t.workspaceUserTeam)
         .values({ workspaceId: WORKSPACE, userId: ADMIN, teamId: standaloneTeamId(WORKSPACE) }),
     );
-    // The fixture's origin stands in for GitHub.
+  });
+  await connectRepository(proof, WORKSPACE);
+}
+
+export async function connectRepository(proof: ProofContext, workspaceId: string) {
+  await proof.store.transaction(function* (q) {
     yield* q.exec(
       q.orm.insert(q.t.repositoryCatalog).values({
         repository: "acme/widgets",
@@ -52,8 +57,8 @@ export async function seedStandaloneWorkspace(proof: ProofContext): Promise<void
     );
     yield* q.exec(
       q.orm.insert(q.t.workspaceRepository).values({
-        workspaceId: WORKSPACE,
-        teamId: standaloneTeamId(WORKSPACE),
+        workspaceId,
+        teamId: standaloneTeamId(workspaceId),
         repository: "acme/widgets",
       }),
     );
