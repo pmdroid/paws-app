@@ -1,5 +1,6 @@
 import { and, asc, eq, notExists, notInArray, sql } from "drizzle-orm";
 import { TERMINAL_WORK_ITEM_STATES, type WorkBrief } from "../core";
+import { freezeAcceptance } from "./acceptance";
 import type { Q, Steps } from "./db";
 import type { ProposedWorkScope } from "./work-start";
 
@@ -67,7 +68,7 @@ export function* saveUnstartedWorkTextSteps(
   yield* q.exec(
     q.orm
       .update(workItem)
-      .set(text)
+      .set({ ...text, acceptanceSnapshot: freezeAcceptance(text.brief) })
       .where(
         and(
           eq(workItem.id, itemId),

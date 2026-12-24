@@ -84,7 +84,7 @@ test("lone issues preserve body acceptance criteria without duplicating the issu
   }
 });
 
-test("refreshing a delegated issue updates its text but leaves its scenarios frozen", async () => {
+test("refreshing before the first run updates the brief and scenarios together", async () => {
   const { db, close } = await tempStore();
   try {
     const tracker = createFakeTracker([
@@ -108,7 +108,9 @@ test("refreshing a delegated issue updates its text but leaves its scenarios fro
       saveUnstartedWorkTextSteps(q, id, { title: item.title, brief: { ...item.brief!, issue } }),
     );
     expect((await getWorkItem(db, id))?.brief?.issue.description).toBe(issue.description);
-    expect(await db.run((q) => acceptanceSnapshotSteps(q, id))).toEqual(before);
+    const after = await db.run((q) => acceptanceSnapshotSteps(q, id));
+    expect(after?.scenarios).toEqual([{ id: "scenario-1", text: "Drop ties" }]);
+    expect(after?.hash).not.toBe(before?.hash);
   } finally {
     await close();
   }
