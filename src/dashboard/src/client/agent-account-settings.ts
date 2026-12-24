@@ -25,7 +25,7 @@ const KEY_PROVIDERS = {
 
 export type CentralAccount = {
   id: string;
-  agent: Agent;
+  agent: string;
   label: string;
   extraUsage: boolean;
   enabled?: boolean;
@@ -42,6 +42,7 @@ export type CentralAccount = {
 export type AccountsView = {
   canManage: boolean;
   accounts: CentralAccount[] | null;
+  plugins?: { id: string; label: string; installed: boolean }[];
   runners: Record<string, string> | null;
   busy: string | null;
   error: string | null;
@@ -387,6 +388,15 @@ export function renderAgentAccountSettings(view: AccountsView): string {
       return `<section class="acct-group">${settingsSection(AGENTS[agent])}<ol class="acct-list" data-agent-group="${agent}">${rows.map((row, index) => accountRow(row, index, rows.length, view)).join("")}</ol></section>`;
     })
     .join("");
+  const plugins = (view.plugins ?? [])
+    .map(({ id, label, installed }) => {
+      const accounts = view.accounts!.filter((a) => a.agent === id);
+      const status = installed
+        ? "This agent uses a workspace secret. Member sign-in and usage meters are unavailable."
+        : "This agent is unavailable. Its saved accounts cannot run.";
+      return `<section class="acct-group">${settingsSection(label)}<p class="acct-message">${status}</p>${accounts.map((a) => `<p class="acct-message">${esc(a.label)}</p>`).join("")}</section>`;
+    })
+    .join("");
   const existing = new Set(view.accounts.map(({ agent }) => agent));
   const options = SUPPORTED_AGENTS.filter((id) => !existing.has(id)).map(
     (id) => `<option value="${id}">${AGENTS[id]}</option>`,
@@ -396,7 +406,7 @@ export function renderAgentAccountSettings(view: AccountsView): string {
       ? `<details id="agent-account-add" class="acct-add"${view.accounts.length ? "" : " open"}><summary class="btn compact">Add account</summary><form data-account-add class="acct-add-form ds-controls"><label class="field"><span>Agent</span><select name="agent">${options.join("")}</select></label><label class="field"><span>Sign in with</span><select name="auth"><option value="subscription" selected>Subscription</option><option value="api_key">API key</option></select></label><label class="field"><span>Account name</span><input name="label" required maxlength="80" autocomplete="off" placeholder="Work"></label><div class="acct-buttons"><button class="btn compact primary" type="submit"${view.busy ? " disabled" : ""}>Add account</button><button class="btn compact" type="button" data-account-add-cancel>Cancel</button></div></form></details>`
       : "";
   const wide = view.accounts.some((account) => accountState(account)[1].length > 10);
-  return `<section class="acct-page${wide ? " acct-status-wide" : ""}">${agentAccountsHeader(add)}${message}${groups || '<p class="acct-message">No agent accounts yet.</p>'}</section>`;
+  return `<section class="acct-page${wide ? " acct-status-wide" : ""}">${agentAccountsHeader(add)}${message}${plugins + groups || '<p class="acct-message">No agent accounts yet.</p>'}</section>`;
 }
 
 export function createAgentAccountSettings(): {
@@ -441,6 +451,7 @@ export function createAgentAccountSettings(): {
         admin?: boolean;
         googleNotice?: { text: string; url: string };
         accounts: CentralAccount[];
+        plugins?: AccountsView["plugins"];
       }>("/api/runners/agent-accounts"),
       Promise.all([
         request<{ userId: string }>("/api/auth/session"),
@@ -454,6 +465,7 @@ export function createAgentAccountSettings(): {
     view.admin = listing.admin === true;
     view.googleNotice = listing.googleNotice;
     view.accounts = listing.accounts;
+    view.plugins = listing.plugins;
     view.runners = listed
       ? Object.fromEntries(
           listed[1].runners.flatMap((runner) =>
@@ -510,7 +522,7 @@ export function createAgentAccountSettings(): {
   };
   const signIn = async (id: string) => {
     const account = view.accounts?.find((entry) => entry.id === id);
-    if (!account || account.agent === "claude" || account.agent === "grok") return;
+    if (!account || (account.agent !== "codex" && account.agent !== "opencode")) return;
     openAgentDeviceDialog(
       AGENTS[account.agent],
       PROVIDERS[account.agent],

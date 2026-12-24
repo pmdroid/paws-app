@@ -1,3 +1,4 @@
+import { requireRunnerAgent } from "../runner-protocol";
 import { once } from "node:events";
 import { closeSync, mkdtempSync, openSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
@@ -51,8 +52,14 @@ async function withCommands<T>(
     throw new Error("Invalid command session");
   const program =
     options.sessionProgram ??
-    resolveAdapter("implementer", {}, undefined, undefined, undefined, command.profile.agent)
-      .command;
+    resolveAdapter(
+      "implementer",
+      {},
+      undefined,
+      undefined,
+      undefined,
+      requireRunnerAgent(command.profile.agent),
+    ).command;
   if (!isAbsolute(program)) throw new Error("Session program unavailable");
   const directory = mkdtempSync(
     join(options.workRoot, ".paws", "runs", executionId, "tmp", "session-"),

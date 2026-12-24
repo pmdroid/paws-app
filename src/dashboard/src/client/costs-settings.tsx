@@ -16,7 +16,7 @@ const CHECK = "/api/settings/cost-export/check";
 const DAY_MS = 86_400_000;
 
 type RunnerPrice = { runnerId: string; name: string; monthlyUsd: number | null };
-type Model = { agent: string; model: string };
+type Model = { agent: string; model: string; agentLabel?: string };
 type ModelPrice = Model & {
   inputMicros: number;
   cachedReadMicros: number;
@@ -230,7 +230,10 @@ function ModelPriceForm({ model, price }: { model: Model; price?: ModelPrice }) 
           values[i] === "" ? null : Math.round(Number(values[i]) * MICROS_PER_USD),
         ]),
       );
-      const saved = await request<ModelPrice>(MODEL_PRICES, write("PUT", { ...model, ...rates }));
+      const saved = await request<ModelPrice>(
+        MODEL_PRICES,
+        write("PUT", { agent: model.agent, model: model.model, ...rates }),
+      );
       setValues(priceDraft(saved));
       setMessage({ text: "Model prices saved." });
     } catch (cause) {
@@ -242,10 +245,10 @@ function ModelPriceForm({ model, price }: { model: Model; price?: ModelPrice }) 
 
   return (
     <form
-      aria-label={`${model.agent} · ${model.model}`}
+      aria-label={`${model.agentLabel ?? model.agent} · ${model.model}`}
       onSubmit={(event) => void save(event).catch((cause) => setMessage(failure(cause)))}
     >
-      <SettingsRow label={model.model} hint={model.agent}>
+      <SettingsRow label={model.model} hint={model.agentLabel ?? model.agent}>
         <fieldset disabled={busy} className="grid grid-cols-2 gap-2">
           {modelRates.map(([key, label], i) => (
             <label key={key} className="grid min-w-0 gap-1">

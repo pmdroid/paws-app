@@ -1,3 +1,4 @@
+import { requireAgentId } from "./agent-id";
 import { updateSettingSteps } from "./settings";
 import { enqueueRunnerSetupChecksSteps } from "./runner-setup-hold";
 import { agentAuthFailureSteps } from "./agent-auth";
@@ -141,6 +142,7 @@ export function* recordAccountObservationSteps(q: Q, observation: AccountObserva
   const { agentAccountHealth: health } = q.t;
   const binding = yield* bindingForSteps(q, observation.bindingId);
   if (!binding) throw new Error("Agent account binding is unavailable");
+  requireAgentId(q, binding.agent);
   const kinds: readonly AccountHealthKind[] =
     observation.state === "ok"
       ? observation.clears.filter((kind) => kind !== "model" || observation.model)

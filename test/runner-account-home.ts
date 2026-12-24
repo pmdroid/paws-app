@@ -1,6 +1,6 @@
 import { chmodSync } from "node:fs";
 import { markRunnerAccountSignedIn, openRunnerAccountHome } from "../src/runner-execution";
-import type { RunnerAccount, RunnerCodingAgent } from "../src/runner-protocol";
+import { legacyAgent, type RunnerAccount } from "../src/runner-protocol";
 
 export const RUNNER_ACCOUNT: RunnerAccount = {
   accountId: "01J00000000000000000000001",
@@ -9,9 +9,10 @@ export const RUNNER_ACCOUNT: RunnerAccount = {
 
 export function signInRunnerAccount(
   home: string,
-  agent: RunnerCodingAgent,
+  agent: string,
   account: RunnerAccount = RUNNER_ACCOUNT,
 ): string {
+  if (!legacyAgent(agent)) throw new Error("Unknown agent");
   chmodSync(home, 0o700);
   const accountHome = openRunnerAccountHome(home, account, agent, { signIn: true });
   markRunnerAccountSignedIn(accountHome, account, agent);

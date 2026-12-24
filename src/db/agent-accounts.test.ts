@@ -4,6 +4,14 @@ import { seed as insert } from "../../test/pglite-fixtures";
 import { tempStore } from "../../test/pglite";
 import {
   AgentAccountError,
+  postgresDb,
+  runnerAccountUnsupportedSteps,
+  agentAccountOverviewSteps,
+  saveAgentModelCatalogSteps,
+  ensureRunnerAgentPolicySteps,
+  insertAgentModelProbeSteps,
+  insertRunnerExecutionUsageSteps,
+  sealAgentSessionSnapshotSteps,
   bindAgentAccount,
   commandAccount,
   createAgentAccount,
@@ -444,4 +452,96 @@ test("identity stays attached after an account is disabled or removed", async ()
       })
     ).label,
   ).toBe("A");
+});
+
+test("provider accounts survive disabling the registry without enabling dispatch", async () => {
+  const db = await fresh();
+  const agent = "sample-agent";
+  let enabled = true;
+  const active = postgresDb(db.orm, () =>
+    enabled ? new Map([[agent, "Sample agent"]]) : undefined,
+  );
+  const entry = { workspaceId: "W1", ownerUserId: "user-W1", agent, label: "Sample", now: NOW };
+  const saved = await createAgentAccount(active, entry);
+  expect(saved.agent).toBe(agent);
+  const binding = await bindAgentAccount(active, {
+    workspaceId: "W1",
+    userId: "user-W1",
+    accountId: saved.id,
+    runnerId: "R1",
+    now: NOW,
+  });
+  await recordRunnerAccountCapability(active, "R1", { protocol: 1, bindings: [] }, NOW);
+  expect(
+    await active.run((q) => runnerAccountUnsupportedSteps(q, "R1", binding.id, agent)),
+  ).toContain("unavailable");
+  const command: RunnerCommand = {
+    ...base,
+    id: "CMD",
+    runnerId: "R1",
+    workspaceId: "W1",
+    type: "probe",
+    profile: { agent, model: null },
+  };
+  await expect(recordCommandAccount(active, command, NOW)).rejects.toThrow(/launch/);
+  enabled = false;
+  expect(await active.run((q) => agentAccountOverviewSteps(q, "W1", NOW))).toContainEqual(
+    expect.objectContaining({ id: saved.id, agent }),
+  );
+  await expect(createAgentAccount(active, entry)).rejects.toThrow(/Unknown.*sample-agent/);
+  await expect(recordCommandAccount(active, command, NOW)).rejects.toThrow(/Unknown.*sample-agent/);
+  await expect(
+    setAgentAccountEnabled(active, {
+      workspaceId: "W1",
+      accountId: saved.id,
+      enabled: true,
+      now: NOW,
+    }),
+  ).rejects.toThrow(/Unknown/);
+});
+
+test("unregistered IDs fail before constrained writes", async () => {
+  const db = await fresh();
+  const agent = "plausible";
+  const common = { agent, runnerId: "R1", userId: "user-W1", model: "", commandId: "c" };
+  const unknown = /Unknown.*plausible/;
+  await expect(db.run((q) => ensureRunnerAgentPolicySteps(q, common))).rejects.toThrow(unknown);
+  await expect(
+    db.run((q) => saveAgentModelCatalogSteps(q, { ...common, resultJson: "{}", updatedAt: NOW })),
+  ).rejects.toThrow(unknown);
+  await expect(
+    db.run((q) => insertAgentModelProbeSteps(q, { ...common, requestedAt: NOW })),
+  ).rejects.toThrow(unknown);
+  await expect(
+    db.run((q) =>
+      insertRunnerExecutionUsageSteps(q, {
+        ...common,
+        ownerUserId: "user-W1",
+        itemId: null,
+        runId: null,
+        role: "implementer",
+        purpose: "work",
+        startedAt: NOW,
+        placementReason: null,
+      }),
+    ),
+  ).rejects.toThrow(unknown);
+  await expect(
+    db.run((q) =>
+      sealAgentSessionSnapshotSteps(q, {
+        ...common,
+        runId: "r",
+        generation: 1,
+        agentVersion: "1",
+        sessionId: "sid",
+        workspacePath: "/work",
+        commitSha: "abc",
+        turn: 0,
+        ownerUserId: "user-W1",
+        sealedSize: 1,
+        sha256: "a",
+        sealedAt: NOW,
+      }),
+    ),
+  ).rejects.toThrow(unknown);
 });

@@ -1,3 +1,4 @@
+import { requireRunnerAgent } from "../../src/runner-protocol";
 import { runnerFixtureInstance } from "../runner-instance-fixture";
 import { and, eq, isNotNull, isNull } from "drizzle-orm";
 import assert from "node:assert/strict";
@@ -192,7 +193,7 @@ async function remoteFixture(
               worktreePath: worktree,
               itemId: "controlled",
               runId,
-              profile: command.profile,
+              profile: { ...command.profile, agent: requireRunnerAgent(command.profile.agent) },
               role: command.type === "review" ? "reviewer" : "implementer",
               readOnly: command.type === "review",
               prompt: command.prompt,

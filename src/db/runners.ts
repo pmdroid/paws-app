@@ -1,3 +1,4 @@
+import { requireAgentId } from "./agent-id";
 import { itemKeySql } from "./item-key";
 import {
   aliasedTable,
@@ -312,6 +313,7 @@ export async function recordRunnerAgentUsage(
 
 export function* recordRunnerAgentUsageSteps(q: Q, usage: RunnerAgentUsageReport) {
   const { runnerAgentUsage: stored } = q.t;
+  requireAgentId(q, usage.agent);
   const limitsJson = JSON.stringify(usage.limits);
   yield* q.exec(
     q.orm
@@ -1496,6 +1498,7 @@ export function* runnerAgentQuotaSteps(q: Q, runnerId: string, agent: string) {
 }
 
 export function* ensureRunnerAgentPolicySteps(q: Q, input: { runnerId: string; agent: string }) {
+  requireAgentId(q, input.agent);
   yield* q.exec(
     q.orm
       .insert(q.t.runnerAgentPolicy)
@@ -1536,6 +1539,7 @@ export type RunnerExecutionStart = {
 };
 
 export function* insertRunnerExecutionUsageSteps(q: Q, input: RunnerExecutionStart) {
+  if (input.agent !== null) requireAgentId(q, input.agent, "active");
   yield* q.exec(q.orm.insert(q.t.runnerExecutionUsage).values(input));
 }
 
