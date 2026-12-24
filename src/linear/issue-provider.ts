@@ -1,4 +1,5 @@
 import { LINEAR_PROVIDER } from "../core";
+import { journalCaught } from "../journal";
 import type {
   IssueDependency,
   IssueProvider,
@@ -10,9 +11,9 @@ import type {
   SessionMirrorInboundEvent,
 } from "../plugins";
 import type { TrackerAdapter } from "./adapter";
-import { parseLinearIssueClosed } from "./administration";
-import type { IntakePollSource } from "./catchup";
-import { sessionCreatedKey } from "./events";
+import { parseLinearAdministration, parseLinearIssueClosed } from "./administration";
+import type { IntakePollSource, PolledSession } from "./catchup";
+import { sessionCreatedKey, type AcceptedLinearEvent } from "./events";
 import { LinearEntityNotFoundError } from "./graphql";
 import { isRecord, readString } from "./read";
 import type { LinearSessionMirror } from "./session-mirror";
@@ -41,7 +42,7 @@ export type LinearIssueProviderOptions = {
 /**
  * Linear behind the issue provider interface: the agent session created by a delegation is the
  * start request, issue updates are changes, and a move to a completed or canceled state closes it.
- * Conversations (prompts, comments, elicitations) and plan sub-issues stay in the Linear module.
+ * Conversations go through the mirror, and plan sub-issues stay in the Linear module.
  */
 export function createLinearIssueProvider(options: LinearIssueProviderOptions): IssueProvider {
   const instance = options.instance ?? LINEAR_PROVIDER;
@@ -64,6 +65,37 @@ export function createLinearIssueProvider(options: LinearIssueProviderOptions): 
       actor: input.actorId ? { id: input.actorId } : null,
       occurredAtMs: input.occurredAtMs,
     };
+  }
+
+  /** One start request for each agent session Linear still has open. */
+  function openStarts(sessions: readonly PolledSession[]): IssueProviderEvent[] {
+    return sessions
+      .filter((session) => !session.endedAtMs && !session.stoppedAtMs && !session.stale)
+      .map((session) =>
+        startEvent({
+          sessionId: session.id,
+          issueId: session.issueId,
+          key: null,
+          actorId: session.creatorId ?? null,
+          occurredAtMs: session.createdAtMs,
+        }),
+      );
+  }
+
+  /** The delegation an assignment notification stands for, in case its own delivery was missed. */
+  async function assignedStarts(accepted: AcceptedLinearEvent): Promise<IssueProviderEvent[]> {
+    const notice = parseLinearAdministration(accepted);
+    if (notice?.kind !== "notification" || notice.action !== "issueAssignedToYou") return [];
+    try {
+      const sessions =
+        (await options.pollSource?.issueSessions?.(notice.issueId, notice.appUserId)) ?? [];
+      await options.mirror?.fromPoll({ sessions, activities: [] });
+      return openStarts(sessions);
+    } catch (error) {
+      // The next catch-up poll finds the same session.
+      journalCaught(error, "linearIssueProvider.assignedStarts", null);
+      return [];
+    }
   }
 
   return {
@@ -141,10 +173,13 @@ export function createLinearIssueProvider(options: LinearIssueProviderOptions): 
             actor: actor ? { id: actor } : null,
             occurredAtMs: timeOf(readString(data, "updatedAt")) ?? request.receivedAtMs,
           });
-      }
-      // Prompts and stops in a mirrored session go to its Paws session; comments and other
-      // deliveries are verified, but not intake.
-      if (type === "AgentSessionEvent" && accepted.action === "prompted" && options.mirror)
+      } else if (type === "AppUserNotification") events.push(...(await assignedStarts(accepted)));
+      // Prompts and stops in a mirrored session, and comments on its issue, go to its Paws
+      // session. Other deliveries are verified, but not intake.
+      if (
+        options.mirror &&
+        (type === "Comment" || (type === "AgentSessionEvent" && accepted.action === "prompted"))
+      )
         sessionEvents.push(...(await options.mirror.fromWebhook(accepted)));
       return {
         verified: true,
@@ -162,19 +197,8 @@ export function createLinearIssueProvider(options: LinearIssueProviderOptions): 
       if (!sighting.queried) return { events: [], cursor };
       const events: IssueProviderEvent[] = [];
       let latest = sinceMs;
-      for (const session of sighting.sessions) {
-        latest = Math.max(latest, session.updatedAtMs);
-        if (session.endedAtMs || session.stoppedAtMs || session.stale) continue;
-        events.push(
-          startEvent({
-            sessionId: session.id,
-            issueId: session.issueId,
-            key: null,
-            actorId: session.creatorId ?? null,
-            occurredAtMs: session.createdAtMs,
-          }),
-        );
-      }
+      for (const session of sighting.sessions) latest = Math.max(latest, session.updatedAtMs);
+      events.push(...openStarts(sighting.sessions));
       for (const issue of sighting.issues) {
         latest = Math.max(latest, issue.updatedAtMs);
         if (issue.closed)
@@ -200,7 +224,8 @@ export function createLinearIssueProvider(options: LinearIssueProviderOptions): 
           });
       }
       if (options.mirror)
-        for (const activity of sighting.activities) latest = Math.max(latest, activity.updatedAtMs);
+        for (const said of [...sighting.activities, ...sighting.comments])
+          latest = Math.max(latest, said.updatedAtMs);
       const sessionEvents = options.mirror ? await options.mirror.fromPoll(sighting) : null;
       // While Linear still has another page, the time cursor stays where it was.
       return {

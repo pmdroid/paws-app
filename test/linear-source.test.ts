@@ -5,6 +5,8 @@ import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { sealSecret } from "../src/credentials";
 import {
+  beginImplementRun,
+  recordSessionActivitySteps,
   setLinearPathDefaultSteps,
   setLinearPluginPathSteps,
   writeSecretSteps,
@@ -115,6 +117,8 @@ type FakeLinear = {
   tokenRequests: URLSearchParams[];
   queries: { query: string; variables: Record<string, unknown>; token: string }[];
   revoked: string[];
+  /** What a read of one issue's agent sessions returns. */
+  issueSessions: Record<string, unknown>[];
   /** Access tokens Linear refuses with a 401. */
   refused: Set<string>;
   /** What the token endpoint answers a refresh with. */
@@ -126,6 +130,7 @@ function fakeLinear(): FakeLinear {
   const linear: FakeLinear = {
     tokenRequests: [],
     queries: [],
+    issueSessions: [],
     revoked: [],
     refused: new Set(),
     refreshStatus: 200,
@@ -185,6 +190,10 @@ function fakeLinear(): FakeLinear {
             },
           },
         });
+      if (query.includes("IssueAgentSessions"))
+        return Response.json({
+          data: { issue: { agentSessions: { nodes: linear.issueSessions } } },
+        });
       const none = { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } };
       if (/\bissue\(id/.test(query))
         return Response.json({
@@ -200,6 +209,17 @@ function fakeLinear(): FakeLinear {
             },
           },
         });
+      if (query.includes("AgentActivityByCallerId"))
+        return Response.json({ data: { agentActivities: none } });
+      if (query.startsWith("mutation Agent")) {
+        const activity = variables["input"] as { id?: string };
+        return Response.json({
+          data: {
+            agentActivityCreate: { success: true, agentActivity: { id: activity.id } },
+            agentSessionUpdate: { success: true, agentSession: { id: variables["id"] } },
+          },
+        });
+      }
       return Response.json({ data: {} });
     }) as typeof fetch,
   };
@@ -808,10 +828,22 @@ describe("Linear source in the source host", () => {
         }),
       ).toMatchObject({ ok: true });
     };
+    const post = async ({ headers, body }: IssueWebhookRequest) => {
+      const response = await wiring.linearPath!.route(
+        new Request("https://paws.example/webhooks/linear", {
+          method: "POST",
+          headers,
+          body: Buffer.from(body),
+        }),
+        async () => new Response("old path", { status: 401 }),
+      );
+      await wiring.intake.drain();
+      return response.status;
+    };
     /** Ada delegates the issue in Linear. Returns how Paws answers the delivery. */
     const deliver = async (number: number, secret = WEBHOOK_SECRET) => {
       const at = new Date().toISOString();
-      const { headers, body } = delivery(
+      const request = delivery(
         {
           type: "AgentSessionEvent",
           action: "created",
@@ -828,16 +860,7 @@ describe("Linear source in the source host", () => {
         `delivery-${number}`,
         secret,
       );
-      const response = await wiring.linearPath!.route(
-        new Request("https://paws.example/webhooks/linear", {
-          method: "POST",
-          headers,
-          body: Buffer.from(body),
-        }),
-        async () => new Response("old path", { status: 401 }),
-      );
-      await wiring.intake.drain();
-      return response.status;
+      return post(request);
     };
     /** The same, and returns the work Paws has then. */
     const delegate = async (number: number) => {
@@ -850,7 +873,7 @@ describe("Linear source in the source host", () => {
         ),
       );
     };
-    return { ...wiring, connect, signInToLinear, deliver, delegate };
+    return { ...wiring, connect, signInToLinear, post, deliver, delegate };
   }
 
   test("a new workspace signs in to Linear and starts work from a delegated issue", async () => {
@@ -858,6 +881,98 @@ describe("Linear source in the source host", () => {
     const { host, intake, signInToLinear, delegate } = await wireLinear(store.db, fakeLinear());
     try {
       await signInToLinear();
+      expect(await delegate(1)).toEqual([{ key: "ENG-1", owner: "ada" }]);
+    } finally {
+      await host.stop();
+      await intake.stop();
+      await store.close();
+    }
+  });
+
+  test("a connected Linear acknowledges a delegation and shows the Paws session", async () => {
+    const store = await tempStore();
+    const linear = fakeLinear();
+    const wired = await wireLinear(store.db, linear);
+    try {
+      await wired.signInToLinear();
+      await wired.delegate(1);
+      const [item] = await store.db.run((q) => q.all(q.orm.select().from(q.t.workItem)));
+      await beginImplementRun(store.db, item!.id, Date.now());
+      await store.db.transaction((q) =>
+        recordSessionActivitySteps(q, {
+          sessionId: item!.sessionId,
+          itemId: item!.id,
+          kind: "thought",
+          body: "Reading the issue.",
+          sourceKey: "post:reading",
+          now: Date.now(),
+        }),
+      );
+      await wired.sessionMirror.deliver();
+      const sent = JSON.stringify(linear.queries.map((entry) => entry.variables));
+      expect(sent).toContain("session-1");
+      expect(sent).toContain("Reading the issue.");
+      expect(sent).toContain(`https://paws.example.test/dashboard/issues/${item!.id}`);
+    } finally {
+      await wired.host.stop();
+      await wired.intake.stop();
+      await wired.sessionMirror.stop();
+      await store.close();
+    }
+  });
+
+  test("an assignment notification starts a delegated issue whose webhook was missed, once", async () => {
+    const store = await tempStore();
+    const linear = fakeLinear();
+    const { host, intake, signInToLinear, post, delegate } = await wireLinear(store.db, linear);
+    const at = new Date().toISOString();
+    const assigned = (notificationId: string, action = "issueAssignedToYou") =>
+      post(
+        delivery(
+          {
+            type: "AppUserNotification",
+            action,
+            organizationId: "org",
+            oauthClientId: "client-1",
+            appUserId: "app-user",
+            createdAt: at,
+            webhookTimestamp: Date.now(),
+            notification: {
+              id: notificationId,
+              type: action,
+              userId: "app-user",
+              issueId: "issue-1",
+              issue: { id: "issue-1", teamId: "team-1" },
+            },
+          },
+          `delivery-${notificationId}`,
+        ),
+      );
+    const session = (id: string, part: Record<string, unknown> = {}) => ({
+      id,
+      status: "pending",
+      createdAt: at,
+      updatedAt: at,
+      appUser: { id: "app-user" },
+      creator: { id: "linear-ada" },
+      issue: { id: "issue-1", team: { id: "team-1", key: "ENG" } },
+      ...part,
+    });
+    const items = () => store.db.run((q) => q.all(q.orm.select().from(q.t.workItem)));
+    try {
+      await signInToLinear();
+      linear.issueSessions = [
+        session("other-app", { appUser: { id: "another-app" } }),
+        session("ended", { endedAt: at }),
+      ];
+      expect(await assigned("n-1")).toBe(200);
+      linear.issueSessions = [session("session-1")];
+      expect(await assigned("n-2", "issueNewComment")).toBe(200);
+      expect(await items()).toEqual([]);
+      expect(await assigned("n-3")).toBe(200);
+      expect(await items()).toMatchObject([{ issueKey: "ENG-1", ownerUserId: "ada" }]);
+      // The same notification again, then the delegation's own late webhook.
+      expect(await assigned("n-3")).toBe(200);
       expect(await delegate(1)).toEqual([{ key: "ENG-1", owner: "ada" }]);
     } finally {
       await host.stop();

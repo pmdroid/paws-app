@@ -1,4 +1,16 @@
-import { and, eq, gte, inArray, like, max, ne, notInArray, sql } from "drizzle-orm";
+import {
+  and,
+  eq,
+  gte,
+  inArray,
+  isNotNull,
+  isNull,
+  like,
+  max,
+  ne,
+  notInArray,
+  sql,
+} from "drizzle-orm";
 import { type Db, type Q } from "./db";
 import { jsonField } from "./json-text";
 import { sessionHasFinalResponseSteps } from "./outbox";
@@ -54,7 +66,69 @@ export type OpenedSession = {
   /** Runs whose Connections reads the body may carry, copied to the completion response; absent on rows saved before it. */
   readRunIds?: string[];
   openedAt: number;
+  /** The session shows through a source plugin's mirror, not through the built-in Linear path. */
+  mirrored?: true;
 };
+
+const OPENED_KEY = "post:pull-request-opened:";
+const FINAL_KEY = /^(outbox|post):(pull-request-ready:|merged:|closed:|command:stop:)/;
+
+/** Whether a source plugin's session already got the response that finishes it. */
+export function* mirroredSessionFinishedSteps(q: Q, itemId: string) {
+  const { sessionActivity } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .select({ key: sessionActivity.sourceKey })
+      .from(sessionActivity)
+      .where(and(eq(sessionActivity.itemId, itemId), eq(sessionActivity.kind, "response"))),
+  );
+  return rows.some((row) => FINAL_KEY.test(row.key));
+}
+
+/** Whether a response recorded now comes before the one that finishes the item's session. */
+export function* interimResponseSteps(q: Q, itemId: string, sourceKey: string) {
+  if (FINAL_KEY.test(sourceKey)) return false;
+  const { sessionActivity } = q.t;
+  const opened = yield* q.one(
+    q.orm
+      .select({ id: sessionActivity.id })
+      .from(sessionActivity)
+      .where(
+        and(eq(sessionActivity.itemId, itemId), like(sessionActivity.sourceKey, `${OPENED_KEY}%`)),
+      )
+      .limit(1),
+  );
+  return opened !== undefined && !(yield* mirroredSessionFinishedSteps(q, itemId));
+}
+
+/** Source plugin work whose pull request is open and whose session waits for its finish. */
+export function* openedMirroredSessionsSteps(q: Q) {
+  const { sessionActivity, workItem } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .select({
+        itemId: workItem.id,
+        sessionId: sessionActivity.sessionId,
+        body: sessionActivity.body,
+        openedAt: sessionActivity.createdAt,
+      })
+      .from(sessionActivity)
+      .innerJoin(workItem, eq(workItem.id, sessionActivity.itemId))
+      .where(
+        and(
+          like(sessionActivity.sourceKey, `${OPENED_KEY}%`),
+          isNull(workItem.sessionKey),
+          isNotNull(workItem.issueProvider),
+          notInArray(workItem.state, ["merged", "cancelled", "completed"]),
+        ),
+      ),
+  );
+  const waiting: OpenedSession[] = [];
+  for (const row of rows)
+    if (!(yield* mirroredSessionFinishedSteps(q, row.itemId)))
+      waiting.push({ ...row, generation: 0, mirrored: true });
+  return waiting;
+}
 
 export function* openedSessionsSteps(q: Q) {
   const { outbox, workItem } = q.t;

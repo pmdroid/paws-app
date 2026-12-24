@@ -59,6 +59,7 @@ export {
   type SessionMirror,
   type SessionMirrorEvent,
   type SessionMirrorEventKind,
+  type SessionMirrorLevel,
   type SessionMirrorInboundEvent,
   type SessionMirrorPlanStep,
 } from "./api";
@@ -237,3 +238,6 @@ export function builtinAgentProviders(
     createOpencodeProvider(undefined, now, request),
   ];
 }
+export { boatCatalogue } from "./builtins/boat/catalogue";
+export { exeDevCatalogue, exeDevLimits } from "./builtins/exe-dev/catalogue";
+export { hetznerCatalogue } from "./builtins/hetzner/catalogue";

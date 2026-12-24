@@ -14,7 +14,7 @@ import {
   type Db,
 } from "../src/db";
 import { ISSUE_SOURCES_PATH } from "../src/issue-sources";
-import { closeClosedIssueTasks } from "../src/loop";
+import { activityDetail, closeClosedIssueTasks } from "../src/loop";
 import { createFakeIssueSource, type IssueSource } from "../src/plugins";
 import { itemReadiness } from "../src/intake";
 import { saveAndStartWork } from "../src/work-start";
@@ -80,6 +80,7 @@ async function wire(issueSources?: readonly IssueSource[]) {
     issueSources,
     now: () => Date.now() + skew,
     linearWebhooks: false,
+    activityDetail,
     linearClient: async () => ({ clientId: null, clientSecret: null }),
   });
   return wiring;

@@ -72,6 +72,14 @@ const INTAKE_QUERY = `query IntakePoll($team: TeamFilter!, $since: DateTimeOrDur
   }
 }`;
 
+const ISSUE_SESSIONS_QUERY = `query IssueAgentSessions($id: String!) {
+  issue(id: $id) {
+    agentSessions(first: 10, orderBy: updatedAt) {
+      nodes { id status createdAt updatedAt endedAt dismissedAt archivedAt appUser { id } creator { id } issue { id team { id key } } }
+    }
+  }
+}`;
+
 const QUESTION_THREAD_QUERY = `query QuestionThread($id: String!, $since: DateTimeOrDuration!, $after: String) {
   agentSession(id: $id) {
     id
@@ -161,6 +169,8 @@ export type IntakeSighting = {
 
 export type IntakePollSource = {
   poll(sinceMs: number): Promise<IntakeSighting>;
+  /** The app's agent sessions on one issue, newest first. */
+  issueSessions?(issueId: string, appUserId: string): Promise<readonly PolledSession[]>;
   questionReplies?(sessionId: string, sinceMs: number): Promise<readonly PolledActivity[]>;
 };
 
@@ -293,6 +303,15 @@ export function createIntakePollSource(
         caughtUp,
         queried: true,
       };
+    },
+    async issueSessions(issueId, appUserId) {
+      const data = await client.query(
+        ISSUE_SESSIONS_QUERY,
+        { id: issueId },
+        { signal: AbortSignal.timeout(10_000) },
+      );
+      const issue = isRecord(data) && isRecord(data["issue"]) ? data["issue"] : {};
+      return readSessions(issue, appUserId, options.teamId === "" ? null : options.teamId);
     },
     async questionReplies(sessionId, sinceMs) {
       const nodes: Record<string, unknown>[] = [];
