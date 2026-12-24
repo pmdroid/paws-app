@@ -376,7 +376,7 @@ async function setup() {
       },
     });
   }
-  async function handOver(command: RunCommand) {
+  async function saveTurn(command: RunCommand) {
     writeFileSync(join(checkout, "result.txt"), `half done in ${command.runId}`);
     git(["-C", checkout, "commit", "-q", "-am", "Save work in progress"]);
     const wip = git(["-C", checkout, "rev-parse", "HEAD"]);
@@ -403,6 +403,10 @@ async function setup() {
       commitSha: wip,
       turn: command.generation,
     });
+    return wip;
+  }
+  async function handOver(command: RunCommand) {
+    const wip = await saveTurn(command);
     await events(command, runners.a, [{ type: "handover", handedOver: true }]);
     await submit(command, runners.a, { handedOver: true, candidateSha: wip });
     return wip;
@@ -592,6 +596,7 @@ async function setup() {
     workspaceId: workspace.id,
     item,
     handOver,
+    saveTurn,
     next,
     events,
     submit,
@@ -601,16 +606,12 @@ async function setup() {
       const stopping = [...turns];
       turns.clear();
       for (const { stop } of stopping) stop.abort();
-      const routes = [...moveRoutes];
-      moveRoutes.clear();
-      for (const { stop } of routes) stop.abort();
       const stopped = { done: false };
-      const settling = Promise.allSettled([
-        ...stopping.map(({ running }) => running),
-        ...routes.map(({ settled }) => settled()),
-      ]).finally(() => {
-        stopped.done = true;
-      });
+      const settling = Promise.allSettled([...stopping.map(({ running }) => running)]).finally(
+        () => {
+          stopped.done = true;
+        },
+      );
       try {
         while (!stopped.done)
           for (const runnerId of Object.values(runners)) {
@@ -668,7 +669,6 @@ async function setup() {
 }
 
 let context: Setup;
-const moveRoutes = new Set<{ stop: AbortController; settled(): Promise<void> }>();
 beforeAll(async () => {
   context = await setup();
 });
@@ -757,7 +757,7 @@ test("a reviewer after a moved session never carries the implementer's native se
   expect(review).not.toHaveProperty("resumeSessionId");
 });
 
-test("with no eligible runner the session waits, says why once, and moves when one fits", async () => {
+test("with no eligible runner the session waits quietly and moves when one fits", async () => {
   const { db, runners } = context;
   const { onA, wip, notices, running } = await context.handOverTurn(() =>
     setAgentReady(db, runners.b, 0),
@@ -1194,6 +1194,29 @@ async function finish(onA: RunCommand, running: Promise<unknown>) {
   await context.submit(onA, context.runners.a, { candidateSha: base });
   expect(await running).toMatchObject({ stopReason: "end_turn", candidateSha: base });
 }
+
+test("the first command on a replacement issue VM restores the previous VM's saved session", async () => {
+  const { db, runners, now } = context;
+  const { record, running, onA } = await runningOnA();
+  const commit = await context.saveTurn(onA);
+  await context.submit(onA, runners.a, { candidateSha: commit });
+  expect(await running).toMatchObject({ stopReason: "end_turn" });
+  await setRunner(db, runners.a, { status: "revoked", revokedAt: now });
+  try {
+    const turn = context.turn(record, []);
+    const onB = (await context.next(runners.b)) as RunCommand;
+    expect(onB).toMatchObject({
+      type: "run",
+      runId: record.runId,
+      restoreSession: { generation: onA.generation, sessionId: "claude-session" },
+      resumeSessionId: "claude-session",
+    });
+    await context.submit(onB, runners.b, { candidateSha: commit });
+    expect(await turn.running).toMatchObject({ stopReason: "end_turn" });
+  } finally {
+    await setRunner(db, runners.a, { revokedAt: null, status: "active" });
+  }
+});
 
 test("the work turn after start_work waits for a slot on the session's runner, then resumes the same session", async () => {
   const { db, runners } = context;

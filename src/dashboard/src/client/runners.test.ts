@@ -649,7 +649,7 @@ describe("what a runner is running now", () => {
       expect(before).not.toContain("Move to another runner");
       const drained = runnerDetailMarkup(draining([]), view);
       expect(slotsOf(drained)).toContain(
-        '<div class="runner-drain-state" role="status"><span class="runner-state ok">Drained</span><p>Nothing runs here any more. It is safe to remove this runner.</p></div>',
+        '<div class="runner-drain-state" role="status"><span class="runner-state ok">Drained</span><p>No work is running here.</p></div>',
       );
       expect(drained).toContain("<span>Drained</span>");
       expect(drained).not.toContain("Draining");

@@ -1211,7 +1211,7 @@ export function runnerDrainMarkup(
 ): string {
   if (runner.status !== "draining") return "";
   if (runnerDrained(runner))
-    return '<div class="runner-drain"><div class="runner-drain-state" role="status"><span class="runner-state ok">Drained</span><p>Nothing runs here any more. It is safe to remove this runner.</p></div></div>';
+    return '<div class="runner-drain"><div class="runner-drain-state" role="status"><span class="runner-state ok">Drained</span><p>No work is running here.</p></div></div>';
   return '<div class="runner-drain"><div class="runner-drain-state" role="status"><p>No new work starts here. Wait for the work below to finish, or open an issue and select Stop.</p></div></div>';
 }
 
@@ -1914,7 +1914,7 @@ export function createRunners() {
         return;
       }
       const listedIssueVms =
-        target === null
+        target === null || list.runners.some((r) => r.id === target && r.status === "draining")
           ? api<{ vms: IssueVmRow[] }>("/api/runners/issue-vms").catch((caught) => {
               journalCaught(caught, "runners.load.issueVms", null);
               return null;
