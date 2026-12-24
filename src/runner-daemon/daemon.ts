@@ -8,6 +8,7 @@ import type { Changes } from "bun:sqlite";
 import { and, desc, eq, inArray, lt, notInArray, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import { readPackageStatus, writePackageRequests } from "./packages";
+import { providerCredentials } from "./provider-credentials";
 import { createCommandStore } from "./commands-ddl";
 import { attachCredentialStore } from "./credential-store";
 import {
@@ -552,7 +553,23 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
     }
   }
   const installedAccess = new Map<string, { version: number; expiresAt: number }>();
+  const providers = providerCredentials(
+    options.agentCredentials,
+    () => localKey(options.root),
+    now,
+    (input) =>
+      authenticated(
+        "/v1/agent-credentials/refresh",
+        "POST",
+        input,
+        undefined,
+        RUNNER_CREDENTIAL_REFRESH_PROVIDER_MS + 5000,
+      ),
+  );
   async function prepareCredentials(commandId: string) {
+    const stored = storedCommand(commandId);
+    const command = stored && RunnerCommandSchema.parse(JSON.parse(stored.payload));
+    if (command?.type === "run" && command.provider) return providers.prepare(command);
     const row = heldCredential(commandId);
     const refresh = options.refreshAgentCredential;
     const credentials = options.agentCredentials;
@@ -629,6 +646,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
     throw new Error("Timed out waiting for the agent sign-in refresh.");
   }
   function returnCredentials(commandId: string, executionId: string, written: Buffer | null) {
+    providers.release(commandId);
     const row = heldCredential(commandId);
     if (!row) return;
     const account = { accountId: row.accountId, bindingId: row.bindingId };
@@ -886,12 +904,20 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
           if (!(error instanceof CredentialUnavailable)) throw error;
           return { ok: false, reason: "account_unavailable" };
         });
+      if (
+        result.ok &&
+        result.command.type === "run" &&
+        result.command.provider &&
+        envelope.credential
+      )
+        providers.receive(result.command.id, envelope.credential);
       if (!result.ok) rejected.push(result.reason);
       if (!result.ok && result.repository) deniedRepositories.add(result.repository);
     }
     return { commands: pendingCommands(), rejected, deniedRepositories: [...deniedRepositories] };
   }
   function forgetCredentials() {
+    providers.forget();
     installedAccess.clear();
     for (const row of q.select().from(agentCredential).all()) {
       options.agentCredentials?.remove(
@@ -1673,6 +1699,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
     close() {
       if (closed) return;
       closed = true;
+      providers.cancel();
       db.close();
     },
   };

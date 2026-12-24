@@ -12,7 +12,7 @@ export type ProviderPilot = {
   home: string;
   // Security: Supplied only after the release supporting credential delivery is required.
   credentials?: {
-    refresh(accountId: string): Promise<boolean>;
+    refresh(accountId: string, signal: AbortSignal): Promise<boolean>;
   };
   forWorkspace(
     workspaceId: string,

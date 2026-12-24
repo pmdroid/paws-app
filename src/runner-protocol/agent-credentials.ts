@@ -181,6 +181,13 @@ export type RunnerAgentCredentialFiles = z.infer<typeof RunnerAgentCredentialFil
 export type RunnerAgentCredential = z.infer<typeof RunnerAgentCredentialSchema>;
 
 export type RunnerAgentCredentialStore = {
+  writeProvider?(
+    account: RunnerAccount,
+    policy: ProviderAccessPolicy,
+    files: unknown,
+    now: number,
+  ): void;
+  removeProvider?(account: RunnerAccount, provider: ProviderCapability): void;
   write(
     account: RunnerAccount,
     agent: RunnerCodingAgent,

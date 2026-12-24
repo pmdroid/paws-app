@@ -163,7 +163,7 @@ export function verifyRunnerCommand(
     if (
       command.type !== "run" ||
       !command.provider ||
-      opened.credential ||
+      (opened.credential && !opened.credential.sealed) ||
       !context.providerBindings?.some(
         (binding) =>
           binding.agent === agent &&

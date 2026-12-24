@@ -32,6 +32,7 @@ import {
   openForRunner,
   providerAccess,
   providerAccessFiles,
+  signRunnerCommand,
   verifyRunnerCommand,
   type RunnerCommand,
 } from "../src/runner-protocol";
@@ -337,7 +338,8 @@ test("provider commands require a dedicated current binding, frozen profile and 
           ...(supported
             ? {
                 credentials: {
-                  async refresh(id: string) {
+                  async refresh(id: string, signal: AbortSignal) {
+                    expect(signal.aborted).toBe(false);
                     expect(id).toBe(account.id);
                     refreshes++;
                     if (failRefresh) throw Error("never-send");
@@ -439,6 +441,28 @@ test("provider commands require a dedicated current binding, frozen profile and 
     allowed = true;
     await credential(4, now - 1);
     failRefresh = true;
+    const builtin = signRunnerCommand({
+      keyId: "fixture",
+      privateKey: keys.privateKey,
+      command: {
+        id: "other",
+        runnerId: "box",
+        workspaceId: "ws",
+        issuedAt: now,
+        expiresAt: now + 60_000,
+        type: "login_check",
+        agent: "claude",
+      },
+    });
+    expect(await restart().attachCredentials("box", [delivery!, builtin])).toEqual([
+      envelope,
+      builtin,
+    ]);
+    expect(refreshes).toBe(1);
+    expect(await restart(false).attachCredentials("box", [envelope, builtin])).toEqual([
+      envelope,
+      builtin,
+    ]);
     await expect(restart().refreshCredential("box", request)).rejects.toThrow(
       "Plugin agent refresh failed. Sign in again.",
     );

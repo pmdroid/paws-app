@@ -230,6 +230,7 @@ const SessionMetadataSchema = AgentSessionFinishSchema.omit({
   agentVersion: true,
 }).extend({ agent: RestorableAgentSchema });
 const SESSION_UPLOAD_TRIES = 5;
+const PLUGIN_SIGN_IN = "Plugin agent sign-in unavailable. Sign in again.";
 const LEASE_PASSED = "lease deadline passed";
 const fencedRefusal = (error: unknown): error is RunnerRequestError =>
   error instanceof RunnerRequestError &&
@@ -908,7 +909,8 @@ export async function openRunnerRuntime(options: {
       command.type !== "checks"
     )
       return;
-    const tail = (broker.log?.(execution.id) ?? "")
+    const authRequired = command.type === "run" && !!command.provider && reason === PLUGIN_SIGN_IN;
+    const tail = (authRequired ? "" : (broker.log?.(execution.id) ?? ""))
       .replace(/gh[opsu]_[A-Za-z0-9]{10,}/g, "[redacted]")
       .replace(/:\/\/[^\s/@]+@/g, "://[redacted]@");
     returnCredentials(execution);
@@ -936,7 +938,7 @@ export async function openRunnerRuntime(options: {
         stopReason: "error",
         timedOut: false,
         cancelled: false,
-        authRequired: false,
+        authRequired,
         agentExited: true,
         errorMessage:
           `The runner stopped this run: ${stopped}.${tail ? `\n\nLast worker output:\n${tail}` : ""}`.slice(
@@ -954,6 +956,10 @@ export async function openRunnerRuntime(options: {
   }
   function returnCredentials(execution: Execution) {
     const { id } = execution.command;
+    if (execution.command.type === "run" && execution.command.provider) {
+      options.daemon.returnCredentials?.(id, execution.id, null);
+      return;
+    }
     if (!options.daemon.returnCredentials || !options.daemon.carriesCredential?.(id)) return;
     options.daemon.returnCredentials(
       id,
@@ -1544,6 +1550,16 @@ export async function openRunnerRuntime(options: {
               ),
             );
           else if (!entry.abort.signal.aborted) {
+            const { command, phase } = entry.execution;
+            if (phase === "running" && command.type === "run" && command.provider) {
+              void options.daemon
+                .prepareCredentials?.(command.id)
+                .catch(async () => {
+                  if (!entry.abort.signal.aborted && entry.execution.phase === "running")
+                    await interrupt(entry, PLUGIN_SIGN_IN, true);
+                })
+                .catch(journalRejection("runner-runtime.pulse.provider", report, command.itemId));
+            }
             accountWork(entry);
             entry.idleMs = 0;
             entry.agreedAt = started;
@@ -1647,6 +1663,13 @@ export async function openRunnerRuntime(options: {
       if (entry.execution.command.expiresAt <= now())
         throw new Error("Runner command expired before dispatch");
       const command = entry.execution.command;
+      if (command.type === "run" && command.provider) {
+        if (!options.daemon.prepareCredentials) throw new Error(PLUGIN_SIGN_IN);
+        await options.daemon.prepareCredentials(command.id).catch(() => {
+          throw new Error(PLUGIN_SIGN_IN);
+        });
+        check(entry);
+      }
       let repositorySnapshot: string | undefined;
       if (command.type === "task") {
         if (command.repository) {
