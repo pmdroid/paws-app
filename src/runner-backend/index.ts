@@ -107,6 +107,7 @@ import {
   snapshotAgentInputs,
   snapshotImplementationSkills,
   runDir,
+  turnNeeds,
   type AcpEvent,
   type AcpEventOrigin,
   type RunAgentOptions,
@@ -951,7 +952,7 @@ export function createRemoteAgentRunner(options: {
         itemPhaseOperation(store, {
           itemId,
           operationId: ulid(),
-          source: `start:${input.checksCommand ? "checks" : input.role}:${runId}`,
+          source: `start:${input.checksCommand ? "checks" : (input.stage?.name ?? input.role)}:${runId}`,
           code: "placement",
           runId,
           now,
@@ -973,11 +974,12 @@ export function createRemoteAgentRunner(options: {
         const mode = await store.run((q) => getTaskModeSteps(q, itemId));
         const responseTask = isResponseTaskMode(mode);
         const closeoutWork =
-          !responseTask && (isChecks || input.role === "reviewer" || input.checkpoint === false);
+          !responseTask &&
+          (isChecks || turnNeeds(input).workspace === "read-only" || input.checkpoint === false);
         const sessionMoveRunId =
           !closeoutWork &&
           !input.prepareOnly &&
-          input.role === "implementer" &&
+          turnNeeds(input).resume &&
           runId !== null &&
           runId !== undefined &&
           input.runId === runId
@@ -1005,19 +1007,30 @@ export function createRemoteAgentRunner(options: {
         };
         if (
           responseTask &&
-          (input.role !== "implementer" ||
+          (turnNeeds(input).workspace === "read-only" ||
             (!input.prepareOnly && Boolean(input.readOnly) !== isReadOnlyTaskMode(mode)))
         )
           throw new Error("Remote response task role or access changed");
         if (responseTask && !options.transcripts)
           throw new Error("Remote response task transcript is unavailable");
-        if (!responseTask && !input.prepareOnly && input.readOnly && input.role !== "reviewer")
+        if (
+          !responseTask &&
+          !input.prepareOnly &&
+          input.readOnly &&
+          turnNeeds(input).workspace === "branch"
+        )
           throw new Error("Read-only remote work requires the reviewer role");
-        if (isChecks && (responseTask || input.prepareOnly || input.role !== "implementer"))
+        if (
+          isChecks &&
+          (responseTask || input.prepareOnly || turnNeeds(input).workspace === "read-only")
+        )
           throw new Error("A checks command runs only as implementer work");
         if (
           input.reviewCommand &&
-          (responseTask || input.prepareOnly || input.role !== "reviewer" || !input.readOnly)
+          (responseTask ||
+            input.prepareOnly ||
+            turnNeeds(input).workspace === "branch" ||
+            !input.readOnly)
         )
           throw new Error("A review command runs only as read-only reviewer work");
         if (
@@ -1040,7 +1053,7 @@ export function createRemoteAgentRunner(options: {
           !isChecks &&
           !responseTask &&
           !input.prepareOnly &&
-          input.role === "implementer" &&
+          turnNeeds(input).resume &&
           input.checkpoint !== false;
         const holder = continuesSession
           ? await store.run((q) => sessionHolderSteps(q, itemId))
@@ -1093,7 +1106,7 @@ export function createRemoteAgentRunner(options: {
                 ? "checks"
                 : responseTask
                   ? "task"
-                  : input.role === "reviewer"
+                  : turnNeeds(input).workspace === "read-only"
                     ? "review"
                     : "run",
               closeoutWork && !isChecks ? input.prompt : undefined,
@@ -1706,11 +1719,11 @@ export function createRemoteAgentRunner(options: {
                * GitHub.
                */
               let restoreCheckpoint =
-                !taskScope && input.role === "implementer" && input.networkGit
+                !taskScope && turnNeeds(input).workspace === "branch" && input.networkGit
                   ? await importCheckpoint(input.networkGit)
                   : undefined;
               const lostNote =
-                !taskScope && input.role === "implementer" && input.networkGit
+                !taskScope && turnNeeds(input).workspace === "branch" && input.networkGit
                   ? await remoteStart(scoped, input.networkGit)
                   : undefined;
               if (!taskScope && scoped.repository && scoped.item.branchName) {
@@ -1732,7 +1745,7 @@ export function createRemoteAgentRunner(options: {
                 !isChecks &&
                 !taskScope &&
                 profile &&
-                input.role === "implementer" &&
+                turnNeeds(input).resume &&
                 input.checkpoint !== false &&
                 previousRunnerId &&
                 (temporarySession || previousRunnerId !== selected.id)
@@ -1769,7 +1782,7 @@ export function createRemoteAgentRunner(options: {
                   ? snapshotCommit(input.worktreePath, taskScope.repository)
                   : undefined
                 : head;
-              if (!taskScope && !scoped.item.checkpoint && input.role === "implementer")
+              if (!taskScope && !scoped.item.checkpoint && turnNeeds(input).workspace === "branch")
                 await owned((q) =>
                   saveCheckpointSteps(q, itemId, { phase: "running", baseSha, wipCommit: baseSha }),
                 );
@@ -1866,7 +1879,7 @@ export function createRemoteAgentRunner(options: {
                 !excluded.includes(selected.id) &&
                 (!previousRunnerId || previousRunnerId === selected.id) &&
                 !taskScope &&
-                input.role === "implementer" &&
+                turnNeeds(input).resume &&
                 input.checkpoint !== false
                   ? await earlierSession(
                       store,
@@ -1883,7 +1896,7 @@ export function createRemoteAgentRunner(options: {
               const githubRead =
                 !isChecks &&
                 !taskScope &&
-                input.role === "implementer" &&
+                turnNeeds(input).tools &&
                 input.readOnly !== true &&
                 input.githubRead !== undefined &&
                 options.agentRead !== undefined &&
@@ -1935,7 +1948,7 @@ export function createRemoteAgentRunner(options: {
                       ...prepared.inputFiles,
                     ]);
                     const skillBundle =
-                      !taskScope && input.role === "implementer"
+                      !taskScope && turnNeeds(input).tools
                         ? await snapshotImplementationSkills({
                             pawsRoot: input.pawsRoot,
                             worktree: storedCandidates
@@ -1986,7 +1999,7 @@ export function createRemoteAgentRunner(options: {
               const issuedAt = now();
               const deadline = issuedAt + (input.timeoutMs ?? DEFAULT_RUN_TIMEOUT_MS);
               const checkpointBot =
-                !isChecks && !taskScope && input.role === "implementer"
+                !isChecks && !taskScope && turnNeeds(input).checkpoint
                   ? await options.checkpointBot?.(
                       `${scoped.repository!.owner}/${scoped.repository!.repo}`,
                     )
@@ -2019,7 +2032,7 @@ export function createRemoteAgentRunner(options: {
                     })
                   : undefined;
               const hooks =
-                isChecks || taskScope || input.role === "reviewer" || !profile
+                isChecks || taskScope || !turnNeeds(input).tools || !profile
                   ? undefined
                   : await runHooks(profile.agent);
               signal.throwIfAborted();
@@ -2136,11 +2149,14 @@ export function createRemoteAgentRunner(options: {
                           : {}),
                       }
                     : {
-                        type: input.role === "reviewer" ? ("review" as const) : ("run" as const),
-                        ...(input.role === "reviewer" && input.reviewFallback
+                        type:
+                          turnNeeds(input).workspace === "read-only"
+                            ? ("review" as const)
+                            : ("run" as const),
+                        ...(turnNeeds(input).workspace === "read-only" && input.reviewFallback
                           ? { fallback: true as const }
                           : {}),
-                        ...(input.role === "reviewer" && input.reviewCommand
+                        ...(turnNeeds(input).workspace === "read-only" && input.reviewCommand
                           ? {
                               reviewCommand: reviewContext(input.reviewCommand),
                             }
@@ -2153,27 +2169,28 @@ export function createRemoteAgentRunner(options: {
                           checkoutExclusions,
                           ...(mainSha ? { mainSha } : {}),
                         },
-                        ...(input.role !== "reviewer" && input.checkpoint === false
+                        ...(turnNeeds(input).workspace === "branch" &&
+                        (input.checkpoint === false || !turnNeeds(input).checkpoint)
                           ? { checkpoint: false as const }
                           : {}),
-                        ...(input.role !== "reviewer" && input.fromCi?.length
+                        ...(turnNeeds(input).tools && input.fromCi?.length
                           ? { fromCi: [...input.fromCi] }
                           : {}),
-                        ...(input.role !== "reviewer" && input.carried?.length
+                        ...(turnNeeds(input).tools && input.carried?.length
                           ? { carried: [...input.carried] }
                           : {}),
-                        ...(input.role !== "reviewer" && input.closeoutRulesFirst
+                        ...(turnNeeds(input).tools && input.closeoutRulesFirst
                           ? { closeoutRulesFirst: true as const }
                           : {}),
-                        ...(input.role !== "reviewer" && input.closeoutStopLimits
+                        ...(turnNeeds(input).tools && input.closeoutStopLimits
                           ? { closeoutStopLimits: input.closeoutStopLimits }
                           : {}),
-                        ...(input.role === "implementer" &&
+                        ...(turnNeeds(input).tools &&
                         !input.readOnly &&
                         input.closeoutCheckResults === "notify"
                           ? { closeoutCheckResults: "notify" as const }
                           : {}),
-                        ...(input.role !== "reviewer" && input.closeoutFocus
+                        ...(turnNeeds(input).tools && input.closeoutFocus
                           ? {
                               closeoutFocus: {
                                 scope: input.closeoutFocus.scope,
@@ -2186,10 +2203,10 @@ export function createRemoteAgentRunner(options: {
                               },
                             }
                           : {}),
-                        ...(input.role !== "reviewer" && input.closeoutRoute
+                        ...(turnNeeds(input).tools && input.closeoutRoute
                           ? { closeoutRoute: routeFields(input.closeoutRoute) }
                           : {}),
-                        ...(input.role !== "reviewer" && input.pullRequestDraft
+                        ...(turnNeeds(input).tools && input.pullRequestDraft
                           ? {
                               pullRequestDraft: {
                                 title: input.pullRequestDraft.title,
@@ -2197,10 +2214,10 @@ export function createRemoteAgentRunner(options: {
                               },
                             }
                           : {}),
-                        ...(input.role !== "reviewer" && input.suggestedFindings?.length
+                        ...(turnNeeds(input).tools && input.suggestedFindings?.length
                           ? { suggestedFindings: input.suggestedFindings.slice(0, 50) }
                           : {}),
-                        ...(input.role !== "reviewer" && input.reviewFindings?.length
+                        ...(turnNeeds(input).tools && input.reviewFindings?.length
                           ? {
                               reviewFindings: input.reviewFindings.slice(0, 20).map((group) => ({
                                 reviewId: group.reviewId,
@@ -2209,26 +2226,26 @@ export function createRemoteAgentRunner(options: {
                             }
                           : {}),
                         ...(githubRead ? { githubRead: true as const } : {}),
-                        ...(input.role !== "reviewer" && input.ciRerun && input.readOnly !== true
+                        ...(turnNeeds(input).tools && input.ciRerun && input.readOnly !== true
                           ? { ciRerun: true as const }
                           : {}),
-                        ...(input.role !== "reviewer" && input.remember && input.readOnly !== true
+                        ...(turnNeeds(input).tools && input.remember && input.readOnly !== true
                           ? { remember: true as const }
                           : {}),
-                        ...(input.role !== "reviewer" && input.recall && input.readOnly !== true
+                        ...(turnNeeds(input).tools && input.recall && input.readOnly !== true
                           ? { recall: true as const }
                           : {}),
-                        ...(input.role !== "reviewer" && input.hostTools?.definitions.length
+                        ...(turnNeeds(input).tools && input.hostTools?.definitions.length
                           ? {
                               tools: [...input.hostTools.definitions] as HostToolDefinitions,
                             }
                           : {}),
-                        ...(input.role !== "reviewer" &&
+                        ...(turnNeeds(input).tools &&
                         input.addRepositories &&
                         input.readOnly !== true
                           ? { addRepositories: true }
                           : {}),
-                        ...(input.role !== "reviewer" && input.askTeam && input.readOnly !== true
+                        ...(turnNeeds(input).tools && input.askTeam && input.readOnly !== true
                           ? { questionEndsTurn: true as const }
                           : {}),
                         ...(resumeSessionId ? { resumeSessionId } : {}),
@@ -2272,7 +2289,7 @@ export function createRemoteAgentRunner(options: {
                   yield* work.assignSteps(
                     q,
                     assigned,
-                    input.role === "implementer",
+                    turnNeeds(input).workspace === "branch",
                     function* (tx) {
                       if (options.placement)
                         yield* options.placement.startedSteps(tx, {
@@ -2289,7 +2306,7 @@ export function createRemoteAgentRunner(options: {
                     },
                     deadline,
                   );
-                  if (onDispatch && input.role === "implementer" && !isChecks)
+                  if (onDispatch && turnNeeds(input).workspace === "branch" && !isChecks)
                     yield* onDispatch(
                       q,
                       selected.runId,
@@ -2331,7 +2348,7 @@ export function createRemoteAgentRunner(options: {
                   : undefined;
               const noticeFrom =
                 previousRunnerId ??
-                (input.role === "reviewer" &&
+                (turnNeeds(input).workspace === "read-only" &&
                 preferRunnerId &&
                 preferRunnerId !== selected.id &&
                 !(await store.run((q) =>
@@ -2376,7 +2393,7 @@ export function createRemoteAgentRunner(options: {
                         ? `Starting a new session on ${where}; this runner version can't resume the earlier session.\n`
                         : `Starting a new session on ${where}; ${await runnerName(session.runnerId)} is ${sessionBusy ? "busy" : "unavailable"}.\n`,
                 });
-              else if (input.role === "implementer")
+              else if (turnNeeds(input).workspace === "branch")
                 await emit({ type: "progress", text: `Starting on ${where}.\n` });
               return {
                 assigned,
@@ -2601,7 +2618,8 @@ export function createRemoteAgentRunner(options: {
               results.read(assigned.runId, assigned.generation, assigned.id),
             );
             if (read === FENCED) continue;
-            complete = read && input.role === "reviewer" ? withSignedOutAuth(read) : read;
+            complete =
+              read && turnNeeds(input).workspace === "read-only" ? withSignedOutAuth(read) : read;
             if (complete && !disposition)
               disposition = await owned(function* (q) {
                 return (
@@ -2628,10 +2646,10 @@ export function createRemoteAgentRunner(options: {
               complete &&
               !complete.cancelled &&
               disposition?.workspaceKeyFailed &&
-              input.role === "reviewer"
+              turnNeeds(input).workspace === "read-only"
             )
               throw await keyWait();
-            if (complete && disposition?.retryable && input.role === "reviewer")
+            if (complete && disposition?.retryable && turnNeeds(input).workspace === "read-only")
               throw new RetryableRunnerError(
                 selected.id,
                 disposition.usageLimit
@@ -2674,7 +2692,9 @@ export function createRemoteAgentRunner(options: {
                       update: {
                         ...event.update,
                         sessionUpdate:
-                          input.role === "reviewer" ? "agent_thought_chunk" : "agent_message_chunk",
+                          turnNeeds(input).workspace === "read-only"
+                            ? "agent_thought_chunk"
+                            : "agent_message_chunk",
                       },
                     },
                     origin,
