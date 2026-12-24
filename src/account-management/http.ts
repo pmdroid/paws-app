@@ -23,7 +23,6 @@ import {
 import { journalCaught } from "../journal";
 import {
   API_KEY_FILE,
-  GOOGLE_AI_PLAN_FILE,
   agentCredentialAuth,
   readAgentCredentialSteps,
   writeAgentCredentialSteps,
@@ -35,12 +34,7 @@ import {
   type RunnerCodingAgent,
 } from "../runner-protocol";
 import { agentSignIn, type AgentProvider } from "../plugins";
-import {
-  accountProvider,
-  runnerAgentSignInRefusal,
-  GOOGLE_AI_PLAN_NOTICE,
-  GoogleSignInError,
-} from "../agent-auth";
+import { accountProvider, runnerAgentSignInRefusal, BrowserSignInError } from "../agent-auth";
 import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
 
 const CENTRAL =
@@ -52,7 +46,7 @@ const Create = Rename.extend({ agent });
 const Order = z.strictObject({ agent, ids: z.array(z.string().min(1).max(128)).max(64) });
 const ExtraUsage = z.strictObject({ extraUsage: z.boolean() });
 const Enabled = z.strictObject({ enabled: z.boolean() });
-const GoogleEmail = z.object({ metadata: z.object({ email: z.string() }) });
+
 const PastedAddress = z.strictObject({ address: z.string().trim().min(1).max(4096) });
 const PastedToken = z.strictObject({ token: z.string().trim().min(1).max(512) });
 const PastedKey = z.strictObject({
@@ -83,9 +77,9 @@ export function createAccountManagement(
     now?: () => number;
     agentAuth?: {
       device(workspaceId: string, id: string, start: boolean): Promise<unknown>;
-      googleStart?(workspaceId: string, id: string): Promise<{ url: string } | null>;
-      googleFinish?(workspaceId: string, id: string, address: string): Promise<boolean>;
-      googleSignOut?(workspaceId: string, id: string, remove?: boolean): Promise<unknown>;
+      browserStart?(workspaceId: string, id: string): Promise<{ url: string } | null>;
+      browserFinish?(workspaceId: string, id: string, address: string): Promise<boolean>;
+      signOut?(workspaceId: string, id: string, remove?: boolean): Promise<unknown>;
     };
     provider?: (agent: string) => AgentProvider;
     checkClaudeToken?: (token: string) => Promise<boolean>;
@@ -93,6 +87,8 @@ export function createAccountManagement(
   } = {},
 ) {
   const now = options.now ?? Date.now;
+  const plan = agentSignIn(accountProvider("opencode"), "subscription", "google-ai-plan");
+  const googleNotice = plan.kind === "browser" ? plan.notice : undefined;
   const resolve =
     options.provider ?? ((id: string) => accountProvider(id, now, options.checkClaudeToken));
   return async function browser(
@@ -160,14 +156,18 @@ export function createAccountManagement(
               });
               continue;
             }
-            const google = files.find((entry) => entry.path === GOOGLE_AI_PLAN_FILE);
-            if (google) {
-              let email: string | undefined;
+            if (account.signInMethod) {
+              let email: string | null = null;
               try {
-                email = GoogleEmail.parse(JSON.parse(Buffer.from(google.data, "base64").toString()))
-                  .metadata.email;
+                const signIn = agentSignIn(
+                  resolve(account.agent),
+                  "subscription",
+                  account.signInMethod,
+                );
+                if (signIn.kind === "browser")
+                  email = signIn.accountName?.({ files, expiresAt: 0 }) ?? null;
               } catch {
-                email = undefined;
+                email = null;
               }
               result.push(email ? { ...account, email } : account);
               continue;
@@ -195,7 +195,7 @@ export function createAccountManagement(
         return json({
           canManage: true,
           admin: isWorkspaceAdmin(principal.role),
-          googleNotice: GOOGLE_AI_PLAN_NOTICE,
+          googleNotice,
           accounts: metadata,
         });
       }
@@ -207,22 +207,22 @@ export function createAccountManagement(
       }
       if (method === "GET") return json({ error: "Unsupported agent account request." }, 405);
       if (action === "google-sign-in" && (method === "POST" || method === "PUT")) {
-        const { googleStart, googleFinish } = options.agentAuth ?? {};
-        if (!googleStart || !googleFinish)
+        const { browserStart, browserFinish } = options.agentAuth ?? {};
+        if (!browserStart || !browserFinish)
           return json({ error: "Google sign-in is unavailable." }, 503);
         const refused = json(
           {
             error: "A workspace admin must accept Google's notice first.",
-            notice: GOOGLE_AI_PLAN_NOTICE,
+            notice: googleNotice,
           },
           409,
         );
         if (method === "POST") {
-          const started = await googleStart(workspaceId, accountId!);
+          const started = await browserStart(workspaceId, accountId!);
           return started ? json(started) : refused;
         }
         const { address } = PastedAddress.parse(await request.json());
-        return (await googleFinish(workspaceId, accountId!, address))
+        return (await browserFinish(workspaceId, accountId!, address))
           ? json({ ok: true })
           : refused;
       }
@@ -287,10 +287,10 @@ export function createAccountManagement(
         accountId &&
         method === "DELETE" &&
         (!action || action === "credential") &&
-        options.agentAuth?.googleSignOut
+        options.agentAuth?.signOut
       ) {
-        const failed = await options.agentAuth.googleSignOut(workspaceId, accountId, !action);
-        if (failed) journalCaught(failed, "account-management.googleRevoke", null);
+        const failed = await options.agentAuth.signOut(workspaceId, accountId, !action);
+        if (failed) journalCaught(failed, "account-management.revoke", null);
         return json(failed ? { ok: true, revoked: false } : { ok: true });
       }
       if (accountId && !action && method === "DELETE") {
@@ -415,7 +415,7 @@ export function createAccountManagement(
       }
       return json({ error: "Unsupported agent account request." }, 405);
     } catch (error) {
-      if (error instanceof GoogleSignInError) return json({ error: error.message }, 400);
+      if (error instanceof BrowserSignInError) return json({ error: error.message }, 400);
       if (error instanceof AgentAccountError)
         return json({ error: error.message }, STATUS[error.code] ?? 400);
       if (error instanceof z.ZodError || error instanceof SyntaxError)

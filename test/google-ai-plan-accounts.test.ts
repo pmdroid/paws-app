@@ -3,7 +3,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createAccountManagement } from "../src/account-management";
-import { createAgentAuth, createGoogleAiPlanProvider } from "../src/agent-auth";
+import { createAgentAuth } from "../src/agent-auth";
+import { createGoogleAiPlanProvider, createOpencodeProvider } from "../src/plugins";
 import { writeAgentCredentialSteps } from "../src/credentials";
 import { agentCredentialCiphertextSteps } from "../src/db";
 import type { WorkspacePrincipal } from "../src/workspace";
@@ -53,7 +54,12 @@ test("Google sign-in needs an admin's recorded acceptance and shows the Google e
       if (token === "fail") throw new Error("revoke unavailable");
     },
   };
-  const agentAuth = createAgentAuth({ store: db, secretsDir, google, now: () => NOW });
+  const agentAuth = createAgentAuth({
+    store: db,
+    secretsDir,
+    providers: [createOpencodeProvider(undefined, () => NOW, undefined, google)],
+    now: () => NOW,
+  });
   const api = createAccountManagement({ store: db, secretsDir, now: () => NOW, agentAuth });
   const send = (principal: WorkspacePrincipal, method: string, path: string, body?: unknown) =>
     api(

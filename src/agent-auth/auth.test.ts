@@ -23,12 +23,8 @@ import {
   readSecretFile,
   writeAgentCredentialSteps,
 } from "../credentials";
-import {
-  createAccountUsage,
-  createUsageReader,
-  createAgentAuth,
-  createCodexProvider,
-} from "./index";
+import { createAccountUsage, createUsageReader, createAgentAuth } from "./index";
+import { createCodexProvider } from "../plugins";
 import { UsageAuthExpired, UsageUnavailable } from "./usage";
 import { fakeCodexOAuth } from "./fake";
 const cleanup: (() => unknown)[] = [];

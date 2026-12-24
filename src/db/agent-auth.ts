@@ -91,7 +91,7 @@ export function* googleSignInAccountSteps(q: Q, workspaceId: string, id: string)
   const a = q.t.agentAccount;
   const row = yield* q.one(
     q.orm
-      .select({ acceptedAt: a.googleTermsAcceptedAt })
+      .select({ agent: a.agent, acceptedAt: a.googleTermsAcceptedAt })
       .from(a)
       .where(
         and(

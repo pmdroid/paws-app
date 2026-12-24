@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { z } from "zod";
-import { GOOGLE_AI_PLAN_FILE } from "../credentials";
+import type { AgentBrowserSignIn } from "../../api";
+const GOOGLE_AI_PLAN_FILE = ".paws/opencode-google-ai-plan.json";
 
 export const GOOGLE_AI_PLAN_NOTICE = {
   text: "Requests on your Google AI Ultra plan follow Google's Unpaid Services Terms: Google logs prompts, code and responses to improve its models, including through human review.",
@@ -221,7 +222,7 @@ export function createGoogleAiPlanProvider(
       if (!response.ok && response.status !== 400)
         throw new GoogleSignInError("Google could not revoke the sign-in. Try again.");
     },
-    storedTokens(files: { path: string; data: string }[]) {
+    storedTokens(files: readonly { path: string; data: string }[]) {
       const file = files.find((entry) => entry.path === GOOGLE_AI_PLAN_FILE);
       return Stored.parse(JSON.parse(Buffer.from(file?.data ?? "", "base64").toString()));
     },
@@ -239,3 +240,50 @@ export function createGoogleAiPlanProvider(
   };
 }
 export type GoogleAiPlanProvider = ReturnType<typeof createGoogleAiPlanProvider>;
+
+export function googlePlan(oauth: GoogleAiPlanProvider): AgentBrowserSignIn {
+  const credential = (tokens: GoogleTokens) => ({
+    files: oauth.credentialFiles(tokens),
+    expiresAt: tokens.expiresAt,
+  });
+  return {
+    kind: "browser",
+    id: "google-ai-plan",
+    billing: "subscription",
+    notice: GOOGLE_AI_PLAN_NOTICE,
+    start: ({ askConsentAgain }) => oauth.start(askConsentAgain),
+    async finish(flow, pasted) {
+      try {
+        const tokens = await oauth.finish(flow as GoogleFlow, pasted);
+        return tokens
+          ? { state: "signed-in", credential: credential(tokens) }
+          : {
+              state: "ask-consent-again",
+              message: "Google returned no refresh token. Sign in again.",
+            };
+      } catch (error) {
+        if (!(error instanceof GoogleSignInError)) throw error;
+        return { state: "refused", message: error.message, canRetry: error.keepsFlow };
+      }
+    },
+    async refresh({ files, expiresAt }) {
+      return credential(await oauth.refresh({ ...oauth.storedTokens(files), expiresAt }));
+    },
+    revoke: ({ files }) => oauth.revoke(oauth.storedTokens(files).refresh),
+    accountName({ files }) {
+      const file = files.find((entry) => entry.path === GOOGLE_AI_PLAN_FILE);
+      if (!file) return null;
+      return z
+        .object({ metadata: z.object({ email: z.string() }) })
+        .parse(JSON.parse(Buffer.from(file.data, "base64").toString())).metadata.email;
+    },
+    runnerFiles({ files }) {
+      const [file] = files;
+      if (files.length !== 1 || file?.path !== GOOGLE_AI_PLAN_FILE)
+        throw new Error("Unsupported central credential");
+      const auth = JSON.parse(Buffer.from(file.data, "base64").toString());
+      auth.refresh = "";
+      return [{ path: file.path, data: Buffer.from(JSON.stringify(auth)).toString("base64") }];
+    },
+  };
+}

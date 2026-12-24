@@ -74,7 +74,7 @@ export interface AgentBrowserSignIn extends AgentRenewal {
     pastedAddress: string,
   ): Promise<
     | Readonly<{ state: "signed-in"; credential: AgentCredential }>
-    | Readonly<{ state: "ask-consent-again" }>
+    | Readonly<{ state: "ask-consent-again"; message?: string }>
     | Readonly<{ state: "refused"; message: string; canRetry: boolean }>
   >;
 }

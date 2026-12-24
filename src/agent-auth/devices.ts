@@ -1,41 +1,42 @@
 import { AGENT_PACKAGES } from "../agent-catalog";
 import {
   agentSignIn,
-  builtinDeviceProviders,
+  builtinAgentProviders,
   createAgentProviderRegistry,
   type AgentProvider,
 } from "../plugins";
-import {
-  accessCredentialFiles,
-  RunnerAgentCredentialFilesSchema,
-  GOOGLE_AI_PLAN_CREDENTIAL_FILE,
-} from "../runner-protocol";
+import { retiredAgentAccess, RunnerAgentCredentialFilesSchema } from "../runner-protocol";
 
-export function deviceRegistry(providers: readonly AgentProvider[] = builtinDeviceProviders()) {
+export function agentRegistry(providers: readonly AgentProvider[] = builtinAgentProviders()) {
   const registry = createAgentProviderRegistry({
     integrations: AGENT_PACKAGES,
     builtins: providers,
     pluginSystem: false,
     allowed: new Set(),
   });
-  return (agent: string, storedId?: string | null) => {
+  function renewal(agent: string, storedId?: string | null) {
     const method = agentSignIn(registry.resolve(agent), "subscription", storedId);
-    if (method.kind !== "device") throw new Error("Device sign-in is unavailable");
+    if (method.kind !== "device" && method.kind !== "browser")
+      throw new Error("Unsupported central credential");
     return method;
+  }
+  return {
+    ...registry,
+    renewal,
+    device(agent: string) {
+      const method = renewal(agent);
+      if (method.kind !== "device") throw new Error("Device sign-in is unavailable");
+      return method;
+    },
   };
 }
-
-let defaults: ReturnType<typeof deviceRegistry> | undefined;
-export function runnerAccessFiles(agent: string, blob: string) {
+let defaults: ReturnType<typeof agentRegistry> | undefined;
+export function runnerAccessFiles(agent: string, blob: string, storedId?: string | null) {
   const files = RunnerAgentCredentialFilesSchema.parse(JSON.parse(blob));
-  if (
-    files.length === 1 &&
-    ((agent === "opencode" && files[0]?.path === GOOGLE_AI_PLAN_CREDENTIAL_FILE) ||
-      agent === "grok")
-  )
-    return accessCredentialFiles(blob);
-  defaults ??= deviceRegistry();
+  const legacy = retiredAgentAccess(agent, files);
+  if (legacy) return legacy;
+  defaults ??= agentRegistry();
   return RunnerAgentCredentialFilesSchema.parse(
-    defaults(agent).runnerFiles({ files, expiresAt: 0 }),
+    defaults.renewal(agent, storedId).runnerFiles({ files, expiresAt: 0 }),
   );
 }

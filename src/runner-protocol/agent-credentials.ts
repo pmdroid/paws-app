@@ -154,15 +154,15 @@ export function agentCredentialReturnContext(executionId: string) {
 const OPENCODE_AUTH = ".paws/opencode-credential.json";
 const GROK_AUTH = ".grok/auth.json";
 
-export function accessCredentialFiles(blob: string): RunnerAgentCredentialFiles {
-  return RunnerAgentCredentialFilesSchema.parse(JSON.parse(blob)).map((file) => {
-    if (![GOOGLE_AI_PLAN_CREDENTIAL_FILE, GROK_AUTH].includes(file.path))
-      throw new Error("Unsupported central credential");
-    const auth = JSON.parse(Buffer.from(file.data, "base64").toString());
-    if (file.path === GOOGLE_AI_PLAN_CREDENTIAL_FILE) auth.refresh = "";
-    else auth.refresh_token = null;
-    return { ...file, data: Buffer.from(JSON.stringify(auth)).toString("base64") };
-  });
+/** Older runners can still request the retired integration's access token. */
+export function retiredAgentAccess(agent: string, files: RunnerAgentCredentialFiles) {
+  if (agent !== "grok") return null;
+  const [file] = files;
+  if (files.length !== 1 || file?.path !== GROK_AUTH)
+    throw new Error("Unsupported central credential");
+  const auth = JSON.parse(Buffer.from(file.data, "base64").toString());
+  auth.refresh_token = null;
+  return [{ ...file, data: Buffer.from(JSON.stringify(auth)).toString("base64") }];
 }
 
 export function accessCredentialExpiry(files: RunnerAgentCredentialFiles): number | null {

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { createCodexProvider, createOpencodeProvider, type AgentDeviceSignIn } from "../plugins";
-import { deviceRegistry, runnerAccessFiles } from "./devices";
+import { agentRegistry, runnerAccessFiles } from "./devices";
 import { fakeCodexOAuth, fakeOpencodeConsole } from "./fake";
 
 const file = (path: string, value: unknown) => ({
@@ -12,7 +12,7 @@ const read = (data: string) => JSON.parse(Buffer.from(data, "base64").toString()
 test("a stored Codex login rotates without sending the new refresh token to a runner", async () => {
   const fake = fakeCodexOAuth(Date.now);
   try {
-    const method = deviceRegistry([createCodexProvider(fake.issuer)])("codex");
+    const method = agentRegistry([createCodexProvider(fake.issuer)]).device("codex");
     const old = file(".codex/auth.json", {
       auth_mode: "chatgpt",
       tokens: { access_token: "old", id_token: "old", refresh_token: "refresh-secret" },
@@ -33,7 +33,7 @@ test("a stored Codex login rotates without sending the new refresh token to a ru
 test("a stored OpenCode login rotates without sending the new refresh token to a runner", async () => {
   const fake = fakeOpencodeConsole("previous");
   try {
-    const method = deviceRegistry([createOpencodeProvider(fake.server)])("opencode");
+    const method = agentRegistry([createOpencodeProvider(fake.server)]).device("opencode");
     const old = file(".paws/opencode-credential.json", {
       type: "oauth",
       methodID: "device",
@@ -71,13 +71,13 @@ test("a new device grant can serve as the subscription default without a host br
         : { state: "denied" };
     },
   };
-  const method = deviceRegistry([
+  const method = agentRegistry([
     {
       ...base,
       signIns: [...base.signIns, extra],
       defaultSignIn: { ...base.defaultSignIn, subscription: extra.id },
     },
-  ])("codex");
+  ]).device("codex");
   expect(await method.poll(await method.start())).toEqual({
     state: "signed-in",
     credential: { files: [], expiresAt: 20000 },
