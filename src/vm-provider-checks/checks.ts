@@ -1,14 +1,8 @@
-import {
-  exeDevTokenStatus,
-  tailscaleAuthKeyStatus,
-  vmProviderTokenStatus,
-  type ExeDevTokenStatus,
-} from "../config";
+import { tailscaleAuthKeyStatus, vmProviderTokenStatus } from "../config";
 import {
   deleteVmProviderCheckSteps,
   putVmProviderCheckSteps,
   vmProviderCheckSteps,
-  VM_PROVIDER_KEY_NAMES,
   type Db,
   type VmProviderCheckRow,
   type VmProviderCheckState,
@@ -49,12 +43,6 @@ export type VmProviderChecks = {
   runVmProviderChecks(signal?: AbortSignal): Promise<void>;
 };
 
-const KEY_STATUS: Record<VmProviderKeyName, (home: string) => ExeDevTokenStatus> = {
-  "exe-dev": exeDevTokenStatus,
-  boat: (home) => vmProviderTokenStatus(home, "boat"),
-  tailscale: tailscaleAuthKeyStatus,
-};
-
 export function createVmProviderChecks(options: VmProviderChecksOptions): VmProviderChecks {
   const now = options.now ?? Date.now;
   const timeoutMs = options.timeoutMs ?? VM_PROVIDER_CHECK_TIMEOUT_MS;
@@ -85,7 +73,11 @@ export function createVmProviderChecks(options: VmProviderChecksOptions): VmProv
     name: VmProviderKeyName,
     signal = new AbortController().signal,
   ) {
-    if (KEY_STATUS[name](options.home) !== "readable") {
+    if (
+      (name === "tailscale"
+        ? tailscaleAuthKeyStatus(options.home)
+        : vmProviderTokenStatus(options.home, name)) !== "readable"
+    ) {
       await options.db.run((q) => deleteVmProviderCheckSteps(q, name));
       return null;
     }
@@ -95,7 +87,7 @@ export function createVmProviderChecks(options: VmProviderChecksOptions): VmProv
   }
 
   async function runVmProviderChecks(signal?: AbortSignal) {
-    for (const name of VM_PROVIDER_KEY_NAMES) {
+    for (const name of Object.keys(options.checks)) {
       if (signal?.aborted) return;
       await runVmProviderCheck(name, signal);
     }

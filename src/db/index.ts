@@ -178,6 +178,7 @@ export * from "./runner-health";
 export * from "./agent-models";
 export * from "./member-vms";
 export * from "./issue-vms";
+export * from "./vm-provider";
 export * from "./hetzner-allocations";
 export * from "./issue-vm-oversize";
 export * from "./issue-vm-provider-hold";

@@ -138,6 +138,14 @@ export type { QueueSettings } from "./queue";
 
 export { loadRunnerControl, loadRunnerRoles, loadRunnerUrl } from "./runner-control";
 
+export {
+  savedVmProviderKeys,
+  vmProviderInfo,
+  requireVmProvider,
+  type VmRegistry,
+  vmProviders,
+  vmProviderTokenPath,
+} from "./vm-provider-tokens";
 export { exeDevTokenPath, exeDevTokenStatus, readExeDevToken } from "./exe-dev";
 export type { ExeDevTokenStatus } from "./exe-dev";
 export {

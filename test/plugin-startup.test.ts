@@ -230,3 +230,28 @@ test("provider configuration, retired off switches and existing secret survive r
     }
   });
 }, 30_000);
+
+test("a VM plugin with a declared key appears without enabling placement", async () => {
+  await withPluginHome(true, async (env) => {
+    const definition = {
+      ...plugin,
+      vm: { label: "Fixture Cloud", secret: { name: plugin.name, label: "Fixture key" } },
+    };
+    const paws = await startPaws(env, { pluginInstallations: [{ definition, config: {} }] });
+    try {
+      expect(await vmCatalogue(paws.server)).toMatchObject({
+        plugins: [
+          ...vmProviders,
+          {
+            id: plugin.name,
+            label: "Fixture Cloud",
+            canPlace: false,
+            credential: { key: plugin.name },
+          },
+        ],
+      });
+    } finally {
+      await paws.stop();
+    }
+  });
+});

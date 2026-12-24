@@ -91,6 +91,7 @@ export async function reserveHetznerIssueVmAllocation(
     if ((yield* hetznerAllocationForUpdateSteps(q, input.vmId)) !== null)
       return { ok: false, reason: "already_reserved" };
     const spend = yield* issueVmSpendSteps(q, { workspaceId: vm.workspaceId, at: input.now });
+    if (spend.spentUsd === null) return { ok: false, reason: "monthly_limit" };
     const remaining =
       Math.floor(spend.monthlyLimitUsd * MICRO) - Math.round(spend.spentUsd * MICRO);
     if (rate > remaining) return { ok: false, reason: "monthly_limit" };

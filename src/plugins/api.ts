@@ -15,6 +15,7 @@ export type PluginDefinition = Readonly<{
   apiVersion: typeof PLUGIN_API_VERSION;
   implementationVersion: string;
   needs: readonly string[];
+  vm?: Readonly<{ label: string; secret: { name: string; label: string }; member?: boolean }>;
   configSchema: boolean | Readonly<Record<string, JsonValue>>;
 }>;
 

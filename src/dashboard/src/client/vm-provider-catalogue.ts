@@ -9,7 +9,13 @@ export type VmProviderCheck = {
 export type VmProviderEntry = {
   set: boolean;
   off?: boolean;
-  vms?: { vmName: string; runnerId: string | null; step: string; failure?: string | null }[];
+  vms?: {
+    vmName: string;
+    providerVmId?: string | null;
+    runnerId: string | null;
+    step: string;
+    failure?: string | null;
+  }[];
   check: VmProviderCheck | null;
 };
 
@@ -31,6 +37,7 @@ export type VmConfiguration = {
 };
 
 export type VmPluginStatus = {
+  installed?: boolean;
   id: string;
   label: string;
   credential?: { key: string; label: string; help: string };

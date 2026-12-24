@@ -190,6 +190,28 @@ describePglite((connect) => {
     expect((await spent(db, NOV + 3 * HOUR)).spentUsd).toBe(0.036);
   });
 
+  test("unpriced usage keeps monthly spend unknown and blocks cloud starts and wakes", async () => {
+    const db = await connected(connect);
+    expect(await start(db, "removed", NOV)).toMatchObject({
+      ok: false,
+      reason: "spend_limit",
+      spentUsd: 0,
+    });
+    await awake(db, "one", "boat", NOV, NOV + HOUR);
+    await db.run((q) => q.exec(q.orm.update(q.t.issueVmAwake).set({ hourlyUsd: null })));
+    await db.run((q) =>
+      q.exec(
+        q.orm.update(q.t.issueVm).set({ provisionedSize: { vcpus: 3, memoryGb: 99, diskGb: 50 } }),
+      ),
+    );
+    const at = NOV + 2 * HOUR;
+    expect((await spent(db, at)).spentUsd).toBeNull();
+    const refused = { ok: false, reason: "spend_limit", spentUsd: null };
+    expect(await start(db, "boat", at)).toMatchObject(refused);
+    expect(await wake(db, "exe-dev", at)).toMatchObject(refused);
+    expect(await start(db, "host", at)).toEqual({ ok: true });
+  });
+
   test("spend that adds up to the limit reaches it despite floating point", async () => {
     const db = await connected(connect);
     await call(db, "PUT", { body: { monthlyLimitUsd: 0.36 } });

@@ -11,10 +11,13 @@ import {
   type NewIssueVm,
   type Q,
 } from "../db";
+import { requireVmProvider, type VmRegistry } from "../config";
 import { issueVmHourlyUsd } from "./resources";
 
-export function* recordIssueVmSteps(q: Q, input: NewIssueVm) {
-  return yield* insertIssueVmSteps(q, input);
+export function* recordIssueVmSteps(q: Q, input: NewIssueVm & { registry?: VmRegistry }) {
+  const { registry, ...row } = input;
+  requireVmProvider(row.provider, registry);
+  return yield* insertIssueVmSteps(q, row);
 }
 
 export type IssueVmStateChange =

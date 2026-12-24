@@ -3,7 +3,12 @@ import { ISSUE_VM_DEFAULTS } from "../issue-vm-settings";
 import { journalCaught } from "../journal";
 import { readCsrfToken } from "./csrf";
 import { esc } from "./format";
-import { issueVmPhaseLabel, issueVmProviderLabel, type IssueVmRow } from "./issue-vms";
+import {
+  recoveryNote,
+  issueVmPhaseLabel,
+  issueVmProviderLabel,
+  type IssueVmRow,
+} from "./issue-vms";
 import { routeHref } from "./route";
 import {
   paintSettingsActions,
@@ -38,13 +43,17 @@ type Host = {
   slots: { slots: number; reason: string };
 };
 type Note = { text: string; failed: boolean };
-type CatalogSize = { vcpus: number; memoryGb: number; diskGb: number; hourlyUsd: number };
+type CatalogSize = { vcpus: number; memoryGb: number; diskGb: number; hourlyUsd: number | null };
 type Spend = {
   month: string;
-  spentUsd: number;
+  spentUsd: number | null;
   monthlyLimitUsd: number;
   prices?: Record<string, number | null>;
-  catalog?: { checkedAt: string; sizes: Record<string, CatalogSize[]> };
+  catalog?: {
+    checkedAt: string;
+    labels?: Record<string, string>;
+    sizes: Record<string, CatalogSize[]>;
+  };
 };
 type LimitField = {
   key: keyof Limits;
@@ -163,7 +172,8 @@ function usualSize({ catalog, prices }: Spend, provider: string) {
   return catalog?.sizes[provider]?.find((size) => size.hourlyUsd === prices?.[provider]);
 }
 
-function providerState({ canPlace, status }: VmPluginStatus): string {
+function providerState({ installed, canPlace, status }: VmPluginStatus): string {
+  if (installed === false) return settingsStatus("attention", "Plugin not installed");
   if (!status.set) return settingsStatus("off", "Not connected");
   if (!canPlace) return settingsStatus("off", "Can't make issue VMs");
   if (status.off) return settingsStatus("off", "Off for new VMs");
@@ -173,16 +183,25 @@ function providerState({ canPlace, status }: VmPluginStatus): string {
 }
 
 function vmRow(vm: IssueVmRow, now: number) {
-  const [glyph, name] = VM_STATES[vm.state];
-  const label = vm.phase === undefined ? name : issueVmPhaseLabel(vm.phase);
+  const [glyph, name] =
+    vm.installed === false
+      ? (["needs_human", "Plugin not installed"] as const)
+      : VM_STATES[vm.state];
+  const label =
+    vm.installed === false || vm.phase === undefined ? name : issueVmPhaseLabel(vm.phase);
   const href = esc(routeHref({ view: "issues", id: vm.identifier }));
-  const failure = vm.state === "failed" ? (vm.detail ?? vm.failure?.split(/\r?\n/, 1)[0]) : null;
+  const failure =
+    vm.installed === false
+      ? recoveryNote(vm)
+      : vm.state === "failed"
+        ? (vm.detail ?? vm.failure?.split(/\r?\n/, 1)[0])
+        : null;
   return {
     cells: [
       `<span title="${esc(label)}">${statusGlyph({ state: glyph, label, glyphOnly: true })}</span>`,
       `<a href="${href}" data-issue-link>${esc(vm.identifier)}</a>`,
       `<span title="${esc(vm.title)}">${esc(vm.title)}</span>${failure ? `<small title="${esc(failure)}">${esc(failure)}</small>` : ""}`,
-      esc(vm.hostRunnerName ?? issueVmProviderLabel(vm.provider)),
+      esc(vm.hostRunnerName ?? vm.providerLabel ?? issueVmProviderLabel(vm.provider)),
       vm.spec ? `${vm.spec.vcpus} vCPU / ${vm.spec.memoryGb} GB` : "Not known",
       since(now - vm.stateSince),
     ],
@@ -289,7 +308,10 @@ export function createIssueVmSettings() {
   const providerNames = (): [string, string][] =>
     providers
       ? providers.plugins.map(({ id, label }) => [id, label])
-      : Object.keys(spend?.catalog?.sizes ?? {}).map((id) => [id, issueVmProviderLabel(id)]);
+      : Object.keys(spend?.catalog?.sizes ?? {}).map((id) => [
+          id,
+          spend?.catalog?.labels?.[id] ?? issueVmProviderLabel(id),
+        ]);
   const pricesRow = ({ catalog, prices }: Spend) => {
     if (!catalog) return "";
     const rows = providerNames().flatMap(([id, label]) =>
@@ -300,7 +322,7 @@ export function createIssueVmSettings() {
           String(size.vcpus),
           `${size.memoryGb} GB`,
           `${size.diskGb} GB`,
-          hourlyUsd.format(size.hourlyUsd),
+          size.hourlyUsd === null ? "Unknown" : hourlyUsd.format(size.hourlyUsd),
         ],
       })),
     );
@@ -341,20 +363,25 @@ export function createIssueVmSettings() {
         : "";
     const { spentUsd, monthlyLimitUsd: limit, month } = spend;
     const exhausted =
-      spentUsd >= limit
-        ? `<div role="alert" data-spend-exhausted>${settingsStatus("bad", "The monthly limit is reached: no new cloud issue VMs start this month.")}</div>`
-        : "";
+      spentUsd === null
+        ? `<div role="alert" data-spend-unknown>${settingsStatus("attention", "Some VM costs are unknown. New cloud issue VMs are on hold until Paws can check the monthly limit.")}</div>`
+        : spentUsd >= limit
+          ? `<div role="alert" data-spend-exhausted>${settingsStatus("bad", "The monthly limit is reached: no new cloud issue VMs start this month.")}</div>`
+          : "";
     const unavailable =
       providers !== null &&
       !providers.plugins.some(({ canPlace, status }) => canPlace && status.set && !status.off)
         ? `<div data-spend-unavailable>${settingsStatus("attention", "No VM provider plugin is enabled for new cloud issue VMs.")}</div>`
         : "";
-    const usage = settingsUsage({
-      label: monthName(month),
-      value: `${usd(spentUsd)} of ${usd(limit)}`,
-      used: limit > 0 ? spentUsd : 1,
-      limit: limit > 0 ? limit : 1,
-    });
+    const usage =
+      spentUsd === null
+        ? `<p>Unknown spend against a ${usd(limit)} limit</p>`
+        : settingsUsage({
+            label: monthName(month),
+            value: `${usd(spentUsd)} of ${usd(limit)}`,
+            used: limit > 0 ? spentUsd : 1,
+            limit: limit > 0 ? limit : 1,
+          });
     const field = admin()
       ? settingsRow(
           {
@@ -569,20 +596,23 @@ export function createIssueVmSettings() {
 
   const vmSizeLines = (id: string, label = "") => {
     const size = spend && usualSize(spend, id);
-    return size
+    return size && size.hourlyUsd !== null
       ? `<p>${label ? `${esc(label)} ` : ""}${catalogSize(size)}</p><p>${perHour(size.hourlyUsd)}</p>`
       : "";
   };
   const providersSection = () => {
     const link = `<a href="${routeHref({ view: "workspace", page: "runner-vms" })}">Workspace › Runner VMs</a>`;
     const rows = (providers?.plugins ?? []).map((plugin) => {
-      const lines = vmSizeLines(plugin.id);
+      const lines = plugin.installed === false ? "" : vmSizeLines(plugin.id);
       return settingsRow(
         {
           label: plugin.label,
-          hint: lines
-            ? `Usual size for issue VMs on ${plugin.label}. Paws picks the smallest one that fits the repository.`
-            : `Issue VMs on ${plugin.label}.`,
+          hint:
+            plugin.installed === false
+              ? "Reinstall the plugin to manage existing VMs. Remove saved settings under Runner VMs."
+              : lines
+                ? `Usual size for issue VMs on ${plugin.label}. Paws picks the smallest one that fits the repository.`
+                : `Issue VMs on ${plugin.label}.`,
         },
         `<div data-vm-provider="${esc(plugin.id)}">${providerState(plugin)}${lines ? list(lines) : ""}</div>`,
       );

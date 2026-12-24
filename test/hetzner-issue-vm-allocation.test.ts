@@ -1,6 +1,13 @@
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
-import { hasOpenHetznerAllocationSteps, saveIssueVmSpendSettingsSteps, type Db } from "../src/db";
+import { writeInfraCostDay } from "../src/infra-costs/ledger";
+import {
+  pgSchema,
+  insertQueuedItem,
+  hasOpenHetznerAllocationSteps,
+  saveIssueVmSpendSettingsSteps,
+  type Db,
+} from "../src/db";
 import {
   finishHetznerIssueVmAllocation,
   recordHetznerIssueVmAllocation,
@@ -140,11 +147,30 @@ test("un-enrolled, stopped, and deleting VMs accrue at the persisted rate until 
   const { db, create, set, deleting, spend: spent } = await fixture();
   await create("vm");
   expect(await reserve(db, "vm")).toEqual({ ok: true });
+  await insertQueuedItem(db, { id: "item-vm", now: DEC });
+  const ledger = async () => {
+    await writeInfraCostDay(db, DEC);
+    return db.orm.select().from(pgSchema.infraCost);
+  };
+  expect(await ledger()).toEqual([]);
   const record = (generation: number) =>
     recordHetznerIssueVmAllocation(db, { vmId: "vm", generation, now: DEC + 1, identity });
   expect(await record(0)).toBe(false);
   expect(await record(1)).toBe(true);
   expect(await spent(DEC + 1)).toBe(0.015);
+  expect(await ledger()).toMatchObject([{ amountMicros: 360_000n }]);
+  await seed(db, (q) =>
+    q.orm.insert(q.t.issueVmAwake).values([
+      { id: "start", issueVmId: "vm", startedAt: DEC + 1, endedAt: DEC + 60_000, hourlyUsd: 99 },
+      {
+        id: "wake",
+        issueVmId: "vm",
+        startedAt: DEC + HOUR,
+        endedAt: DEC + 2 * HOUR,
+        hourlyUsd: 99,
+      },
+    ]),
+  );
   await set("vm", { state: "asleep", operation: null, generation: 2, deadlineAt: null });
   expect(await spent(DEC + HOUR + 1)).toBe(0.03);
   const now = DEC + 2 * HOUR + 20;
@@ -158,7 +184,9 @@ test("un-enrolled, stopped, and deleting VMs accrue at the persisted rate until 
   expect(await finish({ kind: "deleted", ...identity, primaryIpv4Id: "99" })).toBe(false);
   expect(await finish({ kind: "deleted", ...identity }, 2)).toBe(false);
   expect(await db.run(hasOpenHetznerAllocationSteps)).toBe(true);
+  expect(await ledger()).toMatchObject([{ amountMicros: 360_000n }]);
   expect(await finish({ kind: "deleted", ...identity })).toBe(true);
+  expect(await ledger()).toMatchObject([{ amountMicros: 45_000n, seconds: 7200n }]);
   expect(await finish({ kind: "deleted", ...identity })).toBe(true);
   expect(await db.run(hasOpenHetznerAllocationSteps)).toBe(false);
   expect(await spent(DEC + 10 * HOUR)).toBe(0.045);

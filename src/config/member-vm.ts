@@ -1,7 +1,10 @@
 import { boatCatalogue } from "../plugins";
 import type { SettingSections } from "./settings-store";
 
-export const MEMBER_VM_PROVIDERS = ["exe-dev", "boat"] as const;
+import { vmProviders } from "./vm-provider-tokens";
+export const MEMBER_VM_PROVIDERS = vmProviders.flatMap((p) =>
+  "member" in p && p.member ? [p.id] : [],
+);
 export type MemberVmProviderName = (typeof MEMBER_VM_PROVIDERS)[number];
 
 export type MemberVmSize = {
@@ -15,7 +18,7 @@ export type MemberVmSize = {
 export type VmSizes = {
   // Why: Read only so that an old saved value still loads; it is dropped from storage at startup.
   provider?: MemberVmProviderName;
-  offProviders?: MemberVmProviderName[];
+  offProviders?: string[];
 };
 
 const LEGACY_SIZE_KEYS = {
@@ -33,12 +36,15 @@ export function assignMemberVmKey(settings: VmSizes, key: string, value: unknown
   if (key === "off_providers") {
     if (
       !Array.isArray(value) ||
-      !value.every((id) => (MEMBER_VM_PROVIDERS as readonly unknown[]).includes(id))
+      !value.every(
+        (id) =>
+          typeof id === "string" &&
+          /^[a-z][a-z0-9-]{0,63}$/.test(id) &&
+          !["host", "constructor", "tailscale"].includes(id),
+      )
     )
-      throw new Error(
-        'Saved settings vm_sizes.off_providers must be a list of "exe-dev" or "boat"',
-      );
-    settings.offProviders = [...new Set(value as MemberVmProviderName[])];
+      throw new Error("Saved settings vm_sizes.off_providers must be a list of VM provider names");
+    settings.offProviders = [...new Set(value as string[])];
     return;
   }
   throw new Error(

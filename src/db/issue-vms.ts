@@ -26,8 +26,8 @@ import { TERMINAL_WORK_ITEM_STATES, ulid } from "../core";
 import { type Q, type Steps } from "./db";
 import { auditWorkspaceAccessSteps } from "./workspace";
 
-export const ISSUE_VM_PROVIDERS = ["exe-dev", "boat", "hetzner", "host"] as const;
-export type IssueVmProvider = (typeof ISSUE_VM_PROVIDERS)[number];
+import { checkVmProviderState, type VmProviderState } from "./vm-provider";
+export type IssueVmProvider = string;
 
 export const ISSUE_VM_STATES = [
   "creating",
@@ -52,6 +52,7 @@ export type IssueVm = {
   itemId: string;
   memberUserId: string;
   provider: IssueVmProvider;
+  providerState?: VmProviderState | null;
   hostRunnerId: string | null;
   runnerId: string | null;
   state: IssueVmState;
@@ -72,6 +73,7 @@ export type IssueVm = {
 export type IssueVmOperation = "create" | "wake" | "sleep";
 
 export type NewIssueVm = {
+  providerState?: VmProviderState;
   id?: string;
   workspaceId: string;
   itemId: string;
@@ -84,6 +86,7 @@ export type NewIssueVm = {
 
 export function* insertIssueVmSteps(q: Q, input: NewIssueVm) {
   const { now, hostRunnerId, id = ulid(now), ...row } = input;
+  checkVmProviderState(input.providerState);
   yield* q.exec(
     q.orm.insert(q.t.issueVm).values({
       ...row,
@@ -110,6 +113,7 @@ export function* listIssueVmsSteps(
       .select({
         id: vm.id,
         provider: vm.provider,
+        providerVmId: vm.providerVmId,
         state: vm.state,
         stateSince: vm.stateAt,
         providerProgress: vm.providerProgress,
@@ -134,7 +138,11 @@ export function* listIssueVmsSteps(
         and(
           eq(vm.workspaceId, workspaceId),
           ne(vm.state, "deleted"),
-          or(ne(vm.state, "failed"), gte(vm.stateAt, failedSince)),
+          or(
+            ne(vm.state, "failed"),
+            gte(vm.stateAt, failedSince),
+            and(isNull(vm.deletedAt), isNotNull(vm.providerVmId)),
+          ),
           sessionIds === undefined ? undefined : itemVisibleSql(item, sessionIds),
         ),
       )
@@ -143,6 +151,15 @@ export function* listIssueVmsSteps(
   );
 }
 
+export function* workspaceIssueVmProvidersSteps(q: Q, workspaceId: string) {
+  const vm = q.t.issueVm;
+  return (yield* q.all(
+    q.orm
+      .selectDistinct({ provider: vm.provider })
+      .from(vm)
+      .where(and(eq(vm.workspaceId, workspaceId), ne(vm.state, "deleted"))),
+  )).map((r) => r.provider);
+}
 export function* issueVmByIdSteps(q: Q, id: string) {
   const { issueVm: v } = q.t;
   const row = yield* q.one(q.orm.select().from(v).where(eq(v.id, id)));
@@ -330,7 +347,9 @@ export function* issueVmWasReusedSteps(q: Q, vm: IssueVm) {
   return row !== undefined;
 }
 
-export type IssueVmMove = Partial<Pick<IssueVm, "state" | "operation" | "deadlineAt" | "failure">>;
+export type IssueVmMove = Partial<
+  Pick<IssueVm, "state" | "operation" | "deadlineAt" | "failure" | "providerState">
+>;
 
 export function* moveIssueVmSteps(
   q: Q,
@@ -338,6 +357,7 @@ export function* moveIssueVmSteps(
 ) {
   const { issueVm: v } = q.t;
   const { state, ...rest } = input.set;
+  checkVmProviderState(rest.providerState);
   const rows = yield* q.all(
     q.orm
       .update(v)
@@ -780,7 +800,7 @@ export function* issueVmAwakeIntervalsSteps(
 
 export type IssueVmSpendSettings = {
   monthlyLimitUsd: number;
-  boatSnapshot: string | null;
+  snapshots: Record<string, string | null>;
 };
 
 export function* issueVmSpendSettingsSteps(q: Q, workspaceId: string) {
@@ -788,13 +808,29 @@ export function* issueVmSpendSettingsSteps(q: Q, workspaceId: string) {
   return (
     (yield* q.one(
       q.orm
-        .select({ monthlyLimitUsd: s.monthlyLimitUsd, boatSnapshot: s.boatSnapshot })
+        .select({ monthlyLimitUsd: s.monthlyLimitUsd, snapshots: s.snapshots })
         .from(s)
         .where(eq(s.workspaceId, workspaceId)),
     )) ?? null
   );
 }
 
+export function* clearIssueVmSnapshotSteps(
+  q: Q,
+  input: { workspaceId: string; provider: string; updatedBy: string; now: number },
+) {
+  const s = q.t.issueVmSpend;
+  yield* q.exec(
+    q.orm
+      .update(s)
+      .set({
+        snapshots: sql`${s.snapshots} - ${input.provider}::text`,
+        updatedBy: input.updatedBy,
+        updatedAt: input.now,
+      })
+      .where(eq(s.workspaceId, input.workspaceId)),
+  );
+}
 export function* saveIssueVmSpendSettingsSteps(
   q: Q,
   input: {
@@ -810,7 +846,17 @@ export function* saveIssueVmSpendSettingsSteps(
     q.orm
       .insert(q.t.issueVmSpend)
       .values({ workspaceId: input.workspaceId, monthlyLimitUsd: input.defaultLimitUsd, ...set })
-      .onConflictDoUpdate({ target: q.t.issueVmSpend.workspaceId, set }),
+      .onConflictDoUpdate({
+        target: q.t.issueVmSpend.workspaceId,
+        set: {
+          ...set,
+          ...(set.snapshots
+            ? {
+                snapshots: sql`jsonb_strip_nulls(${q.t.issueVmSpend.snapshots} || ${JSON.stringify(set.snapshots)}::jsonb)`,
+              }
+            : {}),
+        },
+      }),
   );
 }
 

@@ -1408,6 +1408,27 @@
       "when": 1798089060846,
       "tag": "0200_withdrawn_issue_events",
       "breakpoints": true
+    },
+    {
+      "idx": 201,
+      "version": "7",
+      "when": 1798094584834,
+      "tag": "0201_vm_provider_state",
+      "breakpoints": true
+    },
+    {
+      "idx": 202,
+      "version": "7",
+      "when": 1798094605736,
+      "tag": "0202_copy_vm_snapshots",
+      "breakpoints": true
+    },
+    {
+      "idx": 203,
+      "version": "7",
+      "when": 1798094614094,
+      "tag": "0203_retire_vm_snapshot_columns",
+      "breakpoints": true
     }
   ]
 }

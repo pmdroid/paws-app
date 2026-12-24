@@ -71,6 +71,7 @@ export const boatVmSettings = {
 
 export const boatVmDefinition = definePlugin({
   kind: "vm-provider",
+  vm: { label: "Boat", secret: { name: "boat", label: "boat API key" }, member: true },
   name: "boat",
   apiVersion: PLUGIN_API_VERSION,
   implementationVersion: "0.1.0",
@@ -191,7 +192,7 @@ export function createBoatVmPlugin(client: BoatTransport, isMissing: (error: unk
     catalogue: boatCatalogue,
     runnerBootstrap: bootstrap,
     definition: boatVmDefinition,
-    secret: { name: "boat", label: "boat API key" } as const,
+    secret: boatVmDefinition.vm.secret,
     capabilities: {
       sleep: true,
       exec: true,

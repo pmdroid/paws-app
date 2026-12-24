@@ -25,12 +25,7 @@ import {
   type SettingSections,
 } from "./settings-store";
 import { parseTimeLimitTables, type StoredTimeLimits } from "./time-limits";
-import {
-  assignMemberVmKey,
-  memberVmSection,
-  type MemberVmProviderName,
-  type VmSizes,
-} from "./member-vm";
+import { assignMemberVmKey, memberVmSection, type VmSizes } from "./member-vm";
 import { assignIssueVmKey, type StoredIssueVmSettings } from "./issue-vm";
 import { parseProjectSkills, type ProjectSkills } from "./skills";
 import { upgradeStoredSettings } from "./retired-settings";
@@ -239,7 +234,7 @@ export function saveSettingsSection(
 
 export function writeMemberVmProviderOff(
   path: string,
-  provider: MemberVmProviderName,
+  provider: string,
   off: boolean,
 ): Promise<void> {
   return updateMemberVmProvidersOff(path, (saved) => {
@@ -250,7 +245,7 @@ export function writeMemberVmProviderOff(
 
 function updateMemberVmProvidersOff(
   path: string,
-  change: (saved: MemberVmProviderName[]) => MemberVmProviderName[],
+  change: (saved: string[]) => string[],
 ): Promise<void> {
   return saveSettingsSections(path, (stored) => {
     const saved = configFromSections(stored).vmSizes?.offProviders ?? [];

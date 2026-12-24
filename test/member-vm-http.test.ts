@@ -16,6 +16,7 @@ import {
   syncWorkspaceMember,
 } from "../src/db";
 import {
+  memberVmView,
   chooseVmProvider,
   createMemberVmHttp,
   createMemberVmProvisioning,
@@ -237,6 +238,19 @@ describe("member VM routes", () => {
     expect(answer.body.error).toContain("a VM host for microVMs or a cloud provider for issue VMs");
     expect(await findMemberVm(f.db, f.member)).toBeNull();
     expect(f.exeDev.calls).toEqual([]);
+  });
+
+  test("provider recovery identifiers are for admins only", async () => {
+    const f = await fixture();
+    await f.create(f.member);
+    const row = (await findMemberVm(f.db, f.member))!;
+    expect(memberVmView(row, f.clock.now()).providerLabel).toBe("exe.dev");
+    const missing = { ...row, provider: "absent", providerVmId: "server-123" };
+    expect(memberVmView(missing, f.clock.now())).not.toHaveProperty("providerVmId");
+    expect(memberVmView(missing, f.clock.now(), null, null, true)).toMatchObject({
+      installed: false,
+      providerVmId: "server-123",
+    });
   });
 
   test("the pool route cannot move a Boat VM through exe.dev", async () => {

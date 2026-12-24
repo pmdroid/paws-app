@@ -574,3 +574,44 @@ test("a new registered provider can declare settings without dashboard changes",
     card("arbitrary-canary").querySelector<HTMLSelectElement>('select[name="profile"]')?.value,
   ).toBe("ubuntu-high");
 });
+
+test("an uninstalled provider keeps cleanup details and only permits removing saved settings", async () => {
+  const { card, click, calls } = await mount(none(), undefined, {
+    extra: [
+      {
+        id: "orphan",
+        label: "Harbor",
+        installed: false,
+        credential: { key: "harbor", label: "Harbor key", help: "" },
+        status: {
+          set: true,
+          check: null,
+          vms: [{ vmName: "machine", providerVmId: "srv-<12>", runnerId: null, step: "ready" }],
+        },
+        configuration: {
+          scope: "workspace",
+          canEdit: true,
+          restartRequired: false,
+          fields: [{ id: "snapshot", label: "Snapshot", type: "text" }],
+          values: { snapshot: "nightly" },
+        },
+      },
+    ],
+  });
+  const row = () => card("orphan");
+  expect(row().textContent).toContain("Plugin not installed");
+  expect(row().textContent).toContain("srv-<12>");
+  expect(row().textContent).toContain("nightly");
+  expect(row().querySelector("input,[data-panel],[data-check]")).toBeNull();
+  await click('[data-clear-snapshot="orphan"]');
+  expect(row().querySelector("[data-clear-snapshot]")).toBeNull();
+  await click('[data-clear="harbor"]');
+  expect(calls).toEqual([
+    [
+      "PUT",
+      "/api/settings/vm-providers",
+      { provider: "orphan", configuration: { snapshot: null } },
+    ],
+    ["DELETE", "/api/settings/runner-vm-keys?key=harbor", undefined],
+  ]);
+});

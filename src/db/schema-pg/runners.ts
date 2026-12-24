@@ -10,6 +10,7 @@ import {
   text,
   unique,
 } from "drizzle-orm/pg-core";
+import type { VmProviderState } from "../vm-provider";
 import { jsonb } from "./types";
 import { sql } from "drizzle-orm";
 import { workspace, workspaceMember, workspaceUser } from "./workspace";
@@ -573,6 +574,7 @@ export const memberVm = pgTable(
     enrollmentsTracked: integer("enrollments_tracked").default(1).notNull(),
     pool: text(),
     provider: text().default("exe-dev").notNull(),
+    providerState: jsonb("provider_state").$type<VmProviderState>(),
     providerVmId: text("provider_vm_id"),
   },
   (table) => [
@@ -589,7 +591,6 @@ export const memberVm = pgTable(
     ),
     check("member_vm_check_3", sql`delete_force IN (0,1)`),
     check("member_vm_check_6", sql`enrollments_tracked IN (0,1)`),
-    check("member_vm_check_7", sql`provider IN ('exe-dev','boat','instabox')`),
   ],
 );
 

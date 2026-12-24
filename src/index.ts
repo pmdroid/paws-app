@@ -120,6 +120,8 @@ import {
   MEMBER_VM_PROVIDERS,
   memberVmKeyReadable,
   readMemberVmSizes,
+  vmProviderTokenPath,
+  vmProviderInfo,
   readVmProviderToken,
   experimentalSettings,
   resolveTimeLimits,
@@ -876,7 +878,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       : null;
     const hetznerUi = await openHetznerUiProfile(store, envSource);
     const hetznerConfig = hetznerUi.config;
-    const hetznerTokenPath = join(paths.secretsDir, "hetzner-token");
+    const hetznerTokenPath = vmProviderTokenPath(paths.home, "hetzner");
     const readHetznerToken = () => readSecretFile(hetznerTokenPath, false)?.trim() || null;
     const hetznerTokenReadable = () => {
       try {
@@ -979,7 +981,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         canEdit: admin,
         values: async ({ workspaceId }) => ({
           snapshot:
-            (await store.run((q) => issueVmSpendSettingsSteps(q, workspaceId)))?.boatSnapshot ??
+            (await store.run((q) => issueVmSpendSettingsSteps(q, workspaceId)))?.snapshots.boat ??
             null,
         }),
         save: async (actor, { snapshot }) => {
@@ -989,7 +991,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           await store.transaction((q) =>
             saveIssueVmSpendSettingsSteps(q, {
               workspaceId,
-              changes: { boatSnapshot: snapshot || null },
+              changes: { snapshots: { boat: snapshot || null } },
               defaultLimitUsd: DEFAULT_MONTHLY_LIMIT_USD,
               updatedBy: userId,
               now: Date.now(),
@@ -2441,7 +2443,30 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                     : "Needs an operator-approved Ubuntu profile, runner release and quote before setup.",
           },
         ] as const;
-        return entries.filter(({ id }) => vmPlugins.resolveInstalled("vm-provider", id));
+        const extra = experimentalSettings(paths.home).pluginSystem ? vmPlugins.experimental : null;
+        return [
+          ...entries
+            .filter(({ id }) => vmPlugins.resolveInstalled("vm-provider", id))
+            .map((p) => ({ ...p, label: vmProviderInfo(p.id)!.label })),
+          ...(extra?.list() ?? []).flatMap(({ name, kind }) => {
+            if (kind !== "vm-provider" || vmProviderInfo(name)) return [];
+            const vm = extra?.resolveInstalled(kind, name)?.vm;
+            return vm
+              ? [
+                  {
+                    id: name,
+                    label: vm.label,
+                    canPlace: false,
+                    credential: {
+                      key: vm.secret.name,
+                      label: vm.secret.label,
+                      help: "Connect this VM provider.",
+                    },
+                  },
+                ]
+              : [];
+          }),
+        ];
       },
       vmProviderChecks: {
         run: (name, signal) => vmProviderChecks.runVmProviderCheck(name, signal),

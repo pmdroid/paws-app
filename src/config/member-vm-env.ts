@@ -1,16 +1,17 @@
 import type { EnvSource } from "./env";
-import { checkMemberVmSize, type MemberVmProviderName, type MemberVmSize } from "./member-vm";
+import {
+  MEMBER_VM_PROVIDERS,
+  checkMemberVmSize,
+  type MemberVmProviderName,
+  type MemberVmSize,
+} from "./member-vm";
 
 type MemberVmSizes = Partial<Record<MemberVmProviderName, MemberVmSize>>;
 
 export function readMemberVmSizes(env: EnvSource): MemberVmSizes {
   const sizes: MemberVmSizes = {};
-  const prefixes = {
-    "exe-dev": "PAWS_MEMBER_VM_EXE_DEV",
-    boat: "PAWS_MEMBER_VM_BOAT",
-  } as const;
-  for (const provider of ["exe-dev", "boat"] as const) {
-    const prefix = prefixes[provider];
+  for (const provider of MEMBER_VM_PROVIDERS) {
+    const prefix = `PAWS_MEMBER_VM_${provider.toUpperCase().replaceAll("-", "_")}`;
     const cpuKey = `${prefix}_CPU`;
     const memoryKey = `${prefix}_MEMORY_GB`;
     const cpu = readCount(env, cpuKey);

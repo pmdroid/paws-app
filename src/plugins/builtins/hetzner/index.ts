@@ -78,6 +78,7 @@ export const hetznerVmSettings = {
 
 export const hetznerVmDefinition = definePlugin({
   kind: "vm-provider",
+  vm: { label: "Hetzner Cloud", secret: { name: "hetzner", label: "Hetzner Cloud API token" } },
   name: "hetzner",
   apiVersion: PLUGIN_API_VERSION,
   implementationVersion: "0.1.0",
@@ -734,7 +735,7 @@ export function createHetznerVmPlugin(
   const plugin = {
     catalogue: hetznerCatalogue(config.size),
     definition: hetznerVmDefinition,
-    secret: { name: "hetzner", label: "Hetzner Cloud API token" } as const,
+    secret: hetznerVmDefinition.vm.secret,
     capabilities: {
       sleep: true,
       exec: false,

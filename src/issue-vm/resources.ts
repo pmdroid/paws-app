@@ -1,3 +1,4 @@
+import { vmProviderInfo } from "../config";
 import { boatCatalogue, exeDevCatalogue, exeDevLimits } from "../plugins";
 import type { IssueVm, IssueVmSpec } from "../db";
 import { APT_DPKG_OPTIONS } from "../provisioning";
@@ -65,12 +66,20 @@ export function issueVmHourlyUsd({
   spec,
   provisionedSize,
 }: Pick<IssueVm, "provider" | "spec" | "provisionedSize">) {
-  if (provider === "host" || provider === "hetzner") return null;
-  const catalogue = provider === "boat" ? boatCatalogue : exeDevCatalogue;
+  const catalogue = vmProviderInfo(provider)?.catalogue;
+  if (catalogue?.billedWhile !== "awake") return null;
   if (!provisionedSize)
     return catalogue.smallest(wanted(spec ?? DEFAULT_ISSUE_VM))?.hourlyUsd ?? null;
   const { vcpus, memoryGb, diskGb } = provisionedSize;
   return catalogue.price({ cpu: vcpus, memoryGb, diskGb })?.hourlyUsd ?? null;
+}
+
+export function issueVmAwakeRate(
+  interval: Parameters<typeof issueVmHourlyUsd>[0] & { hourlyUsd: number | null },
+) {
+  if (vmProviderInfo(interval.provider)?.billedWhile === "exists") return "allocation";
+  const price = interval.hourlyUsd ?? issueVmHourlyUsd(interval);
+  return price !== null && Number.isFinite(price) && price >= 0 ? price : null;
 }
 
 export function resolveIssueVm(file: RepositoryVm): IssueVmSpec {

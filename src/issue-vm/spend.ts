@@ -6,22 +6,28 @@ import {
   type Q,
 } from "../db";
 
-import { issueVmHourlyUsd } from "./resources";
+import { ISSUE_VM_CATALOG, issueVmAwakeRate, issueVmHourlyUsd } from "./resources";
 
 export const DEFAULT_MONTHLY_LIMIT_USD = 50;
-export type PricedIssueVmProvider = Extract<IssueVmProvider, "exe-dev" | "boat">;
+export type PricedIssueVmProvider = keyof typeof ISSUE_VM_CATALOG.sizes;
 
 const HOUR = 3_600_000;
 const MICRO = 1_000_000;
 
 export type IssueVmSpendLimit = {
   monthlyLimitUsd: number;
-  snapshots: Record<Exclude<PricedIssueVmProvider, "exe-dev">, string | null>;
+  snapshots: Record<string, string | null>;
 };
 
 export type IssueVmSpendCheck =
   | { ok: true }
-  | { ok: false; reason: "spend_limit"; spentUsd: number; limitUsd: number; message: string };
+  | {
+      ok: false;
+      reason: "spend_limit";
+      spentUsd: number | null;
+      limitUsd: number;
+      message: string;
+    };
 
 function monthBounds(at: number) {
   const date = new Date(at);
@@ -34,7 +40,7 @@ export function* issueVmSpendLimitSteps(q: Q, workspaceId: string) {
   const row = yield* issueVmSpendSettingsSteps(q, workspaceId);
   return {
     monthlyLimitUsd: row?.monthlyLimitUsd ?? DEFAULT_MONTHLY_LIMIT_USD,
-    snapshots: { boat: row?.boatSnapshot ?? null },
+    snapshots: row?.snapshots ?? {},
   } satisfies IssueVmSpendLimit;
 }
 
@@ -44,12 +50,16 @@ export function* issueVmSpendSteps(q: Q, { workspaceId, at }: { workspaceId: str
   const until = Math.min(to, at);
   const intervals = yield* issueVmAwakeIntervalsSteps(q, { workspaceId, from, to: until });
   let spentUsd = 0;
+  let incomplete = false;
   for (const interval of intervals) {
-    if (interval.provider === "host" || String(interval.provider) === "hetzner") continue;
+    if (interval.provider === "host") continue;
     const start = Math.max(interval.startedAt, from);
     const end = Math.min(interval.endedAt ?? until, until);
-    const price = interval.hourlyUsd ?? issueVmHourlyUsd(interval) ?? 0;
-    if (end > start) spentUsd += ((end - start) / HOUR) * price;
+    if (end <= start) continue;
+    const price = issueVmAwakeRate(interval);
+    if (price === "allocation") continue;
+    if (price === null) incomplete = true;
+    else spentUsd += ((end - start) / HOUR) * price;
   }
   const allocations = yield* hetznerAllocationIntervalsSteps(q, { workspaceId, from, to: until });
   for (const allocation of allocations) {
@@ -66,13 +76,17 @@ export function* issueVmSpendSteps(q: Q, { workspaceId, at }: { workspaceId: str
         (Math.max(1, Math.ceil((end - start) / HOUR)) * allocation.hourlyUsdMicros) / MICRO;
     }
   }
-  return { ...limit, month, spentUsd: Math.round(spentUsd * MICRO) / MICRO, prices: defaultPrices };
+  return {
+    ...limit,
+    month,
+    spentUsd: incomplete ? null : Math.round(spentUsd * MICRO) / MICRO,
+    prices: defaultPrices,
+  };
 }
 
-const defaultPrices = {
-  "exe-dev": issueVmHourlyUsd({ provider: "exe-dev" }),
-  boat: issueVmHourlyUsd({ provider: "boat" }),
-};
+const defaultPrices = Object.fromEntries(
+  Object.keys(ISSUE_VM_CATALOG.sizes).map((provider) => [provider, issueVmHourlyUsd({ provider })]),
+);
 const dollars = (value: number) => `$${value.toFixed(2)}`;
 
 export function* issueVmSpendCheckSteps(
@@ -81,6 +95,24 @@ export function* issueVmSpendCheckSteps(
 ) {
   if (input.provider === "host") return { ok: true } satisfies IssueVmSpendCheck;
   const spend = yield* issueVmSpendSteps(q, input);
+  if (spend.spentUsd === null)
+    return {
+      ok: false,
+      reason: "spend_limit",
+      spentUsd: null,
+      limitUsd: spend.monthlyLimitUsd,
+      message:
+        "Monthly issue VM spend is unknown. Check the prices of the workspace’s VM providers.",
+    } satisfies IssueVmSpendCheck;
+  if (issueVmAwakeRate({ provider: input.provider, hourlyUsd: null }) === null)
+    return {
+      ok: false,
+      reason: "spend_limit",
+      spentUsd: spend.spentUsd,
+      limitUsd: spend.monthlyLimitUsd,
+      message:
+        "The issue VM provider’s price is unknown. Check the provider before starting or waking a VM.",
+    } satisfies IssueVmSpendCheck;
   if (spend.spentUsd >= spend.monthlyLimitUsd)
     return {
       ok: false,

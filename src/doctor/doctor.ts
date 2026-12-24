@@ -70,9 +70,6 @@ const FIX = {
   githubPush:
     "Give the GitHub App Contents, Pull requests and Issues write permission and accept the new permissions on the installation (docs/github-app.md).",
   githubRate: "Wait for the GitHub rate limit to recover.",
-  exeDev:
-    "Generate an exe.dev API token that may run new, ls, ssh and rm, and save it on Workspace › Runner VMs (docs/create-vm.md).",
-  boat: "Create a boat API key and save it on Workspace › Runner VMs (docs/create-vm.md).",
   tailscaleAuthKey:
     "Create a reusable, pre-authorized Tailscale auth key tagged tag:paws-runner and save it on Workspace › Runner VMs (docs/create-vm.md).",
   githubWebhook:
@@ -138,10 +135,17 @@ export function doctorChecks(probe: DoctorProbe, context: DoctorContext = {}): D
   if (context.deployLagUnavailable)
     checks.push(note("deploy-lag", `deploy lag can't be checked: ${context.deployLagUnavailable}`));
   if (facts.secrets) checks.push(secretsCheck(facts.secrets), ...secretFileChecks(facts.secrets));
-  if (facts.exeDevToken !== undefined)
-    checks.push(providerKeyCheck("exe-dev", "exe.dev", facts.exeDevToken, FIX.exeDev));
-  if (facts.boatToken !== undefined)
-    checks.push(providerKeyCheck("boat", "boat", facts.boatToken, FIX.boat));
+  for (const { id, label, status } of facts.vmKeys ?? []) {
+    checks.push(
+      providerKeyCheck(
+        id,
+        label,
+        status,
+        `Save a valid ${label} API key on Workspace › Runner VMs (docs/create-vm.md).`,
+      ),
+    );
+  }
+
   if (facts.tailscaleAuthKey !== undefined)
     checks.push(tailscaleAuthKeyCheck(facts.tailscaleAuthKey, isTailnetUrl(facts.publicUrl)));
   if (facts.webhooks) {

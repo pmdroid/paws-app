@@ -17,6 +17,7 @@ import {
   setIssueVmWantSteps,
   sweptIssueVmIdsSteps,
   type Db,
+  type VmProviderState,
   type IssueVm,
   type IssueVmMove,
   type IssueVmOperation,
@@ -71,7 +72,13 @@ function createHold(error: unknown): ProviderHold | undefined {
     : undefined;
 }
 
-export type IssueVmCall = { generation: number; signal: AbortSignal; budgetMs?: number };
+export type IssueVmCall = {
+  providerState?: VmProviderState | null;
+  saveState?: (state: VmProviderState) => void;
+  generation: number;
+  signal: AbortSignal;
+  budgetMs?: number;
+};
 
 export type IssueVmFound = "awake" | "asleep" | "missing" | "unready";
 
@@ -89,6 +96,7 @@ export type IssueVmDriver = {
 };
 
 export type IssueVmRequest = {
+  registry?: import("../config").VmRegistry;
   workspaceId: string;
   itemId: string;
   memberUserId: string;
@@ -238,6 +246,7 @@ export function createIssueVmLifecycle(
         generation: vm.generation,
         signal: controller.signal,
         budgetMs: ms,
+        providerState: vm.providerState,
       });
       const result = await Promise.race([running, interrupted.promise]);
       if (result === TIMED_OUT || result === STOPPED) {
@@ -326,14 +335,20 @@ export function createIssueVmLifecycle(
 
   const unknown = (vm: IssueVm, failure: string) => stopped(vm, { state: "unknown" }, failure);
 
-  async function settle(vm: IssueVm, op: IssueVmOperation) {
+  async function settle(vm: IssueVm, op: IssueVmOperation, providerState?: VmProviderState) {
     const at = now();
     const outcome = await store.transaction(function* (q) {
       const current = yield* lockIssueVmSteps(q, vm.id);
       if (current === null || current.generation !== vm.generation) return "stale" as const;
       if (at > vm.deadlineAt!) return "late" as const;
       if (op === "create" && options.onPhase) yield* options.onPhase(q, vm.itemId, at);
-      const set = { state: SETTLED[op], operation: null, deadlineAt: null, failure: null };
+      const set = {
+        providerState,
+        state: SETTLED[op],
+        operation: null,
+        deadlineAt: null,
+        failure: null,
+      };
       if (!(yield* moveIssueVmSteps(q, { id: vm.id, generation: vm.generation, set, now: at })))
         return "ended" as const;
       yield* followIssueVmSpendSteps(q, vm.id, set.state, at);
@@ -387,12 +402,18 @@ export function createIssueVmLifecycle(
       claimed = await claim.claimed;
       if (!claimed || shutdown.signal.aborted) return;
       onClaimed?.();
+      let providerState: VmProviderState | undefined;
       const result = await bounded(begun, op, deadlineAt - now(), (call) =>
-        driver[op](vm.id, call),
+        driver[op](vm.id, {
+          ...call,
+          saveState: (state) => {
+            providerState = state;
+          },
+        }),
       );
       if (shutdown.signal.aborted || result === STOPPED) return;
       if (result === TIMED_OUT) await unknown(begun, MISSED[op]);
-      else await settle(begun, op);
+      else await settle(begun, op, providerState);
     } catch (error) {
       if (!claimed) throw error;
       if (shutdown.signal.aborted) return;
@@ -528,7 +549,9 @@ export function createIssueVmLifecycle(
   async function step(id: string, onClaimed?: () => void) {
     const vm = await store.run((q) => issueVmByIdSteps(q, id));
     if (shutdown.signal.aborted || vm === null || !LIVE.includes(vm.state)) return false;
-    const driver = options.drivers[vm.provider];
+    const driver = Object.hasOwn(options.drivers, vm.provider)
+      ? options.drivers[vm.provider]
+      : undefined;
     if (driver === undefined) throw new Error(`No issue VM driver for ${vm.provider}`);
     if (vm.state === "unknown") return reconcile(vm, driver);
     if (vm.operation !== null) {

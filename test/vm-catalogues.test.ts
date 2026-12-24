@@ -54,6 +54,7 @@ test("an unconfigured Hetzner size stays absent and its price stays unknown even
   expect(size.hourlyUsd).toBeNull();
   expect(plugin.catalogue.price(size)).toBeNull();
   expect(issueVmHourlyUsd({ provider: "hetzner" })).toBeNull();
+  expect(issueVmHourlyUsd({ provider: "removed" })).toBeNull();
 });
 
 test("dashboard and hourly spend use the same dated provider rates", () => {

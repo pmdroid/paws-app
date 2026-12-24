@@ -107,6 +107,31 @@ const ready = '[data-vm-provider="boat"]';
 export default [
   { name: "workspace-runner-vms", path, api, ready },
   {
+    name: "workspace-runner-vms-recovery",
+    path,
+    ready,
+    api: {
+      ...api,
+      "/api/settings/vm-providers": providers([
+        {
+          id: "archive",
+          label: "Archive Cloud",
+          installed: false,
+          credential: { key: "archive", label: "Archive key", help: "" },
+          configuration: configuration("snapshot", "Snapshot", "nightly"),
+          status: {
+            set: true,
+            check: null,
+            vms: [
+              { vmName: "machine", providerVmId: "server-2048", runnerId: null, step: "ready" },
+            ],
+          },
+        },
+        boat,
+      ]),
+    },
+  },
+  {
     name: "workspace-runner-vms-more",
     path,
     api,

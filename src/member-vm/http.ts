@@ -10,6 +10,7 @@ import {
   type Db,
   type MemberVmReportedSize,
 } from "../db";
+import { vmProviderInfo } from "../config";
 import { journalCaught } from "../journal";
 import {
   isExeDevPoolName,
@@ -62,7 +63,10 @@ export type MemberVmView = {
   id: string;
   vmName: string;
   pool: string | null;
-  provider: MemberVm["provider"];
+  provider: string;
+  providerLabel?: string;
+  installed?: boolean;
+  providerVmId?: string | null;
   userId: string;
   ownerName: string | null;
   step: MemberVm["step"];
@@ -85,11 +89,14 @@ export type MemberVmResponse =
 
 export type MemberVmPoolsResponse = { available: false } | { available: true; pools: ExeDevPool[] };
 
+type StoredVm = Omit<MemberVm, "provider"> & { provider: string };
+
 export function memberVmView(
-  row: MemberVm,
+  row: StoredVm,
   now: number,
   ownerName: string | null = null,
   size: MemberVmReportedSize | null = null,
+  admin = false,
 ): MemberVmView {
   const began: Record<MemberVm["step"], number | null> = {
     create: row.createdAt,
@@ -118,7 +125,11 @@ export function memberVmView(
       elapsedMs: Math.max(0, (failed ? row.updatedAt : now) - row.stepStartedAt),
     };
   });
+  const info = vmProviderInfo(row.provider);
   return {
+    ...(info
+      ? { providerLabel: info.label }
+      : { installed: false, ...(admin ? { providerVmId: row.providerVmId } : {}) }),
     id: row.id,
     vmName: row.vmName,
     pool: row.pool,
@@ -134,7 +145,7 @@ export function memberVmView(
   };
 }
 
-function deleteView(row: MemberVm, now: number): MemberVmDeleteView | null {
+function deleteView(row: StoredVm, now: number): MemberVmDeleteView | null {
   if (row.deleteStep === null) return null;
   const began = parseRecord(row.deleteAt);
   const current = MEMBER_VM_DELETE_STEPS.indexOf(row.deleteStep);
@@ -330,10 +341,21 @@ export function createMemberVmHttp(options: {
       const sizes = await store.run((q) => memberVmReportedSizesSteps(q, member.workspaceId, ids));
       const vms: MemberVmView[] = [];
       for (const row of rows)
-        vms.push(memberVmView(row, at, await memberName(store, row.userId), sizes.get(row.id)));
+        vms.push(
+          memberVmView(
+            row,
+            at,
+            await memberName(store, row.userId),
+            sizes.get(row.id),
+            isWorkspaceAdmin(current.role),
+          ),
+        );
       return json({
         available: true,
-        vm: own === null ? null : memberVmView(own, at, null, sizes.get(own.id)),
+        vm:
+          own === null
+            ? null
+            : memberVmView(own, at, null, sizes.get(own.id), isWorkspaceAdmin(current.role)),
         vms,
         ...(size === null ? {} : { size }),
       } satisfies MemberVmResponse);

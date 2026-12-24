@@ -1,4 +1,4 @@
-import { issueVmHourlyUsd } from "../issue-vm";
+import { issueVmAwakeRate } from "../issue-vm";
 import {
   infraUsageSteps,
   lockInfraCostDaySteps,
@@ -33,7 +33,7 @@ export async function writeInfraCostDay(store: Db, from: number, missingOnly = f
   await store.transaction(function* (q) {
     yield* lockInfraCostDaySteps(q, day);
     const runners = yield* pricedRunnersSteps(q, from, from + DAY_MS);
-    const { executions, vms } = yield* infraUsageSteps(
+    const { executions, vms, allocations } = yield* infraUsageSteps(
       q,
       from,
       from + DAY_MS,
@@ -64,11 +64,12 @@ export async function writeInfraCostDay(store: Db, from: number, missingOnly = f
     for (const interval of vms) {
       const ms = duration(interval, from);
       if (ms === 0) continue;
-      if (interval.provider === "host") addRunnerUsage(interval.hostRunnerId, interval, ms);
-      if (interval.provider !== "exe-dev" && interval.provider !== "boat") continue;
-      const hourlyUsd =
-        interval.hourlyUsd ?? issueVmHourlyUsd({ ...interval, provider: interval.provider });
-      if (hourlyUsd === null) continue;
+      if (interval.provider === "host") {
+        addRunnerUsage(interval.hostRunnerId, interval, ms);
+        continue;
+      }
+      const hourlyUsd = issueVmAwakeRate(interval);
+      if (hourlyUsd === null || hourlyUsd === "allocation") continue;
       let entry = vmUsage.get(interval.vmId);
       if (!entry) {
         entry = {
@@ -94,6 +95,25 @@ export async function writeInfraCostDay(store: Db, from: number, missingOnly = f
     const rows: InfraCostRow[] = [];
     for (const { row, ms, micros } of vmUsage.values()) {
       rows.push({ ...row, seconds: seconds(ms), amountMicros: BigInt(Math.round(micros)) });
+    }
+    // Why: Monthly billing rounds up partial hours once. Charge only newly started hours each day.
+    const date = new Date(from);
+    const month = Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1);
+    for (const allocation of allocations) {
+      const start = Math.max(month, allocation.startedAt);
+      const end = Math.min(from + DAY_MS, allocation.endedAt ?? from + DAY_MS);
+      const previous = Math.max(0, Math.ceil((from - start) / 3_600_000));
+      const hours = Math.max(1, Math.ceil((end - start) / 3_600_000)) - previous;
+      rows.push({
+        ...attribution(allocation),
+        ownerUserId: allocation.memberUserId,
+        day,
+        kind: "issue_vm",
+        sourceId: allocation.vmId,
+        provider: allocation.provider,
+        seconds: seconds(duration(allocation, from)),
+        amountMicros: BigInt(hours) * BigInt(allocation.hourlyUsdMicros),
+      });
     }
     for (const { runnerId, monthlyMicros, capacity } of runners) {
       const items = [...runnerUsage.get(runnerId)!.values()];

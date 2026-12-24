@@ -116,6 +116,10 @@ For a new installation that has not allocated Hetzner VMs, you can instead suppl
 2. Placement is off until both the host enables `PAWS_HETZNER_UI_ALLOW_PLACEMENT=1` and a workspace admin enables **Allow new Hetzner Issue VMs** in the card. Restart all Paws processes when applying either switch. A stale quote, missing token, or removed or mismatched catalogue profile still blocks new VMs.
 3. Turning placement off keeps the original configuration for existing VM cleanup. To renew the quote or update the trusted runner release, edit the catalogue entry under the same profile name without changing its allocation identity, then restart. Existing deployments configured directly using `PAWS_HETZNER_ISSUE_VM` keep their configuration and rollout path; the UI does not migrate them.
 
+Paws estimates Hetzner costs from the quoted server and primary IPv4 rates. It rounds each allocation up to whole hours within each UTC month, including time powered off or waiting for deletion. The estimate does not apply invoice caps. If an awake VM has no recorded or available rate, the workspace shows unknown spend and pauses new cloud VM starts until the rate is available.
+
+If a provider shows **Plugin not installed**, restore it with the original account to retry cleanup. Otherwise, use the remote ID shown to admins to check and remove the VM and any billable addresses at the provider. Removing a saved key or snapshot setting leaves the remote VM intact. Paws keeps the identifier until the driver confirms deletion.
+
 ## Troubleshoot issue VMs in a test workspace
 
 Use a staging installation with a dedicated Linear project and a separate provider account with spending limits. Delegating the test issue can incur charges. Keep diagnostics disabled in production.

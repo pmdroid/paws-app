@@ -60,14 +60,35 @@ test("a member VM row from before the provider columns lives on exe.dev under it
       { id: "vm-1", provider: "exe-dev", provider_vm_id: "ada-paws" },
       { id: "vm-2", provider: "exe-dev", provider_vm_id: null },
     ]);
-    const refused = await sqlRun(
-      migrated.store,
-      "UPDATE member_vm SET provider = 'elsewhere' WHERE id = 'vm-1'",
-    ).then(
-      () => null,
-      (error: Error) => error,
+    await sqlRun(migrated.store, "UPDATE member_vm SET provider = 'elsewhere' WHERE id = 'vm-1'");
+    expect(await sqlRows(migrated.store, "SELECT provider FROM member_vm WHERE id='vm-1'")).toEqual(
+      [{ provider: "elsewhere" }],
     );
-    expect(String(refused?.cause ?? refused)).toContain("member_vm_check_7");
+  } finally {
+    await migrated.close();
+  }
+});
+
+test("a stored Boat snapshot survives the move to provider settings", async () => {
+  const dir = join(tempHome(), "pglite");
+  const old = await migratedBefore(dir, "0201_vm_provider_state");
+  await sqlRun(
+    old.store,
+    "INSERT INTO workspace (id, linear_organization_id, name, created_at) VALUES ('ws', 'org', 'Org', 100)",
+  );
+  await sqlRun(
+    old.store,
+    "INSERT INTO issue_vm_spend (workspace_id,monthly_limit_usd,boat_snapshot,updated_at) VALUES ('ws',20,'base-image',100)",
+  );
+  await old.close();
+  const migrated = await openPawsStore({ url: null, pgliteDir: dir });
+  try {
+    expect(
+      await sqlRows(
+        migrated.store,
+        "SELECT snapshots->>'boat' AS snapshot, monthly_limit_usd AS budget FROM issue_vm_spend WHERE workspace_id='ws'",
+      ),
+    ).toEqual([{ snapshot: "base-image", budget: 20 }]);
   } finally {
     await migrated.close();
   }

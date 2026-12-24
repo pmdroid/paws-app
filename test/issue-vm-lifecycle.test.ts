@@ -1,4 +1,5 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
+import { createPluginRegistry, PLUGIN_API_VERSION } from "../src/plugins";
 import { eq } from "drizzle-orm";
 import {
   issueVmsInUseSteps,
@@ -8,6 +9,7 @@ import {
   type IssueVm,
 } from "../src/db";
 import {
+  recordIssueVmSteps,
   createFakeIssueVmDriver,
   createIssueVmLifecycle,
   createIssueVmSweep,
@@ -90,6 +92,90 @@ async function asleepVm(w: World) {
 }
 
 describePglite((connect) => {
+  test("an installed VM saves snapshot state on sleep and keeps its remote ID after uninstall", async () => {
+    const w = await world(connect);
+    await insertWorkItem(w.db, "item-1", NOW);
+    const registry = createPluginRegistry([
+      {
+        definition: {
+          kind: "vm-provider",
+          name: "fixture",
+          apiVersion: PLUGIN_API_VERSION,
+          implementationVersion: "1",
+          configSchema: { type: "object" },
+          needs: [],
+        },
+      },
+    ]);
+    const input = {
+      workspaceId: "acme",
+      itemId: "item-1",
+      memberUserId: "ada",
+      provider: "fixture",
+      now: NOW,
+    };
+    await expect(w.db.run((q) => recordIssueVmSteps(q, input))).rejects.toThrow("not installed");
+    await expect(
+      w.db.run((q) =>
+        recordIssueVmSteps(q, {
+          ...input,
+          registry,
+          providerState: { version: 1, refs: { secret: "unsafe" } },
+        }),
+      ),
+    ).rejects.toThrow("Invalid VM provider state");
+    const id = await w.db.run((q) => recordIssueVmSteps(q, { ...input, registry }));
+    const state = { version: 1, refs: { snapshot: "snap-1" } };
+    const lifecycle = createIssueVmLifecycle(w.db, {
+      drivers: {
+        fixture: {
+          ...w.driver,
+          async sleep(_, call) {
+            call.saveState!(state);
+          },
+        },
+      },
+      now: () => w.clock.t,
+    });
+    await lifecycle.sweep();
+    await asleep(w);
+    await lifecycle.sweep();
+    expect(await row(w.db)).toMatchObject({ state: "asleep", providerState: state });
+    await w.db.run((q) =>
+      q.exec(
+        q.orm
+          .update(q.t.issueVm)
+          .set({ state: "deleting", providerVmId: "remote-1" })
+          .where(eq(q.t.issueVm.id, id)),
+      ),
+    );
+    await createIssueVmSweep(w.db, { drivers: {}, now: () => w.clock.t })();
+    expect(await row(w.db)).toMatchObject({
+      providerVmId: "remote-1",
+      providerState: state,
+      state: "deleting",
+      deletedAt: null,
+      failure: expect.stringContaining("Restore the provider"),
+    });
+  });
+  test.each(["boat", "exe-dev", "hetzner", "host"])(
+    "persists versioned %s resource identifiers",
+    async (provider) => {
+      const w = await world(connect);
+      const providerState = { version: 2, refs: { image: "img-1", generation: 4 } };
+      await w.db.run((q) =>
+        recordIssueVmSteps(q, {
+          workspaceId: "acme",
+          itemId: "item-1",
+          memberUserId: "ada",
+          provider,
+          providerState,
+          now: NOW,
+        }),
+      );
+      expect((await row(w.db)).providerState).toEqual(providerState);
+    },
+  );
   test.each(["create", "wake", "sleep"] as const)("shutdown releases a claimed %s", async (op) => {
     const w = await world(connect);
     await insertWorkItem(w.db, "item-1", NOW);
