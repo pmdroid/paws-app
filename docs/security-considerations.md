@@ -16,6 +16,8 @@ When enabling Docker for agent work, use the rootless daemon provided for the ag
 
 Review runner access when a member leaves or a host is retired. Use the Runners page to manage enrolled hosts, and Settings › Agent accounts to manage agent sign-ins ([Sign in to agent accounts](runner-enrollment.md#sign-in-to-agent-accounts)).
 
+When the workspace pays with its own API keys, every agent turn can read the key it runs with. Use keys made only for Paws, set a spending limit at the provider, and replace a key there if it may have leaked.
+
 ## Verify a downloaded package
 
 ```sh

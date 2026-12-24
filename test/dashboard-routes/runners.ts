@@ -36,6 +36,7 @@ export const RUNNERS_ROUTES: RouteEntry[] = [
   api("GET POST", "/api/runners/agent-accounts", "delegated", "src/account-management"),
   ...[
     ["PUT", "/api/runners/agent-accounts/order"],
+    ["GET PUT", "/api/runners/agent-accounts/payer"],
     ["GET POST", "/api/runners/agent-accounts/workspace-keys"],
     ["PUT DELETE", "/api/runners/agent-accounts/workspace-keys/:agent"],
     ["PUT", "/api/runners/agent-accounts/:id/extra-usage"],

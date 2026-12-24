@@ -47,7 +47,9 @@ test("workspace API keys use plugin checks and encrypted storage without runner 
     const second = { ...admin, userId: other };
     const member = { ...admin, role: "member" as const };
     const provider = fakeApiKeyProvider(["sk-first", "sk-next", "sk-latest"]);
+    let machine = false;
     const api = createAccountManagement({
+      canRunWork: async () => machine,
       store: db,
       secretsDir,
       requiredAgents: () => ["claude", "codex", "claude"],
@@ -87,6 +89,31 @@ test("workspace API keys use plugin checks and encrypted storage without runner 
     expect(new Set(provider.calls.map((call) => new URL(call.url).hostname))).toEqual(
       new Set(["api.anthropic.com", "api.openai.com", "openrouter.ai"]),
     );
+    const payer = async (method: string, body?: unknown, who = admin) => {
+      const response = (await api(
+        new Request("https://paws.invalid/api/runners/agent-accounts/payer", {
+          method,
+          ...(body ? { body: JSON.stringify(body) } : {}),
+        }),
+        who,
+      ))!;
+      const answer = (await response.json()) as { payer?: string; error?: string };
+      return { status: response.status, ...answer };
+    };
+    expect(await payer("GET", undefined, member)).toEqual({ status: 200, payer: "member" });
+    expect((await payer("PUT", { payer: "workspace" }, member)).status).toBe(403);
+    expect((await payer("PUT", { payer: "nobody" })).status).toBe(400);
+    expect(await payer("PUT", { payer: "workspace" })).toMatchObject({
+      status: 409,
+      error: expect.stringContaining("VM host"),
+    });
+    machine = true;
+    provider.setOffline(true);
+    expect((await payer("PUT", { payer: "workspace" })).status).toBe(503);
+    provider.setOffline(false);
+    expect((await payer("GET")).payer).toBe("member");
+    expect(await payer("PUT", { payer: "workspace" })).toEqual({ status: 200, payer: "workspace" });
+    expect((await payer("GET")).payer).toBe("workspace");
     const original = await accounts();
     expect(original).toHaveLength(3);
     for (const { agent, id } of original) {

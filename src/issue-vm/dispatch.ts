@@ -13,10 +13,12 @@ import {
   latestItemIssueVmSteps,
   liveHostIssueVmsSteps,
   liveIssueVmItemsSteps,
+  fixWorkPayerSteps,
   reusableIssueVmSteps,
   reuseIssueVmSteps,
   runnerStandingSteps,
   undeletedFailedIssueVmsSteps,
+  workPayerSteps,
   workspaceVmHostsSteps,
   type Db,
   type IssueVm,
@@ -312,6 +314,9 @@ export function* issueVmPlacementSteps(q: Q, given: IssueVmDispatchInput): Steps
   if (chosen === null) return yield* noIssueVmSteps(q, given);
   if (!hasLiveIssueVm(latest) && chosen.provider !== undefined) {
     const request = { workspaceId, memberUserId, itemId, provider: chosen.provider, spec, now };
+    const paidBy = write
+      ? yield* fixWorkPayerSteps(q, workspaceId, itemId)
+      : yield* workPayerSteps(q, workspaceId, itemId);
     const candidate =
       chosen.provider === "hetzner"
         ? null
@@ -319,6 +324,7 @@ export function* issueVmPlacementSteps(q: Q, given: IssueVmDispatchInput): Steps
             ...request,
             asleepAfter: yield* issueVmIdleCutoffSteps(q, now),
             claim: write,
+            paidBy,
           });
     if (candidate) {
       const admission = yield* issueVmWakeAdmissionSteps(q, { ...request, at: now });

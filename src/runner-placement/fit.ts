@@ -91,7 +91,7 @@ type SignInInput = {
   purpose: PlacementPurpose;
   at: number;
   itemId?: string;
-  /** The member the work is for. Left out when no work is placed, as for a model probe. */
+  // Invariant: Left out only when no work is placed, as for a model probe.
   requesterId?: string;
   admitting?: boolean;
   exceptCommandId?: string;
