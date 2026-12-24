@@ -21,6 +21,8 @@ import {
 } from "../config";
 import {
   DEFAULT_SESSION_DONE,
+  getWorkspaceSteps,
+  issueSourceInstallSteps,
   parseSessionDone,
   readSessionDone,
   saveSessionDone,
@@ -32,6 +34,7 @@ import { json, localRequest, readJson, sameToken } from "./handler";
 
 export type MergeSettingsOptions = {
   trustedOrigin?: string;
+  workspaceId?: string;
   role?: string;
   changed?: () => void;
   home: string;
@@ -71,6 +74,15 @@ const MAIN_MOVED_NAMES: Record<MergeChoice["mainMoved"], string> = {
   closeout: "Always update the branch and run Closeout again",
 };
 
+async function hasLinearSessions({ store, workspaceId }: MergeSettingsOptions) {
+  if (!store || !workspaceId) return true;
+  return store.run(function* (q) {
+    if ((yield* getWorkspaceSteps(q, workspaceId))?.organizationId) return true;
+    const install = yield* issueSourceInstallSteps(q, workspaceId, "linear");
+    return install?.state === "connected" && install.revokedAt === null;
+  });
+}
+
 export async function handleMergeSettingsRequest(
   request: Request,
   options: MergeSettingsOptions,
@@ -90,9 +102,10 @@ export async function handleMergeSettingsRequest(
       journalCaught(caughtError1, "merging.handleMergeSettingsRequest.readMergeSettings", null);
       return json({ error: "Merging settings could not be read" }, 503);
     }
-    let session: SessionDoneSettings;
+    let session: SessionDoneSettings | undefined;
     try {
-      session = options.store ? await readSessionDone(options.store) : DEFAULT_SESSION_DONE;
+      if (await hasLinearSessions(options))
+        session = options.store ? await readSessionDone(options.store) : DEFAULT_SESSION_DONE;
     } catch (caughtError2) {
       journalCaught(caughtError2, "merging.handleMergeSettingsRequest.readSessionDone", null);
       return json({ error: "Merging settings could not be read" }, 503);
@@ -204,9 +217,11 @@ export async function handleMergeSettingsRequest(
   } catch (caughtError4) {
     journalCaught(caughtError4, "merging.handleMergeSettingsRequest.loadSettings", null);
   }
+  let showSession: boolean;
   let sessionBefore = DEFAULT_SESSION_DONE;
   let sessionAfter = DEFAULT_SESSION_DONE;
   try {
+    showSession = await hasLinearSessions(options);
     if (options.store) sessionBefore = await readSessionDone(options.store);
     sessionAfter = session ? parseSessionDone(session, sessionBefore) : sessionBefore;
   } catch (error) {
@@ -297,7 +312,7 @@ export async function handleMergeSettingsRequest(
   return json({
     default: policy.default,
     ...ciFixSettingsView(deployment.ciFixAttempts, deployment.env ?? {}),
-    ...sessionAfter,
+    ...(showSession ? sessionAfter : {}),
     autoApproveHighRisk: autoApproveHighRisk ?? before?.autoApproveHighRisk ?? false,
     overlapHold: after?.overlapHold ?? overlapHold ?? before?.overlapHold ?? true,
     parallel: after?.parallel ?? parallel,

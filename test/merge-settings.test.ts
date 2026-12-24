@@ -13,6 +13,7 @@ import {
 import { createFakeRepositoryConfigReader } from "../src/repository-config";
 import { readConfigText } from "./saved-settings";
 import { handleMergeSettingsRequest, type MergeSettingsOptions } from "../src/settings";
+import { tempStore } from "./pglite";
 import { tempHome } from "./helpers";
 
 const PAWS = "843abf82-7a05-4340-b47b-2c81fe6e6e16";
@@ -147,6 +148,49 @@ describe("Merging settings API", () => {
       sessionDone: "pull_request",
       sessionQuietMinutes: 10,
     });
+  });
+
+  test("a standalone workspace only sees session timing while Linear is connected", async () => {
+    const { db, close } = await tempStore();
+    try {
+      const options = { ...fixture().options, store: db, workspaceId: "workspace" };
+      const view = async (method = "GET") =>
+        (await handleMergeSettingsRequest(
+          request(
+            method,
+            method === "PUT" ? { default: { order: "queue", mainMoved: "ci" } } : undefined,
+          ),
+          options,
+        ))!.json();
+      await db.run((q) =>
+        q.exec(
+          q.orm
+            .insert(q.t.workspace)
+            .values({ id: "workspace", name: "Acme", linearOrganizationId: null, createdAt: 1 }),
+        ),
+      );
+      expect(await view()).not.toHaveProperty("sessionDone");
+      expect(await view("PUT")).not.toHaveProperty("sessionDone");
+      await db.run((q) =>
+        q.exec(
+          q.orm.insert(q.t.issueSourceInstall).values({
+            id: "ls",
+            source: "linear",
+            instance: "linear",
+            workspaceId: "workspace",
+            accountId: "org",
+            state: "connected",
+            createdAt: 1,
+            updatedAt: 1,
+          }),
+        ),
+      );
+      expect(await view()).toHaveProperty("sessionDone", "pull_request");
+      await db.run((q) => q.exec(q.orm.update(q.t.issueSourceInstall).set({ revokedAt: 2 })));
+      expect(await view()).not.toHaveProperty("sessionDone");
+    } finally {
+      await close();
+    }
   });
 
   test("each main_moved value saves and reads back, and saving the unchanged page succeeds", async () => {

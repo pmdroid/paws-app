@@ -50,7 +50,6 @@ type View = {
 };
 
 const PARALLEL = [1, 3, 5];
-const LANE_PARTS = ["Repository", "Linear project", "Person who delegated the issue"];
 
 export function laneNames(items: readonly LaneItem[]): string[] {
   const repositories = new Set(items.map((item) => item.repository));
@@ -72,14 +71,21 @@ function lanePreview(queue: readonly LaneItem[] | undefined): string {
 }
 
 function lanesSection(data: MergeSettingsView, queue: readonly LaneItem[] | undefined): string {
+  const parts = [
+    "Repository",
+    data.sessionDone ? "Linear project" : "Project",
+    "Person who delegated the issue",
+  ];
   const parallel = data.parallel ?? 1;
   const counts = [...new Set([...PARALLEL, parallel])].sort((a, b) => a - b);
   return `<section id="merge-lanes">${settingsSection("Merge lanes")}${settingsRow(
     {
       label: "Each lane has its own",
-      hint: "Pull requests in one lane merge in order. Lanes don't wait for each other. GitHub issues do not use Linear project lanes.",
+      hint:
+        "Pull requests in one lane merge in order. Lanes don't wait for each other." +
+        (data.sessionDone ? " GitHub issues do not use Linear project lanes." : ""),
     },
-    `<div data-design-primitive><ul class="settings-options">${LANE_PARTS.map((part) => `<li>${part}</li>`).join("")}</ul></div><small class="ds-hint" id="merge-lanes-preview">${esc(lanePreview(queue))}</small>`,
+    `<div data-design-primitive><ul class="settings-options">${parts.map((part) => `<li>${part}</li>`).join("")}</ul></div><small class="ds-hint" id="merge-lanes-preview">${esc(lanePreview(queue))}</small>`,
   )}${settingsRow(
     { label: "Issues without a project" },
     "<div data-design-primitive><span>Each issue merges on its own</span></div>",
@@ -336,7 +342,7 @@ function hotFileSection(data: MergeSettingsView, view: View): string {
   );
 }
 
-function checksSection({ ciFixAttempts, source }: MergeSettingsView): string {
+function checksSection({ ciFixAttempts, source, sessionDone }: MergeSettingsView): string {
   if (ciFixAttempts === undefined) return "";
   return settingsFold(
     {
@@ -347,7 +353,11 @@ function checksSection({ ciFixAttempts, source }: MergeSettingsView): string {
     `<div id="merge-pull-request-checks">${settingsRow(
       {
         label: "CI fix attempts",
-        hint: "When CI fails on a pull request, Paws sends the failing checks and their links back to the implementing agent. After the last attempt, Paws asks in the issue's Linear session.",
+        hint:
+          "When CI fails on a pull request, Paws sends the failing checks and their links back to the implementing agent. " +
+          (sessionDone
+            ? "After the last attempt, Paws asks in the issue's Linear session."
+            : "After the last attempt, Paws asks what to do in the Paws session."),
       },
       `<div data-design-primitive><span>${ciFixAttempts}</span></div>${source ? `<div data-env-source="ciFixAttempts">${environmentHint(source.variable)}</div>` : ""}<p class="ds-hint"><code>limits.ci_fix_attempts</code> in a repository's <code>.agents/paws.yaml</code> overrides it.</p>`,
     )}</div>`,
