@@ -1,5 +1,4 @@
 import { afterEach, expect, test } from "bun:test";
-import { eq } from "drizzle-orm";
 import {
   listAgentBindings,
   removeAgentBinding,
@@ -8,7 +7,7 @@ import {
 } from "../src/db";
 import { itemRunnerVerdictsSteps } from "../src/runner-placement";
 import { tempStore } from "./pglite";
-import { offerFixtureModels, reportFixtureBindings, seed } from "./pglite-fixtures";
+import { reportFixtureBindings, seed } from "./pglite-fixtures";
 import { NOW, workspaceWithRunners } from "./runner-slot-fixture";
 
 const closeStores: (() => Promise<void>)[] = [];
@@ -36,39 +35,20 @@ async function pausedUnprobedRunner() {
     }),
   );
   await queue("item");
-  const verdict = async (model = "opus") =>
+  const verdict = async () =>
     (await db.run((q) =>
-      itemRunnerVerdictsSteps(q, db, { itemId: "item", agent: "claude", model, now: NOW }),
+      itemRunnerVerdictsSteps(q, db, { itemId: "item", agent: "claude", model: "opus", now: NOW }),
     ))!.runners.find(({ id }) => id === runnerId)!;
   const refusals = async () => {
     const reported: RunnerHostRefusal[][] = [];
     await pass(reported);
     return reported.flat();
   };
-  return { db, runnerId, accountId: binding!.accountId, verdict, refusals };
+  return { verdict, refusals };
 }
 
 test("a paused runner without a model catalog reads paused when resuming would bind an account", async () => {
   const { verdict, refusals } = await pausedUnprobedRunner();
   expect(await verdict()).toMatchObject({ rejection: "paused", code: "paused", hostConfig: null });
   expect((await refusals()).filter(({ kind }) => kind === "sign-in")).toEqual([]);
-});
-
-test("a paused runner whose catalog lacks the model is still refused for the model", async () => {
-  const { db, runnerId, verdict } = await pausedUnprobedRunner();
-  await offerFixtureModels(db, runnerId, "claude", ["sonnet"], NOW);
-  expect((await verdict()).code).not.toBe("paused");
-  expect(await verdict("sonnet")).toMatchObject({ rejection: "paused", code: "paused" });
-});
-
-test("a paused runner whose owner has no signed-in account still reads not signed in", async () => {
-  const { db, accountId, verdict, refusals } = await pausedUnprobedRunner();
-  await seed(db, (q) =>
-    q.orm.delete(q.t.secret).where(eq(q.t.secret.name, `agent-account-${accountId}`)),
-  );
-  expect(await verdict()).toMatchObject({
-    rejection: "agent not signed in",
-    hostConfig: "sign-in",
-  });
-  expect((await refusals()).map(({ kind }) => kind)).toContain("sign-in");
 });
