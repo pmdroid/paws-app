@@ -68,11 +68,6 @@ export async function restartCandidateFrom(input: {
   }
 }
 
-/**
- * Imports a runner's candidate into the bare mirror: fetches the branch under a scratch ref,
- * checks that it is `candidateSha` and descends from the base or main, then moves the item's
- * candidate ref from `baseSha` to it. A ref that moved meanwhile refuses the import.
- */
 export async function fetchRunnerCandidate(input: {
   mirror: string;
   ref: string;
@@ -133,7 +128,6 @@ export async function fetchRunnerCandidate(input: {
   }
 }
 
-/** Moves the item's candidate ref in the mirror to a branch tip that carries its work. */
 export async function fastForwardToBranchTip(input: {
   mirror: string;
   ref: string;
@@ -178,7 +172,7 @@ export async function fastForwardToBranchTip(input: {
     );
     if (!descends && !(await containedIn(run, tip, head))) return null;
     input.signal.throwIfAborted();
-    // The old value refuses a ref that moved since it was read.
+    // Invariant: The old value refuses a ref that moved since it was read.
     const moved = await run(["update-ref", input.ref, tip, head]).then(
       () => false,
       () => true,

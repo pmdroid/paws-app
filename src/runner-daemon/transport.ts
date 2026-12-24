@@ -16,7 +16,6 @@ export class RunnerRequestError extends Error {
     readonly method?: string,
     readonly path?: string,
     readonly durationMs?: number,
-    /** The `error` text of a JSON error body, such as why Paws refused an artifact. */
     readonly reason?: string,
   ) {
     super(
@@ -36,11 +35,6 @@ export function isIdentityRejected(error: unknown): error is RunnerRequestError 
   );
 }
 
-/**
- * A request that never got an HTTP response: DNS, connect, TLS or timeout. `host` is the endpoint's
- * `hostname:port` and `code` is the system or TLS error code (`ENOTFOUND`, `ECONNREFUSED`,
- * `ETIMEDOUT`, `CERT_HAS_EXPIRED`, ...), so a caller can say why without echoing a body or header.
- */
 export class RunnerTransportError extends Error {
   constructor(
     message: string,
@@ -53,12 +47,10 @@ export class RunnerTransportError extends Error {
   }
 }
 
-/** The `hostname:port` an HTTPS request to `url` connects to. */
 export function endpointHost(url: URL): string {
   return `${url.hostname}:${url.port || "443"}`;
 }
 
-/** Wrap a request-level failure, keeping only a well-formed error code. */
 export function transportFailure(
   error: unknown,
   url: URL,
@@ -115,10 +107,6 @@ export async function requestJson(input: RunnerRequest, timeoutMs?: number): Pro
   }
 }
 
-/**
- * Streams a response body to `onData` without holding it, refused once it passes `limit` bytes.
- * Resolves with the response headers once a 2xx body ends.
- */
 export function requestStream(
   input: RunnerRequest,
   accept: string,
@@ -205,7 +193,6 @@ function sendStream(
   });
 }
 
-/** The raw response body, refused once it passes `limit` bytes. */
 export function requestBytes(
   input: RunnerRequest,
   accept: string,

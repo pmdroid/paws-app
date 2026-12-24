@@ -30,7 +30,6 @@ const KIND_LABEL: Record<StatusActivity["kind"], string> = {
   prompt: "Handoff",
 };
 
-/** The word a transcript line shows for its kind. */
 export function entryKind(entry: StatusActivity): string {
   return entry.kind === "system" && entry.text.startsWith("Agent turn ended")
     ? "Turn"
@@ -139,7 +138,6 @@ function scrollToBottom(smooth: boolean): void {
 
 const DIFF = /^(?:diff --git |@@ -\d|--- (?:a\/|\/dev\/null)|\+\+\+ (?:b\/|\/dev\/null))/m;
 
-/** How a transcript line reads in the feed. Here agent messages arrive as `system` lines. */
 export function transcriptFeedKind(entry: StatusActivity): FeedKind & { diff: boolean } {
   const turn = entry.kind === "system" && entry.text.startsWith("Agent turn ended");
   const kind = turn
@@ -154,7 +152,7 @@ export function transcriptFeedKind(entry: StatusActivity): FeedKind & { diff: bo
   };
 }
 
-/** `open` starts a fold open; diffs always start open. */
+/* Invariant: `open` starts a fold open; diffs always start open. */
 function Entry({ entry, open = false }: { entry: StatusActivity; open?: boolean }) {
   const kind = transcriptFeedKind(entry);
   const split = entry.text.indexOf("\n");
@@ -193,7 +191,6 @@ function Entry({ entry, open = false }: { entry: StatusActivity; open?: boolean 
   );
 }
 
-/** Whether a line has command output, a failure log or a result behind a fold that isn't a diff. */
 function outputFold(entry: StatusActivity): boolean {
   const kind = transcriptFeedKind(entry);
   const split = entry.text.indexOf("\n");
@@ -210,7 +207,6 @@ function Session({
   openOutput: boolean;
 }) {
   const at = session.entries[0]!.at;
-  // As in the full view of the mockup, the latest session's last output starts open.
   const last = latest ? session.entries.findLastIndex(outputFold) : -1;
   return (
     <section aria-label={`Session ${session.session}`}>

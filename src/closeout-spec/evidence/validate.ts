@@ -6,7 +6,6 @@ import evidenceSchema from "../schema/evidence.schema.json" with { type: "json" 
 const schema = readSchema();
 const validate: ValidateFunction = new Ajv2020({ allErrors: true, strict: true }).compile(schema);
 
-/** A schema-invalid record is not evidence. Callers block instead of skipping the file. */
 export function checkEvidence(
   value: unknown,
 ): { ok: true; record: EvidenceRecord } | { ok: false; message: string } {

@@ -7,16 +7,13 @@ import { builtinActs, compareLinearPaths, pluginActs } from "./plugin-watch";
 import { isRecord, readString } from "./read";
 import { parseAgentEvent, verifyLinearDelivery } from "./webhook";
 
-/** Which path takes a workspace's Linear deliveries: the old one, the old one watched, or the plugin. */
 export type LinearPathMode = "builtin" | "watch" | "plugin";
 
 export type LinearPathRouterStore = {
-  /** The workspace that owns the Linear organization, and its switch. */
   modeFor(organizationId: string | null): Promise<{
     workspaceId: string | null;
     mode: LinearPathMode;
   }>;
-  /** Claims the delivery for a path and returns the path that has it; see claimLinearDeliverySteps. */
   claim(input: {
     dedupeKey: string;
     sessionId: string | null;
@@ -35,7 +32,6 @@ export type LinearPathRouterStore = {
     matches: boolean;
     differences: readonly string[];
   }): Promise<void>;
-  /** Compares what both paths send for work that ended; see recordEndedLinearSends. */
   recordSends?(input: { workspaceId: string; now: number }): Promise<void>;
 };
 
@@ -43,20 +39,11 @@ export type LinearPathRouterOptions = {
   pluginOnly?: boolean;
   store: LinearPathRouterStore;
   webhookSecret: () => Promise<string | null>;
-  /**
-   * The secrets of the plugin's installs. A delivery signed with any of them is routed, and the
-   * path that takes it checks it again with its own secret.
-   */
+  /* Security: The secrets of the plugin's installs. A delivery signed with any of them is routed, and the path that takes it checks it again with its own secret. */
   pluginWebhookSecrets?: () => Promise<readonly string[]>;
-  /**
-   * The plugin path's handler: issue intake for the Linear provider instance. Without it the
-   * plugin path isn't ready, and every delivery stays on the old path whatever the switch says.
-   */
+  /* Invariant: The plugin path's handler: issue intake for the Linear provider instance. Without it the plugin path isn't ready, and every delivery stays on the old path whatever the switch says. */
   plugin?: (request: Request, workspaceId: string | null) => Promise<Response>;
-  /**
-   * Whether the plugin path can take this workspace's deliveries now, such as when its Linear
-   * install is connected. Without it, a wired plugin path is ready for every workspace.
-   */
+  /* Invariant: Whether the plugin path can take this workspace's deliveries now, such as when its Linear install is connected. Without it, a wired plugin path is ready for every workspace. */
   pluginReadyFor?: (workspaceId: string | null) => Promise<boolean>;
   now?: () => number;
 };
@@ -64,15 +51,7 @@ export type LinearPathRouterOptions = {
 const MAX_BODY_BYTES = 1024 * 1024;
 const readBody = createBodyReader({ slots: 16 });
 
-/**
- * Sends each `/webhooks/linear` delivery down one path. A verified delivery is claimed once for a
- * path by its repeat key, so a redelivery after a flip goes where the first one went, and every
- * delivery of a session follows the path that took the session's start. A delivery that doesn't
- * verify goes to the old handler, which refuses it.
- *
- * In watch mode the old path acts, and the plugin's reading of the same delivery is recorded
- * beside it. The watch runs the Linear provider without a session mirror, so it changes nothing.
- */
+/* Why: Sends each `/webhooks/linear` delivery down one path. A verified delivery is claimed once for a path by its repeat key, so a redelivery after a flip goes where the first one went, and every delivery of a session follows the path that took the session's start. A delivery that doesn't verify goes to the old handler, which refuses it. In watch mode the old path acts, and the plugin's reading of the same delivery is recorded beside it. The watch runs the Linear provider without a session mirror, so it changes nothing. */
 export function createLinearPathRouter(options: LinearPathRouterOptions) {
   const now = options.now ?? Date.now;
   const watchProvider = createLinearIssueProvider({
@@ -93,7 +72,6 @@ export function createLinearPathRouter(options: LinearPathRouterOptions) {
     try {
       return await options.pluginReadyFor(workspaceId);
     } catch (caught) {
-      // A check that fails keeps the delivery on the old path.
       journalCaught(caught, "linear.pluginPath.ready", null);
       return false;
     }
@@ -125,7 +103,7 @@ export function createLinearPathRouter(options: LinearPathRouterOptions) {
     });
     if (path === "plugin") {
       if (options.plugin) return options.plugin(replay(request, bytes), workspaceId);
-      // The plugin took this delivery or its session before a restart that left it unregistered.
+      // Invariant: The plugin took this delivery or its session before a restart that left it unregistered.
       journalCaught(
         new Error("A Linear delivery claimed by the plugin path went to the old path."),
         "linear.pluginPath.unavailable",
@@ -204,11 +182,9 @@ export function createLinearPathRouter(options: LinearPathRouterOptions) {
 
   return {
     route,
-    /** Resolves when every watch comparison started so far has been recorded. */
     async settled(): Promise<void> {
       while (watching.size > 0) await Promise.all([...watching]);
     },
-    /** Whether this workspace's deliveries can go to the plugin path now. */
     pluginReadyFor,
   };
 }

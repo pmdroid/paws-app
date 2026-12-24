@@ -114,10 +114,6 @@ function clockReset(text: string, now: number): number | null {
   return null;
 }
 
-/**
- * Codex names its reset in the machine's local time, with no zone: "try again at Nov 11th, 2026
- * 6:35 AM", or only "6:35 AM" when the reset is today.
- */
 function localRetryAt(text: string, now: number): number | null {
   const match =
     /try\s+again\s+at\s+(?:([a-z]{3})[a-z]*\s+(\d{1,2})(?:st|nd|rd|th)?,\s*(\d{4})\s+)?(\d{1,2}):(\d{2})\s*(am|pm)\b/i.exec(
@@ -146,17 +142,12 @@ function localRetryAt(text: string, now: number): number | null {
 
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 
-/**
- * The runner's fixed text for an agent stopped at its usage limit. It carries only the parsed reset
- * time, which `quotaSignal` reads back on the Paws host, where the machine-local time is unknown.
- */
 export function usageLimitCause(resetsAt: number | null): string {
   return resetsAt === null
     ? "usage limit reached."
     : `usage limit reached; resets ${new Date(resetsAt).toISOString()}.`;
 }
 
-/** What a person reads about a paused run, on the item and in Linear. */
 export const USAGE_LIMIT_RETRY_MS = 15 * 60_000;
 
 export function usageLimitNotice(agent: string, resetsAt: number): string {

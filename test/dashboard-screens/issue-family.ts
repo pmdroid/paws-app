@@ -9,10 +9,6 @@ import type {
 import { fullStatusFixture } from "../../src/dashboard/test/fixtures";
 import { showIssueView, statusApi, type Screen } from "./screen";
 
-// The parent of an approved split and one of its sub-issues, as the mock's `approved`, `partial`,
-// `finished`, `childask` and `childreply` scenarios show them. ENG-102 is the parent; ENG-101
-// and ENG-104 are its sub-issues, the second waiting for the first to merge.
-
 const PARENT = "ENG-102";
 const FIRST = "ENG-101";
 const SECOND = "ENG-104";
@@ -118,7 +114,6 @@ const asking = split([
 ]);
 const replied = split([child(0, "verifying"), child(1, "queued")]);
 
-/** The fixture with ENG-102 parked as the split's parent and its two sub-issues retitled. */
 function family() {
   const full = fullStatusFixture();
   for (const entry of full.items) {
@@ -137,14 +132,12 @@ function issue(api: Record<string, unknown>, id: string): IssueDetailResponse {
   return api[`/api/issues/${id}`] as IssueDetailResponse;
 }
 
-/** What every address answers while the parent shows `value`. */
 function parentApi(value: StatusSplit): Record<string, unknown> {
   const api = statusApi(family());
   const path = `/api/issues/${PARENT}`;
   return { ...api, [path]: { ...issue(api, PARENT), questions: [], split: value } };
 }
 
-/** The first sub-issue's own page, in the merge queue, naming its parent. */
 function subIssueApi(): Record<string, unknown> {
   const api = statusApi(family());
   const path = `/api/issues/${FIRST}`;
@@ -166,10 +159,6 @@ const detailed = async (page: Page) => {
   await showIssueView(page, "detailed");
 };
 
-/**
- * Types a reply into the sub-issue's question on the parent and sends it. The answer route says
- * it was taken, and from then on the parent reads as the mock's `childreply` scenario.
- */
 const reply = async (page: Page) => {
   await detailed(page);
   const answered = parentApi(replied)[`/api/issues/${PARENT}`];
@@ -186,7 +175,6 @@ const reply = async (page: Page) => {
   await page.locator(`#reply-${QUESTION}`).fill(REPLY);
   await page.locator(`form[data-question-answer="${QUESTION}"] button[type="submit"]`).click();
   await page.locator(`[data-replied-question="${QUESTION}"]`).waitFor();
-  // Leave no sub-issue card under the pointer, so none shows its hover state.
   await page.mouse.move(0, 0);
 };
 

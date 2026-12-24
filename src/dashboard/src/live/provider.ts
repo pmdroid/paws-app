@@ -2,32 +2,6 @@ import { itemIssueVmAttemptsSteps, itemIssueVmStatusSteps } from "../../../issue
 import { readIssueTimeCost } from "./time-cost-reads";
 import { issueCheckLogPath } from "../contract";
 import { journalCaught } from "../journal";
-/**
- * Live dashboard resources: the issue list and detail, check logs, questions, the merge queue
- * and evidence, each read for the page that shows it.
- *
- * Reads through `src/db`'s public index only. There is no SQL here.
- *
- * `src/db/index.ts` does not export every row the dashboard shows. Where a
- * reader is missing, this file uses the closest exported row and leaves the
- * gap empty rather than querying a table directly:
- *
- * - `listRuns` supplies every stored run for the visible items. The run row
- *   has no reviewer, summary, or activity log; those still come from outbox
- *   activity. `currentRunId` is the item's linked run.
- * - `listOpenQuestions` supplies open question rows. An outbox elicitation
- *   is still used when the question table has no row for that item.
- *   Recommended option and claim are not stored.
- * - No Closeout table. Verdicts are parsed from outbox activity
- *   (`${itemId}:verdict:${head}:${outcome}` and `${itemId}:exhausted`) and
- *   from `github.merge` job payloads. Rulecheck results come from the latest
- *   verdict report on disk, matched to the candidate shown on the item page.
- * - No pull-request table. Number and URL come from outbox activity
- *   `${itemId}:pr:${number}`.
- * - No enqueue timestamp on the work item. Merge `enqueuedAt` is the merge
- *   job's `createdAt`, or the read time when no job exists. Step state
- *   follows that job's status.
- */
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -228,7 +202,6 @@ import {
 } from "../contract";
 import type { AliasKind } from "../aliases";
 
-/** Keep aligned with `WORK_ITEM_STATES` / the `work_item.state` check. */
 export const WORK_ITEM_STATES = [
   "planning",
   "proposed",
@@ -249,10 +222,8 @@ export const WORK_ITEM_STATES = [
 const MERGE_QUEUE = "github.merge";
 const RESUME_QUEUE = "run.resume";
 const REVERIFY_QUEUE = "run.reverify";
-/** Merge-queue work goes to the next free runner slot ahead of any other task. */
 const SLOT_WAIT_DETAIL = "Waiting for a runner slot (next in line).";
 const DAY_MS = 24 * 60 * 60 * 1000;
-/** A task that went back to the agent after CI or a conflict is still on its way back. */
 const BACK_WITH_AGENT_STATES = new Set<string>([
   "queued",
   "running",
@@ -268,9 +239,7 @@ const MERGE_STEPS = ["Rebase onto main", "Re-run Closeout", "Squash merge"] as c
 export type LiveStatusOptions = {
   riskApproval?: (itemId: string) => Promise<{ head: string; detail: string } | null>;
   sessionIds?: readonly string[];
-  /** The signed-in member reading the dashboard, so native work shows whether they may edit it. */
   viewerId?: string;
-  /** The signed-in person whose archive and restore controls the Issues list may offer. */
   viewer?: { workspaceId: string; userId: string };
   now?: () => Date;
   pawsHome?: string;
@@ -355,7 +324,6 @@ export function createLiveStatusProvider(
   };
 }
 
-/** One check of one Closeout attempt of a visible issue. */
 export interface CheckLogRequest {
   ci?: boolean;
   itemId: string;
@@ -370,12 +338,9 @@ export interface CheckOutput {
   stderr: string;
 }
 
-/** Finished items stay in `/api/issues` this long after their last state change. */
 export const STATUS_RECENT_MS = 24 * 60 * 60 * 1000;
-/** At most this many finished items are in `/api/issues`, the most recently finished first. */
 export const STATUS_RECENT_LIMIT = 50;
 
-/** Every field of the scoped items, before the list trims it or the detail picks one session. */
 type IssueScope = {
   source: StatusSource;
   generatedAt: string;
@@ -394,7 +359,6 @@ type IssueScope = {
 const UNTRUSTED_FEEDBACK_SHOWN = 20;
 const UNTRUSTED_FEEDBACK_BODY_SHOWN = 1_000;
 
-/** One issue's sessions with `blocks` and the Risk card, before `toIssueDetail` names them. */
 type ItemDetail = IssueScope &
   Pick<
     IssueDetailResponse,
@@ -492,7 +456,6 @@ function spendAsk(spend: LinkAskSpend): StatusSpendAsk {
   };
 }
 
-/** The decisions the link ask route takes for this ask, Split only where the ask offers it. */
 function linkAskDecisions(ask: LinkAsk): LinkAskDecisionName[] {
   const split =
     ask.kind === "rounds" ? !!ask.rounds?.split : ask.kind === "spend" ? !!ask.spend?.split : true;
@@ -668,17 +631,11 @@ function toIssueDetail(detail: ItemDetail): IssueDetailResponse {
 }
 
 export type ListedRecordsOptions = {
-  /** Keep archived items (for the Issues list, merge history and evidence). */
   includeArchived?: boolean;
-  /** Keep every finished native item, not only those within the recent window (the Issues list). */
   allNativeFinished?: boolean;
 };
 
-/**
- * The items `/api/issues` lists, in `visible` order: every open item, finished native items until
- * archived, and the `STATUS_RECENT_LIMIT` most recent other finished items within `STATUS_RECENT_MS`.
- * `allNativeFinished: false` treats finished native items like any other finished item.
- */
+/* Invariant: The items `/api/issues` lists, in `visible` order: every open item, finished native items until archived, and the `STATUS_RECENT_LIMIT` most recent other finished items within `STATUS_RECENT_MS`. `allNativeFinished: false` treats finished native items like any other finished item. */
 export async function listedRecords(
   store: Db,
   visible: readonly WorkItemRecord[],
@@ -715,12 +672,6 @@ export async function listedRecords(
   );
 }
 
-/**
- * One issue's sessions with their runs, Closeout attempts, agent Closeout, evidence and CI
- * rounds, for `GET /api/issues/:id`, also for an issue that left the list. Null when no
- * visible item has that id. Check `stdout` and `stderr` are left out; the issue page loads
- * logs separately.
- */
 async function readItemDetail(
   store: Db,
   id: string,
@@ -901,14 +852,8 @@ async function agentChecksFor(
   return [...checks.values()].map(({ head: _, ...check }) => check);
 }
 
-/** Closeout's check id for the security review of high-risk paths. */
 const SECURITY_REVIEW_CHECK = "security-review";
 
-/**
- * The Risk card of the newest session: the tier of its latest classified head with the paths
- * and lists that matched, and the `security-review` step of its latest Closeout run. The step
- * comes from Closeout's progress because the verdict leaves out skipped checks.
- */
 async function itemRisk(
   store: Db,
   current: CurrentItem,
@@ -946,10 +891,6 @@ async function itemRisk(
   };
 }
 
-/**
- * The whole output of one check, for `GET /api/issues/:id/attempts/:n/checks/:check/log`.
- * Null when the issue is not visible or that attempt of its Closeout has no such check.
- */
 async function readCheckLog(
   store: Db,
   request: CheckLogRequest,
@@ -985,7 +926,6 @@ async function readCheckLog(
   const rows = await outboxForRecords(store, records);
   const progress = await withStepOutputs(reads.progress, new Set(ids), options.closeoutOutput);
   const nowMs = (options.now?.() ?? new Date()).getTime();
-  // A verdict without recorded attempts is one attempt, as the issue page shows it.
   const verdict = records
     .flatMap((record) =>
       verdictFor(
@@ -1016,7 +956,6 @@ async function readCheckLog(
   };
 }
 
-/** The scope without check `stdout` and `stderr`, which the issue page loads per check. */
 function withoutOutputs(scope: IssueScope): IssueScope {
   return {
     ...scope,
@@ -1104,7 +1043,6 @@ function emptyScope(now: Date, project: LiveStatusOptions["project"]): IssueScop
   };
 }
 
-/** Repositories GitHub refuses pushes from the Paws App for (PAS-867). */
 export async function readPushOutages(
   store: Db,
   options: Pick<LiveStatusOptions, "sessionIds"> = {},
@@ -1283,10 +1221,8 @@ type ScopedIssues = {
     : never;
   blocks: string[];
   records: WorkItemRecord[];
-  /** Every item the reader may see, with every item's facts. */
   visible: WorkItemRecord[];
   facts: ReadonlyMap<string, WorkItemFact>;
-  /** The newest of the scoped items, with its Closeout verdict and its latest Closeout run. */
   current: CurrentItem | null;
 };
 
@@ -1296,11 +1232,6 @@ type CurrentItem = {
   progress: CloseoutProgressRecord | null;
 };
 
-/**
- * The listed items (see `listedRecords`), or with `only` the visible items with that public id.
- * Blockers, shared sessions and merge places still read every visible item; `blocks` lists
- * the issues `only` blocks.
- */
 async function readIssueScope(
   store: Db,
   options: LiveStatusOptions,
@@ -1308,7 +1239,6 @@ async function readIssueScope(
   outputs = false,
 ): Promise<ScopedIssues> {
   const read = outputs ? options.closeoutOutput : undefined;
-  // The list reads summaries only: no merge queue, questions, evidence, CI rounds or deliveries.
   const issuesOnly = only === undefined;
   const now = options.now?.() ?? new Date();
   const generatedAt = now.toISOString();
@@ -1316,7 +1246,6 @@ async function readIssueScope(
     (await store.run(listWorkItemFactsSteps)).map((fact) => [fact.itemId, fact]),
   );
   const visible = await visibleRecords(store, options, facts);
-  // One issue reads its own event times, outbox rows, Closeout progress and rounds only.
   const listChanged = issuesOnly ? await store.run(listLastWorkItemEventTimesSteps) : undefined;
   const records =
     only === undefined
@@ -1507,7 +1436,6 @@ async function readIssueScope(
             )
           : found;
       const verdict = runId === undefined ? live : { ...live, runId };
-      // Only the item detail reads each rule's evidence record and bypass decisions.
       verdicts.push(
         only === undefined
           ? verdict
@@ -1567,7 +1495,6 @@ async function readIssueScope(
   };
 }
 
-/** Dead outbox rows and dead jobs of the visible items, so none blocks a session unseen. */
 async function deadFor(
   store: Db,
   records: readonly WorkItemRecord[],
@@ -1594,10 +1521,6 @@ async function deadFor(
   return found.sort((left, right) => left.at.localeCompare(right.at));
 }
 
-/**
- * The item's Linear session and, for an attempt a newer session on the same issue replaced,
- * when it ended. The issue page shows that attempt as an earlier section.
- */
 function sessionAttempt(
   reads: ItemReads,
   record: WorkItemRecord,
@@ -1607,7 +1530,6 @@ function sessionAttempt(
   facts: ReadonlyMap<string, WorkItemFact>,
 ): Pick<StatusItem, "session" | "endedAt"> {
   const sessionId = record.sessionKey;
-  // Work that did not come from Linear has no Linear session to show.
   const session =
     sessionId === null || !itemFromLinear(record)
       ? {}
@@ -1647,7 +1569,6 @@ async function withStepOutputs(
   );
 }
 
-/** CI rounds of the visible items, numbered per item. Log tails are redacted like Closeout output. */
 async function ciRoundsFor(
   store: Db,
   records: readonly WorkItemRecord[],
@@ -1677,7 +1598,7 @@ async function ciRoundsFor(
   );
 }
 
-/** Evidence of the visible items only, so a reader without the item's session sees none of it. */
+// Why: Evidence of the visible items only, so a reader without the item's session sees none of it.
 async function evidenceFor(
   store: Db,
   records: readonly WorkItemRecord[],
@@ -1724,7 +1645,6 @@ async function evidenceFor(
   );
 }
 
-/** Finished items offer no Pause, Stop or take over; only a stuck agent can still be cleared. */
 const NO_CONTROL_STATES: readonly WorkItemRecord["state"][] = [
   "completed",
   "merged",
@@ -1981,10 +1901,6 @@ export function queueOf(
   };
 }
 
-/**
- * The approval a fix kept: the item's latest classified head carried over a person's approval of
- * an earlier head because the fix changed no high-risk path.
- */
 function riskCarryOverOf(
   reads: ItemReads,
   record: WorkItemRecord,
@@ -2002,16 +1918,10 @@ function riskCarryOverOf(
   };
 }
 
-/** The newest state changes the timeline shows. `stateTimes` reads every one. */
 const TIMELINE_LIMIT = 200;
-/** Enough rows for any item's whole history, so its state times start at its creation. */
+// Why: Enough rows for any item's whole history, so its state times start at its creation.
 export const HISTORY_LIMIT = 100_000;
 
-/**
- * The item's state changes with its agent's CI re-runs, oldest first, omitted while it has
- * none, and the time it spent in each state since it was created, up to `now` while it is
- * open. A re-run shows the state the item was in when it was requested.
- */
 export function historyFrom(
   record: WorkItemRecord,
   facts: ReadonlyMap<string, WorkItemFact>,
@@ -2068,10 +1978,6 @@ function totalsOf(
   return stateTotals(Math.min(created, rows[0]?.at ?? created), rows, record.state, now);
 }
 
-/**
- * The visible items that merged in the last `STATUS_RECENT_MS`: their median and p90 time from
- * creation to merge and their average time in each state. Omitted when none merged.
- */
 export async function mergedTimesFor(
   store: Db,
   visible: readonly WorkItemRecord[],
@@ -2192,7 +2098,6 @@ function visualReviewsOf(
 export function visualReviewRounds(reviews: readonly VisualReviewRecord[]): number[] {
   const rounds = new Map<string, number>();
   return reviews.map((review) => {
-    // Nobody was asked when every screen carried over, so it is not a new round.
     const full =
       review.carried.length > 0 &&
       review.evidenceIds.every((id) => review.carried.some((entry) => entry.evidenceId === id));
@@ -2202,7 +2107,6 @@ export function visualReviewRounds(reviews: readonly VisualReviewRecord[]): numb
   });
 }
 
-/** What the merge job last saw of the pull request in GitHub's merge queue. */
 function githubQueueOf(job: Job | undefined): StatusGitHubQueue | undefined {
   if (job === undefined || (job.status !== "pending" && job.status !== "running")) return undefined;
   const payload = job.payload;
@@ -2371,7 +2275,6 @@ export function usagePauseOf(pause: UsagePause, generatedAt: string): StatusUsag
   return { agent: agentName(pause.agent), resumeAt: iso(pause.resumeAt, generatedAt) };
 }
 
-/** The run's reviewer from its stored profile, or for a run saved before that, this home's file. */
 function runReviewer(pawsHome: string | undefined, runId: string, stored: unknown): string {
   const named = (snapshot: unknown) => {
     const reviewer = (snapshot as { profiles?: { reviewer?: { agent?: unknown } } } | null)
@@ -2445,7 +2348,6 @@ export function blockersFrom(
   return ids;
 }
 
-/** The key that groups an item's attempts: its Linear issue, or the item itself when it has none. */
 function issueGroupKey(record: Pick<WorkItemRecord, "id" | "linearIssueId">): string {
   return record.linearIssueId ?? record.id;
 }
@@ -2499,13 +2401,8 @@ export function itemProject(fact: WorkItemFact | undefined): StatusItem["project
   return { id, name };
 }
 
-/** Lines of a failed check's output the bypass card shows when Closeout recorded no finding. */
 const BYPASS_OUTPUT_LINES = 8;
 
-/**
- * A bypass ask carries the failed checks of its head for the "Closeout needs
- * your help" card: state, attempt, and the finding or the end of the output.
- */
 async function withBypassChecks(
   store: Db,
   question: StatusQuestion,
@@ -2551,10 +2448,6 @@ async function withBypassChecks(
   };
 }
 
-/**
- * A risk ask carries what the Risk card shows: the head's high-risk paths, Closeout's summary of
- * the head and the findings of its review checks.
- */
 async function withRiskDetail(
   store: Db,
   question: StatusQuestion,
@@ -2564,7 +2457,6 @@ async function withRiskDetail(
   if (ask?.kind !== "risk") return question;
   const itemId = (await store.run((q) => getLinkAskSteps(q, question.id)))?.itemId;
   const risk = itemId ? await store.run((q) => getCandidateRiskSteps(q, itemId, ask.head)) : null;
-  // After an approval the ask lists only what the fix changed since the approved head.
   const fix = itemId ? await store.run((q) => getRiskFixSteps(q, itemId, ask.head)) : null;
   const since = fix !== null && fix.paths.length > 0 ? fix : null;
   const verdict = verdicts.findLast(
@@ -2650,7 +2542,6 @@ export async function questionsFor(
       waiting: commentsWaiting,
     };
   });
-  // Work that did not come from Linear is answered in Paws, so it has no Linear link.
   const links = (session: string, record: WorkItemRecord): StatusQuestion["links"] =>
     itemFromLinear(record)
       ? [
@@ -2741,8 +2632,7 @@ async function splitProps(
   visible: readonly WorkItemRecord[],
   facts: ReadonlyMap<string, WorkItemFact>,
 ): Promise<{ split?: StatusSplit }> {
-  // A child's questions come from the viewer's own question list, so the parent page shows no
-  // question the viewer could not open on the child's page or the questions page.
+  // Why: A child's questions come from the viewer's own question list, so the parent page shows no question the viewer could not open on the child's page or the questions page.
   const split = await splitFor(store, record, visible, facts, async (itemIds) => {
     const wanted = new Set(itemIds);
     const byItem = new Map<string, StatusQuestion[]>();
@@ -2795,7 +2685,6 @@ function verdictFor(
   if (!live) return [withRulecheckCheck(base, report)];
   const verdict = withProgress(base, live, nowMs, env);
   const attempts = attemptsFor(record, progress, rounds, live, verdict, nowMs, env);
-  // An enforcing result can stop before Closeout records any steps for the new head.
   if (!unfinished(live) && report?.rulecheck.mode === "enforce" && !sameCandidate(base, live)) {
     const stopped = withRulecheckCheck(base, report);
     if (stopped !== base)
@@ -2892,7 +2781,6 @@ function withSkippedRules(skipped: string[]): { skippedRules?: string[] } {
   return skipped.length > 0 ? { skippedRules: skipped } : {};
 }
 
-/** Where Closeout keeps each task's evidence records, as the artifact route reads them. */
 function evidenceRoot(options: LiveStatusOptions, env: NodeJS.ProcessEnv): string | null {
   const home = options.pawsHome ?? env.PAWS_HOME;
   return home ? join(home, "closeout", "evidence") : null;
@@ -3182,17 +3070,10 @@ type MergeQueueInput = {
   repo: string | undefined;
 };
 
-/**
- * Every task Closeout accepted that waits to merge, per repository in queue order, and what
- * merged or went back to the agent in the last 24 hours. A task waiting for a review is listed
- * without a place: it holds none until it is approved.
- */
 async function mergeQueueFor(store: Db, input: MergeQueueInput) {
   const { records, jobs, generatedAt } = input;
   const items = new Map(input.items.map((item) => [item.id, item]));
   const places = new Map(input.queues.map((entry) => [entry.itemId, entry]));
-  // The repository Paws bound the item to names it. `config.repo` only names items from before
-  // repository binding, and an item with none of these is under "Repository not known".
   const ids = (input.listed ?? records).map((record) => record.id);
   const reads = ids.length
     ? await store.run(function* (q) {
@@ -3317,7 +3198,6 @@ async function mergeQueueFor(store: Db, input: MergeQueueInput) {
   return { mergeQueue: waiting, mergeHistory: history, mergeStatuses: reads.mergeStatuses };
 }
 
-/** By name, with entries whose repository is not known last. */
 function compareRepositories(left: string | null, right: string | null): number {
   if (left === right) return 0;
   if (left === null) return 1;
@@ -3333,13 +3213,11 @@ function aheadLabel(
   return pr ? `#${pr.number}` : publicId(record);
 }
 
-/** `https://github.com/acme/platform/pull/412` is `acme/platform`. */
 function pullRepository(url: string | undefined): string | null {
   const match = url ? /github\.com\/([^/\s]+\/[^/\s]+)\/pull\//.exec(url) : null;
   return match?.[1] ?? null;
 }
 
-/** The settings the task resolved when its merge started. The workspace default until then. */
 function mergeSettings(kept: TaskMergeSettings | undefined): StatusMergeSettings {
   if (!kept) return { order: "queue", mainMoved: "ci", rule: null };
   const sources = isRecord(kept.resolved.sources) ? kept.resolved.sources : {};
@@ -3348,7 +3226,6 @@ function mergeSettings(kept: TaskMergeSettings | undefined): StatusMergeSettings
   return { order: kept.order, mainMoved: kept.mainMoved, rule: ruled ? rule : null };
 }
 
-/** What the merge job said it waits for the last time it parked. */
 export function mergeWait(job: Job | undefined): {
   reason: "ci" | "review" | "branch_update" | "ahead" | "rate_limit";
   message: string | null;
@@ -3367,7 +3244,6 @@ export function mergeWait(job: Job | undefined): {
   return { reason, message: blank(readString(wait, "message")) };
 }
 
-/** The latest hand-back to the agent after a merge, when no merge started since. */
 function backWithAgent(
   itemId: string,
   jobs: readonly Job[],
@@ -3398,10 +3274,6 @@ function newest(jobs: readonly Job[]): Job | undefined {
   );
 }
 
-/**
- * When Closeout accepted the change now waiting: the first merge job since the agent last
- * resumed. A Closeout re-check after a branch update keeps the original time.
- */
 function acceptedAt(itemId: string, jobs: readonly Job[], generatedAt: string): string {
   const mine = (queue: (name: string) => boolean) =>
     jobs.filter((job) => queue(job.queue) && readString(job.payload, "itemId") === itemId);
@@ -3416,7 +3288,6 @@ function acceptedAt(itemId: string, jobs: readonly Job[], generatedAt: string): 
     : iso(first.createdAt, generatedAt);
 }
 
-/** Whether the item's re-verify or resume waits for a busy runner to free a slot. */
 function waitsForRunnerSlot(itemId: string, jobs: readonly Job[]): boolean {
   return jobs.some(
     (job) =>
@@ -3686,7 +3557,6 @@ function teamFrom(records: readonly WorkItemRecord[]): string {
 export function itemState(state: WorkItemRecord["state"]): ItemState {
   switch (state) {
     case "planning":
-    // Saved but not started. The dashboard has no state of its own for it yet.
     case "proposed":
       return "planning";
     case "queued":

@@ -263,7 +263,6 @@ test("a runner-queued item names its place in the title and plan, and a restart 
         .filter((payload) => payload.ephemeral),
     ).toEqual([expect.objectContaining({ body: "Still 2nd in line for a runner." })]);
 
-    // A Closeout restart that is still waiting for a runner shows what it waits to do.
     const version = (await getWorkItem(db, "waiting"))!.version;
     await seed(db, (q) =>
       q.orm.insert(q.t.workItemEvent).values({

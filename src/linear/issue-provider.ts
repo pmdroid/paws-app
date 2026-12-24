@@ -41,26 +41,15 @@ export type LinearIssueProviderOptions = {
     | "fileFindingIssue"
   >;
   webhookSecret: () => Promise<string | null>;
-  /** The catch-up read. Without it, polling returns nothing and keeps its cursor. */
+  /* Invariant: The catch-up read. Without it, polling returns nothing and keeps its cursor. */
   pollSource?: IntakePollSource;
-  /** Who a Linear user is, from the workspace's member list or Linear itself. */
   users?: (linearUserId: string) => Promise<ResolvedIssueActor | null>;
   connection: () => Promise<IssueProviderConnection>;
-  /**
-   * The plugin's session mirror. With it, a delegation's Linear agent session shows the Paws
-   * session, and prompts, answers and stops given there come back as session events.
-   */
   mirror?: LinearSessionMirror;
-  /** The Linear user Paws acts as. With it, taking an issue back from Paws stops its work. */
   appUserId?: () => Promise<string | null>;
   now?: () => number;
 };
 
-/**
- * Linear behind the issue provider interface: the agent session created by a delegation is the
- * start request, issue updates are changes, and a move to a completed or canceled state closes it.
- * Conversations go through the mirror, and plan sub-issues stay in the Linear module.
- */
 export function createLinearIssueProvider(options: LinearIssueProviderOptions): IssueProvider {
   const instance = options.instance ?? LINEAR_PROVIDER;
   const now = options.now ?? Date.now;
@@ -74,7 +63,7 @@ export function createLinearIssueProvider(options: LinearIssueProviderOptions): 
   }): IssueProviderEvent {
     return {
       instance,
-      // The same key the Linear inbox uses, so a webhook and a poll of one session are one event.
+      // Why: The same key the Linear inbox uses, so a webhook and a poll of one session are one event.
       eventId: sessionCreatedKey(input.sessionId),
       externalId: input.issueId,
       key: input.key,
@@ -84,7 +73,6 @@ export function createLinearIssueProvider(options: LinearIssueProviderOptions): 
     };
   }
 
-  /** One start request for each agent session Linear still has open. */
   function openStarts(sessions: readonly PolledSession[]): IssueProviderEvent[] {
     return sessions
       .filter((session) => !session.endedAtMs && !session.stoppedAtMs && !session.stale)
@@ -99,7 +87,6 @@ export function createLinearIssueProvider(options: LinearIssueProviderOptions): 
       );
   }
 
-  /** The delegation an assignment notification stands for, in case its own delivery was missed. */
   async function assignedStarts(accepted: AcceptedLinearEvent): Promise<IssueProviderEvent[]> {
     const notice = parseLinearAdministration(accepted);
     if (notice?.kind !== "notification" || notice.action !== "issueAssignedToYou") return [];
@@ -109,7 +96,6 @@ export function createLinearIssueProvider(options: LinearIssueProviderOptions): 
       await options.mirror?.fromPoll({ sessions, activities: [] });
       return openStarts(sessions);
     } catch (error) {
-      // The next catch-up poll finds the same session.
       journalCaught(error, "linearIssueProvider.assignedStarts", null);
       return [];
     }
@@ -207,8 +193,6 @@ export function createLinearIssueProvider(options: LinearIssueProviderOptions): 
             occurredAtMs: timeOf(readString(data, "updatedAt")) ?? request.receivedAtMs,
           });
       } else if (type === "AppUserNotification") events.push(...(await assignedStarts(accepted)));
-      // Prompts and stops in a mirrored session, and comments on its issue, go to its Paws
-      // session. Other deliveries are verified, but not intake.
       if (
         options.mirror &&
         (type === "Comment" || (type === "AgentSessionEvent" && accepted.action === "prompted"))
@@ -260,7 +244,6 @@ export function createLinearIssueProvider(options: LinearIssueProviderOptions): 
         for (const said of [...sighting.activities, ...sighting.comments])
           latest = Math.max(latest, said.updatedAtMs);
       const sessionEvents = options.mirror ? await options.mirror.fromPoll(sighting) : null;
-      // While Linear still has another page, the time cursor stays where it was.
       return {
         events,
         cursor: sighting.caughtUp ? String(latest) : (cursor ?? String(sinceMs)),
@@ -271,14 +254,12 @@ export function createLinearIssueProvider(options: LinearIssueProviderOptions): 
     async load(externalId) {
       try {
         const epic = await options.tracker.loadEpic(externalId);
-        // Plan sub-issues are a Linear extra and stay out of the shared brief.
         return {
           externalId: epic.linearIssueId,
           key: epic.identifier,
           title: epic.title,
           description: epic.description,
           acceptanceCriteria: epic.acceptanceCriteria ?? null,
-          // Linear's issue read gives the team's id only.
           ...(epic.teamId ? { team: { id: epic.teamId, name: null } } : {}),
           ...(epic.projectId
             ? { project: { id: epic.projectId, name: epic.projectName ?? null } }
@@ -370,7 +351,6 @@ export function createLinearIssueProvider(options: LinearIssueProviderOptions): 
     },
 
     async setStatus(externalId, status) {
-      // Stopping the work in Paws leaves the issue where it is: what happens to it is a person's call.
       if (status === "cancelled") return;
       await options.tracker.setStatus({ linearIssueId: externalId, stateType: stateType(status) });
     },
@@ -380,14 +360,13 @@ export function createLinearIssueProvider(options: LinearIssueProviderOptions): 
     },
 
     async linkPullRequest(externalId, pull) {
-      // Linear's GitHub integration shows the pull request's state; Paws leaves the link once.
       await attach(
         externalId,
         `paws-pull:${externalId}:${pull.url}`,
         `${pull.repository} #${pull.number}`,
         pull.url,
       );
-      // The mirrored agent session links the pull request too, as it did before the plugin.
+      // Invariant: The mirrored agent session links the pull request too, as it did before the plugin.
       await options.mirror?.addLink(externalId, {
         label: `${pull.repository} #${pull.number}`,
         url: pull.url,
@@ -432,10 +411,6 @@ export function createLinearIssueProvider(options: LinearIssueProviderOptions): 
   }
 }
 
-/**
- * Linear has no "in review" state type, so work in review stays started. Done moves the issue to
- * its team's completed state.
- */
 function stateType(status: Exclude<IssueProviderStatus, "cancelled">): "started" | "completed" {
   return status === "done" ? "completed" : "started";
 }

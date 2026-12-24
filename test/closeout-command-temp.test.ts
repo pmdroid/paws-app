@@ -44,7 +44,6 @@ test("concurrent checks isolate temp variables and clean up after success, failu
 test("command check fails clearly when its private temp directory cannot be created", async () => {
   const root = mkdtempSync(join(tmpdir(), "paws-command-temp-error-"));
   try {
-    // Isolate process.env so other concurrent tests retain their scratch location.
     const modulePath = join(import.meta.dir, "../src/closeout-spec/run/index.ts");
     const child = Bun.spawn(
       [

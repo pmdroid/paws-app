@@ -42,7 +42,6 @@ export type ActivityKind = "thought" | "action" | "response" | "error";
 export type ActivityDetails = Pick<ProgressUpdate, "id" | "ephemeral" | "action"> & {
   deduplicateThought?: boolean;
   proof?: readonly string[];
-  /** Runs whose Connections reads this body may carry; delivery rechecks them before each post. */
   readRunIds?: readonly string[];
 };
 
@@ -199,8 +198,7 @@ export function startKeepalive(
   };
 }
 
-/**
- * The ephemeral keepalive. The outbox does not store a line that repeats the session's last
+/* Why: The ephemeral keepalive. The outbox does not store a line that repeats the session's last
  * thought, so the next line is tried, and the session still hears from Paws in time.
  */
 export async function postKeepalive(
@@ -286,7 +284,6 @@ export function* postSteps(
   const current = yield* getWorkItemSteps(q, item.id);
   if (current === null || current.state === "cancelled") return;
   const linearSession = activitySession(current);
-  // Work with no Linear issue has no Linear session: its Paws session keeps the timeline alone.
   const sessionId = linearSession ?? (current.linearIssueId === null ? current.sessionId : null);
   if (sessionId === null || body.trim() === "") return;
   const closeout =

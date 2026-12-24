@@ -246,7 +246,6 @@ function fixture(evidence: string[]) {
       git(root, ["commit", "-m", `change ${path}`]);
       return headOf(root);
     },
-    /** A commit on another branch, which the candidate does not contain. */
     sideCommit(): string {
       const tip = headOf(root);
       git(root, ["checkout", "-q", "-b", "side", base]);
@@ -255,7 +254,6 @@ function fixture(evidence: string[]) {
       expect(headOf(root)).toBe(tip);
       return side;
     },
-    /** Rebase the task onto a new main commit that changes `path`. */
     rebaseOnto(path: string): void {
       const tip = headOf(root);
       git(root, ["checkout", "-q", "-b", "upstream", base]);

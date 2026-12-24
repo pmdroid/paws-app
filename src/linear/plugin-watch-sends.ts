@@ -16,10 +16,8 @@ import { createLinearIssueProvider } from "./issue-provider";
 import { isRecord } from "./read";
 import { createLinearSessionMirror, createMemoryLinearMirrorState } from "./session-mirror";
 
-/** One thing a path sends to Linear for an item. Text and addresses are kept as hashes only. */
 export type LinearSend = {
   kind: "status" | "session_link" | "pull_link" | "message";
-  /** The state type, the hash of the address, or the kind and id of the message. */
   id: string;
   text?: string;
   at: number;
@@ -29,19 +27,16 @@ const DAY = 24 * 60 * 60_000;
 const MAX_STEPS = 1_000;
 const MAX_ITEMS = 20;
 const SETTLE_MS = 10 * 60_000;
-/** Sent posts are pruned after this long, so older work can't be compared in full. */
 const SENDS_KEPT_MS = 7 * DAY;
 const RECORDS_KEPT_MS = 30 * DAY;
 
 const hash = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 16);
 
-/** Both paths post the same stop and the same answer note under ids of their own. */
 function messageId(key: string): string {
   if (key.startsWith("command:stop:") || key.startsWith("ended:")) return "stopped";
   return key.replace(/^question:([^:]+):opened$/, "question:$1");
 }
 
-/** What the old path sent, from the rows it queued. `held` names messages it queued and dropped. */
 function builtinSends(item: LinearWatchItem): { sends: LinearSend[]; held: Set<string> } {
   const sends: LinearSend[] = [];
   const held = new Set<string>();
@@ -71,10 +66,7 @@ function builtinSends(item: LinearWatchItem): { sends: LinearSend[]; held: Set<s
   return { sends, held };
 }
 
-/**
- * What the plugin would send for the same item: its session record goes through the plugin's own
- * mirror and provider, whose Linear calls are only recorded.
- */
+/* Why: What the plugin would send for the same item: its session record goes through the plugin's own mirror and provider, whose Linear calls are only recorded. */
 async function pluginSends(item: LinearWatchItem, held: Set<string>): Promise<LinearSend[]> {
   const sends: LinearSend[] = [];
   let step = { id: "", at: item.createdAt };
@@ -92,7 +84,6 @@ async function pluginSends(item: LinearWatchItem, held: Set<string>): Promise<Li
     now: () => step.at,
     sessions: {
       createActivity: async (activity) => {
-        // The old path acknowledges a delegation outside its queue, so neither side lists it.
         if (!step.id.startsWith("started:")) message(activity.kind, activity.body);
         return { id: step.id };
       },
@@ -156,7 +147,6 @@ async function pluginSends(item: LinearWatchItem, held: Set<string>): Promise<Li
             : provider.setStatus(item.issueId, update.status),
       });
   };
-  // The old path queues work at once, where a plugin's start is approved first.
   move({ from: "proposed", to: "queued", version: 0, at: item.createdAt });
   for (const change of item.changes) {
     const moved = { ...change, from: change.fromState, to: change.toState };
@@ -165,7 +155,6 @@ async function pluginSends(item: LinearWatchItem, held: Set<string>): Promise<Li
       show(event.eventId, change.at, { ...event.payload, kind: event.kind });
   }
   for (const entry of item.entries) {
-    // The old path records its own answer note; the plugin makes one from the answered question.
     if (entry.sourceKey.startsWith("outbox:paws-answer:")) continue;
     show(`activity:${entry.sourceKey}`, entry.createdAt, {
       kind: entry.kind as "thought",
@@ -218,10 +207,6 @@ const NAMES = {
   message: "message",
 } as const;
 
-/**
- * Compares what both paths send for one item. Different text is listed and still matches, and so
- * is the session link, which only the plugin adds to the issue.
- */
 export function compareLinearSends(builtin: readonly LinearSend[], plugin: readonly LinearSend[]) {
   const failures: string[] = [];
   const notes: string[] = [];
@@ -251,7 +236,6 @@ export function compareLinearSends(builtin: readonly LinearSend[], plugin: reado
       else if (same.text !== send.text) notes.push(`text: ${id} reads differently.`);
     }
   }
-  // Questions wait in a queue of their own, so their time says nothing about the order.
   const place = new Map(of(builtin, "message").map((send, index) => [send.id, index]));
   const shared = of(plugin, "message").filter(
     ({ id }) => place.has(id) && !id.startsWith("elicitation "),
@@ -264,10 +248,7 @@ export function compareLinearSends(builtin: readonly LinearSend[], plugin: reado
   return { matches: failures.length === 0, differences: [...failures, ...notes] };
 }
 
-/**
- * Compares the sends of work that ended on the old path and stores each result once. It reads only
- * what Paws stored, so a restart loses nothing; work whose posts may be gone is incomplete.
- */
+/* Why: Compares the sends of work that ended on the old path and stores each result once. It reads only what Paws stored, so a restart loses nothing; work whose posts may be gone is incomplete. */
 export async function recordEndedLinearSends(
   store: Db,
   { workspaceId, now }: { workspaceId: string; now: number },

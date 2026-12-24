@@ -22,7 +22,6 @@ import {
 } from "../db";
 import { journalCaught } from "../journal";
 import {
-  API_KEY_FILE,
   agentCredentialAuth,
   readAgentCredentialSteps,
   writeAgentCredentialSteps,
@@ -37,6 +36,8 @@ import { agentSignIn, type AgentProvider } from "../plugins";
 import { accountProvider, runnerAgentSignInRefusal, BrowserSignInError } from "../agent-auth";
 import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
 
+import { PastedKey, saveApiKeySteps, workspaceKeys } from "./workspace-keys";
+
 const CENTRAL =
   /^\/api\/runners\/agent-accounts(?:\/(order)|\/([A-Za-z0-9][A-Za-z0-9_-]{0,127})(?:\/(extra-usage|enabled|sign-in|credential|device|token|api-key|google-sign-in|google-terms))?)?$/;
 
@@ -49,13 +50,6 @@ const Enabled = z.strictObject({ enabled: z.boolean() });
 
 const PastedAddress = z.strictObject({ address: z.string().trim().min(1).max(4096) });
 const PastedToken = z.strictObject({ token: z.string().trim().min(1).max(512) });
-const PastedKey = z.strictObject({
-  key: z
-    .string()
-    .trim()
-    .regex(/^\S{1,512}$/),
-});
-
 const STATUS: Record<string, number> = {
   "not-your-account": 403,
   "not-your-runner": 403,
@@ -81,6 +75,7 @@ export function createAccountManagement(
       browserFinish?(workspaceId: string, id: string, address: string): Promise<boolean>;
       signOut?(workspaceId: string, id: string, remove?: boolean): Promise<unknown>;
     };
+    requiredAgents?: () => readonly string[];
     provider?: (agent: string) => AgentProvider;
     checkClaudeToken?: (token: string) => Promise<boolean>;
     checkApiKey?: (agent: RunnerCodingAgent, key: string) => Promise<boolean>;
@@ -96,6 +91,21 @@ export function createAccountManagement(
     principal: WorkspacePrincipal,
   ): Promise<Response | null> {
     const path = new URL(request.url).pathname;
+    const keys = /^\/api\/runners\/agent-accounts\/workspace-keys(?:\/([^/]+))?$/.exec(path);
+    if (keys && options.store) {
+      try {
+        return await workspaceKeys(
+          request,
+          principal,
+          { ...options, store: options.store },
+          keys[1],
+        );
+      } catch (error) {
+        if (error instanceof z.ZodError || error instanceof SyntaxError)
+          return json({ error: "Invalid workspace API key request." }, 400);
+        return json({ error: "Workspace keys are unavailable. Try again." }, 503);
+      }
+    }
     const match = CENTRAL.exec(path);
     if (!match || !options.store) return null;
     const { store } = options;
@@ -382,27 +392,8 @@ export function createAccountManagement(
           );
         if (!accepted) return json({ error: `This key was not accepted by ${provider}.` }, 400);
         const createdAt = now();
-        const blob = JSON.stringify([
-          {
-            path: API_KEY_FILE,
-            data: Buffer.from(
-              JSON.stringify({ kind: "api_key", agent: codingAgent, key }),
-            ).toString("base64"),
-          },
-        ]);
         await store.transaction(function* (q) {
-          const previous = yield* agentCredentialCiphertextSteps(q, accountId!);
-          const written = yield* writeAgentCredentialSteps(q, secretsDir, {
-            accountId: accountId!,
-            runnerId: null,
-            version: (previous?.version ?? 0) + 1,
-            blob,
-            now: createdAt,
-            replaced: true,
-            signInMethod: signIn.id,
-            auth: "api_key",
-          });
-          if (written !== "written") throw new Error("Agent credential write conflicted");
+          yield* saveApiKeySteps(q, secretsDir, accountId!, codingAgent, key, signIn.id, createdAt);
           yield* bindToOwnerRunnersSteps(q, accountId!, createdAt);
         });
         return json({ ok: true });

@@ -12,7 +12,6 @@ import { attemptsOf } from "./closeout";
 import { esc, safeHref, utcClock } from "./format";
 import { detailGlyph } from "./issue-detail";
 
-/** How the issue page reads one Closeout check of the shown attempt. */
 export type CheckProgressKind =
   | "pending"
   | "running"
@@ -37,7 +36,6 @@ const KIND_LABELS: Record<CheckProgressKind, string> = {
   skipped: "Skipped",
 };
 
-/** Failed and inconclusive checks first, then what still runs, then the rest. */
 const ORDER: Record<CheckProgressKind, number> = {
   failed: 0,
   inconclusive: 1,
@@ -48,10 +46,6 @@ const ORDER: Record<CheckProgressKind, number> = {
   skipped: 6,
 };
 
-/**
- * `stale` when the check ran on an older head or base than the one Paws now checks; a person's
- * rule approval or bypass reads as that decision, bound to its commit.
- */
 export function checkProgress(check: StatusCheck, stale: boolean): CheckProgress {
   const decided = check.approval?.state;
   if (stale && check.state !== "pending" && check.state !== "running")
@@ -90,7 +84,6 @@ function sameCommit(left: string | null | undefined, right: string | null | unde
   return left.slice(0, length).toLowerCase() === right.slice(0, length).toLowerCase();
 }
 
-/** The head Paws now checks: the pull request's head when it is a commit, else the latest attempt's. */
 export function currentHead(
   item: Pick<StatusItem, "pr">,
   verdict: StatusVerdict | undefined,
@@ -100,7 +93,6 @@ export function currentHead(
   return verdict ? (attemptsOf(verdict).at(-1)?.headSha ?? verdict.headSha) : null;
 }
 
-/** The attempt ran on an older head or base than the latest attempt, or the pull request moved on. */
 export function attemptStale(
   verdict: StatusVerdict,
   attempt: StatusCloseoutAttempt,
@@ -114,7 +106,6 @@ export function attemptStale(
   return !sameCommit(head, attempt.headSha);
 }
 
-/** What the failed check lets Paws do next, from the verdict alone. */
 export function failedCheckGuidance(
   verdict: StatusVerdict,
   check: StatusCheck,
@@ -135,7 +126,6 @@ export function failedCheckGuidance(
   return "";
 }
 
-/** A person's commit-specific decision recorded on the verdict or the item. */
 export interface KeptDecision {
   kind: "rule" | "bypass" | "risk" | "visual";
   text: string;
@@ -192,7 +182,6 @@ export interface ProgressStep {
   title: string;
   detail: string;
   files?: string[];
-  /** Only an anchor on this page: the reply path is the existing question below. */
   reply?: string;
   pr?: { number: number; url: string };
 }
@@ -206,9 +195,7 @@ export interface MergeProgressInput {
   entry: StatusMergeEntry | undefined;
   ciRounds: readonly StatusCiRound[];
   outcome: StatusMergeOutcome | undefined;
-  /** The item's open question that is not a Closeout decision, if any. */
   question: StatusQuestion | undefined;
-  /** Where that question is answered on this page. */
   questionHref: string;
 }
 
@@ -236,7 +223,6 @@ function restarts(item: MergeProgressInput["item"], reason: string) {
   );
 }
 
-/** The restart for `reason` is the newest restart, and no agent turn or Closeout ended after it. */
 function fixing(item: MergeProgressInput["item"], reason: string): boolean {
   const events = item.timeline ?? [];
   const restart = events.findLastIndex((event) => event.kind === "restart");
@@ -248,12 +234,6 @@ function fixing(item: MergeProgressInput["item"], reason: string): boolean {
   );
 }
 
-/**
- * The automatic path after Closeout, oldest step first: the verified revision and what Paws does
- * next, a recheck after the head or base moved, CI repair, the merge queue, an automatic rebase,
- * conflict recovery, an escalation to a person, and the merged pull request. Each step appears
- * only when the item's live data shows it.
- */
 export function mergeProgress(input: MergeProgressInput): ProgressStep[] {
   const { item, verdict, entry } = input;
   const steps: ProgressStep[] = [];
@@ -420,13 +400,10 @@ const STEP_STATE_LABELS: Record<ProgressStepState, string> = {
 
 export type OutcomeKind = "ready" | "queue" | "conflict" | "merged";
 
-/** The result block above the steering form once Closeout has accepted the work. */
 export interface IssueOutcome {
   kind: OutcomeKind;
   glyph: Parameters<typeof detailGlyph>[0];
-  /** Plain text. */
   title: string;
-  /** Markup: escaped text with identifiers in code chips. */
   summary: string;
   evidence: string;
   queue: string;
@@ -455,11 +432,7 @@ function outcomeRow(
   return `<div class="issue-outcome-row" role="listitem"><small>${esc(position)}</small>${detailGlyph(glyph)}<span class="issue-outcome-row-text">${body}</span><small>${esc(end)}</small></div>`;
 }
 
-/**
- * The result of the work after Closeout, as the issue page states it: ready to queue, its place
- * in the merge queue, a conflict the agent is resolving, or the merge. Null before Closeout
- * accepts the work, and while Paws waits for a person: the question below says what it needs.
- */
+/* Invariant: The result of the work after Closeout, as the issue page states it: ready to queue, its place in the merge queue, a conflict the agent is resolving, or the merge. Null before Closeout accepts the work, and while Paws waits for a person: the question below says what it needs. */
 export function issueOutcome(input: OutcomeInput): IssueOutcome | null {
   const { item, verdict, entry, steps } = input;
   if (steps.some((step) => step.kind === "escalation")) return null;
@@ -577,10 +550,6 @@ export function outcomeSection(outcome: IssueOutcome | null): string {
   return `<section id="issue-outcome" class="issue-outcome" data-outcome="${outcome.kind}" aria-labelledby="issue-outcome-title"><h2 id="issue-outcome-title">${detailGlyph(outcome.glyph)}<span>${esc(outcome.title)}</span></h2>${outcome.summary ? `<p class="issue-outcome-summary">${outcome.summary}</p>` : ""}${outcome.evidence ? `<p class="issue-outcome-evidence">${outcome.evidence}</p>` : ""}${outcome.queue}</section>`;
 }
 
-/**
- * The rail's Merge group: what Paws does with the verified revision, one row per step, and the
- * merge blocked while Closeout has not accepted the work. `open` keeps the conflict fold open.
- */
 export function mergeRailSection(
   steps: readonly ProgressStep[],
   input: { itemId: string; blocked: boolean; open: (key: string) => boolean },
@@ -611,7 +580,6 @@ export function mergeRailSection(
             : "";
       const attrs = `data-progress-step="${step.kind}" data-progress-state="${step.state}"${step.state === "current" ? ' aria-current="step"' : ""}`;
       if (step.kind === "conflict" && step.files?.length) {
-        // Mock: a "Conflict check" fold with the files, then "Rebasing onto main" while it runs.
         const key = `conflict:${input.itemId}`;
         const open = input.open(key);
         const attempt = /attempt (\d+)$/.exec(step.title)?.[1];
@@ -632,7 +600,6 @@ export function mergeRailSection(
   return `<section id="issue-merge-progress" class="issue-checks-group" aria-labelledby="issue-merge-progress-heading"><h2 id="issue-merge-progress-heading">Merge</h2>${rows.join("")}</section>`;
 }
 
-/** The rail's Pull request group: its branch and the commit Paws verified or merged. */
 export function pullRequestRailSection(
   item: Pick<StatusItem, "pr" | "branch" | "state">,
   verdict: StatusVerdict | undefined,
@@ -662,7 +629,6 @@ export function pullRequestRailSection(
   return `<section class="issue-checks-group" aria-labelledby="issue-pr-heading"><h2 id="issue-pr-heading">Pull request ${href ? `<a href="${esc(href)}" target="_blank" rel="noopener noreferrer" data-pr-link>${number}</a>` : number}</h2>${facts.length ? `<dl class="issue-pr-facts">${facts.map(([term, value]) => `<dt>${esc(term)}</dt><dd>${value}</dd>`).join("")}</dl>` : ""}</section>`;
 }
 
-/** A person's decisions bound to the shown revision, under the rail's Closeout group. */
 export function keptDecisionsList(decisions: readonly KeptDecision[]): string {
   if (!decisions.length) return "";
   return `<div class="issue-kept-decisions"><h3>Decisions kept for this revision</h3><ul>${decisions

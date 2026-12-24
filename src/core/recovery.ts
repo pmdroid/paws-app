@@ -2,7 +2,6 @@ import { RESUME_AGAIN_AFTER_MS } from "./limits";
 import type { WorkItemState } from "./states";
 import type { Checkpoint } from "./types";
 
-/** Awake time counts while a resume or a merge is actually in progress. */
 export const AWAKE_ITEM_STATES = [
   "running",
   "verifying",
@@ -20,11 +19,6 @@ export function isAwakeItemState(state: WorkItemState): boolean {
   return (AWAKE_ITEM_STATES as readonly string[]).includes(state);
 }
 
-/**
- * Where an in-flight item's time goes. Only `agent` and `closeout` count toward the
- * awake-time cap. `recheck` is Paws checking a candidate Closeout already accepted
- * again: in the merge queue (PAS-470), or after a restart re-verifies it.
- */
 export type AwakeCategory = "agent" | "closeout" | "waiting" | "recheck";
 
 export function awakeCategory(
@@ -68,15 +62,6 @@ function mergeWasInProgress(state: WorkItemState, checkpoint: Checkpoint | null)
   return state === "merge_queue" || checkpoint?.phase === "merge_queue";
 }
 
-/**
- * Process start. A running or verifying item is resumed once in a fresh session,
- * from its checkpoint or, without one, from its branch. The next start, still
- * unfinished, asks in Linear whether to start it again. An item waiting in the merge
- * queue keeps its place; its merge job first asks GitHub whether a merge call that may
- * have been in flight went through. One whose run was still active re-verifies, as
- * does a re-verify cut short by the restart. A verifying item whose runner still
- * holds its Closeout review or check run re-verifies and attaches to that work.
- */
 export function decideStartup(input: {
   itemState: WorkItemState;
   recoveryAttempts: number;
@@ -87,7 +72,6 @@ export function decideStartup(input: {
   runActive?: boolean;
 }): StartupDecision {
   if (!RESUMABLE.has(input.itemState)) return { type: "none" };
-  // A run still active in the lane was cut short mid-work, so that item re-verifies.
   if (input.itemState === "merge_queue" && input.runActive !== true)
     return { type: "keep_place", mergeCallInFlight: input.mergeCallInFlight === true };
   if (mergeWasInProgress(input.itemState, input.checkpoint)) return { type: "reverify" };

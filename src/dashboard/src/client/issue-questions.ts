@@ -25,30 +25,22 @@ import {
 import { questionOptions } from "./questions";
 
 export interface IssueQuestionsOptions {
-  /** Whether the item has a Linear conversation; standalone work has none. */
   linear: boolean;
-  /** Work started in Paws with no issue behind it: its starter or an admin decides. */
   sourceless?: boolean;
-  /**
-   * Every question still open for the item, whichever run it belongs to. A question shown earlier
-   * that is no longer here closed. Defaults to the questions shown.
-   */
   open?: readonly StatusQuestion[];
 }
 
-/** A question this page showed that closed before the person's typed reply was sent. */
+/* Invariant: A question this page showed that closed before the person's typed reply was sent. */
 interface Closed {
   id: string;
   title: string;
   draft: string;
 }
 
-/** The questions each issue page showed on its last paint, by item, with their titles. */
 const shown = new Map<string, Map<string, string>>();
-/** Replies kept after their question closed elsewhere, by item, until dismissed. */
+/* Invariant: Replies kept after their question closed elsewhere, by item, until dismissed. */
 const closed = new Map<string, Closed[]>();
 
-/** One entry per question, the first kept: a question listed twice is one decision. */
 export function uniqueQuestions(questions: readonly StatusQuestion[]): StatusQuestion[] {
   const seen = new Set<string>();
   return questions.filter((question) => {
@@ -58,11 +50,6 @@ export function uniqueQuestions(questions: readonly StatusQuestion[]): StatusQue
   });
 }
 
-/**
- * Notes questions that left since the last paint. One that left with a typed reply this page did
- * not send was answered elsewhere, such as in Linear, or went stale: keep the reply on the page.
- * `itemId` keys what this page showed: an item's own page uses the item's id.
- */
 export function trackQuestions(
   itemId: string,
   questions: readonly StatusQuestion[],
@@ -93,7 +80,6 @@ export function trackQuestions(
   }
 }
 
-/** Forgets a kept reply, or a sent one, once the person dismissed its note. */
 export function dismissClosedQuestion(itemId: string, questionId: string): void {
   forgetQuestionAnswerSent(questionId);
   const left = (closed.get(itemId) ?? []).filter((entry) => entry.id !== questionId);
@@ -108,17 +94,16 @@ function closedNotice(itemId: string, entry: Closed, linear: boolean): string {
   return `<section class="issue-line-section issue-question-closed" data-closed-question="${esc(entry.id)}" role="status"><h2>${esc(entry.title)}</h2><p>This question closed before your reply was sent. ${where} Your reply was not sent:</p><blockquote class="issue-question-draft">${esc(entry.draft)}</blockquote><div class="row wrap"><button class="btn" type="button" data-dismiss-closed-question="${esc(entry.id)}" data-item="${esc(itemId)}">Dismiss</button></div></section>`;
 }
 
-/** The typed replies kept under `itemId` from questions that closed before they were sent. */
+/* Invariant: The typed replies kept under `itemId` from questions that closed before they were sent. */
 export function closedQuestionNotices(itemId: string, linear: boolean): string {
   return (closed.get(itemId) ?? []).map((entry) => closedNotice(itemId, entry, linear)).join("");
 }
 
-/** A reply this tab sent that its question has since taken, shown until dismissed. */
+/* Invariant: A reply this tab sent that its question has since taken, shown until dismissed. */
 export function sentReplyNotice(itemId: string, reply: SentReply, lead: string): string {
   return `<section class="issue-line-section issue-question-replied" data-closed-question="${esc(reply.questionId)}" data-replied-question="${esc(reply.questionId)}" role="status"><h2>${esc(plainTask(reply.title))}</h2><p>${esc(lead)}</p><blockquote class="issue-question-draft">${esc(reply.answer)}</blockquote><div class="row wrap"><button class="btn" type="button" data-dismiss-closed-question="${esc(reply.questionId)}" data-item="${esc(itemId)}">Dismiss</button></div></section>`;
 }
 
-/** A question that can't be answered on this page: its prompt, read-only choices and where to answer. */
 function staticQuestion(question: StatusQuestion): string {
   const id = esc(question.id);
   const body = plainTask(question.body);
@@ -129,7 +114,6 @@ function staticQuestion(question: StatusQuestion): string {
   return `<section class="issue-ask" id="question-${id}" aria-labelledby="question-title-${id}" data-question="${id}"><h2 class="issue-ask-prompt" id="question-title-${id}">${esc(plainTask(question.title))}</h2>${body && body !== question.title ? `<p>${esc(body)}</p>` : ""}${question.context ? `<p class="muted">${esc(plainTask(question.context))}</p>` : ""}${options ? `<div class="opts">${options}</div>` : ""}${links}</section>`;
 }
 
-/** The question's prompt and the agent's context, as the reason under the heading. */
 function reason(question: StatusQuestion): string {
   const body = plainTask(question.body);
   const prompt =
@@ -140,7 +124,6 @@ function reason(question: StatusQuestion): string {
   return `${prompt}${context}`;
 }
 
-/** Each choice as a radio, the one picked kept across repaints; the recommended one says so. */
 function radios(question: StatusQuestion, disabled: string): string {
   const picked = questionChoice(question.id);
   return question.options
@@ -151,19 +134,12 @@ function radios(question: StatusQuestion, disabled: string): string {
     .join("");
 }
 
-/** Whether a question has an answer yet: a picked choice or, with no choices, typed text. */
 function answered(question: StatusQuestion): boolean {
   return question.options.length
     ? questionChoice(question.id) !== ""
     : questionAnswerDraft(question.id).trim() !== "";
 }
 
-/**
- * The steer-style answer form for the questions answerable here: one question's prompt and
- * reason, or "The agent has N questions" with a numbered fieldset each; the choices as radios, a
- * free-text box and one Reply and resume. Several questions are each answered through the same
- * answer route, one by one.
- */
 function askForm(questions: readonly StatusQuestion[], linear: boolean): string {
   for (const question of questions) rememberQuestionTarget(question);
   const group = questions.length > 1;
@@ -209,7 +185,6 @@ function askForm(questions: readonly StatusQuestion[], linear: boolean): string 
   return `<form class="issue-ask question-answer" id="${group ? "questions" : `question-${id}`}" aria-labelledby="question-title-${id}" ${attr}>${heading}${sets}${box}<small class="issue-ask-status" role="status">${esc(questionAnswerMessage(key))}</small>${note}${links.length ? `<div class="row wrap issue-ask-links">${linkList(links)}</div>` : ""}</form>`;
 }
 
-/** The rail's Issue limits: used against configured for the open limit decision, if any. */
 export function issueLimits(questions: readonly StatusQuestion[]): string {
   const ask = questions.find(
     (question) => question.linkAsk?.spend || question.linkAsk?.rounds,
@@ -224,10 +199,7 @@ export function issueLimits(questions: readonly StatusQuestion[]): string {
     .join("")}</section>`;
 }
 
-/**
- * Every pending question and decision for the issue, once each, with what each reply authorizes,
- * plus replies kept from questions that closed before they were sent.
- */
+/* Invariant: Every pending question and decision for the issue, once each, with what each reply authorizes, plus replies kept from questions that closed before they were sent. */
 export function issueQuestions(
   itemId: string,
   questions: readonly StatusQuestion[],

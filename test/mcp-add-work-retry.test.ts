@@ -215,7 +215,6 @@ test("the 21st unfinished item is refused until one finishes", async () => {
   const over = await writer.addWork(scope(), { ...work, idempotencyKey: "key-over" });
   expect(over).toMatchObject({ refused: true, code: "work_cap_reached" });
   expect(await savedItems(store)).toBe(cap);
-  // A retry of a saved request is still answered at the cap.
   expect(added(await writer.addWork(scope(), { ...work, idempotencyKey: "key-0" })).replayed).toBe(
     true,
   );
@@ -242,7 +241,6 @@ test("unknown, unconnected and outside-the-consent repositories answer the same 
   expect(JSON.stringify(answers)).not.toContain("gadgets");
   expect(await savedItems(store)).toBe(0);
 
-  // The member's own repository access is not checked; an empty repository is fine.
   const outsideMember = scope("grant-bo", { repositories: [] });
   expect(
     added(await writer.addWork(outsideMember, { ...work, repository: "acme/gadgets" })).repository,

@@ -191,7 +191,6 @@ function grafanaDelta(settings: Settings): boolean {
   }
 }
 
-/** When each kind of data last left Paws, and what went wrong. Nothing while the export is off. */
 function exportStatus({ enabled, status }: View): string {
   if (!enabled) return "";
   const kinds = [
@@ -215,7 +214,6 @@ function exportStatus({ enabled, status }: View): string {
   return `<div role="status" data-telemetry-status>${settingsStatus(failures ? "attention" : exported ? "ok" : "off", line)}</div>${status.error ? settingsStatus("bad", status.error) : ""}`;
 }
 
-/** A quiet line that ends in the button that changes it. */
 function inline(text: string, action: string, attributes: string): string {
   return `<div data-design-primitive><p class="settings-inline">${text ? `${esc(text)} · ` : ""}<button type="button" ${attributes}>${action}</button></p></div>`;
 }
@@ -244,13 +242,13 @@ export function createTelemetrySettings() {
   let saved: string | null = null;
   let test: { failed: boolean; text: string } | null = null;
   let generation = 0;
-  /** The saved header still fits the chosen destination, so the page can keep it. */
+  /* Why: The saved header still fits the chosen destination, so the page can keep it. */
   const storedHeader = () => data?.headerValue === "set" && destination === detect(data.endpoint);
   const textInput = (key: (typeof TEXT)[number], placeholder: string, attributes = "") =>
     `<input id="telemetry-${key}" name="${key}" type="${key === "endpoint" ? "url" : "text"}" autocomplete="off" placeholder="${placeholder}" value="${esc(draft?.[key] ?? "")}"${attributes}>`;
   const secretInput = (name: string, value: string, attributes = "") =>
     `<input id="telemetry-${name}" name="${name}" type="password" autocomplete="new-password" value="${esc(value)}"${attributes}>`;
-  /** The secret fields, or that a value is set and the button that replaces it. */
+  /* Security: The secret fields, or that a value is set and the button that replaces it. */
   const secret = (fields: string) => {
     if (storedHeader() && !replacing)
       return inline("Value set", "Replace", 'id="telemetry-replace" data-telemetry="replace"');
@@ -578,7 +576,7 @@ export function createTelemetrySettings() {
     const target = event.target as HTMLInputElement;
     const signal = SIGNALS.find(([name]) => target.name === `${name}.enabled`)?.[0];
     if (signal && target.checked) editing = signal;
-    // Text fields commit on blur. Repainting then would swallow the click that blurred them.
+    // Why: Text fields commit on blur. Repainting then would swallow the click that blurred them.
     if (target.tagName === "SELECT" || signal || hint !== hinted) paint();
   };
   const click = (event: Event) => {

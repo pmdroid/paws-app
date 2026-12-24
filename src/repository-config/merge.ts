@@ -4,10 +4,6 @@ import { HIGH_RISK_GLOBS_MAX, highRiskGlobError } from "../core";
 const SUGGESTED_FINDINGS = ["off", "next_turn", "own_turn"] as const;
 export type SuggestedFindingsMode = (typeof SUGGESTED_FINDINGS)[number];
 
-/**
- * Bots that comment on pull requests with status, not findings: deploy previews, coverage
- * summaries and tracker backlinks. Cloudflare Pages and Linear are the ones on pmdroid/paws-app.
- */
 export const DEFAULT_IGNORED_COMMENT_BOTS = [
   "cloudflare-workers-and-pages[bot]",
   "linear[bot]",
@@ -57,7 +53,6 @@ const parallelFilesSchema = z
   .max(1000)
   .refine((list) => new Set(list).size === list.length, { message: "lists a path twice" });
 
-/** Longest pull request comment wait a repository may set, in seconds. */
 export const MAX_COMMENT_WAIT_SECONDS = 3600;
 const commentSeconds = z
   .number()
@@ -88,7 +83,6 @@ export const repositoryMergeSchema = z.strictObject({
   comment_max_wait_seconds: commentSeconds.optional(),
 });
 
-/** `splits` in `.agents/paws.yaml`: whether and how an agent may split an issue. */
 export const repositorySplitsSchema = z.strictObject({
   enabled: z.boolean().optional(),
   max_sub_issues: z.number().int().min(1).max(5).optional(),

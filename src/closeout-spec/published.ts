@@ -5,12 +5,6 @@ import { scrubCommandEnv } from "./run/env";
 import { DIFF_OUTPUT_BYTES, git } from "./run/exec";
 import type { EvidenceApproval, PublishedEvidence } from "./types";
 
-/**
- * Keep the files published at `head` or at an earlier commit it contains.
- * Screenshots are usually taken before the last commit of a task. Given
- * main's `base`, files published before a rebase that left the task's own
- * changes under the check's paths alone are kept too.
- */
 export async function publishedAtHead(
   repo: string,
   head: string,
@@ -58,12 +52,6 @@ export async function publishedAtHead(
   return kept;
 }
 
-/**
- * Keep the approvals that still hold at `head`: nothing under the check's
- * paths changed since the approved commit, or, given main's `base`, the
- * task's own changes under those paths are the same as when they were
- * approved. A rebase that only brings in main's changes keeps the approval.
- */
 export async function approvalsAtHead(
   repo: string,
   head: string,
@@ -96,11 +84,6 @@ export async function approvalsAtHead(
   return kept;
 }
 
-/**
- * `before` and `after` carry the same patch against main's `base`: a rebase
- * that brought in only main's changes. Compares the whole diff, without
- * context lines, blob ids or hunk headers.
- */
 export async function samePatch(
   repo: string,
   before: string,
@@ -113,18 +96,8 @@ export async function samePatch(
   return sameOwnChanges(repo, before, after, base, undefined, env);
 }
 
-/** How far back `fixChangedPaths` looks for the commit a fix was made on. */
 const FIX_COMMITS_MAX = 50;
 
-/**
- * The files a fix changed on top of the approved patch, given main's `base`. A fix is commits
- * made on a commit that carries the approved patch: `approved` itself, or a rebase of it that
- * `samePatch` holds for. The nearest such commit on `head`'s first-parent line, down to where
- * `head` forked from main, is the fix's start, and the result is the diff from there to `head`.
- *
- * Null when `head` has no such commit, as after a rebase that changed the patch: a rebase keeps
- * the approval only under `samePatch`, never as a fix. Null too when git cannot read the commits.
- */
 export async function fixChangedPaths(
   repo: string,
   approved: string,
@@ -142,7 +115,6 @@ export async function fixChangedPaths(
     env,
   );
   if (!listed.ok) return null;
-  // Newest first, skipping `head`: the closest commit with the approved patch.
   const commits = listed.stdout.toString("utf8").split("\n").filter(Boolean).slice(1);
   for (const commit of commits)
     if (await samePatch(repo, approved, commit, base, env))
@@ -182,11 +154,6 @@ async function sameOwnChanges(
   return after !== null && before === after;
 }
 
-/**
- * The task's diff from where `tip` forked from `base`, under the patterns,
- * with no context lines, blob ids or hunk headers, which move when main
- * changes nearby in the same file. Binary files carry their content.
- */
 async function ownChanges(
   repo: string,
   tip: string,
@@ -210,9 +177,9 @@ async function ownChanges(
       "--no-renames",
       "--no-color",
       "--no-ext-diff",
-      // Only the task's own lines: context moves when main edits nearby.
+      // Why: Only the task's own lines: context moves when main edits nearby.
       "--unified=0",
-      // Binary content, so two different images never compare equal by name alone.
+      // Why: Binary content, so two different images never compare equal by name alone.
       "--binary",
       from,
       tip,

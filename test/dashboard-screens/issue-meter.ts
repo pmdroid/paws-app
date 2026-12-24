@@ -1,5 +1,3 @@
-// The issue page's time and cost meter on fixture data: open and closed, a finished item's whole
-// table, and the issue VM setup rows. Every name, key and amount here is made up.
 import type { Page } from "@playwright/test";
 import type { StatusIssueVm, StatusIssueVmAttempt } from "../../src/dashboard/src/contract";
 import {
@@ -16,7 +14,7 @@ import { SCREEN_NOW, showIssueView, statusApi, type Screen } from "./screen";
 
 const MIN = 60_000;
 const NOW = Date.parse(SCREEN_NOW);
-/** A time `minutes` before the screens' now. */
+/* Invariant: A time `minutes` before the screens' now. */
 const ago = (minutes: number) => NOW - minutes * MIN;
 const iso = (at: number) => new Date(at).toISOString();
 
@@ -49,7 +47,6 @@ function subject(key: string, createdMinutesAgo: number, events: Change[]): Time
   };
 }
 
-/** An agent turn that reported its cost, in micros of a US dollar. */
 const turn = (key: string, minutesAgo: number, micros: number, n: number) => ({
   id: `${key}-u${n}`,
   itemId: `wi-${key.toLowerCase()}`,
@@ -63,7 +60,6 @@ const turn = (key: string, minutesAgo: number, micros: number, n: number) => ({
   turn: true,
 });
 
-/** One exe.dev issue VM awake from `from` to `to` minutes ago (`null` while still awake). */
 const vm = (key: string, from: number, to: number | null): TimeCostRecords["vms"][number] => ({
   id: `${key}-vm`,
   itemId: `wi-${key.toLowerCase()}`,
@@ -85,7 +81,6 @@ const vm = (key: string, from: number, to: number | null): TimeCostRecords["vms"
   ],
 });
 
-/** The issue's own read, with its time and cost model and, when given, its issue VM. */
 function issueApi(
   full: FullStatus,
   key: string,
@@ -107,7 +102,6 @@ function issueApi(
   };
 }
 
-// ENG-102 is running: queued, a first turn, a question, then a second turn still going.
 const running = issueApi(fullStatusFixture(), "ENG-102", {
   subject: subject("ENG-102", 47, [
     change(35, "queued", "running", "dispatched"),
@@ -129,7 +123,6 @@ const running = issueApi(fullStatusFixture(), "ENG-102", {
   },
 });
 
-// ENG-99 merged after a question, a Closeout retry and the merge queue: every row of the table.
 const mergedFull = fullStatusFixture();
 const merged = issueApi(mergedFull, "ENG-99", {
   subject: subject("ENG-99", 180, [
@@ -158,8 +151,6 @@ const merged = issueApi(mergedFull, "ENG-99", {
   },
 });
 
-// ENG-104 waits for its issue VM: created, packages installed, the runner online and waiting
-// for a scheduler slot. No agent turn yet.
 const setupFull = fullStatusFixture();
 const setupItem = setupFull.items.find((entry) => entry.id === "ENG-104")!;
 setupItem.blockers = [];

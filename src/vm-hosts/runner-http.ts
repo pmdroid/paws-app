@@ -51,14 +51,6 @@ const UnitReportSchema = z.strictObject({
 
 type UnitReport = z.infer<typeof UnitReportSchema>;
 
-/**
- * The host's view on its unit report: ids, states and each row's want. Only a report that asks with `disks=1` also gets the disk size, bootstrap tokens and holds:
- * runners from before it parse the answer strictly and would refuse those fields.
- *
- * A host stops a VM it is told wants asleep. Only a host that runs the guest's sign-in check
- * before that stop says `sleepCheck: true`; any other host never hears that a VM wants asleep,
- * so it keeps the VM running and the sleep fails at its deadline instead of losing sign-ins.
- */
 function* viewSteps(
   q: Q,
   runnerId: string,
@@ -113,13 +105,6 @@ function* viewSteps(
   } as VmHostRunnerView;
 }
 
-/**
- * A single-use bootstrap token for each creating VM on the host that has no runner yet and whose
- * unit isn't running, so the host can stage it before it starts the unit. Each replaces the VM's
- * earlier unused tokens; a running unit already took its token, and an enrolled VM needs none.
- * A VM that can't get one (its member may no longer own a runner, or the workspace is at its
- * pending enrollment limit) maps to null: the host holds it rather than boot it unenrolled.
- */
 function* enrollmentTokensSteps(
   q: Q,
   hostRunnerId: string,

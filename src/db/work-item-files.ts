@@ -43,10 +43,6 @@ function recordOf(row: {
   };
 }
 
-/**
- * Records one file of a work item. The same name and content in the same direction is stored once:
- * the second call returns the first row and `created: false`, so its caller drops its own bytes.
- */
 export function* insertWorkItemFileSteps(
   q: Q,
   row: WorkItemFileRecord,
@@ -73,7 +69,6 @@ export function* insertWorkItemFileSteps(
   return { created: false, file: recordOf(existing) };
 }
 
-/** The item's files, oldest first, of one direction or of both. */
 export function* workItemFilesSteps(
   q: Q,
   itemId: string,

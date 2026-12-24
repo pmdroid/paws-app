@@ -2,13 +2,8 @@ import { journal } from "../journal";
 
 export const RESPONSE_SIZE_WINDOW_MS = 60_000;
 
-/**
- * Keeps the largest status API response served in each minute and journals it once, so
- * payload growth shows up in `journalctl` before anyone notices a slow dashboard.
- */
 export interface ResponseSizeJournal {
   record(path: string, bytes: number): void;
-  /** Journals the current minute's largest response now, if it has one. */
   flush(): void;
 }
 
@@ -16,7 +11,6 @@ export function createResponseSizeJournal(
   options: {
     now?: () => number;
     write?: (line: string) => void;
-    /** Journals each minute when it ends. Off for tests that drive the clock. */
     timer?: boolean;
   } = {},
 ): ResponseSizeJournal {
@@ -60,5 +54,4 @@ export function createResponseSizeJournal(
   };
 }
 
-/** The process's journal, shared by every status request it serves. */
 export const dashboardResponseSizes = createResponseSizeJournal();

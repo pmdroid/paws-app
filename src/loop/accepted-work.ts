@@ -27,11 +27,6 @@ const ACCEPTS_FROM: ReadonlySet<WorkItemState> = new Set([
   "verifying",
 ]);
 
-/**
- * Restart reasons that bring the agent something new: a person's reply, CI, review comments,
- * a conflict, Closeout findings or an outdated visual review. Any other resume of accepted work,
- * such as a recovery or a transient retry, would only redo it.
- */
 const NEW_INPUT = new Set([
   "answer",
   "follow_up",
@@ -42,7 +37,6 @@ const NEW_INPUT = new Set([
   "visual-review",
 ]);
 
-/** Whether a resume of an accepted item still needs an agent turn instead of the merge queue. */
 export function acceptedResumeNeedsTurn(input: {
   acceptedHead: string | null;
   pullHead: string | null;
@@ -53,13 +47,6 @@ export function acceptedResumeNeedsTurn(input: {
   return Boolean(input.handoff?.trim()) || (input.reason !== null && NEW_INPUT.has(input.reason));
 }
 
-/**
- * Sends an item whose work Closeout accepted to the merge queue at its accepted head instead of
- * another agent turn. Pending agent jobs, other than `exceptJobId`, are cancelled and the current
- * run ends. Returns false when the item has no accepted head, cannot get there from its state, or
- * a later Closeout run on that head did not accept it. Automatic callers check for pending agent
- * input first; a person's Merge answer does not wait for it.
- */
 type MergeInput = {
   now: number;
   exceptJobId?: number | undefined;
@@ -118,11 +105,6 @@ export async function mergeAcceptedWork(
   return merged;
 }
 
-/**
- * A run's candidate push was rejected. When the remote branch is the accepted head, or contains
- * it, the accepted work is already on GitHub: the item goes to the merge queue instead of asking,
- * unless the run was delivering findings, review or CI input. Returns false otherwise, so the rejection goes on to the push question and conflict handling.
- */
 export async function settleRejectedPush(
   store: Db,
   itemId: string,
@@ -130,7 +112,6 @@ export async function settleRejectedPush(
 ): Promise<boolean> {
   const accepted = (await store.run((q) => getWorkItemSteps(q, itemId)))?.acceptedHead ?? null;
   if (accepted === null || (input.remoteHead !== accepted && !input.containsAccepted)) return false;
-  // A turn carrying findings, review or CI input was not for nothing: it goes to the question.
   if ((await store.run((q) => pendingRestartHandoffSteps(q, itemId))).handoff) return false;
   return await mergeAcceptedWork(store, itemId, { now: input.now });
 }

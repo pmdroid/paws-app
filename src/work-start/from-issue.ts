@@ -16,7 +16,6 @@ import {
   workBrief,
 } from "./start";
 
-/** The parts of issue intake's start request the start command reads. */
 export type IssueStart = {
   instance: string;
   eventKey: string;
@@ -30,7 +29,6 @@ export type IssueStart = {
     project?: SourceRef | null;
     labels?: readonly string[];
   };
-  /** The open issues that block this one, and when Paws began reading them. */
   blockedBy?: readonly { externalId: string; hold?: BlockerHold | null }[];
   blockersReadAt?: number;
   owner: { workspaceId: string; userId: string };
@@ -101,10 +99,6 @@ function* takeIssueContentSteps(
     });
 }
 
-/**
- * Start the follow-up Paws already keeps for this issue. Null when it keeps none: the issue then
- * gets new work.
- */
 async function startKeptFollowUp(
   store: Db,
   request: IssueStart,
@@ -128,11 +122,6 @@ async function startKeptFollowUp(
   });
 }
 
-/**
- * Bring the open work of a changed issue up to date with its source: its team, project, labels,
- * lead and blockers. Work no agent has run on also takes the new title and description. Paws reads
- * the issue only when it has such work.
- */
 export async function refreshWorkFromIssue(
   store: Db,
   changed: {
@@ -151,7 +140,6 @@ export async function refreshWorkFromIssue(
   });
 }
 
-/** Replace the stored blockers of an issue's open work with the ones its source names now. */
 export async function refreshWorkBlockers(
   store: Db,
   input: {
@@ -174,12 +162,7 @@ export async function refreshWorkBlockers(
   });
 }
 
-/**
- * Start the work an issue provider's start request asks for, through the same start command as
- * the New work form and MCP. The request's key makes a repeat return the same work. The work keeps
- * the provider's issue as its source, has no repository until one is chosen and runs in code mode.
- * While an issue that blocks it is open, the started work waits.
- */
+/* Invariant: Start the work an issue provider's start request asks for, through the same start command as the New work form and MCP. The request's key makes a repeat return the same work. The work keeps the provider's issue as its source, has no repository until one is chosen and runs in code mode. While an issue that blocks it is open, the started work waits. */
 export async function startWorkFromIssue(
   store: Db,
   request: IssueStart,

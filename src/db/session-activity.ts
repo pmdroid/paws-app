@@ -17,12 +17,10 @@ export type SessionActivityEntry = {
   itemId: string | null;
   kind: SessionActivityKind;
   body: string;
-  /** What recorded it: an outbox row, a person's action from Paws, and so on. */
   sourceKey: string;
   createdAt: number;
 };
 
-/** Records one entry of the Paws session. A second entry with the same source key is ignored. */
 export function* recordSessionActivitySteps(
   q: Q,
   entry: {
@@ -48,7 +46,6 @@ export function* recordSessionActivitySteps(
       })
       .onConflictDoNothing(),
   );
-  // The source plugin's mirror gets the same entry. A replay keeps the event id, so it goes once.
   if (entry.itemId !== null) {
     const interim =
       entry.kind === "response" && (yield* interimResponseSteps(q, entry.itemId, entry.sourceKey));
@@ -62,13 +59,9 @@ export function* recordSessionActivitySteps(
   }
 }
 
-/** The most entries one read of a session returns: the newest ones. */
 export const SESSION_ACTIVITY_LIMIT = 500;
 
-/**
- * The entries of an item's session, oldest first: those that name the item, and those posted to
- * its session without naming an item. Only the newest `SESSION_ACTIVITY_LIMIT` are returned.
- */
+/* Invariant: The entries of an item's session, oldest first: those that name the item, and those posted to its session without naming an item. Only the newest `SESSION_ACTIVITY_LIMIT` are returned. */
 export function* sessionActivitySteps(
   q: Q,
   input: { itemId: string; sessionIds: readonly string[] },
@@ -97,10 +90,7 @@ export function* sessionActivitySteps(
     .flatMap((row) => (isSessionActivityKind(row.kind) ? [{ ...row, kind: row.kind }] : []));
 }
 
-/**
- * Whether questions are mirrored to the Linear agent session: the `mirror_questions` field of the
- * saved `linear_session` settings. On unless an admin turned it off.
- */
+/* Invariant: Whether questions are mirrored to the Linear agent session: the `mirror_questions` field of the saved `linear_session` settings. On unless an admin turned it off. */
 export function* linearQuestionMirrorSteps(q: Q): Steps<boolean> {
   const section = (yield* readSettingSectionsSteps(q, ["linear_session"]))["linear_session"];
   return !(
@@ -110,26 +100,19 @@ export function* linearQuestionMirrorSteps(q: Q): Steps<boolean> {
   );
 }
 
-/** The source key of a person's action on the session timeline. */
 const SESSION_ACTION_KEY = "paws-action:";
 
 type SessionAction = {
   item: { id: string; sessionId: string; key: string };
   workspaceId: string;
   userId: string;
-  /** The Audit history action, such as `session.message`. */
   action: string;
-  /** The timeline line, which names the person. */
   body: string;
-  /** Unique for this action, so a replay records it once. */
+  /* Why: Unique for this action, so a replay records it once. */
   key: string;
   now: number;
 };
 
-/**
- * Records a person's action on the Paws session timeline with who did it, and its Audit history
- * row, in one transaction.
- */
 export function* recordSessionActionSteps(q: Q, input: SessionAction): Steps<void> {
   yield* recordSessionActivitySteps(q, {
     sessionId: input.item.sessionId,

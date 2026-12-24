@@ -1,7 +1,4 @@
 import { fixtureProvider, fullStatusFixture } from "../src/dashboard/test/fixtures";
-// The Visual review card on the issue page while its screenshots link ask is open, against the
-// real status handler: the changed screens, a mark drawn on one, and the three decisions.
-// Usage: bun run build:dashboard && bun --no-env-file scripts/verify-visual-review-ui.ts <screenshot dir>
 import { chromium, expect } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -27,7 +24,6 @@ const browser = await chromium.launch({
     : {}),
 });
 
-/** A stand-in for each screenshot the agent published: a settings page with rows and buttons. */
 const images = new Map<string, Uint8Array>();
 for (const screen of SCREENS) {
   const page = await browser.newPage({ viewport: { width: screen.width, height: 900 } });
@@ -159,7 +155,6 @@ try {
       await expect(card.locator(".visual-review-frame img")).toHaveCount(3);
       await expect(card.getByText("Changes requested by Pascal · 2 marks")).toBeVisible();
 
-      // Draw one mark on the narrow screenshot; it stays on the card.
       await card.locator('[data-evidence-id="shot-narrow"]').click();
       const canvas = page.locator("dialog.review-draw canvas");
       await expect(canvas).toBeVisible();

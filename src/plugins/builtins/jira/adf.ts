@@ -1,5 +1,3 @@
-// Atlassian Document Format, the rich text Jira's v3 API reads and writes.
-
 import { object } from "./client";
 
 const MAX_TEXT = 64 * 1024;
@@ -20,7 +18,6 @@ const BLOCKS = new Set([
   "taskList",
 ]);
 
-/** The plain text of an ADF document, or of a plain string when Jira sent one. Null when empty. */
 export function adfToText(value: unknown): string | null {
   if (typeof value === "string") return value.trim().length ? value.slice(0, MAX_TEXT) : null;
   const parts: string[] = [];
@@ -61,7 +58,6 @@ export function adfToText(value: unknown): string | null {
 
 type AdfText = { type: "text"; text: string; marks?: unknown[] };
 
-/** One paragraph of text, with an optional link at the end. */
 export function adfParagraph(lead: string, link?: { url: string; title: string }) {
   const content: AdfText[] = [{ type: "text", text: lead }];
   if (link)

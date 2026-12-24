@@ -10,7 +10,6 @@ import { sessionCallbacks } from "./session-callback";
 import { restoreFileSessionBundle } from "./session-restore";
 import { SessionTooLargeError, writeFileSessionBundle } from "./session-snapshot";
 
-// One entry in the same archive format. Only core writes and reads the temporary file.
 const name = "export.json";
 const singleFile: AgentFileSession = {
   kind: "files",

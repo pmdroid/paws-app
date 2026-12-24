@@ -13,7 +13,9 @@ import * as schema from "./schema";
 const tables: SQLiteTable[] = Object.values(schema);
 const dialect = new SQLiteSyncDialect();
 
-// The bootstrap as the released runner ran it, frozen here: `ddl` must keep opening these files.
+/* Invariant: The bootstrap as the released runner ran it, frozen here: `ddl` must keep opening
+ * these files.
+ */
 const RELEASED_TABLES = [
   "CREATE TABLE IF NOT EXISTS execution (id TEXT PRIMARY KEY, command_id TEXT UNIQUE NOT NULL, payload TEXT NOT NULL, phase TEXT NOT NULL, consumed INTEGER NOT NULL DEFAULT 0, prefix_hash TEXT NOT NULL DEFAULT '', answer_cursor INTEGER NOT NULL DEFAULT 0) STRICT",
   "CREATE TABLE IF NOT EXISTS delivery (execution_id TEXT NOT NULL REFERENCES execution(id), sequence INTEGER NOT NULL, payload TEXT NOT NULL, request_id TEXT, sent INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(execution_id,sequence)) STRICT",

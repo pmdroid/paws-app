@@ -44,7 +44,6 @@ describePglite((connect) => {
     await record(jobId, "head-b", null);
     await record(1_000, "head-c");
 
-    // A job's return records the job's activation; a return without a job row uses the job id.
     const activations = await db.run(function* (q) {
       const { job, rebaseReturn } = q.t;
       const [started] = yield* q.all(q.orm.select({ id: job.activationId }).from(job));

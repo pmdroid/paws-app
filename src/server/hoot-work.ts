@@ -12,7 +12,6 @@ import { saveWorkSteps, startWorkSteps, type StartRefusal } from "../work-start"
 import { jsonResponse } from "../webhook-body";
 import type { HootActor } from "./hoot-links";
 
-/** Paws work Hoot starts: `POST` starts it, `GET /{item_id}` reads its status. */
 export const HOOT_WORK_PATH = "/api/integrations/hoot/v1/work";
 
 export type HootWorkInput = {
@@ -27,13 +26,8 @@ const REPOSITORY = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/;
 const hex = /^[0-9a-f]{64}$/;
 const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
-/** A work item id Hoot may ask about. */
 export const hootWorkId = (value: string) => ulid.test(value);
 
-/**
- * Read Hoot's request to start Paws work: `request_id`, `title` and `description` as for an
- * issue, and an optional `repository` as `owner/repo`.
- */
 export function hootWorkInput(raw: unknown): HootWorkInput | null {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
   const value = raw as Record<string, unknown>;
@@ -74,16 +68,14 @@ const refusalStatus: Record<StartRefusal["reason"], number> = {
   changed: 409,
 };
 
-/** Paws work Hoot may start and read, for one Hoot setup. */
 export function createHootWork(options: {
   store: Db;
   origin: string;
-  /** The workspace whose Hoot work the service credential may read. */
+  /* Security: The workspace whose Hoot work the service credential may read. */
   scope: { workspaceId: string } | { organizationId: string };
 }) {
   const { store, origin } = options;
 
-  /** The key, the address and the status of the work item, as Hoot shows them. */
   function body(item: WorkItemRecord) {
     return {
       item_id: item.id,
@@ -93,11 +85,6 @@ export function createHootWork(options: {
     };
   }
 
-  /**
-   * Start Paws work for the linked member through the core start command. The member who asked
-   * through Hoot is the actor, so they own the work. The same request_id from the same member
-   * returns the same work item; the same request_id with different content is refused.
-   */
   async function start(actor: HootActor, input: HootWorkInput): Promise<Response> {
     const idempotencyKey = `hoot:${digest([actor.userId, input.requestId])}`;
     if (
@@ -122,7 +109,7 @@ export function createHootWork(options: {
           now,
         });
         if (!saved.ok) return saved;
-        // The mark lands before the start, so the work is review-only from its first turn.
+        // Why: The mark lands before the start, so the work is review-only from its first turn.
         yield* markHootWorkSteps(q, saved.item.id, now);
         if (saved.start.startedAt !== null) return { ok: true as const, item: saved.item };
         const started = yield* startWorkSteps(q, {
@@ -137,7 +124,6 @@ export function createHootWork(options: {
     try {
       result = await steps();
     } catch (error) {
-      // Two calls with the same request_id raced; the loser reads what the winner stored.
       if (!(error instanceof WorkStartKeyTakenError)) throw error;
       result = await steps();
     }
@@ -146,7 +132,6 @@ export function createHootWork(options: {
     return jsonResponse(body(result.item));
   }
 
-  /** The status of work Hoot started in this setup's workspace. Other work reads as not found. */
   async function status(itemId: string): Promise<Response> {
     const item = await store.run((q) => hootWorkSteps(q, itemId, options.scope));
     return item

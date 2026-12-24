@@ -38,7 +38,6 @@ function followUpsParagraph(filed: readonly FiledFollowUp[]): string {
   ].join("\n");
 }
 
-/** The single PR response, posted through the usual activity gate. */
 export async function pullRequestReadyResponse(input: {
   itemId: string;
   head: string;

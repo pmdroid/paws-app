@@ -25,7 +25,6 @@ export type BriefIssuePreview = {
 };
 
 export type BriefSettingsOptions = AgentSettingsOptions & {
-  /** One Linear read of an issue and its parent. Absent when Linear is not connected. */
   readIssue?: (identifier: string, signal: AbortSignal) => Promise<BriefIssuePreview | null>;
   readRunValues?: (identifier: string) => Promise<WorkContextInput | null>;
 };

@@ -170,7 +170,6 @@ async function fixture(options: { size?: ExeDevVmSize; env?: EnvSource; choose?:
     return { status: response.status, body: (await response.json()) as Record<string, unknown> };
   };
   const create = async (who: WorkspacePrincipal, extra: Record<string, unknown> = {}) => {
-    // Seed a VM that was already being provisioned when new requests stopped.
     await startMemberVm(db, {
       ...who,
       provider: provider ?? (await chooseVmProvider(source)).provider,

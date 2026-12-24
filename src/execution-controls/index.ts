@@ -38,7 +38,6 @@ export type ExecutionControlPort = {
   pauseItem(itemId: string, canAct?: CanAct, onCommitted?: OnCommitted): Promise<boolean>;
   resumeItem(itemId: string, canAct?: CanAct, onCommitted?: OnCommitted): Promise<boolean>;
   interruptItem(itemId: string): Promise<void>;
-  /** A person vouches that the item's old agent is gone; clears its conversation block. */
   clearStuckAgent(itemId: string, canAct?: CanAct, onCommitted?: OnCommitted): Promise<boolean>;
 };
 
@@ -62,14 +61,9 @@ type Principal = Pick<WorkspacePrincipal, "workspaceId" | "userId">;
 
 export const EXECUTION_CONTROL_JOB = "execution.control";
 
-/**
- * Work with no source: no Linear issue and no Linear agent session. Every active member of its
- * workspace sees it on the Paws session page, so every one of them may control it.
- */
 const pawsOnly = (item: Pick<WorkItemRecord, "linearIssueId" | "sessionKey">): boolean =>
   item.linearIssueId === null && item.sessionKey === null;
 
-/** The line each control leaves on the Paws session timeline, naming who acted. */
 const TIMELINE_LINES: Record<string, (name: string) => string> = {
   stop: (name) => `${name} stopped the work.`,
   pause: (name) => `${name} paused the work.`,
@@ -78,7 +72,6 @@ const TIMELINE_LINES: Record<string, (name: string) => string> = {
   clear_stuck_agent: (name) => `${name} cleared the stuck agent.`,
 };
 
-/** The Linear session generation a control was read at; work with no session has none. */
 function* sessionGenerationSteps(q: Q, item: WorkItemRecord): Steps<number> {
   return item.sessionKey
     ? ((yield* getLinearSessionSteps(q, item.sessionKey))?.generation ?? 0)
@@ -114,7 +107,6 @@ export type ExecutionControlCore = Pick<
   "inspect" | "control"
 >;
 
-// `workItemId`, not `itemId`: an item-scoped job is cancelled by the item's own Pause or Stop.
 type QueuedControl = {
   action: string;
   workItemId: string;
@@ -316,7 +308,6 @@ export function createExecutionControls(input: {
     const port = input.getPort(control.workspaceId);
     if (!port) throw new Error("Execution controls are not ready");
     const principal = { workspaceId: control.workspaceId, userId: control.userId };
-    // The member's session scope is read again now, as the dashboard request read it.
     const checked = await store.run(function* (q) {
       const current = yield* getWorkItemSteps(q, control.workItemId);
       const clientId = current?.sessionKey
@@ -339,8 +330,9 @@ export function createExecutionControls(input: {
       return outcome;
     };
     if (item === null) return await refuse("denied");
-    // The attempt is the run and session generation; bookkeeping that moves only the version
-    // does not supersede it. A replay of an applied control shares its finished job key.
+    /* Invariant: The attempt is the run and session generation; bookkeeping that moves only the
+     * version does not supersede it. A replay of an applied control shares its finished job key.
+     */
     if (
       item.currentRunId !== control.currentRunId ||
       !(await actionsFor(item, principal)).actions.includes(control.action)
@@ -356,10 +348,6 @@ export function createExecutionControls(input: {
     );
     return applied ? "applied" : await refuse("stale");
   }
-  /**
-   * A Stop that reached Paws another way than the dashboard, such as through a source plugin's
-   * session mirror. The person is checked and the Stop applied exactly as a queued one is.
-   */
   async function stopAs(
     itemId: string,
     principal: Principal,
@@ -377,7 +365,7 @@ export function createExecutionControls(input: {
     };
     return await applyQueued(control);
   }
-  /** Job handler: a refused control cancels its job, so the same request later is checked again. */
+  /* Why: Job handler: a refused control cancels its job, so the same request later is checked again. */
   async function runQueued(job: Job): Promise<"applied" | "denied" | "stale"> {
     const outcome = await applyQueued(job.payload);
     if (outcome !== "applied")
@@ -560,7 +548,6 @@ export function createExecutionControls(input: {
           );
         }
       }
-      // Retry names a dead outbox row or job; the item is the one that row belongs to.
       const retryRef =
         request.method === "POST" && body["action"] === "retry"
           ? parseDeadDeliveryRef(body["target"])
@@ -576,7 +563,6 @@ export function createExecutionControls(input: {
           : request.method === "GET"
             ? url.searchParams.get("itemId")
             : body["itemId"];
-      // A dead final Stop delivery belongs to a stopped session; retrying it resumes nothing.
       const stoppedSession =
         retryRef !== null && (await store.run((q) => deadDeliveryIsFinalStopSteps(q, retryRef)));
       const resolved =
@@ -586,8 +572,6 @@ export function createExecutionControls(input: {
             )
           : null;
       let item = resolved;
-      // A control names the delegation and version the page showed. The issue identifier alone
-      // would reach whichever delegation is newest, not the one the person confirmed.
       if (request.method === "POST" && retryRef === null) {
         const workItemId = body["workItemId"];
         const version = body["version"];
@@ -617,7 +601,6 @@ export function createExecutionControls(input: {
           );
         item = pinned;
       }
-      // The dashboard asks for every item it shows; "none" is an answer, not a denial.
       if (!item && request.method === "GET")
         return Response.json(
           { available: true, itemId, actions: [] },
@@ -692,7 +675,6 @@ export function createExecutionControls(input: {
         );
       const sessionGeneration = await store.run((q) => sessionGenerationSteps(q, item));
       const performed = await perform(item, action, principal, sessionIds, sessionGeneration);
-      // Accepted, not applied: the worker that owns the run re-checks and applies it.
       if (performed === "queued")
         return Response.json(
           { applied: false, queued: true, itemId: item.id, action },

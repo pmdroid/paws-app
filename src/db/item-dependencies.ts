@@ -52,9 +52,7 @@ export type DependencyIdentity = {
 export type DependencySnapshot = {
   generation: number;
   scope: string;
-  /** Each blocker's state in its source, as JSON `[ref, state]` pairs. */
   blockerStates: string;
-  /** Each blocker's key in its source, as JSON `[ref, key]` pairs. */
   blockerKeys: string;
   externalEvidence: string;
   workspaceId: string;
@@ -182,7 +180,6 @@ export function* listPresentItemsOfDelegationsSteps(q: Q, delegationIds: readonl
       .where(
         and(
           inArray(workItem.delegationId, [...delegationIds]),
-          // Dependencies are Linear blocker links, so only items from a Linear issue take part.
           isNotNull(workItem.linearIssueId),
           sql`COALESCE(${workItemSpecification.present},1)=1`,
         ),
@@ -258,7 +255,6 @@ export function* delegationHasItemWithoutSnapshotSteps(q: Q, delegationId: strin
         and(
           eq(workItem.delegationId, delegationId),
           notInArray(workItem.state, ["completed", "merged", "cancelled"]),
-          // Only work from Linear reads its blockers into a snapshot.
           isNotNull(workItem.linearIssueId),
           sql`NOT EXISTS(SELECT 1 FROM work_item_specification p WHERE p.item_id=${workItem.id} AND p.present=0)`,
           sql`NOT EXISTS(SELECT 1 FROM item_dependency_snapshot s WHERE s.item_id=${workItem.id})`,
@@ -301,7 +297,6 @@ export async function delegationHasReconciliationWork(
   return store.run((q) => delegationHasReconciliationWorkSteps(q, delegationId));
 }
 
-/** The Linear blocking relations stored for the given blocked Linear issues. */
 export function* listBlocksOfSteps(q: Q, blockedLinearIssueIds: string[]) {
   if (blockedLinearIssueIds.length === 0) return [];
   const { workDependency } = q.t;
@@ -478,7 +473,6 @@ export function* missingSnapshotTargetsSteps(q: Q) {
   );
 }
 
-/** A work item that orders its work by edges between work items, not by a Linear snapshot. */
 export type ItemDependencyTarget = {
   id: string;
   delegationId: string;
@@ -486,11 +480,9 @@ export type ItemDependencyTarget = {
   state: WorkItemState;
   cancelRequested: number;
   mode: TaskMode | null;
-  /** The outside issue the item came from, as a dependency end, when it has one. */
   issue: DependencyNode | null;
 };
 
-/** The work item, when it is present and did not come from Linear. */
 export function* readItemDependencyTargetSteps(q: Q, itemId: string) {
   const { workItem, workItemSpecification, workItemTask } = q.t;
   const row = yield* q.one(
@@ -529,7 +521,6 @@ export function* readItemDependencyTargetSteps(q: Q, itemId: string) {
   } satisfies ItemDependencyTarget;
 }
 
-/** A work item at the blocking end of a dependency. */
 export type DependencyBlockerItem = {
   id: string;
   key: string;
@@ -537,21 +528,14 @@ export type DependencyBlockerItem = {
   mode: TaskMode | null;
   cancelRequested: number;
   mergeSha: string | null;
-  /** The item's native split closed after every child merged. */
   splitClosed: boolean;
 };
 
-/** The key of a dependency end, for maps. */
 export function dependencyNodeKey(node: DependencyNode): string {
   return `${node.kind}:${node.ref}`;
 }
 
-/**
- * The work items behind each dependency end, oldest first: the work item itself, or every work
- * item that holds the outside issue. An end with no work item is missing from the map. With
- * `forItemId`, an outside issue finds no work started in another workspace than that item's,
- * because two workspaces' sources can use the same issue id.
- */
+/* Why: The work items behind each dependency end, oldest first: the work item itself, or every work item that holds the outside issue. An end with no work item is missing from the map. With `forItemId`, an outside issue finds no work started in another workspace than that item's, because two workspaces' sources can use the same issue id. */
 export function* listDependencyBlockerItemsSteps(
   q: Q,
   nodes: readonly DependencyNode[],

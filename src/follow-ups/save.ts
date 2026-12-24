@@ -17,20 +17,15 @@ import {
 } from "../db";
 import { saveWorkSteps, startWorkSteps, type StartActor, type StartRefusal } from "../work-start";
 
-/**
- * Where the follow-ups came from: a plan's steps, a review finding, or the parts a merged pull
- * request left for later.
- */
 export type FollowUpKind = "plan" | "finding" | "left_for_later";
 
 export type SaveFollowUpsInput = {
-  /** The work item that produced the follow-ups. It must have been started in Paws. */
+  /* Invariant: The work item that produced the follow-ups. It must have been started in Paws. */
   originItemId: string;
   kind: FollowUpKind;
-  /** The same key saves nothing twice: each draft is saved under `<key>:<n>`. */
   key: string;
   drafts: readonly SubIssueDraft[];
-  /** Who proposes the follow-ups. Without one, the person who started the origin does. */
+  /* Invariant: Who proposes the follow-ups. Without one, the person who started the origin does. */
   actor?: StartActor;
   runId?: string | null;
   now: number;
@@ -71,7 +66,7 @@ function* saveDraftItemsSteps(q: Q, input: DraftItemsInput) {
       repository: input.repository,
       mode: "code",
       idempotencyKey: `${input.key}:${index + 1}`,
-      // A step later in the plan is saved later, so the group lists the steps in plan order.
+      // Why: A step later in the plan is saved later, so the group lists the steps in plan order.
       now: input.now + index,
     });
     if (!saved.ok) return saved;
@@ -129,12 +124,6 @@ function* groupDraftItemsSteps(
 const savedFollowUps = (items: readonly WorkItemRecord[]): SavedFollowUp[] =>
   items.map((item) => ({ id: item.id, identifier: item.key, title: item.title }));
 
-/**
- * Keep follow-up work in Paws: each draft becomes a proposed work item linked to the item that
- * produced it, in that item's repository, waiting for a person to start or dismiss it. Plan
- * steps are children of the plan in its work group, and each draft's `blockedBy` becomes a
- * dependency between the new items. Nothing starts here.
- */
 export function* saveFollowUpsSteps(q: Q, input: SaveFollowUpsInput): Steps<SaveFollowUpsResult> {
   const origin = yield* getWorkItemSteps(q, input.originItemId);
   const started = origin && (yield* workStartSteps(q, origin.id));
@@ -177,9 +166,7 @@ export function* saveFollowUpsSteps(q: Q, input: SaveFollowUpsInput): Steps<Save
 }
 
 export type SaveSplitChildrenInput = {
-  /** The native parent work item the split belongs to. */
   originItemId: string;
-  /** The stored split approval; each child's start key is `<splitId>:<position>`. */
   splitId: string;
   drafts: readonly SubIssueDraft[];
   actor: StartActor;
@@ -192,12 +179,7 @@ export type SaveSplitChildrenResult =
   | { ok: true; created: boolean; items: SavedFollowUp[] }
   | { ok: false; refusal: StartRefusal };
 
-/**
- * Apply an approved native split: save each draft as child work in Paws in the parent's group,
- * link dependencies from `blockedBy`, then start each child through the core start command.
- * Saving and starting are keyed by the split and position, so a repeated call creates and starts
- * nothing twice and finishes anything an earlier partial attempt left undone.
- */
+/* Why: Apply an approved native split: save each draft as child work in Paws in the parent's group, link dependencies from `blockedBy`, then start each child through the core start command. Saving and starting are keyed by the split and position, so a repeated call creates and starts nothing twice and finishes anything an earlier partial attempt left undone. */
 export function* saveAndStartSplitChildrenSteps(
   q: Q,
   input: SaveSplitChildrenInput,

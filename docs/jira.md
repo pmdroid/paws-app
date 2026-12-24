@@ -12,13 +12,13 @@ A workspace admin opens **Workspace › Integrations**, fills in the Jira settin
 - **Projects** (optional): project keys separated by commas, such as `PAS, OPS`. Issues in other projects are ignored.
 - **Status names** (optional): the Jira status Paws moves an issue to when work starts, is in review, is done or is cancelled. Paws leaves the status alone where a name is empty. When someone moves an issue to the cancelled status, Paws treats the work as cancelled; any other done status means it is completed.
 
-Connecting registers a signed webhook on the site. Jira may let only an account with Jira admin rights register one. Without them, or when Paws has no public address, Paws still connects and searches for new start labels every 2 minutes instead, and Workspace › Integrations says why. Changing the start label or the projects takes a reconnect, so the webhook watches the new label.
+Connecting registers a signed webhook on the site. Jira may let only an account with Jira admin rights register one. Without them, or when Paws has no public address, Paws still connects and searches for new start labels, edits and closed issues every 2 minutes instead, and Workspace › Integrations says why. Changing the start label or the projects takes a reconnect, so the webhook watches the new label.
 
 The person who connects Jira is linked to the token's account. Anyone else who adds the start label must be an active workspace member whose Jira profile shares the same email with Paws. A label added by an app or an automation starts nothing.
 
 ## Starting work
 
-Paws checks each start label against the rules above, then starts the work. While an issue that blocks it is open, the work waits.
+Paws checks each start label against the rules above, then starts the work. While an issue linked as "is blocked by" is open, the work waits. Paws checks those issues again every 2 minutes, so the work may start shortly after the last one is done.
 
 The issue shows how the work goes:
 

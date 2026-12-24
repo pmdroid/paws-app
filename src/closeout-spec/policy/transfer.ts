@@ -8,7 +8,6 @@ import type { PublishedEvidence } from "../types";
 const MAX_FILES = 128;
 const MAX_PUBLISHED = 200;
 const MAX_TRANSFER = 8 * 1024 * 1024;
-// The answer contains JSON inside JSON, so leave room for escaping as well as metadata.
 const CHUNK_SIZE = 24_000;
 
 const Transfer = z.union([
@@ -88,7 +87,6 @@ export function decodePolicyFiles(text: string): PolicyFilesLoad {
   };
 }
 
-/** One bounded answer from a stable serialized policy. */
 export function encodePolicyChunk(
   load: PolicyFilesLoad,
   offset: number,

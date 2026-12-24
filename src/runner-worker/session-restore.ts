@@ -21,21 +21,17 @@ import { Readable } from "node:stream";
 import { createGunzip } from "node:zlib";
 import { safeSessionPath } from "./session-snapshot";
 
-/** The bundle's checksum or size is not the one the signed command names. */
 export class SessionIntegrityError extends Error {}
-/** The bundle holds an entry the allowlist refuses, or is not a bundle at all. */
 export class SessionUnpackError extends Error {}
 
-/** The most a restored session may unpack to, against a bundle that inflates without end. */
+/* Invariant: The most a restored session may unpack to, against a bundle that inflates without end. */
 const MAX_UNPACKED_BYTES = 17_179_869_184;
 const HEADER_LIMIT = 8_192;
 const DATA_MARKER = ',"data":"';
 const SEGMENT = /^[A-Za-z0-9._-]{1,255}$/;
 
 export type RestoredAgentSession = {
-  /** Files written, relative to the agent home. */
   files: string[];
-  /** Directories created, deepest last. */
   directories: string[];
 };
 
@@ -43,7 +39,6 @@ function refuse(message: string): never {
   throw new SessionUnpackError(message);
 }
 
-/** The bundle path's parts, and whether it is the session file the bundle must hold. */
 type AllowedPath = (path: string) => { parts: string[]; session: boolean };
 
 function pathParts(path: string): string[] {
@@ -56,10 +51,6 @@ function pathParts(path: string): string[] {
   return parts;
 }
 
-/**
- * The bundle's bytes, read in step with the consumer. Each read is synchronous, so none is in flight
- * when an early exit destroys the stream and closes the descriptor.
- */
 function* bundleChunks(fd: number): Generator<Buffer> {
   let position = 0;
   while (true) {
@@ -71,7 +62,6 @@ function* bundleChunks(fd: number): Generator<Buffer> {
   }
 }
 
-/** Hashes the whole bundle file and checks it against the signed size and sha256. */
 function verifyBundle(fd: number, sizeBytes: number, sha256: string): void {
   const info = fstatSync(fd);
   if (!info.isFile() || info.size !== sizeBytes)
@@ -123,7 +113,6 @@ export async function restoreFileSessionBundle(
       return { parts, session: true };
     },
     () => {
-      // Validate the complete archive against the same discovery rules, including required files.
       const expected = invoke(() => support.find((folder) => [...(tree.get(folder) ?? [])], ref));
       if (!expected || expected.length !== seen.size || expected.some((path) => !seen.has(path)))
         refuse("The session bundle is incomplete");
@@ -131,12 +120,12 @@ export async function restoreFileSessionBundle(
   );
 }
 
-/**
- * Unpacks a session bundle into `home`, at the same paths it was saved from. The whole file is
- * checked against `sha256` first, then each entry is streamed without holding the file in memory.
- * Each path must pass `allowed`. Directories are opened without following links, an existing
- * link or non-file at a target path is refused, and files are written with mode 0600 through a
- * staging name. On any failure everything written is removed before the error is thrown.
+/* Invariant: Unpacks a session bundle into `home`, at the same paths it was saved from. The whole
+ * file is checked against `sha256` first, then each entry is streamed without holding the file in
+ * memory. Each path must pass `allowed`. Directories are opened without following links, an
+ * existing link or non-file at a target path is refused, and files are written with mode 0600
+ * through a staging name. On any failure everything written is removed before the error is
+ * thrown.
  */
 async function restoreSessionBundle(
   options: BundleSource,
@@ -153,7 +142,6 @@ async function restoreSessionBundle(
     let header = "";
     let entry: { fd: number; staging: string; target: string; path: string } | undefined;
     let pending = "";
-    // "header": reading `{"path":…,"mode":…,"data":"`; "data": base64 up to `"`; "tail": `}\n`.
     let state: "header" | "data" | "tail" = "header";
     let tail = "";
     let sawSession = false;
@@ -296,7 +284,7 @@ async function restoreSessionBundle(
   }
 }
 
-/** Removes restored files and the folders the restore created, never following a link. */
+// Security: Removes restored files and the folders the restore created, never following a link.
 export function removeRestoredSession(home: string, restored: RestoredAgentSession): void {
   const base = home.replace(/\/+$/, "");
   for (const path of restored.files) {
@@ -307,7 +295,9 @@ export function removeRestoredSession(home: string, restored: RestoredAgentSessi
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
   }
-  // A folder the restore created goes only when empty: a new session may already be beside it.
+  /* Invariant: A folder the restore created goes only when empty: a new session may already be
+   * beside it.
+   */
   for (const directory of [...restored.directories].reverse())
     try {
       if (lstatSync(directory).isDirectory()) rmdirSync(directory);

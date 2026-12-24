@@ -472,8 +472,6 @@ test("Paws gives a VM host its slots, VM size and live issue VMs", async () => {
     );
   expect((await report({ running: ["not-a-vm"] }))!.status).toBe(400);
   expect((await report({ running: [A], extra: true }))!.status).toBe(400);
-  // A report that doesn't ask for disks (a runner that parses strictly) gets no disk size,
-  // token or hold, even for the creating VM.
   expect(await (await report({ running: [A, E] }))!.json()).toEqual({
     vmHost: true,
     slots: 3,
@@ -813,7 +811,6 @@ test("a creating VM gets its disk before its first start, waits while the pool i
     undefined,
     disks,
   );
-  // 80 GB of the pool is usable and each VM needs its 30 GB disk and 4 GB for its memory.
   expect(first.started.map((found) => found.id)).toEqual([A, B]);
   expect(first.disks).toEqual([A, B]);
   expect([...disk.volumes.keys()].sort()).toEqual([A, B]);
@@ -836,7 +833,6 @@ test("a creating VM gets its disk before its first start, waits while the pool i
   expect(full.started).toEqual([]);
   expect(disk.volumes.has(C)).toBe(false);
 
-  // A row Paws lists as deleting, and one it no longer lists, lose their unit and then their disk.
   const freed = await reconcileIssueVms(
     fake.units,
     rows(30, [
@@ -855,7 +851,6 @@ test("a creating VM gets its disk before its first start, waits while the pool i
   expect(freed.started.map((found) => found.id)).toEqual([C]);
   expect([...disk.volumes.keys()]).toEqual([C]);
 
-  // Without the disk size (an older Paws) the host neither clones nor removes disks.
   const calls = disk.calls.length;
   const old = await reconcileIssueVms(
     fake.units,
@@ -917,7 +912,9 @@ test("Paws mints one live bootstrap token for a creating host VM whose unit isn'
   );
   await vm(db, A, "creating");
   await vm(db, B, "awake");
-  // C's member is no longer a usable member, so C can't get a token and the host must hold it.
+  /* Invariant: C's member is no longer a usable member, so C can't get a token and the host must
+   * hold it.
+   */
   await db.run((q) =>
     recordIssueVmSteps(q, {
       id: C,
@@ -968,7 +965,6 @@ test("Paws mints one live bootstrap token for a creating host VM whose unit isn'
   expect(first.vms.find((row) => row.id === B)).toEqual({ id: B, state: "awake", want: "awake" });
   const again = tokenOf(await report([]));
   expect(again).not.toBe(token);
-  // The newer token replaces the unused one, so a waiting VM holds one pending enrollment.
   expect(await enrollments()).toEqual([
     {
       hash: workspaceTokenHash(again!),
@@ -977,7 +973,6 @@ test("Paws mints one live bootstrap token for a creating host VM whose unit isn'
       expiresAt: 50 + 10 * 60_000,
     },
   ]);
-  // A running unit already took its token.
   expect(tokenOf(await report([A]))).toBeUndefined();
 
   await db.transaction((q) =>
@@ -998,7 +993,6 @@ test("Paws mints one live bootstrap token for a creating host VM whose unit isn'
     ),
   );
   expect(row).toEqual({ runnerId: OTHER });
-  // An enrolled VM needs no token, even when its unit stopped.
   expect(tokenOf(await report([]))).toBeUndefined();
 });
 
@@ -1070,7 +1064,6 @@ test("host create waits for enrollment only for a VM Paws gave a token, so older
     ))!.json()) as Extract<VmHostRunnerView, { vmHost: true }>;
   const call = { generation: 0, signal: new AbortController().signal };
 
-  // A host that never asks for disks gets no token, and its VM counts as created once it runs.
   let polls = 0;
   const older = createHostIssueVmDriver({
     store: db,
@@ -1084,7 +1077,6 @@ test("host create waits for enrollment only for a VM Paws gave a token, so older
   await older.create(A, call);
   expect(polls).toBe(1);
 
-  // A host that asks gets B's token; B's unit running isn't enough until its runner enrolls.
   const token = (await report([], true)).vms.find((row) => row.id === B)?.token;
   expect(token).toBeDefined();
   polls = 0;

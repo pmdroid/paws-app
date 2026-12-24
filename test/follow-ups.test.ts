@@ -98,7 +98,6 @@ const drafts: SubIssueDraft[] = [
   },
 ];
 
-/** What the server lets a member see: their sessions and the workspace's work with none. */
 const visibleTo = (db: Db, actor: StartActor) =>
   workspaceSessionIds(db, actor.workspaceId, actor.userId, "client");
 
@@ -127,7 +126,6 @@ test("a plan on native work saves its steps as proposed child work items in orde
     ["item", first!, false],
     ["item", second!, false],
   ]);
-  // The same answer delivered again saves nothing twice.
   const again = await db.transaction((q) => saveFollowUpsSteps(q, input));
   if (!again.ok) throw new Error(again.refusal.message);
   expect(again.created).toBe(false);
@@ -183,7 +181,6 @@ test("the dashboard starts or dismisses a follow-up of visible work", async () =
     now: 3_000,
   });
   const handle = createFollowUpRoute({ db, now: () => 4_000 });
-  // Work started in Paws has no session: every member of its workspace sees it.
   const post = async (path: string, body: unknown, principal: StartActor = BO) =>
     handle(
       new Request(`${ORIGIN}${path}`, {
@@ -214,7 +211,6 @@ test("the dashboard starts or dismisses a follow-up of visible work", async () =
   const dismissed = await post("/api/follow-ups/dismiss", { itemId: second!.id });
   expect(dismissed?.status).toBe(200);
   expect((await db.run((q) => getWorkItemSteps(q, second!.id)))!.state).toBe("cancelled");
-  // A started item is no longer a proposal.
   const late = await post("/api/follow-ups/dismiss", { itemId: first!.id });
   expect(late?.status).toBe(409);
   const unsigned = await handle(
@@ -284,7 +280,6 @@ test("a pre-existing finding on native work is kept as a follow-up in Paws, once
   expect(followUp.state).toBe("proposed");
   const filed = await db.run((q) => itemFiledIssuesSteps(q, origin.id));
   expect(filed.map((row) => row.sourceRef)).toEqual([followUp.id]);
-  // A second click shows the same follow-up and keeps nothing more.
   const second = await post();
   expect(await second!.json()).toMatchObject({ identifier: body.identifier, filed: false });
   const items = await db.run((q) => q.all(q.orm.select().from(q.t.workItem)));
@@ -358,11 +353,10 @@ test("a merged item with no issue keeps each part left for later as proposed fol
   expect(first[0]!.work.linearIssueId).toBeNull();
   const start = await db.run((q) => workStartSteps(q, first[0]!.work.id));
   expect(start).toMatchObject({ repository: "acme/widgets", startedAt: null });
-  // No Linear issue to file them under, so the merge queues no remaining-issues message.
+  // Why: No Linear issue to file them under, so the merge queues no remaining-issues message.
   const outbox = await db.run((q) => q.all(q.orm.select().from(q.t.outbox)));
   expect(outbox.filter((row) => row.op === "linear.remaining_issues")).toEqual([]);
 
-  // The merge step running again saves nothing twice, also when the item still waits to merge.
   expect(await merge()).toBeNull();
   await db.run((q) =>
     q.exec(

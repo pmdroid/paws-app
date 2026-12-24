@@ -546,7 +546,6 @@ async function postConversationReplies(
   return posted;
 }
 
-/** A plan's work turn needs the pull request out of GitHub's merge queue first, as a comment does. */
 async function leftMergeQueue(
   store: Db,
   itemId: string,

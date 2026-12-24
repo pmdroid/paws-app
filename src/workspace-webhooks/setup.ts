@@ -119,8 +119,9 @@ function* projectAllowed(q: Q, workspaceId: string, projectId: string | null) {
 function* discardDraft(q: Q, workspaceId: string, grant: Grant | null) {
   const old = grant?.binding;
   if (!old || old.completed) return;
-  // A workspace admin may independently manage the generic subscription. Only
-  // remove an untouched setup draft, never their updated or already enabled row.
+  /* Security: A workspace admin may independently manage the generic subscription. Only remove an
+   * untouched setup draft, never their updated or already enabled row.
+   */
   yield* changeWorkspaceWebhooksSteps(q, workspaceId, (rows) => ({
     rows: rows.filter(
       (row) => row.id !== old.id || row.revision !== 1 || row.verified || row.enabled,
@@ -165,7 +166,7 @@ function mintInput(raw: unknown) {
   return { projectId: input.projectId, events: input.events as WebhookEventType[], origin };
 }
 
-/** Only call from the authenticated workspace settings route (admin + Origin + CSRF). */
+// Security: Only call from the authenticated workspace settings route (admin + Origin + CSRF).
 export async function manageWebhookSetup(
   request: Request,
   options: Options & { principal: WorkspacePrincipal },
@@ -391,7 +392,6 @@ export async function redeemWebhookSetup(
     );
     passed = status >= 200 && status < 300;
   } catch {
-    // Treat network errors and missing/incorrect signed test acknowledgements alike.
     passed = false;
   }
 

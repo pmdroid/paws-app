@@ -50,7 +50,6 @@ async function item(
     });
 }
 
-/** An earlier item that went back to the agent for a merge-queue conflict in `files`. */
 async function conflicted(
   db: Db,
   files: readonly string[] | null,
@@ -296,7 +295,6 @@ test("an item the queued item depends on still holds it", async () => {
   }
 });
 
-/** A place in the repository's merge queue, kept while the item is back with the agent. */
 async function place(db: Db, id: string, readyAt: number): Promise<void> {
   await exec(
     db,
@@ -424,14 +422,12 @@ test("a later candidate does not change the files of an earlier conflict", async
       files: null,
       recordedAt: NOW - 60_000,
     });
-    // The fix drops provider.ts and adds c.ts, which the merge also changed.
     await saveChangedPaths(db, {
       itemId: "returned",
       head: "head-fixed",
       paths: ["src/b.ts", "src/c.ts"],
       recordedAt: NOW - 30_000,
     });
-    // A later candidate of the merged item does not change what it merged.
     await saveChangedPaths(db, {
       itemId: "merged",
       head: "head-later",

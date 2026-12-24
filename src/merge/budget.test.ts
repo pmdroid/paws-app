@@ -12,7 +12,6 @@ import {
 const MINUTE = 60_000;
 const sha = (n: number) => `${String(n).repeat(7)}${"0".repeat(33)}`;
 
-/** Feeds each conflict through the budget and records it as spent when it goes back to the agent. */
 function play(conflicts: readonly RebaseConflict[], spacing = 30 * MINUTE): RebaseBudget[] {
   const spent: SpentRebaseReturn[] = [];
   return conflicts.map((conflict, index) => {

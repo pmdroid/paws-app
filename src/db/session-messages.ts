@@ -39,7 +39,6 @@ function mapSessionMessage(row: SessionMessageRow): StoredSessionMessage {
   };
 }
 
-/** Serializes a new message's sequence with the other messages for the same work item. */
 function* lockSessionMessageItemSteps(q: Q, itemId: string): Steps<void> {
   yield* q.exec(
     q.orm
@@ -136,7 +135,6 @@ export async function insertSessionMessageOnce(
   return store.transaction((q) => insertSessionMessageOnceSteps(q, input));
 }
 
-/** The oldest message for the item that has not settled, or is still being delivered by another claim. */
 export function* nextSessionMessageSteps(q: Q, itemId: string): Steps<StoredSessionMessage | null> {
   const { sessionMessage } = q.t;
   const row = yield* q.one(
@@ -170,7 +168,6 @@ export function* claimSessionMessageSteps(
         and(
           eq(sessionMessage.id, id),
           inArray(sessionMessage.state, ["pending", "delivering"]),
-          // A delivering claim older than the stale lease may be recovered after a worker died.
           sql`(${sessionMessage.state} = 'pending' OR ${sessionMessage.updatedAt} <= ${staleBefore})`,
         ),
       )
@@ -236,7 +233,7 @@ export async function finishSessionMessage(
   return store.transaction((q) => finishSessionMessageSteps(q, id, state, reason, now, claimAt));
 }
 
-/** Work items with at least one message waiting for an agent. */
+/* Invariant: Work items with at least one message waiting for an agent. */
 function* pendingSessionMessageItemIdsSteps(q: Q): Steps<string[]> {
   const { sessionMessage } = q.t;
   const rows = yield* q.all(

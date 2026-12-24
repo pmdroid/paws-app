@@ -3,11 +3,7 @@ import { sql } from "drizzle-orm";
 import { workItem } from "./items";
 import { workspace, workspaceUser } from "./workspace";
 
-/**
- * How a work item came in through the start command: who saved it and with which key, what it
- * asks for, and who approved and started it. `version` counts changes to the saved request, so a
- * start can tell that nothing changed since the approval.
- */
+/* Why: How a work item came in through the start command: who saved it and with which key, what it asks for, and who approved and started it. `version` counts changes to the saved request, so a start can tell that nothing changed since the approval. */
 export const workStart = pgTable(
   "work_start",
   {
@@ -17,10 +13,8 @@ export const workStart = pgTable(
     workspaceId: text("workspace_id")
       .notNull()
       .references(() => workspace.id),
-    /** The caller's idempotency key. The same key in a workspace returns the same item. */
     idempotencyKey: text("idempotency_key").notNull(),
     mode: text().notNull(),
-    /** `owner/repo` of a repository the workspace connected, or null to choose one later. */
     repository: text(),
     version: bigint({ mode: "number" }).default(0).notNull(),
     needsApproval: integer("needs_approval").default(0).notNull(),

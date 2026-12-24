@@ -25,7 +25,6 @@ function host(allowedRepositories: readonly string[]) {
     }),
     { mode: 0o600 },
   );
-  // Not root-owned mode 0600, so reading this token fails with its own error.
   writeFileSync(tokenFile, `${TOKEN}\n`, { mode: 0o644 });
   return { root, config, tokenFile };
 }

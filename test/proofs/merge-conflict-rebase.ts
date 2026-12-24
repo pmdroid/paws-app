@@ -37,7 +37,6 @@ export default {
   ciPending: true,
   agent: (input) => {
     if (input.purpose !== "implement") return [];
-    // The rebase turn lasts long enough for its plan update to go out before Closeout runs.
     if (input.prompt.includes("no longer rebases cleanly")) {
       rebasePrompts.push(input.prompt);
       return [
@@ -102,7 +101,6 @@ export default {
     );
     proof.expect(
       "the rebase turn is told to squash the branch to one commit first",
-      // The scripted rebase turn commits nothing, so the head may go back more than once.
       rebasePrompts.length > 0 &&
         rebasePrompts.every(
           (prompt) => prompt.includes(SQUASH) && prompt.includes("each distinct trailer kept once"),

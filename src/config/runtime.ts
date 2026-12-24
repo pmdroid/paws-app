@@ -23,15 +23,12 @@ export type RuntimeConfig = {
   linearTeam: string | null;
   linearTeamId: string | null;
   linearViewerId: string | null;
-  /** `LINEAR_ACCESS_TOKEN`, stored once when no token is in the database. Not logged. */
   linearAccessToken: string | null;
   linearRefreshToken: string | null;
-  /** Token file an older install wrote; startup imports it once. */
   linearTokenFile: string;
   linearClientId: string | null;
   linearClientSecret: string | null;
   linearOrganizationId: string | null;
-  /** `PAWS_GITHUB_REPOS`. Workspaces choose theirs in the dashboard. */
   repos: string[];
   publicUrl: string | null;
   maxAwakeMs: number;
@@ -122,10 +119,6 @@ export function maxAwakeMsFrom(source: EnvSource = process.env): number {
   return positiveInt(optional(source, "PAWS_MAX_AWAKE_MS")) ?? DEFAULT_MAX_AWAKE_MS;
 }
 
-/**
- * How people sign in to the public dashboard: `linear` (the default) or `github`, which runs
- * Paws with no Linear installation. Null when `PAWS_SIGN_IN` names neither.
- */
 export function signInModeOf(source: EnvSource): "linear" | "github" | null {
   const value = optional(source, "PAWS_SIGN_IN") ?? "linear";
   return value === "linear" || value === "github" ? value : null;

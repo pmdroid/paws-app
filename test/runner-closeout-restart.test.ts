@@ -237,14 +237,12 @@ async function fixture(
           key: Buffer.alloc(32, 7),
         }),
       }),
-      // The check run reports the head the worktree already holds.
       async fetchCandidate() {},
     });
     return { work, results, backend };
   }
   let services = await open();
 
-  // The runner keeps heartbeating and acknowledging while Paws restarts.
   const placed: CloseoutCommand[] = [];
   const sim = { stopped: false, paused: false, busy: false };
   const handled = new Set<string>();
@@ -480,7 +478,6 @@ async function fixture(
 
 type Fixture = Awaited<ReturnType<typeof fixture>>;
 
-/** Starts the Closeout command, lets one event through, and shuts Paws down mid-command. */
 async function shutDownMidCommand(
   f: Fixture,
   options: (signal: AbortSignal) => RunAgentOptions,
@@ -532,7 +529,6 @@ async function restartWithRunnerHolding(f: Fixture) {
   expect((await getRun(f.db, f.run.id))?.status).toBe("active");
   await f.restart();
   expect(await recoverOnStartup(f.db)).toEqual([{ type: "reverify" }]);
-  // A second start before the re-verify ran does not queue another one.
   expect(await recoverOnStartup(f.db)).toEqual([{ type: "reverify" }]);
   expect(await getWorkItem(f.db, f.item.id)).toMatchObject({
     state: "verifying",
@@ -590,7 +586,6 @@ test("a Closeout review keeps running through a Paws restart and its result is u
     expect(command.type).toBe("review");
     await restartWithRunnerHolding(f);
 
-    // The runner delivers the review it finished while Paws was down.
     expect(await f.finish(command, { reviewText: REVIEW_TEXT })).toEqual({ duplicate: false });
     const commands = await f.commandCount();
     f.events.length = 0;
@@ -749,7 +744,6 @@ test("a kept Closeout command for another head is cancelled and the checks are p
     const stale = await shutDownMidCommand(f, (signal) => f.checks(signal, "b".repeat(40)));
     await restartWithRunnerHolding(f);
 
-    // The runner takes no command until it acknowledges the cancel, so the re-verify waits.
     const attempt = () =>
       f.services.backend.forItem(f.item.id)(f.checks(new AbortController().signal));
     const resumed = attempt().catch(async (error: unknown) => {

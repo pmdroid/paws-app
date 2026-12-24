@@ -2,7 +2,6 @@ import { and, asc, eq, gte, sql } from "drizzle-orm";
 import { type Q, type Db } from "./db";
 import { jsonFromText, jsonText } from "./json-text";
 
-/** What the item page and the Linear session say while a block holds a reply back. */
 export const CLEANUP_BLOCKED_NOTICE =
   "Paws couldn't confirm the previous agent stopped; it will continue when the runner confirms.";
 
@@ -11,7 +10,6 @@ type Conversation = {
   transcript: string | null;
   transcriptOffset: number;
   blocked: boolean;
-  /** When the block was set; 0 for a block recorded before Paws kept the time. */
   blockedAt: number | null;
 };
 
@@ -103,13 +101,11 @@ export async function getConversation(store: Db, itemId: string): Promise<Conver
   return store.run((q) => getConversationSteps(q, itemId));
 }
 
-/** The block time a write keeps: the stored one while the conversation is already blocked. */
 function keptBlockedAt(q: Q) {
   const { linearConversation } = q.t;
   return sql`CASE WHEN ${linearConversation.blocked} = 1 THEN ${linearConversation.blockedAt} ELSE excluded.blocked_at END`;
 }
 
-/** An ordinary save can only raise the block; `clearConversationBlockSteps` is the way down. */
 export function* saveConversationSteps(
   q: Q,
   itemId: string,
@@ -158,10 +154,6 @@ export async function saveConversation(
   );
 }
 
-/**
- * Marks the conversation blocked: a process of its last run may still be alive, so no second
- * agent starts for the item. The first block keeps its time.
- */
 export function* blockConversationSteps(q: Q, itemId: string, now: number) {
   const { linearConversation } = q.t;
   yield* q.exec(
@@ -184,10 +176,6 @@ export async function blockConversation(store: Db, itemId: string, now: number):
   await store.run((q) => blockConversationSteps(q, itemId, now));
 }
 
-/**
- * Clears the block once the old agent is known to be gone. With `blockedAt`, only the block
- * set at that time is cleared, so a newer block stays. True when it cleared one.
- */
 export function* clearConversationBlockSteps(q: Q, itemId: string, blockedAt?: number | null) {
   const { linearConversation } = q.t;
   const rows = yield* q.all(
@@ -208,7 +196,6 @@ export function* clearConversationBlockSteps(q: Q, itemId: string, blockedAt?: n
   return rows.length === 1;
 }
 
-/** Items whose conversation is blocked, with the time each block was set. */
 export function* listBlockedConversationsSteps(q: Q) {
   const { linearConversation } = q.t;
   const rows = yield* q.all(

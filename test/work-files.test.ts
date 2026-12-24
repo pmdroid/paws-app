@@ -119,7 +119,6 @@ function workForm(token: string, files: FormFile[]): Request {
   return new Request(`http://paws.test${WORK_API_PATH}`, { method: "POST", body: form });
 }
 
-/** Starts native work as Ada through the New work form, with these files. */
 async function start(db: Db, storage: WorkFileStorage, files: FormFile[] = []): Promise<string> {
   const response = await handleWorkRequest(workForm(`token-${files.length}`, files), {
     store: db,
@@ -145,7 +144,6 @@ const octets = (...values: (number | string)[]) =>
       typeof value === "string" ? [...value].map((character) => character.charCodeAt(0)) : [value],
     ),
   );
-/** A minimal EBML header that names its document type. */
 const ebml = (docType: string) =>
   octets(0x1a, 0x45, 0xdf, 0xa3, 0x9f, 0x42, 0x82, 0x80 | docType.length, docType);
 const ZIP = octets("PK", 3, 4, 20, 0, 0, 0);
@@ -838,7 +836,7 @@ describe("removing an item's files", () => {
   });
 });
 
-/** An upload whose body reports when it is first read, and holds its last bytes until finished. */
+/* Invariant: An upload whose body reports when it is first read, and holds its last bytes until finished. */
 async function heldUpload(itemId: string, files: { name: string; bytes: Uint8Array }[]) {
   const form = new FormData();
   for (const file of files) form.append("file", new File([file.bytes], file.name), file.name);

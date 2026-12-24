@@ -17,7 +17,6 @@ export const workspace = pgTable(
   "workspace",
   {
     id: text().primaryKey(),
-    /** Null for a workspace that runs with no Linear organization and signs people in with GitHub. */
     linearOrganizationId: text("linear_organization_id"),
     name: text().notNull(),
     createdAt: bigint("created_at", { mode: "number" }).notNull(),
@@ -30,9 +29,8 @@ export const workspaceUser = pgTable(
   "workspace_user",
   {
     id: text().primaryKey(),
-    /** Null for a person who signs in with GitHub only. */
     linearUserId: text("linear_user_id"),
-    /** The GitHub account a person signs in with when Paws runs without Linear. */
+    /* Invariant: The GitHub account a person signs in with when Paws runs without Linear. */
     githubId: bigint("github_id", { mode: "number" }),
     name: text().notNull(),
     email: text().notNull(),
@@ -132,7 +130,6 @@ export const workspaceSession = pgTable("workspace_session", {
 
 export const workspaceBootstrap = pgTable("workspace_bootstrap", {
   tokenHash: text("token_hash").primaryKey(),
-  /** Null for the setup of a workspace with no Linear organization. */
   organizationId: text("organization_id"),
   expiresAt: bigint("expires_at", { mode: "number" }).notNull(),
   consumedAt: bigint("consumed_at", { mode: "number" }),
@@ -145,11 +142,9 @@ export const workspaceOauthRequest = pgTable("workspace_oauth_request", {
   bootstrapHash: text("bootstrap_hash"),
   expiresAt: bigint("expires_at", { mode: "number" }).notNull(),
   assignmentHash: text("assignment_hash"),
-  /** Which sign-in started the request: `linear` or `github`. */
   provider: text().default("linear").notNull(),
 });
 
-/** An admin's invitation for one GitHub account to sign in to a workspace with no Linear. */
 export const workspaceInvite = pgTable(
   "workspace_invite",
   {
@@ -157,7 +152,6 @@ export const workspaceInvite = pgTable(
     workspaceId: text("workspace_id")
       .notNull()
       .references(() => workspace.id),
-    /** The GitHub login, lower case. */
     githubLogin: text("github_login").notNull(),
     role: text().notNull(),
     invitedBy: text("invited_by")

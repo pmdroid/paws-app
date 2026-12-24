@@ -13,18 +13,11 @@ import { dashboardIssuePath } from "../../../dashboard-links";
 import type { StatusQuestion, StatusSplit, StatusSplitDraft, StatusSplitParent } from "../contract";
 import { itemState, latestByLinearIssue, publicId } from "./provider";
 
-/**
- * The open questions of the given items, by public item id, as the viewer's own question list
- * shows them: an item or question the viewer cannot see is never in it.
- */
+/* Invariant: The open questions of the given items, by public item id, as the viewer's own question list shows them: an item or question the viewer cannot see is never in it. */
 export type ChildQuestions = (
   itemIds: readonly string[],
 ) => Promise<ReadonlyMap<string, StatusQuestion[]>>;
 
-/**
- * The latest split stored for `record`, as the issue page shows it. Reads only: the decision
- * stays with the split question and its answer path, and a child's answers with its own.
- */
 export async function splitFor(
   store: Db,
   record: WorkItemRecord,
@@ -90,10 +83,7 @@ export async function splitFor(
   };
 }
 
-/**
- * The split that filed `record`'s issue as a sub-issue, as the sub-issue's own page shows it.
- * The parent's split comes only when the viewer can open the parent; otherwise its identifier.
- */
+/* Why: The split that filed `record`'s issue as a sub-issue, as the sub-issue's own page shows it. The parent's split comes only when the viewer can open the parent; otherwise its identifier. */
 export async function splitParentFor(
   store: Db,
   record: WorkItemRecord,

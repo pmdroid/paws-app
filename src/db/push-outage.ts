@@ -4,25 +4,15 @@ import { type Q, type Steps, type Db } from "./db";
 import { jsonField } from "./json-text";
 import { least } from "./pull-comments";
 
-/**
- * GitHub refuses pushes from the Paws App to a repository with no reason (PAS-867). While the row
- * exists, merge and candidate pushes to `repository` wait, and only the merge job `probeJobId`
- * pushes, at `nextProbeAt`. The first push that works deletes the row.
- */
 export type PushOutage = {
-  /** `owner/repo`. */
   repository: string;
   startedAt: number;
-  /** GitHub's refusal, redacted. */
   lastError: string;
   lastFailedAt: number;
-  /** Probe pushes that failed since the outage started. */
   failedProbes: number;
   nextProbeAt: number;
   probeJobId: number | null;
-  /** The App installation's settings on GitHub, to check its permissions and repositories. */
   installationUrl: string | null;
-  /** The workspace question about the outage, once Paws asked it. */
   questionId: string | null;
 };
 
@@ -86,10 +76,6 @@ export function* recordPushOutageSteps(q: Q, input: PushOutageRefusal): Steps<Pu
   return (yield* getPushOutageSteps(q, input.repository))!;
 }
 
-/**
- * Records a refused push. The first refusal starts the outage; a refusal of the probe counts one
- * more failed probe. `delayMs` gives the wait before the next probe for a count of failed probes.
- */
 export async function recordPushOutage(store: Db, input: PushOutageRefusal): Promise<PushOutage> {
   return store.run((q) => recordPushOutageSteps(q, input));
 }
@@ -118,7 +104,6 @@ export function* endPushOutageSteps(q: Q, repository: string): Steps<PushOutage 
   return current;
 }
 
-/** Merge jobs parked on the outage run by `now`, when the outage ends. */
 export function* releasePushOutageJobsSteps(q: Q, repository: string, now: number): Steps<void> {
   const { job } = q.t;
   yield* q.exec(

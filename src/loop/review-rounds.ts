@@ -12,17 +12,11 @@ import { reviewRoundsDetail, type StoredQuestion } from "../questions";
 import type { CloseoutHelp } from "./closeout-help";
 import { askWithLinkSteps } from "./link-ask";
 
-/** The rounds a Keep going grants, read from the exhausted check: "4 of 4 allowed failed review attempts used." */
 export function reviewRoundLimit(detail: string | null | undefined): number | null {
   const match = /of (\d+) allowed failed review attempts/.exec(detail ?? "");
   return match ? Number(match[1]) : null;
 }
 
-/**
- * Review attempts ran out: ask the delegator or the project lead on the item
- * page whether to rethink the approach, keep going, or stop. The recovery row
- * keeps the retry baseline, so Rethink and Keep going start a new round budget.
- */
 export async function askReviewRounds(
   store: Db,
   input: {
@@ -73,7 +67,6 @@ export function newP1sTwoRoundsRunning(
     : null;
 }
 
-/** Whether the round at `head` found a P1 at a location the round before it didn't report. */
 export function newP1sInLatestRound(
   runs: readonly CloseoutProgressRecord[],
   itemId: string,
@@ -83,10 +76,8 @@ export function newP1sInLatestRound(
   return rounds !== null && newP1s(rounds, rounds.length - 1, ["failed", "exhausted"]);
 }
 
-/** Over this many changed lines in the latest round, the rounds question recommends Split. */
 export const SPLIT_RECOMMENDED_LINES = 600;
 
-/** The reason the rounds question recommends Split, or undefined when Split isn't offered or more rounds may still converge. */
 export function splitRecommendation(
   rounds: Pick<LinkAskRounds, "rounds" | "split">,
   foundNewP1s: boolean,
@@ -121,7 +112,6 @@ function reviewedRounds(
   return rounds.at(-1) === current ? rounds : null;
 }
 
-/** `exhausted` counts too for the budget-ending round, which Closeout publishes with its findings. */
 function newP1s(
   rounds: readonly CloseoutProgressRecord[],
   index: number,

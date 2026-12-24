@@ -11,9 +11,9 @@ export async function createWorkspaceAccessFromLinear(options: {
   onboardingReadiness?: OnboardingReadinessReader;
   publicUrl: string;
   clientId: string | (() => Promise<string>);
-  /** Absent when people sign in with GitHub and Paws runs without Linear. */
+  /* Invariant: Absent when people sign in with GitHub and Paws runs without Linear. */
   memberships?: LinearMembershipReads;
-  /** Without Linear, the setup link that lets the first person create the workspace. */
+  /* Invariant: Without Linear, the setup link that lets the first person create the workspace. */
   setup?: { token: () => Promise<string | null>; forget: () => Promise<void>; name?: string };
   githubAttributionClient?: { clientId: string; clientSecret: string };
   secretsDir?: string;
@@ -41,17 +41,15 @@ export function startWorkspaceAccess(
   options: Parameters<typeof createWorkspaceAccessFromLinear>[0] & {
     refreshIntervalMs?: number | null;
     accessRetryBaseMs?: number;
-    /** Whether a failed startup read is worth retrying; the composition passes `isTransient`. */
     retryable?: (error: unknown) => boolean;
     onError: () => void;
   },
 ) {
   let stopping = false;
   const stopped = new AbortController();
-  /**
-   * A slow or failing Linear read at startup must not exit Paws: the server answers 503 until
-   * access resolves, so a retryable failure retries with backoff until it succeeds or Paws stops.
-   * Any other failure, such as a missing app installation, still rejects.
+  /* Invariant: A slow or failing Linear read at startup must not exit Paws: the server answers
+   * 503 until access resolves, so a retryable failure retries with backoff until it succeeds or
+   * Paws stops. Any other failure, such as a missing app installation, still rejects.
    */
   async function resolveAccess() {
     for (let attempt = 1; ; attempt++) {

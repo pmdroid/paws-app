@@ -56,7 +56,6 @@ function pageState(id: SettingsPage, summaries: Summaries): string {
 
 type Page = ReturnType<typeof openableSettingsPages>[number];
 
-/** The rest of a description belongs to the page itself. */
 const firstSentence = (text: string) => text.split(/(?<=\.) (?=[A-Z])/, 1)[0]!;
 
 function row(page: Page, summaries: Summaries): string {
@@ -64,7 +63,6 @@ function row(page: Page, summaries: Summaries): string {
   return `<li class="settings-overview-row" data-overview-page="${page.id}"><a href="${esc(routeHref(settingsPageRoute(page.id)))}" data-overview-link="${page.id}">${esc(page.name)}</a><p>${esc(firstSentence(page.description))}</p>${state && `<div class="settings-overview-state">${state}</div>`}</li>`;
 }
 
-/** Workspace destinations an admin may open. A member gets nothing: the page is admin-only. */
 export function renderOverview(summaries: Summaries): string {
   if (!settingsAreEditable()) return "";
   const pages = new Map(openableSettingsPages().map((page) => [page.id, page]));

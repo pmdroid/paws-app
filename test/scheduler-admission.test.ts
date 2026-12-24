@@ -321,7 +321,6 @@ test("a waiting item's place in line moves up as items ahead start or leave", as
       waitingFor: null,
     });
 
-    // A slot frees and the first item starts: everyone behind it moves up.
     await applyWorkItemEvent(db, "busy-1", "blocking_question");
     await leaveRunner(db, "busy-1");
     assert.deepEqual(await workspaceDispatch(db, { now: 1001 }), ["a"]);
@@ -331,7 +330,6 @@ test("a waiting item's place in line moves up as items ahead start or leave", as
       ["d", 3, "2/2"],
     ]);
 
-    // An item ahead leaves the queue.
     await exec(db, sql`UPDATE work_item SET cancel_requested=1 WHERE id='b'`);
     await workspaceDispatch(db, { now: 1002 });
     assert.deepEqual(await line(), [
@@ -340,7 +338,6 @@ test("a waiting item's place in line moves up as items ahead start or leave", as
     ]);
     assert.equal(await getQueuePosition(db, "b"), null);
 
-    // With no runner online, admission is unlimited as in local execution, and there is no line.
     await exec(db, sql`UPDATE runner SET last_seen_at=0`);
     await workspaceDispatch(db, { now: 120_000 });
     assert.deepEqual(await line(), []);

@@ -4,28 +4,6 @@ import { z } from "zod";
 import { isExeDevVmName, shellQuote } from "./names";
 import { isProvisioningError, type ExeDevExecResult, type VmProvider } from "./types";
 
-/**
- * The guest side of VM provisioning: install the Paws runner on an exe.dev VM, write its config,
- * enroll it with a member's single-use token and start the runner service. Every step is
- * idempotent and safe to re-run after a Paws restart. The exe.dev token stays in the client;
- * nothing here sends it to the VM.
- *
- * exe.dev ends an exec after 30 s (HTTP 504), so no call here waits longer than 25 s. A step that
- * can take longer starts detached under `/var/log/paws-bootstrap`, writing `<step>.log`, and short
- * calls poll it for its exit status. A failure carries the end of that log.
- *
- * The enrollment token never appears in a command line. exe.dev runs each command through SSH,
- * so the remote shell's argv holds the whole command and any process on the VM could read it.
- * Instead the VM makes an RSA key pair in its root-only stage directory and prints the public
- * key. Paws sends the token encrypted to that key, and the VM decrypts it through a pipe into the
- * root-owned mode 0600 token file. Only ciphertext crosses a command line.
- *
- * When Paws is reachable only inside a Tailscale tailnet, the `tailnet` step installs a pinned
- * Tailscale release and joins the VM with the saved `tailscale-authkey` key,
- * sent the same way: encrypted to a fresh VM key and decrypted into a root-only file that is
- * removed after `tailscale up`, whatever its outcome.
- */
-
 export type BootstrapStep =
   | "config"
   | "install"
@@ -61,28 +39,23 @@ export function isBootstrapError(value: unknown): value is BootstrapError {
 
 export type MisePlatform = "linux-x64" | "linux-arm64";
 
-/** A pinned mise release: an exact version and the SHA-256 of its binary for `platform`. */
 export type MiseRelease = {
   version: string;
   sha256: string;
-  /** Defaults to `linux-x64`, the exe.dev VM architecture. */
   platform?: MisePlatform;
 };
 
 export type TailscalePlatform = "amd64" | "arm64";
 
-/** A pinned Tailscale static release: an exact version and the SHA-256 of its `.tgz`. */
 export type TailscaleRelease = {
   version: string;
   sha256: string;
-  /** Defaults to `amd64`, the exe.dev VM architecture. */
   platform?: TailscalePlatform;
 };
 
 export type ExeDevBootstrapTailnet = {
-  /**
-   * Reads the `tailscale-authkey` key at join time. Null skips the
-   * `tailnet` step, so a Paws on a public URL provisions as before.
+  /* Why: Reads the `tailscale-authkey` key at join time. Null skips the `tailnet` step, so a Paws
+   * on a public URL provisions as before.
    */
   authKey: () => string | null | Promise<string | null>;
   release: TailscaleRelease;
@@ -90,22 +63,14 @@ export type ExeDevBootstrapTailnet = {
 
 export type ExeDevBootstrapOptions = {
   exeDev: VmProvider;
-  /** The exact runner release to install, like `1.4.0`. */
   runnerVersion: string;
-  /** The contents of `deploy/linux/install.sh`. */
   installer: string;
   mise: MiseRelease;
-  /** Where the runner reaches this Paws' runner API (mTLS listener). */
   runnerApiUrl: string;
-  /** This Paws' public origin, where the runner posts its enrollment. */
   controlPlaneUrl: string;
-  /** The PEM CA the runner trusts for this Paws, or null when public TLS suffices. */
   serverCa: string | null;
-  /** Join the VM to the Paws tailnet before enrollment. Absent skips the `tailnet` step. */
   tailnet?: ExeDevBootstrapTailnet;
-  /** How long to wait between polls of a detached step. Defaults to two seconds. */
   pollIntervalMs?: number;
-  /** Time for detached step deadlines and the wait between polls; tests pass a fake. */
   clock?: BootstrapClock;
 };
 
@@ -122,7 +87,6 @@ export type StartInstallResult = "started" | "running" | "succeeded";
 
 export type EnrolledRunner = { runnerId: string; workspaceId: string };
 
-/** `skipped`: no auth key. `joined`: this call joined. `member`: the VM was already on the tailnet. */
 export type JoinTailnetResult = "skipped" | "joined" | "member";
 
 export type TailnetJoinFailure = "rejected" | "unapproved" | "failed";
@@ -131,24 +95,12 @@ export type TailnetJoinOutcome = "joined" | TailnetJoinFailure;
 
 export type ExeDevBootstrap = {
   readonly runnerVersion?: string;
-  /** Stage the installer, mise, config and token, then run the install as a transient unit. */
   startInstall(vm: string, token: string): Promise<StartInstallResult>;
-  /** Read the unit's state and confirm the installed runner, config and mise are the pinned ones. */
   installStatus(vm: string, mode?: "status-only"): Promise<InstallStatus>;
   installFailure(vm: string, token: string): Promise<string | null>;
-  /**
-   * Stage a fresh enrollment token without touching the install, for a retry after `enroll`
-   * failed and removed the previous one. `startInstall` stages the first token itself.
-   */
   stageToken(vm: string, token: string): Promise<void>;
-  /**
-   * Join the Paws tailnet when an auth key is configured, then wait until the VM resolves the
-   * Paws host and its `/health` answers. A VM already on the tailnet only gets the reach check.
-   */
   joinTailnet(vm: string): Promise<JoinTailnetResult>;
-  /** Enroll the runner with the staged token, then delete the token file whatever the outcome. */
   enroll(vm: string): Promise<EnrolledRunner>;
-  /** Enable and start the runner service. */
   startRunner(vm: string, mode?: "issue-vm"): Promise<void>;
   resetIdentity(vm: string): Promise<void>;
 };
@@ -168,35 +120,26 @@ const TAILSCALED_BINARY = "/usr/sbin/tailscaled";
 const TAILSCALED_SERVICE = "tailscaled.service";
 const RUNNER_BINARY = "/opt/paws-runner/bin/paws-runner";
 const RUNNER_SERVICE = "paws-runner.service";
-/**
- * The rootless Docker daemon `paws-agent-docker.service`, a user unit of paws-agent's systemd user
- * manager, runs for agent jobs as paws-agent, the default agentUser, which the config this bootstrap writes keeps.
- */
 const AGENT_DOCKER_SOCKET = "/run/paws-agent-docker/docker.sock";
-/** Under the stage directory: why the last install failed, when the run script knows. */
 const INSTALL_ERROR_FILE = "install-error";
 export const RUNNER_STATE_DIR = "/var/lib/paws-runner";
 
 const SEMVER = /^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)$/;
 const SHA256 = /^[0-9a-f]{64}$/;
 const TOKEN = /^[A-Za-z0-9_-]{16,256}$/;
-/** A Tailscale auth key; RSA-OAEP with a 3072-bit key carries at most 318 bytes. */
 const AUTHKEY = /^tskey-[A-Za-z0-9_-]{8,240}$/;
 const MAX_INSTALLER_BYTES = 48 * 1024;
 const MAX_CA_BYTES = 32768;
 const MIN_TOKEN_KEY_BITS = 3072;
 
-/** Every exec call, under exe.dev's 30 s limit. */
 export const BOOTSTRAP_EXEC_TIMEOUT_MS = 25_000;
 const POLL_INTERVAL_MS = 2_000;
-/** What a poll returns of a finished step's log; enough for `tailscale status --json`. */
 const LOG_TAIL_BYTES = 16 * 1024;
 const ENROLL_TIMEOUT_MS = 120_000;
 const START_TIMEOUT_MS = 60_000;
 const RESET_TIMEOUT_MS = 60_000;
 const TAILSCALE_INSTALL_TIMEOUT_MS = 300_000;
 const TAILSCALE_JOIN_TIMEOUT_MS = 180_000;
-/** `systemctl enable --now` plus about 30 s for the tailscaled socket to answer. */
 const TAILSCALED_START_TIMEOUT_MS = 90_000;
 const TAILNET_REACH_TIMEOUT_MS = 240_000;
 const RESOLVED_SETUP_TIMEOUT_MS = 300_000;
@@ -227,11 +170,6 @@ export function createExeDevBootstrap(options: ExeDevBootstrapOptions): ExeDevBo
     }
   }
 
-  /**
-   * Start `script` detached as root, then poll until it exits or `budgetMs` runs out. The result
-   * carries the exit status and the end of the step's log as both stdout and stderr. `secret`
-   * is redacted from any log this throws with.
-   */
   async function detached(
     step: BootstrapStep,
     name: DetachedStep,
@@ -280,13 +218,11 @@ export function createExeDevBootstrap(options: ExeDevBootstrapOptions): ExeDevBo
     if (result.exitCode !== 0) throw failure(step, vm, "could not read the install state", result);
     const state = parseProbe(result.stdout);
     const status = classify(state, pinned);
-    // Only a status read reports the reason; a new install retries over it.
     if (report && status === "failed" && state.Error)
       throw new BootstrapError(step, `${vm}: the runner install failed: ${logTail(state.Error)}`);
     return status;
   }
 
-  /** Make the VM's token key, encrypt `token` to it, and have the VM decrypt it into its file. */
   async function stageToken(vm: string, token: string): Promise<void> {
     const key = await exec("token", vm, TOKEN_KEY_COMMAND);
     if (key.exitCode !== 0) throw failure("token", vm, "could not create the token key", key);
@@ -319,7 +255,6 @@ export function createExeDevBootstrap(options: ExeDevBootstrapOptions): ExeDevBo
     return key;
   }
 
-  /** Send the auth key encrypted to a fresh VM key and run `tailscale up`; the VM drops the file. */
   async function join(vm: string, authKey: string): Promise<void> {
     try {
       await runJoin(vm, authKey);
@@ -421,8 +356,6 @@ export function createExeDevBootstrap(options: ExeDevBootstrapOptions): ExeDevBo
       }
       let result: JoinTailnetResult = "member";
       if (state.backend !== "Running") {
-        // A matching version skips the install, which is what starts tailscaled. On a retry, after a
-        // reboot, or with a stopped daemon, start it here and wait for its socket before the join.
         const started = await detached(
           "tailnet",
           "tailscaled-start",
@@ -433,7 +366,6 @@ export function createExeDevBootstrap(options: ExeDevBootstrapOptions): ExeDevBo
         );
         if (started.exitCode !== 0)
           throw failure("tailnet", vm, "tailnet: tailscaled did not start", started, authKey);
-        // A daemon that kept its login (a reboot) can come back already on the tailnet.
         if (parseTailscaleStatus(started.stdout) !== "Running") {
           await join(vm, authKey);
           result = "joined";
@@ -460,7 +392,6 @@ export function createExeDevBootstrap(options: ExeDevBootstrapOptions): ExeDevBo
       if (stage.exitCode !== 0) throw failure("enroll", vm, "could not stage the config", stage);
       const result = await detached("enroll", "enroll", vm, enrollCommand(vm), ENROLL_TIMEOUT_MS);
       if (result.exitCode !== 0) throw failure("enroll", vm, "enrollment failed", result);
-      // The log holds stdout and stderr together; the paired runner is the last JSON line.
       const line =
         result.stdout
           .trim()
@@ -605,7 +536,6 @@ function validate(options: ExeDevBootstrapOptions): Pinned {
     controlPlaneUrl,
     serverCa,
     config,
-    // The staged file ends with the newline printf adds.
     configSha256: createHash("sha256").update(`${config}\n`).digest("hex"),
   };
 }
@@ -667,9 +597,9 @@ function detachedPaths(name: DetachedStep) {
   return { log: `${base}.log`, exit: `${base}.exit`, pid: `${base}.pid` };
 }
 
-/**
- * Stop an earlier run of the step that is still going, then start `script` as root in its own
- * session (so `kill -TERM "-<pid>"` ends its whole process group; dash's `kill` takes no `--`), with its output in `<step>.log` and its status written to `<step>.exit` when it ends.
+/* Why: Stop an earlier run of the step that is still going, then start `script` as root in its
+ * own session (so `kill -TERM "-<pid>"` ends its whole process group; dash's `kill` takes no
+ * `--`), with its output in `<step>.log` and its status written to `<step>.exit` when it ends.
  * Prints the process id. Nothing waits for the script, so the call returns at once.
  */
 function detachCommand(name: DetachedStep, script: string): string {
@@ -690,11 +620,6 @@ function detachCommand(name: DetachedStep, script: string): string {
   )}`;
 }
 
-/**
- * Print `exited <status>`, `running`, or `lost` when the process is gone without a status (a
- * zombie leader counts as gone, which `kill -0` would not see); once it is no longer running,
- * follow that line with the end of the log.
- */
 function pollCommand(name: DetachedStep): string {
   const { log, exit, pid } = detachedPaths(name);
   return `sudo sh -c ${shellQuote(
@@ -707,7 +632,6 @@ function pollCommand(name: DetachedStep): string {
   )}`;
 }
 
-/** Stop a step that ran past its budget and print the end of its log. */
 function stopCommand(name: DetachedStep): string {
   const { log, pid } = detachedPaths(name);
   return `sudo sh -c ${shellQuote(
@@ -718,7 +642,6 @@ function stopCommand(name: DetachedStep): string {
   )}`;
 }
 
-/** The last 300 characters of a step's output, without `secret`. */
 function logTail(output: string, secret?: string): string {
   return (secret ? output.replaceAll(secret, "[redacted]") : output).trim().slice(-300);
 }
@@ -735,7 +658,9 @@ const PROBE_COMMAND = `sudo sh -c ${shellQuote(
   ].join("; "),
 )}`;
 
-/** Stop a finished or failed earlier unit so the transient name is free, then start the install. */
+/* Why: Stop a finished or failed earlier unit so the transient name is free, then start the
+ * install.
+ */
 const START_INSTALL_COMMAND = [
   `sudo systemctl stop ${BOOTSTRAP_UNIT} 2>/dev/null || true`,
   `sudo systemctl reset-failed ${BOOTSTRAP_UNIT} 2>/dev/null || true`,
@@ -779,7 +704,6 @@ const RESET_IDENTITY_COMMAND = [
   `sudo rm -rf ${RUNNER_STATE_DIR}/identity ${RUNNER_STATE_DIR}/commands.db ${RUNNER_STATE_DIR}/commands.db-wal ${RUNNER_STATE_DIR}/commands.db-shm`,
 ].join(" && ");
 
-/** Enroll, then remove the token file whether or not enrollment succeeded, keeping its status. */
 function enrollCommand(vm: string): string {
   return [
     `sudo ${RUNNER_BINARY} runner enroll --config ${RUNNER_CONFIG_PATH} --name ${shellQuote(vm)} --token-file ${BOOTSTRAP_TOKEN_FILE}`,
@@ -789,10 +713,6 @@ function enrollCommand(vm: string): string {
   ].join("; ");
 }
 
-/**
- * Replace any earlier key at `key` (and the `stale` files) with a fresh RSA key the VM keeps
- * root-only, and print its public half.
- */
 function keyCommand(key: string, ...stale: string[]): string {
   return [
     `sudo install -d -o root -g root -m 0700 ${BOOTSTRAP_STAGE_DIR}`,
@@ -804,7 +724,6 @@ function keyCommand(key: string, ...stale: string[]): string {
 
 const TOKEN_KEY_COMMAND = keyCommand(BOOTSTRAP_TOKEN_KEY);
 
-/** A fresh key for the auth key, dropping any auth key file an interrupted join left behind. */
 const TAILNET_KEY_COMMAND = keyCommand(BOOTSTRAP_TAILNET_KEY, BOOTSTRAP_AUTHKEY_FILE);
 
 const OAEP =
@@ -816,10 +735,6 @@ function decryptInto(key: string, file: string, ciphertext: string): string {
   return `printf '%s' ${shellQuote(ciphertext)} | sudo bash -c ${shellQuote(script)}`;
 }
 
-/**
- * Decrypt the token on the VM straight into its root-owned mode 0600 file, drop the key, and fail
- * when the file came out empty (a pipeline's status is only its last command's).
- */
 function tokenCommand(ciphertext: string): string {
   return [
     decryptInto(BOOTSTRAP_TOKEN_KEY, BOOTSTRAP_TOKEN_FILE, ciphertext),
@@ -828,10 +743,6 @@ function tokenCommand(ciphertext: string): string {
   ].join(" && ");
 }
 
-/**
- * Decrypt the auth key into its root-owned mode 0600 file, join the tailnet with it, then remove
- * the file and the key whether or not the join succeeded, keeping `tailscale up`'s status.
- */
 function joinCommand(vm: string, ciphertext: string): string {
   return [
     [
@@ -846,7 +757,6 @@ function joinCommand(vm: string, ciphertext: string): string {
   ].join("; ");
 }
 
-/** Print the installed Tailscale version, then `tailscale status` as JSON (empty when absent). */
 const TAILNET_PROBE_COMMAND = `sudo sh -c ${shellQuote(
   [
     `printf 'Version=%s\\n' "$(${TAILSCALE_BINARY} version 2>/dev/null | head -n 1)"`,
@@ -866,7 +776,6 @@ function parseTailnetProbe(stdout: string): TailnetProbe {
   };
 }
 
-/** `BackendState` from `tailscale status --json`, or empty when it printed none. */
 function parseTailscaleStatus(json: string): string {
   try {
     const status: unknown = JSON.parse(json);
@@ -874,17 +783,10 @@ function parseTailscaleStatus(json: string): string {
     if (typeof state === "string") return state;
   } catch (caughtError2) {
     journalCaught(caughtError2, "bootstrap.parseTailscaleStatus.parse", null);
-    // No tailscaled yet, or it printed no status: the VM is not on the tailnet.
   }
   return "";
 }
 
-/**
- * Enable and start tailscaled (a no-op when it already runs), then try 15 times, two seconds
- * apart, for `tailscale status --json` to answer and print it. When the daemon never answers, print
- * the last journal lines and the unit's state to stderr; the failure keeps only their last 300
- * characters. The auth key is not on the VM yet, so these lines cannot hold it.
- */
 const TAILSCALED_START_COMMAND = `sudo sh -c ${shellQuote(
   [
     `systemctl enable --now ${TAILSCALED_SERVICE} >/dev/null 2>&1`,
@@ -894,10 +796,6 @@ const TAILSCALED_START_COMMAND = `sudo sh -c ${shellQuote(
   ].join("; "),
 )}`;
 
-/**
- * Download the pinned static release, check its SHA-256 before unpacking, install the two
- * binaries and the shipped systemd unit, and (re)start tailscaled. No install script runs.
- */
 function tailscaleInstallCommand(release: Required<TailscaleRelease>): string {
   const { version, sha256, platform } = release;
   const name = `tailscale_${version}_${platform}`;
@@ -949,10 +847,6 @@ function resolveCommand(controlPlaneUrl: string): string {
   )}`;
 }
 
-/**
- * Try 30 times, two seconds apart, for the VM to resolve the Paws host and for `/health` to answer, then
- * name which of the two failed. With a private Paws CA, curl trusts that CA (it is public).
- */
 function reachCommand(controlPlaneUrl: string, serverCa: string | null): string {
   const url = new URL(controlPlaneUrl);
   const health = `${url.origin}/health`;
@@ -973,7 +867,6 @@ function reachCommand(controlPlaneUrl: string, serverCa: string | null): string 
   ].join("; ");
 }
 
-/** RSA-OAEP (SHA-256) a secret to the public key the VM printed, as base64. */
 function encryptSecret(
   step: "token" | "tailnet",
   vm: string,
@@ -1005,12 +898,6 @@ function encryptSecret(
   ).toString("base64");
 }
 
-/**
- * What the transient unit runs as root: Docker Engine when the image has none, the runner package
- * with Docker for agent jobs granted, a check that paws-agent reaches its rootless Docker daemon,
- * the pinned mise, then the config. A failed Docker step writes its reason to `install-error`,
- * which the probe reads, and stops before the config so the install never counts as done.
- */
 function runScript(pinned: Pinned): string {
   const { version, sha256, platform } = pinned.mise;
   const url = `https://github.com/jdx/mise/releases/download/v${version}/mise-v${version}-${platform}`;
@@ -1064,10 +951,6 @@ function runScript(pinned: Pinned): string {
   ].join("\n");
 }
 
-/**
- * Write the installer, unit script and config into the root-only stage directory, and put the
- * config over the installed one when an earlier attempt installed it.
- */
 function stageCommand(pinned: Pinned): string {
   const write = (format: string, content: string, mode: string, name: string) => {
     const file = `${BOOTSTRAP_STAGE_DIR}/${name}`;
@@ -1094,11 +977,6 @@ function parseProbe(stdout: string): Probe {
   return probe;
 }
 
-/**
- * A unit that is still starting or running is `running`; a failed unit is `failed`. Otherwise the
- * install counts as `succeeded` only when the runner, config and mise on disk are the pinned
- * ones, which also holds after a reboot has dropped the transient unit.
- */
 function classify(probe: Probe, pinned: Pinned): InstallStatus {
   const active = probe.ActiveState ?? "inactive";
   const sub = probe.SubState ?? "";

@@ -43,10 +43,6 @@ function fakeContexts(nodes: FakeCheckContext[]) {
   };
 }
 
-/**
- * GraphQL merge readiness body for `head`. The head has one green check run,
- * `ci`; the base branch head has none.
- */
 export function fakeMergeReadiness(head: string) {
   return {
     data: {
@@ -102,12 +98,6 @@ export type FakeReviewThread = {
   }[];
 };
 
-/**
- * Pull request review threads as GitHub's `reviewThreads` GraphQL connection. `respond` answers
- * the `ReviewThreads` query, and the `ReviewThreadComments` query for the comments past each
- * thread's first page of `commentsPerPage`; it returns null for any other request. `reads` counts
- * the queries.
- */
 export function createFakeReviewThreads(
   threads: FakeReviewThread[] = [],
   options: { commentsPerPage?: number } = {},
@@ -187,11 +177,6 @@ export function createFakeReviewThreads(
   return fake;
 }
 
-/**
- * Answers the base branch reads that merge readiness makes for required
- * checks: `GET /branches/:branch` (branch protection) and
- * `GET /rules/branches/:branch` (rulesets). Returns null for other paths.
- */
 export function fakeRequiredChecks(
   request: { method: string; path: string },
   required: { protection?: string[]; rulesets?: string[] } = {},
@@ -340,40 +325,26 @@ type FakeQueuedPull = {
 };
 
 export type FakeMergeQueue = {
-  /** Base branches that have a merge queue. */
   branches: Set<string>;
-  /** Every `enqueuePullRequest` call. */
   enqueued: { pullRequestId: string; head: string }[];
-  /** Each merge queue GraphQL read and write (`exists`, `entry`, `enqueue`, `dequeue`), in order. */
   calls: string[];
-  /** GitHub's message refusing every `enqueuePullRequest`, or null to accept. */
   refusal: string | null;
-  /** Answer a merge queue GraphQL request, or null for any other request. */
   respond(request: {
     method: string;
     path: string;
     body?: unknown;
   }): Promise<GitHubResponse | null>;
-  /** GitHub merged the queued pull request. */
   merge(number: number, sha?: string): void;
-  /** GitHub, or a person when `actor` is a login, removed the pull request from the queue. */
   remove(number: number, reason: string, actor?: string | null): void;
-  /** Move a queued pull request to a position and entry state. */
   move(number: number, position: number, state?: string): void;
   isQueued(number: number): boolean;
 };
 
-/**
- * GitHub's merge queue for one repository: `repository.mergeQueue(branch:)`, the pull request's
- * `mergeQueueEntry` and last queue event, and `enqueuePullRequest`. `headOf` gives the pull
- * request head GitHub would report.
- */
 export function createFakeMergeQueue(
   options: {
     branches?: string[];
     baseBranch?: string;
     headOf?: (number: number) => string | Promise<string>;
-    /** Pull requests ahead of an enqueued one. */
     ahead?: number;
   } = {},
 ): FakeMergeQueue {

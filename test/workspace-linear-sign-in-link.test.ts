@@ -68,7 +68,6 @@ for (const failing of [false, true])
       }),
       { ip: "192.0.2.1" },
     );
-    // The sign-in goes through whether or not the plugin could link the account.
     expect(done?.status).toBe(303);
     expect(done?.headers.get("set-cookie")).toContain("paws");
     expect(signIns).toEqual([

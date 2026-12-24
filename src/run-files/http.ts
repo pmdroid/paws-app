@@ -5,17 +5,12 @@ import { RunFileStorageError } from "./store";
 
 export type RunFileAccess = { runnerId: string; runId: string; token: string };
 
-/**
- * `POST /v1/runs/:id/<segment>/<action>` on the runner channel, under the run grant. Fences map
- * to 409, storage, a busy database and a timed-out body to 503, and everything else to 403.
- */
 export function createRunFileHttp(options: {
   kind: RunFileKind;
   segment: string;
   actions: readonly string[];
   failure: string;
   handle(action: string, raw: unknown, access: RunFileAccess): Promise<Response>;
-  /** Journal every failure under this event. */
   journal?: string;
 }) {
   const { noun } = RUN_FILE_KINDS[options.kind];

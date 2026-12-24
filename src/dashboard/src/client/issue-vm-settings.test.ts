@@ -227,7 +227,6 @@ const press = async (root: HTMLElement, selector: string) => {
 const save = (root: HTMLElement) => submit(root, "#issue-vm-settings-form");
 const feedback = () => window.document.querySelector("#issue-vm-feedback")?.textContent;
 const puts = () => calls.filter((call) => call.method === "PUT");
-/** The text beside a row's label. */
 const row = (root: HTMLElement, label: string) =>
   [...root.querySelectorAll(".ds-setting")]
     .find((entry) => entry.querySelector("label, span, h3")?.textContent === label)

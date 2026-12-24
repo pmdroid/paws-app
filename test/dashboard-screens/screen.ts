@@ -10,30 +10,20 @@ import {
 } from "../../src/dashboard/test/fixtures";
 
 export interface Screen {
-  /** File name of the picture, unique across screens: lower case words joined by dashes. */
   name: string;
-  /** Address under `/dashboard`, such as `/merge-queue`. */
   path: string;
-  /**
-   * What each GET address answers, with its query or, for every query, without. The fixture server
-   * answers every address not listed.
-   */
+  /* Invariant: What each GET address answers, with its query or, for every query, without. The fixture server answers every address not listed. */
   api?: Record<string, unknown>;
-  /** SVG pictures by address, for pages that show stored files. */
   pictures?: Record<string, string>;
-  /** The status a listed GET address answers with instead of 200, such as 401 for a signed-out reader. */
+  /* Why: The status a listed GET address answers with instead of 200, such as 401 for a signed-out reader. */
   status?: Record<string, number>;
-  /** The time the page thinks it is. */
   now?: string;
-  /** Viewport widths; every width is 900 pixels high. */
   widths?: number[];
-  /** Something the page shows once it is ready. */
   ready?: string;
-  /** What a person does before the picture is taken, such as opening a row. */
+  /* Invariant: What a person does before the picture is taken, such as opening a row. */
   act?(page: Page): Promise<void>;
 }
 
-/** Select the desired issue view using the header's single directional toggle. */
 export async function showIssueView(page: Page, mode: "simple" | "detailed"): Promise<void> {
   const layout = page.locator(".issue-layout[data-issue-view]");
   await layout.waitFor();
@@ -73,7 +63,6 @@ function runner(id: string, name: string, cpuPercent: number) {
   };
 }
 
-/** What the status addresses answer when the dashboard holds `full`. */
 export function statusApi(full: FullStatus = fullStatusFixture()): Record<string, unknown> {
   const readers = questionReaders(full);
   return {

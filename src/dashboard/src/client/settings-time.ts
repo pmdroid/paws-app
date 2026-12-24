@@ -1,6 +1,5 @@
 import { esc } from "./format";
 
-/** A short local time for a table cell. The year only shows when it is not this year. */
 export function settingsTime(at: number): string {
   const date = new Date(at);
   const text = date.toLocaleString("en-US", {

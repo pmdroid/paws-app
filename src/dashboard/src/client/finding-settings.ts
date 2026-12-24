@@ -10,7 +10,6 @@ export type FindingSettings = { grouping: boolean; groupingTime: string };
 
 const PATH = "/api/settings/findings";
 
-/** When grouping runs, with the schedule behind Change for people who may set it. */
 export function renderGrouping(
   groups: FindingGroupsResponse | null | undefined,
   local: boolean,

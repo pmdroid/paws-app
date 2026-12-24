@@ -12,7 +12,6 @@ import {
 } from "../github";
 import type { FailedCiCheck } from "../merge";
 
-/** How often a merge-queue re-check reads CI again while it waits, and for how long at most. */
 export const CI_RECHECK_BACKSTOP_MS = 15 * 60_000;
 export const CI_RECHECK_WAIT_MS = 45 * 60_000;
 export const CANDIDATE_CI_POLL_MS = 30_000;
@@ -86,38 +85,22 @@ export async function testFromCandidateCi(input: {
   }
 }
 
-/** A Closeout command check and the CI check names that run the same command (`ci:`). */
 export type CiMapping = { id: string; ci: string };
 
-/**
- * What a merge-queue re-check of a head does about CI. `check` runs Closeout with `fromCi`
- * taken from green CI (empty when nothing maps or CI could not tell). `ci-failed` sends the
- * item to a CI fix round instead of running the checks. `conflict` means the pull request
- * conflicts with its base, so GitHub runs no CI on it and the item goes back for the conflict.
- */
 export type CiRecheck =
   | { kind: "check"; fromCi: CiResult[] }
   | { kind: "ci-failed"; checks: FailedCiCheck[] }
   | { kind: "conflict" };
 
-/**
- * Reads CI on the pull request's head for a merge-queue re-check. Green CI gives each mapped
- * check its result; pending CI is waited for, up to `maxWaitMs`; failed CI goes to the CI fix.
- * When GitHub cannot say, or the head is not the pull request's, the checks run as before.
- * Before each CI read, `conflicts` says whether the pull request conflicts with its base; GitHub
- * runs no `pull_request` workflow then, so waiting would only reach the deadline (PAS-990).
- */
 export async function ciForRecheck(input: {
   mappings: readonly CiMapping[];
   read: () => Promise<PullCi>;
-  /** True only when GitHub reports a conflict; unknown or unreadable keeps waiting for CI. */
   conflicts?: () => Promise<boolean>;
   sleep: (ms: number) => Promise<void>;
   waitForDelivery?: (ms: number) => Promise<void>;
   now: () => number;
   pollMs?: number;
   maxWaitMs?: number;
-  /** Called with each new reason the re-check is waiting. */
   onWait?: (message: string) => void;
 }): Promise<CiRecheck> {
   if (input.mappings.length === 0) return { kind: "check", fromCi: [] };
@@ -143,15 +126,10 @@ export async function ciForRecheck(input: {
   }
 }
 
-/** Whether GitHub reports the open pull request at `head` as conflicting with its base. */
 export function conflictsAt(read: PullMergeable | null, head: string): boolean {
   return read !== null && read.open && read.head === head && read.merges === "conflict";
 }
 
-/**
- * The mapped checks green CI covers. A mapping takes CI's result when at least one check
- * matches its pattern and every match succeeded; a skipped or neutral match runs the check.
- */
 export function fromGreenCi(
   mappings: readonly CiMapping[],
   checks: readonly PassedCheck[],
@@ -174,7 +152,6 @@ export function fromGreenCi(
   });
 }
 
-/** The Actions workflow run of a job's page, or the page itself. */
 function runUrl(url: string | null): string | null {
   if (url === null) return null;
   const run = /^(https:\/\/github\.com\/[^/]+\/[^/]+\/actions\/runs\/\d+)(?:\/job\/\d+.*)?$/.exec(

@@ -2,7 +2,6 @@ import { insertQueuedItem } from "../src/db";
 import type { Db } from "../src/db";
 import { json, seed } from "./pglite-fixtures";
 
-/** Rows the runner modules read, with defaults, seeded through Drizzle on either dialect. */
 export function seedRunner(
   db: Db,
   id: string,

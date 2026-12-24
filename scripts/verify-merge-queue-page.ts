@@ -1,7 +1,4 @@
 import { fullStatusFixture, mergeQueueOf } from "../src/dashboard/test/fixtures";
-// The Merge queue page with two repositories and a task whose repository is not known, against
-// the real status handler.
-// Usage: bun run build:dashboard && bun --no-env-file scripts/verify-merge-queue-page.ts <screenshot dir>
 import { chromium, expect } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";

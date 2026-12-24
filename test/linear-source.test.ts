@@ -123,11 +123,8 @@ type FakeLinear = {
   tokenRequests: URLSearchParams[];
   queries: { query: string; variables: Record<string, unknown>; token: string }[];
   revoked: string[];
-  /** What a read of one issue's agent sessions returns. */
   issueSessions: Record<string, unknown>[];
-  /** Access tokens Linear refuses with a 401. */
   refused: Set<string>;
-  /** What the token endpoint answers a refresh with. */
   refreshStatus: number;
 };
 
@@ -292,7 +289,6 @@ describe("Linear source settings", () => {
       linearSourceSettings({ ...CONFIG, webhooks: saved }, env).webhooks;
     for (const on of ["1", "true"]) expect(webhooks({ PAWS_WEBHOOKS: on })).toBe(true);
     for (const off of ["0", "false"]) expect(webhooks({ PAWS_WEBHOOKS: off }, true)).toBe(false);
-    // The old name turns the routes on nowhere, so an install that still sets it polls.
     expect(webhooks({ LINEAR_WEBHOOKS: "true" })).toBe(false);
     expect(webhooks({ LINEAR_WEBHOOKS: "true", PAWS_WEBHOOKS: "false" })).toBe(false);
     expect(webhooks({ LINEAR_WEBHOOKS: "false", PAWS_WEBHOOKS: "true" })).toBe(true);
@@ -756,7 +752,6 @@ describe("Linear source in the source host", () => {
       ]);
       expect(rows.every((row) => row.fix === null)).toBe(true);
 
-      // Saving a new OAuth client rotates it, and the install then asks for a new connection.
       expect(
         (await host.saveSettings("workspace", "linear", { clientId: "client-2", team: "" })).ok,
       ).toBe(true);
@@ -770,7 +765,6 @@ describe("Linear source in the source host", () => {
     }
   });
 
-  /** The real wiring over an empty Linear, with the workspace on the plugin path. */
   async function wireLinear(
     db: Db,
     linear: FakeLinear,
@@ -829,7 +823,6 @@ describe("Linear source in the source host", () => {
     await wiring.host.saveSettings("workspace", "linear", { clientId, clientSecret });
     const connect = () =>
       wiring.host.connect("workspace", "linear", { userId: "ada", callbackUrl: CALLBACK });
-    /** Connects through a Linear sign-in. */
     const signInToLinear = async () => {
       const signIn = await connect();
       if (!signIn.ok || signIn.kind !== "redirect") throw new Error("Expected a Linear sign-in.");
@@ -857,7 +850,7 @@ describe("Linear source in the source host", () => {
       await wiring.intake.drain();
       return response.status;
     };
-    /** Ada delegates the issue in Linear. Returns how Paws answers the delivery. */
+
     const deliver = async (number: number, secret = WEBHOOK_SECRET, installUrl?: string) => {
       const at = new Date().toISOString();
       const request = delivery(
@@ -879,7 +872,7 @@ describe("Linear source in the source host", () => {
       );
       return post(request, installUrl);
     };
-    /** The same, and returns the work Paws has then. */
+
     const delegate = async (number: number, installUrl?: string) => {
       expect(await deliver(number, WEBHOOK_SECRET, installUrl)).toBe(200);
       return db.run((q) =>
@@ -1143,7 +1136,6 @@ describe("Linear source in the source host", () => {
       expect(await items()).toEqual([]);
       expect(await assigned("n-3")).toBe(200);
       expect(await items()).toMatchObject([{ issueKey: "ENG-1", ownerUserId: "ada" }]);
-      // The same notification again, then the delegation's own late webhook.
       expect(await assigned("n-3")).toBe(200);
       expect(await delegate(1)).toEqual([{ key: "ENG-1", owner: "ada" }]);
     } finally {

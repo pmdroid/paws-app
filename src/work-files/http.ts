@@ -41,7 +41,6 @@ import {
   type UploadMember,
 } from "./upload-limits";
 
-/** One file as the work item page shows it. */
 export type WorkFileView = {
   id: string;
   filename: string;
@@ -53,11 +52,9 @@ export type WorkFileView = {
   url: string;
 };
 
-/** `GET /api/work/files?item=<id>`: the files of one item with no issue, and whether you may add. */
 export type WorkFilesResponse = {
   itemId: string;
   canAdd: boolean;
-  /** Why the signed-in person may not add files, when they may not. */
   reason: string | null;
   limits: { maxFileBytes: number; maxFiles: number; maxBytes: number; types: string };
   inputs: WorkFileView[];
@@ -69,7 +66,7 @@ export type WorkFilesRequestOptions = {
   storage: WorkFileStorage | undefined;
   principal: WorkspacePrincipal | undefined;
   now?: () => number;
-  /** The shared upload limits unless a test passes its own. */
+  /* Invariant: The shared upload limits unless a test passes its own. */
   uploads?: UploadLimits;
 };
 
@@ -80,21 +77,10 @@ export const WORK_FILE_DELETE_FORBIDDEN = "You cannot delete this file.";
 const FILE_METHODS = "GET, HEAD, DELETE";
 const MAX_UPLOAD = WORK_FILE_INPUT_LIMITS.bytes + 1024 * 1024;
 
-/** Whether a path is one this module serves. */
 export function isWorkFilesPath(path: string): boolean {
   return path === WORK_FILES_API_PATH || path.startsWith(`${WORK_FILES_API_PATH}/`);
 }
 
-/**
- * The files of work that has no issue. Work that came from Linear keeps its files in Linear, so
- * these routes answer 404 for it. Any other path returns null.
- *
- * `POST /api/work/files?item=<id>` answers 429 with `retry-after` in seconds and
- * `{ error: "Too many uploads. Try again later." }` once the member uploaded 120 files in the
- * past hour, counting the New work form too. It answers 429 with `retry-after: 5` and
- * `{ error: "Too many uploads at once. Try again in a few seconds." }` while 4 uploads are being
- * read. Neither reads the body.
- */
 export async function handleWorkFilesRequest(
   request: Request,
   options: WorkFilesRequestOptions,
@@ -112,7 +98,6 @@ export async function handleWorkFilesRequest(
   return download(request, id, options, principal);
 }
 
-/** Null when the person may add files to the item, else why not. */
 function addRefusal(principal: WorkspacePrincipal, seen: WorkFilesSeen): string | null {
   const access = addWorkFilesAccess(principal, seen);
   return access.status === "forbidden" ? access.reason : null;
@@ -174,10 +159,8 @@ function tooManyUploads(error: string, retryAfterSeconds: number): Response {
 }
 
 const TOO_LARGE = "The files are too large to send at once.";
-/** Uploads read at once, and the bytes they may hold in memory together. */
 const readUpload = createBodyReader({ slots: 4, maxBufferedBytes: 4 * MAX_UPLOAD });
 
-/** The `file` fields of a form upload, or what is wrong with it. */
 async function formFiles(
   request: Request,
 ): Promise<{ name: string; bytes: Uint8Array }[] | string> {
@@ -195,7 +178,6 @@ async function formFiles(
   return readFormFiles(form);
 }
 
-/** The `file` fields of a parsed form, or what is wrong with them. */
 export async function readFormFiles(
   form: Awaited<ReturnType<Request["formData"]>>,
 ): Promise<{ name: string; bytes: Uint8Array }[] | string> {
@@ -211,11 +193,7 @@ export async function readFormFiles(
   return files;
 }
 
-/**
- * Stores files a person attaches to an item: all of them, or none when one is refused. Each file
- * is a millisecond after the one before, so they list in the order attached. Null when they were
- * stored, else why not, written for that person.
- */
+/* Invariant: Stores files a person attaches to an item: all of them, or none when one is refused. Each file is a millisecond after the one before, so they list in the order attached. Null when they were stored, else why not, written for that person. */
 export async function storeWorkFormFiles(
   store: Db,
   storage: WorkFileStorage,
@@ -386,11 +364,7 @@ async function remove(
   return new Response(null, { status: 204, headers: PRIVATE });
 }
 
-/**
- * The New work form's files: `admit` takes a shared upload slot before the form is read, `check`
- * counts and checks the form's `file` fields before the work is saved, and its `keep` stores them
- * on the saved item before the work starts.
- */
+/* Invariant: The New work form's files: `admit` takes a shared upload slot before the form is read, `check` counts and checks the form's `file` fields before the work is saved, and its `keep` stores them on the saved item before the work starts. */
 export function workFormFiles(
   store: Db,
   storage: WorkFileStorage,

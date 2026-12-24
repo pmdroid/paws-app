@@ -246,7 +246,6 @@ test("the steer form shows in both views when the session takes a message, above
     const html = page("ENG-102", mode, (_item, data) => withSession(data));
     expect(html).toContain('data-session-message="ENG-102" data-steer');
     expect(html).toContain(">Steer the agent</label>");
-    // The Session section leaves out its own box while the steer form takes the message.
     expect(html.match(/data-session-message=/g)?.length).toBe(1);
   }
   const detailed = page("ENG-102", "detailed", (_item, data) => withSession(data));

@@ -214,7 +214,6 @@ test("a parked item is placed on a runner as soon as it reports the repository a
     await runnerSlotFree(db, await slotWaitRunners(db, runId, await waited(), NOW), NOW, runId),
   ).toBe(false);
 
-  // This is a failover of previously placed work, not its first placement.
   const previous = await pair("previous", 1, [REPOSITORY]);
   await setRunner(db, previous, { status: "paused" });
   await insertRunnerWork(db, {
@@ -583,7 +582,6 @@ test("a queued resume prefers its free previous runner and keeps the admission a
     endedAt: NOW - 1,
     teardownConfirmedAt: NOW - 1,
   });
-  // The ended turn holds no slot. Admission can choose the previous runner while it is free.
   await seed(db, (q) =>
     q.orm.update(q.t.run).set({ status: "ended" }).where(eq(q.t.run.id, run.id)),
   );
@@ -749,7 +747,6 @@ test("two sessions on a full runner both take free slots once grace ends", async
     await queue(itemId);
     await previousSession(db, workspace.id, holder, itemId);
   }
-  // Each pass asks placement afresh, as the scheduler does on its 30 second tick.
   const pass = async (now: number) => {
     await seed(db, (q) => q.orm.update(q.t.runner).set({ lastSeenAt: now }));
     return await dispatch(db, {
@@ -996,7 +993,6 @@ test("resumable candidates add no runner occupancy reads to an admission pass", 
   expect(await statements(true)).toEqual(fresh);
 });
 
-/** "switched" last ran `lastAgent` on agentbox (1 slot); goldbox has 2 free slots. */
 async function lastSessionOnAgentbox(lastAgent: string, agentboxFull: boolean) {
   const db = await database();
   const { pair, queue, pass, workspace } = await workspaceWithRunners(db);

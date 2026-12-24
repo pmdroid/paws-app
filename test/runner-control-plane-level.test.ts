@@ -18,7 +18,6 @@ import {
 } from "../src/runner-protocol";
 import { serverIdentity } from "./local/runner-daemon";
 
-/** b2fe062c (Nov 7): before `interrupted`, `replies` and `startWork`, and still strict. */
 const NOV_7 = RunnerHelperResultSchema.omit({ interrupted: true, replies: true, startWork: true });
 const HELPER_ID = "b6b0a3f2-3f5f-4f5e-9f7a-1c2d3e4f5a6b";
 const result: RunnerHelperResult = {

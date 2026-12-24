@@ -7,27 +7,20 @@ import type {
 } from "./api";
 import { contractChecks, type IssueProviderContractCheck } from "./issue-provider-contract";
 
-/**
- * What a provider author supplies to run the session mirror contract with no Paws server: the
- * mirror, an outside issue it can show a session on, and deliveries built with synthetic
- * credentials that carry what a person did in that session.
- */
+/* Security: What a provider author supplies to run the session mirror contract with no Paws server: the mirror, an outside issue it can show a session on, and deliveries built with synthetic credentials that carry what a person did in that session. */
 export type SessionMirrorContractFixture = {
   mirror: SessionMirror;
   provider: IssueProvider;
   instance: string;
   issue: { externalId: string; key: string };
-  /** A correctly signed delivery that carries at least one session event for `sessionId`. */
+  /* Invariant: A correctly signed delivery that carries at least one session event for `sessionId`. */
   signedSessionWebhook(sessionId: string): IssueWebhookRequest;
-  /** The same delivery with its body changed after signing. */
   tamperedSessionWebhook(sessionId: string): IssueWebhookRequest;
-  /** The event ids the outside session shows for a Paws session, when the source can be read. */
   shownEventIds?(sessionId: string): Promise<readonly string[]>;
 };
 
 const INBOUND_KINDS = new Set(["message", "answer", "stop"]);
 
-/** What is wrong with an event a mirror sent back, or null when core can take it. */
 export function sessionMirrorInboundProblem(
   event: SessionMirrorInboundEvent,
   instance: string,
@@ -46,7 +39,7 @@ export function sessionMirrorInboundProblem(
   return null;
 }
 
-/** A whole session, as core would hand it to a mirror: one event of every kind, in order. */
+/* Why: A whole session, as core would hand it to a mirror: one event of every kind, in order. */
 export function sessionMirrorContractEvents(session: {
   sessionId: string;
   itemId: string;
@@ -100,11 +93,6 @@ export function sessionMirrorContractEvents(session: {
   );
 }
 
-/**
- * Run the session mirror contract: the mirror takes a whole session in order, a redelivery shows
- * nothing twice, two sessions stay apart, and what people do in the outside session comes back
- * verified and normalised. Authorisation and what each act does belong to core and are tested there.
- */
 export async function runSessionMirrorContract(
   fixture: SessionMirrorContractFixture,
 ): Promise<IssueProviderContractCheck[]> {

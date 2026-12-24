@@ -5,10 +5,6 @@ import {
 } from "../contract";
 import { journalCaught } from "../journal";
 
-/**
- * The reader's Needs your input list: the waits on work they started. It feeds the count on
- * Questions in the sidebar and the section at the top of the Questions page.
- */
 export function createNeedsInput(
   changed?: (list: NeedsInputResponse | null) => void,
   fetchImpl: (url: URL, init: RequestInit) => Promise<Response> = (url, init) => fetch(url, init),
@@ -43,7 +39,6 @@ export function createNeedsInput(
         saving.delete(itemId);
       }
     },
-    /** Forgets the list a previous reader saw; a late answer for them is dropped. */
     reset() {
       publish(++token, null);
     },

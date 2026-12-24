@@ -35,14 +35,12 @@ import {
   type MemberVmDeleteStep,
 } from "./store";
 
-/** The steps the Runners page shows. `ready` is the end of the last one, not a step of its own. */
 export const MEMBER_VM_PROGRESS_STEPS = ["create", "install", "enroll", "health"] as const;
 export type MemberVmProgressStep = (typeof MEMBER_VM_PROGRESS_STEPS)[number];
 
 export type MemberVmStepView = {
   step: MemberVmProgressStep;
   state: "done" | "running" | "failed" | "pending";
-  /** How long the step took, or has run so far. Null before it starts or when not recorded. */
   elapsedMs: number | null;
 };
 
@@ -63,7 +61,6 @@ export type MemberVmDeleteView = {
 export type MemberVmView = {
   id: string;
   vmName: string;
-  /** The pool chosen in Create VM or moved to. Null: `[member_vm] pool` when it was created. */
   pool: string | null;
   provider: MemberVm["provider"];
   userId: string;
@@ -76,18 +73,16 @@ export type MemberVmView = {
   deleting: MemberVmDeleteView | null;
 };
 
-/** What `GET /api/runners/vm` and the two POST routes answer. */
 export type MemberVmResponse =
   | { available: false }
   | {
       available: true;
       vm: MemberVmView | null;
       vms: MemberVmView[];
-      /** The size and pool Create VM asks exe.dev for. Absent when saved settings cannot be read. */
+      /* Invariant: The size and pool Create VM asks exe.dev for. Absent when saved settings cannot be read. */
       size?: ExeDevVmSize;
     };
 
-/** What `GET /api/runners/vm/pools` answers: exe.dev's `pool list`. */
 export type MemberVmPoolsResponse = { available: false } | { available: true; pools: ExeDevPool[] };
 
 export function memberVmView(
@@ -205,14 +200,12 @@ const ROUTES = new Set([
 ]);
 const MAX_BODY = 4096;
 
-/** Manage existing member VMs even after their provider is disabled. */
 export function createMemberVmHttp(options: {
   store: Db;
   available: () => boolean | Promise<boolean>;
-  /** The VM size from Settings. */
   size?: () => ExeDevVmSize;
   provider?: () => VmProviderId | Promise<VmProviderId>;
-  /** For `pool list` and `pool adopt`. Without it the pool routes answer 404. */
+  /* Invariant: For `pool list` and `pool adopt`. Without it the pool routes answer 404. */
   exeDev?: Pick<ExeDev, "listPools" | "adoptVm">;
   now?: () => number;
 }) {
@@ -365,7 +358,6 @@ function readSize(read: (() => ExeDevVmSize) | undefined): ExeDevVmSize | null {
   }
 }
 
-/** exe.dev's refusal in its own words, as the client words it; 403 when the token may not. */
 function exeDevError(error: unknown, fallback: string): Response {
   if (!isProvisioningError(error)) return json({ error: fallback }, 502);
   return json({ error: error.message }, error.code === "unauthorized" ? 403 : 502);

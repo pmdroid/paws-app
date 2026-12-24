@@ -33,10 +33,8 @@ import { resolveLinearClient, type LinearClientResolution } from "../onboarding"
 import { readRepositoryConfig, REPOSITORY_CONFIG_PATH } from "../repository-config";
 import { doctorAgentProfiles } from "./agents";
 
-/** Core REST calls left for the App installation. Below this, doctor reports no headroom. */
 export const GITHUB_RATE_HEADROOM = 100;
 
-/** Webhook events Paws acts on. A missing one silently drops reviews, comments or CI results. */
 export const GITHUB_APP_EVENTS = [
   "check_run",
   "check_suite",
@@ -50,18 +48,14 @@ export const GITHUB_APP_EVENTS = [
   "release",
 ] as const;
 
-/** GitHub App checks against the first chosen repository. */
 export type GitHubDoctorFacts = {
-  /** GitHub App id from the environment or the App saved in Settings. */
   appId: string | null;
-  /** Configured installation id. Doctor also finds it from the repository. */
   installationId: string | null;
   privateKeyPath: string | null;
   privateKeyReadable?: boolean;
   installation: { ok: boolean; detail: string };
   push: { ok: boolean; detail: string };
   rate: { ok: boolean; detail: string };
-  /** The App's webhook event subscriptions against `GITHUB_APP_EVENTS`. */
   events: { ok: boolean; detail: string };
 };
 
@@ -84,7 +78,6 @@ export type ProbeFacts = {
   boatToken?: ExeDevTokenStatus;
   tailscaleAuthKey?: TailscaleAuthKeyStatus;
   publicUrl: string | null;
-  /** `owner/repo` names the workspace chose, plus `PAWS_GITHUB_REPOS`. */
   repos: string[];
   team: string | null;
   teamId: string | null;
@@ -93,16 +86,12 @@ export type ProbeFacts = {
   closeout: {
     ok: boolean;
     detail: string;
-    /** One next step when the policy did not load. */
     fix: string | null;
   };
   pawsConfig: { ok: boolean; detail: string };
   githubWebhookSecret?: boolean;
   linearClient?: Pick<LinearClientResolution, "client" | "webhook" | "error"> | null;
-  /**
-   * Linear is connected or meant to be. False only when people sign in with GitHub and no Linear
-   * credential is set, so Doctor leaves out its Linear rows. Missing means connected.
-   */
+  /* Security: Linear is connected or meant to be. False only when people sign in with GitHub and no Linear credential is set, so Doctor leaves out its Linear rows. Missing means connected. */
   linearConnected?: boolean;
   linear: {
     attempted: boolean;
@@ -114,7 +103,7 @@ export type ProbeFacts = {
   };
 };
 
-/** Paws holds a Linear credential: an access token from the environment or a stored token. */
+/* Security: Paws holds a Linear credential: an access token from the environment or a stored token. */
 export function linearConnected(facts: ProbeFacts): boolean {
   return facts.linear.attempted;
 }
@@ -269,7 +258,6 @@ async function pawsConfigFact(
     : { ok: true, detail: `${REPOSITORY_CONFIG_PATH} loads from each repository's origin/main` };
 }
 
-/** Workspace repository choices from the Paws database, then `PAWS_GITHUB_REPOS`. */
 async function chosenRepositories(runtime: RuntimeConfig, store: Db | null): Promise<string[]> {
   const chosen =
     (await readPawsDb(store, (db) => db.run(distinctWorkspaceRepositoriesSteps))) ?? [];
@@ -434,7 +422,6 @@ async function githubDoctorFact(
   return facts;
 }
 
-/** Which of `GITHUB_APP_EVENTS` the App's `GET /app` body does not subscribe to. */
 export function appEventsFact(status: number, body: unknown): { ok: boolean; detail: string } {
   const events = isRecord(body) && Array.isArray(body["events"]) ? body["events"] : null;
   if (status !== 200 || events === null)

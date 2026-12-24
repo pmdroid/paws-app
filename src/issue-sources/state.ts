@@ -14,7 +14,6 @@ import {
 } from "../db";
 import type { IssueSourceIdentities, IssueSourceState, JsonValue } from "../plugins";
 
-/** Encrypts what a plugin keeps with `setSecret`. `name` binds the text to one install and key. */
 export type IssueSourceSecrets = {
   seal(name: string, value: string): string;
   open(name: string, text: string): string;
@@ -41,7 +40,6 @@ function wholeNumber(value: number, least: number): boolean {
   return Number.isSafeInteger(value) && value >= least;
 }
 
-/** The storage area of one install. A disconnected install reads nothing and stores nothing. */
 export function installState(
   db: Db,
   installId: string,
@@ -126,7 +124,6 @@ export function installState(
   };
 }
 
-/** Linked identities of one install: which workspace member a source account is. */
 export function installIdentities(
   db: Db,
   install: { id: string; workspaceId: string },

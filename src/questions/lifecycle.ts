@@ -46,7 +46,6 @@ export type Asked = { status: "asked" | "queued"; question: StoredQuestion };
 
 export type QuestionReply = {
   sessionId: string;
-  /** Set by callers that already validated a specific pending question. */
   expectedQuestionId?: string;
   deliveryId: string;
   body: string;
@@ -187,7 +186,6 @@ export function* answerQuestionSteps(
   if (!updated) return null;
   yield* dropQuestionElicitationsSteps(q, id, "Question already answered.");
   const answered = yield* getQuestionSteps(q, id);
-  // The same waits that announce question.opened, so every answered event had an opened one.
   if (answered !== null && isActionableWait(answered))
     yield* enqueueWorkspaceWebhookSteps(q, {
       type: "question.answered",
@@ -221,7 +219,6 @@ export function* cancelQuestionSteps(q: Q, id: string, now = Date.now()): Steps<
   yield* promoteNextSteps(q, question.sessionId, now);
 }
 
-// Opaque agent questions and infrastructure/human holds are not known to be obsolete.
 const CRITERIA_QUESTIONS: Record<QuestionKind, boolean> = {
   agent: false,
   clarification: false,
@@ -250,7 +247,6 @@ const CRITERIA_LINK_ASKS: Record<LinkAskKind, boolean> = {
   rule: true,
 };
 
-/** The criteria scope retires candidate/plan decisions and preserves unrelated holds. */
 export function* cancelItemQuestionsSteps(
   q: Q,
   itemId: string,
@@ -304,7 +300,7 @@ function* staleReasonSteps(q: Q, question: StoredQuestion): Steps<string | null>
   if (item.cancelRequested || ENDED_STATES.has(item.state)) return `its task is ${item.state}`;
   if (question.runId !== null && item.currentRunId !== question.runId)
     return "its run is no longer current";
-  // Old questions may be keyed by the item's Linear issue, from before sessions were recorded.
+  // Invariant: Old questions may be keyed by the item's Linear issue, from before sessions were recorded.
   if (item.sessionId !== question.sessionId && item.linearIssueId !== question.sessionId)
     return "its session moved";
   if (question.kind === "closeout-help")
@@ -357,7 +353,6 @@ function* deliverSteps(q: Q, question: StoredQuestion, now: number): Steps<void>
     });
   }
   if (question.kind === "link") yield* addLinkAskUrlSteps(q, question, now);
-  // The question lives under the Paws session; Linear shows it in the item's agent session.
   const linearSessionId = yield* linearSessionForQuestionSteps(q, question);
   if (linearSessionId === null) return;
   yield* enqueueOutboxOnceSteps(q, {
@@ -374,7 +369,7 @@ function* deliverSteps(q: Q, question: StoredQuestion, now: number): Steps<void>
       ...(question.kind === "visual-review"
         ? { body: question.body, ...(JSON.parse(question.context ?? "{}") as VisualReviewShown) }
         : question.kind === "link"
-          ? // The Markdown body carries the link; the context only feeds the session link.
+          ? // Why: The Markdown body carries the link; the context only feeds the session link.
             { body: question.body }
           : {
               body: elicitationBody(question.body, question.context ?? undefined, question.options),

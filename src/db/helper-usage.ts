@@ -3,7 +3,7 @@ import type { Q } from "./db";
 
 export function* helperBudgetSteps(q: Q, id: string) {
   const { workspace: w, helperUsage: u } = q.t;
-  // Serialize admissions and configuration changes across workers, never network calls.
+  // Invariant: Serialize admissions and configuration changes across workers, never network calls.
   if (!(yield* q.one(q.orm.select({ id: w.id }).from(w).where(eq(w.id, id)).for("update"))))
     throw new Error("Unknown workspace");
   const now = Date.now(),

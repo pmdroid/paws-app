@@ -206,13 +206,11 @@ test("provider configuration, retired off switches and existing secret survive r
       ),
     );
     const token = join(env.PAWS_HOME, "secrets", "hetzner-token");
-    // A migrated legacy credential is inert without an approved provider profile.
     writeSecretFile(token, "fixture-only-key");
     for (let restart = 0; restart < 2; restart++) {
       const paws = await startPaws(env);
       try {
         const config = loadSettings(env.PAWS_HOME);
-        // The retired provider choice is dropped at startup; the off switches stay.
         expect(config.vmSizes).toEqual({ offProviders: ["exe-dev"] });
         expect(config.issueVm).toMatchObject({ exeDevImage: true });
         expect(await doctor(paws.server)).toBeUndefined();

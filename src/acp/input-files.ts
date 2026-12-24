@@ -38,8 +38,6 @@ export function buildAgentPrompt(
   for (const file of files) {
     const local = relative(worktree, file.path);
     blocks.push({ type: "text", text: `Input file: ./${local} (${file.mimeType})` });
-    // A work item file is read from disk: embedding it costs tokens every turn and can fail a turn
-    // when the model refuses an image or a PDF.
     if (local.split(sep).join("/").startsWith(`${WORK_FILE_INPUT_DIRECTORY}/`)) continue;
     const uri = pathToFileURL(file.path).href;
     if (capabilities.image && /^image\/(png|jpeg|gif|webp)$/.test(file.mimeType)) {

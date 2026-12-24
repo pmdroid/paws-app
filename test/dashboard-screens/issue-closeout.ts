@@ -12,10 +12,6 @@ import {
 } from "../../src/dashboard/test/fixtures";
 import { showIssueView, statusApi, type Screen } from "./screen";
 
-// The issue page's outcome block and checks rail in each scenario of the issue page mockup:
-// Closeout running, ready to merge, in the merge queue, a merge conflict, merged, paused and
-// stopped. Fixture data only: ENG-101 of the shared dashboard fixture.
-
 const ID = "ENG-101";
 const PATH = `/issues/${ID}`;
 const WIDTHS = [1440, 390];
@@ -33,7 +29,6 @@ const IMPLEMENTED: StatusItemEvent[] = [
 ];
 const ACCEPTED = event("2026-10-09T22:04:00.000Z", "verifying", "merge_queue", "closeout_accepted");
 
-/** The checks the agent ran in its own turn, as the issue detail reports them. */
 function agentChecks(last: StatusAgentCheck["state"], detail: string | null): StatusAgentCheck[] {
   return [
     {

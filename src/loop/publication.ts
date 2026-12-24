@@ -19,7 +19,6 @@ export function guardGitHubPublication(input: {
   onCleanupFailure(): void | Promise<void>;
   isCurrent(fresh?: boolean): Promise<boolean>;
   assert(purpose?: TokenPurpose, merging?: boolean, fresh?: boolean): Promise<void>;
-  /** Around each push: `before` may refuse it, `after` hears that it worked. */
   push?: { before(): Promise<void>; after(): Promise<void> };
   publishable?: () => Promise<boolean>;
 }): GitHubBinding & { gitExec: GitExec } {

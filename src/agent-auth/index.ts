@@ -63,7 +63,6 @@ export function createAgentAuth(options: {
     return method;
   }
   const secretPath = (id: string) => join(secretsDir, "agent-auth-device-" + id);
-  // Retain pending sign-ins and consent requests across a server upgrade.
   const browserPath = (id: string) => join(secretsDir, "agent-auth-google-" + id);
   const reconsentKey = (id: string) => "google-reconsent:" + id;
   async function forget(id: string) {

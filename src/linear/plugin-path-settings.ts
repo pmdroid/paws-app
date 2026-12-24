@@ -22,22 +22,7 @@ export const LINEAR_PATH_SETTINGS_PATH = "/api/settings/linear-path";
 
 const WATCH_WINDOW_MS = 7 * 24 * 60 * 60_000;
 
-/**
- * `GET` reads which path takes the workspace's Linear deliveries, whether it is the workspace's
- * own choice or the default every workspace follows, whether the plugin path is ready, what watch
- * mode recorded over the last seven days and the parity list.
- *
- * `PUT { "mode": "builtin" | "watch" | "plugin" | "default" }` sets the workspace's own choice;
- * `"default"` drops it, so the workspace follows the default again. `PUT { "default": … }` sets
- * the default for every workspace that made no choice of its own: setting it to `"plugin"` is the
- * switch of every workspace to the Linear plugin. The old path stays a way back for each workspace
- * for two weeks after that.
- *
- * The plugin mode is refused until the plugin path is ready, and choosing it copies the Linear
- * state into the plugin's storage again first, in the same transaction: for the workspace, or for
- * every workspace with Linear when the default changes. Only an admin reaches this route; the
- * server checks the role.
- */
+/* Why: `GET` reads which path takes the workspace's Linear deliveries, whether it is the workspace's own choice or the default every workspace follows, whether the plugin path is ready, what watch mode recorded over the last seven days and the parity list. `PUT { "mode": "builtin" | "watch" | "plugin" | "default" }` sets the workspace's own choice; `"default"` drops it, so the workspace follows the default again. `PUT { "default": … }` sets the default for every workspace that made no choice of its own: setting it to `"plugin"` is the switch of every workspace to the Linear plugin. The old path stays a way back for each workspace for two weeks after that. The plugin mode is refused until the plugin path is ready, and choosing it copies the Linear state into the plugin's storage again first, in the same transaction: for the workspace, or for every workspace with Linear when the default changes. Only an admin reaches this route; the server checks the role. */
 export async function manageLinearPluginPath(
   request: Request,
   options: {
@@ -112,7 +97,6 @@ export async function manageLinearPluginPath(
       if (!isLinearPluginPathMode(mode)) return;
       if (mode === "plugin")
         for (const id of yield* linearWorkspaceIdsSteps(q)) {
-          // A workspace that chose its own path keeps it, so only the others are copied.
           const effective = yield* effectiveLinearPluginPathSteps(q, id);
           if (effective.override === null) yield* copyLinearStateToPluginSteps(q, id, at);
         }
@@ -145,7 +129,7 @@ function describe(setting: EffectiveLinearPluginPath, pluginReady: boolean, at: 
     changedAt: setting.override?.changedAt ?? setting.default.changedAt,
     override: setting.override === null ? null : setting.override.mode,
     default: setting.default,
-    /** Until when the old path is kept as a way back after the switch, or null before it. */
+    /* Invariant: Until when the old path is kept as a way back after the switch, or null before it. */
     rollbackUntil,
     rollbackOpen: rollbackUntil !== null && at < rollbackUntil,
     pluginReady,

@@ -1,6 +1,6 @@
 import { PLUGIN_API_VERSION, type AgentProvider } from "./api";
 
-/** Offline fixture. No credentials from the caller are retained. */
+/* Security: Offline fixture. No credentials from the caller are retained. */
 export function createFakeAgentProvider(
   name = "sample-agent",
   runnerIntegrationId = "codex",

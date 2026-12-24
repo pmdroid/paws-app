@@ -1,5 +1,4 @@
 import { runnerAgentSignInRefusal, runnerAgentSignIns, accountProvider } from "../src/agent-auth";
-// The retired integration still has a wire format for older runners.
 const modes = (agent: string) =>
   agent === "grok" ? (["central", "api_key"] as const) : runnerAgentSignIns(accountProvider(agent));
 import { SUPPORTED_AGENTS } from "../src/core";

@@ -12,7 +12,6 @@ import {
   setLinkAskStatus,
 } from "./link-ask";
 
-/** Keeps what a person typed or ticked in a link ask card across repaints. */
 export function rememberLinkAskDraft(target: EventTarget | null): void {
   if (!(target instanceof HTMLTextAreaElement) && !(target instanceof HTMLInputElement)) return;
   const review = target.closest<HTMLElement>("[data-visual-review-ask]")?.dataset[
@@ -75,7 +74,6 @@ function serverError(body: unknown): string | null {
     : null;
 }
 
-/** Posts the decision with the CSRF token. Returns whether the event was a link ask form. */
 export function submitLinkAsk(event: SubmitEvent, reload: () => Promise<void>): boolean {
   const form = event.target;
   if (!(form instanceof HTMLFormElement) || form.dataset["linkAsk"] === undefined) return false;
@@ -85,7 +83,6 @@ export function submitLinkAsk(event: SubmitEvent, reload: () => Promise<void>): 
   const decision = event.submitter instanceof HTMLButtonElement ? event.submitter.value : "approve";
   const note = form.querySelector<HTMLTextAreaElement>('textarea[name="note"]')?.value ?? "";
   const status = form.querySelector("[role=status]");
-  // A rule row's form has one reason: Approve bypasses the rule with it, Send back sends it.
   const rule = form.dataset["rule"];
   const ruleReason =
     rule === undefined
@@ -135,12 +132,12 @@ export function submitLinkAsk(event: SubmitEvent, reload: () => Promise<void>): 
       if (!response.ok) {
         const message = serverError(body) ?? "The decision was not sent. Refresh and try again.";
         if (response.status === 401) clearAllTextDrafts();
-        // A refusal keeps the typed note and locks the buttons: retrying would be refused again.
+        // Why: A refusal keeps the typed note and locks the buttons: retrying would be refused again.
         if (response.status === 403) setLinkAskStatus(questionId, message, false, "refused");
         else setLinkAskStatus(questionId, message, false, "failed");
       } else {
         setLinkAskDraft(questionId, null);
-        // Locked until the refresh drops the card, so a second press cannot send it twice.
+        // Why: Locked until the refresh drops the card, so a second press cannot send it twice.
         setLinkAskStatus(questionId, "Decision sent.", false, "sent");
       }
     } catch (error) {
@@ -199,7 +196,6 @@ export function stopFromLinkAsk(event: MouseEvent, reload: () => Promise<void>):
   return true;
 }
 
-/** Clears a guidance or reason draft and its matching fields when Discard draft is pressed. */
 export function discardLinkAskClick(event: MouseEvent): boolean {
   const target = event.target;
   if (!(target instanceof Element)) return false;
@@ -214,7 +210,6 @@ export function discardLinkAskClick(event: MouseEvent): boolean {
   return true;
 }
 
-/** Removes a kept-reply note when its Dismiss is pressed. Returns whether the click was one. */
 export function dismissClosedQuestionClick(event: MouseEvent): boolean {
   const target = event.target;
   if (!(target instanceof Element)) return false;

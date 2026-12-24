@@ -32,15 +32,14 @@ export interface MergeLanes {
   filter: LaneFilter;
   userId: string | null;
   query?: string;
-  /** The row the keys act on. The first one shown until a person moves. */
+  /* Invariant: The row the keys act on. The first one shown until a person moves. */
   selected?: string | null;
-  /** The rows a person opened or closed. The first waiting row is open until they close it. */
+  /* Invariant: The rows a person opened or closed. The first waiting row is open until they close it. */
   opened?: ReadonlyMap<string, boolean>;
 }
 
 type Rows = { queue: MergeQueueResponse; selected: string | null; open(itemId: string): boolean };
 
-/** Every task Closeout accepted that waits to merge, one section per lane: project, person, repository. */
 export function renderMergeQueue(
   queue: MergeQueueResponse,
   lanes: MergeLanes = { filter: "all", userId: null },
@@ -123,7 +122,6 @@ function matching(queue: MergeQueueResponse, group: Group, query: string): Group
       named ||
       hit(entry, [
         entry.waitingFor,
-        // The sentence of a task behind another one names that other task.
         ...(entry.waitingFor === "ahead" ? [] : [waitStatus(queue, group, entry).text]),
       ]),
   );
@@ -138,12 +136,10 @@ type Group = {
   name: string;
   owner: string;
   ownerId: string | null;
-  /** Null gathers the tasks Paws knows no repository for. */
   repository: string | null;
   settings: StatusMergeSettings;
   waiting: StatusMergeEntry[];
   history: StatusMergeOutcome[];
-  /** The search matches the lane itself, so it shows even with nothing waiting. */
   named?: boolean;
 };
 
@@ -166,8 +162,6 @@ function groups(queue: MergeQueueResponse): Group[] {
   for (const entry of queue.entries) group(entry).waiting.push(entry);
   for (const entry of queue.history) group(entry).history.push(entry);
   for (const found of byLane.values()) {
-    // An issue rule changes one task, not the lane. The header shows the settings most tasks there
-    // use; a task its rule sets apart says so in its open row.
     const plain = [...found.waiting, ...found.history].find(
       (entry) => entry.settings.rule === null,
     );
@@ -261,7 +255,6 @@ const STEP_GLYPH: Record<StepState, { state: ItemState; label: string }> = {
   wait: { state: "queued", label: "Not started" },
 };
 
-/** How far the four steps are, from what the task waits for. `mergeable(S)` asks in this order. */
 const STEPS_AT: Record<MergeWaitReason, readonly [StepState, StepState, StepState, StepState]> = {
   ahead: ["wait", "wait", "wait", "wait"],
   rate_limit: ["wait", "wait", "wait", "wait"],
@@ -271,13 +264,9 @@ const STEPS_AT: Record<MergeWaitReason, readonly [StepState, StepState, StepStat
   review: ["done", "done", "done", "wait"],
 };
 
-/** A step's detail is a commit when it starts with one. Any other text reads as a note. */
 const COMMIT = /^[0-9a-f]{7,40}\b/;
 
-/**
- * The four merge steps. The states come from the merge job when it reports one, otherwise from
- * what the task waits for: a parked job reports every step as waiting.
- */
+/* Why: The four merge steps. The states come from the merge job when it reports one, otherwise from what the task waits for: a parked job reports every step as waiting. */
 function mergeSteps(entry: StatusMergeEntry, merging: boolean): StatusMergeStep[] {
   const [rebase, closeout] = entry.steps;
   const squash = entry.steps.length > 2 ? entry.steps.at(-1) : undefined;
@@ -313,7 +302,6 @@ function isMerging(entry: StatusMergeEntry, item: MergeQueueIssue | undefined): 
 
 type WaitStatus = { glyph: ItemState; text: string; title?: string };
 
-/** "Waiting on CI · 4 of 6 checks", "Waiting for ENG-101", "Merging · batch of 2". */
 function waitStatus(queue: MergeQueueResponse, group: Group, entry: StatusMergeEntry): WaitStatus {
   const issue = (itemId: string) => queue.issues.find((candidate) => candidate.id === itemId);
   if (isMerging(entry, issue(entry.itemId))) {
@@ -359,7 +347,7 @@ function waitStatus(queue: MergeQueueResponse, group: Group, entry: StatusMergeE
   }
 }
 
-/** What the row's own sentence, steps and lane header do not already say. */
+/* Invariant: What the row's own sentence, steps and lane header do not already say. */
 function notes(group: Group, entry: StatusMergeEntry): string[] {
   const lines: string[] = [];
   const file = entry.after?.files[0]?.split("/").pop();
@@ -414,7 +402,7 @@ function pullLink(item: MergeQueueIssue | undefined): string {
     : `<span class="mq-pull">#${item.pr.number}</span>`;
 }
 
-/** "6m", "3h", "2d": one unit, so the column stays narrow. The title has the rest. */
+/* Why: "6m", "3h", "2d": one unit, so the column stays narrow. The title has the rest. */
 function age(iso: string, now: string): string {
   const minutes = Math.floor((Date.parse(now) - Date.parse(iso)) / 60_000);
   if (Number.isNaN(minutes)) return "";
