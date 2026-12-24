@@ -25,6 +25,7 @@ import { deliverStopCommands, type CommandContext } from "./stop-delivery";
 
 /** The one response that completes the session of work whose issue closed in its source. */
 export function issueClosedResponse(outcome: IssueClosedOutcome, sourceName: string): string {
+  if (outcome === "withdrawn") return `Stopped: Paws was removed from the issue in ${sourceName}.`;
   return outcome === "completed"
     ? "Closed: the issue was completed outside this task."
     : `Closed: the issue was canceled in ${sourceName}.`;
@@ -43,7 +44,8 @@ export type ClosedIssueTask = {
  * later start and stay. An item in the merge queue without a confirmed merge is cancelled too: the
  * cancel stops its merge job, and the stopped-pull job closes its pull request unless a merge was
  * recorded for it by then. An issue closed as canceled or duplicate closes the item's open pull
- * request in any state, with a comment that says why.
+ * request in any state, with a comment that says why. A withdrawn issue stops its work and leaves
+ * the pull request as it is.
  */
 export async function closeClosedIssueTasks(
   store: Db,
@@ -61,7 +63,10 @@ export async function closeClosedIssueTasks(
   const now = options.now?.() ?? Date.now();
   const { sourceName } = closed.issue;
   const response = issueClosedResponse(closed.outcome, sourceName);
-  const status = closed.outcome === "completed" ? "Done" : "Canceled";
+  const why =
+    closed.outcome === "withdrawn"
+      ? `Paws was removed from its ${sourceName} issue`
+      : `its ${sourceName} issue moved to ${closed.outcome === "completed" ? "Done" : "Canceled"}`;
   const commands: LinearCommand[] = [];
   const sessions = new Set<string>();
   const results = await store.transaction(function* (q) {
@@ -73,7 +78,7 @@ export async function closeClosedIssueTasks(
         (yield* getConfirmedRemoteMergeSteps(q, row.id)) !== null
       ) {
         if ((yield* completeMergedItemSteps(q, { itemId: row.id, now })) !== null) {
-          journal(`${label} merged: its ${sourceName} issue moved to ${status}`);
+          journal(`${label} merged: ${why}`);
           outcomes.push({ itemId: row.id, outcome: "merged" });
           continue;
         }
@@ -98,7 +103,7 @@ export async function closeClosedIssueTasks(
             );
       if (result.deferred) continue;
       if (!result.applied) throw new Error(`Could not close ${sourceName} task ${row.id}`);
-      journal(`${label} cancelled: its ${sourceName} issue moved to ${status} outside this task`);
+      journal(`${label} cancelled: ${why} outside this task`);
       commands.push(command);
       if (row.sessionKey !== null) sessions.add(row.sessionKey);
       outcomes.push({ itemId: row.id, outcome: "cancelled" });

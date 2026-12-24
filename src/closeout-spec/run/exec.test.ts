@@ -84,7 +84,7 @@ test("a spawn that fails for lack of file descriptors settles as not started", a
     const held = [];
     try { for (;;) held.push(openSync("/dev/null", "r")); } catch {}
     const results = [];
-    for (let free = 0; free < 8; free++) {
+    for (let free = 0; free < 24; free++) {
       const spawned = await spawnArgv(["true"], ${JSON.stringify(repo)}, {}, 30);
       results.push({ started: spawned.started, exitCode: spawned.exitCode, stderr: spawned.stderr });
       closeSync(held.pop());

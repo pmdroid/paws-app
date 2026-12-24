@@ -30,6 +30,19 @@ export type IssueSourceDelivery = {
   update: IssueSourceUpdate;
 };
 
+/** The issue a source plugin started this work from, or null for other work. */
+export function* sourceIssueOfItemSteps(q: Q, itemId: string) {
+  const { workItem } = q.t;
+  const item = yield* q.one(
+    q.orm
+      .select({ instance: workItem.issueInstance, externalId: workItem.issueExternalId })
+      .from(workItem)
+      .where(eq(workItem.id, itemId)),
+  );
+  if (!item || item.instance === null || item.externalId === null) return null;
+  return { instance: item.instance, externalId: item.externalId };
+}
+
 /**
  * Queues updates for the issue behind an item, in order. Only work a source plugin started has an
  * instance, so nothing is queued for other work.
@@ -75,27 +88,35 @@ function* enqueueSteps(
   }
 }
 
-/** Queues what a state change means for the issue: its work started, was done or was cancelled. */
-export function* enqueueIssueStateUpdateSteps(
-  q: Q,
-  change: { itemId: string; title: string; from: string; to: string; version: number; now: number },
-): Steps<void> {
-  const { itemId, from, to, version, now } = change;
-  if (from === to) return;
+type IssueStateChange = {
+  title: string;
+  from: string;
+  to: string;
+  version: number;
+};
+
+/** What a state change means for the issue: its work started, was done or was cancelled. */
+export function issueStateUpdates({ title, from, to, version }: IssueStateChange) {
   const status = (value: IssueProviderStatus) => ({
     key: `status:${value}:${version}`,
     update: { kind: "status" as const, status: value },
   });
+  if (from === to) return [];
   if (from === "proposed" && to === "queued")
-    yield* enqueueSteps(q, itemId, now, [
-      { key: "session", update: { kind: "session", title: change.title } },
-      status("started"),
-    ]);
-  else if (to === "completed" || to === "merged")
-    yield* enqueueSteps(q, itemId, now, [status("done")]);
+    return [{ key: "session", update: { kind: "session" as const, title } }, status("started")];
+  if (to === "completed" || to === "merged") return [status("done")];
   // Work cancelled before it started never showed anything on the issue.
-  else if (to === "cancelled" && from !== "proposed")
-    yield* enqueueSteps(q, itemId, now, [status("cancelled")]);
+  if (to === "cancelled" && from !== "proposed") return [status("cancelled")];
+  return [];
+}
+
+/** Queues what a state change means for the issue. */
+export function* enqueueIssueStateUpdateSteps(
+  q: Q,
+  change: IssueStateChange & { itemId: string; now: number },
+): Steps<void> {
+  const updates = issueStateUpdates(change);
+  if (updates.length > 0) yield* enqueueSteps(q, change.itemId, change.now, updates);
 }
 
 /** Queues the pull request link when it opens, closes or merges. An open one is in review. */

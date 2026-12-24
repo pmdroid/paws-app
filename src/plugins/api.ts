@@ -168,8 +168,11 @@ export type IssueProviderEvent = Readonly<{
   actor: IssueProviderActor | null;
   /** When the source says the event happened. Core drops an event older than one it handled. */
   occurredAtMs: number;
-  /** For `issue_closed`: whether the issue was done or cancelled. */
-  outcome?: "completed" | "cancelled";
+  /**
+   * For `issue_closed`: whether the issue was done or cancelled. `withdrawn` stops the work of an
+   * issue a person took back from Paws; the issue stays open, so work that waits for it still waits.
+   */
+  outcome?: "completed" | "cancelled" | "withdrawn";
 }>;
 
 /** A raw webhook delivery, as the host read it. Providers check the signature themselves. */
@@ -293,6 +296,8 @@ export interface IssueProvider {
     externalId: string,
     options?: IssueRequestOptions,
   ): Promise<readonly IssueDependency[]>;
+  /** Background on the project the issue belongs to, as text for the agent's brief. */
+  projectOverview?(externalId: string, options?: IssueRequestOptions): Promise<string | null>;
   /** Who the actor is, or null when the source doesn't know them. */
   resolveActor(
     actor: IssueProviderActor,

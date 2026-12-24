@@ -1,4 +1,10 @@
-import { blockerLabelHold, workItemSourceLabels, type BlockerHold, type IssueRef } from "../core";
+import {
+  blockerLabelHold,
+  workItemSourceLabels,
+  type BlockerHold,
+  type IssueClosedOutcome,
+  type IssueRef,
+} from "../core";
 import {
   activeWorkspaceMemberByEmailSteps,
   claimNextIssueProviderEventSteps,
@@ -102,7 +108,7 @@ export type IssueIntakeHandlers = {
     issue: IssueRef;
     /** The install the event came through. Null for an instance Paws started with. */
     install: IssueInstall | null;
-    outcome: "completed" | "cancelled";
+    outcome: IssueClosedOutcome;
     closedAtMs: number;
   }): Promise<void>;
   /** The source's connection changed. The same change can arrive more than once. */

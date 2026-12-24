@@ -1,4 +1,4 @@
-import type { IssueWebhookResult } from "../plugins";
+import type { IssueProviderEvent, IssueWebhookResult } from "../plugins";
 import { parseLinearIssueClosed } from "./administration";
 import { sessionCreatedKey, type AcceptedLinearEvent } from "./events";
 import { journalCaught } from "../journal";
@@ -7,7 +7,7 @@ import { isRecord } from "./read";
 /** One thing a Linear webhook path does, or would do, with a delivery. */
 export type LinearPathAct =
   | { kind: "start"; issueId: string; key: string }
-  | { kind: "close"; issueId: string; outcome: "completed" | "cancelled" }
+  | { kind: "close"; issueId: string; outcome: NonNullable<IssueProviderEvent["outcome"]> }
   | { kind: "change"; issueId: string }
   | { kind: "session_input"; sessionId: string }
   | { kind: "refused"; reason: string };

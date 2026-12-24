@@ -11,10 +11,15 @@ import type {
   SessionMirrorInboundEvent,
 } from "../plugins";
 import type { TrackerAdapter } from "./adapter";
-import { parseLinearAdministration, parseLinearIssueClosed } from "./administration";
+import {
+  parseLinearAdministration,
+  parseLinearIssueClosed,
+  parseLinearUndelegation,
+} from "./administration";
 import type { IntakePollSource, PolledSession } from "./catchup";
 import { sessionCreatedKey, type AcceptedLinearEvent } from "./events";
 import { LinearEntityNotFoundError } from "./graphql";
+import { projectOverviewText } from "./project-scope";
 import { isRecord, readString } from "./read";
 import type { LinearSessionMirror } from "./session-mirror";
 import { stableUuid } from "./sub-issues";
@@ -24,7 +29,10 @@ const FIRST_POLL_LOOKBACK_MS = 60 * 60_000;
 
 export type LinearIssueProviderOptions = {
   instance?: string;
-  tracker: Pick<TrackerAdapter, "loadEpic" | "listDeps" | "setStatus" | "createIssueAttachment">;
+  tracker: Pick<
+    TrackerAdapter,
+    "loadEpic" | "listDeps" | "setStatus" | "createIssueAttachment" | "projectOverview"
+  >;
   webhookSecret: () => Promise<string | null>;
   /** The catch-up read. Without it, polling returns nothing and keeps its cursor. */
   pollSource?: IntakePollSource;
@@ -36,6 +44,8 @@ export type LinearIssueProviderOptions = {
    * session, and prompts, answers and stops given there come back as session events.
    */
   mirror?: LinearSessionMirror;
+  /** The Linear user Paws acts as. With it, taking an issue back from Paws stops its work. */
+  appUserId?: () => Promise<string | null>;
   now?: () => number;
 };
 
@@ -152,6 +162,11 @@ export function createLinearIssueProvider(options: LinearIssueProviderOptions): 
         const issueId = data ? readString(data, "id") : null;
         const closed = parseLinearIssueClosed(accepted);
         const actor = isRecord(payload["actor"]) ? readString(payload["actor"], "id") : null;
+        const previous = isRecord(payload["updatedFrom"]) ? payload["updatedFrom"] : {};
+        const withdrawn =
+          closed === null && readString(previous, "delegateId") !== null
+            ? parseLinearUndelegation(accepted, (await options.appUserId?.()) ?? null)
+            : null;
         if (closed)
           events.push({
             instance,
@@ -162,6 +177,17 @@ export function createLinearIssueProvider(options: LinearIssueProviderOptions): 
             actor: actor ? { id: actor } : null,
             occurredAtMs: closed.closedAtMs,
             outcome: closed.stateType === "completed" ? "completed" : "cancelled",
+          });
+        else if (withdrawn)
+          events.push({
+            instance,
+            eventId: `issue:${withdrawn.issueId}:withdrawn:${withdrawn.createdAtMs}`,
+            externalId: withdrawn.issueId,
+            key: data ? readString(data, "identifier") : null,
+            event: "issue_closed",
+            actor: actor ? { id: actor } : null,
+            occurredAtMs: withdrawn.createdAtMs,
+            outcome: "withdrawn",
           });
         else if (data && issueId)
           events.push({
@@ -275,11 +301,18 @@ export function createLinearIssueProvider(options: LinearIssueProviderOptions): 
       return [...blockers.values()];
     },
 
+    async projectOverview(externalId, request) {
+      const read = await options.tracker.projectOverview?.(externalId, request);
+      return projectOverviewText(read?.overview) || null;
+    },
+
     async resolveActor(actor) {
       return (await options.users?.(actor.id)) ?? null;
     },
 
     async setStatus(externalId, status) {
+      // Stopping the work in Paws leaves the issue where it is: what happens to it is a person's call.
+      if (status === "cancelled") return;
       await options.tracker.setStatus({ linearIssueId: externalId, stateType: stateType(status) });
     },
 
@@ -341,13 +374,11 @@ export function createLinearIssueProvider(options: LinearIssueProviderOptions): 
 }
 
 /**
- * Linear has no "in review" state type, so work in review stays started; the done and cancelled
- * statuses move the issue to its team's completed and canceled states.
+ * Linear has no "in review" state type, so work in review stays started. Done moves the issue to
+ * its team's completed state.
  */
-function stateType(status: IssueProviderStatus): "started" | "completed" | "canceled" {
-  if (status === "done") return "completed";
-  if (status === "cancelled") return "canceled";
-  return "started";
+function stateType(status: Exclude<IssueProviderStatus, "cancelled">): "started" | "completed" {
+  return status === "done" ? "completed" : "started";
 }
 
 function closedEventId(issueId: string, closedAtMs: number): string {

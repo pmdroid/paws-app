@@ -15,6 +15,7 @@ import {
   sql,
 } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
+import type { IssueClosedOutcome } from "../core";
 import type { Q, Steps } from "./db";
 import type { issueProviderEvent } from "./schema-pg";
 
@@ -37,7 +38,7 @@ export type IssueProviderEventRecord = {
   key: string | null;
   event: "start_requested" | "issue_changed" | "issue_closed";
   actorId: string | null;
-  closeOutcome: "completed" | "cancelled" | null;
+  closeOutcome: IssueClosedOutcome | null;
   source: "webhook" | "poll";
   deliveryId: string | null;
   occurredAtMs: number;
@@ -54,7 +55,7 @@ export type IssueProviderEventInsert = {
   key: string | null;
   event: IssueProviderEventRecord["event"];
   actorId: string | null;
-  closeOutcome?: "completed" | "cancelled" | null;
+  closeOutcome?: IssueClosedOutcome | null;
   occurredAtMs: number;
 };
 
@@ -256,6 +257,8 @@ export function* issuesClosedSinceSteps(
           eq(table.instance, input.instance),
           inArray(table.externalId, [...input.externalIds]),
           eq(table.event, "issue_closed"),
+          // A withdrawn issue is still open.
+          or(isNull(table.closeOutcome), ne(table.closeOutcome, "withdrawn")),
           gte(table.receivedAt, input.since),
         ),
       ),

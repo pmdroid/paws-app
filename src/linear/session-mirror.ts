@@ -119,6 +119,8 @@ export type LinearSessionMirrorOptions = {
    * recorded under, as the Linear session shows it today.
    */
   activityDetail?: LinearActivityDetail;
+  /** Whether questions show in the Linear session. Off, they are asked and answered in Paws only. */
+  mirrorQuestions?: () => Promise<boolean>;
   /**
    * Whether a comment thread belongs to a Linear agent session. Linear sends a reply there as a
    * prompt too, so the comment is left out.
@@ -339,6 +341,7 @@ export function createLinearSessionMirror(
         );
         return;
       case "question_opened": {
+        if (options.mirrorQuestions && !(await options.mirrorQuestions())) return;
         const choices = event.answerable ? selectOptions(event.options) : null;
         const listed =
           choices === null && event.options.length > 0
@@ -364,6 +367,7 @@ export function createLinearSessionMirror(
         await state.delete(answeredHereKey(event.questionId));
         // Answered in this Linear session: Linear shows the answer already.
         if (fromLinear === event.answer) return;
+        if (options.mirrorQuestions && !(await options.mirrorQuestions())) return;
         await sessions.createActivity(
           {
             id,

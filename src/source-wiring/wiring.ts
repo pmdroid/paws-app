@@ -5,6 +5,7 @@ import {
   claimLinearDeliverySteps,
   copyLinearStateToPluginSteps,
   issueSourceInstallSteps,
+  linearQuestionMirrorSteps,
   linearWorkspaceIdsSteps,
   releaseClosedIssueBlockerSteps,
   effectiveLinearPluginPathSteps,
@@ -23,6 +24,7 @@ import type { RunnerReleases, RunningDeploy } from "../intake";
 import {
   createLinearAuth,
   createLinearPathRouter,
+  recordEndedLinearSends,
   createLinearSource,
   gateLinearSource,
   isLinearSource,
@@ -37,6 +39,7 @@ import { createSessionMirror, type SessionMirrorActs } from "../session-mirror";
 import { linearWebhookSecret } from "../settings";
 import { createBlockerHolds } from "./blocker-holds";
 import { issueUpdateDeliverer } from "./issue-updates";
+import { projectOverviewReader } from "./project-overview";
 import { refreshWorkFromIssue, startWorkFromIssue } from "../work-start";
 
 export type SourceWiringOptions = {
@@ -113,6 +116,7 @@ export async function createSourceWiring(options: SourceWiringOptions) {
         sharedAuth: () => linearAuthFacade,
         sharedWebhookSecret: () => linearWebhookSecret(store, paths.home, env),
         mirror: {
+          mirrorQuestions: () => store.run(linearQuestionMirrorSteps),
           activityDetail: (kind, key) =>
             options.activityDetail(kind, key.replace(/^(outbox|post):/, "")),
           sessionUrl: (sessionId, itemId) =>
@@ -192,6 +196,8 @@ export async function createSourceWiring(options: SourceWiringOptions) {
                 outcome,
                 closedAtMs,
               });
+              // The issue is still open, so work that waits for it keeps waiting.
+              if (outcome === "withdrawn") return;
               const blocker = { kind: issue.provider, ref: issue.externalId };
               const completed = outcome === "completed";
               if (completed) await blockerHolds.blockerClosed(blocker, instance);
@@ -262,6 +268,7 @@ export async function createSourceWiring(options: SourceWiringOptions) {
             }),
           claim: (input) => store.transaction((q) => claimLinearDeliverySteps(q, input)),
           record: (input) => store.run((q) => recordLinearWatchSteps(q, input)),
+          recordSends: (input) => recordEndedLinearSends(store, input),
         },
       })
     : undefined;
@@ -284,6 +291,7 @@ export async function createSourceWiring(options: SourceWiringOptions) {
     issueSources,
     linearPath,
     deliverIssueUpdate,
+    sourceProjectOverview: projectOverviewReader((instance) => issueIntake?.provider(instance)),
     /** The Linear source in use. A Linear sign-in links its account through it. */
     linearSource: allIssueSources.find(isLinearSource) ?? null,
   };

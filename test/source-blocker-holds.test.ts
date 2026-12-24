@@ -106,7 +106,10 @@ async function waiting(labels: readonly string[]) {
         q.orm.update(q.t.workItem).set({ state: "merged" }).where(eq(q.t.workItem.id, blocker)),
       );
     },
-    closeBlocker: async (outcome: "completed" | "cancelled", now: readonly string[] = labels) => {
+    closeBlocker: async (
+      outcome: "completed" | "cancelled" | "withdrawn",
+      now: readonly string[] = labels,
+    ) => {
       blockedBy(
         outcome === "completed" ? { externalId: "first", labels: now, closed: true } : null,
       );
@@ -193,6 +196,13 @@ test("a cancelled blocker holds nothing, whatever its label", async () => {
   const f = await waiting(["needs deploy"]);
   await f.closeBlocker("cancelled");
   expect(await f.hold()).toBeNull();
+});
+
+test("a blocker taken back from Paws is still open, so its dependent keeps waiting", async () => {
+  const f = await waiting([]);
+  expect(await f.hold()).toBe("blocked");
+  await f.closeBlocker("withdrawn");
+  expect(await f.hold()).toBe("blocked");
 });
 
 test("a closed blocker without such a label is no blocker", async () => {

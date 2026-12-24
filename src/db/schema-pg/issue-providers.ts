@@ -42,7 +42,7 @@ export const issueProviderEvent = pgTable(
     check("issue_provider_event_source", sql`source IN ('webhook', 'poll')`),
     check(
       "issue_provider_event_close_outcome",
-      sql`close_outcome IS NULL OR close_outcome IN ('completed', 'cancelled')`,
+      sql`close_outcome IS NULL OR close_outcome IN ('completed', 'cancelled', 'withdrawn')`,
     ),
     check("issue_provider_event_handled", sql`(handled_at IS NULL) = (outcome IS NULL)`),
   ],

@@ -2295,6 +2295,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     issueSources,
     linearPath,
     deliverIssueUpdate,
+    sourceProjectOverview,
     linearSource,
   } = await createSourceWiring({
     store,
@@ -2889,6 +2890,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           linearSessionDetail(readSettingSections(paths.home)["linear_session"]),
         tracker,
         linearTaskModes: true,
+        sourceProjectOverview,
         appLogin: (repository) => commentFilter.appLogin(repository),
         commentFilter,
         remoteExecution,

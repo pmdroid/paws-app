@@ -222,7 +222,7 @@ export type LinearSourceOptions = {
   /** The webhook secret the setup link or the old path saved, for an install with none of its own. */
   sharedWebhookSecret?: () => Promise<string | null>;
   /** The Paws page of a session, and which level shows an entry, for the session mirror. */
-  mirror?: Pick<LinearSessionMirrorOptions, "activityDetail" | "sessionUrl">;
+  mirror?: Pick<LinearSessionMirrorOptions, "activityDetail" | "mirrorQuestions" | "sessionUrl">;
 };
 
 export type LinearSource = IssueSource & {
@@ -689,6 +689,10 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
       }),
       connection: () => connection(context),
       mirror: mirrorOf(context),
+      appUserId: async () => {
+        await organization();
+        return installationOf(await state.get(INSTALLATION))?.appUserId ?? settings.appUserId;
+      },
       users: async (linearUserId) => {
         const data = await client.query(
           USER_QUERY,

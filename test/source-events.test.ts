@@ -4,7 +4,7 @@ import {
   type IssueClosedEvent,
   type LinearCommand,
 } from "../src/core";
-import { getWorkItemSteps, type Db } from "../src/db";
+import { getWorkItemSteps, listOutbox, type Db } from "../src/db";
 import {
   linearConnectionChangedEvent,
   linearIssueClosedEvent,
@@ -107,6 +107,23 @@ test("an issue closed in another source cancels the work started for it, and onl
   expect(commands.map((command) => command.itemId)).toEqual([fromIssue]);
   expect((await db.run((q) => getWorkItemSteps(q, fromIssue)))?.state).toBe("cancelled");
   expect((await db.run((q) => getWorkItemSteps(q, native)))?.state).not.toBe("cancelled");
+});
+
+test("an issue taken back from Paws stops its work and leaves its pull request open", async () => {
+  const db = await openStore();
+  const item = await started(db, {
+    source: { provider: "github", externalId: "acme/widgets#7", key: "widgets#7" },
+  });
+  await closeClosedIssueTasks(db, githubIssueClosed("withdrawn"), {
+    notify: () => {},
+    now: () => 200,
+  });
+  expect((await db.run((q) => getWorkItemSteps(q, item)))?.state).toBe("cancelled");
+  const queued = JSON.stringify(await listOutbox(db));
+  expect(queued).not.toContain("canceled in");
+  expect(issueClosedResponse("withdrawn", "GitHub")).toBe(
+    "Stopped: Paws was removed from the issue in GitHub.",
+  );
 });
 
 test("work started after the issue closed in its source stays", async () => {

@@ -35,6 +35,8 @@ export type LinearPathRouterStore = {
     matches: boolean;
     differences: readonly string[];
   }): Promise<void>;
+  /** Compares what both paths send for work that ended; see recordEndedLinearSends. */
+  recordSends?(input: { workspaceId: string; now: number }): Promise<void>;
 };
 
 export type LinearPathRouterOptions = {
@@ -188,6 +190,8 @@ export function createLinearPathRouter(options: LinearPathRouterOptions) {
           matches: comparison.matches,
           differences: comparison.differences,
         });
+        if (workspaceId !== null)
+          await options.store.recordSends?.({ workspaceId, now: receivedAt });
       })
       .catch((caught: unknown) => journalCaught(caught, "linear.pluginPath.watch", null))
       .finally(() => watching.delete(done));

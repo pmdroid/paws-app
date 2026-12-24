@@ -1,0 +1,2 @@
+ALTER TABLE "issue_provider_event" DROP CONSTRAINT "issue_provider_event_close_outcome";--> statement-breakpoint
+ALTER TABLE "issue_provider_event" ADD CONSTRAINT "issue_provider_event_close_outcome" CHECK (close_outcome IS NULL OR close_outcome IN ('completed', 'cancelled', 'withdrawn'));

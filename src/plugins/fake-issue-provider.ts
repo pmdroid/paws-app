@@ -42,7 +42,7 @@ type FakeEventInput = {
   externalId: string;
   event: IssueLifecycleEvent;
   actorId?: string | null;
-  outcome?: "completed" | "cancelled";
+  outcome?: IssueProviderEvent["outcome"];
   occurredAtMs?: number;
 };
 
@@ -95,6 +95,7 @@ export type FakeIssueProvider = IssueProvider & {
   secret: string;
   issues: Map<string, IssueProviderBrief>;
   blockers: Map<string, IssueDependency[]>;
+  overviews: Map<string, string>;
   users: Map<string, ResolvedIssueActor>;
   statuses: { externalId: string; status: IssueProviderStatus }[];
   sessionLinks: { externalId: string; url: string; title: string }[];
@@ -215,6 +216,7 @@ export function createFakeIssueProvider(
     },
     issues: new Map(),
     blockers: new Map(),
+    overviews: new Map(),
     users: new Map(),
     statuses: [],
     sessionLinks: [],
@@ -351,6 +353,10 @@ export function createFakeIssueProvider(
     async dependencies(externalId) {
       fail("dependencies");
       return provider.blockers.get(externalId) ?? [];
+    },
+    async projectOverview(externalId) {
+      fail("projectOverview");
+      return provider.overviews.get(externalId) ?? null;
     },
     async resolveActor(actor: IssueProviderActor) {
       fail("resolveActor");

@@ -288,6 +288,7 @@ export {
   type LinearSourceSettings,
 } from "./source";
 export { builtinActs, compareLinearPaths, pluginActs } from "./plugin-watch";
+export { compareLinearSends, recordEndedLinearSends } from "./plugin-watch-sends";
 export type { LinearPathAct, LinearPathComparison } from "./plugin-watch";
 export { LINEAR_PARITY } from "./parity";
 export type { LinearParityHome, LinearParityLine } from "./parity";
