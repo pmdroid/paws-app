@@ -213,6 +213,7 @@ async function setup() {
       for (const [agent, version] of [
         ["claude", "2.1.7"],
         ["codex", "2.1.1"],
+        ["opencode", "2.6.4"],
       ]) {
         await exec(
           sql`INSERT INTO runner_agent_policy(runner_id,agent) VALUES(${runnerId},${agent!})`,
@@ -243,6 +244,7 @@ async function setup() {
         token: grant.token,
         event,
       });
+    const sessionId = command.profile.agent === "opencode" ? "ses_previous" : "claude-session";
     await results.submit({
       runnerId,
       runId: command.runId,
@@ -258,15 +260,19 @@ async function setup() {
         authRequired: false,
         agentExited: true,
         candidateSha: head,
-        sessionId: "claude-session",
-        identity: { session: "claude-session", model: "model", provider: "anthropic" },
+        sessionId,
+        identity: {
+          session: sessionId,
+          model: "model",
+          provider: command.profile.agent === "opencode" ? "opencode" : "anthropic",
+        },
       },
     });
   }
   /** The agent version each runner reports, and so the one a snapshot records. */
-  const VERSIONS = { claude: "2.1.7", codex: "2.1.1" };
+  const VERSIONS = { claude: "2.1.7", codex: "2.1.1", opencode: "2.6.4" };
   /** Runner A seals a snapshot of its turn through the store, as the runner uploads it. */
-  async function seal(command: RunCommand, agent: "claude" | "codex") {
+  async function seal(command: RunCommand, agent: keyof typeof VERSIONS) {
     const grant = await work.issueGrant({
       runnerId: runners.a,
       runId: command.runId,
@@ -290,7 +296,7 @@ async function setup() {
       sha256: createHash("sha256").update(bundle).digest("hex"),
       agent,
       agentVersion: VERSIONS[agent],
-      sessionId: "claude-session",
+      sessionId: agent === "opencode" ? "ses_previous" : "claude-session",
       workspacePath: `/var/lib/paws-agent/work/${command.runId}`,
       commitSha: head,
       turn: command.generation,
@@ -303,7 +309,7 @@ async function setup() {
    */
   async function move(options: {
     /** The run's agent; Claude when unset. */
-    agent?: "claude" | "codex";
+    agent?: keyof typeof VERSIONS;
     snapshot?: boolean;
     change?: () => Promise<unknown>;
     events?: RunnerEvent[];
@@ -859,4 +865,39 @@ test("a held start shows its step with an unchanged since and leaves no row howe
   await started;
   await exec(sql`UPDATE runner SET status='active' WHERE id=${runners.b}`);
   await exec(sql`UPDATE run SET status='ended' WHERE id=${record.runId}`);
+});
+
+test("OpenCode sends the sealed session with the first command after a move", async () => {
+  const { onB, notices } = await context.move({
+    agent: "opencode",
+    events: [{ type: "session_restore", restored: true }],
+  });
+  expect(onB.restoreSession).toMatchObject({
+    agent: "opencode",
+    sessionId: "ses_previous",
+    agentVersion: "2.6.4",
+  });
+  expect(onB.resumeSessionId).toBe("ses_previous");
+  expect(notices[0]).toContain("Continuing the OpenCode session");
+});
+
+test("a new OpenCode version attempts the load and reports a failed restore", async () => {
+  const { onB, notices } = await context.move({
+    agent: "opencode",
+    change: () =>
+      exec(sql`UPDATE runner_agent SET version='2.6.5' WHERE runner_id=${context.runners.b}`),
+    events: [{ type: "session_restore", restored: false, reason: "load" }],
+  });
+  expect(onB.restoreSession?.agent).toBe("opencode");
+  expect(notices[0]).toContain("Starting a new OpenCode session");
+  expect(notices[0]).toContain("OpenCode 2.6.4 on A, 2.6.5 on B");
+});
+
+test("an unconfirmed OpenCode import explains why Paws preserved child sessions", async () => {
+  const { notices } = await context.move({
+    agent: "opencode",
+    events: [{ type: "session_restore", restored: false, reason: "unpack" }],
+  });
+  expect(notices[0]).toContain("Starting a new OpenCode session");
+  expect(notices[0]).toContain("existing child sessions");
 });

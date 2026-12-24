@@ -36,7 +36,12 @@ export type SessionRestorePlan =
     }
   | { eligible: false; failure: SessionRestoreFailure };
 
-const AGENT_NAMES: Record<string, string> = { claude: "Claude", codex: "Codex", grok: "Grok" };
+const AGENT_NAMES: Record<string, string> = {
+  claude: "Claude",
+  codex: "Codex",
+  grok: "Grok",
+  opencode: "OpenCode",
+};
 
 /**
  * Whether the run's latest sealed session snapshot may be restored on `targetRunnerId`: same
@@ -134,8 +139,9 @@ export async function sessionMoveNotice(input: {
       ? `Moved from ${from} to ${to}.`
       : `Moved this run to ${to} because ${from} ${input.gone}.`;
   const { outcome } = input;
+  const session = input.agent === "opencode" ? "OpenCode session" : "session";
   if (outcome.restored)
-    return `${moved} Continuing the agent's session from turn ${outcome.turn}.\n`;
+    return `${moved} Continuing the ${input.agent === "opencode" ? session : "agent's session"} from turn ${outcome.turn}.\n`;
   const agent = AGENT_NAMES[input.agent] ?? input.agent;
   const savedOn =
     outcome.versions && outcome.versions.saved !== outcome.versions.target
@@ -147,12 +153,15 @@ export async function sessionMoveNotice(input: {
     not_installed: `${agent} isn't installed on ${to}`,
     download: "the saved session couldn't be downloaded",
     integrity: "the saved session didn't match its checksum",
-    unpack: "the saved session held a file outside its session folder",
+    unpack:
+      input.agent === "opencode"
+        ? "the runner could not confirm a safe import without risking existing child sessions"
+        : "the saved session held a file outside its session folder",
     load: !outcome.versions
       ? "the saved session didn't load"
       : outcome.versions.saved !== outcome.versions.target
         ? `the saved session didn't load: ${agent} ${outcome.versions.saved} on ${savedOn}, ${outcome.versions.target} on ${to}`
         : "the agent started a new session instead of loading the saved one",
   }[outcome.failure];
-  return `${moved} Starting a new session from the last pushed commit: the earlier session couldn't be restored (${reason}).\n`;
+  return `${moved} Starting a new ${session} from the last pushed commit: the earlier session couldn't be restored (${reason}).\n`;
 }
