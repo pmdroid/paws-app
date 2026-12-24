@@ -482,8 +482,12 @@ async function firstDelegation(
     expect(response.status).toBe(200);
     await linear.webhook.intake!.idle();
     await settle();
-    const elicitation = (await listOutbox(db)).find((row) => row.op === "elicitation");
-    expect(elicitation, server.operations.join(", ")).toBeDefined();
+    const asked = async () => (await listOutbox(db)).find((row) => row.op === "elicitation");
+    await waitFor(async () => {
+      await runDue();
+      return (await asked()) !== undefined;
+    });
+    const elicitation = await asked();
     const held = server.total;
 
     await settle(60);
