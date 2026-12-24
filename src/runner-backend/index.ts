@@ -3855,7 +3855,6 @@ async function handoverWaitNotice(store: Db, move: HandoverMove, why: string): P
 }
 
 export { UsageLimitPause } from "./failover";
-export { createFindingGroupHelper } from "./finding-groups";
 
 async function hiddenCheckpoint(
   mirror: string,
@@ -3919,7 +3918,6 @@ function toolAnswerText(text: string): string {
   }
   return end === text.length ? text : text.slice(0, end);
 }
-export { createRepositorySummaries, repositorySummaryAllowedSteps } from "./repository-summary";
 export {
   PUBLICATION_RECOVERY_JOB,
   publicationRecoveryHandler,
