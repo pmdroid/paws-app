@@ -219,6 +219,13 @@ export function createLinearIssueProvider(options: LinearIssueProviderOptions): 
           title: epic.title,
           description: epic.description,
           acceptanceCriteria: epic.acceptanceCriteria ?? null,
+          // Linear's issue read gives the team's id only.
+          ...(epic.teamId ? { team: { id: epic.teamId, name: null } } : {}),
+          ...(epic.projectId
+            ? { project: { id: epic.projectId, name: epic.projectName ?? null } }
+            : {}),
+          ...(epic.labels ? { labels: epic.labels } : {}),
+          ...(epic.projectLeadId ? { projectLead: epic.projectLeadId } : {}),
         };
       } catch (error) {
         if (error instanceof LinearEntityNotFoundError) return null;

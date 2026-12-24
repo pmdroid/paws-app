@@ -212,7 +212,18 @@ export type IssueProviderBrief = Readonly<{
   description: string | null;
   acceptanceCriteria?: string | null;
   url?: string | null;
+  team?: IssueScopeRef | null;
+  project?: IssueScopeRef | null;
+  labels?: readonly string[];
+  /** The source's account id of the person who leads the project. */
+  projectLead?: string | null;
 }>;
+
+/** A team or project as the source names it. A null name means the source gave only the id. */
+export type IssueScopeRef = Readonly<{ id: string; name: string | null }>;
+
+/** An issue that blocks another: its external id, with its labels when the source reads them. */
+export type IssueDependency = string | Readonly<{ externalId: string; labels?: readonly string[] }>;
 
 /** A person the source knows, as far as Paws needs to match them to a workspace member. */
 export type ResolvedIssueActor = Readonly<{
@@ -254,8 +265,11 @@ export interface IssueProvider {
   poll(cursor: string | null, options?: IssueRequestOptions): Promise<IssuePollResult>;
   /** The issue as a brief, or null when it no longer exists or can't be read. */
   load(externalId: string, options?: IssueRequestOptions): Promise<IssueProviderBrief | null>;
-  /** The external ids of the issues that block this one. */
-  dependencies?(externalId: string, options?: IssueRequestOptions): Promise<readonly string[]>;
+  /** The issues that block this one. */
+  dependencies?(
+    externalId: string,
+    options?: IssueRequestOptions,
+  ): Promise<readonly IssueDependency[]>;
   /** Who the actor is, or null when the source doesn't know them. */
   resolveActor(
     actor: IssueProviderActor,

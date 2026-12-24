@@ -44,6 +44,25 @@ export function workItemLabels(labels: readonly unknown[] | null | undefined): s
   return kept;
 }
 
+/** A team or project id and name from a source, or null when it has no usable id. */
+export function workItemSourceRef(
+  ref: { id: string; name: string | null } | null | undefined,
+): WorkItemProject | null {
+  const kept = workItemProject(ref);
+  if (kept === null || kept.id.length > MAX_WORK_ITEM_PROJECT_LENGTH) return null;
+  return { id: kept.id, name: kept.name?.slice(0, MAX_WORK_ITEM_PROJECT_LENGTH) ?? null };
+}
+
+/**
+ * Labels from a source within the work item limits. An overlong label is dropped, not cut, so it
+ * can't turn into another label's name.
+ */
+export function workItemSourceLabels(labels: readonly unknown[] | null | undefined): string[] {
+  return workItemLabels(labels)
+    .filter((label) => label.length <= MAX_WORK_ITEM_LABEL_LENGTH)
+    .slice(0, MAX_WORK_ITEM_LABELS);
+}
+
 /**
  * Why a project or labels that a person typed cannot be kept, or null when they can. Values a
  * source fills are kept as they come.

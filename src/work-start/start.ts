@@ -26,7 +26,9 @@ import {
   workStartForKeySteps,
   workStartSteps,
   WorkStartKeyTakenError,
+  saveItemSchedulingSteps,
   type Db,
+  type ProposedWorkScope,
   type Q,
   type Steps,
   type WorkItemRecord,
@@ -61,6 +63,8 @@ export type SaveWorkInput = {
   mode: TaskMode;
   /** The outside issue the work came from, when it came from one. */
   source?: IssueRef | null;
+  /** Where that issue sits in its source, and the member who leads its project. */
+  sourceScope?: ProposedWorkScope & { leadUserId: string | null };
   /** The same key in the same workspace returns the same work item. */
   idempotencyKey: string;
   /** Refuse instead of returning an existing item saved under the same key. */
@@ -193,11 +197,26 @@ export function* saveWorkSteps(q: Q, input: SaveWorkInput): Steps<SaveWorkResult
     mode: input.mode,
     repository: checked.binding ? `${checked.binding.owner}/${checked.binding.repo}` : null,
     issue: input.source ?? null,
+    scope: input.sourceScope,
     needsApproval: input.needsApproval === true,
     proposedBy: input.actor.userId,
     proposedPriority: input.proposedPriority ?? null,
     now,
   });
+  const leadUserId = input.sourceScope?.leadUserId;
+  const lead = leadUserId
+    ? yield* workspaceMemberSteps(q, input.actor.workspaceId, leadUserId)
+    : null;
+  if (lead?.linearUserId)
+    yield* saveItemSchedulingSteps(q, {
+      itemId,
+      projectId: input.sourceScope?.project?.id ?? null,
+      projectKnown: 1,
+      priority: 0,
+      paths: null,
+      projectLeadId: lead.linearUserId,
+      replaceLead: 1,
+    });
   return { ok: true, created: true, ...saved };
 }
 

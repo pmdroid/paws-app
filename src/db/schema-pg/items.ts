@@ -434,6 +434,9 @@ export const workItem = pgTable(
     /** The project the work belongs to, from its source or set when work starts. */
     projectId: text("project_id"),
     projectName: text("project_name"),
+    /** The team the work's issue belongs to in its source. */
+    teamId: text("team_id"),
+    teamName: text("team_name"),
     /** Label names from the work's source or set when work starts. Settings match on these. */
     labels: jsonb().$type<string[]>().default([]).notNull(),
     /** How a saved proposal is ranked before start. Null means normal and is unrelated to scheduling. */

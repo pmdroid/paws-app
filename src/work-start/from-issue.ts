@@ -1,4 +1,4 @@
-import type { IssueRef } from "../core";
+import { workItemSourceLabels, workItemSourceRef, type IssueRef } from "../core";
 import type { Db } from "../db";
 import { saveAndStartWork } from "./start";
 
@@ -12,9 +12,15 @@ export type IssueStart = {
     title: string;
     description: string | null;
     acceptanceCriteria?: string | null;
+    team?: SourceRef | null;
+    project?: SourceRef | null;
+    labels?: readonly string[];
   };
   owner: { workspaceId: string; userId: string };
+  projectLead?: { workspaceId: string; userId: string } | null;
 };
+
+type SourceRef = { id: string; name: string | null };
 
 export type IssueStartResult = { kind: "started" } | { kind: "refused"; reason: string };
 
@@ -28,7 +34,7 @@ export async function startWorkFromIssue(
   request: IssueStart,
   options: { now?: () => number } = {},
 ): Promise<IssueStartResult> {
-  const { brief } = request;
+  const { brief, projectLead } = request;
   const result = await saveAndStartWork(store, {
     actor: request.owner,
     title: (brief.title.trim() || brief.key).slice(0, 200),
@@ -37,6 +43,13 @@ export async function startWorkFromIssue(
     repository: null,
     mode: "code",
     source: request.issue,
+    sourceScope: {
+      team: workItemSourceRef(brief.team),
+      project: workItemSourceRef(brief.project),
+      labels: workItemSourceLabels(brief.labels),
+      leadUserId:
+        projectLead?.workspaceId === request.owner.workspaceId ? projectLead.userId : null,
+    },
     idempotencyKey: `${request.instance}:${request.eventKey}`.slice(0, 200),
     ...(options.now ? { now: options.now() } : {}),
   });

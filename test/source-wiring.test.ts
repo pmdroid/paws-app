@@ -8,6 +8,7 @@ import { recordConfirmedRemoteMerge, type Db } from "../src/db";
 import { ISSUE_SOURCES_PATH } from "../src/issue-sources";
 import { closeClosedIssueTasks } from "../src/loop";
 import { createFakeIssueSource, type IssueSource } from "../src/plugins";
+import { projectLeadId } from "../src/scheduler";
 import { sessionPageActs } from "../src/session-mirror";
 import { createSourceWiring } from "../src/source-wiring";
 import { tempStore } from "./pglite";
@@ -153,6 +154,49 @@ test("a connected source starts one work item through its catch-up poll", async 
   await issueIntake.pollOnce(NAME);
   await issueIntake.drain();
   expect((await items()).map((item) => item.key)).toEqual(["FAKE-1"]);
+});
+
+async function startScoped(lead: { id: string; email: string } | null) {
+  const { issueIntake, remote } = await connected();
+  remote.addIssue({
+    externalId: "iss-1",
+    key: "FAKE-1",
+    title: "Do it",
+    team: { id: "team-1", name: "Core" },
+    project: { id: "project-1", name: "Widgets" },
+    labels: ["bug", "Bug", "x".repeat(201), ...Array.from({ length: 120 }, (_, i) => `l${i}`)],
+    projectLead: "actor-lead",
+  });
+  if (lead) remote.users.set("actor-lead", { name: "Lead", ...lead });
+  remote.record({ externalId: "iss-1", event: "start_requested", actorId: "actor-admin" });
+  await issueIntake.pollOnce(NAME);
+  await issueIntake.drain();
+  const [item] = await store.db.run((q) => q.all(q.orm.select().from(q.t.workItem)));
+  if (!item) throw new Error("Expected started work.");
+  return item;
+}
+
+test("a start keeps the issue's team, project and labels within the limits", async () => {
+  const item = await startScoped({ id: "actor-lead", email: "admin@example.test" });
+  expect(item).toMatchObject({
+    teamId: "team-1",
+    teamName: "Core",
+    projectId: "project-1",
+    projectName: "Widgets",
+  });
+  expect(item.labels).toHaveLength(100);
+  expect(item.labels.slice(0, 2)).toEqual(["bug", "l0"]);
+  expect(await projectLeadId(store.db, item.id)).toBe("linear-admin");
+});
+
+test("a project lead Paws doesn't know gets no say in the work", async () => {
+  const item = await startScoped({ id: "actor-lead", email: "stranger@example.test" });
+  expect(await projectLeadId(store.db, item.id)).toBeNull();
+});
+
+test("a project lead the source can't name doesn't stop the start", async () => {
+  const item = await startScoped(null);
+  expect(await projectLeadId(store.db, item.id)).toBeNull();
 });
 
 async function startedThenClosed(outcome: "completed" | "cancelled") {

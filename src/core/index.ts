@@ -258,5 +258,7 @@ export {
   workItemLabels,
   workItemProject,
   workItemScopeProblem,
+  workItemSourceLabels,
+  workItemSourceRef,
   type WorkItemProject,
 } from "./work-scope";
