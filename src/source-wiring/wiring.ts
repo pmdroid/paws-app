@@ -1,3 +1,4 @@
+import { journalCaught } from "../journal";
 import type { EnvSource, PawsPaths } from "../config";
 import type { ConnectionChangedEvent, IssueClosedEvent } from "../core";
 import { openSecret, sealSecret } from "../credentials";
@@ -322,7 +323,11 @@ export async function createSourceWiring(options: SourceWiringOptions) {
           });
         },
       );
-      void issueIntake.drain();
+      void issueIntake
+        .drain()
+        .catch((error: unknown) =>
+          journalCaught(error, "sourceWiring.startLinearSession.drain", null),
+        );
       return result;
     };
   }
