@@ -422,7 +422,7 @@ export function createLinearSessionMirror(
       linearSessionId: activity.sessionId,
       actorId: activity.actorId ?? null,
       body: activity.body,
-      stop: activity.signal === "stop",
+      stop: activity.signal === "stop" || isPawsStop(activity.body),
       occurredAtMs: activity.activityCreatedAtMs ?? activity.updatedAtMs,
     });
   }
