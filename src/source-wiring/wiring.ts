@@ -5,6 +5,7 @@ import {
   claimLinearDeliverySteps,
   copyLinearStateToPluginSteps,
   issueSourceInstallSteps,
+  issueSourceInstallsSteps,
   linearTrackerWorkspaceSteps,
   linearQuestionMirrorSteps,
   linearWorkspaceIdsSteps,
@@ -107,6 +108,15 @@ export async function createSourceWiring(options: SourceWiringOptions) {
           fetch: options.linearFetch,
           sharedAuth: () => (options.githubSignIn ? null : linearAuthFacade),
           sharedWebhookSecret: () => linearWebhookSecret(store, paths.home, env),
+          webhookConfigs: (workspaceId) =>
+            store.run(function* (q) {
+              const installs = yield* issueSourceInstallsSteps(q, workspaceId ?? null, "linear");
+              return new Map(
+                installs
+                  .filter((row) => row.state === "connected" && row.revokedAt === null)
+                  .map((row) => [row.id, row.config]),
+              );
+            }),
           mirror: {
             mirrorQuestions: () => store.run(linearQuestionMirrorSteps),
             activityDetail: (kind, key) =>
