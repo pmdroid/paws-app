@@ -46,6 +46,7 @@ jobs:
           name: dashboard-screenshots
           path: shots
           retention-days: 14
+          overwrite: true
 
   # Writes to the repository, so it runs no code from the pull request. A fork's token is read-only.
   publish:
@@ -60,6 +61,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       PR: ${{ github.event.pull_request.number }}
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
     steps:
       - name: Download the pictures
@@ -104,7 +106,7 @@ jobs:
             sleep $((RANDOM % 10 + attempt))
           done
           echo "STORED=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
-      - name: Comment on the pull request
+      - name: Build the screenshot Markdown
         run: |
           marker="<!-- dashboard-screenshots -->"
           base="https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$STORED/pr-$PR"
@@ -135,6 +137,97 @@ jobs:
               printf '\n</details>\n'
             done
           } > comment.md
+      - name: Build the interactive visual diff
+        run: |
+          node --input-type=module <<'JS'
+          import { readFileSync, readdirSync, writeFileSync } from "node:fs";
+          const files = new Set(readdirSync("changed"));
+          const views = [];
+          let omitted = 0;
+          let remaining = 5_000_000;
+          const image = name => "data:image/png;base64," + readFileSync("changed/" + name).toString("base64");
+          // Prefer a comparison for each screen before additional themes and widths.
+          const priority = name => name.endsWith("-1440-light.png") ? 0 : 1;
+          for (const name of [...files].sort((a,b) => priority(a) - priority(b) || a.localeCompare(b))) {
+            const match = /^(?!before-)([a-z0-9-]+)-(\d+)-(light|dark)\.png$/.exec(name);
+            if (!match) continue;
+            const [, screen, width, theme] = match;
+            const before = files.has("before-" + name) ? image("before-" + name) : null;
+            const after = image(name);
+            const size = (before?.length ?? 0) + after.length;
+            if (size > remaining) { omitted++; continue; }
+            remaining -= size;
+            views.push({ label: screen.replaceAll("-", " ") + " · " + width + "px · " + theme, before, after });
+          }
+          const note = omitted ? omitted + " more views in the full screenshot comment." : "No visual changes.";
+          writeFileSync("diff.html", `<!doctype html><html lang="en"><meta charset="utf-8">
+          <meta name="viewport" content="width=device-width, initial-scale=1">
+          <title>Visual Diff</title>
+          <style>
+            :root{color-scheme:light dark;font:14px system-ui;accent-color:#6966ed}
+            body{margin:0;padding:16px}header,nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+            h1{font-size:18px;margin:0 auto 0 0}select,button{font:inherit;padding:5px;max-width:100%}
+            nav{margin:12px 0}input{flex:1;min-width:80px}main{display:grid;position:relative;--split:50%}
+            img{width:100%;grid-area:1/1}#before{clip-path:inset(0 calc(100% - var(--split)) 0 0)}
+            main.pair:after{content:"";position:absolute;inset:0 auto 0 var(--split);border-left:2px solid #6966ed}
+            [hidden]{display:none}
+          </style>
+          <header><h1>Dashboard changes</h1><select aria-label="Screen, width and theme"></select></header>
+          <nav><button id="old">Before</button><input type="range" aria-label="Before and after split"><button id="new">After</button></nav>
+          <main><img id="after" alt="After"><img id="before" alt="Before"></main><p role="status"></p>
+          <script>
+            const views = ${JSON.stringify(views)};
+            const select = document.querySelector("select"), range = document.querySelector("input");
+            const main = document.querySelector("main"), before = document.querySelector("#before");
+            function split(value) {
+              range.value = value;
+              main.style.setProperty("--split", value + "%");
+            }
+            range.oninput = () => split(range.value);
+            document.querySelector("#old").onclick = () => split(100);
+            document.querySelector("#new").onclick = () => split(0);
+            function show() {
+              const view = views[select.selectedIndex];
+              select.hidden = main.hidden = !view;
+              document.querySelector("nav").hidden = !view?.before;
+              document.querySelector("p").textContent = [
+                view && !view.before ? "New screen" : "",
+                ${omitted} || !view ? "${note}" : ""
+              ].filter(Boolean).join(" · ");
+              if (!view) return;
+              document.querySelector("#after").src = view.after;
+              before.hidden = !view.before;
+              if (view.before) before.src = view.before;
+              main.classList.toggle("pair", !!view.before);
+              split(50);
+            }
+            for (const view of views) select.add(new Option(view.label));
+            select.onchange = show;
+            show();
+          </script></html>`);
+          JS
+      - name: Publish the review artifacts
+        run: |
+          api="repos/$GITHUB_REPOSITORY/pulls/$PR"
+          current=$(gh api "$api" --jq '[.state,.head.sha,.base.sha] | join(" ")')
+          if [[ "$current" != "open $HEAD_SHA $BASE_SHA" ]]; then
+            echo "Pull request closed or changed. Skipping stale comparison."
+            exit 0
+          fi
+          echo "CURRENT_PR=true" >> "$GITHUB_ENV"
+          gh api --silent --method PUT "$api/artifacts/Dashboard%20screenshots" \
+            -f type=generic -f commit_oid="$HEAD_SHA" -F body=@comment.md
+          number=$(gh api --method PUT "$api/artifacts/Visual%20Diff" \
+            -f type=embedded_html -f commit_oid="$HEAD_SHA" -F body=@diff.html --jq .number)
+          [[ "$number" =~ ^[0-9]+$ ]]
+          echo "DIFF_URL=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/pull/$PR/artifacts/$number" >> "$GITHUB_ENV"
+      - name: Comment on the pull request
+        if: ${{ !cancelled() && env.CURRENT_PR == 'true' }}
+        run: |
+          marker="<!-- dashboard-screenshots -->"
+          if [ -n "$DIFF_URL" ]; then
+            sed -i "3i [Open interactive visual diff]($DIFF_URL)\\n" comment.md
+          fi
           id=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments?per_page=100" \
             --jq "[.[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\")))][0].id // empty")
           if [ -n "$id" ]; then
