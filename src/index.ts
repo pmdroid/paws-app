@@ -15,7 +15,7 @@ import {
   setupLink,
   setupToken,
 } from "./onboarding";
-import { createRepositorySummaries, repositorySummaryAllowedSteps } from "./repository-summaries";
+import { createRepositorySummaries } from "./repository-summaries";
 import {
   createFindingGrouping,
   registerFindingGrouping,
@@ -380,7 +380,6 @@ import {
   PROBE_COLLECT_JOB,
   createProbeCollection,
   handleProbeCollectionRequest,
-  probeCollectionAllowedSteps,
 } from "./probe-collector";
 import {
   getQuestionSteps,
@@ -1808,8 +1807,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         }
       : undefined,
     onError: () => console.error("Paws runner connection failed."),
-    repositorySummaryAuthority: repositorySummaryAllowedSteps,
-    probeAuthority: probeCollectionAllowedSteps,
   });
   const openRunner = async (): Promise<RunnerServices | undefined> => {
     if (runnerDispatch === null) return undefined;
@@ -1864,12 +1861,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   ).adapter;
   const boatProvider: BoatProvider = {
     id: "boat",
-    createVm: (name, size, request) =>
-      boatAdapter.create(
-        name,
-        { ...size, ...(request?.from === undefined ? {} : { snapshot: request.from }) },
-        request?.key ?? name,
-      ),
+    createVm: boatAdapter.createRunnerVm,
     async getVm(name) {
       const vm = await boatAdapter.inspect(name);
       if (vm === null) throw new ProvisioningError("getVm", "missing", `No VM ${name}`);
@@ -1944,8 +1936,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     tailscaleAuthKey,
     providers: [boatProvider],
     requireInboundBeforeBootstrap: new Set<VmProvider["id"]>(["boat"]),
-    guardInstall: (id, name, action) =>
-      id === "boat" ? boatAdapter.bootstrap.withInstallFirewall(name, action) : action(),
+    guardBootstrap: (id, name, action) =>
+      id === "boat" ? boatAdapter.bootstrap.withBootstrapFirewall(name, action) : action(),
     exeDev: exeDevMemberProvider,
     ...(options?.memberVm ? { bootstrap: options.memberVm.bootstrap } : {}),
     installer: () => {
@@ -2299,8 +2291,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     deployed,
     issueProviders: options?.issueProviders,
     issueSources: options?.issueSources,
+    githubSignIn,
     linearPlugin: options?.linearPlugin,
-    linearWebhooks: linearWebhookDeps !== undefined,
+    linearWebhooks: githubSignIn || linearWebhookDeps !== undefined,
     linearClient,
   });
   linearSourcePlugin = linearSource;

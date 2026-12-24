@@ -1,4 +1,6 @@
 import {
+  isIssueKey,
+  isClosingLine,
   blockerLabelHold,
   workItemSourceLabels,
   type BlockerHold,
@@ -55,6 +57,7 @@ export type IssueStartRequest = Omit<IssueReading, "blockedBy"> & {
   instance: string;
   /* Invariant: Stable for this start request: the same key must return the same work. */
   eventKey: string;
+  closingLine: string;
   blockedBy: readonly IssueBlocker[];
   owner: IssueWorkOwner;
   actor: ResolvedIssueActor;
@@ -373,8 +376,20 @@ export function createIssueIntake(options: IssueIntakeOptions) {
     }
     const reading = await read();
     if (reading === null) return { outcome: "refused", reason: "the issue can't be read" };
+    if (!isIssueKey(reading.issue.key))
+      return { outcome: "refused", reason: "The source returned an unsafe issue key." };
+    const closingLine = provider.closingKeyword({
+      externalId: reading.issue.externalId,
+      key: reading.issue.key,
+    });
+    if (
+      !isClosingLine(closingLine) ||
+      (!closingLine.includes(reading.issue.key) && !closingLine.includes(reading.issue.externalId))
+    )
+      return { outcome: "refused", reason: "The source returned an invalid closing line." };
     const started = await options.handlers.start({
       ...reading,
+      closingLine,
       blockedBy: reading.blockedBy ?? [],
       instance: entry.instance,
       eventKey: record.dedupeKey,

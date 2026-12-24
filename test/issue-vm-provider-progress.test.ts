@@ -110,4 +110,48 @@ describePglite((connect) => {
     await wake.report({ stage: "booting" });
     expect((await stored())?.providerProgress?.generation).toBe(1);
   });
+
+  test.each(["sleep", "delete"] as const)(
+    "%s progress cannot commit a terminal state",
+    async (operation) => {
+      const handle = await connect();
+      handles.push(handle);
+      const db = handle.db;
+      await withoutForeignKeys(db);
+      const id = await db.run((q) =>
+        insertIssueVmSteps(q, {
+          workspaceId: "workspace",
+          memberUserId: "member",
+          itemId: "item",
+          provider: "boat",
+          now: NOW,
+        }),
+      );
+      const sleeping = operation === "sleep";
+      const state = sleeping ? "awake" : "deleting";
+      await db.transaction((q) =>
+        moveIssueVmSteps(q, {
+          id,
+          generation: 0,
+          now: NOW,
+          set: { state, operation: sleeping ? "sleep" : null, deadlineAt: NOW + 100 },
+        }),
+      );
+      const reporter = createIssueVmProgressReporter(
+        db,
+        id,
+        operation,
+        { generation: 1, signal: new AbortController().signal },
+        () => NOW + 1,
+      );
+      const stage = sleeping ? "sleeping" : "removing";
+      await reporter.report({ stage });
+      await reporter.report({ stage: sleeping ? "asleep" : "removed" } as never);
+      expect(await db.run((q) => issueVmByIdSteps(q, id))).toMatchObject({
+        state,
+        deletedAt: null,
+        providerProgress: { stage },
+      });
+    },
+  );
 });

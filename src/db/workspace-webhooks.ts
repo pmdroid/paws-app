@@ -2,11 +2,12 @@ import { createHash } from "node:crypto";
 import { and, asc, desc, eq, isNull, like } from "drizzle-orm";
 import { enqueueOutboxOnceSteps } from "./outbox";
 import { dashboardIssuePath, dashboardPath } from "../dashboard-links";
+import { linearConversationUrl } from "./visual-reviews";
 import { getWorkItemSteps } from "./items";
 import { isActionableWait, RISK_WAIT_REASON, type WaitShape } from "./waits";
 import { readSettingSteps, updateSettingSteps } from "./settings";
 import { ownerWorkspaceSteps } from "./item-workspace";
-import { MAX_WORK_ITEM_PROJECT_LENGTH, WORK_KEY_FORMAT } from "../core";
+import { MAX_WORK_ITEM_PROJECT_LENGTH, isIssueKey } from "../core";
 import type { Q, Steps } from "./db";
 
 export const WEBHOOK_EVENT_TYPES = [
@@ -294,7 +295,7 @@ export function* enqueueWorkspaceWebhookSteps(q: Q, source: EventInput): Steps<v
     fromLinear
       ? !item.sessionKey ||
         issueKey === null ||
-        !WORK_KEY_FORMAT.test(issueKey) ||
+        !isIssueKey(issueKey) ||
         !uuid.test(issueId) ||
         (projectId !== null && !uuid.test(projectId))
       : projectId !== null && !plainProject(projectId)
@@ -315,7 +316,10 @@ export function* enqueueWorkspaceWebhookSteps(q: Q, source: EventInput): Steps<v
     item_url: itemUrl,
     ...(fromLinear ? { issue_id: issueId, issue_key: issueKey! } : {}),
   };
-  const linearUrl = fromLinear ? `https://linear.app/issue/${issueKey}` : itemUrl;
+
+  const linearUrl = fromLinear
+    ? linearConversationUrl(item.issue?.url ?? null, issueKey!)
+    : itemUrl;
   let data: WebhookEnvelope["data"];
   let identity: string;
   switch (source.type) {

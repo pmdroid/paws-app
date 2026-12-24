@@ -1,3 +1,4 @@
+import { isIssueKey } from "../../../core";
 import { Dialog } from "@base-ui/react/dialog";
 import {
   BookOpen,
@@ -64,7 +65,6 @@ export type PaletteItem = {
 
 export type PaletteData = { issues: IssueListItem[]; queue: MergeQueueResponse | null };
 
-const ISSUE_ID = /^[a-z]+-\d+$/i;
 const GROUP_LIMIT = 8;
 const RECENT_LIMIT = 5;
 const RECENT_STORAGE = "paws.recentIssues";
@@ -136,6 +136,7 @@ function issueItem(issue: IssueListItem, group: PaletteGroup): PaletteItem {
 function issueItems(needle: string, issues: IssueListItem[]): PaletteItem[] {
   return issues
     .filter((issue) => issueSearchText(issue).includes(needle))
+    .sort((a, b) => Number(b.id.toLowerCase() === needle) - Number(a.id.toLowerCase() === needle))
     .slice(0, GROUP_LIMIT)
     .map((issue) => issueItem(issue, "Issues"));
 }
@@ -227,9 +228,15 @@ export function paletteItems(
   const run = actions.filter((item) => item.title.toLowerCase().includes(needle));
   if (!needle) return [...pages, ...run, ...settings];
   const issues = issueItems(needle, data.issues);
-  const id = text.toUpperCase();
+  const id = text;
+  const pulls = pullItems(needle, data.queue);
   const typed: PaletteItem[] =
-    ISSUE_ID.test(text) && !issues.some((item) => item.issue === id)
+    isIssueKey(text) &&
+    !issues.length &&
+    !pages.length &&
+    !settings.length &&
+    !run.length &&
+    !pulls.length
       ? [
           {
             group: "Issues",
@@ -241,7 +248,7 @@ export function paletteItems(
           },
         ]
       : [];
-  const work = [...typed, ...issues, ...pullItems(needle, data.queue)];
+  const work = [...typed, ...issues, ...pulls];
   const named = [
     ...VIEW_ITEMS.map((item) => item.title),
     ...settingsPages().map((page) => page.name),

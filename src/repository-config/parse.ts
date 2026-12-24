@@ -2,7 +2,7 @@ import Ajv2020 from "ajv/dist/2020";
 import type { ErrorObject } from "ajv/dist/2020";
 import { parse } from "yaml";
 import { z } from "zod";
-import { repositoryAgentProfileSchema, withoutFast } from "../config";
+import { ignoredHelperProfile, repositoryAgentProfileSchema, withoutFast } from "../config";
 import { highRiskGlobError } from "../core";
 import { repositoryMergeSchema, repositorySplitsSchema, type SuggestedFindingsMode } from "./merge";
 import schema from "./schema/paws.schema.json" with { type: "json" };
@@ -143,7 +143,6 @@ const agentsSchema = z.object({
     .extend({ agent: z.enum(["claude", "codex"]) })
     .transform(withoutFast)
     .optional(),
-  helper: profile.optional(),
   routing: routingSchema.optional(),
   google_ai_plan: z.boolean().optional(),
 });
@@ -180,6 +179,8 @@ export function parseRepositoryConfig(
     if ((pinned?.[key] ?? 0) > (max?.[key] ?? Infinity))
       return invalidRepositoryConfig(`/vm/pinned/${key} must not exceed /vm/max/${key}`);
   }
+  if (value.agents && typeof value.agents === "object" && "helper" in value.agents)
+    ignoredHelperProfile();
   const agents = agentsSchema.optional().safeParse(value.agents);
   if (!agents.success) {
     const issue = agents.error.issues[0]!;

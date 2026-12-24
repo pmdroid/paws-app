@@ -790,9 +790,8 @@ export function* runnerHelperAvailabilitySteps(
   q: Q,
   runnerId: string,
   now: number,
-  foreground: boolean,
+  _foreground: boolean,
   conversation = false,
-  purpose?: string,
 ) {
   const { runnerHelper } = q.t;
   if (conversation) {
@@ -804,12 +803,9 @@ export function* runnerHelperAvailabilitySteps(
       held: false,
     };
   }
-  const rows = yield* q.all(
+  const held = !!(yield* q.one(
     q.orm
-      .select({
-        envelope: jsonText(runnerHelper.envelope),
-        result: jsonText(runnerHelper.result) as SQL<string | null>,
-      })
+      .select({ id: runnerHelper.id })
       .from(runnerHelper)
       .where(
         and(
@@ -818,29 +814,10 @@ export function* runnerHelperAvailabilitySteps(
           gt(runnerHelper.expiresAt, now),
           laneHelperSql(q, "runner_helper", now),
         ),
-      ),
-  );
-  const maintenance = rows.filter((row) => {
-    const envelope = JSON.parse(row.envelope) as { payload: string };
-    const command = JSON.parse(Buffer.from(envelope.payload, "base64url").toString("utf8")) as {
-      type: string;
-      purpose?: string;
-    };
-    return (
-      foreground &&
-      row.result === null &&
-      command.type === "helper" &&
-      command.purpose === "finding_groups"
-    );
-  }).length;
-  const { occupied, capacity } = yield* runnerOccupancySteps(q, runnerId, now);
-  const held = rows.length > maintenance || (yield* runnerSignInWaitingSteps(q, runnerId, now));
-  const slotless = purpose === "classify" || purpose === "select_repository";
-  return {
-    available: !held && (slotless || occupied < capacity),
-    preempts: maintenance > 0,
-    held,
-  };
+      )
+      .limit(1),
+  ));
+  return { available: !held, held, preempts: false };
 }
 
 export async function runnerHelperAvailability(
@@ -873,94 +850,6 @@ export function* runnerSignInWaitingSteps(q: Q, runnerId: string, now: number) {
       .limit(1),
   );
   return signIn !== undefined;
-}
-
-export function* openSessionHelperSteps(q: Q, sessionId: string, generation: number, now: number) {
-  const { runnerHelper } = q.t;
-  const row = yield* q.one(
-    q.orm
-      .select({ id: runnerHelper.id })
-      .from(runnerHelper)
-      .where(
-        and(
-          eq(runnerHelper.sessionId, sessionId),
-          eq(runnerHelper.sessionGeneration, generation),
-          inArray(runnerHelper.purpose, ["classify", "select_repository"]),
-          isNull(runnerHelper.endedAt),
-          gt(runnerHelper.expiresAt, now),
-        ),
-      )
-      .limit(1),
-  );
-  return row ?? null;
-}
-
-export function* runnerHelperAcknowledgedSteps(q: Q, id: string) {
-  const { runnerHelper } = q.t;
-  const row = yield* q.one(
-    q.orm
-      .select({ acknowledgedAt: runnerHelper.acknowledgedAt })
-      .from(runnerHelper)
-      .where(eq(runnerHelper.id, id)),
-  );
-  return row?.acknowledgedAt != null;
-}
-
-/* Why: Foreground session helpers fence unfinished maintenance work before taking its slot. The
- * runner renews helper authority before continuing, so the old turn is stopped before the next
- * helper starts.
- */
-export function* yieldFindingGroupHelpersSteps(q: Q, runnerId: string, now: number) {
-  const { runnerHelper, runnerExecutionUsage } = q.t;
-  const rows = yield* q.all(
-    q.orm
-      .select({ id: runnerHelper.id, envelope: jsonText(runnerHelper.envelope) })
-      .from(runnerHelper)
-      .where(
-        and(
-          eq(runnerHelper.runnerId, runnerId),
-          isNull(runnerHelper.endedAt),
-          gt(runnerHelper.expiresAt, now),
-        ),
-      ),
-  );
-  for (const row of rows) {
-    const envelope = JSON.parse(row.envelope) as { payload: string };
-    const command = JSON.parse(Buffer.from(envelope.payload, "base64url").toString("utf8")) as {
-      type: string;
-      purpose?: string;
-    };
-    if (command.type !== "helper" || command.purpose !== "finding_groups") continue;
-    yield* q.exec(
-      q.orm
-        .update(runnerHelper)
-        .set({ endedAt: now })
-        .where(
-          and(
-            eq(runnerHelper.id, row.id),
-            isNull(runnerHelper.endedAt),
-            isNull(runnerHelper.result),
-          ),
-        ),
-    );
-    yield* q.exec(
-      q.orm
-        .update(runnerExecutionUsage)
-        .set({ endedAt: now, outcome: "preempted" })
-        .where(
-          and(
-            eq(runnerExecutionUsage.commandId, row.id),
-            isNull(runnerExecutionUsage.endedAt),
-            exists(
-              q.orm
-                .select({ one: sql`1` })
-                .from(runnerHelper)
-                .where(and(eq(runnerHelper.id, row.id), isNotNull(runnerHelper.endedAt))),
-            ),
-          ),
-        ),
-    );
-  }
 }
 
 export function* runnerConversationLaneSteps(

@@ -4,7 +4,12 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { writeAgentCredentialSteps } from "../src/credentials";
-import { createAgentAccountSteps, writeAgentAuthSteps, type Q } from "../src/db";
+import {
+  recordLinearInstallation,
+  createAgentAccountSteps,
+  writeAgentAuthSteps,
+  type Q,
+} from "../src/db";
 import { openRunnerAccountHome, RunnerAccountHomeError } from "../src/runner-execution";
 import { createRunnerHelpers } from "../src/runner-helpers";
 import { createRunnerKey, initializeRunnerAuthority } from "../src/runner-identity";
@@ -57,11 +62,12 @@ const loginCheck = (id: string, account: RunnerAccount): RunnerCommand => ({
 const helper = (id: string, account: RunnerAccount): RunnerCommand => ({
   ...common(id),
   type: "helper",
-  sessionId: "probes-distill",
+  sessionId: "session",
   sessionGeneration: 0,
-  purpose: "probe_distill",
+  purpose: "conversation",
   profile: { agent: "codex", model: "fixture-model" },
-  prompt: "Distill these sources.",
+  prompt: "Continue.",
+  conversation: { itemId: "item", runId: "run", resumeSessionId: "resume" },
   account,
 });
 const payload = (envelope: SignedRunnerCommand) =>
@@ -99,6 +105,14 @@ describePglite((connect) => {
         }),
     );
     await seedRunner(db, "R");
+    await recordLinearInstallation(db, {
+      organizationId: "acme",
+      oauthClientId: "app",
+      appUserId: "user",
+      sessionId: "session",
+      teamId: "team",
+      observedAtMs: NOW,
+    });
     await seed(db, (q) =>
       q.orm.insert(q.t.runnerCertificate).values({
         fingerprint: issued.fingerprint,
@@ -156,10 +170,6 @@ describePglite((connect) => {
       privateKey: signing.privateKey,
       now: () => NOW,
       credentials,
-      *probes() {
-        yield* [];
-        return true;
-      },
     });
     const workHttp = createRunnerWorkHttp(work);
     const get = (path: string) => new Request(`https://runner${path}`, { method: "GET" });
@@ -228,10 +238,10 @@ describePglite((connect) => {
                 id,
                 runnerId: "R",
                 workspaceId: "acme",
-                sessionId: null,
+                sessionId: "session",
                 sessionGeneration: 0,
                 runnerFence: 0,
-                purpose: "probe_distill",
+                purpose: "conversation",
                 envelope: json(db, sign(helper(id, owner))),
                 expiresAt: NOW + 60_000,
               }),

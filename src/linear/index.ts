@@ -301,3 +301,9 @@ export type {
 } from "./plugin-path";
 export { LINEAR_PATH_SETTINGS_PATH, manageLinearPluginPath } from "./plugin-path-settings";
 export { gateLinearSource, isLinearSourceInstance } from "./plugin-gate";
+export {
+  linearTeamKey,
+  isHootIssueIdentifier,
+  isLinearTestIdentifier,
+  linearIssueLink,
+} from "./issue-links";

@@ -18,6 +18,7 @@ export {
   ISSUE_VMS_PATH,
   isIssueVmGrantPath,
   ISSUE_VM_MEMBERS_PATH,
+  ISSUE_VM_ORDER_PATH,
   ISSUE_VM_SPEND_PATH,
 } from "./http";
 export type { IssueVmGrantView, IssueVmHttpOptions, IssueVmMemberView } from "./http";

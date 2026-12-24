@@ -52,10 +52,8 @@ function agentSettingsView(settings: AgentSettings, env: EnvSource) {
     source: { variable: ENV_SETTINGS[role].agent },
     sources: environmentSources(env, role),
   });
-  /* Security: The reviewer fallback and helper come only from the environment; they are shown,
-   * never edited.
-   */
-  const environmentOnly = (role: "reviewerFallback" | "helper") => {
+
+  const environmentOnly = (role: "reviewerFallback") => {
     const profile = settings.defaults[role];
     return profile
       ? { [role]: { ...profile, source: { variable: ENV_SETTINGS[role].agent } } }
@@ -67,7 +65,6 @@ function agentSettingsView(settings: AgentSettings, env: EnvSource) {
       implementer: view("implementer"),
       reviewer: view("reviewer"),
       ...environmentOnly("reviewerFallback"),
-      ...environmentOnly("helper"),
     },
   };
 }
@@ -175,7 +172,6 @@ export async function handleAgentSettingsRequest(
     for (const [field, group] of [
       ["reviewerFallback", "reviewerFallback"],
       ["reviewer_fallback", "reviewerFallback"],
-      ["helper", "helper"],
     ] as const)
       if (field in defaults || field in agents)
         throw new Error(`Configure ${field} with ${Object.values(ENV_SETTINGS[group]).join(", ")}`);
@@ -292,14 +288,14 @@ export async function handleAgentSettingsRequest(
 }
 
 function profileSettings(settings: AgentSettings | undefined) {
-  return [settings?.defaults.reviewerFallback, settings?.defaults.helper, settings?.presets ?? {}];
+  return [settings?.defaults.reviewerFallback, settings?.presets ?? {}];
 }
 
 function sameDefaults(previous: AgentProfiles | undefined, next: AgentProfiles): boolean {
   if (!previous) return false;
   const key = (defaults: AgentProfiles) =>
     JSON.stringify(
-      [defaults.reviewerFallback, defaults.helper].map((profile) =>
+      [defaults.reviewerFallback].map((profile) =>
         profile ? [profile.agent, profile.model] : null,
       ),
     );

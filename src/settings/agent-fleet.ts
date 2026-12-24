@@ -62,7 +62,6 @@ export function checkAgentDefaults(
     ...(defaults.reviewerFallback
       ? [["reviewer fallback", defaults.reviewerFallback] as [string, AgentProfile]]
       : []),
-    ...(defaults.helper ? [["helper", defaults.helper] as [string, AgentProfile]] : []),
   ];
   const stale = new Set<string>();
   if (fleet.runners.length)

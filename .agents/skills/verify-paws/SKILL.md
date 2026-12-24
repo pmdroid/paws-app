@@ -17,6 +17,10 @@ Run launchers with `bun --no-env-file` so a repository `.env` is not loaded. `sc
 
 Use fake Linear and GitHub providers and the scripted ACP agent. Never drive the installed Paws service, personal workspace, real agent login or real provider account. The control-plane fixtures use PGlite/Postgres; runner-owned journal and daemon stores may use SQLite. Preserve evidence outside temporary homes and directories the launcher removes.
 
+## Issue providers
+
+Run `bun run verify:issue-contract --list` for the adapters, `bun run verify:issue-contract jira` for one, or omit the name for all. The tests use synthetic deliveries and credentials. For the host checks, run `bun --no-env-file test test/issue-intake.test.ts test/issue-sources.test.ts test/source-wiring.test.ts`. Use `bun run verify:proof fake-issue-provider` to trace an issue through a question answered in Paws and a simulated pull request.
+
 ## Behavioral proofs
 
 Start with the proof scenarios covering the changed behavior:

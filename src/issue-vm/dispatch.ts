@@ -1,3 +1,4 @@
+import { providerOrderSteps } from "./provider-order";
 import { RUNNER_ONLINE_MS } from "../runner-placement";
 import {
   afterCommit,
@@ -228,11 +229,15 @@ function* chosenProviderSteps(
         ? "Waiting for a VM host to come online"
         : "Waiting for a free slot on a VM host";
   }
-  if (exeDev && (repository === undefined || exeDevFits))
-    return { provider: "exe-dev", hostRunnerId: null };
-  if (boat && (repository === undefined || boatFits))
-    return { provider: "boat", hostRunnerId: null };
-  if (hetznerFits) return { provider: "hetzner", hostRunnerId: null };
+  const fits = {
+    "exe-dev": exeDev && (repository === undefined || exeDevFits),
+    boat: boat && (repository === undefined || boatFits),
+    hetzner: hetznerFits,
+  };
+  const order =
+    cloudProviders.length > 1 ? yield* providerOrderSteps(q, workspaceId) : cloudProviders;
+  for (const provider of order)
+    if (provider !== "host" && fits[provider]) return { provider, hostRunnerId: null };
   return hostWait === null
     ? null
     : { wait: hostWait, ...(fittingHosts.length > 0 ? { provider: "host" as const } : {}) };

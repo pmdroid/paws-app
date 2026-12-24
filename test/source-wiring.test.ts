@@ -1,11 +1,23 @@
+import { ciBranchForIssue, publishedPullRequestBody } from "../src/github";
+import { dashboardIssuePath } from "../src/dashboard-links";
+
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ConnectionChangedEvent, LinearCommand, WorkBrief } from "../src/core";
+import { createLiveStatusProvider, parseIssueDetailResponse } from "../src/dashboard";
+import {
+  closesIssue,
+  type ConnectionChangedEvent,
+  type LinearCommand,
+  type WorkBrief,
+} from "../src/core";
 import {
   applyWorkItemEvent,
+  resolveDashboardAliasSteps,
+  getWorkItem,
+  workStartForItemSteps,
   enqueueOutboxOnce,
   ISSUE_SOURCE_TARGET,
   OutboxDispatcher,
@@ -14,7 +26,7 @@ import {
   type Db,
 } from "../src/db";
 import { ISSUE_SOURCES_PATH } from "../src/issue-sources";
-import { activityDetail, closeClosedIssueTasks } from "../src/loop";
+import { worktreeBranch, activityDetail, closeClosedIssueTasks } from "../src/loop";
 import { createFakeIssueSource, type IssueSource } from "../src/plugins";
 import { itemReadiness } from "../src/intake";
 import { saveAndStartWork } from "../src/work-start";
@@ -177,6 +189,45 @@ test("a connected source starts one work item through its catch-up poll", async 
   await issueIntake.pollOnce(NAME);
   await issueIntake.drain();
   expect((await items()).map((item) => item.key)).toEqual(["FAKE-1"]);
+});
+
+test.each(["web-412", "42.Tools_v2"])(
+  "a source owns the branch key, address and closing line for %s",
+  async (key) => {
+    const { issueIntake, remote } = await connected();
+    const externalId = "acme/web#412";
+    remote.addIssue({ externalId, key, title: "Opaque key" });
+    remote.record({ externalId, event: "start_requested", actorId: "actor-admin" });
+    await issueIntake.pollOnce(NAME);
+    await issueIntake.drain();
+    const start = await store.db.run((q) => workStartForItemSteps(q, "workspace", key));
+    expect(start).not.toBeNull();
+    const item = (await getWorkItem(store.db, start!.itemId))!;
+    expect(await store.db.run((q) => resolveDashboardAliasSteps(q, "verdicts", key))).toBe(key);
+    expect(item.issue?.externalId).toBe(externalId);
+    expect(item.branchName).toBe("paws/" + key);
+    expect(worktreeBranch(item)).toBe(item.branchName);
+    expect(ciBranchForIssue(item.key)).toBe("paws-ci/" + key);
+    expect(parseIssueDetailResponse(await createLiveStatusProvider(store.db).issue(key)).ok).toBe(
+      true,
+    );
+    expect(dashboardIssuePath(item.key)).toBe("/dashboard/issues/" + key);
+    expect(
+      publishedPullRequestBody({ issue: item.key, closes: closesIssue(item), evidence: "Checked" }),
+    ).toBe("Closes " + key + "\n\nChecked\n");
+  },
+);
+
+test("an unsafe source key cannot start work", async () => {
+  const { issueIntake, remote } = await connected();
+  const externalId = "acme/web#413";
+  remote.addIssue({ externalId, key: "../outside", title: "Unsafe key" });
+  remote.record({ externalId, event: "start_requested", actorId: "actor-admin" });
+  await issueIntake.pollOnce(NAME);
+  await issueIntake.drain();
+  expect(
+    await store.db.run((q) => q.all(q.orm.select({ id: q.t.workItem.id }).from(q.t.workItem))),
+  ).toEqual([]);
 });
 
 async function blocked() {

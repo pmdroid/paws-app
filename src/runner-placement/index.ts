@@ -94,14 +94,13 @@ export type PlacementRefusal = {
 };
 export type PlacementCandidate = { id: string; workspaceId: string; account?: PlacementAccount };
 export type PlacementRequest = {
-  helperPurpose?: string;
   itemId?: string;
   repository?: { owner: string; repo: string };
   sessionId?: string;
   profile?: PlacementProfile;
   role: "implementer" | "reviewer";
-  purpose: PlacementPurpose;
-  /* Invariant: Failed hosts go last on retries. Excluded account bindings are never retried. */
+  purpose: "prepare" | "work";
+
   excludeRunnerIds?: readonly string[];
   previousRunnerId?: string;
   skipSessionWait?: boolean;
@@ -129,7 +128,7 @@ type PlacementStart = {
   profile?: PlacementProfile;
   account?: PlacementAccount;
   role: "implementer" | "reviewer";
-  purpose: PlacementPurpose;
+  purpose: PlacementRequest["purpose"];
   startedAt: number;
 };
 type PlacementFinish = {

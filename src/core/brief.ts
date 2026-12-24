@@ -10,5 +10,7 @@ export type IssueBrief = {
 export type WorkBrief = {
   issue: IssueBrief;
   epic: IssueBrief | null;
+
+  closingLine?: string;
   issueVmIntake?: true;
 };

@@ -17,6 +17,7 @@ import {
   recordItemCandidate,
   JobLoop,
   OutboxDispatcher,
+  ISSUE_SOURCE_TARGET,
   listWorkItemEventRows,
   listWorkItemsByStates,
   openPawsStore,
@@ -530,6 +531,7 @@ export type ProofContext = {
   checkPolicyBlocks(): Promise<void>;
   sweepHandMerges(): Promise<string[]>;
   dispatch(): Promise<void>;
+  deliverIssueUpdates(handler: Parameters<OutboxDispatcher["setTargetHandler"]>[1]): void;
   deliverGitHub(event: string, body: unknown): Promise<boolean>;
   linkReviewers(logins: readonly string[]): Promise<void>;
   storedReviewFindings(): Promise<number>;
@@ -942,6 +944,7 @@ export async function runProof(name: string, proof: Proof, dir: string) {
     checkPolicyBlocks: () => orchestrator.checkPolicyBlocks(),
     sweepHandMerges: () => orchestrator.sweepHandMerges(),
     dispatch: () => orchestrator.reconcileExecution(),
+    deliverIssueUpdates: (handler) => outbox.setTargetHandler(ISSUE_SOURCE_TARGET, handler),
     deliverGitHub: deliver,
     linkReviewers: async (logins) => linkReviewers(db, (await items())[0]!.id, logins),
     storedReviewFindings: () => count((q) => q.t.reviewFinding),

@@ -18,6 +18,7 @@ import {
 } from "../src/db";
 import { createRunnerWork } from "../src/runner-work";
 import { createRunnerHealth } from "../src/runner-health";
+import { legacyHelper } from "./legacy-runner-helper";
 import { createRunnerHelpers } from "../src/runner-helpers";
 import { workspaceId, type WorkspacePrincipal } from "../src/workspace";
 import { RunnerHealthResultSchema, type RunnerCommand } from "../src/runner-protocol";
@@ -193,21 +194,14 @@ async function fixture() {
       teamId: "team",
       observedAtMs: at,
     });
+    if (purpose !== "conversation") return legacyHelper(db, runnerId, sessionId, at);
     const { command } = await helpers.dispatch({
       runnerId,
       sessionId,
       purpose,
       profile: { agent: "claude", model: null },
       prompt: "Which repository does this belong to?",
-      ...(purpose === "conversation"
-        ? {
-            conversation: {
-              itemId: "item",
-              runId: "run",
-              resumeSessionId: `claude-${sessionId}`,
-            },
-          }
-        : {}),
+      conversation: { itemId: "item", runId: "run", resumeSessionId: `claude-${sessionId}` },
     });
     return command;
   };
@@ -318,7 +312,7 @@ test("three signed-in agents get at most one passing check each in 30 minutes", 
   ]);
 });
 
-test("a pending helper goes out before a queued login check, which waits until the helper finishes", async () => {
+test("a pending legacy helper is not redelivered and its result has no effect", async () => {
   const f = await fixture();
   const runnerId = await f.runner();
   await f.health.refresh();
@@ -328,7 +322,19 @@ test("a pending helper goes out before a queued login check, which waits until t
   await f.answer(first!);
 
   const helper = await f.helper(runnerId);
-  expect(await f.helpers.commands(runnerId)).toHaveLength(1);
+  expect(await f.helpers.commands(runnerId)).toHaveLength(0);
+  await f.helpers.submit(runnerId, {
+    commandId: helper.id,
+    executionId: "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+    role: "implementer",
+    stopReason: "end_turn",
+    text: "obsolete",
+    cancelled: false,
+    timedOut: false,
+    agentExited: true,
+    authRequired: false,
+  });
+  expect(await f.helpers.result(helper.id)).toBeNull();
   expect(await f.delivered(runnerId)).toEqual([]);
 
   await f.helpers.acknowledge(runnerId, helper.id);

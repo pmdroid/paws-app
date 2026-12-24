@@ -1,9 +1,14 @@
+import { rmSync } from "node:fs";
+import { boatTokenPath, exeDevTokenPath } from "../src/config";
+import { writeSecretFile } from "../src/credentials";
+import { tempHome } from "./helpers";
 import { fakeBoatAdapter } from "./fake-boat-plugin";
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { alertKind, readAlerts } from "../src/alerts";
 import {
   getWorkItemSteps,
+  holdIssueVmProviderSteps,
   hasLiveIssueVm,
   issueVmsInUseSteps,
   latestItemIssueVmSteps,
@@ -19,6 +24,8 @@ import {
 } from "../src/db";
 import {
   createFakeIssueVmDriver,
+  handleIssueVmGrantRequest,
+  enabledIssueVmProviders,
   createIssueVmDrivers,
   createIssueVmLifecycle,
   createIssueVmSweep,
@@ -922,4 +929,110 @@ test("an intake item's live VM keeps its spec", async () => {
   expect((await vms(db)).map((vm) => vm.spec)).toEqual([
     { vcpus: 4, memoryGb: 8, diskGb: null, packages: ["jq"] },
   ]);
+});
+
+const boatFirst = ["boat", "exe-dev", "hetzner"];
+const defaultOrder = ["exe-dev", "boat", "hetzner"];
+function orderRequest(
+  db: Db,
+  order?: unknown,
+  role: "admin" | "member" = "admin",
+  workspaceId = "ws",
+  csrf = "csrf",
+) {
+  return handleIssueVmGrantRequest(
+    new Request("http://127.0.0.1:8787/api/settings/issue-vm/provider-order", {
+      method: order === undefined ? "GET" : "PUT",
+      headers: { "content-type": "application/json", "x-paws-csrf": csrf },
+      ...(order === undefined ? {} : { body: JSON.stringify(order) }),
+    }),
+    {
+      db,
+      csrfToken: "csrf",
+      principal: { workspaceId, userId: "owner", role, authenticatedAt: 0, teamIds: [] },
+    },
+  );
+}
+
+test("only workspace admins can change the order and each accepted change is audited", async () => {
+  const db = await world();
+  expect(await (await orderRequest(db))!.json()).toEqual(defaultOrder);
+  expect((await orderRequest(db, boatFirst, "member"))!.status).toBe(403);
+  expect((await orderRequest(db, boatFirst, "admin", "ws", "wrong"))!.status).toBe(403);
+  for (const invalid of [
+    [],
+    ["boat", "boat", "hetzner"],
+    ["host", "boat", "exe-dev"],
+    ["exe-dev", "boat", "unknown"],
+  ])
+    expect((await orderRequest(db, invalid))!.status).toBe(400);
+  expect((await orderRequest(db, boatFirst))!.status).toBe(200);
+  expect(await (await orderRequest(db, undefined, "member"))!.json()).toEqual(boatFirst);
+  expect(await (await orderRequest(db, undefined, "member", "other"))!.json()).toEqual(
+    defaultOrder,
+  );
+  const audits = await db.run((q) => q.all(q.orm.select().from(q.t.workspaceAccessAudit)));
+  expect(audits).toEqual([
+    expect.objectContaining({
+      workspaceId: "ws",
+      userId: "owner",
+      action: "settings.issue_vm_provider_order",
+      subject: "Set cloud issue VM order to boat, exe-dev, hetzner",
+    }),
+  ]);
+});
+
+test.each([
+  ["default", "exe-dev"],
+  ["ordered", "boat"],
+  ["held", "exe-dev"],
+  ["off", "exe-dev"],
+  ["missing key", "exe-dev"],
+  ["free host", "host"],
+] as const)("new VM follows cloud placement order (%s)", async (scenario, expected) => {
+  const db = await world();
+  const home = tempHome();
+  closers.push(async () => rmSync(home, { recursive: true, force: true }));
+  writeSecretFile(exeDevTokenPath(home), "fake-key");
+  if (scenario !== "missing key") writeSecretFile(boatTokenPath(home), "fake-key");
+  if (scenario !== "default") expect((await orderRequest(db, boatFirst))!.status).toBe(200);
+  if (scenario === "held")
+    await db.run((q) =>
+      holdIssueVmProviderSteps(q, {
+        workspaceId: "ws",
+        provider: "boat",
+        status: 402,
+        since: 0,
+        until: Date.now() + 60_000,
+        message: "payment required",
+      }),
+    );
+  if (scenario === "free host") await vmHost(db);
+  const enabled = enabledIssueVmProviders(
+    {
+      boat: createFakeIssueVmDriver(),
+      "exe-dev": createFakeIssueVmDriver(),
+      host: createFakeIssueVmDriver(),
+    },
+    home,
+    { offProviders: scenario === "off" ? ["boat"] : [] },
+  );
+  const place = () =>
+    db.transaction((q) =>
+      issueVmPlacementSteps(q, {
+        workspaceId: "ws",
+        memberUserId: "owner",
+        itemId: "PAS-1",
+        providers: enabled,
+        now: Date.now(),
+      }),
+    );
+  await place();
+  const [vm] = await vms(db);
+  expect(vm?.provider).toBe(expected);
+  if (scenario === "ordered") {
+    await orderRequest(db, defaultOrder);
+    await place();
+    expect(await vms(db)).toEqual([expect.objectContaining({ id: vm!.id, provider: "boat" })]);
+  }
 });

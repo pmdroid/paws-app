@@ -192,6 +192,21 @@ test("a .ts.net PAWS_RUNNER_URL needs an auth key and becomes the runner API URL
   expect(commands.some((command) => command.includes(PINNED_TAILSCALE.amd64.sha256))).toBe(true);
 });
 
+test.each([undefined, "bsh_member"])(
+  "Boat member adapter uses the requested image and stable create key (%s)",
+  async (from) => {
+    const boat = createFakeBoat();
+    const plugin = createBoatVmPlugin(
+      { ...boat, listVms: async () => [], verifyInboundPolicy: async () => {} },
+      () => false,
+    );
+    const args = { key: "request-1", ...(from ? { from } : {}) };
+    const vm = await plugin.adapter.createRunnerVm(VM, undefined, args);
+    expect(await plugin.adapter.createRunnerVm(VM, undefined, args)).toEqual(vm);
+    expect(boat.sandboxes.get(VM)).toMatchObject({ from: from ?? null, size: null, id: vm.id });
+  },
+);
+
 test("Boat's install guard is used again after member provisioning is reconstructed", async () => {
   const boat = createFakeBoat();
   const bootstrap = createFakeBootstrap();
@@ -209,11 +224,11 @@ test("Boat's install guard is used again after member provisioning is reconstruc
     },
     () => false,
   );
-  const { value } = source({
+  const { value, minted } = source({
     providers: [boat],
     bootstrap,
-    guardInstall: (id, name, action) =>
-      id === "boat" ? plugin.adapter.bootstrap.withInstallFirewall(name, action) : action(),
+    guardBootstrap: (id, name, action) =>
+      id === "boat" ? plugin.adapter.bootstrap.withBootstrapFirewall(name, action) : action(),
   });
   const first = await createMemberVmProvisioning(value)("boat");
   expect(await first.bootstrap.startInstall(VM, "synthetic-token")).toBe("started");
@@ -224,6 +239,19 @@ test("Boat's install guard is used again after member provisioning is reconstruc
   );
   expect(bootstrap.calls.map(({ step }) => step)).toEqual(["startInstall"]);
   expect(visits).toEqual([VM, VM]);
+  await expect(
+    Promise.resolve(afterRestart.mintEnrollment({ workspaceId: "w", userId: "u" }, { name: VM })),
+  ).rejects.toThrow("Inbound policy no longer enforced.");
+  expect(minted).toEqual([]);
+  for (const operation of [
+    () => afterRestart.bootstrap.stageToken(VM, "test"),
+    () => afterRestart.bootstrap.joinTailnet(VM),
+    () => afterRestart.bootstrap.enroll(VM),
+    () => afterRestart.bootstrap.startRunner(VM),
+  ]) {
+    await expect(operation()).rejects.toThrow("Inbound policy no longer enforced.");
+  }
+  expect(bootstrap.calls.map(({ step }) => step)).toEqual(["startInstall"]);
   inboundProtected = true;
   expect(await afterRestart.bootstrap.installStatus(VM)).toBe("running");
   expect(bootstrap.calls.map(({ step }) => step)).toEqual(["startInstall", "installStatus"]);

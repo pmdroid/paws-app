@@ -101,12 +101,12 @@ test("a page name matches its item and a typed issue id comes first", async () =
   expect(paletteItems("merge queue").map((item) => [item.group, item.title, item.path])).toEqual([
     ["Pages", "Merge queue", "/merge-queue"],
   ]);
-  const [first] = paletteItems("pas-7");
+  const [first] = paletteItems("web-412");
   expect(first).toMatchObject({
     group: "Issues",
     title: "Open issue",
-    path: "/issues/PAS-7",
-    issue: "PAS-7",
+    path: "/issues/web-412",
+    issue: "web-412",
   });
   expect(paletteItems("").some((item) => item.issue)).toBe(false);
 });

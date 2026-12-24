@@ -787,7 +787,7 @@ describe("live status provider", () => {
     if (!parsed.ok) return;
     expect(statusIntegrity(await listRecords(provider))).toEqual([]);
     expect(parsed.response.source).toBe("live");
-    expect(parsed.response.project.team).toBe("ENG");
+    expect(parsed.response.project.team).toBe("Paws");
     expect(parsed.response.issues.map((item) => [item.id, item.state])).toEqual([
       ["ENG-3", "merge_queue"],
       ["ENG-2", "awaiting_input"],

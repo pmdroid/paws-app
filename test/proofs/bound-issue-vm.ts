@@ -47,8 +47,7 @@ import {
 import { createLiveStatusProvider, parseIssueDetailResponse } from "../../src/dashboard";
 import { createInboxStore, createLinearIntake } from "../../src/linear";
 import { attachOrchestrator, reportIssueVmPhaseSteps } from "../../src/loop";
-import { createRemoteAgentRunner, createRemoteSessionAgentRunner } from "../../src/runner-backend";
-import { createRunnerHelpers } from "../../src/runner-helpers";
+import { createRemoteAgentRunner } from "../../src/runner-backend";
 import { createRunnerHealth } from "../../src/runner-health";
 import { createRunnerModels } from "../../src/runner-models";
 import { RunnerCommandSchema } from "../../src/runner-protocol";
@@ -69,7 +68,6 @@ import { advanceRunnerFixtureInstance, runnerFixtureInstance } from "../runner-i
 import { seedCommand, seedRun, seedWork } from "../runner-rows";
 import { NOW, workspaceWithRunners } from "../runner-slot-fixture";
 import { workspaceId } from "../../src/workspace";
-import { waitFor } from "../wait-for";
 import { ACME, type Proof } from "./harness";
 
 export default {
@@ -132,18 +130,7 @@ export default {
         throw new Error("No candidate expected");
       },
     });
-    const helpers = createRunnerHelpers({
-      store,
-      now,
-      keyId: "fixture",
-      privateKey: generateKeyPairSync("ed25519").privateKey,
-    });
-    const sessions = createRemoteSessionAgentRunner({
-      store,
-      now,
-      placement: { ...placement, setupNeed: undefined },
-      helpers,
-    });
+    const classified = new Set<string>();
     const jobs = new JobLoop(store, clock);
     const otherJobs = new JobLoop(store, clock);
     const outbox = new OutboxDispatcher(store, clock);
@@ -192,6 +179,11 @@ export default {
         journal: (line) => journal.push(line),
         linearTaskModes: true,
         intakePlacement: placement,
+        intakeHelper: async ({ sessionId, purpose }) => {
+          if (purpose !== "classify") return null;
+          if (sessionId) classified.add(sessionId);
+          return { mode: sessionId === "own-intake" ? "plan" : "code" };
+        },
         readRepositoryConfig: async () => ({ vm: { packages: [] } }),
         repositories: [{ owner: "acme", repo: "widgets", remoteUrl: layout.bare }],
         remoteExecution: {
@@ -199,7 +191,6 @@ export default {
             return dispatchOnAssignment;
           },
           agentForItem: remote.forItem,
-          agentForSession: sessions.forSession,
         },
         ownerHasRunner: (q, itemId, agent, at) =>
           itemOwnerHasEligibleRunnerSteps(q, { itemId, agent, now: at }),
@@ -476,11 +467,10 @@ export default {
       const boundId = boundItem.id;
       const [bound] = await vms(boundId);
       proof.expect(
-        "Intake creates the parent item and queues its VM before dispatching a helper",
+        "Intake creates the parent item and queues its VM without running a helper on the VM",
         boundItem.linearIssueId === epic.linearIssueId &&
           boundItem.state === "queued" &&
           bound?.memberUserId === member &&
-          (await store.run((q) => helpers.openSteps(q, "session-bound"))) === null &&
           (await listItemHolds(store)).some(
             ({ itemId, blockers }) =>
               itemId === boundId && blockers.includes("Waiting for its issue VM to be created"),
@@ -908,33 +898,14 @@ export default {
         answeredBy: "member",
         answeredByName: "Member",
       });
-      const resumed = jobs.tick([JOB_KIND.resume]);
-      const helper = await waitFor(() => store.run((q) => helpers.openSteps(q, "session-bound")), {
-        observe: () => journal.filter((line) => line.includes(`item=${boundId} `)),
-      });
-      if (helper)
-        await helpers.submit(helper.runnerId, {
-          executionId: "01J00000000000000000000000",
-          commandId: helper.id,
-          account: helper.account,
-          role: "implementer",
-          stopReason: "end_turn",
-          cancelled: false,
-          timedOut: false,
-          authRequired: false,
-          agentExited: true,
-          text: '{"mode":"code"}',
-        });
-      await resumed;
+      await jobs.tick([JOB_KIND.resume]);
       proof.expect(
-        "Signing in and choosing Retry places on the same VM with the member’s Claude account",
+        "Signing in and choosing Retry places on the same VM",
         answer === "answered" &&
-          helper?.account?.accountId === memberAccounts[0] &&
           (await vms(boundId)).length === 1 &&
-          helper?.runnerId === vmRunner &&
           Bun.deepEquals(runnerProbes, [vmRunner]) &&
           (await getWorkItemRepository(store, boundId))?.repo === "widgets",
-        { answer, classifierRunner: helper?.runnerId, account: helper?.account, runnerProbes },
+        { answer, runnerProbes },
       );
       await seed(store, (q) =>
         q.orm.update(q.t.runner).set({ isolation: "issue_vm" }).where(eq(q.t.runner.id, vmRunner)),
@@ -959,28 +930,8 @@ export default {
           { linearIssueId: "own-child", identifier: "ACME-32", title: "Child", description: null },
         ],
       });
-      const receiving = delegate("own-intake", "owner", "own-intake");
-      const early = await waitFor(() => store.run((q) => helpers.openSteps(q, "own-intake")));
-      if (!early) throw new Error("No classification command");
-      proof.expect(
-        "A paired owner still classifies before intake creates an item",
-        early.runnerId === own &&
-          early.purpose === "classify" &&
-          !(await listWorkItems(store)).some(({ sessionKey }) => sessionKey === "own-intake"),
-      );
-      await helpers.submit(own, {
-        executionId: "01J00000000000000000000001",
-        commandId: early.id,
-        account: early.account,
-        role: "implementer",
-        stopReason: "end_turn",
-        cancelled: false,
-        timedOut: false,
-        authRequired: false,
-        agentExited: true,
-        text: '{"mode":"plan"}',
-      });
-      await receiving;
+      await delegate("own-intake", "owner", "own-intake");
+      proof.expect("Intake classifies with the workspace helper", classified.has("own-intake"));
 
       await seedSettings(store, "[issue_vm]\nper_member = 10\n");
       proof.linear.epics.set("late-runner", {
@@ -1040,30 +991,12 @@ export default {
       await reportFixtureBindings(store, workspace.id, memberRunner, now());
       runnerProbes.length = 0;
       await orchestrator.reconcileExecution();
-      const lateTurn = jobs.tick([JOB_KIND.start]);
-      const lateHelper = await waitFor(
-        () => store.run((q) => helpers.openSteps(q, "late-runner")),
-        { observe: () => journal.filter((line) => line.includes(`item=${lateItem.id} `)) },
-      );
-      if (lateHelper)
-        await helpers.submit(lateHelper.runnerId, {
-          executionId: "01J00000000000000000000002",
-          commandId: lateHelper.id,
-          account: lateHelper.account,
-          role: "implementer",
-          stopReason: "end_turn",
-          cancelled: false,
-          timedOut: false,
-          authRequired: false,
-          agentExited: true,
-          text: '{"mode":"code"}',
-        });
-      await lateTurn;
+      await jobs.tick([JOB_KIND.start]);
       const [released] = await vms(lateItem.id);
       proof.expect(
-        "Once the member's runner is eligible, classification and the first turn go to it",
-        lateHelper?.runnerId === memberRunner && Bun.deepEquals(runnerProbes, [memberRunner]),
-        { helper: lateHelper?.runnerId, memberRunner, runnerProbes },
+        "Once the member's runner is eligible, the first turn goes to it",
+        Bun.deepEquals(runnerProbes, [memberRunner]),
+        { memberRunner, runnerProbes },
       );
       proof.expect(
         "The unused VM is told to sleep and no longer belongs to the item",

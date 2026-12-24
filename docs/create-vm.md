@@ -45,7 +45,11 @@ A member may have several existing VMs. Use the VM name to identify the one to d
 
 ## Issue VMs
 
-Each item can run in its own issue VM. Paws tries a VM host with a free slot, then exe.dev and boat in that order. A cloud provider needs a saved key and must be enabled. Paws picks the smallest catalog size that fits the repository's `vm.resources` in `.agents/paws.yaml`. For exe.dev issue VMs, exe.dev uses the team's default pool when one is configured. Workspace › Issue VMs controls the monthly spend limit.
+Each item can run in its own issue VM. Paws tries a VM host with a free slot first. By default, it then tries exe.dev, Boat and operator-managed Hetzner Cloud in order. It skips disabled providers, providers without credentials and providers on hold.
+
+Under **Workspace › Issue VMs › Cloud providers**, admins can use **Move up** and **Move down** to change the placement order. Changes apply immediately to new issue VMs and appear in the audit history. Members can view the order. Existing VMs keep their provider, and the order for creating member VMs stays the same.
+
+Paws picks the smallest catalog size that fits the repository's `vm.resources` in `.agents/paws.yaml`. For exe.dev issue VMs, exe.dev uses the team's default pool when one is configured. Workspace › Issue VMs controls the monthly spend limit.
 
 A snapshot on the Boat plugin card under Workspace › Runner VMs is optional. Set it per workspace to start each new Boat issue VM from that snapshot. Without one, Paws uses boat's default image. Each VM then installs the runner first, which takes a few minutes; a snapshot with the runner already installed saves that wait. With no provider usable, items run on the workspace's runners. A workspace that has VM hosts but none online or free uses an eligible cloud provider. Otherwise its items wait for a host.
 

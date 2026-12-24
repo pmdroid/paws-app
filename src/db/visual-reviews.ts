@@ -91,7 +91,7 @@ function* carriedFilesSteps(q: Q, value: string | null) {
 }
 
 type LinearOrigin = {
-  issue: { provider: string } | null;
+  issue: { provider: string; url?: string } | null;
   linearIssueId: string | null;
   linearIdentifier: string | null;
 };
@@ -114,7 +114,7 @@ export async function linearConversationUrlAsync(
     sessionId === null
       ? null
       : await store.run((q) => getLinearConversationSourceSteps(q, sessionId));
-  return linearConversationUrl(source, item.key);
+  return linearConversationUrl(source ?? item.issue?.url ?? null, item.key);
 }
 
 export function linearConversationUrl(source: string | null, identifier: string): string {
