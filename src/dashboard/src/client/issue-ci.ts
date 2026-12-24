@@ -83,7 +83,6 @@ export function ciRunsSection(runs: CiRuns): string {
   </section>`;
 }
 
-/** GitHub CI runs as rail rows under the issue page's checks: state, head and a link. */
 export function ciRunsRail(runs: CiRuns): string {
   if (!runs?.length) return "";
   return `<section class="issue-checks-group" aria-labelledby="issue-ci-heading"><h2 id="issue-ci-heading">CI</h2><div role="list" class="issue-folds">${runs

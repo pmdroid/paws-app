@@ -41,11 +41,6 @@ export function policyFixtureRepo(root: string) {
   return repo;
 }
 
-/**
- * A runner-backed item's head on the control plane: the bare mirror under `pawsRoot` for the
- * repository, holding `source`'s history, with the item's candidate ref at `source`'s HEAD.
- * `head()` reads the ref, and `adopt()` points it at `source`'s HEAD again.
- */
 export function seedCandidate(
   pawsRoot: string,
   itemId: string,
@@ -70,16 +65,10 @@ export function seedCandidate(
   return { mirror, ref, adopt, head: () => git(["--git-dir", mirror, "rev-parse", ref]) };
 }
 
-/** Where {@link cloneRunner} checks an item out, as a runner's own checkout. */
 export function runnerCheckout(pawsRoot: string, itemId: string): string {
   return join(pawsRoot, "runner-checkouts", itemId);
 }
 
-/**
- * Stands in for a remote runner: runs `agent` in its own clone of the item's candidate ref, then
- * imports the clone's HEAD back into the bare mirror, as the candidate import does. The control
- * plane keeps no worktree for a runner-backed item, so a fake runner cannot use one either.
- */
 export function cloneRunner(
   repository: { owner: string; repo: string },
   agent: (options: RunAgentOptions) => Promise<RunAgentResult>,
@@ -92,7 +81,6 @@ export function cloneRunner(
   return async (options: RunAgentOptions): Promise<RunAgentResult> => {
     const mirror = mirrorPath(options.pawsRoot, repository.owner, repository.repo);
     const ref = candidateRef(options.itemId);
-    // Work with no candidate ref, such as an answer task, keeps the workspace it was given.
     const held = Bun.spawnSync([
       "/usr/bin/git",
       "--git-dir",

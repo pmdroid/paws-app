@@ -13,7 +13,7 @@ const levels = {
 type Level = keyof typeof levels;
 type Settings = { detail: Level | null; workspaceDefault: Level; mirrorQuestions?: boolean };
 
-/** Waits that need a person are announced at every level, because the work waits for an answer. */
+/* Why: Waits that need a person are announced at every level, because the work waits for an answer. */
 const WAITING_NOTE =
   "At every level, a question waiting on you is listed under Needs your input on the Questions page, and workspace webhooks announce it.";
 const workspaceLabel = (level: Level) => `Use workspace default (${levels[level][0]})`;
@@ -84,7 +84,6 @@ export function initializeLinearSettings(root: HTMLElement, csrfToken: string, a
   let visible = false;
   let bar: SaveBarState | null = null;
 
-  /** The bar only shows once something changed. The form stays in the page after a visit ends. */
   function showBar(next: SaveBarState | null) {
     bar = next;
     if (visible) paintSaveBar(PREFIX, bar);

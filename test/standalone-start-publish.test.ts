@@ -9,7 +9,6 @@ import { tempStore } from "./pglite";
 const WORKSPACE = "01JZSTANDALONE00000000000W";
 const ADMIN = "01JZSTANDALONE00000000000U";
 
-/** A workspace that a GitHub sign-in claims: no Linear organization, one admin, one repository. */
 async function standaloneWorkspace(db: Db) {
   await db.transaction(function* (q) {
     yield* q.exec(

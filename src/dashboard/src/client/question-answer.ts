@@ -27,7 +27,6 @@ interface QuestionTargetInput {
   revision?: string | number;
 }
 
-/** Which item, session, question and revision a painted answer belongs to. */
 const targets = new Map<string, QuestionTarget>();
 
 onClearTextDrafts(() => {
@@ -80,14 +79,12 @@ export function setQuestionAnswerDraft(questionId: string, answer: string | null
   } else writeTextDraft(legacy, answer);
 }
 
-/** Drops the client's in-memory targets while keeping sessionStorage intact. */
 export function resetQuestionAnswerStateForTest(): void {
   targets.clear();
 }
 
 const choices = new Map<string, string>();
 
-/** The choice a person picked for a question on the issue page, kept across repaints. */
 export function questionChoice(questionId: string): string {
   return choices.get(questionId) ?? "";
 }
@@ -111,10 +108,9 @@ export function setQuestionAnswerStatus(questionId: string, message: string, loc
   else locked.delete(questionId);
 }
 
-/** Replies this tab sent, by question, until the person dismisses them. */
+/* Invariant: Replies this tab sent, by question, until the person dismisses them. */
 const sent = new Map<string, string>();
 
-/** Notes the item, title and draft scope of a question a page shows with an answer form. */
 export function rememberQuestionTarget(question: QuestionTargetInput): void {
   const previous = targets.get(question.id);
   const sessionId =
@@ -144,7 +140,6 @@ export function rememberQuestionTarget(question: QuestionTargetInput): void {
   clearTextDrafts("answer", question.id);
 }
 
-/** Notes the shared context box of a group of questions under its form key. */
 export function rememberQuestionGroupTarget(
   key: string,
   questions: readonly QuestionTargetInput[],
@@ -181,10 +176,6 @@ export interface SentReply {
   answer: string;
 }
 
-/**
- * Replies this tab sent to `itemId`'s questions that are no longer open, oldest first, wherever
- * they were sent from: the item's own page or its parent's split card.
- */
 export function sentReplies(itemId: string, open: ReadonlySet<string>): SentReply[] {
   const replies: SentReply[] = [];
   for (const [questionId, answer] of sent) {

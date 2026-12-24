@@ -56,9 +56,6 @@ export function readRulecheckResult(report: string): RulecheckResult | undefined
   }
 }
 
-/**
- * The agent's recorded Rulecheck result Closeout may reuse if it judged the head and passed.
- */
 export function reusableRulecheck(
   stdout: string,
   mode: "shadow" | "enforce",
@@ -74,7 +71,6 @@ export function reusableRulecheck(
   }
 }
 
-/** The runner's report with the reused Rulecheck result, unless the runner ran Rulecheck itself. */
 export function withRulecheck(report: string, result: RulecheckResult): string {
   try {
     const parsed = JSON.parse(report) as Record<string, unknown> | null;

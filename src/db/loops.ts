@@ -9,7 +9,6 @@ import { LINEAR_PROGRESS_INTERVAL_MS } from "./outbox";
 const JOB_LEASE_MS = 120_000;
 export const JOB_WORKERS = 64;
 
-/** Poll the job queue and the outbox until `signal` aborts. `prepare` registers handlers first. */
 export async function startLoops(input: {
   store: Db;
   instanceId: string;
@@ -54,7 +53,6 @@ export async function startLoops(input: {
     jobs,
     outbox,
     async stop() {
-      // The caller aborts `signal`. This exists so shutdown has a named hook.
       await task;
       await outbox.idle();
     },

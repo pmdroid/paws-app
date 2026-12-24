@@ -44,14 +44,12 @@ export const workHelperSql = (q: Q, helper: string): SQL => sql.raw(workPurposeS
 const helperIssuedSql = (helper: string) =>
   `${helper}.expires_at - CASE WHEN ${helper}.purpose='finding_groups' THEN ${runnerHelperLifetime("finding_groups")} WHEN ${helper}.purpose='repository_summary' THEN ${runnerHelperLifetime("repository_summary")} WHEN ${helper}.purpose IN ('probe_distill','probe_write') THEN ${runnerHelperLifetime("probe_distill")} ELSE ${runnerHelperLifetime("classify")} END`;
 
-/** Work helpers in the lane: acknowledged, or issued within the runner acknowledgement window. */
 export const laneHelperSql = (q: Q, helper: string, now: number): SQL =>
   sql.raw(
     `(${workPurposeSql(helper)} AND (${helper}.acknowledged_at IS NOT NULL
       OR ${helperIssuedSql(helper)}>${Math.trunc(now) - RUNNER_LIVE_GRACE_MS}))`,
   );
 
-/** Whether the runner's latest `length` settled work helpers all went unacknowledged. */
 export function* undeliveredHelperStreakSteps(
   q: Q,
   runnerId: string,
@@ -99,10 +97,6 @@ const num = (fragment: SQL) => sql<number>`${fragment}`.mapWith(Number);
 
 const teardownUnresolved = sql.raw(TEARDOWN_UNRESOLVED);
 
-/**
- * Slots Paws may fill on a runner. A lowered desired value applies at once; a raised one waits
- * until the runner reports it applied the value.
- */
 export function* runnerHasCapacitySteps(
   q: Q,
   runnerId: string,
@@ -155,8 +149,6 @@ export function* runnerOccupancySteps(q: Q, runnerId: string, now: number, exclu
 
 export function* runnerSlotMetricsSteps(q: Q, now: number) {
   const { runner, runnerCapacity: c } = q.t;
-  // One series per name: revoked rows stop exporting, and if two live rows ever share a
-  // name, the most recently seen one wins.
   return yield* q.all(
     q.orm
       .selectDistinctOn([runner.name], {
@@ -272,7 +264,6 @@ export type RunnerFleetOccupancy = {
   holderRunIds: string[];
 };
 
-/** Occupancy of every listed runner, read in one pass with each run's share kept apart. */
 export function* runnerFleetOccupancySteps(q: Q, runnerIds: string[], now: number) {
   const fleet = new Map<string, RunnerFleetOccupancy>(
     runnerIds.map((id) => [id, { capacity: 1, occupied: 0, leasedRunIds: [], holderRunIds: [] }]),
@@ -414,8 +405,6 @@ export function* wakeRunnerSlotWaitsSteps(q: Q, runnerId: string, now: number): 
             ...payload,
             capacityWait: {
               ...wait,
-              // Placed runs keep a bounded retry list too. Recheck the runner whose
-              // eligibility changed; placement still enforces scope and session preferences.
               runnerIds: wait.runnerIds.length ? [...new Set([...wait.runnerIds, runnerId])] : [],
               ...(online ? { online } : {}),
             },
@@ -466,11 +455,6 @@ export async function runnerSlotFree(
   return store.run((q) => runnerSlotFreeSteps(q, runnerIds, now, runId));
 }
 
-/**
- * Records the capacity a runner applied and, from runners that report it, the host ceiling.
- * Returns the concurrency the runner should apply. Regular runners without a ceiling keep
- * their own concurrency.
- */
 export function* recordRunnerCapacitySteps(
   q: Q,
   runnerId: string,
@@ -543,10 +527,6 @@ export function* recordRunnerCapacitySteps(
   return Math.min(row?.desired ?? ceiling, ceiling);
 }
 
-/**
- * recordRunnerCapacity's queries: `woke` says the caller emits job ready once they commit, as
- * the wrapper does.
- */
 export function* recordRunnerCapacityWakingSteps(
   q: Q,
   runnerId: string,
@@ -596,7 +576,6 @@ type RunnerConcurrencyInput = {
   now: number;
 };
 
-/** Stores the concurrency an admin chose, from 1 up to the ceiling the runner reported. */
 export function* setRunnerConcurrencySteps(q: Q, input: RunnerConcurrencyInput) {
   const { runner, runnerCapacity } = q.t;
   const row = yield* q.one(
@@ -642,23 +621,16 @@ export function* setRunnerConcurrencySteps(q: Q, input: RunnerConcurrencyInput) 
   });
 }
 
-/** A runner slot the scheduler reserved for a waiting resume or reverify job. */
 export type PrioritySlot = { runnerId: string; order: number };
 
 const reservingJobs = (q: Q) => inArray(q.t.job.queue, ["run.resume", "run.reverify"]);
 
-/** True when the payload holds a reservation; a JSON null counts as none on both dialects. */
 const holdsPrioritySlot = (q: Q) => isNotNull(jsonField(q.t.job.payload, "prioritySlot"));
 
 const withoutPrioritySlot = (q: Q): SQL => sql`${q.t.job.payload} - 'prioritySlot'`;
 
-/**
- * Saves the slots the scheduler reserved this tick on the pending resume and reverify jobs that
- * wait for them, and releases every other reservation those jobs held.
- */
 export function* savePrioritySlotsSteps(q: Q, slots: ReadonlyMap<number, PrioritySlot>) {
   const { job } = q.t;
-  // Discard legacy session reservations, including on jobs already claimed by a worker.
   yield* q.exec(
     q.orm
       .update(job)
@@ -703,7 +675,6 @@ export function* savePrioritySlotsSteps(q: Q, slots: ReadonlyMap<number, Priorit
   }
 }
 
-/** Releases the item's reservation once its run is placed. */
 export function* releasePrioritySlotSteps(q: Q, itemId: string) {
   const { job } = q.t;
   yield* q.exec(
@@ -725,10 +696,6 @@ export async function releasePrioritySlot(store: Db, itemId: string): Promise<vo
   await store.run((q) => releasePrioritySlotSteps(q, itemId));
 }
 
-/**
- * Slots on the runner reserved for other items that resume there. An item that holds a
- * reservation itself only yields to the reservations ranked ahead of its own.
- */
 export function* prioritySlotsReservedSteps(q: Q, runnerId: string, itemId: string, now: number) {
   const { job } = q.t;
   const rows = yield* q.all(
@@ -808,7 +775,6 @@ export function* runTeardownOwnerSteps(q: Q, runId: string) {
   return row?.runnerId ?? null;
 }
 
-/** The conversation slots a runner offers. */
 function* conversationLimitSteps(q: Q, runnerId: string) {
   const { runnerCapacity } = q.t;
   const capacity = yield* q.one(
@@ -820,7 +786,6 @@ function* conversationLimitSteps(q: Q, runnerId: string) {
   return capacity?.limit ?? 0;
 }
 
-/** Keep an older helper's slot reserved until its own timeout. */
 export function* runnerHelperAvailabilitySteps(
   q: Q,
   runnerId: string,

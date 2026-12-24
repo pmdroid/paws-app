@@ -12,7 +12,6 @@ import {
   type VmRunnerBootstrap,
 } from "../../api";
 
-/** The existing exe.dev client fits this narrow transport port. */
 type ExeDevTransport = {
   createVm(
     name: string,

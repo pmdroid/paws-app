@@ -230,13 +230,12 @@ describe("the split proposal on the parent issue", () => {
     expect(filedChild!.questions!.map((entry) => [entry.id, entry.itemId])).toEqual([
       ["q-child", "ENG-2"],
     ]);
-    // The parent's own questions are unchanged: the child's question is not one of them.
     expect(issue.questions.map((entry) => entry.id)).not.toContain("q-child");
     const html = page(issue);
     expect(html).toContain('data-split-question="q-child" data-split-question-child="ENG-2"');
     expect(html).toContain('data-question-answer="q-child"');
 
-    // A viewer of the parent's session alone cannot see the child, so nothing of it shows.
+    // Invariant: A viewer of the parent's session alone cannot see the child, so nothing of it shows.
     const hidden = await detail(db, "ENG-1", ["s1"]);
     expect(hidden.split!.children).toEqual([
       { position: 0, identifier: "ENG-2", url: null, merged: false },
@@ -264,7 +263,7 @@ describe("the split proposal on the parent issue", () => {
     });
     expect(issue.splitParent!.split!.drafts[0]!.problem).toBe("Move the reader is too big.");
 
-    // A viewer of the child's session alone cannot open the parent: only its identifier.
+    // Invariant: A viewer of the child's session alone cannot open the parent: only its identifier.
     const hidden = await detail(db, "ENG-2", ["s2"]);
     expect(hidden.splitParent).toEqual({ identifier: "ENG-1", position: 0 });
     expect((await detail(db, "ENG-1")).splitParent).toBeUndefined();

@@ -4,8 +4,9 @@ import { HetznerVmError, invalid, object, positiveId, type HetznerHttp } from ".
 const OWNER = "paws-installation";
 const CLAIM = "paws-firewall-claim";
 
-// The host must persist the winning claim before returning true. It must not
-// expire or permit a new claimant after an uncertain provider response.
+/* Invariant: The host must persist the winning claim before returning true. It must not expire or
+ * permit a new claimant after an uncertain provider response.
+ */
 export type HetznerFirewallClaims = {
   read(): Promise<string | null>;
   claim(value: string): Promise<boolean>;
@@ -88,7 +89,7 @@ export function createHetznerFirewall(
     const priorClaim = await claims.read();
     const existing = await list(http);
     if (existing !== null) {
-      // Reread; another process may have created it since the first read.
+      // Invariant: Reread; another process may have created it since the first read.
       const ownerClaim = priorClaim ?? (await claims.read());
       if (ownerClaim === null)
         throw new HetznerVmError(
@@ -114,8 +115,9 @@ export function createHetznerFirewall(
         "locked",
         "Another worker claimed Hetzner managed firewall creation; reconcile before retrying.",
       );
-    // Never resend this POST, including after a lost response. Find the exact
-    // labeled resource on the next attempt, or require operator recovery.
+    /* Invariant: Never resend this POST, including after a lost response. Find the exact labeled
+     * resource on the next attempt, or require operator recovery.
+     */
     const response = await http.request("POST", "/firewalls", {
       name,
       labels: { [OWNER]: installation, [CLAIM]: claim },

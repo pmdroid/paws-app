@@ -2,7 +2,6 @@ import { sql } from "drizzle-orm";
 import { bigint, check, index, integer, pgTable, text, uniqueIndex } from "drizzle-orm/pg-core";
 import { issueVm } from "./issue-vms";
 
-/** A conservative billing reservation, not a provider invoice. It survives VM power/state changes. */
 export const hetznerAllocation = pgTable(
   "hetzner_allocation",
   {
@@ -22,7 +21,6 @@ export const hetznerAllocation = pgTable(
     cleanup: text(),
   },
   (t) => [
-    // One in-flight or active paid canary per installation, including ambiguous creates.
     uniqueIndex("hetzner_allocation_open_installation")
       .on(t.installationId)
       .where(sql`ended_at IS NULL`),

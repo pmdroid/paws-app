@@ -90,7 +90,6 @@ async function deliver() {
   }
 }
 
-/** Work a fake issue started, with follow-ups of one kind. */
 async function followUps(kind: FollowUpKind = "plan") {
   provider.addIssue({ externalId: "iss-1", key: "FAKE-1", title: "Plan the sort" });
   await delegate("iss-1");

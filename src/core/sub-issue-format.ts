@@ -85,9 +85,7 @@ export function renderSubIssue(sections: SubIssueSections): string {
   ].join("\n\n");
 }
 
-/** The sections `parseSubIssue` reads back from a description. Absent ones were not found. */
 export type ParsedSubIssue = Partial<Omit<SubIssueSections, "title" | "acceptance">> & {
-  /** Text outside the known sections, such as a description written by another tool. */
   other?: string;
 };
 
@@ -102,10 +100,7 @@ const SECTION_KEYS: Record<string, "problem" | "evidence" | "change" | "hardCase
 
 const SIZE_LINE = /^- Size budget: under (\d+) changed lines\.$/;
 
-/**
- * Read the sections `renderSubIssue` wrote back out of a stored description. A section that is
- * missing stays absent; text under an unknown heading or before the first heading is `other`.
- */
+/* Invariant: Read the sections `renderSubIssue` wrote back out of a stored description. A section that is missing stays absent; text under an unknown heading or before the first heading is `other`. */
 export function parseSubIssue(description: string): ParsedSubIssue {
   const parsed: ParsedSubIssue = {};
   const other: string[] = [];

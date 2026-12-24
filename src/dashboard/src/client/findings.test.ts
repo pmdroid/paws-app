@@ -182,7 +182,6 @@ describe("Findings page", () => {
       'Filed as <span class="findings-mono">PAS-950</span> by Ben 2026-10-28 11:00 UTC.',
     );
     expect(second).not.toContain("data-finding-dismiss");
-    // Another origin's engine can be read but not changed.
     expect(renderFindings(view({ local: false, open: "finding-1" }))).not.toContain(
       "data-finding-dismiss",
     );

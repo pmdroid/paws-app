@@ -1,20 +1,3 @@
-/**
- * Closeout rule `restart-and-ask-from-loop`.
- *
- * Only `src/loop` sends an item back to the agent or asks a person, through
- * `restart()` and `ask()`; `src/core` owns the edge table. Outside those two,
- * source must not name the `blocking_question` event, and must not import or
- * use a question opener from `src/questions`: directly, renamed, through a
- * namespace or dynamic import, destructured, or through a `const` alias of
- * any of those.
- *
- * Only what the branch adds counts: a changed file fails when it has such a
- * line that its base version did not have. Tests are not checked.
- *
- * Runs as `bun restart-and-ask-from-loop.ts --base <sha> --head <sha> --repo <checkout>`
- * and reads only committed trees. Exits 0 when the rule holds and 1 otherwise.
- */
-
 import { spawnSync } from "node:child_process";
 import { parseArgs } from "node:util";
 
@@ -37,12 +20,9 @@ const NAMESPACE_IMPORT = /\bimport\s+\*\s+as\s+([\w$]+)\s+from\s*(["'])([^"']+)\
 const EXPORT_ALL = /\bexport\s+\*(?:\s+as\s+[\w$]+)?\s+from\s*(["'])([^"']+)\1/g;
 const DYNAMIC_IMPORT = /\b(?:import|require)\s*\(\s*(["'`])([^"'`]+)\1\s*\)/g;
 const LOAD = String.raw`(?:await\s+)?(?:import|require)\s*\(\s*(["'\x60])([^"'\x60]+)\2\s*\)`;
-/** `const questions = await import("../questions")`. */
 const BOUND_MODULE = new RegExp(String.raw`\b(?:const|let|var)\s+([\w$]+)\s*=\s*${LOAD}`, "g");
-/** `const send = ask` or `const send = questions.ask`. Groups: alias, target, member. */
 const ALIAS =
   /\b(?:const|let|var)\s+([\w$]+)\s*(?::[^=;\n]+)?=\s*([\w$]+)(?:\s*(?:\?\.|\.)\s*([\w$]+))?\s*(?=[;,)\n]|$)/gm;
-/** `const { ask } = questions` or `= await import("../questions")`. Groups: names, source, module. */
 const DESTRUCTURE = new RegExp(
   String.raw`\b(?:const|let|var)\s*\{([^}]*)\}\s*=\s*(?:(?!await\b)([\w$]+)\b(?!\s*\()|${LOAD.replace("\\2", "\\3")})`,
   "g",
@@ -70,7 +50,6 @@ function git(...args: string[]): string {
   return ran.stdout;
 }
 
-/** Each path at head with the path it had on the base, or null when it is new there. */
 function changes(): { path: string; from: string | null }[] {
   const fields = git("diff", "--name-status", "-M", "-z", base!, head!).split("\0");
   const listed: { path: string; from: string | null }[] = [];
@@ -107,9 +86,10 @@ function hits(source: string): Hit[] {
   const found: Hit[] = [];
   const add = (offset: number, what: string) => found.push({ ...lineAt(source, offset), what });
   for (const match of source.matchAll(EVENTS)) add(match.index, `names the ${match[2]} event`);
-  // Every use of a binding that holds an opener or the questions module is a hit, so a new
-  // call through a binding the base already had still counts. A binding's own statement and
-  // `typeof` are not uses.
+  /* Why: Every use of a binding that holds an opener or the questions module is a hit, so a new
+   * call through a binding the base already had still counts. A binding's own statement and
+   * `typeof` are not uses.
+   */
   const statements: [number, number][] = [];
   const statement = (match: RegExpMatchArray) =>
     statements.push([match.index!, match.index! + match[0].length]);
@@ -141,7 +121,6 @@ function hits(source: string): Hit[] {
       statement(match);
       namespaces.push({ local: match[1]!, module: match[3]! });
     }
-  // `const { ask, ...rest } = questions` (or `= await import(...)`) binds openers and namespaces.
   for (const match of source.matchAll(DESTRUCTURE)) {
     const module = match[4] ?? namespaces.find((namespace) => namespace.local === match[2])?.module;
     if (module === undefined || !QUESTIONS_MODULE.test(module)) continue;
@@ -158,7 +137,6 @@ function hits(source: string): Hit[] {
       openers.push({ local: local!, imported, module });
     }
   }
-  // `const send = ask` and `const send = questions.ask` alias a binding; follow them to a fixpoint.
   for (let grew = true; grew;) {
     grew = false;
     for (const match of source.matchAll(ALIAS)) {
@@ -181,7 +159,6 @@ function hits(source: string): Hit[] {
   for (const { local, imported, module } of openers)
     for (const used of source.matchAll(reference(local)))
       if (use(used.index)) add(used.index, `uses ${imported} from "${module}"`);
-  // A namespace used other than through a member that is not an opener may reach one.
   for (const { local, module } of namespaces)
     for (const used of source.matchAll(reference(local))) {
       if (!use(used.index)) continue;

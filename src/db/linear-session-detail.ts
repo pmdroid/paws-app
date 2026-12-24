@@ -75,10 +75,6 @@ export function* sessionDelegatorDetailSteps(q: Q, sessionId: string): Steps<str
 const DETAILS = ["quiet", "standard", "detailed"] as const;
 const detailOf = (value: unknown) => DETAILS.find((detail) => detail === value);
 
-/**
- * How much of an issue source's work its session shows: the choice of the member who asked for
- * it, then the workspace default. A member who left has no choice.
- */
 export function* itemSessionDetailSteps(q: Q, itemId: string): Steps<(typeof DETAILS)[number]> {
   const scope = yield* itemOwnerScopeRowSteps(q, itemId);
   const userId = scope?.startedBy ?? scope?.ownerUserId;

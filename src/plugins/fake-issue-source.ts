@@ -9,7 +9,6 @@ import {
 } from "./api";
 import { createFakeIssueProvider, type FakeIssueProvider } from "./fake-issue-provider";
 
-/** A synthetic source plugin's definition. Tests and the contract harness use it; Paws ships none. */
 export const fakeIssueSourceDefinition = definePlugin({
   kind: "issue-provider",
   name: "fake-source",
@@ -27,38 +26,27 @@ export const fakeIssueSourceDefinition = definePlugin({
   },
 });
 
-/** What the synthetic source hands back for a sign-in code. */
 export type FakeIssueSourceGrant = {
   account: IssueSourceAccount;
-  /** The source account of the person who signed in. */
   actor?: IssueProviderActor;
-  /** The secret the source signs this install's webhooks with. */
+  /* Security: The secret the source signs this install's webhooks with. */
   webhookSecret: string;
 };
 
 export type FakeIssueSource = IssueSource & {
-  /** The source's side of each install: its issues, people, event log and signing secret. */
+  /* Security: The source's side of each install: its issues, people, event log and signing secret. */
   remotes: Map<string, FakeIssueProvider>;
-  /** Sign-in codes the source accepts in a callback. */
   grants: Map<string, FakeIssueSourceGrant>;
-  /** When set, `start` connects with this grant at once and sends the browser nowhere. */
   direct: FakeIssueSourceGrant | null;
-  /** The cursor of every catch-up poll, in order. */
   polls: { instance: string; cursor: string | null }[];
-  /** The instance of every install the source was told to disconnect. */
   disconnected: string[];
-  /** The source's side of an install, created empty the first time it is asked for. */
   remote(instance: string): FakeIssueProvider;
 };
 
 const SECRET = "webhook";
 const ACCOUNT = "account";
 
-/**
- * A source plugin that connects with a sign-in code, keeps its signing secret and its account in
- * the install's storage area and reads both back on every call, so nothing it needs lives only in
- * memory. Pass the `remotes` of an earlier source to stand for the same source after a restart.
- */
+/* Security: A source plugin that connects with a sign-in code, keeps its signing secret and its account in the install's storage area and reads both back on every call, so nothing it needs lives only in memory. Pass the `remotes` of an earlier source to stand for the same source after a restart. */
 export function createFakeIssueSource(
   options: { remotes?: Map<string, FakeIssueProvider>; now?: () => number } = {},
 ): FakeIssueSource {
@@ -111,7 +99,7 @@ export function createFakeIssueSource(
       const remote = source.remote(instance);
       const account = () => context.state.get(ACCOUNT);
       return {
-        // Verified with the secret the install stored, never with what the source holds in memory.
+        // Security: Verified with the secret the install stored, never with what the source holds in memory.
         async webhook(request) {
           const secret = (await context.state.secret(SECRET)) ?? "";
           return createFakeIssueProvider({ instance, secret, now: context.now }).webhook(request);

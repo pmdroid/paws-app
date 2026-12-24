@@ -25,7 +25,6 @@ export type WorkFiles = {
 
 const timestamp = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeStyle: "short" });
 
-/** The files of one item, or null when the answer is not one. */
 export function parseWorkFiles(body: unknown): WorkFiles | null {
   if (typeof body !== "object" || body === null) return null;
   const value = body as Record<string, unknown>;
@@ -80,7 +79,6 @@ function fileLine(file: WorkFileEntry, who: string): string {
   return `<li><a href="${esc(file.url)}" download="${esc(file.filename)}">${esc(file.filename)}</a> <span class="issue-meta">${esc(fileSize(file.sizeBytes))} · ${esc(who)}${esc(when)}</span></li>`;
 }
 
-/** The Files section of a work item with no issue: what was attached and what the agent made. */
 export function renderWorkFiles(files: WorkFiles): string {
   const { limits } = files;
   const inputs = files.inputs.length
@@ -109,7 +107,6 @@ export function renderWorkFiles(files: WorkFiles): string {
 
 export type WorkFilesSend = (path: string, init: RequestInit) => Promise<Response>;
 
-/** Sends attached files. The answer is the item's files, or why they were refused. */
 export async function sendWorkFiles(
   send: WorkFilesSend,
   csrf: string,
@@ -143,10 +140,9 @@ export async function sendWorkFiles(
   }
 }
 
-/** How long a shown list counts as fresh before the page asks again on its next paint. */
+/* Invariant: How long a shown list counts as fresh before the page asks again on its next paint. */
 const FRESH_MS = 15_000;
 
-/** The Files section on the page of a work item with no issue. */
 export function createWorkFiles() {
   let item: string | null = null;
   let root: HTMLElement | null = null;
@@ -154,7 +150,7 @@ export function createWorkFiles() {
   let loadedAt = 0;
   let request: AbortController | undefined;
   let status = "";
-  /** The list last drawn, so a repaint of the page keeps a file a person already chose. */
+  /* Why: The list last drawn, so a repaint of the page keeps a file a person already chose. */
   let drawn: { files: WorkFiles; into: HTMLElement } | null = null;
 
   function paint(): void {
@@ -227,7 +223,6 @@ export function createWorkFiles() {
   }
 
   return {
-    /** Shows the item's files in `element`; null for a page with no such section. */
     mount(element: HTMLElement | null, itemId: string | null): void {
       root = element;
       if (itemId !== item) {

@@ -32,13 +32,10 @@ import type {
 
 export const PUBLIC_POLICY_PATH = ".agents/closeout.yaml";
 
-/** Decision warning code for keys the policy parser does not know and left out. */
 export const UNKNOWN_POLICY_KEYS_CODE = "unknown-policy-keys";
 
-/** Digests whose unknown keys this process already journaled: one line per policy digest. */
 const journaledUnknownKeys = new Set<string>();
 
-/** The decision warning for a policy with keys this parser does not know, if it has any. */
 export function unknownKeysWarning(
   policy: Pick<TreePolicy, "unknownKeys">,
 ): { code: string; message: string } | undefined {
@@ -49,9 +46,8 @@ export function unknownKeysWarning(
   };
 }
 
-/**
- * Most bytes of policy files Paws sends to the runner. A skill or a probe larger than this can
- * never reach it, so a probe past it fails the load. The policy bundle carries whole skill
+/* Why: Most bytes of policy files Paws sends to the runner. A skill or a probe larger than this
+ * can never reach it, so a probe past it fails the load. The policy bundle carries whole skill
  * directories, so this is a bundle budget rather than a per-file one: 45 KB was below a single
  * verified skill and blocked every item before Closeout could start.
  */
@@ -67,13 +63,11 @@ type TreeList = { ok: true; paths: string[] } | { ok: false; message: string };
 type PolicyTree = {
   read(relativePath: string): TreeRead;
   listSkill(skillFile: string): TreeList;
-  /** True when the path, or a directory on the way to it, is a symlink. */
   symlink(relativePath: string): boolean;
 };
 
 export type TreePolicy = {
   skillFiles: ReadonlyMap<string, Uint8Array>;
-  /** Each rule's probe bytes by probe path. Their hashes are already in `files`. */
   probeFiles: ReadonlyMap<string, Uint8Array>;
   entryPath: string;
   digest: string;
@@ -84,7 +78,6 @@ export type TreePolicy = {
   retry?: RetryPolicy;
   rerun?: RerunPolicy;
   review_first?: ReviewFirstPolicy;
-  /** Keys the parser does not know, as `<file>:<JSON pointer>`. They were left out of the policy. */
   unknownKeys: string[];
 };
 
@@ -154,7 +147,6 @@ function loadTree(tree: PolicyTree): TreeLoad {
   if (rerun !== undefined) return { ok: false, message: `${PUBLIC_POLICY_PATH}: ${rerun}` };
   const skills = hashSkills(state);
   if (skills !== undefined) return { ok: false, message: skills };
-  // Only the probe definitions from paws.yaml contribute to the policy identity.
   if (
     repository.probes !== undefined &&
     !state.files.some((file) => file.path === REPOSITORY_CONFIG_PATH)
@@ -414,10 +406,6 @@ function checkReviewFirst(state: WalkState): string | undefined {
   return undefined;
 }
 
-/**
- * The probe is read from the policy tree: the `origin/main` commit of the entry, or the local
- * or home policy root. Its hash joins `files`, so changing its bytes changes the digest.
- */
 function resolveRule(state: WalkState, raw: PolicyRule): ResolvedRule | string {
   if (!isSlug(raw.id)) return `invalid id ${raw.id}`;
   if (state.ids.has(raw.id)) return `duplicate requirement id ${raw.id}`;
@@ -607,7 +595,6 @@ function listSkillFiles(root: string, skillFile: string): TreeList {
   return { ok: true, paths: found };
 }
 
-/** Queues imports, skills and probes. Probes are also added to `probes`, which are not YAML. */
 export function enqueuePolicyPaths(
   value: unknown,
   pending: string[],

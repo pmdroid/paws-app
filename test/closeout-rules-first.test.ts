@@ -167,7 +167,6 @@ test("a checks run whose rule breaks asks the rule question before the checks, a
     expect(checksRuns).toEqual([true, undefined]);
     expect(existsSync(checkMark)).toBe(true);
     expect((await getWorkItem(db, item.id))?.state).toBe("merge_queue");
-    // A runner-backed item reaches the merge queue with no worktree on the control plane.
     expect(existsSync(path.join(pawsRoot, "worktrees"))).toBe(false);
   } finally {
     await orchestrator.shutdown();

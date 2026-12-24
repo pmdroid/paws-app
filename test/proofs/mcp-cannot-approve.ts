@@ -38,7 +38,7 @@ const ORIGIN = "https://paws.proof";
 const CLIENT_ID = "https://proof-client.example/meta.json";
 const OWNER = "owner-ada";
 const SCOPES = [RUNTIME_READ_SCOPE, WORK_CONTROL_SCOPE];
-// A tool that would decide for a person: approve a start or merge, set advance approval, answer.
+// Why: A tool that would decide for a person: approve a start or merge, set advance approval, answer.
 const DECIDING = /approv|answer|merge|start|decide|question|elicit|consent/i;
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
 
@@ -101,7 +101,6 @@ export default {
     try {
       const tools = (await client.listTools()).tools;
       const names = tools.map((tool) => tool.name).sort();
-      // A read-only tool such as list_questions may name what it reads; only a tool that acts decides.
       const acting = tools.filter((tool) => tool.annotations?.readOnlyHint !== true);
       expect(
         "tools/list offers only the read tools and pause, resume and stop; none approves or answers",
@@ -224,7 +223,6 @@ export default {
   },
 } satisfies Proof;
 
-/** The owner of the delegated item: a workspace member who started it, in the item's team. */
 async function ownerFacts(store: Db) {
   const row = await store.run((q) =>
     q.one(
@@ -301,7 +299,6 @@ async function ownerFacts(store: Db) {
   return { workspaceId, clientId, item };
 }
 
-/** A grant for the owner with every scope the tools offer, no pre-approval, and its tokens. */
 async function connect(store: Db, workspaceId: string, access: string, refresh: string) {
   const now = Date.now();
   await store.run(function* (q) {
@@ -339,7 +336,6 @@ async function connect(store: Db, workspaceId: string, access: string, refresh: 
   });
 }
 
-/** The dashboard's /api auth step from serve.ts: a workspace session cookie, then the route. */
 function dashboardRoute(store: Db, control: McpWorkControl) {
   return async (request: Request) => {
     const session = await requestWorkspaceSession(store, request, Date.now());

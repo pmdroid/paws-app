@@ -25,9 +25,7 @@ export type DoctorCheck = {
   name: string;
   ok: boolean;
   detail: string;
-  /** One next step. Printed only when the check is missing. */
   fix?: string;
-  /** Shown, and does not count as missing. */
   note?: boolean;
 };
 
@@ -83,7 +81,6 @@ const FIX = {
     "In the GitHub App settings, under Permissions & events, subscribe to Check run, Check suite, Status, Pull request, Pull request review, Pull request review comment, Issue comment, Merge group, Push and Release, then accept the change on the installation (docs/github-app.md).",
 } as const;
 
-/** Prerequisite checks for a real local run. Missing tools are reported, not thrown. */
 export function doctorChecks(probe: DoctorProbe, context: DoctorContext = {}): DoctorCheck[] {
   const env = loadEnv(probe.env);
   const paths = pawsPaths(env.home);
@@ -110,7 +107,7 @@ export function doctorChecks(probe: DoctorProbe, context: DoctorContext = {}): D
     if (facts.linearClient) checks.push(linearClientCheck(facts.linearClient));
     checks.push(linearCheck(facts), workspaceCheck(probe.env, facts), teamCheck(facts));
   } else {
-    // A half-set OAuth client blocks sign-in, so it shows even before Linear is connected.
+    // Invariant: A half-set OAuth client blocks sign-in, so it shows even before Linear is connected.
     if (facts.linearClient && facts.linearClient.error !== null)
       checks.push(linearClientCheck(facts.linearClient));
     if (facts.configError !== null)
@@ -246,7 +243,6 @@ export async function realProbe(env: EnvSource, store: Db, git?: GitReader): Pro
   };
 }
 
-/** `github-app` credentials, then the installation and push access on the repository. */
 function githubAppChecks(probe: DoctorProbe, github: GitHubDoctorFacts): DoctorCheck[] {
   const credentials = githubAppCheck(probe, github);
   if (!credentials.ok) return [credentials];
@@ -301,7 +297,6 @@ function workspaceCheck(env: EnvSource, facts: ProbeFacts): DoctorCheck {
   return check("linear-workspace", true, facts.workspace);
 }
 
-/** With no Linear, the workspace exists once its first admin claimed the setup link with GitHub. */
 function standaloneWorkspaceCheck(facts: ProbeFacts): DoctorCheck {
   return facts.workspace
     ? check("workspace", true, facts.workspace)

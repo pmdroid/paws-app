@@ -114,7 +114,6 @@ test("native work items started at the same moment get different keys", async ()
 
 test("a Paws key never takes a prefix that a source key already uses", async () => {
   const db = await openStore();
-  // A Linear team keyed PAWS, and a source whose keys start with PAWS_2.
   await seed(db, (q) =>
     q.orm.insert(q.t.workItem).values([
       {
@@ -156,7 +155,6 @@ test("a Paws key never takes a prefix that a source key already uses", async () 
     expect(key.startsWith("PAWS_2-")).toBe(false);
   }
 
-  // `_` in a prefix is literal: PAWSX2-1 does not take the prefix PAWS_2.
   const other = await openStore();
   await seed(other, (q) =>
     q.orm.insert(q.t.workItem).values(

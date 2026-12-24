@@ -37,8 +37,6 @@ import { workspaceId } from "../../src/workspace";
 import { githubClient } from "../e2e-harness";
 import { waitFor } from "../wait-for";
 
-// Paws starts with no Linear settings. Work started in Paws, with no issue, runs on the starter's
-// runner through the real runner runtime and ends in a pull request.
 setJournalSink(() => {});
 process.umask(0o022);
 const root = process.argv[2]!;
@@ -56,9 +54,7 @@ Object.assign(process.env, identity);
 const realGit = acp.git;
 const git = (args: string[]) =>
   realGit(args, { env: { ...process.env, ...identity } }).then((s) => s.trim());
-// Closeout reads repository files from the local mirror the orchestrator keeps.
 spyOn(closeoutSpec, "useGitReader").mockImplementation(() => {});
-// Every GitHub Git operation goes to the disposable bare repository.
 spyOn(acp, "git").mockImplementation((args, options) =>
   realGit(
     args.map((arg) => (arg === remoteUrl ? origin : arg)),
@@ -68,7 +64,6 @@ spyOn(acp, "git").mockImplementation((args, options) =>
     },
   ),
 );
-// Nothing may reach Linear, GitHub or any other service.
 const requests: string[] = [];
 globalThis.fetch = Object.assign(
   async (input: string | URL | Request) => {
@@ -159,11 +154,8 @@ spyOn(loop, "attachOrchestrator").mockImplementation((options) => {
     outbox,
     pawsRoot: home,
     home,
-    // What Paws passes with no Linear settings.
     tracker: options.tracker ?? null,
-    // The publication check exactly as Paws wires it at startup.
     ...(options.publicationReady ? { publicationReady: options.publicationReady } : {}),
-    // Admission as Paws wires it for a workspace that signs in with GitHub and has no Linear.
     admission: createAdmission({
       db: store,
       workspace: workspaceAdmitsStarts({ workspace: true, githubSignIn: true, linear: null }),
@@ -207,7 +199,6 @@ const paws = await startPaws(
 await paws.ready;
 assert.equal(trackerAtStartup, null, "Paws started with no Linear tracker");
 
-// The workspace a GitHub sign-in claims: no Linear organization, its one team and members.
 const now = Date.now();
 const workspace = workspaceId();
 const starter = workspaceId();
@@ -289,7 +280,7 @@ async function enroll(name: string, userId: string, role: "admin" | "member") {
   return runnerId;
 }
 const runnerId = await enroll("starter", starter, "member");
-// An admin's runner in the same workspace, online and ready, that never receives a command.
+// Invariant: An admin's runner in the same workspace, online and ready, that never receives a command.
 const adminRunnerId = await enroll("admin", colleague, "admin");
 
 let pending: RunnerCommand[] = [];
@@ -374,7 +365,6 @@ const runtime = await openRunnerRuntime({
     ...acceptedBundles(),
     status: () => paired,
     async heartbeat(skills, runtimes, agents, live) {
-      // Both runners report in; only the starter's runner runs commands.
       await services.work.heartbeat(
         adminRunnerId,
         1,
@@ -516,7 +506,6 @@ try {
   assert(started.ok, JSON.stringify(started));
   const itemId = started.item.id;
   assert.equal(started.item.sessionKey, null, "the work has no Linear session");
-  // The scheduler's pass that admits queued work, as its recurring job runs it.
   await orchestrator.reconcileExecution();
   await until("implementer running on the starter's runner", () => !!activeCommand("run"));
   finish(activeCommand("run")!);

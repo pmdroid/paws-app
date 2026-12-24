@@ -24,7 +24,6 @@ const change = (at: number, fromState: string, toState: string, extra: Partial<C
     ...extra,
   }) as Change;
 
-/** A completed issue: VM setup while queued, a question, a Closeout retry and the merge queue. */
 const JOURNEY: Change[] = [
   change(T0 + 10 * MIN, "queued", "running"),
   change(T0 + 40 * MIN, "running", "awaiting_input", { kind: "ask", reason: "question" }),
@@ -124,7 +123,6 @@ const text = (html: string) =>
     .replace(/&amp;/g, "&")
     .replace(/\s+/g, " ");
 
-/** The six summary figures, by label. */
 function metrics(html: string): Record<string, string> {
   const summary = html.match(/<summary[^>]*>(.*?)<\/summary>/)?.[1] ?? "";
   const out: Record<string, string> = {};
@@ -137,7 +135,6 @@ function metrics(html: string): Record<string, string> {
   return out;
 }
 
-/** Each table row's cells, keyed by its `data-time-row`. */
 function rows(html: string): [string, string[]][] {
   return [
     ...html.matchAll(
@@ -189,7 +186,7 @@ describe("summary", () => {
       });
       expect(html).toContain('<span class="total">Total cost<b>$2.75</b></span>');
       expect(html).toContain('<span class="issue-meter-label">Time &amp; costs</span></summary>');
-      // The runner share is a separate charge and never part of the summary's total.
+      // Invariant: The runner share is a separate charge and never part of the summary's total.
       const summary = html.match(/<summary[^>]*>(.*?)<\/summary>/)?.[1] ?? "";
       expect(summary).not.toContain("$3.00");
     }
@@ -227,7 +224,7 @@ describe("summary", () => {
       "Total cost": "Not reported",
     });
     expect(unreported).not.toContain("$0.00");
-    // No rate is known, so the note names none.
+    // Why: No rate is known, so the note names none.
     expect(note(unreported)).not.toContain("/hour");
     expect(note(unreported)).toContain("1h 50m of VM runtime has no price.");
     expect(note(unreported)).toContain("2 agent records report no cost.");
@@ -341,7 +338,6 @@ describe("table", () => {
       ).trim(),
     ).toBe("State Share of the time shown Time VM time Agent cost VM cost Turns");
     const table = Object.fromEntries(rows(html));
-    // The terminal state is a zero-length snapshot and is left out, as the mock leaves out empty rows.
     expect(Object.keys(table)).toEqual([
       "queued",
       "running",
@@ -349,7 +345,7 @@ describe("table", () => {
       "verifying",
       "merge_queue",
     ]);
-    // The VM came up while the item still waited for a runner: setup before the agent.
+    // Invariant: The VM came up while the item still waited for a runner: setup before the agent.
     expect(table.queued).toEqual(["Queued", "", "10m 00s", "5m 00s", "None", "$0.05", "0"]);
     expect(table.running![0]).toBe("Running 3 times");
     expect(table.running![4]).toBe("$1.65");
@@ -431,7 +427,6 @@ describe("table", () => {
     const table = Object.fromEntries(rows(html));
     expect(Object.keys(table)).toEqual(["Provisioning", "Installing packages", "Runner setup"]);
     expect(table.Provisioning).toEqual(["Provisioning", "", "1m 00s", "0s", "None", "None", "0"]);
-    // 31 s at $0.60/hour.
     expect(table["Installing packages"]).toEqual([
       "Installing packages",
       "",
@@ -466,7 +461,6 @@ describe("table", () => {
       },
       [sibling],
     );
-    // 10:00 to 13:00 wall time: the sibling ran alongside the issue, so 3 h, not 2 h + 2.5 h.
     expect(scope(meter(built))).toContain(
       "With ENG-103, delegated together: total time 3h 00m, total cost $4.00. Shared time and records count once.",
     );

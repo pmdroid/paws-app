@@ -1,20 +1,9 @@
 import type { EarlierFinding, EvidenceRecord, ReviewRecord } from "../types";
 
-/** Earlier findings listed in one prompt. The newest round comes first. */
 export const EARLIER_FINDINGS_LIMIT = 50;
 
 const EXPLANATION_LIMIT = 400;
 
-/**
- * Findings from this item's earlier review rounds, newest round first.
- *
- * A round is one review record of the same item and policy, for the same task
- * (or the same base without a task), other than the one about to be written.
- * `order` places a head in history; a larger number is later. Findings from
- * the latest earlier round are `open`: the fixer was asked to fix them and
- * this round checks. An older finding the latest round did not report again
- * is `fixed`. A location reported in more than one round is listed once.
- */
 export function earlierFindings(
   records: readonly EvidenceRecord[],
   scope: { itemId: string; policyDigest: string; base: string; task?: string },
@@ -48,7 +37,6 @@ export function earlierFindings(
   return listed.slice(0, EARLIER_FINDINGS_LIMIT);
 }
 
-/** Prompt section for the second and later rounds. Empty for the first round. */
 export function renderEarlierFindings(earlier: readonly EarlierFinding[]): string[] {
   if (earlier.length === 0) return [];
   return [

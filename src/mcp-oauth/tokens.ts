@@ -1,6 +1,5 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 
-/** Opaque bearer secrets: 32 random bytes. Only their SHA-256 is stored. */
 export function newSecret(): string {
   return randomBytes(32).toString("base64url");
 }
@@ -38,7 +37,6 @@ export function secretHash(secret: string): string {
   return createHash("sha256").update(secret).digest("hex");
 }
 
-/** RFC 7636 S256: BASE64URL(SHA256(verifier)) compared in constant time. */
 export function pkceMatches(verifier: string, challenge: string): boolean {
   if (!/^[A-Za-z0-9._~-]{43,128}$/.test(verifier)) return false;
   const derived = Buffer.from(createHash("sha256").update(verifier).digest("base64url"));
@@ -52,11 +50,6 @@ export function sameSecret(received: string, expected: string): boolean {
   return left.length === right.length && timingSafeEqual(left, right);
 }
 
-/**
- * Dynamically registered clients are stateless: the client id carries the client's name and
- * redirect URIs, signed with a host key, so an anonymous registration stores nothing. Paws
- * records the client only when a member consents to it.
- */
 export interface RegisteredClient {
   name: string;
   redirectUris: string[];

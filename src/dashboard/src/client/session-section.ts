@@ -2,7 +2,7 @@ import type { StatusSessionTimeline } from "../contract";
 import { esc, plainTask } from "./format";
 import { sessionMessageForm } from "./session-message";
 
-/** The Session section shows at most this many entries, newest last. */
+/* Invariant: The Session section shows at most this many entries, newest last. */
 export const SESSION_SECTION_LIMIT = 30;
 
 const timestamp = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeStyle: "short" });
@@ -52,10 +52,6 @@ function mirrorNote(session: StatusSessionTimeline): string {
   return "";
 }
 
-/**
- * The item's Paws session: its questions and answers, and what the agent posted there. `form`
- * false leaves out the message box, when the issue page's steer form already takes the message.
- */
 export function sessionSection(
   session: StatusSessionTimeline | undefined,
   { form: withForm = true }: { form?: boolean } = {},
@@ -78,7 +74,6 @@ export function sessionSection(
   const form =
     withForm && session.messageItemId
       ? sessionMessageForm(session.messageItemId, session.startFresh === true, {
-          // Finished native work has no running agent to take a plain message; only Start fresh.
           send: !(session.pawsOnly && session.startFresh === true),
         })
       : "";

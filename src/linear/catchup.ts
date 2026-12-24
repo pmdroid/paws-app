@@ -4,10 +4,6 @@ import { readPromptAuthorId } from "./events";
 import type { LinearClient } from "./graphql";
 import { isRecord, readString } from "./read";
 
-/**
- * One GraphQL document per tick: team issues updated after the cursor,
- * plus comments and agent activities updated after the same cursor.
- */
 const INTAKE_QUERY = `query IntakePoll($team: TeamFilter!, $since: DateTimeOrDuration!, $issueAfter: String, $commentAfter: String, $activityAfter: String, $sessionAfter: String, $includeIssues: Boolean!, $includeComments: Boolean!, $includeActivities: Boolean!, $includeSessions: Boolean!) {
   viewer { id }
   agentSessions(first: 50, after: $sessionAfter, orderBy: updatedAt, includeArchived: true) @include(if: $includeSessions) {
@@ -113,7 +109,6 @@ export type PolledIssue = {
   labeled: boolean;
   delegated: boolean;
   undelegated?: boolean;
-  /** Set when the issue sits in a completed or canceled workflow state. */
   closed?: { stateType: LinearIssueClosedState; closedAtMs: number } | null;
 };
 
@@ -133,7 +128,6 @@ export type PolledComment = {
 export type PolledSession = {
   id: string;
   issueId: string;
-  /** The Linear user who delegated the issue, when Linear names one. */
   creatorId?: string | null;
   createdAtMs: number;
   updatedAtMs: number;
@@ -161,20 +155,17 @@ export type IntakeSighting = {
   comments: readonly PolledComment[];
   activities: readonly PolledActivity[];
   budget: LinearRateBudget | null;
-  /** False while a connection still has another page. The time cursor stays put. */
   caughtUp: boolean;
-  /** False when no team is configured, so the tick does not touch the network or the cursor. */
+  // Why: False when no team is configured, so the tick does not touch the network or the cursor.
   queried: boolean;
 };
 
 export type IntakePollSource = {
   poll(sinceMs: number): Promise<IntakeSighting>;
-  /** The app's agent sessions on one issue, newest first. */
   issueSessions?(issueId: string, appUserId: string): Promise<readonly PolledSession[]>;
   questionReplies?(sessionId: string, sinceMs: number): Promise<readonly PolledActivity[]>;
 };
 
-/** Poll team issues, comments, and agent activities with one query per call. */
 export function createIntakePollSource(
   client: LinearClient,
   options: { teamId: string | null; appUserId?: string | null },

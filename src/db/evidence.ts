@@ -22,7 +22,6 @@ export type StoredEvidence = {
   displayName: string;
   headCommit: string;
   createdAt: number;
-  /** The Linear upload of this file, once Paws has put it there. */
   assetUrl?: string | null;
   baseline?: boolean;
 };

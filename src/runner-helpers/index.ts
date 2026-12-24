@@ -97,7 +97,7 @@ export function createRunnerHelpers(options: {
   }
   function* currentSteps(q: Q, id: string, runnerId?: string) {
     const { row, command, envelope } = assigned(yield* runnerHelperRowSteps(q, id), id, runnerId);
-    // Legacy commands may finish until their original deadline but never receive new work or credentials.
+
     const runner =
       command.purpose === "conversation"
         ? yield* scopeSteps(q, row.runnerId, command.sessionId, command.sessionGeneration)
@@ -162,6 +162,9 @@ export function createRunnerHelpers(options: {
       privateKey: options.privateKey,
       command,
     });
+    /* Invariant: Validate and sign first. Fencing and admission commit together, only on this
+     * runner.
+     */
     yield* recordCommandAccountSteps(q, command, at);
     yield* insertRunnerHelperSteps(q, {
       id: command.id,

@@ -17,7 +17,6 @@ export function resolveAppearance(value: Appearance, dark: boolean): "light" | "
   return value === "system" ? (dark ? "dark" : "light") : value;
 }
 
-/** The theme a click on the toggle switches to. */
 export function nextAppearance(resolved: "light" | "dark"): "light" | "dark" {
   return resolved === "dark" ? "light" : "dark";
 }

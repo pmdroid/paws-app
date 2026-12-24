@@ -30,7 +30,6 @@ async function mergedTimesAt(db: Db, now: number) {
   return (await provider.overview()).mergedTimes ?? null;
 }
 
-/** Applies each event `minutes` after `start`. */
 async function walk(
   db: Db,
   id: string,
@@ -120,7 +119,6 @@ describe("state times", () => {
   test("the last 24 hours: median and p90 from start to merge and the average per state", async () => {
     const db = await database();
     const now = T0 + 24 * HOUR;
-    // Ten items merged today, taking 10, 20, … 100 minutes: queued 5, verifying 2, merge queue 1.
     for (let k = 1; k <= 10; k += 1) {
       const id = `PAS-${100 + k}`;
       const start = T0 + k * HOUR;
@@ -133,7 +131,6 @@ describe("state times", () => {
         [age, "merge_accepted"],
       ]);
     }
-    // Merged 25 hours ago, outside the window.
     await insertQueuedItem(db, { id: "PAS-90", now: now - 30 * HOUR });
     await walk(db, "PAS-90", now - 30 * HOUR, [
       [5, "dispatched"],
@@ -141,17 +138,14 @@ describe("state times", () => {
       [200, "closeout_accepted"],
       [300, "merge_accepted"],
     ]);
-    // Still open.
     await insertQueuedItem(db, { id: "PAS-91", now: T0 });
     await walk(db, "PAS-91", T0, [[5, "dispatched"]]);
 
     const times = (await mergedTimesAt(db, now))!;
     expect(times.since).toBe(new Date(T0).toISOString());
     expect(times.merged).toBe(10);
-    // Sorted ages 10 … 100: the median is (50 + 60) / 2, the nearest-rank p90 the 9th.
     expect(times.medianMs).toBe(55 * MIN);
     expect(times.p90Ms).toBe(90 * MIN);
-    // Running is age - 8, averaging 55 - 8.
     expect(times.states).toEqual([
       { state: "running", ms: 47 * MIN },
       { state: "queued", ms: 5 * MIN },

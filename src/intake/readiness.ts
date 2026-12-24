@@ -58,7 +58,6 @@ export function* itemReadinessSteps(
   }
   const workspaceId = yield* workspaceSteps(q, item.delegationId, inputs);
   if (workspaceId === undefined) return "blocked";
-  // Work with no Linear issue has no Linear blockers to wait for.
   if (item.issueId === null) return null;
   const target = { itemId, workspaceId, inputs };
   try {
@@ -73,10 +72,6 @@ export function* itemReadinessSteps(
   }
 }
 
-/**
- * Identifiers of the issues that keep `itemId` held as "blocked". Empty only when readiness holds
- * it for something other than a blocker, which is an inconsistency for the caller to report.
- */
 export function* blockingIssuesSteps(
   q: Q,
   itemId: string,

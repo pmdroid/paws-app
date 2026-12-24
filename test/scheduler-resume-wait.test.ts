@@ -22,8 +22,6 @@ const BACKOFF = NOW + 4 * 60_000;
 
 const exec = (db: Db, query: SQL) => db.run((q) => q.exec(q.orm.execute(query)));
 
-// Runner A has one slot, held by `busy`. X resumes after using A and waits for that slot on its
-// backoff; Y is queued with a lower priority and no dependents.
 async function fixture() {
   const { db, close } = await tempStore();
   const userId = await putWorkspaceUser(db, {
@@ -104,7 +102,6 @@ test("resumed work gets a free slot before new work of the same owner", async ()
     await free(NOW + 1);
     expect(await workspaceDispatch(db, { now: NOW + 2 })).toEqual([]);
     expect(await runAt()).toBe(NOW + 2);
-    // The wake stands until X's job runs; Y keeps waiting meanwhile.
     expect(await workspaceDispatch(db, { now: NOW + 3 })).toEqual([]);
     expect(await runAt()).toBe(NOW + 2);
   } finally {
@@ -165,16 +162,13 @@ test("with another runner free, the waiting item's slot stays off limits to the 
       sql`INSERT INTO runner(id,workspace_id,owner_user_id,name,status,created_at,last_seen_at) VALUES('B','ws-1','user-1','B','active',0,${NOW})`,
     );
     await free(NOW + 1);
-    // A and B each have a free slot: X is woken for A, and Y is admitted for B.
     expect(await workspaceDispatch(db, { now: NOW + 2 })).toEqual(["Y"]);
     expect(await runAt()).toBe(NOW + 2);
-    // Placement keeps Y off A while X holds A's slot, and gives X its own slot.
     const reserved = await prioritySlotsReserved(db, "A", "Y", NOW + 2);
     expect(reserved).toBe(1);
     expect(await runnerHasCapacity(db, "A", NOW + 2, "", reserved)).toBe(false);
     expect(await prioritySlotsReserved(db, "B", "Y", NOW + 2)).toBe(0);
     expect(await prioritySlotsReserved(db, "A", "X", NOW + 2)).toBe(0);
-    // Once X is placed the reservation is gone.
     await releasePrioritySlot(db, "X");
     expect(await prioritySlotsReserved(db, "A", "Y", NOW + 2)).toBe(0);
   } finally {

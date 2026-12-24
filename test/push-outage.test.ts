@@ -28,7 +28,6 @@ test("a push GitHub denies to the App holds the candidate push and merges once p
   const run = await delegate(DENIED);
   try {
     await run.until(async () => (await getPushOutage(run.db, "pmdroid/paws-demo")) !== null);
-    // Further passes over the held merge job neither fail the item nor ask anyone.
     await run.until(
       () => run.refusals >= 3,
       () => run.probeNow(),
@@ -151,7 +150,6 @@ async function delegate(refusal: string) {
     refuse(next: string | null) {
       refused = next;
     },
-    /** The probe's backoff has passed. */
     probeNow: () => pendingMerge(db, { runAt: 0 }),
     progress,
     async until(done: () => boolean | Promise<boolean>, each?: () => Promise<void>) {

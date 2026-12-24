@@ -7,7 +7,6 @@ import {
 } from "./commit-identity";
 
 export type VerifiedGitHubCoauthor = GitCommitIdentity & { id: number; login: string };
-/** The App bot authors every commit; `credit` is the delegating member's linked GitHub identity. */
 export type GitCommitPolicy = {
   bot: AppBotIdentity;
   credit: VerifiedGitHubCoauthor | null;
@@ -132,7 +131,6 @@ export function commitAttributionCheck(policy: GitCommitPolicy) {
       if (identity) identities.push(identity);
       else trailer ??= commitTrailerRejection(policy, trailers, commit);
     },
-    /** A member's commit keeps its own identity; only unexpected Co-authored-by trailers fail. */
     member(trailers: readonly string[], commit?: string) {
       const expected = policyCoauthors(policy).map((human) => `${human.name} <${human.email}>`);
       trailer ??= commitTrailerRejection(policy, [...trailers, ...expected], commit);

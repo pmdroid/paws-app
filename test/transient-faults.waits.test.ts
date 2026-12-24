@@ -34,7 +34,6 @@ test("a wait with no runner offered still stops the task after the hour and its 
     error: () => new RunnerCapacityWait([]),
     times: Infinity,
     clock,
-    // Each transient retry waits its own hour before it counts.
     untilMs: 12 * HOUR_MS,
   });
   expect(result.state, result.detail).toBe("failed");

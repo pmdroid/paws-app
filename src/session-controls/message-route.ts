@@ -38,21 +38,15 @@ import { pawsAnswererId, pawsOnlySession } from "../questions";
 import { actorRefusalSteps, retryRacedWrite, saveAndStartWorkSteps } from "../work-start";
 import { canAct } from "../workspace";
 
-/**
- * `POST /api/session/messages` with `{ itemId, message, requestId?, startFresh? }`: a message
- * written on the Paws session page. It takes the path a prompt in the Linear agent session takes.
- */
 export const SESSION_MESSAGE_PATH = "/api/session/messages";
 
-/** The job the web process queues for the worker that owns the run. */
 export const SESSION_MESSAGE_JOB = "session.message";
 
 const MAX_MESSAGE = 10_000;
 const MAX_REQUEST_ID = 100;
-/** A worker claim older than this may be recovered after a restart. */
 const CLAIM_STALE_MS = 60_000;
 
-/** States where work with no source can keep a message until an agent is available. */
+/* Invariant: States where work with no source can keep a message until an agent is available. */
 const ELIGIBLE_MESSAGE_STATES: readonly string[] = [
   "queued",
   "running",
@@ -86,11 +80,9 @@ const freshStartPrefix = (itemId: string) => `${FRESH_START_KEY}${itemId}:`;
 const freshStartKey = (itemId: string, requestId: string) =>
   `${freshStartPrefix(itemId)}${requestId}`;
 
-/** Work that started in Paws with no source: it has no outside issue and no Linear session. */
 const isNativeWork = (item: Pick<WorkItemRecord, "linearIssueId" | "sessionKey" | "issue">) =>
   pawsOnlySession(item) && item.issue === null;
 
-/** Hands a checked message to the orchestrator of the worker that owns the run. */
 export type SendSessionMessage = (input: {
   itemId: string;
   body: string;
@@ -103,11 +95,10 @@ export type SendSessionMessage = (input: {
 export type SessionMessageOptions = {
   store: Db;
   principal: { workspaceId: string; userId: string } | undefined;
-  /** Linear sessions the signed-in person can see. */
   sessionIds: readonly string[] | undefined;
   send: SendSessionMessage;
   now?: () => number;
-  /** The web process queues the message for a worker instead of sending it itself. */
+  /* Why: The web process queues the message for a worker instead of sending it itself. */
   queue?: boolean;
 };
 
@@ -115,7 +106,6 @@ type QueuedMessage = {
   itemId: string;
   message: string;
   key: string;
-  /** The caller's request id, which keys a fresh start's new work. */
   requestId?: string;
   startFresh: boolean;
   workspaceId: string;
@@ -123,7 +113,6 @@ type QueuedMessage = {
   requestedAt: number;
 };
 
-/** Whether a person may send a message, or Start fresh, on an item; `missing` means they can't see it. */
 export type SessionMessagePermission =
   | { status: "missing" }
   | { status: "refused"; subject: string }
@@ -137,11 +126,6 @@ type DeliverResult =
   | { outcome: "conflict"; error: string }
   | { outcome: "refused"; error: string };
 
-/**
- * Who may send: a message is a prompt, and Start fresh is a new delegation, so each keeps the
- * permission that action has in Linear. Answering, deciding and bypassing are checked by their own
- * routes and are not granted by this one.
- */
 export async function sessionMessagePermission(
   store: Db,
   input: { itemId: string; startFresh: boolean },
@@ -158,14 +142,12 @@ export async function sessionMessagePermission(
   const member = await workspaceMember(store, principal.workspaceId, principal.userId);
   if (!workspaceMemberUsable(member)) return { status: "missing" };
   const subject = `${item.key} ${input.startFresh ? "start_fresh" : "message"}`;
-  // Work with no source keeps the start policy's delegation check for Start fresh.
   if (input.startFresh && native) {
     const refusal = await store.run((q) =>
       actorRefusalSteps(q, { workspaceId: principal.workspaceId, userId: principal.userId }),
     );
     if (refusal) return { status: "refused", subject };
   }
-  // On Linear work the message is the member's Linear prompt; with no Linear session it is theirs.
   const actorId = pawsOnly ? pawsAnswererId(principal.userId) : member.linearUserId?.trim() || "";
   const action = input.startFresh ? "delegate" : "prompt";
   if (!actorId || !canAct({ id: actorId, member }, action).allowed)
@@ -175,7 +157,7 @@ export async function sessionMessagePermission(
     if (!(TERMINAL_WORK_ITEM_STATES as readonly string[]).includes(item.state))
       return { status: "conflict", error: START_FRESH_NOT_FINISHED };
     if (native) {
-      // A dismissed proposal is terminal, but it never started; it is not finished work.
+      // Invariant: A dismissed proposal is terminal, but it never started; it is not finished work.
       const start = await store.run((q) => workStartSteps(q, item.id));
       if (start !== null && start.startedAt === null)
         return { status: "conflict", error: START_FRESH_NOT_STARTED };
@@ -184,11 +166,6 @@ export async function sessionMessagePermission(
   return { status: "allowed", item, actorId, name: member.name };
 }
 
-/**
- * Start a finished native item's fresh session through the start command, once for its request id.
- * The old item, its runs and its approvals stay untouched; the new item gets a new key, branch,
- * repository binding and approval state, and is linked to the old item as its provenance.
- */
 function* freshNativeWorkSteps(
   q: Q,
   message: QueuedMessage,
@@ -204,8 +181,6 @@ function* freshNativeWorkSteps(
     return { outcome: "conflict", error: START_FRESH_NOT_STARTED };
   const requestId = message.requestId ?? message.key;
   const key = freshStartKey(current.id, requestId);
-  // A New work key can be anything, including our prefix. Only a child this item recorded as
-  // its fresh start counts, so unrelated work can neither replay nor supersede the request.
   const linkedChildren = new Set(
     (yield* itemFiledIssuesSteps(q, current.id))
       .filter((row) => row.sourceKind === ITEM_DEPENDENCY)
@@ -260,7 +235,6 @@ function* freshNativeWorkSteps(
       return { outcome: "refused", error: started.refusal.message };
     }
     if (started.refusal.reason === "changed") {
-      // A concurrent fresh start for this same request may have created and linked its child.
       const raced = yield* workStartForKeySteps(q, message.workspaceId, key);
       if (raced !== null) {
         const links = yield* itemFiledIssuesSteps(q, current.id);
@@ -306,7 +280,7 @@ async function deliverNativeFresh(
   return await retryRacedWrite(store, (q) => freshNativeWorkSteps(q, message, permission));
 }
 
-/** Why native work cannot take a message now, or null when it can keep one pending. */
+/* Invariant: Why native work cannot take a message now, or null when it can keep one pending. */
 function messageTargetRefusal(item: WorkItemRecord): string | null {
   if (item.cancelRequested || item.state === "cancelled") return MESSAGE_STOPPED;
   if (isTerminalWorkItemState(item.state)) return MESSAGE_FINISHED;
@@ -403,11 +377,7 @@ async function deliver(
 
 type DrainOutcome = "sent" | "queued" | "rejected" | "refused" | "none";
 
-/**
- * Delivers an item's waiting native messages in send order while its agent is available. Each
- * delivery rechecks the sender and the target, claims one message at a time, and records what
- * happened when it settles. A message on paused, queued or otherwise idle work stays pending.
- */
+/* Why: Delivers an item's waiting native messages in send order while its agent is available. Each delivery rechecks the sender and the target, claims one message at a time, and records what happened when it settles. A message on paused, queued or otherwise idle work stays pending. */
 export async function drainPendingSessionMessages(
   store: Db,
   itemId: string,
@@ -531,11 +501,7 @@ function parseQueuedMessage(payload: unknown): QueuedMessage | null {
     : null;
 }
 
-/**
- * Job handler on the worker. The sender is checked again, as the web request checked them. A
- * refused or superseded message cancels its job, so the same request sent again is checked
- * afresh; a delivered one's finished job absorbs replays.
- */
+/* Why: Job handler on the worker. The sender is checked again, as the web request checked them. A refused or superseded message cancels its job, so the same request sent again is checked afresh; a delivered one's finished job absorbs replays. */
 export async function runQueuedSessionMessage(
   store: Db,
   job: Job,
@@ -550,16 +516,12 @@ export async function runQueuedSessionMessage(
   return outcome;
 }
 
-/**
- * A message that reached Paws another way than the session page, such as through a source plugin's
- * session mirror. The sender is checked and the message delivered exactly as a queued one is.
- */
 export async function sendSessionMessageAs(
   store: Db,
   message: {
     itemId: string;
     message: string;
-    /** Stable for this message, so a replay sends it once. */
+    /* Why: Stable for this message, so a replay sends it once. */
     key: string;
     workspaceId: string;
     userId: string;
@@ -694,7 +656,6 @@ async function applyQueuedMessage(
   return "rejected";
 }
 
-/** The Linear sessions on `item` that a member can see now, read from the store. */
 export async function memberSessionIds(
   store: Db,
   item: { sessionKey: string | null } | null,
@@ -765,7 +726,6 @@ export async function handleSessionMessage(
   const queued: QueuedMessage = {
     itemId: permission.item.id,
     message,
-    // A repeated request id is the same message: a second click sends it once.
     key: `${permission.item.id}:${principal.userId}:${normalizedRequestId}`,
     requestId: normalizedRequestId,
     startFresh,
@@ -773,8 +733,6 @@ export async function handleSessionMessage(
     userId: principal.userId,
     requestedAt: now,
   };
-  // Connected-source messages and Start fresh keep their existing paths; only ordinary native
-  // messages wait in the durable queue for a running agent.
   if (!pawsOnlySession(permission.item) || startFresh) {
     if (options.queue) {
       await enqueueCommandJob(store, {
@@ -784,7 +742,6 @@ export async function handleSessionMessage(
         now,
         runAt: now,
       });
-      // Accepted, not delivered: the worker that owns the run checks the sender again and sends it.
       return Response.json({ ok: true, queued: true }, { status: 202 });
     }
     const delivered = await deliver(store, queued, permission, options.send);

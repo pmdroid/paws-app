@@ -12,10 +12,6 @@ import {
 } from "../db";
 import { pawsAnswererId, pawsOnlySession } from "./answer-route";
 
-/**
- * `POST /api/link-asks` with `{ questionId, decision, note }`: a decision made on the item page.
- * A bypass approval sends `bypasses: [{ checkId, reason }]` instead of a note.
- */
 export const LINK_ASK_ANSWER_PATH = "/api/link-asks";
 
 const MAX_NOTE = 10_000;
@@ -26,7 +22,6 @@ const DECISIONS = new Set<LinkAskDecision>(Object.values(LINK_ASK_DECISIONS).fla
 export const LINK_ASK_ANSWERERS =
   "Only the person who delegated this issue or the Linear project's lead can decide this.";
 
-/** Who may decide on an item that has no source. */
 export const LINK_ASK_SOURCELESS_ANSWERERS =
   "Only the person who started this work or a workspace admin can decide this.";
 
@@ -34,29 +29,20 @@ export type LinkAskAnswer = (input: {
   questionId: string;
   decision: LinkAskDecision;
   note: string | null;
-  /** The checks a bypass approval bypasses, each with its reason. */
   bypasses?: { checkId: string; reason: string }[];
-  /** Linear user id of the signed-in person, or their Paws user id when they have no Linear account. */
   answeredBy: string;
-  /** The Paws account for the Audit history row. */
   actor: { workspaceId: string; userId: string; name: string };
-  /** The person is a workspace admin; admins decide on work with no source. */
   workspaceAdmin?: boolean;
 }) => Promise<"answered" | "forbidden" | "rejected">;
 
 export type LinkAskAnswerOptions = {
   store: Db;
   principal: { workspaceId: string; userId: string } | undefined;
-  /** Sessions the signed-in person can see. */
   sessionIds: readonly string[] | undefined;
   submit: LinkAskAnswer;
   now?: () => number;
 };
 
-/**
- * Answers a link ask for a signed-in person. The server already checked the
- * origin and the CSRF token; `submit` checks who may decide.
- */
 export async function handleLinkAskAnswer(
   request: Request,
   options: LinkAskAnswerOptions,
@@ -113,7 +99,6 @@ export async function handleLinkAskAnswer(
       { error: decision === "answer" ? "Write your answer." : "Write what to change." },
       { status: 400 },
     );
-  // A rule break is approved with a reason, which is recorded with the approver.
   if (ask.kind === "rule" && note.trim() === "")
     return Response.json({ error: "Write why the rule may break." }, { status: 400 });
   const member = await store.run((q) =>
@@ -136,7 +121,7 @@ export async function handleLinkAskAnswer(
     );
   };
   if (!workspaceMemberUsable(member)) return refuse();
-  // Work with no source has no Linear session: a Paws account decides without a Linear user.
+  // Invariant: Work with no source has no Linear session: a Paws account decides without a Linear user.
   const answeredBy =
     member.linearUserId ??
     (pawsOnly || item.issue === null ? pawsAnswererId(principal.userId) : null);
@@ -158,7 +143,6 @@ export async function handleLinkAskAnswer(
   );
 }
 
-/** At least one `{ checkId, reason }`, each check once, each with a reason. Null otherwise. */
 function readBypasses(input: unknown): { checkId: string; reason: string }[] | null {
   if (!Array.isArray(input) || input.length === 0 || input.length > MAX_BYPASSES) return null;
   const bypasses: { checkId: string; reason: string }[] = [];

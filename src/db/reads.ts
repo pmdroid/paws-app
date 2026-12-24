@@ -69,7 +69,6 @@ export function* listOpenQuestionsSteps(q: Q) {
   }));
 }
 
-/** Unanswered questions, oldest first. */
 export async function listOpenQuestions(store: Db): Promise<OpenQuestionRecord[]> {
   return store.run((q) => listOpenQuestionsSteps(q));
 }

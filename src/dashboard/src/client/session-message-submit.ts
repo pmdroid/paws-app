@@ -13,7 +13,7 @@ export function rememberSessionMessageDraft(target: EventTarget | null): void {
   const id = form?.dataset["sessionMessage"];
   if (!id) return;
   setSessionMessageDraft(id, target.value);
-  // The issue page's steer form keeps Send off until there is something to send.
+  // Invariant: The issue page's steer form keeps Send off until there is something to send.
   const send = form?.querySelector<HTMLButtonElement>("button[data-steer-send]");
   if (send && !sessionMessageSending(id)) send.disabled = target.value.trim() === "";
   const status = form?.querySelector("[role=status]");
@@ -23,7 +23,7 @@ export function rememberSessionMessageDraft(target: EventTarget | null): void {
   }
 }
 
-/** Ctrl or Cmd with Enter in the steer form sends it, as its Send button would. */
+/* Why: Ctrl or Cmd with Enter in the steer form sends it, as its Send button would. */
 export function steerShortcut(event: KeyboardEvent): boolean {
   const target = event.target;
   if (event.key !== "Enter" || !(event.ctrlKey || event.metaKey)) return false;
@@ -36,7 +36,6 @@ export function steerShortcut(event: KeyboardEvent): boolean {
   return true;
 }
 
-/** Clears a message draft and its matching field when Discard draft is pressed. */
 export function discardSessionMessageClick(event: MouseEvent): boolean {
   const target = event.target;
   if (!(target instanceof Element)) return false;

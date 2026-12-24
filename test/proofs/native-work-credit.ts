@@ -19,7 +19,6 @@ export default {
   ],
   summary:
     "A member of a workspace with no Linear organization, signed in with GitHub, starts work in Paws. The work merges, and its commit on main credits them as co-author with their GitHub no-reply address.",
-  // The agent follows its prompt: the App bot authors the commit, with the run's credit trailer.
   agent: (input) =>
     input.purpose === "implement"
       ? [
@@ -38,14 +37,13 @@ export default {
     credit: await delegatorCommitCredit(db, item.id),
   }),
   async run(proof) {
-    // The workspace a GitHub sign-in claims: no Linear organization, one team, one member.
     await proof.store.transaction(function* (q) {
       yield* q.exec(
         q.orm
           .insert(q.t.workspace)
           .values({ id: WORKSPACE, linearOrganizationId: null, name: "Acme", createdAt: 1 }),
       );
-      // A GitHub sign-in stores the account's no-reply address, never a private one.
+      // Invariant: A GitHub sign-in stores the account's no-reply address, never a private one.
       yield* q.exec(
         q.orm.insert(q.t.workspaceUser).values({
           id: ADA,

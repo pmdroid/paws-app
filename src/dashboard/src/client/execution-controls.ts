@@ -13,7 +13,9 @@ const LABELS: Record<string, string> = {
 export function createExecutionControls(reload: () => Promise<void>) {
   let root: HTMLElement | null = null;
   let itemId = "";
-  // The delegation and version the page shows; a POST names both so the server can refuse a stale one.
+  /* Why: The delegation and version the page shows; a POST names both so the server can refuse a
+   * stale one.
+   */
   let workItemId = "";
   let shownVersion: number | null = null;
   let generation = 0;
@@ -23,12 +25,10 @@ export function createExecutionControls(reload: () => Promise<void>) {
   let notice = "";
   let confirming = false;
   let painted = "";
-  // Items that answered "no controls", with the version they had then.
   const none = new Map<string, string>();
   function paint() {
     if (!root) return;
     root.hidden = actions.length === 0 && !notice;
-    // Hidden content is not seen; it renders when there is something to show.
     if (root.hidden) return;
     const html = `<div class="row wrap" aria-label="Item execution controls" aria-busy="${Boolean(pending)}">${actions
       .filter((action) => action !== "stop")
@@ -105,7 +105,6 @@ export function createExecutionControls(reload: () => Promise<void>) {
       const selectedWorkItem = element.dataset["workItem"] ?? "";
       const local =
         engineUrl !== null && new URL(engineUrl).origin === location.origin && source === "live";
-      // A new delegation of the same issue is a new target: drop its predecessor's confirmation.
       if (!local || selected !== itemId || selectedWorkItem !== workItemId) {
         generation += 1;
         actions = [];
@@ -126,7 +125,6 @@ export function createExecutionControls(reload: () => Promise<void>) {
       paint();
       if (!local || !itemId || pending || element.dataset["noControls"] !== undefined) return;
       const version = element.dataset["version"];
-      // Keyed by delegation: the same issue delegated again starts with no cached answer.
       const cacheKey = workItemId || itemId;
       if (version !== undefined && none.get(cacheKey) === version) return;
       const target = itemId;

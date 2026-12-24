@@ -40,7 +40,6 @@ const FIXTURE = [
   ["d10", "Dashboard pages read their own resource.", ["dashboard"]],
 ] as const;
 
-/** Each query's top three, best first. Decisions in one inner list may come in either order. */
 const QUERIES: [string, string[][]][] = [
   ['"cursor" OR "pagination"', [["d01"], ["d02", "d03"]]],
   ['"database"', [["d06", "d08"]]],

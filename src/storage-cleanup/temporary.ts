@@ -5,9 +5,7 @@ import { workItemStatesSteps, type Db } from "../db";
 import { journalCaught } from "../journal";
 
 const HOUR = 3_600_000;
-/** Temporary files are kept this long after their last change. */
 export const TEMPORARY_FILE_HOURS = 24;
-/** A temporary file that names no known item is kept a week. */
 const OWNERLESS_MS = 7 * 24 * HOUR;
 const ACTIVE = new Set(["running", "queued", "paused", "recovering", "verifying"]);
 const OWNED = /^paws-[a-z]+-([0-9A-HJKMNP-TV-Z]{26})-/;
@@ -20,11 +18,6 @@ function lstatOrNull(path: string): Stats | null {
   }
 }
 
-/**
- * Delete the server's temporary files that are older than a day, at startup. A file that belongs
- * to an item that is still at work stays, and one that names no known item stays a week.
- * Returns the names it deleted.
- */
 export async function sweepTemporaryFiles(options: {
   paths: Pick<PawsPaths, "tmpDir">;
   store: Db;

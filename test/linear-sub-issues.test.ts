@@ -13,7 +13,6 @@ const drafts: SubIssueDraft[] = [
   { title: "Third", description: "Last.", acceptanceCriteria: ["screenshot"], blockedBy: [0, 1] },
 ];
 
-/** A Linear server for the sub-issue mutations, failing the nth issueCreate once when asked. */
 function linearServer(failCreateAt?: number) {
   const issues = new Map<
     string,
@@ -81,7 +80,6 @@ function linearServer(failCreateAt?: number) {
         relations.push(input);
         return { issueRelationCreate: { success: true } };
       }
-      // The repository label: none on the issue yet, an existing group and label.
       if (query.includes("RepositoryLabelAdd")) {
         labelled.push(variables.id as string);
         return { issueAddLabel: { success: true } };

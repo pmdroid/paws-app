@@ -4,7 +4,6 @@ import type { RebaseBudget } from "./budget";
 import { closeoutAccepted, mergeable, type MergeBlock, type MergeFacts } from "./mergeable";
 import type { MergeWait } from "./wait";
 
-/** What one lane turn may do. Each is called at most once per turn. */
 export type LaneActions = {
   read(): Promise<PullFactsRead>;
   facts(pull: PullFacts): MergeFacts | Promise<MergeFacts>;
@@ -12,7 +11,6 @@ export type LaneActions = {
   squash(expectedHead: string, pull: PullFacts): Promise<SerialMergeResult>;
 };
 
-/** Why a turn released: a failed `mergeable(S)`, or main moving between the read and the squash. */
 export type LaneBlock = Exclude<MergeBlock, "behind_main"> | "main_moved";
 
 export type LaneTurn =
@@ -22,17 +20,11 @@ export type LaneTurn =
       kind: "rebased";
       base: string;
       head: string;
-      /** Closeout had accepted the head the lane rebased, and no check marked `recheck` changed. */
       accepted: boolean;
       pull: PullFacts;
     }
   | { kind: "stopped"; result: SerialMergeResult };
 
-/**
- * One merge lane turn for head S: read the facts, then squash S with GitHub's expected-head guard
- * if `mergeable(S)`, rebase if S is behind main, or release. A turn never rebases and merges, and
- * never squashes a head other than the S it judged.
- */
 export async function laneTurn(actions: LaneActions): Promise<LaneTurn> {
   const read = await actions.read();
   if (read.kind === "stopped") return read;
@@ -53,8 +45,9 @@ export async function laneTurn(actions: LaneActions): Promise<LaneTurn> {
   if (verdict.ok) {
     const result = await actions.squash(pull.head, pull);
     if (result.merged) return { kind: "merged", result };
-    // CI failed or went pending, or a thread opened, while main was fetched: judge S again on the
-    // fresh read and release like any other turn that finds S not mergeable.
+    /* Invariant: CI failed or went pending, or a thread opened, while main was fetched: judge S
+     * again on the fresh read and release like any other turn that finds S not mergeable.
+     */
     const recheck = result.readiness;
     if (recheck && (recheck.outcome === "ci_failed" || recheck.outcome === "pending")) {
       const fresh: PullFacts = { ...pull, readiness: recheck };
@@ -87,9 +80,7 @@ export async function laneTurn(actions: LaneActions): Promise<LaneTurn> {
 export type SerialMergeFacts = {
   turn: LaneTurn;
   queued: boolean;
-  /** `[merge] main_moved` for the task. */
   mainMoved: TaskMergeSettings["mainMoved"];
-  /** The budget for a conflict on this pass's main and files. */
   rebaseBudget: RebaseBudget;
   ciFixes: number;
   ciFixLimit: number;
@@ -100,16 +91,10 @@ export type SerialMergeStep =
   | ({ kind: "wait" } & MergeWait)
   | { kind: "unreadable"; message: string }
   | { kind: "hold_policy"; head: string; base: string }
-  /** Closeout runs on `head` before the lane may merge it. `rebased` when the lane just made it. */
   | { kind: "reverify"; head: string; base: string; rebased: boolean }
-  /**
-   * `ci` or `overlap`: the lane rebased an accepted head into `head`. Closeout's acceptance carries
-   * to it, and it merges once its CI is green.
-   */
   | { kind: "carry"; head: string; base: string; message: string }
   | { kind: "return"; reason: "rebase-conflict" | "ci-failed" }
   | { kind: "ask_ci" }
-  /** S is high-risk and no person approved it in Paws. */
   | { kind: "ask_risk" }
   | { kind: "ask_conflict"; message: string }
   | { kind: "failed"; message: string };
@@ -177,7 +162,6 @@ function blocked(facts: SerialMergeFacts, block: LaneBlock, pull: PullFacts): Se
   const candidate = { base: pull.base, head: pull.head };
   switch (block) {
     case "main_moved":
-      // The next turn reads main again, finds S behind it and rebases.
       return {
         kind: "wait",
         reason: "ci",

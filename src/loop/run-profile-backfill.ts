@@ -4,10 +4,6 @@ import { runDir } from "../acp";
 import { currentRunsWithoutProfileSteps, insertRunProfileIfMissingSteps, type Db } from "../db";
 import { journalCaught } from "../journal";
 
-/**
- * A run saved before `run_profile` existed has its profile only in `agent-profile.json` in the
- * home of the instance that started it. Returns null when there is no such file.
- */
 export function readLegacyRunProfile(
   pawsRoot: string,
   runId: string,
@@ -28,10 +24,6 @@ export function readLegacyRunProfile(
   }
 }
 
-/**
- * On start, store the legacy profile of every unfinished item's current run, while this instance
- * still has the file, so the instance that later takes the run over can verify it.
- */
 export async function backfillRunProfiles(
   store: Db,
   pawsRoot: string,

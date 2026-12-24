@@ -102,7 +102,6 @@ function mirroring(entry: FakeIssueProvider): IssueProviderInstance {
   };
 }
 
-/** Paws wired as a worker runs it: the mirror, the session page's acts and the provider's intake. */
 async function paws(options: { works?: boolean; acts?: SessionMirrorActs } = {}) {
   const followUps: { itemId: string; body: string }[] = [];
   const fake = new FakeClock(START + 1_000);
@@ -142,7 +141,6 @@ async function paws(options: { works?: boolean; acts?: SessionMirrorActs } = {})
   return { mirror, intake, followUps };
 }
 
-/** Running work the fake source asked for: its outside issue and its Paws session, nothing else. */
 async function sourcedItem(id: string, issue = ISSUE) {
   await insertQueuedItem(db, { id, title: "Sort widgets" });
   await seed(db, (q) =>
@@ -162,7 +160,6 @@ async function sourcedItem(id: string, issue = ISSUE) {
   return (await getWorkItem(db, id))!;
 }
 
-/** What the agent says, as the loop records it for work with no Linear session. */
 const says = (itemId: string, kind: "thought" | "action" | "response" | "error", body: string) =>
   enqueueOutboxOnce(db, {
     target: "linear",
@@ -263,7 +260,6 @@ describe("the session mirror contract", () => {
       "action",
     ]);
 
-    // A person writes in the outside session: the running agent gets it, as from the session page.
     const said = provider.recordSessionEvent({
       sessionId: item.sessionId,
       actorId: "outside-pat",
@@ -277,7 +273,6 @@ describe("the session mirror contract", () => {
       "Pat sent a message: Use the blue palette.",
     );
 
-    // The agent asks, and the person answers in the outside session.
     await applyWorkItemEvent(db, item.id, "blocking_question");
     const { question } = await askPg(
       db,
@@ -315,7 +310,6 @@ describe("the session mirror contract", () => {
     await says(item.id, "response", "The change is ready.");
     await publishes(item.id, "summary", "Made the widget blue.");
 
-    // The person stops the work from the outside session.
     const stop = provider.recordSessionEvent({
       sessionId: item.sessionId,
       actorId: "outside-pat",
@@ -336,14 +330,12 @@ describe("the session mirror contract", () => {
     expect(kinds.at(-1)).toBe("session_ended");
     expect(events.at(-1)).toMatchObject({ kind: "session_ended", outcome: "cancelled" });
     expect(kinds.indexOf("question_opened")).toBeLessThan(kinds.indexOf("question_answered"));
-    // Every event names the Paws session, the work item and the outside issue, with its own id.
     for (const event of events)
       expect(event).toMatchObject({ sessionId: item.sessionId, itemId: item.id, issue: ISSUE });
     expect(new Set(events.map((event) => event.eventId)).size).toBe(events.length);
     expect(events.map((event) => event.sequence)).toEqual(
       events.map((event) => event.sequence).toSorted((a, b) => a - b),
     );
-    // The plugin keeps the mapping to its own session; Paws stored every event as delivered.
     expect([...provider.sessionMirror.sessions]).toEqual([[item.sessionId, "outside-session-1"]]);
     expect((await stored(item.sessionId)).map((record) => record.outcome)).toEqual(
       events.map(() => "delivered"),
@@ -388,7 +380,6 @@ describe("a failing mirror", () => {
     );
     await mirror.deliver();
 
-    // The session page still works: the answer and the stop came in through the source.
     const answer = provider.recordSessionEvent({
       sessionId: item.sessionId,
       actorId: "outside-pat",
@@ -409,7 +400,6 @@ describe("a failing mirror", () => {
     expect((await getQuestion(db, question.id))?.status).toBe("answered");
     expect((await getWorkItem(db, item.id))!.state).toBe("cancelled");
 
-    // Paws stays the record: nothing reached the mirror, and nothing is missing in Paws.
     expect(shown(item.sessionId)).toEqual([]);
     expect((await sessionTimeline(db, item.id)).activities.map((entry) => entry.body)).toContain(
       "Reading the issue.",
@@ -420,7 +410,7 @@ describe("a failing mirror", () => {
     expect(waiting[0]).toMatchObject({ kind: "session_started", attempts: 1 });
     expect(waiting[0]?.lastError).toContain("failing");
 
-    // Each event is tried a bounded number of times and then passed over, so the queue empties.
+    // Why: Each event is tried a bounded number of times and then passed over, so the queue empties.
     for (let round = 0; round < waiting.length * MAX_MIRROR_DELIVERY_ATTEMPTS; round++) {
       clock += 60 * 60_000;
       await mirror.deliver();
@@ -473,7 +463,6 @@ describe("a failing mirror", () => {
     await says(item.id, "thought", "Reading the issue.");
     provider.sessionMirror.failures.push(new Error("outside system is down"));
     await mirror.deliver();
-    // The session's later events wait behind the one that failed.
     expect(shown(item.sessionId)).toEqual([]);
     expect((await stored(item.sessionId))[0]).toMatchObject({
       attempts: 1,
@@ -566,7 +555,6 @@ describe("what a mirror sends back", () => {
       expect(response.status).toBe(200);
       await mirror.apply();
     }
-    // The catch-up poll reads the same event again.
     await intake.pollOnce("fake");
     await mirror.apply();
     expect(followUps).toEqual([{ itemId: item.id, body: "Use the blue palette." }]);
@@ -645,10 +633,8 @@ describe("what a mirror sends back", () => {
     expect((await getWorkItem(db, item.id))!.state).toBe("running");
     expect((await getWorkItem(db, other.id))!.state).toBe("running");
 
-    // A message to work whose agent isn't running is refused, as on the session page.
     await applyWorkItemEvent(db, item.id, "blocking_question");
     const idle = act(item.sessionId, "outside-pat");
-    // An answer has to name a question of the same session.
     const question = await openQuestionPg(db, {
       itemId: other.id,
       sessionId: other.sessionId,

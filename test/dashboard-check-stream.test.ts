@@ -121,7 +121,7 @@ test("a runner check's partial output reaches the scoped issue API before the co
         type: "closeout_output",
         sha256: createHash("sha256").update(snapshot).digest("hex"),
       });
-      // Deliver only the new snapshot to avoid replaying the start row in this test.
+      // Why: Deliver only the new snapshot to avoid replaying the start row in this test.
       await journal.ingest(execution.id, Buffer.from(`${started}${marker}\n`), () => snapshot);
       const last = journal.pending(execution.id).at(-1)?.event;
       if (last?.type !== "closeout" || last.progress.type !== "output")

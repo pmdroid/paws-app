@@ -1,6 +1,5 @@
 import { readCsrfToken } from "./csrf";
 
-/** Wires the Retry buttons when the page reads a live engine on this origin. */
 export function createDeadDeliveryRetry(reload: () => Promise<void>) {
   const pending = new Set<string>();
   let message = "";

@@ -45,7 +45,6 @@ afterEach(async () => {
   for (const store of stores.splice(0)) await store.close();
 });
 
-/** A migrated, empty store, closed after the test. */
 async function emptyStore(): Promise<Db> {
   const store = await tempStore();
   stores.push(store);
@@ -79,10 +78,8 @@ const runner = (status: string, lastSeenAt: number | null, revokedAt: number | n
     });
   };
 
-/** A migrated store with healthy rows in every table the health checks read. */
 async function healthyStore(): Promise<Db> {
   const db = await emptyStore();
-  // Runners are seeded without their workspace and member parents.
   await withoutForeignKeys(db);
   await seed(
     db,
@@ -344,7 +341,6 @@ describe("server health", () => {
 
   test("database read failure returns 503 without exposing the error", async () => {
     const store = await tempStore();
-    // tempStore.close() now releases the store to the pool, so close its client directly.
     const client = (store.db.orm as unknown as { $client: { close(): Promise<void> } }).$client;
     await client.close();
     const { status, body } = await probe(store.db);

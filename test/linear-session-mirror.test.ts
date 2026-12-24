@@ -57,17 +57,12 @@ const NOW = Date.parse("2026-12-21T12:00:00.000Z");
 const SECRET = "fake-linear-webhook-secret";
 const ISSUE = { externalId: "issue-1", key: "PAS-1" };
 
-/**
- * The fake tracker with Linear's activity reconciliation: an activity whose client id Linear
- * already has is found, not posted again.
- */
 function reconcilingTracker() {
   const tracker = createFakeTracker();
   const posted = new Set<string>();
   const sessions: LinearSessionMirrorOptions["sessions"] = {
     async createActivity(update, options, session) {
       if (options?.reconcile && update.id !== undefined && posted.has(update.id)) {
-        // As Linear's adapter does, a found activity still gets its session update.
         if (session) await tracker.updateSession(session, options);
         return { id: update.id };
       }
@@ -94,7 +89,6 @@ function overridesWithoutSettings<T extends { settings?: unknown }>(value: T): O
   return rest;
 }
 
-/** The Linear plugin as an installed provider: its provider and the mirror beside it. */
 function linearInstance(
   options: Parameters<typeof createLinearIssueProvider>[0] & { mirror: LinearSessionMirror },
 ): IssueProviderInstance {
@@ -283,8 +277,6 @@ describe("the Linear session mirror contract", () => {
       mirror,
       now: () => NOW,
     });
-    // What each delivered event posted, read from the tracker: a redelivery the reconcile finds
-    // posts nothing, so it shows nothing new.
     const shown = new Map<string, string[]>();
     const posts = () => tracker.progress.length + tracker.questions.length;
     const watched = {
@@ -333,7 +325,6 @@ describe("the Linear session mirror", () => {
     expect(tracker.progress[0]).toMatchObject({ sessionId: "linear-session-1", kind: "thought" });
 
     await mirror.deliver(event({ kind: "session_started" }, 1));
-    // The same acknowledgement is found again, and the Paws session link is added once.
     expect(tracker.progress).toHaveLength(1);
     await mirror.deliver(event({ kind: "thought", body: "Reading the issue." }, 2));
     await mirror.deliver(
@@ -359,7 +350,6 @@ describe("the Linear session mirror", () => {
       { sessionId: "linear-session-1", summary: "Made the widget blue." },
     ]);
 
-    // A restart delivers the same events again: nothing posts twice.
     await mirror.deliver(event({ kind: "thought", body: "Reading the issue." }, 2));
     await mirror.deliver(event({ kind: "response", body: "The change is ready." }, 4));
     expect(bodies(tracker.progress)).toHaveLength(3);
@@ -405,7 +395,6 @@ describe("the Linear session mirror", () => {
       "The change is ready.",
     ]);
 
-    // Paws's own policy decides each entry's level, from its kind and the key it was recorded under.
     const detailed = mirrorFixture({
       settings: { mirror: true, detail: "standard" },
       activityDetail: (kind, key) =>
@@ -532,7 +521,6 @@ describe("the Linear session mirror", () => {
       ),
     );
     expect(bodies(tracker.progress).at(-1)).toBe("Answered in Paws by Pat: Blue");
-    // With the question answered, the next prompt is a message again.
     expect(await mirror.fromWebhook(accepted({}))).toEqual([
       expect.objectContaining({ kind: "message", body: "Use the blue palette." }),
     ]);
@@ -688,7 +676,7 @@ describe("the Linear session mirror", () => {
         occurredAtMs: NOW,
       },
     ]);
-    // A missed comment has the event id its webhook would have.
+    // Why: A missed comment has the event id its webhook would have.
     expect(
       await mirror.fromPoll({
         sessions: [],
@@ -887,7 +875,6 @@ describe("the Linear plugin in Paws", () => {
       "delivery-prompt-1",
     );
     expect(followUps).toEqual([{ itemId: item.id, body: "Use the blue palette." }]);
-    // The note Paws records about the message is not posted back to Linear.
     await mirror.deliver();
     expect(bodies(tracker.progress).filter((body) => body?.includes("sent a message"))).toEqual([]);
 

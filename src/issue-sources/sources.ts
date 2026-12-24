@@ -37,10 +37,8 @@ import type {
 import type { createSessionMirror } from "../session-mirror";
 import { installIdentities, installState, type IssueSourceSecrets } from "./state";
 
-/** A browser has this long to come back from the source after a connect starts. */
 export const CONNECT_STATE_TTL_MS = 10 * 60_000;
 
-/** The name core keeps an install's catch-up position under, in the install's storage area. */
 export const POLL_CURSOR = "poll";
 
 const SOURCE_NAME = /^[a-z][a-z0-9-]*$/;
@@ -48,36 +46,30 @@ const SOURCE_NAME = /^[a-z][a-z0-9-]*$/;
 export type IssueSourcesOptions = {
   db: Db;
   sources: readonly IssueSource[];
-  /** Connected installs get their webhook address and catch-up poll here. */
   intake: Pick<IssueIntake, "register" | "unregister">;
-  /** Connected installs that show Paws sessions get their events here. */
   mirror: Pick<ReturnType<typeof createSessionMirror>, "register" | "unregister">;
-  /** Without it a plugin can't keep a secret, and says so when it tries. */
+  /* Security: Without it a plugin can't keep a secret, and says so when it tries. */
   secrets?: IssueSourceSecrets;
-  /** The public address of Paws, when it has one. Webhook addresses are shown under it. */
   publicUrl?: string | null;
   now?: () => number;
 };
 
-/** One source plugin as a workspace sees it on the Integrations page. */
 export type IssueSourceListing = {
   source: string;
   label: string;
   state: "disconnected" | "connecting" | "connected";
   account: IssueSourceAccount | null;
   connectedAt: number | null;
-  /** Why a connected source takes no work now. Null when it does. */
   problem: string | null;
-  /** The path the source sends webhooks to. Null until the workspace has an install. */
+  /* Invariant: The path the source sends webhooks to. Null until the workspace has an install. */
   webhookPath: string | null;
   webhookUrl: string | null;
   settings: {
     schema: IssueSource["definition"]["configSchema"];
-    /** Saved settings, without the ones the schema marks `writeOnly`. */
+    /* Invariant: Saved settings, without the ones the schema marks `writeOnly`. */
     values: Record<string, JsonValue>;
-    /** The `writeOnly` settings that have a saved value. */
     secretsSet: string[];
-    /** Null when the saved settings pass the schema; otherwise what is wrong. */
+    /* Why: Null when the saved settings pass the schema; otherwise what is wrong. */
     problem: string | null;
   };
 };
@@ -135,7 +127,7 @@ function recordOf(value: unknown): Record<string, JsonValue> {
     : {};
 }
 
-/** The top-level settings a schema marks `writeOnly`: tokens and other values never shown again. */
+/* Invariant: The top-level settings a schema marks `writeOnly`: tokens and other values never shown again. */
 function writeOnlyKeys(schema: IssueSource["definition"]["configSchema"]): string[] {
   if (typeof schema !== "object" || schema === null) return [];
   const properties = recordOf((schema as Record<string, JsonValue>).properties);
@@ -144,12 +136,6 @@ function writeOnlyKeys(schema: IssueSource["definition"]["configSchema"]): strin
     .map(([name]) => name);
 }
 
-/**
- * The host of source plugins. It keeps one install of each source per workspace, runs the connect
- * flow, gives each connected install a webhook address and a catch-up poll through issue intake,
- * decides who may act through an install by its linked identities, and lends each plugin a storage
- * area that is emptied when the workspace disconnects.
- */
 export function createIssueSources(options: IssueSourcesOptions) {
   const { db } = options;
   const now = options.now ?? Date.now;
@@ -173,7 +159,6 @@ export function createIssueSources(options: IssueSourcesOptions) {
     sources.set(name, source);
     validators.set(name, validate);
   }
-  /** Connected installs that intake serves, by instance. */
   const active = new Map<string, Active>();
 
   function settingsProblem(source: IssueSource, config: unknown): string | null {
@@ -204,11 +189,7 @@ export function createIssueSources(options: IssueSourcesOptions) {
     };
   }
 
-  /**
-   * Who may act through an install: the member the source account is linked to, or an invited
-   * member with the email the source reports, who is linked from then on. Either way the person
-   * must still be an active member of the install's own workspace.
-   */
+  /* Invariant: Who may act through an install: the member the source account is linked to, or an invited member with the email the source reports, who is linked from then on. Either way the person must still be an active member of the install's own workspace. */
   function authorizerOf(install: IssueSourceInstallRecord) {
     return async (
       actor: ResolvedIssueActor,
@@ -268,7 +249,7 @@ export function createIssueSources(options: IssueSourcesOptions) {
         ? { linkAccountUrl: dashboardUrl(publicUrl, "/settings/account") }
         : {}),
       install: { workspaceId: install.workspaceId, label: source.label },
-      // The catch-up position lives in the install's storage area, so a disconnect clears it.
+      // Why: The catch-up position lives in the install's storage area, so a disconnect clears it.
       cursor: {
         read: () => context.state.cursor(POLL_CURSOR),
         write: (cursor) => context.state.setCursor(POLL_CURSOR, cursor),
@@ -286,7 +267,6 @@ export function createIssueSources(options: IssueSourcesOptions) {
     options.mirror.unregister(instance);
   }
 
-  /** Why the last browser sign-in of an install failed. The page shows it when it comes back. */
   const connectFailures = new Map<string, string>();
 
   async function finishConnect(
@@ -321,7 +301,7 @@ export function createIssueSources(options: IssueSourcesOptions) {
     try {
       await activate(done, source);
     } catch (error) {
-      // An install Paws can't serve must not read as connected.
+      // Invariant: An install Paws can't serve must not read as connected.
       await reset(done);
       throw error;
     }
@@ -329,13 +309,11 @@ export function createIssueSources(options: IssueSourcesOptions) {
     return done;
   }
 
-  /** Put an install back to disconnected and empty what it stored. */
   async function reset(install: IssueSourceInstallRecord) {
     deactivate(install.instance);
     await db.transaction((q) => disconnectIssueSourceSteps(q, install.id, now()));
   }
 
-  /** Why a connected install takes no work now, or null when it does. */
   async function connectionProblem(
     install: IssueSourceInstallRecord | null,
   ): Promise<string | null> {
@@ -451,15 +429,13 @@ export function createIssueSources(options: IssueSourcesOptions) {
           });
         });
       } catch {
-        // Provider errors may contain a code or token.
         return false;
       }
     },
 
-    /** The names of the source plugins this Paws has. */
     names: () => [...sources.keys()],
 
-    /** Serve every connected install. Call once at startup, before intake starts. */
+    /* Invariant: Serve every connected install. Call once at startup, before intake starts. */
     async start() {
       const installs = await db.run((q) => issueSourceInstallsSteps(q, null));
       for (const install of installs) {
@@ -482,7 +458,6 @@ export function createIssueSources(options: IssueSourcesOptions) {
       for (const instance of [...active.keys()]) deactivate(instance);
     },
 
-    /** Every source plugin with the workspace's connect state. */
     async list(workspaceId: string): Promise<IssueSourceListing[]> {
       const installs = await db.run((q) => issueSourceInstallsSteps(q, workspaceId));
       const bySource = new Map(installs.map((install) => [install.source, install]));
@@ -494,11 +469,6 @@ export function createIssueSources(options: IssueSourcesOptions) {
       return listings.sort((a, b) => a.label.localeCompare(b.label));
     },
 
-    /**
-     * Save a workspace's settings for a source, checked against the plugin's `configSchema`. A
-     * `writeOnly` setting left out keeps its saved value. A connected install picks the new
-     * settings up at once.
-     */
     async saveSettings(
       workspaceId: string,
       name: string,
@@ -523,10 +493,6 @@ export function createIssueSources(options: IssueSourcesOptions) {
       return { ok: true, listing: await listingOf(source, current) };
     },
 
-    /**
-     * Begin connecting a source for a workspace. The plugin either sends the browser to the source,
-     * which comes back through `callback`, or connects at once from the saved settings.
-     */
     async connect(
       workspaceId: string,
       name: string,
@@ -566,7 +532,6 @@ export function createIssueSources(options: IssueSourcesOptions) {
         return { ok: true, kind: "connected" };
       } catch (error) {
         journalCaught(error, "issueSources.connect", null);
-        // A newer connect may hold the install by now; only undo our own.
         const current = await db.run((q) =>
           issueSourceInstallByConnectStateSteps(q, stateHash, now()),
         );
@@ -575,11 +540,7 @@ export function createIssueSources(options: IssueSourcesOptions) {
       }
     },
 
-    /**
-     * Finish a connect the browser came back from. The `state` the source returns names the
-     * install; it works once and only until it expires. `userId`, when the caller is signed in,
-     * must be the member who began the connect.
-     */
+    /* Invariant: Finish a connect the browser came back from. The `state` the source returns names the install; it works once and only until it expires. `userId`, when the caller is signed in, must be the member who began the connect. */
     async callback(
       name: string,
       request: {
@@ -621,10 +582,6 @@ export function createIssueSources(options: IssueSourcesOptions) {
       }
     },
 
-    /**
-     * Disconnect a workspace's install: its webhook address stops answering, the plugin gives up
-     * the source's side, and everything the install stored is removed. The saved settings stay.
-     */
     async disconnect(
       workspaceId: string,
       name: string,
@@ -638,7 +595,6 @@ export function createIssueSources(options: IssueSourcesOptions) {
         try {
           await source.disconnect(contextOf(install));
         } catch (error) {
-          // The workspace's choice stands even when the source can't be told.
           journalCaught(error, "issueSources.disconnect", null);
         }
       }
@@ -647,10 +603,6 @@ export function createIssueSources(options: IssueSourcesOptions) {
       return { ok: true };
     },
 
-    /**
-     * Health rows of connected installs, for Doctor. A source that isn't connected has none. Name
-     * a workspace to see only its installs.
-     */
     async health(workspaceId?: string | null): Promise<IssueSourceHealthRow[]> {
       const rows: IssueSourceHealthRow[] = [];
       for (const { install, source, provider } of active.values()) {

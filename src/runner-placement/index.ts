@@ -19,7 +19,6 @@ export {
 
 export type PlacementPurpose = "prepare" | "work" | "helper";
 
-/** Why a runner may or may not run a person's work. `own` and `issue-vm` are eligible. */
 export type EligibleRunnerReason =
   | "own"
   | "issue-vm"
@@ -38,14 +37,11 @@ export type EligibleRunnerReason =
   | "owner-inactive";
 export type EligibleRunnersInput = {
   workspaceId: string;
-  /** The Linear team of the issue. */
   teamId: string;
-  /** The `workspace_user` who owns the work. */
   ownerUserId: string | null;
   agent?: string;
   purpose: PlacementPurpose;
   now?: number;
-  /** Include revoked runners in rejection diagnostics. They remain ineligible. */
   includeRevoked?: boolean;
   checkPaused?: boolean;
 };
@@ -104,33 +100,22 @@ export type PlacementRequest = {
   profile?: PlacementProfile;
   role: "implementer" | "reviewer";
   purpose: "prepare" | "work";
-  /** Failed hosts go last on retries. Excluded account bindings are never retried. */
+
   excludeRunnerIds?: readonly string[];
-  /** The runner of the previous turn, when this turn may resume its session. */
   previousRunnerId?: string;
-  /** Authority recheck of an already chosen runner. */
   skipSessionWait?: boolean;
   onSessionWait?: (runnerId: string) => void;
-  /** For work that continues no session, try this runner first. */
   preferRunnerId?: string;
-  /** The runner a handed-over run left: never return to it. */
+  /* Invariant: The runner a handed-over run left: never return to it. */
   handedOverFrom?: string;
-  /** The runner holding the item's last agent session, for implementer work. */
   session?: { runnerId: string; bindingId?: string; accountId?: string };
-  /**
-   * For implementer work leaving its previous runner: whether `runnerId` may restore the run's
-   * sealed session snapshot, and whether it runs the agent version that wrote it. Null when it
-   * may not, or there is no snapshot.
-   */
   restore?: (
     q: Q,
     runnerId: string,
     account?: PlacementAccount,
   ) => Steps<{ sameVersion: boolean } | null>;
-  /** Slots the caller holds per runner for runs it placed but has not assigned yet. */
   reserved?: ReadonlyMap<string, number>;
   skipAdmission?: boolean;
-  /** Reports policy and ranking rejections for this selection, without credentials. */
   onRejected?: (refusal: PlacementRefusal) => void;
   signal?: AbortSignal;
 };
@@ -162,10 +147,6 @@ export type PlacementDisposition = {
 export type RunnerPlacement = {
   candidates(input: PlacementRequest): Promise<readonly PlacementCandidate[]>;
   previewSteps?(q: Q, input: PlacementRequest): Steps<readonly PlacementCandidate[]>;
-  /**
-   * Why the person who owns the work has no runner Paws may use, or null when one is eligible
-   * (busy or not) or one of theirs is only offline, paused or outdated.
-   */
   setupNeed?(input: PlacementRequest): Promise<RunnerSetupNeed | null>;
   repositoryRefusals?(
     input: PlacementRequest,
@@ -174,7 +155,6 @@ export type RunnerPlacement = {
   finishedSteps(q: Q, input: PlacementFinish): Steps<PlacementDisposition>;
 };
 
-/** Why placement ranked a runner ahead of the others, recorded with its usage. */
 export type PlacementReason = "session_restore" | "extra_usage";
 
 export {

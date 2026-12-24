@@ -248,7 +248,6 @@ function location(response: Response): URL {
   return new URL(value!);
 }
 
-/** Sign in, consent and redeem the code: what a client does after discovery. */
 async function connect(
   world: World,
   options: {
@@ -300,7 +299,6 @@ function toolsListBody(): string {
   });
 }
 
-/** One raw `tools/list` request over /mcp, the way an HTTP client sends it. */
 function rawMcp(
   world: World,
   token: string | null,
@@ -336,7 +334,6 @@ async function expectInvalidToken(world: World, token: string) {
   expect(await response.text()).not.toContain("list_work");
 }
 
-/** The official SDK client, talking to the endpoint through `fetch`, with a bearer token. */
 async function sdkClient(world: World, token: string, url = `${world.origin}${MCP_PATH}`) {
   const client = new Client({ name: "paws-test", version: "0.0.1" });
   await client.connect(
@@ -1495,7 +1492,6 @@ describe("MCP endpoint over direct requests", () => {
   });
 });
 
-/** A client that keeps its OAuth state in memory, as Claude Code does on disk. */
 class MemoryOAuthProvider implements OAuthClientProvider {
   readonly clientMetadataUrl = CLIENT_ID;
   readonly redirectUrl = REDIRECT;

@@ -9,9 +9,6 @@ import type {
 import { fullStatusFixture, type FullStatus } from "../../src/dashboard/test/fixtures";
 import { showIssueView, statusApi, type Screen } from "./screen";
 
-// The issue page's agent transcript feed and its steer form, in the mockup's scenarios, and the
-// full transcript page. Fixture data only: the pictures are published.
-
 const ID = "ENG-102";
 const RUN = "r-102";
 const at = (clock: string) => `2026-10-09T${clock}:00.000Z`;
@@ -31,7 +28,6 @@ const DIFF = [
   "+    yield* rows.map(line);",
 ].join("\n");
 
-/** The run's updates, oldest first, shaped like the mockup's feed. */
 const ACTIVITY: StatusActivity[] = [
   { at: at("21:40"), kind: "system", text: "ACP session started with Gemini." },
   {
@@ -65,7 +61,6 @@ const ACTIVITY: StatusActivity[] = [
 
 type Change = (item: StatusItem, run: StatusRun, full: FullStatus) => void;
 
-/** Every GET the issue page reads, with ENG-102's run and session changed by `change`. */
 function scenario(change: Change = () => {}): Record<string, unknown> {
   const full = fullStatusFixture();
   const item = full.items.find((entry) => entry.id === ID)!;
@@ -74,7 +69,7 @@ function scenario(change: Change = () => {}): Record<string, unknown> {
   change(item, run, full);
   const api = statusApi(full);
   const detail = api[`/api/issues/${ID}`] as IssueDetailResponse;
-  // The item's Paws session takes a message, so the steer form shows.
+  // Why: The item's Paws session takes a message, so the steer form shows.
   detail.session = {
     pawsOnly: false,
     mirrorQuestions: true,
@@ -110,12 +105,9 @@ const verifying: Change = (item, run) => {
   run.state = "verifying";
 };
 
-/**
- * Scroll so the steer form sits near the top, below the page's 44px sticky bar, as a person
- * reading the transcript would.
- */
+/* Why: Scroll so the steer form sits near the top, below the page's 44px sticky bar, as a person reading the transcript would. */
 async function showSteer(page: Page): Promise<void> {
-  // A string, because the screens are typed without the DOM library.
+  // Why: A string, because the screens are typed without the DOM library.
   await page.evaluate(
     'document.getElementById("issue-steer")?.scrollIntoView({ block: "start" }); window.scrollBy(0, -72);',
   );
@@ -139,12 +131,10 @@ const SCENARIOS: [string, Change][] = [
   ["verifying", verifying],
 ];
 
-/** The full transcript: two agent sessions of the same run, as the transcript route answers. */
 const TRANSCRIPT: TranscriptEntry[] = [
   { at: at("21:20"), kind: "system", text: "Agent turn ended.", session: 1 },
   ...ACTIVITY.map((entry) => ({
     ...entry,
-    // On the full transcript page agent messages arrive as `system` lines.
     kind: entry.kind === "thought" ? ("system" as const) : entry.kind,
     session: 2,
   })),

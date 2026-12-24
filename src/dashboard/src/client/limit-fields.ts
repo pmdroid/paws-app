@@ -5,7 +5,6 @@ import { esc } from "./format";
 import { settingsNumber } from "./settings-markup";
 import { settingsRow } from "./ui/design-markup";
 
-/** One limit as a settings row. `extra` is HTML shown under the number and its default. */
 export function limitRow(
   label: string,
   hint: string,
@@ -18,14 +17,12 @@ export function limitRow(
   );
 }
 
-/** What a number field holds, or "invalid" for text the browser hides from `value`. */
 export function limitText(root: HTMLElement, id: string): string {
   const input = root.querySelector<HTMLInputElement>(`#${id}`);
   if (!input) return "";
   return input.validity?.badInput ? "invalid" : input.value.trim();
 }
 
-/** Shows or clears the problem under each field and ties the hints and the problem to its input. */
 export function showLimitProblems(
   root: HTMLElement,
   problems: Record<string, string | undefined>,

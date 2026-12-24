@@ -38,7 +38,6 @@ const SECRET_NEEDED = "Enter the secret access key again to use a new endpoint o
 
 const isSecret = (key: Field) => (SECRET as readonly string[]).includes(key);
 
-/** Enough of an access key ID to tell two apart. */
 function shortKey(id: string): string {
   return id.length > 8 ? `${id.slice(0, 4)}…${id.slice(-2)}` : id;
 }
@@ -206,7 +205,7 @@ export function createStorageSettings() {
     for (const key of PLAIN) draft[key] = data[key] ?? "";
     for (const key of SECRET) draft[key] = "";
   };
-  /** Paws never sends a saved secret to another bucket or endpoint, so a move needs it again. */
+  /* Security: Paws never sends a saved secret to another bucket or endpoint, so a move needs it again. */
   const secretMissing = () =>
     draft.kind === "s3" &&
     data?.kind === "s3" &&

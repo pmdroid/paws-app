@@ -43,7 +43,6 @@ const SETTINGS_BODY_ERRORS: Record<JsonBodyError["reason"], string> = {
   size: "Runner settings are too large.",
 };
 
-/** Why placement ranked the runner first, in the words the runner list shows. */
 const PREFERRED_BECAUSE: Record<string, string> = {
   session_restore: "can continue the agent's session",
   extra_usage: "runs on extra usage: no runner with quota was free",
@@ -57,7 +56,6 @@ export function createRunnerPlacementBrowser(options: { store: Db; now?: () => n
     if (!workspaceMemberUsable(current)) throw new Error("Workspace access is unavailable.");
     return current;
   }
-  /** The runner's label for a model it ran, such as "Opus 5.5 · 1M context". */
   async function modelLabel(runnerId: string, agent: string | null, model: string | null) {
     if (!model) return null;
     const resultJson = await store.run((q) => latestModelCatalogSteps(q, runnerId, agent ?? ""));

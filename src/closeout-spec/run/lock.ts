@@ -10,12 +10,6 @@ type Flock = (fd: number, operation: number) => number;
 
 let flockFn: Flock | null = null;
 
-/**
- * Hold an exclusive advisory lock on `<evidenceDir>/retry.lock` while `body`
- * runs. Attempts against the same evidence directory wait their turn.
- * The lock is per open file descriptor and is released when this process
- * exits. A policy with no `retry` does not take the lock.
- */
 export async function withRetryLock<T>(
   evidenceDir: string,
   enabled: boolean,

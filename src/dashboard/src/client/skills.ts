@@ -89,7 +89,6 @@ const AGENT_NAMES: Record<SkillAgent, string> = { claude: "Claude", codex: "Code
 const ALL_AGENTS: SkillAgent[] = ["claude", "codex"];
 const PATH = "/api/settings/skills";
 
-/** An npm package (optionally `name@version`) or a git URL, read from the one source field. */
 export function parseSkillSource(
   text: string,
   ref = "",
@@ -549,7 +548,6 @@ export function createSkillSettings(): {
     const input = event.target as HTMLInputElement;
     if (input.name !== "skill-upload" || !input.files?.length || view.busy) return;
     const files = [...input.files];
-    // Browsers prefix every path with the chosen folder's name; the skill starts inside it.
     const folder = files[0]!.webkitRelativePath.split("/")[0] || "skill";
     const form = new FormData();
     form.append("folder", folder);

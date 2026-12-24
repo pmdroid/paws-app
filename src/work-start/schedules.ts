@@ -37,7 +37,6 @@ function localParts(instant: number, timeZone: string) {
   };
 }
 
-/** Canonical IANA time zone; fixed offsets such as +05:30 are refused. */
 function validTimeZone(timeZone: string): boolean {
   if (timeZone.trim() !== timeZone || timeZone.length === 0) return false;
   try {
@@ -70,7 +69,6 @@ function offsetMs(timeZone: string, instant: number): number {
   );
 }
 
-/** Local wall time to UTC; null when clocks jump past it, first instant when clocks repeat it. */
 function instantOf(
   timeZone: string,
   day: { year: number; month: number; day: number },
@@ -94,7 +92,6 @@ function instantOf(
   return matches.length === 0 ? null : Math.min(...matches);
 }
 
-/** The next occurrence strictly after `after`; skipped local times and dates are passed over. */
 function nextOccurrence(input: Recurrence & { after: number }): Occurrence | null {
   const time = parseTime(input.localTime);
   if (!time) return null;

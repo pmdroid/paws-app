@@ -31,7 +31,6 @@ export function clip(text: string, max: number = RUNTIME_LIMITS.maxTextChars): s
 }
 
 export const REDACTED = "[redacted]";
-/** Paws access and refresh tokens, and the unprefixed 32-byte secrets such as sign-in codes. */
 const PAWS_TOKEN =
   /(?<![A-Za-z0-9_-])(?:paws(?:at|rt)_[A-Za-z0-9_-]{49}|[A-Za-z0-9_-]{43})(?![A-Za-z0-9_-])/g;
 
@@ -68,18 +67,13 @@ function olderThan(at: string | null, now: number, ms: number): boolean {
   return Number.isFinite(time) && now - time > ms;
 }
 
-/** `owner/name` of the pull request's or merge queue's repository. */
 export function repositoryOf(item: WorkFacts): string | null {
   if (item.mergeQueue?.repository) return item.mergeQueue.repository.toLowerCase();
   const match = item.pr?.url.match(/^https:\/\/github\.com\/([^/]+)\/([^/]+)\/pull\/\d+/);
   return match ? `${match[1]}/${match[2]}`.toLowerCase() : null;
 }
 
-/**
- * What Paws can prove about execution. A live runner lease or a claimed job, as the dashboard's
- * `doing` reports them, is the only proof of `executing`. An in-flight engine state without
- * that proof is `unknown`, so a stale `running` row never reads as work in progress.
- */
+/* Why: What Paws can prove about execution. A live runner lease or a claimed job, as the dashboard's `doing` reports them, is the only proof of `executing`. An in-flight engine state without that proof is `unknown`, so a stale `running` row never reads as work in progress. */
 export function executionOf(item: WorkFacts, now: number): Execution {
   const nowIso = new Date(now).toISOString();
   if (FINISHED.has(item.state)) {
@@ -173,7 +167,6 @@ const HELD_TEXT: Record<NonNullable<WorkFacts["held"]>["reason"], string> = {
   paused: "Paused by a person.",
 };
 
-/** Why the work is not moving, from the facts the dashboard already shows. */
 export function waitOf(item: WorkFacts): Wait | null {
   if (FINISHED.has(item.state)) return null;
   const blockers = item.blockers.slice(0, 20);
@@ -319,7 +312,6 @@ function latestVerdict(
   return (own.length > 0 ? own : verdicts).at(-1);
 }
 
-/** Envelope evidence of a page of summaries: the weakest item's, with what is missing. */
 export function combinedEvidence(
   items: readonly { execution: Execution }[],
   now: number,
@@ -364,10 +356,7 @@ function outcomeOf(check: StatusCheckFacts): CheckOutcome {
   }
 }
 
-/**
- * Closeout's checks per attempt and GitHub's CI, kept apart. A check carried from an accepted
- * earlier head reads `carried`; a check Paws has no record of is never reported as passed.
- */
+/* Invariant: Closeout's checks per attempt and GitHub's CI, kept apart. A check carried from an accepted earlier head reads `carried`; a check Paws has no record of is never reported as passed. */
 export function checksOf(
   detail: IssueDetail,
   attempt: number | undefined,

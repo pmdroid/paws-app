@@ -62,7 +62,6 @@ const TRANSCRIPT = Buffer.from(
 
 const REPOSITORY = { owner: "acme", repo: "paws", remoteUrl: "https://github.com/acme/paws.git" };
 
-/** `queued` starts the item queued with an active run and binds a repository, as a start does. */
 async function fixture(
   pollIntervalMs: number | null = 5,
   queued?: {
@@ -198,7 +197,6 @@ async function fixture(
   }
   let services = await open();
 
-  // The runner keeps heartbeating and acknowledging while Paws restarts.
   const tasks: Extract<RunnerCommand, { type: "task" }>[] = [];
   const sim = { stopped: false, paused: false };
   const handled = new Set<string>();
@@ -407,7 +405,6 @@ test("an answer task mid-turn keeps running through a Paws restart and finishes 
     const result = await resumed;
 
     expect(result).toMatchObject({ stopReason: "end_turn", agentExited: true });
-    // The resume read on from the consumed event, on the same command.
     expect(f.tasks).toHaveLength(1);
     expect(await f.commandCount()).toBe(commands);
     expect(messages(f.events)).toEqual(["After the restart."]);

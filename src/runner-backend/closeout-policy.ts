@@ -7,7 +7,7 @@ export function answerPolicyRequest(
 ): string {
   if (request.offset === undefined)
     return JSON.stringify({ error: "Paws refused a malformed Closeout policy request" });
-  // Older runners validate the original response shape strictly.
+  // Invariant: Older runners validate the original response shape strictly.
   const response =
     !request.includeRulecheckMode && policy.ok && !policy.absent
       ? { ...policy, rulecheckMode: undefined }

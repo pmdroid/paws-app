@@ -5,7 +5,6 @@ import { createSourceWiring } from "../src/source-wiring";
 
 type Options = Partial<Parameters<typeof createSourceWiring>[0]>;
 
-/** The wiring Paws runs with, over a test's database and fake sources. */
 export async function wireSources(db: Db, options: Options) {
   const wiring = await createSourceWiring({
     store: db,
@@ -28,7 +27,7 @@ export async function wireSources(db: Db, options: Options) {
   return { ...wiring, intake: wiring.issueIntake };
 }
 
-/** The same with a connectable source, so the source host is there too. */
+/* Why: The same with a connectable source, so the source host is there too. */
 export async function wireSourceHost(db: Db, options: Options) {
   const { intake, issueSources: host, ...rest } = await wireSources(db, options);
   if (!host) throw new Error("Give the wiring a source.");

@@ -47,16 +47,13 @@ export type SkillSettingsOptions = Pick<
   workspaceId?: string;
   csrfToken: string;
   trustedOrigin?: string;
-  /** The signed-in member's workspace role. Absent on a local Paws without workspaces. */
   role?: string;
-  /** Records every skill change in the audit history. */
   audit: (action: string, subject: string) => Promise<void>;
   now?: () => number;
 };
 
 const AGENT_NAMES: Record<string, string> = { claude: "Claude", codex: "Codex", grok: "Grok" };
 
-/** `GET` lists the pins; `POST` adds (JSON or an uploaded folder), updates, re-scopes, or removes. */
 export async function handleSkillSettingsRequest(
   request: Request,
   options: SkillSettingsOptions,

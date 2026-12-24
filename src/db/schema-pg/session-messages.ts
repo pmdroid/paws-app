@@ -2,11 +2,7 @@ import { bigint, check, index, pgTable, text, unique } from "drizzle-orm/pg-core
 import { sql } from "drizzle-orm";
 import { workItem } from "./items";
 
-/**
- * A message sent to a work item's Paws session, kept until an agent can take it. `state` moves
- * from pending through delivering to delivered or refused. `sequence` keeps one item's messages
- * in the order they were sent.
- */
+/* Invariant: A message sent to a work item's Paws session, kept until an agent can take it. `state` moves from pending through delivering to delivered or refused. `sequence` keeps one item's messages in the order they were sent. */
 export const sessionMessage = pgTable(
   "session_message",
   {
@@ -14,12 +10,11 @@ export const sessionMessage = pgTable(
     itemId: text("item_id")
       .notNull()
       .references(() => workItem.id),
-    /** The Paws session the message was written on. A replaced session never receives it. */
+    /* Invariant: The Paws session the message was written on. A replaced session never receives it. */
     sessionId: text("session_id").notNull(),
     workspaceId: text("workspace_id").notNull(),
     userId: text("user_id").notNull(),
     body: text().notNull(),
-    /** Stable across a retried request, so direct and worker delivery send it once. */
     requestKey: text("request_key").notNull(),
     sequence: bigint({ mode: "number" }).notNull(),
     state: text().default("pending").notNull(),

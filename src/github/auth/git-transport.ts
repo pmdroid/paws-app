@@ -56,7 +56,7 @@ export async function runGitHubGit(input: {
           : ["fetch", input.remoteUrl, input.refspec ?? "+refs/heads/*:refs/heads/*"];
       } else {
         if (!input.refspec) throw new Error("push needs a refspec");
-        // An empty lease is kept: Git reads `<ref>:` as "the ref must not exist yet".
+        // Invariant: An empty lease is kept: Git reads `<ref>:` as "the ref must not exist yet".
         args =
           input.lease !== undefined
             ? [

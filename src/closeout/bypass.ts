@@ -8,9 +8,7 @@ export type CloseoutBypass = {
   head: string;
   policyDigest: string;
   checkIds: readonly string[];
-  /** Linear user id of the person who approved the bypass. */
   actor: string;
-  /** Their name as Paws shows it, for the pull request body. */
   actorName?: string;
   reason: string;
 };
@@ -63,7 +61,6 @@ export function applyBypasses(
   return { ...evaluation, outcome, bypasses: used };
 }
 
-/** The pull request body's list of bypassed checks: each check, its reason and who approved it. */
 export function bypassSummary(approvals: readonly CloseoutBypass[]): string {
   const flat = (text: string) => text.replace(/\s+/g, " ").trim();
   return [

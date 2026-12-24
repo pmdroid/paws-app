@@ -6,7 +6,6 @@ import {
 } from "../src/db";
 import { runnerHelperLifetime, type RunnerProfile } from "../src/runner-protocol";
 
-// A command already issued by an older server when the current one takes over.
 export async function legacyHelper(
   db: Db,
   runnerId: string,

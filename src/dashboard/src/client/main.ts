@@ -129,7 +129,6 @@ const newWork = createNewWork(async (key) => {
   await router.navigate(routePath({ view: "issues", id: key }));
 });
 const findingsPage = lazyPage(async () => (await import("./findings")).createFindings());
-// The count on Questions is the reader's own waits, so it reads the same on every page.
 const needsInput = createNeedsInput((list) => {
   shell.setCounts({ questions: list?.count ?? 0 });
   if (currentRoute().view === "questions" || currentRoute().view === "issues") paint();
@@ -162,7 +161,9 @@ const painted = new Map<string, string | ReactElement>();
 const closeout = emptyCloseoutView();
 const logRequests = new Map<string, symbol>();
 let linkedHash = "";
-/** The path and hash of the link ask card last scrolled to, so a repaint does not scroll again. */
+/* Why: The path and hash of the link ask card last scrolled to, so a repaint does not scroll
+ * again.
+ */
 let linkedCard = "";
 let phase: RenderModel["phase"] = "loading";
 let error: string | null = null;
@@ -176,7 +177,6 @@ const bulkArchive = createBulkArchive({ selected: selectedIssueIds, reload: () =
 let currentIssueId: string | undefined;
 let questionCursor: string | null = null;
 let temporaryIssueView: { issue: string; mode: "simple" | "detailed" } | null = null;
-/** The issue whose page shows its full transcript mode; leaving the issue ends it. */
 let fullTranscriptIssue: string | null = null;
 let showAllDone = false;
 
@@ -317,7 +317,6 @@ async function reload(): Promise<void> {
   await refresh();
 }
 
-/** Loads the current page; true only when fresh data was applied and painted. */
 async function refresh(): Promise<boolean> {
   const route = currentRoute();
   if (route.view === "alias") {
@@ -356,7 +355,6 @@ function openIssue(route: Route): string | null {
   return route.view === "issues" ? route.id : null;
 }
 
-/** False when the session ended and the reader still has to sign in again. */
 async function signedIn(response: Response): Promise<boolean> {
   if (response.status !== 401) return true;
   workspaceReady = await initializeWorkspaceAccess(() => shownSettingsPage(currentRoute()));
@@ -385,7 +383,6 @@ function readerChanged(): void {
   void reload();
 }
 
-/** The open issue's sessions, runs and evidence, which its media and review draw mount from. */
 function pageData(): (RunEvidenceSource & { items: StatusItem[] }) | null {
   const route = currentRoute();
   if (page.issue && openDetail({ route, issue: page.issue }))
@@ -465,7 +462,6 @@ function schedule(): void {
   stopPolling = null;
   const route = currentRoute();
   if (routeResource(route) === null) return;
-  // Stored evidence does not change, and a repaint would interrupt the video.
   if (route.view === "evidence") return;
   const stopReload = livePoll(() => void reload(), PAGE_POLL_MS);
   const stopLiveIssue = openIssue(route)
@@ -495,10 +491,6 @@ function schedule(): void {
   };
 }
 
-/**
- * Files a pre-existing finding in Linear, or reads the issue already filed from it. The button
- * shows the issue, or Linear's error beside it.
- */
 async function fileFindingIssue(
   itemId: string,
   reviewId: string,
@@ -542,10 +534,6 @@ async function fileFindingIssue(
   paint();
 }
 
-/**
- * Starts or dismisses follow-up work Paws keeps, then reloads the issue. A refusal shows its
- * reason beside the buttons.
- */
 async function decideFollowUp(button: HTMLButtonElement, start: boolean): Promise<void> {
   const itemId = button.dataset["followUpItem"] ?? "";
   const version = Number(button.dataset["followUpVersion"] ?? "");
@@ -642,7 +630,6 @@ function signedInUserId(): string | null {
 let visibleIssueIds: string[] = [];
 let issueListSearch = "";
 
-/** Enter or leave the issue page's full transcript mode; leaving it shows Detailed, as entering did. */
 function setFullTranscript(issue: string, full: boolean): void {
   fullTranscriptIssue = full ? issue : null;
   temporaryIssueView = { issue, mode: "detailed" };
@@ -650,7 +637,6 @@ function setFullTranscript(issue: string, full: boolean): void {
   window.scrollTo({ top: 0, behavior: "instant" });
 }
 
-/** j and k move between transcript entries, wrapping; Enter opens or closes the focused one. */
 function transcriptEntryKey(key: string): boolean {
   if (!document.querySelector('.issue-layout[data-issue-view="detailed"]')) return false;
   const entries = [
@@ -940,7 +926,6 @@ function paint(): void {
   if (loadOpenLogs()) paint();
 }
 
-/** Screenshots from this origin can have marks drawn into them. */
 function drawsLocally(): boolean {
   return new URL(currentEngine()).origin === location.origin && source() === "live";
 }
@@ -963,7 +948,6 @@ function appPath(href: string): string | null {
   return matchRoute(path) ? `${path}${url.search}` : null;
 }
 
-/** The link a signed-out reader opened, so sign-in returns there instead of the overview. */
 function signInReturn(): string | null {
   const stored = takeSignInReturn();
   if (stored === null) return null;
@@ -1000,7 +984,6 @@ function followLink(event: MouseEvent, target: Element): void {
   void router.navigate(`${path}${new URL(link.href).hash}`);
 }
 
-/** A link ask link (`/dashboard/issues/PAS-633#risk`) scrolls to its card once the card is drawn. */
 function scrollToLinkedCard(): void {
   const key = `${location.pathname}${location.hash}`;
   if (!linkAskAnchor(location.hash) || key === linkedCard) return;
@@ -1148,7 +1131,7 @@ function onClick(event: MouseEvent): void {
     return;
   const action = target.closest("[data-action]")?.getAttribute("data-action");
   if (!action) return;
-  // A fold's summary opens through the page's saved view, so a refresh keeps it as shown.
+  // Why: A fold's summary opens through the page's saved view, so a refresh keeps it as shown.
   if (target.closest("summary[data-action]")) event.preventDefault();
   if (action === "issue-full") {
     const issue = openIssue(currentRoute());
@@ -1274,7 +1257,7 @@ function onClick(event: MouseEvent): void {
   const checkId = holder?.getAttribute("data-check") ?? "";
   if (!itemId || !Number.isInteger(attempt) || attempt < 1) return;
   if (action === "section-toggle") {
-    // A disclosure's summary toggles through the saved state, not natively, so a refresh keeps it.
+    // Why: A disclosure's summary toggles through the saved state, not natively, so a refresh keeps it.
     if (holder instanceof HTMLElement && holder.tagName === "SUMMARY") event.preventDefault();
     closeout.open[`section\n${itemId}`] = holder?.getAttribute("data-open") !== "true";
     paint();
@@ -1302,7 +1285,6 @@ function onClick(event: MouseEvent): void {
   }
   if (action === "issue-check-select") {
     if (closeoutChecks(itemId, attempt).some((check) => check.id === checkId)) {
-      // An open fold closes: "" keeps every check of that attempt folded.
       const open = holder?.getAttribute("data-open") === "true";
       (closeout.issueCheck ??= {})[`${itemId}\n${attempt}`] = open ? "" : checkId;
       paint();
@@ -1366,7 +1348,6 @@ function loadOpenLogs(refreshLive = false): boolean {
     const attempt = Number(row.dataset.attempt ?? "");
     const checkId = row.dataset.check ?? "";
     const check = closeoutChecks(itemId, attempt).find((entry) => entry.id === checkId);
-    // Evidence rows show no output, and a pending check has none yet.
     if (!check || check.kind === "evidence" || check.state === "pending") continue;
     const direct = row.dataset.action === "issue-check-select";
     const live = check.state === "running";
@@ -1444,7 +1425,6 @@ async function loadLog(
   paint();
 }
 
-/** One check's log from the open issue page's item. Null when the reader is signed out. */
 async function fetchLog(
   attempt: number,
   checkId: string,
@@ -1468,7 +1448,6 @@ async function fetchLog(
     : null;
 }
 
-/** Closeout attempts and checks are only in the open issue page's detail, not in the list. */
 function closeoutVerdict(itemId: string) {
   const data = openDetail({ route: currentRoute(), issue: page.issue }) ? page.issue : null;
   return data?.verdicts.find((entry) => entry.itemId === itemId);
@@ -1489,7 +1468,6 @@ function flashLabel(button: HTMLButtonElement | null, label: string): void {
   }, 1500);
 }
 
-/** A copied check link (`#check=<attempt>/<id>`) opens that attempt and row once, then scrolls to it. */
 function openLinkedCheck(): boolean {
   const hash = location.hash;
   if (hash === linkedHash) return false;

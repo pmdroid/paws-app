@@ -1,5 +1,3 @@
-// The runner card's Agents block: installed coding agents and a link to Agent accounts, at 1440 and 390 px.
-// Usage: bun run build:dashboard && bun scripts/verify-runner-agents-ui.ts <screenshot dir>
 import { chromium, expect } from "@playwright/test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

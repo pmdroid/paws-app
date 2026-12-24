@@ -29,12 +29,6 @@ const policy: GitCommitPolicy = {
   },
 };
 
-/**
- * A whole rebase-conflict return on a runner with a commit policy: the run's
- * branch conflicts with the main Paws fetched, the agent follows Paws's
- * rebase instruction, and the candidate goes through the runner worker, the
- * runner repository cache and the host import.
- */
 export async function probeRunnerRebaseReturn(
   root: string,
   observe: (name: string, passed: boolean, observed: unknown) => void,
@@ -78,7 +72,6 @@ export async function probeRunnerRebaseReturn(
   const mainSha = await commit("conflict.txt", "main\n", "Main moved");
   await invoke(["clone", "-q", "--bare", source, origin]);
 
-  // The host keeps a bare mirror; the item's head is its candidate ref there.
   const host = join(root, "host.git");
   const candidate = "refs/paws/candidates/item";
   await invoke(["clone", "-q", "--bare", origin, host]);
@@ -129,8 +122,6 @@ export async function probeRunnerRebaseReturn(
     { type: "fs_write", path: "conflict.txt", content: "resolved\n" },
     { type: "terminal", command: "git", args: ["add", "conflict.txt"] },
   ];
-  // What the agent does with the instruction: rebase onto the origin/main Paws
-  // fetched, or, as on PAS-432, fetch GitHub itself and merge the newer main.
   const merge = [
     { type: "terminal", command: "git", args: ["fetch", origin, "main"] },
     { type: "terminal", command: "git", args: ["merge", "--no-edit", "FETCH_HEAD"] },

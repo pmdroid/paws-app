@@ -90,7 +90,6 @@ const FROM_STEP: Record<string, JourneyStepId> = {
   merge_queue: "merging",
 };
 
-/** Work started in Paws with no Linear issue: it has no Linear session or Linear link. */
 export function sourcelessItem(
   item: Pick<StatusItem, "session"> & { links?: StatusItem["links"] },
 ) {
@@ -177,7 +176,6 @@ function journeyBase(
         step: lastFrom(item),
         tone: "failed",
         headline: "Stopped",
-        // Work started in Paws has no Linear session to restart from.
         reason: sourcelessItem(item)
           ? "Execution stopped with nothing to ask."
           : "Execution stopped with nothing to ask. Restart it from its Linear session.",

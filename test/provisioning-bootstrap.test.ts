@@ -139,16 +139,13 @@ const TOKEN_SUFFIX =
   " && sudo rm -f /var/lib/paws-bootstrap/token-key.pem" +
   " && sudo test -s /var/lib/paws-bootstrap/enrollment-token";
 const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-/** The token command: fixed text around base64 ciphertext, which RSA-OAEP makes random. */
 const TOKEN_COMMAND = new RegExp(
   `^${escape(TOKEN_PREFIX)}([A-Za-z0-9+/=]+)${escape(TOKEN_SUFFIX)}$`,
 );
 
-/** The VM's token key pair, as the token key command would print its public half. */
 const KEY = generateKeyPairSync("rsa", { modulusLength: 3072 });
 const PUBLIC_PEM = KEY.publicKey.export({ type: "spki", format: "pem" }).toString();
 
-/** The token the token command carries, decrypted with the VM's private key. */
 function decryptToken(command: string): string {
   const ciphertext = TOKEN_COMMAND.exec(command)?.[1];
   if (ciphertext === undefined) throw new Error(`not a token command: ${command}`);
@@ -163,7 +160,6 @@ function scriptToken(exe: FakeExeDev): void {
   exe.scriptExec(VM, TOKEN_COMMAND, {});
 }
 
-/** Every command carries no token, and exactly one carries its RSA-OAEP ciphertext. */
 function expectTokenOnlyEncrypted(sent: string[]): void {
   expect(sent.filter((command) => command.includes(TOKEN))).toEqual([]);
   const encrypted = sent.filter((command) => TOKEN_COMMAND.test(command));
@@ -207,7 +203,6 @@ function probe(state: {
 
 const INSTALLED = { version: `installed ${RUNNER_VERSION}`, config: CONFIG_SHA, mise: MISE_SHA };
 
-/** Bootstrap options over `exeDev`; a fake exe.dev also runs detached steps, as a VM would. */
 function options(exeDev: ExeDevBootstrapOptions["exeDev"] | FakeExeDev): ExeDevBootstrapOptions {
   return {
     exeDev: "scriptExec" in exeDev ? detaching(exeDev) : exeDev,
@@ -261,7 +256,6 @@ test("startInstall stages the installer, run script, config and token, then star
     { operation: "execVm", vm: VM, command: sent[3]!, timeoutMs: 25_000 },
     { operation: "execVm", vm: VM, command: START_INSTALL, timeoutMs: 25_000 },
   ]);
-  // No command line carries the token: only its ciphertext for the VM's own key.
   expectTokenOnlyEncrypted(sent);
 });
 
@@ -448,7 +442,6 @@ test("enroll runs the enroll command with the token file and returns the runner"
   const bootstrap = createExeDevBootstrap(options(exe));
 
   expect(await bootstrap.enroll(VM)).toEqual({ runnerId: "run_01", workspaceId: "ws_01" });
-  // A retry after the token file is gone: the daemon is already paired and prints the same JSON.
   expect(await bootstrap.enroll(VM)).toEqual({ runnerId: "run_01", workspaceId: "ws_01" });
   expect(exe.calls).toEqual([
     { operation: "execVm", vm: VM, command: STAGE, timeoutMs: 25_000 },
@@ -496,7 +489,6 @@ test("an enroll failure keeps the runner's cause in the step error", async () =>
   expect(error.step).toBe("enroll");
   expect(error.message).toContain("Cause: DNS lookup failed for paws.example.com (ENOTFOUND).");
   expect(error.message).not.toContain(TOKEN);
-  // The longest cause still survives the stderr tail the step error keeps.
   const long = `${line.slice(0, line.indexOf("Cause: "))}Cause: ${"x".repeat(299)}.`;
   const tail = setup();
   tail.scriptExec(VM, STAGE, {});
@@ -709,11 +701,6 @@ test("the exe.dev token never appears in a command sent to the VM", async () => 
   expect(headers.every((header) => header === `Bearer ${secret}`)).toBe(true);
 });
 
-/**
- * A scratch root with stand-ins for `sudo` and `install` (no root needed), and `run` to execute
- * a bootstrap command locally with the stage directory moved under that root. `openssl`, `base64`
- * and the shell are real. The stand-in `sudo` makes the runner's enroll fail.
- */
 function localVm() {
   const root = mkdtempSync(join(tmpdir(), "paws-bootstrap-"));
   const bin = join(root, "bin");
@@ -838,7 +825,6 @@ test("a second startInstall or enroll puts the config it computes now over an ea
   }
 });
 
-/** Run the staged run.sh with stub host commands; `host` names which ones the VM has and how they behave. */
 function runInstall(
   host: {
     dockerd: boolean;
@@ -938,7 +924,6 @@ test("the run script installs docker.io when the image has no Docker Engine and 
     "sh access=grant <stage>/install.sh --runner 1.4.0",
     "runuser -u paws-agent -- docker --host unix:///run/paws-agent-docker/docker.sock info",
   ]);
-  // It goes on to mise, which this stub refuses.
   expect(run.calls[6]).toStartWith("curl ");
   expect(run.error).toBe("");
 });
@@ -1037,7 +1022,6 @@ test("the VM's own openssl key receives the token, and a failed enroll still rem
   const bootstrap = createExeDevBootstrap(options(exe));
 
   await bootstrap.stageToken(VM, TOKEN);
-  // Encrypted to the key openssl made in the stage directory, so only the VM can read it.
   const sent = commands(exe);
   expect(sent[0]).toBe(TOKEN_KEY);
   expect(sent[1]).toMatch(TOKEN_COMMAND);
@@ -1083,7 +1067,6 @@ test("a slow step starts detached, is polled in calls under 30 s, and reports it
   expect(BOOTSTRAP_EXEC_TIMEOUT_MS).toBeLessThan(EXE_DEV_EXEC_LIMIT_MS);
   expect(clock.sleeps).toEqual([2_000, 2_000, 2_000, 2_000]);
 
-  // A step that finishes well hands its log back as its output.
   const paired = JSON.stringify({ paired: true, runnerId: "run_01", workspaceId: "ws_01" });
   exe.scriptExec(VM, pollCommand("enroll"), {
     stdout: `exited 0\nenrolling ada-paws\n${paired}\n`,
@@ -1122,10 +1105,8 @@ test("a detached step past its budget is stopped, and one that vanished says so"
   );
 });
 
-/** The shells a guest's `sh` may be: dash on Debian and Ubuntu, bash elsewhere. */
 const GUEST_SHELLS = ["dash", "bash"].filter((name) => Bun.which(name) !== null);
 
-/** A scratch root whose `sh` is `shell`, with stand-ins for `sudo` and `install`. */
 function detachedVm(shell: string) {
   const root = mkdtempSync(join(tmpdir(), "paws-detached-"));
   const bin = join(root, "bin");
@@ -1147,7 +1128,6 @@ function detachedVm(shell: string) {
     );
     return { exitCode: result.exitCode, stdout: result.stdout.toString() };
   };
-  /** Live (not zombie) processes in the step's process group. */
   const live = (pid: string) =>
     Bun.spawnSync(["ps", "-o", "stat=", "-g", pid.trim()])
       .stdout.toString()
@@ -1165,8 +1145,6 @@ test("a detached step runs in the background on a real shell and its poll reads 
   for (const shell of GUEST_SHELLS) {
     const vm = detachedVm(shell);
     const started = Date.now();
-    // The sleep is the proof the start returned early. A GitHub runner spent 415 ms in the
-    // nested shells before the old 250 ms bound, which is still under this bound.
     const start = vm.run(detachCommand("enroll", "echo out; sleep 1.5; echo err >&2; exit 3"));
     expect(Date.now() - started).toBeLessThan(1_200);
     expect(start).toEqual({ exitCode: 0, stdout: expect.stringMatching(/^[1-9][0-9]*\n$/) });
@@ -1196,7 +1174,6 @@ test("stopping a detached step, or starting it again, ends its whole process gro
     expect(vm.live(first)).toBe(0);
     expect(vm.run(pollCommand("tailnet-join")).stdout).toBe("lost\n");
 
-    // A retry while an earlier run still goes stops that run before starting its own.
     const earlier = vm.run(detachCommand("tailnet-join", long)).stdout;
     await until(() => vm.live(earlier) >= 3);
     expect(vm.live(earlier)).toBeGreaterThanOrEqual(3);

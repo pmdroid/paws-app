@@ -57,7 +57,6 @@ function entry(
   };
 }
 
-/** acme/platform queues three issues; acme/web merges each when green. */
 function twoRepositories(): FullStatus {
   const snapshot = fullStatusFixture();
   snapshot.generatedAt = NOW;
@@ -141,7 +140,6 @@ function page(
   }).content;
 }
 
-/** The markup of one row, waiting or finished. */
 function rowHtml(html: string, itemId: string): string {
   const at = html.indexOf(`data-merge-row="${itemId}"`);
   if (at === -1) return "";
@@ -149,7 +147,6 @@ function rowHtml(html: string, itemId: string): string {
   return rest.slice(0, rest.search(/<div role="listitem"|<\/section>/));
 }
 
-/** The text of one row, tags stripped. */
 function rowText(html: string, itemId: string): string {
   return rowHtml(html, itemId)
     .replace(/<[^>]+>/g, " ")
@@ -157,7 +154,6 @@ function rowText(html: string, itemId: string): string {
     .trim();
 }
 
-/** The markup of one lane, found by the text beside its name. */
 function lane(html: string, sub: string): string {
   const section = html.split('<section class="mq-lane').find((part) => part.includes(`>${sub}<`));
   return section ?? "";

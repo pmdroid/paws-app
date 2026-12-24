@@ -1,19 +1,16 @@
 export type RiskTier = "high" | "normal";
 export type RiskClassification = {
   tier: RiskTier;
-  /** The changed paths a high-risk glob matched, sorted. Empty when the tier is `normal`. */
   paths: string[];
 };
 
-/** The repository file read from the candidate's base commit. One glob per line, `#` comments. */
 export const HIGH_RISK_PATHS_FILE = ".paws/high-risk-paths";
 export const BUILT_IN_HIGH_RISK_GLOBS = [".agents/**", ".paws/**", ".rulecheck/**"] as const;
 export const HIGH_RISK_PATHS_FILE_MAX_BYTES = 65_536;
 export const HIGH_RISK_GLOB_MAX = 300;
 export const HIGH_RISK_GLOBS_MAX = 200;
 
-/**
- * Why `glob` is not a high-risk glob, or null when it is one. A glob matches the whole
+/* Why: Why `glob` is not a high-risk glob, or null when it is one. A glob matches the whole
  * repository-relative path, so `src/auth/**` covers everything under `src/auth`. A negated glob
  * would match almost every path, so it is refused rather than read as an exclusion.
  */
@@ -30,10 +27,6 @@ export function highRiskGlobError(glob: string): string | null {
   return null;
 }
 
-/**
- * The globs in a `.paws/high-risk-paths` file. Blank lines and lines starting with `#` are
- * skipped; a line that is not a valid glob is skipped too, since the file can only add paths.
- */
 export function parseHighRiskPathsFile(text: string): string[] {
   const globs: string[] = [];
   for (const line of text.split(/\r?\n/)) {
@@ -45,7 +38,6 @@ export function parseHighRiskPathsFile(text: string): string[] {
   return globs;
 }
 
-/** The tier for a candidate that changes `changed`, given every applicable high-risk glob. */
 export function classifyRisk(
   changed: readonly string[],
   globs: readonly string[],
@@ -60,7 +52,6 @@ export function classifyRisk(
 }
 
 export type RiskList = "settings" | "file" | "built-in";
-/** One matched path and every list with a glob that matched it. */
 export type RiskMatch = { path: string; lists: RiskList[] };
 
 export function classifyRiskByList(
@@ -90,10 +81,6 @@ export function classifyRiskByList(
 
 const LISTED_PATHS = 20;
 
-/**
- * `Risk: high — src/auth/session.ts` for the pull request body and the Linear session. Null is a
- * head Paws could not classify.
- */
 export function riskLine(risk: RiskClassification | null): string {
   if (risk === null) return "Risk: unknown — Paws could not read the paths this change touches";
   if (risk.tier === "normal") return "Risk: normal — no high-risk path changed";
@@ -102,11 +89,6 @@ export function riskLine(risk: RiskClassification | null): string {
   return `Risk: high — ${listed}${more > 0 ? ` and ${more} more` : ""}`;
 }
 
-/**
- * Why a person's approval of `approvedHead` carried over to a later head: "The approval of
- * 4b317d5 carried over: none of the files the fix changed since then is a high-risk path
- * (`test/x.test.ts`)."
- */
 export function riskCarryOverReason(approvedHead: string, changed: readonly string[]): string {
   const files = changed.length
     ? ` (${riskLine({ tier: "high", paths: [...changed] }).replace(/^Risk: high — /, "")})`

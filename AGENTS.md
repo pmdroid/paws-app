@@ -177,16 +177,18 @@ Stay inside the directory your issue owns. Shared files are `src/index.ts` (wire
 
 Call `transition()`, `enqueueJob()`, and `enqueueOutbox()` from the owner module; do not edit the edge table or the job claim to add a second path.
 
-Domain rows are `work_item`, `run`, and `inbox_event`. Sibling items share `work_item.delegation_id`. `work_item.state` uses the unions in `src/core/states.ts`, and `transition()` is the work-item edge table.
-
-Work-item states are `planning`, `queued`, `running`, `paused`, `awaiting_input`, `recovering`, `verifying`, `failed`, `merge_queue`, `manual`, `completed`, `merged` and `cancelled`. There is no `exhausted` or `awaiting_signoff`: a spent budget is a question in `awaiting_input`, and `failed` means execution stopped with nothing to ask. Session title and plan derive from the state, the restart reason and whether the pull request exists; do not add a second state machine for them. Title and plan derive from `transition()`, and `canReportProgress` in `src/loop` is the only activity gate: after the pull request response it passes only the final response and `ask()` elicitations.
+Use `transition()` for work-item state changes and `canReportProgress` for activity. Do not add a second state machine.
 
 Send an item back to the agent only with `restart()` and ask a person only with `ask()`, both from `src/loop`. Do not apply `blocking_question` or open a question from anywhere else. Deterministic Closeout steps never run through a model turn. The merge lane squashes only when `mergeable(S)` holds, with expected head S. `[merge] main_moved` decides what a rebased head needs: `"ci"` (default) carries Closeout's acceptance to it and waits for green CI, `"overlap"` merges without a rebase when main touched none of the pull request's files, and `"closeout"` sends it back through Closeout.
 
 A lifecycle transition records the operation that happened, one event per logical step. An operation that runs no agent turn does not pass through `running`: reusing accepted work applies `closeout_accepted` from the state it waits in, a completed plan applies `answer_completed` from `awaiting_input`, an approval or access answer that continues verification applies `reverify_requested` from `awaiting_input`, an answered Stop applies `answer_stopped`, and a failure in the merge queue applies `work_failed`. No edge enters `planning`; the state stays for stored rows and the dashboard contract.
 
-Repository documentation is for people installing, configuring and using Paws. Read source and tests for implementation details; do not add architecture notes, API contracts, design specs or technical reports. Keep verification procedures in the verification skill.
+Repository documentation is for people installing, configuring and using Paws. Read source and tests for implementation details; do not add architecture notes, API contracts, design specs or technical reports. Keep verification procedures in the verification skill. Update an existing user guide first. For a new user guide, add its exact path to the exclusions in `.rulecheck/rules/docs/user-facing-only.rule.ts` and link it from another user guide. Never exempt a directory to bypass the check.
 
 ## Dashboard design
 
-Before changing markup, CSS or copy under `src/dashboard/src/client`, read and follow the [dashboard design system](docs/design-system.md). Use its tokens for colours, font sizes, radii and shadows. Capture a 1440x900 screenshot and compare it with the matching mockup.
+Before changing markup, CSS or copy under `src/dashboard/src/client`, follow the existing dashboard components. Use the dashboard tokens for colours, font sizes, radii and shadows. Capture a 1440x900 screenshot and compare it with the matching mockup.
+
+## Code comments
+
+Remove narration, commented-out code and JSDoc. Keep required tooling directives intact. In TypeScript, use `// Why: …` for a non-obvious decision, `// Security: …` for a security constraint, or `// Invariant: …` for a safety condition. For multiple lines use a single block starting with `/* Why: …`, `/* Security: …` or `/* Invariant: …`. In Python use the same labels after `#`. Explain what could go wrong if the code changes. Delete redundant comments instead of labelling them.

@@ -243,7 +243,7 @@ export function createBoatIssueVms(options: BoatIssueVmOptions): BoatIssueVms {
     async wake(name, reporter) {
       await reporter?.report({ stage: "waking" });
       await resume(name, options.wakeMs ?? 120_000);
-      // A retry can find the VM already running after a failed readback.
+      // Invariant: A retry can find the VM already running after a failed readback.
       await reporter?.report({ stage: "securing_network" });
       await adapter.verifyInbound(name);
     },

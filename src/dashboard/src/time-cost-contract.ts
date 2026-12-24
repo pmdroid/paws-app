@@ -1,63 +1,38 @@
-/**
- * The issue page's time and cost read model, an optional part of `GET /api/issues/:id`.
- * Figures come from Paws's own work-item history, agent usage records, issue VM records and
- * the daily infra cost ledger, keyed by work item, never by an external issue identifier.
- */
+/* Invariant: The issue page's time and cost read model, an optional part of `GET /api/issues/:id`. Figures come from Paws's own work-item history, agent usage records, issue VM records and the daily infra cost ledger, keyed by work item, never by an external issue identifier. */
 
-/**
- * How far an amount is known. `none`: no record in scope, so there is nothing to price.
- * `reported`: every record carries a reported or ledger amount, which may be zero.
- * `estimated`: some of it is priced from Paws's model or VM rates. `partial`: some records
- * carry no amount and no rate. `unreported`: none of them do.
- */
 export const AMOUNT_STATUSES = ["none", "reported", "estimated", "partial", "unreported"] as const;
 export type AmountStatus = (typeof AMOUNT_STATUSES)[number];
 
-/** Micros of one currency; `estimatedMicros` of `micros` are estimates. */
 export interface StatusAmount {
   currency: string;
   micros: number;
   estimatedMicros: number;
 }
 
-/** Agent spend: every agent usage record in scope, Closeout review included. */
 export interface StatusAgentSpend {
-  /** Agent turns: one per runner turn of the coding agent, review and helper calls left out. */
   turns: number;
-  /** Agent usage records in scope. */
   records: number;
-  /** Records with neither a reported cost nor a model price to estimate one. */
   unreported: number;
-  /** One entry per currency, never summed across currencies. */
+  /* Invariant: One entry per currency, never summed across currencies. */
   amounts: StatusAmount[];
   status: AmountStatus;
 }
 
-/** Issue VM runtime from the VMs' awake intervals, whatever state the item was in. */
 export interface StatusVmUsage {
-  /** Wall time any issue VM in scope was awake; VMs awake at once count once. */
   runtimeMs: number;
-  /** Issue VMs in scope, replaced and deleted ones included. */
   vms: number;
-  /** Ledger charges for priced days and rate estimates after them. */
   amounts: StatusAmount[];
-  /** Awake time Paws has no price for. Time on a host runner is a runner charge instead. */
   unpricedMs: number;
   status: AmountStatus;
-  /**
-   * The hourly rates Paws priced this runtime at, one per distinct rate, in micros. Absent in
-   * older payloads. Ledger days use the ledger's charge, not these rates.
-   */
   rates?: StatusVmRate[];
 }
 
-/** One hourly VM rate: `hourlyMicros` of `currency` per hour of awake runtime. */
 export interface StatusVmRate {
   currency: string;
   hourlyMicros: number;
 }
 
-/** The item's share of priced runners, from the daily ledger. Never part of `combined`. */
+/* Invariant: The item's share of priced runners, from the daily ledger. Never part of `combined`. */
 export interface StatusRunnerCharge {
   amounts: StatusAmount[];
   ms: number;
@@ -67,9 +42,8 @@ export interface StatusRunnerCharge {
 export interface StatusElapsed {
   since: string;
   until: string;
-  /** Wall time of the work in scope; work running at once counts once. */
   ms: number;
-  /** Some work in scope is still open, so `until` is `asOf`. */
+  /* Invariant: Some work in scope is still open, so `until` is `asOf`. */
   open: boolean;
 }
 
@@ -78,34 +52,23 @@ export interface StatusTimeCostTotals {
   agent: StatusAgentSpend;
   vm: StatusVmUsage;
   runner: StatusRunnerCharge;
-  /**
-   * Agent plus issue VM spend, per currency. Runner charges stay out. `complete` is false when
-   * either part has spend with no amount, so the sum is a lower bound.
-   */
+  /* Why: Agent plus issue VM spend, per currency. Runner charges stay out. `complete` is false when either part has spend with no amount, so the sum is a lower bound. */
   combined: { amounts: StatusAmount[]; complete: boolean };
 }
 
-/** One stay in one engine state. A state entered again starts a new interval. */
 export interface StatusStateInterval {
   state: string;
   startedAt: string;
-  /** Null while the item is still in it. A terminal state is a zero-length snapshot. */
   endedAt: string | null;
   ms: number;
-  /** The nth time the item entered this state, from 1. */
   entry: number;
-  /** The event that entered it, null for the state the item started in. */
   event: string | null;
   kind: "transition" | "restart" | "ask" | null;
   reason: string | null;
-  /** Issue VM awake time during this interval. */
   vmMs: number;
 }
 
-/**
- * Totals per engine state, in the order the item first entered each. Agent amounts follow the
- * time each usage record was observed. VM amounts are always rate estimates.
- */
+/* Invariant: Totals per engine state, in the order the item first entered each. Agent amounts follow the time each usage record was observed. VM amounts are always rate estimates. */
 export interface StatusStateCost {
   state: string;
   ms: number;
@@ -119,29 +82,23 @@ export interface StatusStateCost {
 
 export const TIME_COST_ROLES = ["issue", "earlier", "sibling"] as const;
 
-/** One work item's own figures: the issue shown, an earlier session of it, or a sibling. */
 export interface StatusTimeCostItem {
   workItemId: string;
   role: (typeof TIME_COST_ROLES)[number];
-  /** The issue's public key: its source identifier, or the work item id without one. */
+  /* Invariant: The issue's public key: its source identifier, or the work item id without one. */
   key: string;
   title: string;
   state: string;
   totals: StatusTimeCostTotals;
-  /** The newest state intervals, oldest first; `intervalsOmitted` older ones are left out. */
   intervals: StatusStateInterval[];
   intervalsOmitted: number;
   states: StatusStateCost[];
 }
 
 export interface StatusTimeCost {
-  /** When the figures were read. Open work counts up to here. */
   asOf: string;
-  /** The last day the daily infra ledger priced. Later VM time is estimated from rates. */
   ledgerThrough: string | null;
-  /** Every session of this issue, shared records counted once. */
   issue: StatusTimeCostTotals;
-  /** This issue with the work items delegated with it, when there are any. */
   group?: StatusTimeCostTotals;
   items: StatusTimeCostItem[];
 }
@@ -323,10 +280,7 @@ function readTimeCostItem(input: unknown, path: string): StatusTimeCostItem {
   };
 }
 
-/**
- * Reads the optional time and cost model. A body without it, or with one this client can't
- * read, yields `undefined` so the rest of the issue page still renders.
- */
+/* Why: Reads the optional time and cost model. A body without it, or with one this client can't read, yields `undefined` so the rest of the issue page still renders. */
 export function readTimeCost(
   input: unknown,
   path = "issue.timeCost",

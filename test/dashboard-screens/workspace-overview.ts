@@ -32,7 +32,6 @@ export default [
       await page.locator('[data-overview-link="debug"]').scrollIntoViewIfNeeded(),
   },
   {
-    // The Integrations page runs the prerequisite checks; the overview shows their result after it.
     name: "workspace-overview-checked",
     path: "/workspace/integrations",
     api,

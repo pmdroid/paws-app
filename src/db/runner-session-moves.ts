@@ -1,10 +1,6 @@
 import { and, desc, eq } from "drizzle-orm";
 import { type Q, type Steps, type Db } from "./db";
 
-/**
- * `moving` while the runner hands the session over or Paws places it, `waiting` while no runner
- * is eligible, and `stayed` when the runner kept the session.
- */
 export type RunnerSessionMoveStatus = "moving" | "waiting" | "stayed";
 export type RunnerSessionMove = { status: RunnerSessionMoveStatus; reason: string | null };
 
@@ -27,7 +23,6 @@ export function* requestRunnerSessionMoveSteps(q: Q, input: MoveRequest): Steps<
   );
 }
 
-/** Starts or restarts the move of `runId` off `runnerId`. */
 export async function requestRunnerSessionMove(store: Db, input: MoveRequest): Promise<void> {
   await store.run((q) => requestRunnerSessionMoveSteps(q, input));
 }
@@ -56,17 +51,14 @@ export function* noteRunnerSessionMoveSteps(q: Q, input: MoveNote): Steps<void> 
   );
 }
 
-/** Records how the move of `runId` off `runnerId` stands, creating it for a move Paws started. */
 export async function noteRunnerSessionMove(store: Db, input: MoveNote): Promise<void> {
   await store.run((q) => noteRunnerSessionMoveSteps(q, input));
 }
 
-/** Forgets the move of `runId` off `runnerId`, as when the run ended before it moved. */
 export function* clearRunnerSessionMoveSteps(q: Q, runId: string, runnerId: string): Steps<void> {
   yield* q.exec(q.orm.delete(q.t.runnerSessionMove).where(thisMove(q, runId, runnerId)));
 }
 
-/** The move of `runId` off `runnerId`, or null when none was asked or it landed elsewhere. */
 export function* runnerSessionMoveSteps(
   q: Q,
   runId: string,

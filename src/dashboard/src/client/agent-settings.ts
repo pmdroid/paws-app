@@ -17,7 +17,6 @@ import { errorBanner } from "./page-states";
 import { workspaceReader } from "./workspace";
 
 const ROLES: AgentRole[] = ["implementer", "reviewer"];
-// Match the runner catalog refresh interval, even when settings remounts.
 const CATALOG_TTL_MS = 60_000;
 const DEFAULTS = {
   implementer: {
@@ -161,7 +160,7 @@ function code(text: string, attributes = ""): string {
   return `<code${attributes}>${esc(text)}</code>`;
 }
 
-/** Where a default comes from. The Paws host's environment sets it, so the page only shows it. */
+/* Why: Where a default comes from. The Paws host's environment sets it, so the page only shows it. */
 function defaultSource(view: SettingsView, role: DefaultRole): string {
   const profile = view.data!.defaults[role];
   const { variable, empty } = DEFAULTS[role];
@@ -290,7 +289,6 @@ function schemaIssues(error: string): { path?: unknown[] }[] | null {
 
 type PresetField = "name" | "reviewer";
 
-/** The problem to show on a preset's own row, and the field it belongs to. */
 function rowError(
   error: string | null,
   row: PresetRow,

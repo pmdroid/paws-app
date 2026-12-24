@@ -113,9 +113,7 @@ export type RunnerServiceOptions = {
   now?: () => number;
   onError(error: unknown): void;
   repositoryAccess?: RunnerRepositoryAccessOptions;
-  /** Encrypted transcript storage and its key from `~/.paws/secrets`. */
   transcripts?: { objects: RunnerTranscriptObjects; key: Buffer };
-  /** Encrypted agent session snapshot storage and its key from `~/.paws/secrets`. */
   agentSessions?: { objects: AgentSessionObjects; key: Buffer };
   runnerFiles?: { objects: RunFileObjects; key: Buffer };
   runBundles?: { objects: RunBundleObjects; key: Buffer };
@@ -124,7 +122,6 @@ export type RunnerServiceOptions = {
   discoverModels?: boolean;
   defaultProfiles?: () => AgentProfiles;
   modelCatalog?: ReturnType<typeof createRunnerModelCatalog>;
-  /** Queue login_check commands in the background so agent sign-in status stays current. */
   checkSignIn?: boolean;
   readRepositoryVm?: Parameters<typeof createRunnerWork>[0]["readRepositoryVm"];
 };
@@ -136,10 +133,8 @@ export type RunnerHttpOptions = {
   port: number;
   now?: () => number;
   repositoryAccess?: RunnerRepositoryAccessOptions;
-  /** Registered skill bundles runners download, `<name>/<version>/skill.tar.gz`. */
   skillsRoot?: string;
   skillObjects?: RunFileObjects;
-  /** The dashboard's public HTTPS origin, written into a new host's config on Add a host. */
   publicUrl?: string | null;
   runnerUrl?: string | null;
   storageReports?: RunnerRoute;
@@ -238,7 +233,6 @@ export async function openRunnerServices(options: RunnerServiceOptions) {
   const signInTimer = options.checkSignIn ? setInterval(checkSignIn, 15_000) : undefined;
   signInTimer?.unref();
   if (options.checkSignIn) checkSignIn();
-  // The first pass also deletes objects a crash left behind between discarding rows and deleting.
   const pruneAgentSessions = () =>
     void agentSessions
       ?.prune()
@@ -406,7 +400,6 @@ export async function startRunnerHttp(services: RunnerServices, options: RunnerH
         (await http.browser(request, principal, sessionIds)) ?? health.browser(request, principal)
       );
     },
-    /** `POST /api/runner-enrollments`: a host enrolls itself with a member's token. */
     async hostEnrollment(request: Request) {
       return withSigningKeys(await http.hostEnrollment(request), signingKeys);
     },
@@ -484,10 +477,7 @@ async function withSigningKeys(
   });
 }
 
-/**
- * Retros are gone from Paws, but runners released before that still poll for retro commands.
- * They get an empty list, and a retro they still hold is released and refused, so it ends.
- */
+/* Invariant: Retros are gone from Paws, but runners released before that still poll for retro commands. They get an empty list, and a retro they still hold is released and refused, so it ends. */
 export function retiredRetroCommands(request: Request): Response | null {
   const path = new URL(request.url).pathname;
   const json = (value: unknown, status = 200) =>

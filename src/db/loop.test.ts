@@ -1,5 +1,5 @@
 import { cancelOpenJobs } from "./jobs";
-import { describe, expect, test } from "bun:test";
+import { describe, expect, onTestFinished, test } from "bun:test";
 import { sql } from "drizzle-orm";
 import { FakeClock, systemClock } from "../core";
 import { activeHostOperations, sampleHostOperations } from "../host-operation";
@@ -136,7 +136,8 @@ describe("job loop", () => {
 
   test("polls until a timer row is due", async () => {
     const clock = new FakeClock(0);
-    const db = (await tempStore()).db;
+    const { db, close } = await tempStore();
+    onTestFinished(close);
     const loop = new JobLoop(db, clock, { pollMs: 100 });
     const handled: string[] = [];
     loop.register("work", (job) => {
@@ -157,7 +158,8 @@ describe("job loop", () => {
 
   test("a thrown handler is retried and then failed", async () => {
     const clock = new FakeClock(0);
-    const db = (await tempStore()).db;
+    const { db, close } = await tempStore();
+    onTestFinished(close);
     const loop = new JobLoop(db, clock, { backoffBaseMs: 50 });
     loop.register("work", () => {
       throw new Error("boom");
@@ -293,7 +295,6 @@ test("an idle loop claims once per ceiling and sleeps until the earliest run_at"
     if (seen.length > 0 || requested.length > 4) controller.abort();
   });
   expect(seen).toEqual([2_500]);
-  // One claim at the start of each idle second, then a claim when the job is due.
   expect(claims.filter((at) => at < 2_500)).toEqual([0, 1_000, 2_000]);
   expect(requested.slice(0, 3)).toEqual([1_000, 1_000, 500]);
   expect(claims).toContain(2_500);
@@ -410,8 +411,17 @@ test("a job enqueued while the loop sleeps starts without waiting for the poll",
 
 type Listens = { listen(...args: unknown[]): Promise<unknown> };
 
-function watchListen(db: Db): { listening(): boolean } {
+function listenClient(db: Db): Listens {
   const client = (db.orm as unknown as { $client: Listens }).$client;
+  const original = client.listen;
+  onTestFinished(() => {
+    client.listen = original;
+  });
+  return client;
+}
+
+function watchListen(db: Db): { listening(): boolean } {
+  const client = listenClient(db);
   const listen = client.listen.bind(client);
   let listening = false;
   client.listen = async (...args) => {
@@ -479,7 +489,7 @@ test("a job whose run_at moves to now starts without waiting for the poll", asyn
 
 test("a store whose listen throws still claims on the poll", async () => {
   const { db, close } = await tempStore();
-  const client = (db.orm as unknown as { $client: Listens }).$client;
+  const client = listenClient(db);
   client.listen = () => Promise.reject(new Error("listen refused"));
   const lines: string[] = [];
   const restore = setJournalSink((line) => lines.push(line));
@@ -509,7 +519,7 @@ test("a store whose listen throws still claims on the poll", async () => {
 
 test("a listen that never settles does not hold up stopping the loop", async () => {
   const { db, close } = await tempStore();
-  const client = (db.orm as unknown as { $client: Listens }).$client;
+  const client = listenClient(db);
   client.listen = () => new Promise(() => {});
   const loop = new JobLoop(db, systemClock, { pollMs: 10 });
   const controller = new AbortController();

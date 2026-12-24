@@ -1,5 +1,7 @@
-// A garbage collection during one spawnSync finalizes these stderr writers. On Bun 1.4.2 that
-// lowered the poll count of spawnSync's reused event loop, so the next call lost its child's exit.
+/* Why: A garbage collection during one spawnSync finalizes these stderr writers. On Bun 1.4.2
+ * that lowered the poll count of spawnSync's reused event loop, so the next call lost its child's
+ * exit.
+ */
 let writers: ReturnType<typeof Bun.stderr.writer>[] | null = [];
 for (let index = 0; index < 3; index += 1) {
   const writer = Bun.stderr.writer();

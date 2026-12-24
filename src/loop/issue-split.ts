@@ -136,11 +136,9 @@ export async function splitLimit(
   store: Db,
   tracker: TrackerAdapter | null,
   item: WorkItemRecord,
-  /** The repository's `splits` from `.agents/paws.yaml`, with defaults. */
   settings: SplitSettings,
 ): Promise<number> {
   if (!settings.enabled || (await isSubIssue(store, tracker, item))) return 0;
-  // Native work keeps its children in Paws; Linear work files them through the tracker.
   if (nativeSplitItem(item)) return settings.maxSubIssues;
   if (item.linearIssueId === null) return 0;
   return tracker?.createSubIssues ? settings.maxSubIssues : 0;
@@ -196,7 +194,6 @@ export type SplitToolsInput = {
   item: WorkItemRecord;
   runId: string;
   repository: string | null;
-  /** The repository's `splits` from `.agents/paws.yaml`, with defaults. */
   settings: SplitSettings;
   now: () => number;
   onProposed: (runId: string) => void;
@@ -208,7 +205,6 @@ export async function splitToolsFor(input: SplitToolsInput): Promise<HostTools |
   const native = nativeSplitItem(item);
   const sessionId = native ? questionSession(item) : item.sessionKey;
   const parentIssueId = item.linearIssueId ?? item.id;
-  // Tracker-backed splitting files Linear sub-issues. Native work keeps its children in Paws.
   if (sessionId === null || (!native && (!item.linearIssueId || !tracker?.createSubIssues)))
     return undefined;
   let proposed = false;
@@ -371,8 +367,6 @@ export function* answerSplitSteps(q: Q, question: StoredQuestion, now: number): 
     answer === "split" ||
     answer === "approve";
   if (split.status !== "asked") {
-    // A repeated acceptance of the same revision finishes a native split a partial attempt left
-    // undone; any other stale decision does nothing.
     if (
       approved &&
       split.status === "approved" &&

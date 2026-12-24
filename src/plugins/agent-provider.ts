@@ -36,7 +36,7 @@ export function validateAgentProvider(
   }
 }
 
-/** Only an account without a recorded method uses the billing default. */
+/* Invariant: Only an account without a recorded method uses the billing default. */
 export function agentSignIn(
   provider: AgentProvider,
   billing: AgentSignIn["billing"],

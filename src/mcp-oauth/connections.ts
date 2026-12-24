@@ -61,9 +61,8 @@ type McpConnectionView = {
   client: string | null;
   scopes: string[];
   repositories: string[] | null;
-  /** Repositories where starts are approved in advance; empty without the write scope. */
+  /* Invariant: Repositories where starts are approved in advance; empty without the write scope. */
   startRepositories: string[];
-  /** Repositories the member may approve starts in for an active write connection. */
   startableRepositories: string[];
   createdAt: string;
   expiresAt: string;
@@ -74,7 +73,6 @@ type McpConnectionView = {
 
 const iso = (ms: number) => new Date(ms).toISOString();
 
-/** Repositories the member can see now that the grant also lets the client see, lower case. */
 function startable(row: McpGrantRow, memberRepositories: readonly string[]): string[] {
   const current = new Set(memberRepositories.map((name) => name.toLowerCase()));
   const visible = row.repositories === null ? [...current] : row.repositories;
@@ -108,15 +106,11 @@ function connectionView(
 
 const error = (message: string, status: number) => jsonResponse({ error: message }, status);
 
-/**
- * The signed-in member's own MCP connections. The caller has already checked the
- * cookie session, and Origin and CSRF for unsafe methods. Admins see only their own.
- */
 export type McpConnectionsOptions = {
   store: Db;
   principal: WorkspacePrincipal;
   now: () => number;
-  /** Reads live whether the GitHub App can still read a repository. Without one, starts fail closed. */
+  /* Invariant: Reads live whether the GitHub App can still read a repository. Without one, starts fail closed. */
   readRepository?: ReadRepositoryAccess;
   workFiles?: WorkFileStorage;
 };
@@ -225,10 +219,7 @@ async function readBody(
   }
 }
 
-/**
- * Change where the member approves one write connection's starts in advance. Each repository
- * must be one the member can see now and the connection can see.
- */
+/* Invariant: Change where the member approves one write connection's starts in advance. Each repository must be one the member can see now and the connection can see. */
 async function updateStartRepositories(
   request: Request,
   options: { store: Db; principal: WorkspacePrincipal; now: () => number },
@@ -279,7 +270,7 @@ async function updateStartRepositories(
   return jsonResponse({ startRepositories: names.sort() });
 }
 
-/** Approve or refuse a start an MCP client asked for: the member who asked, or an admin. */
+/* Invariant: Approve or refuse a start an MCP client asked for: the member who asked, or an admin. */
 async function decideStart(request: Request, options: McpConnectionsOptions): Promise<Response> {
   if (request.method !== "POST") return methodNotAllowed("POST");
   const invalid = "Choose a start request and approve or refuse it.";

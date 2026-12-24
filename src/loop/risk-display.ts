@@ -28,7 +28,6 @@ import { riskApprovalsSteps, riskGateOn } from "./risk-approval";
 
 export type RiskDisplay = { head: string; detail: string };
 
-/** Settings are refreshed on saves and evaluation, never on a status read. */
 export class RiskDisplayReader {
   private readonly policyWatches = new Map<
     string,
@@ -62,7 +61,6 @@ export class RiskDisplayReader {
     this.policyWatches.clear();
   }
 
-  /** Captured during evaluation, never from read(). */
   observeFiles(paths: readonly string[]): NonNullable<RiskAutoContext["policyFiles"]> {
     return [...new Set(paths)].map((path) => ({ path, digest: this.fileDigest(path) }));
   }
@@ -129,11 +127,10 @@ export class RiskDisplayReader {
             this.caught(error, "policyWatch", itemId);
           });
         } catch (error) {
-          // Absent optional files are covered by polling until they appear.
           if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
         }
       }
-      // Cover edits between the first digest read and watcher registration.
+      // Invariant: Cover edits between the first digest read and watcher registration.
       changed();
     } catch (error) {
       state.watchFailed = true;
@@ -145,7 +142,6 @@ export class RiskDisplayReader {
   refreshSettings(): void {
     try {
       const settings = this.options.readSettings();
-      // Invalidate display evidence saved under the workspace's old high-risk policy.
       this.settings = { enabled: settings.autoApproveHighRisk, key: "paws.yaml" };
     } catch (error) {
       this.settings = null;
@@ -153,7 +149,6 @@ export class RiskDisplayReader {
     }
   }
 
-  /** Only publication and merge evaluation call this, outside the read path. */
   inputs(): { autoApproveHighRisk: boolean; settingsKey?: string } {
     this.refreshSettings();
     return {
@@ -162,7 +157,7 @@ export class RiskDisplayReader {
     };
   }
 
-  /** Display persistence must never stop publication or a gate read. */
+  // Invariant: Display persistence must never stop publication or a gate read.
   async remember(itemId: string, head: string, context: RiskAutoContext): Promise<void> {
     this.heads.set(itemId, head);
     try {
@@ -181,7 +176,6 @@ export class RiskDisplayReader {
     }
   }
 
-  /** Reads only cached settings and stored rows; never grants or persists approval. */
   async read(itemId: string, head?: string): Promise<RiskDisplay | null> {
     try {
       return await this.options.store.run((q) => this.readSteps(q, itemId, head));
@@ -199,7 +193,6 @@ export class RiskDisplayReader {
       saved?.head ??
       (yield* latestCandidateRiskSteps(q, itemId))?.head;
     if (!currentHead) return null;
-    // Work added through MCP needs a person's approval of this exact commit, whatever its risk.
     if ((yield* mcpWorkOriginSteps(q, itemId)) !== null)
       return {
         head: currentHead,

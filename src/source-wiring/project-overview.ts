@@ -3,7 +3,6 @@ import type { IssueProvider } from "../plugins";
 const TIMEOUT_MS = 15_000;
 const MAX_LENGTH = 12_000;
 
-/** Reads the project background of an issue from its source. Empty when the source has none. */
 export function projectOverviewReader(
   provider: (instance: string) => IssueProvider | undefined,
 ): (issue: { instance: string; externalId: string }) => Promise<string> {

@@ -55,10 +55,7 @@ export function withLeftForLater(body: string, remaining: readonly RemainingPart
   return `${body.trim()}\n\n## Left for later\n\n${parts.join("\n\n")}`;
 }
 
-/**
- * The work each part a merged pull request left for later becomes: its scope, a line naming the
- * merged work it continues, and one acceptance line. The parts never block each other.
- */
+/* Invariant: The work each part a merged pull request left for later becomes: its scope, a line naming the merged work it continues, and one acceptance line. The parts never block each other. */
 export function remainingPartDrafts(
   parts: readonly RemainingPart[],
   identifier: string,

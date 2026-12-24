@@ -461,7 +461,6 @@ test("a rejected native split creates no children and a stale acceptance does no
   );
   expect(await db.run((q) => listWorkGroupChildrenSteps(q, "native-reject"))).toEqual([]);
   expect((await db.run((q) => getWorkItemSteps(q, "native-reject")))!.state).toBe("queued");
-  // A late approval of the superseded proposal does nothing.
   await db.transaction((q) =>
     answerSplitSteps(q, { ...question, answer: splitApprove(2), answeredBy: "ann" }, 30),
   );

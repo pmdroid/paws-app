@@ -1,28 +1,16 @@
 import { z } from "zod";
 
-/**
- * The contract of Paws' MCP endpoint: tool names, limits, the scopes a connection grant carries,
- * and the schemas of every tool's input and structured output.
- *
- * The runtime tools (`RUNTIME_TOOL_NAMES`) are read-only. Each answers from facts Paws already stored: it never
- * dispatches a run, takes a runner slot, spends model quota, reconciles, or calls a tracker,
- * GitHub or a runner to fill a gap. What it cannot see it reports as `unknown`, `stale` or
- * `partial`, never as running.
- */
+/* Invariant: The contract of Paws' MCP endpoint: tool names, limits, the scopes a connection grant carries, and the schemas of every tool's input and structured output. The runtime tools (`RUNTIME_TOOL_NAMES`) are read-only. Each answers from facts Paws already stored: it never dispatches a run, takes a runner slot, spends model quota, reconciles, or calls a tracker, GitHub or a runner to fill a gap. What it cannot see it reports as `unknown`, `stale` or `partial`, never as running. */
 
-/** The one canonical MCP route. There is no `/api/mcp`. */
 export const MCP_PATH = "/mcp";
 
-/** Scope a connection grant needs for the runtime tools. */
 export const RUNTIME_READ_SCOPE = "paws:runtime:read";
 
-/** Scope a connection grant needs to add and start work. It always comes with the read scope. */
+/* Invariant: Scope a connection grant needs to add and start work. It always comes with the read scope. */
 export const WORK_WRITE_SCOPE = "paws:work:write";
 
-/** Scope a connection grant needs to ask to pause, resume or stop work it started. */
 export const WORK_CONTROL_SCOPE = "paws:work:control";
 
-/** Every scope the endpoint grants. The control scope is offered only where controls run. */
 export const MCP_SCOPES = [RUNTIME_READ_SCOPE, WORK_WRITE_SCOPE, WORK_CONTROL_SCOPE] as const;
 
 export const RUNTIME_TOOL_NAMES = [
@@ -36,7 +24,6 @@ export const RUNTIME_TOOL_NAMES = [
   "list_questions",
 ] as const;
 
-/** Bounds every tool keeps. A result over `maxResultBytes` drops items and says so. */
 export const RUNTIME_LIMITS = {
   defaultPageItems: 20,
   maxPageItems: 50,
@@ -50,48 +37,27 @@ export const RUNTIME_LIMITS = {
   maxCursorChars: 200,
 } as const;
 
-/** Evidence older than this is `stale`. Matches the runner lease grace. */
 export const STALE_AFTER_MS = 5 * 60_000;
 
-/**
- * What a call may read: the member behind the grant, narrowed by the grant. `repositories` is
- * the member's current effective repository access intersected with the grant's list; it is
- * recomputed on every request and never comes from a tool argument.
- */
+/* Invariant: What a call may read: the member behind the grant, narrowed by the grant. `repositories` is the member's current effective repository access intersected with the grant's list; it is recomputed on every request and never comes from a tool argument. */
 export interface RuntimeReadScope {
   workspaceId: string;
   userId: string;
   grantId: string;
   clientId: string;
   repositories: readonly string[];
-  /** Optional narrowing to named sessions (work groups) the grant was made for. */
   sessions: readonly string[] | null;
-  /** Whether the grant lets the client add and start work. The start command still checks the member. */
   write?: boolean;
-  /** Repositories in `repositories` where the member approved this client's starts in advance. */
   startRepositories?: readonly string[];
-  /**
-   * The repositories the member limited the connection to at consent, lower case. Null or absent:
-   * no limit. `add_work` checks this list, not the member's own access.
-   */
   grantRepositories?: readonly string[] | null;
-  /** The scopes the grant carries that this endpoint knows, such as `WORK_CONTROL_SCOPE`. */
   scopes?: readonly string[];
 }
-
-// ---------------------------------------------------------------------------
-// Shared pieces
 
 const Iso = z.string().describe("An ISO 8601 time.");
 const Text = z.string().max(RUNTIME_LIMITS.maxTextChars);
 
 export const EVIDENCE_STATES = ["fresh", "stale", "unknown", "partial"] as const;
 
-/**
- * How much the answer can be trusted. `fresh`: every fact was observed within
- * `STALE_AFTER_MS`. `stale`: the newest fact is older. `unknown`: Paws has no fact for it.
- * `partial`: some facts are missing; `missing` names them.
- */
 export const EvidenceSchema = z.object({
   state: z.enum(EVIDENCE_STATES),
   observedAt: Iso.nullable(),
@@ -101,7 +67,6 @@ export type Evidence = z.infer<typeof EvidenceSchema>;
 
 const LinkSchema = z.object({ label: z.string(), href: z.string() });
 
-/** The public work-item states the dashboard already shows; no second state machine. */
 export const WORK_STATES = [
   "queued",
   "planning",
@@ -115,15 +80,12 @@ export const WORK_STATES = [
   "needs_human",
 ] as const;
 
-/** Where the work came from and when Paws stored it. A tracker delegation alone is not admission. */
 export const IntakeSchema = z.object({
   source: z.enum(["linear", "paws"]),
-  /** The tracker key or Paws key people use for it. */
   key: z.string(),
   receivedAt: Iso.nullable(),
 });
 
-/** The engine's view: the committed work-item state and how long it has held. */
 export const EngineSchema = z.object({
   state: z.enum(WORK_STATES),
   since: Iso.nullable(),
@@ -138,11 +100,7 @@ export const EXECUTION_STATES = [
   "unknown",
 ] as const;
 
-/**
- * What Paws can prove is happening now. `executing` needs a live runner lease (`runner_lease`)
- * or a claimed job lock (`job_claim`); an old `running` state with neither is `not_executing`
- * or `unknown`, never `executing`.
- */
+/* Invariant: What Paws can prove is happening now. `executing` needs a live runner lease (`runner_lease`) or a claimed job lock (`job_claim`); an old `running` state with neither is `not_executing` or `unknown`, never `executing`. */
 export const ExecutionSchema = z.object({
   state: z.enum(EXECUTION_STATES),
   proof: z.enum(["runner_lease", "job_claim"]).nullable(),
@@ -167,7 +125,7 @@ export const WAIT_KINDS = [
   "other",
 ] as const;
 
-/** Why the work is not moving, and what would unblock it. */
+/* Why: Why the work is not moving, and what would unblock it. */
 export const WaitSchema = z.object({
   kind: z.enum(WAIT_KINDS),
   text: Text,
@@ -175,7 +133,6 @@ export const WaitSchema = z.object({
   blockers: z.array(z.string()).max(20),
 });
 
-/** The exact run, attempt and commit the answer is about. */
 export const AttemptSchema = z.object({
   attempt: z.number().int().min(0),
   runId: z.string().nullable(),
@@ -187,7 +144,6 @@ export const PullRequestSchema = z.object({
   number: z.number().int(),
   url: z.string(),
   state: z.enum(["open", "merged", "closed"]).nullable(),
-  /** GitHub's required CI, a separate fact from Closeout. */
   ci: z.enum(["pending", "passed", "failed"]).nullable(),
   mergedAt: Iso.nullable(),
 });
@@ -244,9 +200,6 @@ const Envelope = {
   evidence: EvidenceSchema,
 };
 
-// ---------------------------------------------------------------------------
-// Tool inputs and outputs
-
 export const ListWorkInput = z.object({
   state: z
     .enum(["open", "finished", "all"])
@@ -285,18 +238,12 @@ export const GetWorkEventsOutput = z.object({
   ...Envelope,
   id: z.string(),
   attempt: AttemptSchema,
-  /** Newest first. */
   events: z.array(WorkEventSchema).max(RUNTIME_LIMITS.maxEvents),
   nextCursor: z.string().nullable(),
   truncated: z.boolean(),
 });
 export type GetWorkEventsResult = z.infer<typeof GetWorkEventsOutput>;
 
-/**
- * One check's outcome at one head. `carried`: accepted on an earlier head and carried over.
- * `bypassed`: a person bypassed it for one commit. `awaiting_person`: waits for an approval.
- * `missing`: Paws has no evidence for it.
- */
 export const CHECK_OUTCOMES = [
   "passed",
   "failed",
@@ -341,7 +288,6 @@ export const GetWorkChecksOutput = z.object({
   ...Envelope,
   id: z.string(),
   head: z.string().nullable(),
-  /** GitHub's required CI for the pull request head, apart from Closeout. */
   ci: z
     .object({ state: z.enum(["pending", "passed", "failed"]), failed: z.array(z.string()).max(20) })
     .nullable(),
@@ -350,10 +296,6 @@ export const GetWorkChecksOutput = z.object({
 export type GetWorkChecksResult = z.infer<typeof GetWorkChecksOutput>;
 
 export const GetCapacityInput = z.object({});
-/**
- * Coarse capacity the caller's work can use. Shared runners count only as totals: no other
- * member's work, title or runner session appears here.
- */
 export const GetCapacityOutput = z.object({
   ...Envelope,
   slots: z.object({ used: z.number().int(), total: z.number().int() }).nullable(),
@@ -367,7 +309,6 @@ export const GetCapacityOutput = z.object({
       }),
     )
     .max(20),
-  /** The caller's own work waiting for a slot, quota or runner. */
   waiting: z.object({ slot: z.number().int(), quota: z.number().int(), runner: z.number().int() }),
 });
 export type GetCapacityResult = z.infer<typeof GetCapacityOutput>;
@@ -437,12 +378,7 @@ export const ListQuestionsOutput = z.object({
 });
 export type ListQuestionsResult = z.infer<typeof ListQuestionsOutput>;
 
-/**
- * Errors a tool returns in its result (`isError`). `not_found` also covers work outside the
- * caller's scope, so a reply never tells whether hidden work exists. Authentication fails at
- * the HTTP layer with 401 or 403; a write tool on a connection without its scope answers
- * `insufficient_scope`.
- */
+/* Why: Errors a tool returns in its result (`isError`). `not_found` also covers work outside the caller's scope, so a reply never tells whether hidden work exists. Authentication fails at the HTTP layer with 401 or 403; a write tool on a connection without its scope answers `insufficient_scope`. */
 export const RUNTIME_ERROR_CODES = [
   "not_found",
   "invalid_cursor",
@@ -461,9 +397,6 @@ export const RUNTIME_ERROR_CODES = [
 ] as const;
 export type RuntimeErrorCode = (typeof RUNTIME_ERROR_CODES)[number];
 
-// ---------------------------------------------------------------------------
-// Write tools: add work and ask to start it. They need `WORK_WRITE_SCOPE`.
-
 export const WORK_WRITE_TOOL_NAMES = ["add_work", "start_work"] as const;
 
 export const WORK_WRITE_LIMITS = {
@@ -475,11 +408,9 @@ export const WORK_WRITE_LIMITS = {
   maxLabels: 20,
   maxLabelChars: 60,
   maxProjectChars: 120,
-  /** Unfinished work items one member may have added through MCP, across their connections. */
   maxUnfinishedPerMember: 20,
 } as const;
 
-/** The characters an `add_work` idempotency key may use. */
 export const IDEMPOTENCY_KEY_PATTERN = /^[A-Za-z0-9._:-]+$/;
 
 export const WORK_MODES = ["code", "answer", "artifact", "plan"] as const;
@@ -517,16 +448,12 @@ export const AddWorkInput = z.object({
 });
 
 export const AddWorkOutput = z.object({
-  /** The work item's key, such as `PAWS-12`. Pass it to `start_work` and `get_work`. */
   id: z.string(),
   url: z.string().nullable(),
   state: z.string(),
-  /** False when the idempotency key returned work an earlier call added. */
   created: z.boolean(),
-  /** True when the same request came again under the same key: nothing was saved or started. */
   replayed: z.boolean(),
   repository: z.string().nullable(),
-  /** Fields this Paws accepted but does not store yet. */
   notStored: z.array(z.string()),
 });
 export type AddWorkResult = z.infer<typeof AddWorkOutput>;
@@ -540,13 +467,8 @@ export const START_STATUSES = ["requested", "queued", "applied", "refused"] as c
 
 export const StartWorkOutput = z.object({
   id: z.string(),
-  /**
-   * `requested`: the start waits for a person's approval in Paws. `queued`: the work started and
-   * waits for a runner. `applied`: the work had already started. `refused`: nothing changed.
-   */
   status: z.enum(START_STATUSES),
   message: Text,
-  /** Where a person approves the start, when it waits for approval. */
   approvalUrl: z.string().nullable(),
   state: z.string().nullable(),
 });
@@ -604,9 +526,6 @@ export const SetDependenciesOutput = z.object({
   key: z.string(),
   blockers: z.array(z.object({ key: z.string(), state: z.string() })),
 });
-
-// ---------------------------------------------------------------------------
-// Control tools: ask to pause, resume or stop work. They need `WORK_CONTROL_SCOPE`.
 
 export const WORK_CONTROL_TOOLS = {
   pause_work: "pause",

@@ -80,7 +80,6 @@ describePglite((connect) => {
       reusedAt: NOW + 710_000,
       endedAt: null,
       failure: null,
-      // The provider has not created this VM yet, so it has no name.
       name: null,
     });
   });

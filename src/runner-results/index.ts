@@ -240,7 +240,6 @@ export function createRunnerResults(options: {
         return page;
       });
     },
-    /** The stored answer to a runner event, or null before Paws answered it. */
     answered(runId: string, generation: number, sequence: number): Promise<string | null> {
       integer.parse(generation);
       integer.parse(sequence);
@@ -317,8 +316,7 @@ export function createRunnerResults(options: {
       const stableKey = key === undefined ? undefined : z.string().min(1).max(512).safeParse(key);
       if (!text.success || (stableKey !== undefined && !stableKey.success)) return false;
       return store.transaction(function* (q) {
-        // A queued native message and its durable runner handoff commit together.
-        // A retry can never enqueue it for a later generation after the first commit.
+        // Invariant: A queued native message and its durable runner handoff commit together. A retry can never enqueue it for a later generation after the first commit.
         const queued = stableKey?.success
           ? yield* getSessionMessageByKeySteps(q, stableKey.data, true)
           : null;

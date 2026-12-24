@@ -2,7 +2,6 @@ import type { LinearCommand } from "../core";
 import { listWorkItemsSteps, mergeCallInFlightSteps, type Db, type Q, type Steps } from "../db";
 import { journalCaught } from "../journal";
 
-/** Where commands applied in a transaction forward from, and whether a job became ready. */
 export type CommandContext = { self: string | undefined; notifications: { ready: boolean } };
 
 function* sessionMergingSteps(q: Q, sessionId: string): Steps<boolean> {
@@ -11,10 +10,6 @@ function* sessionMergingSteps(q: Q, sessionId: string): Steps<boolean> {
   return false;
 }
 
-/**
- * Hands committed stop and cancel commands to the loop, then interrupts each stopped session that
- * has no merge call in flight. The first failure is thrown after every command and interrupt ran.
- */
 export async function deliverStopCommands(
   store: Db,
   commands: readonly LinearCommand[],

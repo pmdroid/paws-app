@@ -67,8 +67,9 @@ export async function useDatabaseSecrets(
     }));
   await refresh();
   const put = async (name: string, ciphertext: string | null, exclusive: boolean) => {
-    // saveSecret checks the cache before queuing, but two requests can arrive
-    // before either commits. Recheck when the serialized write actually runs.
+    /* Invariant: saveSecret checks the cache before queuing, but two requests can arrive before
+     * either commits. Recheck when the serialized write actually runs.
+     */
     if (exclusive && rows.has(name)) throw new Error("Paws credential file already exists.");
     try {
       const expected = versions.get(name) ?? null;

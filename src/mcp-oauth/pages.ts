@@ -1,5 +1,3 @@
-/** Small server-rendered pages for the MCP sign-in. Every value is escaped. */
-
 export function escapeHtml(value: string): string {
   return value
     .replaceAll("&", "&amp;")
@@ -62,9 +60,7 @@ export interface ConsentPageInput {
   clientHost: string;
   redirectHost: string;
   repositories: readonly string[];
-  /** The app asked to add and start work. */
   write?: boolean;
-  /** The app asked to pause, resume and stop work. */
   control?: boolean;
   hidden: Record<string, string>;
   csrfToken: string;

@@ -1,7 +1,6 @@
 import { z } from "zod";
 import type { BreakRef, Candidate, CandidateLink, Source } from "./types";
 
-/** Longest distill prompt, in characters. Later sources are left out past it. */
 const MAX_PROMPT_CHARS = 400_000;
 
 const SLUG = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
@@ -62,10 +61,7 @@ export function distillPrompt(
   };
 }
 
-/**
- * Candidates from the distill reply. A source id the reply invents is dropped; a candidate
- * left without a source, or whose id or summary cannot be a rule's, is not decidable.
- */
+/* Invariant: Candidates from the distill reply. A source id the reply invents is dropped; a candidate left without a source, or whose id or summary cannot be a rule's, is not decidable. */
 export function parseCandidates(
   parsed: z.infer<typeof replySchema>,
   sources: readonly Source[],

@@ -85,7 +85,6 @@ async function openStore(): Promise<Db> {
 }
 
 let counter = 0;
-/** A saved item: its key, which the tool takes, and its id, which the store keeps. */
 type Added = { id: string; key: string };
 
 async function add(db: Db, actor = ADA, repository = "acme/widgets"): Promise<Added> {

@@ -24,7 +24,6 @@ afterEach(async () => {
 
 const NOW = 1_000_000;
 
-/** An item on run `run`, with an open job, a scheduler admission and a merge queue place. */
 async function haltable(db: Db, kept = 0) {
   await insertWorkItem(db, "item");
   await seedRunner(db, "box");

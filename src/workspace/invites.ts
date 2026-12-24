@@ -16,10 +16,6 @@ import { validWorkspaceCsrf, workspaceId, type WorkspacePrincipal } from "./sess
 
 const PATH = "/api/workspaces/invites";
 
-/**
- * Admins invite GitHub accounts to a workspace that signs in with GitHub. GET lists the open
- * invites, POST `{ login, role }` adds one, and PUT `{ inviteId, revoked: true }` withdraws one.
- */
 export async function handleWorkspaceInvites(
   request: Request,
   options: {

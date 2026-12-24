@@ -778,7 +778,7 @@ export async function probeWorkspaceLinearHttps(root: string, observe: Observe) 
     );
     await until(async () => (await getWorkItem(db, allowed.item.id))?.state === "failed");
     const permittedStop = await task("new-member", "stop");
-    // A real item has its Linear snapshot, so the scheduler's sweep does not reconcile it mid-stop.
+    // Why: A real item has its Linear snapshot, so the scheduler's sweep does not reconcile it mid-stop.
     await db.run((q) =>
       saveDependencySnapshotSteps(q, {
         itemId: permittedStop.item.id,
