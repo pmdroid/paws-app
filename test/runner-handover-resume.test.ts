@@ -212,6 +212,7 @@ async function setup() {
         token: (await control.createEnrollment(principal, pending)).token,
       })
     ).runnerId;
+    await setRunner(db, runners[name], { isolation: "issue_vm" });
   }
   for (const runnerId of Object.values(runners))
     await bindAgentAccount(db, {
