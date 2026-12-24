@@ -6,7 +6,7 @@ import {
   type AgentDevicePrompt,
   type AgentProvider,
 } from "../plugins";
-import { agentRegistry } from "./devices";
+import { agentRegistry, type PluginAgents } from "./devices";
 import {
   claimAgentAuthSteps,
   agentAccountSignInMethodSteps,
@@ -29,7 +29,9 @@ import {
   secretFileExists,
   writeAgentCredentialSteps,
 } from "../credentials";
+import { legacyAgent } from "../runner-protocol";
 export { runnerAccessFiles } from "./devices";
+export { guardedProvider, PluginSignInError } from "./plugin-calls";
 
 export class BrowserSignInError extends Error {}
 type State = {
@@ -50,11 +52,12 @@ export function createAgentAuth(options: {
   store: Db;
   secretsDir: string;
   providers?: readonly AgentProvider[];
+  plugins?: PluginAgents;
   now?: () => number;
 }) {
   const { store, secretsDir } = options;
   const now = options.now ?? Date.now;
-  const registry = agentRegistry(options.providers ?? builtinAgentProviders(now));
+  const registry = agentRegistry(options.providers ?? builtinAgentProviders(now), options.plugins);
   async function browser(workspaceId: string, id: string) {
     const account = await store.run((q) => googleSignInAccountSteps(q, workspaceId, id));
     if (account.acceptedAt === null) return null;
@@ -233,9 +236,14 @@ export function createAgentAuth(options: {
         return { current: stored, methodId: storedId };
       });
       if (!current?.blob || !methodId) return null;
+      let provider: AgentProvider;
       try {
-        if (!registry.list().some((p) => p.name === current.agent)) return null;
-        const method = registry.resolve(current.agent).signIns.find((m) => m.id === methodId);
+        provider = registry.resolve(current.agent);
+      } catch {
+        return null;
+      }
+      try {
+        const method = provider.signIns.find((m) => m.id === methodId);
         if (method && "revoke" in method && method.revoke)
           await method.revoke({ files: JSON.parse(current.blob), expiresAt: 0 });
         return null;
@@ -327,7 +335,12 @@ export function createAgentAuth(options: {
     },
     async tick() {
       for (const row of await store.run(listDeviceAgentAuthSteps)) await sweep(row);
-      for (const row of await store.run(listAgentAuthSteps)) await refresh(row, false);
+      const rows = await store.run(listAgentAuthSteps);
+      // Why: A plugin that hangs until its limit must not hold up the built-in agents.
+      for (const row of rows.filter((entry) => legacyAgent(entry.agent))) await refresh(row, false);
+      await Promise.all(
+        rows.filter((entry) => !legacyAgent(entry.agent)).map((row) => refresh(row, false)),
+      );
     },
   };
 }

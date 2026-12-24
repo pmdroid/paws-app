@@ -35,7 +35,13 @@ import {
   type RunnerCodingAgent,
 } from "../runner-protocol";
 import { agentSignIn, type AgentProvider } from "../plugins";
-import { accountProvider, runnerAgentSignInRefusal, BrowserSignInError } from "../agent-auth";
+import {
+  accountProvider,
+  guardedProvider,
+  runnerAgentSignInRefusal,
+  BrowserSignInError,
+  PluginSignInError,
+} from "../agent-auth";
 import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
 
 import { PastedKey, saveApiKeySteps, workspaceKeys, workspacePayer } from "./workspace-keys";
@@ -47,8 +53,8 @@ const agent = z.union([
   z.enum(SUPPORTED_AGENTS),
   RunnerAgentIdSchema.refine((id) => !legacyAgent(id)),
 ]);
-const PLUGIN_ACTIONS = new Set(["api-key", "credential", "enabled"]);
-const KEY_CHECK_MS = 15_000;
+const PLUGIN_ACTIONS = new Set(["api-key", "credential", "device", "enabled", "token"]);
+type PluginSignIns = { keyVendor?: string; signIn?: "device" | "token"; tokenHelp?: string };
 const Rename = z.strictObject({ label: z.string().trim().min(1).max(80) });
 const Create = Rename.extend({ agent });
 const Order = z.strictObject({ agent, ids: z.array(z.string().min(1).max(128)).max(64) });
@@ -66,16 +72,6 @@ const STATUS: Record<string, number> = {
   duplicate: 409,
   runner_unsupported: 409,
 };
-
-async function checkedKey(check: () => Promise<boolean>) {
-  const late = Promise.withResolvers<never>();
-  const timer = setTimeout(() => late.reject(new Error("The key check timed out.")), KEY_CHECK_MS);
-  try {
-    return (await Promise.race([Promise.try(check), late.promise])) === true;
-  } finally {
-    clearTimeout(timer);
-  }
-}
 
 function json(value: unknown, status = 200) {
   return Response.json(value, { status, headers: { "cache-control": "no-store" } });
@@ -102,8 +98,9 @@ export function createAccountManagement(
   const now = options.now ?? Date.now;
   const plan = agentSignIn(accountProvider("opencode"), "subscription", "google-ai-plan");
   const googleNotice = plan.kind === "browser" ? plan.notice : undefined;
-  const resolve =
+  const find =
     options.provider ?? ((id: string) => accountProvider(id, now, options.checkClaudeToken));
+  const resolve = (id: string) => (legacyAgent(id) ? find(id) : guardedProvider(find(id)));
   return async function browser(
     request: Request,
     principal: WorkspacePrincipal,
@@ -147,13 +144,24 @@ export function createAccountManagement(
         throw new AgentAccountError("removed", "This agent's plugin is not installed.");
       return name;
     };
-    const keyVendor = (id: string) => {
+    const pluginSignIns = (id: string): PluginSignIns => {
+      let provider: AgentProvider;
       try {
-        const signIn = agentSignIn(resolve(id), "api_key");
-        return signIn.kind === "api-key" ? { keyVendor: signIn.vendor } : {};
+        provider = resolve(id);
       } catch {
         return {};
       }
+      const { signIns, defaultSignIn } = provider;
+      const methods = signIns.filter(
+        (m) => m.id === defaultSignIn.subscription || m.id === defaultSignIn.api_key,
+      );
+      const key = methods.find((m) => m.kind === "api-key");
+      const token = methods.find((m) => m.kind === "token");
+      return {
+        ...(key ? { keyVendor: key.vendor } : {}),
+        ...(token ? { signIn: "token" as const, tokenHelp: token.help } : {}),
+        ...(methods.some((m) => m.kind === "device") ? { signIn: "device" as const } : {}),
+      };
     };
     try {
       const requireOwner = async (id: string) => {
@@ -166,7 +174,7 @@ export function createAccountManagement(
         if (!legacyAgent(account.agent) && (action || method !== "DELETE")) {
           await requireInstalled(account.agent);
           if (action && !PLUGIN_ACTIONS.has(action))
-            throw new AgentAccountError("removed", "This agent accepts only an API key.");
+            throw new AgentAccountError("removed", "This agent doesn't support that sign-in.");
         }
         if (account.agent === "grok" && (action || method !== "DELETE"))
           throw new AgentAccountError("removed", "Grok is no longer supported");
@@ -261,7 +269,7 @@ export function createAccountManagement(
             id,
             label: installed?.get(id) ?? id,
             installed: installed?.has(id) ?? false,
-            ...keyVendor(id),
+            ...(installed?.has(id) ? pluginSignIns(id) : {}),
           }));
           return { accounts: result, ...(plugins.length ? { plugins } : {}) };
         });
@@ -302,8 +310,11 @@ export function createAccountManagement(
       if (!order && !accountId && method === "POST") {
         const input = Create.parse(await request.json());
         const name = await requireInstalled(input.agent);
-        if (!legacyAgent(input.agent) && !keyVendor(input.agent).keyVendor)
-          throw new AgentAccountError("invalid", `${name} doesn't accept a member's API key.`);
+        if (!legacyAgent(input.agent)) {
+          const { keyVendor, signIn } = pluginSignIns(input.agent);
+          if (!keyVendor && !signIn)
+            throw new AgentAccountError("invalid", `${name} doesn't use member accounts.`);
+        }
         const account = await store.transaction(function* (q) {
           if (yield* ownerHasAgentAccountSteps(q, { workspaceId, ownerUserId: userId, ...input }))
             throw new AgentAccountError(
@@ -445,16 +456,12 @@ export function createAccountManagement(
           return json({ error: "API key sign-in is unavailable." }, 503);
         const provider = signIn.vendor;
         const { key } = PastedKey.parse(await request.json());
-        const plugin = !legacyAgent(codingAgent);
-        const accepted = await checkedKey(() =>
-          checkApiKey && !plugin ? checkApiKey(codingAgent, key) : signIn.check(key),
+        const accepted = await (
+          checkApiKey && legacyAgent(codingAgent)
+            ? checkApiKey(codingAgent, key)
+            : signIn.check(key)
         ).catch((error: unknown) => {
-          // Security: A plugin's error can contain the key it was given. Never journal it.
-          journalCaught(
-            plugin ? new Error("The plugin could not check the key.") : error,
-            "account-management.checkApiKey",
-            null,
-          );
+          journalCaught(error, "account-management.checkApiKey", null);
           return null;
         });
         if (accepted === null)
@@ -478,6 +485,7 @@ export function createAccountManagement(
       }
       return json({ error: "Unsupported agent account request." }, 405);
     } catch (error) {
+      if (error instanceof PluginSignInError) return json({ error: error.message }, 503);
       if (error instanceof BrowserSignInError) return json({ error: error.message }, 400);
       if (error instanceof AgentAccountError)
         return json({ error: error.message }, STATUS[error.code] ?? 400);

@@ -1,0 +1,258 @@
+import { expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createAccountManagement } from "../src/account-management";
+import { createAgentAuth, guardedProvider } from "../src/agent-auth";
+import { readAgentCredentialSteps } from "../src/credentials";
+import { postgresDb, readAgentAuthSteps } from "../src/db";
+import { setJournalSink } from "../src/journal";
+import {
+  createFakeAgentProvider,
+  type AgentCredential,
+  type AgentDeviceResult,
+  type AgentDeviceSignIn,
+  type AgentProvider,
+} from "../src/plugins";
+import type { WorkspacePrincipal } from "../src/workspace";
+import { tempStore } from "./pglite";
+import { seed, withoutForeignKeys } from "./pglite-fixtures";
+
+const START = 1_800_000_000_000;
+const HOUR = 3_600_000;
+const ada: WorkspacePrincipal = {
+  workspaceId: "acme",
+  userId: "ada",
+  role: "member",
+  authenticatedAt: START,
+  teamIds: [],
+};
+const credential = (token: string, expiresAt: number): AgentCredential => ({
+  files: [{ path: "sample.json", data: Buffer.from(token).toString("base64") }],
+  expiresAt,
+});
+
+async function setup() {
+  const { db, close } = await tempStore();
+  const secretsDir = mkdtempSync(join(tmpdir(), "plugin-sign-in-"));
+  const logged: string[] = [];
+  const restore = setJournalSink((line) => logged.push(line));
+  let time = START;
+  let on = true;
+  let failure: string | null = null;
+  let answer: AgentDeviceResult = { state: "pending" };
+  const refreshed: AgentCredential[] = [];
+  const attempt = () => {
+    if (failure) throw new Error(failure);
+  };
+  const device: AgentDeviceSignIn = {
+    kind: "device",
+    id: "plan",
+    billing: "subscription",
+    async start() {
+      attempt();
+      return {
+        deviceId: "device-secret",
+        userCode: "ABCD",
+        verificationUri: "https://sample.test/device",
+        intervalSeconds: 5,
+        expiresAt: time + 600_000,
+      };
+    },
+    async poll() {
+      attempt();
+      return answer;
+    },
+    async refresh(current) {
+      attempt();
+      refreshed.push(current);
+      return credential("refresh-secret-2", time + HOUR);
+    },
+    runnerFiles: () => [],
+  };
+  const base = createFakeAgentProvider();
+  const providers = new Map<string, AgentProvider>([
+    ["sample-agent", { ...base, signIns: [device, base.signIns[1]!] }],
+    ["token-agent", createFakeAgentProvider("token-agent")],
+    [
+      "key-agent",
+      {
+        ...createFakeAgentProvider("key-agent"),
+        signIns: [base.signIns[1]!],
+        defaultSignIn: { api_key: "key" },
+      },
+    ],
+  ]);
+  const store = postgresDb(db.orm, () =>
+    on ? new Map([...providers].map(([id, p]) => [id, p.label])) : undefined,
+  );
+  await withoutForeignKeys(db);
+  await seed(db, (q) =>
+    q.orm.insert(q.t.workspace).values({ id: "acme", name: "Acme", createdAt: START }),
+  );
+  const now = () => time;
+  const auth = createAgentAuth({
+    store,
+    secretsDir,
+    now,
+    plugins: (id) => (on ? providers.get(id) : undefined),
+  });
+  const api = createAccountManagement({
+    store,
+    secretsDir,
+    now,
+    agentAuth: auth,
+    provider: (id) => providers.get(id)!,
+  });
+  const answers: string[] = [];
+  const send = async (method: string, path = "", body?: unknown, as = ada) => {
+    const response = (await api(
+      new Request("http://localhost/api/runners/agent-accounts" + path, {
+        method,
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      }),
+      as,
+    ))!;
+    const text = await response.text();
+    answers.push(text);
+    return { status: response.status, body: JSON.parse(text) };
+  };
+  const add = async (agent = "sample-agent") =>
+    (await send("POST", "", { agent, label: agent })).body.id as string;
+  return {
+    send,
+    add,
+    auth,
+    refreshed,
+    said: () => answers.join() + logged.join(),
+    saved: (id: string) => store.run((q) => readAgentCredentialSteps(q, secretsDir, id)),
+    state: async (id: string) => JSON.parse((await store.run((q) => readAgentAuthSteps(q, id)))!),
+    fail: (message: string | null) => (failure = message),
+    answer: (next: AgentDeviceResult) => (answer = next),
+    turn: (value: boolean) => (on = value),
+    advance: (ms: number) => (time += ms),
+    async signIn(id: string) {
+      expect((await send("POST", `/${id}/device`)).status).toBe(200);
+      answer = { state: "signed-in", credential: credential("refresh-secret-1", time + HOUR) };
+      time += 5000;
+      expect((await send("GET", `/${id}/device`)).body).toEqual({ state: "signed-in" });
+    },
+    async close() {
+      restore();
+      rmSync(secretsDir, { recursive: true, force: true });
+      await close();
+    },
+  };
+}
+
+test("a member signs in to a plugin agent with a device code, and only they can", async () => {
+  const s = await setup();
+  try {
+    const id = await s.add();
+    for (const role of ["member", "admin"] as const)
+      expect(
+        (await s.send("POST", `/${id}/device`, undefined, { ...ada, userId: "bea", role })).status,
+      ).toBe(403);
+    await s.signIn(id);
+    expect(await s.saved(id)).toMatchObject({ agent: "sample-agent", version: 1 });
+    const listed = (await s.send("GET")).body;
+    expect(listed.plugins).toContainEqual({
+      id: "sample-agent",
+      label: "Sample agent",
+      installed: true,
+      keyVendor: "Sample",
+      signIn: "device",
+    });
+    expect(listed.plugins.find((p: { id: string }) => p.id === "key-agent")).not.toHaveProperty(
+      "signIn",
+    );
+    expect(listed.accounts[0].credential).not.toBeNull();
+    expect(listed.accounts[0].auth).toBeUndefined();
+    expect(s.said()).not.toMatch(/refresh-secret|device-secret/);
+  } finally {
+    await s.close();
+  }
+});
+
+test("denied, expired and unreachable plugin sign-ins store nothing and leak nothing", async () => {
+  const s = await setup();
+  try {
+    const id = await s.add();
+    for (const state of ["denied", "expired"] as const) {
+      s.answer({ state });
+      await s.send("POST", `/${id}/device`);
+      s.advance(5000);
+      expect((await s.send("GET", `/${id}/device`)).body).toEqual({ state });
+    }
+    s.fail("vendor said leaked-token");
+    expect(await s.send("POST", `/${id}/device`)).toEqual({
+      status: 503,
+      body: { error: "Sample agent could not be reached. Try again." },
+    });
+    expect(await s.saved(id)).toBeNull();
+    expect(s.said()).not.toMatch(/leaked-token|device-secret/);
+  } finally {
+    await s.close();
+  }
+});
+
+test("a plugin sign-in refreshes near expiry, and a refused refresh marks only its account", async () => {
+  const s = await setup();
+  try {
+    const id = await s.add();
+    await s.signIn(id);
+    await s.auth.tick();
+    expect(s.refreshed).toHaveLength(0);
+    s.advance(HOUR - 300_000);
+    s.turn(false);
+    await s.auth.tick();
+    expect(s.refreshed).toHaveLength(0);
+    expect((await s.saved(id))?.version).toBe(1);
+    s.turn(true);
+    await Promise.all([s.auth.tick(), s.auth.tick()]);
+    expect(s.refreshed).toHaveLength(1);
+    expect((await s.saved(id))?.version).toBe(2);
+    const other = await s.add("token-agent");
+    expect((await s.send("PUT", `/${other}/token`, { token: "sample" })).status).toBe(200);
+    s.advance(HOUR);
+    s.fail("refused leaked-token");
+    await s.auth.tick();
+    expect(await s.state(id)).toMatchObject({ health: "auth-expired", failures: 1 });
+    const accounts = (await s.send("GET")).body.accounts as { id: string; credential: unknown }[];
+    expect(accounts.find((a) => a.id === id)?.credential).toBeNull();
+    expect(accounts.find((a) => a.id === other)?.credential).not.toBeNull();
+    expect(s.said()).not.toContain("leaked-token");
+  } finally {
+    await s.close();
+  }
+});
+
+test("a pasted plugin token is checked, and an undeclared sign-in is refused", async () => {
+  const s = await setup();
+  try {
+    const id = await s.add("token-agent");
+    expect((await s.send("PUT", `/${id}/token`, { token: "wrong" })).status).toBe(400);
+    expect(await s.saved(id)).toBeNull();
+    const key = await s.add("key-agent");
+    expect((await s.send("POST", `/${key}/device`)).body.error).toContain("Use an API key");
+    expect((await s.send("PUT", `/${key}/token`, { token: "sample" })).status).toBe(400);
+  } finally {
+    await s.close();
+  }
+});
+
+test("a plugin sign-in that hangs or answers with the wrong shape ends as unreachable", async () => {
+  const sample = createFakeAgentProvider();
+  for (const check of [() => new Promise<never>(() => {}), async () => ({ files: "x" }) as never]) {
+    const provider = guardedProvider(
+      {
+        ...sample,
+        signIns: [{ ...sample.signIns[0]!, check } as AgentProvider["signIns"][number]],
+      },
+      20,
+    );
+    const [method] = provider.signIns;
+    if (method?.kind !== "token") throw new Error("Expected a token sign-in");
+    expect(method.check("sample")).rejects.toThrow("Sample agent could not be reached");
+  }
+});

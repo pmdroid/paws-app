@@ -42,7 +42,14 @@ export type CentralAccount = {
 export type AccountsView = {
   canManage: boolean;
   accounts: CentralAccount[] | null;
-  plugins?: { id: string; label: string; installed: boolean; keyVendor?: string }[];
+  plugins?: {
+    id: string;
+    label: string;
+    installed: boolean;
+    keyVendor?: string;
+    signIn?: "device" | "token";
+    tokenHelp?: string;
+  }[];
   runners: Record<string, string> | null;
   busy: string | null;
   error: string | null;
@@ -55,8 +62,6 @@ export type AccountsView = {
   googleNotice?: { text: string; url: string };
   google?: { id: string; url: string | null } | null;
 };
-
-const isPlugin = (agent: string) => !Object.hasOwn(AGENTS, agent);
 
 const DAY = 86_400_000;
 const NOT_YOURS = new Set([
@@ -165,21 +170,29 @@ function secretForm(
   return `<form class="acct-form${field.first ? " acct-first" : ""}" ${attribute}><input id="${field.id}" type="password" name="${field.name}" required maxlength="512" autocomplete="off" spellcheck="false" placeholder="${field.placeholder}"><button class="btn compact primary" type="submit"${busy}>${field.save}</button></form>`;
 }
 
-function tokenRow(account: CentralAccount, busy: string): string {
+function pluginOf(account: CentralAccount, view: AccountsView) {
+  return view.plugins?.find((plugin) => plugin.id === account.agent);
+}
+
+function tokenRow(account: CentralAccount, view: AccountsView, busy: string): string {
+  const plugin = pluginOf(account, view);
   const id = `account-token-${account.id}`;
+  const help = plugin
+    ? esc(plugin.tokenHelp ?? "")
+    : "Run <code>claude setup-token</code> on your own machine and paste the token.";
   return settingsRow(
     {
       label: account.credential ? "Replace setup token" : "Setup token",
       controlId: id,
       hint: "No runner needed.",
     },
-    `${secretForm({ id: esc(id), name: "token", placeholder: "sk-ant-oat01-…", save: "Save token", first: !account.credential }, `data-account-token="${esc(account.id)}"`, busy)}<p class="ds-hint">Run <code>claude setup-token</code> on your own machine and paste the token.</p>`,
+    `${secretForm({ id: esc(id), name: "token", placeholder: plugin ? "Token" : "sk-ant-oat01-…", save: "Save token", first: !account.credential }, `data-account-token="${esc(account.id)}"`, busy)}<p class="ds-hint">${help}</p>`,
   );
 }
 
 function apiKeyRow(account: CentralAccount, view: AccountsView, busy: string): string {
   const vendor =
-    view.plugins?.find((plugin) => plugin.id === account.agent)?.keyVendor ??
+    pluginOf(account, view)?.keyVendor ??
     KEY_PROVIDERS[account.agent as keyof typeof KEY_PROVIDERS];
   const id = `account-key-${account.id}`;
   return settingsRow(
@@ -201,12 +214,13 @@ function apiKeyRow(account: CentralAccount, view: AccountsView, busy: string): s
 function nextAction(account: CentralAccount, view: AccountsView, busy: string): string {
   if (!view.canManage || account.signingIn || account.enabled === false) return "";
   if (view.apiKey === account.id) return "";
-  if (account.agent === "claude")
+  const plugin = pluginOf(account, view);
+  if (account.agent === "claude" || plugin?.signIn === "token")
     return (!account.credential || account.health === "expiring") && view.open !== account.id
       ? `<button class="btn compact primary" type="button" data-account-action="open">${account.credential ? "Renew setup token" : "Add setup token"}</button>`
       : "";
   if (account.credential) return "";
-  if (isPlugin(account.agent))
+  if (plugin && !plugin.signIn)
     return `<button class="btn compact primary" type="button" data-account-action="api-key"${busy}>Add API key</button>`;
   const google =
     account.agent === "opencode" && view.google?.id !== account.id
@@ -277,15 +291,20 @@ function accountPanel(
     ? `<p class="ds-hint" data-account-status>${esc(accountStatus(account, view.runners))}</p>`
     : "";
   const keyOpen = view.apiKey === account.id;
-  const plugin = isPlugin(account.agent);
-  const keyLabel = plugin && account.credential ? "Replace API key" : "Use an API key";
+  const plugin = pluginOf(account, view);
+  const token = account.agent === "claude" || plugin?.signIn === "token";
+  const keyLabel = plugin && account.auth === "api_key" ? "Replace API key" : "Use an API key";
   const signIn = settingsRow(
     { label: "Sign-in" },
     `${buttons(
-      plugin || account.agent === "claude" || !account.credential
+      token || (plugin && !plugin.signIn) || !account.credential
         ? ""
         : button("sign-in", "Sign in again"),
-      keyOpen ? button("api-key-cancel", "Cancel", "", "") : button("api-key", keyLabel),
+      plugin && !plugin.keyVendor
+        ? ""
+        : keyOpen
+          ? button("api-key-cancel", "Cancel", "", "")
+          : button("api-key", keyLabel),
       account.credential ? button("sign-out", "Sign out") : "",
     )}${status}`,
   );
@@ -293,8 +312,8 @@ function accountPanel(
     ? apiKeyRow(account, view, busy)
     : view.google?.id === account.id
       ? googleRow(account, view, busy)
-      : account.agent === "claude"
-        ? tokenRow(account, busy)
+      : token
+        ? tokenRow(account, view, busy)
         : "";
   const nameId = `account-name-${account.id}`;
   const nameDraft = view.rowError?.id === account.id ? view.rowError.renameDraft : undefined;
@@ -338,7 +357,7 @@ function accountRow(account: CentralAccount, index: number, count: number, view:
     view.rowError?.id === account.id
       ? `<p class="acct-message acct-error" role="alert" data-account-error>${esc(view.rowError.message)}</p>`
       : "";
-  const missing = view.plugins?.some((plugin) => plugin.id === account.agent && !plugin.installed);
+  const missing = pluginOf(account, view)?.installed === false;
   if (account.agent === "grok" || missing) {
     const reason = missing ? "This account can't run" : "Grok is no longer supported";
     const remove = view.canManage
@@ -402,12 +421,12 @@ export function renderAgentAccountSettings(view: AccountsView): string {
     })
     .join("");
   const plugins = (view.plugins ?? [])
-    .map(({ id, label, installed, keyVendor }) => {
+    .map(({ id, label, installed, keyVendor, signIn }) => {
       const accounts = view.accounts!.filter((a) => a.agent === id);
       const status = installed
         ? accounts.length
           ? ""
-          : `<p class="acct-message">${keyVendor ? "No account yet. This agent runs on your own API key." : "This agent doesn't use member accounts."}</p>`
+          : `<p class="acct-message">${keyVendor || signIn ? "No account yet." : "This agent doesn't use member accounts."}</p>`
         : '<p class="acct-message">This agent is unavailable. Its saved accounts cannot run.</p>';
       const rows = accounts.map((row, index) => accountRow(row, index, accounts.length, view));
       return `<section class="acct-group">${settingsSection(label)}${status}${rows.length ? `<ol class="acct-list" data-agent-group="${esc(id)}">${rows.join("")}</ol>` : ""}</section>`;
@@ -418,7 +437,7 @@ export function renderAgentAccountSettings(view: AccountsView): string {
     (id) => `<option value="${id}">${AGENTS[id]}</option>`,
   );
   for (const plugin of view.plugins ?? [])
-    if (plugin.installed && plugin.keyVendor && !existing.has(plugin.id))
+    if (plugin.installed && (plugin.keyVendor || plugin.signIn) && !existing.has(plugin.id))
       options.push(`<option value="${esc(plugin.id)}">${esc(plugin.label)}</option>`);
   const add =
     view.canManage && options.length
@@ -541,10 +560,13 @@ export function createAgentAccountSettings(): {
   };
   const signIn = async (id: string) => {
     const account = view.accounts?.find((entry) => entry.id === id);
-    if (!account || (account.agent !== "codex" && account.agent !== "opencode")) return;
+    if (!account) return;
+    const agent = account.agent;
+    const plugin = pluginOf(account, view)?.label;
+    if (agent !== "codex" && agent !== "opencode" && !plugin) return;
     openAgentDeviceDialog(
-      AGENTS[account.agent],
-      PROVIDERS[account.agent],
+      plugin ?? AGENTS[agent as Agent],
+      plugin ?? PROVIDERS[agent as keyof typeof PROVIDERS],
       account.label,
       <T>(method: string) =>
         request<T>(`/api/runners/agent-accounts/${encodeURIComponent(id)}/device`, method),
@@ -745,7 +767,7 @@ export function createAgentAccountSettings(): {
         });
         root?.querySelector("#agent-account-add")?.removeAttribute("open");
         view.open = created.id;
-        if (auth === "api_key" || isPlugin(agent)) view.apiKey = created.id;
+        if (auth === "api_key") view.apiKey = created.id;
       });
   };
   const dragstart = (event: Event) => {
@@ -769,8 +791,11 @@ export function createAgentAccountSettings(): {
     const select = event.target as HTMLSelectElement;
     if (!select.matches('[data-account-add] select[name="agent"]')) return;
     const auth = select.form!.querySelector<HTMLSelectElement>('select[name="auth"]')!;
-    auth.disabled = isPlugin(select.value);
-    if (auth.disabled) auth.value = "api_key";
+    const plugin = view.plugins?.find((entry) => entry.id === select.value);
+    // Why: An agent with one kind of sign-in leaves nothing to choose.
+    auth.disabled = !!plugin && !(plugin.signIn && plugin.keyVendor);
+    if (plugin && !plugin.signIn) auth.value = "api_key";
+    else if (plugin && !plugin.keyVendor) auth.value = "subscription";
   };
   const listeners = { click, change, submit, dragstart, dragover, drop };
   return {

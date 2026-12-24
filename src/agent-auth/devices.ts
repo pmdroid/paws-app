@@ -5,23 +5,37 @@ import {
   createAgentProviderRegistry,
   type AgentProvider,
 } from "../plugins";
-import { retiredAgentAccess, RunnerAgentCredentialFilesSchema } from "../runner-protocol";
+import {
+  legacyAgent,
+  retiredAgentAccess,
+  RunnerAgentCredentialFilesSchema,
+} from "../runner-protocol";
+import { guardedProvider } from "./plugin-calls";
 
-export function agentRegistry(providers: readonly AgentProvider[] = builtinAgentProviders()) {
+export type PluginAgents = (agent: string) => AgentProvider | undefined;
+
+export function agentRegistry(
+  providers: readonly AgentProvider[] = builtinAgentProviders(),
+  plugins?: PluginAgents,
+) {
   const registry = createAgentProviderRegistry({
     integrations: AGENT_PACKAGES,
     builtins: providers,
     pluginSystem: false,
     allowed: new Set(),
   });
+  const resolve = (agent: string) => {
+    const plugin = legacyAgent(agent) ? undefined : plugins?.(agent);
+    return plugin ? guardedProvider(plugin) : registry.resolve(agent);
+  };
   function renewal(agent: string, storedId?: string | null) {
-    const method = agentSignIn(registry.resolve(agent), "subscription", storedId);
+    const method = agentSignIn(resolve(agent), "subscription", storedId);
     if (method.kind !== "device" && method.kind !== "browser")
       throw new Error("Unsupported central credential");
     return method;
   }
   return {
-    ...registry,
+    resolve,
     renewal,
     device(agent: string) {
       const method = renewal(agent);

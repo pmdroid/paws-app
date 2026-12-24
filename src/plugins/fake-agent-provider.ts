@@ -27,7 +27,9 @@ export function createFakeAgentProvider(
         billing: "subscription",
         help: "Paste the sample token.",
         async check(token) {
-          return token === "sample" ? { files: [], expiresAt: 0 } : null;
+          return token === "sample"
+            ? { files: [{ path: "sample.json", data: "e30=" }], expiresAt: 0 }
+            : null;
         },
       },
       {
