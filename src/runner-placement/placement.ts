@@ -193,6 +193,7 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
     {
       request: PlacementRequest;
       account?: PlacementAccount;
+      requesterId: string;
       scope: string;
       policy: string;
       reason: PlacementReason | null;
@@ -465,6 +466,7 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
     input: Parameters<RunnerPlacement["startedSteps"]>[1],
     account: PlacementAccount,
     workspaceId: string,
+    requesterId: string,
   ) {
     const agent = input.profile!.agent as RunnerCodingAgent;
     const recorded = yield* commandAccountSteps(q, input.commandId);
@@ -484,6 +486,7 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
         purpose: input.purpose,
         at: now(),
         itemId: input.itemId,
+        requesterId,
         exceptCommandId: input.commandId,
         bindingId: account.bindingId,
         role: input.role,
@@ -610,6 +613,7 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
                   role: input.role,
                   at,
                   itemId: input.itemId,
+                  requesterId: owner.ownerUserId,
                 },
                 options,
               );
@@ -736,6 +740,7 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
         admissions.set(admissionKey(runner.id, input, account?.bindingId ?? null), {
           request: input,
           ...(account ? { account } : {}),
+          requesterId: owner.ownerUserId,
           scope: binding,
           policy: yield* policySteps(q, runner.id, input.profile?.agent),
           reason: restorers.has(runner.id) ? "session_restore" : extra ? "extra_usage" : null,
@@ -770,7 +775,7 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
     if (!runner || runner.status !== "active" || runner.revokedAt !== null)
       throw new PlacementRaceError("Runner identity changed before assignment");
     if (input.profile && admission.account)
-      yield* admitSteps(q, input, admission.account, runner.workspaceId);
+      yield* admitSteps(q, input, admission.account, runner.workspaceId, admission.requesterId);
     if (input.profile)
       yield* chargeRunnerAgentSteps(q, {
         runnerId: input.runnerId,

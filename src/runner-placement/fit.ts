@@ -15,7 +15,7 @@ import {
   getWorkItemRepositorySteps,
   itemAllowsGoogleAiPlanSteps,
   latestModelCatalogRowSteps,
-  listAgentBindingsSteps,
+  runnerAgentBindingsSteps,
   modelUnofferedReason,
   modelsNotProbedReason,
   recentFinishedAgentModelProbesSteps,
@@ -51,6 +51,7 @@ import {
   isInRunnerScope,
   itemOwnerScopeOutcomeSteps,
 } from "./eligible";
+import { workAccountPolicySteps } from "./policy";
 import type { EligibleRunner, PlacementAccount, PlacementPurpose, PlacementRequest } from "./index";
 
 export type AccountRefusal = {
@@ -90,6 +91,8 @@ type SignInInput = {
   purpose: PlacementPurpose;
   at: number;
   itemId?: string;
+  /** The member the work is for. Left out when no work is placed, as for a model probe. */
+  requesterId?: string;
   admitting?: boolean;
   exceptCommandId?: string;
   excludeBindingIds?: readonly string[];
@@ -241,10 +244,15 @@ export function* resolveRunnerAccountSteps(
 ): Steps<AccountFit | AccountRefusal> {
   const { apiKeySteps } = checks;
   const routed = apiKeySteps && openRouterModel(input.agent, input.model) ? apiKeySteps : null;
-  const bindings = (yield* listAgentBindingsSteps(q, workspaceId)).filter(
-    (binding) =>
-      binding.runnerId === runner.id && binding.agent === input.agent && binding.removedAt === null,
-  );
+  const policy = yield* workAccountPolicySteps(q, {
+    workspaceId,
+    requesterId: input.requesterId ?? null,
+  });
+  const bindings = (yield* runnerAgentBindingsSteps(q, {
+    workspaceId,
+    runnerId: runner.id,
+    agent: input.agent,
+  })).flatMap(({ binding, ownerUserId }) => (policy.mayPay({ ownerUserId }) ? [binding] : []));
   if (input.preferredAccountId)
     bindings.sort(
       (a, b) =>
@@ -444,6 +452,7 @@ function* runnerVerdictsSteps(q: Q, input: ItemRunnerProfile, checks: SignInChec
         role: input.role ?? "implementer",
         at: input.now,
         itemId: input.itemId,
+        requesterId: scope.ownerUserId,
         admitting: true,
       },
       checks,

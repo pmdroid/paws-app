@@ -215,6 +215,30 @@ export function* listAgentBindingsSteps(q: Q, workspaceId: string, accountId?: s
   return rows.map((row) => binding(row.binding));
 }
 
+/** The live bindings of one agent on one runner, with the member who owns each account. */
+export function* runnerAgentBindingsSteps(
+  q: Q,
+  input: { workspaceId: string; runnerId: string; agent: string },
+) {
+  const { agentAccountBinding: b, agentAccount: a } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .select({ binding: b, ownerUserId: a.ownerUserId })
+      .from(b)
+      .innerJoin(a, eq(a.id, b.accountId))
+      .where(
+        and(
+          eq(b.workspaceId, input.workspaceId),
+          eq(b.runnerId, input.runnerId),
+          eq(b.agent, input.agent),
+          isNull(b.removedAt),
+        ),
+      )
+      .orderBy(asc(a.position), asc(b.accountId), asc(b.createdAt), added(q, b.id)),
+  );
+  return rows.map((row) => ({ binding: binding(row.binding), ownerUserId: row.ownerUserId }));
+}
+
 export async function listAgentBindings(
   store: Db,
   workspaceId: string,

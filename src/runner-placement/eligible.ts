@@ -1,5 +1,6 @@
 import { SUPPORTED_AGENTS } from "../core";
 import { bindingReadinessSteps } from "./account-health";
+import { workAccountPolicySteps } from "./policy";
 import { isWorkspaceAdmin } from "../workspace";
 import {
   listAgentBindingsSteps,
@@ -47,6 +48,10 @@ export { RUNNER_ONLINE_MS };
 
 export function* eligibleRunnersSteps(q: Q, input: EligibleRunnersInput): Steps<EligibleRunner[]> {
   const at = input.now ?? Date.now();
+  const policy = yield* workAccountPolicySteps(q, {
+    workspaceId: input.workspaceId,
+    requesterId: input.ownerUserId,
+  });
   const rows = yield* eligibleRunnerRowsSteps(
     q,
     input.workspaceId,
@@ -70,9 +75,8 @@ export function* eligibleRunnersSteps(q: Q, input: EligibleRunnersInput): Steps<
         return "agent-not-signed-in";
       if (revokedAt !== null || status === "revoked") return "revoked";
       if (yield* runnerIsVmHostSteps(q, runner.id)) return "vm-host";
-      const own = input.ownerUserId !== null && runner.ownerId === input.ownerUserId;
-      // Invariant: Work runs only in a VM made for it. A personal runner keeps the turn it has and takes no other.
-      if (runner.isolation !== "issue_vm") return own ? "personal" : "not-yours";
+      const refusal = policy.runnerRefusal(runner);
+      if (refusal) return refusal;
       const member = yield* workspaceMemberSteps(q, input.workspaceId, runner.ownerId);
       if (!workspaceMemberUsable(member)) return "owner-inactive";
       if (!isWorkspaceAdmin(member.role) && !member.teamIds.includes(input.teamId))
@@ -158,17 +162,22 @@ export function* runnerSetupNeedSteps(
   owner: { workspaceId: string; ownerUserId: string | null },
   agent: string,
 ): Steps<RunnerSetupNeed | null> {
-  if (owner.ownerUserId && !(yield* ownerHasSignedInAgentAccountSteps(q, owner, agent)))
+  const policy = yield* workAccountPolicySteps(q, {
+    workspaceId: owner.workspaceId,
+    requesterId: owner.ownerUserId,
+  });
+  const { payer } = policy;
+  if (payer.ownerUserId && !(yield* ownerHasSignedInAgentAccountSteps(q, payer, agent)))
     return { reason: "no-agent-account", agent };
   if (runners.some((runner) => runner.eligible)) return null;
-  const usable = (runner: EligibleRunner) => runner.isolation === "issue_vm";
+  const usable = (runner: EligibleRunner) => policy.runnerRefusal(runner) === null;
   if (runners.some((runner) => usable(runner) && runner.reason === "auth-expired")) {
-    const { expiredLabel } = yield* ownerAgentSignInSteps(q, owner, agent);
+    const { expiredLabel } = yield* ownerAgentSignInSteps(q, payer, agent);
     if (expiredLabel) return { reason: "sign-in-expired", agent, accountLabel: expiredLabel };
   }
   const signIn = runners.find(
     (runner) =>
-      runner.ownerId === owner.ownerUserId &&
+      policy.carriesPayer(runner) &&
       (runner.reason === "agent-not-signed-in" || runner.reason === "auth-expired"),
   );
   if (signIn)
@@ -248,14 +257,18 @@ function* itemWorkRunnersSteps(q: Q, input: ItemRunnerInput) {
     purpose: "work",
     ...(input.now === undefined ? {} : { now: input.now }),
   });
-  return { scope, runners };
+  const policy = yield* workAccountPolicySteps(q, {
+    workspaceId: scope.workspaceId,
+    requesterId: scope.ownerUserId,
+  });
+  return { scope, runners, policy };
 }
 
 /* Why: Whether the person who owns a work item has a runner they may use for its work right now, by the same check placement uses. Null when the item has neither a Linear session nor a start, or no workspace, team or owner yet, so the caller keeps its usual behavior. */
 export function* itemOwnerHasEligibleRunnerSteps(q: Q, input: ItemRunnerInput) {
   const found = yield* itemWorkRunnersSteps(q, input);
   if (!found) return null;
-  if (!(yield* ownerHasSignedInAgentAccountSteps(q, found.scope, input.agent)))
+  if (!(yield* ownerHasSignedInAgentAccountSteps(q, found.policy.payer, input.agent)))
     return "no-agent-account" as const;
   return found.runners.some((runner) => runner.eligible);
 }
@@ -275,7 +288,7 @@ export function* itemOwnerEligibleRunnerSteps(q: Q, input: ItemRunnerInput) {
     if (runner.eligible)
       named.push({
         id: runner.id,
-        own: runner.ownerId === found.scope.ownerUserId,
+        own: found.policy.carriesPayer(runner),
         name: yield* runnerNameOrIdSteps(q, runner.id),
       });
   named.sort((a, b) => Number(b.own) - Number(a.own) || a.name.localeCompare(b.name));
@@ -285,6 +298,10 @@ export function* itemOwnerEligibleRunnerSteps(q: Q, input: ItemRunnerInput) {
 export function* itemRepositoryRunnerSteps(q: Q, input: { itemId: string; now?: number }) {
   const scope = yield* itemOwnerScopeSteps(q, input.itemId);
   if (!scope) return null;
+  const policy = yield* workAccountPolicySteps(q, {
+    workspaceId: scope.workspaceId,
+    requesterId: scope.ownerUserId,
+  });
   const last = yield* lastItemRunnerSteps(q, input.itemId);
   const eligible: EligibleRunner[] = [];
   for (const runner of yield* eligibleRunnersSteps(q, {
@@ -300,7 +317,7 @@ export function* itemRepositoryRunnerSteps(q: Q, input: { itemId: string; now?: 
       eligible.push(runner);
   const runner =
     eligible.find((candidate) => candidate.id === last?.runnerId) ??
-    eligible.find((candidate) => candidate.ownerId === scope.ownerUserId) ??
+    eligible.find(policy.carriesPayer) ??
     eligible[0];
   return runner ? { id: runner.id, workspaceId: runner.workspaceId } : null;
 }
