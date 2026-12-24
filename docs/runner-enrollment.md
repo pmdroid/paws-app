@@ -146,7 +146,7 @@ The host may also limit itself with an optional `allowedRepositories` list of ex
 
 When no runner the delegator may use allows an item's repository, by either list, Paws asks in the item's Linear session which list to fix instead of waiting: the question names the runner, the list that refuses and the fix, with **Retry** and **Stop**. Fixing either list answers it as Retry on its own. See [Linear agent sessions](linear-agent-sessions.md#when-work-is-waiting).
 
-The runner sizes the most simultaneous tasks this host accepts from its resources: one slot per 2 CPUs and 4 GiB of memory, the smaller of the two, from 1 to 16. It reads the CPUs the process may use and the total memory once when the daemon starts and logs one line such as `runner slots 6 from 12 CPUs and 31 GiB`. The install command and Create VM write no `concurrency`, so new runners size themselves. `concurrency` in the config, from 1 to 16, overrides the sizing; runners that already have it keep their value. Each task has its own private workspace. The value is the host's ceiling: change it in `/etc/paws-runner/config.json` and restart `paws-runner.service` to apply it. Below that ceiling, workspace admins set the runner's concurrency on its runner page. Paws returns that value in the heartbeat reply and the runner applies it to new work right away, with no restart. Lowering it does not stop running work; the runner takes no new work until it is under the new limit. The runner reports its ceiling and its applied value with each authenticated heartbeat. Runner releases from before this change ignore the setting and keep their config value. Pull request merges remain serialized.
+The runner sizes the most simultaneous tasks this host accepts from its resources: one slot per 2 CPUs and 4 GiB of memory, the smaller of the two, from 1 to 16. It reads the CPUs the process may use and the total memory once when the daemon starts and logs one line such as `runner slots 6 from 12 CPUs and 31 GiB`. The install command and Create VM write no `concurrency`, so new runners size themselves. `concurrency` in the config, from 1 to 16, overrides the sizing; runners that already have it keep their value. Each task has its own private workspace. The value is the host's ceiling: change it in `/etc/paws-runner/config.json` and restart `paws-runner.service` to apply it. An issue VM always runs one item. A VM host runs as many VMs as Workspace › Issue VMs allows it. Pull request merges remain serialized.
 
 `conversationConcurrency` sets simultaneous conversation turns, from 0 to 16, with a default of 2. These turns answer a person without taking a work slot. `0` disables them. Change it in `/etc/paws-runner/config.json` and restart `paws-runner.service`.
 
@@ -156,9 +156,9 @@ An agent's state belongs to the user agents run as. With `"agentUser": "paws-age
 
 ## Sign in to agent accounts
 
-Sign in to coding agents in **Settings › Agent accounts**. Add an account and choose **Sign in**, and Paws saves the account for all your runners. A Claude account takes the token that `claude setup-token` prints. A Codex or OpenCode account signs in in the browser: the dialog shows a code and a link to OpenAI or OpenCode Console, Paws itself completes the sign-in and refreshes the credentials, and no runner takes part. Paws places work only through healthy agent accounts on eligible online runners with access to the repository. A runner runs every task as one Unix user and can't keep one member's work apart from another's, so it takes only its owner's work, whatever the owner's role in the issue's Linear project. If none is available, the item waits and the dashboard shows why.
+Sign in to coding agents in **Settings › Agent accounts**. Add an account and choose **Sign in**, and Paws saves the account for all your issue VMs. A Claude account takes the token that `claude setup-token` prints. A Codex or OpenCode account signs in in the browser: the dialog shows a code and a link to OpenAI or OpenCode Console, Paws itself completes the sign-in and refreshes the credentials, and no runner takes part. Paws places work only through healthy agent accounts in issue VMs with access to the repository. If none is available, the item waits and the dashboard shows why.
 
-The runner's page on **Runners** has an **Agents** table with one row per agent (Claude, Codex and OpenCode). It shows the runner's own sign-in status, the latest usage windows, such as "5-hour 62% · weekly 3%", with **Usage limit** or **Running on extra usage** once a window is spent, and the **Keep running on extra usage** switch: when a window is spent, Paws keeps sending that agent work on this runner if no runner with quota left is free, and the provider bills the extra usage. The owner and workspace admins change the switch; everyone else sees the table read-only. The table has no sign-in controls.
+An account's extra usage setting is in **Settings › Agent accounts** too. When it is on and a usage window is spent, Paws keeps running work on that account and the provider bills the extra usage.
 
 ## Add the host
 
@@ -177,9 +177,7 @@ sha256sum --check "$deb.sha256"
 sudo apt-get install -y --reinstall "./$deb"
 ```
 
-The token works once and expires after ten minutes. A personal token issued before the change remains valid until it expires or is used.
-
-Paws refuses new personal enrollments, including attempts to pair a removed runner again. Existing personal runners finish the turns they already have and take no new work: each item continues in an issue VM. An admin can select **Turn into a VM host** on their own idle runner, or **Remove** to revoke a runner. Members can still see their runners and should ask an admin to make changes.
+The token works once and expires after ten minutes.
 
 To enroll by hand, write the token to a root-owned mode 0600 file and run:
 
@@ -219,6 +217,15 @@ During an implementation or fix turn, the agent can use the bundled GitHub CLI t
 The agent's prompt says `gh` is signed in only when the token reaches the runner within 30 seconds of the turn starting. When the runner can't deliver a token, the run's transcript shows "GitHub read access: not delivered" with a reason: `format` (the runner rejected the token), `fetch` (fetching it failed), `expiry` (its expiry was out of range) or `write` (the runner could not save it for `gh`). Paws also journals `agent-read item=… run=… not delivered: <reason>`.
 
 Every implementation and fix turn gets this token; there is no setting to turn it off. See [GitHub access](configuration.md#github-access).
+
+## Remove a personal runner
+
+A personal runner is a machine enrolled for one member before issue VMs. Paws accepts no new ones, and those left take no new work. **Runners** lists each with its name and last contact. To retire one:
+
+1. As a workspace admin, open **Runners** and choose **Remove** on the runner. Paws refuses its calls from then on. Nothing changes on the machine.
+2. On the machine, run `sudo apt-get remove paws-runner`. To delete its configuration and data as well, use `sudo apt-get purge paws-runner`.
+
+To host issue VMs on the machine instead, use **Workspace › Issue VMs** while the runner is idle.
 
 ## Working through a Paws outage
 
