@@ -1,5 +1,5 @@
 import { sessionCallbacks } from "./session-callback";
-import type { AgentSessionRef, AgentSessionSupport } from "../plugins";
+import type { AgentSessionRef, AgentFileSession } from "../plugins";
 import { createHash } from "node:crypto";
 import {
   closeSync,
@@ -170,7 +170,7 @@ export function safeSessionPath(path: string) {
 }
 
 export async function writeFileSessionBundle(
-  support: AgentSessionSupport,
+  support: AgentFileSession,
   options: AgentSessionRef & {
     home: string;
     output: number;

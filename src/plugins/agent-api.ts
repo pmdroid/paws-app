@@ -126,7 +126,7 @@ export type AgentUsageResult =
 export type AgentSessionRef = Readonly<{ sessionId: string; cwd: string }>;
 /** Relative to the agent home. list returns entry names, with a trailing slash for directories.
  * Return the required session file first, followed by any optional files. */
-export type AgentSessionSupport = Readonly<{
+export type AgentFileSession = Readonly<{
   kind: "files";
   validId(sessionId: string): boolean;
   find(
@@ -135,3 +135,12 @@ export type AgentSessionSupport = Readonly<{
   ): readonly string[] | null;
   accepts(path: string, session: AgentSessionRef): boolean;
 }>;
+
+/** Core runs these arguments against the installed agent program, without a shell. */
+export type AgentCommandSession = Readonly<{
+  kind: "commands";
+  validId(sessionId: string): boolean;
+  exportArgs(session: AgentSessionRef): readonly string[];
+  importArgs(session: AgentSessionRef, file: string): readonly (readonly string[])[];
+}>;
+export type AgentSessionSupport = AgentFileSession | AgentCommandSession;

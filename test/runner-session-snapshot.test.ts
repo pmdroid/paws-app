@@ -1,4 +1,4 @@
-import { fileSessionFor } from "../src/plugins";
+import { sessionFor, type AgentSessionSupport } from "../src/plugins";
 import { afterEach, expect, test } from "bun:test";
 import {
   closeSync,
@@ -89,7 +89,7 @@ async function fixture() {
     extra: {
       signal?: AbortSignal;
       sessionSnapshotMaxBytes?: number;
-      sessionSupport?: typeof fileSessionFor;
+      sessionSupport?: (agent: string) => AgentSessionSupport | undefined;
     } = {},
   ) {
     writeFileSync(
@@ -201,7 +201,7 @@ for (const failure of ["throws", "hangs"] as const)
     let called = false;
     const result = await execute([...writeSession(), { type: "end" }], {
       sessionSupport: () => ({
-        ...fileSessionFor("claude")!,
+        ...sessionFor("claude")!,
         find() {
           called = true;
           if (failure === "throws") throw new Error("plugin exception");
@@ -287,7 +287,7 @@ test.skipIf(!linux)(
     const output = openSync(join(root, "bundle.gz"), "r");
     try {
       await expect(
-        writeFileSessionBundle(fileSessionFor("claude")!, {
+        writeFileSessionBundle(sessionFor("claude")!, {
           home,
           cwd: checkout,
           sessionId: SESSION,

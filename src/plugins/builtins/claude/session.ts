@@ -1,11 +1,11 @@
-import type { AgentSessionSupport } from "../../api";
+import type { AgentFileSession } from "../../api";
 
 function matches(project: string, cwd: string) {
   const name = cwd.replace(/[^a-zA-Z0-9]/g, "-");
   return name.length <= 200 ? name === project : project.startsWith(name.slice(0, 200) + "-");
 }
 
-export const claudeSession: AgentSessionSupport = {
+export const claudeSession: AgentFileSession = {
   kind: "files",
   validId: (id) => /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/.test(id),
   find(list, { sessionId, cwd }) {

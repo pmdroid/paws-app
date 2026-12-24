@@ -1,4 +1,5 @@
-import { fileSessionFor } from "../plugins";
+import { sessionFor, type AgentSessionSupport } from "../plugins";
+import { exportSession, importSession } from "./session-commands";
 import { describeRunnerFailure } from "../runner-failure";
 import { RUNTIME_FILES } from "../runtimes";
 import { journal as writeJournal, journalCaught, startPhaseClock } from "../journal";
@@ -250,7 +251,9 @@ export interface RunnerWorkerOptions {
   /** Where the `claude` and `codex` CLIs are. Defaults to the runner's installed launchers. */
   providerCli?: (cli: "claude" | "codex") => string;
   /** Session rules from the runner installation, never from the server. */
-  sessionSupport?: typeof fileSessionFor;
+  sessionSupport?: (agent: string) => AgentSessionSupport | undefined;
+  sessionProgram?: string;
+  sessionCommandMs?: number;
   /** The largest gzipped session bundle. Tests lower it. */
   sessionSnapshotMaxBytes?: number;
   /**
@@ -961,7 +964,7 @@ function removeLeftoverCheckout(path: string): void {
 }
 
 /**
- * Bundles the Claude or Codex session a run's turn used into the output directory, with a
+ * Bundles the agent session a run's turn used into the output directory, with a
  * description the runner runtime uploads. A bundle over the cap is skipped with a notice. Any
  * other failure is logged without contents and never fails the run.
  */
@@ -978,7 +981,7 @@ async function snapshotAgentSession(
   emit: (event: RunnerWorkerEvent) => void,
   redact?: (text: string) => string,
 ): Promise<void> {
-  const support = (options.sessionSupport ?? fileSessionFor)(agent);
+  const support = (options.sessionSupport ?? sessionFor)(agent);
   if (!support) return;
   const stagingName = `.session-${randomUUID()}.tmp`;
   const stagingPath = join(options.outputDirectory, stagingName);
@@ -997,7 +1000,11 @@ async function snapshotAgentSession(
         ...(redact ? { redact } : {}),
       };
       const input = { ...target, cwd: session.workspacePath };
-      bundle = await writeFileSessionBundle(support, input);
+      bundle =
+        support.kind === "files"
+          ? await writeFileSessionBundle(support, input)
+          : await exportSession(options, support, input);
+      options.signal?.throwIfAborted();
       fsyncSync(fd);
     } finally {
       closeSync(fd);
@@ -1906,7 +1913,7 @@ export async function executeRunnerCommand(
       emit({ type: "session_restore", ...outcome });
     };
     if (restoreRequest) {
-      const support = (options.sessionSupport ?? fileSessionFor)(restoreRequest.agent);
+      const support = (options.sessionSupport ?? sessionFor)(restoreRequest.agent);
       if (!support) reportRestore({ restored: false, reason: "unpack" });
       else if (!options.sessionBundle) reportRestore({ restored: false, reason: "download" });
       else
@@ -1919,7 +1926,10 @@ export async function executeRunnerCommand(
             sha256: restoreRequest.sha256,
           };
           const target = { ...source, cwd: worktree };
-          restored = await restoreFileSessionBundle(support, target);
+          restored =
+            support.kind === "files"
+              ? await restoreFileSessionBundle(support, target)
+              : await importSession(options, support, target);
         } catch (error) {
           console.warn(
             JSON.stringify({
@@ -2482,9 +2492,9 @@ export async function executeRunnerCommand(
       try {
         if (!turn.sessionId) throw new Error("The agent reported no session to save");
         const sessionId = turn.sessionId;
-        await bounded("snapshot", async () =>
+        await bounded("snapshot", async (signal) =>
           snapshotAgentSession(
-            { ...options, home },
+            { ...options, home, signal },
             job.executionId,
             sessionAgent,
             {

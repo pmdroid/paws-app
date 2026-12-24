@@ -1,5 +1,5 @@
 import { sessionCallbacks } from "./session-callback";
-import type { AgentSessionRef, AgentSessionSupport } from "../plugins";
+import type { AgentSessionRef, AgentFileSession } from "../plugins";
 import { createHash, randomUUID } from "node:crypto";
 import {
   closeSync,
@@ -89,10 +89,16 @@ function verifyBundle(fd: number, sizeBytes: number, sha256: string): void {
     throw new SessionIntegrityError("The session bundle does not match its checksum");
 }
 
-type BundleSource = { bundle: string; home: string; sizeBytes: number; sha256: string };
+type BundleSource = {
+  bundle: string;
+  home: string;
+  sizeBytes: number;
+  sha256: string;
+  maxUnpackedBytes?: number;
+};
 
 export async function restoreFileSessionBundle(
-  support: AgentSessionSupport,
+  support: AgentFileSession,
   options: BundleSource & AgentSessionRef,
 ) {
   const ref = { sessionId: options.sessionId, cwd: options.cwd };
@@ -204,7 +210,8 @@ async function restoreSessionBundle(
       if (!/^[A-Za-z0-9+/]*={0,2}$/.test(base64)) refuse("The session bundle data is malformed");
       const bytes = Buffer.from(base64, "base64");
       unpacked += bytes.length;
-      if (unpacked > MAX_UNPACKED_BYTES) refuse("The session bundle unpacks too large");
+      if (unpacked > Math.min(options.maxUnpackedBytes ?? MAX_UNPACKED_BYTES, MAX_UNPACKED_BYTES))
+        refuse("The session bundle unpacks too large");
       for (let written = 0; written < bytes.length;) written += writeSync(entry.fd, bytes, written);
     };
     const close = () => {
