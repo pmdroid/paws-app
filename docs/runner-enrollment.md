@@ -160,6 +160,15 @@ Sign in to coding agents in **Settings › Agent accounts**. Add an account and 
 
 An account's extra usage setting is in **Settings › Agent accounts** too. When it is on and a usage window is spent, Paws keeps running work on that account and the provider bills the extra usage.
 
+A workspace pays for new work in one of two ways. By default each member's own accounts pay for the work they ask for. A workspace admin can let the workspace pay instead, with one API key per agent:
+
+- Paws needs a valid key for every agent in use, and a cloud provider or VM host that can create issue VMs, before it accepts the change.
+- Members then need no agent account. They stay the requester: they answer questions and see the results.
+- The change applies to work that has no issue VM yet. Started work stays on the account it began with.
+- When a key is missing or stops working, the work waits. Paws never uses a member's account instead. Admins see a refused or used-up key in the health alerts and in Doctor, and saving a valid key lets the waiting work go on. Paws checks a refused key again every 10 minutes. After adding credit to a used-up key, save the key again.
+
+An agent can read the key it runs with. Create a separate key for Paws and set a spending limit at the provider ([Security considerations](security-considerations.md)).
+
 ## Add the host
 
 1. As a workspace admin, open **Runners**. Verify that the Linux machine has a usable `/dev/kvm` device. Paws displays **KVM: not known** because the runner does not report KVM availability.

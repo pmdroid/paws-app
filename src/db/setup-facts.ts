@@ -83,7 +83,11 @@ export function* signedInAgentsSteps(
 export function* onboardingAccountStatesSteps(q: Q, workspaceId: string, requesterId: string) {
   const { payer } = yield* workAccountPolicySteps(q, { workspaceId, requesterId });
   const accounts = (yield* listAgentAccountsSteps(q, workspaceId)).filter(
-    (row) => row.enabled && row.removedAt === null && row.ownerUserId === payer.ownerUserId,
+    (row) =>
+      row.enabled &&
+      row.removedAt === null &&
+      row.ownerUserId === payer.ownerUserId &&
+      (row.ownerUserId !== null || payer.workspace),
   );
   const bindings = yield* listAgentBindingsSteps(q, workspaceId);
   const states = new Map<string, Record<string, "connected" | "expired" | "waiting">>();

@@ -169,13 +169,24 @@ export function* runnerSetupNeedSteps(
   });
   const { payer } = policy;
   const type = payer.types[agent];
-  if (payer.ownerUserId && !(yield* ownerHasSignedInAgentAccountSteps(q, payer, agent)))
-    return { reason: "no-agent-account", agent, ...(type ? { type } : {}) };
+  if (owner.ownerUserId && !(yield* ownerHasSignedInAgentAccountSteps(q, payer, agent)))
+    return {
+      reason: "no-agent-account",
+      agent,
+      ...(type ? { type } : {}),
+      ...(payer.workspace ? { workspace: true } : {}),
+    };
   if (runners.some((runner) => runner.eligible)) return null;
   const usable = (runner: EligibleRunner) => policy.runnerRefusal(runner) === null;
   if (runners.some((runner) => usable(runner) && runner.reason === "auth-expired")) {
     const { expiredLabel } = yield* ownerAgentSignInSteps(q, payer, agent);
-    if (expiredLabel) return { reason: "sign-in-expired", agent, accountLabel: expiredLabel };
+    if (expiredLabel)
+      return {
+        reason: "sign-in-expired",
+        agent,
+        accountLabel: expiredLabel,
+        ...(payer.workspace ? { workspaceKey: true } : {}),
+      };
   }
   const signIn = runners.find(
     (runner) =>

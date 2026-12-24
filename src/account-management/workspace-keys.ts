@@ -4,8 +4,16 @@ import { API_KEY_FILE, readAgentCredentialSteps, writeAgentCredentialSteps } fro
 import {
   AGENT_ACCOUNT_NAMES,
   agentCredentialCiphertextSteps,
+  bindToOwnerRunnersSteps,
+  claimWorkspaceKeyCheckSteps,
   editWorkspaceKeySteps,
+  emitJobReady,
+  failedWorkspaceKeysSteps,
+  resumeAccountCredentialSteps,
+  setWorkspacePayerSteps,
   workspaceKeyAccountsSteps,
+  workspaceKeyPassedSteps,
+  workspacePayerSteps,
   type Db,
   type Q,
 } from "../db";
@@ -51,6 +59,7 @@ type Host = {
   secretsDir?: string;
   requiredAgents?: () => readonly string[];
   provider?: (agent: string) => AgentProvider;
+  canRunWork?: (principal: WorkspacePrincipal) => Promise<boolean>;
   now?: () => number;
 };
 const json = (body: unknown, status = 200) =>
@@ -70,6 +79,31 @@ async function check(provider: Host["provider"], agent: Agent, key: string) {
     return json({ error: `${name} API key was not checked. Try again.` }, 503);
   }
   return json({ error: `${name} API key checks are unavailable.` }, 503);
+}
+
+function* savedKeySteps(q: Q, secretsDir: string, accountId: string, agent: Agent) {
+  const saved = yield* readAgentCredentialSteps(q, secretsDir, accountId);
+  const files: { path: string; data: string }[] = saved?.blob ? JSON.parse(saved.blob) : [];
+  const file = files.find((f) => f.path === API_KEY_FILE);
+  if (!file) return null;
+  return PastedKey.extend({ kind: z.literal("api_key"), agent: z.literal(agent) }).parse(
+    JSON.parse(Buffer.from(file.data, "base64").toString("utf8")),
+  ).key;
+}
+
+export async function recheckWorkspaceKeys(host: Host & { secretsDir: string }) {
+  const { store, secretsDir, provider } = host;
+  for (const failed of await store.run((q) => failedWorkspaceKeysSteps(q))) {
+    const startedAt = host.now?.() ?? Date.now();
+    const claimed = await store.transaction((q) =>
+      claimWorkspaceKeyCheckSteps(q, failed, startedAt),
+    );
+    if (!claimed) continue;
+    const key = await store.run((q) => savedKeySteps(q, secretsDir, failed.id, failed.agent));
+    if (!key || typeof (await check(provider, failed.agent, key)) !== "string") continue;
+    await store.transaction((q) => workspaceKeyPassedSteps(q, failed.id, claimed, startedAt));
+    emitJobReady(store);
+  }
 }
 
 export async function workspaceKeys(
@@ -106,15 +140,9 @@ export async function workspaceKeys(
       );
     for (const agent of required) {
       const row = accounts.find((a) => a.agent === agent)!;
-      const saved = await store.run((q) => readAgentCredentialSteps(q, secretsDir, row.id));
-      const files: { path: string; data: string }[] = saved?.blob ? JSON.parse(saved.blob) : [];
-      const file = files.find((f) => f.path === API_KEY_FILE);
-      if (!file)
+      const key = await store.run((q) => savedKeySteps(q, secretsDir, row.id, agent));
+      if (!key)
         return json({ error: `Missing workspace API key for ${AGENT_ACCOUNT_NAMES[agent]}.` }, 409);
-      const { key } = PastedKey.extend({
-        kind: z.literal("api_key"),
-        agent: z.literal(agent),
-      }).parse(JSON.parse(Buffer.from(file.data, "base64").toString("utf8")));
       const checked = await check(provider, agent, key);
       if (typeof checked !== "string") return checked;
     }
@@ -131,9 +159,43 @@ export async function workspaceKeys(
   const now = host.now?.() ?? Date.now();
   const account = await store.transaction(function* (q) {
     const row = yield* editWorkspaceKeySteps(q, { workspaceId, userId, agent, remove, now });
-    if (row && key && checked)
+    if (row && key && checked) {
       yield* saveApiKeySteps(q, secretsDir!, row.id, agent, key, checked, now);
+      yield* resumeAccountCredentialSteps(q, row.id, now);
+      yield* bindToOwnerRunnersSteps(q, row.id, now);
+    }
     return row;
   });
+  if (account && !remove) emitJobReady(store);
   return account === null ? forbidden() : json({ ok: true });
+}
+
+const PayerChange = z.strictObject({ payer: z.enum(["member", "workspace"]) });
+
+export async function workspacePayer(request: Request, principal: WorkspacePrincipal, host: Host) {
+  const { workspaceId } = principal;
+  const { store } = host;
+  if (request.method === "GET")
+    return json({ payer: await store.run((q) => workspacePayerSteps(q, workspaceId)) });
+  if (!isWorkspaceAdmin(principal.role))
+    return json({ error: "Only workspace admins can choose who pays for work." }, 403);
+  if (request.method !== "PUT") return json({ error: "Method not allowed" }, 405);
+  const { payer } = PayerChange.parse(await request.json());
+  if (payer === "workspace") {
+    const ready = await workspaceKeys(
+      new Request(request.url, { method: "POST" }),
+      principal,
+      host,
+    );
+    if (!ready.ok) return ready;
+    if (!(await host.canRunWork?.(principal)))
+      return json(
+        { error: "No VM host or cloud provider can run work yet. Set one up first." },
+        409,
+      );
+  }
+  await store.transaction((q) =>
+    setWorkspacePayerSteps(q, { ...principal, payer, now: host.now?.() ?? Date.now() }),
+  );
+  return json({ payer });
 }

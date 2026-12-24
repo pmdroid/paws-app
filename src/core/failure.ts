@@ -313,9 +313,17 @@ export type RunnerSetupNeed =
       forReviews?: boolean;
       /** The only sign-in type the workspace accepts for the agent. */
       type?: "subscription" | "api_key";
+      // Why: When the workspace pays, an admin adds its key and the requester can't.
+      workspace?: boolean;
     }
   | { reason: "agent-not-signed-in"; runnerId: string; runnerName: string; agent: string }
-  | { reason: "sign-in-expired"; agent: string; accountLabel: string };
+  | {
+      reason: "sign-in-expired";
+      agent: string;
+      accountLabel: string;
+      // Why: The workspace's own key failed, so an admin replaces it and not the requester.
+      workspaceKey?: true;
+    };
 
 export class RunnerSetupRequired extends Error {
   override readonly name = "RunnerSetupRequired";

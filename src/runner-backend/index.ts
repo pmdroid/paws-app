@@ -73,6 +73,7 @@ import {
   runnerOccupancySteps,
   runnerSlotsHeldBetweenCommandsSteps,
   latestItemIssueVmSteps,
+  workspaceKeyWaitLine,
   saveCheckpoint,
   saveCheckpointSteps,
   runnerLeaseCutoff,
@@ -491,9 +492,11 @@ export function createRemoteAgentRunner(options: {
         ? ((await options.placement?.repositoryRefusals?.(placement)) ?? null)
         : null;
     if (refused) throw new RunnerRepositoryRefused(refused.repository, refused.refusals);
-    if (offered.length === 0 && options.placement?.setupNeed && !(await startedWork(itemId))) {
+    if (offered.length === 0 && options.placement?.setupNeed) {
       const need = await options.placement.setupNeed(placement);
-      if (need) throw new RunnerSetupRequired(need);
+      if (need?.reason === "sign-in-expired" && need.workspaceKey)
+        throw await workspaceKeyWait(itemId, need.agent);
+      if (need && !(await startedWork(itemId))) throw new RunnerSetupRequired(need);
     }
     const accountCheck = untils.filter((until) => until > now()).sort((a, b) => a - b)[0];
     const resetsAt = agent
@@ -638,6 +641,26 @@ export function createRemoteAgentRunner(options: {
       offered.map((runner) => runner.id),
       `${name}: the agent no longer offers ${model}`,
     );
+  }
+  /* Why: Only an admin can end this wait, so it spends no recovery and rules out no VM. Closeout and the merge queue keep their state, so there it is a runner wait instead of a hold. */
+  async function workspaceKeyWait(itemId: string, agent: string): Promise<Error> {
+    const state = (await store.run((q) => getWorkItemSteps(q, itemId)))?.state;
+    return state === "verifying" || state === "merge_queue"
+      ? new RunnerCapacityWait(
+          [],
+          undefined,
+          [workspaceKeyWaitLine(agent)],
+          false,
+          [],
+          undefined,
+          true,
+        )
+      : new RunnerSetupRequired({
+          reason: "sign-in-expired",
+          agent,
+          accountLabel: "Workspace API key",
+          workspaceKey: true,
+        });
   }
   function startedWork(itemId: string) {
     return store.run((q) => itemStartedRunnerWorkSteps(q, itemId));
@@ -1367,6 +1390,8 @@ export function createRemoteAgentRunner(options: {
                     disposition.modelMissing,
                     placementRequest,
                   );
+                if (disposition?.workspaceKeyFailed && !result.cancelled)
+                  throw await workspaceKeyWait(itemId, probeProfile.agent);
                 if (
                   disposition?.retryable &&
                   result.agentExited &&
@@ -2372,6 +2397,11 @@ export function createRemoteAgentRunner(options: {
           let replayed = 0;
           let complete: RunnerResult | null = null;
           let disposition: PlacementDisposition | undefined;
+          const keyWait = async () => {
+            await work.finish(assigned.runId, assigned.generation, ownedStore);
+            command = undefined;
+            return await workspaceKeyWait(itemId, profile!.agent);
+          };
           let heardAt = now();
           let savedAt = heardAt;
           const liveness = () =>
@@ -2594,6 +2624,13 @@ export function createRemoteAgentRunner(options: {
                 placementRequest,
               );
             }
+            if (
+              complete &&
+              !complete.cancelled &&
+              disposition?.workspaceKeyFailed &&
+              input.role === "reviewer"
+            )
+              throw await keyWait();
             if (complete && disposition?.retryable && input.role === "reviewer")
               throw new RetryableRunnerError(
                 selected.id,
@@ -3243,6 +3280,8 @@ export function createRemoteAgentRunner(options: {
               },
               { itemId: input.itemId, runId: selected.runId, role: input.role, signal },
             );
+          const keyFailed = disposition?.workspaceKeyFailed && !complete.cancelled;
+          if (keyFailed && !complete.candidateSha) throw await keyWait();
           if (
             disposition?.retryable &&
             complete.agentExited &&
@@ -3365,6 +3404,7 @@ export function createRemoteAgentRunner(options: {
                 });
               });
             }
+            if (keyFailed) throw await keyWait();
             if (
               disposition?.usageLimit &&
               complete.stopReason !== "end_turn" &&

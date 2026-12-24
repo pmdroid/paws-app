@@ -33,7 +33,8 @@ import {
   setIssueVmRunnerSteps,
 } from "./issue-vms";
 import { enqueueRunnerSetupChecksSteps } from "./runner-setup-hold";
-import { bindSignedInAccountsToRunnerSteps, boundAgentAccountWhere } from "./agent-accounts";
+import { boundAgentAccountWhere } from "./agent-accounts";
+import { bindPayerAccountsToRunnerSteps } from "./payer-bindings";
 import {
   conversationsInUseSteps,
   runnerOccupancySteps,
@@ -850,7 +851,7 @@ export function* enrollRunnerSteps(q: Q, input: RunnerEnrollInput): Steps<Runner
       throw new Error("Runner enrollment is no longer valid for this VM create operation.");
   }
   if (liveIssueVm || liveMemberVm)
-    yield* bindSignedInAccountsToRunnerSteps(q, input.runnerId, input.now);
+    yield* bindPayerAccountsToRunnerSteps(q, input.runnerId, input.now);
   if (enrollment.kind === "vm_host")
     yield* q.exec(
       q.orm.insert(q.t.vmHost).values({
@@ -969,7 +970,7 @@ export function* updateRunnerStatusSteps(q: Q, input: RunnerStatusUpdate): Steps
   );
   if (changed.length !== 1) throw new Error("Runner is unavailable.");
   if (input.status === "active") {
-    yield* bindSignedInAccountsToRunnerSteps(q, input.runnerId, input.now);
+    yield* bindPayerAccountsToRunnerSteps(q, input.runnerId, input.now);
     yield* wakeRunnerSlotWaitsSteps(q, input.runnerId, input.now);
   }
   const certificates = yield* q.all(

@@ -2,7 +2,9 @@ import { createHash } from "node:crypto";
 import type { WorkItemState } from "../core";
 import {
   itemPhaseSourcesSteps,
+  runnerAgentName,
   runnerVerdictsMissingLine,
+  workspaceKeyWaitLine,
   type ItemHoldReason,
   type ItemPhaseHold,
   type ItemPhaseItem,
@@ -222,12 +224,21 @@ function queuedPhase(
   if (started) return started;
   const setup = sources.setupHolds.get(item.id);
   if (setup) {
+    if (setup.reason === "sign-in-expired" && setup.workspacePays)
+      return {
+        code: "setup_workspace-key",
+        text: workspaceKeyWaitLine(setup.agent ?? "agent"),
+        kind: "waiting",
+        since: setup.since,
+      };
     const runner = seesRunner(audience, setup.runnerName) ? setup.runnerName : "your runner";
     const text =
       setup.reason === "no-runner"
         ? "Waiting for an admin to set up issue VMs"
         : setup.reason === "no-agent-account"
-          ? "Add an agent account"
+          ? setup.workspacePays
+            ? `Waiting for the workspace's ${runnerAgentName(setup.agent ?? "agent")} key`
+            : "Add an agent account"
           : setup.reason === "sign-in-expired"
             ? "Sign in again"
             : `Sign in on ${runner}`;
