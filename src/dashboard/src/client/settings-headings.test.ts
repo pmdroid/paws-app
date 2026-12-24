@@ -25,6 +25,7 @@ import { createTelemetrySettings } from "./telemetry-settings";
 import { createLimitSettings } from "./limit-settings";
 import { createItemLimitSettings } from "./item-limit-settings";
 import { createAuditSettings } from "./workspace-audit";
+import { createRequiredAccounts } from "./required-accounts";
 import { createMembersSettings } from "./workspace-members";
 import { initializeWorkspaceAccess, showWorkspaceSettingsPage } from "./workspace";
 
@@ -43,6 +44,7 @@ const RESPONSES: Record<string, unknown> = {
     user: { name: "Ada", email: "ada@example.test" },
     workspaces: [{ id: "w", name: "Acme" }],
   },
+  "/api/settings/required-accounts": { requirements: {}, suggested: [], members: [] },
   "/api/settings/brief": { template: "", defaultTemplate: "", placeholders: [], projects: [] },
   "/api/settings/skills": { agents: [], limitBytes: 1024, skills: [] },
   "/api/settings/hooks": { events: [], agents: [], skills: [], limit: 20, hooks: [] },
@@ -110,6 +112,7 @@ const MOUNTS: Record<string, () => { mount(root: HTMLElement, engine: string | n
   "item-limit-settings": createItemLimitSettings,
   "brief-settings": createBriefSettings,
   "settings-overview": createSettingsOverview,
+  "required-accounts-settings": createRequiredAccounts,
   "members-settings": createMembersSettings,
   "audit-settings": createAuditSettings,
 };

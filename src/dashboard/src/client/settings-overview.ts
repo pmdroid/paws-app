@@ -25,7 +25,7 @@ type Summaries = {
 type Destination = Exclude<WorkspacePage, "overview">;
 
 const GROUPS: readonly (readonly [string, readonly Destination[]])[] = [
-  ["Services and access", ["integrations", "webhooks", "members", "audit"]],
+  ["Services and access", ["integrations", "webhooks", "members", "required-accounts", "audit"]],
   ["Agents and work", ["agents", "brief", "merging", "limits", "item-limits"]],
   ["Virtual machines", ["issue-vms", "runner-vms"]],
   ["System", ["storage", "telemetry", "alerts", "performance", "experimental", "debug"]],

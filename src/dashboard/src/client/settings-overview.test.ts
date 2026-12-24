@@ -1,3 +1,5 @@
+import { createRequiredAccounts } from "./required-accounts";
+import { settingsRedirect } from "./settings-pages";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { unmountReactRoots } from "./react-roots";
@@ -74,6 +76,7 @@ test("an admin sees workspace destinations only, with stored state and workspace
     "integrations",
     "webhooks",
     "members",
+    "required-accounts",
     "audit",
   ]);
   const all = [...root.querySelectorAll<HTMLElement>("[data-overview-link]")];
@@ -168,4 +171,66 @@ test("j and k move focus between the overview's links in reading order", () => {
   press("k");
   expect(focused()).toBe("integrations");
   expect(root.querySelectorAll("[data-overview-link]").length).toBeGreaterThan(10);
+});
+
+test("required accounts are admin-only and the empty page explains the default", async () => {
+  setSettingsAdmin(false);
+  expect(settingsRedirect("/workspace/required-accounts")).toBe("/settings/account");
+  const root = document.body;
+  const page = createRequiredAccounts();
+  page.mount(root, ENGINE);
+  expect(requests).toEqual([]);
+  setSettingsAdmin(true);
+  globalThis.fetch = (async () =>
+    Response.json({ requirements: {}, suggested: ["claude"], members: [] })) as typeof fetch;
+  page.mount(root, ENGINE);
+  await until(() => !!root.querySelector("form"));
+  expect(root.textContent).toContain("Requirements are off.");
+  expect(root.textContent).toContain("No active members.");
+});
+
+test("readiness pages show all states, preserve failed edits and save a retry", async () => {
+  setSettingsAdmin(true);
+  document.body.innerHTML = '<div id="page-chrome"></div><div id="required"></div>';
+  document.head.innerHTML = '<meta name="paws-csrf" content="test">';
+  const root = document.querySelector<HTMLElement>("#required")!;
+  const members = Array.from({ length: 51 }, (_, i) => ({
+    name: "Member " + i,
+    states: { claude: ["ready", "missing", "wrong_type", "expired"][i % 4] },
+  }));
+  let fail = true;
+  const bodies: unknown[] = [];
+  globalThis.fetch = (async (_url: unknown, init: RequestInit) => {
+    const data = init.body ? JSON.parse(String(init.body)) : null;
+    if (data) {
+      bodies.push([new Headers(init.headers).get("x-paws-csrf"), data]);
+      if (fail) return Response.json({ error: "Please retry." }, { status: 500 });
+    }
+    return Response.json({
+      members,
+      suggested: ["claude"],
+      requirements: data?.requirements ?? { claude: "either" },
+    });
+  }) as typeof fetch;
+  createRequiredAccounts().mount(root, ENGINE);
+  await until(() => !!root.querySelector("table"));
+  expect(root.querySelectorAll("tbody tr")).toHaveLength(50);
+  for (const state of ["Ready", "Missing", "Wrong type", "Expired"])
+    expect(root.textContent).toContain(state);
+  const field = root.querySelector<HTMLSelectElement>("#require-claude")!;
+  field.value = "api_key";
+  field.dispatchEvent(new Event("change", { bubbles: true }));
+  root.querySelector<HTMLButtonElement>('[data-delta="1"]')!.click();
+  expect(root.querySelectorAll("tbody tr")).toHaveLength(1);
+  const submit = () =>
+    root.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+  submit();
+  await until(() => !!document.querySelector('[role="alert"]'));
+  expect(document.body.textContent).toContain("Please retry.");
+  expect(field.value).toBe("api_key");
+  fail = false;
+  submit();
+  await until(() => root.textContent!.includes("Requirements saved."));
+  expect(bodies.at(-1)).toEqual(["test", { requirements: { claude: "api_key" } }]);
+  expect(root.querySelector<HTMLSelectElement>("#require-claude")?.value).toBe("api_key");
 });

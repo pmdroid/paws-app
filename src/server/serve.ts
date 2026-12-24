@@ -193,6 +193,7 @@ import {
   listWorkspaceRepositoryNamesSteps,
   workspaceSessionIdsSteps,
   viewerSetupFactsSteps,
+  viewerAccountNeedsSteps,
   type Db,
   type Q,
   type Steps,
@@ -970,6 +971,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
           return {
             role: admin ? "admin" : "member",
             ...facts,
+            ...(yield* viewerAccountNeedsSteps(q, workspaceId, userId)),
             issueVms,
             ...(admin ? { helperKey: yield* hasHelperKeySteps(q, workspaceId) } : {}),
           };

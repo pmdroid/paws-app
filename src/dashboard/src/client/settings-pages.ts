@@ -207,6 +207,12 @@ export const WORKSPACE_PAGES = [
     ],
   },
   {
+    id: "required-accounts",
+    name: "Required accounts",
+    description: "Choose how members sign in to each agent and see who is ready to start work.",
+    sections: ["Sign-in requirements", "Member readiness", "Subscription", "API key"],
+  },
+  {
     id: "members",
     name: "Members",
     description: "Change roles, and revoke or restore a member's access.",
@@ -373,6 +379,7 @@ const SETTINGS_BODIES: Record<Exclude<SettingsPage, "agent-accounts">, () => str
   integrations: () => mountPoint("doctor-checks") + mountPoint("issue-sources"),
   webhooks: () => mountPoint("webhook-settings"),
   debug: () => mountPoint("debug-settings"),
+  "required-accounts": () => mountPoint("required-accounts-settings"),
   members: () => mountPoint("members-settings"),
   audit: () => mountPoint("audit-settings"),
 };
