@@ -1,6 +1,4 @@
 export {
-  GROK_AGENT_ARGS,
-  GROK_LOGIN_MESSAGE,
   providerCliPath,
   resolveAdapter,
   resolveOpencodeCommand,

@@ -242,7 +242,7 @@ const GITHUB_READ_RETRY_MS = [5_000, 15_000, 30_000, 60_000];
 const SessionMetadataSchema = AgentSessionFinishSchema.omit({
   generation: true,
   agentVersion: true,
-}).extend({ agent: z.enum(["claude", "codex", "grok"]) });
+}).extend({ agent: z.enum(["claude", "codex"]) });
 const SESSION_UPLOAD_TRIES = 5;
 const LEASE_PASSED = "lease deadline passed";
 const fencedRefusal = (error: unknown): error is RunnerRequestError =>
@@ -2388,6 +2388,8 @@ export async function openRunnerRuntime(options: {
       report(error);
       return { commands: [], rejected: [], deniedRepositories: [] };
     });
+    if (polled.rejected.some((reason) => reason === "grok_no_longer_supported"))
+      report(new Error("Runner refused a command because Grok is no longer supported."));
     if (
       !unsupportedCloseoutChecksReported &&
       polled.rejected.some((reason) => reason === "unsupported_closeout_checks")

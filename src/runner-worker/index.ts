@@ -200,19 +200,16 @@ import { fillMissingObjects, MissingObjectsError } from "./missing-objects";
 import {
   CLAUDE_SESSION_TOO_LARGE,
   CODEX_SESSION_TOO_LARGE,
-  GROK_SESSION_TOO_LARGE,
   SESSION_BUNDLE_FILE,
   SESSION_METADATA_FILE,
   SessionTooLargeError,
   writeClaudeSessionBundle,
   writeCodexSessionBundle,
-  writeGrokSessionBundle,
 } from "./session-snapshot";
 import {
   removeRestoredSession,
   restoreClaudeSessionBundle,
   restoreCodexSessionBundle,
-  restoreGrokSessionBundle,
   SessionIntegrityError,
   type RestoredAgentSession,
 } from "./session-restore";
@@ -223,13 +220,10 @@ export {
   SESSION_METADATA_FILE,
   CLAUDE_SESSION_TOO_LARGE,
   CODEX_SESSION_TOO_LARGE,
-  GROK_SESSION_TOO_LARGE,
   writeClaudeSessionBundle,
   writeCodexSessionBundle,
-  writeGrokSessionBundle,
   restoreClaudeSessionBundle,
   restoreCodexSessionBundle,
-  restoreGrokSessionBundle,
 };
 
 export interface RunnerWorkerOptions {
@@ -972,7 +966,7 @@ function removeLeftoverCheckout(path: string): void {
 }
 
 /**
- * Bundles the Claude, Codex or Grok session a run's turn used into the output directory, with a
+ * Bundles the Claude or Codex session a run's turn used into the output directory, with a
  * description the runner runtime uploads. A bundle over the cap is skipped with a notice. Any
  * other failure is logged without contents and never fails the run.
  */
@@ -1009,9 +1003,7 @@ async function snapshotAgentSession(
       bundle =
         agent === "codex"
           ? await writeCodexSessionBundle(target)
-          : agent === "grok"
-            ? await writeGrokSessionBundle({ ...target, cwd: session.workspacePath })
-            : await writeClaudeSessionBundle({ ...target, cwd: session.workspacePath });
+          : await writeClaudeSessionBundle({ ...target, cwd: session.workspacePath });
       fsyncSync(fd);
     } finally {
       closeSync(fd);
@@ -1067,15 +1059,14 @@ async function snapshotAgentSession(
 }
 
 /** The agents whose native session a run snapshots at turn end and restores on a move. */
-type SessionAgent = "claude" | "codex" | "grok";
+type SessionAgent = "claude" | "codex";
 const SESSION_TOO_LARGE: Record<SessionAgent, string> = {
   claude: CLAUDE_SESSION_TOO_LARGE,
   codex: CODEX_SESSION_TOO_LARGE,
-  grok: GROK_SESSION_TOO_LARGE,
 };
 
 function isSessionAgent(agent: string): agent is SessionAgent {
-  return agent === "claude" || agent === "codex" || agent === "grok";
+  return agent === "claude" || agent === "codex";
 }
 
 function resumedSession(directory: string): string | undefined {
@@ -1288,6 +1279,16 @@ export async function executeRunnerCommand(
   )
     throw new Error("Invalid runner worker configuration");
   const binding = runnerCommandAccount(command);
+  if (
+    !checks &&
+    (command.type === "login_check" ? command.agent : command.profile.agent) === "grok"
+  )
+    return refuseSignIn(
+      options,
+      job.executionId,
+      command,
+      "Grok is no longer supported by this runner.",
+    );
   if (!binding && !checks) return refuseSignIn(options, job.executionId, command);
   if (
     binding &&
@@ -1488,7 +1489,7 @@ export async function executeRunnerCommand(
       .join(" ")}`;
   };
   const agentKeys = (keysHome: string) =>
-    ["claude", "codex", "grok", "opencode"].flatMap((name) =>
+    ["claude", "codex", "opencode"].flatMap((name) =>
       Object.values(accountAgentEnv(name, keysHome)),
     );
   let skillsRoot: string | undefined;
@@ -1922,7 +1923,9 @@ export async function executeRunnerCommand(
       emit({ type: "session_restore", ...outcome });
     };
     if (restoreRequest) {
-      if (!options.sessionBundle) reportRestore({ restored: false, reason: "download" });
+      if (!isSessionAgent(restoreRequest.agent))
+        reportRestore({ restored: false, reason: "unpack" });
+      else if (!options.sessionBundle) reportRestore({ restored: false, reason: "download" });
       else
         try {
           const source = {
@@ -1935,9 +1938,7 @@ export async function executeRunnerCommand(
           restored =
             restoreRequest.agent === "codex"
               ? await restoreCodexSessionBundle(source)
-              : restoreRequest.agent === "grok"
-                ? await restoreGrokSessionBundle({ ...source, cwd: worktree })
-                : await restoreClaudeSessionBundle({ ...source, cwd: worktree });
+              : await restoreClaudeSessionBundle({ ...source, cwd: worktree });
         } catch (error) {
           console.warn(
             JSON.stringify({

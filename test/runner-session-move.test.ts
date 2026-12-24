@@ -197,7 +197,7 @@ async function setup() {
   }
   /**
    * Both runners online at the current release, signed in to Claude 2.1.7,
-   * Codex 2.1.1 and Grok 1.0.50, owned by the delegator.
+   * Codex 2.1.1, owned by the delegator.
    */
   async function reset() {
     for (const runnerId of Object.values(runners)) {
@@ -212,7 +212,6 @@ async function setup() {
       for (const [agent, version] of [
         ["claude", "2.1.7"],
         ["codex", "2.1.1"],
-        ["grok", "1.0.50"],
       ]) {
         await exec(
           sql`INSERT INTO runner_agent_policy(runner_id,agent) VALUES(${runnerId},${agent!})`,
@@ -264,9 +263,9 @@ async function setup() {
     });
   }
   /** The agent version each runner reports, and so the one a snapshot records. */
-  const VERSIONS = { claude: "2.1.7", codex: "2.1.1", grok: "1.0.50" };
+  const VERSIONS = { claude: "2.1.7", codex: "2.1.1" };
   /** Runner A seals a snapshot of its turn through the store, as the runner uploads it. */
-  async function seal(command: RunCommand, agent: "claude" | "codex" | "grok") {
+  async function seal(command: RunCommand, agent: "claude" | "codex") {
     const grant = await work.issueGrant({
       runnerId: runners.a,
       runId: command.runId,
@@ -303,7 +302,7 @@ async function setup() {
    */
   async function move(options: {
     /** The run's agent; Claude when unset. */
-    agent?: "claude" | "codex" | "grok";
+    agent?: "claude" | "codex";
     snapshot?: boolean;
     change?: () => Promise<unknown>;
     events?: RunnerEvent[];
@@ -680,55 +679,6 @@ test("another Codex version still restores, and a failed load names both version
   expect(onB.restoreSession?.agentVersion).toBe("2.1.1");
   expect(notices).toEqual([
     `${FALLBACK} (the saved session didn't load: Codex 2.1.1 on A, 2.2.2 on B).\n`,
-  ]);
-});
-
-test("a moved Grok run restores its session folder", async () => {
-  const { onB, sealed, notices } = await context.move({
-    agent: "grok",
-    events: [{ type: "session_restore", restored: true }],
-  });
-  expect(onB.profile.agent).toBe("grok");
-  expect(onB.restoreSession).toEqual({
-    generation: sealed!.generation,
-    agent: "grok",
-    agentVersion: "1.0.50",
-    sessionId: "claude-session",
-    sha256: createHash("sha256").update(sealed!.bundle).digest("hex"),
-    sizeBytes: sealed!.bundle.length,
-  });
-  expect(onB.resumeSessionId).toBe("claude-session");
-  expect(notices).toEqual([
-    `Moved this run to B because A is offline. Continuing the agent's session from turn ${sealed!.generation}.\n`,
-  ]);
-});
-
-test("a Grok run never restores onto another member's runner", async () => {
-  const { otherUserId } = context;
-  const { onB, notices } = await context.move({
-    agent: "grok",
-    change: () =>
-      exec(
-        sql`UPDATE agent_session_snapshot SET owner_user_id=${otherUserId} WHERE status='sealed'`,
-      ),
-  });
-  expect(onB.restoreSession).toBeUndefined();
-  expect(notices).toEqual([`${FALLBACK} (B is signed in to a different Grok account).\n`]);
-});
-
-test("another Grok version still restores, and a failed load names both versions", async () => {
-  const { runners } = context;
-  const { onB, notices } = await context.move({
-    agent: "grok",
-    change: () =>
-      exec(
-        sql`UPDATE runner_agent SET version='1.0.51' WHERE runner_id=${runners.b} AND agent='grok'`,
-      ),
-    events: [{ type: "session_restore", restored: false, reason: "load" }],
-  });
-  expect(onB.restoreSession?.agentVersion).toBe("1.0.50");
-  expect(notices).toEqual([
-    `${FALLBACK} (the saved session didn't load: Grok 1.0.50 on A, 1.0.51 on B).\n`,
   ]);
 });
 

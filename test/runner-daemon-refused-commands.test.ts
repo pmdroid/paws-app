@@ -5,6 +5,7 @@ import { createServer } from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openRunnerDaemon } from "../src/runner-daemon";
+import { RunnerCommandSchema, signRunnerCommand } from "../src/runner-protocol";
 import { initializeRunnerAuthority, startRunnerListener } from "../src/runner-identity";
 import { serverIdentity } from "./local/runner-daemon";
 
@@ -75,12 +76,28 @@ test("a task key or helper purpose the runner's strict schema does not know is n
     );
   });
   await new Promise<void>((resolve) => enrollment.listen(0, "127.0.0.1", resolve));
+  let mixed = false;
   const listener = await startRunnerListener({
     tls: { ...server, ca: authority.certificate },
     authorize: (peer) => active.has(peer.fingerprint),
     async fetch(request) {
       const path = new URL(request.url).pathname;
       requests.push(path);
+      if (mixed) {
+        const { futureTools: _, ...task } = taskWithUnknownKey;
+        const valid = (value: unknown) =>
+          signRunnerCommand({
+            command: RunnerCommandSchema.parse(value),
+            keyId: "coordinator",
+            privateKey: signingKey.privateKey,
+          });
+        return Response.json({
+          commands: [
+            valid({ ...task, profile: { ...profile, agent: "grok" } }),
+            valid({ ...task, id: "01J0000000000000000000NEXT" }),
+          ],
+        });
+      }
       if (path === "/v1/commands") return Response.json({ commands: [signed(taskWithUnknownKey)] });
       if (path === "/v1/helper-commands")
         return Response.json({ commands: [signed(helperWithUnknownPurpose)] });
@@ -116,6 +133,11 @@ test("a task key or helper purpose the runner's strict schema does not know is n
       "/v1/helper-commands",
       "/v1/helper-commands",
     ]);
+    mixed = true;
+    expect(await daemon.pollCommands()).toMatchObject({
+      rejected: ["grok_no_longer_supported"],
+      commands: [{ id: "01J0000000000000000000NEXT", profile }],
+    });
   } finally {
     daemon.close();
     await listener.stop();

@@ -53,7 +53,6 @@ test("each agent's API key file sets only that agent's variable", () => {
   for (const [agent, variable] of [
     ["claude", "ANTHROPIC_API_KEY"],
     ["codex", "OPENAI_API_KEY"],
-    ["grok", "XAI_API_KEY"],
     ["opencode", "OPENROUTER_API_KEY"],
   ] as const)
     expect(accountAgentEnv(agent, apiKeyHome(agent, KEY))).toEqual({ [variable]: KEY });
