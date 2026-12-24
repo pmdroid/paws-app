@@ -237,10 +237,10 @@ export function* runnerAgentBindingsSteps(
       )
       .orderBy(asc(a.position), asc(b.accountId), asc(b.createdAt), added(q, b.id)),
   );
-  return rows.map(({ binding: row, ...account }) => ({
+  return rows.map(({ binding: row, ...owner }) => ({
     binding: binding(row),
     agent: input.agent,
-    ...account,
+    ...owner,
   }));
 }
 

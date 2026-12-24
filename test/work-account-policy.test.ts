@@ -279,7 +279,7 @@ test("work that already ran a turn keeps its account when the rule gets stricter
         itemId,
         kind: "implement",
         agent: "claude",
-        status: "finished",
+        status: "ended",
         createdAt: NOW,
         updatedAt: NOW,
       }),
