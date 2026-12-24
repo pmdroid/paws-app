@@ -243,3 +243,29 @@ describe("watching the Linear plugin path", () => {
     ]);
   });
 });
+
+test("the Linear plugin offers only open child IDs in tracker order", async () => {
+  const tracker = createFakeTracker([
+    {
+      linearIssueId: "parent",
+      identifier: "A-1",
+      title: "Parent",
+      description: null,
+      subIssues: ["started", "completed", "duplicate", "canceled", "unstarted"].map(
+        (stateType, i) => ({
+          linearIssueId: String(i),
+          identifier: "A-" + (i + 2),
+          title: "Child",
+          stateType,
+        }),
+      ),
+    },
+  ]);
+  const source = createLinearIssueProvider({
+    tracker,
+    webhookSecret: async () => SECRET,
+    connection: async () => ({ connected: true }),
+    now: () => NOW,
+  });
+  expect((await source.load("parent"))?.openChildIds).toEqual(["0", "4"]);
+});

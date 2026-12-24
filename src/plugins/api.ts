@@ -194,6 +194,7 @@ export type IssuePollResult = Readonly<{
 }>;
 
 export type IssueProviderBrief = Readonly<{
+  openChildIds?: readonly string[];
   externalId: string;
   key: string;
   title: string;
