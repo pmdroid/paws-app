@@ -1536,7 +1536,10 @@ function sessionAttempt(
       : {
           session: {
             id: sessionId,
-            url: linearConversationUrl(reads.sources.get(sessionId) ?? null, publicId(record)),
+            url: linearConversationUrl(
+              reads.sources.get(sessionId) ?? record.issue?.url ?? null,
+              publicId(record),
+            ),
             shared: [
               ...new Set(
                 records
@@ -2547,7 +2550,10 @@ export async function questionsFor(
       ? [
           {
             label: "Answer in Linear",
-            href: linearConversationUrl(reads.sources.get(session) ?? null, record.key),
+            href: linearConversationUrl(
+              reads.sources.get(session) ?? record.issue?.url ?? null,
+              record.key,
+            ),
           },
         ]
       : [];
@@ -3539,9 +3545,8 @@ function projectOf(
 function teamFrom(records: readonly WorkItemRecord[]): string {
   const counts = new Map<string, number>();
   for (const record of records) {
-    const [prefix, rest] = record.key.split("-");
-    if (!prefix || rest === undefined || !prefix.trim()) continue;
-    counts.set(prefix, (counts.get(prefix) ?? 0) + 1);
+    const team = record.teamName?.trim();
+    if (team) counts.set(team, (counts.get(team) ?? 0) + 1);
   }
   let best = "";
   let count = 0;

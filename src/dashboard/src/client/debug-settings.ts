@@ -1,3 +1,4 @@
+import { isIssueKey } from "../../../core";
 import { dashboardIssuePath } from "../../../dashboard-links";
 import { journalCaught } from "../journal";
 import { readCsrfToken } from "./csrf";
@@ -32,7 +33,7 @@ async function readIssueStatus(engine: string, identifier: string): Promise<Debu
 }
 
 const DEBUG_PATH = "/api/settings/issue-vm/debug";
-const TEST_IDENTIFIER = /^[A-Z][A-Z0-9]{0,15}-[1-9][0-9]{0,8}$/;
+
 type DebugResult = {
   identifier: string;
   linearUrl: string;
@@ -101,7 +102,7 @@ function linksRow(result: DebugResult): string {
     journalCaught(error, "workspace-debug.debug-link", null);
   }
   const issuePath = dashboardIssuePath(result.identifier);
-  if (TEST_IDENTIFIER.test(result.identifier) && result.pawsUrl === issuePath)
+  if (isIssueKey(result.identifier) && result.pawsUrl === issuePath)
     links.push(`<a class="btn" href="${esc(issuePath)}">Open Paws issue</a>`);
   return links.length
     ? settingsRow({ label: "Open" }, `<div class="settings-links">${links.join("")}</div>`)
@@ -177,7 +178,7 @@ export function createDebugSettings() {
     debugIdentifier = identifier;
     debugResult = null;
     problem = null;
-    if (!TEST_IDENTIFIER.test(identifier)) {
+    if (!isIssueKey(identifier) || !/\d/.test(identifier)) {
       problem = "Enter a Linear test issue identifier, for example TEST-123.";
       paint();
       return;

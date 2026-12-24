@@ -1,7 +1,12 @@
 import { and, desc, eq, inArray, isNull } from "drizzle-orm";
 import { dashboardIssuePath } from "../dashboard-links";
 import { workItemForSessionSteps, type Db } from "../db";
-import type { createHootIssueTracker, HootIssueScope } from "../linear";
+import {
+  linearIssueLink,
+  isLinearTestIdentifier,
+  type createHootIssueTracker,
+  type HootIssueScope,
+} from "../linear";
 import { json, readJson, sameToken } from "../settings";
 import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
 import { itemIssueVmStatusSteps } from "../issue-vm";
@@ -81,7 +86,7 @@ export function createIssueVmDebug(options: {
       isRecord(input) && Object.keys(input).length === 1 && typeof input.identifier === "string"
         ? input.identifier.trim().toUpperCase()
         : "";
-    if (!/^[A-Z][A-Z0-9]{0,15}-[1-9][0-9]{0,8}$/.test(identifier))
+    if (!isLinearTestIdentifier(identifier))
       return json({ error: "Enter a Linear issue identifier, for example TEST-123." }, 400);
 
     /* Why: Deliberately read-only. The operator delegates in Linear, as themselves, so the
@@ -92,12 +97,9 @@ export function createIssueVmDebug(options: {
       if (!(await options.member(options.scope, access.principal, signal)))
         return json({ error: "Your Linear access to the test team could not be verified." }, 403);
       const issue = await options.tracker.status(options.scope, identifier, signal);
-      const match = issue?.url?.match(
-        /^https:\/\/linear\.app\/([a-zA-Z0-9_-]+)\/issue\/([A-Z0-9_-]+)(?:[/?#]|$)/,
-      );
-      if (!issue || issue.identifier !== identifier || match?.[2] !== identifier)
+      const linearUrl = linearIssueLink(issue?.url ?? null, identifier);
+      if (!issue || issue.identifier !== identifier || !linearUrl)
         return json({ error: "Issue not found in the configured Linear test project." }, 404);
-      const linearUrl = `https://linear.app/${match[1]}/issue/${identifier}`;
       const sessionIds = await loadSessionIds();
       const run = await options.store.run(function* (q) {
         if (sessionIds.length === 0) return null;

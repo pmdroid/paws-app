@@ -1,7 +1,8 @@
 import { createHash, timingSafeEqual } from "node:crypto";
-import { PAWS_KEY_MAX, WORK_KEY_FORMAT } from "../core";
 import { hootItemState, reserveHootWrite, type Db } from "../db";
 import {
+  linearIssueLink,
+  isHootIssueIdentifier,
   HootLinearReconnect,
   hootUserIssueId,
   type HootIssueActor,
@@ -148,18 +149,6 @@ function scopedTokenDigest(config: HootConfig, token: string) {
   return createHash("sha256").update(fields.join("\0")).digest();
 }
 
-function identifier(value: string) {
-  const match = WORK_KEY_FORMAT.exec(value);
-  return match !== null && Number(match[1]) <= PAWS_KEY_MAX;
-}
-
-function link(raw: string | null, id: string) {
-  const match = raw?.match(
-    /^https:\/\/linear\.app\/([a-zA-Z0-9_-]+)\/issue\/([A-Z0-9_-]+)(?:[/?#]|$)/,
-  );
-  return match?.[2] === id ? `https://linear.app/${match[1]}/issue/${id}` : null;
-}
-
 function createInput(raw: unknown) {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
   const value = raw as Record<string, unknown>;
@@ -216,7 +205,7 @@ export function createHootIntegration(options: {
   async function respond(row: Awaited<ReturnType<HootIssueTracker["status"]>>) {
     if (row === null || scope === null)
       return fail(404, "Issue not found in the approved project.");
-    if (!identifier(row.identifier) || !uuid.test(row.id)) return unavailable();
+    if (!isHootIssueIdentifier(row.identifier) || !uuid.test(row.id)) return unavailable();
     const current = await hootItemState(store, { ...scope, id: row.id });
     const status =
       row.state === "completed" && current !== "merged"
@@ -233,7 +222,7 @@ export function createHootIntegration(options: {
       issue_id: row.id,
       identifier: row.identifier,
       status,
-      url: link(row.url, row.identifier),
+      url: linearIssueLink(row.url, row.identifier),
     });
   }
   function overBudget() {
@@ -345,7 +334,7 @@ export function createHootIntegration(options: {
       const key = path.startsWith(`${HOOT_ISSUES_PATH}/`)
         ? path.slice(HOOT_ISSUES_PATH.length + 1)
         : "";
-      if (request.method === "GET" && identifier(key)) {
+      if (request.method === "GET" && isHootIssueIdentifier(key)) {
         if (!filesIssues || tracker === null)
           return fail(404, "Issue not found in the approved project.");
         return await respond(await tracker.status(scope!, key, signal));
@@ -354,7 +343,7 @@ export function createHootIntegration(options: {
         path === HOOT_CONNECTION_PATH ||
         path === HOOT_ISSUES_PATH ||
         path === HOOT_WORK_PATH ||
-        identifier(key)
+        isHootIssueIdentifier(key)
       )
         return fail(405, "Method not allowed.");
       return fail(404, "Not found.");

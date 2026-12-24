@@ -40,7 +40,13 @@ function counted(db: Db): { db: Db; calls: () => number } {
 }
 
 async function item(db: Db, id: string, at: number) {
-  await insertQueuedItem(db, { id, title: `Task ${id}`, sessionKey: `session-${id}`, now: at });
+  await insertQueuedItem(db, {
+    id,
+    teamName: "PAS",
+    title: `Task ${id}`,
+    sessionKey: `session-${id}`,
+    now: at,
+  });
   await seed(db, (q) =>
     q.orm
       .update(q.t.workItem)

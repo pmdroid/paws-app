@@ -1,6 +1,7 @@
 import {
   checkHoldKey,
   deleteCheckHoldSteps,
+  getWorkItemSteps,
   getJobSteps,
   listCheckHoldsSteps,
   lockCheckHoldSteps,
@@ -62,6 +63,7 @@ export function* closeoutChecksSteps(
       yield* liftSteps(q, hold, `the check passed for ${input.itemId}`, input.at);
   }
   const held = new Map<string, string>();
+  let identifier: string | undefined;
   for (const check of input.checks) {
     if (check.failure === null) continue;
     const hold = yield* lockCheckHoldSteps(q, repository, check.id);
@@ -69,11 +71,16 @@ export function* closeoutChecksSteps(
       held.set(check.id, hold.line);
       continue;
     }
-    const { signature, failures, count } = recordRepeatedFailure(hold.failures, {
-      itemId: input.itemId,
-      message: check.failure,
-      at: input.at,
-    });
+    identifier ??= (yield* getWorkItemSteps(q, input.itemId))?.key;
+    const { signature, failures, count } = recordRepeatedFailure(
+      hold.failures,
+      {
+        itemId: input.itemId,
+        message: check.failure,
+        at: input.at,
+      },
+      identifier,
+    );
     if (count < STARTUP_PAUSE_ITEMS) {
       yield* saveCheckHoldSteps(q, { ...hold, failures });
       continue;

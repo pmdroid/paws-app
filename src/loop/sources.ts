@@ -1,19 +1,28 @@
+import { isIssueKey, LINEAR_PROVIDER } from "../core";
 import type { WorkItemRecord } from "../db";
 
 export function itemPathId(item: { id?: string; taskKey?: string | null; key: string }): string {
-  const name = item.key;
+  const name = isIssueKey(item.key) ? item.key : item.id;
+  if (!name || !isIssueKey(name)) throw new Error("Invalid item path");
   return item.id && item.taskKey && !item.taskKey.startsWith("initial:")
     ? `${name.slice(0, 54)}-${item.id}`
     : name;
 }
 
-type BranchItem = Pick<WorkItemRecord, "id" | "taskKey" | "key" | "continuesBranch" | "linkedPull">;
+type BranchItem = Pick<
+  WorkItemRecord,
+  "id" | "taskKey" | "key" | "continuesBranch" | "linkedPull"
+> & { branchName?: string | null; issue?: WorkItemRecord["issue"] };
 
 export function taskBranchKey(item: BranchItem): string {
   const continued = item.continuesBranch?.startsWith("paws/")
     ? item.continuesBranch.slice("paws/".length)
     : null;
-  return continued || itemPathId(item).toLowerCase();
+  if (continued) return continued;
+  const key = itemPathId(item);
+  return item.issue && item.issue.provider !== LINEAR_PROVIDER && item.branchName === `paws/${key}`
+    ? key
+    : key.toLowerCase();
 }
 
 export function worktreeStartRef(item: BranchItem): string | undefined {

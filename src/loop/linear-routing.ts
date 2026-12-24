@@ -7,7 +7,11 @@ import {
   type Steps,
   type StoredLinearSession,
 } from "../db";
-import type { AcceptedLinearEvent } from "../linear";
+import { linearTeamKey, type AcceptedLinearEvent } from "../linear";
+
+export function legacySessionTeam(identifier: string | null) {
+  return linearTeamKey(identifier) ?? "this team";
+}
 
 export function* recordLinearSessionEventSteps(
   q: Q,

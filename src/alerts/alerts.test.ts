@@ -111,7 +111,7 @@ test.each([
   ],
   [
     "Stopped after 3 retries. Classifier answer for PAS-2861 at position 0: JSON Parse error: Unrecognized token '>'",
-    "Stopped after 3 retries. Classifier answer for PAS-2870 at position 12: JSON Parse error: Unrecognized token '>'",
+    "Stopped after 3 retries. Classifier answer for web-412 at position 12: JSON Parse error: Unrecognized token '>'",
     "Stopped after # retries. Classifier answer for <id> at position #: JSON Parse error: Unrecognized token '>'",
   ],
   [
@@ -120,8 +120,8 @@ test.each([
     "tar: <path>: Cannot open: Function not implemented (ENOSYS) at <sha>",
   ],
 ])("normalizeFailure strips ids, SHAs, numbers and paths", (first, second, normalized) => {
-  expect(normalizeFailure(first)).toBe(normalized);
-  expect(normalizeFailure(second)).toBe(normalized);
+  expect(normalizeFailure(first, "PAS-2861")).toBe(normalized);
+  expect(normalizeFailure(second, "web-412")).toBe(normalized);
 });
 
 const NOW = Date.UTC(2026, 10, 29, 12);

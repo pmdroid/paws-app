@@ -48,7 +48,13 @@ async function waiting(
   at: number,
   payload: Record<string, unknown> = { mergeWait: { reason: "ci", message: "CI is running" } },
 ) {
-  await insertQueuedItem(db, { id, title: `Task ${id}`, sessionKey: `session-${id}`, now: at });
+  await insertQueuedItem(db, {
+    id,
+    teamName: "PAS",
+    title: `Task ${id}`,
+    sessionKey: `session-${id}`,
+    now: at,
+  });
   await beginImplementRun(db, id, at + 1);
   await enterMergeQueue(db, id, { phase: "merge_queue", baseSha: "d".repeat(40) });
   await bindWorkItemRepository(db, id, {
@@ -75,7 +81,13 @@ async function waiting(
 }
 
 async function merged(db: Db, id: string, at: number) {
-  await insertQueuedItem(db, { id, title: `Task ${id}`, sessionKey: `session-${id}`, now: at });
+  await insertQueuedItem(db, {
+    id,
+    teamName: "PAS",
+    title: `Task ${id}`,
+    sessionKey: `session-${id}`,
+    now: at,
+  });
   await beginImplementRun(db, id, at + 1);
   await enterMergeQueue(db, id, { phase: "merge_queue", baseSha: "d".repeat(40) });
   await applyWorkItemEvent(db, id, "merge_accepted", { now: at + 2 });
@@ -91,7 +103,13 @@ async function merged(db: Db, id: string, at: number) {
 }
 
 async function backWithAgent(db: Db, id: string, at: number) {
-  await insertQueuedItem(db, { id, title: `Task ${id}`, sessionKey: `session-${id}`, now: at });
+  await insertQueuedItem(db, {
+    id,
+    teamName: "PAS",
+    title: `Task ${id}`,
+    sessionKey: `session-${id}`,
+    now: at,
+  });
   await bindWorkItemRepository(db, id, {
     owner: "acme",
     repo: "app",

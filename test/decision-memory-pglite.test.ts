@@ -122,6 +122,7 @@ describePglite((connect) => {
       teamId: "team",
       repository: "acme/app",
       identifier: "item",
+      issueUrl: null,
       itemId: "item",
     });
     expect(await db.run((q) => decisionScopeSteps(q, "missing"))).toBeNull();
