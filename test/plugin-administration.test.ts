@@ -54,9 +54,13 @@ test("installed provider settings validate on save, resolve trusted main and nev
       403,
     );
     const repo = await (await request("GET", undefined, false, "?repository=acme/web")).json();
-    expect(repo.entries[0]).toMatchObject({
-      effective: { allow: false, count: 4 },
-      sources: { allow: "workspace", count: "trusted-main" },
+    expect(repo).toMatchObject({
+      entries: [
+        {
+          effective: { allow: false, count: 4 },
+          sources: { allow: "workspace", count: "trusted-main" },
+        },
+      ],
     });
     const binding = { id, slot: "access", version: 0, secret: "private-marker" };
     expect((await request("POST", binding)).status).toBe(200);
@@ -74,9 +78,9 @@ test("installed provider settings validate on save, resolve trusted main and nev
     });
     expect(await (await request("GET")).text()).not.toContain("private-marker");
     expect((await request("DELETE", { id, slot: "access", version: 2 })).status).toBe(200);
-    expect((await (await request("GET")).json()).entries[0].bindings).toEqual([
-      { id: "access", version: 0 },
-    ]);
+    expect(await (await request("GET")).json()).toMatchObject({
+      entries: [{ bindings: [{ id: "access", version: 0 }] }],
+    });
     expect(site.driver.vms.size).toBe(0);
   } finally {
     await site.close();
