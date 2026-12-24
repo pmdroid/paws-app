@@ -10,6 +10,7 @@ export const AREAS: Record<string, readonly string[]> = {
   contract: [
     "agent-provider",
     "issue-provider-contract",
+    "issue-provider-github",
     "issue-sources",
     "plugin-startup",
     "source-wiring",

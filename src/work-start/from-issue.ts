@@ -21,6 +21,7 @@ export type IssueStart = {
   eventKey: string;
   closingLine?: string;
   issue: IssueRef;
+  repository?: string;
   brief: {
     key: string;
     title: string;
@@ -178,7 +179,7 @@ export async function startWorkFromIssue(
   const result = await saveAndStartWork(store, {
     actor: request.owner,
     ...issueText(brief),
-    repository: null,
+    repository: request.repository ?? null,
     mode: "code",
     source: request.issue,
     ...(request.closingLine ? { closingLine: request.closingLine } : {}),

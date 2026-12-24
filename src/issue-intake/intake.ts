@@ -58,6 +58,7 @@ export type IssueStartRequest = Omit<IssueReading, "blockedBy"> & {
   /* Invariant: Stable for this start request: the same key must return the same work. */
   eventKey: string;
   closingLine: string;
+  repository?: string;
   blockedBy: readonly IssueBlocker[];
   owner: IssueWorkOwner;
   actor: ResolvedIssueActor;
@@ -128,6 +129,7 @@ export type IssueInstanceHooks = {
   linkAccountUrl?: string;
   cursor?: IssueCursorStore;
   install?: IssueInstall;
+  repository?: string;
   revoked?: (at: number) => Promise<void>;
 };
 
@@ -387,7 +389,9 @@ export function createIssueIntake(options: IssueIntakeOptions) {
       (!closingLine.includes(reading.issue.key) && !closingLine.includes(reading.issue.externalId))
     )
       return { outcome: "refused", reason: "The source returned an invalid closing line." };
+    const repository = hooks.get(entry.instance)?.repository;
     const started = await options.handlers.start({
+      ...(repository ? { repository } : {}),
       ...reading,
       closingLine,
       blockedBy: reading.blockedBy ?? [],
