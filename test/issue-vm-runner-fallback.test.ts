@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
-import { generateKeyPairSync } from "node:crypto";
 import type { AgentProfiles } from "../src/config";
 import {
   beginImplementRun,
@@ -13,8 +12,7 @@ import {
 } from "../src/db";
 import { canCreateIssueVmSteps } from "../src/issue-vm";
 import { itemRunnersSteps, type IssueVmPlacementState } from "../src/loop/issue-vm-placement";
-import { createRunnerHelpers } from "../src/runner-helpers";
-import { createRunnerPlacement, itemRunnerVerdictsSteps } from "../src/runner-placement";
+import { itemRunnerVerdictsSteps } from "../src/runner-placement";
 import { dispatch } from "../src/scheduler";
 import { workspaceAdmission } from "./fake-workspace";
 import { CURRENT_RUNNER_RELEASE, seed } from "./pglite-fixtures";
@@ -95,7 +93,7 @@ for (const { name, providers, perMember, admitted, full = false } of cases)
       }
     });
 
-test("a new item whose owner's only runner is full is classified there, then asks for an issue VM", async () => {
+test("a new item whose owner's only runner is full asks for an issue VM", async () => {
   const { db, close } = await tempStore();
   try {
     const { pair, queue, pass, workspace, userId } = await workspaceWithRunners(db);
@@ -111,30 +109,6 @@ test("a new item whose owner's only runner is full is classified there, then ask
     );
     expect(await runnerOccupancy(db, owner, NOW)).toEqual({ capacity: 1, occupied: 1 });
     await queue("item");
-    const placement = createRunnerPlacement({ store: db, now: () => NOW });
-    const profile = { agent: "claude" as const, model: null };
-    const candidates = await placement.candidates({
-      sessionId: "session-item",
-      itemId: "item",
-      profile,
-      role: "implementer",
-      purpose: "helper",
-      helperPurpose: "classify",
-    });
-    expect(candidates.map((runner) => runner.id)).toEqual([owner]);
-    const helpers = createRunnerHelpers({
-      store: db,
-      keyId: "fixture",
-      privateKey: generateKeyPairSync("ed25519").privateKey,
-      now: () => NOW,
-    });
-    await helpers.dispatch({
-      runnerId: owner,
-      sessionId: "session-item",
-      purpose: "classify",
-      profile,
-      prompt: "Classify this request",
-    });
     const issueVm = function* (q: Q) {
       if (!(yield* latestItemIssueVmSteps(q, "item")))
         yield* insertIssueVmSteps(q, {

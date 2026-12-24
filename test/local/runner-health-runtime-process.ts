@@ -4,14 +4,19 @@ import { join } from "node:path";
 import {
   advanceLinearSessionGeneration,
   consumeWorkspaceBootstrap,
+  bindAgentAccount,
+  createAgentAccount,
   openPawsStore,
   pgSchema,
   putWorkspaceUser,
   recordLinearInstallation,
+  recordRunnerCapacity,
+  recordRunnerAccountCapability,
 } from "../../src/db";
 import { openDatabase } from "../../src/runner-journal";
 import { initializeRunnerCoordinator, openRunnerCoordinator } from "../../src/runner-coordinator";
 import { openRunnerDaemon } from "../../src/runner-daemon";
+import { signInRunnerAccount } from "../runner-account-home";
 import { readRunnerJob } from "../../src/runner-execution";
 import { openRunnerHealthRuntime } from "../../src/runner-health-runtime";
 import { executeRunnerCommand } from "../../src/runner-worker";
@@ -32,6 +37,7 @@ type Fixture = {
   runnerPort: number;
   commandIds: string[];
   helpers?: boolean;
+  account?: { accountId: string; bindingId: string };
   runnerId?: string;
 };
 const configuration = () => JSON.parse(readFileSync(join(root, "fixture.json"), "utf8")) as Fixture;
@@ -131,6 +137,24 @@ if (mode === "prepare") {
     assert(paired.phase === "paired");
     if (process.argv[4] === "helpers") {
       config.helpers = true;
+      const { runnerId } = paired;
+      const { id: accountId } = await createAgentAccount(db, {
+        workspaceId: workspace.id,
+        ownerUserId: userId,
+        agent: "claude",
+        label: "Fixture",
+        now,
+      });
+      const { id: bindingId } = await bindAgentAccount(db, {
+        ...principal,
+        runnerId,
+        accountId,
+        now,
+      });
+      config.account = { accountId, bindingId };
+      const bindings = [{ bindingId, agent: "claude" as const }];
+      await recordRunnerAccountCapability(db, runnerId, { protocol: 1, bindings }, now);
+      await recordRunnerCapacity(db, paired.runnerId, 1, 1, 1);
       config.runnerId = paired.runnerId;
       await recordLinearInstallation(db, {
         organizationId: "org",
@@ -145,7 +169,9 @@ if (mode === "prepare") {
           await coordinator.helpers.dispatch({
             runnerId: paired.runnerId,
             sessionId: "session",
-            purpose: "classify",
+            purpose: "conversation",
+            account: config.account,
+            conversation: { itemId: "item", runId: "run", resumeSessionId: "resume" },
             profile: { agent: "claude", model: "fixture-model" },
             prompt: "Classify the fixture request",
           })
@@ -210,7 +236,9 @@ if (mode === "prepare") {
       await coordinator.helpers.dispatch({
         runnerId: config.runnerId!,
         sessionId: "session",
-        purpose: "select_repository",
+        purpose: "conversation",
+        account: config.account,
+        conversation: { itemId: "item", runId: "run", resumeSessionId: "resume" },
         profile: { agent: "claude", model: "hold" },
         prompt: "Select the current repository",
       });
@@ -229,7 +257,9 @@ if (mode === "prepare") {
       await coordinator.helpers.dispatch({
         runnerId: config.runnerId!,
         sessionId: "session",
-        purpose: "select_repository",
+        purpose: "conversation",
+        account: config.account,
+        conversation: { itemId: "item", runId: "run", resumeSessionId: "resume" },
         profile: { agent: "claude", model: "hold" },
         prompt: "Select the fixture repository",
       })
@@ -274,12 +304,17 @@ if (mode === "prepare") {
     writeFileSync(join(root, "agent", "held"), String(process.pid));
     await new Promise(() => {});
   }
+  if (job.command.type === "helper") {
+    mkdirSync(join(root, "agent", "work", "run"), { recursive: true });
+    signInRunnerAccount(join(root, "agent"), "claude", job.command.account);
+  }
   const script = join(root, "agent", `${id}-script.json`);
   const agentLog = join(root, "agent", `${id}-agent.json`);
   writeFileSync(
     script,
     JSON.stringify({
       model: "fixture-model",
+      loadSession: true,
       steps:
         job.command.type === "helper"
           ? [
@@ -324,7 +359,10 @@ if (mode === "prepare") {
   });
   assert.equal(result.run.errorMessage, undefined, JSON.stringify(result.run));
   const calls = JSON.parse(readFileSync(agentLog, "utf8")).methods as string[];
-  assert(calls.includes("initialize") && calls.includes("session/new"));
+  assert(
+    calls.includes("initialize") &&
+      calls.includes(job.command.type === "helper" ? "session/load" : "session/new"),
+  );
   if (job.command.type === "helper") {
     assert(calls.includes("session/prompt"));
     const recorded = JSON.parse(readFileSync(agentLog, "utf8"));
@@ -350,6 +388,7 @@ if (mode === "prepare") {
   const errors: string[] = [];
   const health = await openRunnerHealthRuntime({
     root: join(root, "health"),
+    conversations: () => 1,
     daemon:
       config.helpers && mode === "first"
         ? {
@@ -378,27 +417,29 @@ if (mode === "prepare") {
     },
     onError: (error) => errors.push(error.message),
   });
+  const current = () =>
+    config.helpers ? (health.status().conversations[0] ?? null) : health.status().active;
   if (mode === "first" || mode === "fence") {
     const deadline = Date.now() + 20_000;
     while (
       config.helpers
-        ? !health.status().active || health.status().active?.commandId === config.commandIds[0]
-        : health.status().active?.commandId !== config.commandIds[2]
+        ? !current() || current()?.commandId === config.commandIds[0]
+        : current()?.commandId !== config.commandIds[2]
     ) {
       assert(Date.now() < deadline, JSON.stringify(errors));
       await health.tick();
       await Bun.sleep(20);
     }
-    writeFileSync(join(root, "health", "crash-ready.json"), JSON.stringify(health.status().active));
+    writeFileSync(join(root, "health", "crash-ready.json"), JSON.stringify(current()));
     if (mode === "first") await new Promise(() => {});
-    while (health.status().active) {
+    while (current()) {
       assert(Date.now() < deadline, "Helper generation fence did not stop worker");
       await health.tick(false);
       await Bun.sleep(20);
     }
   }
   for (let count = 0; count < 5; count++) await health.tick();
-  assert.equal(health.status().active, null);
+  assert.equal(current(), null);
   await health.stop();
   daemon.close();
   const journal = openDatabase(join(root, "health", "health.db"));

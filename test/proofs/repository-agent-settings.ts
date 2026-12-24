@@ -21,7 +21,6 @@ const OPUS = "claude-opus-5-5";
 const implementer: AgentProfile = { agent: "claude", model: "opus", effort: "high" };
 const reviewer: AgentProfile = { agent: "codex", model: "gpt-6.1-sol" };
 const reviewerFallback = { agent: "claude", model: "sonnet" } as const;
-const helper = { agent: "opencode", model: "small" } as const;
 const presetImplementer: AgentProfile = { agent: "opencode", model: null };
 const override: AgentProfile = { agent: "opencode", model: null };
 export default {
@@ -71,7 +70,7 @@ export default {
       }),
     });
     await writeAgentSettings(process.env.PAWS_HOME!, {
-      defaults: { implementer: override, reviewer, reviewerFallback, helper },
+      defaults: { implementer: override, reviewer, reviewerFallback },
       presets: { preset: { implementer: presetImplementer, reviewer } },
     });
     file = parseRepositoryConfig(`version: 1
@@ -102,14 +101,13 @@ agents:
       profileThoughts?: string[];
     };
     proof.expect(
-      "the run records all four YAML roles and no refusal",
+      "the run records the active YAML roles and no refusal",
       Bun.deepEquals(first.profiles, {
         implementer: { ...implementer, model: OPUS },
         reviewer,
         reviewerFallback: { agent: "claude", model: "haiku" },
-        helper: { agent: "opencode", model: "fast" },
       }) &&
-        Object.values(first.sources).join() === "repository,repository,repository,repository" &&
+        Object.values(first.sources).join() === "repository,repository,repository" &&
         (first.profileThoughts ?? []).length === 0,
       first,
     );
@@ -130,7 +128,6 @@ agents:
           implementer: "workspace",
           reviewer: "repository",
           reviewerFallback: "environment",
-          helper: "environment",
         }),
       second,
     );

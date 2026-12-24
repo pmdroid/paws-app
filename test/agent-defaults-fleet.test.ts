@@ -16,9 +16,15 @@ import { NOW, workspaceWithRunners } from "./runner-slot-fixture";
 const SOL = "gpt-6.2-sol";
 const HOUR = 60 * 60 * 1000;
 
-function fixture(fleet: AgentFleet, helper = SOL) {
+function fixture(fleet: AgentFleet, fallback = SOL) {
   const home = tempHome();
-  const env = { PAWS_DEFAULT_HELPER_AGENT: "codex", PAWS_DEFAULT_HELPER_MODEL: helper };
+  const env = {
+    PAWS_DEFAULT_REVIEWER_AGENT: "claude",
+    PAWS_DEFAULT_IMPLEMENTER_AGENT: "codex",
+    PAWS_DEFAULT_REVIEWER_FALLBACK_AGENT: "codex",
+    PAWS_DEFAULT_REVIEWER_FALLBACK_MODEL: fallback,
+  };
+
   useFixtureSettings(home, '[agents.presets.Quick.implementer]\nagent = "nope"\n', env);
   const options: AgentSettingsOptions = {
     home,
@@ -67,19 +73,19 @@ const saved = (options: AgentSettingsOptions) =>
   readAgentSettings(loadSettings(options.home)).defaults;
 
 describe("agent defaults checked against the fleet when repairing settings", () => {
-  test("repair refuses a configured helper model no runner offers", async () => {
+  test("repair refuses a configured fallback model no runner offers", async () => {
     const options = fixture(fleet, "gpt-7");
     const response = await put({ confirm: true }, options);
     expect(response?.status).toBe(400);
     expect(await response!.json()).toEqual({
-      error: "No runner offers codex gpt-7 for the helper.",
-      refusals: ["No runner offers codex gpt-7 for the helper."],
+      error: "No runner offers codex gpt-7 for the reviewer fallback.",
+      refusals: ["No runner offers codex gpt-7 for the reviewer fallback."],
     });
   });
 
   test("a model on some runners warns, then saves with confirmation", async () => {
     const options = fixture(fleet);
-    const warning = `Only some runners offer codex ${SOL} for the helper: studio.`;
+    const warning = `Only some runners offer codex ${SOL} for the reviewer fallback: studio.`;
     const unconfirmed = await put({}, options);
     expect(unconfirmed?.status).toBe(409);
     expect(await unconfirmed!.json()).toEqual({
@@ -90,7 +96,7 @@ describe("agent defaults checked against the fleet when repairing settings", () 
     const confirmed = await put({ confirm: true }, options);
     expect(confirmed?.status).toBe(200);
     expect(((await confirmed!.json()) as { warnings: string[] }).warnings).toEqual([warning]);
-    expect(saved(options).helper).toEqual({ agent: "codex", model: SOL });
+    expect(saved(options).reviewerFallback).toEqual({ agent: "codex", model: SOL });
     expect((await put({}, options))?.status).toBe(200);
   });
 
@@ -102,7 +108,7 @@ describe("agent defaults checked against the fleet when repairing settings", () 
     expect(saved(options).implementer).toEqual({ agent: "claude", model: null });
   });
 
-  test("warns about stale helper catalogs when repairing settings", async () => {
+  test("warns about stale fallback catalogs when repairing settings", async () => {
     const options = fixture({
       runners: [
         { name: "studio", agent: "codex", models: [SOL, "gpt-6.1"], catalogAt: NOW - 25 * HOUR },

@@ -124,8 +124,6 @@ export type RunnerServiceOptions = {
   modelCatalog?: ReturnType<typeof createRunnerModelCatalog>;
   checkSignIn?: boolean;
   readRepositoryVm?: Parameters<typeof createRunnerWork>[0]["readRepositoryVm"];
-  repositorySummaryAuthority?: Parameters<typeof createRunnerHelpers>[0]["summary"];
-  probeAuthority?: Parameters<typeof createRunnerHelpers>[0]["probes"];
 };
 
 export type RunnerHttpOptions = {
@@ -177,9 +175,6 @@ export async function openRunnerServices(options: RunnerServiceOptions) {
     keyId: signing.signingKeys[0].keyId,
     privateKey: signing.privateKey,
     now: options.now,
-    ...(options.repositorySummaryAuthority ? { summary: options.repositorySummaryAuthority } : {}),
-    ...(options.probeAuthority ? { probes: options.probeAuthority } : {}),
-    ...(options.repositoryAccess ? { repositoryAccess: options.repositoryAccess } : {}),
   });
   const results = createRunnerResults({ store: options.db, work, now: options.now });
   const health = createRunnerHealth({ store: options.db, work, now: options.now });

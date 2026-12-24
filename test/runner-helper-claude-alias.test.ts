@@ -1,6 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
-import { putWorkspaceUser, recordLinearInstallation, syncWorkspaceMember } from "../src/db";
+import {
+  putWorkspaceUser,
+  recordRunnerCapacity,
+  recordLinearInstallation,
+  syncWorkspaceMember,
+} from "../src/db";
 import { createRunnerHelpers } from "../src/runner-helpers";
 import { workspaceId } from "../src/workspace";
 import { CURRENT_RUNNER_RELEASE, seed, signInFixtureRunner } from "./pglite-fixtures";
@@ -83,6 +88,7 @@ async function fixture(catalog: boolean) {
         updatedAt: at,
       }),
     );
+  await recordRunnerCapacity(db, runnerId, 1, 1, 4);
   const helpers = createRunnerHelpers({
     store: db,
     keyId: "alias",
@@ -102,9 +108,10 @@ async function fixture(catalog: boolean) {
     const { command } = await helpers.dispatch({
       runnerId,
       sessionId,
-      purpose: "classify",
+      purpose: "conversation",
+      conversation: { itemId: "item", runId: "run", resumeSessionId: sessionId },
       profile: { agent: "claude", model },
-      prompt: "Classify this request.",
+      prompt: "Explain this request.",
     });
     return command.profile.model;
   };

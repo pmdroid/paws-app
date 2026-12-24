@@ -27,7 +27,6 @@ import {
   runnerCpuPercentSteps,
   runnerExecutionReceiptSteps,
   runnerHasCapacitySteps,
-  runnerHelperAvailabilitySteps,
   runnerIdentitySteps,
   runnerOccupancySteps,
   runnerPlacementPolicySteps,
@@ -523,10 +522,7 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
     const owner = yield* eligibilitySteps(q, current);
     const agent = input.profile?.agent as RunnerCodingAgent | undefined;
     const vmRunners = yield* issueVmRunnersSteps(q);
-    const ownVm =
-      input.itemId && input.purpose !== "helper"
-        ? yield* latestItemIssueVmSteps(q, input.itemId)
-        : null;
+    const ownVm = input.itemId ? yield* latestItemIssueVmSteps(q, input.itemId) : null;
     const vmReason = (runnerId: string): Omit<PlacementRefusal, "runnerId"> | null =>
       ownVm && hasLiveIssueVm(ownVm)
         ? ownVm.runnerId === runnerId && !["failed", "deleting"].includes(ownVm.state)
@@ -573,14 +569,6 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
     for (const runner of rows) {
       const reject = (detail: string, code: PlacementRefusalCode = "other") =>
         input.onRejected?.({ runnerId: runner.id, code, detail });
-      const helper =
-        input.purpose === "helper"
-          ? yield* runnerHelperAvailabilitySteps(q, runner.id, at, true, false, input.helperPurpose)
-          : null;
-      if (helper && !helper.available) {
-        reject("helper already running or no free capacity", "no_free_capacity");
-        continue;
-      }
       if (runner.id === input.handedOverFrom) {
         reject("handed the session over");
         continue;
@@ -668,7 +656,7 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
       }
       const reviewRank =
         input.role === "reviewer" && lastImplementation?.runnerId === runner.id ? 1 : 0;
-      const rank = (helper?.preempts ? 1000 : 0) + reviewRank * 10 + (runner.own ? 0 : 1);
+      const rank = reviewRank * 10 + (runner.own ? 0 : 1);
       ranked.push({ runner, ...fit, rank, extra: runner.quotaState === "spent_extra" });
     }
     const load = yield* runnerLoadSteps(
