@@ -98,8 +98,6 @@ export type PlacementRefusal = {
 };
 export type PlacementCandidate = { id: string; workspaceId: string; account?: PlacementAccount };
 export type PlacementRequest = {
-  /** Workspace maintenance helpers run only on active admins own runners. */
-  findingGroups?: boolean;
   helperPurpose?: string;
   itemId?: string;
   repository?: { owner: string; repo: string };

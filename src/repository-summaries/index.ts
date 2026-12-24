@@ -1,16 +1,12 @@
 import { createHash } from "node:crypto";
-import { setTimeout as delay } from "node:timers/promises";
+import { callHelper, helperReady, type HelperHost } from "../helper-models";
 import {
-  insertRunnerExecutionUsageSteps,
-  listRunnersSteps,
   listWorkspaceMembersSteps,
   listWorkspaceRepositoryNamesSteps,
   repositoryDescriptionWorkspacesSteps,
   repositoryDescriptionsSteps,
-  runnerStandingSteps,
   writeRepositoryDescriptionSteps,
   memberRepositoriesSteps,
-  type Db,
   type Q,
   type RepositoryDescription,
   type Steps,
@@ -18,22 +14,11 @@ import {
 import type { GitHubSnapshotReader, RepositorySnapshot } from "../github";
 import { journalCaught } from "../journal";
 import type { RepositoryConfigReader } from "../repository-config";
-import type { RunnerCodingAgent, RunnerHelperResult } from "../runner-protocol";
-import {
-  RUNNER_ONLINE_MS,
-  resolveRunnerAccountSteps,
-  type PlacementAccount,
-  type RunnerPlacement,
-} from "../runner-placement";
-import { HelperFencedError, RunnerHelperBusyError, type RunnerHelpers } from "../runner-helpers";
 
 export const REPOSITORY_SUMMARIES_PER_PASS = 5;
 const DESCRIPTION_LIMIT = 300;
 const FILE_BYTES = 8_000;
 const MANIFESTS = ["package.json", "Cargo.toml", "pyproject.toml", "go.mod"];
-
-type Profile = { agent: RunnerCodingAgent; model: string | null };
-type Candidate = { runnerId: string; ownerUserId: string; account?: PlacementAccount };
 
 export function repositoryDescriptionText(text: string): string {
   const flat = text.replace(/\s+/g, " ").trim();
@@ -63,151 +48,31 @@ function summaryPrompt(repository: string, files: { path: string; text: string }
   ].join("\n\n");
 }
 
-export function createRepositorySummaries(options: {
-  store: Db;
-  reader: GitHubSnapshotReader;
-  readConfig?: RepositoryConfigReader;
-  helpers: () => Promise<RunnerHelpers | null | undefined>;
-  placement: Pick<RunnerPlacement, "finishedSteps">;
-  profile: () => Profile;
-  now?: () => number;
-  pollIntervalMs?: number;
-}) {
+export function createRepositorySummaries(
+  options: HelperHost & {
+    reader: GitHubSnapshotReader;
+    readConfig?: RepositoryConfigReader;
+    now?: () => number;
+  },
+) {
   const { store, reader } = options;
   const now = options.now ?? Date.now;
-  const poll = options.pollIntervalMs ?? 1_000;
   const settled = new Map<string, string>();
 
-  function* candidatesSteps(
+  function* canReadSteps(
     q: Q,
     workspaceId: string,
     githubActorId: string | null,
     repository: string,
-    profile: Profile,
-  ): Steps<Candidate[]> {
-    const at = now();
+  ): Steps<boolean> {
     const admins = (yield* listWorkspaceMembersSteps(q, workspaceId))
       .filter((member) => member.role === "admin")
       .map((member) => member.id)
       .sort((a, b) => Number(b === githubActorId) - Number(a === githubActorId));
-    const runners = yield* listRunnersSteps(q, workspaceId);
-    const found: Candidate[] = [];
     for (const userId of admins) {
-      if (!(yield* repositorySummaryAllowedSteps(q, { workspaceId, userId, repository }))) continue;
-      for (const runner of runners) {
-        if (runner.ownerUserId !== userId || runner.status !== "active") continue;
-        const standing = yield* runnerStandingSteps(q, runner.id);
-        if (!standing?.lastSeenAt || standing.lastSeenAt <= at - RUNNER_ONLINE_MS) continue;
-        const fit = yield* resolveRunnerAccountSteps(q, runner, workspaceId, {
-          agent: profile.agent,
-          model: profile.model,
-          purpose: "helper",
-          role: "implementer",
-          at,
-        });
-        if (!("reason" in fit))
-          found.push({ runnerId: runner.id, ownerUserId: userId, account: fit.account });
-      }
+      if (yield* repositorySummaryAllowedSteps(q, { workspaceId, userId, repository })) return true;
     }
-    return found;
-  }
-
-  async function summarize(
-    helpers: RunnerHelpers,
-    candidates: Candidate[],
-    repository: string,
-    prompt: string,
-    profile: Profile,
-    signal: AbortSignal,
-  ): Promise<string | null | undefined> {
-    let command: { id: string; runnerId: string; expiresAt: number } | undefined;
-    for (const candidate of candidates) {
-      try {
-        command = await store.transaction(function* (q) {
-          const { command: dispatched } = yield* helpers.dispatchSteps(q, {
-            runnerId: candidate.runnerId,
-            sessionId: `summary-${Bun.randomUUIDv7()}`,
-            purpose: "repository_summary",
-            profile,
-            prompt,
-            summary: { repository },
-            ...(candidate.account
-              ? {
-                  account: {
-                    accountId: candidate.account.accountId,
-                    bindingId: candidate.account.bindingId,
-                  },
-                }
-              : {}),
-          });
-          yield* insertRunnerExecutionUsageSteps(q, {
-            commandId: dispatched.id,
-            runnerId: dispatched.runnerId,
-            ownerUserId: candidate.ownerUserId,
-            itemId: null,
-            runId: null,
-            agent: profile.agent,
-            model: profile.model,
-            role: "implementer",
-            purpose: "helper",
-            startedAt: now(),
-            placementReason: null,
-          });
-          return dispatched;
-        });
-        break;
-      } catch (error) {
-        if (!(error instanceof RunnerHelperBusyError))
-          journalCaught(error, "runner-backend.repository-summary.dispatch", null);
-      }
-    }
-    if (!command) return undefined;
-    let outcome: RunnerHelperResult | "timeout" | "error" = "error";
-    try {
-      while (now() < command.expiresAt) {
-        signal.throwIfAborted();
-        const result = await helpers.result(command.id);
-        if (result) {
-          outcome = result;
-          break;
-        }
-        await delay(poll, undefined, { signal });
-      }
-      if (outcome === "error") outcome = "timeout";
-      if (typeof outcome === "string") return null;
-      const ok =
-        outcome.commandId === command.id &&
-        !outcome.replies &&
-        !outcome.startWork &&
-        !outcome.errorMessage &&
-        !outcome.cancelled &&
-        !outcome.timedOut &&
-        !outcome.authRequired &&
-        outcome.stopReason === "end_turn";
-      return ok ? repositoryDescriptionText(outcome.text) || null : null;
-    } catch (error) {
-      if (!(error instanceof HelperFencedError)) throw error;
-      return null;
-    } finally {
-      const done = command;
-      const finished = outcome;
-      await store
-        .transaction((q) =>
-          options.placement.finishedSteps(q, {
-            commandId: done.id,
-            runnerId: done.runnerId,
-            profile,
-            ...(typeof finished === "string" ? { failure: finished } : { result: finished }),
-            finishedAt: now(),
-          }),
-        )
-        .catch((error: unknown) => {
-          journalCaught(error, "runner-backend.repository-summary.settle", null);
-        });
-      await helpers.finish(done.id).catch((error: unknown) => {
-        journalCaught(error, "runner-backend.repository-summary.finish", null);
-      });
-    }
+    return false;
   }
 
   async function sources(snapshot: RepositorySnapshot, signal: AbortSignal) {
@@ -249,12 +114,8 @@ export function createRepositorySummaries(options: {
       settled.set(key, snapshot.commit);
       return "skipped";
     }
-    const profile = options.profile();
-    const candidates = await store.run((q) =>
-      candidatesSteps(q, workspaceId, githubActorId, repository, profile),
-    );
-    const helpers = candidates.length > 0 ? await options.helpers() : null;
-    if (!helpers) return "skipped";
+    if (!(await store.run((q) => canReadSteps(q, workspaceId, githubActorId, repository))))
+      return "skipped";
     const decoder = new TextDecoder();
     const prompt = summaryPrompt(
       repository,
@@ -263,8 +124,14 @@ export function createRepositorySummaries(options: {
         text: decoder.decode(file.bytes.subarray(0, FILE_BYTES)),
       })),
     );
-    const text = await summarize(helpers, candidates, repository, prompt, profile, signal);
-    if (text === undefined) return "skipped";
+    const result = await callHelper(options, {
+      workspaceId,
+      purpose: "repository_summary",
+      prompt,
+      signal,
+    });
+    signal.throwIfAborted();
+    const text = "answer" in result ? repositoryDescriptionText(result.answer) : null;
     if (text && (await write({ workspaceId, repository, text, source: "paws", contentHash })))
       settled.set(key, snapshot.commit);
     return "dispatched";
@@ -275,6 +142,7 @@ export function createRepositorySummaries(options: {
       let dispatched = 0;
       const workspaces = await store.run((q) => repositoryDescriptionWorkspacesSteps(q));
       for (const { workspaceId, githubActorId } of workspaces) {
+        if (!(await helperReady(store, workspaceId))) continue;
         const names = await store.run((q) => listWorkspaceRepositoryNamesSteps(q, workspaceId));
         const rows = new Map(
           (await store.run((q) => repositoryDescriptionsSteps(q, workspaceId, names))).map(
@@ -290,7 +158,7 @@ export function createRepositorySummaries(options: {
               dispatched++;
           } catch (error) {
             signal.throwIfAborted();
-            journalCaught(error, "runner-backend.repository-summary.visit", null);
+            journalCaught(error, "repository-summaries.visit", null);
           }
         }
       }

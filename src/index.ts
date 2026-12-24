@@ -15,6 +15,7 @@ import {
   setupLink,
   setupToken,
 } from "./onboarding";
+import { createRepositorySummaries, repositorySummaryAllowedSteps } from "./repository-summaries";
 import {
   createFindingGrouping,
   registerFindingGrouping,
@@ -572,10 +573,7 @@ import {
 import {
   createRemoteAgentRunner,
   createConversationTurns,
-  createRepositorySummaries,
-  repositorySummaryAllowedSteps,
   createRemoteSessionAgentRunner,
-  createFindingGroupHelper,
   fetchRunnerCandidate,
   type GitHubCommits,
   PUBLICATION_RECOVERY_JOB,
@@ -1195,9 +1193,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     store,
     reader: snapshotReader,
     readConfig: readRepositoryConfig,
-    helpers: async () => (await runnerReady)?.helpers,
-    placement: createRunnerPlacement({ store, ...signInChecks }),
-    profile: () => resolveAgentProfiles(loadSettings(paths.home)).implementer,
+    secretsDir: paths.secretsDir,
   });
   const probeCollection = createProbeCollection({
     store,
@@ -2148,21 +2144,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   void remote?.catch((caughtError4) => {
     journalCaught(caughtError4, "index.startPaws", null);
   });
-  const readOnlyHelper = createFindingGroupHelper({
-    store,
-    helpers: async () => {
-      const coordinator = await runnerReady;
-      if (!coordinator) throw new Error("A paired runner is required for finding grouping.");
-      return coordinator.helpers;
-    },
-    placement: createRunnerPlacement({ store, ...signInChecks }),
-    profile: () => resolveAgentProfiles(loadSettings(paths.home)).implementer,
-  });
   const findingGrouping = linear?.findingIssues
     ? await createFindingGrouping({
         store,
         issues: linear.findingIssues,
-        helper: readOnlyHelper,
+        secretsDir: paths.secretsDir,
         sources: async (workspaceId) => {
           const clientId = await linearClientId();
           return clientId ? workspaceGroupingSources(store, workspaceId, clientId) : [];

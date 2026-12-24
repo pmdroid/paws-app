@@ -7,7 +7,6 @@ import {
   connectedRepositorySteps,
   delegatedLinearUserIdSteps,
   dropCatalogModelSteps,
-  findingGroupingAdminsSteps,
   finishRunnerExecutionUsageSteps,
   getLinearSessionAccessSteps,
   getLinearSessionSteps,
@@ -42,7 +41,6 @@ import {
   workspaceForOrganizationSteps,
   workspaceMemberSteps,
   workspaceMemberUsable,
-  workspaceSessionIdsSteps,
   workspaceUserIdForLinearUserSteps,
   type AccountObservation,
   type Db,
@@ -240,7 +238,7 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
     const session = sessionId ? yield* getLinearSessionSteps(q, sessionId) : null;
     const unavailable = (missing: RunnerVerdictsMissing) =>
       new PlacementUnavailableError("Runner session authority is unavailable", missing);
-    if (!session && !sessionId && item && !input.findingGroups) {
+    if (!session && !sessionId && item) {
       // Work started in Paws has no Linear session: its start record names the workspace and
       // the person who started it, and it runs only where that person's work may run.
       const row = yield* itemOwnerScopeRowSteps(q, item.id);
@@ -265,8 +263,7 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
       }
     }
     if (!session) throw unavailable({ missing: "session_missing" });
-    if (session.stoppedAt !== null && !(input.findingGroups && input.purpose === "helper"))
-      throw unavailable({ missing: "discard" });
+    if (session.stoppedAt !== null) throw unavailable({ missing: "discard" });
     if (!session.organizationId) throw unavailable({ missing: "workspace_missing" });
     const access = yield* getLinearSessionAccessSteps(q, session.sessionId);
     if (access === "team_removed") throw unavailable({ missing: "team_missing" });
@@ -288,8 +285,7 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
     const workspace = { id: found.id };
     const repository =
       (item ? yield* getWorkItemRepositorySteps(q, item.id) : null) ?? input.repository ?? null;
-    const issueId =
-      item?.linearIssueId ?? session.issueId ?? (input.findingGroups ? session.sessionId : null);
+    const issueId = item?.linearIssueId ?? session.issueId;
     if (!issueId)
       throw new PlacementUnavailableError("Runner issue authority is unavailable", {
         missing: "issue_missing",
@@ -550,36 +546,7 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
     // A task runs on the runners of the person who delegated it, or on a runner that gives
     // each issue its own VM.
     // Preparation probes identities without moving a checkout or resuming an agent session.
-    const groupingSession =
-      input.findingGroups && input.purpose === "helper" && current.session
-        ? yield* linearSessionInstallationSteps(q, current.session.sessionId)
-        : null;
-    if (input.findingGroups && !groupingSession?.teamId)
-      throw new PlacementUnavailableError("Runner issue team is unavailable", {
-        missing: "team_missing",
-      });
-    const scopes: {
-      workspaceId: string;
-      teamId: string;
-      ownerUserId: string | null;
-    }[] = [];
-    if (input.findingGroups && input.purpose === "helper") {
-      for (const admin of yield* findingGroupingAdminsSteps(q, current.workspace.id))
-        if (
-          groupingSession?.clientId &&
-          (yield* workspaceSessionIdsSteps(
-            q,
-            current.workspace.id,
-            admin.userId,
-            groupingSession.clientId,
-          )).includes(current.session!.sessionId)
-        )
-          scopes.push({
-            workspaceId: current.workspace.id,
-            teamId: groupingSession.teamId!,
-            ownerUserId: admin.userId,
-          });
-    } else scopes.push(yield* eligibilitySteps(q, current));
+    const owner = yield* eligibilitySteps(q, current);
     const agent = input.profile?.agent as RunnerCodingAgent | undefined;
     const vmRunners = yield* issueVmRunnersSteps(q);
     const ownVm =
@@ -594,32 +561,31 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
         : vmRunners.some((vm) => vm.runnerId === runnerId && vm.itemId !== input.itemId)
           ? { code: "other", detail: ISSUE_VM_TAKEN }
           : null;
-    const usePrecomputed = precomputed !== undefined && !input.findingGroups && scopes.length === 1;
+    const usePrecomputed = precomputed !== undefined;
     const rows: (EligibleRunner & { own: boolean })[] = [];
-    for (const owner of scopes)
-      for (const runner of usePrecomputed
-        ? precomputed.eligible
-        : yield* eligibleRunnersSteps(q, {
-            ...owner,
-            agent,
-            purpose: input.findingGroups ? "work" : input.purpose,
-            now: at,
-            includeRevoked: true,
-          })) {
-        const refusal: Omit<PlacementRefusal, "runnerId"> | null = !runner.eligible
-          ? {
-              code: eligibleRefusalCode(runner.reason),
-              detail: eligibleReasonText(runner),
-              eligibilityReason: runner.reason,
-            }
-          : vmReason(runner.id);
-        if (refusal) input.onRejected?.({ runnerId: runner.id, ...refusal });
-        else
-          rows.push({
-            ...runner,
-            own: runner.eligible ? runner.reason === "own" : runner.ownerId === owner.ownerUserId,
-          });
-      }
+    for (const runner of usePrecomputed
+      ? precomputed.eligible
+      : yield* eligibleRunnersSteps(q, {
+          ...owner,
+          agent,
+          purpose: input.purpose,
+          now: at,
+          includeRevoked: true,
+        })) {
+      const refusal: Omit<PlacementRefusal, "runnerId"> | null = !runner.eligible
+        ? {
+            code: eligibleRefusalCode(runner.reason),
+            detail: eligibleReasonText(runner),
+            eligibilityReason: runner.reason,
+          }
+        : vmReason(runner.id);
+      if (refusal) input.onRejected?.({ runnerId: runner.id, ...refusal });
+      else
+        rows.push({
+          ...runner,
+          own: runner.eligible ? runner.reason === "own" : runner.ownerId === owner.ownerUserId,
+        });
+    }
     const lastImplementation = input.itemId
       ? yield* lastSuccessfulImplementationSteps(q, input.itemId)
       : null;
@@ -635,14 +601,7 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
         input.onRejected?.({ runnerId: runner.id, code, detail });
       const helper =
         input.purpose === "helper"
-          ? yield* runnerHelperAvailabilitySteps(
-              q,
-              runner.id,
-              at,
-              !input.findingGroups,
-              false,
-              input.helperPurpose,
-            )
+          ? yield* runnerHelperAvailabilitySteps(q, runner.id, at, true, false, input.helperPurpose)
           : null;
       if (helper && !helper.available) {
         reject("helper already running or no free capacity", "no_free_capacity");

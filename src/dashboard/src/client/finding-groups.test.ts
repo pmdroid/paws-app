@@ -137,12 +137,14 @@ test("the run status explains a skipped, failed, unfinished or missing run", () 
   expect(said({ skipReason: "No findings changed since the last completed grouping." })).toBe(
     "Last run 2026-10-28 06:00 UTC. Skipped: No findings changed since the last completed grouping.",
   );
-  expect(said({ status: "failed" })).toContain("failed. Check runner availability");
+  expect(said({ status: "failed" })).toContain("failed. Check the workspace helper key");
   expect(said({ status: "running", finishedAt: null })).toBe(
     "Grouping has been running since 2026-10-28 06:00 UTC.",
   );
   expect(said({ tokens: null })).toBe("Last run 2026-10-28 06:00 UTC found 1 group, took 12.0 s.");
-  expect(groupingRun({ ...data, lastRun: null })).toBe("No grouping run yet.");
+  expect(groupingRun({ ...data, lastRun: null })).toBe(
+    "No grouping run yet. Daily grouping requires a workspace helper key.",
+  );
 });
 
 test("a workspace with grouping off says so instead of the last run", () => {

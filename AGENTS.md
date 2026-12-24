@@ -89,6 +89,7 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/rulecheck-shadow`                                   | Rulecheck CI and Closeout receipt comparison, shadow only             |
 | `src/run-files`                                          | Encrypted, chunked run files: transcripts and session snapshots       |
 | `src/repository-config`                                  | Repository configuration, including VM resources and packages         |
+| `src/repository-summaries`                               | Repository descriptions from GitHub and the workspace helper model    |
 | `src/runner-answers`                                     | Runner answer storage and delivery                                    |
 | `src/runner-artifacts`                                   | Runner artifact storage                                               |
 | `src/runner-backend`                                     | Remote execution backend, helper turns and failover                   |

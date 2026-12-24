@@ -292,7 +292,10 @@ export function initializeGitHubRepositorySetup(
       editor,
       plainMarkup(
         `<form>${permissions}${account}${settingsRow(
-          { label: "Repositories", hint: accessHint },
+          {
+            label: "Repositories",
+            hint: accessHint + " A workspace helper key enables automatic repository summaries.",
+          },
           `${choices}<div data-unavailable role="status" hidden></div><div class="settings-buttons"><button class="btn primary" type="submit">Save repository access</button><span class="settings-unit" data-selection role="status"></span></div><div data-save-result role="status" hidden></div>`,
         )}</form>`,
       ),
