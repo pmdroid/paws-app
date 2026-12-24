@@ -25,6 +25,7 @@
   },
   "properties": {
     "version": { "const": 1 },
+    "plugins": { "type": "object" },
     "description": { "type": "string", "minLength": 1, "maxLength": 2000 },
     "agents": {
       "type": "object",
