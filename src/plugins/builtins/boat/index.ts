@@ -1,9 +1,11 @@
+import { boatCatalogue } from "./catalogue";
 import {
   definePlugin,
   PLUGIN_API_VERSION,
   type ProviderVmRef,
   type ProviderVmState,
   type VmAdapter,
+  type VmProviderPlugin,
   type VmCreateSpec,
   type VmExecResult,
   type VmLifecycleReporter,
@@ -186,7 +188,9 @@ export function createBoatVmPlugin(client: BoatTransport, isMissing: (error: unk
     },
   } satisfies BoatVmBootstrap;
 
-  return {
+  const plugin = {
+    catalogue: boatCatalogue,
+    runnerBootstrap: bootstrap,
     definition: boatVmDefinition,
     secret: { name: "boat", label: "boat API key" } as const,
     capabilities: {
@@ -204,4 +208,5 @@ export function createBoatVmPlugin(client: BoatTransport, isMissing: (error: unk
       verifyInbound: (name: string) => client.verifyInboundPolicy(name, true),
     },
   };
+  return plugin satisfies VmProviderPlugin;
 }
