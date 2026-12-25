@@ -509,6 +509,9 @@ def agent_entry(bun, agent, version, workspace, seed=None, registry=None, pins=N
     lockfile.pop("overrides", None)
     packages = []
     for path, locked in sorted(lockfile["packages"].items()):
+        # Why: A malformed entry must fail only this agent with a receipt, not the whole request batch.
+        if not isinstance(locked, list) or len(locked) < 4 or not all(isinstance(value, str) for value in (locked[0], locked[3])) or "@" not in locked[0][1:]:
+            raise ValueError(f"The {agent} lockfile has a malformed entry for {str(path)[:200]}")
         # Why: The installer always names the registry itself; a lockfile entry never points at a tarball URL.
         if registry and isinstance(locked, list) and len(locked) > 1 and isinstance(locked[1], str) and locked[1].startswith(registry):
             locked[1] = ""

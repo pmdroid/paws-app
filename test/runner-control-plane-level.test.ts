@@ -45,6 +45,7 @@ async function withControlPlane(
     heartbeats: Record<string, unknown>[];
     daemonRoot: string;
     packages?: string[];
+    reply: Record<string, unknown>;
   }) => Promise<void>,
   sampleHost?: () => RunnerHostStatus,
   packageManifest?: string,
@@ -108,6 +109,7 @@ async function withControlPlane(
           fenced: [],
           protocolLevel: plane.level,
           packages: plane.packages,
+          ...plane.reply,
         });
       }
       if (path === "/v1/helper-commands") {
@@ -147,6 +149,7 @@ async function withControlPlane(
     heartbeats,
     daemonRoot,
     packages: undefined as string[] | undefined,
+    reply: {} as Record<string, unknown>,
   };
   try {
     await daemon.enroll("level-proof", "t".repeat(43));
@@ -166,6 +169,17 @@ test("the listener's 403 line names the schema paths that failed", async () => {
     expect(error.status).toBe(403);
     const line = logged.find((entry) => entry.includes("/result answered 403"));
     for (const field of ["interrupted", "replies", "startWork"]) expect(line).toContain(field);
+  });
+}, 30_000);
+
+test("a heartbeat reply with an agents batch the runner cannot take still renews its leases", async () => {
+  await withControlPlane(CONTROL_PLANE_PROTOCOL_LEVEL, async (plane) => {
+    const lease = { runId: "01KRUN", generation: 1, expiresAt: Date.now() + 60_000 };
+    const agents = Array.from({ length: 17 }, (_, index) => ({ agent: `acme-${index}` }));
+    plane.reply = { leases: [lease], agents };
+    const response = await plane.daemon.heartbeat();
+    expect(response.leases).toEqual([lease]);
+    expect(response.agents).toEqual(agents);
   });
 }, 30_000);
 

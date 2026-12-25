@@ -1001,8 +1001,8 @@ class AgentInstallation(unittest.TestCase):
         self.assertEqual(status["agents"]["claude"]["request"], {"id": "update-2", "version": "2.0.0", "status": "installed"})
         self.assertEqual(self.current("claude"), "2.0.0")
 
-    def publish_plugin(self, version, files):
-        metadata = {"bin": {"acme-acp": "dist/acp.js"}, "dependencies": {"@acme/acp-helper": "1.0.0"}}
+    def publish_plugin(self, version, files, helper="1.0.0"):
+        metadata = {"bin": {"acme-acp": "dist/acp.js"}, "dependencies": {"@acme/acp-helper": helper}}
         self.registry.publish("@acme/acp-helper", "1.0.0", {}, {"index.js": (b"module.exports = 1;\n", 0o644)})
         self.registry.publish("@acme/acp-agent", version, metadata, files)
         self.addCleanup(lambda: [self.registry.packuments.pop(name, None) for name in ("@acme/acp-agent", "@acme/acp-helper")])
@@ -1049,6 +1049,34 @@ class AgentInstallation(unittest.TestCase):
         self.finish(process)
         _, answer = self.session("../plugin-bin/acme-agent")
         self.assertEqual(answer["result"]["name"], "acme-acp")
+
+    def test_a_newer_published_dependency_does_not_fail_a_plugin_whose_pins_are_still_available(self):
+        self.publish_plugin("1.0.0", {"dist/acp.js": (node_agent("acme-acp", "1.0.0"), 0o644)}, helper="^1.0.0")
+        request = self.plugin_request("plugin-1")
+        self.registry.publish("@acme/acp-helper", "1.1.0", {}, {"index.js": (b"module.exports = 2;\n", 0o644)})
+        self.installed_one()
+        status = self.process([request])
+        self.assertEqual(status["agents"]["acme-agent"]["request"]["status"], "installed")
+        self.assertEqual(json.loads((self.base / "plugin-agents/acme-agent/1.0.0/node_modules/@acme/acp-helper/package.json").read_text())["version"], "1.0.0")
+
+    def test_a_plugin_whose_launcher_went_missing_installs_it_again_for_the_same_request(self):
+        self.publish_plugin("1.0.0", {"dist/acp.js": (node_agent("acme-acp", "1.0.0"), 0o644)})
+        self.installed_one()
+        self.process([self.plugin_request("plugin-1")])
+        # Why: The installer stopped after unlinking the launcher but before the cleared receipt reached disk.
+        (self.base / "plugin-bin/acme-agent").unlink()
+        status = self.process([self.plugin_request("plugin-1")])
+        self.assertEqual(status["agents"]["acme-agent"]["request"]["status"], "installed")
+        _, answer = self.session("../plugin-bin/acme-agent")
+        self.assertEqual(answer["result"]["name"], "acme-acp")
+
+    def test_a_malformed_lockfile_entry_fails_only_that_agent(self):
+        def resolve(arguments, cwd, **_):
+            (cwd / "bun.lock").write_text(json.dumps({"lockfileVersion": 1, "workspaces": {}, "packages": {"@acme/acp-agent": "broken"}}))
+            return subprocess.CompletedProcess(arguments, 0, b"", b"")
+        with tempfile.TemporaryDirectory() as workspace, mock.patch.object(release.subprocess, "run", resolve):
+            with self.assertRaisesRegex(ValueError, "malformed entry for @acme/acp-agent"):
+                release.agent_entry("/bun", "acme-agent", "1.0.0", pathlib.Path(workspace), program_package="@acme/acp-agent")
 
     def test_a_plugin_program_with_a_wrong_checksum_a_shell_command_or_a_path_outside_its_package_is_refused(self):
         self.publish_plugin("1.0.0", {"dist/acp.js": (node_agent("acme-acp", "1.0.0"), 0o644), "bin/run.sh": (b"#!/bin/sh\necho hi\n", 0o755), "bin/plain": (b"echo hi\n", 0o755), "bin/py.js": (b"#!/usr/bin/python3 node\n", 0o755)})

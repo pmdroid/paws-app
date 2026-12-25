@@ -99,5 +99,4 @@ export const RunnerInstalledAgentSchema = z.object({
 export const RunnerInstalledAgentsSchema = z.array(RunnerInstalledAgentSchema).max(16);
 
 export type RunnerAgentTarget = z.infer<typeof RunnerAgentTargetSchema>;
-export type RunnerPluginAgentTarget = z.infer<typeof RunnerPluginAgentTargetSchema>;
 export type RunnerInstalledAgent = z.infer<typeof RunnerInstalledAgentSchema>;

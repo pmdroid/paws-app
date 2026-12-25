@@ -75,13 +75,23 @@ export function openRunnerAgents(
       for (const agent of [...SUPPORTED_AGENTS, ...plugins.map((target) => target.agent)]) {
         const version = current(agent);
         if (version === null && legacyAgent(agent)) continue;
-        if (version !== null) rows.push({ agent, version, status: "current" });
+        const done = status[agent]?.request;
+        /* Invariant: A plugin is current only once the installer saved its successful receipt and
+         * its launcher exists; withdrawal clears the receipt first, so a re-added plugin is not
+         * reported current before its launcher is back.
+         */
+        const usable =
+          version !== null &&
+          (legacyAgent(agent) ||
+            (done?.status === "installed" &&
+              done.version === version &&
+              existsSync(join(base, "plugin-bin", agent))));
+        if (usable) rows.push({ agent, version, status: "current" });
         const target = forwarded.find((entry) => entry.agent === agent);
         if (!target) continue;
-        const done = status[agent]?.request;
         const answered = done?.id === target.id ? done : undefined;
         // Why: A refused request for the version already current must still reach Paws.
-        if (target.version === version && answered?.status !== "failed") continue;
+        if (usable && target.version === version && answered?.status !== "failed") continue;
         if (answered?.status === "failed")
           rows.push({
             agent,
@@ -102,7 +112,7 @@ export function openRunnerAgents(
       }
       return rows;
     },
-    apply(targets: readonly unknown[]): void {
+    apply(targets: unknown): void {
       const accepted = RunnerAgentTargetsSchema.parse(targets).filter(
         (target) => target.agent !== "grok",
       );

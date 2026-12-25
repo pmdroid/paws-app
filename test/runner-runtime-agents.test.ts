@@ -11,7 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openRunnerAgents } from "../src/runner-runtime";
-import type { RunnerAgentTarget, RunnerPluginAgentTarget } from "../src/runner-protocol";
+import type { RunnerAgentTarget } from "../src/runner-protocol";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -167,7 +167,7 @@ test("the request file is written once per change, and again after a restart", (
   expect(runner.requests().requests).toEqual([]);
 });
 
-const plugin: RunnerPluginAgentTarget = {
+const plugin = {
   id: "01KPLUGIN",
   agent: "acme-agent",
   version: "1.0.0",
@@ -204,11 +204,38 @@ test("a plugin agent's package and command reach the installer, and its first in
   });
   mkdirSync(join(runner.base, "plugin-agents", "acme-agent", "1.0.0"), { recursive: true });
   symlinkSync("1.0.0", join(runner.base, "plugin-agents", "acme-agent", "current"));
-  expect(agents.installed()).toContainEqual({
+  const installing = {
     agent: "acme-agent",
     version: "1.0.0",
-    status: "current",
+    status: "installing" as const,
+    target: plugin.id,
+  };
+  const current = { agent: "acme-agent", version: "1.0.0", status: "current" as const };
+  expect(agents.installed()).toContainEqual(installing);
+  runner.status({
+    "acme-agent": { request: { id: plugin.id, version: "1.0.0", status: "installed" } },
   });
+  expect(agents.installed()).toContainEqual(installing);
+  mkdirSync(join(runner.base, "plugin-bin"));
+  writeFileSync(join(runner.base, "plugin-bin", "acme-agent"), "#!/bin/sh\n");
+  expect(agents.installed()).toContainEqual(current);
+  expect(agents.installed()).not.toContainEqual(installing);
+  runner.status({ "acme-agent": { request: null } });
+  expect(agents.installed()).not.toContainEqual(current);
+});
+
+test("an agents batch the runner cannot take is refused without changing the forwarded targets", () => {
+  const runner = host();
+  const agents = runner.open();
+  agents.apply([update]);
+  const many = Array.from({ length: 6 }, (_, index) => ({
+    ...plugin,
+    id: `01KPLUGIN${index}`,
+    agent: `acme-${index}`,
+  }));
+  for (const batch of [many, "not a list", Array(17).fill(update)])
+    expect(() => agents.apply(batch)).toThrow();
+  expect(runner.requests().requests).toEqual([update]);
 });
 
 test("a plugin target with a shell command, a path out of its package or a built-in name is refused", () => {

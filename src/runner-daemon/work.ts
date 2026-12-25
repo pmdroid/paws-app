@@ -2,7 +2,6 @@ import { z } from "zod";
 import {
   RUNNER_OFFLINE_BUDGET_MS,
   RunnerTerminationSchema,
-  RunnerAgentTargetsSchema,
   RunnerEventSchema,
   RunnerRepositoryBranchSchema,
   RunnerRepositoryNameSchema,
@@ -25,7 +24,10 @@ export const RunnerHeartbeatSchema = z.strictObject({
   fenced: z.array(assignment),
   concurrency: z.number().int().min(1).max(16).optional(),
   skills: RunnerSkillManifestSchema.optional(),
-  agents: RunnerAgentTargetsSchema.optional(),
+  /* Why: The runner checks the agents batch itself, so a batch it cannot take never refuses the
+   * reply that renews the leases.
+   */
+  agents: z.unknown().optional(),
   packages: RunnerPackageRequestsSchema.optional(),
   offlineBudgetMs: z.number().int().positive().max(RUNNER_OFFLINE_BUDGET_MS).optional(),
   aliveAt: timestamp.optional(),

@@ -1671,6 +1671,12 @@ def resolve_requested_agent(request, bun, registry):
             # Security: A newer version in range may still be inside the 48-hour waiting period.
             native = release.AGENT_NATIVE_PACKAGE.get(agent, package)
             pins = {native: request["nativeVersion"]} if request["nativeVersion"] is not None and native != package else None
+            if "program" in request:
+                # Why: A dependency published after Paws pinned it would otherwise fail an install whose pins are still available.
+                versions = {}
+                for pin in request["packages"]:
+                    versions.setdefault(pin["name"], set()).add(pin["version"])
+                pins = {name: found.pop() for name, found in sorted(versions.items()) if name != package and len(found) == 1} or None
             entry = release.agent_entry(bun, agent, version, pathlib.Path(workspace), registry=registry, pins=pins, program_package=package)
         except subprocess.TimeoutExpired as error:
             raise AgentInstallError(agent, version, "resolving its lockfile timed out") from error
@@ -1771,12 +1777,14 @@ def process_agent_requests(bun, base=BASE, registry=DEFAULT_REGISTRY, requests=A
             for request in pending or ():
                 state = status["agents"].setdefault(request["agent"], {"request": None})
                 done = state.get("request")
-                if done and done.get("id") == request["id"] and done.get("status") in ("installed", "failed"):
+                # Why: A plugin whose launcher is gone, after a withdrawal or a stop in the middle of one, installs again.
+                launched = "program" not in request or (base / "plugin-bin" / request["agent"]).is_file()
+                if done and done.get("id") == request["id"] and (done.get("status") == "failed" or done.get("status") == "installed" and launched):
                     continue
                 if apply_agent_request(request, state, bun, base, registry, save) == "waiting":
                     waiting = True
             # Invariant: An unreadable request file names nothing, so it must not remove any plugin.
-            if pending is not None and remove_withdrawn_plugins(base, {request["agent"] for request in pending}, status):
+            if pending is not None and remove_withdrawn_plugins(base, {request["agent"] for request in pending}, status, save):
                 waiting = True
             for agent in [*release.AGENT_PACKAGES, *(request["agent"] for request in pending or ())]:
                 status["agents"][agent]["current"] = current_agent_version(agent_folder(base, agent))
@@ -1788,7 +1796,7 @@ def process_agent_requests(bun, base=BASE, registry=DEFAULT_REGISTRY, requests=A
         sleep(AGENT_POLL_SECONDS)
 
 
-def remove_withdrawn_plugins(base, wanted, status):
+def remove_withdrawn_plugins(base, wanted, status, save):
     """Delete each plugin agent Paws no longer sends; True while a session still holds one of its versions."""
     plugins = base / "plugin-agents"
     holding = False
@@ -1798,6 +1806,8 @@ def remove_withdrawn_plugins(base, wanted, status):
             status["agents"][name]["request"] = None
         else:
             status["agents"].pop(name)
+    # Invariant: The cleared receipt is saved before any launcher goes, so no stale installed receipt survives a stop here.
+    save()
     for folder in sorted(plugins.iterdir()) if real_directory(plugins) else ():
         if folder.name in wanted or not real_directory(folder):
             continue
