@@ -1,3 +1,4 @@
+import { waitFor } from "./wait-for";
 import { existsSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 
@@ -15,6 +16,7 @@ import { JOB_KIND, systemClock } from "../src/core";
 import {
   JobLoop,
   listWorkItems,
+  listPendingLinearTurns,
   OutboxDispatcher,
   getWorkItem,
   getConfirmedRemoteMerge,
@@ -56,6 +58,7 @@ import {
   fakeAgent,
   PRIVATE_KEY,
   publicationGitExec,
+  tickUntil,
   runGitHubQueue,
   runCiFix,
   commitOnMain,
@@ -151,11 +154,19 @@ test("Closeout retries when main regains a policy lost during the turn", async (
     await orchestrator.onLinearEvent(linearEvent("created", null, null, "no-policy"));
     await tickWithRestarts(jobs, orchestrator, db);
     const deadline = Date.now() + 60_000;
-    while (Date.now() < deadline && (await stateOf(db, "ENG-975")) !== "awaiting_input") {
-      await tickWithRestarts(jobs, orchestrator, db);
-      await wakeJobs(db, JOB_KIND.merge);
-      await Bun.sleep(25);
-    }
+    await waitFor(
+      async () => {
+        if ((await stateOf(db, "ENG-975")) === "awaiting_input") return true;
+        await tickWithRestarts(jobs, orchestrator, db);
+        await wakeJobs(db, JOB_KIND.merge);
+        return false;
+      },
+      {
+        timeoutMs: deadline - Date.now(),
+        what: "policy question",
+        observe: () => debug(layout, db),
+      },
+    );
     expect(await stateOf(db, "ENG-975"), await debug(layout, db)).toBe("awaiting_input");
     expect(github.merged).toHaveLength(0);
     while ((await outbox.tick()).length > 0) await outbox.idle();
@@ -335,15 +346,17 @@ test("a reverify after a pushed rebase uses the new main as its base", async () 
   try {
     await orchestrator.onLinearEvent(linearEvent("created", null, null, "rebase-base"));
     const deadline = Date.now() + 60_000;
-    while (Date.now() < deadline && (await stateOf(db, "ENG-92")) !== "merge_queue") {
-      if ((await tickWithRestarts(jobs, orchestrator, db)) === null) await Bun.sleep(25);
-    }
+    await tickUntil(
+      jobs,
+      orchestrator,
+      db,
+      deadline,
+      async () => (await stateOf(db, "ENG-92")) === "merge_queue",
+    );
     const before = (await listWorkItems(db)).find((entry) => entry.linearIdentifier === "ENG-92")!;
     await commitOnMain(layout.bare, "side\n", "side.txt");
     const main = (await exec("git", ["--git-dir", layout.bare, "rev-parse", "main"])).stdout.trim();
-    while (Date.now() < deadline && seen.reads === 0) {
-      if ((await tickWithRestarts(jobs, orchestrator, db)) === null) await Bun.sleep(25);
-    }
+    await tickUntil(jobs, orchestrator, db, deadline, async () => seen.reads > 0);
     await saveCheckpoint(db, before.id, before.checkpoint!);
     const reverify = await enqueueJobOnce(db, {
       queue: JOB_KIND.reverify,
@@ -351,14 +364,11 @@ test("a reverify after a pushed rebase uses the new main as its base", async () 
       payload: { itemId: before.id },
       now: Date.now(),
     });
-    while (
-      Date.now() < deadline &&
-      !["done", "dead"].includes(
+    await tickUntil(jobs, orchestrator, db, deadline, async () =>
+      ["done", "dead"].includes(
         (await listJobs(db)).find((job) => job.id === reverify)?.status ?? "",
-      )
-    ) {
-      if ((await tickWithRestarts(jobs, orchestrator, db)) === null) await Bun.sleep(25);
-    }
+      ),
+    );
     const item = (await listWorkItems(db)).find((entry) => entry.id === before.id)!;
     expect(item.checkpoint?.baseSha, await debug(layout, db)).toBe(main);
   } finally {
@@ -437,15 +447,21 @@ test("an unreadable CI read retries the merge job and fails the task with the re
   try {
     await orchestrator.onLinearEvent(linearEvent("created", null, null, "unreadable-ci"));
     const deadline = Date.now() + 60_000;
-    while (Date.now() < deadline && !(await settled(db, "ENG-93"))) {
-      await write(db, (q) =>
-        q.orm.update(q.t.job).set({ maxAttempts: 2 }).where(pendingJobs(q, JOB_KIND.merge)),
-      );
-      if ((await tickWithRestarts(jobs, orchestrator, db)) === null) {
-        await outbox.tick();
-        await Bun.sleep(25);
-      }
-    }
+    await waitFor(
+      async () => {
+        if (await settled(db, "ENG-93")) return true;
+        await write(db, (q) =>
+          q.orm.update(q.t.job).set({ maxAttempts: 2 }).where(pendingJobs(q, JOB_KIND.merge)),
+        );
+        if ((await tickWithRestarts(jobs, orchestrator, db)) === null) await outbox.tick();
+        return false;
+      },
+      {
+        timeoutMs: deadline - Date.now(),
+        what: "settlement of ENG-93",
+        observe: () => debug(layout, db),
+      },
+    );
     while ((await outbox.tick()).length > 0) await outbox.idle();
     expect(await stateOf(db, "ENG-93"), await debug(layout, db)).toBe("failed");
     expect(reads, await debug(layout, db)).toBe(6);
@@ -533,9 +549,13 @@ test.each([
     try {
       await orchestrator.onLinearEvent(linearEvent("created", null, null, "reverify-timeout"));
       const deadline = Date.now() + 60_000;
-      while (Date.now() < deadline && (await stateOf(db, "ENG-94")) !== "merge_queue") {
-        if ((await tickWithRestarts(jobs, orchestrator, db)) === null) await Bun.sleep(25);
-      }
+      await tickUntil(
+        jobs,
+        orchestrator,
+        db,
+        deadline,
+        async () => (await stateOf(db, "ENG-94")) === "merge_queue",
+      );
       const item = (await listWorkItems(db)).find((entry) => entry.linearIdentifier === "ENG-94")!;
       await cancelPendingJobs(db);
       remaining = timeouts;
@@ -545,12 +565,18 @@ test.each([
         maxAttempts: 2,
         now: Date.now(),
       });
-      while (Date.now() < deadline && !(await settled(db, "ENG-94"))) {
-        if ((await tickWithRestarts(jobs, orchestrator, db)) === null) {
-          await outbox.tick();
-          await Bun.sleep(25);
-        }
-      }
+      await waitFor(
+        async () => {
+          if (await settled(db, "ENG-94")) return true;
+          if ((await tickWithRestarts(jobs, orchestrator, db)) === null) await outbox.tick();
+          return false;
+        },
+        {
+          timeoutMs: deadline - Date.now(),
+          what: "settlement of ENG-94",
+          observe: () => debug(layout, db),
+        },
+      );
       while ((await outbox.tick()).length > 0) await outbox.idle();
       expect(await stateOf(db, "ENG-94"), await debug(layout, db)).toBe(
         outcome === "merges" ? "merged" : "failed",
@@ -596,10 +622,12 @@ for (const race of ["token", "merge", "followup"] as const) {
     const outbox = new OutboxDispatcher(db, systemClock);
     const github = createFakeGitHub();
     const original = githubClient(layout.bare, github);
-    const reached = Promise.withResolvers<void>();
+    let reached = false;
     const release = Promise.withResolvers<void>();
     let sequence = 0;
     let publishing = false;
+    let publication: Promise<unknown> | undefined;
+    let stopped: Promise<unknown> | undefined;
     const orchestrator = attachOrchestrator({
       store: db,
       admission: workspaceAdmission(db),
@@ -617,7 +645,7 @@ for (const race of ["token", "merge", "followup"] as const) {
           mode: "token",
           async tokenFor(purpose) {
             if (race === "token" && purpose === "push" && publishing) {
-              reached.resolve();
+              reached = true;
               await release.promise;
             }
             return "synthetic-token";
@@ -627,7 +655,7 @@ for (const race of ["token", "merge", "followup"] as const) {
           async request(request) {
             const response = await original.request(request);
             if (race !== "token" && request.method === "PUT") {
-              reached.resolve();
+              reached = true;
               await release.promise;
             }
             return response;
@@ -655,16 +683,15 @@ for (const race of ["token", "merge", "followup"] as const) {
       const item = (await listWorkItems(db))[0]!;
       expect((await getWorkItem(db, item.id))?.state).toBe("merge_queue");
       publishing = true;
-      const publication = tickWithRestarts(jobs, orchestrator, db);
-      await reached.promise;
-      const stopped = orchestrator.onLinearEvent(
+      publication = tickWithRestarts(jobs, orchestrator, db);
+      await waitFor(() => reached, { what: "GitHub " + race + " publication" });
+      stopped = orchestrator.onLinearEvent(
         race === "followup"
           ? linearEvent("prompted", "Also implement a different follow-up", null, "publication")
           : linearEvent("prompted", null, "stop"),
       );
       if (race === "token")
-        for (let i = 0; i < 1_000 && (await getWorkItem(db, item.id))?.state !== "paused"; i++)
-          await Bun.sleep(1);
+        await waitFor(async () => (await getWorkItem(db, item.id))?.state === "paused");
       if (race === "token") expect((await getWorkItem(db, item.id))?.state).toBe("paused");
       else if (race === "merge") {
         await stopped;
@@ -672,7 +699,13 @@ for (const race of ["token", "merge", "followup"] as const) {
           state: "merge_queue",
           cancelRequested: false,
         });
-      } else await Bun.sleep(10);
+      } else
+        await waitFor(
+          async () =>
+            (await listPendingLinearTurns(db, "ses_1")).some(
+              (turn) => turn.body === "Also implement a different follow-up",
+            ) || (await listWorkItems(db)).length === 2,
+        );
       release.resolve();
       await publication;
       await stopped;
@@ -719,6 +752,7 @@ for (const race of ["token", "merge", "followup"] as const) {
       }
     } finally {
       release.resolve();
+      await Promise.allSettled([publication, stopped]);
       await orchestrator.shutdown();
       await close();
       await layout.cleanup();
@@ -953,36 +987,28 @@ test("a Linear correction interrupts code, returns a screenshot, and completes a
     if (tracker.questions.length === 1) {
       earlyQuestionId = (await findOpenQuestion(db, "ses_1"))!.id;
       earlyAnswer = sendEvent("color-answer", "blue");
-      for (
-        let attempt = 0;
-        attempt < 100 && (await getQuestion(db, earlyQuestionId))?.status !== "answered";
-        attempt++
-      )
-        await Bun.sleep(1);
+      await waitFor(async () => (await getQuestion(db, earlyQuestionId!))?.status === "answered");
       earlyAnswerState = (await getQuestion(db, earlyQuestionId))?.status;
     }
   };
-  const waitFor = async (condition: () => boolean) => {
-    for (let i = 0; i < 500 && !condition(); i++) await Bun.sleep(10);
-    expect(
-      condition(),
-      (await debug(layout, db)) +
-        JSON.stringify({
-          implementations,
-          traces,
-          questions: tracker.questions,
-          progress: tracker.progress,
-        }),
-    ).toBe(true);
-  };
+  const waitForSignal = (condition: () => boolean) =>
+    waitFor(condition, {
+      observe: async () => ({
+        details: await debug(layout, db),
+        implementations,
+        traces,
+        questions: tracker.questions,
+        progress: tracker.progress,
+      }),
+    });
   let initial: Promise<unknown> | undefined;
   try {
     await sendEvent("created", null);
     initial = tickWithRestarts(jobs, orchestrator, db);
-    await waitFor(() => tracker.questions.length === 1);
+    await waitForSignal(() => tracker.questions.length === 1);
     await initial;
     await tickWithRestarts(jobs, orchestrator, db);
-    await waitFor(() => tracker.questions.length === 2);
+    await waitForSignal(() => tracker.questions.length === 2);
     await earlyAnswer;
     expect(earlyAnswerState).toBe("answered");
     expect(await getQuestion(db, earlyQuestionId!)).toMatchObject({
@@ -1022,7 +1048,7 @@ test("a Linear correction interrupts code, returns a screenshot, and completes a
     initial = tickWithRestarts(jobs, orchestrator, db);
     const task = (await listWorkItems(db))[0]!;
     const workspace = worktreePath(layout.pawsRoot, itemPathId((await getWorkItem(db, task.id))!));
-    await waitFor(() => existsSync(path.join(workspace, "before-correction.txt")));
+    await waitForSignal(() => existsSync(path.join(workspace, "before-correction.txt")));
     await sendEvent("correction", "Use the corrected chart layout and include a screenshot.");
     await initial;
     for (let tick = 0; tick < 10 && (await stateOf(db, "ENG-1")) !== "merged"; tick++)
@@ -1089,7 +1115,7 @@ test("a Linear correction interrupts code, returns a screenshot, and completes a
     expect(JSON.stringify(resumed)).not.toContain("host-only");
   } finally {
     await orchestrator.shutdown();
-    await initial;
+    await Promise.allSettled([initial, earlyAnswer]);
     await outbox.idle();
     await close();
     await layout.cleanup();

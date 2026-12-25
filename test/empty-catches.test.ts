@@ -114,8 +114,6 @@ const SLEEPING_TESTS = new Set([
   "loop-keepalive.test.ts",
   "loop.closeout-stall.test.ts",
   "loop.e2e.delegation.test.ts",
-  "loop.e2e.merge.test.ts",
-  "loop.e2e.reviewers.test.ts",
   "loop.handover.test.ts",
   "loop.out-of-memory.test.ts",
   "loop.question-resume.test.ts",

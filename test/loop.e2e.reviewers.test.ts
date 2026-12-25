@@ -1,3 +1,4 @@
+import { waitFor } from "./wait-for";
 import { useFixtureSettings } from "./fixture-agent-defaults";
 import { existsSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -43,6 +44,7 @@ import {
   fakeAgent,
   PRIVATE_KEY,
   publicationGitExec,
+  tickUntil,
   REBASE_INSTRUCTION,
   afterPullRequest,
   runCiFix,
@@ -739,13 +741,15 @@ test("the active task merges while a later task in its session also waits to mer
     await commitOnMain(layout.bare, "ok\n");
     await orchestrator.onLinearEvent(linearEvent("created", null, null, "parent-pair"));
     const deadline = Date.now() + 80_000;
-    while (Date.now() < deadline && (await stateOf(db, "ENG-81")) !== "merge_queue") {
-      if ((await tickWithRestarts(jobs, orchestrator, db)) === null) await Bun.sleep(25);
-    }
+    await tickUntil(
+      jobs,
+      orchestrator,
+      db,
+      deadline,
+      async () => (await stateOf(db, "ENG-81")) === "merge_queue",
+    );
     await setState(db, (await itemOf(db, "ENG-82"))!.id, "merge_queue");
-    while (Date.now() < deadline && !(await settled(db, "ENG-81"))) {
-      if ((await tickWithRestarts(jobs, orchestrator, db)) === null) await Bun.sleep(25);
-    }
+    await tickUntil(jobs, orchestrator, db, deadline, async () => await settled(db, "ENG-81"));
     expect(await stateOf(db, "ENG-81"), await debug(layout, db)).toBe("merged");
   } finally {
     await orchestrator.shutdown().catch(() => undefined);
@@ -871,9 +875,7 @@ test.each(["pending", "merged"] as const)(
       await orchestrator.onLinearEvent(linearEvent("created", null, null, "pr-tool"));
       const deadline = Date.now() + 90_000;
       const responses = () => tracker.progress.filter((update) => update.kind === "response");
-      while (Date.now() < deadline && github.opened.length === 0) {
-        if ((await tickWithRestarts(jobs, orchestrator, db)) === null) await Bun.sleep(25);
-      }
+      await tickUntil(jobs, orchestrator, db, deadline, async () => github.opened.length > 0);
       expect(await stateOf(db, "ENG-90"), await debug(layout, db)).toBe("merge_queue");
       expect(github.merged).toHaveLength(0);
       expect(responses()).toHaveLength(1);
@@ -900,9 +902,13 @@ test.each(["pending", "merged"] as const)(
       ciReady = true;
       if (followupAt === "merged") {
         await wakeJobs(db, JOB_KIND.merge);
-        while (Date.now() < deadline && (await stateOf(db, "ENG-90")) !== "merged") {
-          if ((await tickWithRestarts(jobs, orchestrator, db)) === null) await Bun.sleep(25);
-        }
+        await tickUntil(
+          jobs,
+          orchestrator,
+          db,
+          deadline,
+          async () => (await stateOf(db, "ENG-90")) === "merged",
+        );
         expect(await stateOf(db, "ENG-90"), await debug(layout, db)).toBe("merged");
         expect(tracker.progress.at(-1)).toMatchObject({
           kind: "response",
@@ -919,9 +925,13 @@ test.each(["pending", "merged"] as const)(
       );
       expect(tracker.progress.at(-1)?.kind).toBe("thought");
       const active = (await listWorkItems(db)).findLast((item) => item.state !== "merged")!;
-      while (Date.now() < deadline && (await getWorkItem(db, active.id))?.state !== "merged") {
-        if ((await tickWithRestarts(jobs, orchestrator, db)) === null) await Bun.sleep(25);
-      }
+      await tickUntil(
+        jobs,
+        orchestrator,
+        db,
+        deadline,
+        async () => (await getWorkItem(db, active.id))?.state === "merged",
+      );
       expect((await getWorkItem(db, active.id))?.state, await debug(layout, db)).toBe("merged");
       expect(prompts).toHaveLength(2);
       expect(prompts[1]).toContain("Add the requested follow-up change");
@@ -1011,17 +1021,13 @@ test("post_update posts one Linear thought and refuses a second update within a 
   try {
     await orchestrator.onLinearEvent(linearEvent("created", null, null, "update-tool"));
     const deadline = Date.now() + 60_000;
-    while (Date.now() < deadline && !existsSync(resultPath)) {
-      if ((await tickWithRestarts(jobs, orchestrator, db)) === null) await Bun.sleep(25);
-    }
+    await tickUntil(jobs, orchestrator, db, deadline, async () => existsSync(resultPath));
     const result = JSON.parse(await readFile(resultPath, "utf8")) as FakeResult;
     expect(result.updates).toEqual([
       { ok: true, text: "Posted." },
       { ok: true, text: "Too soon. The next update is allowed in 60 seconds." },
     ]);
-    while (Date.now() < deadline && !(await settled(db, "ENG-93"))) {
-      if ((await tickWithRestarts(jobs, orchestrator, db)) === null) await Bun.sleep(25);
-    }
+    await tickUntil(jobs, orchestrator, db, deadline, async () => await settled(db, "ENG-93"));
     expect(await stateOf(db, "ENG-93"), await debug(layout, db)).toBe("merged");
     expect(
       tracker.progress.filter((update) => update.body.startsWith("Found the cause")),
@@ -1095,17 +1101,13 @@ test("reply posts each answer as a Linear response and refuses a sixth in one tu
   try {
     await orchestrator.onLinearEvent(linearEvent("created", null, null, "reply-tool"));
     const deadline = Date.now() + 60_000;
-    while (Date.now() < deadline && !existsSync(resultPath)) {
-      if ((await tickWithRestarts(jobs, orchestrator, db)) === null) await Bun.sleep(25);
-    }
+    await tickUntil(jobs, orchestrator, db, deadline, async () => existsSync(resultPath));
     const result = JSON.parse(await readFile(resultPath, "utf8")) as FakeResult;
     expect(result.updates).toEqual([
       ...[1, 2, 3, 4, 5].map(() => ({ ok: true, text: "Posted in the conversation." })),
       { ok: true, text: "Not posted: at most 5 replies per turn" },
     ]);
-    while (Date.now() < deadline && !(await settled(db, "ENG-94"))) {
-      if ((await tickWithRestarts(jobs, orchestrator, db)) === null) await Bun.sleep(25);
-    }
+    await tickUntil(jobs, orchestrator, db, deadline, async () => await settled(db, "ENG-94"));
     expect(await stateOf(db, "ENG-94"), await debug(layout, db)).toBe("merged");
     expect(tracker.progress.filter((update) => update.body.startsWith("Answer "))).toMatchObject(
       [1, 2, 3, 4, 5].map((n) => ({ kind: "response", body: `Answer ${n}.` })),
@@ -1207,16 +1209,25 @@ test.each([false, true])(
     try {
       await orchestrator.onLinearEvent(linearEvent("created", null, null, "ci-fail"));
       const deadline = Date.now() + 90_000;
-      while (Date.now() < deadline && !(await settled(db, "ENG-91"))) {
-        if (await findOpenQuestion(db, "ses_1")) {
-          expect(tracker.questions.at(-1)?.body).toContain("Which CI fix should I use?");
-          expect(tracker.progress.filter((update) => update.kind === "response")).toHaveLength(1);
-          await orchestrator.onLinearEvent(
-            linearEvent("prompted", "Use the compatible fix", null, "ci-fail"),
-          );
-        }
-        if ((await tickWithRestarts(jobs, orchestrator, db)) === null) await Bun.sleep(25);
-      }
+      await waitFor(
+        async () => {
+          if (await settled(db, "ENG-91")) return true;
+          if (await findOpenQuestion(db, "ses_1")) {
+            expect(tracker.questions.at(-1)?.body).toContain("Which CI fix should I use?");
+            expect(tracker.progress.filter((update) => update.kind === "response")).toHaveLength(1);
+            await orchestrator.onLinearEvent(
+              linearEvent("prompted", "Use the compatible fix", null, "ci-fail"),
+            );
+          }
+          await tickWithRestarts(jobs, orchestrator, db);
+          return false;
+        },
+        {
+          timeoutMs: deadline - Date.now(),
+          what: "CI fix for ENG-91",
+          observe: () => debug(layout, db),
+        },
+      );
       expect(await stateOf(db, "ENG-91"), await debug(layout, db)).toBe("merged");
       expect(implementRuns).toBe(ask ? 3 : 2);
       expect(prompts[1]).toContain("- test (https://ci.example/1)");

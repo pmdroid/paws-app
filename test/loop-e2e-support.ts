@@ -1,3 +1,4 @@
+import { waitFor } from "./wait-for";
 import { attachWithScriptedIntake as attachOrchestrator } from "./scripted-intake";
 import { generateKeyPairSync } from "node:crypto";
 
@@ -129,6 +130,23 @@ export type DemoSeed = {
 export const REBASE_INSTRUCTION =
   "The pull request no longer rebases cleanly onto main. Paws already fetched main into origin/main in your checkout. First squash this branch to one commit: note its commit subjects and Co-authored-by trailers, run `git reset --soft $(git merge-base HEAD origin/main)`, and commit once with the pull request title as the subject, the original subjects in the body and each distinct trailer kept once. Then rebase it onto origin/main without fetching again and without a merge commit, resolve every conflict so the change still does what the issue asks, and run the checks again.";
 
+export async function tickUntil(
+  jobs: JobLoop,
+  orchestrator: Parameters<typeof tickWithRestarts>[1],
+  db: Db,
+  deadline: number,
+  done: () => boolean | Promise<boolean>,
+) {
+  await waitFor(
+    async () => {
+      if (await done()) return true;
+      await tickWithRestarts(jobs, orchestrator, db);
+      return false;
+    },
+    { timeoutMs: deadline - Date.now(), what: done.toString(), observe: () => listJobs(db) },
+  );
+}
+
 export function afterPullRequest(summaries: readonly string[]): string[] {
   return summaries.slice(summaries.findIndex((line) => line.endsWith(": publishing")) + 1);
 }
@@ -255,33 +273,34 @@ export async function runGitHubQueue(
   });
   try {
     await orchestrator.onLinearEvent(linearEvent("created", null, null, "gh-queue"));
-    const deadline = Date.now() + 90_000;
     let rounds = 0;
     let lastEnqueued = 0;
-    while (Date.now() < deadline) {
-      const state = (await stateOf(db, "ENG-95")) ?? "";
-      if (["merged", "failed", "awaiting_input"].includes(state)) break;
-      if (queue.enqueued.length !== lastEnqueued) {
-        lastEnqueued = queue.enqueued.length;
-        rounds = 0;
-      }
-      if ((await tickWithRestarts(jobs, orchestrator, db)) !== null) continue;
-      const pull = [...pulls.values()][0] ?? 0;
-      if (pull > 0 && queue.isQueued(pull)) {
-        const response = await handleStatusRequest(
-          new Request("http://localhost/api/issues/ENG-95"),
-          { store: db },
-        );
-        const parsed = parseIssueDetailResponse(await response!.json());
-        if (!parsed.ok) throw new Error("Invalid issue detail");
-        dashboard.push(parsed.response.issue.githubQueue?.line ?? null);
-        onQueued(queue, pull, rounds, queue.enqueued.length);
-        rounds += 1;
-        await wakeJobs(db, JOB_KIND.merge);
-        continue;
-      }
-      await Bun.sleep(25);
-    }
+    await waitFor(
+      async () => {
+        const state = (await stateOf(db, "ENG-95")) ?? "";
+        if (["merged", "failed", "awaiting_input"].includes(state)) return true;
+        if (queue.enqueued.length !== lastEnqueued) {
+          lastEnqueued = queue.enqueued.length;
+          rounds = 0;
+        }
+        if ((await tickWithRestarts(jobs, orchestrator, db)) !== null) return false;
+        const pull = [...pulls.values()][0] ?? 0;
+        if (pull > 0 && queue.isQueued(pull)) {
+          const response = await handleStatusRequest(
+            new Request("http://localhost/api/issues/ENG-95"),
+            { store: db },
+          );
+          const parsed = parseIssueDetailResponse(await response!.json());
+          if (!parsed.ok) throw new Error("Invalid issue detail");
+          dashboard.push(parsed.response.issue.githubQueue?.line ?? null);
+          onQueued(queue, pull, rounds, queue.enqueued.length);
+          rounds += 1;
+          await wakeJobs(db, JOB_KIND.merge);
+        }
+        return false;
+      },
+      { timeoutMs: 90_000, what: "GitHub queue outcome", observe: () => stateOf(db, "ENG-95") },
+    );
     while ((await outbox.tick()).length > 0) await outbox.idle();
     return {
       state: await stateOf(db, "ENG-95"),
@@ -551,20 +570,23 @@ export async function runCiFix(options: {
         }),
       );
     }
-    const deadline = Date.now() + 90_000;
-    while (Date.now() < deadline) {
-      const state = (await stateOf(db, "ENG-94")) ?? "";
-      if (["merged", "failed"].includes(state)) break;
-      if (state === "awaiting_input" && (await findOpenQuestion(db, "ses_1"))) {
-        while ((await outbox.tick()).length > 0) await outbox.idle();
-        if (options.answer === undefined || answered) break;
-        answered = true;
-        await orchestrator.onLinearEvent(
-          linearEvent("prompted", options.answer, null, "ci-rounds"),
-        );
-      }
-      if ((await tickWithRestarts(jobs, orchestrator, db)) === null) await Bun.sleep(25);
-    }
+    await waitFor(
+      async () => {
+        const state = (await stateOf(db, "ENG-94")) ?? "";
+        if (["merged", "failed"].includes(state)) return true;
+        if (state === "awaiting_input" && (await findOpenQuestion(db, "ses_1"))) {
+          while ((await outbox.tick()).length > 0) await outbox.idle();
+          if (options.answer === undefined || answered) return true;
+          answered = true;
+          await orchestrator.onLinearEvent(
+            linearEvent("prompted", options.answer, null, "ci-rounds"),
+          );
+        }
+        await tickWithRestarts(jobs, orchestrator, db);
+        return false;
+      },
+      { timeoutMs: 90_000, what: "CI fix outcome", observe: () => stateOf(db, "ENG-94") },
+    );
     while ((await outbox.tick()).length > 0) await outbox.idle();
     return {
       state: await stateOf(db, "ENG-94"),
@@ -747,18 +769,20 @@ export async function runRebaseConflict(
     }
     const requeuedBases: (string | null)[] = [];
     const settle = async () => {
-      let idle = 0;
       for (let turn = 0; turn < 40;) {
         const state = await stateOf(db, identifier);
         if (state === "merged" || state === "failed") break;
-        const job = await tickWithRestarts(jobs, orchestrator, db);
-        const next = await stateOf(db, identifier);
-        if (state !== "merge_queue" && next === "merge_queue")
-          requeuedBases.push(await checkpointBaseOf(db, identifier));
-        if (job !== null) turn += 1;
-        if (job !== null || next !== state) idle = 0;
-        else if (idle++ < 2400) await Bun.sleep(25);
-        else break;
+        const progress = await waitFor(
+          async () => {
+            const job = await tickWithRestarts(jobs, orchestrator, db);
+            const next = await stateOf(db, identifier);
+            if (state !== "merge_queue" && next === "merge_queue")
+              requeuedBases.push(await checkpointBaseOf(db, identifier));
+            return job !== null ? "job" : next !== state;
+          },
+          { timeoutMs: 60_000, what: "a job or state change for " + identifier },
+        );
+        if (progress === "job") turn += 1;
       }
     };
     await settle();
