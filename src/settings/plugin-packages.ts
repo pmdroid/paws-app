@@ -1,7 +1,13 @@
 import { z } from "zod";
 import type { Db } from "../db";
 import { workspaceMemberSteps, workspaceMemberUsable } from "../db";
-import { PluginInstallDenied, PluginPackageError, type PluginPackages } from "../plugin-packages";
+import {
+  PluginInstallDenied,
+  PluginPackageError,
+  pluginState,
+  type InstalledPlugins,
+  type PluginPackages,
+} from "../plugin-packages";
 import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
 import { json, localRequest, readJson, sameToken } from "./handler";
 
@@ -15,6 +21,7 @@ export async function handlePluginPackages(
   options: {
     store: Db;
     packages: PluginPackages;
+    installed: InstalledPlugins;
     principal: WorkspacePrincipal;
     csrfToken: string;
     trustedOrigin?: string;
@@ -39,6 +46,7 @@ export async function handlePluginPackages(
         label: manifest.label,
         needs: manifest.needs,
         installedAt,
+        ...pluginState(options.installed, manifest.package, manifest.version),
       })),
     });
   }

@@ -1,1 +1,1 @@
-export default ["agent-catalog", "db", "plugins"];
+export default ["agent-catalog", "db", "journal", "plugins"];

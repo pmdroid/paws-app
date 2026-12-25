@@ -1,4 +1,4 @@
-import { and, asc, eq, isNull, ne, sql } from "drizzle-orm";
+import { and, asc, eq, isNull, lt, ne, sql } from "drizzle-orm";
 import type { Q } from "./db";
 import type { pluginPackage } from "./schema-pg";
 
@@ -71,6 +71,12 @@ export function* insertPluginPackageSteps(q: Q, row: StoredPluginPackage) {
 export function* deletePluginPackageSteps(q: Q, name: string) {
   const p = q.t.pluginPackage;
   yield* q.exec(q.orm.delete(p).where(eq(p.package, name)));
+}
+
+/* Invariant: Runs after a version has started once, and leaves anything installed since then. */
+export function* deleteOlderPluginPackagesSteps(q: Q, name: string, installedAt: number) {
+  const p = q.t.pluginPackage;
+  yield* q.exec(q.orm.delete(p).where(and(eq(p.package, name), lt(p.installedAt, installedAt))));
 }
 
 /* Security: The only workspace's admin runs the installation. With more than one, no workspace admin speaks for the others. */

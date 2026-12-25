@@ -1,0 +1,204 @@
+import { afterEach, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
+import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { insertPluginPackageSteps, pluginPackagesSteps, type Db } from "../src/db";
+import { startPaws } from "../src/index";
+import {
+  installedPluginChecks,
+  pluginState,
+  runPluginCli,
+  startInstalledPlugins,
+} from "../src/plugin-packages";
+import { migratedHome, withHomeStore } from "./helpers";
+import { tempStore } from "./pglite";
+
+const NOW = Date.UTC(2026, 11, 25);
+const cleanups: (() => unknown)[] = [];
+afterEach(async () => {
+  for (const close of cleanups.splice(0).reverse()) await close();
+});
+function folder(path: string) {
+  const made = mkdtempSync(path);
+  cleanups.push(() => rmSync(made, { recursive: true, force: true }));
+  return made;
+}
+
+const NAME = "@acme/paws-tracker";
+const tracker = (version: string, before = "", id = "acme-tracker") => `
+  ${before}
+  export default () => ({
+    label: "Acme",
+    start() {}, callback() {}, disconnect() {}, provider() {},
+    definition: {
+      kind: "issue-provider", name: "${id}", apiVersion: 1,
+      implementationVersion: "${version}", needs: [],
+      configSchema: { type: "object", additionalProperties: false },
+    },
+  });`;
+
+async function store(
+  db: Db,
+  code: string,
+  change: {
+    package?: string;
+    version?: string;
+    id?: string;
+    kind?: string;
+    apiVersion?: number;
+  } = {},
+  installedAt = NOW,
+  stored = code,
+) {
+  const manifest = {
+    format: 1,
+    package: NAME,
+    version: "1.0.0",
+    id: "acme-tracker",
+    kind: "issue-provider",
+    label: "Acme",
+    apiVersion: 1,
+    needs: [],
+    entry: "plugin.js",
+    sha256: createHash("sha256").update(code).digest("hex"),
+    ...change,
+  };
+  await db.run((q) =>
+    insertPluginPackageSteps(q, {
+      package: manifest.package,
+      version: manifest.version,
+      kind: manifest.kind,
+      pluginId: manifest.id,
+      manifest,
+      integrity: "sha512-test",
+      sha256: manifest.sha256,
+      code: new TextEncoder().encode(stored),
+      installedBy: "owner",
+      installedAt,
+    }),
+  );
+}
+
+async function fixture() {
+  const { db, close } = await tempStore();
+  cleanups.push(() => close());
+  const scratch = folder(join(tmpdir(), "paws-plugin-start-"));
+  const start = (options: { off?: boolean; timeoutMs?: number } = {}) =>
+    startInstalledPlugins({ store: db, folder: scratch, off: false, integrations: {}, ...options });
+  const versions = async () =>
+    (await db.run(pluginPackagesSteps)).map(({ package: name, version }) => `${name}@${version}`);
+  return { db, scratch, start, versions };
+}
+
+test("the newest version runs, and the older one goes once it has started", async () => {
+  const { db, scratch, start, versions } = await fixture();
+  await store(db, tracker("1.0.0"));
+  await store(db, tracker("1.1.0"), { version: "1.1.0" }, NOW + 1);
+  const installed = await start();
+  expect(installed.issueSources.map(({ definition }) => definition.implementationVersion)).toEqual([
+    "1.1.0",
+  ]);
+  expect(await versions()).toEqual([`${NAME}@1.1.0`]);
+  expect(pluginState(installed, NAME, "1.1.0").state).toBe("running");
+  expect(pluginState(installed, NAME, "2.0.0").state).toBe("waiting_for_restart");
+  expect(readdirSync(scratch)).toEqual([]);
+});
+
+test("when a new version fails, the version before it runs and stays stored", async () => {
+  const { db, start, versions } = await fixture();
+  await store(db, tracker("1.0.0"));
+  await store(
+    db,
+    tracker("1.1.0", 'throw new Error("secret detail");'),
+    { version: "1.1.0" },
+    NOW + 1,
+  );
+  const installed = await start();
+  expect(installed.issueSources[0]!.definition.implementationVersion).toBe("1.0.0");
+  expect(await versions()).toHaveLength(2);
+  expect(pluginState(installed, NAME, "1.1.0")).toEqual({
+    state: "failed",
+    problem: "The plugin failed to start.",
+  });
+  expect(installedPluginChecks(installed)).toEqual([
+    { name: `Plugin ${NAME}`, ok: false, detail: "Version 1.1.0: The plugin failed to start." },
+    { name: `Plugin ${NAME}`, ok: true, detail: "Version 1.0.0 is running." },
+  ]);
+});
+
+test("each broken plugin is left out with its reason, and the others start", async () => {
+  const { db, start } = await fixture();
+  const add = (name: string, code: string, change = {}, stored = code) =>
+    store(db, code, { package: name, id: name, ...change }, NOW, stored);
+  await add("good", tracker("1.0.0", "", "good"));
+  await add("changed", tracker("1.0.0", "", "changed"), {}, "globalThis.ranChanged = true;");
+  await add("newer-api", tracker("1.0.0", "", "newer-api"), { apiVersion: 2 });
+  await add("other-id", tracker("1.0.0", "", "something-else"));
+  await add("slow", "await new Promise(() => {}); export default () => null;");
+  await add(
+    "agent",
+    `export default () => ({
+      label: "Agent", signIns: [], defaultSignIn: "x", settings: {},
+      definition: { kind: "agent-provider", name: "agent", apiVersion: 1,
+        implementationVersion: "1.0.0", needs: [], configSchema: { type: "object" } },
+    });`,
+    { kind: "agent-provider" },
+  );
+  const installed = await start({ timeoutMs: 1_000 });
+  expect(installed.issueSources.map(({ definition }) => definition.name)).toEqual(["good"]);
+  expect(installed.agentProviders).toEqual([]);
+  const problem = (name: string) => pluginState(installed, name, "1.0.0").problem;
+  expect(problem("changed")).toContain("doesn't match the checksum");
+  expect(problem("newer-api")).toContain("needs plugin API version 2");
+  expect(problem("other-id")).toContain("differ in: ID");
+  expect(problem("slow")).toContain("took too long");
+  expect(problem("agent")).toBe("The plugin failed to start.");
+  expect(globalThis).not.toHaveProperty("ranChanged");
+});
+
+test("with plugins off, nothing is loaded", async () => {
+  const { db, start } = await fixture();
+  await store(db, tracker("1.0.0", "globalThis.ranWhileOff = true;"));
+  const installed = await start({ off: true });
+  expect(installed.issueSources).toEqual([]);
+  expect(pluginState(installed, NAME, "1.0.0").state).toBe("off");
+  expect(globalThis).not.toHaveProperty("ranWhileOff");
+});
+
+test("Paws starts with an installed sample tracker, and without it when plugins are off", async () => {
+  const fixtures = resolve(import.meta.dir, "fixtures");
+  const sample = folder(join(fixtures, "tmp-plugin-"));
+  cpSync(join(fixtures, "plugin-package"), sample, { recursive: true });
+  expect(
+    await runPluginCli(
+      ["build", sample],
+      () => {},
+      () => {},
+    ),
+  ).toBe(0);
+  const code = readFileSync(join(sample, "dist/plugin.js"), "utf8");
+  const home = await migratedHome();
+  cleanups.push(() => rmSync(home, { recursive: true, force: true }));
+  await withHomeStore(home, (db) =>
+    store(db, code, {
+      package: "@acme/paws-sample-tracker",
+      version: "1.2.0",
+      id: "sample-tracker",
+    }),
+  );
+  const env = { PAWS_HOME: home, PAWS_PORT: "0", PAWS_HOST: "127.0.0.1" };
+  const check = async (extra: Record<string, string>) => {
+    const paws = await startPaws({ ...env, ...extra });
+    try {
+      const response = await fetch(new URL("/api/settings/doctor", paws.server.url));
+      const { checks } = (await response.json()) as { checks: { name: string; detail: string }[] };
+      return checks.find(({ name }) => name === "Plugin @acme/paws-sample-tracker")?.detail;
+    } finally {
+      await paws.stop();
+    }
+  };
+  expect(await check({})).toBe("Version 1.2.0 is running.");
+  expect(await check({ PAWS_PLUGINS: "off" })).toBeUndefined();
+  await expect(startPaws({ ...env, PAWS_PLUGINS: "no" })).rejects.toThrow("PAWS_PLUGINS");
+});

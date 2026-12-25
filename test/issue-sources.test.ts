@@ -594,6 +594,10 @@ describe("a connected source", () => {
     expect((await second.host.list("workspace")).map((entry) => entry.source)).toEqual([
       "other-source",
     ]);
+    expect(await second.host.health("workspace")).toMatchObject([
+      { source: NAME, ok: false, detail: expect.stringContaining("isn't running") },
+    ]);
+    expect(await second.host.health("another-workspace")).toEqual([]);
   });
 
   test("disconnecting tells the source, empties what the install stored and keeps the settings", async () => {

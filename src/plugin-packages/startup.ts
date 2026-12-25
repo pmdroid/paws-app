@@ -1,0 +1,138 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { join } from "node:path";
+import {
+  deleteOlderPluginPackagesSteps,
+  pluginPackagesSteps,
+  pluginPackageSteps,
+  type Db,
+} from "../db";
+import { journal, journalCaught } from "../journal";
+import {
+  createAgentProviderRegistry,
+  type AgentProvider,
+  type IssueSource,
+  type VmProviderPlugin,
+} from "../plugins";
+import { loadPluginPackage, type LoadedPlugin } from "./load";
+import { PluginPackageError, verifyPluginPackage } from "./manifest";
+
+const LOAD_TIMEOUT_MS = 10_000;
+
+export type PluginStart = Readonly<{ version: string; problem: string | null }>;
+export type InstalledPlugins = Readonly<{
+  off: boolean;
+  issueSources: readonly IssueSource[];
+  agentProviders: readonly AgentProvider[];
+  vmProviders: readonly VmProviderPlugin[];
+  starts: ReadonlyMap<string, readonly PluginStart[]>;
+}>;
+
+async function within<T>(work: Promise<T>, ms: number): Promise<T> {
+  let timer: Timer | undefined;
+  const late = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(
+      () => reject(new PluginPackageError("The plugin took too long to start.")),
+      ms,
+    );
+  });
+  return Promise.race([work, late]).finally(() => clearTimeout(timer));
+}
+
+/* Invariant: Loads the newest stored version of each package. A plugin that fails never stops Paws: the version before it runs instead, if it is still stored. */
+export async function startInstalledPlugins(options: {
+  store: Db;
+  folder: string;
+  off: boolean;
+  integrations: Readonly<Record<string, unknown>>;
+  timeoutMs?: number;
+}): Promise<InstalledPlugins> {
+  const { store, folder, off, integrations, timeoutMs = LOAD_TIMEOUT_MS } = options;
+  const issueSources: IssueSource[] = [];
+  const agentProviders: AgentProvider[] = [];
+  const vmProviders: VmProviderPlugin[] = [];
+  const starts = new Map<string, PluginStart[]>();
+  const result = { off, issueSources, agentProviders, vmProviders, starts };
+  if (off) {
+    journal("installed plugins are off: PAWS_PLUGINS=off");
+    return result;
+  }
+
+  async function start(name: string, version: string): Promise<LoadedPlugin> {
+    const row = await store.run((q) => pluginPackageSteps(q, name, version));
+    if (!row) throw new PluginPackageError("The plugin was removed.");
+    // Security: The stored manifest and code are checked again, also against this Paws version's rules.
+    const checked = verifyPluginPackage(
+      new TextEncoder().encode(JSON.stringify(row.manifest)),
+      row.code,
+    );
+    const scratch = await mkdtemp(join(folder, "plugins-"));
+    try {
+      const plugin = await within(loadPluginPackage(checked, scratch), timeoutMs);
+      if (plugin.definition.kind === "agent-provider") {
+        const provider = plugin as AgentProvider;
+        createAgentProviderRegistry({
+          integrations,
+          builtins: [],
+          pluginSystem: true,
+          experimental: () => [provider],
+          allowed: new Set([provider.definition.name]),
+        });
+      }
+      return plugin;
+    } finally {
+      await rm(scratch, { recursive: true, force: true });
+    }
+  }
+
+  const rows = (await store.run(pluginPackagesSteps)).toSorted(
+    (a, b) => b.installedAt - a.installedAt,
+  );
+  for (const { package: name, version, installedAt } of rows) {
+    const tried = starts.get(name) ?? [];
+    if (tried.some(({ problem }) => problem === null)) continue;
+    starts.set(name, tried);
+    try {
+      const plugin = await start(name, version);
+      const { kind } = plugin.definition;
+      if (kind === "issue-provider") issueSources.push(plugin as IssueSource);
+      else if (kind === "agent-provider") agentProviders.push(plugin as AgentProvider);
+      else if (kind === "vm-provider") vmProviders.push(plugin as VmProviderPlugin);
+      else throw new PluginPackageError("Paws can't run plugins of this kind yet.");
+      tried.push({ version, problem: null });
+      journal(`plugin started: ${name}@${version}`);
+      await store.run((q) => deleteOlderPluginPackagesSteps(q, name, installedAt));
+    } catch (error) {
+      journalCaught(error, "pluginPackages.start", null);
+      tried.push({
+        version,
+        problem:
+          error instanceof PluginPackageError ? error.message : "The plugin failed to start.",
+      });
+    }
+  }
+  return result;
+}
+
+export type PluginState = "running" | "waiting_for_restart" | "failed" | "off";
+
+export function pluginState(
+  installed: InstalledPlugins,
+  name: string,
+  version: string,
+): { state: PluginState; problem: string | null } {
+  if (installed.off) return { state: "off", problem: null };
+  const start = installed.starts.get(name)?.find((entry) => entry.version === version);
+  if (!start) return { state: "waiting_for_restart", problem: null };
+  return { state: start.problem === null ? "running" : "failed", problem: start.problem };
+}
+
+export function installedPluginChecks(installed: InstalledPlugins) {
+  return [...installed.starts].flatMap(([name, tried]) =>
+    tried.map(({ version, problem }) => ({
+      name: `Plugin ${name}`,
+      ok: problem === null,
+      detail:
+        problem === null ? `Version ${version} is running.` : `Version ${version}: ${problem}`,
+    })),
+  );
+}

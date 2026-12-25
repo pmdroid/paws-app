@@ -27,6 +27,7 @@ import {
 } from "../db";
 import { ISSUE_WEBHOOK_PREFIX, type IssueIntake } from "../issue-intake";
 import { journal, journalCaught } from "../journal";
+import { SHIPPED_PLUGIN_IDS } from "../plugins";
 import type {
   IssueProvider,
   IssueProviderActor,
@@ -663,6 +664,22 @@ export function createIssueSources(options: IssueSourcesOptions) {
 
     async health(workspaceId?: string | null): Promise<IssueSourceHealthRow[]> {
       const rows: IssueSourceHealthRow[] = [];
+      const shipped = SHIPPED_PLUGIN_IDS["issue-provider"];
+      const installs = await db.run((q) => issueSourceInstallsSteps(q, workspaceId ?? null));
+      for (const install of installs) {
+        const { source } = install;
+        if (install.state !== "connected" || sources.has(source) || shipped.includes(source))
+          continue;
+        rows.push({
+          workspaceId: install.workspaceId,
+          source,
+          id: `${install.instance}.plugin`,
+          label: `${source} plugin`,
+          ok: false,
+          detail: `The plugin "${source}" is connected, but it isn't running. Its issues wait.`,
+          fix: "An admin has to install the plugin again or fix why it didn't start, then restart Paws.",
+        });
+      }
       for (const { install, source, provider } of active.values()) {
         if (workspaceId != null && install.workspaceId !== workspaceId) continue;
         const base = { workspaceId: install.workspaceId, source: source.definition.name };

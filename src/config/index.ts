@@ -55,6 +55,7 @@ export {
   loadRuntime,
   maxAwakeMsFrom,
   roleOf,
+  installedPluginsOff,
   signInModeOf,
   startupSettings,
 } from "./runtime";

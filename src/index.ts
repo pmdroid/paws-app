@@ -111,6 +111,7 @@ import {
   LINEAR_WORKSPACE_REQUIRED,
   databaseUrlOf,
   roleOf,
+  installedPluginsOff,
   importLegacyGitHubApp,
   loadRuntime,
   startupSettings,
@@ -267,7 +268,12 @@ import {
 } from "./metrics";
 import { doctorChecks, realProbe } from "./doctor";
 import type { IssueProviderInstance, IssueSource, PluginInstallation } from "./plugins";
-import { createPluginPackages, runPluginCli } from "./plugin-packages";
+import {
+  createPluginPackages,
+  installedPluginChecks,
+  runPluginCli,
+  startInstalledPlugins,
+} from "./plugin-packages";
 import {
   createGitHubIssueRoutes,
   githubIssueCredentials,
@@ -740,6 +746,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const { databaseUrl } = startup.settings;
   const components = roleComponents(startup.settings.role);
   const storageMode = storageModeOf(envSource);
+  const pluginsOff = installedPluginsOff(envSource);
   if (storageMode === "shared") requireSharedSettings(envSource, databaseUrl);
   else {
     const note = localStorageNote(roleOf(envSource));
@@ -782,9 +789,30 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   let repositoryAccess = options?.runnerRepositoryAccess;
   const placeOnRunner = runnerDispatch !== null;
   const recordDbCall = observeDbCalls({ log: journal });
+  const installedPlugins = await startInstalledPlugins({
+    store: database.store,
+    folder: paths.tmpDir,
+    off: pluginsOff,
+    integrations: AGENT_PACKAGES,
+  }).catch(async (error: unknown) => {
+    await database.close().catch(() => undefined);
+    throw error;
+  });
+  const agentProviders = installedPlugins.agentProviders.length
+    ? {
+        experimental: () => [
+          ...(options?.agentProviders?.experimental?.() ?? []),
+          ...installedPlugins.agentProviders,
+        ],
+        allowed: new Set([
+          ...(options?.agentProviders?.allowed ?? []),
+          ...installedPlugins.agentProviders.map(({ definition }) => definition.name),
+        ]),
+      }
+    : options?.agentProviders;
   let agentLabels: ReadonlyMap<string, string> | undefined;
   let agentPlugins: ReturnType<typeof import("./plugins").createAgentProviderRegistry> | undefined;
-  const agentStore = options?.agentProviders
+  const agentStore = agentProviders
     ? postgresDb(database.store.orm, () =>
         experimentalSettings(paths.home).pluginSystem ? agentLabels : undefined,
       )
@@ -903,14 +931,15 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     ]);
     const installations = [
       ...(options?.pluginInstallations ?? []),
+      ...installedPlugins.vmProviders.map(({ definition }) => ({ definition })),
       ...(githubSignIn ? [{ definition: pluginModule.githubIssuesDefinition }] : []),
     ];
     const experimental = experimentalSettings(paths.home).pluginSystem
       ? pluginModule.createPluginRegistry(installations)
       : null;
-    if (experimental && options?.agentProviders) {
+    if (experimental && agentProviders) {
       agentPlugins = pluginModule.createAgentProviderRegistry({
-        ...options.agentProviders,
+        ...agentProviders,
         integrations: AGENT_PACKAGES,
         builtins: [],
         pluginSystem: true,
@@ -2360,6 +2389,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     deployed,
     issueProviders: options?.issueProviders,
     issueSources: options?.issueSources,
+    installedIssueSources: installedPlugins.issueSources,
     githubSignIn,
     linearPlugin: options?.linearPlugin,
     linearWebhooks: githubSignIn || linearWebhookDeps !== undefined,
@@ -2446,8 +2476,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                       )
                       .join(", ") || "None installed",
                 },
+                ...installedPluginChecks(installedPlugins),
               ]
-            : [];
+            : installedPluginChecks(installedPlugins);
         const failedKeys = await store.run((q) =>
           failedWorkspaceKeysSteps(q, scope?.workspaceId ?? undefined),
         );
@@ -2706,7 +2737,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         updates: skillUpdates,
       },
       agentSettings: {
-        pluginPackages: createPluginPackages({ store, registry: createNpmRegistry() }),
+        pluginPackages: {
+          packages: createPluginPackages({ store, registry: createNpmRegistry() }),
+          installed: installedPlugins,
+        },
         plugins:
           vmPlugins.experimental || githubIssues
             ? {

@@ -75,6 +75,7 @@ export type SourceWiringOptions = {
   linearMembersChanged?: (event: AcceptedLinearEvent) => Promise<unknown>;
   issueProviders?: readonly IssueProviderInstance[];
   issueSources?: readonly IssueSource[];
+  installedIssueSources?: readonly IssueSource[];
   githubSignIn?: boolean;
   linearPlugin?: boolean;
   linearWebhooks: boolean;
@@ -185,6 +186,7 @@ export async function createSourceWiring(options: SourceWiringOptions) {
   }
   const allIssueSources = [
     ...issueSourcePlugins,
+    ...(options.installedIssueSources ?? []),
     ...(linearSource ? [gateLinearSource(linearSource, onLinearPluginPath)] : []),
   ];
   const blockerHolds = createBlockerHolds({

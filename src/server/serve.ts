@@ -180,7 +180,7 @@ import {
   type VmPluginCatalogue,
   type OverlapHoldView,
 } from "../settings";
-import type { PluginPackages } from "../plugin-packages";
+import type { InstalledPlugins, PluginPackages } from "../plugin-packages";
 import type { SkillResolver, SkillUpdates } from "../skills";
 import {
   auditWorkspaceAccess,
@@ -375,7 +375,7 @@ export type ServerOptions = {
     upToDateRules?: (signal: AbortSignal) => Promise<string[]>;
     riskGate?: { on: boolean; reason?: string };
     plugins?: PluginAdministration;
-    pluginPackages?: PluginPackages;
+    pluginPackages?: { packages: PluginPackages; installed: InstalledPlugins };
     readRepositoryConfig?: MergeSettingsOptions["readRepositoryConfig"];
   };
   skillSettings?: {
@@ -1524,7 +1524,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
   )
     return handlePluginPackages(request, {
       store: secrets.store,
-      packages: secrets.agentSettings.pluginPackages,
+      ...secrets.agentSettings.pluginPackages,
       principal,
       csrfToken,
       trustedOrigin: workspace?.origin,
