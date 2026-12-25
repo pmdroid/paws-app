@@ -1,0 +1,66 @@
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { PLUGIN_API_VERSION } from "../src/plugins";
+
+const root = resolve(import.meta.dir, "..");
+const output = resolve(process.argv[2] ?? join(root, "out/paws-plugin"));
+const entry = join(root, "src/plugins/sdk.ts");
+
+const TYPES = [
+  "sdk",
+  "api",
+  "agent-api",
+  "vm-api",
+  "key-check",
+  "usage-response",
+  "issue-provider-contract",
+  "session-mirror-contract",
+  "vm-provider-contract",
+];
+mkdirSync(output, { recursive: true });
+const scratch = mkdtempSync(join(tmpdir(), "paws-plugin-sdk-"));
+try {
+  const sources = join(scratch, "src");
+  mkdirSync(sources);
+  for (const name of TYPES)
+    cpSync(join(root, `src/plugins/${name}.ts`), join(sources, `${name}.ts`));
+  // Why: Stage plugins use types from all over Paws and can't be written outside it yet.
+  const api = join(sources, "api.ts");
+  const text = readFileSync(api, "utf8");
+  const stages = 'export type * from "./stage-api";\n';
+  if (!text.includes(stages)) throw new Error("api.ts no longer exports the stage types.");
+  writeFileSync(api, text.replace(stages, ""));
+  const emitted = Bun.spawnSync(
+    [
+      join(root, "node_modules/.bin/tsc"),
+      ...["--ignoreConfig", "--declaration", "--emitDeclarationOnly", "--strict"],
+      ...["--target", "ESNext", "--module", "Preserve", "--types", "bun", "--skipLibCheck"],
+      ...["--typeRoots", join(root, "node_modules/@types"), "--moduleResolution", "bundler"],
+      ...["--outDir", output, join(sources, "sdk.ts")],
+    ],
+    { cwd: root, stdout: "inherit", stderr: "inherit" },
+  );
+  if (emitted.exitCode !== 0) throw new Error("The plugin types could not be written.");
+} finally {
+  rmSync(scratch, { recursive: true, force: true });
+}
+
+const built = await Bun.build({ entrypoints: [entry], target: "node", format: "esm" });
+writeFileSync(join(output, "index.js"), await built.outputs[0]!.text());
+writeFileSync(
+  join(output, "package.json"),
+  `${JSON.stringify(
+    {
+      name: "@pmdroid/paws-plugin",
+      version: `${PLUGIN_API_VERSION}.0.0`,
+      description: "Types and contract tests for Paws plugins",
+      type: "module",
+      exports: { ".": { types: "./sdk.d.ts", default: "./index.js" } },
+      files: ["index.js", "*.d.ts"],
+    },
+    null,
+    2,
+  )}\n`,
+);
+console.log(`Wrote @pmdroid/paws-plugin to ${output}`);

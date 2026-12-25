@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { fakeVmProvider } from "./fake-vm-provider";
-import { checkCapabilities, vmContract } from "./vm-provider-contract";
+import { runVmProviderContract } from "../src/plugins";
+import { vmContract } from "./vm-provider-contract";
 
 vmContract("fake", (failure) => {
   const fixture = fakeVmProvider();
@@ -8,11 +9,15 @@ vmContract("fake", (failure) => {
   return fixture;
 });
 
-test("fake rejects an unsupported declared capability", () => {
-  const { plugin } = fakeVmProvider();
+test("fake rejects an unsupported declared capability", async () => {
+  const { plugin, name } = fakeVmProvider();
   const { wake, ...adapter } = plugin.adapter;
   expect(wake).toBeFunction();
-  expect(() => checkCapabilities({ ...plugin, adapter })).toThrow("fake lacks wake()");
+  const [first] = await runVmProviderContract(() => ({ plugin: { ...plugin, adapter }, name }));
+  expect(first).toMatchObject({
+    ok: false,
+    detail: "fake lacks wake() for its declared capabilities",
+  });
 });
 
 test.each(["working", "limited", "rejected", "unreachable"] as const)(
