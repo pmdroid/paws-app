@@ -5424,8 +5424,7 @@ export class Orchestrator {
     let toolCalled = false;
     const pawsOnly = pawsOnlySession(item);
     try {
-      if (!pawsOnly)
-        await this.taskAccess()?.assert(item, controller.signal, { allowTerminalIssue: true });
+      await this.taskAccess(item)?.assert(item, controller.signal, { allowTerminalIssue: true });
       const { promptRunner, replies: pendingReplies } = await this.prepareConversation(item);
       let repositoryContext = "";
       if (await this.store.run((q) => taskRequiresRepositorySteps(q, item.id))) {
@@ -5677,10 +5676,10 @@ export class Orchestrator {
     let workBefore: string[] | undefined;
 
     try {
-      await this.taskAccess()?.assert(item, controller.signal);
+      await this.taskAccess(item)?.assert(item, controller.signal);
       const auth = this.authorization(item);
       if (auth && !(await auth.ensure(item, "initial", controller.signal))) return;
-      await this.taskAccess()?.prepare(item, controller.signal);
+      await this.taskAccess(item)?.prepare(item, controller.signal);
       const working = await this.post(
         item,
         "action",
@@ -5713,7 +5712,7 @@ export class Orchestrator {
         await this.post(item, "thought", live.progress, `${item.id}:fix:${item.version}`);
       }
       if (working !== undefined) await startPost(this.sessionActivityState(), working);
-      if (!this.taskAccess())
+      if (!this.taskAccess(item))
         await this.store.transaction((q) => this.postStatusSteps(q, item, "started"));
       const { promptRunner, replies: pendingReplies } = await this.prepareConversation(item);
       await this.hydrateLinearContext(item.sessionKey, controller.signal);
@@ -6045,7 +6044,7 @@ export class Orchestrator {
               sha: head,
               baseSha: base,
             });
-            await this.taskAccess()?.assert(current, controller.signal);
+            await this.taskAccess(current)?.assert(current, controller.signal);
             const access = this.authorization(current);
             if (access && !(await access.ensure(current, "publication", controller.signal)))
               throw new Error(
@@ -9663,7 +9662,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         );
         const fresh = (purpose === "pr" || purpose === "merge") && !freshReads.has(purpose);
         const firstPullRequest = purpose === "pr" && !this.pullRequestReads.has(item.id);
-        await this.taskAccess()?.assert(current, live.controller.signal, {
+        await this.taskAccess(current)?.assert(current, live.controller.signal, {
           fresh: merging === true || firstPullRequest,
         });
         if (firstPullRequest) this.pullRequestReads.add(item.id);
@@ -13550,7 +13549,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     return null;
   }
 
-  private taskAccess(): LinearTaskAccess | undefined {
+  private taskAccess(item?: WorkItemRecord): LinearTaskAccess | undefined {
+    if (item !== undefined && pawsOnlySession(item)) return undefined;
     return this.options.linearTaskModes ? this.options.linearAccess : undefined;
   }
 
@@ -13583,7 +13583,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
               generation)
         )
           throw new Error("The repository read belongs to an obsolete task.");
-        await this.taskAccess()?.assert(current, signal, {
+        await this.taskAccess(current)?.assert(current, signal, {
           allowTerminalIssue: access === "read",
         });
         const auth = this.authorization(current);
@@ -13597,7 +13597,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
 
   private *sessionAccessAllowedSteps(q: Q, item: WorkItemRecord): Steps<boolean> {
     return (
-      !this.taskAccess() ||
+      !this.taskAccess(item) ||
       (item.sessionKey !== null &&
         (yield* getLinearSessionAccessSteps(q, item.sessionKey)) === "allowed")
     );
