@@ -319,24 +319,41 @@ const secrets = {
 };
 
 let store: { db: Db; close(): Promise<void> };
-let intakes: IssueIntake[];
+let intakes: IssueIntake[] = [];
+let setup: { store?: typeof store } | undefined;
 let createSource: (options: JiraIssueSourceOptions) => IssueSource = createJiraIssueSource;
 
 beforeEach(async () => {
-  store = await tempStore();
+  const current: { store?: typeof store } = {};
+  setup = current;
   intakes = [];
-  await seed(store.db, (q) =>
-    q.orm
-      .insert(q.t.workspace)
-      .values({ id: "workspace", linearOrganizationId: "org", name: "Acme", createdAt: 1 }),
-  );
-  await store.db.transaction(member("admin", "admin@acme.test"));
-  await store.db.transaction(member("sam", "sam@acme.test"));
+  const opened = await tempStore();
+  // Why: Setup can finish after its timeout. Never seed or close the next test's store.
+  try {
+    if (setup !== current) return;
+    await seed(opened.db, (q) =>
+      q.orm
+        .insert(q.t.workspace)
+        .values({ id: "workspace", linearOrganizationId: "org", name: "Acme", createdAt: 1 }),
+    );
+    await opened.db.transaction(member("admin", "admin@acme.test"));
+    await opened.db.transaction(member("sam", "sam@acme.test"));
+    if (setup !== current) return;
+    current.store = opened;
+    store = opened;
+  } finally {
+    if (!current.store) await opened.close();
+  }
 });
 
 afterEach(async () => {
-  for (const intake of intakes) await intake.stop();
-  await store.close();
+  const current = setup;
+  setup = undefined;
+  try {
+    await Promise.all(intakes.map((intake) => intake.stop()));
+  } finally {
+    await current?.store?.close();
+  }
 });
 
 function member(userId: string, email: string) {
