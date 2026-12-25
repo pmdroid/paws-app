@@ -44,6 +44,7 @@ import {
   listJobs,
   applyWorkItemEvent,
   storedRunnerAnswerSteps,
+  syncSteps,
   type Db,
   type Q,
 } from "../../src/db";
@@ -494,6 +495,25 @@ export async function probeRunnerBackend(
   });
   const failoverAbort = new AbortController();
   let pendingFailover: Promise<unknown> | undefined;
+  const turns = new AbortController();
+  let activeTurn: Promise<unknown> | undefined;
+  function startTurn(record: Awaited<ReturnType<typeof item>>, options: RunAgentOptions) {
+    let dispatched = Promise.withResolvers<void>();
+    const run = backend.forItem(record.id, () => syncSteps(() => dispatched.resolve()));
+    const completion = run({ ...options, signal: turns.signal });
+    activeTurn = completion;
+    async function command() {
+      // Why: The command is not visible while assignment is running. Start polling only once
+      // the transaction has written it, and surface any placement failure immediately.
+      await Promise.race([
+        dispatched.promise,
+        completion.then(() => assert.fail("Turn ended before dispatch")),
+      ]);
+      dispatched = Promise.withResolvers<void>();
+      return next();
+    }
+    return { result: completion, command };
+  }
   try {
     const denied = await item();
     await assert.rejects(
@@ -860,7 +880,8 @@ items:
     const events: AcpEvent[] = [];
     const updates: string[] = [];
     const replies: { text: string; sequence?: number }[] = [];
-    const running = backend.forItem(first.id)(
+    const initial = startTurn(
+      first,
       input(first, {
         closeoutCheckResults: "notify",
         onEvent: (e) => {
@@ -905,7 +926,7 @@ items:
         },
       }),
     );
-    const assigned = await next();
+    const assigned = await initial.command();
     assert.equal(assigned.type, "run");
     if (assigned.type !== "run") throw new Error("Unexpected command");
     assert.equal(assigned.closeoutCheckResults, "notify");
@@ -1041,7 +1062,7 @@ items:
       token: grant.token,
       result: { ...result(assigned), candidateSha: head, sessionId: "first-session" },
     });
-    const completed = await running;
+    const completed = await initial.result;
     assert.equal(completed.stopReason, "end_turn");
     assert.equal(published, true);
     const refusal = await db.run((q) => storedRunnerAnswerSteps(q, assigned, 3));
@@ -1075,9 +1096,8 @@ items:
     const fetchedBefore = fetched;
     const stopped = await item();
     await reportRunnerVersion(runnerId, CURRENT_RUNNER_RELEASE, Date.now());
-    const stoppedAgent = backend.forItem(stopped.id);
-    const early = stoppedAgent(input(stopped));
-    const earlyCommand = await next();
+    const early = startTurn(stopped, input(stopped));
+    const earlyCommand = await early.command();
     if (earlyCommand.type !== "run") throw new Error("Expected an implementation run");
     assert(!Object.hasOwn(earlyCommand, "closeoutCheckResults"));
     const earlyToken = await work.issueGrant({
@@ -1107,7 +1127,7 @@ items:
         interrupted: true,
       },
     });
-    let resumed = await next();
+    let resumed = await early.command();
     if (resumed.type === "cancel") resumed = await next();
     if (resumed.type !== "run") throw new Error("Expected one restarted implementation");
     assert.equal((await getWorkItem(db, stopped.id))?.state, "running");
@@ -1134,7 +1154,7 @@ items:
       token: resumedToken.token,
       result: { ...result(resumed), stopReason: "cancelled", cancelled: true, interrupted: true },
     });
-    assert.equal((await early).stopReason, "cancelled");
+    assert.equal((await early.result).stopReason, "cancelled");
     assert.equal((await getWorkItem(db, stopped.id))?.checkpoint?.wipCommit, head);
     assert.equal(await git(["-C", source, "rev-parse", "HEAD"]), head);
     assert.equal(fetched, fetchedBefore);
@@ -1157,16 +1177,16 @@ items:
         result: { ...result(command), stopReason: "cancelled", cancelled: true, interrupted: true },
       });
     };
+    const laterTurn = startTurn(stopped, input(stopped));
     const runCommand = async () => {
-      let command = await next();
+      let command = await laterTurn.command();
       if (command.type === "cancel") command = await next();
       if (command.type !== "run") throw new Error("Expected a run command");
       return command;
     };
-    const laterTurn = stoppedAgent(input(stopped));
     await interrupt(await runCommand());
     await interrupt(await runCommand());
-    assert.equal((await laterTurn).stopReason, "cancelled");
+    assert.equal((await laterTurn.result).stopReason, "cancelled");
     observe("an unsolicited interruption saves WIP and restarts only once", true, {
       wipCommit: head,
     });
@@ -1176,8 +1196,8 @@ items:
      */
     for (const publication of ["refused", "failed", "missing"] as const) {
       const record = await item();
-      const publicationRun = backend.forItem(record.id)(input(record));
-      const command = await next();
+      const publicationRun = startTurn(record, input(record));
+      const command = await publicationRun.command();
       if (command.type !== "run") throw new Error("Expected implementation");
       const previousWip = (await getWorkItem(db, record.id))?.checkpoint?.wipCommit;
       const publicationGrant = await work.issueGrant({
@@ -1211,7 +1231,7 @@ items:
         token: publicationGrant.token,
         result: { ...result(command), stopReason: "cancelled", cancelled: true, interrupted: true },
       });
-      assert.equal((await publicationRun).stopReason, "cancelled");
+      assert.equal((await publicationRun.result).stopReason, "cancelled");
       assert.equal((await getWorkItem(db, record.id))?.checkpoint?.wipCommit, previousWip);
     }
     await clearHostStatus(runnerId);
@@ -1219,8 +1239,8 @@ items:
     if (interruptionOnly) {
       await git(["-C", source, "reset", "--hard", base]);
       const stalled = await item();
-      const outcome = assert.rejects(backend.forItem(stalled.id)(input(stalled)), /worker stalled/);
-      const command = await next();
+      const stall = startTurn(stalled, input(stalled));
+      const command = await stall.command();
       const assignment = { runnerId, runId: stalled.run.id, generation: 1 };
       const stalledGrant = await work.issueGrant({ ...assignment, commandId: command.id });
       await results.submit({
@@ -1233,7 +1253,7 @@ items:
           failureReason: "worker_stalled",
         },
       });
-      await outcome;
+      await assert.rejects(stall.result, /worker stalled/);
       await assert.rejects(work.currentAsync(assignment.runId, assignment.generation), /fenced/);
       const recovered = await getWorkItem(db, stalled.id);
       observe(
@@ -3953,8 +3973,9 @@ items:
       );
     }
   } finally {
+    turns.abort();
     failoverAbort.abort();
-    await pendingFailover?.catch(() => undefined);
+    await Promise.allSettled([activeTurn, pendingFailover]);
     await close();
   }
 }
