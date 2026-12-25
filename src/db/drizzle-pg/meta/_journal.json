@@ -1450,6 +1450,13 @@
       "when": 1798141010482,
       "tag": "0206_freeze_acceptance",
       "breakpoints": true
+    },
+    {
+      "idx": 207,
+      "version": "7",
+      "when": 1798227686593,
+      "tag": "0207_plugin_packages",
+      "breakpoints": true
     }
   ]
 }

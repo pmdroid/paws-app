@@ -1,0 +1,114 @@
+import { and, asc, eq, isNull, ne, sql } from "drizzle-orm";
+import type { Q } from "./db";
+import type { pluginPackage } from "./schema-pg";
+
+export type StoredPluginPackage = typeof pluginPackage.$inferSelect;
+export type PluginPackageRow = Omit<StoredPluginPackage, "code">;
+
+/* Invariant: Installs and removals take turns, so two packages can't claim one plugin. */
+export function* lockPluginPackagesSteps(q: Q) {
+  yield* q.exec(
+    q.orm
+      .select({ lock: sql`pg_advisory_xact_lock(hashtextextended('plugin-packages', 0))` })
+      .from(sql`(SELECT 1) AS lock_scope`),
+  );
+}
+
+export function* pluginPackagesSteps(q: Q) {
+  const p = q.t.pluginPackage;
+  return yield* q.all(
+    q.orm
+      .select({
+        package: p.package,
+        version: p.version,
+        kind: p.kind,
+        pluginId: p.pluginId,
+        manifest: p.manifest,
+        integrity: p.integrity,
+        sha256: p.sha256,
+        installedBy: p.installedBy,
+        installedAt: p.installedAt,
+      })
+      .from(p)
+      .orderBy(asc(p.package), asc(p.installedAt)),
+  );
+}
+
+export function* pluginPackageSteps(q: Q, name: string, version: string) {
+  const p = q.t.pluginPackage;
+  return (
+    (yield* q.one(
+      q.orm
+        .select()
+        .from(p)
+        .where(and(eq(p.package, name), eq(p.version, version))),
+    )) ?? null
+  );
+}
+
+/* Invariant: One package provides a plugin. Another package with the same ID can't take over its connections and accounts. */
+export function* pluginProvidedByOtherSteps(
+  q: Q,
+  input: { package: string; kind: string; pluginId: string },
+) {
+  const p = q.t.pluginPackage;
+  const row = yield* q.one(
+    q.orm
+      .select({ package: p.package })
+      .from(p)
+      .where(
+        and(eq(p.kind, input.kind), eq(p.pluginId, input.pluginId), ne(p.package, input.package)),
+      )
+      .limit(1),
+  );
+  return row?.package ?? null;
+}
+
+export function* insertPluginPackageSteps(q: Q, row: StoredPluginPackage) {
+  yield* q.exec(q.orm.insert(q.t.pluginPackage).values(row));
+}
+
+export function* deletePluginPackageSteps(q: Q, name: string) {
+  const p = q.t.pluginPackage;
+  yield* q.exec(q.orm.delete(p).where(eq(p.package, name)));
+}
+
+/* Security: The only workspace's admin runs the installation. With more than one, no workspace admin speaks for the others. */
+export function* onlyWorkspaceSteps(q: Q) {
+  const w = q.t.workspace;
+  const rows = yield* q.all(q.orm.select({ id: w.id }).from(w).limit(2));
+  return rows.length === 1 ? rows[0]!.id : null;
+}
+
+export function* pluginInUseSteps(q: Q, kind: string, pluginId: string) {
+  const { issueSourceInstall: s, issueVm: v, agentAccount: a } = q.t;
+  if (kind === "issue-provider")
+    return (
+      (yield* q.one(
+        q.orm
+          .select({ id: s.id })
+          .from(s)
+          .where(and(eq(s.source, pluginId), ne(s.state, "disconnected")))
+          .limit(1),
+      )) !== undefined
+    );
+  if (kind === "vm-provider")
+    return (
+      (yield* q.one(
+        q.orm
+          .select({ id: v.id })
+          .from(v)
+          .where(and(eq(v.provider, pluginId), isNull(v.deletedAt)))
+          .limit(1),
+      )) !== undefined
+    );
+  return (
+    (yield* q.one(
+      q.orm
+        .select({ id: a.id })
+        .from(a)
+        .where(and(eq(a.agent, pluginId), isNull(a.removedAt)))
+        .limit(1),
+    )) !== undefined
+  );
+}

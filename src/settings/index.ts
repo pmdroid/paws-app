@@ -7,6 +7,7 @@ export type { AgentUpdateSettings } from "./agent-updates";
 export { handleAgentSettingsRequest, json, localRequest, readJson, sameToken } from "./handler";
 export {
   PLUGINS_SETTINGS_PATH,
+  PLUGIN_PACKAGES_PATH,
   handlePluginSettings,
   type PluginAdministration,
 } from "./plugin-administration";
