@@ -15,6 +15,10 @@ export const REDELEGATION_CHECK_DELAY_MS = 60_000;
 const NEW_SESSION_MARGIN_MS = 60_000;
 const CLOSED_STATES = ["merged", "completed", "cancelled", "failed"];
 
+export function reusedSession(createdAt: number, delegatedAt: number) {
+  return createdAt <= delegatedAt - NEW_SESSION_MARGIN_MS;
+}
+
 type Redelegation = { event: AcceptedLinearEvent } | { usedSessionId: string | null };
 
 export async function checkRedelegation(
@@ -84,7 +88,7 @@ async function redelegation(
     const [latest] = await db.run((q) => itemsForLinearIssueSteps(q, target.issueId));
     return latest?.state === "cancelled" ? { usedSessionId: null } : null;
   }
-  if (session.createdAt > target.delegatedAtMs - NEW_SESSION_MARGIN_MS) return null;
+  if (!reusedSession(session.createdAt, target.delegatedAtMs)) return null;
   if (await sessionHasWorkItem(db, session.sessionId)) return { usedSessionId: session.sessionId };
   return {
     event: {

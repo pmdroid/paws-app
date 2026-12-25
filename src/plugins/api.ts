@@ -156,6 +156,7 @@ export type IssueProviderEvent = Readonly<{
   event: IssueLifecycleEvent;
   actor: IssueProviderActor | null;
   occurredAtMs: number;
+  notBeforeMs?: number;
   outcome?: "completed" | "cancelled" | "withdrawn";
 }>;
 
@@ -262,6 +263,7 @@ export interface IssueProvider {
   webhook(request: IssueWebhookRequest): Promise<IssueWebhookResult>;
   poll(cursor: string | null, options?: IssueRequestOptions): Promise<IssuePollResult>;
   closeHandled?(externalId: string, occurredAtMs: number): Promise<void>;
+  prepareStart?(externalId: string, eventId: string, occurredAtMs: number): Promise<boolean>;
   startAllowed?(
     externalId: string,
     request: { eventId: string; occurredAtMs: number; finalAttempt: boolean },

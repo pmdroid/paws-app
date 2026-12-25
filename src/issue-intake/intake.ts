@@ -14,6 +14,7 @@ import {
   dashboardStart,
   DELEGATION_REFUSAL,
   issueProviderCursorSteps,
+  nextIssueProviderAttemptSteps,
   newerIssueProviderEventHandledSteps,
   retryIssueProviderEventSteps,
   setIssueProviderCursorSteps,
@@ -172,6 +173,7 @@ export function createIssueIntake(options: IssueIntakeOptions) {
   }
   for (const entry of options.providers) add(entry);
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
+  let scheduled: ReturnType<typeof setTimeout> | undefined;
   let draining: Promise<void> | null = null;
   let again = false;
   let stopped = false;
@@ -198,6 +200,7 @@ export function createIssueIntake(options: IssueIntakeOptions) {
           key: event.key,
           event: event.event,
           actorId: event.actor?.id ?? null,
+          notBeforeMs: event.notBeforeMs,
           closeOutcome: event.event === "issue_closed" ? (event.outcome ?? "completed") : null,
           occurredAtMs: event.occurredAtMs,
         })),
@@ -447,6 +450,11 @@ export function createIssueIntake(options: IssueIntakeOptions) {
       if (!ready) return { outcome: "refused", reason: "The sub-issues have circular blockers." };
       pending.delete(ready[0]);
     }
+    if (
+      provider.prepareStart &&
+      !(await provider.prepareStart(record.externalId, record.eventId, record.occurredAtMs))
+    )
+      return { outcome: "refused", reason: "The start is no longer needed." };
     const started = await options.handlers.start({
       ...(repository ? { repository } : {}),
       ...reading,
@@ -516,10 +524,26 @@ export function createIssueIntake(options: IssueIntakeOptions) {
 
   async function drain(): Promise<void> {
     for (;;) {
+      const checkedAt = now();
       const record = await options.db.transaction((q) =>
-        claimNextIssueProviderEventSteps(q, { owner, now: now(), leaseMs: CLAIM_LEASE_MS }),
+        claimNextIssueProviderEventSteps(q, { owner, now: checkedAt, leaseMs: CLAIM_LEASE_MS }),
       );
-      if (record === null) return;
+      if (record === null) {
+        // Why: Empty polls never wake intake. Rebuild the timer from durable events after a restart.
+        if (!running) return;
+        const next = await options.db.run((q) => nextIssueProviderAttemptSteps(q, checkedAt));
+        clearTimeout(scheduled);
+        if (running && next !== null) {
+          scheduled = setTimeout(
+            () => {
+              wake().catch((error) => journalCaught(error, "issueIntake.scheduled", null));
+            },
+            Math.min(2_147_483_647, Math.max(0, next - now())),
+          );
+          scheduled.unref?.();
+        }
+        return;
+      }
       await handleOne(record);
     }
   }
@@ -573,6 +597,7 @@ export function createIssueIntake(options: IssueIntakeOptions) {
     async stop() {
       stopped = true;
       running = false;
+      clearTimeout(scheduled);
       for (const timer of timers.values()) clearTimeout(timer);
       timers.clear();
       await draining;
@@ -602,6 +627,8 @@ function validEvent(event: IssueProviderEvent): boolean {
     typeof event.externalId === "string" &&
     event.externalId.length > 0 &&
     ["start_requested", "issue_changed", "issue_closed"].includes(event.event) &&
+    (event.notBeforeMs === undefined ||
+      (event.event === "start_requested" && Number.isSafeInteger(event.notBeforeMs))) &&
     Number.isFinite(event.occurredAtMs)
   );
 }

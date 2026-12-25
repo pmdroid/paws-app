@@ -1,4 +1,4 @@
-import { and, asc, eq, notExists, notInArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, notExists, notInArray, sql } from "drizzle-orm";
 import { TERMINAL_WORK_ITEM_STATES, type WorkBrief } from "../core";
 import { freezeAcceptance } from "./acceptance";
 import type { Q, Steps } from "./db";
@@ -10,6 +10,21 @@ export type SourceIssueWork = {
   state: string;
   brief: WorkBrief | null;
 };
+
+export function* sourceIssueHistorySteps(q: Q, instance: string, externalId: string) {
+  const { workItem } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .select({ state: workItem.state, createdAt: workItem.createdAt })
+      .from(workItem)
+      .where(and(eq(workItem.issueInstance, instance), eq(workItem.issueExternalId, externalId)))
+      .orderBy(desc(workItem.createdAt)),
+  );
+  return {
+    open: rows.some((row) => !TERMINAL_WORK_ITEM_STATES.some((state) => state === row.state)),
+    latest: rows[0] ?? null,
+  };
+}
 
 export function* openSourceIssueWorkSteps(
   q: Q,

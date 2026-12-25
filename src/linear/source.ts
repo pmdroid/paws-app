@@ -7,6 +7,7 @@ import {
   type IssueConnectionChange,
   type IssueProvider,
   type IssueProviderConnection,
+  type IssueProviderEvent,
   type IssueProviderHealthRow,
   type IssueSource,
   type IssueSourceConnected,
@@ -25,6 +26,7 @@ import {
   type CreatedLinearSession,
 } from "./start-session";
 import { createLinearIssueDelegation } from "./issue-delegation";
+import { assignmentStarts, type IssueHistory } from "./plugin-redelegation";
 import { createLinearIssueProvider } from "./issue-provider";
 import {
   cacheLinearMemberships,
@@ -205,6 +207,8 @@ export type LinearSourceInstall = {
 };
 
 export type LinearSourceOptions = {
+  issueHistory?: IssueHistory;
+  handledStart?: (instance: string, issueId: string, eventId: string) => Promise<boolean>;
   env?: EnvSource;
   fetch?: FetchLike;
   /* Why: The Linear token of a workspace that connected Linear before the plugin existed. Connecting the install adopts it, so the workspace keeps its connection with no new Linear sign-in. */
@@ -668,15 +672,26 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
       return installationOf(await state.get(INSTALLATION))?.appUserId ?? settings.appUserId;
     };
     const delegated = createLinearIssueDelegation(client);
+    const pollSource = createIntakePollSource(client, {
+      teamId: settings.team,
+      appUserId: settings.appUserId,
+    });
+    const tracker = createLinearTracker(client);
+    const assignments = assignmentStarts({
+      context,
+      poll: pollSource,
+      history: options.issueHistory,
+      handled: options.handledStart,
+      mirror: mirrorOf(context),
+      create: (issueId) =>
+        tracker.createSessionOnIssue({ issueId }, { signal: AbortSignal.timeout(10_000) }),
+    });
     const base = createLinearIssueProvider({
       deferSessionStart: true,
       instance: install.instance,
-      tracker: createLinearTracker(client),
+      tracker,
       webhookSecret: () => webhookSecretOf(context),
-      pollSource: createIntakePollSource(client, {
-        teamId: settings.team,
-        appUserId: settings.appUserId,
-      }),
+      pollSource,
       connection: () => connection(context),
       mirror: mirrorOf(context),
       appUserId,
@@ -760,6 +775,7 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
       raw: string,
       deliveryId: string,
       receivedAtMs: number,
+      starts: IssueProviderEvent[],
     ): Promise<IssueConnectionChange[]> {
       const accepted = parseAgentEvent(raw, deliveryId, receivedAtMs);
       if (accepted === null) return [];
@@ -779,7 +795,9 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
       if (clientId !== null && admin.oauthClientId !== clientId) return [];
       const { change } = linearConnectionChangedEvent(admin);
       const occurredAtMs = admin.createdAtMs;
-      if (admin.kind === "notification")
+      if (admin.kind === "notification") {
+        if (admin.action === "issueAssignedToYou")
+          starts.push(...(await assignments.events(admin, await appUserId())));
         return [
           notice({
             change,
@@ -788,6 +806,7 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
             externalId: admin.issueId,
           }),
         ];
+      }
       memberships.forget();
       if (admin.kind === "revoked")
         await state.set(RECONNECT, {
@@ -798,19 +817,27 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
 
     return {
       ...base,
+      async prepareStart(issueId, eventId, at) {
+        if (!assignments.matches(issueId, eventId, at)) return true;
+        const viewer = await appUserId();
+        return !!viewer && assignments.prepare(issueId, eventId, at, viewer);
+      },
       async startAllowed(issueId, { eventId, occurredAtMs, finalAttempt }) {
         const sessionId = /^session:(.+):created$/.exec(eventId)?.[1];
-        if (!sessionId) return false;
+        const assigned = assignments.matches(issueId, eventId, occurredAtMs);
+        if (!sessionId && !assigned) return false;
+        if (sessionId && (await assignments.reserved(issueId, sessionId))) return false;
         const viewer = await appUserId();
         if (!viewer) throw new Error("Linear app identity is unavailable.");
         const observed = await delegated(issueId, viewer, AbortSignal.timeout(10_000)).catch(
           (error: unknown) => {
-            if (!finalAttempt) throw error;
+            if (!finalAttempt || assigned) throw error;
             // Why: Match the built-in fallback only after the intake retry budget is exhausted.
             journalCaught(error, "linearSource.startAllowed", null);
             return null;
           },
         );
+        if (!sessionId) return observed === true;
         if (observed === false) return false;
         const mirror = mirrorOf(context);
         await mirror.delegated({ linearSessionId: sessionId, issueId, createdAtMs: occurredAtMs });
@@ -826,12 +853,15 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
       async webhook(request) {
         const result = await base.webhook(request);
         if (!result.verified || result.deliveryId === null) return result;
+        const starts: IssueProviderEvent[] = [];
         const connectionChanges = await administration(
           Buffer.from(request.body).toString("utf8"),
           result.deliveryId,
           request.receivedAtMs,
+          starts,
         );
-        if (connectionChanges.length > 0) return { ...result, connectionChanges };
+        if (connectionChanges.length > 0)
+          return { ...result, connectionChanges, events: [...result.events, ...starts] };
         for (const event of result.events)
           if (event.event === "start_requested") {
             await state.set(WEBHOOK_SESSION, request.receivedAtMs);
