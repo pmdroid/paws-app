@@ -261,6 +261,11 @@ export interface IssueProvider {
   /* Invariant: Verify a delivery, then normalise it. Never returns events for an unverified body. */
   webhook(request: IssueWebhookRequest): Promise<IssueWebhookResult>;
   poll(cursor: string | null, options?: IssueRequestOptions): Promise<IssuePollResult>;
+  closeHandled?(externalId: string, occurredAtMs: number): Promise<void>;
+  startAllowed?(
+    externalId: string,
+    request: { eventId: string; occurredAtMs: number; finalAttempt: boolean },
+  ): Promise<boolean>;
   load(externalId: string, options?: IssueRequestOptions): Promise<IssueProviderBrief | null>;
   canReadTeam?(teamId: string, options?: IssueRequestOptions): Promise<boolean>;
   dependencies?(

@@ -1,4 +1,4 @@
-import type { IssueIntake } from "../src/issue-intake";
+import { MAX_EVENT_ATTEMPTS, type IssueIntake } from "../src/issue-intake";
 import { createHash, createHmac } from "node:crypto";
 import { describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
@@ -125,6 +125,9 @@ type FakeLinear = {
   tokenRequests: URLSearchParams[];
   queries: { query: string; variables: Record<string, unknown>; token: string }[];
   revoked: string[];
+  delegateId: string | null;
+  delegationUnavailable: boolean;
+  polledIssues: Record<string, unknown>[];
   issueSessions: Record<string, unknown>[];
   refused: Set<string>;
   refreshStatus: number;
@@ -135,6 +138,9 @@ function fakeLinear(childTeamAccess?: string): FakeLinear {
   const linear: FakeLinear = {
     tokenRequests: [],
     queries: [],
+    delegateId: "app-user",
+    delegationUnavailable: false,
+    polledIssues: [],
     issueSessions: [],
     revoked: [],
     refused: new Set(),
@@ -189,6 +195,20 @@ function fakeLinear(childTeamAccess?: string): FakeLinear {
           },
         });
       }
+      if (query.includes("PawsIssueDelegation")) {
+        if (linear.delegationUnavailable) return Response.json({ errors: [] }, { status: 503 });
+        return Response.json({
+          data: {
+            issue: {
+              delegate:
+                variables["id"] === "child" || linear.delegateId === null
+                  ? null
+                  : { id: linear.delegateId },
+              state: { type: "started" },
+            },
+          },
+        });
+      }
       if (query.includes("PawsIdentifyMember"))
         return Response.json({
           data: { viewer: { id: "member", active: true, app: false, organization: { id: "org" } } },
@@ -224,6 +244,16 @@ function fakeLinear(childTeamAccess?: string): FakeLinear {
           data: { issue: { agentSessions: { nodes: linear.issueSessions } } },
         });
       const none = { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } };
+      if (query.includes("query IntakePoll("))
+        return Response.json({
+          data: {
+            viewer: { id: "app-user" },
+            issues: { ...none, nodes: linear.polledIssues },
+            comments: none,
+            agentSessions: { ...none, nodes: linear.issueSessions },
+            agentActivities: none,
+          },
+        });
       if (childTeamAccess !== undefined && query.includes("IssueSnapshot")) {
         const child = {
           id: "child",
@@ -1173,6 +1203,11 @@ describe("Linear source in the source host", () => {
         expect(items.map((item) => item.key).sort()).toEqual(
           access === "art" ? ["ART-2", "ENG-1"] : [],
         );
+        expect(
+          linear.queries
+            .filter(({ query }) => query.includes("PawsIssueDelegation"))
+            .map(({ variables }) => variables["id"]),
+        ).toEqual(["issue-1"]);
         const checks = linear.queries.filter(({ query }) => query.includes("PawsTeamAccess"));
         expect(checks).toHaveLength(1);
         expect(checks[0]).toMatchObject({ variables: { id: "art" }, token: "access-1" });
@@ -1222,6 +1257,298 @@ describe("Linear source in the source host", () => {
       await store.close();
     }
   });
+
+  test.each(["mention", "polled mention", "dashboard first", "webhook first"])(
+    "%s without delegation does not generate a withdrawal on catch-up",
+    async (source) => {
+      const store = await tempStore();
+      const linear = fakeLinear();
+      linear.delegateId = null;
+      const dashboard = source === "dashboard first" || source === "webhook first";
+      const wired = await wireLinear(store.db, linear);
+      const createdAt = new Date().toISOString();
+      const session = {
+        id: "session-1",
+        issue: {
+          id: "issue-1",
+          identifier: "ENG-1",
+          delegate: null,
+          team: { id: "team-1", key: "ENG" },
+        },
+        creatorId: "linear-ada",
+        createdAt,
+        ...(source === "mention"
+          ? { sourceComment: { id: "comment-1", body: "@Paws fix this" } }
+          : {}),
+      };
+      const webhook = () =>
+        wired.post(
+          delivery(
+            {
+              type: "AgentSessionEvent",
+              action: "created",
+              organizationId: "org",
+              createdAt,
+              webhookTimestamp: Date.now(),
+              agentSession: session,
+            },
+            source === "mention" ? "dashboard" : "delivery-1",
+          ),
+        );
+      const states = () =>
+        store.db.run((q) => q.all(q.orm.select({ state: q.t.workItem.state }).from(q.t.workItem)));
+      try {
+        await wired.signInToLinear();
+        if (source === "mention" || source === "webhook first") {
+          expect(await webhook()).toBe(200);
+          expect(await states()).toEqual([]);
+        }
+        if (dashboard) {
+          const start = await wired.linearSessionStarterFor("workspace");
+          await start!({ kind: "issue", id: "ENG-1" }, "https://paws.example/dashboard/");
+          await wired.intake.drain();
+          expect(await states()).toEqual([{ state: "queued" }]);
+        }
+        if (source !== "polled mention") expect(await webhook()).toBe(200);
+        linear.issueSessions = [
+          {
+            ...session,
+            creator: { id: "linear-ada" },
+            appUser: { id: "app-user" },
+            updatedAt: createdAt,
+            status: "pending",
+          },
+        ];
+        linear.polledIssues = [
+          {
+            id: "issue-1",
+            identifier: "ENG-1",
+            delegate: null,
+            updatedAt: new Date(Date.now() + 1000).toISOString(),
+            labels: { nodes: [], pageInfo: { hasNextPage: false } },
+          },
+        ];
+        await wired.intake.pollOnce("linear");
+        await wired.intake.drain();
+        expect(await states()).toEqual(dashboard ? [{ state: "queued" }] : []);
+        const events = await store.db.run((q) =>
+          q.all(q.orm.select().from(q.t.issueProviderEvent)),
+        );
+        expect(events.filter((event) => event.closeOutcome === "withdrawn")).toEqual([]);
+        const starts = events.filter((event) => event.event === "start_requested");
+        expect(starts).toHaveLength(1);
+        if (!dashboard) {
+          expect(starts[0]?.outcome).toBe("refused");
+          expect(linear.queries.some(({ query }) => query.includes("agentActivityCreate("))).toBe(
+            false,
+          );
+          expect(linear.queries.some(({ query }) => query.includes("PawsSourceUser"))).toBe(false);
+        }
+      } finally {
+        await wired.host.stop();
+        await wired.intake.stop();
+        await store.close();
+      }
+    },
+    30000,
+  );
+
+  test.each([1, MAX_EVENT_ATTEMPTS])(
+    "a delegation read retries through %i unavailable attempts",
+    async (failures) => {
+      const store = await tempStore();
+      const linear = fakeLinear();
+      let now = Date.now();
+      const wired = await wireLinear(store.db, linear, undefined, { now: () => now });
+      try {
+        await wired.signInToLinear();
+        linear.delegationUnavailable = true;
+        expect(await wired.delegate(1)).toEqual([]);
+        for (let attempt = 1; attempt < Math.min(failures + 1, MAX_EVENT_ATTEMPTS); attempt++) {
+          const pending = await store.db.run((q) =>
+            q.one(q.orm.select().from(q.t.issueProviderEvent)),
+          );
+          expect(pending!.attempts).toBe(attempt);
+          expect(pending!.nextAttemptAt!).toBeGreaterThan(now);
+          linear.delegationUnavailable = attempt < failures;
+          now = pending!.nextAttemptAt!;
+          await wired.intake.drain();
+        }
+        expect(
+          await store.db.run((q) =>
+            q.all(
+              q.orm
+                .select({ key: q.t.workItem.issueKey, owner: q.t.workItem.ownerUserId })
+                .from(q.t.workItem),
+            ),
+          ),
+        ).toEqual([{ key: "ENG-1", owner: "ada" }]);
+      } finally {
+        await wired.host.stop();
+        await wired.intake.stop();
+        await store.close();
+      }
+    },
+    30000,
+  );
+
+  test("a signed re-delegation before catch-up fences the earlier removal", async () => {
+    const store = await tempStore();
+    const linear = fakeLinear();
+    const wired = await wireLinear(store.db, linear);
+    try {
+      await wired.signInToLinear();
+      await wired.delegate(1);
+      const at = Date.now();
+      const assign = async (offset: number) => {
+        const createdAt = new Date(at + offset).toISOString();
+        expect(
+          await wired.post(
+            delivery(
+              {
+                type: "Issue",
+                action: "update",
+                organizationId: "org",
+                createdAt,
+                webhookTimestamp: Date.now(),
+                data: {
+                  id: "issue-1",
+                  identifier: "ENG-1",
+                  delegateId: "app-user",
+                  updatedAt: createdAt,
+                },
+                updatedFrom: { delegateId: null },
+              },
+              "assign-" + offset,
+            ),
+          ),
+        ).toBe(200);
+      };
+      const poll = async (offset: number) => {
+        linear.polledIssues = [
+          {
+            id: "issue-1",
+            identifier: "ENG-1",
+            delegate: null,
+            labels: { nodes: [], pageInfo: { hasNextPage: false } },
+            updatedAt: new Date(at + offset).toISOString(),
+          },
+        ];
+        if (offset === 4) {
+          const dropped = await wired.intake.provider("linear")!.poll(null);
+          expect(dropped.events.some((event) => event.outcome === "withdrawn")).toBe(true);
+          linear.delegateId = null;
+          const createdAt = new Date(at + 6).toISOString();
+          linear.issueSessions = [
+            {
+              id: "later-mention",
+              issue: { id: "issue-1", team: { id: "team-1", key: "ENG" } },
+              creator: { id: "linear-ada" },
+              appUser: { id: "app-user" },
+              createdAt,
+              updatedAt: createdAt,
+              status: "pending",
+            },
+          ];
+        }
+        await wired.intake.pollOnce("linear");
+        await wired.intake.drain();
+        return store.db.run((q) =>
+          q.all(q.orm.select({ state: q.t.workItem.state }).from(q.t.workItem)),
+        );
+      };
+      await assign(1);
+      await assign(3);
+      expect(await poll(2)).toEqual([{ state: "queued" }]);
+      expect(await poll(4)).toEqual([{ state: "cancelled" }]);
+      await poll(5);
+      expect(
+        await store.db.run((q) =>
+          q.all(
+            q.orm
+              .select({ id: q.t.issueProviderEvent.externalId })
+              .from(q.t.issueProviderEvent)
+              .where(eq(q.t.issueProviderEvent.closeOutcome, "withdrawn")),
+          ),
+        ),
+      ).toEqual([{ id: "issue-1" }]);
+    } finally {
+      await wired.host.stop();
+      await wired.intake.stop();
+      await store.close();
+    }
+  }, 30000);
+
+  test("catch-up stops only known delegations removed without a webhook", async () => {
+    const store = await tempStore();
+    const linear = fakeLinear();
+    const { host, intake, signInToLinear, delegate } = await wireLinear(store.db, linear);
+    try {
+      await signInToLinear();
+      await delegate(1);
+      const poll = async (fields: Record<string, unknown>, at: number) => {
+        linear.polledIssues = [
+          {
+            id: "issue-1",
+            identifier: "ENG-1",
+            updatedAt: new Date(at).toISOString(),
+            labels: { nodes: [], pageInfo: { hasNextPage: false } },
+            ...fields,
+          },
+          {
+            id: "other",
+            delegate: null,
+            labels: { nodes: [], pageInfo: { hasNextPage: false } },
+            updatedAt: new Date(at).toISOString(),
+          },
+        ];
+        await intake.pollOnce("linear");
+        await intake.drain();
+        return store.db.run((q) =>
+          q.all(q.orm.select({ state: q.t.workItem.state }).from(q.t.workItem)),
+        );
+      };
+      const at = Date.now();
+      expect(await poll({ delegate: null }, at - 60_000)).not.toEqual([{ state: "cancelled" }]);
+      expect(await poll({}, at + 1)).not.toEqual([{ state: "cancelled" }]);
+      expect(
+        await poll(
+          {
+            delegate: null,
+            labels: { nodes: [{ name: "Paws" }], pageInfo: { hasNextPage: false } },
+          },
+          at + 2,
+        ),
+      ).not.toEqual([{ state: "cancelled" }]);
+      expect(await poll({ delegate: { id: "app-user" } }, at + 3)).not.toEqual([
+        { state: "cancelled" },
+      ]);
+      expect(await poll({ delegate: null, labels: null }, at + 3)).toEqual([{ state: "queued" }]);
+      expect(
+        await poll(
+          { delegate: null, labels: { nodes: [], pageInfo: { hasNextPage: true } } },
+          at + 3,
+        ),
+      ).toEqual([{ state: "queued" }]);
+      expect(await poll({ delegate: null }, at + 4)).toEqual([{ state: "cancelled" }]);
+      await poll({ delegate: null }, at + 4);
+      expect(
+        await store.db.run((q) =>
+          q.all(
+            q.orm
+              .select({ issue: q.t.issueProviderEvent.externalId })
+              .from(q.t.issueProviderEvent)
+              .where(eq(q.t.issueProviderEvent.closeOutcome, "withdrawn")),
+          ),
+        ),
+      ).toEqual([{ issue: "issue-1" }]);
+      expect(linear.queries.filter((entry) => "stateId" in (entry.variables ?? {}))).toEqual([]);
+    } finally {
+      await host.stop();
+      await intake.stop();
+      await store.close();
+    }
+  }, 30000);
 
   test("removing Paws from the issue in Linear stops its work and leaves the issue's status", async () => {
     const store = await tempStore();

@@ -24,6 +24,7 @@ import {
   type StartedLinearSession,
   type CreatedLinearSession,
 } from "./start-session";
+import { createLinearIssueDelegation } from "./issue-delegation";
 import { createLinearIssueProvider } from "./issue-provider";
 import {
   cacheLinearMemberships,
@@ -662,7 +663,13 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
     const client = clientOf(context);
     const memberships = cacheLinearMemberships(createLinearMembershipReads(client), context.now);
     const access = createLinearAccessReads(client, async () => settingsOf(context).clientId);
+    const appUserId = async () => {
+      await organization();
+      return installationOf(await state.get(INSTALLATION))?.appUserId ?? settings.appUserId;
+    };
+    const delegated = createLinearIssueDelegation(client);
     const base = createLinearIssueProvider({
+      deferSessionStart: true,
       instance: install.instance,
       tracker: createLinearTracker(client),
       webhookSecret: () => webhookSecretOf(context),
@@ -672,10 +679,7 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
       }),
       connection: () => connection(context),
       mirror: mirrorOf(context),
-      appUserId: async () => {
-        await organization();
-        return installationOf(await state.get(INSTALLATION))?.appUserId ?? settings.appUserId;
-      },
+      appUserId,
       users: async (linearUserId) => {
         const data = await client.query(
           USER_QUERY,
@@ -794,6 +798,25 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
 
     return {
       ...base,
+      async startAllowed(issueId, { eventId, occurredAtMs, finalAttempt }) {
+        const sessionId = /^session:(.+):created$/.exec(eventId)?.[1];
+        if (!sessionId) return false;
+        const viewer = await appUserId();
+        if (!viewer) throw new Error("Linear app identity is unavailable.");
+        const observed = await delegated(issueId, viewer, AbortSignal.timeout(10_000)).catch(
+          (error: unknown) => {
+            if (!finalAttempt) throw error;
+            // Why: Match the built-in fallback only after the intake retry budget is exhausted.
+            journalCaught(error, "linearSource.startAllowed", null);
+            return null;
+          },
+        );
+        if (observed === false) return false;
+        const mirror = mirrorOf(context);
+        await mirror.delegated({ linearSessionId: sessionId, issueId, createdAtMs: occurredAtMs });
+        if (observed) await mirror.observeDelegate(issueId, occurredAtMs);
+        return true;
+      },
       canReadTeam: (teamId, request) => access.team(teamId, request),
       files: {
         origin: "https://uploads.linear.app",

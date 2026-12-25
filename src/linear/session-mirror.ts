@@ -112,6 +112,9 @@ export type LinearSessionMirror = SessionMirror & {
     input: { linearSessionId: string; issueId: string; createdAtMs: number | null },
     options?: IssueRequestOptions,
   ): Promise<void>;
+  observeDelegate(issueId: string, at: number): Promise<void>;
+  clearDelegate(issueId: string, at: number): Promise<void>;
+  delegationAt(issueId: string): Promise<number | null>;
   fromWebhook(event: AcceptedLinearEvent): Promise<SessionMirrorInboundEvent[]>;
   fromPoll(
     sighting: Pick<IntakeSighting, "activities" | "sessions"> &
@@ -126,6 +129,7 @@ export type LinearSessionMirror = SessionMirror & {
 
 const SESSION_KIND = "agent-session";
 const delegatedKey = (issueId: string) => `delegated:${issueId}`;
+const observedKey = (sessionId: string) => `observed-delegate:${sessionId}`;
 const issueSessionKey = (issueId: string) => `issue-session:${issueId}`;
 const issueStartedKey = (issueId: string) => `issue-started:${issueId}`;
 const openQuestionKey = (linearSessionId: string) => `open-question:${linearSessionId}`;
@@ -206,7 +210,7 @@ export function createLinearSessionMirror(
       event.issue.externalId,
       createdAtMs ?? event.occurredAtMs,
     );
-    await state.delete(delegatedKey(event.issue.externalId));
+    // Why: Keep the session ID to distinguish observed delegation from a mention or dashboard start.
     return { id: linearSessionId, createdAtMs };
   }
 
@@ -241,6 +245,18 @@ export function createLinearSessionMirror(
   async function deliver(event: SessionMirrorEvent, signal?: IssueRequestOptions) {
     const linear = await linearSessionFor(event);
     if (linear === null) return;
+    if (event.kind === "session_ended") {
+      await state.delete(observedKey(linear.id));
+      const key = delegatedKey(event.issue.externalId);
+      const latest = await state.get(key);
+      if (
+        latest &&
+        typeof latest === "object" &&
+        "linearSessionId" in latest &&
+        latest.linearSessionId === linear.id
+      )
+        await state.delete(key);
+    }
     const settings = await options.settings({
       itemId: event.itemId,
       issueExternalId: event.issue.externalId,
@@ -427,14 +443,53 @@ export function createLinearSessionMirror(
     });
   }
 
+  async function currentSession(issueId: string) {
+    const latest = await state.get(delegatedKey(issueId));
+    if (
+      !latest ||
+      typeof latest !== "object" ||
+      !("linearSessionId" in latest) ||
+      typeof latest.linearSessionId !== "string"
+    )
+      return null;
+    return {
+      id: latest.linearSessionId,
+      at:
+        "createdAtMs" in latest && typeof latest.createdAtMs === "number"
+          ? latest.createdAtMs
+          : null,
+    };
+  }
+
+  async function remember(issueId: string, linearSessionId: string, createdAtMs: number | null) {
+    const previous = await currentSession(issueId);
+    if (previous?.at != null && (createdAtMs === null || previous.at > createdAtMs)) return;
+    await state.set(delegatedKey(issueId), { linearSessionId, createdAtMs });
+  }
   return {
     deliver,
-
+    async observeDelegate(issueId, at) {
+      const session = await currentSession(issueId);
+      if (!session || session.at === null || at < session.at) return;
+      const key = observedKey(session.id);
+      const previous = await state.get(key);
+      if (typeof previous !== "number" || at > previous) await state.set(key, at);
+    },
+    async clearDelegate(issueId, at) {
+      const session = await currentSession(issueId);
+      if (!session) return;
+      const key = observedKey(session.id);
+      const observed = await state.get(key);
+      if (typeof observed === "number" && observed <= at) await state.delete(key);
+    },
+    async delegationAt(issueId) {
+      const session = await currentSession(issueId);
+      if (!session || session.at === null) return null;
+      const observed = await state.get(observedKey(session.id));
+      return typeof observed === "number" && observed >= session.at ? observed : null;
+    },
     async delegated(input, signal) {
-      await state.set(delegatedKey(input.issueId), {
-        linearSessionId: input.linearSessionId,
-        createdAtMs: input.createdAtMs,
-      });
+      await remember(input.issueId, input.linearSessionId, input.createdAtMs);
       try {
         await acknowledge(input.linearSessionId, input.createdAtMs, signal, null);
       } catch (error) {
@@ -472,10 +527,7 @@ export function createLinearSessionMirror(
       for (const session of sighting.sessions) {
         if (session.endedAtMs || session.stoppedAtMs || session.stale) continue;
         if ((await state.localId(SESSION_KIND, session.id)) === null)
-          await state.set(delegatedKey(session.issueId), {
-            linearSessionId: session.id,
-            createdAtMs: session.createdAtMs,
-          });
+          await remember(session.issueId, session.id, session.createdAtMs);
       }
       return found;
     },

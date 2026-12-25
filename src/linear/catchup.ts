@@ -24,7 +24,7 @@ const INTAKE_QUERY = `query IntakePoll($team: TeamFilter!, $since: DateTimeOrDur
       canceledAt
       state { type }
       delegate { id }
-      labels { nodes { name } }
+      labels { nodes { name } pageInfo { hasNextPage } }
     }
     pageInfo { hasNextPage endCursor }
   }
@@ -396,13 +396,22 @@ function dedupeIssues(
     seen.add(id);
     const delegate = isRecord(node["delegate"]) ? node["delegate"] : null;
     const delegateId = delegate === null ? null : readString(delegate, "id");
+    const labels = node["labels"];
     issues.push({
       id,
       identifier: readString(node, "identifier"),
       updatedAtMs,
       labeled: hasPawsLabel(node),
       delegated: appUserId !== null && delegateId === appUserId,
-      undelegated: appUserId !== null && delegateId !== appUserId,
+      undelegated:
+        appUserId !== null &&
+        isRecord(labels) &&
+        Array.isArray(labels["nodes"]) &&
+        labels["nodes"].every((label) => isRecord(label) && !!readString(label, "name")) &&
+        isRecord(labels["pageInfo"]) &&
+        labels["pageInfo"]["hasNextPage"] === false &&
+        (node["delegate"] === null || !!delegateId) &&
+        delegateId !== appUserId,
       closed: readClosed(node, updatedAtMs),
     });
   }

@@ -1012,7 +1012,7 @@ function issue(
     identifier,
     updatedAt: "2026-01-01T00:00:00.000Z",
     delegate: delegate === null ? null : { id: delegate },
-    labels: { nodes: labels.map((name) => ({ name })) },
+    labels: { nodes: labels.map((name) => ({ name })), pageInfo: { hasNextPage: false } },
   };
 }
 
