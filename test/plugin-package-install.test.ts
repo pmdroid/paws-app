@@ -247,6 +247,13 @@ test("the API is for admins, and with two workspaces for nobody", async () => {
       {
         store: db,
         packages,
+        installed: {
+          off: false,
+          issueSources: [],
+          agentProviders: [],
+          vmProviders: [],
+          starts: new Map(),
+        },
         csrfToken: "token",
         principal: {
           workspaceId: actor.workspaceId,
@@ -279,7 +286,9 @@ test("the API is for admins, and with two workspaces for nobody", async () => {
   expect((await call("POST", { package: NAME })).status).toBe(400);
   expect((await call("POST", wanted)).status).toBe(200);
   expect(await (await call("GET")).json()).toMatchObject({
-    plugins: [{ package: NAME, version: "1.0.0", id: "acme-tracker", label: "Acme" }],
+    plugins: [
+      { package: NAME, version: "1.0.0", id: "acme-tracker", state: "waiting_for_restart" },
+    ],
   });
 
   await seed(db, (q) =>

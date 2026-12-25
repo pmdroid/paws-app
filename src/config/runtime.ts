@@ -128,6 +128,14 @@ export function roleOf(source: EnvSource): PawsRole {
   return readRole(optional(source, "PAWS_ROLE"));
 }
 
+/* Why: The way back in when an installed plugin stops Paws from starting. */
+export function installedPluginsOff(source: EnvSource): boolean {
+  const value = optional(source, "PAWS_PLUGINS");
+  if (value === null || value === "on") return false;
+  if (value === "off") return true;
+  throw new Error(`PAWS_PLUGINS must be on or off, got ${value}`);
+}
+
 function readRole(value: string | null): PawsRole {
   if (value === null) return "all";
   const role = PAWS_ROLES.find((known) => known === value);

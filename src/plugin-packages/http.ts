@@ -5,6 +5,7 @@ import { json, localRequest, readJson, sameToken } from "../settings";
 import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
 import { PluginInstallDenied, type PluginPackages } from "./install";
 import { PluginPackageError } from "./manifest";
+import { pluginState, type InstalledPlugins } from "./startup";
 
 const install = z.strictObject({ package: z.string().max(214), version: z.string().max(64) });
 const remove = z.strictObject({ package: z.string().max(214) });
@@ -14,6 +15,7 @@ export async function handlePluginPackages(
   options: {
     store: Db;
     packages: PluginPackages;
+    installed: InstalledPlugins;
     principal: WorkspacePrincipal;
     csrfToken: string;
     trustedOrigin?: string;
@@ -38,6 +40,7 @@ export async function handlePluginPackages(
         label: manifest.label,
         needs: manifest.needs,
         installedAt,
+        ...pluginState(options.installed, manifest.package, manifest.version),
       })),
     });
   }
