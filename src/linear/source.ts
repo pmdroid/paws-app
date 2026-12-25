@@ -239,7 +239,7 @@ export type LinearSource = IssueSource & {
 };
 
 /* Security: An install's OAuth client: the environment, then its own settings, then the client the setup link or Settings saved. */
-async function linearClientSettings(
+export async function linearClientSettings(
   config: unknown,
   env: EnvSource,
   shared?: () => Promise<{ clientId: string | null; clientSecret: string | null }>,
@@ -331,8 +331,16 @@ function installationOf(value: JsonValue | null): Installation | null {
     : null;
 }
 
+/* Invariant: The install's state names the moved token, client and app installation use, so the old Linear credential can move into an install. `adopted` marks the install the old credential moved into. */
+export const LINEAR_INSTALL_STATE = {
+  token: TOKEN,
+  ownToken: OWN_TOKEN,
+  installation: INSTALLATION,
+  adopted: "adopted-credential",
+} as const;
+
 /* Security: The app installation behind a token, from one viewer and organization read. */
-async function readLinearInstallation(client: LinearClient): Promise<Installation> {
+export async function readLinearInstallation(client: LinearClient): Promise<Installation> {
   const data = await client.query(INSTALLATION_QUERY, undefined, {
     signal: AbortSignal.timeout(15_000),
   });
@@ -359,7 +367,7 @@ function refused(error: unknown): boolean {
 }
 
 /* Security: The Linear token an install owns, refreshed under the install's refresh lock so only one Paws process spends a refresh token Linear then rotates. */
-function createLinearInstallAuth(input: {
+export function createLinearInstallAuth(input: {
   state: IssueSourceState;
   now: () => number;
   client: () => Promise<{ clientId: string | null; clientSecret: string | null }>;

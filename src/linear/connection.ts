@@ -11,6 +11,7 @@ import {
   readLinearEnv,
   type EnvSource,
   type FetchLike,
+  type LinearAuth,
   type LinearClientRead,
 } from "./oauth";
 
@@ -32,9 +33,11 @@ export async function openLinearConnection(options: {
   onReconnect?: (error: Error) => void;
   fetch?: FetchLike;
   ledger?: LinearLedger;
+  /* Security: Swaps in the Linear install's token once the old credential moved there. */
+  wrapAuth?: (auth: LinearAuth) => LinearAuth;
 }): Promise<LinearConnection | null> {
   const settings = readLinearEnv(options.env);
-  const auth = await createLinearAuth({
+  const created = await createLinearAuth({
     db: options.db,
     secretsDir: options.secretsDir,
     clientId: settings.clientId,
@@ -44,6 +47,7 @@ export async function openLinearConnection(options: {
     ...(options.onReconnect ? { onReconnect: options.onReconnect } : {}),
     ...(options.fetch ? { fetch: options.fetch } : {}),
   });
+  const auth = options.wrapAuth?.(created) ?? created;
   if (!(await auth.hasToken())) return null;
   const client = createLinearClient({
     auth,

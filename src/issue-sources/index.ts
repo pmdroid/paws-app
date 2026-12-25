@@ -8,7 +8,7 @@ export type {
   IssueSources,
   IssueSourcesOptions,
 } from "./sources";
-export type { IssueSourceSecrets } from "./state";
+export { installState, type IssueSourceSecrets } from "./state";
 export {
   handleIssueSourceRequest,
   ISSUE_SOURCES_PATH,
