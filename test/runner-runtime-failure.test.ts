@@ -353,6 +353,34 @@ test("persisted phase and unit exit status survive verbose worker output", async
   }
 });
 
+test("an OOM kill during Closeout names the closeout phase, not the one before it", async () => {
+  const f = await fixture({
+    alive: false,
+    log: '{"event":"worker_phase","phase":"mise"}\n{"event":"worker_phase","phase":"closeout"}\n',
+    exit: "signal 9",
+    unit: "oom-kill",
+  });
+  try {
+    await f.runtime.tick();
+    await until(() => f.results.length > 0);
+    expect(f.results[0]!.failureReason).toBe("out_of_memory");
+    expect(f.results[0]!.errorMessage).toContain("ran out of memory during phase closeout");
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test("a saved closeout phase names the closeout phase", async () => {
+  const f = await fixture({ alive: false, phase: "closeout", exit: "signal 9", unit: "oom-kill" });
+  try {
+    await f.runtime.tick();
+    await until(() => f.results.length > 0);
+    expect(f.results[0]!.errorMessage).toContain("ran out of memory during phase closeout");
+  } finally {
+    await f.cleanup();
+  }
+});
+
 test("a worker unit the OOM killer ended reports out_of_memory with the runner's memory", async () => {
   const f = await fixture({
     alive: false,
