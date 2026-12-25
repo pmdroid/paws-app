@@ -12,12 +12,7 @@ import {
   type ExeDevTokenStatus,
   type TailscaleAuthKeyStatus,
 } from "../config";
-import {
-  describeLinearWebhookWarning,
-  LINEAR_WEBHOOK_FIX,
-  type Db,
-  type LinearWebhookWarning,
-} from "../db";
+import type { Db } from "../db";
 import { doctorAgentProfiles, type DoctorAgentConfig } from "./agents";
 import { linearConnected, realProbeFacts, type GitHubDoctorFacts, type ProbeFacts } from "./probe";
 
@@ -47,12 +42,9 @@ const FIX = {
   git: "Install git and put it on PATH.",
   bun: "Install Bun 1.4 or newer and run this process with bun.",
   home: "Create ~/.paws and make sure this user can write it.",
-  linear: "Open Paws in your browser and connect Linear.",
   linearClient:
     "Set LINEAR_CLIENT_ID and LINEAR_CLIENT_SECRET together in the service environment, or remove both and enter the client through the setup link.",
-  mode: "Connect your Linear workspace in the Paws website.",
   config: "Fix the setting the detail names, then restart Paws.",
-  team: "Check LINEAR_TEAM or LINEAR_TEAM_ID, or unset them to poll every team.",
   workspace: LINEAR_WORKSPACE_REQUIRED,
   standaloneWorkspace:
     'Run "paws setup-link", open the link and sign in with GitHub to become the first admin.',
@@ -60,8 +52,6 @@ const FIX = {
   closeout: "Fix .agents/closeout.yaml on origin/main.",
   pawsConfig: "Add a valid .agents/paws.yaml on origin/main (at least `version: 1`)",
   repo: "Connect GitHub and choose repositories in workspace settings.",
-  webhook:
-    "Set LINEAR_WEBHOOK_SECRET to the Linear webhook signing secret, or enter it through the setup link.",
   publicUrl: "Set PAWS_PUBLIC_URL to the public https origin.",
   githubApp:
     "Set GITHUB_APP_ID and GITHUB_APP_PRIVATE_KEY_PATH (mode 0600), or save the GitHub App in Workspace > Integrations (docs/github-app.md).",
@@ -99,10 +89,11 @@ export function doctorChecks(probe: DoctorProbe, context: DoctorContext = {}): D
       FIX.home,
     ),
   ];
-  const linear = linearConnected(facts);
-  if (linear) {
+  if (linearConnected(facts)) {
     if (facts.linearClient) checks.push(linearClientCheck(facts.linearClient));
-    checks.push(linearCheck(facts), workspaceCheck(probe.env, facts), teamCheck(facts));
+    checks.push(workspaceCheck(probe.env, facts));
+    if (facts.configError !== null)
+      checks.push(check("config", false, facts.configError, FIX.config));
   } else {
     // Invariant: A half-set OAuth client blocks sign-in, so it shows even before Linear is connected.
     if (facts.linearClient && facts.linearClient.error !== null)
@@ -149,19 +140,6 @@ export function doctorChecks(probe: DoctorProbe, context: DoctorContext = {}): D
   if (facts.tailscaleAuthKey !== undefined)
     checks.push(tailscaleAuthKeyCheck(facts.tailscaleAuthKey, isTailnetUrl(facts.publicUrl)));
   if (facts.webhooks) {
-    if (linear) {
-      const webhook =
-        facts.linearClient?.webhook ?? (env.linearWebhookSecret !== null ? "environment" : "unset");
-      checks.push(
-        check(
-          "linear-webhook",
-          webhook !== "unset",
-          webhook !== "unset" ? `secret configured (${webhook})` : "LINEAR_WEBHOOK_SECRET is empty",
-          FIX.webhook,
-        ),
-        ...(facts.linearWebhook === undefined ? [] : [webhookDeliveryCheck(facts.linearWebhook)]),
-      );
-    }
     checks.push(
       check(
         "public-url",
@@ -189,6 +167,20 @@ export function doctorChecks(probe: DoctorProbe, context: DoctorContext = {}): D
     );
   }
   return checks;
+}
+
+// Why: The Linear plugin reports its own client and workspace rows. A core row with the same name stays only when it finds a problem the plugin's rows pass.
+export function withSourceChecks(
+  core: readonly DoctorCheck[],
+  source: readonly DoctorCheck[],
+): DoctorCheck[] {
+  return [
+    ...core.filter((row) => {
+      const same = source.filter((item) => item.name === row.name);
+      return same.length === 0 || (!row.ok && same.every((item) => item.ok));
+    }),
+    ...source,
+  ];
 }
 
 export function formatDoctor(checks: readonly DoctorCheck[]): string {
@@ -272,23 +264,6 @@ function linearClientCheck(client: NonNullable<ProbeFacts["linearClient"]>): Doc
   return check("linear-client", true, `OAuth client from ${client.client}`);
 }
 
-function linearCheck(facts: ProbeFacts): DoctorCheck {
-  if (facts.configError !== null) {
-    return check("linear", false, facts.configError, FIX.mode);
-  }
-  if (!facts.linear.attempted) {
-    return check("linear", false, "no Linear credential", FIX.linear);
-  }
-  if (!facts.linear.reachable) {
-    return check("linear", false, facts.linear.error ?? "Linear could not be reached", FIX.linear);
-  }
-  if (!facts.linear.viewerMatches) {
-    return check("linear", false, "viewer id does not match LINEAR_APP_USER_ID", FIX.linear);
-  }
-  const viewer = facts.linear.viewerId ?? "viewer";
-  return check("linear", true, `viewer ${viewer}`, FIX.linear);
-}
-
 function workspaceCheck(env: EnvSource, facts: ProbeFacts): DoctorCheck {
   if (env.PAWS_PUBLIC_DASHBOARD !== "1")
     return check("linear-workspace", false, "PAWS_PUBLIC_DASHBOARD is not 1", FIX.workspace);
@@ -306,17 +281,6 @@ function standaloneWorkspaceCheck(facts: ProbeFacts): DoctorCheck {
   return facts.workspace
     ? check("workspace", true, facts.workspace)
     : check("workspace", false, "no admin has signed in with GitHub yet", FIX.standaloneWorkspace);
-}
-
-function teamCheck(facts: ProbeFacts): DoctorCheck {
-  if (facts.team === null && facts.teamId === null) {
-    return check("linear-team", true, "all teams Paws is delegated in");
-  }
-  if (!facts.linear.teamFound) {
-    const detail = facts.linear.reachable ? "team was not found" : "Linear could not be reached";
-    return check("linear-team", false, detail, FIX.team);
-  }
-  return check("linear-team", true, facts.team ?? facts.teamId ?? "team");
 }
 
 function closeoutCheck(facts: ProbeFacts): DoctorCheck {
@@ -407,17 +371,6 @@ function tailscaleAuthKeyCheck(status: TailscaleAuthKeyStatus, tailnet: boolean)
 
 function note(name: string, detail: string): DoctorCheck {
   return { name, ok: true, detail, note: true };
-}
-
-function webhookDeliveryCheck(warning: LinearWebhookWarning | null): DoctorCheck {
-  return warning === null
-    ? check("linear-webhook-delivery", true, "no sign Linear disabled the webhook")
-    : check(
-        "linear-webhook-delivery",
-        false,
-        describeLinearWebhookWarning(warning),
-        LINEAR_WEBHOOK_FIX,
-      );
 }
 
 function secretsCheck(secrets: NonNullable<ProbeFacts["secrets"]>): DoctorCheck {

@@ -1,5 +1,4 @@
 import { journalCaught } from "../journal";
-import { readSecretFile } from "../credentials";
 import { existsSync } from "node:fs";
 import { mirrorPath, resolveAdapter } from "../acp";
 import type { GitReader } from "../closeout-spec";
@@ -20,15 +19,13 @@ import {
 } from "../config";
 import {
   distinctWorkspaceRepositoriesSteps,
+  issueSourceInstallsSteps,
   latestGitHubDeliverySteps,
-  linearWebhookWarningSteps,
   memberVmProvidersSteps,
   oldestWorkspaceNameSteps,
   type Db,
-  type LinearWebhookWarning,
 } from "../db";
 import { createFetchGitHubClient, mintInstallationToken, signAppJwt } from "../github";
-import { createLinearClient, readStoredToken } from "../linear";
 import { resolveLinearClient, type LinearClientResolution } from "../onboarding";
 import { readRepositoryConfig, REPOSITORY_CONFIG_PATH } from "../repository-config";
 import { doctorAgentProfiles } from "./agents";
@@ -72,15 +69,12 @@ export type ProbeFacts = {
   agentProfiles?: AgentProfiles[];
   githubDoctor: GitHubDoctorFacts;
   webhooks: boolean;
-  linearWebhook?: LinearWebhookWarning | null;
   workspace?: string | null;
   githubDelivery?: { event: string; receivedAt: number } | null;
   vmKeys?: { id: string; label: string; status: ExeDevTokenStatus }[];
   tailscaleAuthKey?: TailscaleAuthKeyStatus;
   publicUrl: string | null;
   repos: string[];
-  team: string | null;
-  teamId: string | null;
   claudeAdapter: { ok: boolean; detail: string };
   codexAdapter: { ok: boolean; detail: string };
   closeout: {
@@ -91,21 +85,15 @@ export type ProbeFacts = {
   pawsConfig: { ok: boolean; detail: string };
   githubWebhookSecret?: boolean;
   linearClient?: Pick<LinearClientResolution, "client" | "webhook" | "error"> | null;
-  /* Security: Linear is connected or meant to be. False only when people sign in with GitHub and no Linear credential is set, so Doctor leaves out its Linear rows. Missing means connected. */
+  /* Security: Linear is connected or meant to be. False only when people sign in with GitHub and no Linear OAuth client is set, so Doctor leaves out its Linear rows. Missing means connected. */
   linearConnected?: boolean;
-  linear: {
-    attempted: boolean;
-    reachable: boolean;
-    viewerId: string | null;
-    viewerMatches: boolean;
-    teamFound: boolean;
-    error: string | null;
-  };
+  /* Invariant: A workspace has a connected Linear install. Its plugin reports the connection itself. */
+  linearInstalled?: boolean;
 };
 
-/* Security: Paws holds a Linear credential: an access token from the environment or a stored token. */
+/* Why: The Linear plugin's own health rows report the connection, the viewer, the team and the webhook, so Doctor only decides whether its Linear setup rows apply. */
 export function linearConnected(facts: ProbeFacts): boolean {
-  return facts.linear.attempted;
+  return facts.linearInstalled === true;
 }
 
 export async function realProbeFacts(
@@ -121,11 +109,17 @@ export async function realProbeFacts(
     agentProfiles.flatMap((profile) => [profile.implementer.agent, profile.reviewer.agent]),
   );
   const unused = { ok: true, detail: "not required by configured agent profiles" };
-  const [linear, githubDoctor, pawsConfig] = await Promise.all([
-    linearFact(runtime, store),
+  const [githubDoctor, pawsConfig] = await Promise.all([
     githubDoctorFact(runtime, repo, env),
     pawsConfigFact(runtime.env.home, repos, git),
   ]);
+  const linearInstalled =
+    (await readPawsDb(store, (db) =>
+      db.run(function* (q) {
+        const installs = yield* issueSourceInstallsSteps(q, null, "linear");
+        return installs.some((row) => row.state === "connected" && row.revokedAt === null);
+      }),
+    )) ?? false;
   const linearClient = await readPawsDb(store, async (db) => {
     const { client, webhook, error } = await resolveLinearClient(
       db,
@@ -138,28 +132,23 @@ export async function realProbeFacts(
     configError: runtime.configError,
     linearConnected:
       signInModeOf(env) !== "github" ||
-      linear.attempted ||
+      linearInstalled ||
       runtime.linearClientId !== null ||
       (linearClient?.client ?? "unset") !== "unset",
     agentProfiles,
     githubDoctor,
     webhooks: runtime.webhooks,
     githubWebhookSecret: gitHubWebhookSecret(runtime.env.home, env) !== null,
-    linearWebhook: await readPawsDb(store, (db) =>
-      db.run((q) => linearWebhookWarningSteps(q, Date.now())),
-    ),
     githubDelivery: await readPawsDb(store, (db) => db.run(latestGitHubDeliverySteps)),
     workspace: await readPawsDb(store, (db) => db.run(oldestWorkspaceNameSteps)),
     publicUrl: runtime.publicUrl,
     repos,
-    team: runtime.linearTeam,
-    teamId: runtime.linearTeamId,
     claudeAdapter: agents.has("claude") ? adapterFact("implementer") : unused,
     codexAdapter: agents.has("codex") ? adapterFact("reviewer") : unused,
     closeout: CLOSEOUT_POLICY_FACT,
     pawsConfig,
-    linear,
     linearClient,
+    linearInstalled,
     ...(await vmProviderKeyFacts(runtime.env.home, store)),
     tailscaleAuthKey: tailscaleAuthKeyStatus(runtime.env.home),
   };
@@ -182,23 +171,6 @@ export async function vmProviderKeyFacts(
         : [];
     }),
   };
-}
-
-async function storedLinearToken(
-  runtime: ReturnType<typeof loadRuntime>,
-  store: Db | null,
-): Promise<string | null> {
-  const secretsDir = pawsPaths(runtime.env.home).secretsDir;
-  const stored = await readPawsDb(store, (db) => readStoredToken(db, secretsDir));
-  if (stored) return stored.accessToken;
-  try {
-    const file: unknown = JSON.parse(readSecretFile(runtime.linearTokenFile, false) ?? "null");
-    const token = (file as { accessToken?: unknown } | null)?.accessToken;
-    return typeof token === "string" && token.length > 0 ? token : null;
-  } catch (error) {
-    journalCaught(error, "probe.storedLinearToken.parse", null);
-    return null;
-  }
 }
 
 async function readPawsDb<T>(store: Db | null, read: (db: Db) => Promise<T>): Promise<T | null> {
@@ -265,57 +237,6 @@ async function chosenRepositories(runtime: RuntimeConfig, store: Db | null): Pro
   return [...new Set([...chosen, ...runtime.repos])];
 }
 
-async function linearFact(
-  runtime: ReturnType<typeof loadRuntime>,
-  store: Db | null,
-): Promise<ProbeFacts["linear"]> {
-  const empty = {
-    attempted: false,
-    reachable: false,
-    viewerId: null,
-    viewerMatches: false,
-    teamFound: false,
-    error: null,
-  };
-  const credential = runtime.linearAccessToken ?? (await storedLinearToken(runtime, store));
-  if (credential === null) return empty;
-  const token = async () => credential;
-  try {
-    const client = createLinearClient({
-      auth: { hasToken: async () => true, ensureFresh: token, forceRefresh: token },
-      fetch: (input, init) => fetch(input, { ...init, signal: AbortSignal.timeout(8_000) }),
-    });
-    const teamId = runtime.linearTeamId;
-    const data =
-      teamId === null
-        ? await client.query("query Viewer { viewer { id } }")
-        : await client.query(
-            `query ViewerTeam($id: String!) {
-              viewer { id }
-              team(id: $id) { id key }
-            }`,
-            { id: teamId },
-          );
-    const root = isRecord(data) ? data : {};
-    const viewer = isRecord(root["viewer"]) ? readString(root["viewer"], "id") : null;
-    const team = isRecord(root["team"]) ? root["team"] : null;
-    const viewerMatches =
-      viewer !== null && (runtime.linearViewerId === null || runtime.linearViewerId === viewer);
-    return {
-      attempted: true,
-      reachable: viewer !== null,
-      viewerId: viewer,
-      viewerMatches,
-      teamFound: teamId !== null && team !== null,
-      error: viewer === null ? "Linear viewer id was missing" : null,
-    };
-  } catch (error) {
-    journalCaught(error, "probe.linearFact.createLinearClient", null);
-    const message = error instanceof Error ? error.message : "Linear could not be reached";
-    return { ...empty, attempted: true, error: message };
-  }
-}
-
 function splitRepo(value: string | null): { owner: string; repo: string } | null {
   if (value === null) return null;
   const slash = value.indexOf("/");
@@ -324,11 +245,6 @@ function splitRepo(value: string | null): { owner: string; repo: string } | null
   const repo = value.slice(slash + 1);
   if (!/^[A-Za-z0-9._-]+$/.test(owner) || !/^[A-Za-z0-9._-]+$/.test(repo)) return null;
   return { owner, repo };
-}
-
-function readString(record: Record<string, unknown>, key: string): string | null {
-  const value = record[key];
-  return typeof value === "string" && value.length > 0 ? value : null;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

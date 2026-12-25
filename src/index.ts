@@ -266,7 +266,7 @@ import {
   recordQueueDepths,
   setGauge,
 } from "./metrics";
-import { doctorChecks, realProbe } from "./doctor";
+import { doctorChecks, realProbe, withSourceChecks } from "./doctor";
 import type { IssueProviderInstance, IssueSource, PluginInstallation } from "./plugins";
 import {
   createPluginPackages,
@@ -2491,10 +2491,16 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         }));
         return realProbe(envSource, store, githubGitReader).then(
           async (probe) => [
-            ...doctorChecks(probe, { deployLagUnavailable: await deployLagUnavailable(deployLag) }),
-            ...keyChecks,
-            ...pluginChecks,
-            ...sourceChecks,
+            ...withSourceChecks(
+              [
+                ...doctorChecks(probe, {
+                  deployLagUnavailable: await deployLagUnavailable(deployLag),
+                }),
+                ...keyChecks,
+                ...pluginChecks,
+              ],
+              sourceChecks,
+            ),
           ],
           (error: unknown) => [
             {
