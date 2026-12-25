@@ -2204,7 +2204,9 @@ export async function openRunnerRuntime(options: {
         const phase =
           savedPhase ??
           [
-            ...log.matchAll(/"event":"worker_phase","phase":"(checkout|mise|agent|verify|closeout|push)"/g),
+            ...log.matchAll(
+              /"event":"worker_phase","phase":"(checkout|mise|agent|verify|closeout|push)"/g,
+            ),
           ].at(-1)?.[1];
         if ((await broker.unitResult?.(entry.execution.id)) === "oom-kill")
           throw new WorkerOutOfMemory(
