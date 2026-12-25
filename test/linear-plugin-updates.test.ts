@@ -67,9 +67,7 @@ async function delegatedIssue() {
       open: (_name, text) => text.slice("sealed:".length),
     },
   });
-  finear.deliverTo((request) =>
-    wiring.linearPath!.route(request, async () => new Response("old path", { status: 401 })),
-  );
+  finear.deliverTo((request) => wiring.linearPath!.route(request));
   const { clientId, clientSecret, callbackUrl } = FINEAR;
   await wiring.host.saveSettings("workspace", "linear", { clientId, clientSecret });
   const signIn = await wiring.host.connect("workspace", "linear", { userId: "ada", callbackUrl });
