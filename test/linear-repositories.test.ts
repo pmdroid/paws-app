@@ -2,10 +2,10 @@ import { describe, expect, test } from "bun:test";
 import {
   createFakeTracker,
   createLinearTracker,
-  type CandidateRepository,
   LinearGraphQLError,
   type LinearClient,
 } from "../src/linear";
+import type { CandidateRepository } from "../src/core";
 import type { OutboxRow } from "../src/db";
 import { deliverLinearOutbox } from "../src/loop";
 

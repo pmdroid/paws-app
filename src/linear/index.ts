@@ -9,16 +9,6 @@ export {
   LinearIssueClosedError,
   linearReadRetry,
 } from "./acknowledge";
-export type {
-  ActionDetails,
-  CandidateRepository,
-  DependencyEdge,
-  EpicSnapshot,
-  IntakeDecision,
-  LinearSubIssue,
-  ProgressUpdate,
-  SessionUpdate,
-} from "../core";
 export type { TrackerAdapter, TrackerRequestOptions } from "./adapter";
 export {
   budgetFromHeaders,

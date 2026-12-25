@@ -3,12 +3,8 @@ import { asc, eq } from "drizzle-orm";
 import { ensureLinearSession, listOutbox, recordLinearInstallation } from "../src/db";
 import { stopUndelegatedIssue } from "../src/loop";
 import { seed } from "./pglite-fixtures";
-import {
-  createInboxStore,
-  createLinearIntake,
-  type AcceptedLinearEvent,
-  type EpicSnapshot,
-} from "../src/linear";
+import { createInboxStore, createLinearIntake, type AcceptedLinearEvent } from "../src/linear";
+import type { EpicSnapshot } from "../src/core";
 import { createParentFixturePg } from "./local/parent-fixture";
 
 type Fixture = Awaited<ReturnType<typeof createParentFixturePg>>;

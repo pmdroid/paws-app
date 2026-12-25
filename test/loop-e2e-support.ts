@@ -56,8 +56,8 @@ import {
   createFakeTracker,
   LinearRateLimitError,
   type AcceptedLinearEvent,
-  type ActionDetails,
 } from "../src/linear";
+import type { ActionDetails } from "../src/core";
 
 import { findOpenQuestion } from "../src/questions";
 
