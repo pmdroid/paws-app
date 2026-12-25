@@ -829,6 +829,20 @@ export function* issueVmSpendSettingsSteps(q: Q, workspaceId: string) {
   );
 }
 
+export function* recentIssueVmWorkspacesSteps(
+  q: Q,
+  { provider, since }: { provider: string; since: number },
+) {
+  const { issueVm: vm } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .selectDistinct({ workspaceId: vm.workspaceId })
+      .from(vm)
+      .where(and(eq(vm.provider, provider), gte(vm.createdAt, since))),
+  );
+  return rows.map((row) => row.workspaceId);
+}
+
 export function* clearIssueVmSnapshotSteps(
   q: Q,
   input: { workspaceId: string; provider: string; updatedBy: string; now: number },

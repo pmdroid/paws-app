@@ -6,6 +6,7 @@ export type IssueVmSettings = {
   deleteAfterHours: number;
   exeDevImage: boolean;
   exeDevStandalone: boolean;
+  boatPrepareSnapshot: boolean;
 };
 
 export type StoredIssueVmSettings = Partial<IssueVmSettings>;
@@ -16,6 +17,7 @@ const ISSUE_VM_KEYS = {
   delete_after_hours: { field: "deleteAfterHours", min: 1, max: 1440, fallback: 1 },
   exe_dev_image: { field: "exeDevImage", fallback: false },
   exe_dev_standalone: { field: "exeDevStandalone", fallback: false },
+  boat_prepare_snapshot: { field: "boatPrepareSnapshot", fallback: true },
 } as const;
 
 type IssueVmKey = keyof typeof ISSUE_VM_KEYS;
@@ -90,7 +92,7 @@ export function writeIssueVmSettings(path: string, settings: StoredIssueVmSettin
   return saveSettingsSections(path, (stored) => {
     const previous = stored["issue_vm"];
     if (previous !== null && typeof previous === "object" && !Array.isArray(previous)) {
-      for (const key of ["exe_dev_image", "exe_dev_standalone"] as const) {
+      for (const key of ["exe_dev_image", "exe_dev_standalone", "boat_prepare_snapshot"] as const) {
         const value = (previous as Record<string, unknown>)[key];
         if (settings[ISSUE_VM_KEYS[key].field] === undefined && typeof value === "boolean")
           section[key] = value;
@@ -112,6 +114,9 @@ export function patchIssueVmPluginOptions(path: string, options: StoredIssueVmSe
         ...(options.exeDevStandalone === undefined
           ? {}
           : { exe_dev_standalone: options.exeDevStandalone }),
+        ...(options.boatPrepareSnapshot === undefined
+          ? {}
+          : { boat_prepare_snapshot: options.boatPrepareSnapshot }),
       },
     };
   });

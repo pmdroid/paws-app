@@ -1,0 +1,292 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { clearSyncCursorSteps, saveIssueVmSpendSettingsSteps, type Db } from "../src/db";
+import {
+  createBoatIssueVms,
+  createBoatSnapshots,
+  createStartQueue,
+  recordIssueVmSteps,
+} from "../src/issue-vm";
+import {
+  createFakeBoat,
+  createFakeBootstrap,
+  ProvisioningError,
+  type FakeBoatOptions,
+} from "../src/provisioning";
+import { fakeBoatAdapter } from "./fake-boat-plugin";
+import { tempStore } from "./pglite";
+import { NOW, workspaceWithRunners } from "./runner-slot-fixture";
+
+const HOUR = 3_600_000;
+const SIZE = { cpu: 4, memoryGb: 8 };
+
+let db: Db;
+let workspaceId: string;
+let adminId: string;
+let close: () => Promise<void>;
+beforeEach(async () => {
+  const opened = await tempStore();
+  db = opened.db;
+  close = opened.close;
+  const { queue, workspace, userId } = await workspaceWithRunners(db);
+  workspaceId = workspace.id;
+  adminId = userId;
+  await queue("item");
+  await db.transaction((q) =>
+    recordIssueVmSteps(q, {
+      itemId: "item",
+      workspaceId,
+      memberUserId: userId,
+      now: NOW,
+      provider: "boat",
+      spec: { vcpus: 2, memoryGb: 4, diskGb: null, packages: [] },
+    }),
+  );
+});
+afterEach(() => close());
+
+function setup(boatOptions: FakeBoatOptions = {}) {
+  let now = NOW + 1;
+  const clock = {
+    now: () => now,
+    sleep: async (ms: number) => {
+      now += ms;
+    },
+  };
+  const state = { enabled: true, installKey: "a".repeat(64), version: "1.2.3" };
+  const boat = createFakeBoat({ now: clock.now, ...boatOptions });
+  const adapter = fakeBoatAdapter(boat);
+  const bootstrap = createFakeBootstrap();
+  const current = async () => ({
+    ...bootstrap,
+    runnerVersion: state.version,
+    installKey: state.installKey,
+  });
+  const open = (controlPlaneUrl = "https://paws.example.com") =>
+    createBoatSnapshots({
+      store: db,
+      boat,
+      adapter,
+      bootstrap: current,
+      readToken: () => "boat_fake-key",
+      enabled: () => state.enabled,
+      controlPlaneUrl,
+      clock,
+    });
+  const snapshots = open();
+  const ids = new Map<string, string>();
+  const vms = createBoatIssueVms({
+    adapter,
+    bootstrap,
+    prepared: snapshots.prepared,
+    queue: createStartQueue({ startsPerMinute: 10, clock }),
+    readToken: () => "boat_fake-key",
+    rememberedId: async (name) => ids.get(name) ?? null,
+    remember: (name, id) => void ids.set(name, id),
+    clock,
+  });
+  const create = (name: string, snapshot: string | null = null) =>
+    vms.create({
+      name,
+      key: `key-${name}`,
+      snapshot,
+      size: SIZE,
+      mintToken: async () => "token",
+    });
+  const steps = (vm: string) =>
+    bootstrap.calls.filter((call) => call.vm === vm).map((call) => call.step);
+  const stops = (vm: string) =>
+    boat.calls.filter((call) => call.operation === "stopVm" && call.vm === vm).length;
+  const run = (signal = new AbortController().signal) => snapshots.run(signal);
+  const creates = () => boat.calls.filter((call) => call.operation === "createVm");
+  return {
+    boat,
+    bootstrap,
+    snapshots,
+    open,
+    state,
+    create,
+    steps,
+    stops,
+    run,
+    creates,
+    advance: (ms: number) => (now += ms),
+  };
+}
+
+test("Paws builds, checks and saves a snapshot, and new VMs start from it without a stop", async () => {
+  const w = setup();
+  await w.run();
+  const snapshot = (await w.snapshots.prepared.find())!;
+  expect(snapshot).toMatch(/^paws-runner-[0-9a-f]{8}-1-2-3-aaaaaaaa$/);
+  const [source, trial] = w.creates().map((call) => call.vm);
+  expect(w.steps(source!)).toEqual(["startInstall", "installStatus", "installStatus", "sealImage"]);
+  expect(w.stops(source!)).toBe(1);
+  expect(w.steps(trial!)).toEqual(["checkImage"]);
+  expect(w.boat.sandboxes.size).toBe(0);
+
+  await w.create("pas-1-vm");
+  expect(w.boat.sandboxes.get("pas-1-vm")).toMatchObject({
+    from: snapshot,
+    size: SIZE,
+    ttlSeconds: null,
+  });
+  expect(w.stops("pas-1-vm")).toBe(0);
+  expect(w.steps("pas-1-vm")[0]).toBe("checkImage");
+  expect(w.steps("pas-1-vm")).toContain("enroll");
+
+  await w.run();
+  expect(w.creates()).toHaveLength(3);
+});
+
+test("the build never enrolls a runner and its VMs stop themselves", async () => {
+  const seen: (number | null)[] = [];
+  const w = setup({ closeInbound: (vm) => void seen.push(w.boat.sandboxes.get(vm)!.ttlSeconds) });
+  await w.run();
+  expect(seen).toEqual([3_600, 3_600]);
+  const steps = w.bootstrap.calls.map((call) => call.step);
+  for (const step of ["stageToken", "joinTailnet", "enroll", "startRunner"] as const)
+    expect(steps).not.toContain(step);
+});
+
+test("without a prepared snapshot a VM installs as before", async () => {
+  const w = setup();
+  await w.create("pas-1-vm");
+  expect(w.boat.sandboxes.get("pas-1-vm")?.from).toBeNull();
+  expect(w.stops("pas-1-vm")).toBe(1);
+  expect(w.steps("pas-1-vm")[0]).toBe("startInstall");
+});
+
+test("a workspace's own snapshot wins, and Paws builds none when every workspace has one", async () => {
+  const w = setup();
+  await w.run();
+  await w.create("pas-1-vm", "mine");
+  expect(w.boat.sandboxes.get("pas-1-vm")?.from).toBe("mine");
+  expect(w.stops("pas-1-vm")).toBe(1);
+
+  await db.transaction((q) =>
+    saveIssueVmSpendSettingsSteps(q, {
+      workspaceId,
+      changes: { snapshots: { boat: "mine" } },
+      defaultLimitUsd: 1,
+      updatedBy: adminId,
+      now: NOW,
+    }),
+  );
+  w.state.version = "1.2.4";
+  const before = w.creates().length;
+  await w.run();
+  expect(w.creates()).toHaveLength(before);
+});
+
+test("nothing is built while it is off or Boat has not been used for two weeks", async () => {
+  const w = setup();
+  w.state.enabled = false;
+  await w.run();
+  expect(await w.snapshots.prepared.find()).toBeNull();
+  w.state.enabled = true;
+  w.advance(15 * 24 * HOUR);
+  await w.run();
+  expect(w.boat.calls).toEqual([]);
+});
+
+test("a refused plan deletes the build VM and waits a week", async () => {
+  let refuse = true;
+  const w = setup({
+    saveSnapshot: () => {
+      if (refuse)
+        throw new ProvisioningError(
+          "saveSnapshot",
+          "unauthorized",
+          "No.",
+          403,
+          "plan_required: $100",
+        );
+    },
+  });
+  await w.run();
+  expect(w.boat.sandboxes.size).toBe(0);
+  expect(await w.snapshots.prepared.find()).toBeNull();
+  refuse = false;
+  w.advance(6 * 24 * HOUR);
+  await w.run();
+  expect(w.creates()).toHaveLength(1);
+  w.advance(25 * HOUR);
+  await w.run();
+  expect(await w.snapshots.prepared.find()).not.toBeNull();
+});
+
+test("a snapshot whose check fails is never used", async () => {
+  const w = setup();
+  w.bootstrap.fail("checkImage", "Docker for agent jobs is not working");
+  await w.run();
+  expect(w.boat.sandboxes.size).toBe(0);
+  expect(await w.snapshots.prepared.find()).toBeNull();
+  expect(w.boat.snapshots.size).toBe(0);
+  await w.create("pas-1-vm");
+  expect(w.boat.sandboxes.get("pas-1-vm")?.from).toBeNull();
+});
+
+test("a finished snapshot from a build Paws was stopped in is only checked", async () => {
+  const before = setup();
+  await before.run();
+  const snapshot = (await before.snapshots.prepared.find())!;
+  await db.run((q) => clearSyncCursorSteps(q, `boat-snapshot-ready:${snapshot}`));
+  const w = setup();
+  w.boat.snapshots.set(snapshot, { state: "ready", createdAt: NOW });
+  await w.run();
+  expect(await w.snapshots.prepared.find()).toBe(snapshot);
+  expect(w.creates().map((call) => call.vm.endsWith("-check"))).toEqual([true]);
+});
+
+test("a prepared snapshot that stops working is dropped after one failed VM", async () => {
+  const w = setup();
+  await w.run();
+  w.bootstrap.fail("checkImage", "Docker for agent jobs is not working");
+  await expect(w.create("pas-1-vm")).rejects.toThrow("Docker for agent jobs");
+  await w.create("pas-2-vm");
+  expect(w.boat.sandboxes.get("pas-2-vm")?.from).toBeNull();
+});
+
+test("a snapshot deleted at Boat falls back to the default image in the same create", async () => {
+  const w = setup();
+  await w.run();
+  w.boat.snapshots.clear();
+  await w.create("pas-1-vm");
+  expect(w.boat.sandboxes.get("pas-1-vm")?.from).toBeNull();
+  expect(w.steps("pas-1-vm")[0]).toBe("startInstall");
+  expect(await w.snapshots.prepared.find()).toBeNull();
+});
+
+test("a create interrupted before the snapshot existed reuses its VM", async () => {
+  const w = setup();
+  const first = await w.boat.createVm("pas-1-vm", SIZE, { key: "key-pas-1-vm" });
+  await w.run();
+  const vm = await w.create("pas-1-vm");
+  expect(vm.id).toBe(first.id);
+  expect(w.stops("pas-1-vm")).toBe(1);
+  expect(await w.snapshots.prepared.find()).not.toBeNull();
+});
+
+test("a new version gets its own snapshot; the newest two stay and another Paws's are untouched", async () => {
+  const w = setup();
+  await w.open("https://other.example.com").run(new AbortController().signal);
+  const [other] = [...w.boat.snapshots.keys()];
+  const made: string[] = [];
+  for (const version of ["1.2.3", "1.2.4", "1.2.5"]) {
+    w.state.version = version;
+    expect(await w.snapshots.prepared.find()).toBeNull();
+    await w.run();
+    made.push((await w.snapshots.prepared.find())!);
+  }
+  expect([...w.boat.snapshots.keys()].sort()).toEqual([other!, made[1]!, made[2]!].sort());
+});
+
+test("stopping Paws deletes the build VM and the next start builds again at once", async () => {
+  const stop = new AbortController();
+  const w = setup({ saveSnapshot: () => stop.abort() });
+  await w.run(stop.signal);
+  expect(w.boat.sandboxes.size).toBe(0);
+  w.advance(1);
+  await w.run();
+  expect(await w.snapshots.prepared.find()).not.toBeNull();
+});

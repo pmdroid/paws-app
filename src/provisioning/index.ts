@@ -36,8 +36,8 @@ export type {
   TailnetJoinOutcome,
   TailscaleRelease,
 } from "./bootstrap";
-export { BOAT_ENDPOINT, createBoat } from "./boat";
-export type { Boat, BoatOptions } from "./boat";
+export { BOAT_ENDPOINT, createBoat, hasBoatCode } from "./boat";
+export type { Boat, BoatOptions, BoatSnapshots, BoatSnapshotState } from "./boat";
 export {
   createExeDev,
   DEFAULT_MAX_RESPONSE_BYTES,

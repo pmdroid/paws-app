@@ -13,13 +13,13 @@ import {
   type VmRunnerBootstrap,
 } from "../../api";
 
-type BoatCreateSpec = VmCreateSpec & { snapshot?: string };
+type BoatCreateSpec = VmCreateSpec & { snapshot?: string; ttlSeconds?: number };
 type BoatState = Exclude<ProviderVmState, "missing">;
 type BoatTransport = {
   createVm(
     name: string,
     size?: Pick<VmCreateSpec, "cpu" | "memoryGb" | "diskGb">,
-    request?: { key: string; from?: string },
+    request?: { key: string; from?: string; ttlSeconds?: number },
   ): Promise<ProviderVmRef>;
   getVm(name: string): Promise<{ name: string; state: BoatState; status: string }>;
   listVms(): Promise<{ id: string; state: BoatState }[]>;
@@ -60,8 +60,13 @@ export const boatVmSettings = {
       id: "snapshot",
       type: "text",
       label: "Issue VM snapshot",
-      help: "Leave blank to use the default image.",
+      help: "Leave blank to use the snapshot Paws prepares, or the default image without one.",
       pattern: "^(?:bsh_[A-Za-z0-9]{1,64}|[A-Za-z0-9][A-Za-z0-9._-]{0,63})?$",
+    },
+    {
+      id: "prepareSnapshot",
+      type: "boolean",
+      label: "Prepare a snapshot for each Paws version, so new VMs start faster",
     },
   ],
 } as const satisfies import("../../api").VmSettingsDescription;
@@ -95,7 +100,7 @@ export function createBoatVmPlugin(client: BoatTransport, isMissing: (error: unk
   const adapter = {
     async create(
       name: string,
-      { cpu, memoryGb, diskGb, snapshot }: BoatCreateSpec,
+      { cpu, memoryGb, diskGb, snapshot, ttlSeconds }: BoatCreateSpec,
       operationId: string,
       reporter?: VmLifecycleReporter,
     ) {
@@ -107,6 +112,7 @@ export function createBoatVmPlugin(client: BoatTransport, isMissing: (error: unk
       return client.createVm(name, size, {
         key: operationId,
         ...(snapshot === undefined ? {} : { from: snapshot }),
+        ...(ttlSeconds === undefined ? {} : { ttlSeconds }),
       });
     },
     async status(name) {
@@ -205,12 +211,17 @@ export function createBoatVmPlugin(client: BoatTransport, isMissing: (error: unk
       createRunnerVm(
         name: string,
         size?: BoatCreateSpec,
-        request?: { key: string; from?: string | null },
+        request?: { key: string; from?: string | null; ttlSeconds?: number },
       ) {
         const snapshot = request?.from;
+        const ttlSeconds = request?.ttlSeconds;
         return adapter.create(
           name,
-          snapshot ? { ...size, snapshot } : (size ?? {}),
+          {
+            ...size,
+            ...(snapshot ? { snapshot } : {}),
+            ...(ttlSeconds === undefined ? {} : { ttlSeconds }),
+          },
           request?.key ?? name,
         );
       },

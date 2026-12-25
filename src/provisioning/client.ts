@@ -49,6 +49,9 @@ export const DEFAULT_TIMEOUT_MS: Readonly<Record<ProvisioningOperation, number>>
   stopVm: 60_000,
   resumeVm: 120_000,
   closeInbound: 15_000,
+  saveSnapshot: 30_000,
+  readSnapshots: 15_000,
+  deleteSnapshot: 30_000,
 };
 
 export const DEFAULT_MAX_RESPONSE_BYTES: Readonly<Record<ProvisioningOperation, number>> = {
@@ -63,6 +66,9 @@ export const DEFAULT_MAX_RESPONSE_BYTES: Readonly<Record<ProvisioningOperation, 
   stopVm: 64 * 1024,
   resumeVm: 64 * 1024,
   closeInbound: 64 * 1024,
+  saveSnapshot: 64 * 1024,
+  readSnapshots: 64 * 1024,
+  deleteSnapshot: 64 * 1024,
 };
 
 const TOKEN = /^[A-Za-z0-9._~+/=-]+$/;

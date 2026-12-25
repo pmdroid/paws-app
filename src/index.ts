@@ -202,6 +202,7 @@ import {
   enqueueCloseoutPolicyRefresh,
   githubConnectionSteps,
   enqueueJobOnce,
+  whileJobSlotReleased,
   shortenRecurringJob,
   maintainPglite,
   jobRunAtByKeySteps,
@@ -423,6 +424,9 @@ import {
   DEFAULT_MONTHLY_LIMIT_USD,
   enabledIssueVmProviders,
   issueVmProviderVmId,
+  BOAT_SNAPSHOT_EVERY_MS,
+  BOAT_SNAPSHOT_JOB,
+  createBoatSnapshots,
   createIssueVmSweep,
   ISSUE_VM_ADVANCE_JOB,
   ISSUE_VM_SWEEP_EVERY_MS,
@@ -1011,10 +1015,13 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           snapshot:
             (await store.run((q) => issueVmSpendSettingsSteps(q, workspaceId)))?.snapshots.boat ??
             null,
+          prepareSnapshot: issueVmSettings(loadSettings(paths.home).issueVm).boatPrepareSnapshot,
         }),
-        save: async (actor, { snapshot }) => {
-          if (typeof snapshot !== "string" || !(await admin(actor)))
-            throw new Error("Boat snapshot changes are not permitted.");
+        save: async (actor, { snapshot, prepareSnapshot }) => {
+          if (!(await admin(actor))) throw new Error("Boat snapshot changes are not permitted.");
+          if (typeof prepareSnapshot === "boolean")
+            await patchIssueVmPluginOptions(paths.home, { boatPrepareSnapshot: prepareSnapshot });
+          if (typeof snapshot !== "string") return;
           const { workspaceId, userId } = actor;
           await store.transaction((q) =>
             saveIssueVmSpendSettingsSteps(q, {
@@ -1879,7 +1886,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const tailscaleAuthKey = tailscaleAuthKeyReader(paths.home);
   const memberVmExeDev = createExeDev({ readToken: exeDevToken });
   const providerVmId = async (name: string) =>
-    (await memberVmProviderId(store, name)) ?? (await issueVmProviderVmId(store, name));
+    boatSnapshots.vmId(name) ??
+    (await memberVmProviderId(store, name)) ??
+    (await issueVmProviderVmId(store, name));
   const memberVmBoat = createBoat({
     readToken: () => readVmProviderToken(paths.home, "boat"),
     lookup: providerVmId,
@@ -1927,11 +1936,23 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           vmPlugins.hetznerTokenReadable,
         )
       : null;
+  const boatSnapshots = createBoatSnapshots({
+    store,
+    boat: memberVmBoat,
+    adapter: boatAdapter,
+    bootstrap: () => issueVmBootstrap("boat"),
+    readToken: () => readVmProviderToken(paths.home, "boat"),
+    enabled: () =>
+      issueVmProviders().includes("boat") &&
+      issueVmSettings(loadSettings(paths.home).issueVm).boatPrepareSnapshot,
+    controlPlaneUrl: runtime.publicUrl,
+  });
   const issueVmDrivers = createIssueVmDrivers(store, options?.issueVmDrivers, {
     exeDevVmAdapter,
     boatVmAdapter: boatAdapter,
     readToken: (provider) => readVmProviderToken(paths.home, provider),
     bootstrap: (provider) => issueVmBootstrap(provider),
+    preparedBoatSnapshots: boatSnapshots.prepared,
     onPhase: reportIssueVmPhaseSteps,
   });
   if (hetznerRuntime && !options?.issueVmDrivers) issueVmDrivers.hetzner = hetznerRuntime.driver;
@@ -2877,6 +2898,15 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         }),
       );
       created.jobs.register(ISSUE_VM_SWEEP_JOB, () => issueVmSweep());
+      created.jobs.register(BOAT_SNAPSHOT_JOB, (_job, context) =>
+        whileJobSlotReleased(() => boatSnapshots.run(context.signal)),
+      );
+      await enqueueJobOnce(store, {
+        queue: BOAT_SNAPSHOT_JOB,
+        jobKey: BOAT_SNAPSHOT_JOB,
+        recurringEveryMs: BOAT_SNAPSHOT_EVERY_MS,
+        now: Date.now(),
+      });
       created.jobs.register(ISSUE_VM_ADVANCE_JOB, async (job) => {
         const vmId = issueVmAdvanceJobVm(job.payload);
         if (vmId !== null) await issueVmSweep.start(vmId);
