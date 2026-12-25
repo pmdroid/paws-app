@@ -79,6 +79,8 @@ import {
   completeSecretStart,
   migrateAgentCredentials,
   readAgentCredentialSteps,
+  openSecret,
+  sealSecret,
 } from "./credentials";
 import { ArtifactRejectedError, mirrorPath } from "./acp";
 import { createRunnerModelCatalog, repositoryProfileSteps } from "./runner-models";
@@ -266,7 +268,7 @@ import {
   recordQueueDepths,
   setGauge,
 } from "./metrics";
-import { doctorChecks, realProbe } from "./doctor";
+import { doctorChecks, realProbe, withSourceChecks } from "./doctor";
 import type { IssueProviderInstance, IssueSource, PluginInstallation } from "./plugins";
 import {
   createPluginPackages,
@@ -279,6 +281,8 @@ import {
   createGitHubIssueRoutes,
   githubIssueCredentials,
   createSourceWiring,
+  linearAdoptionChecks,
+  linearCredentialAuth,
 } from "./source-wiring";
 import {
   ALERTS_EXPORT_EVERY_MS,
@@ -337,6 +341,7 @@ import {
   createLinearLedger,
   importLinearTokenFile,
   createLinearAuth,
+  type LinearAuth,
   linearNeedsReconnect,
   readStoredToken,
   linearConnectionChangedEvent,
@@ -868,6 +873,23 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     return true;
   };
   const linearClient = () => resolveLinearClient(store, paths.secretsDir, envSource);
+  const linearInstallAuth = (auth: LinearAuth) =>
+    linearCredentialAuth(
+      {
+        db: store,
+        secretsDir: paths.secretsDir,
+        secrets: {
+          seal: (name, value) => sealSecret(paths.secretsDir, name, value),
+          open: (name, text) => openSecret(paths.secretsDir, name, text),
+        },
+        env: envSource,
+        client: linearClient,
+        now: Date.now,
+        isAuthorized: async () => !linearReconnect && !(await linearRevoked()),
+        onReconnect: needsReconnect,
+      },
+      auth,
+    );
   const linearClientId = async () => (await linearClient()).clientId ?? "";
   const linearRevoked = async () => {
     const { clientId, reconnect } = await linearClient();
@@ -1448,6 +1470,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     budget: linearBudgetStore(store, runtime.linearClientId ?? "linear"),
     secretsDir: paths.secretsDir,
     client: linearClient,
+    wrapAuth: linearInstallAuth,
     isAuthorized: async () => !linearReconnect && !(await linearRevoked()),
     onReconnect: needsReconnect,
     cancelWebhookIntake: async (sessionId) => orchestrator?.cancelWebhookIntake(sessionId),
@@ -1619,6 +1642,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     secretsDir: paths.secretsDir,
     env: linearEnv(runtime, envSource),
     client: linearClient,
+    wrapAuth: linearInstallAuth,
     isAuthorized: async () => !linearReconnect && !(await linearRevoked()),
     onReconnect: needsReconnect,
     ledger: createLinearLedger({
@@ -1628,14 +1652,14 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   });
 
   if (publicDashboard && (await readStoredToken(store, paths.secretsDir)) !== null)
-    await (
+    await linearInstallAuth(
       await createLinearAuth({
         db: store,
         secretsDir: paths.secretsDir,
         clientId: null,
         clientSecret: null,
         client: linearClient,
-      })
+      }),
     )
       .ensureFresh()
       .catch(needsReconnect);
@@ -2375,6 +2399,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     linearSessionStarterFor,
     sourceRepositorySuggestions,
     linearSource,
+    linearAdoption,
   } = await createSourceWiring({
     store,
     paths,
@@ -2488,17 +2513,26 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         const failedKeys = await store.run((q) =>
           failedWorkspaceKeysSteps(q, scope?.workspaceId ?? undefined),
         );
-        const keyChecks = workspaceKeyAlerts(failedKeys).map(({ title, detail }) => ({
-          name: title,
-          ok: false,
-          detail,
-        }));
+        const keyChecks = [
+          ...workspaceKeyAlerts(failedKeys).map(({ title, detail }) => ({
+            name: title,
+            ok: false,
+            detail,
+          })),
+          ...linearAdoptionChecks(linearAdoption),
+        ];
         return realProbe(envSource, store, githubGitReader).then(
           async (probe) => [
-            ...doctorChecks(probe, { deployLagUnavailable: await deployLagUnavailable(deployLag) }),
-            ...keyChecks,
-            ...pluginChecks,
-            ...sourceChecks,
+            ...withSourceChecks(
+              [
+                ...doctorChecks(probe, {
+                  deployLagUnavailable: await deployLagUnavailable(deployLag),
+                }),
+                ...keyChecks,
+                ...pluginChecks,
+              ],
+              sourceChecks,
+            ),
           ],
           (error: unknown) => [
             {

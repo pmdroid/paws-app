@@ -71,6 +71,21 @@ export function* linearWorkspaceIdsSteps(q: Q): Steps<string[]> {
   return rows.map((row) => row.id);
 }
 
+export function* linearWorkspaceForOrganizationSteps(
+  q: Q,
+  organizationId: string,
+): Steps<string | null> {
+  const { workspace } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .select({ id: workspace.id })
+      .from(workspace)
+      .where(eq(workspace.linearOrganizationId, organizationId))
+      .orderBy(workspace.id),
+  );
+  return rows.length === 1 ? rows[0]!.id : null;
+}
+
 export function* clearLinearPluginPathSteps(q: Q, workspaceId: string): Steps<void> {
   const { linearPluginPath } = q.t;
   yield* q.exec(

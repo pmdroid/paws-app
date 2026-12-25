@@ -26,9 +26,9 @@ import {
   createFakeTracker,
   parseAgentEvent,
   type AcceptedLinearEvent,
-  type IntakeDecision,
   type LinearMemberIdentity,
 } from "../../src/linear";
+import type { IntakeDecision } from "../../src/core";
 import { attachOrchestrator } from "../../src/loop";
 import { getQuestion } from "../../src/questions";
 import { tempStore } from "../pglite";

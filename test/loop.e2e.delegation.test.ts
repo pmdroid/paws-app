@@ -28,7 +28,8 @@ import {
   listOutbox,
 } from "../src/db";
 import { createFakeGitHub, type GitHubTokenProvider } from "../src/github";
-import { createFakeTracker, createLinearFileTransfer, type SessionUpdate } from "../src/linear";
+import { createFakeTracker, createLinearFileTransfer } from "../src/linear";
+import type { SessionUpdate } from "../src/core";
 import { createEvidenceStore } from "../src/evidence";
 import { findOpenQuestion, getQuestion } from "../src/questions";
 import { handleStatusRequest, parseIssueDetailResponse } from "../src/dashboard";

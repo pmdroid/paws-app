@@ -12,6 +12,7 @@ import {
   type IssueSource,
   type IssueSourceConnected,
   type IssueSourceContext,
+  type IssueSourceState,
   type JsonValue,
 } from "../plugins";
 import { createLinearAccessReads } from "./access";
@@ -237,6 +238,20 @@ export type LinearSource = IssueSource & {
   ): Promise<boolean>;
 };
 
+/* Security: An install's OAuth client: the environment, then its own settings, then the client the setup link or Settings saved. */
+export async function linearClientSettings(
+  config: unknown,
+  env: EnvSource,
+  shared?: () => Promise<{ clientId: string | null; clientSecret: string | null }>,
+): Promise<LinearSourceSettings> {
+  const settings = linearSourceSettings(config, env);
+  if (settings.client !== "unset" || settings.clientError !== null) return settings;
+  const saved = await shared?.();
+  if (!saved?.clientId || !saved.clientSecret) return settings;
+  const { clientId, clientSecret } = saved;
+  return { ...settings, clientId, clientSecret, client: "settings" };
+}
+
 export function isLinearSource(source: IssueSource): source is LinearSource {
   return (
     source.definition.name === LINEAR_PROVIDER &&
@@ -316,6 +331,30 @@ function installationOf(value: JsonValue | null): Installation | null {
     : null;
 }
 
+/* Invariant: The install's state names the moved token, client and app installation use, so the old Linear credential can move into an install. `adopted` marks the install the old credential moved into. */
+export const LINEAR_INSTALL_STATE = {
+  token: TOKEN,
+  ownToken: OWN_TOKEN,
+  installation: INSTALLATION,
+  adopted: "adopted-credential",
+} as const;
+
+/* Security: The app installation behind a token, from one viewer and organization read. */
+export async function readLinearInstallation(client: LinearClient): Promise<Installation> {
+  const data = await client.query(INSTALLATION_QUERY, undefined, {
+    signal: AbortSignal.timeout(15_000),
+  });
+  const viewer = isRecord(data) && isRecord(data["viewer"]) ? data["viewer"] : null;
+  const organization =
+    viewer !== null && isRecord(viewer["organization"]) ? viewer["organization"] : null;
+  const appUserId = viewer === null ? null : readString(viewer, "id");
+  const organizationId = organization === null ? null : readString(organization, "id");
+  const organizationName = organization === null ? null : readString(organization, "name");
+  if (viewer?.["app"] !== true || !appUserId || !organizationId)
+    throw new Error("Linear did not confirm a Paws app installation for this token.");
+  return { organizationId, organizationName: organizationName ?? "", appUserId };
+}
+
 function messageOf(error: unknown): string {
   return error instanceof Error && error.message ? error.message : String(error);
 }
@@ -327,6 +366,125 @@ function refused(error: unknown): boolean {
   return false;
 }
 
+/* Security: The Linear token an install owns, refreshed under the install's refresh lock so only one Paws process spends a refresh token Linear then rotates. */
+export function createLinearInstallAuth(input: {
+  state: IssueSourceState;
+  now: () => number;
+  client: () => Promise<{ clientId: string | null; clientSecret: string | null }>;
+  fetch?: FetchLike;
+  wait?: (ms: number) => Promise<void>;
+}): LinearAuth {
+  const { state, now } = input;
+  const fetchImpl = input.fetch ?? fetch;
+  const wait = input.wait ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)));
+  let held: StoredToken | null = null;
+  let pending: Promise<string> | null = null;
+  const fresh = (token: StoredToken | null) =>
+    token !== null && token.expiresAtMs - REFRESH_SKEW_MS > now();
+  const read = async () => tokenOf(await state.secret(TOKEN));
+
+  async function reconnect(reason: string): Promise<never> {
+    held = null;
+    await state.set(RECONNECT, { reason });
+    throw new LinearReconnectError(reason);
+  }
+
+  async function assertAuthorized() {
+    const flagged = await state.get(RECONNECT);
+    if (isRecord(flagged) && typeof flagged["reason"] === "string")
+      throw new LinearReconnectError(flagged["reason"]);
+  }
+
+  async function refreshOnce(): Promise<string> {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      await assertAuthorized();
+      const current = await read();
+      if (current === null) throw new LinearReconnectError("Linear is not connected.");
+      if (fresh(current) && current.accessToken !== held?.accessToken) {
+        held = current;
+        return current.accessToken;
+      }
+      if (current.refreshToken === null)
+        return reconnect("The Linear token expired and no refresh token is stored.");
+      const lock = await state.spend(REFRESH_LOCK, { limit: 1, windowMs: REFRESH_LOCK_MS });
+      if (!lock.ok) {
+        await wait(Math.min(Math.max(lock.retryAtMs - now(), 0), REFRESH_LOCK_MS));
+        continue;
+      }
+      const latest = await read();
+      if (latest !== null && latest.accessToken !== current.accessToken && fresh(latest)) {
+        held = latest;
+        return latest.accessToken;
+      }
+      const settings = await input.client();
+      let next: StoredLinearToken;
+      try {
+        next = await refreshLinearToken({
+          refreshToken: current.refreshToken,
+          clientId: settings.clientId,
+          clientSecret: settings.clientSecret,
+          fetch: fetchImpl,
+          now: now(),
+        });
+      } catch (error) {
+        if (refused(error))
+          return reconnect(
+            `Linear refused the token refresh (HTTP ${(error as LinearHttpError).status}). Disconnect and connect Linear again.`,
+          );
+        throw error;
+      }
+      if (next.refreshToken === null)
+        return reconnect("Linear's refresh response had no refresh token.");
+      const saved: StoredToken = { ...next, clientId: current.clientId ?? settings.clientId };
+      await state.setSecret(TOKEN, JSON.stringify(saved));
+      held = saved;
+      return saved.accessToken;
+    }
+    throw new Error("Another Paws process is still refreshing the Linear token.");
+  }
+
+  function refresh(): Promise<string> {
+    pending ??= refreshOnce().finally(() => {
+      pending = null;
+    });
+    return pending;
+  }
+
+  return {
+    assertAuthorized,
+    async hasToken() {
+      return (await read()) !== null;
+    },
+    async ensureFresh() {
+      if (fresh(held)) return held!.accessToken;
+      await assertAuthorized();
+      const current = await read();
+      if (current === null) throw new LinearReconnectError("Linear is not connected.");
+      if (fresh(current)) {
+        held = current;
+        return current.accessToken;
+      }
+      if (current.refreshToken === null) {
+        if (current.expiresAtMs > now()) return current.accessToken;
+        return reconnect("The Linear token expired and no refresh token is stored.");
+      }
+      return refresh();
+    },
+    async forceRefresh() {
+      const stale = held;
+      held = null;
+      const current = await read();
+      if (stale !== null && current !== null && fresh(current))
+        if (current.accessToken !== stale.accessToken) {
+          held = current;
+          return current.accessToken;
+        }
+      if (current !== null) held = { ...current, expiresAtMs: 0 };
+      return refresh();
+    },
+  };
+}
+
 /* Security: Linear as a source plugin. It connects a workspace through the source connect flow: the Linear app install with actor=app and PKCE, or the token the workspace already had. The token, its refresh and the OAuth client stay inside the install; the client and webhook secret are the plugin's settings, so saving new ones rotates them, and the Linear environment variables win over them. Paws registers no Linear source yet: Linear still runs on its built-in path. */
 export function createLinearSource(options: LinearSourceOptions = {}): LinearSource {
   const env = options.env ?? {};
@@ -334,14 +492,8 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
   const wait = options.wait ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)));
   const installs = new Map<string, LinearSourceInstall & { context: IssueSourceContext }>();
   const settingsOf = (context: IssueSourceContext) => linearSourceSettings(context.config, env);
-  const clientSettingsOf = async (context: IssueSourceContext): Promise<LinearSourceSettings> => {
-    const settings = settingsOf(context);
-    if (settings.client !== "unset" || settings.clientError !== null) return settings;
-    const saved = await options.sharedClient?.();
-    if (!saved?.clientId || !saved.clientSecret) return settings;
-    const { clientId, clientSecret } = saved;
-    return { ...settings, clientId, clientSecret, client: "settings" };
-  };
+  const clientSettingsOf = (context: IssueSourceContext) =>
+    linearClientSettings(context.config, env, options.sharedClient);
 
   async function webhookSecretOf(
     context: IssueSourceContext,
@@ -375,113 +527,13 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
   }
 
   function ownAuthOf(context: IssueSourceContext): LinearAuth {
-    const { state } = context;
-    let held: StoredToken | null = null;
-    let pending: Promise<string> | null = null;
-    const fresh = (token: StoredToken | null) =>
-      token !== null && token.expiresAtMs - REFRESH_SKEW_MS > context.now();
-    const read = async () => tokenOf(await state.secret(TOKEN));
-
-    async function reconnect(reason: string): Promise<never> {
-      held = null;
-      await state.set(RECONNECT, { reason });
-      throw new LinearReconnectError(reason);
-    }
-
-    async function assertAuthorized() {
-      const flagged = await state.get(RECONNECT);
-      if (isRecord(flagged) && typeof flagged["reason"] === "string")
-        throw new LinearReconnectError(flagged["reason"]);
-    }
-
-    async function refreshOnce(): Promise<string> {
-      for (let attempt = 0; attempt < 3; attempt++) {
-        await assertAuthorized();
-        const current = await read();
-        if (current === null) throw new LinearReconnectError("Linear is not connected.");
-        if (fresh(current) && current.accessToken !== held?.accessToken) {
-          held = current;
-          return current.accessToken;
-        }
-        if (current.refreshToken === null)
-          return reconnect("The Linear token expired and no refresh token is stored.");
-        const lock = await state.spend(REFRESH_LOCK, { limit: 1, windowMs: REFRESH_LOCK_MS });
-        if (!lock.ok) {
-          await wait(Math.min(Math.max(lock.retryAtMs - context.now(), 0), REFRESH_LOCK_MS));
-          continue;
-        }
-        const latest = await read();
-        if (latest !== null && latest.accessToken !== current.accessToken && fresh(latest)) {
-          held = latest;
-          return latest.accessToken;
-        }
-        const settings = await clientSettingsOf(context);
-        let next: StoredLinearToken;
-        try {
-          next = await refreshLinearToken({
-            refreshToken: current.refreshToken,
-            clientId: settings.clientId,
-            clientSecret: settings.clientSecret,
-            fetch: fetchImpl,
-            now: context.now(),
-          });
-        } catch (error) {
-          if (refused(error))
-            return reconnect(
-              `Linear refused the token refresh (HTTP ${(error as LinearHttpError).status}). Disconnect and connect Linear again.`,
-            );
-          throw error;
-        }
-        if (next.refreshToken === null)
-          return reconnect("Linear's refresh response had no refresh token.");
-        const saved: StoredToken = { ...next, clientId: current.clientId ?? settings.clientId };
-        await state.setSecret(TOKEN, JSON.stringify(saved));
-        held = saved;
-        return saved.accessToken;
-      }
-      throw new Error("Another Paws process is still refreshing the Linear token.");
-    }
-
-    function refresh(): Promise<string> {
-      pending ??= refreshOnce().finally(() => {
-        pending = null;
-      });
-      return pending;
-    }
-
-    return {
-      assertAuthorized,
-      async hasToken() {
-        return (await read()) !== null;
-      },
-      async ensureFresh() {
-        if (fresh(held)) return held!.accessToken;
-        await assertAuthorized();
-        const current = await read();
-        if (current === null) throw new LinearReconnectError("Linear is not connected.");
-        if (fresh(current)) {
-          held = current;
-          return current.accessToken;
-        }
-        if (current.refreshToken === null) {
-          if (current.expiresAtMs > context.now()) return current.accessToken;
-          return reconnect("The Linear token expired and no refresh token is stored.");
-        }
-        return refresh();
-      },
-      async forceRefresh() {
-        const stale = held;
-        held = null;
-        const current = await read();
-        if (stale !== null && current !== null && fresh(current))
-          if (current.accessToken !== stale.accessToken) {
-            held = current;
-            return current.accessToken;
-          }
-        if (current !== null) held = { ...current, expiresAtMs: 0 };
-        return refresh();
-      },
-    };
+    return createLinearInstallAuth({
+      state: context.state,
+      now: () => context.now(),
+      client: () => clientSettingsOf(context),
+      fetch: fetchImpl,
+      wait,
+    });
   }
 
   function clientOf(context: IssueSourceContext): LinearClient {
@@ -496,17 +548,8 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
 
   async function confirm(context: IssueSourceContext) {
     await context.state.delete(RECONNECT);
-    const data = await clientOf(context).query(INSTALLATION_QUERY, undefined, {
-      signal: AbortSignal.timeout(15_000),
-    });
-    const viewer = isRecord(data) && isRecord(data["viewer"]) ? data["viewer"] : null;
-    const organization =
-      viewer !== null && isRecord(viewer["organization"]) ? viewer["organization"] : null;
-    const appUserId = viewer === null ? null : readString(viewer, "id");
-    const organizationId = organization === null ? null : readString(organization, "id");
-    const organizationName = organization === null ? null : readString(organization, "name");
-    if (viewer?.["app"] !== true || !appUserId || !organizationId)
-      throw new Error("Linear did not confirm a Paws app installation for this token.");
+    const installation = await readLinearInstallation(clientOf(context));
+    const { organizationId, appUserId } = installation;
     const appUser = settingsOf(context).appUserId;
     if (appUser !== null && appUser !== appUserId)
       throw new Error("The Linear app user does not match LINEAR_APP_USER_ID.");
@@ -515,14 +558,9 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
       throw new Error(
         `This Paws only connects to the Linear workspace in ${LINEAR_SOURCE_ENV.organizationId}. Sign in to that workspace and connect again.`,
       );
-    const installation: Installation = {
-      organizationId,
-      organizationName: organizationName ?? "",
-      appUserId,
-    };
     await context.state.set(INSTALLATION, installation);
     return {
-      account: { id: organizationId, name: organizationName },
+      account: { id: organizationId, name: installation.organizationName || null },
     } satisfies IssueSourceConnected;
   }
 

@@ -40,6 +40,7 @@ export interface RenderModel {
   closeout?: CloseoutView;
   issueViewMode?: "simple" | "detailed";
   issueFullTranscript?: boolean;
+  issueRailDefault?: boolean;
   mediaInfo?: ReadonlyMap<string, MediaInfo>;
 }
 

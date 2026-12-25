@@ -36,7 +36,9 @@ export function bulkArchiveSummary(outcome: BulkArchiveOutcome): string {
     .join(" ");
 }
 
-async function send(body: BulkArchiveTarget & { archived: boolean }): Promise<BulkArchiveReply> {
+export async function sendArchive(
+  body: BulkArchiveTarget & { archived: boolean },
+): Promise<BulkArchiveReply> {
   const response = await fetch(WORK_ARCHIVE_PATH, {
     method: "PUT",
     headers: { "Content-Type": "application/json", "x-paws-csrf": readCsrfToken(document) },
@@ -90,7 +92,7 @@ export function createBulkArchive(options: {
     busy = true;
     sync(document.querySelector(".issue-list"));
     try {
-      outcome = await runBulkArchive(targets, archived, send);
+      outcome = await runBulkArchive(targets, archived, sendArchive);
       note = "";
       for (const id of outcome.succeeded) options.selected.delete(id);
       await options.reload();

@@ -65,6 +65,8 @@ test("detailed keeps selected live output inline and does not expose raw markup 
   expect(first).not.toContain("reviewer output");
   expect(first).toContain('<details class="issue-fold" role="listitem" id="check-2-test"');
   expect(first).toContain("data-follow");
+  expect(first).toContain('aria-controls="issue-live-output"');
+  expect(first).toContain("Live log · Tests");
   view.issueCheck = { "ENG-101\n2": "independent-review" };
   const next = issueViewChecks(v, view, null, generatedAt, true);
   expect(next).toContain("reviewer output");
@@ -105,7 +107,7 @@ test("a completed check can display the authenticated fetched output directly", 
   expect(folded).toContain('data-open="false"');
 });
 
-test("the rail heads the checks with a pass count and the agent's own checks first", () => {
+test("agent and Closeout checks have separate pass counts", () => {
   const agent = agentChecksGroup(
     [
       {
@@ -128,7 +130,7 @@ test("the rail heads the checks with a pass count and the agent's own checks fir
     generatedAt,
     (_key, fallback) => fallback,
   );
-  expect(agent).toContain("Checks <small data-check-count>1 of 2 passed</small>");
+  expect(agent).toContain("Agent checks <small data-check-count>1 of 2 passed</small>");
   expect(agent).toContain("<small>Passed · 18s</small>");
   expect(agent).toContain("<small>Running · 12s</small>");
   expect(agent).not.toContain("Dependencies installed.");
@@ -139,18 +141,18 @@ test("the rail heads the checks with a pass count and the agent's own checks fir
     null,
     generatedAt,
     true,
-    { head: null, evidence: [], decisionHref: "", group: "closeout" },
+    { head: null, evidence: [], decisionHref: "" },
   );
-  expect(accepted).toContain("Closeout <small><code>7e2cf18</code></small>");
+  expect(accepted).toContain('data-check-count="1 of 1 passed">1 of 1 passed</small>');
   const running = issueViewChecks(
     verdict([check("test")]),
     emptyCloseoutView(),
     null,
     generatedAt,
     true,
-    { head: null, evidence: [], decisionHref: "", group: "closeout" },
+    { head: null, evidence: [], decisionHref: "" },
   );
-  expect(running).toContain('<h2 id="issue-closeout-heading">Verification</h2>');
+  expect(running).toContain('data-check-count="Running">Running</small>');
   expect(passCount(["failed", "passed", "passed"])).toBe("1 failed, 2 passed");
   expect(passCount(["passed", "passed", "running"])).toBe("2 of 3 passed");
 });
@@ -172,6 +174,16 @@ test("both issue modes retain the real pull request and important decision UI", 
     expect(html).toContain(`data-issue-view="${issuesView}"`);
     expect(html).not.toContain("Every event");
     expect(html).toContain("Issue stages");
+    if (issuesView === "detailed") {
+      const main = String(html)
+        .split('data-issue-slot="main"')[1]!
+        .split('data-issue-slot="rail"')[0]!;
+      expect(main).toContain("Live log");
+      expect(main).toContain("checking session");
+      expect(main.indexOf('id="issue-closeout"')).toBeGreaterThan(
+        main.indexOf("issue-transcript-heading"),
+      );
+    }
   }
 });
 

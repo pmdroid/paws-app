@@ -1,3 +1,6 @@
+import type { Runner } from "./runners";
+import type { RunnerPresence } from "./overview-rail";
+export type { RunnerPresence } from "./overview-rail";
 import { journalCaught } from "../journal";
 
 export const RUNNER_HEARTBEAT_MS = 15_000;
@@ -5,7 +8,16 @@ const RUNNER_OFFLINE_MS = 4 * RUNNER_HEARTBEAT_MS;
 
 type SeenRunner = { status: string; metrics: { reportedAt: number } | null };
 
-export type RunnerPresence = { online: number; total: number };
+function runnerState(
+  runner: Runner,
+  time: number,
+): NonNullable<RunnerPresence["rows"]>[number]["state"] {
+  if (!runnerOnline(runner, time)) return "Offline";
+  if (runner.unhealthy || runner.helpersUndelivered) return "Unhealthy";
+  if (runner.status === "paused") return "Paused";
+  if (runner.status === "draining") return "Draining";
+  return runner.idle ? "Available" : "Busy";
+}
 
 export function runnerOnline(runner: SeenRunner, now: number): boolean {
   const seen = runner.metrics?.reportedAt;
@@ -34,11 +46,20 @@ export function createRunnerPresence(
           if (at === token) changed(null);
           return;
         }
-        const { runners } = (await response.json()) as { runners: SeenRunner[] };
+        const { runners } = (await response.json()) as { runners: Runner[] };
         if (at !== token) return;
         const known = runners.filter((runner) => runner.status !== "revoked");
-        const online = known.filter((runner) => runnerOnline(runner, now())).length;
-        changed(known.length > 0 ? { online, total: known.length } : null);
+        const time = now();
+        const online = known.filter((runner) => runnerOnline(runner, time)).length;
+        const rows = known.map((runner) => {
+          const state = runnerState(runner, time);
+          const issue =
+            state === "Busy" && runner.running?.length === 1
+              ? runner.running[0]?.identifier
+              : undefined;
+          return { id: runner.id, name: runner.name, state, slots: runner.slots, issue };
+        });
+        changed(known.length > 0 ? { online, total: known.length, rows } : null);
       } catch (error) {
         journalCaught(error, "runnerPresence.refresh", null);
       }

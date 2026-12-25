@@ -1,4 +1,12 @@
-import type { ItemState, RunState, StatusActivity, StatusRun } from "../contract";
+import { ArrowUp, ChevronDown, SlidersHorizontal } from "lucide-react";
+import { issueIcon } from "./issue-icons";
+import type {
+  ItemState,
+  RunState,
+  StatusActivity,
+  StatusSessionTimeline,
+  StatusRun,
+} from "../contract";
 import { clock24, esc } from "./format";
 import { feedDiff, feedEntry, feedFold, feedKind } from "./issue-feed";
 import type { IssueStatusKind } from "./issue-status";
@@ -8,6 +16,7 @@ import {
   sessionMessageSending,
   sessionMessageStatus,
 } from "./session-message";
+import { transcriptGroups, activityGroup, type TranscriptGroup } from "./transcript-filter";
 import { transcriptHeading } from "./issue-layout";
 
 export const TIMELINE_LIMIT = 20;
@@ -24,6 +33,9 @@ export interface TranscriptPreviewInput {
   open: (key: string, fallback: boolean) => boolean;
   plain: (text: string) => string;
   full?: boolean;
+  questions?: string;
+  session?: StatusSessionTimeline;
+  filters: readonly TranscriptGroup[];
 }
 
 const DIFF_LINE = /^(?:diff --git |@@ -\d|--- (?:a\/|\/dev\/null)|\+\+\+ (?:b\/|\/dev\/null))/m;
@@ -77,7 +89,8 @@ function entryHtml(
     ? ""
     : `<time datetime="${esc(entry.at)}" title="${esc(entry.at)}">${esc(clock24(entry.at))}</time>`;
   const title = esc(kind.title ?? summary);
-  const paragraph = kind.title && summary ? `<p class="issue-feed-text">${esc(summary)}</p>` : "";
+  const formatted = esc(summary).replace(/`([^`\n]+)`/g, "<code>$1</code>");
+  const paragraph = kind.title && summary ? `<p class="issue-feed-text">${formatted}</p>` : "";
   const icon = bodyKind === "diff" ? "edit" : kind.icon;
   if (!body) return feedEntry({ icon, title, time, body: paragraph, kind: esc(entry.kind) });
   const bounded = boundOutput(body, bodyKind === "diff" ? "head" : "tail");
@@ -106,26 +119,117 @@ function entryHtml(
   return feedEntry({ icon, title, time, body: `${paragraph}${fold}`, kind: esc(entry.kind) });
 }
 
+function filterControls(input: TranscriptPreviewInput): string {
+  if (!input.run && !input.session?.activities.length) return "";
+  const { filters } = input;
+  const groups = Object.keys(transcriptGroups) as TranscriptGroup[];
+  const label =
+    filters.length === groups.length
+      ? "All activity"
+      : filters.length === 1
+        ? transcriptGroups[filters[0]!]
+        : `${filters.length} types`;
+  const options = groups
+    .map(
+      (group) =>
+        `<label><input type="checkbox" id="transcript-${group}" data-transcript-group="${group}"${filters.includes(group) ? " checked" : ""}>${transcriptGroups[group]}</label>`,
+    )
+    .join("");
+  return `<div data-design-primitive><div class="issue-feed-filter">
+    <button type="button" id="transcript-filter" aria-label="Filter transcript" aria-expanded="false" aria-controls="transcript-options">${issueIcon(SlidersHorizontal)}${label}${issueIcon(ChevronDown)}</button>
+    <div id="transcript-options" role="group" aria-label="Show in transcript" hidden><b>Show in transcript</b>${options}
+      <div><button type="button" id="transcript-reset" data-action="transcript-filter" data-group="reset">Messages only</button><button type="button" id="transcript-all" data-action="transcript-filter" data-group="all">Show all</button></div>
+    </div>
+  </div></div>`;
+}
+
+type ChatEntry = { entry: StatusActivity; key: string; author?: string };
+
+function conversation({ run, session, questions }: TranscriptPreviewInput): ChatEntry[] {
+  const entries: ChatEntry[] = (run?.activity ?? []).map((entry, index) => ({
+    entry,
+    key: `transcript:${run!.id}:${index}`,
+  }));
+  if (!session) return entries;
+  const known = new Set(entries.map(({ entry }) => entry.at + "\n" + entry.text.trim()));
+  for (const [i, post] of session.activities.entries()) {
+    if (known.has(post.at + "\n" + post.body.trim())) continue;
+    const sender = post.personMessage
+      ? /^(.+?) (sent a message|queued a message|started fresh): ([\s\S]+)$/.exec(post.body)
+      : null;
+    const kind = post.personMessage
+      ? "prompt"
+      : post.kind === "error"
+        ? "err"
+        : post.kind === "action"
+          ? "action"
+          : "thought";
+    entries.push({
+      entry: { at: post.at, kind, text: sender?.[3] ?? post.body },
+      key: `session:${post.at}:${i}`,
+      ...(post.personMessage
+        ? {
+            author: sender
+              ? `${sender[1]}${sender[2] === "queued a message" ? " · Queued" : ""}`
+              : "Message",
+          }
+        : {}),
+    });
+  }
+  for (const q of session.questions) {
+    if ((q.status === "open" || q.status === "queued") && questions) continue;
+    const text = q.status === "cancelled" ? `Withdrawn · ${q.body}` : q.body;
+    if (!known.has(q.askedAt + "\n" + text.trim()))
+      entries.push({
+        key: "question:" + q.id,
+        entry: { kind: "elicitation", at: q.askedAt, text },
+      });
+    if (q.status === "answered" && q.answer)
+      entries.push({
+        key: "reply:" + q.id,
+        author: q.answeredByName || "Reply",
+        entry: { kind: "prompt", at: q.answeredAt ?? q.askedAt, text: q.answer },
+      });
+  }
+  return entries.sort((a, b) => Date.parse(a.entry.at) - Date.parse(b.entry.at));
+}
+
+function renderChatEntry({ entry, key, author }: ChatEntry, input: TranscriptPreviewInput): string {
+  if (!author) return entryHtml(entry, key, input);
+  const time = Number.isFinite(Date.parse(entry.at))
+    ? `<time datetime="${esc(entry.at)}">${esc(clock24(entry.at))}</time>`
+    : "";
+  return feedEntry({
+    icon: "note",
+    kind: "prompt",
+    time,
+    title: esc(author),
+    body: `<p class="issue-feed-text">${esc(input.plain(entry.text))}</p>`,
+  });
+}
+
 export function transcriptPreview(input: TranscriptPreviewInput): string {
   const { run } = input;
-  const activity = run?.activity ?? [];
-  const start = input.full ? 0 : Math.max(0, activity.length - TIMELINE_LIMIT);
-  const entries = activity
-    .slice(start)
-    .map((entry, index) => ({ entry, key: `transcript:${run!.id}:${start + index}` }));
+  const activity = conversation(input);
+  const matches = activity.filter(({ entry }) =>
+    input.filters.includes(DIFF_LINE.test(entry.text) ? "changes" : activityGroup[entry.kind]),
+  );
+  const entries = input.full ? matches : matches.slice(-TIMELINE_LIMIT);
   const count =
-    activity.length > TIMELINE_LIMIT && !input.full
-      ? `<p class="issue-feed-meta">Latest ${TIMELINE_LIMIT} of ${activity.length} updates.</p>`
+    matches.length > TIMELINE_LIMIT && !input.full
+      ? `<p class="issue-feed-meta">Latest ${TIMELINE_LIMIT} of ${matches.length} updates.</p>`
       : "";
   const disconnected = input.disconnected
     ? `<p class="issue-feed-meta" data-transcript-disconnected>Paws has had no recent report from this run, so the latest updates may be missing.</p>`
     : "";
   const list = entries.length
     ? `<div data-design-primitive><div class="issue-feed" role="feed" aria-label="Recent agent updates">${entries
-        .map(({ entry, key }) => entryHtml(entry, key, input))
+        .map((row) => renderChatEntry(row, input))
         .join("")}</div></div>`
-    : `<p class="issue-feed-meta">${run ? "No agent updates yet." : "No agent run yet."}</p>`;
-  return `<section class="issue-line-section issue-transcript" aria-labelledby="issue-transcript-heading">${transcriptHeading({ full: input.full, run: run !== undefined, transcriptHref: input.transcriptHref })}${disconnected}${count}${list}</section>`;
+    : input.questions
+      ? ""
+      : `<p class="issue-feed-meta">${activity.length ? "No updates match this filter." : run ? "No agent updates yet." : "No agent run yet."}</p>`;
+  return `<section class="issue-line-section issue-transcript" aria-labelledby="issue-transcript-heading"><div class="issue-feed-toolbar">${transcriptHeading({ full: input.full, run: run !== undefined, transcriptHref: input.transcriptHref })}${filterControls(input)}</div><div class="issue-chat" data-chat="${esc(run?.id ?? "")}">${disconnected}${count}${list}${input.questions ?? ""}</div></section>`;
 }
 
 export interface SteerView {
@@ -143,10 +247,15 @@ export function steerFor(input: {
   run: RunState | undefined;
   messageItemId: string | null | undefined;
   conflict: boolean;
+  inline?: boolean;
 }): SteerView | null {
   const { messageItemId: itemId } = input;
   if (!itemId || input.run === undefined) return null;
-  if (input.status === "done" || input.status === "stopped" || input.status === "decision")
+  if (
+    input.status === "done" ||
+    input.status === "stopped" ||
+    (input.status === "decision" && !input.inline)
+  )
     return null;
   if (ENDED_ITEM_STATES.includes(input.item)) return null;
   const view = { itemId, prompt: "Steer the agent", reason: "" };
@@ -166,10 +275,13 @@ export function steerFor(input: {
       reason: "Paws is checking the changes before merge.",
       placeholder: "Describe what needs to change…",
     };
-  return { ...view, placeholder: "Add guidance or change the next step…" };
+  return {
+    ...view,
+    placeholder: input.inline ? "Message agent…" : "Add guidance or change the next step…",
+  };
 }
 
-/* Why: The steer form above the transcript. It posts to the session message route through the page's session-message submit handler, so it reaches the agent as a reply in its session would. */
+/* Why: The steer form posts to the session message route through the page's session-message submit handler, so it reaches the agent as a reply in its session would. */
 export function steerForm(view: SteerView | null): string {
   if (!view) return "";
   ensureSessionMessageTarget(view.itemId);
@@ -179,5 +291,5 @@ export function steerForm(view: SteerView | null): string {
   const reason = view.reason
     ? `<p class="issue-steer-reason" id="issue-steer-reason">${esc(view.reason)}</p>`
     : "";
-  return `<div data-design-primitive><form class="issue-steer" id="issue-steer" data-session-message="${id}" data-steer><label class="issue-steer-prompt" for="issue-steer-message">${esc(view.prompt)}</label>${reason}<div class="issue-steer-box"><textarea id="issue-steer-message" name="message" rows="2" maxlength="10000" placeholder="${esc(view.placeholder)}"${reason ? ' aria-describedby="issue-steer-reason"' : ""}${sending ? " disabled" : ""}>${esc(draft)}</textarea><button class="issue-steer-send" type="submit" name="send" value="message" data-steer-send${sending || !draft.trim() ? " disabled" : ""}>Send</button></div>${draft ? `<button class="btn" type="button" data-discard-session-message="${id}">Discard draft</button>` : ""}<small class="issue-steer-notice" role="status">${esc(sessionMessageStatus(view.itemId))}</small></form></div>`;
+  return `<div data-design-primitive><form class="issue-steer" id="issue-steer" data-session-message="${id}" data-steer><label class="issue-steer-prompt" for="issue-steer-message">${esc(view.prompt)}</label>${reason}<div class="issue-steer-box"><textarea id="issue-steer-message" name="message" rows="1" maxlength="10000" placeholder="${esc(view.placeholder)}"${reason ? ' aria-describedby="issue-steer-reason"' : ""}${sending ? " disabled" : ""}>${esc(draft)}</textarea><button class="issue-steer-send" type="submit" name="send" value="message" aria-label="Send message" data-steer-send${sending || !draft.trim() ? " disabled" : ""}>${issueIcon(ArrowUp)}</button></div>${draft ? `<button class="btn" type="button" data-discard-session-message="${id}">Discard draft</button>` : ""}<small class="issue-steer-notice" role="status">${esc(sessionMessageStatus(view.itemId))}</small></form></div>`;
 }

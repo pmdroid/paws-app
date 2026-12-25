@@ -29,8 +29,8 @@ import {
   createFakeTracker,
   createInboxStore,
   createLinearIntake,
-  type IntakeDecision,
 } from "../src/linear";
+import type { IntakeDecision } from "../src/core";
 import { attachOrchestrator, LinearTaskAccess } from "../src/loop";
 import { findOpenQuestion } from "../src/questions";
 import { tempHome } from "./helpers";

@@ -14,8 +14,8 @@ import {
   parseAgentEvent,
   parseLinearIssueLabelsChange,
   parseLinearIssueProjectChange,
-  type EpicSnapshot,
 } from "../src/linear";
+import type { EpicSnapshot } from "../src/core";
 import { createLiveStatusProvider } from "../src/dashboard";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";

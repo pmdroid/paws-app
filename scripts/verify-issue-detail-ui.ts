@@ -1,0 +1,164 @@
+import { chromium, expect } from "@playwright/test";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { handleStatusRequest } from "../src/dashboard";
+import { fixtureProvider, fullStatusFixture, issueResource } from "../src/dashboard/test/fixtures";
+import closeout from "../test/dashboard-screens/issue-closeout";
+
+const out = process.argv[2];
+if (!out) throw new Error("Provide an output directory");
+mkdirSync(out, { recursive: true });
+const snapshot = fullStatusFixture();
+const id = "ENG-103";
+const run = snapshot.runs.find((r) => r.itemId === id)!;
+const question = {
+  ...snapshot.questions[0]!,
+  id: "Q-choice",
+  itemId: id,
+  runId: run.id,
+  title: "Which format should the export use?",
+  body: "",
+  options: ["CSV", "JSON"],
+  recommendedOption: 0,
+  answerable: true,
+};
+snapshot.questions = [question];
+const detail = issueResource(snapshot, id);
+detail.request = {
+  description: "Let the user download a report.",
+  acceptanceCriteria: "The export must include a header.",
+};
+detail.session = {
+  messageItemId: id,
+  pawsOnly: true,
+  mirrorQuestions: false,
+  activities: [],
+  questions: [],
+};
+const activity = detail.runs.find((r) => r.id === run.id)!.activity;
+activity.push(
+  { at: snapshot.generatedAt, kind: "thought", text: "I checked both formats." },
+  { at: snapshot.generatedAt, kind: "tool", text: "Read export.ts\n17 lines" },
+);
+const provider = fixtureProvider(snapshot);
+const checks = closeout.find((screen) => screen.name === "issue-closeout-closeout-detailed")!;
+const server = Bun.serve({
+  hostname: "127.0.0.1",
+  port: 0,
+  async fetch(req) {
+    const path = new URL(req.url).pathname;
+    if (path === "/api/auth/session") return new Response(null, { status: 404 });
+    if (path === "/api/runners")
+      return Response.json({ setupRequired: false, workspaceReady: true, runners: [] });
+    if (path === "/api/issues/" + id) return Response.json(detail);
+    if (path === "/api" + checks.path) return Response.json(checks.api![path]);
+    return (
+      (await handleStatusRequest(req, { provider, csrfToken: "test-only" })) ??
+      new Response(null, { status: 404 })
+    );
+  },
+});
+const browser = await chromium.launch({
+  executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE,
+});
+try {
+  for (const width of [1440, 390, 1920]) {
+    const page = await browser.newPage({ viewport: { width, height: 900 } });
+    page.setDefaultTimeout(5000);
+    const errors: string[] = [];
+    page.on("pageerror", (err) => errors.push(err.message));
+    const answers: unknown[] = [];
+    const messages: unknown[] = [];
+    await page.route("**/api/questions/answer", (route) => {
+      answers.push(route.request().postDataJSON());
+      return route.fulfill({ json: { ok: true } });
+    });
+    await page.route("**/api/session/messages", (route) => {
+      messages.push(route.request().postDataJSON());
+      return route.fulfill({ json: { ok: true, queued: true }, status: 202 });
+    });
+    const base = "http://127.0.0.1:" + server.port + "/dashboard";
+    await page.goto(base);
+    const answer = page.locator('a[href$="/issues/ENG-103#issue-questions"]').first();
+    await answer.click();
+    const chat = page.locator(".issue-chat");
+    const card = chat.locator("#issue-questions");
+    await expect(card.getByText(question.title)).toBeVisible();
+    await expect(chat.getByText("Read export.ts")).toHaveCount(0);
+    await expect(chat.getByText("I checked both formats.")).toBeVisible();
+    const click = (name: string) => page.getByRole("button", { name, exact: true }).click();
+    if (width > 1050) {
+      await click("Expand menu");
+      await expect(
+        page.getByRole("navigation", { name: "Main navigation" }).getByText("Questions"),
+      ).toHaveCount(0);
+      await click("Collapse menu");
+      await click("Hide details");
+      await expect(page.locator("#issue-details")).toBeHidden();
+    }
+    await click("Show details");
+    await expect(page.locator("#issue-details")).toBeVisible();
+    if (width < 800) await click("Hide details");
+    await expect(page.locator("#issue-description")).toBeHidden();
+    await click("Issue description");
+    await expect(page.locator("#issue-description")).toContainText(
+      "The export must include a header.",
+    );
+    await click("Issue description");
+    await click("Filter transcript");
+    const messagesFilter = page.getByLabel("Messages", { exact: true });
+    await messagesFilter.click();
+    await expect(messagesFilter).toBeChecked();
+    await page.getByLabel("Tool calls", { exact: true }).check();
+    await expect(chat.getByText("Read export.ts")).toBeVisible();
+    await click("Show all");
+    await click("Messages only");
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#transcript-options")).toBeHidden();
+    await expect(chat.getByText("Read export.ts")).toHaveCount(0);
+    await click("Expand transcript");
+    await expect(card).toBeVisible();
+    await click("Back to issue");
+    const message = page.locator("#issue-steer-message");
+    await message.fill("Include a test.");
+    await message.press("Enter");
+    await expect.poll(() => messages.length).toBe(1);
+    expect(messages[0]).toMatchObject({ itemId: id, message: "Include a test." });
+    await expect(page.locator(".issue-steer-notice")).toHaveText("Queued");
+    await expect(message).toHaveValue("");
+    await expect(card).toBeVisible();
+    expect(answers).toEqual([]);
+    await card.getByRole("radio", { name: "Other…" }).check();
+    const custom = card.getByRole("textbox");
+    await custom.fill("Use a TSV file.");
+    await click("Filter transcript");
+    await click("Show all");
+    await page.keyboard.press("Escape");
+    await expect(custom).toHaveValue("Use a TSV file.");
+    await click("Submit answer");
+    await expect.poll(() => answers.length).toBe(1);
+    expect(answers[0]).toEqual({ questionId: question.id, answer: "Use a TSV file." });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+      true,
+    );
+    await page.screenshot({ path: join(out, `pending-${width}.png`) });
+    await page.goto(base + checks.path);
+    const mode = page.locator("#issue-view-toggle");
+    await mode.waitFor();
+    if ((await mode.getAttribute("data-mode")) === "detailed") await mode.click();
+    const logs = page.locator(".issue-conversation #issue-closeout");
+    await expect(logs).toContainText("Running");
+    await expect(page.locator("#issue-details #issue-closeout")).toHaveCount(0);
+    await logs.locator("#issue-closeout-toggle").click();
+    await expect(logs.locator("#issue-closeout-body")).toBeHidden();
+    await logs.locator("#issue-closeout-toggle").click();
+    await expect(logs.locator("#issue-closeout-body")).toBeVisible();
+    await page.screenshot({ path: join(out, `checks-${width}.png`) });
+    expect(errors).toEqual([]);
+    await page.close();
+    console.log(`Issue detail passed at ${width}px`);
+  }
+} finally {
+  await browser.close();
+  server.stop(true);
+}

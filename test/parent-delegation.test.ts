@@ -2,7 +2,7 @@ import { confirmFakeMergePg } from "./fake-workspace";
 import { expect, test } from "bun:test";
 import { asc, eq } from "drizzle-orm";
 import { ensureLinearSession, listJobs, listOutbox } from "../src/db";
-import type { EpicSnapshot } from "../src/linear";
+import type { EpicSnapshot } from "../src/core";
 import { json, seed } from "./pglite-fixtures";
 import { createParentFixturePg } from "./local/parent-fixture";
 

@@ -1,3 +1,5 @@
+import { Square, Pause, Play } from "lucide-react";
+import { issueIcon } from "./issue-icons";
 import { journalCaught } from "../journal";
 import { renderMarkup } from "./theme";
 import { readCsrfToken } from "./csrf";
@@ -9,6 +11,26 @@ const LABELS: Record<string, string> = {
   resume_now: "Resume now",
   clear_stuck_agent: "Clear stuck agent",
 };
+
+export async function sendExecutionControl(
+  target: string,
+  action: string,
+  snapshot: { workItemId?: string; version?: number },
+) {
+  const response = await fetch("/api/execution-controls", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-paws-csrf": readCsrfToken(document) },
+    body: JSON.stringify({ itemId: target, action, ...snapshot }),
+  });
+  const body: unknown = await response.json();
+  if (!response.ok)
+    throw new Error(
+      typeof body === "object" && body && "error" in body && typeof body.error === "string"
+        ? body.error
+        : "The action failed. Refresh and try again.",
+    );
+  return typeof body === "object" && body !== null && "queued" in body && body.queued === true;
+}
 
 export function createExecutionControls(reload: () => Promise<void>) {
   let root: HTMLElement | null = null;
@@ -30,15 +52,21 @@ export function createExecutionControls(reload: () => Promise<void>) {
     if (!root) return;
     root.hidden = actions.length === 0 && !notice;
     if (root.hidden) return;
+    const detailed = root.closest('.issue-layout[data-issue-view="detailed"]') !== null;
+    const label = (action: string) => {
+      if (detailed && action === "pause") return issueIcon(Pause) + "Pause";
+      if (detailed && action === "resume") return issueIcon(Play) + "Resume";
+      return LABELS[action];
+    };
     const html = `<div class="row wrap" aria-label="Item execution controls" aria-busy="${Boolean(pending)}">${actions
       .filter((action) => action !== "stop")
       .map(
         (action) =>
-          `<button class="btn sm" type="button" data-control="${action}"${pending ? ' disabled=""' : ""}>${pending === action ? `${action === "pause" ? "Pausing" : action === "clear_stuck_agent" ? "Clearing" : "Resuming"}…` : LABELS[action]}</button>`,
+          `<button class="btn sm" type="button" data-control="${action}"${pending ? ' disabled=""' : ""}>${pending === action ? `${action === "pause" ? "Pausing" : action === "clear_stuck_agent" ? "Clearing" : "Resuming"}…` : label(action)}</button>`,
       )
       .join(
         "",
-      )}${actions.includes("stop") ? `<details${confirming ? ' open=""' : ""}><summary class="btn sm">${actions.includes("resume_now") ? "Stop" : "Stop this item"}</summary><p>Stop this item and keep its branch?</p><button class="btn sm" type="button" data-control="stop"${pending ? ' disabled=""' : ""}>${pending === "stop" ? "Stopping…" : "Confirm stop"}</button></details>` : ""}</div>${notice ? `<p class="muted">${esc(notice)}</p>` : ""}<p class="muted" role="status">${esc(message)}</p>`;
+      )}${actions.includes("stop") ? `<details${confirming ? ' open=""' : ""}><summary class="btn sm">${detailed ? issueIcon(Square) + "Stop agent" : actions.includes("resume_now") ? "Stop" : "Stop this item"}</summary><p>Stop this item and keep its branch?</p><button class="btn sm" type="button" data-control="stop"${pending ? ' disabled=""' : ""}>${pending === "stop" ? "Stopping…" : "Confirm stop"}</button></details>` : ""}</div>${notice ? `<p class="muted">${esc(notice)}</p>` : ""}<p class="muted" role="status">${esc(message)}</p>`;
     if (painted === html) return;
     painted = html;
     renderMarkup(root, html);
@@ -60,18 +88,7 @@ export function createExecutionControls(reload: () => Promise<void>) {
     message = "";
     paint();
     try {
-      const response = await fetch("/api/execution-controls", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "x-paws-csrf": readCsrfToken(document) },
-        body: JSON.stringify({ itemId: target, action, ...snapshot }),
-      });
-      const body: unknown = await response.json();
-      if (!response.ok)
-        throw new Error(
-          typeof body === "object" && body && "error" in body && typeof body.error === "string"
-            ? body.error
-            : "The action failed. Refresh and try again.",
-        );
+      await sendExecutionControl(target, action, snapshot);
       if (acceptedGeneration === generation) {
         message =
           action === "stop"

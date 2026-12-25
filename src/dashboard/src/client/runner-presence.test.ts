@@ -29,7 +29,8 @@ test("counts runners with a recent heartbeat and leaves revoked ones out", async
     }),
   );
   await refresh();
-  expect(seen).toEqual([{ online: 2, total: 4 }]);
+  expect(seen[0]).toMatchObject({ online: 2, total: 4 });
+  expect(seen[0]?.rows?.map((row) => row.state)).toEqual(["Busy", "Paused", "Offline", "Offline"]);
 });
 
 test("is unknown without runners or without access, and keeps the last count when offline", async () => {
@@ -43,7 +44,7 @@ test("is unknown without runners or without access, and keeps the last count whe
   ];
   const { seen, refresh } = presence(() => answers.shift()!());
   for (let i = 0; i < 4; i++) await refresh();
-  expect(seen).toEqual([{ online: 1, total: 1 }, null, null]);
+  expect(seen).toEqual([expect.objectContaining({ online: 1, total: 1 }), null, null]);
 });
 
 test("drops an answer that arrives after a reset", async () => {

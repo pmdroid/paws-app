@@ -1,11 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { type AcpEvent } from "../src/acp";
-import {
-  createLinearTracker,
-  type ActionDetails,
-  type LinearClient,
-  type ProgressUpdate,
-} from "../src/linear";
+import { createLinearTracker, type LinearClient } from "../src/linear";
+import type { ActionDetails, ProgressUpdate } from "../src/core";
 import {
   KEEPALIVE_MS,
   LINEAR_STALE_MS,

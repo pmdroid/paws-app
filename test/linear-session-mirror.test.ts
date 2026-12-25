@@ -33,8 +33,8 @@ import {
   type LinearMirrorSettings,
   type LinearSessionMirror,
   type LinearSessionMirrorOptions,
-  type ProgressUpdate,
 } from "../src/linear";
+import type { ProgressUpdate } from "../src/core";
 import type { LinearSessionDetail } from "../src/config";
 import type { PullCi } from "../src/github";
 import { attachOrchestrator } from "../src/loop";

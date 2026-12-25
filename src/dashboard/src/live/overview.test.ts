@@ -4,6 +4,8 @@ import {
   appendCloseoutOutput,
   applyWorkItemEvent,
   beginImplementRun,
+  bindWorkItemRepository,
+  saveTaskMode,
   enqueueJob,
   enqueueOutbox,
   enterMergeQueue,
@@ -166,6 +168,12 @@ function section(html: string, heading: string, next: string): string {
 describe("overview resource", () => {
   test("draws Overview from its own resource", async () => {
     const db = await fixture();
+    await bindWorkItemRepository(db, "ENG-2", {
+      owner: "acme",
+      repo: "dashboard",
+      remoteUrl: "https://github.com/acme/dashboard.git",
+    });
+    await saveTaskMode(db, "ENG-2", "plan");
     const live = createLiveStatusProvider(db, { now: () => new Date(NOW), env: {} });
     const parsed = parseOverviewResponse(JSON.parse(JSON.stringify(await live.overview())));
     if (!parsed.ok) throw new Error(parsed.error);
@@ -178,6 +186,11 @@ describe("overview resource", () => {
       "ENG-1",
     ]);
     expect(parsed.response.mergeQueueCount).toBe(1);
+    expect(parsed.response.issues.find((item) => item.id === "ENG-2")).toMatchObject({
+      mode: "plan",
+      repository: "acme/dashboard",
+    });
+    expect(overviewHtml(parsed.response)).toContain("acme/dashboard · Plan");
     expect(parsed.response.issues.find((issue) => issue.id === "ENG-2")?.verdict?.decision).toBe(
       (await live.issue("ENG-2"))?.verdicts[0]?.decision,
     );
@@ -225,6 +238,9 @@ describe("overview resource", () => {
     if (!parsed.ok) throw new Error(parsed.error);
     const overview = parsed.response;
     const pausedItem = overview.issues.find((item) => item.id === paused)!;
+    expect(pausedItem.workItemId).toBe(paused);
+    expect(pausedItem.version).toBeNumber();
+    expect(overview.issues.find((issue) => issue.id === failed)?.workItemId).toBeUndefined();
     pausedItem.run = { state: "done" };
     const attention = () => section(overviewHtml(overview), "attention-heading", "flight-heading");
     const html = attention();
@@ -249,8 +265,30 @@ describe("overview resource", () => {
       linkAsk: null,
     });
     expect(attention()).toContain("Choose an owner");
-    expect(attention()).toContain('href="/questions/q-failed"');
+    expect(attention()).toContain('href="/issues/ENG-8#issue-questions"');
     expect(attention()).not.toContain("Retry");
+  });
+
+  test("a failed standalone issue pins Retry to the exact work item and version", async () => {
+    const db = await database();
+    const id = "failed-native";
+    await insertQueuedItem(db, { id, now: NOW - 600 });
+    await seed(db, (q) =>
+      q.orm
+        .update(q.t.workItem)
+        .set({ linearIssueId: null, linearIdentifier: null, sessionKey: null })
+        .where(eq(q.t.workItem.id, id)),
+    );
+    await beginImplementRun(db, id, NOW - 500);
+    const failed = await applyWorkItemEvent(db, id, "run_failed", { now: NOW - 400 });
+    const live = createLiveStatusProvider(db, { now: () => new Date(NOW), env: {} });
+    const parsed = parseOverviewResponse(await live.overview());
+    if (!parsed.ok) throw new Error(parsed.error);
+    expect(parsed.response.issues[0]).toMatchObject({
+      workState: "failed",
+      workItemId: id,
+      version: failed.version,
+    });
   });
 
   test("keeps the risk decision card anchor and does not call a held reviewer check failed", async () => {

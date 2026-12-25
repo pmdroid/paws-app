@@ -1,10 +1,17 @@
 import type { Page } from "@playwright/test";
-import { fullStatusFixture } from "../../src/dashboard/test/fixtures";
+import { fullStatusFixture, issueResource } from "../../src/dashboard/test/fixtures";
 import { showIssueView, statusApi, type Screen } from "./screen";
 
 const full = fullStatusFixture();
 for (const run of full.runs) if (run.id === "r-102") run.runner = "runner-02";
 const api = statusApi(full);
+api["/api/issues/ENG-102"] = {
+  ...issueResource(full, "ENG-102"),
+  request: {
+    description: "Stream the CSV and JSON formatters so large exports use bounded memory.",
+    acceptanceCriteria: "Export a million rows without holding the entire result in memory.",
+  },
+};
 
 const widths = [1440, 390];
 
@@ -33,6 +40,24 @@ export default [
     widths,
     ready: ".issue-layout .issue-title",
     act: detailed,
+  },
+  {
+    name: "issue-shell-description-detailed",
+    path: "/issues/ENG-102",
+    api,
+    widths,
+    ready: ".issue-layout .issue-title",
+    act: async (page: Page) => {
+      await detailed(page);
+      // Why: On the base dashboard the request is already expanded.
+      if (await page.locator("#issue-request [data-request-description]").isVisible()) return;
+      await page.locator("#issue-request-toggle").click();
+      await page.locator("#issue-description").waitFor();
+      const toggle = page.locator("#issue-rail-toggle");
+      if ((await toggle.getAttribute("aria-expanded")) === "true") await toggle.click();
+      await page.locator("#issue-details").waitFor({ state: "hidden" });
+      await page.locator("#issue-description").waitFor();
+    },
   },
   {
     name: "issue-shell-running-full-transcript",

@@ -242,6 +242,31 @@ test("an agent question before the first commit has its choices, free text and n
   }
 });
 
+test("inline questions keep the selected recommendation or a custom answer through refresh", () => {
+  const id = "Q-inline";
+  const snapshot = withQuestion({
+    id,
+    options: ["CSV", "JSON"],
+    recommendedOption: 1,
+    answerable: true,
+  });
+  const renderQuestion = () => page(snapshot, "detailed");
+  const initial = renderQuestion();
+  expect(initial).toContain('value="JSON" checked=""');
+  expect(initial).toContain('<details class="issue-ask-context"><summary>Add context</summary>');
+  expect(initial).toContain('type="submit">Submit answer');
+  setQuestionChoice(id, "");
+  expect(renderQuestion()).toContain('data-custom-answer checked=""');
+  expect(renderQuestion()).toContain('type="submit" disabled="">Submit answer');
+  setQuestionAnswerDraft(id, "Use YAML");
+  const custom = renderQuestion();
+  expect(custom).toContain('<details class="issue-ask-context" open>');
+  expect(custom).toContain('placeholder="Type your answer…">Use YAML</textarea>');
+  expect(custom).toContain('type="submit">Submit answer');
+  setQuestionChoice(id, null);
+  setQuestionAnswerDraft(id, null);
+});
+
 test("a standalone question with no Linear conversation offers no Linear answer", () => {
   const snapshot = withQuestion({ id: "Q-A2", answerable: true, links: [] });
   const item = snapshot.items.find((entry) => entry.id === "ENG-103")!;
