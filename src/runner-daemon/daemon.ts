@@ -447,6 +447,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
   }
   const repositoryCommandPath = (id: string, action: string) =>
     `/v1/repository-commands/${encodeURIComponent(id)}/${action}`;
+  let installedPrograms: RunnerInstalledAgent[] = [];
   function heldBindings(): RunnerAccountCapability["bindings"] {
     try {
       return options.accountBindings?.() ?? [];
@@ -883,6 +884,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
             allowedRepositories: options.allowedRepositories,
             accountBindings,
             providerBindings,
+            installedPrograms,
             claimCommand,
           });
           if (
@@ -1022,6 +1024,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
         ? RunnerInstalledRuntimesSchema.parse(runtimes)
         : undefined;
       const coding = agents && RunnerInstalledAgentsSchema.parse(agents);
+      installedPrograms = coding ?? [];
       const withSkills = reported === undefined ? body : { ...body, skills: reported };
       const withRuntimes =
         installed === undefined ? withSkills : { ...withSkills, runtimes: installed };

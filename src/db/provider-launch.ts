@@ -5,6 +5,7 @@ import {
   type RunnerCommand,
 } from "../runner-protocol";
 import {
+  runnerAccountUnsupportedSteps,
   runnerAgentBindingsSteps,
   getAgentAccountSteps,
   lockAgentAccountSteps,
@@ -67,12 +68,17 @@ export function* providerAccountSteps(
   const capability = RunnerAccountCapabilitySchema.safeParse(report);
   if (
     !capability.success ||
-    !capability.data.bindings.some(
-      (b) =>
-        b.bindingId === account.bindingId &&
-        b.agent === agent &&
-        sameProvider(b.provider, provider),
-    ) ||
+    (provider.program &&
+      (yield* runnerAccountUnsupportedSteps(q, runnerId, account.bindingId, agent))) ||
+    (!(
+      provider.program && !capability.data.bindings.some((b) => b.bindingId === account.bindingId)
+    ) &&
+      !capability.data.bindings.some(
+        (b) =>
+          b.bindingId === account.bindingId &&
+          b.agent === agent &&
+          sameProvider(b.provider, provider),
+      )) ||
     (yield* runnerSignInsOnDiskSteps(q, runnerId))
   )
     throw new Error("Upgrade the runner and sign in with a compatible provider binding.");

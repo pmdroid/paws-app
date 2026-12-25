@@ -1271,6 +1271,12 @@ export function createRunnerWork(options: {
         const skills: RunnerSkill[] | undefined = installed && (yield* skillManifestSteps(q));
         if (installed) yield* recordRunnerSkillsSteps(q, runnerId, installed, at);
         if (runtimes) yield* recordRunnerRuntimesSteps(q, runnerId, runtimes, at);
+        if (pluginPrograms) {
+          const known = ({ agent }: { agent: string }) =>
+            legacyAgent(agent) || q.agentProviders?.()?.has(agent);
+          agents = agents?.filter(known);
+          if (accounts) accounts = { ...accounts, bindings: accounts.bindings.filter(known) };
+        }
         if (agents) yield* recordRunnerAgentsSteps(q, runnerId, agents, at);
         if (
           repositories !== undefined &&

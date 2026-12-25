@@ -30,6 +30,7 @@ import {
   putWorkspaceUser,
   recordLinearInstallation,
   recordRunnerAccountCapability,
+  runnerAccountUnsupportedSteps,
   recordRunnerHostStatusSteps,
   saveRunProfileSteps,
 } from "../src/db";
@@ -56,7 +57,8 @@ import {
   providerAccessFiles,
   verifyRunnerCommand,
   withoutJournalTime,
-  type RunnerCommand, type RunnerInstalledAgent,
+  type RunnerCommand,
+  type RunnerInstalledAgent,
 } from "../src/runner-protocol";
 import { createRunnerWork } from "../src/runner-work";
 import { quotaSignal } from "../src/core";
@@ -404,9 +406,26 @@ for (const mode of ["api key", "device sign-in", "pasted token", "installed prog
             time,
           ),
         );
+        const installedPrograms: RunnerInstalledAgent[] = [];
         if (program) {
-          const beat=(agents:RunnerInstalledAgent[])=>work.heartbeat("box",1,{},undefined,undefined,undefined,agents,undefined,undefined,undefined,undefined,{protocol:3,bindings:[held]},undefined,true);
-          const reply=await beat([]);
+          const beat = (agents: RunnerInstalledAgent[]) =>
+            work.heartbeat(
+              "box",
+              1,
+              {},
+              undefined,
+              undefined,
+              undefined,
+              agents,
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              { protocol: 3, bindings: [] },
+              undefined,
+              true,
+            );
+          const reply = await beat([]);
           const current = reply.agents?.find((t) => t.agent === AGENT);
           expect(current).toEqual({
             ...provider.program,
@@ -414,12 +433,21 @@ for (const mode of ["api key", "device sign-in", "pasted token", "installed prog
           });
           const first = current!.id;
           provider.program!.program.args.push("changed");
-          const changed=await beat([]);
+          const changed = await beat([]);
           expect(changed.agents?.find((t) => t.agent === AGENT)?.id).not.toBe(first);
           provider.program!.program.args.pop();
           await expect(work.assign(command)).rejects.toThrow("install the plugin program");
-          await beat([{agent:AGENT,version:current!.version,status:"current",target:first}]);
-          command.resumeSessionId="unsupported";
+          installedPrograms.push({
+            agent: AGENT,
+            version: current!.version,
+            status: "current",
+            target: first,
+          });
+          await beat(installedPrograms);
+          expect(
+            await db.run((q) => runnerAccountUnsupportedSteps(q, "box", binding.id, AGENT)),
+          ).toBeNull();
+          command.resumeSessionId = "unsupported";
         }
         await work.assign(command);
         if (program) expect(await work.commands("box", { providerLaunch: true })).toEqual([]);
@@ -434,9 +462,11 @@ for (const mode of ["api key", "device sign-in", "pasted token", "installed prog
           now: time,
           trustedKeys: new Map([["fixture", keys.publicKey]]),
           claimCommand: () => true,
-          providerBindings: [held],
+          providerBindings: program ? [] : [held],
+          installedPrograms,
         });
-        if(program && checked.ok && checked.command.type==="run")expect(checked.command.resumeSessionId).toBeUndefined();
+        if (program && checked.ok && checked.command.type === "run")
+          expect(checked.command.resumeSessionId).toBeUndefined();
         if (!checked.ok || checked.command.type !== "run") throw new Error("Command was refused");
         const files = JSON.parse(
           openForRunner(
