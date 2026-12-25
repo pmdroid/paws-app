@@ -2,10 +2,8 @@ import type { EnvSource } from "../config";
 import { closeCredentialRefreshSteps } from "../credentials";
 import {
   issueSourceInstallSteps,
-  issueSourceInstallsSteps,
   issueSourceValueSteps,
   linearWorkspaceForOrganizationSteps,
-  setIssueSourceValueSteps,
   spendIssueSourceBudgetSteps,
   type Db,
   type Steps,
