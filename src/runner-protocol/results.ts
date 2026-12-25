@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { RunnerAccountSchema } from "./accounts";
+import { RunnerArtifactSchema } from "./artifacts";
 import { RUNNER_HANDOVER_FAILURES } from "./commands";
 import { RunnerProbeResultSchema } from "./probes";
 
@@ -51,6 +52,15 @@ export const RunnerResultSchema = z.strictObject({
     )
     .optional(),
   closeoutReport: z.string().max(65_536).optional(),
+  toolReport: z
+    .strictObject({
+      name: z.string().min(1).max(64),
+      exitCode: z.number().int(),
+      durationMs: z.number().int().nonnegative(),
+      output: RunnerArtifactSchema,
+      stderrTail: z.string().max(8192),
+    })
+    .optional(),
   tokens: z.number().int().nonnegative().optional(),
   agentLimits: z
     .array(
@@ -124,6 +134,7 @@ export const RunnerHelperResultSchema = RunnerResultSchema.omit({
   candidateSha: true,
   reviewText: true,
   closeoutReport: true,
+  toolReport: true,
   handedOver: true,
   handoverFailure: true,
   missingObjects: true,

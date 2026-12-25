@@ -6,6 +6,7 @@ export const RunnerHealthResultSchema = RunnerResultSchema.omit({
   candidateSha: true,
   reviewText: true,
   closeoutReport: true,
+  toolReport: true,
 }).extend({
   models: z
     .array(

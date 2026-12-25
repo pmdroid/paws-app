@@ -1,0 +1,149 @@
+import { createHash, randomUUID } from "node:crypto";
+import { lookup } from "node:dns/promises";
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { checkServerIdentity, type PeerCertificate } from "node:tls";
+import { spawnArgv } from "../closeout-spec";
+import { journalCaught } from "../journal";
+import { publicAddress } from "../public-address";
+import { RUNNER_TOOL_LIMITS, redactAgentText, type RunnerTool } from "../runner-protocol";
+
+const REDIRECTS = 5;
+const DOWNLOAD_MS = 300_000;
+const STDERR_TAIL_BYTES = 4_096;
+
+export type ToolTransport = {
+  resolve?: (hostname: string) => Promise<{ address: string; family: number }[]>;
+  fetch?: (url: URL, init: RequestInit) => Promise<Response>;
+  limits?: { toolBytes: number; outputBytes: number };
+};
+
+const digest = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
+
+async function open(raw: string, transport: ToolTransport, signal: AbortSignal) {
+  let url = new URL(raw);
+  for (let hop = 0; hop <= REDIRECTS; hop++) {
+    if (url.protocol !== "https:" || url.port || url.username || url.password)
+      throw new Error("The tool address must be plain HTTPS on port 443.");
+    const host = url.hostname.replace(/^\[|\]$/g, "");
+    const addresses = await (transport.resolve ?? ((name) => lookup(name, { all: true })))(host);
+    signal.throwIfAborted();
+    const address = addresses[0];
+    if (!address || !addresses.every(publicAddress))
+      throw new Error(`The tool address ${host} is not on the public internet.`);
+    /* Security: The connection goes to the address that was checked, so a second DNS answer can't
+     * send it into a private network.
+     */
+    const pinned = new URL(url);
+    pinned.hostname = address.family === 6 ? `[${address.address}]` : address.address;
+    const options = {
+      redirect: "manual",
+      signal,
+      headers: { host: url.host, "accept-encoding": "identity" },
+      tls: {
+        serverName: host,
+        checkServerIdentity: (_host: string, certificate: PeerCertificate) =>
+          checkServerIdentity(host, certificate),
+      },
+    } satisfies RequestInit & {
+      tls: { serverName: string; checkServerIdentity: typeof checkServerIdentity };
+    };
+    const response = await (transport.fetch ?? fetch)(pinned, options);
+    const location = response.headers.get("location");
+    if (response.status < 300 || response.status > 399 || !location) return response;
+    await response.body?.cancel().catch(() => undefined);
+    url = new URL(location, url);
+  }
+  throw new Error("The tool address redirects too often.");
+}
+
+async function download(
+  tool: RunnerTool,
+  transport: ToolTransport,
+  limit: number,
+  outer: AbortSignal,
+): Promise<Buffer> {
+  const signal = AbortSignal.any([outer, AbortSignal.timeout(DOWNLOAD_MS)]);
+  const response = await open(tool.url, transport, signal);
+  if (response.status !== 200 || !response.body) {
+    await response.body?.cancel().catch(() => undefined);
+    throw new Error(`Downloading ${tool.name} failed: HTTP ${response.status}.`);
+  }
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for await (const chunk of response.body) {
+    size += chunk.byteLength;
+    if (size > limit) throw new Error(`${tool.name} is larger than ${limit} bytes.`);
+    chunks.push(chunk);
+  }
+  signal.throwIfAborted();
+  const bytes = Buffer.concat(chunks, size);
+  if (digest(bytes) !== tool.sha256)
+    throw new Error(`${tool.name} does not match its checksum and was not run.`);
+  return bytes;
+}
+
+function stored(path: string, sha256: string): Buffer | null {
+  try {
+    const bytes = readFileSync(path);
+    if (digest(bytes) === sha256) return bytes;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT")
+      journalCaught(error, "runner-worker.tool.stored", null);
+  }
+  return null;
+}
+
+export async function runTool(
+  input: {
+    tool: RunnerTool;
+    cwd: string;
+    store: string;
+    temporary: string;
+    signal: AbortSignal;
+  } & ToolTransport,
+): Promise<{ exitCode: number; durationMs: number; bytes: Buffer; stderrTail: string }> {
+  const { tool, signal } = input;
+  const limits = input.limits ?? RUNNER_TOOL_LIMITS;
+  mkdirSync(input.store, { recursive: true, mode: 0o700 });
+  const kept = join(input.store, tool.sha256);
+  let program = stored(kept, tool.sha256);
+  if (!program) {
+    program = await download(tool, input, limits.toolBytes, signal);
+    const pending = `${kept}.${randomUUID()}`;
+    try {
+      writeFileSync(pending, program, { flag: "wx", mode: 0o600 });
+      renameSync(pending, kept);
+    } finally {
+      rmSync(pending, { force: true });
+    }
+  }
+  // Security: Other work on this runner can write to the store, so the checked bytes run from this execution's own folder.
+  const executable = join(input.temporary, tool.name);
+  writeFileSync(executable, program, { flag: "wx", mode: 0o700 });
+  const home = join(input.temporary, "home");
+  mkdirSync(home, { mode: 0o700 });
+  const started = performance.now();
+  const ran = await spawnArgv(
+    [executable, ...tool.args],
+    input.cwd,
+    // Security: Nothing is inherited from the worker, so no credential can reach the tool.
+    { PATH: "/usr/local/bin:/usr/bin:/bin", LANG: "C.UTF-8", HOME: home, TMPDIR: input.temporary },
+    tool.timeoutSeconds,
+    undefined,
+    limits.outputBytes + 1,
+    { signal, stderrTailBytes: STDERR_TAIL_BYTES },
+  );
+  signal.throwIfAborted();
+  if (!ran.started) throw new Error(`${tool.name} could not start: ${ran.stderr}`);
+  if (ran.timedOut) throw new Error(`${tool.name} ran longer than ${tool.timeoutSeconds} seconds.`);
+  if (ran.stdoutBytes.length > limits.outputBytes)
+    throw new Error(`${tool.name} wrote more than ${limits.outputBytes} bytes.`);
+  if (ran.exitCode === null) throw new Error(`${tool.name} was stopped by a signal.`);
+  return {
+    exitCode: ran.exitCode,
+    durationMs: Math.round(performance.now() - started),
+    bytes: ran.stdoutBytes,
+    stderrTail: redactAgentText(ran.stderr).slice(-8192),
+  };
+}
