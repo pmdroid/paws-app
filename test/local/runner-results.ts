@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createPublicKey, generateKeyPairSync } from "node:crypto";
+import { createPublicKey, generateKeyPairSync, randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { and, asc, count, eq } from "drizzle-orm";
@@ -127,6 +127,67 @@ export async function probeRunnerResults(root: string, observe: Observe) {
       assert(verified.ok);
       return verified.command;
     }
+    const toolReport = {
+      name: "scan",
+      exitCode: 1,
+      durationMs: 5,
+      stderrTail: "",
+      output: {
+        id: randomUUID(),
+        path: "scan.out",
+        displayName: "scan.out",
+        mimeType: "application/octet-stream",
+        sizeBytes: 0,
+        sha256: "e".repeat(64),
+        attachToIssue: false,
+      },
+    };
+    const toolChecks = {
+      type: "checks" as const,
+      id: workspaceId(),
+      runnerId,
+      workspaceId: workspace.id,
+      issuedAt: Date.now(),
+      expiresAt: Date.now() + 300000,
+      runId: run.id,
+      itemId: item.id,
+      generation: ++generation,
+      repository,
+      closeoutRulesFirst: true as const,
+      rulecheckMode: "shadow" as const,
+      tool: {
+        name: "scan",
+        url: "https://tools.example/scan",
+        sha256: "f".repeat(64),
+        args: ["."],
+        timeoutSeconds: 60,
+      },
+    };
+    const assigned = verify((await work.assign(toolChecks)).envelope);
+    assert.deepEqual(assigned.type === "checks" && assigned.tool, toolChecks.tool);
+    const grant = { runnerId, runId: run.id, generation, commandId: toolChecks.id };
+    const submission = {
+      ...{ runnerId, runId: run.id, generation },
+      token: (await work.issueGrant(grant)).token,
+      result: {
+        ...{ executionId: workspaceId(), commandId: toolChecks.id, role: "implementer" as const },
+        ...{ stopReason: "end_turn" as const, timedOut: false, cancelled: false },
+        ...{ authRequired: false, agentExited: true, toolReport },
+      },
+    };
+    await assert.rejects(
+      results.submit({
+        ...submission,
+        result: { ...submission.result, toolReport: { ...toolReport, name: "other" } },
+      }),
+      /binding is invalid/,
+    );
+    assert.deepEqual(await results.submit(submission), { duplicate: false });
+    assert.deepEqual(
+      (await results.read(run.id, generation, toolChecks.id))?.toolReport,
+      toolReport,
+    );
+    await work.finish(run.id, generation);
     for (const type of ["run", "review", "task"] as const) {
       if (type === "task") await saveTaskMode(db, item.id, "answer");
       const fields = {
@@ -198,6 +259,11 @@ export async function probeRunnerResults(root: string, observe: Observe) {
           headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
           body: JSON.stringify(body),
         });
+      assert.equal(
+        (await results.fetch(request({ generation, result: { ...result, toolReport } }), runnerId))!
+          .status,
+        403,
+      );
       const first = await results.fetch(request({ generation, result }), runnerId);
       assert.equal(first!.status, 200);
       assert.deepEqual(await first!.json(), { duplicate: false });
@@ -406,7 +472,7 @@ export async function probeRunnerResults(root: string, observe: Observe) {
       );
       return { results: stored!.count, answers: answers!.count };
     });
-    assert.deepEqual(receipts, { results: 3, answers: 9 });
+    assert.deepEqual(receipts, { results: 4, answers: 9 });
     observe("result and answer receipts persist", true, receipts);
   } finally {
     await close();
