@@ -447,10 +447,10 @@ async function packagedSource(folder: string) {
 }
 
 const folder = mkdtempSync(join(tmpdir(), "paws-plugin-jira-"));
-let start: Awaited<ReturnType<typeof packagedSource>>;
-const packaged = (options: JiraIssueSourceOptions) => start(options);
+let fromPackage: Awaited<ReturnType<typeof packagedSource>>;
+const packaged = (options: JiraIssueSourceOptions) => fromPackage(options);
 beforeAll(async () => {
-  start = await packagedSource(folder);
+  fromPackage = await packagedSource(folder);
 });
 afterAll(() => rmSync(folder, { recursive: true, force: true }));
 
