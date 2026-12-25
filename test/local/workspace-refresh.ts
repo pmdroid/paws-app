@@ -1,3 +1,4 @@
+import { waitFor } from "../wait-for";
 import { eq } from "drizzle-orm";
 import { mkdirSync } from "node:fs";
 import { consumeWorkspaceBootstrap, putWorkspaceUser, workspaceMember } from "../../src/db";
@@ -35,14 +36,12 @@ export async function probeWorkspaceRefresh(root: string, observe: Observe) {
   let activeReads = 0;
   let maxActiveReads = 0;
   const secondGate = Promise.withResolvers<void>();
-  const secondStarted = Promise.withResolvers<void>();
   const sessionBeforeRefresh = await issueWorkspaceSession(db, {
     userId,
     workspaceId: workspace.id,
     now: Date.now(),
   });
   const gate = Promise.withResolvers<void>();
-  const started = Promise.withResolvers<void>();
   const runtime = startWorkspaceAccess({
     store: db,
     publicUrl: "https://paws.example",
@@ -57,10 +56,8 @@ export async function probeWorkspaceRefresh(root: string, observe: Observe) {
         const read = ++reads;
         maxActiveReads = Math.max(maxActiveReads, ++activeReads);
         if (read === 1) {
-          started.resolve();
           await gate.promise;
         } else {
-          secondStarted.resolve();
           await secondGate.promise;
         }
         activeReads--;
@@ -75,76 +72,82 @@ export async function probeWorkspaceRefresh(root: string, observe: Observe) {
       },
     },
   });
-  const keepAlive = setTimeout(() => {}, 1000);
-  await started.promise;
-  clearTimeout(keepAlive);
-  const sameOperation = runtime.refresh() === runtime.refresh();
-  gate.resolve();
-  await Promise.race([secondStarted.promise, Bun.sleep(20)]);
-  const access = await runtime.access;
-  let stopped = false;
-  const stopping = runtime.stop().then(() => {
-    stopped = true;
-  });
-  const rejectedBeforeDrain = [false, false, false];
-  const request = new Request("https://paws.example/api/auth/session", {
-    headers: { cookie: `${WORKSPACE_COOKIE}=${sessionBeforeRefresh.token}` },
-  });
-  const attempts = [
-    access.authenticate(request),
-    access.handle(request),
-    access.refreshMemberships(),
-  ].map((operation, index) =>
-    operation.catch(() => {
-      rejectedBeforeDrain[index] = true;
-    }),
-  );
-  await Bun.sleep(5);
-  const waited = !stopped;
-  const rejectedDuringDrain = rejectedBeforeDrain.every(Boolean);
-  secondGate.resolve();
-  await Promise.all([stopping, ...attempts]);
-  const member = await workspaceMember(db, workspace.id, userId);
-  await runtime.refresh();
-  observe(
-    "permission invalidations during a refresh coalesce into a nonoverlapping follow-up joined by shutdown",
-    sameOperation &&
-      reads === 2 &&
-      maxActiveReads === 1 &&
-      waited &&
-      stopped &&
-      member?.active === false &&
-      errors === 0,
-    { sameOperation, reads, maxActiveReads, waited, stopped, active: member?.active, errors },
-  );
-  observe(
-    "shutdown rejects new browser and membership operations while draining accepted passes",
-    rejectedDuringDrain,
-    { rejectedBeforeDrain },
-  );
-  const remainingSession = (
-    await db.run((q) =>
-      q.all(
-        q.orm
-          .select({ tokenHash: q.t.workspaceSession.tokenHash })
-          .from(q.t.workspaceSession)
-          .where(eq(q.t.workspaceSession.tokenHash, sessionBeforeRefresh.session.tokenHash)),
-      ),
-    )
-  ).length;
-  observe(
-    "the later revocation deletes a persistent session after an earlier active snapshot",
-    remainingSession === 0,
-    { remainingSession },
-  );
-  let rejected = false;
   try {
-    await access.handle(new Request("https://paws.example/api/auth/session"));
-  } catch {
-    rejected = true;
+    await waitFor(() => reads === 1, { what: "first membership read" });
+    const sameOperation = runtime.refresh() === runtime.refresh();
+    gate.resolve();
+    await waitFor(() => reads >= 2, { what: "follow-up membership read" });
+    const access = await runtime.access;
+    let stopped = false;
+    const stopping = runtime.stop().then(() => {
+      stopped = true;
+    });
+    const rejectedBeforeDrain = [false, false, false];
+    const request = new Request("https://paws.example/api/auth/session", {
+      headers: { cookie: `${WORKSPACE_COOKIE}=${sessionBeforeRefresh.token}` },
+    });
+    const attempts = [
+      access.authenticate(request),
+      access.handle(request),
+      access.refreshMemberships(),
+    ].map((operation, index) =>
+      operation.catch(() => {
+        rejectedBeforeDrain[index] = true;
+      }),
+    );
+    await waitFor(() => rejectedBeforeDrain.every(Boolean), {
+      what: "new operations rejected during shutdown",
+    });
+    const waited = !stopped;
+    const rejectedDuringDrain = rejectedBeforeDrain.every(Boolean);
+    secondGate.resolve();
+    await Promise.all([stopping, ...attempts]);
+    const member = await workspaceMember(db, workspace.id, userId);
+    await runtime.refresh();
+    observe(
+      "permission invalidations during a refresh coalesce into a nonoverlapping follow-up joined by shutdown",
+      sameOperation &&
+        reads === 2 &&
+        maxActiveReads === 1 &&
+        waited &&
+        stopped &&
+        member?.active === false &&
+        errors === 0,
+      { sameOperation, reads, maxActiveReads, waited, stopped, active: member?.active, errors },
+    );
+    observe(
+      "shutdown rejects new browser and membership operations while draining accepted passes",
+      rejectedDuringDrain,
+      { rejectedBeforeDrain },
+    );
+    const remainingSession = (
+      await db.run((q) =>
+        q.all(
+          q.orm
+            .select({ tokenHash: q.t.workspaceSession.tokenHash })
+            .from(q.t.workspaceSession)
+            .where(eq(q.t.workspaceSession.tokenHash, sessionBeforeRefresh.session.tokenHash)),
+        ),
+      )
+    ).length;
+    observe(
+      "the later revocation deletes a persistent session after an earlier active snapshot",
+      remainingSession === 0,
+      { remainingSession },
+    );
+    let rejected = false;
+    try {
+      await access.handle(new Request("https://paws.example/api/auth/session"));
+    } catch {
+      rejected = true;
+    }
+    observe("closed workspace access rejects new async operations", rejected, rejected);
+  } finally {
+    gate.resolve();
+    secondGate.resolve();
+    await runtime.stop();
+    await close();
   }
-  observe("closed workspace access rejects new async operations", rejected, rejected);
-  await close();
 
   const { db: draining, close: closeDraining } = await tempStore();
   const memberId = await putWorkspaceUser(draining, {

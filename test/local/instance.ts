@@ -1,3 +1,4 @@
+import { waitFor } from "../wait-for";
 import { useFixtureSettings } from "../fixture-agent-defaults";
 import { writeAgentSettings } from "../fixture-agent-defaults";
 import assert from "node:assert/strict";
@@ -349,23 +350,26 @@ async function scenario(
   })();
   try {
     const deadline = Date.now() + 60_000;
-    while (
-      (await listWorkItemsByStates(db, WORK_ITEM_STATES)).length === 0 &&
-      Date.now() < deadline
-    )
-      await Bun.sleep(20);
-    while (Date.now() < deadline) {
-      if (interrupted) break;
-      const items = await listWorkItemsByStates(db, WORK_ITEM_STATES);
-      if (
-        items.some((item) => ["failed"].includes(item.state)) ||
-        (name !== "happy" && items.some((item) => item.state === "awaiting_input") && answered) ||
-        items.every((item) => item.state === "merged")
-      )
-        break;
-      await jobs.tick();
-      await Bun.sleep(20);
-    }
+    await waitFor(
+      async () => {
+        if (interrupted) return true;
+        const items = await listWorkItemsByStates(db, WORK_ITEM_STATES);
+        if (!items.length) return false;
+        if (
+          items.some((item) => item.state === "failed") ||
+          (name !== "happy" && items.some((item) => item.state === "awaiting_input") && answered) ||
+          items.every((item) => item.state === "merged")
+        )
+          return true;
+        await jobs.tick();
+        return false;
+      },
+      {
+        timeoutMs: deadline - Date.now(),
+        what: "local work item outcome",
+        observe: () => listJobs(db),
+      },
+    );
     stopped = true;
     await answerer;
     const issues = await (await fetch(`${origin}/api/issues`)).json();

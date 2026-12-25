@@ -1,3 +1,4 @@
+import { waitFor } from "../wait-for";
 import mainMoved from "./main-moved";
 import type { Proof } from "./harness";
 
@@ -15,7 +16,10 @@ export default {
   async run(proof) {
     await proof.delegate();
     const delivery = (async () => {
-      while (proof.launches.length === 0) await Bun.sleep(20);
+      await waitFor(() => proof.launches.length > 0, {
+        timeoutMs: 120_000,
+        what: "first turn launch",
+      });
       proof.expect("the item starts running", (await proof.itemState()) === "running");
       await proof.delegate();
       await proof.answerInLinear("   ");
@@ -25,12 +29,14 @@ export default {
       );
       await proof.answerInLinear("Also count the widgets per shelf.");
     })();
-    const continued = await proof.waitFor(
-      "the follow-up turn reaches the merge queue",
-      async () => (await proof.itemState()) === "merge_queue",
-      120_000,
-    );
-    await delivery;
+    const [continued] = await Promise.all([
+      proof.waitFor(
+        "the follow-up turn reaches the merge queue",
+        async () => (await proof.itemState()) === "merge_queue",
+        120_000,
+      ),
+      delivery,
+    ]);
     proof.expect(
       "the follow-up runs",
       continued && proof.launches.length >= 2,

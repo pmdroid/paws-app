@@ -1,14 +1,10 @@
+import { waitFor } from "../wait-for";
 import { eq, sql } from "drizzle-orm";
 import { createHmac } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { get, request } from "node:https";
 import { join } from "node:path";
-import {
-  consumeWorkspaceBootstrap,
-  type WorkspaceMember,
-  putWorkspaceUser,
-  workspaceMember,
-} from "../../src/db";
+import { consumeWorkspaceBootstrap, putWorkspaceUser, workspaceMember } from "../../src/db";
 import type { HealthReport } from "../../src/server";
 import { startPaws } from "../../src/index";
 import {
@@ -341,12 +337,13 @@ try {
       payload,
       createHmac("sha256", "fixture-webhook").update(payload).digest("hex"),
     );
-    let member: WorkspaceMember | null = null;
-    for (let attempt = 0; attempt < 100; attempt++) {
-      member = await workspaceMember(paws.store, workspace.id, userId);
-      if (member?.active === false) break;
-      await Bun.sleep(5);
-    }
+    const member = await waitFor(
+      async () => {
+        const record = await workspaceMember(paws.store, workspace.id, userId);
+        return record?.active === false ? record : undefined;
+      },
+      { what: "workspace membership deactivated" },
+    );
     const remaining = (
       await paws.store.run((q) =>
         q.all(

@@ -1,3 +1,4 @@
+import { waitFor } from "../wait-for";
 import { requireRunnerAgent } from "../../src/runner-protocol";
 import { runnerFixtureInstance } from "../runner-instance-fixture";
 import { and, eq, isNotNull, isNull } from "drizzle-orm";
@@ -33,11 +34,7 @@ function write(db: Db, query: (q: Q) => PromiseLike<unknown>) {
 }
 
 async function until(predicate: () => boolean | Promise<boolean>, message: string, timeout = 5000) {
-  const deadline = performance.now() + timeout;
-  while (!(await predicate())) {
-    assert(performance.now() < deadline, message);
-    await Bun.sleep(5);
-  }
+  await waitFor(predicate, { timeoutMs: timeout, what: message });
 }
 
 async function remoteFixture(
