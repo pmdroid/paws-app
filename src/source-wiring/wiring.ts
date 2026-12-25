@@ -19,6 +19,7 @@ import {
   releaseClosedIssueBlockerSteps,
   effectiveLinearPluginPathSteps,
   recordLinearWatchSteps,
+  setSyncCursor,
   workspaceForOrganizationSteps,
   type Db,
   type Q,
@@ -408,6 +409,7 @@ export async function createSourceWiring(options: SourceWiringOptions) {
           claim: (input) => store.transaction((q) => claimLinearDeliverySteps(q, input)),
           record: (input) => store.run((q) => recordLinearWatchSteps(q, input)),
           recordSends: (input) => recordEndedLinearSends(store, input),
+          setCursor: (name, cursorMs) => setSyncCursor(store, name, cursorMs),
         },
       })
     : undefined;

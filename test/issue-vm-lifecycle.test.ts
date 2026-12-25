@@ -213,6 +213,10 @@ describePglite((connect) => {
       await waitFor(() => w.lines.some((line) => line.includes("reason=stale")));
       expect(await row(w.db)).toEqual(released);
     }
+    const verified: string[] = [];
+    w.driver.recheckWake = async (id) => {
+      verified.push(id);
+    };
     w.driver.vms.set(released.id, op === "sleep" ? "off" : "on");
     w.clock.t += 1;
     await next.sweep();
@@ -220,6 +224,7 @@ describePglite((connect) => {
       state: op === "create" ? "failed" : op === "sleep" ? "asleep" : "awake",
       operation: null,
     });
+    expect(verified).toEqual(op === "wake" ? [released.id] : []);
     if (op !== "create") return;
     await createIssueVmSweep(w.db, options)();
     expect(w.driver.vms.has(released.id)).toBe(false);

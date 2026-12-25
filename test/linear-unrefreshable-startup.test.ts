@@ -4,16 +4,28 @@ import { join } from "node:path";
 import { inArray } from "drizzle-orm";
 import { migratedHome, storeHomeLinearToken, tempHome, withHomeStore } from "./helpers";
 import { copyMigratedPglite } from "./pglite";
-import { openPawsStore, revokeLinearInstallation, type Db } from "../src/db";
+import {
+  copyLinearStateToPluginSteps,
+  openPawsStore,
+  revokeLinearInstallation,
+  type Db,
+} from "../src/db";
 import { createLinearReconnect } from "../src/onboarding";
 import {
   createLinearAuth,
+  currentLinearSignInSteps,
   linearNeedsReconnect,
+  linearSignInSecrets,
   openLinear,
   readStoredToken,
+  saveLinearSignInSteps,
   writeStoredToken,
 } from "../src/linear";
 import { startPaws, type PawsProcess } from "../src/index";
+import { linearCredentialAuth } from "../src/source-wiring";
+
+const signedIn = (db: Db, secretsDir: string) =>
+  db.run((q) => currentLinearSignInSteps(q, secretsDir));
 
 const cleanup: (() => Promise<void> | void)[] = [];
 const realFetch = globalThis.fetch;
@@ -192,29 +204,42 @@ test("reconnecting after a dead refresh job stores the new credential and Linear
 
   let authorized = false;
   const queries: string[] = [];
+  await db.run((q) =>
+    q.exec(
+      q.orm
+        .insert(q.t.workspace)
+        .values({ id: "ws", linearOrganizationId: "org", name: "Org", createdAt: 1 }),
+    ),
+  );
+  await db.transaction((q) => copyLinearStateToPluginSteps(q, "ws", 1));
+  const env = { LINEAR_CLIENT_ID: "client", LINEAR_CLIENT_SECRET: "secret" };
+  const secrets = linearSignInSecrets(secretsDir);
+  const fetch = async (input: string | URL | Request, init?: RequestInit) => {
+    if (String(input) === "https://api.linear.app/oauth/token")
+      return Response.json({
+        access_token: "fake-rotated-access",
+        refresh_token: "fake-rotated-refresh",
+        expires_in: 3600,
+      });
+    queries.push(String(init?.body));
+    return Response.json({
+      data: {
+        viewer: { id: "app" },
+        issues: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } },
+        comments: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } },
+        agentActivities: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } },
+      },
+    });
+  };
   const linear = await openLinear({
     db,
     store: db,
     secretsDir,
-    env: { LINEAR_CLIENT_ID: "client", LINEAR_CLIENT_SECRET: "secret" },
+    env,
     isAuthorized: async () => authorized,
-    fetch: async (input, init) => {
-      if (String(input) === "https://api.linear.app/oauth/token")
-        return Response.json({
-          access_token: "fake-rotated-access",
-          refresh_token: "fake-rotated-refresh",
-          expires_in: 3600,
-        });
-      queries.push(String(init?.body));
-      return Response.json({
-        data: {
-          viewer: { id: "app" },
-          issues: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } },
-          comments: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } },
-          agentActivities: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } },
-        },
-      });
-    },
+    fetch,
+    wrapAuth: (old) =>
+      linearCredentialAuth({ db, secretsDir, secrets, env, fetch, now: Date.now }, old),
   });
   const running = await linear.start();
   cleanup.push(() => running.stop());
@@ -227,14 +252,52 @@ test("reconnecting after a dead refresh job stores the new credential and Linear
       Response.json({ data: { viewer: { id: "app", app: true, organization: { id: "org" } } } }),
   })(db, home);
   expect(await reconnect.complete({ clientId: "client", token: next })).toBe(true);
-  expect(await readStoredToken(db, secretsDir)).toEqual(next);
-  expect(await refreshJobs(db)).toEqual([]);
+  expect(await signedIn(db, secretsDir)).toMatchObject(next);
+  const waiting = (await refreshJobs(db)).filter((row) => row.status !== "done");
+  expect(waiting).toEqual([]);
 
   authorized = true;
   await running.catchUp();
   expect(queries.some((body) => body.includes("IntakePoll"))).toBe(true);
-  expect(await readStoredToken(db, secretsDir)).toMatchObject({
+  expect(await signedIn(db, secretsDir)).toMatchObject({
     accessToken: "fake-rotated-access",
     refreshToken: "fake-rotated-refresh",
   });
+});
+
+test("startup with the Linear sign-in only in the install skips onboarding", async () => {
+  const home = await migratedHome();
+  cleanup.push(() => rmSync(home, { recursive: true, force: true }));
+  const secretsDir = join(home, "secrets");
+  await withHomeStore(home, async (db) => {
+    await db.run((q) =>
+      q.exec(
+        q.orm
+          .insert(q.t.workspace)
+          .values({ id: "ws", linearOrganizationId: "org", name: "Org", createdAt: 1 }),
+      ),
+    );
+    await db.transaction(function* (q) {
+      const installId = yield* copyLinearStateToPluginSteps(q, "ws", 1);
+      yield* saveLinearSignInSteps(q, {
+        installId: installId!,
+        token: { ...stale, expiresAtMs: Date.now() + 3_600_000 },
+        installation: { organizationId: "org", organizationName: "Org", appUserId: "app" },
+        secrets: linearSignInSecrets(secretsDir),
+        now: 1,
+      });
+    });
+    expect(await readStoredToken(db, secretsDir)).toBeNull();
+  });
+  globalThis.fetch = Object.assign(
+    async () =>
+      Response.json({
+        data: { viewer: { id: "app", app: true, organization: { id: "org", name: "Org" } } },
+      }),
+    { preconnect: () => undefined },
+  );
+  const paws = await start(home);
+  await paws.ready;
+  const session = await paws.server.fetch(new Request("https://localhost:8787/api/auth/session"));
+  expect(await session.json()).not.toMatchObject({ onboarding: true });
 });
