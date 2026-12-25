@@ -363,7 +363,7 @@ test("with mirrors off a runner run starts from the stored candidate and never c
       });
     }
     await dispatch(db, { now: clock.now() });
-    loop = jobs.run(controller.signal, (ms) => Bun.sleep(ms));
+    loop = jobs.run(controller.signal);
     const deadline = Date.now() + 20_000;
     await waitFor(() => started.has("ENG-1"), {
       timeoutMs: deadline - Date.now(),

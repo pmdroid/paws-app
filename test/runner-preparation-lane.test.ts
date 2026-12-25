@@ -185,11 +185,25 @@ async function fixture(names = ["agentbox"]) {
     seed(store, (q) =>
       q.orm.update(q.t.runnerHelper).set({ endedAt: clock }).where(eq(q.t.runnerHelper.id, "busy")),
     );
-  const pass = async (ms: number) => {
+  let polls = 0;
+  const read = health.read;
+  health.read = async (...args) => {
+    polls++;
+    return read(...args);
+  };
+  const pass = async (ms: number, preparing: Promise<unknown>) => {
+    let finished = false;
+    const mark = () => {
+      finished = true;
+    };
+    void preparing.then(mark, mark);
     for (let spent = 0; spent < ms; spent += 10_000) {
       await advanceRunnerFixtureInstance(store, instanceId, clock + 10_000);
       clock += 10_000;
-      await Bun.sleep(20);
+      // Why: One poll may have read the previous clock before the helper lane changed.
+      const target = polls + 2;
+      await waitFor(() => finished || polls >= target, { what: "preparation poll at " + clock });
+      if (finished) return;
     }
   };
   const finish = async (commandId: string, on = runnerId, identified = true) => {
@@ -216,9 +230,9 @@ test("waiting behind a busy helper lane does not count toward the preparation ti
   void preparing.catch(() => undefined);
   const id = await f.probeId();
   await f.busyLane();
-  await f.pass(200_000);
+  await f.pass(200_000, preparing);
   await f.freeLane();
-  await Bun.sleep(50);
+  await f.pass(10_000, preparing);
   await f.finish(id);
   const result = await preparing;
   expect(result.errorMessage).toBeUndefined();
@@ -230,7 +244,7 @@ test("preparation that runs past the timeout with the helper lane free still tim
   const preparing = f.prepare();
   void preparing.catch(() => undefined);
   await f.probeId();
-  await f.pass(130_000);
+  await f.pass(130_000, preparing);
   await expect(preparing).rejects.toBeInstanceOf(RemotePreparationTimeout);
 });
 

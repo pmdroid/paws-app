@@ -276,7 +276,7 @@ async function runItem(
       }),
     });
     await dispatch(db, { now: Date.now() });
-    loop = jobs.run(controller.signal, (ms) => Bun.sleep(ms));
+    loop = jobs.run(controller.signal);
     await waitFor(
       async () =>
         runs.length > 0 ||

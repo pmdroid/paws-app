@@ -444,7 +444,7 @@ async function runRecovering(input: {
         .set({ status: "cancelled", finishedAt: input.clock.now() })
         .where(and(eq(q.t.job.queue, JOB_KIND.start), eq(q.t.job.status, "pending"))),
     );
-    loop = jobs.run(controller.signal, (ms) => Bun.sleep(ms));
+    loop = jobs.run(controller.signal);
     const parked = async () =>
       (await listJobs(db)).filter(
         (job) => job.queue === JOB_KIND.resume && job.status === "pending",
