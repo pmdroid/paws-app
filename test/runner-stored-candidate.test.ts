@@ -1,3 +1,4 @@
+import { waitFor } from "./wait-for";
 import { runnerFixtureInstance } from "./runner-instance-fixture";
 import { boundResultSubmissions } from "./bound-runner-account";
 import { EMPTY_CLOSEOUT_POLICY, writeFixturePolicy } from "./helpers";
@@ -364,17 +365,25 @@ test("with mirrors off a runner run starts from the stored candidate and never c
     await dispatch(db, { now: clock.now() });
     loop = jobs.run(controller.signal, (ms) => Bun.sleep(ms));
     const deadline = Date.now() + 20_000;
-    while (Date.now() < deadline && !started.has("ENG-1")) await Bun.sleep(10);
+    await waitFor(() => started.has("ENG-1"), {
+      timeoutMs: deadline - Date.now(),
+      observe: () => refCalls,
+    });
     const [item] = await listWorkItems(db);
     const detail = JSON.stringify({ state: item?.state, refCalls });
     expect([...started], detail).toEqual(["ENG-1"]);
     expect(refCalls).toContain("GET /repos/acme/fixture/git/ref/heads/main");
     const recorded = async () => (await getItemCandidate(db, item!.id))?.sha;
-    while (Date.now() < deadline && (await recorded()) !== candidate) await Bun.sleep(10);
+    await waitFor(async () => (await recorded()) === candidate, {
+      timeoutMs: deadline - Date.now(),
+      observe: recorded,
+    });
     expect(await recorded(), detail).toBe(candidate);
     const checkpoint = async () => (await getWorkItem(db, item!.id))?.checkpoint;
-    while (Date.now() < deadline && (await checkpoint())?.wipCommit !== candidate)
-      await Bun.sleep(10);
+    await waitFor(async () => (await checkpoint())?.wipCommit === candidate, {
+      timeoutMs: deadline - Date.now(),
+      observe: checkpoint,
+    });
     expect(await checkpoint(), detail).toMatchObject({ baseSha: main, wipCommit: candidate });
     expect(existsSync(join(root, "repos"))).toBe(false);
   } finally {

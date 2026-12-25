@@ -1,3 +1,4 @@
+import { waitFor } from "./wait-for";
 import {
   boundPlacementAccounts,
   boundHeartbeat,
@@ -152,18 +153,20 @@ async function fixture(names = ["agentbox"]) {
       },
     });
   const probeId = async (on = runnerId) => {
-    for (const until = performance.now() + 5_000; performance.now() < until; await Bun.sleep(5)) {
-      const [row] = await store.run((q) =>
-        q.all(
-          q.orm
-            .select({ id: q.t.runnerCommand.id })
-            .from(q.t.runnerCommand)
-            .where(and(eq(q.t.runnerCommand.runnerId, on), eq(q.t.runnerCommand.kind, "probe"))),
-        ),
-      );
-      if (row) return row.id;
-    }
-    throw new Error("no probe");
+    return (await waitFor(
+      async () => {
+        const [row] = await store.run((q) =>
+          q.all(
+            q.orm
+              .select({ id: q.t.runnerCommand.id })
+              .from(q.t.runnerCommand)
+              .where(and(eq(q.t.runnerCommand.runnerId, on), eq(q.t.runnerCommand.kind, "probe"))),
+          ),
+        );
+        return row?.id;
+      },
+      { what: "probe on " + on },
+    ))!;
   };
   const busyLane = () =>
     seed(store, (q) =>

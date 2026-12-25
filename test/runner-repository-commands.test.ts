@@ -1,3 +1,4 @@
+import { waitFor } from "./wait-for";
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { generateKeyPairSync } from "node:crypto";
@@ -175,16 +176,17 @@ async function fixture(store?: Db) {
       runnerId,
     );
   const enqueued = async (count: number) => {
-    for (let attempt = 0; attempt < 500; attempt++) {
-      const rows = await db.run(function* (q) {
-        return yield* q.all(
-          q.orm.select({ id: q.t.runnerRepositoryCommand.id }).from(q.t.runnerRepositoryCommand),
-        );
-      });
-      if (rows.length >= count) return;
-      await Bun.sleep(10);
-    }
-    throw new Error(`repository command ${count} was never enqueued`);
+    await waitFor(
+      async () => {
+        const rows = await db.run(function* (q) {
+          return yield* q.all(
+            q.orm.select({ id: q.t.runnerRepositoryCommand.id }).from(q.t.runnerRepositoryCommand),
+          );
+        });
+        return rows.length >= count;
+      },
+      { what: "repository command " + count },
+    );
   };
   return {
     db,
@@ -297,15 +299,19 @@ test("waitForRepositoryCommand returns only after its database poll has settled"
   }) as typeof run;
   const waiting = waitForRepositoryCommand(f.db, id);
   const result = { outcome: "rebased" as const, head: "c".repeat(40) };
-  expect(
-    await (await f.post(`/v1/repository-commands/${id}/result`, "runner-a", result))!.json(),
-  ).toEqual({ duplicate: false });
-  const first = await Promise.race([
-    waiting.then(() => "returned"),
-    Bun.sleep(200).then(() => "held"),
-  ]);
-  release();
-  expect(first).toBe("held");
+  try {
+    expect(
+      await (await f.post(`/v1/repository-commands/${id}/result`, "runner-a", result))!.json(),
+    ).toEqual({ duplicate: false });
+    const first = await Promise.race([
+      waiting.then(() => "returned"),
+      Bun.sleep(200).then(() => "held"),
+    ]);
+    expect(first).toBe("held");
+  } finally {
+    f.db.run = run;
+    release();
+  }
   expect(await waiting).toEqual(result);
 });
 

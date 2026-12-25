@@ -445,7 +445,6 @@ async function runRecovering(input: {
         .where(and(eq(q.t.job.queue, JOB_KIND.start), eq(q.t.job.status, "pending"))),
     );
     loop = jobs.run(controller.signal, (ms) => Bun.sleep(ms));
-    const deadline = Date.now() + 120_000;
     const parked = async () =>
       (await listJobs(db)).filter(
         (job) => job.queue === JOB_KIND.resume && job.status === "pending",
@@ -456,7 +455,11 @@ async function runRecovering(input: {
         (input.clock instanceof FakeClock
           ? (await parked()) === input.count - input.capacity
           : true));
-    while (Date.now() < deadline && !(await settled())) await Bun.sleep(10);
+    await waitFor(settled, {
+      timeoutMs: 120_000,
+      what: "runner reservation",
+      observe: async () => ({ started: [...started], parked: await parked() }),
+    });
     const detail = JSON.stringify({
       started: [...started],
       parked: await parked(),

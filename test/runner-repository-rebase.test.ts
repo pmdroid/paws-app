@@ -1,3 +1,4 @@
+import { waitFor } from "./wait-for";
 import { acceptedBundles } from "./run-bundle-fake";
 import { afterEach, expect, test } from "bun:test";
 import {
@@ -418,11 +419,13 @@ test("the runtime runs a delivered rebase command with its grant, posts the resu
     },
   });
   try {
-    const deadline = Date.now() + 15_000;
-    while (pending.length && Date.now() < deadline) {
-      await runtime.tick().catch(() => {});
-      await Bun.sleep(5);
-    }
+    await waitFor(
+      async () => {
+        if (pending.length) await runtime.tick();
+        return pending.length === 0;
+      },
+      { timeoutMs: 15_000, what: "repository command acknowledgment", observe: () => requests },
+    );
   } finally {
     await runtime.stop();
   }

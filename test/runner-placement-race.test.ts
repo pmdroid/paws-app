@@ -1,3 +1,4 @@
+import { waitFor } from "./wait-for";
 import { boundResultSubmissions } from "./bound-runner-account";
 import { writeFixturePolicy } from "./helpers";
 import { boundHeartbeat } from "./bound-runner-account";
@@ -276,15 +277,17 @@ async function runItem(
     });
     await dispatch(db, { now: Date.now() });
     loop = jobs.run(controller.signal, (ms) => Bun.sleep(ms));
-    const deadline = Date.now() + 20_000;
-    while (
-      Date.now() < deadline &&
-      !runs.length &&
-      (await getWorkItem(db, item.id))?.state !== "failed"
-    ) {
-      if (await stopWhen?.(db, item.id)) break;
-      await Bun.sleep(10);
-    }
+    await waitFor(
+      async () =>
+        runs.length > 0 ||
+        (await getWorkItem(db, item.id))?.state === "failed" ||
+        (await stopWhen?.(db, item.id)),
+      {
+        timeoutMs: 20_000,
+        what: "runner placement",
+        observe: async () => (await getWorkItem(db, item.id))?.state,
+      },
+    );
     return {
       runnerId,
       runs: [...runs],

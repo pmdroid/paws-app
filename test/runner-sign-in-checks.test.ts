@@ -1,3 +1,4 @@
+import { waitFor } from "./wait-for";
 import { afterEach, expect, test } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
 import { and, asc, eq } from "drizzle-orm";
@@ -480,20 +481,24 @@ test("an older usage reading never replaces a newer one", async () => {
 test("a sign-in check asked for after an auth error waits for the runner's answer", async () => {
   const f = await fixture();
   const runnerId = await f.runner();
-  const signal = new AbortController().signal;
-  for (const authenticated of [true, false]) {
-    const pending = f.health.signedIn(runnerId, "claude", signal, 5);
-    let command: Awaited<ReturnType<typeof f.checks>>[number] | undefined;
-    while (!command) {
-      await Bun.sleep(5);
-      command = (await f.checks(runnerId)).at(authenticated ? 0 : 1);
+  const controller = new AbortController();
+  const { signal } = controller;
+  try {
+    for (const authenticated of [true, false]) {
+      const pending = f.health.signedIn(runnerId, "claude", signal, 5);
+      const command = (await waitFor(
+        async () => (await f.checks(runnerId)).at(authenticated ? 0 : 1),
+        { what: "runner sign-in check" },
+      ))!;
+      f.advance(1_000);
+      await f.answer(command, authenticated);
+      expect(await pending).toBe(authenticated);
+      f.advance(10 * 60_000);
     }
-    f.advance(1_000);
-    await f.answer(command, authenticated);
-    expect(await pending).toBe(authenticated);
-    f.advance(10 * 60_000);
+    expect(await f.health.signedIn(runnerId, "unknown-agent", signal)).toBe(false);
+  } finally {
+    controller.abort();
   }
-  expect(await f.health.signedIn(runnerId, "unknown-agent", signal)).toBe(false);
 });
 
 test("a runner with no bound account gets no check, and an asked-for check names the missing account", async () => {

@@ -1,3 +1,4 @@
+import { waitFor } from "./wait-for";
 import { boundResultSubmissions } from "./bound-runner-account";
 import { boundHeartbeat } from "./bound-runner-account";
 import { boundPlacementAccounts } from "./bound-runner-account";
@@ -241,8 +242,7 @@ async function fixture(
     },
   });
   const until = async (ready: () => boolean | Promise<boolean>) => {
-    for (let i = 0; i < 2_000 && !(await ready()); i++) await Bun.sleep(5);
-    if (!(await ready())) throw new Error("Timed out");
+    await waitFor(ready, { timeoutMs: 10_000 });
   };
   const commandCount = async (kind?: string) =>
     (
