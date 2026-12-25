@@ -19,20 +19,24 @@ export const RunnerAgentVersionSchema = z
   .max(64)
   .regex(/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?$/);
 const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/);
-const integrity = z.string().regex(/^sha512-[A-Za-z0-9+/]{86}==$/);
-const packageName = z
-  .string()
-  .max(214)
-  .regex(/^(?:@[A-Za-z0-9][A-Za-z0-9._-]*\/)?[A-Za-z0-9][A-Za-z0-9._-]*$/);
 
 export const RunnerAgentTargetSchema = z.strictObject({
   id,
   agent: z.enum(RUNNER_CODING_AGENTS),
   version: RunnerAgentVersionSchema,
-  integrity,
+  integrity: z.string().regex(/^sha512-[A-Za-z0-9+/]{86}==$/),
   nativeVersion: RunnerAgentVersionSchema.nullable(),
   packages: z
-    .array(z.strictObject({ name: packageName, version: RunnerAgentVersionSchema, integrity }))
+    .array(
+      z.strictObject({
+        name: z
+          .string()
+          .max(214)
+          .regex(/^(?:@[A-Za-z0-9][A-Za-z0-9._-]*\/)?[A-Za-z0-9][A-Za-z0-9._-]*$/),
+        version: RunnerAgentVersionSchema,
+        integrity: z.string().regex(/^sha512-[A-Za-z0-9+/]{86}==$/),
+      }),
+    )
     .min(1)
     .max(64),
 });
@@ -40,8 +44,8 @@ export const RunnerAgentTargetSchema = z.strictObject({
 /* Security: Everything here is data. `command` is a file inside `package`, never a shell line,
  * and the installer refuses one that leaves the package or is a shell script.
  */
-export const RunnerPluginProgramSchema = z.strictObject({
-  package: packageName,
+const RunnerPluginProgramSchema = z.strictObject({
+  package: RunnerAgentTargetSchema.shape.packages.element.shape.name,
   command: z
     .string()
     .max(256)
