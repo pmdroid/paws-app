@@ -19,6 +19,8 @@ import {
   readLinearInstallation,
   readStoredToken,
   readStoredTokenSteps,
+  linearSignInInstallSteps,
+  saveLinearSignInSteps,
   type FetchLike,
   type LinearAuth,
   type LinearClientRead,
@@ -107,16 +109,13 @@ async function adoptOnce(
       !(yield* closeCredentialRefreshSteps(q, "linear", current.refreshToken))
     )
       throw new Busy();
-    const { token: key, ownToken, installation: installed, adopted } = LINEAR_INSTALL_STATE;
-    const text = JSON.stringify({ ...current, clientId: null });
-    const sealed = input.secrets.seal(`issue-source:${install.id}:${key}`, text);
-    yield* setIssueSourceValueSteps(q, install.id, "secret", key, sealed, at);
-    for (const [name, value] of [
-      [ownToken, true],
-      [installed, installation],
-      [adopted, at],
-    ] as const)
-      yield* setIssueSourceValueSteps(q, install.id, "value", name, value, at);
+    yield* saveLinearSignInSteps(q, {
+      installId: install.id,
+      token: current,
+      installation,
+      secrets: input.secrets,
+      now: at,
+    });
     // Invariant: The row stays locked until this commits, so the lock is handed back here and the install's first refresh does not wait out the window.
     yield* spendIssueSourceBudgetSteps(q, install.id, { ...REFRESH_LOCK, cost: -1, now: at });
     return { kind: "moved" };
@@ -130,21 +129,7 @@ async function adoptOnce(
 // Why: Thrown after the refresh lock is taken, so the transaction rolls back and the lock is free again.
 class Busy extends Error {}
 
-async function adoptedInstall(db: Db) {
-  return db.run(function* (q) {
-    for (const install of yield* issueSourceInstallsSteps(q, null, "linear")) {
-      if (install.state !== "connected" || install.revokedAt !== null) continue;
-      const mark = yield* issueSourceValueSteps(
-        q,
-        install.id,
-        "value",
-        LINEAR_INSTALL_STATE.adopted,
-      );
-      if (mark !== undefined) return install;
-    }
-    return null;
-  });
-}
+const adoptedInstall = (db: Db) => db.run(linearSignInInstallSteps);
 
 /* Security: Once the old credential moved, every old reader uses the install's token and refresh lock, so no two stores spend a refresh token Linear rotates. */
 export function linearCredentialAuth(input: LinearAdoptionInput, old: LinearAuth): LinearAuth {

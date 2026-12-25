@@ -343,7 +343,7 @@ import {
   createLinearAuth,
   type LinearAuth,
   linearNeedsReconnect,
-  readStoredToken,
+  linearSignInSaved,
   linearConnectionChangedEvent,
   linearIssueClosedEvent,
   parseLinearAdministration,
@@ -897,8 +897,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     (browserSetup.pending ||
       runtime.linearClientId === null ||
       (await linearRevoked()) ||
-      (runtime.linearAccessToken === null &&
-        (await readStoredToken(store, paths.secretsDir)) === null))
+      (runtime.linearAccessToken === null && !(await linearSignInSaved(store, paths.secretsDir))))
   ) {
     const reconnect = await linearRevoked();
     if (!components.web) {
@@ -1661,7 +1660,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     }),
   });
 
-  if (publicDashboard && (await readStoredToken(store, paths.secretsDir)) !== null)
+  if (publicDashboard && (await linearSignInSaved(store, paths.secretsDir)))
     await linearInstallAuth(
       await createLinearAuth({
         db: store,

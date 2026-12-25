@@ -2,10 +2,12 @@ import { readWebhookBody } from "../webhook-body";
 import { journalCaught } from "../journal";
 import { createHash, createHmac } from "node:crypto";
 import { join } from "node:path";
-import { saveSecret, removeSecret } from "../credentials";
+import { removeSecret, saveSecret } from "../credentials";
 import {
   consumeBrowserInstallation,
   consumeWorkspaceBootstrap,
+  copyLinearStateToPluginSteps,
+  issueSourceInstallSteps,
   putWorkspaceUser,
   saveBrowserInstallation,
   syncWorkspaceMember,
@@ -18,8 +20,10 @@ import {
   createLinearMembershipReads,
   exchangeLinearCode,
   linearAuthorizeUrl,
-  readStoredToken,
-  writeStoredToken,
+  currentLinearSignInSteps,
+  linearSignInSaved,
+  linearSignInSecrets,
+  saveLinearSignInSteps,
 } from "../linear";
 import {
   beginWorkspaceOAuth,
@@ -262,8 +266,8 @@ export function createBrowserOnboarding(options: {
         },
         { status: 401 },
       );
-    const stored = await readStoredToken(db, secretsDir);
-    if (installing || (stored !== null && !options.reconnect && !options.setupToken))
+    const stored = await linearSignInSaved(db, secretsDir);
+    if (installing || (stored && !options.reconnect && !options.setupToken))
       return retry("already-connected");
     installing = true;
     try {
@@ -333,8 +337,7 @@ export function createBrowserOnboarding(options: {
         ).complete({ clientId: options.clientId!, token });
         if (!restored) return retry("workspace-mismatch");
         if (!options.setupToken) await saveSecret(clientFile, JSON.stringify(pair));
-      } else if (!(await writeStoredToken(db, secretsDir, token, !options.setupToken)))
-        return retry("already-connected");
+      }
       const timestamp = now();
       const userId = await putWorkspaceUser(db, {
         id: workspaceId(),
@@ -354,6 +357,34 @@ export function createBrowserOnboarding(options: {
           now: timestamp,
         });
       }
+      const { appUserId } = organization;
+      const installation = appUserId
+        ? { organizationId: organization.id, organizationName: organization.name, appUserId }
+        : null;
+      const secrets = linearSignInSecrets(secretsDir);
+      const target = workspace.id;
+      // Why: The sign-in is saved only once the workspace exists, so a connect that stops earlier saves nothing and the next try starts over.
+      const signedIn =
+        !!reconnect ||
+        (await db.transaction(function* (q) {
+          if (!options.setupToken && (yield* currentLinearSignInSteps(q, secretsDir)) !== null)
+            return false;
+          const found = yield* issueSourceInstallSteps(q, target, "linear");
+          const installId =
+            found?.state === "connected"
+              ? found.id
+              : yield* copyLinearStateToPluginSteps(q, target, timestamp);
+          if (installId === null) return false;
+          yield* saveLinearSignInSteps(q, {
+            installId,
+            token,
+            installation,
+            secrets,
+            now: timestamp,
+          });
+          return true;
+        }));
+      if (!signedIn) return retry("already-connected");
       await syncWorkspaceMember(db, {
         workspaceId: workspace.id,
         userId,
