@@ -131,7 +131,7 @@ test("only the versions Paws sent are forwarded to the installer, and its progre
 
   runner.install("claude", "2.1.0");
   runner.point("claude", "2.1.0");
-  const request = { id: update.id, version: update.version, status: "failed", error };
+  const request = { id: update.id, version: update.version, status: "failed", error } as const;
   runner.status({ claude: { request } });
   const { id: target, ...failure } = request;
   expect(agents.installed()).toContainEqual({ agent: update.agent, target, ...failure });
@@ -203,7 +203,7 @@ test("a plugin agent's package and command reach the installer, and its first in
     { ...forwarded, program: { package: program.package, command: program.command } },
   ]);
   const { agent, id, version } = plugin;
-  const pending = { agent, version, status: "installing", target: id };
+  const pending = { agent, version, status: "installing", target: id } as const;
   expect(agents.installed()).toContainEqual(pending);
   const folder = join(runner.base, "plugin-agents", agent);
   mkdirSync(join(folder, version), { recursive: true });
