@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { CommandBus, FakeClock } from "../src/core";
 import {
   bindLinearSessionTask,
+  copyLinearStateToPluginSteps,
   enqueueOutbox,
   getLinearSession,
   getLinearSessionAccess,
@@ -29,7 +30,7 @@ import {
 import { deliverLinearOutbox, handleLinearAdministration } from "../src/loop";
 import { startServer } from "../src/server";
 import { tempHome, migratedHome } from "./helpers";
-import { copyMigratedPglite, tempStore } from "./pglite";
+import { copyMigratedPglite, sqlRun, tempStore } from "./pglite";
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => {
@@ -79,6 +80,11 @@ async function fixture(token = true, children = false, onDisk = false) {
     observedAtMs: 1,
   });
   await bindLinearSessionTask(db, "session", task.delegation.id, { actorId: "human" });
+  await sqlRun(
+    db,
+    `INSERT INTO workspace (id, linear_organization_id, name, created_at) VALUES ('ws', 'org', 'Org', 1)`,
+  );
+  await db.transaction((q) => copyLinearStateToPluginSteps(q, "ws", 1));
   const bus = new CommandBus();
   const owned = new AbortController();
   const notifications: string[] = [];
