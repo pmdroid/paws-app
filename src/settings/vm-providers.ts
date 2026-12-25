@@ -1,5 +1,6 @@
 import {
   verifyVmWorkspaceAdmin,
+  VmConfigurationRefused,
   vmConfigurationPatch,
   vmConfigurationView,
   type VmPluginSettings,
@@ -140,7 +141,8 @@ export async function handleVmProvidersSettingsRequest(
       return json({ error: "Check the provider's configuration fields and try again." }, 400);
     try {
       await settings.save(actor, patch);
-    } catch {
+    } catch (error) {
+      if (error instanceof VmConfigurationRefused) return json({ error: error.message }, 400);
       return json(
         {
           error:

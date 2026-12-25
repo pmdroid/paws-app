@@ -29,7 +29,7 @@ const installation = z.strictObject({
     .refine(({ amd64, arm64 }) => amd64 !== undefined || arm64 !== undefined),
   controlPlaneUrl: z.url(),
   runnerApiUrl: z.url(),
-  serverCaFile: z.string().min(1),
+  serverCaFile: z.string().min(1).optional(),
   quote: z.strictObject({
     currency: z.literal("USD"),
     location: cloudKey,
