@@ -25,7 +25,9 @@ function render(files: string[], state = "open headsha basesha") {
           'gh() { if [[ "$*" == *" --jq "* && "$*" != *" --method "* ]]; then echo "$STATE"; else echo "$*" >> calls; echo 7; fi; }',
           step("Build the screenshot Markdown"),
           step("Build the interactive visual diff"),
+          "cp comment.md artifact.md",
           step("Publish the review artifacts"),
+          step("Comment on the pull request"),
         ].join("\n"),
       ],
       {
@@ -40,6 +42,7 @@ function render(files: string[], state = "open headsha basesha") {
           GITHUB_REPOSITORY: "org/repo",
           GITHUB_SERVER_URL: "https://github.com",
           STORED: "saved",
+          DIFF_URL: "https://github.com/org/repo/pull/42/artifacts/7",
         },
       },
     );
@@ -48,7 +51,8 @@ function render(files: string[], state = "open headsha basesha") {
     const read = (file: string) => readFileSync(join(cwd, file), "utf8");
     return {
       html: read("diff.html"),
-      markdown: read("comment.md"),
+      markdown: read("artifact.md"),
+      comment: read("comment.md"),
       published: Bun.file(join(cwd, "calls")).size ? read("calls") : "",
     };
   } finally {
@@ -69,6 +73,25 @@ test("screenshots keep the inline Markdown and publish a self-contained visual d
   );
   expect(published).toContain(
     "artifacts/Visual%20Diff -f type=embedded_html -f commit_oid=headsha -F body=@diff.html",
+  );
+});
+
+test("a large dashboard change keeps the complete artifact and links it from a short comment", () => {
+  const { markdown, comment } = render(
+    Array.from({ length: 100 }, (_, index) =>
+      ["1440-light", "1440-dark", "1024-light", "1024-dark"].flatMap((size) => {
+        const file = `workspace-page-${index}-${size}.png`;
+        return [file, "before-" + file];
+      }),
+    ).flat(),
+  );
+  expect(markdown.length).toBeGreaterThan(65536);
+  expect(markdown).toContain("workspace-page-99-1440-light.png");
+  expect(comment.length).toBeLessThan(65536);
+  expect(comment).toStartWith("<!-- dashboard-screenshots -->");
+  expect(comment).toContain("[Open interactive visual diff]");
+  expect(comment).toContain(
+    "[All changed images](https://github.com/org/repo/tree/saved/pr-42/changed)",
   );
 });
 

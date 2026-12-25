@@ -13,6 +13,8 @@ import {
   getLinearSessionSteps,
   getWorkItemSteps,
   getWorkspaceSteps,
+  isNativeWorkItem,
+  itemHasOpenDecisionsSteps,
   itemIdsWithLinearIdentifierSteps,
   linearSessionClientIdSteps,
   parseDeadDeliveryRef,
@@ -24,6 +26,7 @@ import {
   type Job,
   submitCommandSteps,
   usagePauseSteps,
+  workStartSteps,
   workspaceMemberSteps,
   workspaceSessionIdsSteps,
   type Q,
@@ -32,11 +35,17 @@ import {
 } from "../db";
 import { journalCaught } from "../journal";
 import { CommandBus, TERMINAL_WORK_ITEM_STATES, type LinearCommand } from "../core";
+import { actorRefusalSteps } from "../work-start";
 import type { WorkspacePrincipal } from "../workspace";
 
 export type ExecutionControlPort = {
   pauseItem(itemId: string, canAct?: CanAct, onCommitted?: OnCommitted): Promise<boolean>;
-  resumeItem(itemId: string, canAct?: CanAct, onCommitted?: OnCommitted): Promise<boolean>;
+  resumeItem(
+    itemId: string,
+    canAct?: CanAct,
+    onCommitted?: OnCommitted,
+    from?: "paused" | "failed",
+  ): Promise<boolean>;
   interruptItem(itemId: string): Promise<void>;
   clearStuckAgent(itemId: string, canAct?: CanAct, onCommitted?: OnCommitted): Promise<boolean>;
 };
@@ -68,6 +77,7 @@ const TIMELINE_LINES: Record<string, (name: string) => string> = {
   stop: (name) => `${name} stopped the work.`,
   pause: (name) => `${name} paused the work.`,
   resume: (name) => `${name} resumed the work.`,
+  restart_failed: (name) => `${name} requested a retry of the failed work.`,
   resume_now: (name) => `${name} resumed the work without waiting for the usage limit.`,
   clear_stuck_agent: (name) => `${name} cleared the stuck agent.`,
 };
@@ -193,6 +203,22 @@ export function createExecutionControls(input: {
       (yield* workspaceMemberSteps(q, principal.workspaceId, principal.userId))?.role === "admin"
     );
   }
+  function* mayRetrySteps(
+    q: Q,
+    item: WorkItemRecord,
+    principal: Principal,
+    blocked?: boolean,
+  ): Steps<boolean> {
+    if (item.state !== "failed" || !isNativeWorkItem(item) || item.archivedAt !== null)
+      return false;
+    const start = yield* workStartSteps(q, item.id);
+    return (
+      (start === null || start.startedAt !== null) &&
+      !(yield* actorRefusalSteps(q, principal)) &&
+      !(yield* itemHasOpenDecisionsSteps(q, item.id)) &&
+      !(blocked ?? (yield* getConversationSteps(q, item.id)).blocked)
+    );
+  }
   async function actionsFor(item: WorkItemRecord, principal: Principal) {
     const blocked = (await store.run((q) => getConversationSteps(q, item.id))).blocked;
     const pause = item.currentRunId
@@ -211,6 +237,10 @@ export function createExecutionControls(input: {
                   ? ["resume"]
                   : []),
           ]),
+      ...(item.state === "failed" &&
+      (await store.run((q) => mayRetrySteps(q, item, principal, blocked)))
+        ? ["restart_failed"]
+        : []),
       ...(blocked && (await store.run((q) => vouchesSteps(q, principal)))
         ? ["clear_stuck_agent"]
         : []),
@@ -231,6 +261,7 @@ export function createExecutionControls(input: {
         current !== null &&
         current.version === item.version &&
         current.currentRunId === item.currentRunId &&
+        (action !== "restart_failed" || (yield* mayRetrySteps(q, current, principal))) &&
         (yield* sessionGenerationSteps(q, current)) === sessionGeneration
       );
     };
@@ -300,7 +331,12 @@ export function createExecutionControls(input: {
       if (ready) emitJobReady(input.db);
       return paused;
     }
-    return await port.resumeItem(item.id, canAct, onCommitted);
+    return await port.resumeItem(
+      item.id,
+      canAct,
+      onCommitted,
+      action === "restart_failed" ? "failed" : "paused",
+    );
   }
   async function applyQueued(payload: unknown): Promise<"applied" | "denied" | "stale"> {
     const control = parseQueuedControl(payload);
@@ -331,10 +367,12 @@ export function createExecutionControls(input: {
     };
     if (item === null) return await refuse("denied");
     /* Invariant: The attempt is the run and session generation; bookkeeping that moves only the
-     * version does not supersede it. A replay of an applied control shares its finished job key.
+     * version does not supersede it. A retry targets a specific failure, even on the same run.
+     * A replay of an applied control shares its finished job key.
      */
     if (
       item.currentRunId !== control.currentRunId ||
+      (control.action === "restart_failed" && item.version !== control.version) ||
       !(await actionsFor(item, principal)).actions.includes(control.action)
     )
       return await refuse("stale");

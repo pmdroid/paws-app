@@ -1,4 +1,6 @@
 import type { StatusQuestion } from "../contract";
+import { CornerDownLeft } from "lucide-react";
+import { issueIcon } from "./issue-icons";
 import { pruneTextDrafts } from "./draft-store";
 import { esc, linkList, plainTask } from "./format";
 import { detailGlyph } from "./issue-detail";
@@ -27,6 +29,7 @@ import { questionOptions } from "./questions";
 export interface IssueQuestionsOptions {
   linear: boolean;
   sourceless?: boolean;
+  inline?: boolean;
   open?: readonly StatusQuestion[];
 }
 
@@ -124,23 +127,36 @@ function reason(question: StatusQuestion): string {
   return `${prompt}${context}`;
 }
 
-function radios(question: StatusQuestion, disabled: string): string {
+// Why: An empty radio value selects Other. Only an untouched form should default to the recommendation.
+function choice(question: StatusQuestion, inline: boolean): string | undefined {
   const picked = questionChoice(question.id);
-  return question.options
+  if (!inline || picked !== undefined) return picked;
+  if (questionAnswerDraft(question.id)) return "";
+  return question.recommendedOption === null
+    ? undefined
+    : question.options[question.recommendedOption];
+}
+
+function radios(question: StatusQuestion, disabled: string, inline: boolean): string {
+  const picked = choice(question, inline);
+  const options = question.options
     .map(
       (option, index) =>
         `<label><input type="radio" name="option-${esc(question.id)}" value="${esc(option)}"${picked === option ? ' checked=""' : ""}${disabled}>${esc(option)}${index === question.recommendedOption ? '<small class="issue-ask-rec">Recommended</small>' : ""}</label>`,
     )
     .join("");
+  if (!inline) return options;
+  return `${options}<label><input type="radio" name="option-${esc(question.id)}" value="" data-custom-answer${picked === "" ? ' checked=""' : ""}${disabled}>Other…</label>`;
 }
 
-function answered(question: StatusQuestion): boolean {
-  return question.options.length
-    ? questionChoice(question.id) !== ""
-    : questionAnswerDraft(question.id).trim() !== "";
+function answered(question: StatusQuestion, inline: boolean): boolean {
+  return (
+    (question.options.length > 0 && Boolean(choice(question, inline))) ||
+    questionAnswerDraft(question.id).trim() !== ""
+  );
 }
 
-function askForm(questions: readonly StatusQuestion[], linear: boolean): string {
+function askForm(questions: readonly StatusQuestion[], linear: boolean, inline: boolean): string {
   for (const question of questions) rememberQuestionTarget(question);
   const group = questions.length > 1;
   const key = group ? questions.map((question) => question.id).join(" ") : questions[0]!.id;
@@ -158,24 +174,34 @@ function askForm(questions: readonly StatusQuestion[], linear: boolean): string 
     ? questions
         .map((question, index) => {
           const ownDraft = questionAnswerDraft(question.id);
+          const typed = `<textarea name="answer-${esc(question.id)}" data-question-draft="${esc(question.id)}" rows="2" maxlength="10000" aria-label="Answer to question ${index + 1}" placeholder="Type your answer…"${lock(question)}>${esc(ownDraft)}</textarea>${ownDraft ? `<button class="btn" type="button" data-discard-question-answer="${esc(question.id)}">Discard draft</button>` : ""}`;
           const own = question.options.length
-            ? radios(question, lock(question))
-            : `<textarea name="answer-${esc(question.id)}" data-question-draft="${esc(question.id)}" rows="2" maxlength="10000" aria-label="Answer to question ${index + 1}" placeholder="Type your answer…"${lock(question)}>${esc(ownDraft)}</textarea>${ownDraft ? `<button class="btn" type="button" data-discard-question-answer="${esc(question.id)}">Discard draft</button>` : ""}`;
+            ? radios(question, lock(question), inline) +
+              (inline ? `<div class="issue-custom-answer">${typed}</div>` : "")
+            : typed;
           return `<fieldset id="question-${esc(question.id)}" data-question="${esc(question.id)}"${lock(question)}><legend>${index + 1}. ${esc(plainTask(question.title))}</legend>${reason(question)}${own}</fieldset>`;
         })
         .join("")
     : first.options.length
-      ? `<fieldset data-question="${id}"${lock(first)}><legend class="sr-only">Choices</legend>${radios(first, lock(first))}</fieldset>`
+      ? `<fieldset data-question="${id}"${lock(first)}><legend class="sr-only">Choices</legend>${radios(first, lock(first), inline)}</fieldset>`
       : "";
   const shared = questionAnswerDraft(key);
   const ready = group
-    ? questions.every((question) => questionAnswerLocked(question.id) || answered(question))
-    : answered(first) || shared.trim() !== "";
-  const placeholder = choices ? "Add context for the agent (optional)…" : "Type your answer…";
+    ? questions.every((question) => questionAnswerLocked(question.id) || answered(question, inline))
+    : answered(first, inline) || shared.trim() !== "";
+  const custom = inline && !group && choices && choice(first, inline) === "";
+  const context = choices && !custom;
+  const placeholder = context ? "Add context for the agent (optional)…" : "Type your answer…";
   const discard = shared
     ? `<button class="btn" type="button" data-discard-question-answer="${esc(key)}">Discard draft</button>`
     : "";
-  const box = `<div class="issue-ask-box"><textarea name="answer" rows="2" maxlength="10000" aria-label="${choices ? "Context for the agent" : "Your answer"}" placeholder="${placeholder}"${locked ? ' disabled=""' : ""}>${esc(shared)}</textarea><button class="btn primary" type="submit"${locked || !ready ? ' disabled=""' : ""}>Reply and resume</button>${discard}</div>`;
+  const input = `<textarea name="answer" rows="2" maxlength="10000" aria-label="${context ? "Context for the agent" : "Your answer"}" placeholder="${placeholder}"${locked ? ' disabled=""' : ""}>${esc(shared)}</textarea>`;
+  const extra =
+    inline && choices
+      ? `<details class="issue-ask-context"${shared || custom ? " open" : ""}><summary>Add context</summary>${input}</details>`
+      : input;
+  const submit = inline ? `Submit answer${issueIcon(CornerDownLeft)}` : "Reply and resume";
+  const box = `<div class="issue-ask-box">${extra}<button class="btn primary" type="submit"${locked || !ready ? ' disabled=""' : ""}>${submit}</button>${discard}</div>`;
   const links = questions.flatMap((question) => question.links);
   const note =
     linear && links.length
@@ -226,7 +252,7 @@ export function issueQuestions(
       linkAskCard(question, { linear: options.linear, sourceless: options.sourceless ?? false }),
     )
     .join("");
-  const cards = `${decisions}${answerable.length ? askForm(answerable, options.linear) : ""}${plain
+  const cards = `${decisions}${answerable.length ? askForm(answerable, options.linear, options.inline === true) : ""}${plain
     .filter((question) => !question.answerable)
     .map(staticQuestion)
     .join("")}`;

@@ -23,12 +23,12 @@ export function rememberSessionMessageDraft(target: EventTarget | null): void {
   }
 }
 
-/* Why: Ctrl or Cmd with Enter in the steer form sends it, as its Send button would. */
 export function steerShortcut(event: KeyboardEvent): boolean {
   const target = event.target;
-  if (event.key !== "Enter" || !(event.ctrlKey || event.metaKey)) return false;
+  if (event.key !== "Enter" || event.isComposing || event.shiftKey || event.altKey) return false;
   if (!(target instanceof HTMLTextAreaElement)) return false;
   const form = target.closest<HTMLFormElement>("form[data-steer]");
+  if (!event.ctrlKey && !event.metaKey && !form?.closest(".issue-conversation")) return false;
   const send = form?.querySelector<HTMLButtonElement>("button[data-steer-send]");
   if (!form || !send) return false;
   event.preventDefault();
@@ -64,8 +64,8 @@ export function submitSessionMessage(event: SubmitEvent, reload: () => Promise<v
     setSessionMessageStatus(itemId, message, busy);
     if (status) status.textContent = message;
   };
-  const message =
-    form.querySelector<HTMLTextAreaElement>('textarea[name="message"]')?.value.trim() ?? "";
+  const area = form.querySelector<HTMLTextAreaElement>('textarea[name="message"]');
+  const message = area?.value.trim() ?? "";
   if (message === "") {
     show("Write a message.", false);
     return true;
@@ -101,7 +101,8 @@ export function submitSessionMessage(event: SubmitEvent, reload: () => Promise<v
             : "The message was not sent. Refresh and try again.",
         );
       setSessionMessageDraft(itemId, null);
-      show(startFresh ? "Starting fresh" : "Sent", false);
+      if (area) area.value = "";
+      show(startFresh ? "Starting fresh" : response.status === 202 ? "Queued" : "Sent", false);
     } catch (error) {
       journalCaught(error, "session-message.submit.fetch", null);
       show(error instanceof Error ? error.message : "The message was not sent. Try again.", false);

@@ -19,7 +19,7 @@ function questionFormReady(form: HTMLFormElement): boolean {
     ...form.querySelectorAll<HTMLFieldSetElement>("fieldset[data-question]:not([disabled])"),
   ];
   const answeredSet = (set: HTMLFieldSetElement) =>
-    set.querySelector("input:checked") !== null ||
+    !!set.querySelector<HTMLInputElement>("input:checked")?.value ||
     (set.querySelector("textarea")?.value.trim() ?? "") !== "";
   if (form.dataset["questionGroup"] !== undefined)
     return sets.length > 0 && sets.every(answeredSet);
@@ -44,7 +44,21 @@ export function rememberQuestionAnswerDraft(target: EventTarget | null): void {
     if (target.type !== "radio" || !target.checked) return;
     const question = target.closest<HTMLElement>("fieldset[data-question]")?.dataset["question"];
     if (question) setQuestionChoice(question, target.value);
-  } else setQuestionAnswerDraft(target.dataset["questionDraft"] ?? key, target.value);
+    if (form.dataset["questionGroup"] === undefined) {
+      const context = form.querySelector<HTMLDetailsElement>(".issue-ask-context");
+      const input = context?.querySelector("textarea");
+      if (context && input) {
+        const custom = target.hasAttribute("data-custom-answer");
+        context.open = custom || input.value !== "";
+        input.placeholder = custom ? "Type your answer…" : "Add context for the agent (optional)…";
+        input.setAttribute("aria-label", custom ? "Your answer" : "Context for the agent");
+      }
+    }
+  } else {
+    const picked = form.querySelector<HTMLInputElement>('input[type="radio"]:checked');
+    if (picked && form.dataset["questionAnswer"]) setQuestionChoice(key, picked.value);
+    setQuestionAnswerDraft(target.dataset["questionDraft"] ?? key, target.value);
+  }
   syncSend(form);
 }
 
@@ -93,13 +107,13 @@ function submitQuestionGroup(form: HTMLFormElement, reload: () => Promise<void>)
     .map((set) => ({
       id: set.dataset["question"] ?? "",
       answer: joined(
-        set.querySelector<HTMLInputElement>("input:checked")?.value ??
-          set.querySelector("textarea")?.value ??
+        set.querySelector<HTMLInputElement>("input:checked")?.value ||
+          set.querySelector("textarea")?.value ||
           "",
         context,
       ),
       picked:
-        set.querySelector("input:checked") !== null ||
+        !!set.querySelector<HTMLInputElement>("input:checked")?.value ||
         (set.querySelector("textarea")?.value.trim() ?? "") !== "",
     }))
     .filter((entry) => entry.id !== "" && !questionAnswerLocked(entry.id));

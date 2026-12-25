@@ -429,6 +429,7 @@ export function* proposedWorkSteps(q: Q, workspaceId: string) {
         mode: start.mode as TaskMode,
         proposedPriority,
         proposedBy: start.proposedBy,
+        proposedAt: start.proposedAt,
       };
     })
     .sort(

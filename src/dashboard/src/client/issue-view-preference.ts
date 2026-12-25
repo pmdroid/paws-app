@@ -1,3 +1,4 @@
+import { standaloneWorkspace } from "./workspace-identity";
 import { journalCaught } from "../journal";
 import { onSettingsVisit } from "./settings-loads";
 import { renderMarkup } from "./theme";
@@ -8,7 +9,8 @@ export type IssueViewMode = "simple" | "detailed";
 const STORAGE_KEY = "paws.issueViewMode";
 
 function parseMode(value: string | null | undefined): IssueViewMode {
-  return value === "detailed" ? "detailed" : "simple";
+  if (value === "simple" || value === "detailed") return value;
+  return standaloneWorkspace() ? "detailed" : "simple";
 }
 
 export function readIssueViewMode(): IssueViewMode {
@@ -16,7 +18,7 @@ export function readIssueViewMode(): IssueViewMode {
     return parseMode(globalThis.localStorage?.getItem(STORAGE_KEY));
   } catch (error) {
     journalCaught(error, "issue-view-preference.read", null);
-    return "simple";
+    return parseMode(null);
   }
 }
 

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
-import { FakeClock } from "../src/core";
+import { FakeClock, JOB_KIND } from "../src/core";
 import {
   JobLoop,
   OutboxDispatcher,
@@ -301,6 +301,64 @@ test("another workspace's member cannot see the controls or stop the work; its o
     expect(await actions(PAT)).toContain("stop");
     expect((await stop(PAT)).status).toBe(200);
     expect((await getWorkItem(db, item.id))!.state).toBe("cancelled");
+  } finally {
+    await close();
+  }
+});
+
+test("Retry rechecks membership and the exact failed version and arms only one resume", async () => {
+  const { db, close } = await tempStore();
+  try {
+    await twoWorkspaces(db);
+    const item = await pawsWork(db, "native-retry");
+    const failed = await applyWorkItemEvent(db, item.id, "run_failed", { now: NOW });
+    const orchestrator = orchestratorFor(db);
+    const controls = createExecutionControls({
+      db,
+      bus: orchestrator.bus,
+      getPort: () => orchestrator,
+      now: () => NOW + 5,
+      queue: true,
+    });
+    const retry = async (principal: Person, version = failed.version) =>
+      (await controls.handle(
+        post("/api/execution-controls", {
+          itemId: item.id,
+          workItemId: item.id,
+          version,
+          action: "restart_failed",
+        }),
+        { ...principal, role: "member" } as never,
+        [],
+      ))!;
+    expect((await retry(OLGA)).status).toBe(403);
+    expect((await retry(PAT, failed.version - 1)).status).toBe(409);
+    expect((await retry(PAT)).status).toBe(202);
+    expect((await retry(PAT)).status).toBe(202);
+    const jobs = (await listJobs(db)).filter((job) => job.queue === EXECUTION_CONTROL_JOB);
+    expect(jobs).toHaveLength(1);
+    const queued = jobs[0]!.payload as Record<string, unknown>;
+    expect(await controls.applyQueued({ ...queued, version: failed.version - 1 })).toBe("stale");
+    await addMember(db, PAT, "member", false);
+    expect(await controls.applyQueued(queued)).toBe("denied");
+    expect((await getWorkItem(db, item.id))?.state).toBe("failed");
+    await syncWorkspaceMember(db, {
+      ...PAT,
+      role: "member",
+      active: true,
+      teamIds: [],
+      now: NOW + 1,
+    });
+    expect(await controls.applyQueued(queued)).toBe("applied");
+    expect(await controls.applyQueued(queued)).toBe("stale");
+    expect((await getWorkItem(db, item.id))?.state).toBe("queued");
+    const resumes = (await listJobs(db)).filter((job) => job.queue === JOB_KIND.resume);
+    expect(resumes).toHaveLength(1);
+    expect(resumes[0]?.payload).toMatchObject({
+      itemId: item.id,
+      runId: item.currentRunId,
+      reason: "follow_up",
+    });
   } finally {
     await close();
   }

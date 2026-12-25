@@ -1,11 +1,17 @@
 /* Why: The signed-in reader identity, kept apart from workspace.ts so the draft store can scope browser drafts without importing the workspace module that clears them on logout. */
 let signedInReader = "";
+let standalone = false;
+
+export function standaloneWorkspace(): boolean {
+  return standalone;
+}
 
 export function workspaceReader(): string {
   return signedInReader;
 }
 
-export function setWorkspaceReader(value: string): void {
+export function setWorkspaceReader(value: string, github = false): void {
+  standalone = github;
   signedInReader = value;
 }
 

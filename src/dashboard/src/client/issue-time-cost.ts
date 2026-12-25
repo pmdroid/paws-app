@@ -54,7 +54,7 @@ function lowerBound(amounts: readonly StatusAmount[], precise = false): string {
   return amounts.length ? `At least ${amountsLabel(amounts, precise)}` : "Not reported";
 }
 
-function agentCost(agent: StatusAgentSpend): string {
+export function agentCost(agent: StatusAgentSpend): string {
   switch (agent.status) {
     case "none":
       return "None recorded";
@@ -295,7 +295,7 @@ function caption(model: StatusTimeCost, omitted: number, setup: boolean): string
   return parts.join(" ");
 }
 
-/* Why: The issue page's time and cost meter from the server's read model: six figures in a disclosure's summary and, opened, the time, VM time, costs and turns of each state, or of each issue VM setup step while the VM is still being set up. Simple starts closed and Detailed open. Empty without a model, so the page falls back to its older cost line. */
+/* Why: The issue page's time and cost meter from the server's read model: six figures in a disclosure's summary and, opened, the time, VM time, costs and turns of each state, or of each issue VM setup step while the VM is still being set up. Empty without a model, so the page falls back to its older cost line. */
 export function issueTimeCost(
   model: StatusTimeCost | undefined,
   options: {

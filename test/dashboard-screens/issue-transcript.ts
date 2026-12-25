@@ -6,8 +6,13 @@ import type {
   StatusRun,
   TranscriptEntry,
 } from "../../src/dashboard/src/contract";
-import { fullStatusFixture, type FullStatus } from "../../src/dashboard/test/fixtures";
-import { showIssueView, statusApi, type Screen } from "./screen";
+import { timeCostFor } from "../../src/dashboard/src/live/time-costs";
+import {
+  fullStatusFixture,
+  issueResource,
+  type FullStatus,
+} from "../../src/dashboard/test/fixtures";
+import { showIssueView, standaloneSession, statusApi, type Screen } from "./screen";
 
 const ID = "ENG-102";
 const RUN = "r-102";
@@ -140,7 +145,209 @@ const TRANSCRIPT: TranscriptEntry[] = [
   })),
 ];
 
+const STANDALONE = "PAW-284";
+const NOW = "2026-10-09T10:36:08.000Z";
+
+function standalone(): Record<string, unknown> {
+  const full = fullStatusFixture();
+  const detail = issueResource(full, ID);
+  const title = "Add exact text replacement to notebooks";
+  const itemId = STANDALONE;
+  const agent = "Claude Code";
+  const startedAt = at("10:24");
+  const askedAt = at("10:35");
+  const state = "awaiting_input";
+  detail.generatedAt = NOW;
+  detail.project = {
+    name: "Notebooks",
+    team: "PAW",
+    repo: "pmdroid/paws-app",
+    workspace: "pmdroid",
+  };
+  detail.blocks = [];
+  detail.issue = {
+    ...detail.issue,
+    id: itemId,
+    title,
+    agent,
+    state,
+    owner: "Jamie Chen",
+    assignee: "Jamie Chen",
+    project: { id: "notebooks", name: "Notebooks" },
+    branch: "paws/notebook-edits",
+    links: [],
+    attempts: 1,
+    pr: {
+      number: 318,
+      ci: { state: "pending", failed: [], at: askedAt },
+      state: "open",
+      url: "https://github.com/pmdroid/paws-app/pull/318",
+      size: { files: 3, additions: 118, deletions: 14 },
+    },
+  };
+  detail.issueVm = {
+    provider: "exe-dev",
+    state: "awake",
+    phase: "ready",
+    since: startedAt,
+    detail: null,
+  };
+  detail.request = {
+    description: "Allow a user to replace an exact passage in a notebook.",
+    acceptanceCriteria: "Keep the surrounding text and formatting intact.",
+  };
+  detail.runs = [
+    {
+      id: RUN,
+      itemId,
+      state,
+      agent,
+      runner: "runner-02",
+      reviewer: "Codex",
+      startedAt,
+      attempt: 1,
+      links: [],
+      summary: "Waiting for a decision about repeated passages.",
+      activity: [
+        {
+          at: startedAt,
+          kind: "thought",
+          text: "I found the notebook writer in `storage.ts`. I’ll add a way to edit just the selected passage.",
+        },
+        { at: at("10:25"), kind: "tool", text: "Read storage.ts" },
+        {
+          at: askedAt,
+          kind: "thought",
+          text: "The same passage can appear more than once in a notebook.",
+        },
+      ],
+    },
+  ];
+  detail.session = {
+    pawsOnly: true,
+    mirrorQuestions: false,
+    messageItemId: itemId,
+    questions: [],
+    activities: [
+      {
+        at: at("10:27"),
+        kind: "response",
+        body: "Jamie Chen sent a message: Please keep the surrounding text and formatting intact.",
+        personMessage: true,
+      },
+    ],
+  };
+  detail.questions = [
+    {
+      id: "Q-match",
+      itemId,
+      runId: RUN,
+      title: "How should I handle multiple matches?",
+      body: "",
+      context: "",
+      kind: "decision",
+      urgency: "blocking",
+      options: ["Require a unique match", "Replace the first match", "Replace all matches"],
+      recommendedOption: 0,
+      askedAt,
+      claimedBy: null,
+      links: [],
+      answerable: true,
+    },
+  ];
+  detail.workspaceLimits = { turns: 40, spendUsd: 10 };
+  detail.timeCost = timeCostFor(
+    [
+      {
+        workItemId: itemId,
+        role: "issue",
+        key: itemId,
+        title,
+        state,
+        createdAt: Date.parse(startedAt),
+        events: [
+          {
+            at: Date.parse(startedAt),
+            fromState: "queued",
+            toState: "running",
+            event: "dispatched",
+            kind: "transition",
+            reason: null,
+          },
+          {
+            at: Date.parse(askedAt),
+            fromState: "running",
+            toState: state,
+            event: "blocking_question",
+            kind: "ask",
+            reason: "question",
+          },
+        ],
+      },
+    ],
+    {
+      agent: Array.from({ length: 18 }, (_, n) => ({
+        id: `u${n}`,
+        itemId,
+        workspaceId: "workspace",
+        commandId: `c${n}`,
+        observedAt: Date.parse(startedAt) + n * 30_000,
+        costMicros: n === 17 ? 133339 : 133333,
+        currency: "USD",
+        estimateMicros: null,
+        estimable: false,
+        turn: true,
+      })),
+      vms: [],
+      ledger: [],
+      ledgerDays: [],
+    },
+    Date.parse(NOW),
+    () => null,
+  );
+  return {
+    ...statusApi(full),
+    [`/api/issues/${itemId}`]: detail,
+    "/api/auth/session": standaloneSession,
+    "/api/needs-input": {
+      count: 1,
+      items: [
+        {
+          itemId,
+          itemKey: itemId,
+          title,
+          questionId: "Q-match",
+          wait: "question",
+          askedAt: Date.parse(askedAt),
+        },
+      ],
+    },
+    "/api/execution-controls": { available: true, actions: ["stop"] },
+    "/api/setup": {
+      role: "admin",
+      linear: false,
+      github: true,
+      issueVms: true,
+      issueVmAllowance: true,
+      agent: true,
+      delegated: true,
+    },
+  };
+}
+
 export default [
+  {
+    name: "issue-transcript-standalone",
+    path: `/issues/${STANDALONE}`,
+    api: standalone(),
+    widths: [1440, 390],
+    now: NOW,
+    ready: ".issue-layout",
+    act: async (page: Page) => {
+      await showIssueView(page, "detailed");
+      await page.locator("#issue-questions").waitFor();
+    },
+  },
   ...SCENARIOS.flatMap(([name, change]): Screen[] => {
     const api = scenario(change);
     return [

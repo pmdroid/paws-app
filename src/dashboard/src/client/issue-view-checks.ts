@@ -6,6 +6,8 @@ import type {
   StatusItem,
   StatusVerdict,
 } from "../contract";
+import { ChevronDown, ShieldCheck } from "lucide-react";
+import { issueIcon } from "./issue-icons";
 import { durationLabel, esc, utcClock } from "./format";
 import { detailGlyph } from "./issue-detail";
 import {
@@ -15,6 +17,7 @@ import {
   checkFailed,
   checkKey,
   shownAttempt,
+  sectionOpen,
   type CloseoutView,
 } from "./closeout";
 import { liveCheckDetails } from "./closeout-activity";
@@ -39,7 +42,6 @@ export interface IssueChecksContext {
   head: string | null;
   evidence: readonly StatusEvidence[];
   decisionHref: string;
-  group?: "checks" | "closeout";
   decisions?: readonly KeptDecision[];
 }
 
@@ -84,7 +86,7 @@ function summary(glyph: string, text: string, end: string): string {
   return `${glyph}<span class="issue-fold-label">${esc(text)}</span><small>${end}</small>`;
 }
 
-/* Invariant: The shown Closeout attempt's checks as rail folds: each check's state and time, with the open check's latest output inline. Simple keeps only what fails or still runs, without output. */
+/* Invariant: The shown Closeout attempt's checks as folds: each check's state and time, with the open check's latest output inline. Simple keeps only what fails or still runs, without output. */
 export function issueViewChecks(
   verdict: StatusVerdict,
   view: CloseoutView,
@@ -120,6 +122,10 @@ export function issueViewChecks(
         failed[0] ??
         checks.find((check) => check.state === "running" && check.kind !== "review") ??
         active[0]);
+  const liveOutput =
+    selected?.state === "running" && selected.liveTail
+      ? foldOutput(verdict, attempt, selected, view, engineUrl, context.evidence)
+      : "";
   const rows = visible
     .map(({ check, progress }) => {
       const live = check.state === "running" || check.state === "pending";
@@ -151,7 +157,11 @@ export function issueViewChecks(
       if (!detailed)
         return `<div class="issue-fold-row" role="listitem" data-check-progress="${progress.kind}">${head}</div>${notes(detail)}`;
       const open = selected?.id === check.id;
-      return `<details class="issue-fold" role="listitem" id="${id}" data-check-progress="${progress.kind}"${open ? " open" : ""}><summary data-action="issue-check-select" data-item="${esc(verdict.itemId)}" data-attempt="${attempt.number}" data-check="${esc(check.id)}" data-open="${open}">${head}</summary>${open ? `<div class="issue-fold-body">${notes("")}${foldOutput(verdict, attempt, check, view, engineUrl, context.evidence)}</div>` : ""}</details>${open ? "" : detail}`;
+      const output =
+        open && !liveOutput
+          ? foldOutput(verdict, attempt, check, view, engineUrl, context.evidence)
+          : "";
+      return `<details class="issue-fold" role="listitem" id="${id}" data-check-progress="${progress.kind}"${open ? " open" : ""}><summary data-action="issue-check-select" data-item="${esc(verdict.itemId)}" data-attempt="${attempt.number}" data-check="${esc(check.id)}" data-open="${open}"${open && liveOutput ? ' aria-controls="issue-live-output"' : ""}>${head}</summary>${open ? `<div class="issue-fold-body">${notes("")}${output}</div>` : ""}</details>${open ? "" : detail}`;
     })
     .join("");
   const attempts =
@@ -164,14 +174,29 @@ export function issueViewChecks(
           .join("")}</div>`
       : "";
   if (!detailed && !rows) return "";
-  const closeout = context.group === "closeout";
-  const accepted = attempt.decision === "accepted" && !stale;
-  const heading = closeout
-    ? accepted
-      ? `Closeout${attempt.headSha ? ` <small><code>${esc(attempt.headSha.slice(0, 7))}</code></small>` : ""}`
-      : "Verification"
-    : `Checks <small data-check-count>${esc(passCount(all.map(({ progress }) => progress.kind)))}</small>`;
-  return `<section id="issue-closeout" class="issue-checks-group" data-closeout-item="${esc(verdict.itemId)}" aria-labelledby="issue-closeout-heading"><h2 id="issue-closeout-heading">${heading}</h2>${attempts}${rows ? `<div role="list" class="issue-folds">${rows}</div>` : ""}${keptDecisionsList(context.decisions ?? [])}</section>`;
+  const commit = attempt.headSha ? ` <code>${esc(attempt.headSha.slice(0, 7))}</code>` : "";
+  const count = passCount(all.map(({ progress }) => progress.kind));
+  const key = `closeout:${verdict.itemId}:${attempt.number}`;
+  const expanded = sectionOpen(view, key, true);
+  const state =
+    !failed.length && active.some((check) => check.state === "running") ? "Running" : "";
+  const heading = detailed
+    ? checkHeading(
+        key,
+        expanded,
+        state || count,
+        `Attempt ${attempt.number} of ${verdict.maxAttempts}${commit ? " ·" + commit : ""}`,
+      )
+    : `Closeout checks${commit} <small data-check-count>${esc(count)}</small>`;
+  const list = rows ? `<div role="list" class="issue-folds">${rows}</div>` : "";
+  const body = liveOutput
+    ? `<div class="issue-check-stream">${list}<div id="issue-live-output">${liveOutput}</div></div>`
+    : list;
+  return `<section id="issue-closeout" class="issue-checks-group" data-closeout-item="${esc(verdict.itemId)}" aria-labelledby="issue-closeout-heading"><h2 id="issue-closeout-heading">${heading}</h2><div id="issue-closeout-body"${detailed && !expanded ? " hidden" : ""}>${attempts}${body}${keptDecisionsList(context.decisions ?? [])}</div></section>`;
+}
+
+function checkHeading(key: string, expanded: boolean, status: string, revision = ""): string {
+  return `<button id="issue-closeout-toggle" class="issue-link-button" type="button" data-action="section-toggle" data-item="${esc(key)}" data-attempt="1" data-open="${expanded}" aria-expanded="${expanded}" aria-controls="issue-closeout-body">${issueIcon(ShieldCheck)}Closeout checks${revision ? `<small class="issue-check-revision">${revision}</small>` : ""}<small data-check-count="${esc(status)}">${esc(status)}</small>${issueIcon(ChevronDown)}</button>`;
 }
 
 function foldOutput(
@@ -187,7 +212,7 @@ function foldOutput(
   const stdout = log?.status === "loaded" ? log.stdout : check.stdout;
   const live =
     check.state === "running" && check.liveTail
-      ? `<pre data-log="${esc(checkAnchor(attempt.number, check.id, verdict.itemId))}-live" data-follow tabindex="0" aria-label="Latest check output">${esc(check.liveTail)}</pre><p class="issue-fold-note">Latest runner output. Full log is available after this check finishes.</p>`
+      ? `<div class="issue-live-log"><strong>Live log · ${esc(label(check))}</strong><pre data-log="${esc(checkAnchor(attempt.number, check.id, verdict.itemId))}-live" data-follow tabindex="0" aria-label="Latest check output">${esc(check.liveTail)}</pre></div><p class="issue-fold-note">Latest runner output. Full log is available after this check finishes.</p>`
       : "";
   const body =
     live ||
@@ -249,10 +274,10 @@ export function agentChecksGroup(
       return `<details class="issue-fold" role="listitem" data-agent-check="${check.state}"${shown ? " open" : ""}><summary data-action="section-toggle" data-item="${esc(key)}" data-attempt="1" data-open="${shown}">${summary(detailGlyph(AGENT_GLYPHS[check.state]), check.id, esc(`${AGENT_LABELS[check.state]}${time}`))}</summary>${shown ? `<pre>${esc(lines.join("\n"))}</pre>` : ""}</details>`;
     })
     .join("");
-  return `<section id="issue-agent-checks" class="issue-checks-group" aria-labelledby="issue-agent-checks-heading"><h2 id="issue-agent-checks-heading">Checks <small data-check-count>${esc(passCount(kinds))}</small></h2><div role="list" class="issue-folds">${rows}</div></section>`;
+  return `<section id="issue-agent-checks" class="issue-checks-group" aria-labelledby="issue-agent-checks-heading"><h2 id="issue-agent-checks-heading">Agent checks <small data-check-count>${esc(passCount(kinds))}</small></h2><div role="list" class="issue-folds">${rows}</div></section>`;
 }
 
-export interface RailChecksInput {
+interface ChecksInput {
   snapshot: Pick<IssueDetailResponse, "agentChecks" | "ciRuns" | "generatedAt">;
   item: Pick<StatusItem, "id" | "pr" | "branch" | "state">;
   verdict: StatusVerdict | undefined;
@@ -264,18 +289,23 @@ export interface RailChecksInput {
   open: (key: string, fallback: boolean) => boolean;
 }
 
-export function issueRailChecks(input: RailChecksInput): string {
+export function issueChecks(input: ChecksInput): { main: string; rail: string; agent: string } {
   const { snapshot, item, verdict, detailed } = input;
   const agent = detailed
     ? agentChecksGroup(snapshot.agentChecks ?? [], snapshot.generatedAt, input.open)
     : "";
   const closeout = verdict
-    ? issueViewChecks(verdict, input.view, input.engineUrl, snapshot.generatedAt, detailed, {
-        ...input.context,
-        group: agent ? "closeout" : "checks",
-      })
+    ? issueViewChecks(
+        verdict,
+        input.view,
+        input.engineUrl,
+        snapshot.generatedAt,
+        detailed,
+        input.context,
+      )
     : "";
-  if (!detailed) return closeout ? `<div class="issue-checks">${closeout}</div>` : "";
+  const group = (html: string) => (html ? `<div class="issue-checks">${html}</div>` : "");
+  if (!detailed) return { main: "", rail: group(closeout), agent: "" };
   const settled = item.state === "merged" || item.state === "completed";
   const blocked =
     !settled &&
@@ -286,6 +316,15 @@ export function issueRailChecks(input: RailChecksInput): string {
     blocked,
     open: (key) => input.open(key, true),
   });
-  const rail = `${agent}${closeout}${merge}${pullRequestRailSection(item, verdict)}${ciRunsRail(snapshot.ciRuns)}`;
-  return rail ? `<div class="issue-checks">${rail}</div>` : "";
+  const key = `closeout-pending:${item.id}`;
+  const expanded = input.open(key, false);
+  const pending =
+    !closeout && ["running", "verifying", "awaiting_input"].includes(item.state)
+      ? `<section id="issue-closeout" class="issue-checks-group" aria-labelledby="issue-closeout-heading"><h2 id="issue-closeout-heading">${checkHeading(key, expanded, "Pending")}</h2><div id="issue-closeout-body"${expanded ? "" : " hidden"}><p class="issue-fold-note">No Closeout checks have been reported yet.</p></div></section>`
+      : "";
+  return {
+    main: group(closeout || pending),
+    agent: group(agent),
+    rail: group(`${merge}${pullRequestRailSection(item, verdict)}${ciRunsRail(snapshot.ciRuns)}`),
+  };
 }

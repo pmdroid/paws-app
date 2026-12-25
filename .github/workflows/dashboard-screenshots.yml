@@ -20,7 +20,8 @@ concurrency:
 jobs:
   capture:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # Capture both builds across all viewport and theme combinations, then upload the images.
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -159,7 +160,7 @@ jobs:
             remaining -= size;
             views.push({ label: screen.replaceAll("-", " ") + " · " + width + "px · " + theme, before, after });
           }
-          const note = omitted ? omitted + " more views in the full screenshot comment." : "No visual changes.";
+          const note = omitted ? omitted + " more views in the Dashboard screenshots artifact." : "No visual changes.";
           writeFileSync("diff.html", `<!doctype html><html lang="en"><meta charset="utf-8">
           <meta name="viewport" content="width=device-width, initial-scale=1">
           <title>Visual Diff</title>
@@ -225,6 +226,14 @@ jobs:
         if: ${{ !cancelled() && env.CURRENT_PR == 'true' }}
         run: |
           marker="<!-- dashboard-screenshots -->"
+          # A change to shared navigation can exceed the 65,536 character comment limit.
+          # Keep the complete Markdown artifact and leave room for the visual diff link below.
+          if [ "$(wc -c < comment.md)" -gt 64000 ]; then
+            head -n 4 comment.md > summary.md
+            echo >> summary.md
+            echo "See the Dashboard screenshots artifact for all comparisons. [All changed images]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/tree/$STORED/pr-$PR/changed)" >> summary.md
+            mv summary.md comment.md
+          fi
           if [ -n "$DIFF_URL" ]; then
             sed -i "3i [Open interactive visual diff]($DIFF_URL)\\n" comment.md
           fi

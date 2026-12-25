@@ -25,8 +25,9 @@ const model = {
 test("sidebar exposes every page exactly once and all page links round-trip", () => {
   const views = NAVIGATION.flatMap((group) => [...group.views]);
   const linked = Object.keys(PAGES).filter(
-    (view) => !["settings", "workspace", "evidence", "alias"].includes(view),
+    (view) => !["questions", "settings", "workspace", "evidence", "alias"].includes(view),
   );
+  expect(views).not.toContain("questions");
   expect(new Set(views).size).toBe(linked.length);
   expect(views.length).toBe(linked.length);
   for (const view of views) {

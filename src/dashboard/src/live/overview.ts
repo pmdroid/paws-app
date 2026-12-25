@@ -1,5 +1,7 @@
 import {
   getTaskModesSteps,
+  isNativeWorkItem,
+  listWorkItemRepositoriesSteps,
   itemActivityFactsForItemsSteps,
   listCiRerunsForItemsSteps,
   listCloseoutProgressStatesSteps,
@@ -68,7 +70,7 @@ import {
 } from "./provider";
 
 const FINISHED_ITEM_STATES: ReadonlySet<string> = new Set(["merged", "completed", "cancelled"]);
-export const OVERVIEW_RECENTLY_MERGED = 5;
+export const OVERVIEW_RECENTLY_FINISHED = 5;
 
 export async function readOverview(
   store: Db,
@@ -100,15 +102,21 @@ export async function readOverview(
       : null,
   }));
   const asked = new Set(questions.map((question) => question.itemId));
-  const merged = new Set(
+  const finished = new Set(
     listed
-      .filter((record) => record.state === "merged")
+      .filter(
+        (record) =>
+          record.state === "merged" ||
+          (isNativeWorkItem(record) && FINISHED_ITEM_STATES.has(record.state)),
+      )
       .sort((left, right) => (changed.get(right.id) ?? 0) - (changed.get(left.id) ?? 0))
-      .slice(0, OVERVIEW_RECENTLY_MERGED),
+      .slice(0, OVERVIEW_RECENTLY_FINISHED),
   );
   const shown = listed.filter(
     (record) =>
-      !FINISHED_ITEM_STATES.has(record.state) || asked.has(publicId(record)) || merged.has(record),
+      !FINISHED_ITEM_STATES.has(record.state) ||
+      asked.has(publicId(record)) ||
+      finished.has(record),
   );
   const places = mergePlaces(await store.run((q) => listMergeQueuesSteps(q)), visible);
   const firstQuestion = new Map<string, string>();
@@ -201,7 +209,8 @@ function* overviewReadsSteps(
     reviews: yield* listVisualReviewsForItemsSteps(q, ids),
     edges,
     items: itemsByIssue,
-    modes: yield* getTaskModesSteps(q, blockers),
+    modes: yield* getTaskModesSteps(q, [...ids, ...blockers]),
+    repositories: yield* listWorkItemRepositoriesSteps(q, ids),
     merges: yield* listConfirmedMergeShasSteps(q, blockers),
     events: yield* listWorkItemEventRowsForItemsSteps(q, ids, HISTORY_LIMIT),
     reruns: yield* listCiRerunsForItemsSteps(q, ids),
@@ -237,6 +246,7 @@ function overviewIssue(
 ): OverviewIssue {
   const { reads, nowMs } = context;
   const id = publicId(record);
+  const bound = reads.repositories.get(record.id);
   const current = context.storedRuns.get(record.id)?.find((run) => run.id === record.currentRunId);
   const paused = current ? reads.pauses.get(current.id) : undefined;
   const pause = paused ? usagePauseOf(paused, context.generatedAt) : null;
@@ -273,6 +283,12 @@ function overviewIssue(
   return {
     id,
     title: textOr(record.title, id),
+    repository: bound ? `${bound.owner}/${bound.repo}` : (place?.repository ?? undefined),
+    mode: reads.modes.get(record.id),
+    ...(record.state === "paused" ||
+    (record.state === "failed" && isNativeWorkItem(record) && record.archivedAt === null)
+      ? { workItemId: record.id, version: record.version }
+      : {}),
     state: itemState(record.state),
     ...(record.state === "paused" || record.state === "failed" ? { workState: record.state } : {}),
     project: itemProject(context.facts.get(record.id)),

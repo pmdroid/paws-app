@@ -120,6 +120,7 @@ export function SidebarFlyoutItem({
     >
       <SidebarMenuLink
         ref={item}
+        title={label}
         to={to}
         active={active}
         aria-current={undefined}

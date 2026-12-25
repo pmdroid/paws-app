@@ -69,11 +69,11 @@ describe("status views", () => {
     expect(running).toContain(`href="/issues/${item.id}"`);
     expect(running).not.toContain('href="/runs/');
     expect(overviewRow(running, item.id)).toContain('aria-label="Running"');
-    expect(tallies(running)).toEqual([0, 1, 0, 0]);
+    expect(tallies(running)).toEqual([0, 1, 0, 0, 0]);
     item.state = "queued";
     item.runId = null;
     const queued = render(model({ snapshot })).content;
-    expect(tallies(queued)).toEqual([0, 0, 0, 1]);
+    expect(tallies(queued)).toEqual([0, 0, 0, 1, 0]);
     expect(queued).toContain("Waiting to start");
     expect(queued).toContain('href="/issues"');
     expect(queued).not.toContain('href="/runs/old-run"');
@@ -136,8 +136,8 @@ describe("status views", () => {
       "ENG-104",
       "ENG-99",
     ]);
-    expect(tallies(view.content)).toEqual([2, 1, 1, 1]);
-    expect(view.content).toContain('href="/questions/Q-41"');
+    expect(tallies(view.content)).toEqual([2, 1, 1, 1, 1]);
+    expect(view.content).toContain('href="/issues/ENG-103#issue-questions"');
     expect(view.content).toContain("Answer question");
     expect(view.content).toContain("Closeout requirement unit exhausted (3/3)");
     expect(view.content).toContain('href="/issues/ENG-102"');
@@ -177,10 +177,10 @@ describe("status views", () => {
     fixing.doing = { kind: "running", runners: ["agentbox"], since: at(8), stalled: false };
     fixing.activeMs = 74 * 60_000;
     const html = render(model({ snapshot })).content;
-    expect(tallies(html)).toEqual([1, 3, 0, 3]);
+    expect(tallies(html)).toEqual([1, 3, 0, 3, 1]);
     snapshot.items = snapshot.items.filter((item) => item.id !== "ENG-104");
     const view = render(model({ snapshot })).content;
-    expect(tallies(view)).toEqual([1, 3, 0, 2]);
+    expect(tallies(view)).toEqual([1, 3, 0, 2, 1]);
     expect(overviewIds(view)).toEqual([
       "ENG-103",
       "ENG-102",
@@ -312,8 +312,14 @@ describe("status views", () => {
     input.overview!.issues.find((item) => item.id === paused!.id)!.workState = "paused";
     input.overview!.issues.find((item) => item.id === failed!.id)!.workState = "failed";
     const html = render(input).content;
-    expect(tallies(html)).toEqual([3, 1, 0, 0]);
-    expect(overviewIds(html)).toEqual([paused!.id, failed!.id, manual!.id, active!.id]);
+    expect(tallies(html)).toEqual([3, 1, 0, 0, 1]);
+    expect(overviewIds(html)).toEqual([
+      paused!.id,
+      failed!.id,
+      manual!.id,
+      active!.id,
+      cancelled!.id,
+    ]);
     expect(overviewRow(html, paused!.id)).toContain('title="Paused"');
   });
 
@@ -331,8 +337,8 @@ describe("status views", () => {
     run.state = "verifying";
     verdict.decision = "exhausted";
     const verifying = render(model({ snapshot })).content;
-    expect(verifying).not.toContain("Needs you");
-    expect(tallies(verifying)).toEqual([0, 1, 0, 0]);
+    expect(verifying).not.toContain('id="attention-heading"');
+    expect(tallies(verifying)).toEqual([0, 1, 0, 0, 0]);
     expect(verifying).not.toContain("Closeout exhausted");
     item.state = "awaiting_input";
     run.state = "awaiting_input";
@@ -348,7 +354,7 @@ describe("status views", () => {
     snapshot.questions = [];
     snapshot.items = snapshot.items.filter((item) => item.state === "merged");
     const html = render(model({ snapshot })).content;
-    expect(tallies(html)).toEqual([0, 0, 0, 0]);
+    expect(tallies(html)).toEqual([0, 0, 0, 0, 1]);
     expect(overviewIds(html)).toEqual(["ENG-99"]);
     const merged = html.slice(html.indexOf("merged-heading"));
     expect(merged).toContain("Audit event schema v2");
@@ -392,9 +398,9 @@ describe("status views", () => {
       { ...snapshot.questions[0]!, id: "Q-later", title: "Another question" },
     ];
     const html = render(model({ snapshot })).content;
-    expect(tallies(html)).toEqual([1, 0, 0, 0]);
-    expect(html).toContain('href="/questions/Q-41"');
-    expect(html).not.toContain('href="/questions/Q-later"');
+    expect(tallies(html)).toEqual([1, 0, 0, 0, 0]);
+    expect(html).toContain('href="/issues/ENG-103#issue-questions"');
+    expect(overviewIds(html)).toEqual(["ENG-103"]);
     snapshot.questions = [];
     const empty = render(model({ snapshot })).content;
     expect(empty).toContain("Delegate an issue to Paws in Linear.");
@@ -420,9 +426,9 @@ describe("status views", () => {
     expect(html).toContain("Finish setting up Paws");
     expect(html).toContain('href="/workspace/issue-vms"');
     expect(html).not.toContain('href="/settings/integrations"');
-    expect(html).toContain(
-      "Questions, the merge queue and findings fill as work moves through Paws.",
-    );
+    const standalone = render({ ...first, setup: { ...first.setup, linear: false } }).content;
+    expect(standalone).toContain("Use New work to start a task or save it for later.");
+    expect(standalone).not.toContain("Delegate an issue to Paws in Linear.");
     const done = model({ snapshot });
     done.setup = { ...first.setup, issueVms: true, agent: true, delegated: true };
     expect(render(done).content).not.toContain("data-setup-checklist");
@@ -584,7 +590,7 @@ describe("status views", () => {
     expect(issueRow(issues, "ENG-101")).toContain("4 of 7 checks · 9 min");
     expect(issueRow(issues, "ENG-110")).not.toContain("issue-ci-status");
     const overview = render(model({ snapshot })).content;
-    expect(overview).toContain('<b data-overview-count="merge">2</b> waiting to merge');
+    expect(overview).toContain('data-overview-count="merge">2</b>');
     expect(overviewRow(overview, "ENG-101")).toContain("#479 · CI 4 of 7 checks");
     expect(overviewRow(overview, "ENG-101")).toContain('aria-label="Merge queue"');
   });
