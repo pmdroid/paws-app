@@ -118,7 +118,13 @@ import { issueLimits, issueQuestions, uniqueQuestions } from "./issue-questions"
 import { renderIssueRelations } from "./issue-relations";
 import { rememberQuestionTarget } from "./question-answer";
 import { rememberSessionMessageTarget } from "./session-message";
-import { detailLine, detailGlyph, timeInState, untrustedFeedbackSection } from "./issue-detail";
+import {
+  detailLine,
+  detailGlyph,
+  requestSection,
+  timeInState,
+  untrustedFeedbackSection,
+} from "./issue-detail";
 import { riskCard } from "./risk";
 import { runRouteValue } from "./run-route";
 import { renderQuestions } from "./questions";
@@ -824,11 +830,11 @@ function issuePage(
       stages: splitParked && snapshot.split ? splitBranch(snapshot.split) : stageStrip(stages),
       simple,
       next: outcome ? "" : next,
-      controls: settled || !run || run.usagePause ? "" : executionControls(item, run),
+      controls: settled || run?.usagePause ? "" : executionControls(item),
       main: splitParked
         ? asks
         : `${asks}${subIssueSections(snapshot)}${mcpStartRequestSlot(item)}${outcomeSection(outcome)}${hostDiskFullNotice(item)}${usageWaitLine(item)}${queueNotice(item, snapshot.generatedAt)}${issueVmSetupSection(vmSetup, detailed)}
-        ${deadDeliveriesSection(snapshot, item.id)}${untrustedFeedbackSection(snapshot.untrustedFeedback, snapshot.generatedAt)}
+        ${requestSection(snapshot.request)}${deadDeliveriesSection(snapshot, item.id)}${untrustedFeedbackSection(snapshot.untrustedFeedback, snapshot.generatedAt)}
         <div id="issue-visual-review">${visualReviewSection(snapshot, item, engineUrl, run?.itemId)}</div>
         ${!titleLink || item.state === "merged" || item.state === "completed" || (snapshot.followUps?.length ?? 0) ? resultsSection(snapshot, item, { pull: !outcome }) : ""}
         ${detailed ? riskCard(snapshot.risk) : ""}${detailed && verdict ? reviewFindingsSection(verdict, closeout) : ""}
@@ -881,7 +887,7 @@ function issuePage(
     ${usageWaitLine(item)}
     ${queueNotice(item, snapshot.generatedAt)}
     ${issueVmSetupSection(vmSetup, false)}
-    ${deadDeliveriesSection(snapshot, item.id)}
+    ${requestSection(snapshot.request)}${deadDeliveriesSection(snapshot, item.id)}
     ${untrustedFeedbackSection(snapshot.untrustedFeedback, snapshot.generatedAt)}
     ${issueQuestions(
       item.id,
@@ -898,7 +904,7 @@ function issuePage(
     ${renderIssueRelations(item.id, item.relations)}
     ${historySection(snapshot, item, run, closeout, transcriptHref)}
     ${filedFromLine(snapshot)}
-    ${run?.usagePause ? usagePauseSection(item, run, run.usagePause) : run ? executionControls(item, run) : ""}
+    ${run?.usagePause ? usagePauseSection(item, run, run.usagePause) : executionControls(item)}
     </div>
     ${issueProperties(snapshot, item, run, linear, time)}
   </article>`;
@@ -1020,7 +1026,7 @@ function issueVmLayout(
   return {
     ...slots,
     main: `${asks}${mcpStartRequestSlot(item)}${hostDiskFullNotice(item)}${usageWaitLine(item)}${queueNotice(item, snapshot.generatedAt)}${slots.main}
-        ${deadDeliveriesSection(snapshot, item.id)}${untrustedFeedbackSection(snapshot.untrustedFeedback, snapshot.generatedAt)}${sessionSection(snapshot.session)}${workFilesSlot(snapshot)}`,
+        ${requestSection(snapshot.request)}${deadDeliveriesSection(snapshot, item.id)}${untrustedFeedbackSection(snapshot.untrustedFeedback, snapshot.generatedAt)}${sessionSection(snapshot.session)}${workFilesSlot(snapshot)}`,
   };
 }
 
@@ -1494,14 +1500,14 @@ function mcpStartRequestSlot(item: StatusItem): string {
     : "";
 }
 
-function executionControls(item: StatusItem, run: StatusRun): string {
-  return `<div id="execution-controls" data-item="${esc(run.itemId)}"${item.workItemId === undefined ? "" : ` data-work-item="${esc(item.workItemId)}"`}${item.version === undefined ? "" : ` data-version="${item.version}"`}${item.noControls ? ' data-no-controls=""' : ""} hidden></div>`;
+function executionControls(item: StatusItem): string {
+  return `<div id="execution-controls" data-item="${esc(item.id)}"${item.workItemId === undefined ? "" : ` data-work-item="${esc(item.workItemId)}"`}${item.version === undefined ? "" : ` data-version="${item.version}"`}${item.noControls ? ' data-no-controls=""' : ""} hidden></div>`;
 }
 
 function usagePauseSection(item: StatusItem, run: StatusRun, pause: StatusUsagePause): string {
   const at = utcClock(pause.resumeAt);
   return `<section class="usage-pause" aria-labelledby="usage-pause-heading">
-    <div class="between"><h2 id="usage-pause-heading">Paused</h2>${executionControls(item, run)}</div>
+    <div class="between"><h2 id="usage-pause-heading">Paused</h2>${executionControls(item)}</div>
     <div class="closeout-result usage-pause-card"><span class="result-icon" aria-hidden="true">II</span><div class="min-w-0"><p><b>${esc(pause.agent)} usage limit reached; resumes at ${esc(pause.resumeAt.slice(0, 10))} ${esc(at)} UTC.</b></p><p>The work so far is kept: branch, worktree and the agent conversation. At ${esc(at)} Paws continues the item${run.runner ? ` on runner ${esc(run.runner)}` : ""}.</p></div></div>
   </section>`;
 }

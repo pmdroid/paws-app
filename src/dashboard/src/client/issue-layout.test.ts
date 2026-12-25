@@ -298,3 +298,13 @@ test("an opened output stays open across a refresh of the same snapshot", () => 
   expect(html(true)).toContain("1 fail");
   expect(html(true)).toContain(`data-item="${key}"`);
 });
+
+test("a queued item with no run yet still offers its controls, in both views", () => {
+  for (const mode of ["simple", "detailed"] as const) {
+    const html = page("ENG-102", mode, (item, data) => {
+      item.state = "queued" as ItemState;
+      data.issue!.runs = data.issue!.runs.filter((run) => run.itemId !== item.id);
+    });
+    expect(html).toContain('<div id="execution-controls" data-item="ENG-102"');
+  }
+});

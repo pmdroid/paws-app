@@ -941,6 +941,12 @@ export interface IssueDetailResponse {
   session?: StatusSessionTimeline;
   split?: StatusSplit;
   splitParent?: StatusSplitParent;
+  request?: StatusRequest;
+}
+
+export interface StatusRequest {
+  description: string | null;
+  acceptanceCriteria: string | null;
 }
 
 const SESSION_ACTIVITY_KINDS = ["thought", "action", "response", "error"] as const;
@@ -1233,11 +1239,21 @@ export function parseIssueDetailResponse(input: unknown): IssueDetailParseResult
         ...(body.splitParent === undefined
           ? {}
           : { splitParent: readSplitParent(body.splitParent, `${path}.splitParent`) }),
+        ...(body.request === undefined
+          ? {}
+          : { request: readRequest(object(body.request, `${path}.request`), `${path}.request`) }),
       };
     },
     "contract.parseIssueDetailResponse",
     "Invalid issue detail",
   );
+}
+
+function readRequest(body: Record<string, unknown>, path: string): StatusRequest {
+  return {
+    description: nullableText(body, "description", path),
+    acceptanceCriteria: nullableText(body, "acceptanceCriteria", path),
+  };
 }
 
 function timeCostOf(input: unknown): { timeCost?: StatusTimeCost } {
