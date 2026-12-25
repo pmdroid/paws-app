@@ -15,6 +15,7 @@ export type BootstrapStep =
   | "issue-vm-marker"
   | "account-homes-tmpfs"
   | "credential-store"
+  | "image"
   | "start";
 
 export class BootstrapError extends Error {
@@ -95,6 +96,10 @@ export type TailnetJoinOutcome = "joined" | TailnetJoinFailure;
 
 export type ExeDevBootstrap = {
   readonly runnerVersion?: string;
+  /* Why: Names everything an install puts on a VM, so an image made from one is reused only while
+   * a new install would give the same result.
+   */
+  readonly installKey: string;
   startInstall(vm: string, token: string): Promise<StartInstallResult>;
   installStatus(vm: string, mode?: "status-only"): Promise<InstallStatus>;
   installFailure(vm: string, token: string): Promise<string | null>;
@@ -103,6 +108,8 @@ export type ExeDevBootstrap = {
   enroll(vm: string): Promise<EnrolledRunner>;
   startRunner(vm: string, mode?: "issue-vm"): Promise<void>;
   resetIdentity(vm: string): Promise<void>;
+  sealImage(vm: string): Promise<void>;
+  checkImage(vm: string): Promise<void>;
 };
 
 export const BOOTSTRAP_STAGE_DIR = "/var/lib/paws-bootstrap";
@@ -138,6 +145,7 @@ const LOG_TAIL_BYTES = 16 * 1024;
 const ENROLL_TIMEOUT_MS = 120_000;
 const START_TIMEOUT_MS = 60_000;
 const RESET_TIMEOUT_MS = 60_000;
+const IMAGE_TIMEOUT_MS = 120_000;
 const TAILSCALE_INSTALL_TIMEOUT_MS = 300_000;
 const TAILSCALE_JOIN_TIMEOUT_MS = 180_000;
 const TAILSCALED_START_TIMEOUT_MS = 90_000;
@@ -231,6 +239,28 @@ export function createExeDevBootstrap(options: ExeDevBootstrapOptions): ExeDevBo
     if (staged.exitCode !== 0) throw failure("token", vm, "could not stage the token", staged);
   }
 
+  async function installTailscale(
+    step: BootstrapStep,
+    vm: string,
+    release: Required<TailscaleRelease>,
+  ): Promise<void> {
+    const installed = await detached(
+      step,
+      "tailscale-install",
+      vm,
+      tailscaleInstallCommand(release),
+      TAILSCALE_INSTALL_TIMEOUT_MS,
+    );
+    if (installed.exitCode !== 0)
+      throw failure(step, vm, "tailnet: could not install Tailscale", installed);
+  }
+
+  async function checkInstalled(vm: string): Promise<void> {
+    checkVm("image", vm);
+    if ((await probe("image", vm)) !== "succeeded")
+      throw new BootstrapError("image", `${vm}: the runner is not installed.`);
+  }
+
   function checkToken(step: BootstrapStep, token: unknown): asserts token is string {
     if (typeof token !== "string" || !TOKEN.test(token))
       throw new BootstrapError(step, "The enrollment token is not a minted token.");
@@ -286,6 +316,7 @@ export function createExeDevBootstrap(options: ExeDevBootstrapOptions): ExeDevBo
 
   return {
     runnerVersion: pinned.runnerVersion,
+    installKey: installKey(pinned),
     async startInstall(vm, token) {
       checkVm("install", vm);
       checkToken("install", token);
@@ -332,17 +363,8 @@ export function createExeDevBootstrap(options: ExeDevBootstrapOptions): ExeDevBo
       if (probed.exitCode !== 0)
         throw failure("tailnet", vm, "tailnet: could not read the Tailscale state", probed);
       const state = parseTailnetProbe(probed.stdout);
-      if (state.version !== pinned.tailscale.version) {
-        const installed = await detached(
-          "tailnet",
-          "tailscale-install",
-          vm,
-          tailscaleInstallCommand(pinned.tailscale),
-          TAILSCALE_INSTALL_TIMEOUT_MS,
-        );
-        if (installed.exitCode !== 0)
-          throw failure("tailnet", vm, "tailnet: could not install Tailscale", installed);
-      }
+      if (state.version !== pinned.tailscale.version)
+        await installTailscale("tailnet", vm, pinned.tailscale);
       if (options.exeDev.id === "exe-dev") {
         const resolver = await detached(
           "tailnet",
@@ -454,6 +476,27 @@ export function createExeDevBootstrap(options: ExeDevBootstrapOptions): ExeDevBo
       if (result.exitCode !== 0)
         throw failure("reset", vm, "could not remove the runner identity", result);
     },
+
+    async sealImage(vm) {
+      await checkInstalled(vm);
+      if (pinned.tailscale !== null) await installTailscale("image", vm, pinned.tailscale);
+      const sealed = await exec("image", vm, SEAL_IMAGE_COMMAND);
+      if (sealed.exitCode !== 0)
+        throw failure("image", vm, "could not clear the VM for an image", sealed);
+    },
+
+    async checkImage(vm) {
+      await checkInstalled(vm);
+      const checked = await detached(
+        "image",
+        "image-check",
+        vm,
+        CHECK_IMAGE_COMMAND,
+        IMAGE_TIMEOUT_MS,
+      );
+      if (checked.exitCode !== 0)
+        throw failure("image", vm, "the VM from the image is not usable", checked);
+    },
   };
 }
 
@@ -540,6 +583,13 @@ function validate(options: ExeDevBootstrapOptions): Pinned {
   };
 }
 
+function installKey(pinned: Pinned): string {
+  const { runnerVersion, installer, mise, tailscale, config } = pinned;
+  return createHash("sha256")
+    .update(JSON.stringify([runnerVersion, installer, mise, tailscale, config]))
+    .digest("hex");
+}
+
 function origin(value: unknown): string | null {
   if (typeof value !== "string" || value.length > 2048) return null;
   try {
@@ -589,6 +639,7 @@ type DetachedStep =
   | "tailnet-join"
   | "tailnet-reach"
   | "enroll"
+  | "image-check"
   | "runner-start"
   | "runner-reset";
 
@@ -666,6 +717,34 @@ const START_INSTALL_COMMAND = [
   `sudo systemctl reset-failed ${BOOTSTRAP_UNIT} 2>/dev/null || true`,
   `sudo systemd-run --unit=${BOOTSTRAP_UNIT} --description='Paws runner bootstrap' --property=RemainAfterExit=yes /bin/sh ${BOOTSTRAP_STAGE_DIR}/run.sh`,
 ].join("; ");
+
+// Security: VMs made from the image must not share a tailnet node key or see a staged secret.
+const SEAL_IMAGE_COMMAND = `sudo sh -c ${shellQuote(
+  [
+    "set -eu",
+    `if systemctl is-enabled --quiet ${RUNNER_SERVICE} 2>/dev/null || [ -e ${ISSUE_VM_MARKER} ]; then echo "the runner on this VM is enrolled" >&2; exit 3; fi`,
+    `systemctl stop ${TAILSCALED_SERVICE} 2>/dev/null || true`,
+    `systemctl stop ${BOOTSTRAP_UNIT} 2>/dev/null || true`,
+    "rm -rf /var/lib/tailscale",
+    "install -d -o root -g root -m 0700 /var/lib/tailscale",
+    `rm -rf ${BOOTSTRAP_STAGE_DIR} ${BOOTSTRAP_LOG_DIR}`,
+    "rm -rf /var/lib/apt/lists/*",
+  ].join("\n"),
+)}`;
+
+const CHECK_IMAGE_COMMAND = `sudo sh -c ${shellQuote(
+  [
+    "set -eu",
+    "userns=/etc/sysctl.d/60-paws-runner-userns.conf",
+    'if [ -f "$userns" ]; then sysctl -q --load="$userns"; fi',
+    "tries=0",
+    `until detail=$(runuser -u paws-agent -- docker --host unix://${AGENT_DOCKER_SOCKET} info 2>&1 >/dev/null); do`,
+    "  tries=$((tries + 1))",
+    `  if [ "$tries" -ge 60 ]; then printf 'Docker for agent jobs is not working: %s\\n' "$detail" >&2; exit 4; fi`,
+    "  sleep 1",
+    "done",
+  ].join("\n"),
+)}`;
 
 const ACCOUNT_HOMES_TMPFS_COMMAND = `sudo sh -c ${shellQuote(
   [

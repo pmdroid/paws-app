@@ -24,15 +24,35 @@ export type BoatOptions = {
 
 type BoatOperation = Extract<
   ProvisioningOperation,
-  "createVm" | "deleteVm" | "execVm" | "getVm" | "listVms" | "stopVm" | "resumeVm" | "closeInbound"
+  | "createVm"
+  | "deleteVm"
+  | "execVm"
+  | "getVm"
+  | "listVms"
+  | "stopVm"
+  | "resumeVm"
+  | "closeInbound"
+  | "saveSnapshot"
+  | "readSnapshots"
+  | "deleteSnapshot"
 >;
 
 export type BoatSandbox = { id: string; state: VmState };
 
-export type Boat = BoatProvider & {
-  listVms(): Promise<BoatSandbox[]>;
-  verifyInboundPolicy(name: string, requireEnforced: boolean): Promise<void>;
+export type BoatSnapshotState = "missing" | "saving" | "ready" | "failed";
+
+export type BoatSnapshots = {
+  saveSnapshot(vm: string, snapshot: string): Promise<void>;
+  snapshotState(snapshot: string): Promise<BoatSnapshotState>;
+  listSnapshots(prefix: string): Promise<{ name: string; createdAt: number }[]>;
+  deleteSnapshot(snapshot: string): Promise<void>;
 };
+
+export type Boat = BoatProvider &
+  BoatSnapshots & {
+    listVms(): Promise<BoatSandbox[]>;
+    verifyInboundPolicy(name: string, requireEnforced: boolean): Promise<void>;
+  };
 
 const TIMEOUT_MS: Readonly<Record<BoatOperation, number>> = {
   createVm: 120_000,
@@ -43,6 +63,9 @@ const TIMEOUT_MS: Readonly<Record<BoatOperation, number>> = {
   stopVm: 30_000,
   resumeVm: 60_000,
   closeInbound: 15_000,
+  saveSnapshot: 30_000,
+  readSnapshots: 15_000,
+  deleteSnapshot: 30_000,
 };
 
 const INBOUND_POLL_MS = 5_000;
@@ -58,6 +81,7 @@ const SIZES = [
 const TOKEN = /^[A-Za-z0-9._~+/=-]+$/;
 const SANDBOX_ID = /^bx_[A-Za-z0-9]{1,64}$/;
 const SNAPSHOT = /^(?:bsh_[A-Za-z0-9]{1,64}|[A-Za-z0-9][A-Za-z0-9._-]{0,63})$/;
+const SAVED_SNAPSHOT = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const STATE_WORD = /^[a-z][a-z0-9_-]{0,31}$/;
 const MAX_DETAIL = 300;
 const AUTO_STOP_REFUSED =
@@ -199,7 +223,7 @@ export function createBoat(options: BoatOptions): Boat {
               name: vm,
               ...(type === undefined ? {} : { type }),
               ...(from === undefined ? {} : { from }),
-              ttlSeconds: null,
+              ttlSeconds: request?.ttlSeconds ?? null,
               labels: { paws: "runner" },
               network: { inbound: "boat-only", inboundAllow: [] },
             },
@@ -405,6 +429,78 @@ export function createBoat(options: BoatOptions): Boat {
       }
     },
 
+    async saveSnapshot(name, snapshot) {
+      const vm = assertVmName("saveSnapshot", name);
+      const saved = assertSnapshot("saveSnapshot", snapshot);
+      const id = await sandbox("saveSnapshot", vm);
+      try {
+        await call(
+          "saveSnapshot",
+          vm,
+          { method: "POST", path: "/saved-snapshots", body: { sandboxId: id, name: saved } },
+          timeout.saveSnapshot,
+        );
+      } catch (error) {
+        if (!hasBoatCode(error, "save_in_progress")) throw error;
+        journalCaught(error, "boat.saveSnapshot", null);
+      }
+    },
+
+    async snapshotState(snapshot) {
+      const saved = assertSnapshot("readSnapshots", snapshot);
+      try {
+        const { status, body } = await call(
+          "readSnapshots",
+          saved,
+          { method: "GET", path: `/saved-snapshots/${saved}` },
+          timeout.readSnapshots,
+        );
+        const state = record(record(body)?.["snapshot"])?.["status"];
+        if (state !== "saving" && state !== "ready" && state !== "failed")
+          throw invalid("readSnapshots", saved, status);
+        return state;
+      } catch (error) {
+        if (!(error instanceof ProvisioningError) || error.code !== "missing") throw error;
+        journalCaught(error, "boat.snapshotState", null);
+        return "missing";
+      }
+    },
+
+    async listSnapshots(prefix) {
+      const start = assertSnapshot("readSnapshots", prefix);
+      const { status, body } = await call(
+        "readSnapshots",
+        start,
+        { method: "GET", path: `/saved-snapshots?namePrefix=${start}` },
+        timeout.readSnapshots,
+      );
+      const list = record(body)?.["snapshots"];
+      if (!Array.isArray(list)) throw invalid("readSnapshots", start, status);
+      return list.map((entry: unknown) => {
+        const name = record(entry)?.["name"];
+        const created = record(entry)?.["createdAt"];
+        const createdAt = typeof created === "string" ? Date.parse(created) : Number.NaN;
+        if (typeof name !== "string" || !SAVED_SNAPSHOT.test(name) || Number.isNaN(createdAt))
+          throw invalid("readSnapshots", start, status);
+        return { name, createdAt };
+      });
+    },
+
+    async deleteSnapshot(snapshot) {
+      const saved = assertSnapshot("deleteSnapshot", snapshot);
+      try {
+        await call(
+          "deleteSnapshot",
+          saved,
+          { method: "DELETE", path: `/saved-snapshots/${saved}` },
+          timeout.deleteSnapshot,
+        );
+      } catch (error) {
+        if (!(error instanceof ProvisioningError) || error.code !== "missing") throw error;
+        journalCaught(error, "boat.deleteSnapshot", null);
+      }
+    },
+
     async deleteVm(name) {
       const vm = assertVmName("deleteVm", name);
       let id: string;
@@ -429,6 +525,19 @@ export function createBoat(options: BoatOptions): Boat {
 }
 
 const AUTO_STOP_CODE = "trial_auto_stop_required";
+
+export function hasBoatCode(error: unknown, code: string): boolean {
+  return error instanceof ProvisioningError && error.detail?.split(":")[0] === code;
+}
+
+function assertSnapshot(operation: ProvisioningOperation, name: string): string {
+  if (SAVED_SNAPSHOT.test(name)) return name;
+  throw new ProvisioningError(
+    operation,
+    "invalid_name",
+    `boat ${operation}: the snapshot name is not a boat snapshot name.`,
+  );
+}
 
 function inboundError(vm: string, error: unknown): unknown {
   if (!(error instanceof ProvisioningError)) return error;

@@ -392,7 +392,7 @@ test("a failed delete stays deleting with its failure, shows as failing and retr
 
 test("a provider 404 for the VM id Paws holds counts as deleted", async () => {
   const removed: string[] = [];
-  const boat: BoatIssueVms = {
+  const boat: Pick<BoatIssueVms, "create" | "sleep" | "wake" | "remove"> = {
     create: () => Promise.reject(new Error("not used")),
     sleep: () => Promise.resolve(),
     wake: () => Promise.resolve(),

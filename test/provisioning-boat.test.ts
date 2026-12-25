@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   BOAT_ENDPOINT,
   createBoat,
+  hasBoatCode,
   ProvisioningError,
   type ExeDevFetch,
   type ProvisioningErrorCode,
@@ -275,6 +276,49 @@ describe("boat client", () => {
     expect((await failure(busy.boat.createVm("ada-paws"))).retryAfterMs).toBe(2_500);
     const plain = client(() => json({ ok: false, code: "not_found" }, 404));
     expect((await failure(plain.boat.stopVm("ada-paws"))).retryAfterMs).toBeNull();
+  });
+
+  test("a saved snapshot is made, read, listed and deleted by name", async () => {
+    let status = 200;
+    const { boat, sent } = client((r) => {
+      if (status !== 200) return json({ ok: false, code: "snapshot_not_found" }, status);
+      if (r.url.includes("namePrefix"))
+        return json({
+          ok: true,
+          snapshots: [{ name: "paws-runner-a", createdAt: "2026-12-25T00:00:00Z" }],
+        });
+      return json({ ok: true, snapshot: { name: "paws-runner-a", status: "saving" } });
+    });
+    await boat.saveSnapshot("ada-paws", "paws-runner-a");
+    expect(await boat.snapshotState("paws-runner-a")).toBe("saving");
+    expect(await boat.listSnapshots("paws-runner-")).toEqual([
+      { name: "paws-runner-a", createdAt: Date.parse("2026-12-25T00:00:00Z") },
+    ]);
+    await boat.deleteSnapshot("paws-runner-a");
+    expect(sent.map((r) => [r.method, r.url, r.body])).toEqual([
+      ["POST", `${BOAT_ENDPOINT}/saved-snapshots`, { sandboxId: ID, name: "paws-runner-a" }],
+      ["GET", `${BOAT_ENDPOINT}/saved-snapshots/paws-runner-a`, undefined],
+      ["GET", `${BOAT_ENDPOINT}/saved-snapshots?namePrefix=paws-runner-`, undefined],
+      ["DELETE", `${BOAT_ENDPOINT}/saved-snapshots/paws-runner-a`, undefined],
+    ]);
+    status = 404;
+    expect(await boat.snapshotState("paws-runner-a")).toBe("missing");
+    await boat.deleteSnapshot("paws-runner-a");
+    expect((await failure(boat.saveSnapshot("ada-paws", "Bad/Name"))).code).toBe("invalid_name");
+  });
+
+  test("a save that is already running counts as started, and a plan refusal is kept", async () => {
+    const running = client(() => json({ ok: false, code: "save_in_progress" }, 409));
+    await running.boat.saveSnapshot("ada-paws", "paws-runner-a");
+    const refused = client(() => json({ ok: false, code: "plan_required" }, 403));
+    const error = await failure(refused.boat.saveSnapshot("ada-paws", "paws-runner-a"));
+    expect(hasBoatCode(error, "plan_required")).toBe(true);
+  });
+
+  test("a build VM is created with an automatic stop", async () => {
+    const { boat, sent } = client(() => json({ ok: true, sandbox: { id: ID } }, 201));
+    await boat.createVm("ada-paws", undefined, { key: "k", ttlSeconds: 3_600 });
+    expect(sent[0]?.body).toMatchObject({ ttlSeconds: 3_600 });
   });
 
   const policy = (status: string, code = 200) =>

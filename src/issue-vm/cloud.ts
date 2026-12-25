@@ -20,7 +20,12 @@ import {
 } from "../provisioning";
 import { recordTailnetJoin } from "../vm-provider-checks";
 import { workspaceId, workspaceSecret, workspaceTokenHash } from "../workspace";
-import { createBoatIssueVmDriver, createBoatIssueVms, type IssueBoatVmAdapter } from "./boat";
+import {
+  createBoatIssueVmDriver,
+  createBoatIssueVms,
+  type IssueBoatVmAdapter,
+  type PreparedBoatSnapshots,
+} from "./boat";
 import { createExeDevIssueVms, type IssueExeDevVmAdapter } from "./exe-dev";
 import { createProviderIssueVmDriver, IssueVmCreateAbandonedError } from "./driver";
 import type { IssueVmDriver, IssueVmPhaseObserver } from "./lifecycle";
@@ -37,6 +42,7 @@ export type CloudIssueVmDriverOptions = {
   boatVmAdapter: IssueBoatVmAdapter;
   readToken: (provider: PricedIssueVmProvider) => string | null | Promise<string | null>;
   bootstrap: (provider: PricedIssueVmProvider) => Promise<ExeDevBootstrap>;
+  preparedBoatSnapshots?: PreparedBoatSnapshots;
   now?: () => number;
   onPhase?: IssueVmPhaseObserver;
   clock?: BootstrapClock;
@@ -48,7 +54,9 @@ export async function issueVmProviderVmId(store: Db, name: string): Promise<stri
   return store.run((q) => issueVmProviderIdSteps(q, id.toUpperCase()));
 }
 
-function lazyBootstrap(load: () => Promise<ExeDevBootstrap>): ExeDevBootstrap {
+export function lazyBootstrap(
+  load: () => Promise<ExeDevBootstrap>,
+): Omit<ExeDevBootstrap, "installKey"> {
   return {
     startInstall: async (vm, token) => (await load()).startInstall(vm, token),
     installStatus: async (vm, mode) => (await load()).installStatus(vm, mode),
@@ -58,6 +66,8 @@ function lazyBootstrap(load: () => Promise<ExeDevBootstrap>): ExeDevBootstrap {
     enroll: async (vm) => (await load()).enroll(vm),
     startRunner: async (vm, mode) => (await load()).startRunner(vm, mode),
     resetIdentity: async (vm) => (await load()).resetIdentity(vm),
+    sealImage: async (vm) => (await load()).sealImage(vm),
+    checkImage: async (vm) => (await load()).checkImage(vm),
   };
 }
 
@@ -201,6 +211,7 @@ export function createCloudIssueVmDrivers(
           adapter: options.boatVmAdapter,
           rememberedId: (name) => issueVmProviderVmId(store, name),
           bootstrap: lazyBootstrap(() => options.bootstrap("boat")),
+          ...(options.preparedBoatSnapshots ? { prepared: options.preparedBoatSnapshots } : {}),
           ...vms("boat"),
         }),
         shared("boat", async (name) => {

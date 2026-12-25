@@ -71,7 +71,7 @@ export const issueVmName = (id: string, provider?: string) =>
   `paws-${provider === "exe-dev" ? "iv-" : ""}${id.toLowerCase()}`;
 
 export async function installFailureMessage(
-  bootstrap: ExeDevBootstrap,
+  bootstrap: Pick<ExeDevBootstrap, "installFailure">,
   vm: string,
   token: string,
 ): Promise<string> {

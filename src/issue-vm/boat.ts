@@ -1,5 +1,9 @@
 import { createHash } from "node:crypto";
+import { journal } from "../journal";
 import {
+  hasBoatCode,
+  isBootstrapError,
+  isProvisioningError,
   type BootstrapClock,
   type EnrolledRunner,
   type ExeDevBootstrap,
@@ -14,6 +18,7 @@ import {
   createProviderIssueVmDriver,
   installFailureMessage,
   type IssueVmDriverOptions,
+  type ProviderIssueVms,
 } from "./driver";
 import { issueVmAptCommand } from "./resources";
 import type { StartQueue } from "./start-queue";
@@ -30,9 +35,15 @@ export class BoatIssueVmError extends Error {
 
 export type IssueBoatVmAdapter = ReturnType<typeof createBoatVmPlugin>["adapter"];
 
+export type PreparedBoatSnapshots = {
+  find(): Promise<string | null>;
+  reject(snapshot: string, reason: string): Promise<void>;
+};
+
 export type BoatIssueVmOptions = {
   adapter: IssueBoatVmAdapter;
-  bootstrap: ExeDevBootstrap;
+  bootstrap: Omit<ExeDevBootstrap, "installKey">;
+  prepared?: PreparedBoatSnapshots;
   queue: StartQueue;
   readToken: ExeDevTokenReader;
   rememberedId?: (name: string) => Promise<string | null>;
@@ -61,7 +72,16 @@ export type BoatIssueVmCreate = {
 
 export type BoatIssueVm = EnrolledRunner & { name: string; id: string };
 
+export type BoatImageVm = Pick<
+  BoatIssueVmCreate,
+  "name" | "key" | "size" | "signal" | "budgetMs"
+> & {
+  ttlSeconds: number;
+};
+
 export type BoatIssueVms = {
+  installImage(input: BoatImageVm & { token: string }): Promise<void>;
+  checkImage(input: BoatImageVm & { snapshot: string }): Promise<void>;
   create(input: BoatIssueVmCreate): Promise<BoatIssueVm>;
   sleep(name: string, reporter?: VmLifecycleReporter): Promise<void>;
   wake(name: string, reporter?: VmLifecycleReporter): Promise<void>;
@@ -135,40 +155,140 @@ export function createBoatIssueVms(options: BoatIssueVmOptions): BoatIssueVms {
     await reach(name, "running", ms, "waking", budget);
   }
 
+  async function boot(
+    input: Pick<BoatIssueVmCreate, "name" | "owned" | "reporter">,
+    budget: CreateBudget,
+    allocate: () => Promise<string>,
+  ): Promise<string> {
+    const id = (await options.rememberedId?.(input.name)) ?? (await allocate());
+    await input.reporter?.report({ stage: "securing_network" });
+    budget.check("closing inbound access before bootstrap");
+    await input.owned?.();
+    await adapter.closeInbound(input.name);
+    await input.reporter?.report({ stage: "booting" });
+    await resume(input.name, options.readyMs ?? 120_000, budget);
+    budget.check("preparing the VM");
+    await input.owned?.();
+    budget.check("preparing the VM");
+    await adapter.bootstrap.prepare(input.name, budget.within(60_000));
+    return id;
+  }
+
+  async function createVm(
+    name: string,
+    budget: CreateBudget,
+    size: ExeDevVmSize,
+    request: { key: string; from: string | null; ttlSeconds?: number },
+  ): Promise<string> {
+    const key = await queueKey();
+    budget.check("creating the VM");
+    const created = await queue.start(key, () => {
+      budget.check("creating the VM");
+      return adapter.createRunnerVm(name, size, request);
+    });
+    budget.check("recording the created VM");
+    await options.remember(name, created.id);
+    return created.id;
+  }
+
+  async function proveSleep(name: string, budget: CreateBudget): Promise<void> {
+    try {
+      budget.check("stopping");
+      await stop(name, options.sleepMs ?? 60_000, budget);
+    } catch (error) {
+      if (error instanceof BoatIssueVmError && error.code === "lost")
+        throw new BoatIssueVmError(
+          "retention",
+          `boat deleted ${name} when it stopped, so issue VMs can't sleep between turns. Turn zero data retention off for the boat account, then try again.`,
+        );
+      throw error;
+    }
+    await resume(name, options.wakeMs ?? 120_000, budget);
+  }
+
+  async function install(
+    input: Pick<BoatIssueVmCreate, "name" | "owned" | "reporter" | "mintToken">,
+    budget: CreateBudget,
+  ): Promise<void> {
+    budget.check("installing the runner");
+    let installToken: string | undefined;
+    await adapter.bootstrap.install({
+      name: input.name,
+      reporter: input.reporter,
+      deadlineAt: budget.until(options.installMs ?? 900_000),
+      now: () => clock.now(),
+      wait: (ms) => clock.sleep(ms),
+      async assertCurrent() {
+        budget.check("installing the runner");
+        await input.owned?.();
+        budget.check("installing the runner");
+      },
+      async begin() {
+        const token = await input.mintToken();
+        installToken = token;
+        await input.owned?.();
+        budget.check("starting the runner installer");
+        return bootstrap.startInstall(input.name, token);
+      },
+      inspect: () => bootstrap.installStatus(input.name, "status-only"),
+      failureMessage: () => installFailureMessage(bootstrap, input.name, installToken ?? ""),
+    });
+  }
+
   return {
+    async installImage({ token, ...input }) {
+      const budget = createBudget(clock, input.name, input);
+      const { name, key, size, ttlSeconds } = input;
+      await boot(input, budget, () =>
+        createVm(name, budget, size, { key, from: null, ttlSeconds }),
+      );
+      await proveSleep(name, budget);
+      await install({ name, mintToken: async () => token }, budget);
+      budget.check("clearing the VM for an image");
+      await bootstrap.sealImage(name);
+      await adapter.verifyInbound(name);
+    },
+
+    async checkImage({ snapshot, ...input }) {
+      const budget = createBudget(clock, input.name, input);
+      const { name, key, size, ttlSeconds } = input;
+      await boot(input, budget, () =>
+        createVm(name, budget, size, { key, from: snapshot, ttlSeconds }),
+      );
+      budget.check("checking the image");
+      await bootstrap.checkImage(name);
+    },
+
     async create(input) {
       const budget = createBudget(clock, input.name, input);
-      let id = (await options.rememberedId?.(input.name)) ?? undefined;
-      if (id === undefined) {
-        const key = await queueKey();
-        budget.check("creating the VM");
+      const began = clock.now();
+      const { name, key, size } = input;
+      let prepared: string | null = null;
+      const id = await boot(input, budget, async () => {
         await input.reporter?.report({ stage: "allocating" });
-        const created = await queue.start(key, () => {
-          budget.check("creating the VM");
-          return adapter.createRunnerVm(input.name, input.size, {
-            key: input.key,
-            from: input.snapshot,
-          });
-        });
-        budget.check("recording the created VM");
-        await options.remember(input.name, created.id);
-        id = created.id;
-      }
-      await input.reporter?.report({ stage: "securing_network" });
-      budget.check("closing inbound access before bootstrap");
-      await input.owned?.();
-      await adapter.closeInbound(input.name);
-      await input.reporter?.report({ stage: "booting" });
-      await resume(input.name, options.readyMs ?? 120_000, budget);
-      budget.check("preparing the VM");
-      await input.owned?.();
-      budget.check("preparing the VM");
-      await adapter.bootstrap.prepare(input.name, budget.within(60_000));
+        prepared = input.snapshot === null ? ((await options.prepared?.find()) ?? null) : null;
+        if (prepared !== null)
+          try {
+            return await createVm(name, budget, size, { key, from: prepared });
+          } catch (error) {
+            const missing = isProvisioningError(error) && error.code === "missing";
+            // Why: An interrupted create may have used this key without the snapshot; that VM is reused.
+            if (!missing && !hasBoatCode(error, "idempotency_key_reused")) throw error;
+            const lost = prepared;
+            prepared = null;
+            if (missing) await options.prepared?.reject(lost, "boat no longer has it");
+            return createVm(name, budget, size, {
+              key: missing ? `${key}-base` : key,
+              from: null,
+            });
+          }
+        return createVm(name, budget, size, { key, from: input.snapshot });
+      });
       if (input.packages?.length) {
         budget.check("installing packages");
         await input.reporter?.report({ stage: "installing_packages" });
         await input.recordPackages?.();
-        const installed = await adapter.exec(input.name, issueVmAptCommand(input.packages), {
+        const installed = await adapter.exec(name, issueVmAptCommand(input.packages), {
           timeoutMs: budget.within(300_000),
         });
         if (installed.exitCode !== 0)
@@ -177,41 +297,17 @@ export function createBoatIssueVms(options: BoatIssueVmOptions): BoatIssueVms {
             `Installing issue VM packages failed: ${installed.stderr.trim().slice(-300)}`,
           );
       }
-      try {
-        budget.check("stopping");
-        await stop(input.name, options.sleepMs ?? 60_000, budget);
-      } catch (error) {
-        if (error instanceof BoatIssueVmError && error.code === "lost")
-          throw new BoatIssueVmError(
-            "retention",
-            `boat deleted ${input.name} when it stopped, so issue VMs can't sleep between turns. Turn zero data retention off for the boat account, then try again.`,
-          );
-        throw error;
-      }
-      await resume(input.name, options.wakeMs ?? 120_000, budget);
-      budget.check("installing the runner");
-      let installToken: string | undefined;
-      await adapter.bootstrap.install({
-        name: input.name,
-        reporter: input.reporter,
-        deadlineAt: budget.until(options.installMs ?? 900_000),
-        now: () => clock.now(),
-        wait: (ms) => clock.sleep(ms),
-        async assertCurrent() {
-          budget.check("installing the runner");
-          await input.owned?.();
-          budget.check("installing the runner");
-        },
-        async begin() {
-          const token = await input.mintToken();
-          installToken = token;
-          await input.owned?.();
-          budget.check("starting the runner installer");
-          return bootstrap.startInstall(input.name, token);
-        },
-        inspect: () => bootstrap.installStatus(input.name, "status-only"),
-        failureMessage: () => installFailureMessage(bootstrap, input.name, installToken ?? ""),
-      });
+      if (prepared === null) await proveSleep(name, budget);
+      else
+        try {
+          budget.check("checking the prepared snapshot");
+          await bootstrap.checkImage(name);
+        } catch (error) {
+          if (isBootstrapError(error) && !isProvisioningError(error.cause))
+            await options.prepared?.reject(prepared, error.message);
+          throw error;
+        }
+      await install(input, budget);
       const enrolled = await adapter.bootstrap.launch(
         input.name,
         async () => {
@@ -232,7 +328,10 @@ export function createBoatIssueVms(options: BoatIssueVmOptions): BoatIssueVms {
           await input.owned?.();
         },
       );
-      return { name: input.name, id, ...enrolled };
+      journal(
+        `issue_vm_created vm=${name} image=${prepared === null ? "no" : "yes"} ms=${clock.now() - began}`,
+      );
+      return { name, id, ...enrolled };
     },
 
     async sleep(name, reporter) {
@@ -266,6 +365,6 @@ export function createBoatIssueVms(options: BoatIssueVmOptions): BoatIssueVms {
   };
 }
 
-export function createBoatIssueVmDriver(vms: BoatIssueVms, options: IssueVmDriverOptions) {
+export function createBoatIssueVmDriver(vms: ProviderIssueVms, options: IssueVmDriverOptions) {
   return createProviderIssueVmDriver("boat", vms, options);
 }

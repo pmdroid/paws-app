@@ -1186,3 +1186,58 @@ test("stopping a detached step, or starting it again, ends its whole process gro
     expect(polled).toBe("exited 0\nagain\n");
   }
 });
+
+test("sealing an image removes staged secrets and the tailnet identity, and refuses an enrolled VM", async () => {
+  const sent: string[] = [];
+  const exe = setup();
+  const boot = createExeDevBootstrap({
+    ...options(exe),
+    exeDev: {
+      ...exe,
+      execVm: async (_vm: string, command: string) => {
+        sent.push(command);
+        return {
+          exitCode: 0,
+          stdout: `LoadState=not-found\nVersion=installed ${RUNNER_VERSION}\nConfig=${CONFIG_SHA}\nMise=${MISE_SHA}\n`,
+          stderr: "",
+        };
+      },
+    },
+  });
+  await boot.sealImage(VM);
+  const root = mkdtempSync(join(tmpdir(), "paws-seal-"));
+  try {
+    const bin = join(root, "bin");
+    mkdirSync(bin);
+    writeFileSync(join(bin, "sudo"), '#!/bin/sh\nexec "$@"\n', { mode: 0o755 });
+    writeFileSync(
+      join(bin, "systemctl"),
+      `#!/bin/sh\n[ "$1" != is-enabled ] || [ -e ${root}/enabled ]\n`,
+      { mode: 0o755 },
+    );
+    writeFileSync(join(bin, "install"), '#!/bin/sh\nfor dir; do :; done\nmkdir -p "$dir"\n', {
+      mode: 0o755,
+    });
+    const token = join(root, "var/lib/paws-bootstrap/enrollment-token");
+    const node = join(root, "var/lib/tailscale/tailscaled.state");
+    const fill = () => {
+      for (const file of [token, node]) {
+        mkdirSync(join(file, ".."), { recursive: true });
+        writeFileSync(file, "secret");
+      }
+    };
+    const seal = () =>
+      Bun.spawnSync(["/bin/sh", "-c", sent.at(-1)!.replaceAll("/var/lib/", `${root}/var/lib/`)], {
+        env: { PATH: `${bin}:/usr/bin:/bin` },
+      }).exitCode;
+    fill();
+    expect(seal()).toBe(0);
+    expect([existsSync(token), existsSync(node)]).toEqual([false, false]);
+    fill();
+    writeFileSync(join(root, "enabled"), "");
+    expect(seal()).toBe(3);
+    expect(existsSync(node)).toBe(true);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

@@ -9,7 +9,10 @@ export type ProvisioningOperation =
   | "adoptVm"
   | "stopVm"
   | "resumeVm"
-  | "closeInbound";
+  | "closeInbound"
+  | "saveSnapshot"
+  | "readSnapshots"
+  | "deleteSnapshot";
 
 export type ProvisioningErrorCode =
   | "invalid_name"
@@ -102,7 +105,7 @@ export type VmState =
   | "error"
   | "unknown";
 
-export type VmCreateRequest = { key: string; from?: string };
+export type VmCreateRequest = { key: string; from?: string; ttlSeconds?: number };
 
 export type CreatedVm = { name: string; id: string };
 

@@ -17,10 +17,13 @@ export type FakeBootstrapCall =
   | { step: "joinTailnet"; vm: string }
   | { step: "enroll"; vm: string }
   | { step: "startRunner"; vm: string }
-  | { step: "resetIdentity"; vm: string };
+  | { step: "resetIdentity"; vm: string }
+  | { step: "sealImage"; vm: string }
+  | { step: "checkImage"; vm: string };
 
 export type FakeBootstrapOptions = {
   runnerVersion?: string;
+  installKey?: string;
   enroll?: (vm: string, token: string) => Promise<EnrolledRunner> | EnrolledRunner;
   installPolls?: number;
   installLogTail?: string;
@@ -50,6 +53,8 @@ const STEP: Record<FakeBootstrapCall["step"], BootstrapStep> = {
   enroll: "enroll",
   startRunner: "start",
   resetIdentity: "reset",
+  sealImage: "image",
+  checkImage: "image",
 };
 
 export function createFakeBootstrap(options: FakeBootstrapOptions = {}): FakeBootstrap {
@@ -83,6 +88,7 @@ export function createFakeBootstrap(options: FakeBootstrapOptions = {}): FakeBoo
 
   return {
     runnerVersion: options.runnerVersion,
+    installKey: options.installKey ?? "fake-install",
     calls,
     staged,
     tokens,
@@ -166,6 +172,14 @@ export function createFakeBootstrap(options: FakeBootstrapOptions = {}): FakeBoo
     async resetIdentity(vm) {
       record("resetIdentity", vm);
       enrolled.delete(vm);
+    },
+
+    async sealImage(vm) {
+      record("sealImage", vm);
+    },
+
+    async checkImage(vm) {
+      record("checkImage", vm);
     },
   };
 }

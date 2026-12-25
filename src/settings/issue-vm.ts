@@ -45,7 +45,9 @@ export async function handleIssueVmSettingsRequest(
     const body = await readJson(request);
     if (
       isRecord(body) &&
-      (Object.hasOwn(body, "exeDevImage") || Object.hasOwn(body, "exeDevStandalone"))
+      ["exeDevImage", "exeDevStandalone", "boatPrepareSnapshot"].some((field) =>
+        Object.hasOwn(body, field),
+      )
     )
       throw new Error("Change provider options in Workspace › Runner VMs.");
     settings = parseIssueVmSettings(body);
