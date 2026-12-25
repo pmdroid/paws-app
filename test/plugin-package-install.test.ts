@@ -4,12 +4,8 @@ import { gzipSync } from "node:zlib";
 import { eq } from "drizzle-orm";
 import { createFakeNpmRegistry } from "../src/agent-catalog";
 import { pluginPackageSteps, putWorkspaceUser, type Db } from "../src/db";
-import {
-  BUNDLED_PLUGINS,
-  createPluginPackages,
-  handlePluginPackages,
-} from "../src/plugin-packages";
-import { SHIPPED_PLUGIN_IDS } from "../src/plugins";
+import { createPluginPackages, handlePluginPackages } from "../src/plugin-packages";
+import { BUNDLED_PLUGINS, SHIPPED_PLUGIN_IDS } from "../src/plugins";
 import { workspaceId } from "../src/workspace";
 import { tempStore } from "./pglite";
 import { seed } from "./pglite-fixtures";
