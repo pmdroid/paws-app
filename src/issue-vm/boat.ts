@@ -186,7 +186,8 @@ export function createBoatIssueVms(options: BoatIssueVmOptions): BoatIssueVms {
       budget.check("creating the VM");
       return adapter.createRunnerVm(name, size, request);
     });
-    budget.check("recording the created VM");
+    // Why: Snapshot builds need the ID for cleanup even if stopped during allocation.
+    if (request.ttlSeconds === undefined) budget.check("recording the created VM");
     await options.remember(name, created.id);
     return created.id;
   }
