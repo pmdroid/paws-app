@@ -77,9 +77,11 @@ export function openRunnerAgents(
         if (version === null && legacyAgent(agent)) continue;
         if (version !== null) rows.push({ agent, version, status: "current" });
         const target = forwarded.find((entry) => entry.agent === agent);
-        if (!target || target.version === version) continue;
+        if (!target) continue;
         const done = status[agent]?.request;
         const answered = done?.id === target.id ? done : undefined;
+        // Why: A refused request for the version already current must still reach Paws.
+        if (target.version === version && answered?.status !== "failed") continue;
         if (answered?.status === "failed")
           rows.push({
             agent,

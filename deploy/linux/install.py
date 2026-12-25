@@ -1245,8 +1245,16 @@ def agent_folder(base, agent):
     return base / ("agents" if agent in release.AGENT_PACKAGES else "plugin-agents") / agent
 
 
+PROGRAM_LINK = ".paws-program"
+NODE_SHEBANG = re.compile(rb"#!(?:/usr/bin/env node|/usr/(?:local/)?bin/node)[ \t]*\r?\Z")
+
+
+def program_target(program):
+    return f"node_modules/{program['package']}/{program['command']}"
+
+
 def check_program(agent, version, root, program):
-    """The plugin's command is a regular file inside its own package: a node script or an executable, never a shell script."""
+    """The plugin's command is a regular file inside its own package: a node script or an ELF executable, never a shell script."""
     package = root / "node_modules" / program["package"]
     try:
         path = (package / program["command"]).resolve(strict=True)
@@ -1256,8 +1264,12 @@ def check_program(agent, version, root, program):
     if not inside:
         raise AgentInstallError(agent, version, f"{program['command']} is not a file inside {program['package']}")
     first = release.read_regular(path, 536_870_912).split(b"\n", 1)[0]
-    if first.startswith(b"#!") and b"node" not in first or not first.startswith(b"#!") and not path.stat().st_mode & 0o111:
+    # Security: Without a shebang only an ELF binary may run; /bin/sh would interpret any other text after exec fails.
+    if not (NODE_SHEBANG.fullmatch(first) or first.startswith(b"\x7fELF") and path.stat().st_mode & 0o111):
         raise AgentInstallError(agent, version, f"{program['command']} is neither a node script nor an executable")
+    link = root / PROGRAM_LINK
+    if (link.is_symlink() or link.exists()) and (not link.is_symlink() or os.readlink(link) != program_target(program)):
+        raise AgentInstallError(agent, version, f"this version is installed with another program than {program['command']}; send a new version")
 
 
 def check_agent_tree(agent, entry, root):
@@ -1303,6 +1315,8 @@ def trim_agent_tree(agent, root):
     """Remove what no runner session uses: Codex's voice host and the musl builds a glibc host never loads."""
     for target in release.AGENT_DROPPED.get(agent, ()):
         shutil.rmtree(root / target, ignore_errors=True)
+    if agent not in release.AGENT_PACKAGES:
+        return
     modules = root / "node_modules"
     for current, directories, _ in os.walk(modules, followlinks=False):
         for name in list(directories):
@@ -1360,6 +1374,8 @@ def install_agent_version(agent, entry, bun, base=BASE, registry=DEFAULT_REGISTR
         check_agent_tree(agent, entry, staging)
         if program is not None:
             check_program(agent, version, staging, program)
+            # Invariant: Each version names its own program, so the launcher never pairs a new command with an old folder.
+            os.symlink(program_target(program), staging / PROGRAM_LINK)
         (staging / AGENT_PACKAGE_RECORD).write_text(json.dumps(entry["packages"], sort_keys=True))
         trim_agent_tree(agent, staging)
         normalize_modes(staging)
@@ -1639,6 +1655,9 @@ def verify_requested_packages(request, packages):
         checked.setdefault(pin["name"], {})[pin["version"]] = pin["integrity"]
     for item in packages:
         expected = checked.get(item["name"])
+        # Security: A plugin's pins are its whole install; a dependency Paws did not pin is refused.
+        if expected is None and "program" in request:
+            raise AgentInstallError(agent, version, f"{item['name']}@{item['version']} is not in the package list Paws sent")
         if expected is not None and expected.get(item["version"]) != item["integrity"]:
             raise AgentInstallError(agent, version, f"{item['name']}@{item['version']} does not carry the integrity Paws checked")
 
@@ -1706,11 +1725,13 @@ def apply_agent_request(request, state, bun, base, registry, save):
             verify_requested_packages(request, installed_agent_packages(base, agent, version))
             if program is not None:
                 check_program(agent, version, folder / version, program)
+                if not (folder / version / PROGRAM_LINK).is_symlink():
+                    raise AgentInstallError(agent, version, "the installed version names no program")
         else:
             install_agent_version(agent, resolve_requested_agent(request, bun, registry), bun, base, registry, program)
         if program is not None:
             root_directory(base / "plugin-bin")
-            write_atomic(base / "plugin-bin" / agent, release.plugin_launcher(agent, program["package"], program["command"], str(base)), 0o755)
+            write_atomic(base / "plugin-bin" / agent, release.plugin_launcher(agent, str(base)), 0o755)
         before = current_agent_version(folder)
         if switch_current(folder, version) == "waiting":
             outcome.update(status="waiting", sessions=holders(folder / before))
@@ -1771,6 +1792,12 @@ def remove_withdrawn_plugins(base, wanted, status):
     """Delete each plugin agent Paws no longer sends; True while a session still holds one of its versions."""
     plugins = base / "plugin-agents"
     holding = False
+    # Why: A receipt outlives withdrawal otherwise, and the same target sent again would be skipped without its launcher.
+    for name in [name for name in status["agents"] if name not in release.AGENT_PACKAGES and name not in wanted]:
+        if real_directory(plugins / name):
+            status["agents"][name]["request"] = None
+        else:
+            status["agents"].pop(name)
     for folder in sorted(plugins.iterdir()) if real_directory(plugins) else ():
         if folder.name in wanted or not real_directory(folder):
             continue
