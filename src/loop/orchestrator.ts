@@ -4046,7 +4046,7 @@ export class Orchestrator {
     if (hold.ownerUserId !== null) yield* enqueueRunnerSetupCheckSteps(q, hold.ownerUserId, now);
     this.options.journal?.(`item ${current.key} held: runner setup (${need.reason})`);
     if (hold.notifiedAt !== null) return;
-    const sessionId = this.activitySession(current);
+    const sessionId = this.questionSession(current);
     if (sessionId !== null)
       yield* enqueueOutboxOnceSteps(q, {
         target: OUTBOX_ACTIVITY.target,
@@ -4055,6 +4055,7 @@ export class Orchestrator {
         idempotencyKey: `runner-setup:${current.id}:${need.reason}:${hold.runnerId ? `${hold.runnerId}:` : ""}${hold.agent ?? ""}:${hold.since}`,
         payload: {
           sessionId,
+          itemId: current.id,
           kind: "thought",
           body: yield* this.runnerSetupLineSteps(q, hold, need),
         },
@@ -4112,7 +4113,7 @@ export class Orchestrator {
     if (!(yield* this.holdSignedInSteps(q, hold, agent))) return false;
     if (!(yield* releaseRunnerSetupHoldSteps(q, current.id, now))) return false;
     this.options.journal?.(`item ${current.key} resumed: runner setup (${runnerName ?? agent})`);
-    const sessionId = this.activitySession(current);
+    const sessionId = this.questionSession(current);
     if (sessionId !== null && runnerName !== undefined)
       yield* enqueueOutboxOnceSteps(q, {
         target: OUTBOX_ACTIVITY.target,
@@ -7976,7 +7977,7 @@ export class Orchestrator {
     )
       return false;
     const now = this.now();
-    const sessionId = this.activitySession(item);
+    const sessionId = this.questionSession(item);
     const updated: ProfileSnapshot = {
       ...snapshot,
       profiles: { ...snapshot.profiles, reviewer: next },
@@ -7988,7 +7989,15 @@ export class Orchestrator {
     };
     await this.store.transaction(function* (q) {
       yield* saveRunProfileSteps(q, runId, updated, now);
-      yield* usageLimitSwitchSteps(q, sessionId, `${runId}:reviewer`, { agent, until }, next, now);
+      yield* usageLimitSwitchSteps(
+        q,
+        item.id,
+        sessionId,
+        `${runId}:reviewer`,
+        { agent, until },
+        next,
+        now,
+      );
     });
     return true;
   }
@@ -8489,7 +8498,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   ): Steps<boolean> {
     const latest = yield* getWorkItemSteps(q, itemId);
     if (latest?.version !== version) return false;
-    const sessionId = this.activitySession(latest);
+    const sessionId = this.questionSession(latest);
     const thought =
       input.rulecheckThought &&
       sessionId &&
@@ -11046,7 +11055,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     if (!current || current.state === "cancelled" || current.cancelRequested) return;
     if (current.state === "merge_queue" && current.checkpoint?.wipCommit === current.acceptedHead)
       return;
-    const sessionId = this.activitySession(current);
+    const sessionId = this.questionSession(current);
     if (
       current.state === "running" &&
       sessionId !== null &&
@@ -12318,7 +12327,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         emitJobReady(this.store);
         continue;
       }
-      const sessionId = this.activitySession(item);
+      const sessionId = this.questionSession(item);
       if (sessionId === null) continue;
       const name = item.key;
       await this.store.transaction((q) =>
@@ -12329,6 +12338,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           idempotencyKey: `runner-setup:${item.id}:${item.version}`,
           payload: {
             sessionId,
+            itemId: item.id,
             kind: "thought",
             body: `${name} waits for a runner you can use. Add one on the Runners page and sign in to its agent, or ask your project lead to share theirs. Paws starts ${name} on its own once a runner is ready.`,
           },
@@ -12485,7 +12495,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const cooled = fresh ? usageLimitSwitchIn(payload) : null;
     const previousRunId = item.currentRunId;
     const carries = item.checkpoint?.restartFrom !== "main";
-    const sessionId = this.activitySession(item);
+    const sessionId = this.questionSession(item);
     const implementer = selection.profiles.implementer;
     const created = await this.store.transaction(function* (q) {
       if (cooled && previousRunId) yield* markRunSteps(q, previousRunId, "ended", now);
@@ -12501,7 +12511,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       yield* saveRunProfileSteps(q, run.id, snapshot, now);
       if (previousRunId && carries) yield* carryConnectionReadsSteps(q, previousRunId, run.id);
       yield* setCurrentRunSteps(q, item.id, run.id);
-      if (cooled) yield* usageLimitSwitchSteps(q, sessionId, run.id, cooled, implementer, now);
+      if (cooled)
+        yield* usageLimitSwitchSteps(q, item.id, sessionId, run.id, cooled, implementer, now);
       return run;
     });
     for (const line of refusals) journal(line);
@@ -13125,7 +13136,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   private replyHook(item: WorkItemRecord): ReplyHook {
     return {
       post: async (text, origin) => {
-        if (this.activitySession(item) === null)
+        if (this.questionSession(item) === null)
           return { posted: false, reason: "this item has no session" };
         const turn = origin ? `${origin.runId}:${origin.generation}` : (item.currentRunId ?? "");
         const sent = this.replies.get(item.id);
@@ -14333,7 +14344,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         recordReviewerFaultSteps(q, job, { ...failedReview, message: reviewerFault.message }),
       );
     }
-    const sessionId = this.activitySession(item);
+    const sessionId = this.questionSession(item);
     const moving =
       this.shuttingDown ||
       item.cancelRequested ||
@@ -17375,6 +17386,7 @@ const USAGE_LIMIT_SWITCH_MS = 60 * 60_000;
 
 function* usageLimitSwitchSteps(
   q: Q,
+  itemId: string,
   sessionId: string | null,
   key: string,
   cooled: { agent: string; until: number },
@@ -17390,6 +17402,7 @@ function* usageLimitSwitchSteps(
     idempotencyKey: `usage-limit-switch:${key}`,
     payload: {
       sessionId,
+      itemId,
       kind: "thought",
       body: `${usageLimitLine(cooled.agent, cooled.until)}; continuing with ${name}${next.model ? ` ${next.model}` : ""}.`,
     },

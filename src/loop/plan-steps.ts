@@ -13,7 +13,7 @@ import {
   type Steps,
   type WorkItemRecord,
 } from "../db";
-import { activitySession } from "./item-reads";
+import { questionSession } from "./item-reads";
 import { askSteps } from "./operations";
 import { parsePlanResult, planOptions, planProposalBody } from "./plan-proposal";
 import type { LinearSessionProgress } from "./session-progress";
@@ -33,7 +33,7 @@ export async function requestTaskClarification(
   runId: string,
   body: string,
 ): Promise<false> {
-  const sessionId = activitySession(item);
+  const sessionId = questionSession(item);
   if (!sessionId) throw new Error("Task clarification requires a session");
   const now = state.now;
   await state.store.transaction((q) =>
@@ -104,7 +104,7 @@ export async function proposePlan(
     }
     return;
   }
-  const sessionId = activitySession(item);
+  const sessionId = questionSession(item);
   if (!sessionId) throw new Error("A plan proposal requires a session");
   const parentIssueId = (await state.delegationIssueId(item)) ?? item.linearIssueId;
   const repository = await state.store.run((q) => getWorkItemRepositorySteps(q, item.id));

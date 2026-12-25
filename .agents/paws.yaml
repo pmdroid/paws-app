@@ -11,6 +11,7 @@ merge:
     - test/boundaries.test.ts
     - AGENTS.md
 vm:
+  resources: { cpus: 8, memory_gb: 16 }
   packages:
     - libnspr4
     - libnss3

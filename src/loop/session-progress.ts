@@ -8,6 +8,7 @@ import {
   getWorkItemSteps,
   listAgentCloseoutSteps,
   listOutboxSteps,
+  NO_LINEAR_SESSION,
   publishSessionMetadataSteps,
   sessionFenceGenerationSteps,
   sessionLinkQueuedSteps,
@@ -142,7 +143,9 @@ export function* linearSessionProgressSteps(
       (row) =>
         (row.payload as SessionUpdate).plan !== undefined &&
         row.generation === generation &&
-        (row.status !== "dropped" || row.error?.startsWith("Sending with outbox")) &&
+        (row.status !== "dropped" ||
+          row.error === NO_LINEAR_SESSION ||
+          row.error?.startsWith("Sending with outbox")) &&
         (row.payload as { identifier?: string }).identifier === identifier &&
         ((row.payload as { mode?: TaskMode }).mode ?? "code") === mode,
     );
