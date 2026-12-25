@@ -44,6 +44,7 @@ import {
   setIssueVmStateSteps,
 } from "./records";
 
+import { WakeCheckError } from "./wake-error";
 import { DEFAULT_ISSUE_VM, IssueVmTooLargeError } from "./resources";
 
 export const ISSUE_VM_DEADLINE_MS: Record<IssueVmOperation, number> = {
@@ -432,7 +433,7 @@ export function createIssueVmLifecycle(
         return;
       }
       const set: IssueVmMove =
-        op === "create"
+        op === "create" || (op === "wake" && error instanceof WakeCheckError)
           ? { state: "failed", operation: null, deadlineAt: null }
           : { state: "unknown" };
       const hold = op === "create" ? createHold(error) : undefined;

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { journal } from "../journal";
 import {
+  ACCOUNT_HOMES_TMPFS_COMMAND,
   hasBoatCode,
   isBootstrapError,
   isProvisioningError,
@@ -23,16 +24,7 @@ import {
 import { issueVmAptCommand } from "./resources";
 import type { StartQueue } from "./start-queue";
 
-export class BoatIssueVmError extends Error {
-  readonly code: "retention" | "lost" | "timeout" | "failed";
-
-  constructor(code: BoatIssueVmError["code"], message: string) {
-    super(message);
-    this.name = "BoatIssueVmError";
-    this.code = code;
-  }
-}
-
+import { BoatIssueVmError, WakeCheckError } from "./wake-error";
 export type IssueBoatVmAdapter = ReturnType<typeof createBoatVmPlugin>["adapter"];
 
 export type PreparedBoatSnapshots = {
@@ -355,7 +347,16 @@ export function createBoatIssueVms(options: BoatIssueVmOptions): BoatIssueVms {
       await resume(name, options.wakeMs ?? 120_000);
       // Invariant: A retry can find the VM already running after a failed readback.
       await reporter?.report({ stage: "securing_network" });
-      await adapter.verifyInbound(name);
+      let check = "failed its network check";
+      try {
+        await adapter.verifyInbound(name);
+        check = "woke without its account homes on a tmpfs";
+        const result = await adapter.exec(name, ACCOUNT_HOMES_TMPFS_COMMAND, { timeoutMs: 60_000 });
+        if (result.exitCode !== 0) throw new Error(result.stderr || "mount failed");
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error);
+        throw new WakeCheckError(`${name} ${check}: ${reason.slice(0, 300)}`);
+      }
     },
 
     async remove(name, reporter) {
