@@ -258,6 +258,39 @@ test.each(["member", "payer", "provider", "packages", "size", "queued", "running
   },
 );
 
+test("an ended item's sleeping VM leaves its owner's slot to work it can't serve", async () => {
+  const w = await world();
+  await seedSettings(w.db, "[issue_vm]\nper_member = 1\nworkspace_max = 1\n");
+  const vm = await awakeVm(w);
+  await seed(
+    w.db,
+    runner("vm-runner", () => w.clock.t),
+  );
+  await setState(w.db, "failed");
+  w.clock.t += 1;
+  await w.sweep();
+  expect(await vms(w.db)).toMatchObject([{ id: vm.id, state: "asleep" }]);
+  await insertWorkItem(w.db, "PAS-2");
+  w.clock.t += 1;
+
+  expect(await place(w, "PAS-2", "owner", "host", ["jq"], false)).toEqual({ prepare: true });
+});
+
+test("a sleeping VM of an item still waiting keeps its owner's slot", async () => {
+  const w = await world();
+  await seedSettings(w.db, "[issue_vm]\nper_member = 1\nworkspace_max = 1\n");
+  await awakeVm(w);
+  await setState(w.db, "awaiting_input");
+  w.clock.t += 1;
+  await w.sweep();
+  await insertWorkItem(w.db, "PAS-2");
+  w.clock.t += 1;
+
+  expect(await place(w, "PAS-2", "owner", "host", ["jq"], false)).toEqual({
+    wait: "Waiting for an issue VM: its owner already has 1 of 1",
+  });
+});
+
 test("two simultaneous placements move the sleeping VM once and create one more", async () => {
   const w = await world();
   const vm = await awakeVm(w);

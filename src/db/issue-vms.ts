@@ -643,15 +643,21 @@ export function* hostIssueVmUnitSteps(q: Q, id: string) {
 }
 
 export function* issueVmsInUseSteps(q: Q, input: { workspaceId: string; memberUserId?: string }) {
-  const { issueVm: v } = q.t;
+  const { issueVm: v, workItem: i } = q.t;
   const row = yield* q.one(
     q.orm
       .select({ inUse: count() })
       .from(v)
+      .leftJoin(i, eq(i.id, v.itemId))
       .where(
         and(
           eq(v.workspaceId, input.workspaceId),
           notInArray(v.state, ENDED_STATES),
+          or(
+            ne(v.state, "asleep"),
+            isNull(i.state),
+            notInArray(i.state, CREATE_UNNEEDED_ITEM_STATES),
+          ),
           input.memberUserId === undefined ? undefined : eq(v.memberUserId, input.memberUserId),
         ),
       ),
