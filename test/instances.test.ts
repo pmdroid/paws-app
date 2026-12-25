@@ -1,3 +1,4 @@
+import { waitFor } from "./wait-for";
 import { describe, expect, test } from "bun:test";
 import { OUTBOX_ACTIVITY } from "../src/core";
 import {
@@ -170,11 +171,13 @@ describe("instances", () => {
         });
       },
     });
-    for (let attempt = 0; attempt < 400 && (!claims.job || !claims.outbox); attempt++)
-      await Bun.sleep(5);
-    controller.abort();
-    await loops.stop();
-    await close();
+    try {
+      await waitFor(() => claims.job && claims.outbox, { observe: () => claims });
+    } finally {
+      controller.abort();
+      await loops.stop();
+      await close();
+    }
     expect(claims.job?.startsWith(`${instance.id}:`)).toBe(true);
     expect(claims.outbox).toBe(`outbox:${instance.id}`);
   });

@@ -280,9 +280,12 @@ test("invalidating the remote policy fetches it again, also when a fetch was alr
   expect(await load()).toEqual(loaded);
   load.invalidate();
   const pending = load();
-  await Bun.sleep(1);
-  load.invalidate();
-  release!();
+  try {
+    await waitFor(() => release);
+    load.invalidate();
+  } finally {
+    release?.();
+  }
   expect(await pending).toEqual(loaded);
   expect(await load()).toEqual(loaded);
   expect(transfers).toBe(3);

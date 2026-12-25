@@ -1,3 +1,4 @@
+import { waitFor } from "./wait-for";
 import { and, eq, gt } from "drizzle-orm";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -174,7 +175,7 @@ describe("shutdown", () => {
             ),
           )
         ).length > 0;
-      for (let i = 0; i < 2_000 && !(await ticked()); i += 5) await Bun.sleep(5);
+      await waitFor(ticked, { timeoutMs: 2_000 });
       expect(await ticked()).toBe(true);
       expect((await getWorkItem(paws.store, answer.id))?.state).toBe("queued");
       expect(existsSync(evidence)).toBe(false);

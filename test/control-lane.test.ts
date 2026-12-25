@@ -1,3 +1,4 @@
+import { waitFor } from "./wait-for";
 import { workspaceDispatchPg } from "./fake-workspace";
 import { expect, test } from "bun:test";
 import {
@@ -34,29 +35,33 @@ test("reconciliation runs while every execution worker holds a handler open", as
     held.push(String((job.payload as { itemId: string }).itemId));
     await released;
   });
-  let reconciled!: () => void;
-  const reconciliation = new Promise<boolean>((resolve) => (reconciled = () => resolve(true)));
-  loop.register("execution.reconcile", () => reconciled());
+  let reconciled = false;
+  loop.register("execution.reconcile", () => {
+    reconciled = true;
+  });
   const controller = new AbortController();
   const running = loop.run(controller.signal, (ms) => Bun.sleep(ms));
-  for (let attempt = 0; attempt < 200 && held.length < 4; attempt++) await Bun.sleep(5);
-  await Bun.sleep(20);
-  expect(held.sort()).toEqual(ids.slice(0, 4));
-  const id = await enqueueJob(db, {
-    queue: "execution.reconcile",
-    priority: 0,
-    now: clock.now(),
-  });
-  expect(await Promise.race([reconciliation, Bun.sleep(1000).then(() => false)])).toBe(true);
-  for (let attempt = 0; attempt < 50 && (await getJob(db, id))?.status !== "done"; attempt++)
-    await Bun.sleep(1);
-  expect((await getJob(db, id))?.status).toBe("done");
-  expect(held.length).toBe(4);
-  expect(
-    (await listJobs(db)).filter((job) => job.queue === JOB_KIND.start && job.status === "running"),
-  ).toHaveLength(4);
-  release();
-  controller.abort();
-  await running;
-  await close();
+  try {
+    await waitFor(() => held.length >= 4);
+    expect(held.sort()).toEqual(ids.slice(0, 4));
+    const id = await enqueueJob(db, {
+      queue: "execution.reconcile",
+      priority: 0,
+      now: clock.now(),
+    });
+    await waitFor(() => reconciled, { timeoutMs: 1_000 });
+    await waitFor(async () => (await getJob(db, id))?.status === "done");
+    expect((await getJob(db, id))?.status).toBe("done");
+    expect(held.length).toBe(4);
+    expect(
+      (await listJobs(db)).filter(
+        (job) => job.queue === JOB_KIND.start && job.status === "running",
+      ),
+    ).toHaveLength(4);
+  } finally {
+    release();
+    controller.abort();
+    await running;
+    await close();
+  }
 });

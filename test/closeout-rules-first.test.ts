@@ -1,3 +1,4 @@
+import { waitFor } from "./wait-for";
 import { execFile } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -688,59 +689,58 @@ async function originWithPolicy(root: string, checkMark: string): Promise<string
 }
 
 async function attachRunnerLease(db: Db): Promise<void> {
-  for (let attempt = 0; attempt < 2000; attempt += 1) {
-    const item = (await listWorkItems(db))[0];
-    const run = item?.currentRunId ? await getRun(db, item.currentRunId) : null;
-    if (run?.status === "active") {
-      const now = Date.now();
-      const userId = await putWorkspaceUser(db, {
-        id: "user-1",
-        linearUserId: "user-linear",
-        name: "Owner",
-        email: "owner@example.invalid",
-      });
-      await seedRows(db, (q) =>
-        q.orm
-          .insert(q.t.workspace)
-          .values({ id: "ws-1", linearOrganizationId: "org-1", name: "Workspace", createdAt: now }),
-      );
-      await syncWorkspaceMember(db, {
+  const run = (await waitFor(
+    async () => {
+      const item = (await listWorkItems(db))[0];
+      const current = item?.currentRunId ? await getRun(db, item.currentRunId) : null;
+      return current?.status === "active" ? current : undefined;
+    },
+    { timeoutMs: 20_000, what: "active implement run" },
+  ))!;
+  const now = Date.now();
+  const userId = await putWorkspaceUser(db, {
+    id: "user-1",
+    linearUserId: "user-linear",
+    name: "Owner",
+    email: "owner@example.invalid",
+  });
+  await seedRows(db, (q) =>
+    q.orm
+      .insert(q.t.workspace)
+      .values({ id: "ws-1", linearOrganizationId: "org-1", name: "Workspace", createdAt: now }),
+  );
+  await syncWorkspaceMember(db, {
+    workspaceId: "ws-1",
+    userId,
+    role: "admin",
+    active: true,
+    teamIds: [],
+    now,
+  });
+  await seedRows(
+    db,
+    (q) =>
+      q.orm.insert(q.t.runner).values({
+        id: "runner-1",
         workspaceId: "ws-1",
-        userId,
-        role: "admin",
-        active: true,
-        teamIds: [],
-        now,
-      });
-      await seedRows(
-        db,
-        (q) =>
-          q.orm.insert(q.t.runner).values({
-            id: "runner-1",
-            workspaceId: "ws-1",
-            ownerUserId: userId,
-            name: "Runner",
-            status: "active",
-            createdAt: now,
-            lastSeenAt: now,
-          }),
-        (q) => q.orm.insert(q.t.runnerCapacity).values({ runnerId: "runner-1", capacity: 1 }),
-        (q) =>
-          q.orm.insert(q.t.runnerWork).values({
-            runId: run.id,
-            runnerId: "runner-1",
-            workspaceId: "ws-1",
-            generation: 1,
-            runnerFence: 0,
-            commandId: `cmd-${run.id}`,
-            leaseUntil: now + 60_000,
-          }),
-      );
-      return;
-    }
-    await Bun.sleep(10);
-  }
-  throw new Error("implement run did not become active");
+        ownerUserId: userId,
+        name: "Runner",
+        status: "active",
+        createdAt: now,
+        lastSeenAt: now,
+      }),
+    (q) => q.orm.insert(q.t.runnerCapacity).values({ runnerId: "runner-1", capacity: 1 }),
+    (q) =>
+      q.orm.insert(q.t.runnerWork).values({
+        runId: run.id,
+        runnerId: "runner-1",
+        workspaceId: "ws-1",
+        generation: 1,
+        runnerFence: 0,
+        commandId: `cmd-${run.id}`,
+        leaseUntil: now + 60_000,
+      }),
+  );
 }
 
 function created(): AcceptedLinearEvent {
