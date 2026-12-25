@@ -3149,6 +3149,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                 const vmFile = ({ owner, repo }: { owner: string; repo: string }) => ({
                   name: `${owner}/${repo}`,
                   read: () => issueVmRepositoryFile(mirrorPath(paths.home, owner, repo)),
+                  testNeed: () =>
+                    issueVmRepositoryFile.testNeed(mirrorPath(paths.home, owner, repo)),
                 });
                 const unknown = !binding && opts?.repository === null;
                 const candidates = unknown

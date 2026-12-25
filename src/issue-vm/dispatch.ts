@@ -41,6 +41,7 @@ import {
   largestIssueVmSize,
   smallestIssueVmSize,
   resolveIssueVm,
+  limitTestGrowth,
 } from "./resources";
 import {
   heldIssueVmProvidersSteps,
@@ -70,7 +71,11 @@ const MAX_SIZED_CANDIDATES = 8;
 
 type IssueVmPlacement = { runnerId: string } | { wait: string } | { prepare: true };
 
-type RepositoryVmSource = { name: string; read: () => RepositoryVm | undefined };
+type RepositoryVmSource = {
+  name: string;
+  read: () => RepositoryVm | undefined;
+  testNeed?: () => { cpus: number; memoryGb: number } | undefined;
+};
 
 function largestSpec(specs: IssueVmSpec[]): IssueVmSpec {
   const disks = specs.flatMap((spec) => (spec.diskGb === null ? [] : [spec.diskGb]));
@@ -262,6 +267,39 @@ function* chosenProviderSteps(
     : { wait: hostWait, ...(fittingHosts.length > 0 ? { provider: "host" as const } : {}) };
 }
 
+function* testSizedSteps(
+  q: Q,
+  input: IssueVmDispatchInput,
+  sources: readonly RepositoryVmSource[],
+  files: RepositoryVm[],
+) {
+  const base = largestSpec(files.map((file) => resolveIssueVm(file)));
+  const desired = largestSpec(
+    files.map((file, i) => resolveIssueVm(file, sources[i]?.testNeed?.())),
+  );
+  if (base.vcpus === desired.vcpus && base.memoryGb === desired.memoryGb) return base;
+  const { configuredHosts, cloudProviders } = yield* configuredProvidersSteps(q, input);
+  const sizes = configuredHosts.flatMap(({ cpuCount, memoryTotalBytes, host }) =>
+    cpuCount === null || memoryTotalBytes === null
+      ? []
+      : [
+          {
+            vcpus: Math.min(32, cpuCount - host.reserveVcpus),
+            memoryGb: Math.min(
+              128,
+              Math.floor(memoryTotalBytes / 1024 ** 3 - host.reserveMemoryGb),
+            ),
+            diskGb: 500,
+          },
+        ],
+  );
+  if (cloudProviders.includes("boat")) sizes.push(...ISSUE_VM_CATALOG.sizes.boat);
+  if (cloudProviders.includes("exe-dev")) sizes.push(...EXE_DEV_ISSUE_VM_LIMITS);
+  if (cloudProviders.includes("hetzner") && input.hetznerSize && !base.packages.length)
+    sizes.push(input.hetznerSize);
+  return limitTestGrowth(base, desired, sizes);
+}
+
 export function* issueVmPlacementSteps(q: Q, given: IssueVmDispatchInput): Steps<IssueVmPlacement> {
   let latest = yield* latestItemIssueVmSteps(q, given.itemId);
   if (
@@ -293,12 +331,12 @@ export function* issueVmPlacementSteps(q: Q, given: IssueVmDispatchInput): Steps
       const { name, read } = input.repository;
       const file = read();
       if (!file) return { wait: "Reading the repository VM requirements" };
-      spec = resolveIssueVm(file);
+      spec = yield* testSizedSteps(q, input, [input.repository], [file]);
       chosen = yield* chosenProviderSteps(q, input, spec, latest, name);
     } else if (input.candidates?.length && input.candidates.length <= MAX_SIZED_CANDIDATES) {
       const files = input.candidates.map((candidate) => candidate.read());
       if (files.includes(undefined)) return { wait: "Reading the repository VM requirements" };
-      const merged = largestSpec(files.map((file) => resolveIssueVm(file!)));
+      const merged = yield* testSizedSteps(q, input, input.candidates, files as RepositoryVm[]);
       const sized = yield* chosenProviderSteps(q, input, merged, latest, null);
       if (sized?.provider !== undefined) {
         spec = merged;

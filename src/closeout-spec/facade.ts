@@ -755,8 +755,9 @@ export async function mainTestChecks(
   repo: string,
   changed?: readonly string[],
   at?: string,
+  remote?: GitReader,
 ): Promise<{ id: string; resources: TestResources }[] | null> {
-  const policy = at ? await commitPolicy(repo, at) : await mainPolicy(repo);
+  const policy = at ? await commitPolicy(repo, at, remote) : await mainPolicy(repo);
   if (policy === null) return null;
   return (policy?.items ?? []).flatMap((item) =>
     item.kind === "command" &&
@@ -783,13 +784,11 @@ async function mainPolicy(
   return commitPolicy(repo, main.commit);
 }
 
-async function commitPolicy(repo: string, commit: string) {
-  const loaded = await loadCommitPolicy({ repo, git: gitReader }, commit).catch(
-    (error: unknown) => {
-      journalCaught(error, "facade.commitPolicy.load", null);
-      return null;
-    },
-  );
+async function commitPolicy(repo: string, commit: string, git = gitReader) {
+  const loaded = await loadCommitPolicy({ repo, git }, commit).catch((error: unknown) => {
+    journalCaught(error, "facade.commitPolicy.load", null);
+    return null;
+  });
   if (!loaded?.ok) return null;
   return loaded.policy ?? undefined;
 }
