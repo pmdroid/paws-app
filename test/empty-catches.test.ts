@@ -76,7 +76,6 @@ const SLEEPING_TESTS = new Set([
   "closeout-evidence-objects.test.ts",
   "closeout-session.test.ts",
   "closeout-timeout-policy.test.ts",
-  "control-lane.test.ts",
   "credential-refresh.test.ts",
   "evidence-resources.test.ts",
   "first-delegation-budget.test.ts",

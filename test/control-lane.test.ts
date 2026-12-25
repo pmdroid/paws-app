@@ -40,7 +40,7 @@ test("reconciliation runs while every execution worker holds a handler open", as
     reconciled = true;
   });
   const controller = new AbortController();
-  const running = loop.run(controller.signal, (ms) => Bun.sleep(ms));
+  const running = loop.run(controller.signal);
   try {
     await waitFor(() => held.length >= 4);
     expect(held.sort()).toEqual(ids.slice(0, 4));
