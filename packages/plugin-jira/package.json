@@ -1,0 +1,11 @@
+{
+  "name": "@pmdroid/paws-plugin-jira",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Jira Cloud issues for Paws",
+  "type": "module",
+  "paws": {
+    "label": "Jira",
+    "entry": "src/index.ts"
+  }
+}

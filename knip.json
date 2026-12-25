@@ -6,6 +6,7 @@
     "src/dashboard/src/client/main.ts!",
     "src/dashboard/src/client/transcript.tsx!",
     "src/plugins/sdk.ts",
+    "packages/*/src/index.ts",
     "scripts/*.ts",
     "test/**/*.test.ts",
     "test/boundaries/*.ts",

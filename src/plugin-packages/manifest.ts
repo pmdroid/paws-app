@@ -6,6 +6,7 @@ import { z } from "zod";
 import {
   PLUGIN_API_VERSION,
   PLUGIN_KINDS,
+  MOVED_PLUGINS,
   SHIPPED_PLUGIN_IDS,
   type PluginDefinition,
 } from "../plugins";
@@ -53,7 +54,13 @@ export function sha256(bytes: Uint8Array): string {
   return createHash("sha256").update(bytes).digest("hex");
 }
 
-export function refuseReserved(kind: PluginDefinition["kind"], id: string) {
+export function replacesBundled(kind: PluginDefinition["kind"], id: string, name: string) {
+  const moved = MOVED_PLUGINS[kind];
+  return moved !== undefined && Object.hasOwn(moved, id) && moved[id] === name;
+}
+
+export function refuseReserved(kind: PluginDefinition["kind"], id: string, name: string) {
+  if (replacesBundled(kind, id, name)) return;
   if (SHIPPED_PLUGIN_IDS[kind].includes(id))
     throw new PluginPackageError(`The ID "${id}" belongs to a plugin that ships with Paws.`);
 }
@@ -79,7 +86,7 @@ export function parsePluginManifest(bytes: Uint8Array): PluginManifest {
   const parsed = Manifest.safeParse(raw);
   if (!parsed.success)
     throw new PluginPackageError(`${PLUGIN_MANIFEST} is invalid: ${problems(parsed.error)}.`);
-  refuseReserved(parsed.data.kind, parsed.data.id);
+  refuseReserved(parsed.data.kind, parsed.data.id, parsed.data.package);
   return parsed.data;
 }
 

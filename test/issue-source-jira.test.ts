@@ -1,21 +1,26 @@
 import { createHmac } from "node:crypto";
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { copyFileSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { pathToFileURL } from "node:url";
+import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { startWorkFromIssue } from "../src/work-start";
 import { listItemBlockerNodesSteps } from "../src/db";
 import type { Db, IssueSourceUpdate, OutboxDeliveryContext, OutboxRow, Q } from "../src/db";
 import { type IssueIntake, type IssueStartRequest } from "../src/issue-intake";
 import type { IssueSources } from "../src/issue-sources";
+import { runPluginCli } from "../src/plugin-packages";
 import {
   builtinIssueSources,
   createJiraIssueSource,
   createPluginRegistry,
   jiraIssueSourceDefinition,
+  type JiraIssueSourceOptions,
   JIRA_DELIVERY_HEADER,
   JIRA_SIGNATURE_HEADER,
   runIssueProviderContract,
   type IssueProviderContractCheck,
+  type IssueSource,
   type IssueWebhookRequest,
 } from "../src/plugins";
 import { tempStore } from "./pglite";
@@ -315,6 +320,7 @@ const secrets = {
 
 let store: { db: Db; close(): Promise<void> };
 let intakes: IssueIntake[];
+let createSource: (options: JiraIssueSourceOptions) => IssueSource = createJiraIssueSource;
 
 beforeEach(async () => {
   store = await tempStore();
@@ -357,7 +363,7 @@ function member(userId: string, email: string) {
 async function boot(jira: FakeJira, publicUrl: string | null = "https://paws.example.test") {
   const starts: IssueStartRequest[] = [];
   const { intake, host, deliverIssueUpdate } = await wireSourceHost(store.db, {
-    issueSources: [createJiraIssueSource({ fetch: (url, init) => jira.fetch(url, init) })],
+    issueSources: [createSource({ fetch: (url, init) => jira.fetch(url, init) })],
     handlers: {
       async start(request) {
         starts.push(request);
@@ -427,7 +433,67 @@ function expectAllOk(checks: readonly IssueProviderContractCheck[]) {
   expect(checks.length).toBeGreaterThan(0);
 }
 
-describe("the Jira source plugin", () => {
+/* Why: The package's build, checked and started the way Paws does it. */
+async function packagedSource(folder: string) {
+  const output: string[] = [];
+  const source = join(import.meta.dir, "../packages/plugin-jira");
+  expect(await runPluginCli(["build", source], (text) => void output.push(text))).toBe(0);
+  expect(await runPluginCli(["check", source], (text) => void output.push(text))).toBe(0);
+  const copy = join(folder, "plugin.js");
+  copyFileSync(join(source, "dist/plugin.js"), copy);
+  const module: { default: (host: object, options: JiraIssueSourceOptions) => IssueSource } =
+    await import(pathToFileURL(copy).href);
+  return (options: JiraIssueSourceOptions) => module.default({ apiVersion: 1 }, options);
+}
+
+const folder = mkdtempSync(join(tmpdir(), "paws-plugin-jira-"));
+const packaged = await packagedSource(folder);
+afterAll(() => rmSync(folder, { recursive: true, force: true }));
+
+test("a connection made by the bundled copy continues with the installed package", async () => {
+  const jira = fakeJira();
+  seedIssues(jira);
+  createSource = createJiraIssueSource;
+  const before = await boot(jira);
+  await connect(before.host);
+  await before.intake.stop();
+  const calls = jira.webhooks.size;
+
+  const installed = packaged({ fetch: (url, init) => jira.fetch(url, init) });
+  const starts: IssueStartRequest[] = [];
+  const { intake, host } = await wireSourceHost(store.db, {
+    issueSources: [createJiraIssueSource({ fetch: () => Promise.reject(new Error("bundled")) })],
+    installedIssueSources: [installed],
+    handlers: {
+      async start(request) {
+        starts.push(request);
+        return { kind: "started" };
+      },
+    },
+    secrets,
+    publicUrl: "https://paws.example.test",
+    now: () => NOW,
+  });
+  intakes.push(intake);
+  await host.start();
+  expect(await host.list("workspace")).toEqual([
+    expect.objectContaining({ state: "connected", account: { id: HOST, name: "Acme Jira" } }),
+  ]);
+  const { request } = delivery(jira.secret(), labelAdded({ id: "10001", key: "PAS-7" }));
+  expect((await intake.handleWebhook(INSTANCE, request)).status).toBe(200);
+  await intake.drain();
+  expect(starts).toHaveLength(1);
+  expect(jira.webhooks.size).toBe(calls);
+});
+
+describe.each([
+  ["the bundled Jira source", createJiraIssueSource],
+  ["the Jira package", packaged],
+] as const)("%s", (_name, create) => {
+  beforeEach(() => {
+    createSource = create;
+  });
+
   test("its definition registers and its settings schema compiles", () => {
     const registry = createPluginRegistry([
       { definition: jiraIssueSourceDefinition, config: SETTINGS },
@@ -898,7 +964,7 @@ describe("the Jira source plugin", () => {
     jira.addIssue({ id: "10004", key: "PAS-10", summary: "Fill the shelf" });
     Object.assign(jira.issues.get("10001")!, { blockedBy: ["10002", "10003"], blocks: ["10004"] });
     const { intake, host, blockerHolds } = await wireSourceHost(store.db, {
-      issueSources: [createJiraIssueSource({ fetch: (url, init) => jira.fetch(url, init) })],
+      issueSources: [createSource({ fetch: (url, init) => jira.fetch(url, init) })],
       secrets,
       publicUrl: "https://paws.example.test",
       now: () => NOW,
