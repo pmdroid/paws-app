@@ -372,6 +372,7 @@ type ItemDetail = IssueScope &
     | "timeCost"
     | "split"
     | "splitParent"
+    | "request"
   > & {
     id: string;
     issue: StatusItem;
@@ -627,7 +628,15 @@ function toIssueDetail(detail: ItemDetail): IssueDetailResponse {
     ...(detail.timeCost === undefined ? {} : { timeCost: detail.timeCost }),
     ...(detail.split === undefined ? {} : { split: detail.split }),
     ...(detail.splitParent === undefined ? {} : { splitParent: detail.splitParent }),
+    ...(detail.request === undefined ? {} : { request: detail.request }),
   };
+}
+
+function requestOf(record: WorkItemRecord): Pick<ItemDetail, "request"> {
+  const issue = record.brief?.issue;
+  const description = issue?.description?.trim() || null;
+  const acceptanceCriteria = issue?.acceptanceCriteria?.trim() || null;
+  return description || acceptanceCriteria ? { request: { description, acceptanceCriteria } } : {};
 }
 
 export type ListedRecordsOptions = {
@@ -757,6 +766,7 @@ async function readItemDetail(
       failedJobs: failedJobs?.map(({ name, tests }) => ({ name, tests: tests ?? [] })) ?? [],
     })),
     session: await store.run((q) => sessionTimelineSteps(q, current.record)),
+    ...requestOf(current.record),
     untrustedFeedback: (
       await store.run((q) =>
         listUntrustedFeedbackSteps(

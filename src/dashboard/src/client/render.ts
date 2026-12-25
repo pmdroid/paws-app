@@ -118,7 +118,13 @@ import { issueLimits, issueQuestions, uniqueQuestions } from "./issue-questions"
 import { renderIssueRelations } from "./issue-relations";
 import { rememberQuestionTarget } from "./question-answer";
 import { rememberSessionMessageTarget } from "./session-message";
-import { detailLine, detailGlyph, timeInState, untrustedFeedbackSection } from "./issue-detail";
+import {
+  detailLine,
+  detailGlyph,
+  requestSection,
+  timeInState,
+  untrustedFeedbackSection,
+} from "./issue-detail";
 import { riskCard } from "./risk";
 import { runRouteValue } from "./run-route";
 import { renderQuestions } from "./questions";
@@ -828,7 +834,7 @@ function issuePage(
       main: splitParked
         ? asks
         : `${asks}${subIssueSections(snapshot)}${mcpStartRequestSlot(item)}${outcomeSection(outcome)}${hostDiskFullNotice(item)}${usageWaitLine(item)}${queueNotice(item, snapshot.generatedAt)}${issueVmSetupSection(vmSetup, detailed)}
-        ${deadDeliveriesSection(snapshot, item.id)}${untrustedFeedbackSection(snapshot.untrustedFeedback, snapshot.generatedAt)}
+        ${requestSection(snapshot.request)}${deadDeliveriesSection(snapshot, item.id)}${untrustedFeedbackSection(snapshot.untrustedFeedback, snapshot.generatedAt)}
         <div id="issue-visual-review">${visualReviewSection(snapshot, item, engineUrl, run?.itemId)}</div>
         ${!titleLink || item.state === "merged" || item.state === "completed" || (snapshot.followUps?.length ?? 0) ? resultsSection(snapshot, item, { pull: !outcome }) : ""}
         ${detailed ? riskCard(snapshot.risk) : ""}${detailed && verdict ? reviewFindingsSection(verdict, closeout) : ""}
@@ -881,7 +887,7 @@ function issuePage(
     ${usageWaitLine(item)}
     ${queueNotice(item, snapshot.generatedAt)}
     ${issueVmSetupSection(vmSetup, false)}
-    ${deadDeliveriesSection(snapshot, item.id)}
+    ${requestSection(snapshot.request)}${deadDeliveriesSection(snapshot, item.id)}
     ${untrustedFeedbackSection(snapshot.untrustedFeedback, snapshot.generatedAt)}
     ${issueQuestions(
       item.id,
@@ -1020,7 +1026,7 @@ function issueVmLayout(
   return {
     ...slots,
     main: `${asks}${mcpStartRequestSlot(item)}${hostDiskFullNotice(item)}${usageWaitLine(item)}${queueNotice(item, snapshot.generatedAt)}${slots.main}
-        ${deadDeliveriesSection(snapshot, item.id)}${untrustedFeedbackSection(snapshot.untrustedFeedback, snapshot.generatedAt)}${sessionSection(snapshot.session)}${workFilesSlot(snapshot)}`,
+        ${requestSection(snapshot.request)}${deadDeliveriesSection(snapshot, item.id)}${untrustedFeedbackSection(snapshot.untrustedFeedback, snapshot.generatedAt)}${sessionSection(snapshot.session)}${workFilesSlot(snapshot)}`,
   };
 }
 
