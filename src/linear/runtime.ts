@@ -96,6 +96,8 @@ export async function openLinear(options: {
   budget?: LinearSharedBudget;
   fetch?: FetchLike;
   client?: LinearClientRead;
+  /* Security: Swaps in the Linear install's token once the old credential moved there. */
+  wrapAuth?: (auth: LinearAuth) => LinearAuth;
 }): Promise<OpenLinear> {
   const stopping = new AbortController();
   const signal = options.signal
@@ -104,7 +106,7 @@ export async function openLinear(options: {
   const settings = readLinearEnv(options.env);
   const store = createInboxStore(options.store);
   const accessAllowed = options.isAuthorized ?? (async () => true);
-  const auth = await createLinearAuth({
+  const created = await createLinearAuth({
     db: options.db,
     secretsDir: options.secretsDir,
     clientId: settings.clientId,
@@ -116,6 +118,7 @@ export async function openLinear(options: {
     onReconnect: options.onReconnect,
     fetch: options.fetch,
   });
+  const auth = options.wrapAuth?.(created) ?? created;
   const ledger = createLinearLedger({
     countItem: options.countItemRequest,
     shared: options.budget,

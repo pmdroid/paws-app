@@ -51,6 +51,7 @@ import { dashboardUrl } from "../dashboard-links";
 import type { IssueProviderInstance, IssueSource } from "../plugins";
 import { createSessionMirror, type SessionMirrorActs } from "../session-mirror";
 import { linearWebhookSecret } from "../settings";
+import { adoptLinearCredential, type LinearAdoption } from "./adopt-linear";
 import { createBlockerHolds } from "./blocker-holds";
 import { issueUpdateDeliverer } from "./issue-updates";
 import { projectOverviewReader } from "./project-overview";
@@ -105,6 +106,10 @@ export async function createSourceWiring(options: SourceWiringOptions) {
   });
   const onLinearPluginPath = async (workspaceId: string) =>
     (await store.run((q) => effectiveLinearPluginPathSteps(q, workspaceId))).mode === "plugin";
+  const installSecrets: IssueSourceSecrets = options.secrets ?? {
+    seal: (name, value) => sealSecret(paths.secretsDir, name, value),
+    open: (name, text) => openSecret(paths.secretsDir, name, text),
+  };
   let sharedLinearAuth: Promise<LinearAuth> | null = null;
   const oldLinearAuth = () =>
     (sharedLinearAuth ??= createLinearAuth({
@@ -166,8 +171,20 @@ export async function createSourceWiring(options: SourceWiringOptions) {
           },
         })
       : null;
-  if (!options.githubSignIn && linearSource && (await linearAuthFacade.hasToken()))
+  let linearAdoption: LinearAdoption | null = null;
+  if (!options.githubSignIn && linearSource && (await linearAuthFacade.hasToken())) {
     await adoptNewLinearWorkspaces();
+    linearAdoption = await adoptLinearCredential({
+      db: store,
+      secretsDir: paths.secretsDir,
+      secrets: installSecrets,
+      env,
+      client: options.linearClient,
+      fetch: options.linearFetch,
+      now: now ?? Date.now,
+      old: await oldLinearAuth(),
+    });
+  }
 
   async function adoptNewLinearWorkspaces() {
     await store.transaction(function* (q) {
@@ -269,10 +286,7 @@ export async function createSourceWiring(options: SourceWiringOptions) {
           sources: allIssueSources,
           intake: issueIntake,
           mirror: sessionMirror,
-          secrets: options.secrets ?? {
-            seal: (name, value) => sealSecret(paths.secretsDir, name, value),
-            open: (name, text) => openSecret(paths.secretsDir, name, text),
-          },
+          secrets: installSecrets,
           publicUrl: options.publicUrl,
           now,
         })
@@ -425,5 +439,6 @@ export async function createSourceWiring(options: SourceWiringOptions) {
       issueIntake?.provider(instance),
     ),
     linearSource: allIssueSources.find(isLinearSource) ?? null,
+    linearAdoption,
   };
 }

@@ -270,8 +270,12 @@ export {
 } from "./hoot-issues";
 export type HootIssueTracker = ReturnType<typeof import("./hoot-issues").createHootIssueTracker>;
 export {
+  createLinearInstallAuth,
   createLinearSource,
   isLinearSource,
+  LINEAR_INSTALL_STATE,
+  linearClientSettings,
+  readLinearInstallation,
   LINEAR_SOURCE_ENV,
   linearSourceDefinition,
   linearSourceSettings,

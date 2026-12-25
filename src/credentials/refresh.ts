@@ -4,6 +4,7 @@ import {
   completeJobSteps,
   deleteIdleQueueJobsSteps,
   enqueueJobOnce,
+  enqueueJobOnceSteps,
   failJobSteps,
   getJobSteps,
   rearmDeadJobSteps,
@@ -87,6 +88,27 @@ export async function refreshCredential<T extends RotatingCredential>(input: {
       });
     }
   }
+}
+
+/* Invariant: Ends the refresh slot for this refresh token in the caller's transaction, so a refresh that starts later finds it done and spends nothing. False while another process holds the slot. */
+export function* closeCredentialRefreshSteps(
+  q: Q,
+  identity: string,
+  refreshToken: string,
+): Steps<boolean> {
+  const queue = `oauth.refresh.${digest(identity)}.${digest(refreshToken)}`;
+  const { id } = yield* enqueueJobOnceSteps(q, { queue, jobKey: queue, maxAttempts: 10 });
+  const state = yield* getJobSteps(q, id);
+  if (state?.status === "done" || state?.status === "cancelled" || state?.status === "dead")
+    return true;
+  const job = yield* claimNextJobSteps(q, {
+    workerId: "oauth:adopt",
+    leaseMs: 30_000,
+    queues: [queue],
+  });
+  if (job === null) return false;
+  yield* completeJobSteps(q, job);
+  return true;
 }
 
 export function* clearCredentialRefreshSteps(q: Q, identity: string): Steps<void> {

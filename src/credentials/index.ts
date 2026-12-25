@@ -20,7 +20,12 @@ export {
   useDatabaseSecrets,
 } from "./secret-table";
 export { isOwnedSecretName } from "./names";
-export { clearCredentialRefreshSteps, CredentialUnusableError, refreshCredential } from "./refresh";
+export {
+  clearCredentialRefreshSteps,
+  closeCredentialRefreshSteps,
+  CredentialUnusableError,
+  refreshCredential,
+} from "./refresh";
 export { loadSecretKey, storeSecretKeys } from "./key";
 export {
   importCredentialFile,
