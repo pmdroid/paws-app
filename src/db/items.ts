@@ -1172,7 +1172,8 @@ function* enforceCapsSteps(q: Q, id: string, stage: TimeStage, now: number): Ste
   const accepted = updated.acceptedHead !== null;
   if (
     !accepted &&
-    (updated.sessionKey === null || (updated.state !== "running" && updated.state !== "verifying"))
+    (capQuestionSession(updated) === null ||
+      (updated.state !== "running" && updated.state !== "verifying"))
   ) {
     yield* failForCapSteps(q, updated, stage, now);
     return { outcome: { capped: true, item: yield* requireWorkItemSteps(q, id) }, jobReady: false };
@@ -1336,14 +1337,17 @@ function timeLimitPausedNote(item: WorkItemRecord, stage: TimeStage): string {
   return `Paused at the time limit: ${capActivityText(stage, limits)} Closeout already accepted this task's work, so Paws did not fail it. ${formatAwakeBreakdown(awakeBreakdown(item), limits)} Resume it from the run page to give the agent another hour.`;
 }
 
+function capQuestionSession(item: WorkItemRecord): string | null {
+  return item.sessionKey ?? (item.linearIssueId === null ? item.sessionId : null);
+}
+
 function* askTimeLimitSteps(
   q: Q,
   item: WorkItemRecord,
   stage: TimeStage,
   now: number,
 ): Steps<{ asked: boolean; jobReady: boolean }> {
-  const sessionId = item.sessionKey;
-  if (sessionId === null) return { asked: false, jobReady: false };
+  if (capQuestionSession(item) === null) return { asked: false, jobReady: false };
   const accepted = item.acceptedHead !== null;
   const verifying = item.state === "verifying";
   yield* cancelAgentJobsSteps(q, item.id, now, !accepted);

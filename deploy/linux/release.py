@@ -31,11 +31,11 @@ GH_SHA256 = {
 }
 GH_LIMIT = 134_217_728
 GH_BINARY_LIMIT = 268_435_456
-RULECHECK_VERSION = "0.2.2"
+RULECHECK_VERSION = "0.4.0"
 RULECHECK_TARGET = {"linux-x64": "x86_64-unknown-linux-gnu", "linux-arm64": "aarch64-unknown-linux-gnu"}
 RULECHECK_SHA256 = {
-    "x86_64-unknown-linux-gnu": "2eefcc94edeb8be1f6a909a5e10130139ca0569beec7b23263253943660faad3",
-    "aarch64-unknown-linux-gnu": "0a2d32029d944be36498e41c73b8e19ebadf1163d830b23fc18b83a466786d88",
+    "x86_64-unknown-linux-gnu": "b8ff685cbd5137d26a34844a3b38243c448fac41c6cbbb5c39bd745961490712",
+    "aarch64-unknown-linux-gnu": "ec9c903ca044c962b6779340cf66a1573cc81b6e87d134795466a51bb9c24f73",
 }
 RULECHECK_LIMIT = 67_108_864
 RULECHECK_BINARIES = ("rulecheck", "rulecheck-evaluator")

@@ -12,6 +12,7 @@ import {
   type Steps,
 } from "../db";
 import type { StoredQuestion } from "../questions";
+import { questionSession } from "./item-reads";
 
 export const NOTHING_TO_PUBLISH_REASON = "nothing_to_publish";
 export const COMPLETE_WITHOUT_PULL = "Complete without a pull request";
@@ -75,14 +76,15 @@ export function* completeWithoutPullSteps(
       },
       now,
     });
-  if (item.sessionKey && from === "awaiting_input")
+  const sessionId = questionSession(item);
+  if (sessionId && from === "awaiting_input")
     yield* enqueueOutboxOnceSteps(q, {
       target: "linear",
       op: "activity",
-      orderingKey: item.sessionKey,
+      orderingKey: sessionId,
       idempotencyKey: `${pull ? "closed:completed" : "completed-without-pull"}:${itemId}`,
       payload: {
-        sessionId: item.sessionKey,
+        sessionId,
         itemId,
         kind: "response",
         body: pull
