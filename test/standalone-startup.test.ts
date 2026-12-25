@@ -24,7 +24,7 @@ test("a workspace with no Linear connection starts and Doctor fails no Linear ro
     });
     expect(response.status).toBe(200);
     const probe = await realProbe(env, paws.store, createFakeGitReader());
-    expect(probe.facts.linear.attempted).toBe(false);
+    expect(probe.facts.linearInstalled).toBe(false);
     const checks = doctorChecks(probe);
     expect(checks.filter((check) => check.name.startsWith("linear"))).toEqual([]);
     expect(checks.find((check) => check.name === "workspace")).toMatchObject({

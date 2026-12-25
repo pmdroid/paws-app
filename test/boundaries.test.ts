@@ -292,7 +292,6 @@ describe("plugin import boundary", () => {
 });
 
 const LINEAR_IMPORTERS = [
-  "doctor/probe.ts",
   "finding-groups/index.ts",
   "finding-issues/route.ts",
   "index.ts",
