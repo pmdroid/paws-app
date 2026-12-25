@@ -1,3 +1,5 @@
+import { waitFor } from "./wait-for";
+import { openWithWatchdog } from "./runtime-watchdog";
 import { acceptedBundles } from "./run-bundle-fake";
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
@@ -6,7 +8,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { RunnerRequestError } from "../src/runner-daemon";
 import { openExecutionJournal } from "../src/runner-journal";
-import { openRunnerRuntime } from "../src/runner-runtime";
+import type { openRunnerRuntime } from "../src/runner-runtime";
 import {
   PAWS_ALIVE_LEASE_SKEW_MS,
   RUNNER_AUTHORITY_STOP_MS,
@@ -212,15 +214,32 @@ async function fixture(
       },
     },
   };
-  let runtime = await openRunnerRuntime(runtimeOptions);
+  const marker = (state: string) => {
+    const path = join(results.root, execution, "agent-state.txt");
+    writeFileSync(path, state, { mode: 0o640 });
+    chmodSync(path, 0o640);
+  };
+  let runtime = await openWithWatchdog(runtimeOptions);
   const tick = () => runtime.tick().catch((error: Error) => errors.push(error.message));
   const tickUntil = async (done: () => boolean) => {
-    for (let index = 0; index < 400 && !done(); index++) {
-      await tick();
-      await Bun.sleep(1);
-    }
+    await waitFor(
+      async () => {
+        if (!done()) await tick();
+        return done();
+      },
+      {
+        what: done.toString(),
+        observe: () => ({ status: runtime.status(), errors: errors.slice(-5) }),
+      },
+    );
   };
-  await tickUntil(() => execution !== "");
+  try {
+    await tickUntil(() => execution !== "");
+  } catch (error) {
+    await runtime.stop();
+    rmSync(root, { recursive: true, force: true });
+    throw error;
+  }
   return {
     root,
     posted,
@@ -231,12 +250,8 @@ async function fixture(
     reports,
     renewed: () => renewed,
     exitWorker: () => (finished = true),
-    agentExited: () =>
-      writeFileSync(join(results.root, execution, "agent-state.txt"), "exited:1", { mode: 0o640 }),
-    agentCloseout: () =>
-      writeFileSync(join(results.root, execution, "agent-state.txt"), "closeout:1", {
-        mode: 0o640,
-      }),
+    agentExited: () => marker("exited:1"),
+    agentCloseout: () => marker("closeout:1"),
     seals: () => seals,
     grantAttempts: () => grantAttempts,
     rejectPermanently: (status: number, reason?: string) => {
@@ -266,7 +281,7 @@ async function fixture(
       appendFileSync(join(results.root, execution, "events.jsonl"), JSON.stringify(event) + "\n"),
     restart: async () => {
       await runtime.stop();
-      runtime = await openRunnerRuntime(runtimeOptions);
+      runtime = await openWithWatchdog(runtimeOptions);
     },
     crash: async (cleanupFails = false) => {
       await runtime.stop();
@@ -274,10 +289,11 @@ async function fixture(
       journal.run("UPDATE execution SET phase='running' WHERE phase='interrupted'");
       journal.close();
       stopFailure = cleanupFails;
-      runtime = await openRunnerRuntime(runtimeOptions);
+      runtime = await openWithWatchdog(runtimeOptions);
     },
     tick,
     tickUntil,
+    watchdog: () => runtime.watchdog(),
     stopWorks: () => (stopFailure = false),
     goDown: () => (down = true),
     comeBack: () => (down = false),
@@ -320,10 +336,10 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
       f.goDown();
       f.advance(90_000);
       await f.tick();
-      await Bun.sleep(300);
+      f.watchdog();
       f.finish();
       await f.tick();
-      await Bun.sleep(300);
+      f.watchdog();
       expect(f.posted).toEqual([]);
       f.comeBack();
       await f.tickUntil(() => f.posted.length > 0);
@@ -346,13 +362,13 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
       f.goDown();
       f.advance(90_000);
       await f.tick();
-      await Bun.sleep(300);
+      f.watchdog();
       f.fence();
       f.comeBack();
       await f.tickUntil(() => f.errors.some((error) => error.includes("fenced by Paws")));
       f.finish();
       await f.tick();
-      await Bun.sleep(100);
+      f.watchdog();
       expect(f.errors.join("\n")).toContain("fenced by Paws");
       expect(f.posted.map((result) => result.stopReason)).not.toContain("end_turn");
     } finally {
@@ -417,7 +433,7 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
       await f.tick();
       f.advance(20 * 60_000);
       await f.tick();
-      await Bun.sleep(300);
+      f.watchdog();
       expect(f.errors.join("\n")).not.toContain("lease deadline passed");
       f.finish();
       f.comeBack();
@@ -440,7 +456,8 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
       f.advance(20 * 60_000);
       await f.tick();
       const stopped = () => f.errors.some((error) => error.includes("lease deadline passed"));
-      for (let index = 0; index < 40 && !stopped(); index++) await Bun.sleep(25);
+      f.watchdog();
+      await waitFor(stopped);
       expect(f.errors.join("\n")).toContain("lease deadline passed");
     } finally {
       await f.cleanup();
@@ -458,7 +475,8 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
       f.advance(20 * 60_000);
       await f.tick();
       const stopped = () => f.errors.some((error) => error.includes("lease deadline passed"));
-      for (let index = 0; index < 40 && !stopped(); index++) await Bun.sleep(25);
+      f.watchdog();
+      await waitFor(stopped);
       expect(f.errors.join("\n")).toContain("lease deadline passed");
     } finally {
       await f.cleanup();
@@ -474,12 +492,13 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
       f.goDown();
       await f.tick();
       f.advance(RUNNER_OFFLINE_BUDGET_MS - RUNNER_AUTHORITY_STOP_MS - 1);
-      await Bun.sleep(300);
+      f.watchdog();
       expect(f.stopped()).toBe(0);
       f.advance(1);
       await f.tick();
       const stopped = () => f.errors.some((error) => error.includes("lease deadline passed"));
-      for (let index = 0; index < 40 && !stopped(); index++) await Bun.sleep(25);
+      f.watchdog();
+      await waitFor(stopped);
       expect(f.errors.join("\n")).toContain("lease deadline passed");
     } finally {
       await f.cleanup();
@@ -495,7 +514,7 @@ test("connection errors for twenty minutes retain events and deliver a result on
     f.event({ type: "progress", text: "Working offline" });
     f.advance(20 * 60_000);
     await f.tick();
-    await Bun.sleep(300);
+    f.watchdog();
     expect(f.stopped()).toBe(0);
     f.finish();
     f.comeBack();
@@ -529,7 +548,8 @@ test("an offline watchdog failure survives restart and is posted after reconnect
     f.goDown();
     await f.tick();
     f.advance(RUNNER_OFFLINE_BUDGET_MS + 6 * 60_000);
-    await Bun.sleep(300);
+    f.watchdog();
+    await waitFor(() => f.stopped() > 0);
     expect(f.stopped()).toBe(1);
     expect(f.posted).toEqual([]);
     await f.restart();
@@ -549,13 +569,14 @@ test("sleep and wall-clock jumps spend no active command time", async () => {
     f.goDown();
     await f.tick();
     f.jumpWall(24 * 60 * 60_000);
-    await Bun.sleep(300);
+    f.watchdog();
     expect(f.stopped()).toBe(0);
     f.advance(22 * 60_000);
-    await Bun.sleep(300);
+    f.watchdog();
     expect(f.stopped()).toBe(0);
     f.advance(60_000);
-    await Bun.sleep(300);
+    f.watchdog();
+    await waitFor(() => f.stopped() > 0);
     expect(f.stopped()).toBe(1);
   } finally {
     await f.cleanup();
@@ -579,9 +600,9 @@ test("waiting for a question, a recall answer or finished result does not spend 
         f.event({ type: "recall", requestId: crypto.randomUUID(), query: "invoice rounding" });
       else f.finish();
       await f.tick();
-      await Bun.sleep(300);
+      f.watchdog();
       f.advance(20 * 60_000);
-      await Bun.sleep(300);
+      f.watchdog();
       expect(f.stopped()).toBe(0);
       f.comeBack();
       if (wait === "result") {
@@ -610,10 +631,10 @@ test("waiting for a host answer does not spend the command's work time", async (
             },
       );
       await f.tick();
-      await Bun.sleep(300);
+      f.watchdog();
       f.advance(15 * 60_000);
       await f.tick();
-      await Bun.sleep(300);
+      f.watchdog();
       expect({ wait, stopped: f.stopped() }).toEqual({ wait, stopped: 0 });
     } finally {
       await f.cleanup();
@@ -708,7 +729,8 @@ test("pending failure remains reported after active cleanup until Paws accepts i
     f.goDown();
     await f.tick();
     f.advance(RUNNER_OFFLINE_BUDGET_MS + 6 * 60_000);
-    await Bun.sleep(300);
+    f.watchdog();
+    await waitFor(() => f.stopped() > 0);
     await f.tick();
     f.comeBack();
     f.rejectResults(2);
@@ -828,9 +850,10 @@ test("idle offline time cannot extend the lease beyond Paws's authority ceiling"
       question: "Continue?",
       options: [],
     });
-    await Bun.sleep(300);
+    f.watchdog();
     f.advance(2 * RUNNER_OFFLINE_BUDGET_MS);
-    await Bun.sleep(300);
+    f.watchdog();
+    await waitFor(() => f.stopped() > 0);
     expect(f.stopped()).toBe(1);
     expect(f.posted).toHaveLength(0);
     f.comeBack();
@@ -910,7 +933,7 @@ test("transient result retries back off and report one repeated failure", async 
       expect(f.errors).toHaveLength(errors);
       expect(f.status().active).toBeNull();
       f.advance(2 * RUNNER_OFFLINE_BUDGET_MS);
-      await Bun.sleep(300);
+      f.watchdog();
       expect(f.errors.join("\n")).not.toContain("Runner interrupted");
     } finally {
       await f.cleanup();
@@ -924,14 +947,12 @@ test("shutdown bounds an in-flight result and ignores its late response", async 
     f.holdPost();
     f.finish();
     await f.tickUntil(() => f.postAttempts() > 0);
-    await Promise.race([
-      f.stop(),
-      Bun.sleep(1000).then(() => {
-        throw new Error("Shutdown hung");
-      }),
-    ]);
+    let stopped = false;
+    const stopping = f.stop().then(() => (stopped = true));
+    await waitFor(() => stopped, { timeoutMs: 1000, what: "bounded runner shutdown" });
+    await stopping;
     f.releasePost();
-    await Bun.sleep(20);
+    await waitFor(() => f.posted.length === 1);
     expect(f.errors.join("\n")).not.toContain("closed");
   } finally {
     f.releasePost();

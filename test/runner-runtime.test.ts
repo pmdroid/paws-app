@@ -1,3 +1,5 @@
+import { waitFor } from "./wait-for";
+import { openWithWatchdog } from "./runtime-watchdog";
 import { acceptedBundles } from "./run-bundle-fake";
 import { test, expect } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
@@ -147,7 +149,6 @@ test("shutdown during a cancellation acknowledgment cannot admit another pending
     releaseAcknowledgment();
     releaseBrokerStop();
     await runtime.stop();
-    await Bun.sleep(0);
     rmSync(root, { recursive: true, force: true });
   }
 });
@@ -269,7 +270,7 @@ for (const failure of ["hung", "rejected"] as const)
     let runtime = await openRunnerRuntime(options);
     try {
       await runtime.tick();
-      for (let i = 0; i < 1000 && !calls.includes("start"); i++) await Bun.sleep(5);
+      await waitFor(() => calls.includes("start"));
       expect(calls).toContain("ack:first");
       expect(calls.filter((call) => call === "start")).toHaveLength(1);
       commands = [
@@ -301,13 +302,12 @@ for (const failure of ["hung", "rejected"] as const)
       expect(reports.at(-1)).toContainEqual({ runId: "run-a", generation: 1 });
       confirmed = true;
       release();
-      for (let i = 0; i < 30 && !calls.includes("ack:second"); i++) {
-        await Bun.sleep(5);
-        await runtime.tick();
-      }
+      await waitFor(async () => {
+        if (!calls.includes("ack:second")) await runtime.tick();
+        return calls.includes("ack:second");
+      });
       expect(calls).toContain("ack:second");
-      for (let i = 0; i < 100 && calls.filter((call) => call === "start").length < 2; i++)
-        await Bun.sleep(5);
+      await waitFor(() => calls.filter((call) => call === "start").length >= 2);
       expect(calls.filter((call) => call === "start")).toHaveLength(2);
       await runtime.tick();
       expect(terminations.at(-1)).toContainEqual({
@@ -332,7 +332,6 @@ for (const failure of ["hung", "rejected"] as const)
       confirmed = true;
       release();
       await runtime.stop();
-      await Bun.sleep(0);
       rmSync(root, { recursive: true, force: true });
     }
   });
@@ -654,8 +653,10 @@ test("an execution an older release ended is confirmed only after the broker sto
     expect(reports.at(-1)).toEqual([]);
     expect(terminations.at(-1)).toEqual([]);
     release();
-    await Bun.sleep(0);
-    await runtime.tick();
+    await waitFor(async () => {
+      await runtime.tick();
+      return terminations.at(-1)?.length;
+    });
     expect(terminations.at(-1)).toEqual([
       { runId: "old-run", generation: 1, commandId: "old-work" },
     ]);
@@ -827,13 +828,15 @@ for (const outcome of ["renewed", "expired", "refused"] as const)
         },
       },
     };
-    const runtime = await openRunnerRuntime(options);
+    const runtime = await openWithWatchdog(options);
     try {
-      await runtime.tick();
-      for (let i = 0; i < 4000 && !calls.includes("start"); i++) {
-        await runtime.tick();
-        await Bun.sleep(5);
-      }
+      await waitFor(
+        async () => {
+          await runtime.tick();
+          return calls.includes("start");
+        },
+        { timeoutMs: 20_000, observe: () => ({ calls, errors }) },
+      );
       expect(errors).toEqual([]);
       expect(calls).toContain("start");
       link = "timeout";
@@ -845,9 +848,12 @@ for (const outcome of ["renewed", "expired", "refused"] as const)
       if (outcome === "expired") now = issued + 360_001;
       else link = outcome === "refused" ? "refused" : "up";
       await runtime.tick();
-      await Bun.sleep(300);
+      runtime.watchdog();
       if (outcome === "renewed") expect(calls).not.toContain("stop");
-      else expect(calls).toContain("stop");
+      else {
+        await waitFor(() => calls.includes("stop"));
+        expect(calls).toContain("stop");
+      }
     } finally {
       await runtime.stop();
       rmSync(root, { recursive: true, force: true });
