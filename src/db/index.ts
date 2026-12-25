@@ -249,6 +249,7 @@ export * from "./infra-costs";
 export { COST_BILLING, COST_FILTERS, COST_GROUPS, COST_KINDS, type CostQuery } from "./cost-query";
 export * from "./ci-runs";
 export * from "./cost-export";
+export * from "./cost-budget";
 export * from "./run-bundles";
 export * from "./connection-reads";
 

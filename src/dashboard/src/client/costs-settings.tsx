@@ -13,6 +13,7 @@ const EXPORT = "/api/settings/cost-export";
 const RUNS = "/api/settings/cost-export/runs";
 const RUN = "/api/settings/cost-export/run";
 const CHECK = "/api/settings/cost-export/check";
+const BUDGET = "/api/settings/cost-budget";
 const DAY_MS = 86_400_000;
 
 type RunnerPrice = { runnerId: string; name: string; monthlyUsd: number | null };
@@ -191,6 +192,73 @@ function RunnerPriceForm({ runner }: { runner: RunnerPrice }) {
         <Feedback message={message} />
       </SettingsRow>
     </form>
+  );
+}
+
+type Budget = { monthlyUsd: number | null };
+const loadBudget = (signal: AbortSignal) => request<Budget>(BUDGET, { signal });
+
+function BudgetForm({ initial }: { initial: Budget }) {
+  const [budget, setBudget] = useState(initial.monthlyUsd?.toString() ?? "");
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<Message | null>(null);
+
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    setMessage(null);
+    try {
+      const monthlyUsd = budget === "" ? null : Number(budget);
+      const saved = await request<Budget>(BUDGET, write("PUT", { monthlyUsd }));
+      setBudget(saved.monthlyUsd?.toString() ?? "");
+      setMessage({ text: "Budget saved." });
+    } catch (cause) {
+      setMessage(failure(cause));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form
+      aria-label="Monthly budget"
+      onSubmit={(event) => void save(event).catch((cause) => setMessage(failure(cause)))}
+    >
+      <SettingsRow label="Monthly budget (USD)" controlId="cost-budget">
+        <div className="flex w-full items-center gap-2">
+          <Input
+            id="cost-budget"
+            type="number"
+            min="0.01"
+            max="10000000"
+            step="0.01"
+            placeholder="No budget"
+            value={budget}
+            disabled={busy}
+            onChange={(event) => setBudget(event.target.value)}
+          />
+          <Button type="submit" variant="neutral" size="sm" disabled={busy}>
+            Save
+          </Button>
+        </div>
+        <Feedback message={message} />
+      </SettingsRow>
+    </form>
+  );
+}
+
+function MonthlyBudget() {
+  const { data, message, retry } = useResource(loadBudget);
+  return (
+    <section aria-label="Monthly budget" className="mb-4">
+      <SettingsSection>Monthly budget</SettingsSection>
+      <p className="ds-hint mb-3">
+        Paws warns admins at 50%, 80% and 100% of the budget each UTC month. It counts paid agent
+        usage, runner prices and VM costs, not usage a subscription includes. It never stops work.
+        Leave the field blank for no budget.
+      </p>
+      {data ? <BudgetForm initial={data} /> : <ResourceFeedback message={message} retry={retry} />}
+    </section>
   );
 }
 
@@ -506,6 +574,7 @@ function ExportToS3() {
 export function CostsSettings({ admin }: { admin: boolean }) {
   return (
     <div className="@container/settings min-w-0">
+      {admin && <MonthlyBudget />}
       {admin && <RunnerPrices />}
       <ModelPrices admin={admin} />
       {admin && <ExportToS3 />}

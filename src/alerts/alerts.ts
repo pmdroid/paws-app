@@ -11,6 +11,7 @@ import {
   failureOccurrencesSteps,
   failedWorkspaceKeysSteps,
   firstWorkspaceIdSteps,
+  reachedCostBudgetLevelSteps,
   inboxBacklogSteps,
   activeIssueVmProviderHoldsSteps,
   ISSUE_VM_TAILNET_HOLD_STATUS,
@@ -43,6 +44,7 @@ import {
   workAccountPolicySteps,
 } from "../db";
 import { formatBytes, JOB_KIND, normalizeFailure } from "../core";
+import { costMonth } from "../costs";
 import { filesystemAlmostFull } from "../runner-protocol";
 import { deployLagAlerts, type DeployLagCheck } from "./deploy-lag";
 import { closeoutLatencyAlerts } from "./closeout-latency";
@@ -888,13 +890,14 @@ export async function readAlerts(
   const disks = await db.run((q) => activeRunnerFilesystemsSteps(q, workspaceId));
   const closeout = await db.run((q) => closeoutAlertFactsSteps(q, now - 60 * MINUTE_MS, now));
   const paused = await db.run((q) => listStartupPausesSteps(q));
-  const { oversize, holds, keys } = await db.run(function* (q) {
+  const { oversize, holds, keys, budget } = await db.run(function* (q) {
     const id = workspaceId ?? (yield* firstWorkspaceIdSteps(q));
-    if (id === null) return { oversize: [], holds: [], keys: [] };
+    if (id === null) return { oversize: [], holds: [], keys: [], budget: null };
     return {
       oversize: yield* listIssueVmOversizeSteps(q, id),
       holds: yield* activeIssueVmProviderHoldsSteps(q, id, now),
       keys: yield* failedWorkspaceKeysSteps(q, id),
+      budget: yield* reachedCostBudgetLevelSteps(q, id, costMonth(now)),
     };
   });
   const failures = await db.run((q) =>
@@ -934,6 +937,17 @@ export async function readAlerts(
   const outages = await db.run(policyOutageAlertFactsSteps);
   return [
     ...workspaceKeyAlerts(keys),
+    ...(budget
+      ? [
+          {
+            id: `cost_budget:${budget.level}`,
+            severity: budget.level >= 100 ? "critical" : "warning",
+            title: `${budget.level}% of the monthly budget is used`,
+            detail: budget.detail,
+            since: budget.raisedAt,
+          } satisfies Alert,
+        ]
+      : []),
     ...setup,
     ...outages.map(({ repository, since, error, path, waiting }): Alert => ({
       id: `closeout_policy_missing:${repository}`,

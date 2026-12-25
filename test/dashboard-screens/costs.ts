@@ -142,6 +142,7 @@ const api = {
   [costs("model")]: { total, entries: models },
   [costs("item")]: { total, entries: issues },
   [unusedRunnerTime]: unused,
+  "/api/settings/cost-budget": { monthlyUsd: 500 },
 };
 
 const nothing: CostTotals = {

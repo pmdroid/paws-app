@@ -1457,6 +1457,13 @@
       "when": 1798227686593,
       "tag": "0207_plugin_packages",
       "breakpoints": true
+    },
+    {
+      "idx": 208,
+      "version": "7",
+      "when": 1798237495070,
+      "tag": "0208_cost_budget",
+      "breakpoints": true
     }
   ]
 }

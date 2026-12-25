@@ -52,7 +52,7 @@ import { throttleWebhookSecretRefresh } from "./webhook-secret-refresh";
 import type { DoctorCheck } from "../doctor";
 import { recordDuration } from "../metrics";
 import { observeRequest, type RequestMetrics } from "./request-metrics";
-import type { createCostsHandler } from "../costs";
+import { COST_BUDGET_PATH, handleCostBudgetRequest, type createCostsHandler } from "../costs";
 import { ALERTS_PATH, readAlerts, type DeployLagCheck } from "../alerts";
 import { createGitHubRepositorySetup } from "./github-repository-setup";
 import { createHostedGitHubConnect } from "./github-connect";
@@ -1307,6 +1307,8 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       csrfToken,
       workspace?.origin,
     );
+  if (path === COST_BUDGET_PATH && secrets.store)
+    return handleCostBudgetRequest(request, secrets.store, principal, csrfToken, workspace?.origin);
   if (path === RUNNER_PRICES_PATH && secrets.store)
     return handleRunnerPricesRequest(
       request,
