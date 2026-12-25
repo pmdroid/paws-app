@@ -384,8 +384,7 @@ const EXPORT_LIBRARIES: readonly { pattern: RegExp; owners: readonly string[] }[
 
 function exportLibraryViolations(file: string, source: string): string[] {
   const rel = relative(SRC, file).split(sep).join("/");
-  const specs =
-    /(?:\bfrom\s+|\bimport\s*\(\s*|\brequire\s*\(\s*|\bimport\s+)["'`]([^"'`]+)["'`]/g;
+  const specs = /(?:\bfrom\s+|\bimport\s*\(\s*|\brequire\s*\(\s*|\bimport\s+)["'`]([^"'`]+)["'`]/g;
   return [...source.matchAll(specs)].flatMap(([, spec]) =>
     EXPORT_LIBRARIES.filter(
       ({ pattern, owners }) =>
