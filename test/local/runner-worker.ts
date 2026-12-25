@@ -1,3 +1,4 @@
+import { waitFor } from "../wait-for";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -919,22 +920,25 @@ export async function probeRunnerWorker(
     finished = true;
   });
   try {
-    while (true) {
-      let trace: { prompts?: unknown[] } | undefined;
-      try {
-        trace = JSON.parse(readFileSync(cancelledAgent.result, "utf8"));
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-      }
-      if (trace?.prompts?.length === 1) break;
-      if (finished) {
-        const outcome = await completion;
-        if (!outcome.ok) throw outcome.error;
-        throw new Error("Worker finished before ACP prompt admission");
-      }
-      abort.signal.throwIfAborted();
-      await Bun.sleep(5);
-    }
+    await waitFor(
+      async () => {
+        let trace: { prompts?: unknown[] } | undefined;
+        try {
+          trace = JSON.parse(readFileSync(cancelledAgent.result, "utf8"));
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+        }
+        if (trace?.prompts?.length === 1) return true;
+        if (finished) {
+          const outcome = await completion;
+          if (!outcome.ok) throw outcome.error;
+          throw new Error("Worker finished before ACP prompt admission");
+        }
+        abort.signal.throwIfAborted();
+        return false;
+      },
+      { timeoutMs: 10_000, what: "ACP prompt admission" },
+    );
     abort.abort();
     const outcome = await completion;
     if (!outcome.ok) throw outcome.error;

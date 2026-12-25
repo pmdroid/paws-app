@@ -1,3 +1,4 @@
+import { waitFor } from "../wait-for";
 import assert from "node:assert/strict";
 import { and, eq, isNull } from "drizzle-orm";
 import { existsSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
@@ -184,8 +185,7 @@ export async function probeRunnerOrchestration(
       )!;
       assert(owned);
       const other = new JobLoop(db, clock, { leaseMs: 300 });
-      let entered!: () => void;
-      const started = new Promise<void>((r) => (entered = r));
+      let entered = false;
       const blocked = new Promise<void>((r) => (releaseReplacement = r));
       other.register(owned.queue, async () => {
         const item = (await listWorkItems(db))[0]!;
@@ -198,7 +198,7 @@ export async function probeRunnerOrchestration(
           })
         ).id;
         await setCurrentRun(db, item.id, replacementRunId);
-        entered();
+        entered = true;
         await blocked;
       });
       assert(clock instanceof FakeClock);
@@ -214,24 +214,14 @@ export async function probeRunnerOrchestration(
         );
         replacementRunId = (await listWorkItems(db))[0]!.currentRunId!;
       } else {
-        await Promise.race([
-          started,
-          Bun.sleep(10_000).then(() => {
-            throw new Error("Replacement could not claim job");
-          }),
-        ]);
+        await waitFor(() => entered, { timeoutMs: 10_000, what: "replacement job claim" });
         assert.notEqual((await getJob(db, owned.id))?.lockedBy, owned.lockedBy);
       }
       reclaimedJobId = owned.id;
-      await Promise.race([
-        new Promise<void>((resolve) => {
-          if (signal.aborted) resolve();
-          else signal.addEventListener("abort", () => resolve(), { once: true });
-        }),
-        Bun.sleep(10_000).then(() => {
-          throw new Error("Lease loss did not abort selected transport");
-        }),
-      ]);
+      await waitFor(() => signal.aborted, {
+        timeoutMs: 10_000,
+        what: "lease loss to abort selected transport",
+      });
       leaseAborted = signal.aborted;
       assert(leaseAborted);
     }

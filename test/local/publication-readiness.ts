@@ -1,3 +1,4 @@
+import { waitFor } from "../wait-for";
 import { syncSteps } from "../../src/runner-backend";
 import assert from "node:assert/strict";
 import { eq, sql } from "drizzle-orm";
@@ -355,12 +356,9 @@ export async function probePublicationReadiness(root: string) {
       } finally {
         clearTimeout(watchdog);
       }
-      for (
-        let tries = 0;
-        tries < 100 && (await hasPendingDelegationChanges(f.db, f.target.delegationId));
-        tries++
-      )
-        await Bun.sleep(10);
+      await waitFor(async () => !(await hasPendingDelegationChanges(f.db, f.target.delegationId)), {
+        what: "delegation changes processed",
+      });
       assert(joined);
       assert(exited);
       assert.equal(mergeCalls, 0);

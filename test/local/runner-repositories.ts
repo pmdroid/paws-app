@@ -1,3 +1,4 @@
+import { waitFor } from "../wait-for";
 import assert from "node:assert/strict";
 import {
   mkdirSync,
@@ -439,17 +440,21 @@ export async function probeRunnerRepositories(
     preparing: Promise<unknown>,
     abort: AbortController,
   ) {
-    const settled = preparing.then(
-      () => true,
-      () => true,
-    );
-    while (!existsSync(path)) {
-      if (await Promise.race([settled, Bun.sleep(1).then(() => false)])) break;
+    let settled = false;
+    const finish = () => {
+      settled = true;
+    };
+    void preparing.then(finish, finish);
+    try {
+      await waitFor(() => settled || existsSync(path), {
+        timeoutMs: 30_000,
+        what: "repository preparation or " + path,
+      });
+      return existsSync(path);
+    } finally {
+      abort.abort();
+      rmSync(lock, { force: true });
     }
-    const seen = existsSync(path);
-    abort.abort();
-    rmSync(lock, { force: true });
-    return seen;
   }
 
   const interrupted = { ...command, id: randomUUID() };

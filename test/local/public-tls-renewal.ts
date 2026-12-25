@@ -1,3 +1,4 @@
+import { waitFor } from "../wait-for";
 import { pgliteServer, tempStore } from "../pglite";
 import assert from "node:assert/strict";
 import { X509Certificate } from "node:crypto";
@@ -365,9 +366,5 @@ export async function probePublicTlsRenewal(root: string, observe: Observe) {
 }
 
 async function until(predicate: () => boolean) {
-  const deadline = Date.now() + 15000;
-  while (!predicate()) {
-    if (Date.now() > deadline) throw new Error("Timed out waiting for CLI");
-    await Bun.sleep(10);
-  }
+  await waitFor(predicate, { timeoutMs: 15_000, what: "CLI readiness" });
 }

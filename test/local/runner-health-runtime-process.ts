@@ -1,3 +1,4 @@
+import { waitFor } from "../wait-for";
 import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -421,22 +422,30 @@ if (mode === "prepare") {
     config.helpers ? (health.status().conversations[0] ?? null) : health.status().active;
   if (mode === "first" || mode === "fence") {
     const deadline = Date.now() + 20_000;
-    while (
+    const ready = () =>
       config.helpers
-        ? !current() || current()?.commandId === config.commandIds[0]
-        : current()?.commandId !== config.commandIds[2]
-    ) {
-      assert(Date.now() < deadline, JSON.stringify(errors));
-      await health.tick();
-      await Bun.sleep(20);
-    }
+        ? Boolean(current() && current()?.commandId !== config.commandIds[0])
+        : current()?.commandId === config.commandIds[2];
+    await waitFor(
+      async () => {
+        if (!ready()) await health.tick();
+        return ready();
+      },
+      { timeoutMs: deadline - Date.now(), what: "health worker start", observe: () => errors },
+    );
     writeFileSync(join(root, "health", "crash-ready.json"), JSON.stringify(current()));
     if (mode === "first") await new Promise(() => {});
-    while (current()) {
-      assert(Date.now() < deadline, "Helper generation fence did not stop worker");
-      await health.tick(false);
-      await Bun.sleep(20);
-    }
+    await waitFor(
+      async () => {
+        if (current()) await health.tick(false);
+        return !current();
+      },
+      {
+        timeoutMs: deadline - Date.now(),
+        what: "generation fence stops health worker",
+        observe: current,
+      },
+    );
   }
   for (let count = 0; count < 5; count++) await health.tick();
   assert.equal(current(), null);

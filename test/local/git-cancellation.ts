@@ -1,3 +1,4 @@
+import { waitFor } from "../wait-for";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -47,7 +48,6 @@ export async function probeGitCancellation(
       settled = true;
     });
   try {
-    const deadline = Date.now() + 5000;
     const written = () => {
       try {
         return JSON.parse(readFileSync(`${gitBin}.pids.json`, "utf8")) as number[];
@@ -55,19 +55,20 @@ export async function probeGitCancellation(
         return undefined;
       }
     };
-    while (written() === undefined && Date.now() < deadline) await Bun.sleep(10);
+    await waitFor(written, { what: "Git process IDs" });
     assert(existsSync(`${gitBin}.pids.json`));
     pids = written() ?? [];
     assert.equal(pids.length, 2);
     assert(pids.every(running));
     const at = Date.now();
     abort.abort();
-    const result = await Promise.race([
-      completion,
-      Bun.sleep(3000).then(() => ({ rejected: false })),
-    ]);
+    await waitFor(() => settled, { timeoutMs: 3000, what: "credentialed Git exit" });
+    const result = await completion;
     assert(result.rejected);
-    while (pids.some(running) && Date.now() - at < 3000) await Bun.sleep(10);
+    await waitFor(() => pids.every((pid) => !running(pid)), {
+      timeoutMs: 3000 - (Date.now() - at),
+      what: "Git descendant exit",
+    });
     assert(pids.every((pid) => !running(pid)));
     observe(
       "aborting credentialed Git stops the real command and its SIGTERM-resistant descendant",

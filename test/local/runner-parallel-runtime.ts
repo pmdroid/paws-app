@@ -1,3 +1,4 @@
+import { waitFor } from "../wait-for";
 import { acceptedBundles } from "../run-bundle-fake";
 import assert from "node:assert/strict";
 import { chmodSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
@@ -121,7 +122,7 @@ export async function probeParallelRuntime(root: string) {
     });
     try {
       await runtime.tick();
-      for (let i = 0; starts.size < concurrency && i < 100; i++) await Bun.sleep(1);
+      await waitFor(() => starts.size >= concurrency, { observe: () => starts.size });
       assert.equal(starts.size, concurrency);
       assert.equal(pending.length, 1);
       const paths = readdirSync(spool.root);
@@ -144,7 +145,7 @@ export async function probeParallelRuntime(root: string) {
       });
       barrier.resolve();
       await runtime.tick();
-      for (let i = 0; starts.size < concurrency + 1 && i < 100; i++) await Bun.sleep(1);
+      await waitFor(() => starts.size >= concurrency + 1, { observe: () => starts.size });
       assert.equal(starts.size, concurrency + 1);
       assert.deepEqual(stopped, [firstId]);
       const db = openDatabase(join(home, "executions.db"));

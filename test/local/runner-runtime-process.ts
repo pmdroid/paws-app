@@ -1,3 +1,4 @@
+import { waitFor } from "../wait-for";
 import assert from "node:assert/strict";
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -534,32 +535,43 @@ if (mode === "prepare") {
   });
   if (mode === "first") {
     const deadline = Date.now() + 25_000;
-    while (runtime.status().active?.commandId !== config.commands[2]!.id) {
-      assert(Date.now() < deadline, JSON.stringify(runtime.status()));
-      await runtime.tick();
-      await Bun.sleep(20);
-    }
-    while (!readable(join(root, "results", runtime.status().active!.executionId, "held")))
-      await Bun.sleep(20);
+    const waitForHeld = async (commandId: string) => {
+      await waitFor(
+        async () => {
+          if (runtime.status().active?.commandId !== commandId) await runtime.tick();
+          return runtime.status().active?.commandId === commandId;
+        },
+        {
+          timeoutMs: deadline - Date.now(),
+          what: "active command " + commandId,
+          observe: () => runtime.status(),
+        },
+      );
+      const execution = runtime.status().active!.executionId;
+      await waitFor(() => readable(join(root, "results", execution, "held")), {
+        timeoutMs: deadline - Date.now(),
+      });
+    };
+    await waitForHeld(config.commands[2]!.id);
     assert.deepEqual(lost, { event: true, artifact: true, result: true, chunk: true, seal: true });
     outage = true;
     offset = 60_001;
     const hung = runtime.tick();
-    await Bun.sleep(600);
-    writeFileSync(
-      join(root, "runtime", "lease-expired.json"),
-      JSON.stringify(runtime.status().active),
-    );
-    release!();
-    outage = false;
-    await hung;
-    while (runtime.status().active?.commandId !== config.commands[3]!.id) {
-      assert(Date.now() < deadline);
-      await runtime.tick();
-      await Bun.sleep(20);
+    try {
+      await waitFor(() => runtime.status().active?.phase === "interrupted", {
+        what: "lease expiry during outage",
+        observe: () => runtime.status(),
+      });
+      writeFileSync(
+        join(root, "runtime", "lease-expired.json"),
+        JSON.stringify(runtime.status().active),
+      );
+    } finally {
+      release!();
+      outage = false;
+      await hung;
     }
-    while (!readable(join(root, "results", runtime.status().active!.executionId, "held")))
-      await Bun.sleep(20);
+    await waitForHeld(config.commands[3]!.id);
     writeFileSync(
       join(root, "runtime", "crash-ready.json"),
       JSON.stringify(runtime.status().active),

@@ -1,3 +1,4 @@
+import { waitFor } from "../wait-for";
 import { spyOn } from "bun:test";
 import assert from "node:assert/strict";
 import { createPublicKey } from "node:crypto";
@@ -469,9 +470,13 @@ export async function probeRunnerCoordinator(
     const sweep = spyOn(coordinator.control, "expireConnections").mockRejectedValueOnce(
       new Error("terminating connection due to administrator command"),
     );
-    while (sweep.mock.calls.length < 2) await Bun.sleep(50);
-    const sweeps = sweep.mock.calls.length;
-    sweep.mockRestore();
+    let sweeps: number;
+    try {
+      await waitFor(() => sweep.mock.calls.length >= 2, { timeoutMs: 10_000 });
+      sweeps = sweep.mock.calls.length;
+    } finally {
+      sweep.mockRestore();
+    }
     await exchange(coordinator.port, "/v1/commands", tls.cert, undefined, peer);
     observe("a failed expiry sweep leaves the runner listener serving", true, { sweeps });
     keepAlive = new Agent({ keepAlive: true, maxSockets: 1, ca: tls.cert, ...peer });
@@ -499,7 +504,10 @@ export async function probeRunnerCoordinator(
           .where(eq(q.t.runner.id, identity.runnerId)),
       );
     });
-    while (!retained.destroyed && Date.now() - at < 4500) await Bun.sleep(25);
+    await waitFor(() => retained?.destroyed, {
+      timeoutMs: 4500 - (Date.now() - at),
+      what: "revoked connection closed",
+    });
     assert(retained.destroyed);
     await assert.rejects(exchange(coordinator.port, "/v1/commands", tls.cert, undefined, peer));
     observe(
