@@ -276,6 +276,14 @@ export {
   type LinearSourceOptions,
   type LinearSourceSettings,
 } from "./source";
+export {
+  currentLinearSignInSteps,
+  endOldLinearRefreshSteps,
+  linearSignInInstallSteps,
+  linearSignInSaved,
+  linearSignInSecrets,
+  saveLinearSignInSteps,
+} from "./install-token";
 export { isLinearSourceInstance } from "./plugin-gate";
 export {
   linearTeamKey,

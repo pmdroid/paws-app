@@ -1,1 +1,1 @@
-export default ["core", "credentials", "db", "webhook-body", "workspace"];
+export default ["core", "credentials", "db", "public-address", "webhook-body", "workspace"];

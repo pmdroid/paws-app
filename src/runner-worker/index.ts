@@ -212,6 +212,7 @@ import { checkoutProbeWorktree, probeOutcome } from "./probe-checkout";
 import { AGENT_SESSION_MAX_BYTES } from "../agent-sessions";
 import { excludeRunnerInputs } from "./input-exclude";
 import { agentWaitTracker } from "./agent-wait";
+import { runTool, type ToolTransport } from "./tool";
 import { compactAcpEvent } from "./compact";
 import { fillMissingObjects, MissingObjectsError } from "./missing-objects";
 import {
@@ -279,6 +280,7 @@ export interface RunnerWorkerOptions {
   githubRead?: GitHubReadSource;
   githubReadFailures?: () => readonly GitHubReadFailure[];
   githubReadConfirmMs?: number;
+  toolTransport?: ToolTransport;
 }
 
 export const CHECKPOINT_INTERVAL_MS = 20 * 60_000;
@@ -779,7 +781,7 @@ export interface RunnerWorkerResult {
   executionId: string;
   commandId: string;
   run: Omit<RunAgentResult, "usage"> &
-    Pick<RunnerResult, "usage" | "missingObjects"> & { agentLimits?: AgentLimit[] };
+    Pick<RunnerResult, "usage" | "missingObjects" | "toolReport"> & { agentLimits?: AgentLimit[] };
   candidateSha?: string;
   reviewText?: string;
   text?: string;
@@ -1747,6 +1749,7 @@ export async function executeRunnerCommand(
     if (
       repository &&
       command.type !== "review" &&
+      !(checks && command.tool) &&
       command.repository.mainSha &&
       (checks || !resumed)
     ) {
@@ -1799,6 +1802,57 @@ export async function executeRunnerCommand(
       : await installCommandRuntimes(command, job.executionId, options, emit);
     phase("mise");
     if (installed.failure !== undefined) throw new RuntimeInstallFailure(installed.failure);
+    if (checks && command.tool) {
+      enterPhase("tool");
+      runTemp = join(options.workRoot, ".paws", "runs", job.executionId, "tmp");
+      mkdirSync(runTemp, { recursive: true, mode: 0o700 });
+      const ran = await runTool({
+        tool: command.tool,
+        cwd: worktree,
+        store: join(options.home, ".paws-tools"),
+        temporary: runTemp,
+        signal: options.signal!,
+        ...options.toolTransport,
+      });
+      options.signal!.throwIfAborted();
+      const { bytes, ...report } = ran;
+      const output = RunnerArtifactSchema.parse({
+        id: randomUUID(),
+        path: `${command.tool.name}.out`,
+        displayName: `${command.tool.name}.out`,
+        mimeType: "application/octet-stream",
+        sizeBytes: bytes.length,
+        sha256: createHash("sha256").update(bytes).digest("hex"),
+        attachToIssue: false,
+      });
+      const file = outputFile(
+        options.outputDirectory,
+        `artifact-${output.id}.bytes`,
+        options.resultsGid,
+      );
+      try {
+        writeFileSync(file, bytes);
+        fsyncSync(file);
+      } finally {
+        closeSync(file);
+      }
+      emit({ type: "artifact", requestId: output.id, artifact: output });
+      const result: RunnerWorkerResult = {
+        executionId: job.executionId,
+        commandId: command.id,
+        run: {
+          role: "implementer",
+          stopReason: "end_turn",
+          cancelled: false,
+          timedOut: false,
+          authRequired: false,
+          agentExited: true,
+          toolReport: { name: command.tool.name, ...report, output },
+        },
+      };
+      finishResult(JSON.stringify(result));
+      return result;
+    }
     if (checks) {
       enterPhase("closeout");
       const signal = options.signal!;

@@ -513,7 +513,7 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
           ? null
           : { code: "other", detail: ISSUE_VM_ELSEWHERE }
         : vmRunners.some((vm) => vm.runnerId === runnerId && vm.itemId !== input.itemId)
-          ? { code: "other", detail: ISSUE_VM_TAKEN }
+          ? { code: "offline", detail: ISSUE_VM_TAKEN }
           : null;
     const usePrecomputed = precomputed !== undefined;
     const rows: EligibleRunner[] = [];

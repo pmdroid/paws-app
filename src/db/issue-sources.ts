@@ -1,4 +1,17 @@
-import { and, asc, count, notInArray, eq, gt, isNull, lte, notExists, or, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  count,
+  notInArray,
+  eq,
+  gt,
+  isNull,
+  lt,
+  lte,
+  notExists,
+  or,
+  sql,
+} from "drizzle-orm";
 import {
   lockLinearOrganizationSteps,
   linearTrackerWorkspaceSteps,
@@ -272,6 +285,29 @@ export function* revokeIssueSourceInstallSteps(
         ),
       ),
   );
+}
+
+/* Invariant: A new grant ends an earlier removal. A removal after the grant started stays, and false tells the caller. */
+export function* restoreIssueSourceInstallSteps(
+  q: Q,
+  installId: string,
+  input: { grantStartedAt: number; now: number },
+): Steps<boolean> {
+  const table = q.t.issueSourceInstall;
+  const rows = yield* q.all(
+    q.orm
+      .update(table)
+      .set({ revokedAt: null, connectedAt: input.grantStartedAt, updatedAt: input.now })
+      .where(
+        and(
+          eq(table.id, installId),
+          eq(table.state, "connected"),
+          or(isNull(table.revokedAt), lt(table.revokedAt, input.grantStartedAt)),
+        ),
+      )
+      .returning({ id: table.id }),
+  );
+  return rows.length > 0;
 }
 
 export function* disconnectIssueSourceSteps(
