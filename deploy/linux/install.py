@@ -1671,6 +1671,8 @@ def resolve_requested_agent(request, bun, registry):
             # Security: A newer version in range may still be inside the 48-hour waiting period.
             native = release.AGENT_NATIVE_PACKAGE.get(agent, package)
             pins = {native: request["nativeVersion"]} if request["nativeVersion"] is not None and native != package else None
+            if "program" in request:
+                pins = {pin["name"]: pin["version"] for pin in request["packages"] if pin["name"] != package}
             entry = release.agent_entry(bun, agent, version, pathlib.Path(workspace), registry=registry, pins=pins, program_package=package)
         except subprocess.TimeoutExpired as error:
             raise AgentInstallError(agent, version, "resolving its lockfile timed out") from error
@@ -1776,7 +1778,7 @@ def process_agent_requests(bun, base=BASE, registry=DEFAULT_REGISTRY, requests=A
                 if apply_agent_request(request, state, bun, base, registry, save) == "waiting":
                     waiting = True
             # Invariant: An unreadable request file names nothing, so it must not remove any plugin.
-            if pending is not None and remove_withdrawn_plugins(base, {request["agent"] for request in pending}, status):
+            if pending is not None and remove_withdrawn_plugins(base, {request["agent"] for request in pending}, status, save):
                 waiting = True
             for agent in [*release.AGENT_PACKAGES, *(request["agent"] for request in pending or ())]:
                 status["agents"][agent]["current"] = current_agent_version(agent_folder(base, agent))
@@ -1788,7 +1790,7 @@ def process_agent_requests(bun, base=BASE, registry=DEFAULT_REGISTRY, requests=A
         sleep(AGENT_POLL_SECONDS)
 
 
-def remove_withdrawn_plugins(base, wanted, status):
+def remove_withdrawn_plugins(base, wanted, status, save):
     """Delete each plugin agent Paws no longer sends; True while a session still holds one of its versions."""
     plugins = base / "plugin-agents"
     holding = False
@@ -1798,6 +1800,7 @@ def remove_withdrawn_plugins(base, wanted, status):
             status["agents"][name]["request"] = None
         else:
             status["agents"].pop(name)
+    save()  # Persist withdrawal before a crash can leave an installed receipt without a launcher.
     for folder in sorted(plugins.iterdir()) if real_directory(plugins) else ():
         if folder.name in wanted or not real_directory(folder):
             continue

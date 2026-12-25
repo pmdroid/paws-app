@@ -211,7 +211,6 @@ export {
   RunnerInstalledAgentSchema,
   RunnerInstalledAgentsSchema,
   type RunnerAgentTarget,
-  type RunnerPluginAgentTarget,
   type RunnerCodingAgent,
   type RunnerInstalledAgent,
 } from "./agents";

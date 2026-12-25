@@ -85,7 +85,9 @@ export const RunnerAgentTargetsSchema = z
     (targets) =>
       targets.filter((target) => !legacyAgent(target.agent)).length <= PLUGIN_AGENT_LIMIT,
   )
-  .refine((targets) => JSON.stringify(targets).length <= REQUEST_FILE_BUDGET);
+  .refine(
+    (targets) => new TextEncoder().encode(JSON.stringify(targets)).length <= REQUEST_FILE_BUDGET,
+  );
 
 export const RunnerInstalledAgentSchema = z.object({
   agent: RunnerAgentIdSchema,

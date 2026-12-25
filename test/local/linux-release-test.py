@@ -1002,7 +1002,7 @@ class AgentInstallation(unittest.TestCase):
         self.assertEqual(self.current("claude"), "2.0.0")
 
     def publish_plugin(self, version, files):
-        metadata = {"bin": {"acme-acp": "dist/acp.js"}, "dependencies": {"@acme/acp-helper": "1.0.0"}}
+        metadata = {"bin": {"acme-acp": "dist/acp.js"}, "dependencies": {"@acme/acp-helper": "^1.0.0"}}
         self.registry.publish("@acme/acp-helper", "1.0.0", {}, {"index.js": (b"module.exports = 1;\n", 0o644)})
         self.registry.publish("@acme/acp-agent", version, metadata, files)
         self.addCleanup(lambda: [self.registry.packuments.pop(name, None) for name in ("@acme/acp-agent", "@acme/acp-helper")])
@@ -1016,6 +1016,7 @@ class AgentInstallation(unittest.TestCase):
     def test_a_plugin_agent_installs_its_program_runs_it_over_acp_and_is_removed_when_withdrawn(self):
         self.publish_plugin("1.0.0", {"dist/acp.js": (node_agent("acme-acp", "1.0.0"), 0o644)})
         self.installed_one()
+        self.registry.publish("@acme/acp-helper", "1.1.0", {}, {"index.js": (b"module.exports = 2;", 0o644)})
         status = self.process([self.request("codex", "2.0.0", "codex-update", native="2.0.0"), self.plugin_request("plugin-1")])
         self.assertEqual(status["agents"]["acme-agent"], {"current": "1.0.0", "request": {"id": "plugin-1", "version": "1.0.0", "status": "installed"}})
         self.assertEqual(self.current("codex"), "2.0.0")
@@ -1034,6 +1035,24 @@ class AgentInstallation(unittest.TestCase):
         self.assertNotIn("acme-agent", status["agents"])
         self.assertEqual(self.current("codex"), "2.0.0")
         self.assertEqual(self.current("claude"), "1.0.0")
+
+    def test_interrupted_withdrawal_and_malformed_lock(self):
+        self.publish_plugin("1.0.0", {"dist/acp.js": (node_agent("acme-acp", "1.0.0"), 0o644)})
+        self.installed_one()
+        request = self.plugin_request("plugin-1")
+        parse = release.parse_lockfile
+        def malformed(text):
+            return {"packages": {"bad": []}, "workspaces": {}} if "acp-agent" in text else parse(text)
+        with mock.patch.object(self.installer.release, "parse_lockfile", malformed):
+            status = self.process([self.plugin_request("bad"), self.request("claude", "2.0.0", "next")])
+        self.assertEqual(status["agents"]["acme-agent"]["request"]["status"], "failed")
+        self.assertEqual(self.current("claude"), "2.0.0")
+        self.process([request])
+        with mock.patch.object(self.installer.shutil, "rmtree", side_effect=InterruptedError()), self.assertRaises(InterruptedError):
+            self.process([])
+        self.assertFalse((self.base / "plugin-bin/acme-agent").exists())
+        self.process([request])
+        self.assertTrue((self.base / "plugin-bin/acme-agent").exists())
 
     def test_a_plugin_sent_again_while_a_turn_holds_its_withdrawn_version_gets_its_launcher_back(self):
         self.publish_plugin("1.0.0", {"dist/acp.js": (node_agent("acme-acp", "1.0.0"), 0o644)})

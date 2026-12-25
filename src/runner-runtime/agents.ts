@@ -75,13 +75,25 @@ export function openRunnerAgents(
       for (const agent of [...SUPPORTED_AGENTS, ...plugins.map((target) => target.agent)]) {
         const version = current(agent);
         if (version === null && legacyAgent(agent)) continue;
-        if (version !== null) rows.push({ agent, version, status: "current" });
+        if (version !== null && legacyAgent(agent))
+          rows.push({ agent, version, status: "current" });
         const target = forwarded.find((entry) => entry.agent === agent);
         if (!target) continue;
         const done = status[agent]?.request;
         const answered = done?.id === target.id ? done : undefined;
         // Why: A refused request for the version already current must still reach Paws.
-        if (target.version === version && answered?.status !== "failed") continue;
+        if (target.version === version) {
+          if (legacyAgent(agent) && answered?.status !== "failed") continue;
+          if (
+            !legacyAgent(agent) &&
+            answered?.status === "installed" &&
+            answered.version === version &&
+            existsSync(join(base, "plugin-bin", agent))
+          ) {
+            rows.push({ agent, version, status: "current" });
+            continue;
+          }
+        }
         if (answered?.status === "failed")
           rows.push({
             agent,

@@ -11,7 +11,9 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openRunnerAgents } from "../src/runner-runtime";
-import type { RunnerAgentTarget, RunnerPluginAgentTarget } from "../src/runner-protocol";
+import type { RunnerAgentTarget } from "../src/runner-protocol";
+import type { RunnerPluginAgentTarget } from "../src/runner-protocol/agents";
+import { RunnerHeartbeatSchema } from "../src/runner-daemon/work";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -204,6 +206,17 @@ test("a plugin agent's package and command reach the installer, and its first in
   });
   mkdirSync(join(runner.base, "plugin-agents", "acme-agent", "1.0.0"), { recursive: true });
   symlinkSync("1.0.0", join(runner.base, "plugin-agents", "acme-agent", "current"));
+  expect(agents.installed()).toContainEqual(
+    expect.objectContaining({ agent: plugin.agent, status: "installing" }),
+  );
+  runner.status({
+    [plugin.agent]: { request: { id: plugin.id, version: plugin.version, status: "installed" } },
+  });
+  expect(agents.installed()).toContainEqual(
+    expect.objectContaining({ agent: plugin.agent, status: "installing" }),
+  );
+  mkdirSync(join(runner.base, "plugin-bin"));
+  writeFileSync(join(runner.base, "plugin-bin", plugin.agent), "", { mode: 0o755 });
   expect(agents.installed()).toContainEqual({
     agent: "acme-agent",
     version: "1.0.0",
@@ -238,6 +251,18 @@ test("at most five plugins are taken, so the inventory always fits the heartbeat
       agent: `acme-${index}`,
     }));
   expect(() => agents.apply(many(6))).toThrow();
+  const leases = [{ runId: "run-1", generation: 1, expiresAt: 1234 }];
+  for (const batch of [
+    many(6),
+    many(5).map((t) => ({
+      ...t,
+      packages: [t.packages[0], ...Array(63).fill({ ...t.packages[0], name: "a".repeat(200) })],
+    })),
+  ]) {
+    const reply = RunnerHeartbeatSchema.parse({ leases, fenced: [], agents: batch });
+    expect(reply.leases).toEqual(leases);
+    expect(reply.agents).toBeUndefined();
+  }
   agents.apply([
     { ...update, agent: "codex" },
     { ...update, agent: "opencode" },

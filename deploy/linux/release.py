@@ -509,6 +509,8 @@ def agent_entry(bun, agent, version, workspace, seed=None, registry=None, pins=N
     lockfile.pop("overrides", None)
     packages = []
     for path, locked in sorted(lockfile["packages"].items()):
+        if not isinstance(locked, list) or len(locked) != 4 or not isinstance(locked[0], str) or not isinstance(locked[3], str):
+            raise ValueError(f"Invalid lockfile package for {agent}")
         # Why: The installer always names the registry itself; a lockfile entry never points at a tarball URL.
         if registry and isinstance(locked, list) and len(locked) > 1 and isinstance(locked[1], str) and locked[1].startswith(registry):
             locked[1] = ""
