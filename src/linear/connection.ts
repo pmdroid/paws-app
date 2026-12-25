@@ -22,8 +22,7 @@ export type LinearConnection = {
   fileFindingIssue: ReturnType<typeof createLinearFindingIssueMethods>["fileFindingIssue"];
 };
 
-// Why: sign-in, members, team checks, Hoot and finding issues need the Linear app connection
-// without the old event path, and they read it before issue sources start.
+// Why: Sign-in, members, team checks, Hoot and finding issues need the Linear app connection without the old event path, and they read it before issue sources start.
 export async function openLinearConnection(options: {
   db: Db;
   secretsDir: string;
