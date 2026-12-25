@@ -496,14 +496,16 @@ const bootContext = {
   enrollment: { token: "synthetic_enrollment_not_a_secret_00001", expiresAt: now + 600_000 },
 };
 
-test("all issue VM setup paths give account homes 256 MiB of temporary storage", () => {
+// Why: Skill hooks run scripts from the account homes, and noexec refuses them.
+test("all issue VM setup paths give account homes 256 MiB of temporary storage that can run scripts", () => {
   const { runnerBootstrap } = fixture().open(options, bootstrapConfig);
   for (const script of [
     runnerBootstrap!.render(bootContext),
     readFileSync(join(import.meta.dir, "../deploy/issue-vm/provision.sh"), "utf8"),
     readFileSync(join(import.meta.dir, "../src/provisioning/bootstrap.ts"), "utf8"),
   ]) {
-    expect(script).toContain("tmpfs $homes tmpfs nosuid,nodev,noexec,size=256m,mode=0770");
+    expect(script).toContain("tmpfs $homes tmpfs nosuid,nodev,size=256m,mode=0770");
+    expect(script).not.toContain("noexec");
   }
 });
 
@@ -688,7 +690,7 @@ function runFirstBoot(failure: string) {
         'printf "%s\\n" "$cmd" >> "$LOG"',
         'case "$cmd" in',
         'id) case "$*" in "-u") echo 0;; "-u paws-runner") echo 900;; "-u paws-agent") [[ "$FAILURE" != shared_uid ]] && echo 901 || echo 900;; "-g paws-agent") echo 902;; "-g paws-runner") echo 903;; *) exit 7;; esac;;',
-        'findmnt) case "$*" in *FSTYPE*accounts*) [[ "$FAILURE" != mount ]] && echo tmpfs || echo ext4;; *FSTYPE*credentials*) [[ "$FAILURE" != disk_credentials ]] && echo tmpfs || echo ext4;; *FSTYPE*) echo tmpfs;; *OPTIONS*) [[ "$FAILURE" != executable_homes ]] && echo rw,nosuid,nodev,noexec || echo rw,nosuid,nodev;; *) exit 7;; esac;;',
+        'findmnt) case "$*" in *FSTYPE*accounts*) [[ "$FAILURE" != mount ]] && echo tmpfs || echo ext4;; *FSTYPE*credentials*) [[ "$FAILURE" != disk_credentials ]] && echo tmpfs || echo ext4;; *FSTYPE*) echo tmpfs;; *OPTIONS*) [[ "$FAILURE" != setuid_homes ]] && echo rw,nosuid,nodev || echo rw,nodev;; *) exit 7;; esac;;',
         "dpkg) echo amd64;;",
         'date) if [[ "$FAILURE" == expired ]]; then echo 1800000600; elif [[ "$FAILURE" == slow ]] && grep -q apt-get "$LOG"; then echo 1800000595; elif [[ "$FAILURE" == near ]]; then echo 1800000590; else echo 1800000000; fi;;',
         'timeout) [[ "$1" != --kill-after=5 ]] || shift; if [[ "$FAILURE" == near && "$2" != systemctl ]]; then test "$1" -le 5; fi; shift; exec "$@";;',
@@ -774,7 +776,7 @@ for (const [failure, stage] of [
   ["expired", "prepare"],
   ["timeout", "packages"],
   ["disk_credentials", "hardening"],
-  ["executable_homes", "hardening"],
+  ["setuid_homes", "hardening"],
   ["shared_uid", "hardening"],
   ["install", "packages"],
   ["checksum", "runner"],

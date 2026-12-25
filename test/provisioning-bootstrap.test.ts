@@ -520,7 +520,7 @@ test("issue VM startup prepares private sign-in storage before enabling the serv
     const marker = join(dir, "paws-runner", "issue-vm");
     writeFileSync(
       fstab,
-      `proc /proc proc defaults 0 0\ntmpfs ${homes} tmpfs nosuid,nodev,noexec,size=64m,mode=0770,uid=123,gid=456 0 0\n`,
+      `proc /proc proc defaults 0 0\ntmpfs ${homes} tmpfs nosuid,nodev,noexec,size=256m,mode=0770,uid=123,gid=456 0 0\n`,
     );
     const exe = setup();
     const setupMount = /^sudo sh -c 'set -eu\nhomes=/;
@@ -570,11 +570,11 @@ test("issue VM startup prepares private sign-in storage before enabling the serv
       expect(command).toContain("/paws-runner.service.d/credentials.conf");
       return {};
     });
-    const entry = `proc /proc proc defaults 0 0\ntmpfs ${homes} tmpfs nosuid,nodev,noexec,size=256m,mode=0770,uid=123,gid=456 0 0\n`;
+    const entry = `proc /proc proc defaults 0 0\ntmpfs ${homes} tmpfs nosuid,nodev,size=256m,mode=0770,uid=123,gid=456 0 0\n`;
     exe.scriptExec(VM, START_RUNNER, () => {
       expect(readFileSync(marker, "utf8")).toBe("");
       expect(readFileSync(fstab, "utf8")).toBe(entry);
-      expect(readFileSync(`${fstab}.paws-backup`, "utf8")).toContain("size=64m");
+      expect(readFileSync(`${fstab}.paws-backup`, "utf8")).toContain("noexec");
       expect(readdirSync(dir).filter((name) => /^fstab\.\w{6}$/.test(name))).toEqual([]);
       expect(readFileSync(join(dir, "mounted"), "utf8")).toBe("mounted\n");
       return {};

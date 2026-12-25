@@ -754,7 +754,7 @@ const ACCOUNT_HOMES_TMPFS_COMMAND = `sudo sh -c ${shellQuote(
     "gid=$(id -g paws-agent)",
     '[ ! -L "$homes" ]',
     'mkdir -p "$homes"',
-    'entry="tmpfs $homes tmpfs nosuid,nodev,noexec,size=256m,mode=0770,uid=$uid,gid=$gid 0 0"',
+    'entry="tmpfs $homes tmpfs nosuid,nodev,size=256m,mode=0770,uid=$uid,gid=$gid 0 0"',
     'if ! grep -Fxq -- "$entry" /etc/fstab; then',
     "  cp -p /etc/fstab /etc/fstab.paws-backup",
     "  next=$(mktemp /etc/fstab.XXXXXX)",
