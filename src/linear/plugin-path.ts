@@ -5,7 +5,12 @@ import { sessionCreatedKey, type AcceptedLinearEvent } from "./events";
 import { createLinearIssueProvider } from "./issue-provider";
 import { builtinActs, compareLinearPaths, pluginActs } from "./plugin-watch";
 import { isRecord, readString } from "./read";
-import { parseAgentEvent, verifyLinearDelivery } from "./webhook";
+import {
+  parseAgentEvent,
+  verifyLinearDelivery,
+  WEBHOOK_CURSOR,
+  WEBHOOK_SESSION_CURSOR,
+} from "./webhook";
 
 export type LinearPathMode = "builtin" | "watch" | "plugin";
 
@@ -34,6 +39,7 @@ export type LinearPathRouterStore = {
     differences: readonly string[];
   }): Promise<void>;
   recordSends?(input: { workspaceId: string; now: number }): Promise<void>;
+  setCursor(name: string, cursorMs: number): Promise<void>;
 };
 
 export type LinearPathRouterOptions = {
@@ -106,6 +112,10 @@ export function createLinearPathRouter(options: LinearPathRouterOptions) {
     });
     if (path === "plugin") {
       if (options.plugin) {
+        /* Why: The health check, the poller and the disabled-webhook warning read these cursors to tell that Linear reaches Paws. The built-in handler writes them before it stores the event; a plugin delivery that skipped them would read as silence. */
+        await options.store.setCursor(WEBHOOK_CURSOR, receivedAt);
+        if (event.action !== "other")
+          await options.store.setCursor(WEBHOOK_SESSION_CURSOR, receivedAt);
         // Security: Someone removed from Linear loses access now, not at the daily member check.
         await options.membersChanged?.(event);
         return options.plugin(replay(request, bytes), workspaceId);
