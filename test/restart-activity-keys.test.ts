@@ -1,3 +1,4 @@
+import { waitFor } from "./wait-for";
 import path from "node:path";
 import { expect, test } from "bun:test";
 import {
@@ -100,18 +101,42 @@ test("updates from a run that Paws resumes after a restart all land in the outbo
         return { command: process.execPath, args: [fakeAgent, "", script], env: process.env };
       },
     });
-    return { jobs, outbox, orchestrator };
+    let ticking: Promise<unknown> | undefined;
+    let failure: unknown;
+    return {
+      outbox,
+      orchestrator,
+      startTick() {
+        if (failure) throw failure;
+        ticking ??= jobs
+          .tick()
+          .catch((error: unknown) => {
+            failure = error;
+          })
+          .finally(() => {
+            ticking = undefined;
+          });
+      },
+      async shutdown() {
+        try {
+          await orchestrator.shutdown();
+        } finally {
+          await ticking;
+        }
+      },
+    };
   };
   const until = async (paws: ReturnType<typeof open>, count: number) => {
-    const deadline = Date.now() + 60_000;
-    let ticking: Promise<unknown> = Promise.resolve();
-    while (Date.now() < deadline) {
-      if (sent >= count) return;
-      await paws.orchestrator.reconcileExecution();
-      await paws.outbox.tick();
-      ticking = ticking.then(() => paws.jobs.tick()).catch(() => undefined);
-      await Promise.race([ticking, Bun.sleep(50)]);
-    }
+    await waitFor(
+      async () => {
+        if (sent >= count) return true;
+        await paws.orchestrator.reconcileExecution();
+        await paws.outbox.tick();
+        paws.startTick();
+        return sent >= count;
+      },
+      { timeoutMs: 60_000, what: "activity " + count, observe: () => sent },
+    );
   };
   let paws = open(db);
   try {
@@ -125,7 +150,7 @@ test("updates from a run that Paws resumes after a restart all land in the outbo
     expect(sent).toBe(3);
     const runId = (await listWorkItems(db))[0]!.currentRunId!;
 
-    await paws.orchestrator.shutdown();
+    await paws.shutdown();
     await prepareShutdown(db);
     await opened.close();
     opened = await reopen();
@@ -154,7 +179,7 @@ test("updates from a run that Paws resumes after a restart all land in the outbo
       "Opened the pull request.",
     ]);
   } finally {
-    await paws.orchestrator.shutdown().catch(() => undefined);
+    await paws.shutdown().catch(() => undefined);
     await opened.close();
     await layout.cleanup();
   }

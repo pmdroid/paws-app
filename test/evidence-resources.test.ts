@@ -1,3 +1,4 @@
+import { waitFor } from "./wait-for";
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -312,12 +313,18 @@ test("evidence metadata and files follow membership changes", async () => {
     const etag = before.headers.get("etag")!;
     expect(before.status).toBe(200);
     await f.revoke();
-    await Bun.sleep(1_100);
-    const revoked = await fetch(
-      f.url(`/api/evidence/${f.video.id}/metadata`),
-      f.signedIn({ headers: { "If-None-Match": etag } }),
+    await waitFor(
+      async () => {
+        const revoked = await fetch(
+          f.url(`/api/evidence/${f.video.id}/metadata`),
+          f.signedIn({ headers: { "If-None-Match": etag } }),
+        );
+        if (revoked.status === 304) return false;
+        expect(revoked.status).toBe(404);
+        return true;
+      },
+      { timeoutMs: 1_100, what: "the revoked evidence metadata to stop matching its ETag" },
     );
-    expect(revoked.status).toBe(404);
     expect((await fetch(f.url(`/api/evidence/${f.video.id}`), f.signedIn())).status).toBe(404);
     const gallery = (await (await fetch(f.url("/api/evidence"), f.signedIn())).json()) as {
       evidence: Evidence[];

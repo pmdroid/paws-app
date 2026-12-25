@@ -1,3 +1,4 @@
+import { waitFor } from "./wait-for";
 import { expect, test } from "bun:test";
 import { eq, sql } from "drizzle-orm";
 import { JOB_KIND } from "../src/core";
@@ -446,8 +447,9 @@ test("revoke returns after durable Stop while all interrupts are still pending",
           method: "PUT",
           headers: f.headers("admin"),
           body: JSON.stringify({ userId: "member", revoked: true }),
+          signal: AbortSignal.timeout(2_000),
         });
-        const response = await Promise.race([pending, Bun.sleep(2000).then(() => null)]);
+        const response = await pending;
         expect(response?.status).toBe(200);
         expect(new Set(called)).toEqual(new Set(["controlled", "other"]));
         expect((await getWorkItem(f.db, "controlled"))?.state).toBe("cancelled");
@@ -518,8 +520,17 @@ test("a forced attribution refresh corrects an inactive snapshot after joining a
           headers: f.headers("member"),
         }),
       );
-      for (let idle = 0; idle < 5; idle = calls > before && inFlight === 0 ? idle + 1 : 0)
-        await Bun.sleep(1);
+      let idle = 0;
+      await waitFor(
+        () => {
+          idle = calls > before && inFlight === 0 ? idle + 1 : 0;
+          return idle >= 5;
+        },
+        {
+          what: "attribution lookup to settle behind the membership refresh",
+          observe: () => ({ calls, inFlight, idle }),
+        },
+      );
       gate.resolve();
       await refresh;
       await attribution;

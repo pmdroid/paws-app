@@ -1,3 +1,4 @@
+import { waitFor } from "./wait-for";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
@@ -84,12 +85,24 @@ for (const [answer, restartFrom, kind] of [
       },
     });
     let ticking: Promise<unknown> | null = null;
+    let failure: unknown;
     const until = async (done: () => Promise<boolean>) => {
-      for (let deadline = Date.now() + 60_000; Date.now() < deadline && !(await done());) {
-        ticking ??= tickWithRestartsPg(jobs, orchestrator, db).finally(() => (ticking = null));
-        await Promise.race([ticking, Bun.sleep(100)]);
-        await outbox.tick();
-      }
+      await waitFor(
+        async () => {
+          if (failure) throw failure;
+          if (await done()) return true;
+          ticking ??= tickWithRestartsPg(jobs, orchestrator, db)
+            .catch((error: unknown) => {
+              failure = error;
+            })
+            .finally(() => {
+              ticking = null;
+            });
+          await outbox.tick();
+          return await done();
+        },
+        { timeoutMs: 60_000, what: done.toString(), observe: () => stateOfPg(db, "ENG-7") },
+      );
     };
     try {
       await orchestrator.onLinearEvent(event("created", null));
@@ -110,6 +123,7 @@ for (const [answer, restartFrom, kind] of [
       expect(restarted).toEqual(restartFrom);
     } finally {
       await orchestrator.shutdown().catch(() => undefined);
+      await ticking;
       await close();
       await layout.cleanup();
     }

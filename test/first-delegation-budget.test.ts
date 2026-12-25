@@ -449,7 +449,6 @@ async function firstDelegation(
       await rows(db, sql`UPDATE runner SET last_seen_at=${clock.now()}`);
       await runDue();
       clock.advance(60_000);
-      await Bun.sleep(1);
     }
   };
   try {

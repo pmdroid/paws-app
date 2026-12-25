@@ -83,8 +83,6 @@ const SLEEPING_TESTS = new Set([
   "closeout-timeout-policy.test.ts",
   "control-lane.test.ts",
   "credential-refresh.test.ts",
-  "evidence-resources.test.ts",
-  "first-delegation-budget.test.ts",
   "github-delivery-merge.test.ts",
   "github-hosted-connect.test.ts",
   "http-request-metrics.test.ts",
@@ -116,7 +114,6 @@ const SLEEPING_TESTS = new Set([
   "loop.e2e.delegation.test.ts",
   "loop.e2e.merge.test.ts",
   "loop.e2e.reviewers.test.ts",
-  "loop.handover.test.ts",
   "loop.out-of-memory.test.ts",
   "loop.question-resume.test.ts",
   "loop.remote-follow-up.test.ts",
@@ -128,8 +125,6 @@ const SLEEPING_TESTS = new Set([
   "push-outage.test.ts",
   "recovering-slot-reservation.test.ts",
   "remote-closeout-output.test.ts",
-  "restart-activity-keys.test.ts",
-  "rewritten-branch.test.ts",
   "risk-display.test.ts",
   "roles.test.ts",
   "runner-capacity-wait.test.ts",
@@ -137,7 +132,6 @@ const SLEEPING_TESTS = new Set([
   "runner-cleanup-responsive.test.ts",
   "runner-closeout-restart.test.ts",
   "runner-fault-matrix.test.ts",
-  "runner-follow-up.test.ts",
   "runner-host-status.test.ts",
   "runner-offline-authority.test.ts",
   "runner-phantom-reservation.test.ts",
@@ -176,7 +170,6 @@ const SLEEPING_TESTS = new Set([
   "workspace-access-startup.test.ts",
   "workspace-assignments.test.ts",
   "workspace-required.test.ts",
-  "workspace-revocation.test.ts",
 ]);
 
 test("rejects fixed sleeps in test files", () => {

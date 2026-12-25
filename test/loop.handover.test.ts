@@ -1,3 +1,4 @@
+import { waitFor } from "./wait-for";
 import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import path from "node:path";
@@ -254,23 +255,32 @@ async function handOver(options: {
   });
   try {
     await orchestrator.onLinearEvent(createdEvent());
-    const deadline = Date.now() + 60_000;
-    const started = () => handed;
-    while (Date.now() < deadline && !started()) {
-      const job = await tickWithRestartsPg(jobs, orchestrator, db);
-      await orchestrator.reconcileExecution();
-      await jobs.tick(["run.resume"]);
-      if (job === null) {
+    const settled = async () => {
+      if (!handed) return false;
+      const item = (await listWorkItems(db))[0]!;
+      if (item.state === "failed") return true;
+      if (options.ask) return item.state === "awaiting_input" && tracker.questions.length > 0;
+      return (
+        item.state === "running" && (await getWorkItem(db, item.id))?.checkpoint?.wipCommit === wip
+      );
+    };
+    await waitFor(
+      async () => {
+        await tickWithRestartsPg(jobs, orchestrator, db);
+        if (!handed) {
+          await orchestrator.reconcileExecution();
+          await jobs.tick(["run.resume"]);
+        }
         await outbox.tick();
-        await Bun.sleep(20);
-      }
-    }
-    for (let index = 0; index < 50; index++) {
-      const job = await tickWithRestartsPg(jobs, orchestrator, db);
-      await outbox.tick();
-      await outbox.idle();
-      if (job === null) await Bun.sleep(10);
-    }
+        await outbox.idle();
+        return await settled();
+      },
+      {
+        timeoutMs: 60_000,
+        what: "handover result and pending question delivery",
+        observe: () => stateOfPg(db, "ENG-8"),
+      },
+    );
     const item = (await listWorkItems(db))[0]!;
     return {
       wip,

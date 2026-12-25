@@ -1,3 +1,4 @@
+import { waitFor } from "./wait-for";
 import { expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -104,7 +105,7 @@ for (const emptyDelivery of [true, false])
       async (options) => {
         calls++;
         if (emptyDelivery) {
-          await Bun.sleep(10);
+          await waitFor(() => deliveries > 1, { what: "empty follow-up consumed" });
           expect(options.signal?.aborted).toBe(false);
         } else if (calls === 1) {
           return { ...finished(true), stopReason: "error", interrupted: true };

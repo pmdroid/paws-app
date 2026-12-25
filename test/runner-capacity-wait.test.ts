@@ -387,7 +387,7 @@ async function capacity(mixed: boolean) {
         q.all(q.orm.select({ itemId: q.t.schedulerAdmission.itemId }).from(q.t.schedulerAdmission)),
       ),
     ).toHaveLength(5);
-    loop = jobs.run(controller.signal, (ms) => Bun.sleep(ms));
+    loop = jobs.run(controller.signal);
     await fifthStarted.promise;
     const parked = async () =>
       (await listJobs(db)).filter(
