@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
 import { throwawayEnvironment } from "../scripts/throwaway-environment";
+import { LinearTaskAccess } from "../src/loop";
 import { runProof, type Proof } from "./proofs/harness";
 import answer from "./proofs/native-work-answer";
 import artifact from "./proofs/native-work-artifact";
@@ -39,4 +40,19 @@ test("work with no issue saved as a plan ends with the plan on the Paws session 
 
 test("work with no issue saved as code still opens a pull request with Linear task modes on", async () => {
   await prove("native-work-merged", { ...merged, linearTaskModes: true });
+}, 240_000);
+
+test("work with no issue saved as code opens a pull request while Linear is connected", async () => {
+  await prove("native-work-merged", {
+    ...merged,
+    linearTaskModes: true,
+    linearAccess: (db) =>
+      new LinearTaskAccess(db, {
+        access: null,
+        lifecycle: null,
+        oauthClientId: null,
+        appUserId: null,
+        stopSession: function* () {},
+      }),
+  });
 }, 240_000);

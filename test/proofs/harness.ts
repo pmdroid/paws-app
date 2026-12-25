@@ -626,6 +626,7 @@ export type Proof = {
   agentOptions?(input: LaunchInput): Partial<FakeScript>;
   intakeHelper?: OrchestratorOptions["intakeHelper"];
   linearTaskModes?: boolean;
+  linearAccess?: (db: Db) => OrchestratorOptions["linearAccess"];
   startupGates?: (db: Db) => Required<Pick<OrchestratorOptions, "admission" | "publicationReady">>;
   commitPolicyForItem?: (db: Db) => OrchestratorOptions["commitPolicyForItem"];
   run(context: ProofContext): Promise<void>;
@@ -822,6 +823,7 @@ export async function runProof(name: string, proof: Proof, dir: string) {
       ...(proof.restoreCandidateCommits ? { repositoryToken: async () => "proof-fake-token" } : {}),
       intakeHelper: proof.intakeHelper,
       ...(proof.linearTaskModes ? { linearTaskModes: true } : {}),
+      ...(proof.linearAccess ? { linearAccess: proof.linearAccess(db) } : {}),
       ...(proof.member ? { pullRequestMember: async () => proof.member! } : {}),
       ...(proof.runnerSignIn ? { runnerSignIn: async () => proof.runnerSignIn! } : {}),
       ...(proof.commitPolicyForItem ? { commitPolicyForItem: proof.commitPolicyForItem(db) } : {}),
