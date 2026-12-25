@@ -20,7 +20,8 @@ import {
   syncWorkspaceMember,
   type Db,
 } from "../src/db";
-import { createFakeTracker, type SessionUpdate } from "../src/linear";
+import { createFakeTracker } from "../src/linear";
+import type { SessionUpdate } from "../src/core";
 import { Orchestrator } from "../src/loop";
 import { createLiveStatusProvider } from "../src/dashboard";
 import { eq } from "drizzle-orm";

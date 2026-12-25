@@ -18,9 +18,9 @@ import {
   acknowledgeNewSession,
   createFakeTracker,
   type AcceptedLinearEvent,
-  type EpicSnapshot,
   type TrackerAdapter,
 } from "../src/linear";
+import type { EpicSnapshot } from "../src/core";
 import { setJournalSink } from "../src/journal";
 import { type AgentLaunch } from "../src/loop";
 import { tempHome } from "./helpers";

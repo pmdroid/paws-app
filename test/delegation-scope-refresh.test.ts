@@ -8,12 +8,8 @@ import {
   saveTaskModeSteps,
 } from "../src/db";
 import { createItemReconciler, intakeDelegatedIssue, type ItemChanges } from "../src/intake";
-import {
-  createFakeLinearIssueLifecycle,
-  createFakeTracker,
-  type EpicSnapshot,
-  type LinearSubIssue,
-} from "../src/linear";
+import { createFakeLinearIssueLifecycle, createFakeTracker } from "../src/linear";
+import type { EpicSnapshot, LinearSubIssue } from "../src/core";
 import type { WorkBrief } from "../src/core";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";

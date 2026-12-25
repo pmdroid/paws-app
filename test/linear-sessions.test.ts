@@ -1,11 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import {
-  createFakeTracker,
-  createLinearTracker,
-  type LinearClient,
-  type ProgressUpdate,
-  type SessionUpdate,
-} from "../src/linear";
+import { createFakeTracker, createLinearTracker, type LinearClient } from "../src/linear";
+import type { ProgressUpdate, SessionUpdate } from "../src/core";
 
 const ACTIVITY_ID = "c782d852-b988-4a04-9db6-cf4c61e65101";
 

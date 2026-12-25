@@ -3,13 +3,13 @@ import { describe, expect, test } from "bun:test";
 import {
   createFakeTracker,
   LinearEntityNotFoundError,
-  type EpicSnapshot,
   type IntakePollSource,
   type IntakeSighting,
   type PolledIssue,
   type PolledSession,
   createLinearIssueProvider,
 } from "../src/linear";
+import type { EpicSnapshot } from "../src/core";
 // Invariant: Temporary deep import until src/linear/index.ts exports the Linear issue provider.
 import {
   createFakeIssueProvider,

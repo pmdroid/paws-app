@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { ensureLinearSession, recordLinearInstallation } from "../src/db";
-import type { AcceptedLinearEvent, EpicSnapshot } from "../src/linear";
+import type { AcceptedLinearEvent } from "../src/linear";
+import type { EpicSnapshot } from "../src/core";
 import { json, seed } from "./pglite-fixtures";
 import { createParentFixturePg } from "./local/parent-fixture";
 

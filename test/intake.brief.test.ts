@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import { getWorkItem, acceptanceSnapshotSteps, saveUnstartedWorkTextSteps } from "../src/db";
 import { intakeDelegatedIssue } from "../src/intake";
-import { createFakeTracker, type EpicSnapshot } from "../src/linear";
+import { createFakeTracker } from "../src/linear";
+import type { EpicSnapshot } from "../src/core";
 import { tempStore } from "./pglite";
 
 {
