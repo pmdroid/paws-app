@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { createHash } from "node:crypto";
+import { publishRunnerAnswer } from "../src/runner-answers";
 import { git } from "../src/acp";
 import type { FakeResult, FakeScript } from "../src/acp/testing/script";
 import {
@@ -459,34 +460,50 @@ test.skipIf(!linux)(
   },
 );
 
-test.skipIf(!linux)(
-  "the worker refuses a provider job before opening its signed-in account or launching a child",
-  async () => {
-    const { root, home, command } = await fixture(true);
-    const uid = process.getuid!(),
-      gid = process.getgid!();
-    const spool = { root: join(root, "spool"), runnerUid: uid, agentGid: gid };
-    const results = { root: join(root, "results"), agentUid: uid, resultsGid: gid };
-    for (const [path, mode] of [
-      [spool.root, 0o750],
-      [results.root, 0o770],
-    ] as const) {
-      mkdirSync(path, { mode });
-      chmodSync(path, mode);
-    }
-    publishRunnerJob(
-      spool,
-      { executionId: EXECUTION, command: command() },
-      { repositoryBundle: join(root, "source.bundle") },
-    );
-    const workRoot = join(root, "work");
-    const result = await runRunnerWorker({
+async function spooledProvider() {
+  const { root, home, command, codex } = await fixture(true);
+  const uid = process.getuid!(),
+    gid = process.getgid!();
+  const spool = { root: join(root, "spool"), runnerUid: uid, agentGid: gid };
+  const results = { root: join(root, "results"), agentUid: uid, resultsGid: gid };
+  for (const [path, mode] of [
+    [spool.root, 0o750],
+    [results.root, 0o770],
+  ] as const) {
+    mkdirSync(path, { mode });
+    chmodSync(path, mode);
+  }
+  publishRunnerJob(
+    spool,
+    { executionId: EXECUTION, command: command() },
+    { repositoryBundle: join(root, "source.bundle") },
+  );
+  const workRoot = join(root, "work");
+  const trace = join(root, "trace.json");
+  const script = join(root, "script.json");
+  const integration = {
+    provider,
+    auth: "access-only" as const,
+    command: process.execPath,
+    args: [fakeAgent, trace, script],
+  };
+  const run = (installed?: typeof integration) =>
+    runRunnerWorker({
       executionId: EXECUTION,
       spool,
       results,
       home,
       workRoot,
+      providerIntegration: installed,
     });
+  return { root, home, codex, results, workRoot, trace, script, run, integration, spool };
+}
+
+test.skipIf(!linux)(
+  "the worker refuses a provider job before opening its signed-in account or launching a child",
+  async () => {
+    const { run, results, workRoot } = await spooledProvider();
+    const result = await run();
     expect(result.run).toMatchObject({
       stopReason: "error",
       authRequired: true,
@@ -496,6 +513,133 @@ test.skipIf(!linux)(
     expect(existsSync(workRoot)).toBe(false);
     expect(readFileSync(join(results.root, EXECUTION, "events.jsonl"), "utf8")).toBe("");
   },
+);
+
+test.skipIf(!linux)(
+  "worker requires a matching installed integration and fresh provider file",
+  async () => {
+    for (const scenario of ["missing", "expired", "version", "redirect", "relative"]) {
+      const { run, integration, home, codex, trace, workRoot } = await spooledProvider();
+      const at = Date.now() - (scenario === "expired" ? 100_000 : 0);
+      if (scenario !== "missing") {
+        const store = runnerAgentCredentials(home);
+        const policy = { provider, auth: "access-only" as const, publicFields: {} };
+        store.writeProvider(
+          RUNNER_ACCOUNT,
+          policy,
+          providerAccessFiles(
+            policy,
+            { accessToken: "not-logged", expiresAt: at + 60_000, fields: {} },
+            at,
+          ),
+          at,
+        );
+        if (scenario === "redirect") {
+          const path = join(codex, "..", PROVIDER_ACCESS_FILE);
+          rmSync(path);
+          symlinkSync(join(home, "absent"), path);
+        }
+      }
+      if (scenario === "relative") integration.command = "./agent";
+      const result = await run(
+        scenario === "version"
+          ? { ...integration, provider: { ...provider, implementationVersion: "9.0.0" } }
+          : integration,
+      );
+      expect(result.run.authRequired).toBe(true);
+      expect(JSON.stringify(result)).not.toContain("not-logged");
+      expect(existsSync(trace)).toBe(false);
+      expect(existsSync(workRoot)).toBe(false);
+    }
+  },
+);
+
+test.skipIf(!linux)(
+  "the spooled worker launches the installed ACP integration and sees rotation in one turn",
+  async () => {
+    const { run, integration, home, root, trace, script, results, spool } = await spooledProvider();
+    const store = runnerAgentCredentials(home);
+    const policy = { provider, auth: "access-only" as const, publicFields: {} };
+    const at = Date.now();
+    const issue = (accessToken: string) =>
+      providerAccessFiles(policy, { accessToken, expiresAt: at + 60_000, fields: {} }, at);
+    const first = issue("private-before"),
+      second = issue("private-after");
+    const digest = (files: typeof first) =>
+      createHash("sha256").update(Buffer.from(files[0]!.data, "base64")).digest("hex");
+    const marker = join(root, "ready");
+    writeFileSync(
+      script,
+      JSON.stringify({
+        model: "fixture-model",
+        sessionId: THREAD,
+        loadSession: true,
+        steps: [
+          { type: "provider_rotation", marker, before: digest(first), after: digest(second) },
+          { type: "end" },
+        ],
+      }),
+    );
+    store.writeProvider(RUNNER_ACCOUNT, policy, first, at);
+    try {
+      let finished = false;
+      let rotated = false;
+      const answered = new Set<string>();
+      const running = run(integration).finally(() => {
+        finished = true;
+      });
+      const events = join(results.root, EXECUTION, "events.jsonl");
+      await waitFor(
+        () => {
+          if (existsSync(events)) {
+            for (const line of readFileSync(events, "utf8").split("\n").slice(0, -1)) {
+              const event = withoutJournalTime(JSON.parse(line));
+              if (event.type === "closeout_policy" && !answered.has(event.requestId)) {
+                publishRunnerAnswer(spool, EXECUTION, { requestId: event.requestId, answer: "{}" });
+                answered.add(event.requestId);
+              }
+            }
+          }
+          if (!rotated && existsSync(marker)) {
+            store.writeProvider(RUNNER_ACCOUNT, policy, second, at);
+            rotated = true;
+          }
+          return finished;
+        },
+        {
+          timeoutMs: 12000,
+          observe: () => ({
+            rotated,
+            requests: answered.size,
+            events: existsSync(events)
+              ? readFileSync(events, "utf8")
+                  .trim()
+                  .split("\n")
+                  .filter(Boolean)
+                  .map((line) => JSON.parse(line).type)
+              : [],
+          }),
+        },
+      );
+      const result = await running;
+      expect(rotated).toBe(true);
+      expect(result.run.stopReason).toBe("end_turn");
+      const record = readFileSync(trace, "utf8");
+      expect(
+        JSON.parse(record).methods.filter((method: string) => method === "session/prompt"),
+      ).toHaveLength(1);
+      const out = join(results.root, EXECUTION);
+      expect(
+        JSON.stringify(result) + record + readFileSync(join(out, "events.jsonl"), "utf8"),
+      ).not.toMatch(/private-before|private-after/);
+      expect(existsSync(join(out, "credentials.json"))).toBe(false);
+      expect(existsSync(join(out, "session.ndjson.gz"))).toBe(false);
+    } finally {
+      store.removeProvider(RUNNER_ACCOUNT, provider);
+    }
+    expect(runnerSignInsLeft(home)).toEqual([]);
+  },
+  20000,
 );
 
 const policy = { provider, auth: "access-only" as const, publicFields: { region: ["west"] } };

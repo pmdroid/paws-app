@@ -58,6 +58,7 @@ export {
   markRunnerAccountSignedIn,
   openRunnerAccountHome,
   executionAccount,
+  providerSignInReady,
   publishRunnerAccountHome,
   runnerAccountBindings,
   runnerAccountCache,

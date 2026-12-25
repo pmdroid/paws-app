@@ -122,6 +122,7 @@ import {
   createRunnerResultDirectory,
   openRunnerAccountHome,
   executionAccount,
+  providerSignInReady,
   runnerAccountHome,
   ISSUE_VM_MARKER,
   RUNNER_ACCOUNT_HOMES,
@@ -198,6 +199,8 @@ import {
   type HostToolDefinitions,
   type RunnerArtifact,
   type RunnerCommand,
+  type ProviderCapability,
+  sameProvider,
   type RunnerEvent,
   type RunnerHandoverFailure,
   type RunnerInstalledRuntime,
@@ -3342,6 +3345,13 @@ async function installCommandRuntimes(
 }
 
 export async function runRunnerWorker(options: {
+  // Security: Only the local installation can supply the executable and its sign-in mode.
+  providerIntegration?: {
+    provider: ProviderCapability;
+    auth: "access-only" | "api-key";
+    command: string;
+    args: string[];
+  };
   executionId: string;
   spool: RunnerSpool;
   results: RunnerResults;
@@ -3361,18 +3371,30 @@ export async function runRunnerWorker(options: {
   };
   const job = readRunnerJob(spool, options.executionId);
   const outputDirectory = createRunnerResultDirectory(options.results, options.executionId);
-  if (job.command.type === "run" && job.command.provider)
-    return refuseSignIn(
-      { outputDirectory, resultsGid: options.results.resultsGid, resume: options.resume },
-      job.executionId,
-      job.command,
-      "This runner cannot receive sign-in credentials for plugin agents yet.",
-    );
   const binding = executionAccount(job.command);
-  const signInError =
-    binding && !job.credentials
-      ? `No sign-in for ${binding.agent} account ${binding.account.accountId}: sign in under Settings › Agent accounts in Paws`
-      : undefined;
+  const provider = job.command.type === "run" ? job.command.provider : undefined;
+  const installed = provider ? options.providerIntegration : undefined;
+  let signInError: string | undefined;
+  if (provider) {
+    if (
+      !installed ||
+      !sameProvider(provider, installed.provider) ||
+      !isAbsolute(installed.command) ||
+      job.credentials
+    )
+      signInError = "This runner cannot receive sign-in credentials for plugin agents yet.";
+    else if (
+      !binding ||
+      !providerSignInReady(options.home, binding.account, owners, {
+        provider: installed.provider,
+        auth: installed.auth,
+        publicFields: {},
+      })
+    )
+      signInError = "Plugin agent sign-in unavailable. Sign in again.";
+  } else if (binding && !job.credentials) {
+    signInError = `No sign-in for ${binding.agent} account ${binding.account.accountId}: sign in under Settings › Agent accounts in Paws`;
+  }
   if (signInError && job.command.type !== "checks")
     return refuseSignIn(
       { outputDirectory, resultsGid: options.results.resultsGid, resume: options.resume },
@@ -3382,6 +3404,7 @@ export async function runRunnerWorker(options: {
     );
   return executeRunnerCommand({
     job,
+    ...(installed ? { launch: { command: installed.command, args: installed.args } } : {}),
     inputs: readRunnerJobInputs(spool, options.executionId),
     ...(job.command.type === "run" || job.command.type === "review" || job.command.type === "checks"
       ? {
