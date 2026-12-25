@@ -69,6 +69,7 @@ import {
   taskPath,
 } from "./loop-e2e-support";
 import type { DemoSeed } from "./loop-e2e-support";
+import { waitFor as waitUntil } from "./wait-for";
 
 test.each([false, true, "cap"] as const)(
   "Closeout repairs publish live progress to Linear and the dashboard, stopped: %s",
@@ -89,6 +90,7 @@ test.each([false, true, "cap"] as const)(
     let implementationTurns = 0;
     let entered = "";
     let release = "";
+    let finished = false;
     const heartbeats: (() => void)[] = [];
     const interval = globalThis.setInterval;
     const intervalSpy = spyOn(globalThis, "setInterval").mockImplementation(((
@@ -114,6 +116,7 @@ test.each([false, true, "cap"] as const)(
         if (fixing) {
           entered = path.join(input.worktree, "fix-entered");
           release = path.join(input.worktree, "fix-release");
+          if (finished) writeFileSync(release, "go");
         }
         const scriptPath = path.join(layout.root, `repair-${input.purpose}.json`);
         const script: FakeScript = {
@@ -188,8 +191,11 @@ test.each([false, true, "cap"] as const)(
     try {
       await orchestrator.onLinearEvent(linearEvent("created", null, null, "repair"));
       running = tickWithRestarts(jobs, orchestrator, db);
-      for (let i = 0; i < 1_000 && !existsSync(entered); i++) await Bun.sleep(10);
-      expect(existsSync(entered), await debug(layout, db)).toBe(true);
+      await waitUntil(() => existsSync(entered), {
+        timeoutMs: 30_000,
+        what: "the fix turn to start",
+        observe: () => debug(layout, db),
+      });
       /* Why: Plan and summary are throttled to one request per 30 seconds, so check the newest
        * version queued for Linear rather than waiting for it to be sent.
        */
@@ -278,10 +284,11 @@ test.each([false, true, "cap"] as const)(
       expect(await stateOf(db, "ENG-302")).toBe("merge_queue");
       if (capped !== undefined) expect((await listWorkItems(db))[0]!.currentRunId).not.toBe(capped);
     } finally {
+      intervalSpy.mockRestore();
+      finished = true;
       if (release) writeFileSync(release, "go");
       await running;
       await orchestrator.shutdown();
-      intervalSpy.mockRestore();
       await close();
       await layout.cleanup();
     }

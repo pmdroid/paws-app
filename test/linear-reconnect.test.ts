@@ -1,24 +1,31 @@
 import { afterEach, expect, test } from "bun:test";
 import { join } from "node:path";
 import {
+  copyLinearStateToPluginSteps,
+  issueSourceInstallSteps,
   getLinearSessionAccess,
   isLinearAppRevoked,
   listLinearInstallationRevocations,
   openPawsStore,
   recordLinearInstallation,
+  revokeIssueSourceInstallSteps,
   revokeLinearInstallation,
+  type Db,
 } from "../src/db";
+import { installState } from "../src/issue-sources";
 import { createLinearReconnect } from "../src/onboarding";
 import {
-  createLinearAuth,
-  readStoredToken,
+  createLinearInstallAuth,
+  currentLinearSignInSteps,
+  linearSignInInstallSteps,
+  linearSignInSecrets,
   writeStoredToken,
   type StoredLinearToken,
 } from "../src/linear";
 import { sql } from "drizzle-orm";
 import { seed } from "./pglite-fixtures";
 import { tempHome } from "./helpers";
-import { copyMigratedPglite } from "./pglite";
+import { copyMigratedPglite, sqlRun } from "./pglite";
 
 const cleanup: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -59,7 +66,19 @@ async function fixture(known = true) {
   };
   const next = { ...previous, accessToken: "fake-new-access", refreshToken: "fake-new-refresh" };
   await writeStoredToken(db, secretsDir, previous);
+  await sqlRun(
+    db,
+    `INSERT INTO workspace (id, linear_organization_id, name, created_at) VALUES ('ws', 'org', 'Org', 1)`,
+  );
+  await db.transaction((q) => copyLinearStateToPluginSteps(q, "ws", 1));
   return { home, secretsDir, pgliteDir, db, close, previous, next };
+}
+
+async function readStoredToken(db: Db, secretsDir: string) {
+  const token = await db.run((q) => currentLinearSignInSteps(q, secretsDir));
+  if (token === null) return null;
+  const { clientId: _, ...rest } = token as StoredLinearToken & { clientId?: unknown };
+  return rest;
 }
 
 test("verified host reconnection persists a new credential and restores the same installation across reopen", async () => {
@@ -91,18 +110,57 @@ test("verified host reconnection persists a new credential and restores the same
   expect(new Headers(requests[0]?.init?.headers).get("authorization")).toBe(
     "Bearer fake-new-access",
   );
-  expect(String(requests[0]?.init?.body)).toContain("viewer { id app organization { id } }");
+  expect(String(requests[0]?.init?.body)).toContain("viewer { id app organization { id name } }");
 });
 
-test("reconnect stores a grant for another organization without restoring this revocation", async () => {
+test("reconnecting also restores the plugin install that the revocation marked", async () => {
+  const f = await fixture();
+  const installed = () => f.db.run((q) => issueSourceInstallSteps(q, "ws", "linear"));
+  const { id } = (await installed())!;
+  const revoke = (revokedAt: number) =>
+    f.db.run((q) => revokeIssueSourceInstallSteps(q, id, { revokedAt, now: revokedAt }));
+  await revoke(10);
+  expect((await installed())?.revokedAt).toBe(10);
+  const reconnect = await createLinearReconnect({ now: () => 20, fetch: async () => verified() })(
+    f.db,
+    f.home,
+  );
+
+  expect(await reconnect.complete({ clientId: "client", token: f.next })).toBe(true);
+  expect(await installed()).toMatchObject({ state: "connected", revokedAt: null });
+  expect(await readStoredToken(f.db, f.secretsDir)).toEqual(f.next);
+
+  await revoke(10);
+  expect((await installed())?.revokedAt).toBeNull();
+});
+
+test("a plugin install revoked after the new grant started stays revoked", async () => {
+  const f = await fixture();
+  const installed = () => f.db.run((q) => issueSourceInstallSteps(q, "ws", "linear"));
+  const { id } = (await installed())!;
+  const reconnect = await createLinearReconnect({ now: () => 20, fetch: async () => verified() })(
+    f.db,
+    f.home,
+  );
+  await f.db.run((q) => revokeIssueSourceInstallSteps(q, id, { revokedAt: 30, now: 30 }));
+
+  await expect(reconnect.complete({ clientId: "client", token: f.next })).rejects.toThrow(
+    "Linear access changed during reconnection",
+  );
+  expect((await installed())?.revokedAt).toBe(30);
+});
+
+test("reconnect refuses a grant for another organization and keeps this revocation", async () => {
   const f = await fixture();
   const before = await listLinearInstallationRevocations(f.db);
   const reconnect = await createLinearReconnect({ fetch: async () => verified("other-org") })(
     f.db,
     f.home,
   );
-  expect(await reconnect.complete({ clientId: "client", token: f.next })).toBe(true);
-  expect(await readStoredToken(f.db, f.secretsDir)).toEqual(f.next);
+  await expect(reconnect.complete({ clientId: "client", token: f.next })).rejects.toThrow(
+    "not connected to a Paws workspace",
+  );
+  expect(await readStoredToken(f.db, f.secretsDir)).toEqual(f.previous);
   expect(await listLinearInstallationRevocations(f.db)).toEqual(before);
 });
 
@@ -271,12 +329,14 @@ test("a refresh started before revocation cannot overwrite the verified host rec
   });
   const started = Promise.withResolvers<void>();
   const released = Promise.withResolvers<Response>();
-  const auth = await createLinearAuth({
-    db: f.db,
-    secretsDir: f.secretsDir,
-    clientId: "client",
-    clientSecret: "fake-secret",
-    isAuthorized: async () => !(await isLinearAppRevoked(f.db, scope)),
+  const install = await f.db.run(linearSignInInstallSteps);
+  const auth = createLinearInstallAuth({
+    state: installState(f.db, install!.id, {
+      secrets: linearSignInSecrets(f.secretsDir),
+      now: () => 30,
+    }),
+    now: () => 30,
+    client: async () => ({ clientId: "client", clientSecret: "fake-secret" }),
     fetch: async () => {
       started.resolve();
       return released.promise;

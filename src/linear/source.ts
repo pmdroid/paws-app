@@ -296,7 +296,11 @@ const FIX = {
 
 type StoredToken = StoredLinearToken & { clientId: string | null };
 
-type Installation = { organizationId: string; organizationName: string; appUserId: string };
+export type Installation = {
+  organizationId: string;
+  organizationName: string;
+  appUserId: string;
+};
 
 function tokenOf(text: string | null): StoredToken | null {
   if (text === null) return null;
@@ -336,6 +340,7 @@ export const LINEAR_INSTALL_STATE = {
   token: TOKEN,
   ownToken: OWN_TOKEN,
   installation: INSTALLATION,
+  reconnect: RECONNECT,
   adopted: "adopted-credential",
 } as const;
 
@@ -436,6 +441,12 @@ export function createLinearInstallAuth(input: {
       if (next.refreshToken === null)
         return reconnect("Linear's refresh response had no refresh token.");
       const saved: StoredToken = { ...next, clientId: current.clientId ?? settings.clientId };
+      const replaced = await read();
+      // Invariant: A reconnect that saved a new grant during this refresh wins over the refreshed old grant.
+      if (replaced !== null && replaced.accessToken !== current.accessToken) {
+        held = replaced;
+        return replaced.accessToken;
+      }
       await state.setSecret(TOKEN, JSON.stringify(saved));
       held = saved;
       return saved.accessToken;
