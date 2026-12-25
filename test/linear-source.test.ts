@@ -7,13 +7,16 @@ import { join } from "node:path";
 import { sealSecret } from "../src/credentials";
 import {
   beginImplementRun,
+  copyLinearStateToPluginSteps,
   effectiveLinearPluginPathSteps,
+  issueSourceInstallSteps,
   getWorkItemSteps,
   standaloneWorkspaceSteps,
   applyWorkItemEventSteps,
   recordSessionActivitySteps,
   setLinearPathDefaultSteps,
   setLinearPluginPathSteps,
+  setSyncCursor,
   writeSecretSteps,
   type Db,
 } from "../src/db";
@@ -1949,6 +1952,83 @@ describe("Linear source in the source host", () => {
       expect(await second.host.list("workspace")).toMatchObject([{ state: "disconnected" }]);
       await second.host.stop();
       await second.intake.stop();
+    } finally {
+      await store.close();
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  test("an installation that never chose a default moves to the plugin once, with fresh state", async () => {
+    const store = await tempStore();
+    const home = tempHome();
+    const secretsDir = join(home, "secrets");
+    const effective = (id: string) => store.db.run((q) => effectiveLinearPluginPathSteps(q, id));
+    const catchUp = () =>
+      store.db.run((q) =>
+        q.all(
+          q.orm
+            .select({ value: q.t.issueSourceState.value })
+            .from(q.t.issueSourceState)
+            .where(eq(q.t.issueSourceState.key, "catch-up")),
+        ),
+      );
+    const boot = async (at: number) => {
+      const wired = await wireSourceHost(store.db, {
+        env: {},
+        paths: { home, secretsDir },
+        linearFetch: fakeLinear().fetch,
+        linearPlugin: true,
+        linearWebhooks: true,
+        now: () => at,
+      });
+      await wired.host.stop();
+      await wired.intake.stop();
+    };
+    try {
+      await writeStoredToken(store.db, secretsDir, {
+        accessToken: "access",
+        refreshToken: "refresh",
+        expiresAtMs: Date.now() + 86_400_000,
+        scope: null,
+        actor: "app" as const,
+      });
+      await seed(store.db, (q) =>
+        q.orm.insert(q.t.workspace).values([
+          { id: "workspace", linearOrganizationId: "org", name: "Acme", createdAt: 1 },
+          { id: "stays", linearOrganizationId: "org-2", name: "Stays", createdAt: 1 },
+        ]),
+      );
+      await store.db.transaction(function* (q) {
+        yield* copyLinearStateToPluginSteps(q, "workspace", 5);
+        yield* setLinearPluginPathSteps(q, {
+          workspaceId: "stays",
+          mode: "builtin",
+          changedBy: null,
+          now: 1,
+        });
+      });
+      await setSyncCursor(store.db, "linear", 700);
+      await boot(1_000);
+      expect(await catchUp()).toEqual([{ value: { v: "700" } }]);
+      expect(await effective("workspace")).toMatchObject({
+        mode: "plugin",
+        override: null,
+        default: { mode: "plugin", changedAt: 1_000 },
+      });
+      expect((await effective("stays")).mode).toBe("builtin");
+      const install = await store.db.run((q) => issueSourceInstallSteps(q, "stays", "linear"));
+      expect(install).toBeNull();
+
+      await setSyncCursor(store.db, "linear", 900);
+      await boot(2_000);
+      expect(await catchUp()).toEqual([{ value: { v: "700" } }]);
+      expect((await effective("workspace")).default.changedAt).toBe(1_000);
+
+      await store.db.transaction((q) =>
+        setLinearPathDefaultSteps(q, { mode: "builtin", changedBy: "ada", now: 3_000 }),
+      );
+      await boot(4_000);
+      expect((await effective("workspace")).mode).toBe("builtin");
     } finally {
       await store.close();
       rmSync(home, { recursive: true, force: true });

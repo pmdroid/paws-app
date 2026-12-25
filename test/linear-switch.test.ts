@@ -55,15 +55,12 @@ function put(body: unknown) {
 
 const read = () => new Request("http://127.0.0.1/api/settings/linear-path");
 
-test("a workspace with no choice of its own follows the default, and the old path is the default", async () => {
+test("a workspace with no choice of its own follows the default, and the Linear plugin is the default", async () => {
   const db = await store();
   expect(await db.run((q) => effectiveLinearPluginPathSteps(q, "ws-1"))).toMatchObject({
-    mode: "builtin",
+    mode: "plugin",
     override: null,
   });
-  await db.transaction((q) =>
-    setLinearPathDefaultSteps(q, { mode: "plugin", changedBy: "user-1", now: NOW }),
-  );
   await db.transaction((q) =>
     setLinearPluginPathSteps(q, {
       workspaceId: "ws-2",
@@ -74,10 +71,17 @@ test("a workspace with no choice of its own follows the default, and the old pat
   );
   expect((await db.run((q) => effectiveLinearPluginPathSteps(q, "ws-1"))).mode).toBe("plugin");
   expect((await db.run((q) => effectiveLinearPluginPathSteps(q, "ws-2"))).mode).toBe("builtin");
+  await db.transaction((q) =>
+    setLinearPathDefaultSteps(q, { mode: "builtin", changedBy: "user-1", now: NOW }),
+  );
+  expect((await db.run((q) => effectiveLinearPluginPathSteps(q, "ws-1"))).mode).toBe("builtin");
 });
 
 test("the switch of every workspace waits for the plugin path and keeps the old path two weeks", async () => {
   const db = await store();
+  await db.transaction((q) =>
+    setLinearPathDefaultSteps(q, { mode: "builtin", changedBy: "user-1", now: NOW - 1 }),
+  );
   const options = { store: db, workspaceId: "ws-1", userId: "user-1", now: () => NOW };
   const refused = await manageLinearPluginPath(put({ default: "plugin" }), {
     ...options,

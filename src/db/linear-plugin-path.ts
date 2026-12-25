@@ -25,7 +25,7 @@ export const LINEAR_PATH_DEFAULT_SETTING = "linear.path.default";
 
 export const LINEAR_PATH_ROLLBACK_MS = 14 * 24 * 60 * 60_000;
 
-/* Invariant: Every workspace's path unless it chose its own. With no setting, the old path. */
+/* Invariant: Every workspace's path unless it chose its own. With no setting, the Linear plugin. */
 export function* linearPathDefaultSteps(q: Q): Steps<LinearPluginPathSetting> {
   const stored = yield* readSettingSteps(q, LINEAR_PATH_DEFAULT_SETTING);
   return parseDefault(stored);
@@ -44,7 +44,7 @@ export function* setLinearPathDefaultSteps(
 }
 
 function parseDefault(stored: string | null): LinearPluginPathSetting {
-  const none = { mode: "builtin", changedBy: null, changedAt: null } as const;
+  const none = { mode: "plugin", changedBy: null, changedAt: null } as const;
   if (stored === null) return none;
   try {
     const value: unknown = JSON.parse(stored);
