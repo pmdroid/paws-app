@@ -3,7 +3,7 @@ import { copyFileSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { startWorkFromIssue } from "../src/work-start";
 import { listItemBlockerNodesSteps } from "../src/db";
 import type { Db, IssueSourceUpdate, OutboxDeliveryContext, OutboxRow, Q } from "../src/db";
@@ -447,7 +447,11 @@ async function packagedSource(folder: string) {
 }
 
 const folder = mkdtempSync(join(tmpdir(), "paws-plugin-jira-"));
-const packaged = await packagedSource(folder);
+let start: Awaited<ReturnType<typeof packagedSource>>;
+const packaged = (options: JiraIssueSourceOptions) => start(options);
+beforeAll(async () => {
+  start = await packagedSource(folder);
+});
 afterAll(() => rmSync(folder, { recursive: true, force: true }));
 
 test("a connection made by the bundled copy continues with the installed package", async () => {
