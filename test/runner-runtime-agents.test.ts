@@ -131,6 +131,10 @@ test("only the versions Paws sent are forwarded to the installer, and its progre
 
   runner.install("claude", "2.1.0");
   runner.point("claude", "2.1.0");
+  const request = { id: update.id, version: update.version, status: "failed", error };
+  runner.status({ claude: { request } });
+  const { id: target, ...failure } = request;
+  expect(agents.installed()).toContainEqual({ agent: update.agent, target, ...failure });
   runner.status({
     claude: { request: { id: update.id, version: "2.1.0", status: "installed" } },
   });
@@ -198,30 +202,18 @@ test("a plugin agent's package and command reach the installer, and its first in
     update,
     { ...forwarded, program: { package: program.package, command: program.command } },
   ]);
-  expect(agents.installed()).toContainEqual({
-    agent: "acme-agent",
-    version: "1.0.0",
-    status: "installing",
-    target: plugin.id,
-  });
-  mkdirSync(join(runner.base, "plugin-agents", "acme-agent", "1.0.0"), { recursive: true });
-  symlinkSync("1.0.0", join(runner.base, "plugin-agents", "acme-agent", "current"));
-  expect(agents.installed()).toContainEqual(
-    expect.objectContaining({ agent: plugin.agent, status: "installing" }),
-  );
-  runner.status({
-    [plugin.agent]: { request: { id: plugin.id, version: plugin.version, status: "installed" } },
-  });
-  expect(agents.installed()).toContainEqual(
-    expect.objectContaining({ agent: plugin.agent, status: "installing" }),
-  );
+  const { agent, id, version } = plugin;
+  const pending = { agent, version, status: "installing", target: id };
+  expect(agents.installed()).toContainEqual(pending);
+  const folder = join(runner.base, "plugin-agents", agent);
+  mkdirSync(join(folder, version), { recursive: true });
+  symlinkSync(version, join(folder, "current"));
+  expect(agents.installed()).toContainEqual(pending);
+  runner.status({ [agent]: { request: { id, version, status: "installed" } } });
+  expect(agents.installed()).toContainEqual(pending);
   mkdirSync(join(runner.base, "plugin-bin"));
   writeFileSync(join(runner.base, "plugin-bin", plugin.agent), "", { mode: 0o755 });
-  expect(agents.installed()).toContainEqual({
-    agent: "acme-agent",
-    version: "1.0.0",
-    status: "current",
-  });
+  expect(agents.installed()).toContainEqual({ agent, version, status: "current" });
 });
 
 test("a plugin target with a shell command, a path out of its package or a built-in name is refused", () => {
@@ -244,12 +236,8 @@ test("at most five plugins are taken, so the inventory always fits the heartbeat
     runner.point(agent, "1.0.0");
   }
   const agents = runner.open();
-  const many = (count: number) =>
-    Array.from({ length: count }, (_, index) => ({
-      ...plugin,
-      id: `01KPLUGIN${index}`,
-      agent: `acme-${index}`,
-    }));
+  const many = (length: number) =>
+    Array.from({ length }, (_, i) => ({ ...plugin, id: "p" + i, agent: "acme-" + i }));
   expect(() => agents.apply(many(6))).toThrow();
   const leases = [{ runId: "run-1", generation: 1, expiresAt: 1234 }];
   for (const batch of [
@@ -263,32 +251,7 @@ test("at most five plugins are taken, so the inventory always fits the heartbeat
     expect(reply.leases).toEqual(leases);
     expect(reply.agents).toBeUndefined();
   }
-  agents.apply([
-    { ...update, agent: "codex" },
-    { ...update, agent: "opencode" },
-    update,
-    ...many(5),
-  ]);
+  const builtin = (agent: string) => ({ ...update, agent });
+  agents.apply([builtin("codex"), builtin("opencode"), update, ...many(5)]);
   expect(agents.installed()!.length).toBeLessThanOrEqual(16);
-});
-
-test("a refused request for the version already current is reported as failed", () => {
-  const runner = host();
-  runner.install("claude", "2.1.0");
-  runner.point("claude", "2.1.0");
-  const agents = runner.open();
-  agents.apply([update]);
-  expect(agents.installed()).toEqual([{ agent: "claude", version: "2.1.0", status: "current" }]);
-  const error =
-    "Coding agent claude 2.1.0 was not installed: its integrity is not the one Paws sent";
-  runner.status({
-    claude: { request: { id: update.id, version: "2.1.0", status: "failed", error } },
-  });
-  expect(agents.installed()).toContainEqual({
-    agent: "claude",
-    version: "2.1.0",
-    status: "failed",
-    target: update.id,
-    error,
-  });
 });

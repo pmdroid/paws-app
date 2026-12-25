@@ -1673,6 +1673,8 @@ def resolve_requested_agent(request, bun, registry):
             pins = {native: request["nativeVersion"]} if request["nativeVersion"] is not None and native != package else None
             if "program" in request:
                 pins = {pin["name"]: pin["version"] for pin in request["packages"] if pin["name"] != package}
+                if len(pins) != len(request["packages"]) - 1:
+                    raise ValueError("A plugin needs one exact pin per package")
             entry = release.agent_entry(bun, agent, version, pathlib.Path(workspace), registry=registry, pins=pins, program_package=package)
         except subprocess.TimeoutExpired as error:
             raise AgentInstallError(agent, version, "resolving its lockfile timed out") from error
@@ -1736,7 +1738,8 @@ def apply_agent_request(request, state, bun, base, registry, save):
             write_atomic(base / "plugin-bin" / agent, release.plugin_launcher(agent, str(base)), 0o755)
         before = current_agent_version(folder)
         if switch_current(folder, version) == "waiting":
-            outcome.update(status="waiting", sessions=holders(folder / before))
+            # A conflicting lock proves at least one holder even if a PID namespace hides it from /proc/locks.
+            outcome.update(status="waiting", sessions=max(1, holders(folder / before)))
         else:
             outcome.pop("sessions", None)
             outcome["status"] = "installed"

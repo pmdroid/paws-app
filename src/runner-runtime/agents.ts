@@ -118,22 +118,13 @@ export function openRunnerAgents(
       const accepted = RunnerAgentTargetsSchema.parse(targets).filter(
         (target) => target.agent !== "grok",
       );
-      forwarded = accepted;
       const content = JSON.stringify({
         format: 1,
-        requests: accepted.map(
-          ({ id, agent, version, integrity, nativeVersion, packages, ...rest }) => ({
-            id,
-            agent,
-            version,
-            integrity,
-            nativeVersion,
-            packages,
-            ...("program" in rest
-              ? { program: { package: rest.program.package, command: rest.program.command } }
-              : {}),
-          }),
-        ),
+        requests: accepted.map((target) => {
+          if (!("program" in target)) return target;
+          const { package: name, command } = target.program;
+          return { ...target, program: { package: name, command } };
+        }),
       });
       /* Why: Written once after every start, so a switch still waiting when the host restarted
        * resumes.
@@ -143,6 +134,7 @@ export function openRunnerAgents(
       try {
         writeFileSync(partial, content, { mode: 0o600 });
         renameSync(partial, requests);
+        forwarded = accepted;
         written = content;
       } finally {
         rmSync(partial, { force: true });
