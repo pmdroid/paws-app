@@ -1,0 +1,12 @@
+{
+  "name": "@acme/paws-sample-tracker",
+  "version": "1.2.0",
+  "private": true,
+  "description": "A tracker plugin that tests build and load",
+  "type": "module",
+  "paws": {
+    "label": "Sample tracker",
+    "entry": "src/index.ts",
+    "contract": "contract.ts"
+  }
+}

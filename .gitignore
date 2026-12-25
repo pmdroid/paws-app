@@ -25,3 +25,4 @@ proof-evidence
 /scripts/test-timings/main.json
 codemod-report.md
 __pycache__/
+test/fixtures/tmp-plugin-*

@@ -1,0 +1,1 @@
+export { runPluginCli } from "./cli";
