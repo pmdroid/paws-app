@@ -220,6 +220,15 @@ async function fixture(
     }),
   );
   chmodSync(join(directory, "result.json"), 0o640);
+  async function untilPushes(count: number) {
+    while (pushes.length < count)
+      await Promise.race([
+        new Promise<void>((resolve) => (pushed = resolve)),
+        tick().then(() => Bun.sleep(1)),
+      ]);
+  }
+  // Why: The clock may only move once the turn's result is being pushed, however long the start took.
+  await untilPushes(1);
   return {
     posted,
     pushes,
@@ -229,13 +238,7 @@ async function fixture(
     remoteBranch: (branch: string) =>
       git(["rev-parse", `refs/heads/${branch}`], join(root, "origin.git")),
     remoteGit: (args: string[]) => git(args, join(root, "origin.git")),
-    async untilPushes(count: number) {
-      while (pushes.length < count)
-        await Promise.race([
-          new Promise<void>((resolve) => (pushed = resolve)),
-          tick().then(() => Bun.sleep(1)),
-        ]);
-    },
+    untilPushes,
     async run(minutes: number) {
       for (let step = 0; step <= minutes * 2; step++) {
         for (let index = 0; index < 5; index++) {
@@ -259,6 +262,7 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
       "fatal: unable to access 'https://github.com/fixture/repository.git/': The requested URL returned error: 502",
     );
     try {
+      await f.untilPushes(2);
       await f.run(20);
       expect(f.pushes).toEqual([0, 0, 60_000, 180_000, 420_000, 900_000]);
       expect(f.posted).toHaveLength(1);
