@@ -141,7 +141,7 @@ export function createHetznerFirstBoot(
         'test "$uid" -ne 0; test "$gid" -ne 0; test "$agent_uid" -ne 0; test "$uid" -ne "$agent_uid"',
         "homes=/var/lib/paws-agent/.paws-accounts",
         'install -d -o paws-runner -g paws-agent -m 0770 "$homes"',
-        'entry="tmpfs $homes tmpfs nosuid,nodev,noexec,size=64m,mode=0770,uid=$uid,gid=$gid 0 0"',
+        'entry="tmpfs $homes tmpfs nosuid,nodev,noexec,size=256m,mode=0770,uid=$uid,gid=$gid 0 0"',
         'grep -Fxq -- "$entry" /etc/fstab || printf "%s\\n" "$entry" >> /etc/fstab',
         'mountpoint -q "$homes" || mount "$homes"',
         'test "$(findmnt -n -o FSTYPE --mountpoint "$homes")" = tmpfs',

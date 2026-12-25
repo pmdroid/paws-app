@@ -496,6 +496,17 @@ const bootContext = {
   enrollment: { token: "synthetic_enrollment_not_a_secret_00001", expiresAt: now + 600_000 },
 };
 
+test("all issue VM setup paths give account homes 256 MiB of temporary storage", () => {
+  const { runnerBootstrap } = fixture().open(options, bootstrapConfig);
+  for (const script of [
+    runnerBootstrap!.render(bootContext),
+    readFileSync(join(import.meta.dir, "../deploy/issue-vm/provision.sh"), "utf8"),
+    readFileSync(join(import.meta.dir, "../src/provisioning/bootstrap.ts"), "utf8"),
+  ]) {
+    expect(script).toContain("tmpfs $homes tmpfs nosuid,nodev,noexec,size=256m,mode=0770");
+  }
+});
+
 test("Hetzner renders stock Ubuntu cloud-init for an exact, integrity-checked runner", async () => {
   const { runnerBootstrap } = fixture().open(options, bootstrapConfig);
   expect(runnerBootstrap?.plan()).toEqual({ image: "ubuntu-24.04", startPoweredOff: true });

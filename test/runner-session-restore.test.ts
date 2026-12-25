@@ -519,7 +519,7 @@ const owners = {
   agentUid: process.getuid?.() ?? 0,
   agentGid: process.getgid?.() ?? 0,
 };
-for (const mode of ["restore", "busy", "full", "load"])
+for (const mode of ["restore", "busy", "full", "load", "legacy-64m"])
   test.skipIf(!vm)(
     `OpenCode issue VM: ${mode} imports before load or starts once at the saved commit`,
     async () => {
@@ -536,12 +536,10 @@ for (const mode of ["restore", "busy", "full", "load"])
         messages: ["previous turn", { type: "tool" }, { type: "file" }],
       });
       const limit = 16 * 1024 * 1024 + Math.ceil(2.25 * Buffer.byteLength(content));
-      const execution = (await prepareOpenCodeExecution(
-        vmHome,
-        owners,
-        EXECUTION,
-        true,
-        () => limit - (mode === "busy" ? 1 : 0),
+      const legacyCapacity = 64 * 1024 * 1024;
+      const otherUsage = 48 * 1024 * 1024;
+      const execution = (await prepareOpenCodeExecution(vmHome, owners, EXECUTION, true, () =>
+        mode === "legacy-64m" ? legacyCapacity - otherUsage : limit - (mode === "busy" ? 1 : 0),
       ))!;
       writeFileSync(
         sessionProgram,
