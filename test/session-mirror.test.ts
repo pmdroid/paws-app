@@ -13,13 +13,14 @@ import {
   getWorkItem,
   insertQueuedItem,
   publishSessionMetadataSteps,
+  insertIssueVmSteps,
   sessionMirrorEventsSteps,
   sessionMirrorInboundSteps,
   syncWorkspaceMember,
   type Db,
 } from "../src/db";
 import { createExecutionControls } from "../src/execution-controls";
-import { attachOrchestrator } from "../src/loop";
+import { attachOrchestrator, reportIssueVmPhaseSteps } from "../src/loop";
 import {
   createFakeIssueProvider,
   fakeIssueProviderDefinition,
@@ -785,4 +786,26 @@ describe("core names no Linear session in the mirror", () => {
     expect(/linear/i.test(mirror)).toBe(false);
     expect(mirror).toContain("sessionId");
   });
+});
+
+test("the states of an issue VM reach the mirror of work with no Linear session", async () => {
+  const { mirror } = await paws({ works: false });
+  await mirror.start();
+  const item = await sourcedItem("vm-item");
+  await db.transaction((q) =>
+    insertIssueVmSteps(q, {
+      workspaceId: "ws",
+      memberUserId: "user-2",
+      itemId: item.id,
+      provider: "boat",
+      now: clock,
+    }),
+  );
+  for (let i = 0; i < 2; i++)
+    await db.transaction((q) => reportIssueVmPhaseSteps(q, item.id, clock));
+  expect(
+    (await stored(item.sessionId)).flatMap((event) =>
+      event.kind === "thought" ? [event.payload["body"]] : [],
+    ),
+  ).toEqual(["Requested an issue VM on boat."]);
 });
