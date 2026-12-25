@@ -8,7 +8,13 @@ import {
   recordLinearWatchSteps,
   setLinearPluginPathSteps,
 } from "../src/db";
-import { createLinearPathRouter, type LinearPathMode, manageLinearPluginPath } from "../src/linear";
+import {
+  type AcceptedLinearEvent,
+  createLinearPathRouter,
+  type LinearPathMode,
+  manageLinearPluginPath,
+  parseLinearUserChange,
+} from "../src/linear";
 import { startWorkFromIssue } from "../src/work-start";
 import { sqlRows, sqlRun, tempStore } from "./pglite";
 
@@ -39,11 +45,13 @@ async function store(): Promise<Db> {
 function routerFor(
   db: Db,
   plugin?: (request: Request) => Promise<Response>,
+  membersChanged?: (event: AcceptedLinearEvent) => Promise<unknown>,
 ): ReturnType<typeof createLinearPathRouter> {
   return createLinearPathRouter({
     webhookSecret: async () => SECRET,
     now: () => NOW,
     ...(plugin ? { plugin } : {}),
+    membersChanged,
     store: {
       modeFor: (organizationId) =>
         db.run(function* (q) {
@@ -185,6 +193,33 @@ test("an unverified delivery goes to the old handler, which refuses it, and clai
   expect(response.status).toBe(401);
   expect(seen).toEqual(["old:d-1"]);
   expect(await sqlRows(db, "SELECT dedupe_key FROM linear_delivery_route")).toEqual([]);
+});
+
+test("a member change is reported once for a verified delivery the plugin takes", async () => {
+  const db = await store();
+  const change = (deliveryId: string, secret?: string) =>
+    delivery(
+      {
+        type: "User",
+        action: "remove",
+        organizationId: "org-1",
+        createdAt: at(-1_000),
+        data: { id: "linear-user-1", active: false },
+      },
+      deliveryId,
+      secret,
+    );
+  const seen: string[] = [];
+  const router = routerFor(db, recorder("plugin", seen), async (event) => {
+    seen.push(`member:${parseLinearUserChange(event)?.userId}`);
+  });
+  await setMode(db, "builtin");
+  await router.route(change("d-1"), recorder("old", seen));
+  expect(seen).toEqual(["old:d-1"]);
+  await setMode(db, "plugin");
+  await router.route(change("d-2"), recorder("old", seen));
+  await router.route(change("d-3", "wrong-secret"), recorder("old", seen));
+  expect(seen).toEqual(["old:d-1", "member:linear-user-1", "plugin:d-2", "old:d-3"]);
 });
 
 test("the old handler reads the same body the router verified", async () => {

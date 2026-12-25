@@ -45,6 +45,7 @@ import {
   readStoredToken,
   type LinearActivityDetail,
   type LinearAuth,
+  type AcceptedLinearEvent,
 } from "../linear";
 import { dashboardUrl } from "../dashboard-links";
 import type { IssueProviderInstance, IssueSource } from "../plugins";
@@ -71,6 +72,7 @@ export type SourceWiringOptions = {
   acts: SessionMirrorActs;
   closeIssue: (closed: IssueClosedEvent) => Promise<void>;
   connectionChanged: (changed: ConnectionChangedEvent) => Promise<void>;
+  linearMembersChanged?: (event: AcceptedLinearEvent) => Promise<unknown>;
   issueProviders?: readonly IssueProviderInstance[];
   issueSources?: readonly IssueSource[];
   githubSignIn?: boolean;
@@ -350,6 +352,7 @@ export async function createSourceWiring(options: SourceWiringOptions) {
   const linearPath = options.linearWebhooks
     ? createLinearPathRouter({
         pluginOnly: options.githubSignIn,
+        membersChanged: options.linearMembersChanged,
         webhookSecret: () => linearWebhookSecret(store, paths.home, env),
         ...(linearSource && issueIntake
           ? {
