@@ -1,6 +1,15 @@
+import { waitFor } from "./wait-for";
 import { afterEach, expect, test } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { count, eq } from "drizzle-orm";
@@ -453,11 +462,7 @@ test("the host sampler reports the version of the mise next to the runner binary
       executable: join(root, "paws-runner"),
     });
     expect(sampleHost().miseVersion).toBeUndefined();
-    let reported: string | undefined;
-    for (let attempt = 0; attempt < 200 && !reported; attempt += 1) {
-      await Bun.sleep(10);
-      reported = sampleHost().miseVersion;
-    }
+    const reported = await waitFor(() => sampleHost().miseVersion);
     expect(reported).toBe("2026.10.18");
     expect(sampleHost()).toMatchObject({ runnerVersion: "1.4.0", miseVersion: "2026.10.18" });
   } finally {
@@ -468,7 +473,18 @@ test("the host sampler reports the version of the mise next to the runner binary
 test("a failed mise probe reports nothing and is tried again", async () => {
   const root = temporary();
   const mise = join(root, "mise");
-  writeFileSync(mise, "#!/bin/sh\nexit 1\n");
+  writeFileSync(
+    mise,
+    [
+      "#!/bin/sh",
+      'if [ ! -e "$0.failed" ]; then',
+      '  : > "$0.failed"',
+      "  exit 1",
+      "fi",
+      "echo 2026.1.0 linux-arm64",
+      "",
+    ].join("\n"),
+  );
   chmodSync(mise, 0o755);
   const sampleHost = createRunnerHostSampler({
     workRoot: root,
@@ -477,14 +493,9 @@ test("a failed mise probe reports nothing and is tried again", async () => {
     mise,
   });
   expect(sampleHost().miseVersion).toBeUndefined();
-  await Bun.sleep(100);
+  await waitFor(() => existsSync(mise + ".failed"));
   expect(sampleHost().miseVersion).toBeUndefined();
-  writeFileSync(mise, "#!/bin/sh\necho 2026.1.0 linux-arm64\n");
-  let reported: string | undefined;
-  for (let attempt = 0; attempt < 200 && !reported; attempt += 1) {
-    await Bun.sleep(10);
-    reported = sampleHost().miseVersion;
-  }
+  const reported = await waitFor(() => sampleHost().miseVersion);
   expect(reported).toBe("2026.1.0");
 });
 

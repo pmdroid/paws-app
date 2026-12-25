@@ -1,3 +1,4 @@
+import { waitFor } from "./wait-for";
 import {
   boundPlacementAccounts,
   boundHeartbeat,
@@ -189,12 +190,16 @@ async function fixture() {
     return attempt;
   };
   const probe = async (runnerId: string) => {
-    for (const until = performance.now() + 5_000; performance.now() < until; await Bun.sleep(5))
-      for (const envelope of await work.commands(runnerId)) {
-        const command = JSON.parse(Buffer.from(envelope.payload, "base64url").toString());
-        if (command.type === "probe") return command as RunnerCommand;
-      }
-    throw new Error(`no probe on ${runnerId}`);
+    return (await waitFor(
+      async () => {
+        for (const envelope of await work.commands(runnerId)) {
+          const command = JSON.parse(Buffer.from(envelope.payload, "base64url").toString());
+          if (command.type === "probe") return command as RunnerCommand;
+        }
+        return undefined;
+      },
+      { what: "probe on " + runnerId },
+    ))!;
   };
   return {
     db: store,

@@ -1,3 +1,4 @@
+import { waitFor } from "./wait-for";
 import { expect, test } from "bun:test";
 import { isTransient } from "../src/core";
 import { startWorkspaceAccess } from "../src/workspace";
@@ -80,7 +81,7 @@ test("stopping while startup retries ends the retry", async () => {
         () => "resolved",
         (error: Error) => error.message,
       );
-      await Bun.sleep(20);
+      await waitFor(() => calls >= 2, { what: "installation retry" });
       await runtime.stop();
       expect(await settled).toBe("Workspace access is stopping.");
       const after = calls;

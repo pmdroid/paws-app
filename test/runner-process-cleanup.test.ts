@@ -1,3 +1,4 @@
+import { waitFor } from "./wait-for";
 import { spawn } from "node:child_process";
 import {
   chmodSync,
@@ -38,11 +39,7 @@ function running(pid: number): boolean {
 }
 
 async function until(condition: () => boolean, ms = 10_000): Promise<void> {
-  const deadline = Date.now() + ms;
-  while (!condition()) {
-    if (Date.now() >= deadline) throw new Error("timed out");
-    await Bun.sleep(20);
-  }
+  await waitFor(condition, { timeoutMs: ms });
 }
 
 async function pidFrom(path: string): Promise<number> {
