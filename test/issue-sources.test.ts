@@ -25,7 +25,8 @@ const CALLBACK = `https://paws.example.test${ISSUE_SOURCES_PATH}/${NAME}/callbac
 
 let store: { db: Db; close(): Promise<void> };
 let clock: number;
-let intakes: IssueIntake[];
+let intakes: IssueIntake[] = [];
+let setup: { store?: typeof store } | undefined;
 const now = () => clock;
 
 const secrets = {
@@ -41,14 +42,28 @@ const secrets = {
 };
 
 beforeEach(async () => {
-  store = await tempStore();
-  clock = START;
+  const current: { store?: typeof store } = {};
+  setup = current;
   intakes = [];
+  clock = START;
+  const opened = await tempStore();
+  // Why: A timed-out setup can finish after teardown or during the next test.
+  if (setup !== current) {
+    await opened.close();
+    return;
+  }
+  current.store = opened;
+  store = opened;
 });
 
 afterEach(async () => {
-  for (const intake of intakes) await intake.stop();
-  await store.close();
+  const current = setup;
+  setup = undefined;
+  try {
+    await Promise.all(intakes.map((intake) => intake.stop()));
+  } finally {
+    await current?.store?.close();
+  }
 });
 
 function memberSteps(workspaceId: string, userId: string, email: string, role = "member") {
