@@ -220,7 +220,7 @@ test("a plugin agent's package and command reach the installer, and its first in
   expect(agents.installed()).toContainEqual({
     agent: "acme-agent",
     version: "1.0.0",
-    status: "current",
+    status: "current",target:plugin.id,
   });
 });
 

@@ -1099,7 +1099,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
       let reply: unknown;
       for (const [index, attempt] of shapes.entries()) {
         try {
-          reply = await authenticated("/v1/heartbeat", "POST", attempt);
+          reply = await authenticated(coding===undefined?"/v1/heartbeat":"/v1/heartbeat?pluginPrograms=1", "POST", attempt);
           const accepted = heartbeatFields(attempt);
           const learned = tried
             .map((fields) => [...fields].filter((field) => !accepted.has(field)))
@@ -1606,7 +1606,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
     },
     pollCommands: () =>
       pollCommands(
-        "/v1/commands?closeoutStopLimits=1&reviewFallback=1&testRetries=1&providerLaunch=1",
+        "/v1/commands?closeoutStopLimits=1&reviewFallback=1&testRetries=1&providerLaunch=1&pluginPrograms=1",
       ),
     pollHelperCommands: () => pollCommands("/v1/helper-commands"),
     async helperLease(id: string) {

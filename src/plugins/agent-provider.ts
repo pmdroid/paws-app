@@ -1,3 +1,4 @@
+import { RunnerPluginAgentTargetSchema } from "../runner-protocol";
 import type { AgentProvider, AgentSignIn } from "./api";
 
 export function validateAgentProvider(
@@ -11,7 +12,9 @@ export function validateAgentProvider(
     defaultSignIn,
   } = provider;
   if (
-    !Object.hasOwn(integrations, runnerIntegrationId) ||
+    (runnerIntegrationId === "plugin"
+      ? !RunnerPluginAgentTargetSchema.safeParse(provider.program).success || provider.program?.agent!==name || provider.program.program.restoresSessions!==provider.restoresSessions
+      : !!provider.program || !Object.hasOwn(integrations, runnerIntegrationId)) ||
     !/^[a-z][a-z0-9-]*$/.test(runnerIntegrationId)
   )
     throw new Error(`Unknown runner integration for "${name}".`);
