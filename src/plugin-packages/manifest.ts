@@ -3,19 +3,16 @@ import { constants } from "node:fs";
 import { lstat, open } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
-import { PLUGIN_API_VERSION, PLUGIN_KINDS, type PluginDefinition } from "../plugins";
+import {
+  PLUGIN_API_VERSION,
+  PLUGIN_KINDS,
+  SHIPPED_PLUGIN_IDS,
+  type PluginDefinition,
+} from "../plugins";
 
 export const PLUGIN_MANIFEST = "paws-plugin.json";
 export const MAX_PLUGIN_BYTES = 10 * 1024 * 1024;
 const MAX_MANIFEST_BYTES = 64 * 1024;
-
-/* Security: IDs of what ships with Paws. A package may not stand in for one of them. */
-const RESERVED: Readonly<Record<PluginDefinition["kind"], readonly string[]>> = {
-  "agent-provider": ["claude", "codex", "grok", "opencode"],
-  "issue-provider": ["github", "github-issues", "jira", "linear"],
-  stage: ["checks", "implement", "review"],
-  "vm-provider": ["boat", "exe-dev", "hetzner", "host", "tailscale"],
-};
 
 export class PluginPackageError extends Error {
   override name = "PluginPackageError";
@@ -57,7 +54,7 @@ export function sha256(bytes: Uint8Array): string {
 }
 
 export function refuseReserved(kind: PluginDefinition["kind"], id: string) {
-  if (RESERVED[kind].includes(id))
+  if (SHIPPED_PLUGIN_IDS[kind].includes(id))
     throw new PluginPackageError(`The ID "${id}" belongs to a plugin that ships with Paws.`);
 }
 
