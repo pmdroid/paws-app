@@ -75,6 +75,9 @@ AGENT_DROPPED = {
 AGENT_MANIFEST_LIMIT = 8_388_608
 INTEGRITY = re.compile(r"sha512-[A-Za-z0-9+/]{86}==\Z")
 PACKAGE_PATH = re.compile(r"(?:@[A-Za-z0-9][A-Za-z0-9._-]*/)?[A-Za-z0-9][A-Za-z0-9._-]*(?:/(?:@[A-Za-z0-9][A-Za-z0-9._-]*/)?[A-Za-z0-9][A-Za-z0-9._-]*)*\Z")
+# Security: A plugin agent's program is a file inside its own package: no shell line, no "..", no absolute path.
+PLUGIN_AGENT = re.compile(r"[a-z][a-z0-9-]{0,63}\Z")
+PROGRAM_PATH = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]*(?:/[A-Za-z0-9_][A-Za-z0-9._-]*)*\Z")
 EXACT_VERSION = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-[0-9A-Za-z.-]+)?\Z")
 SEMVER = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\Z")
 ASSETS = {
@@ -391,20 +394,20 @@ def parse_lockfile(text):
     return lockfile
 
 
-def agent_package_json(agent, version):
-    return {"name": f"paws-agent-{agent}", "private": True, "dependencies": {AGENT_PACKAGES[agent]: version}}
+def agent_package_json(agent, version, package=None):
+    return {"name": f"paws-agent-{agent}", "private": True, "dependencies": {package or AGENT_PACKAGES[agent]: version}}
 
 
-def check_agent_entry(agent, entry):
+def check_agent_entry(agent, entry, package=None):
     """Check one agents.json entry: every package its lockfile can install is listed with its exact version and sha512."""
     if not isinstance(entry, dict) or set(entry) != {"package", "version", "packages", "lockfile"}:
         raise ValueError(f"Invalid agent manifest entry for {agent}")
-    if entry["package"] != AGENT_PACKAGES[agent] or not isinstance(entry["version"], str) or len(entry["version"]) > 64 or not EXACT_VERSION.fullmatch(entry["version"]):
+    if entry["package"] != (package or AGENT_PACKAGES[agent]) or not isinstance(entry["version"], str) or len(entry["version"]) > 64 or not EXACT_VERSION.fullmatch(entry["version"]):
         raise ValueError(f"Invalid agent package or version for {agent}")
     lockfile = entry["lockfile"]
     if not isinstance(lockfile, dict) or set(lockfile) - {"lockfileVersion", "configVersion", "workspaces", "packages"} or not isinstance(lockfile.get("packages"), dict):
         raise ValueError(f"Invalid lockfile for {agent}")
-    expected = agent_package_json(agent, entry["version"])
+    expected = agent_package_json(agent, entry["version"], entry["package"])
     if lockfile.get("workspaces") != {"": {"name": expected["name"], "dependencies": expected["dependencies"]}}:
         raise ValueError(f"The {agent} lockfile does not pin {entry['package']}@{entry['version']}")
     listed = entry["packages"]
@@ -474,7 +477,7 @@ def stale_agent_pin(pin, latest, metadata):
     return pinned_at is not None and latest_at is not None and latest_at - pinned_at > datetime.timedelta(days=14)
 
 
-def agent_entry(bun, agent, version, workspace, seed=None, registry=None, pins=None):
+def agent_entry(bun, agent, version, workspace, seed=None, registry=None, pins=None, program_package=None):
     """Resolve one agent version's lockfile into an agents.json entry.
 
     `seed` is a bun.lock whose resolutions are kept; `registry` replaces npm (tests, or the registry
@@ -484,7 +487,7 @@ def agent_entry(bun, agent, version, workspace, seed=None, registry=None, pins=N
     in it, and the installed package.json still names only the agent. No install script runs and
     nothing is installed: only the lockfile is written.
     """
-    package = agent_package_json(agent, version)
+    package = agent_package_json(agent, version, program_package)
     (workspace / "package.json").write_text(json.dumps({**package, **({"overrides": dict(pins)} if pins else {})}))
     if seed is not None:
         (workspace / "bun.lock").write_bytes(seed)
@@ -511,7 +514,7 @@ def agent_entry(bun, agent, version, workspace, seed=None, registry=None, pins=N
             locked[1] = ""
         name, _, exact = locked[0].rpartition("@")
         packages.append({"path": path, "name": name, "version": exact, "integrity": locked[3]})
-    return {"package": AGENT_PACKAGES[agent], "version": version, "packages": packages, "lockfile": lockfile}
+    return {"package": program_package or AGENT_PACKAGES[agent], "version": version, "packages": packages, "lockfile": lockfile}
 
 
 AGENT_REQUEST_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}\Z")
@@ -523,15 +526,29 @@ def parse_agent_requests(content):
     `integrity` is the npm sha512 of the agent package from the Paws catalog. `packages` lists the native
     build package and the platform packages it pins, each with the sha512 the catalog checked; it is
     never empty. At most one request per agent.
+
+    A plugin agent's request also carries `program`: {package, command}, the npm package Paws checked and
+    the file inside it that speaks ACP on standard input and output. It has no native build.
     """
     document = json.loads(content, object_pairs_hook=unique_object)
     if not isinstance(document, dict) or set(document) != {"format", "requests"} or document["format"] != 1 or type(document["format"]) is not int or not isinstance(document["requests"], list):
         raise ValueError("Invalid agent request file")
     seen = set()
     for request in document["requests"]:
-        if not isinstance(request, dict) or set(request) != {"id", "agent", "version", "integrity", "nativeVersion", "packages"}:
+        plugin = isinstance(request, dict) and "program" in request
+        if not isinstance(request, dict) or set(request) != {"id", "agent", "version", "integrity", "nativeVersion", "packages", *(("program",) if plugin else ())}:
             raise ValueError("Invalid agent request")
-        if not isinstance(request["id"], str) or not AGENT_REQUEST_ID.fullmatch(request["id"]) or request["agent"] not in AGENT_PACKAGES or request["agent"] in seen:
+        if not isinstance(request["id"], str) or not AGENT_REQUEST_ID.fullmatch(request["id"]) or request["agent"] in seen:
+            raise ValueError("Invalid agent request")
+        if plugin:
+            program = request["program"]
+            if not isinstance(request["agent"], str) or not PLUGIN_AGENT.fullmatch(request["agent"]) or request["agent"] in AGENT_PACKAGES or request["agent"] == "grok" or request["nativeVersion"] is not None:
+                raise ValueError("Invalid plugin agent request")
+            if not isinstance(program, dict) or set(program) != {"package", "command"} or not all(isinstance(program[key], str) for key in program):
+                raise ValueError("Invalid plugin agent program")
+            if not PACKAGE_PATH.fullmatch(program["package"]) or program["package"].count("/") > (1 if program["package"].startswith("@") else 0) or len(program["command"]) > 256 or not PROGRAM_PATH.fullmatch(program["command"]):
+                raise ValueError("Invalid plugin agent program")
+        elif request["agent"] not in AGENT_PACKAGES:
             raise ValueError("Invalid agent request")
         for key in ("version", "nativeVersion"):
             value = request[key]
@@ -567,6 +584,24 @@ def agent_launcher(name, base="/opt/paws-runner"):
         'exec 9<"$version"\n'
         "/usr/bin/flock --shared 9\n"
         f'exec {interpreter}"$version/{target}" "$@"\n'
+    ).encode()
+
+
+def plugin_launcher(agent, package, command, base="/opt/paws-runner"):
+    """Launcher for a plugin agent's program, holding its version folder for the session like agent_launcher.
+
+    Every value in it passed PLUGIN_AGENT, PACKAGE_PATH and PROGRAM_PATH, so none can close the quotes.
+    """
+    folder = f"{base}/plugin-agents/{agent}"
+    return (
+        "#!/bin/sh\n"
+        "set -eu\n"
+        f"version=$(/usr/bin/readlink -e -- '{folder}/current') || {{ echo 'Plugin agent {agent} is not installed.' >&2; exit 127; }}\n"
+        'exec 9<"$version"\n'
+        "/usr/bin/flock --shared 9\n"
+        f"program=\"$version/node_modules/{package}/{command}\"\n"
+        f'if [ "$(/usr/bin/head -c 2 -- "$program")" = "#!" ]; then exec {base}/bin/bun --no-env-file "$program" "$@"; fi\n'
+        'exec "$program" "$@"\n'
     ).encode()
 
 
