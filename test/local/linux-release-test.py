@@ -1035,14 +1035,32 @@ class AgentInstallation(unittest.TestCase):
         self.assertEqual(self.current("codex"), "2.0.0")
         self.assertEqual(self.current("claude"), "1.0.0")
 
+    def test_a_plugin_sent_again_while_a_turn_holds_its_withdrawn_version_gets_its_launcher_back(self):
+        self.publish_plugin("1.0.0", {"dist/acp.js": (node_agent("acme-acp", "1.0.0"), 0o644)})
+        self.installed_one()
+        self.process([self.plugin_request("plugin-1")])
+        process, _ = self.session("../plugin-bin/acme-agent")
+        def sleep(_):
+            self.assertFalse((self.base / "plugin-bin/acme-agent").exists())
+            (self.work / "agent-requests.json").write_text(json.dumps({"format": 1, "requests": [self.plugin_request("plugin-1")]}))
+        status = self.process([], sleep)
+        self.assertEqual(status["agents"]["acme-agent"]["request"]["status"], "installed")
+        self.assertEqual(os.readlink(self.base / "plugin-agents/acme-agent/1.0.0/.paws-program"), "node_modules/@acme/acp-agent/dist/acp.js")
+        self.finish(process)
+        _, answer = self.session("../plugin-bin/acme-agent")
+        self.assertEqual(answer["result"]["name"], "acme-acp")
+
     def test_a_plugin_program_with_a_wrong_checksum_a_shell_command_or_a_path_outside_its_package_is_refused(self):
-        self.publish_plugin("1.0.0", {"dist/acp.js": (node_agent("acme-acp", "1.0.0"), 0o644), "bin/run.sh": (b"#!/bin/sh\necho hi\n", 0o755)})
+        self.publish_plugin("1.0.0", {"dist/acp.js": (node_agent("acme-acp", "1.0.0"), 0o644), "bin/run.sh": (b"#!/bin/sh\necho hi\n", 0o755), "bin/plain": (b"echo hi\n", 0o755), "bin/py.js": (b"#!/usr/bin/python3 node\n", 0o755)})
         self.installed_one()
         wrong = self.published_integrity("codex", "1.0.0")
         for request, error in (
             (self.plugin_request("wrong-sum", integrity=wrong), "is not the one Paws sent"),
             (self.plugin_request("shell-script", command="bin/run.sh"), "neither a node script nor an executable"),
             (self.plugin_request("missing", command="dist/absent.js"), "is not a file inside @acme/acp-agent"),
+            (self.plugin_request("no-shebang", command="bin/plain"), "neither a node script nor an executable"),
+            (self.plugin_request("other-shebang", command="bin/py.js"), "neither a node script nor an executable"),
+            ({**self.plugin_request("unpinned"), "packages": self.plugin_request("unpinned")["packages"][:1]}, "@acme/acp-helper@1.0.0 is not in the package list Paws sent"),
         ):
             with self.subTest(request=request["id"]):
                 status = self.process([request, self.request("claude", "2.0.0", "claude-" + request["id"])])

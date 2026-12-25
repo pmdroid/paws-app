@@ -587,10 +587,11 @@ def agent_launcher(name, base="/opt/paws-runner"):
     ).encode()
 
 
-def plugin_launcher(agent, package, command, base="/opt/paws-runner"):
+def plugin_launcher(agent, base="/opt/paws-runner"):
     """Launcher for a plugin agent's program, holding its version folder for the session like agent_launcher.
 
-    Every value in it passed PLUGIN_AGENT, PACKAGE_PATH and PROGRAM_PATH, so none can close the quotes.
+    The program is the version folder's own .paws-program link, so a pending switch never mixes versions.
+    The agent name passed PLUGIN_AGENT, so it cannot close the quotes.
     """
     folder = f"{base}/plugin-agents/{agent}"
     return (
@@ -599,7 +600,7 @@ def plugin_launcher(agent, package, command, base="/opt/paws-runner"):
         f"version=$(/usr/bin/readlink -e -- '{folder}/current') || {{ echo 'Plugin agent {agent} is not installed.' >&2; exit 127; }}\n"
         'exec 9<"$version"\n'
         "/usr/bin/flock --shared 9\n"
-        f"program=\"$version/node_modules/{package}/{command}\"\n"
+        'program="$version/.paws-program"\n'
         f'if [ "$(/usr/bin/head -c 2 -- "$program")" = "#!" ]; then exec {base}/bin/bun --no-env-file "$program" "$@"; fi\n'
         'exec "$program" "$@"\n'
     ).encode()

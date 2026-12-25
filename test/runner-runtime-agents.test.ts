@@ -223,3 +223,47 @@ test("a plugin target with a shell command, a path out of its package or a built
   ])
     expect(() => agents.apply([target])).toThrow();
 });
+
+test("at most five plugins are taken, so the inventory always fits the heartbeat", () => {
+  const runner = host();
+  for (const agent of ["claude", "codex", "opencode"]) {
+    runner.install(agent, "1.0.0");
+    runner.point(agent, "1.0.0");
+  }
+  const agents = runner.open();
+  const many = (count: number) =>
+    Array.from({ length: count }, (_, index) => ({
+      ...plugin,
+      id: `01KPLUGIN${index}`,
+      agent: `acme-${index}`,
+    }));
+  expect(() => agents.apply(many(6))).toThrow();
+  agents.apply([
+    { ...update, agent: "codex" },
+    { ...update, agent: "opencode" },
+    update,
+    ...many(5),
+  ]);
+  expect(agents.installed()!.length).toBeLessThanOrEqual(16);
+});
+
+test("a refused request for the version already current is reported as failed", () => {
+  const runner = host();
+  runner.install("claude", "2.1.0");
+  runner.point("claude", "2.1.0");
+  const agents = runner.open();
+  agents.apply([update]);
+  expect(agents.installed()).toEqual([{ agent: "claude", version: "2.1.0", status: "current" }]);
+  const error =
+    "Coding agent claude 2.1.0 was not installed: its integrity is not the one Paws sent";
+  runner.status({
+    claude: { request: { id: update.id, version: "2.1.0", status: "failed", error } },
+  });
+  expect(agents.installed()).toContainEqual({
+    agent: "claude",
+    version: "2.1.0",
+    status: "failed",
+    target: update.id,
+    error,
+  });
+});

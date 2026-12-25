@@ -71,10 +71,21 @@ export const RunnerPluginAgentTargetSchema = RunnerAgentTargetSchema.extend({
   ),
 );
 
+/* Invariant: Each agent reports at most two inventory rows and the heartbeat takes 16, so the
+ * three built-ins leave room for five plugins. The installer reads at most 65,536 bytes.
+ */
+const PLUGIN_AGENT_LIMIT = 5;
+const REQUEST_FILE_BUDGET = 60_000;
+
 export const RunnerAgentTargetsSchema = z
   .array(z.union([RunnerAgentTargetSchema, RunnerPluginAgentTargetSchema]))
   .max(16)
-  .refine((targets) => new Set(targets.map((target) => target.agent)).size === targets.length);
+  .refine((targets) => new Set(targets.map((target) => target.agent)).size === targets.length)
+  .refine(
+    (targets) =>
+      targets.filter((target) => !legacyAgent(target.agent)).length <= PLUGIN_AGENT_LIMIT,
+  )
+  .refine((targets) => JSON.stringify(targets).length <= REQUEST_FILE_BUDGET);
 
 export const RunnerInstalledAgentSchema = z.object({
   agent: RunnerAgentIdSchema,
