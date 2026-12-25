@@ -46,7 +46,28 @@ export {
   withLeftForLater,
   type RemainingPart,
 } from "./remaining";
-export type { RepositoryBinding } from "./repository";
+export type {
+  CandidateRepository,
+  RepositoryBinding,
+  RepositoryHints,
+  RepositorySuggestion,
+} from "./repository";
+export type {
+  DependencyEdge,
+  EpicSnapshot,
+  IntakeDecision,
+  LinearSchedulingMetadata,
+  LinearSubIssue,
+} from "./issue-snapshot";
+export type {
+  ActionDetails,
+  ActivityKind,
+  ProgressUpdate,
+  SelectOption,
+  SessionPlanStep,
+  SessionUpdate,
+  SessionUrl,
+} from "./session-update";
 export {
   BLOCKING_QUESTION_EVENT,
   IN_FLIGHT_ITEM_STATES,

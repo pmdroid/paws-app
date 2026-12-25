@@ -1,4 +1,4 @@
-import type { LinearSchedulingMetadata } from "./types";
+import type { LinearSchedulingMetadata } from "../core";
 import { isRecord, readString } from "./read";
 
 export function schedulingMetadata(issue: Record<string, unknown>): LinearSchedulingMetadata {

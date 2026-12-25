@@ -31,6 +31,14 @@ export function createFakeAgentProvider(
             ? { files: [{ path: "sample.json", data: "e30=" }], expiresAt: 0 }
             : null;
         },
+        runnerFiles: ({ expiresAt }) => [
+          {
+            path: ".paws/agent-credential.json",
+            data: Buffer.from(
+              JSON.stringify({ agent: name, accessToken: "sample", expiresAt, fields: {} }),
+            ).toString("base64"),
+          },
+        ],
       },
       {
         kind: "api-key",

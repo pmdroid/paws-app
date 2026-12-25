@@ -153,6 +153,7 @@ import {
   isTransient,
   JOB_KIND,
   type IssueClosedEvent,
+  type IntakeDecision,
 } from "./core";
 import {
   workspaceMemberUsable,
@@ -345,7 +346,6 @@ import {
   webhookIssue,
   LinearIntakeRefusedError,
   type HootIssueScope,
-  type IntakeDecision,
   POLL_DUE_CURSOR,
   POLL_INTERVAL_FAILING_MS,
   type LinearRunning,

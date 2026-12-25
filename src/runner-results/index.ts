@@ -38,7 +38,7 @@ import {
   RUNNER_QUESTION_EVENT_TYPES,
   runnerAccountEchoed,
   runnerReleaseAtLeast,
-  TASK_FOLLOW_UPS_RUNNER_VERSION,
+  MINIMUM_RUNNER_VERSION,
   withRejectedFields,
   type RunnerCommand,
   type RunnerResult,
@@ -359,7 +359,7 @@ export function createRunnerResults(options: {
         if (type !== "run" && type !== "task") return false;
         if (
           type === "task"
-            ? !runnerReleaseAtLeast(row.version, TASK_FOLLOW_UPS_RUNNER_VERSION)
+            ? !runnerReleaseAtLeast(row.version, MINIMUM_RUNNER_VERSION)
             : !followUpsSupported(row.version)
         )
           return false;

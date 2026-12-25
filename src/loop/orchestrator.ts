@@ -487,6 +487,15 @@ import {
   UserFacingError,
   closesIssue,
   pullRequestTitleFor,
+  type ActionDetails,
+  type DependencyEdge,
+  type EpicSnapshot,
+  type ProgressUpdate,
+  type SessionPlanStep,
+  type RepositoryHints,
+  type CandidateRepository,
+  type RepositorySuggestion,
+  type IntakeDecision,
 } from "../core";
 import {
   listWaitingProfileRunsSteps,
@@ -749,21 +758,12 @@ import {
 } from "../scheduler";
 import type {
   AcceptedLinearEvent,
-  ActionDetails,
-  DependencyEdge,
-  EpicSnapshot,
-  ProgressUpdate,
-  SessionPlanStep,
   TrackerAdapter,
   TrackerRequestOptions,
   LinearActivitySnapshot,
   LinearFileTransfer,
-  RepositoryHints,
-  CandidateRepository,
-  RepositorySuggestion,
   LinearMergeContext,
   LinearProject,
-  IntakeDecision,
   LinearComment,
 } from "../linear";
 import {

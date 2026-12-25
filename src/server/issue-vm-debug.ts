@@ -1,6 +1,11 @@
 import { and, desc, eq, inArray, isNull } from "drizzle-orm";
 import { dashboardIssuePath } from "../dashboard-links";
-import { workItemForSessionSteps, type Db } from "../db";
+import {
+  nativeItemVisibilityKey,
+  pluginIssueItemSteps,
+  workItemForSessionSteps,
+  type Db,
+} from "../db";
 import {
   linearIssueLink,
   isLinearTestIdentifier,
@@ -120,7 +125,12 @@ export function createIssueVmDebug(options: {
             .orderBy(desc(linearSession.createdAt))
             .limit(1),
         );
-        if (!session) return null;
+        if (!session) {
+          const item = yield* pluginIssueItemSteps(q, { ...options.scope, id: issue.id });
+          if (!item || !sessionIds.includes(nativeItemVisibilityKey(item.id))) return null;
+          const { phase } = yield* itemIssueVmStatusSteps(q, item.id, Date.now());
+          return { phase, startedAt: item.createdAt };
+        }
         const item = yield* workItemForSessionSteps(q, session.sessionId);
         if (!item) return { phase: null, startedAt: session.startedAt };
         const { phase } = yield* itemIssueVmStatusSteps(q, item.id, Date.now());

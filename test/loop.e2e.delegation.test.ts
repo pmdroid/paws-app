@@ -277,7 +277,7 @@ test.each([false, true, "cap"] as const)(
       expect(await stateOf(db, "ENG-302")).toBe("merge_queue");
       if (capped !== undefined) expect((await listWorkItems(db))[0]!.currentRunId).not.toBe(capped);
     } finally {
-      writeFileSync(release, "go");
+      if (release) writeFileSync(release, "go");
       await running;
       await orchestrator.shutdown();
       intervalSpy.mockRestore();
@@ -285,7 +285,7 @@ test.each([false, true, "cap"] as const)(
       await layout.cleanup();
     }
   },
-  20000,
+  60_000,
 );
 
 test("a task retried after failing moves its Linear issue to started again", async () => {

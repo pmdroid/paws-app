@@ -1,5 +1,10 @@
 import { journalCaught } from "../journal";
-import { blockerLabelHold, isBlockerSatisfied, isTerminalWorkItemState } from "../core";
+import {
+  blockerLabelHold,
+  isBlockerSatisfied,
+  isTerminalWorkItemState,
+  type DependencyEdge,
+} from "../core";
 import {
   delegationHasReconciliationWork,
   delegationHasReconciliationWorkSteps,
@@ -22,7 +27,7 @@ import {
   type Db,
   type ReadinessInputs,
 } from "../db";
-import type { DependencyEdge, LinearIssueLifecycle, TrackerAdapter } from "../linear";
+import type { LinearIssueLifecycle, TrackerAdapter } from "../linear";
 import { itemRunnerOnReleaseSteps } from "../runner-placement";
 import { orderByBlocks } from "./order";
 import {

@@ -5,6 +5,7 @@ import {
   type WorkItemProject,
   type WorkItemState,
   ulid,
+  type DependencyEdge,
 } from "../core";
 import {
   applyWorkItemEventSteps,
@@ -23,7 +24,6 @@ import {
   type Steps,
   type Db,
 } from "../db";
-import type { DependencyEdge } from "../linear";
 import type { OrderNode } from "./order";
 
 export type StoredDelegation = {

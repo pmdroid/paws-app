@@ -4,7 +4,17 @@ import type { TrackerRequestOptions } from "./adapter";
 import type { LinearIssueClosed } from "./administration";
 import type { IssuePullRequest } from "./issue-pulls";
 import type { LinearIssueContext } from "./issue-context";
-import type { FiledSubIssue, PlanProjectFiled } from "../core";
+import type {
+  FiledSubIssue,
+  PlanProjectFiled,
+  RepositorySuggestion,
+  RepositoryHints,
+  DependencyEdge,
+  EpicSnapshot,
+  LinearSubIssue,
+  ProgressUpdate,
+  SessionUpdate,
+} from "../core";
 import { projectOverviewText } from "./project-scope";
 import type { LinearProject, ProjectOverview, ProjectOverviewRead } from "./project-scope";
 import { subIssueId, validateSubIssueRequest, type SubIssueRequest } from "./sub-issues";
@@ -31,21 +41,14 @@ import {
   authorizedRepositorySuggestions,
   repositoryCandidates,
   type LinearRepositoryAdapter,
-  type RepositorySuggestion,
   type RepositorySuggestionsInput,
-  type RepositoryHints,
   NO_REPOSITORY_HINTS,
 } from "./repositories";
 import type {
-  DependencyEdge,
   IssueAttachment,
   SessionElicitation,
-  EpicSnapshot,
-  LinearSubIssue,
-  ProgressUpdate,
   SessionOnComment,
   SessionOnIssue,
-  SessionUpdate,
   StatusUpdate,
 } from "./types";
 

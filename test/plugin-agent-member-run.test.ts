@@ -40,6 +40,7 @@ import {
   resolvePluginInputs,
   type AgentCredential,
   type AgentDeviceSignIn,
+  type AgentTokenSignIn,
 } from "../src/plugins";
 import { publishRunnerAnswer } from "../src/runner-answers";
 import {
@@ -67,9 +68,14 @@ const linux = process.platform === "linux" && process.getuid!() !== 0;
 const fakeAgent = new URL("../src/acp/testing/fake-agent.ts", import.meta.url).pathname;
 const AGENT = "sample-agent";
 const EXECUTION = "01J00000000000000000000003";
-const SECRETS = /sample-key-private|access-private|refresh-private|device-private/;
+const SAVED = {
+  "api key": "sample-key-private",
+  "device sign-in": "access-private",
+  "pasted token": "pasted-private",
+};
+const SECRETS = /sample-key-private|pasted-private|access-private|refresh-private|device-private/;
 
-for (const kind of ["api key", "device sign-in"] as const)
+for (const kind of ["api key", "device sign-in", "pasted token"] as const)
   test.skipIf(!linux)(
     `a run on a plugin agent uses the ${kind} its member saved, and nothing shows it`,
     async () => {
@@ -119,6 +125,29 @@ for (const kind of ["api key", "device sign-in"] as const)
           );
         },
       };
+      const pasted: AgentTokenSignIn = {
+        kind: "token",
+        id: "plan",
+        billing: "subscription",
+        help: "Paste the sample token.",
+        check: async (token) =>
+          token === "pasted-private"
+            ? {
+                files: [{ path: "token.json", data: Buffer.from(token).toString("base64") }],
+                expiresAt: 0,
+              }
+            : null,
+        runnerFiles: ({ files, expiresAt }) =>
+          providerAccessFiles(
+            policy,
+            {
+              accessToken: Buffer.from(files[0]!.data, "base64").toString(),
+              expiresAt,
+              fields: {},
+            },
+            time,
+          ),
+      };
       const base = createFakeAgentProvider();
       const provider = {
         ...base,
@@ -128,7 +157,7 @@ for (const kind of ["api key", "device sign-in"] as const)
           configuration: { schemaVersion: 1, repoOverrideKeys: [] },
         },
         signIns: [
-          device,
+          kind === "pasted token" ? pasted : device,
           {
             kind: "api-key" as const,
             id: "key",
@@ -207,6 +236,8 @@ for (const kind of ["api key", "device sign-in"] as const)
         const { id: accountId } = await send("POST", "", { agent: AGENT, label: "Mine" });
         if (kind === "api key")
           await send("PUT", `/${accountId}/api-key`, { key: "sample-key-private" });
+        else if (kind === "pasted token")
+          await send("PUT", `/${accountId}/token`, { token: "pasted-private" });
         else {
           await send("POST", `/${accountId}/device`);
           time += 5000;
@@ -347,6 +378,17 @@ for (const kind of ["api key", "device sign-in"] as const)
           ),
         );
 
+        const { version } = delivery!.credential!;
+        const again = await work.refreshCredential("box", {
+          accountId,
+          commandId: command.id,
+          afterVersion: version,
+        });
+        // Why: A pasted token never gets a new version, so the runner gets the same one again before its access ends.
+        expect(again).toMatchObject(
+          kind === "pasted token" ? { state: "ready", version } : { state: "wait" },
+        );
+
         const home = join(root, "home");
         mkdirSync(home, { mode: 0o700 });
         const uid = process.getuid!();
@@ -365,7 +407,7 @@ for (const kind of ["api key", "device sign-in"] as const)
         credentials.writeProvider(account, policy, files, time);
         const path = join(home, ".paws-accounts", binding.id, ".paws/agent-credential.json");
         const received = readFileSync(path, "utf8");
-        expect(received).toContain(kind === "api key" ? "sample-key-private" : "access-private");
+        expect(received).toContain(SAVED[kind]);
         expect(received).not.toContain("refresh-private");
         const digest = createHash("sha256").update(received).digest("hex");
         const marker = join(root, "ready");

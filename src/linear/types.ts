@@ -1,60 +1,6 @@
-export type LinearSchedulingMetadata = {
-  teamId?: string;
-  projectId?: string | null;
-  projectLeadId?: string | null;
-  projectName?: string | null;
-  assigneeId?: string | null;
-  priority?: number;
-  labels?: string[];
-};
-
-export type LinearSubIssue = LinearSchedulingMetadata & {
-  linearIssueId: string;
-  identifier: string;
-  title: string;
-  description?: string | null;
-  acceptanceCriteria?: string | null;
-  stateType?: string | null;
-  url?: string | null;
-};
-
-export type EpicSnapshot = LinearSchedulingMetadata & {
-  linearIssueId: string;
-  identifier: string;
-  title: string;
-  description: string | null;
-  acceptanceCriteria?: string | null;
-  stateType?: string | null;
-  subIssues: readonly LinearSubIssue[];
-};
-
-export type DependencyEdge = {
-  blockerLinearIssueId: string;
-  blockedLinearIssueId: string;
-  blockerStateType?: string;
-  blockerLabels?: readonly string[];
-};
-
-export type ActivityKind = "thought" | "action" | "elicitation" | "response" | "error";
-
-export type ProgressUpdate = {
-  sessionId: string;
-  kind: ActivityKind;
-  body: string;
-  id?: string;
-  action?: ActionDetails;
-  ephemeral?: boolean;
-};
-
-export type ActionDetails = {
-  action: string;
-  parameter: string;
-  result?: string;
-};
+import type { SelectOption, SessionUrl } from "../core";
 
 export type ActivityReceipt = { id: string };
-
-export type SelectOption = { label?: string; value: string };
 
 export type AuthSignal = {
   url: string;
@@ -76,22 +22,6 @@ export type SessionElicitation = Elicitation;
 export type StatusUpdate = {
   linearIssueId: string;
   stateType: "started" | "completed" | "canceled";
-};
-
-export type SessionPlanStep = {
-  content: string;
-  status: "pending" | "inProgress" | "completed" | "canceled";
-};
-
-export type SessionUrl = { label: string; url: string };
-
-export type SessionUpdate = {
-  sessionId: string;
-  plan?: readonly SessionPlanStep[];
-  externalUrls?: readonly SessionUrl[];
-  addedExternalUrls?: readonly SessionUrl[];
-  removedExternalUrls?: readonly string[];
-  summary?: string | null;
 };
 
 export type SessionOnIssue = {

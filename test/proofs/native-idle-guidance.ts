@@ -5,7 +5,7 @@ import {
   sessionActivitySteps,
   syncSteps,
 } from "../../src/db";
-import { TASK_FOLLOW_UPS_RUNNER_VERSION, type RunnerCommand } from "../../src/runner-protocol";
+import { MINIMUM_RUNNER_VERSION, type RunnerCommand } from "../../src/runner-protocol";
 import { createRunnerResults } from "../../src/runner-results";
 import { saveAndStartWorkSteps } from "../../src/work-start";
 import { ADMIN, seedStandaloneWorkspace, WORKSPACE } from "./fixtures/standalone-workspace";
@@ -110,7 +110,7 @@ export default {
       yield* q.exec(
         q.orm.insert(q.t.runnerHostStatus).values({
           runnerId: RUNNER_ID,
-          runnerVersion: TASK_FOLLOW_UPS_RUNNER_VERSION.join("."),
+          runnerVersion: MINIMUM_RUNNER_VERSION.join("."),
           reportedAt: 1,
         }),
       );

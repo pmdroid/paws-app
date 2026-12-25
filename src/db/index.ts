@@ -206,6 +206,7 @@ export {
   hootWorkSteps,
   markHootWorkSteps,
   markHootSplitSteps,
+  pluginIssueItemSteps,
   reserveHootWrite,
   replaceHootGrantSteps,
   pruneHootStatesSteps,
