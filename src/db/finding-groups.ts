@@ -1,4 +1,5 @@
 import { and, desc, eq, inArray, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
+import { LINEAR_PROVIDER } from "../core";
 import { type Q, type Steps, type Db } from "./db";
 import { workspaceMemberUsableWhere } from "./workspace";
 import { nativeItemVisibilityKey } from "./visible-items";
@@ -209,16 +210,27 @@ export function* findingGroupSourcesSteps(q: Q, workspaceId: string): Steps<Find
   );
   const local = yield* q.all(
     q.orm
-      .selectDistinct({ id: reviewFindingItem.findingId, item: workItem.id })
+      .selectDistinct({
+        id: reviewFindingItem.findingId,
+        item: workItem.id,
+        provider: workItem.issueProvider,
+        teamId: workItem.teamId,
+        organizationId: workspace.linearOrganizationId,
+      })
       .from(reviewFindingItem)
       .innerJoin(workItem, eq(workItem.id, reviewFindingItem.itemId))
       .innerJoin(workStart, eq(workStart.itemId, workItem.id))
+      .innerJoin(workspace, eq(workspace.id, workStart.workspaceId))
       .where(and(isNull(workItem.sessionKey), eq(workStart.workspaceId, workspaceId)))
       .orderBy(workItem.id),
   );
   return [
     ...linear,
-    ...local.map(({ id, item }) => ({ id, teamId: "", sessionId: nativeItemVisibilityKey(item) })),
+    ...local.map(({ id, item, provider, teamId, organizationId }) => ({
+      id,
+      teamId: provider === LINEAR_PROVIDER && organizationId ? (teamId ?? "") : "",
+      sessionId: nativeItemVisibilityKey(item),
+    })),
   ];
 }
 

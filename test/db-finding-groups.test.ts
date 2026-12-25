@@ -7,6 +7,7 @@ import {
   getFindingGroupSteps,
   lastFindingGroupRunSteps,
   listFindingGroupsSteps,
+  nativeItemVisibilityKey,
   recoverFindingGroupRunsSteps,
   removeFindingFromOpenGroupsSteps,
   setFindingGroupingSteps,
@@ -182,6 +183,40 @@ describePglite((open) => {
       expect(await db.run((q) => findingGroupSourcesSteps(q, "w"))).toEqual([
         { id: 1, teamId: "team", sessionId: "s1" },
       ]);
+      await insertWorkItem(db, "plugin");
+      await seed(
+        db,
+        (q) =>
+          q.orm
+            .update(q.t.workItem)
+            .set({
+              issueProvider: "linear",
+              issueExternalId: "i",
+              issueKey: "ENG-1",
+              teamId: "plugin-team",
+            })
+            .where(eq(q.t.workItem.id, "plugin")),
+        (q) =>
+          q.orm.insert(q.t.workStart).values({
+            itemId: "plugin",
+            workspaceId: "w",
+            idempotencyKey: "plugin",
+            mode: "code",
+            repository: null,
+            needsApproval: 0,
+            proposedBy: "ada",
+            proposedAt: 0,
+          }),
+        (q) =>
+          q.orm
+            .insert(q.t.reviewFindingItem)
+            .values({ findingId: 3, itemId: "plugin", headSha: "h", seenAt: 0 }),
+      );
+      expect(await db.run((q) => findingGroupSourcesSteps(q, "w"))).toContainEqual({
+        id: 3,
+        teamId: "plugin-team",
+        sessionId: nativeItemVisibilityKey("plugin"),
+      });
       expect(await db.run((q) => findingGroupSourcesSteps(q, "other"))).toEqual([]);
     }));
 

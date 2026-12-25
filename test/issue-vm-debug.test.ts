@@ -8,6 +8,7 @@ import {
 import { startDashboardFixture } from "./dashboard-fixture";
 import { seed } from "./pglite-fixtures";
 import { eq } from "drizzle-orm";
+import { hootItemState, type Q } from "../src/db";
 
 const scope = {
   workspaceId: "01KFHK0000RDQNVH54KG8FDVWT",
@@ -167,6 +168,59 @@ test("debug preflight uses an authenticated, exact scoped Linear read and report
       sessionStartedAt: 0,
       phase: { phase: "booting", provider: "hetzner", since: now, detail: null },
     });
+    const plugin = (id: string, workspace: string) => (q: Q) =>
+      q.orm.insert(q.t.workItem).values({
+        id,
+        delegationId: id,
+        sessionId: id,
+        issueProvider: "linear",
+        issueExternalId: issue.id,
+        issueKey: "PAS-1",
+        issueInstance: `install-${workspace}`,
+        title: "Plugin work",
+        state: workspace === "workspace" ? "running" : "completed",
+        branchName: `paws/${id}`,
+        position: 0,
+        version: 0,
+        createdAt: 5,
+      });
+    const start = (itemId: string, workspace: string) => (q: Q) =>
+      q.orm.insert(q.t.workStart).values({
+        itemId,
+        workspaceId: workspace,
+        idempotencyKey: itemId,
+        mode: "code",
+        repository: null,
+        needsApproval: 0,
+        proposedBy: "admin",
+        proposedAt: 5,
+      });
+    await seed(
+      fixture.db,
+      (q) =>
+        q.orm
+          .update(q.t.linearSession)
+          .set({ issueId: null })
+          .where(eq(q.t.linearSession.sessionId, "session-mine")),
+      (q) =>
+        q.orm.insert(q.t.workspace).values({
+          id: "elsewhere",
+          linearOrganizationId: "org-elsewhere",
+          name: "Elsewhere",
+          createdAt: 1,
+        }),
+      plugin("plugin-elsewhere", "elsewhere"),
+      start("plugin-elsewhere", "elsewhere"),
+    );
+    expect(await (await post({ identifier: "PAS-1" })).json()).toMatchObject({ pawsUrl: null });
+    await seed(fixture.db, plugin("plugin-mine", "workspace"), start("plugin-mine", "workspace"));
+    expect(await (await post({ identifier: "PAS-1" })).json()).toMatchObject({
+      pawsUrl: "/dashboard/issues/PAS-1",
+      sessionStartedAt: 5,
+    });
+    const hoot = { ...fixtureScope, id: issue.id };
+    expect(await hootItemState(fixture.db, hoot)).toBe("running");
+    expect(await hootItemState(fixture.db, { ...hoot, organizationId: "org-none" })).toBeNull();
   } finally {
     await fixture.close();
   }
