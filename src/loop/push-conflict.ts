@@ -1,6 +1,7 @@
 import { emitJobReady, getWorkItemSteps, recordRebaseReturnSteps, type Db } from "../db";
 import { rebaseBudgetForSteps } from "../merge";
 import { askSteps, restartSteps } from "./operations";
+import { questionSession } from "./item-reads";
 
 export function pushConflictHandoff(branch: string, files: readonly string[]): string {
   const listed = files.length ? `:\n\n${files.map((file) => `- \`${file}\``).join("\n")}` : ".";
@@ -19,7 +20,7 @@ export async function restartForPushConflict(
     const conflict = { base: null, files: input.files, reason: "push" as const };
     const budget = yield* rebaseBudgetForSteps(q, itemId, conflict, input.now);
     if (!budget.allowed) {
-      if (!item.sessionKey) return false;
+      if (questionSession(item) === null) return false;
       yield* askSteps(
         q,
         { itemId, runId: item.currentRunId, sessionId: item.sessionId, version: item.version },

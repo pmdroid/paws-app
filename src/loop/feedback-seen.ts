@@ -11,12 +11,13 @@ import {
   type Steps,
 } from "../db";
 import { who } from "./pending-feedback";
+import { questionSession } from "./item-reads";
 
 const WAITING_EVERY_MS = 10 * 60_000;
 
 export function* feedbackSeenSteps(q: Q, itemId: string, now: number): Steps<void> {
   const item = yield* getWorkItemSteps(q, itemId);
-  const sessionId = item?.sessionKey ?? null;
+  const sessionId = item && questionSession(item);
   if (item === null || sessionId === null || sessionId === "") return;
   if (item.state === "awaiting_input") {
     const prefix = `linear-comments-waiting:${itemId}:`;

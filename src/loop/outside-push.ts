@@ -6,6 +6,7 @@ import {
   type Steps,
 } from "../db";
 import { itemForBranchSteps } from "./pull-reviews";
+import { questionSession } from "./item-reads";
 
 export type OutsidePush = { itemId: string; branch: string; sender: string; running: boolean };
 
@@ -60,7 +61,8 @@ export function* outsidePushSteps(
   if (delivery.bot && appLogin !== null && delivery.sender.toLowerCase() === appLogin.toLowerCase())
     return null;
   const item = yield* itemForBranchSteps(q, delivery.owner, delivery.repo, delivery.branch);
-  if (!item?.sessionKey) return null;
+  const sessionId = item && questionSession(item);
+  if (!item || !sessionId) return null;
   const candidate = yield* getItemCandidateSteps(q, item.id);
   if (!candidate || candidate.sha === delivery.head) return null;
   const key = `outside-push:${item.id}:${delivery.head}`;
@@ -68,10 +70,11 @@ export function* outsidePushSteps(
   yield* enqueueOutboxOnceSteps(q, {
     target: "linear",
     op: "activity",
-    orderingKey: item.sessionKey,
+    orderingKey: sessionId,
     idempotencyKey: key,
     payload: {
-      sessionId: item.sessionKey,
+      sessionId,
+      itemId: item.id,
       kind: "thought",
       body: `${delivery.sender} pushed to ${delivery.branch}; Paws keeps these commits.`,
       id: crypto.randomUUID(),

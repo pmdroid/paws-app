@@ -1502,7 +1502,7 @@ export function* linearOutboxKeyedSteps(q: Q, prefix: string) {
         and(
           eq(outbox.target, "linear"),
           like(outbox.idempotencyKey, `${prefix.replace(/[\\%_]/g, "\\$&")}%`),
-          ne(outbox.status, "dropped"),
+          or(ne(outbox.status, "dropped"), eq(outbox.error, NO_LINEAR_SESSION)),
         ),
       )
       .limit(1),
