@@ -77,8 +77,8 @@ test("a stalled Closeout is run again, then asks a person", async () => {
 test("reaching the time limit asks a person instead of failing the work", async () => {
   const db = await work();
   await configureWorkItem(db, "eng-1", { maxAwakeMs: 60_000 });
-  await accrueAwake(db, "eng-1", 0, NOW);
-  const reached = await accrueAwake(db, "eng-1", 61_000, NOW + 61_000);
+  await accrueAwake(db, "eng-1", 0, NOW, undefined, true);
+  const reached = await accrueAwake(db, "eng-1", 61_000, NOW + 61_000, undefined, true);
   expect(reached).toMatchObject({ capped: false, asked: true });
   expect((await getWorkItem(db, "eng-1"))?.state).toBe("running");
   expect((await listJobs(db)).map((job) => job.queue)).toContain("item.ask");
