@@ -1107,7 +1107,10 @@ async function admit(
         continue;
       }
       const next = footprint(item, options);
-      if (held.some((entry) => byId.get(entry.itemId)?.issueId === item.issueId)) {
+      if (
+        item.issueId !== null &&
+        held.some((entry) => byId.get(entry.itemId)?.issueId === item.issueId)
+      ) {
         outcomes.set(item.id, "issue");
         continue;
       }

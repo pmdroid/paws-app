@@ -86,6 +86,21 @@ test("three ready items in one project and repository are all admitted", async (
   }
 });
 
+test("ready items without a Linear issue id are not held as the same issue", async () => {
+  const { db, close } = await tempStore();
+  try {
+    const ids = ["first", "second", "third"];
+    for (const [index, id] of ids.entries()) {
+      await insertQueuedItem(db, { id, now: index });
+      await bindWorkItemRepository(db, id, repository);
+    }
+    await exec(db, sql`UPDATE work_item SET linear_issue_id=NULL`);
+    assert.deepEqual(await workspaceDispatch(db, { now: 1000 }), ids);
+  } finally {
+    await close();
+  }
+});
+
 test("two ready items that share a Linear session are both admitted", async () => {
   const { db, close } = await tempStore();
   try {
