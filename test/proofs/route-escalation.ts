@@ -77,21 +77,11 @@ items:
       differentSession: true
       differentModel: true
 `,
-  agent: (input) =>
-    input.purpose === "classify"
-      ? [
-          {
-            type: "update",
-            update: {
-              sessionUpdate: "agent_message_chunk",
-              content: { type: "text", text: JSON.stringify({ mode: "code", estimate }) },
-            },
-          },
-        ]
-      : ["implement", "fix"].includes(input.purpose)
-        ? commit(input.worktree)
-        : [],
+  intakeHelper: async ({ purpose }) => (purpose === "classify" ? { mode: "code", estimate } : null),
+  agent: (input) => (["implement", "fix"].includes(input.purpose) ? commit(input.worktree) : []),
   async run(proof) {
+    reviews = 0;
+    commits = 0;
     await proof.delegate();
     const turns = () =>
       proof.launches.filter((launch) => ["implement", "fix"].includes(launch.purpose));

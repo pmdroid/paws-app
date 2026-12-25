@@ -18,6 +18,12 @@ import { parseLinearAdministration } from "./administration";
 import { createIntakePollSource } from "./catchup";
 import { createLinearClient, LinearHttpError, type LinearClient } from "./graphql";
 import { createLinearFileTransfer } from "./files";
+import {
+  createSessionStarter,
+  type LinearSessionTarget,
+  type StartedLinearSession,
+  type CreatedLinearSession,
+} from "./start-session";
 import { createLinearIssueProvider } from "./issue-provider";
 import {
   cacheLinearMemberships,
@@ -123,7 +129,7 @@ export type LinearSourceSettings = {
   organizationId: string | null;
 };
 
-export function linearSourceSettings(config: JsonValue, env: EnvSource): LinearSourceSettings {
+export function linearSourceSettings(config: unknown, env: EnvSource): LinearSourceSettings {
   const saved = isRecord(config) ? config : {};
   const fromEnv = (name: string) => env[name]?.trim() || null;
   const fromSaved = (name: string) => {
@@ -185,6 +191,13 @@ export type LinearSourceInstall = {
   instance: string;
   organizationId: string | null;
   connection(): Promise<IssueProviderConnection>;
+  startSession(
+    target: LinearSessionTarget,
+    url: string,
+    signal: AbortSignal | undefined,
+    authorize: (organizationId: string) => Promise<void>,
+    receive: (session: CreatedLinearSession) => Promise<boolean>,
+  ): Promise<StartedLinearSession>;
   member(linearUserId: string, signal?: AbortSignal): Promise<LinearMemberIdentity>;
   teams(signal?: AbortSignal): Promise<{ id: string; name: string; key: string }[]>;
   team(teamId: string, signal?: AbortSignal): Promise<boolean>;
@@ -200,6 +213,7 @@ export type LinearSourceOptions = {
   sharedAuth?: (workspaceId: string) => LinearAuth | null;
   /* Security: The webhook secret the setup link or the old path saved, for an install with none of its own. */
   sharedWebhookSecret?: () => Promise<string | null>;
+  webhookConfigs?: (workspaceId?: string) => Promise<ReadonlyMap<string, unknown>>;
   mirror?: Pick<LinearSessionMirrorOptions, "activityDetail" | "mirrorQuestions" | "sessionUrl">;
 };
 
@@ -314,8 +328,18 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
   const installs = new Map<string, LinearSourceInstall & { context: IssueSourceContext }>();
   const settingsOf = (context: IssueSourceContext) => linearSourceSettings(context.config, env);
 
-  async function webhookSecretOf(context: IssueSourceContext): Promise<string | null> {
-    return settingsOf(context).webhookSecret ?? (await options.sharedWebhookSecret?.()) ?? null;
+  async function webhookSecretOf(
+    context: IssueSourceContext,
+    batch?: ReadonlyMap<string, unknown>,
+    fallback = options.sharedWebhookSecret,
+  ): Promise<string | null> {
+    // Security: A different web process can rotate the secret or disconnect this installation.
+    const current = batch ?? (await options.webhookConfigs?.(context.install.workspaceId));
+    if (current && !current.has(context.install.id)) return null;
+    const settings = current
+      ? linearSourceSettings(current.get(context.install.id), env)
+      : settingsOf(context);
+    return settings.webhookSecret ?? (await fallback?.()) ?? null;
   }
 
   async function sharedOf(context: IssueSourceContext): Promise<LinearAuth | null> {
@@ -685,6 +709,37 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
         return organizationId;
       },
       connection: () => connection(context),
+      async startSession(target, url, signal, authorize, receive) {
+        await organization();
+        const app = installationOf(await state.get(INSTALLATION));
+        if (!app) throw new Error("Linear is not connected.");
+        const auth = authOf(context);
+        return createSessionStarter({
+          client: createLinearClient({
+            fetch: fetchImpl,
+            auth: {
+              ...auth,
+              async assertAuthorized() {
+                await auth.assertAuthorized?.();
+                await authorize(app.organizationId);
+              },
+            },
+          }),
+          appUserId: app.appUserId,
+          organizationId: app.organizationId,
+          async receive(session) {
+            if (!(await receive(session))) return;
+            await mirrorOf(context).delegated(
+              {
+                linearSessionId: session.sessionId,
+                issueId: session.issueId,
+                createdAtMs: session.createdAtMs,
+              },
+              { signal },
+            );
+          },
+        })(target, url, signal);
+      },
       async member(linearUserId, signal) {
         const id = await organization();
         if (id === null) throw new Error("Linear is not connected.");
@@ -939,8 +994,12 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
     install: (workspaceId) => installs.get(workspaceId) ?? null,
 
     async webhookSecrets() {
+      if (!installs.size) return [];
+      const current = await options.webhookConfigs?.();
+      let shared: Promise<string | null> | undefined;
+      const fallback = () => (shared ??= options.sharedWebhookSecret?.() ?? Promise.resolve(null));
       const secrets = await Promise.all(
-        [...installs.values()].map(({ context }) => webhookSecretOf(context)),
+        [...installs.values()].map(({ context }) => webhookSecretOf(context, current, fallback)),
       );
       return [...new Set(secrets.filter((secret) => secret !== null))];
     },

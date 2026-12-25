@@ -10,6 +10,7 @@ export default {
   summary:
     'With main_moved = "green", a DIRTY pull request goes back to rebase, and the rebase turn ends with the same head. It waits on the same main without a second return, and once main moves while it still conflicts it goes back again instead of waiting for CI that never runs.',
   ciPending: true,
+  ciReadDebounceMs: 0,
   agent: (input) => {
     if (input.purpose === "implement" && input.prompt.includes("no longer rebases cleanly")) {
       rebasePrompts.push(input.prompt);

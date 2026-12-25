@@ -1,6 +1,7 @@
 import { workItemSourceLabels, workItemSourceRef, type BlockerHold, type IssueRef } from "../core";
 import {
   openSourceIssueWorkSteps,
+  issueSourceInstallSteps,
   setWorkGroupParentSteps,
   workItemParentSteps,
   listWorkGroupChildrenSteps,
@@ -202,6 +203,13 @@ export async function startWorkFromIssue(
   try {
     await retryRacedWrite(store, function* (q) {
       yield* lockWorkRelationsSteps(q, request.owner.workspaceId);
+      const install = yield* issueSourceInstallSteps(
+        q,
+        request.owner.workspaceId,
+        request.issue.provider,
+      );
+      if (install && (install.instance !== request.instance || install.state !== "connected"))
+        throw new GroupRefusal("The issue source changed before the work started.");
       const parent = yield* startOne(q, request, children.length > 0, now);
       if (!children.length || (yield* listWorkGroupChildrenSteps(q, parent)).length) return;
       const dependencies = yield* listItemBlockerNodesSteps(q, { id: parent });

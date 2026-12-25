@@ -35,6 +35,7 @@ import {
 import { initializeRunnerAuthority, startRunnerListener } from "../src/runner-identity";
 import {
   agentCredentialContext,
+  providerAccessFiles,
   agentCredentialReturnContext,
   sealForRunner,
   signRunnerCommand,
@@ -59,9 +60,16 @@ const stored = [
   },
 ];
 
+const plugin = {
+  providerId: "fixture-agent",
+  implementationVersion: "1.0.0",
+  runnerIntegrationId: "codex" as const,
+};
+
 async function withRunner(
   run: (runner: {
     daemon: ReturnType<typeof openRunnerDaemon>;
+    restart: () => ReturnType<typeof openRunnerDaemon>;
     home: string;
     root: string;
     uploads: unknown[];
@@ -85,6 +93,7 @@ async function withRunner(
     provider: NonNullable<RunnerDaemonOptions["refreshAgentCredential"]>;
     request(request: Request, certificate: string): Promise<Response>;
   },
+  pluginBinding = false,
 ) {
   const root = mkdtempSync(join(tmpdir(), "paws-runner-credentials-"));
   const memory = issueVm ? mkdtempSync("/dev/shm/paws-issue-vm-") : null;
@@ -187,20 +196,30 @@ async function withRunner(
   });
   const address = enrollment.address();
   if (!address || typeof address === "string") throw new Error("Enrollment has no port");
-  const daemon = openRunnerDaemon({
-    root: join(root, "daemon"),
-    controlPlaneUrl: `https://localhost:${address.port}`,
-    runnerApiUrl: `https://localhost:${listener.port}`,
-    serverCa: server.cert,
-    agentCredentials: runnerAgentCredentials(home, undefined, issueVm),
-    refreshAgentCredential: refresh?.provider,
-    accountBindings: () => [{ bindingId: account.bindingId, agent: "claude" }],
-    ...(store ? { credentialStore: store, memorySignIns: () => onTmpfs(home) } : {}),
-    now: () => Math.max(plane.now, Date.now()),
-  });
+  const open = () =>
+    openRunnerDaemon({
+      root: join(root, "daemon"),
+      controlPlaneUrl: `https://localhost:${address.port}`,
+      runnerApiUrl: `https://localhost:${listener.port}`,
+      serverCa: server.cert,
+      agentCredentials: runnerAgentCredentials(home, undefined, issueVm),
+      refreshAgentCredential: refresh?.provider,
+      accountBindings: () =>
+        pluginBinding
+          ? [{ bindingId: account.bindingId, agent: plugin.providerId, provider: plugin }]
+          : [{ bindingId: account.bindingId, agent: "claude" }],
+      ...(store ? { credentialStore: store, memorySignIns: () => onTmpfs(home) } : {}),
+      now: () => Math.max(plane.now, Date.now()),
+    });
+  let daemon = open();
+  const restart = () => {
+    daemon.close();
+    daemon = open();
+    return daemon;
+  };
   try {
     await daemon.enroll("credential-proof", "t".repeat(43));
-    await run({ daemon, home, root, uploads, plane, ...(store ? { store } : {}) });
+    await run({ daemon, restart, home, root, uploads, plane, ...(store ? { store } : {}) });
   } finally {
     daemon.close();
     await listener.stop();
@@ -307,6 +326,111 @@ test("a stored sign-in is written for the run, an agent-owned 0600 refresh reach
     expect(JSON.parse(readFileSync(state, "utf8")).hasCompletedOnboarding).toBe(true);
   });
 }, 30_000);
+
+test("plugin sign-in stays sealed until preparation, refetches after restart and rotates during work", async () => {
+  const calls: (number | undefined)[] = [];
+  const tokenFiles = (accessToken: string, now: number) =>
+    providerAccessFiles(
+      { provider: plugin, auth: "access-only", publicFields: {} },
+      { accessToken, expiresAt: now + 100_000, fields: {} },
+      now,
+    );
+  let at = Date.now();
+  let fault = 0;
+  await withRunner(
+    async ({ daemon, restart, plane, home, uploads }) => {
+      const run: RunnerCommand = {
+        id: "plugin-command",
+        type: "run",
+        runnerId: plane.runnerId,
+        workspaceId: "workspace-local",
+        runId: "plugin-run",
+        itemId: "plugin-item",
+        generation: 1,
+        issuedAt: plane.now,
+        expiresAt: plane.now + 600_000,
+        account,
+        profile: { agent: plugin.providerId, model: null },
+        prompt: "Test",
+        provider: { ...plugin, settingsSnapshotId: "a".repeat(64) },
+        repository: {
+          owner: "fixture",
+          repo: "repository",
+          remoteUrl: "https://github.com/fixture/repository.git",
+          baseSha: "a".repeat(40),
+        },
+      };
+      plane.commands = () => [run];
+      at = plane.now;
+      plane.files = tokenFiles("initial", at);
+      expect((await daemon.pollCommands()).rejected).toEqual([]);
+      const path = join(home, ".paws-accounts", account.bindingId, ".paws/agent-credential.json");
+      expect(existsSync(path)).toBe(false);
+      await daemon.prepareCredentials(run.id);
+      const read = () => JSON.parse(readFileSync(path, "utf8")).accessToken;
+      expect(read()).toBe("initial");
+      expect(calls).toEqual([]);
+      await daemon.acknowledgeCommand(run.id);
+      daemon = restart();
+      await daemon.prepareCredentials(run.id);
+      expect(read()).toBe("recovered");
+      plane.now = at += 55_000;
+      fault = 503;
+      await daemon.prepareCredentials(run.id);
+      expect(read()).toBe("recovered");
+      fault = 0;
+      await Promise.all([daemon.prepareCredentials(run.id), daemon.prepareCredentials(run.id)]);
+      expect(read()).toBe("rotated");
+      expect(calls).toEqual([undefined, undefined, 4, 4]);
+      plane.now = at += 55_000;
+      fault = 403;
+      await expect(daemon.prepareCredentials(run.id)).rejects.toThrow("Retry");
+      fault = 409;
+      await expect(daemon.prepareCredentials(run.id)).rejects.toThrow("Sign in again");
+      fault = 503;
+      plane.now = at += 45_000;
+      await expect(daemon.prepareCredentials(run.id)).rejects.toThrow("Retry");
+      fault = 0;
+      await expect(daemon.prepareCredentials(run.id)).rejects.toThrow("Retry");
+      expect(read()).toBe("rotated");
+      daemon.returnCredentials(run.id, EXECUTION, null);
+      await sync(daemon);
+      expect(existsSync(path)).toBe(false);
+      expect(uploads).toEqual([]);
+    },
+    false,
+    {
+      async provider() {
+        throw Error("Must never call a vendor");
+      },
+      async request(request, certificate) {
+        const { commandId, accountId, afterVersion } = RunnerCredentialRefreshRequestSchema.parse(
+          await request.json(),
+        );
+        calls.push(afterVersion);
+        if (calls.length === 1) return Response.json({ state: "wait" });
+        if (fault)
+          return Response.json(
+            {
+              error: fault === 409 ? "Plugin agent sign-in unavailable. Sign in again." : "private",
+            },
+            { status: fault },
+          );
+        const version = calls.length > 4 ? 3 : calls.length + 2;
+        return Response.json({
+          state: "ready",
+          version,
+          sealed: sealForRunner(
+            certificate,
+            JSON.stringify(tokenFiles(afterVersion === undefined ? "recovered" : "rotated", at)),
+            agentCredentialContext(commandId, accountId, version),
+          ),
+        });
+      },
+    },
+    true,
+  );
+}, 30000);
 
 test("the runner installs access-only credentials and refetches once after an uncertain rotation", async () => {
   const calls: string[] = [];

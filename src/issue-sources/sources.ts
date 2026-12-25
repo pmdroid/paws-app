@@ -20,6 +20,8 @@ import {
   setIssueSourceValueSteps,
   revokeIssueSourceInstallSteps,
   setIssueSourceConfigSteps,
+  lockWorkRelationsSteps,
+  sourceSiteUsageSteps,
   type Db,
   type IssueSourceInstallRecord,
 } from "../db";
@@ -227,6 +229,8 @@ export function createIssueSources(options: IssueSourcesOptions) {
   async function activate(install: IssueSourceInstallRecord, source: IssueSource) {
     deactivate(install.instance);
     const context = contextOf(install);
+    if (source.site && source.site(context.config) !== install.account?.id)
+      throw new Error("The tracker site changed. Disconnect and connect it again.");
     const own = source.provider(context);
     const provider: IssueProvider = {
       ...own,
@@ -236,7 +240,9 @@ export function createIssueSources(options: IssueSourcesOptions) {
         const current = await db.run((q) =>
           issueSourceInstallSteps(q, install.workspaceId, install.source),
         );
-        return current?.revokedAt == null
+        return current?.instance === install.instance &&
+          current.state === "connected" &&
+          current.revokedAt === null
           ? connection
           : {
               connected: false,
@@ -489,17 +495,42 @@ export function createIssueSources(options: IssueSourcesOptions) {
       if (source === undefined) return failure("unknown_source", `Paws has no source "${name}".`);
       if (typeof config !== "object" || config === null || Array.isArray(config))
         return failure("invalid_settings", "Send the settings as an object.");
-      const install = await db.transaction((q) =>
-        ensureIssueSourceInstallSteps(q, { workspaceId, source: name, now: now() }),
-      );
-      const saved = recordOf(install.config);
-      const next: Record<string, unknown> = { ...(config as Record<string, unknown>) };
-      for (const key of writeOnlyKeys(source.definition.configSchema))
-        if (!(key in next) && key in saved) next[key] = saved[key];
-      const problem = settingsProblem(source, next);
-      if (problem !== null) return failure("invalid_settings", problem);
-      await db.run((q) => setIssueSourceConfigSteps(q, install.id, next, now()));
-      const current = await db.run((q) => issueSourceInstallSteps(q, workspaceId, name));
+      const current = await db.transaction(function* (q) {
+        // Security: Serialize site changes with startWorkFromIssue, including starts already in flight.
+        yield* lockWorkRelationsSteps(q, workspaceId);
+        const install = yield* ensureIssueSourceInstallSteps(q, {
+          workspaceId,
+          source: name,
+          now: now(),
+        });
+        const saved = recordOf(install.config);
+        const next = recordOf({ ...config });
+        const previous = source.site && (install.account?.id ?? source.site(saved));
+        const switching = !!previous && previous !== source.site?.(next);
+        if (switching) {
+          const { work, updates } = yield* sourceSiteUsageSteps(q, install.instance);
+          if (work)
+            return failure(
+              "invalid_settings",
+              `${previous} has ${work} active work item${work === 1 ? "" : "s"}. Finish or stop ${work === 1 ? "it" : "them"} before changing sites.`,
+            );
+          if (updates)
+            return failure(
+              "invalid_settings",
+              `${previous} has ${updates} pending update${updates === 1 ? "" : "s"}. Wait for delivery before changing sites.`,
+            );
+          if (install.state !== "disconnected")
+            return failure("invalid_settings", `Disconnect ${previous} before changing sites.`);
+        } else if (!source.site || source.site(saved) === source.site(next)) {
+          for (const key of writeOnlyKeys(source.definition.configSchema))
+            if (!(key in next) && saved[key] !== undefined) next[key] = saved[key];
+        }
+        const problem = settingsProblem(source, next);
+        if (problem !== null) return failure("invalid_settings", problem);
+        yield* setIssueSourceConfigSteps(q, install.id, next, now(), switching ? name : undefined);
+        return yield* issueSourceInstallSteps(q, workspaceId, name);
+      });
+      if (current && "ok" in current) return current;
       if (current !== null && current.state === "connected") await activate(current, source);
       return { ok: true, listing: await listingOf(source, current) };
     },
@@ -516,6 +547,15 @@ export function createIssueSources(options: IssueSourcesOptions) {
       );
       if (install.state === "connected")
         return failure("already_connected", `${source.label} is already connected.`);
+      if (
+        source.site &&
+        install.account &&
+        install.account.id !== source.site(recordOf(install.config))
+      )
+        return failure(
+          "invalid_settings",
+          "Save the tracker site and its credentials before reconnecting.",
+        );
       const problem = settingsProblem(source, install.config ?? {});
       if (problem !== null)
         return failure("invalid_settings", `Save the ${source.label} settings first: ${problem}`);
@@ -602,14 +642,21 @@ export function createIssueSources(options: IssueSourcesOptions) {
       const install = await db.run((q) => issueSourceInstallSteps(q, workspaceId, name));
       if (install === null || install.state === "disconnected") return { ok: true };
       deactivate(install.instance);
-      if (install.state === "connected") {
+      // Security: A legacy site mismatch must not send a webhook deletion to the replacement site.
+      const originalSite =
+        source.site &&
+        install.account &&
+        source.site(recordOf(install.config)) !== install.account.id
+          ? install.account.id
+          : null;
+      if (install.state === "connected" && !originalSite) {
         try {
           await source.disconnect(contextOf(install));
         } catch (error) {
           journalCaught(error, "issueSources.disconnect", null);
         }
       }
-      await db.transaction((q) => disconnectIssueSourceSteps(q, install.id, now()));
+      await db.transaction((q) => disconnectIssueSourceSteps(q, install.id, now(), originalSite));
       journal(`issue source disconnected source=${name} instance=${install.instance}`);
       return { ok: true };
     },

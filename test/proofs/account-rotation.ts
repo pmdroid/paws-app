@@ -9,15 +9,12 @@ import {
   saveProviderUsageSteps,
 } from "../../src/db";
 import { bindingReadinessSteps, createRunnerPlacement } from "../../src/runner-placement";
-import { workspaceWithRunners, REPOSITORY, NOW } from "../runner-slot-fixture";
+import { workspaceWithRunners, NOW } from "../runner-slot-fixture";
 import { seed, seedCredential } from "../pglite-fixtures";
-import type { Proof } from "./harness";
+import { ACME, type Proof } from "./harness";
 
 const UNDERSTOOD = "Count the widgets on each shelf into widgets.txt.";
-const classifierText = (text: string) => ({
-  sessionUpdate: "agent_message_chunk",
-  content: { type: "text", text },
-});
+const helperCalls: string[] = [];
 
 export default {
   covers: [
@@ -41,6 +38,9 @@ items:
     gate: beforePR
     skill: .agents/skills/acme-review/SKILL.md
     failOn: P1
+    independence:
+      differentSession: true
+      differentModel: true
 `,
   files: {
     ".agents/skills/acme-review/SKILL.md":
@@ -58,20 +58,16 @@ items:
           fast: "boolean",
         }
       : {},
-  agent: (input) =>
-    input.purpose === "classify"
-      ? [
-          {
-            type: "update",
-            update: classifierText(`> ${JSON.stringify({ mode: "code", understood: UNDERSTOOD })}`),
-            fastUpdate: classifierText("> Counting the widgets now."),
-          },
-        ]
-      : [],
+  agent: () => [],
+  intakeHelper: async ({ purpose }) => {
+    helperCalls.push(purpose);
+    return purpose === "classify" ? { mode: "code", understood: UNDERSTOOD } : null;
+  },
   async run(proof) {
+    helperCalls.length = 0;
     const db = proof.store;
-    const { pair, workspace, userId } = await workspaceWithRunners(db);
-    const runnerId = await pair("rotation-runner", 1, [REPOSITORY]);
+    const { pair, workspace, userId } = await workspaceWithRunners(db, ACME.repository);
+    const runnerId = await pair("rotation-runner", 1, [ACME.repository]);
     await seed(db, (q) => q.orm.update(q.t.agentAccount).set({ enabled: 0 }));
     const account = await db.transaction((q) =>
       createAgentAccountSteps(q, {
@@ -201,8 +197,9 @@ items:
     const purposes = proof.launches.map((launch) => launch.purpose);
     proof.expect(
       "the classifier answers once",
-      purposes.filter((purpose) => purpose === "classify").length === 1,
-      proof.launches.map(({ purpose, profile }) => ({ purpose, profile })),
+      helperCalls.filter((purpose) => purpose === "classify").length === 1 &&
+        !purposes.includes("classify"),
+      { helperCalls, purposes },
     );
     const itemId = (await db.run((q) => q.all(q.orm.select().from(q.t.workItem))))[0]?.id;
     proof.expect(

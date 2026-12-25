@@ -36,6 +36,7 @@ export type LinearIssueProviderOptions = {
     | "setStatus"
     | "createIssueAttachment"
     | "projectOverview"
+    | "issueRepositoryHints"
     | "issueRepositorySuggestions"
     | "createSubIssues"
     | "fileFindingIssue"
@@ -330,6 +331,10 @@ export function createLinearIssueProvider(options: LinearIssueProviderOptions): 
     async projectOverview(externalId, request) {
       const read = await options.tracker.projectOverview?.(externalId, request);
       return projectOverviewText(read?.overview) || null;
+    },
+
+    async repositoryHints(externalId, request) {
+      return (await options.tracker.issueRepositoryHints?.(externalId, request)) ?? null;
     },
 
     async suggestRepositories(issueId, repositories, request) {

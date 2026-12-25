@@ -31,6 +31,8 @@ import {
   type IssueWebhookRequest,
   type JsonValue,
 } from "../src/plugins";
+import { startServer } from "../src/server";
+import { createWorkspaceAccess, issueWorkspaceSession, WORKSPACE_COOKIE } from "../src/workspace";
 import { tempHome } from "./helpers";
 import { tempStore } from "./pglite";
 import { waitFor } from "./wait-for";
@@ -167,6 +169,28 @@ function fakeLinear(childTeamAccess?: string): FakeLinear {
       };
       linear.queries.push({ query, variables, token });
       if (linear.refused.has(token)) return Response.json({ errors: [] }, { status: 401 });
+      if (query.includes("mutation StartLinearSession")) {
+        const { commentId } = variables["input"] as { commentId?: string };
+        const operation = commentId ? "agentSessionCreateOnComment" : "agentSessionCreateOnIssue";
+        return Response.json({
+          data: {
+            [operation]: {
+              success: true,
+              agentSession: {
+                id: "session-1",
+                updatedAt: new Date().toISOString(),
+                createdAt: new Date().toISOString(),
+                appUser: { id: "app-user", organization: { id: "org" } },
+                issue: { id: "issue-1", identifier: "ENG-1" },
+                creator: { id: "linear-ada" },
+                ...(commentId
+                  ? { sourceComment: { id: commentId, body: "Use the small one." } }
+                  : {}),
+              },
+            },
+          },
+        });
+      }
       if (query.includes("PawsIdentifyMember"))
         return Response.json({
           data: { viewer: { id: "member", active: true, app: false, organization: { id: "org" } } },
@@ -1028,6 +1052,114 @@ describe("Linear source in the source host", () => {
     }
   });
 
+  test("dashboard API binds plugin starts to the signed-in workspace and its CSRF token", async () => {
+    const store = await tempStore();
+    const { db } = store;
+    const linear = fakeLinear();
+    const wired = await wireLinear(db, linear, undefined, { githubSignIn: true });
+    const { token, session } = await issueWorkspaceSession(db, {
+      workspaceId: "workspace",
+      userId: "ada",
+      now: Date.now(),
+    });
+    const ready = Promise.withResolvers<ReturnType<typeof createWorkspaceAccess>>();
+    const server = startServer({
+      port: 0,
+      hostname: "127.0.0.1",
+      db,
+      workspaceAccess: ready.promise,
+      startLinearSession: async () => ({ id: "old", url: null }),
+      linearSessionStarterFor: wired.linearSessionStarterFor,
+    });
+    const origin = `http://127.0.0.1:${server.port}`;
+    const access = createWorkspaceAccess({
+      store: db,
+      publicUrl: origin,
+      clientId: "fixture",
+      installedOrganization: null,
+    });
+    ready.resolve(access);
+    const post = (csrf = session.csrfToken, workspace = "workspace") =>
+      fetch(origin + "/api/linear/sessions", {
+        method: "POST",
+        headers: {
+          origin,
+          "content-type": "application/json",
+          "x-paws-csrf": csrf,
+          "x-paws-workspace": workspace,
+          cookie: `${WORKSPACE_COOKIE}=${token}`,
+        },
+        body: JSON.stringify({ target: "ENG-1" }),
+      });
+    try {
+      expect((await post()).status).toBe(503);
+      await wired.signInToLinear();
+      expect((await post("invalid")).status).toBe(403);
+      expect((await post(session.csrfToken, "other")).status).toBe(403);
+      const result = await post();
+      expect(result.status).toBe(201);
+      expect(await result.json()).toMatchObject({ id: "session-1" });
+      expect(
+        linear.queries.filter(({ query }) => query.includes("mutation StartLinearSession")),
+      ).toHaveLength(1);
+      await wired.intake.drain();
+    } finally {
+      await server.stop(true);
+      await access.stop();
+      await wired.host.stop();
+      await wired.intake.stop();
+      await store.close();
+    }
+  });
+
+  for (const kind of ["issue", "comment"] as const)
+    test("dashboard starts a plugin session on a Linear " + kind + " once", async () => {
+      const store = await tempStore();
+      const linear = fakeLinear();
+      const wired = await wireLinear(store.db, linear);
+      const builtin = async () => ({ id: "old", url: null });
+      try {
+        expect(await wired.linearSessionStarterFor("workspace", builtin)).toBeUndefined();
+        await wired.signInToLinear();
+        const start = await wired.linearSessionStarterFor("workspace", builtin);
+        expect(start).not.toBe(builtin);
+        const id = kind === "issue" ? "ENG-1" : "thread";
+        expect(await start!({ kind, id }, "https://paws.example/dashboard/")).toMatchObject({
+          id: "session-1",
+        });
+        await wired.intake.drain();
+        const items = await store.db.run((q) =>
+          q.all(
+            q.orm
+              .select({ key: q.t.workItem.issueKey, owner: q.t.workItem.ownerUserId })
+              .from(q.t.workItem),
+          ),
+        );
+        expect(items).toEqual([{ key: "ENG-1", owner: "ada" }]);
+        expect(await wired.delegate(1)).toEqual(items);
+        expect(
+          linear.queries.find((entry) => entry.query.includes("mutation StartLinearSession")),
+        ).toMatchObject({ token: "access-1", variables: { input: { [kind + "Id"]: id } } });
+        await store.db.run((q) =>
+          setLinearPluginPathSteps(q, {
+            workspaceId: "workspace",
+            mode: "watch",
+            changedBy: "ada",
+            now: Date.now(),
+          }),
+        );
+        expect(await wired.linearSessionStarterFor("workspace", builtin)).toBe(builtin);
+        await expect(start!({ kind, id }, "https://paws.example/dashboard/")).rejects.toThrow();
+        expect(
+          linear.queries.filter((entry) => entry.query.includes("mutation StartLinearSession")),
+        ).toHaveLength(1);
+      } finally {
+        await wired.host.stop();
+        await wired.intake.stop();
+        await store.close();
+      }
+    });
+
   test("a new workspace signs in to Linear and starts work from a delegated issue", async () => {
     const store = await tempStore();
     const { host, intake, signInToLinear, delegate } = await wireLinear(store.db, fakeLinear());
@@ -1303,7 +1435,8 @@ describe("Linear source in the source host", () => {
   test("a webhook secret saved in the settings checks the next delivery", async () => {
     const store = await tempStore();
     const home = tempHome();
-    const wired = await wireLinear(store.db, fakeLinear(), "ada@example.com", {
+    const linear = fakeLinear();
+    const wired = await wireLinear(store.db, linear, "ada@example.com", {
       env: {},
       paths: { home, secretsDir: join(home, "secrets") },
     });
@@ -1316,8 +1449,33 @@ describe("Linear source in the source host", () => {
       expect(await deliver(1, "first")).toBe(401);
       await save("first");
       expect(await deliver(1, "first")).toBe(200);
-      await save("second");
-      expect([await deliver(2, "first"), await deliver(3, "second")]).toEqual([401, 200]);
+      const second = await wireSourceHost(store.db, {
+        env: {},
+        paths: { home, secretsDir: join(home, "secrets") },
+        linearPlugin: true,
+        linearWebhooks: true,
+        linearFetch: linear.fetch,
+        secrets: {
+          seal: (_name, value) => "sealed:" + value,
+          open: (_name, text) => text.slice("sealed:".length),
+        },
+      });
+      try {
+        await second.host.start();
+        expect(await second.linearSource!.webhookSecrets()).toEqual(["first"]);
+        await second.host.saveSettings("workspace", "linear", {
+          clientId,
+          clientSecret,
+          webhookSecret: "second",
+        });
+        expect([await deliver(2, "first"), await deliver(3, "second")]).toEqual([401, 200]);
+        await second.host.disconnect("workspace", "linear");
+        expect(await wired.linearSource!.webhookSecrets()).toEqual([]);
+        expect(await deliver(4, "second")).toBe(401);
+      } finally {
+        await second.host.stop();
+        await second.intake.stop();
+      }
     } finally {
       await host.stop();
       await intake.stop();

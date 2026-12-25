@@ -2294,6 +2294,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     linearPath,
     deliverIssueUpdate,
     sourceProjectOverview,
+    sourceRepositoryHints,
+    linearSessionStarterFor,
     sourceRepositorySuggestions,
     linearSource,
   } = await createSourceWiring({
@@ -2651,6 +2653,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         secretsDir: paths.secretsDir,
         objects: linearArtifactObjects,
       }),
+      linearSessionStarterFor,
       ...(linear?.startSession ? { startLinearSession: linear.startSession } : {}),
       skillSettings: {
         home: paths.home,
@@ -2947,6 +2950,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         tracker,
         linearTaskModes: true,
         sourceProjectOverview,
+        sourceRepositoryHints,
         sourceRepositorySuggestions,
         appLogin: (repository) => commentFilter.appLogin(repository),
         commentFilter,

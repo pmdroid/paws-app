@@ -20,6 +20,7 @@ async function fixture(
     unit?: string;
     resume?: boolean;
     gitError?: string;
+    plugin?: boolean | "network";
   } = {},
 ) {
   const root = mkdtempSync(join(tmpdir(), "paws-runtime-failure-"));
@@ -66,7 +67,23 @@ async function fixture(
     baseSha: "a".repeat(40),
   };
   const commands: RunnerCommand[] = [
-    options.gitError ? { ...shared, type: "run", repository } : command,
+    options.plugin
+      ? {
+          ...shared,
+          type: "run",
+          repository,
+          account: { bindingId: "binding", accountId: "account" },
+          profile: { agent: "fixture-agent", model: null },
+          provider: {
+            providerId: "fixture-agent",
+            implementationVersion: "1.0.0",
+            runnerIntegrationId: "codex",
+            settingsSnapshotId: "a".repeat(64),
+          },
+        }
+      : options.gitError
+        ? { ...shared, type: "run", repository }
+        : command,
   ];
   const results: RunnerResult[] = [];
   const errors: string[] = [];
@@ -119,6 +136,10 @@ async function fixture(
     },
     daemon: {
       ...acceptedBundles(),
+      async prepareCredentials() {
+        if (options.plugin === "network") throw new Error("private network details");
+        if (options.plugin) throw new Error("Plugin agent sign-in unavailable. Sign in again.");
+      },
       status: () => paired,
       async heartbeat() {
         return { leases: [{ runId: "run", generation: 1, expiresAt: now + 60_000 }], fenced: [] };
@@ -169,6 +190,7 @@ async function fixture(
   for (let i = 0; i < 200 && !launched(); i++) await Bun.sleep(1);
   return {
     runtime,
+    starts,
     results,
     errors,
     commands,
@@ -198,6 +220,33 @@ test("a worker that exits without a result reports a failure with its log tail",
     expect(f.results[0]!.errorMessage).toContain("worker exited without a result");
     expect(f.results[0]!.errorMessage).toContain("TypeError: boom");
     expect(f.errors.join("\n")).toContain("worker exited without a result");
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test("a plugin network fault reports a retryable runner failure without asking for sign-in", async () => {
+  const f = await fixture({ plugin: "network" });
+  try {
+    await until(() => f.results.length > 0);
+    expect(f.results[0]!.authRequired).toBe(false);
+    expect(f.results[0]!.errorMessage).toContain("Retry");
+    expect(f.results[0]!.errorMessage).not.toMatch(/Sign in|private|worker output/);
+    expect(f.starts).toEqual([]);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test("a refused plugin renewal ends its command before checkout or worker launch", async () => {
+  const f = await fixture({ plugin: true });
+  try {
+    await until(() => f.results.length > 0);
+    expect(f.results).toHaveLength(1);
+    expect(f.results[0]!.authRequired).toBe(true);
+    expect(f.results[0]!.errorMessage).toContain("Sign in again");
+    expect(f.results[0]!.errorMessage).not.toContain("worker output");
+    expect(f.starts).toEqual([]);
   } finally {
     await f.cleanup();
   }

@@ -586,6 +586,54 @@ describe("the Linear session mirror", () => {
     expect(tracker.progress).toHaveLength(before);
   });
 
+  test("a missed /paws stop prompt stops instead of answering an open question", async () => {
+    const { mirror } = mirrorFixture();
+    await mirror.delegated({
+      linearSessionId: "linear-session-1",
+      issueId: ISSUE.externalId,
+      createdAtMs: NOW,
+    });
+    await mirror.deliver(event({ kind: "session_started" }, 1));
+    await mirror.deliver(
+      event(
+        {
+          kind: "question_opened",
+          questionId: "q-1",
+          body: "Which colour?",
+          options: [],
+          answerable: true,
+        },
+        2,
+      ),
+    );
+    const body = " /paws stop ";
+    const events = await mirror.fromPoll({
+      sessions: [],
+      activities: [
+        {
+          id: "stop",
+          issueId: ISSUE.externalId,
+          sessionId: "linear-session-1",
+          actorId: "linear-2",
+          body,
+          signal: null,
+          updatedAtMs: NOW,
+        },
+      ],
+      comments: [
+        { id: "other", issueId: ISSUE.externalId, authorId: "linear-2", body, updatedAtMs: NOW },
+      ],
+    });
+    expect(events).toMatchObject([
+      {
+        kind: "stop",
+        eventId: "activity:stop",
+        sessionId: "paws-session-1",
+        actor: { id: "linear-2" },
+      },
+    ]);
+  });
+
   test("a message a person sent in Linear is not posted back to Linear", async () => {
     const { tracker, mirror } = mirrorFixture();
     await mirror.delegated({

@@ -9,6 +9,7 @@ import {
   setLinearPluginPathSteps,
 } from "../src/db";
 import { createLinearPathRouter, type LinearPathMode, manageLinearPluginPath } from "../src/linear";
+import { startWorkFromIssue } from "../src/work-start";
 import { sqlRows, sqlRun, tempStore } from "./pglite";
 
 const NOW = Date.parse("2026-12-21T12:00:00.000Z");
@@ -46,6 +47,7 @@ function routerFor(
     store: {
       modeFor: (organizationId) =>
         db.run(function* (q) {
+          if (organizationId === "org-2") return { workspaceId: "ws-2", mode: "builtin" as const };
           if (organizationId !== "org-1") return { workspaceId: null, mode: "builtin" as const };
           const setting = yield* linearPluginPathSteps(q, "ws-1");
           return { workspaceId: "ws-1", mode: setting.mode };
@@ -306,4 +308,118 @@ test("switching to the plugin path copies the Linear state again first", async (
   });
   expect(response.status).toBe(200);
   expect(await response.json()).toMatchObject({ mode: "plugin" });
+});
+
+const closed = {
+  type: "Issue",
+  action: "update",
+  organizationId: "org-1",
+  data: { id: "issue-1", state: { type: "completed" }, completedAt: at(0), updatedAt: at(0) },
+};
+const stop = sessionEvent("prompted", "session-1", {
+  agentActivity: {
+    id: "stop-1",
+    createdAt: at(0),
+    content: { type: "prompt", body: "/paws stop" },
+  },
+});
+
+test("a restart after rollback keeps comments and closure with running plugin work", async () => {
+  const db = await store();
+  await sqlRun(
+    db,
+    `INSERT INTO workspace_member (workspace_id, user_id, role, source, active, checked_at)
+     VALUES ('ws-1', 'user-1', 'admin', 'linear', 1, 1)`,
+  );
+  const seen: string[] = [];
+  const send = async (event: Record<string, unknown>, id: string) => {
+    const router = routerFor(db, recorder("plugin", seen));
+    await router.route(delivery(event, id), recorder("old", seen));
+    await router.settled();
+  };
+  await setMode(db, "plugin");
+  await send(sessionEvent("created"), "start");
+  expect(
+    await startWorkFromIssue(
+      db,
+      {
+        instance: "linear",
+        eventKey: "session:session-1:created",
+        issue: { provider: "linear", externalId: "issue-1", key: "PAS-1" },
+        brief: { key: "PAS-1", title: "Fix the thing", description: "It is broken." },
+        owner: { workspaceId: "ws-1", userId: "user-1" },
+      },
+      { now: () => NOW },
+    ),
+  ).toEqual({ kind: "started" });
+  await setMode(db, "builtin");
+  await send(stop, "stop");
+  const comment = {
+    type: "Comment",
+    action: "create",
+    organizationId: "org-1",
+    createdAt: at(0),
+    actor: { id: "linear-user-1", type: "user" },
+    data: {
+      id: "c1",
+      issueId: "issue-1",
+      userId: "linear-user-1",
+      body: "Keep the name.",
+      createdAt: at(0),
+      updatedAt: at(0),
+    },
+  };
+  await send(comment, "comment");
+  await send(prompt("session-1", "a1"), "answer");
+  await setMode(db, "plugin");
+  await send(comment, "retry");
+  await setMode(db, "watch");
+  const waiting = ["awaiting_input", "paused", "recovering", "verifying", "merge_queue"];
+  for (const state of waiting) {
+    await sqlRun(db, "UPDATE work_item SET state=? WHERE issue_external_id='issue-1'", [state]);
+    await send(closed, state);
+  }
+  await sqlRun(
+    db,
+    `INSERT INTO workspace (id, linear_organization_id, name, created_at)
+     VALUES ('ws-2', 'org-2', 'Two', 1)`,
+  );
+  await send({ ...closed, organizationId: "org-2" }, "elsewhere");
+  await send({ ...closed, data: { ...closed.data, id: "issue-2" } }, "unrelated");
+  expect(seen).toEqual([
+    "plugin:start",
+    "plugin:stop",
+    "plugin:comment",
+    "plugin:answer",
+    "plugin:retry",
+    ...waiting.map((state) => "plugin:" + state),
+    "old:elsewhere",
+    "old:unrelated",
+  ]);
+});
+
+test("switching to plugins leaves a running builtin issue on its path until merge", async () => {
+  const db = await store();
+  await sqlRun(
+    db,
+    `INSERT INTO linear_session (session_id, issue_id, organization_id, created_at)
+ VALUES ('session-1','issue-1','org-1',1)`,
+  );
+  await sqlRun(
+    db,
+    `INSERT INTO work_item (id, delegation_id, linear_issue_id, linear_identifier, session_key,
+       title, state, branch_name, position, created_at, version)
+     VALUES ('item-1', 'd-1', 'issue-1', 'PAS-1', 'session-1', 'Fix it', 'running', 'paws/pas-1', 0,1, 2)`,
+  );
+  const seen: string[] = [];
+  const send = (event: Record<string, unknown>, id: string) =>
+    routerFor(db, recorder("plugin", seen)).route(delivery(event, id), recorder("old", seen));
+  await send(sessionEvent("created"), "start");
+  await setMode(db, "plugin");
+  await send(stop, "stop");
+  await send(closed, "closed");
+  await sqlRun(db, "UPDATE work_item SET state='merged' WHERE id='item-1'");
+  await send(closed, "closed");
+  await send(closed, "later");
+  expect(seen).toEqual(["old:start", "old:stop", "old:closed", "old:closed", "plugin:later"]);
 });

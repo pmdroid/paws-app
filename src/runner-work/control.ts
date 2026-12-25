@@ -132,6 +132,9 @@ import {
   MINIMUM_RUNNER_VERSION,
   runnerReleaseAtLeast,
   RUNNER_CREDENTIAL_REFRESH_MS,
+  ProviderSignInRefused,
+  ProviderRefreshUnavailable,
+  RUNNER_CREDENTIAL_REFRESH_PROVIDER_MS,
   RunnerAgentCredentialFilesSchema,
   type RunnerCredentialRefreshRequestSchema,
   type RunnerCredentialRefreshReturnSchema,
@@ -760,15 +763,23 @@ export function createRunnerWork(options: {
       });
     const first = await read();
     if (first.state !== "renew") return first;
+    // Why: Only command preparation can wait for vendor I/O. Poll also carries unrelated work.
+    if (expectedPayload !== undefined) return { state: "wait" as const };
     // Invariant: Agent auth owns the refresh lease. Recheck the command and version after network I/O.
+    let refreshed: boolean;
     try {
-      await delivery.refresh(accountId);
+      const signal = AbortSignal.timeout(RUNNER_CREDENTIAL_REFRESH_PROVIDER_MS);
+      const deadline = new Promise<never>((_, reject) =>
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true }),
+      );
+      refreshed = await Promise.race([delivery.refresh(accountId, signal), deadline]);
     } catch {
-      throw new RunnerWorkFencedError("Plugin agent refresh failed. Sign in again.");
+      throw new ProviderRefreshUnavailable();
     }
+    if (!refreshed) throw new ProviderSignInRefused();
     const next = await read();
     if (next.state === "renew" || (next.state === "ready" && next.version <= first.version))
-      throw new RunnerWorkFencedError("Plugin agent refresh failed. Sign in again.");
+      throw new ProviderRefreshUnavailable();
     return next;
   }
   const api = {
@@ -930,8 +941,8 @@ export function createRunnerWork(options: {
           command.id,
           undefined,
           payload,
-        );
-        if (result.state === "ready")
+        ).catch(() => null);
+        if (result?.state === "ready")
           delivery.set(payload, { version: result.version, sealed: result.sealed });
       }
       return store.transaction(function* (q) {
@@ -948,7 +959,7 @@ export function createRunnerWork(options: {
           ) as RunnerCommand;
           if (command.type === "run" && command.provider) {
             const credential = delivery.get(envelope.payload);
-            if (credential) sent.push({ ...envelope, credential });
+            sent.push({ ...envelope, credential });
             continue;
           }
           const named = runnerCommandAccount(command);

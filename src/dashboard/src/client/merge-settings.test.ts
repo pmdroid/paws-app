@@ -374,6 +374,15 @@ describe("Conflict-prone files", () => {
   });
 });
 
+test("without Linear, merging settings direct CI questions to the Paws session", () => {
+  const settings = { ...data(), parallel: 3, ciFixAttempts: 2 };
+  const html = renderMergeSettings({ data: settings, busy: null, error: null, saved: false });
+  expect(html).not.toContain("Linear");
+  expect(html).not.toContain("merge-session-group");
+  expect(html).toContain("asks what to do in the Paws session");
+  expect(mergeSettingsBody(settings)).not.toHaveProperty("sessionDone");
+});
+
 test("Linear session controls render saved choices and save only applicable minutes", () => {
   for (const sessionDone of ["pull_request", "ci_green", "settled"] as const) {
     const settings = { ...data(), sessionDone, sessionQuietMinutes: 17 };

@@ -1,6 +1,7 @@
-import { and, desc, eq, gte, isNotNull, isNull } from "drizzle-orm";
+import { and, desc, eq, gte, isNotNull, isNull, notInArray } from "drizzle-orm";
 import { getWorkspaceSteps } from "./workspace";
-import { ulid } from "../core";
+import { workspaceIssueHasOpenItemSteps } from "./parent-delegations";
+import { LINEAR_PROVIDER, TERMINAL_WORK_ITEM_STATES, ulid } from "../core";
 import type { Q, Steps } from "./db";
 import { readSettingSteps, updateSettingSteps } from "./settings";
 
@@ -129,6 +130,7 @@ export function* claimLinearDeliverySteps(
     dedupeKey: string;
     sessionId: string | null;
     sessionStartKey: string | null;
+    issueUpdateId?: string | null;
     workspaceId: string | null;
     path: LinearDeliveryPath;
     now: number;
@@ -151,6 +153,32 @@ export function* claimLinearDeliverySteps(
         .where(eq(linearDeliveryRoute.dedupeKey, input.sessionStartKey)),
     );
     if (start) path = asPath(start.path);
+  }
+  // Why: Comments and issue changes carry no session ID. Follow the open work through a switch.
+  if (input.workspaceId && input.issueUpdateId && input.sessionId === null) {
+    const { workItem, workStart } = q.t;
+    const pluginWork = yield* q.one(
+      q.orm
+        .select({ id: workItem.id })
+        .from(workItem)
+        .innerJoin(workStart, eq(workStart.itemId, workItem.id))
+        .where(
+          and(
+            eq(workStart.workspaceId, input.workspaceId),
+            eq(workItem.issueProvider, LINEAR_PROVIDER),
+            isNotNull(workItem.issueInstance),
+            eq(workItem.issueExternalId, input.issueUpdateId),
+            notInArray(workItem.state, [...TERMINAL_WORK_ITEM_STATES]),
+          ),
+        )
+        .limit(1),
+    );
+    if (pluginWork) path = "plugin";
+    else if (
+      path === "plugin" &&
+      (yield* workspaceIssueHasOpenItemSteps(q, input.workspaceId, input.issueUpdateId))
+    )
+      path = "builtin";
   }
   const inserted = yield* q.one(
     q.orm
