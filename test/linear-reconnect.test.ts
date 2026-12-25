@@ -2,11 +2,13 @@ import { afterEach, expect, test } from "bun:test";
 import { join } from "node:path";
 import {
   copyLinearStateToPluginSteps,
+  issueSourceInstallSteps,
   getLinearSessionAccess,
   isLinearAppRevoked,
   listLinearInstallationRevocations,
   openPawsStore,
   recordLinearInstallation,
+  revokeIssueSourceInstallSteps,
   revokeLinearInstallation,
   type Db,
 } from "../src/db";
@@ -109,6 +111,43 @@ test("verified host reconnection persists a new credential and restores the same
     "Bearer fake-new-access",
   );
   expect(String(requests[0]?.init?.body)).toContain("viewer { id app organization { id name } }");
+});
+
+test("reconnecting also restores the plugin install that the revocation marked", async () => {
+  const f = await fixture();
+  const installed = () => f.db.run((q) => issueSourceInstallSteps(q, "ws", "linear"));
+  const { id } = (await installed())!;
+  const revoke = (revokedAt: number) =>
+    f.db.run((q) => revokeIssueSourceInstallSteps(q, id, { revokedAt, now: revokedAt }));
+  await revoke(10);
+  expect((await installed())?.revokedAt).toBe(10);
+  const reconnect = await createLinearReconnect({ now: () => 20, fetch: async () => verified() })(
+    f.db,
+    f.home,
+  );
+
+  expect(await reconnect.complete({ clientId: "client", token: f.next })).toBe(true);
+  expect(await installed()).toMatchObject({ state: "connected", revokedAt: null });
+  expect(await readStoredToken(f.db, f.secretsDir)).toEqual(f.next);
+
+  await revoke(10);
+  expect((await installed())?.revokedAt).toBeNull();
+});
+
+test("a plugin install revoked after the new grant started stays revoked", async () => {
+  const f = await fixture();
+  const installed = () => f.db.run((q) => issueSourceInstallSteps(q, "ws", "linear"));
+  const { id } = (await installed())!;
+  const reconnect = await createLinearReconnect({ now: () => 20, fetch: async () => verified() })(
+    f.db,
+    f.home,
+  );
+  await f.db.run((q) => revokeIssueSourceInstallSteps(q, id, { revokedAt: 30, now: 30 }));
+
+  await expect(reconnect.complete({ clientId: "client", token: f.next })).rejects.toThrow(
+    "Linear access changed during reconnection",
+  );
+  expect((await installed())?.revokedAt).toBe(30);
 });
 
 test("reconnect refuses a grant for another organization and keeps this revocation", async () => {

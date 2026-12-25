@@ -5,6 +5,7 @@ import {
   isLinearAppRevokedSteps,
   linearWorkspaceForOrganizationSteps,
   listLinearInstallationRevocationsSteps,
+  restoreIssueSourceInstallSteps,
   restoreLinearInstallationSteps,
   type Db,
   type LinearInstallationRevocation,
@@ -124,6 +125,9 @@ export function createLinearReconnect(options?: {
             appUserId: viewer.id as string,
           };
           const at = (options?.now ?? Date.now)();
+          const restored = { grantStartedAt: grantStartedAtMs, now: at };
+          if (!(yield* restoreIssueSourceInstallSteps(q, install.id, restored)))
+            throw new Error("Linear access changed during reconnection. Reconnect again.");
           yield* saveLinearSignInSteps(q, {
             installId: install.id,
             token: input.token,
