@@ -35,7 +35,7 @@ const sha = (kind: "sha256" | "sha512", value: string | Uint8Array, as: "hex" | 
 
 const NAME = "@acme/paws-tracker";
 const CODE = "globalThis.pluginRan = true; export default () => null;";
-function entries(
+function packageFiles(
   change: { manifest?: Record<string, unknown>; extra?: Entry[]; code?: string } = {},
 ) {
   const manifest = {
@@ -108,7 +108,7 @@ const wanted = { package: NAME, version: "1.0.0" };
 
 test("a plugin is downloaded once, checked, stored and audited, and its code doesn't run", async () => {
   const { db, actor, packages, publish, downloads } = await fixture();
-  publish(entries());
+  publish(packageFiles());
   const [first, second] = await Promise.all([
     packages.install(actor, wanted),
     packages.install(actor, wanted),
@@ -133,30 +133,32 @@ test("a bad package is refused and nothing is stored", async () => {
     expect(await stored(db)).toBeNull();
   };
   await refuse("npm has no version 1.0.0");
-  publish(entries(), NAME, "1.0.0", `sha512-${"A".repeat(86)}==`);
+  publish(packageFiles(), NAME, "1.0.0", `sha512-${"A".repeat(86)}==`);
   await refuse("doesn't match the checksum that npm lists");
-  publish(entries(), NAME, "1.0.0", "sha1-abc");
+  publish(packageFiles(), NAME, "1.0.0", "sha1-abc");
   await refuse("no SHA-512 checksum");
-  publish(entries({ code: "changed" }));
+  publish(packageFiles({ code: "changed" }));
   await refuse("doesn't match the checksum in its manifest");
-  publish(entries({ extra: [{ path: "package/link", type: "2" }] }));
+  publish(packageFiles({ extra: [{ path: "package/link", type: "2" }] }));
   await refuse("contains a link");
-  publish(entries({ extra: [{ path: "package/../../etc/passwd", body: "x" }] }));
+  publish(packageFiles({ extra: [{ path: "package/../../etc/passwd", body: "x" }] }));
   await refuse("unsafe path");
-  publish(entries({ extra: [{ path: "package/plugin.js", body: "x" }] }));
+  publish(packageFiles({ extra: [{ path: "package/plugin.js", body: "x" }] }));
   await refuse("contains a file twice");
-  publish(entries({ extra: [{ path: "package/zeros", body: new Uint8Array(13 * 1024 * 1024) }] }));
+  publish(
+    packageFiles({ extra: [{ path: "package/zeros", body: new Uint8Array(13 * 1024 * 1024) }] }),
+  );
   await refuse("damaged or too large");
   publish([{ path: "package/package.json", body: "{}" }]);
   await refuse("isn't a Paws plugin");
-  publish(entries({ manifest: { version: "2.0.0" } }));
+  publish(packageFiles({ manifest: { version: "2.0.0" } }));
   await refuse("names another package or version");
-  publish(entries({ manifest: { id: "sample-check", kind: "stage" } }));
+  publish(packageFiles({ manifest: { id: "sample-check", kind: "stage" } }));
   await refuse("can't install plugins of this kind yet");
-  publish(entries({ manifest: { id: "linear" } }));
+  publish(packageFiles({ manifest: { id: "linear" } }));
   await refuse("belongs to a plugin that ships with Paws");
 
-  publish(entries());
+  publish(packageFiles());
   const url = "https://registry.test/@acme/paws-tracker/-/paws-tracker-1.0.0.tgz";
   files.set(url, () => new Response(new Uint8Array(10 * 1024 * 1024 + 1)));
   await refuse("larger than 10 MB");
@@ -168,7 +170,7 @@ test("a bad package is refused and nothing is stored", async () => {
 
 test("a download that never ends is stopped", async () => {
   const { db, actor, npm, publish } = await fixture();
-  publish(entries());
+  publish(packageFiles());
   const slow = createPluginPackages({
     store: db,
     registry: npm.registry,
@@ -190,17 +192,17 @@ test("only an exact version is accepted, and a version never changes its content
   await expect(
     packages.install(actor, { package: "https://evil.test/x", version: "1.0.0" }),
   ).rejects.toThrow("npm package name");
-  publish(entries());
+  publish(packageFiles());
   await packages.install(actor, wanted);
-  publish(entries({ extra: [{ path: "package/README.md", body: "new" }] }));
+  publish(packageFiles({ extra: [{ path: "package/README.md", body: "new" }] }));
   await expect(packages.install(actor, wanted)).rejects.toThrow("Integrity changed");
-  publish(entries({ manifest: { version: "1.1.0" } }), NAME, "1.1.0");
+  publish(packageFiles({ manifest: { version: "1.1.0" } }), NAME, "1.1.0");
   await packages.install(actor, { package: NAME, version: "1.1.0" });
   expect((await packages.list()).map(({ manifest }) => manifest.version)).toEqual([
     "1.0.0",
     "1.1.0",
   ]);
-  publish(entries({ manifest: { package: "copycat" } }), "copycat");
+  publish(packageFiles({ manifest: { package: "copycat" } }), "copycat");
   await expect(packages.install(actor, { package: "copycat", version: "1.0.0" })).rejects.toThrow(
     `${NAME} already provides`,
   );
@@ -208,7 +210,7 @@ test("only an exact version is accepted, and a version never changes its content
 
 test("a plugin in use can't be removed", async () => {
   const { db, actor, packages, publish } = await fixture();
-  publish(entries());
+  publish(packageFiles());
   await packages.install(actor, wanted);
   const source = (state: "connected" | "disconnected") => ({
     id: "install",
@@ -235,7 +237,7 @@ test("a plugin in use can't be removed", async () => {
 
 test("the API is for admins, and with two workspaces for nobody", async () => {
   const { db, actor, packages, publish } = await fixture();
-  publish(entries());
+  publish(packageFiles());
   const call = (method: string, body?: unknown, options: { userId?: string; csrf?: string } = {}) =>
     handlePluginPackages(
       new Request("http://127.0.0.1/api/settings/plugin-packages", {
@@ -260,16 +262,14 @@ test("the API is for admins, and with two workspaces for nobody", async () => {
     email: "member@example.invalid",
   });
   await seed(db, (q) =>
-    q.orm
-      .insert(q.t.workspaceMember)
-      .values({
-        workspaceId: actor.workspaceId,
-        userId: member,
-        role: "member",
-        source: "linear",
-        active: 1,
-        checkedAt: NOW,
-      }),
+    q.orm.insert(q.t.workspaceMember).values({
+      workspaceId: actor.workspaceId,
+      userId: member,
+      role: "member",
+      source: "linear",
+      active: 1,
+      checkedAt: NOW,
+    }),
   );
   expect((await call("GET", undefined, { userId: member })).status).toBe(403);
   expect((await call("POST", wanted, { userId: member })).status).toBe(403);
