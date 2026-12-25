@@ -5,6 +5,7 @@ import {
   createPluginRegistry,
   PLUGIN_API_VERSION,
   type AgentProvider,
+  type Exporter,
   type IssueSource,
   type PluginDefinition,
   type StagePlugin,
@@ -15,7 +16,12 @@ import { PluginPackageError, type PluginManifest, type PluginPackage } from "./m
 
 /* Invariant: What Paws passes to a package's default export. */
 export type PluginHost = Readonly<{ apiVersion: typeof PLUGIN_API_VERSION }>;
-export type LoadedPlugin = IssueSource | AgentProvider | VmProviderPlugin | StagePlugin<StageNeed>;
+export type LoadedPlugin =
+  | IssueSource
+  | AgentProvider
+  | VmProviderPlugin
+  | StagePlugin<StageNeed>
+  | Exporter;
 
 type PluginSummary = Pick<PluginDefinition, "kind" | "name" | "apiVersion" | "needs"> & {
   implementationVersion: string;
@@ -24,12 +30,14 @@ type PluginSummary = Pick<PluginDefinition, "kind" | "name" | "apiVersion" | "ne
 const METHODS: Readonly<Record<PluginDefinition["kind"], readonly string[]>> = {
   "issue-provider": ["start", "callback", "disconnect", "provider"],
   "agent-provider": [],
+  exporter: [],
   "vm-provider": [],
   stage: ["run"],
 };
 const FIELDS: Readonly<Record<PluginDefinition["kind"], readonly string[]>> = {
   "issue-provider": ["label"],
   "agent-provider": ["label", "signIns", "defaultSignIn", "settings"],
+  exporter: [],
   "vm-provider": ["secret", "capabilities", "adapter", "catalogue"],
   stage: ["phase"],
 };

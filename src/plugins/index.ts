@@ -206,6 +206,9 @@ export type * from "./agent-api";
 export type { PluginSettingsSpec } from "./api";
 export { agentSignIn } from "./agent-provider";
 export { createFakeAgentProvider } from "./fake-agent-provider";
+export { createFakeExporter, type FakeExporter } from "./fake-exporter";
+export { parquetExporter } from "./builtins/parquet";
+export type { CostColumn, CostExportBatch, CostTable, CostValue, Exporter } from "./api";
 
 const agentSessions = { claude: claudeSession, codex: codexSession, opencode: opencodeSession };
 export const sessionAgents = Object.keys(agentSessions) as (keyof typeof agentSessions)[];

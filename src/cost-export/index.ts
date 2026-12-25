@@ -13,7 +13,8 @@ import {
 } from "../db";
 import { localRequest, readJson, sameToken } from "../settings";
 import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
-import { DAY_MS, dayString, writeCostFile } from "./parquet";
+import { parquetExporter, type Exporter } from "../plugins";
+import { COST_EXPORT_TIMEOUT_MS, DAY_MS, dayString, exportCostFile } from "./rows";
 import {
   legacyCostBucket,
   parseCostSettings,
@@ -62,9 +63,10 @@ async function runCostExport(
   trigger: "schedule" | "manual",
   { from, to }: { from: number; to: number },
   now = Date.now,
+  exporter: Exporter = parquetExporter,
+  timeoutMs = COST_EXPORT_TIMEOUT_MS,
 ) {
-  const exportedAt = new Date(now());
-  const startedAt = exportedAt.getTime();
+  const startedAt = now();
   const id = ulid(startedAt);
   await store.run((q) =>
     startCostExportSteps(q, {
@@ -81,9 +83,19 @@ async function runCostExport(
   try {
     for (let time = from; time <= to; time += DAY_MS) {
       for (const table of ["agent_usage", "infra_cost"] as const) {
-        const key = `${PREFIX}/${workspaceId}/${table}/dt=${dayString(time)}/part-0.parquet`;
-        const upload = (file: Bun.BunFile) => storage.client.write(key, file);
-        result.rows += await writeCostFile(store, table, workspaceId, time, exportedAt, upload);
+        const extension = exporter.costs?.extension ?? "";
+        const key = `${PREFIX}/${workspaceId}/${table}/dt=${dayString(time)}/part-0.${extension}`;
+        const upload = (file: Blob) => storage.client.write(key, file);
+        result.rows += await exportCostFile(
+          store,
+          exporter,
+          table,
+          workspaceId,
+          time,
+          startedAt,
+          upload,
+          timeoutMs,
+        );
         result.files++;
       }
     }
@@ -109,6 +121,8 @@ export async function registerCostExport(
   home: string,
   storage: CostExportStorage | null,
   now = Date.now,
+  exporter: Exporter = parquetExporter,
+  timeoutMs = COST_EXPORT_TIMEOUT_MS,
 ) {
   async function enqueue(at: number) {
     const cutoff = midnight(at) + HOUR_MS;
@@ -132,7 +146,16 @@ export async function registerCostExport(
       const last = await store.run((q) => lastScheduledCostExportSteps(q, id));
       const resume = last?.status === "ok" ? Date.parse(last.toDay) + DAY_MS : day;
       const from = Math.min(day, last?.status === "failed" ? Date.parse(last.fromDay) : resume);
-      await runCostExport(store, id, storage, "schedule", { from, to: day }, now);
+      await runCostExport(
+        store,
+        id,
+        storage,
+        "schedule",
+        { from, to: day },
+        now,
+        exporter,
+        timeoutMs,
+      );
     }
   });
   for (const id of await listWorkspaceIds(store)) {
@@ -157,6 +180,7 @@ export async function handleCostExportRequest(
   csrfToken: string,
   origin?: string,
   storage: CostExportStorage | null = null,
+  exporter: Exporter = parquetExporter,
 ) {
   const local = localRequest(request, origin);
   if (principal ? !isWorkspaceAdmin(principal.role) : !local)
@@ -197,6 +221,14 @@ export async function handleCostExportRequest(
   const parsed = range.safeParse(await readJson(request).catch(() => null));
   if (!parsed.success)
     return Response.json({ error: "Supply a UTC date range of 1 to 92 days." }, { status: 400 });
-  const run = await runCostExport(store, workspaceId, storage, "manual", parsed.data);
+  const run = await runCostExport(
+    store,
+    workspaceId,
+    storage,
+    "manual",
+    parsed.data,
+    Date.now,
+    exporter,
+  );
   return Response.json(run, { status: run.status === "ok" ? 200 : 502 });
 }
