@@ -44,6 +44,7 @@ async function instance(env: Record<string, string> = {}) {
     webhookSecrets: async () => [await stored()],
     workspaceFor: async () => "ws-1",
     plugin: async () => new Response(null, { status: 200 }),
+    setCursor: async () => {},
   });
   const server = startServer({
     port: 0,

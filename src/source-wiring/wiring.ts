@@ -19,6 +19,7 @@ import {
   setLinearPathDefaultSteps,
   releaseClosedIssueBlockerSteps,
   effectiveLinearPluginPathSteps,
+  setSyncCursor,
   workspaceForOrganizationSteps,
   type Db,
   type Q,
@@ -399,6 +400,7 @@ export async function createSourceWiring(options: SourceWiringOptions) {
             if (linearInstance === null || !issueIntake) return null;
             return issueIntake.handleWebhook(linearInstance, request);
           },
+          setCursor: (name, cursorMs) => setSyncCursor(store, name, cursorMs),
         }),
       }
     : undefined;

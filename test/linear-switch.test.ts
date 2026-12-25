@@ -1,6 +1,12 @@
 import { afterEach, expect, test } from "bun:test";
 import { createHmac } from "node:crypto";
-import { getWorkItemSteps, openOldPathLinearItemsSteps, type Db } from "../src/db";
+import {
+  getWorkItemSteps,
+  openOldPathLinearItemsSteps,
+  setSyncCursor,
+  syncCursor,
+  type Db,
+} from "../src/db";
 import { createLinearWebhookRoute, isLinearSourceInstance } from "../src/linear";
 import { startWorkFromIssue } from "../src/work-start";
 import { sqlRows, sqlRun, tempStore } from "./pglite";
@@ -48,7 +54,10 @@ function delivery(payload: Record<string, unknown>, secret = SECRET): Request {
   });
 }
 
-function route(plugin: (request: Request, workspaceId: string) => Promise<Response | null>) {
+function route(
+  plugin: (request: Request, workspaceId: string) => Promise<Response | null>,
+  db?: Db,
+) {
   const changed: string[] = [];
   return {
     changed,
@@ -57,8 +66,18 @@ function route(plugin: (request: Request, workspaceId: string) => Promise<Respon
       webhookSecrets: async () => [null, SECRET],
       workspaceFor: async (organizationId) => (organizationId === "org-1" ? "ws-1" : null),
       plugin,
+      setCursor: async (name, cursorMs) => {
+        if (db) await setSyncCursor(db, name, cursorMs);
+      },
       now: () => NOW,
     }),
+  };
+}
+
+async function cursors(db: Db) {
+  return {
+    webhook: await syncCursor(db, "linear:webhook"),
+    session: await syncCursor(db, "linear:webhook-session"),
   };
 }
 
@@ -136,4 +155,40 @@ test("a start request becomes started work with the issue as its source, once pe
     owner: { workspaceId: "ws-1", userId: "nobody" },
   });
   expect(refused.kind).toBe("refused");
+});
+
+test("a verified session delivery records both webhook cursors", async () => {
+  const db = await store();
+  const { route: handle } = route(async () => new Response(null, { status: 200 }), db);
+  expect((await handle(delivery(session))).status).toBe(200);
+  expect(await cursors(db)).toEqual({ webhook: NOW, session: NOW });
+});
+
+test("a verified delivery with no session action records only the webhook cursor", async () => {
+  const db = await store();
+  const { route: handle } = route(async () => new Response(null, { status: 200 }), db);
+  await handle(
+    delivery({
+      type: "Issue",
+      action: "update",
+      organizationId: "org-1",
+      createdAt: new Date(NOW - 1_000).toISOString(),
+      data: { id: "issue-1", identifier: "PAS-1" },
+    }),
+  );
+  expect(await cursors(db)).toEqual({ webhook: NOW, session: null });
+});
+
+test("a delivery with a bad signature records no webhook cursor", async () => {
+  const db = await store();
+  const { route: handle } = route(async () => new Response(null, { status: 200 }), db);
+  expect((await handle(delivery(session, "wrong-secret"))).status).toBe(401);
+  expect(await cursors(db)).toEqual({ webhook: null, session: null });
+});
+
+test("a delivery for an unknown workspace records no webhook cursor", async () => {
+  const db = await store();
+  const { route: handle } = route(async () => new Response(null, { status: 200 }), db);
+  expect((await handle(delivery({ ...session, organizationId: "org-9" }))).status).toBe(503);
+  expect(await cursors(db)).toEqual({ webhook: null, session: null });
 });

@@ -1,6 +1,11 @@
 import { journalCaught } from "../journal";
 import type { AcceptedLinearEvent } from "./events";
-import { parseAgentEvent, verifyLinearDelivery } from "./webhook";
+import {
+  parseAgentEvent,
+  verifyLinearDelivery,
+  WEBHOOK_CURSOR,
+  WEBHOOK_SESSION_CURSOR,
+} from "./webhook";
 import { createBodyReader } from "../webhook-body";
 
 type LinearWebhookRouteOptions = {
@@ -10,6 +15,7 @@ type LinearWebhookRouteOptions = {
   workspaceFor: (organizationId: string | null) => Promise<string | null>;
   /* Invariant: The plugin's handler for the workspace's Linear install, or null while that install isn't connected. */
   plugin: (request: Request, workspaceId: string) => Promise<Response | null>;
+  setCursor: (name: string, cursorMs: number) => Promise<void>;
   now?: () => number;
 };
 
@@ -44,6 +50,9 @@ export function createLinearWebhookRoute(options: LinearWebhookRouteOptions) {
       headers: request.headers,
       body: bytes,
     });
+    /* Why: The health check and the disabled-webhook warning read these cursors to tell that Linear reaches Paws. A delivery that skipped them would read as silence. */
+    await options.setCursor(WEBHOOK_CURSOR, receivedAt);
+    if (event.action !== "other") await options.setCursor(WEBHOOK_SESSION_CURSOR, receivedAt);
     // Security: Someone removed from Linear loses access now, not at the daily member check.
     await options.membersChanged?.(event);
     return (await options.plugin(replay, workspaceId)) ?? new Response(null, { status: 503 });

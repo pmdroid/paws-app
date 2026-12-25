@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { afterEach, describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { JOB_KIND } from "../src/core";
@@ -5,11 +6,12 @@ import {
   enqueueJob,
   JOB_PROGRESS_STALE_MS,
   setJournalSink,
+  setSyncCursor,
   type Db,
   type JobLoopLiveness,
   type Q,
 } from "../src/db";
-import type { LinearUsage } from "../src/linear";
+import { createLinearWebhookRoute, type LinearUsage } from "../src/linear";
 import { RUNNER_ONLINE_MS } from "../src/runner-placement";
 import { RUNNER_LEASE_GRACE_MS } from "../src/runner-protocol";
 import { startServer, type HealthReport } from "../src/server";
@@ -370,6 +372,38 @@ describe("server health", () => {
     });
     expect(body.checks.linearWebhook).toMatchObject({ ageMs: HOUR, maxAgeMs: HOUR });
     expect(body.checks.githubWebhook).toMatchObject({ ageMs: HOUR, maxAgeMs: HOUR });
+  });
+
+  test("a delivery the Linear plugin path takes keeps the Linear webhook check ok", async () => {
+    const db = await healthyStore();
+    await seed(db, (q) => q.orm.delete(q.t.syncCursor));
+    const body = JSON.stringify({
+      type: "AgentSessionEvent",
+      action: "created",
+      organizationId: "org-1",
+      webhookTimestamp: NOW,
+      agentSession: { id: "session-1", issue: { id: "issue-1", identifier: "PAS-1" } },
+    });
+    const route = createLinearWebhookRoute({
+      webhookSecrets: async () => ["test-linear"],
+      workspaceFor: async () => "ws-1",
+      now: () => NOW,
+      plugin: async () => Response.json({ ok: true }),
+      setCursor: (name, cursorMs) => setSyncCursor(db, name, cursorMs),
+    });
+    const delivered = await route(
+      new Request("http://127.0.0.1/webhooks/linear", {
+        method: "POST",
+        headers: {
+          "linear-delivery": "d-1",
+          "linear-signature": createHmac("sha256", "test-linear").update(body).digest("hex"),
+        },
+        body,
+      }),
+    );
+    expect(delivered.status).toBe(200);
+    const { body: report } = await probe(db);
+    expect(report.checks.linearWebhook).toMatchObject({ status: "ok", ageMs: 0 });
   });
 
   test("disabled webhooks and no active runners do not prevent readiness", async () => {
