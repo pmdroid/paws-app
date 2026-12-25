@@ -1,3 +1,4 @@
+import { waitFor } from "./wait-for";
 import { workspaceAdmission, workspaceDispatchPg } from "./fake-workspace";
 import { tempStore } from "./pglite";
 import { execFile, execFileSync } from "node:child_process";
@@ -463,13 +464,15 @@ function afterQuestion(worktree: string) {
 
 function leaseActiveRun(db: Db): Promise<string> {
   return (async () => {
-    for (let attempt = 0; attempt < 2000; attempt += 1) {
-      const item = (await listWorkItems(db))[0];
-      const run = item?.currentRunId ? await getRun(db, item.currentRunId) : null;
-      if (run?.status === "active") return await attachLease(db, run.id);
-      await Bun.sleep(10);
-    }
-    throw new Error("implement run did not become active");
+    const runId = (await waitFor(
+      async () => {
+        const item = (await listWorkItems(db))[0];
+        const run = item?.currentRunId ? await getRun(db, item.currentRunId) : null;
+        return run?.status === "active" ? run.id : undefined;
+      },
+      { timeoutMs: 20_000, what: "active implement run" },
+    ))!;
+    return await attachLease(db, runId);
   })();
 }
 
@@ -535,24 +538,24 @@ async function attachLease(db: Db, runId: string): Promise<string> {
 }
 
 async function drive(fixture: { db: Db; jobs: JobLoop }, states: readonly string[]): Promise<void> {
-  const deadline = Date.now() + 60_000;
-  let idle = 0;
-  while (Date.now() < deadline) {
-    const state = (await getWorkItem(fixture.db, (await listWorkItems(fixture.db))[0]!.id))?.state;
-    if (state && states.includes(state)) return;
-    if (state === "failed") {
-      throw new Error(JSON.stringify(await listJobs(fixture.db)));
-    }
-    await workspaceDispatchPg(fixture.db, { now: Date.now() });
-    const job = await fixture.jobs.tick();
-    if (job === null) {
-      idle += 1;
-      if (idle > 3) break;
-      await Bun.sleep(20);
-    } else {
-      idle = 0;
-    }
-  }
+  await waitFor(
+    async () => {
+      const state = (await getWorkItem(fixture.db, (await listWorkItems(fixture.db))[0]!.id))
+        ?.state;
+      if (state && states.includes(state)) return true;
+      if (state === "failed") {
+        throw new Error(JSON.stringify(await listJobs(fixture.db)));
+      }
+      await workspaceDispatchPg(fixture.db, { now: Date.now() });
+      await fixture.jobs.tick();
+      return false;
+    },
+    {
+      timeoutMs: 60_000,
+      what: "question resume to " + states.join(" or "),
+      observe: () => listJobs(fixture.db),
+    },
+  );
 }
 
 function created(): AcceptedLinearEvent {

@@ -1,3 +1,4 @@
+import { waitFor } from "./wait-for";
 import { createHash } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import path from "node:path";
@@ -127,17 +128,20 @@ async function killedTurn(failure: { errorMessage: string; failureReason?: "out_
   });
   try {
     await orchestrator.onLinearEvent(createdEvent());
-    const deadline = Date.now() + 60_000;
     const settled = async () =>
       ["awaiting_input", "failed"].includes((await stateOfPg(db, "ENG-9")) ?? "");
-    while (Date.now() < deadline && !(await settled())) {
-      await orchestrator.reconcileExecution();
-      const job = await tickWithRestartsPg(jobs, orchestrator, db);
-      if (job === null) {
-        await outbox.tick();
-        await Bun.sleep(20);
-      }
-    }
+    await waitFor(
+      async () => {
+        if (await settled()) return true;
+        await orchestrator.reconcileExecution();
+        const job = await tickWithRestartsPg(jobs, orchestrator, db);
+        if (job === null) {
+          await outbox.tick();
+        }
+        return await settled();
+      },
+      { timeoutMs: 60_000, what: "out-of-memory outcome", observe: () => stateOfPg(db, "ENG-9") },
+    );
     for (let index = 0; index < 20; index++) {
       await outbox.tick();
       await outbox.idle();

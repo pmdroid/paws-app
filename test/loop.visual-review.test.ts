@@ -1,3 +1,4 @@
+import { waitFor } from "./wait-for";
 import { execFile } from "node:child_process";
 import { createHash, generateKeyPairSync } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -1242,12 +1243,13 @@ async function pausedForReview(
     bare: layout.bare,
     root: layout.root,
     async until(done: () => boolean) {
-      const deadline = Date.now() + 30_000;
-      while (!done()) {
-        if (Date.now() > deadline) throw new Error("timed out");
-        await outboxIdle(outbox);
-        await Bun.sleep(20);
-      }
+      await waitFor(
+        async () => {
+          if (!done()) await outboxIdle(outbox);
+          return done();
+        },
+        { timeoutMs: 30_000, what: done.toString() },
+      );
     },
     tracker,
     log,
@@ -1271,16 +1273,18 @@ async function pausedForReview(
       await outboxIdle(outbox);
     },
     async driveUntil(done: () => boolean) {
-      const deadline = Date.now() + 90_000;
-      while (!done()) {
-        if (Date.now() > deadline) throw new Error(JSON.stringify(await listJobs(db)));
-        const state = (await listWorkItems(db))[0]!.state;
-        if (state === "failed")
-          throw new Error(`task ${state}: ${JSON.stringify((await listWorkItems(db))[0])}`);
-        const job = await jobs.tick();
-        await outboxIdle(outbox);
-        if (job === null) await Bun.sleep(20);
-      }
+      await waitFor(
+        async () => {
+          if (done()) return true;
+          const state = (await listWorkItems(db))[0]!.state;
+          if (state === "failed")
+            throw new Error(`task ${state}: ${JSON.stringify((await listWorkItems(db))[0])}`);
+          await jobs.tick();
+          await outboxIdle(outbox);
+          return done();
+        },
+        { timeoutMs: 90_000, what: done.toString(), observe: () => listJobs(db) },
+      );
     },
     reminders() {
       return tracker.questions.filter((question) => question.body.startsWith(REMINDED)).length;
@@ -1346,14 +1350,15 @@ async function outboxIdle(outbox: OutboxDispatcher): Promise<void> {
 
 function leaseActiveRun(db: Db): Promise<string> {
   return (async () => {
-    for (let attempt = 0; attempt < 2000; attempt += 1) {
-      const item = (await listWorkItems(db))[0];
-      const run = item?.currentRunId ? await getRun(db, item.currentRunId) : null;
-      if (run?.status === "active")
-        return await seedRunnerLease(db, run.id, { teardownConfirmed: true });
-      await Bun.sleep(10);
-    }
-    throw new Error("implement run did not become active");
+    const runId = (await waitFor(
+      async () => {
+        const item = (await listWorkItems(db))[0];
+        const run = item?.currentRunId ? await getRun(db, item.currentRunId) : null;
+        return run?.status === "active" ? run.id : undefined;
+      },
+      { timeoutMs: 20_000, what: "active implement run" },
+    ))!;
+    return await seedRunnerLease(db, runId, { teardownConfirmed: true });
   })();
 }
 

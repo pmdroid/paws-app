@@ -1,3 +1,4 @@
+import { waitFor } from "./wait-for";
 import { expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -111,10 +112,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       expect(question).not.toBeNull();
       expect((await getWorkItem(db, item.id))?.state).toBe("awaiting_input");
       const before = existsSync(writes) ? readFileSync(writes, "utf8").length : 0;
-      for (let i = 0; i < 100; i++) {
-        if (existsSync(writes) && readFileSync(writes, "utf8").length > before) break;
-        await Bun.sleep(5);
-      }
+      await waitFor(() => existsSync(writes) && readFileSync(writes, "utf8").length > before);
       expect(readFileSync(writes, "utf8").length).toBeGreaterThan(before);
       expect((await getConversation(db, item.id)).blocked).toBe(true);
       await expect(orchestrator.shutdown()).rejects.toThrow("cleanup could not be verified");

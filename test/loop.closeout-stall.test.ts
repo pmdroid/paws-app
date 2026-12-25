@@ -1,3 +1,4 @@
+import { waitFor } from "./wait-for";
 import { generateKeyPairSync } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { mkdtemp, mkdir, rm } from "node:fs/promises";
@@ -313,7 +314,7 @@ test("a check run whose lease lapsed keeps its claim, and a reverify waiting on 
       now: Date.now(),
     });
     const checking = f.tickReverify();
-    while (f.gate.runs.length < 2) await Bun.sleep(10);
+    await waitFor(() => f.gate.runs.length >= 2, { timeoutMs: 30_000 });
     const waiter = await enqueueJob(f.db, {
       queue: JOB_KIND.reverify,
       payload: { itemId: item.id },
@@ -376,7 +377,7 @@ for (const lapsed of [false, true])
         now: Date.now(),
       });
       const checking = f.tickReverify();
-      while (f.gate.runs.length < 2) await Bun.sleep(10);
+      await waitFor(() => f.gate.runs.length >= 2, { timeoutMs: 30_000 });
       const runId = (await getWorkItem(f.db, item.id))!.currentRunId!;
       expect((await getRun(f.db, runId))?.kind).toBe("recheck");
       await setRunnerWork(f.db, item.currentRunId!, {
@@ -1345,18 +1346,18 @@ async function verifyingWithHeldGate(
   await orchestrator.onLinearEvent(created());
   await seed(db, (q) => q.orm.update(q.t.workItem).set({ delegatedBy: "delegator-1" }));
   const turn = jobs.tick();
-  await attachRunnerLease(db);
-  const deadline = Date.now() + 30_000;
-  while (gate.runs.length === 0) {
-    if (Date.now() > deadline)
-      throw new Error(
-        JSON.stringify({
-          items: await listWorkItems(db),
-          lines,
-          progress: tracker.progress,
-        }),
-      );
-    await Bun.sleep(20);
+  try {
+    await attachRunnerLease(db);
+    await waitFor(() => gate.runs.length > 0, {
+      timeoutMs: 30_000,
+      observe: async () => ({ items: await listWorkItems(db), lines, progress: tracker.progress }),
+    });
+  } catch (error) {
+    release();
+    await Promise.allSettled([turn, orchestrator.shutdown()]);
+    await closeDb();
+    await layout.cleanup();
+    throw error;
   }
   const jobId = (await listJobs(db)).find((job) => job.status === "running")!.id;
   const flush = async () => {
@@ -1382,8 +1383,7 @@ async function verifyingWithHeldGate(
         orchestrator as unknown as { live: Map<string, { controller: AbortController }> }
       ).live;
       const interrupted = orchestrator.interruptLinearSession("ses_1");
-      while ([...live.values()].some((entry) => !entry.controller.signal.aborted))
-        await Bun.sleep(5);
+      await waitFor(() => [...live.values()].every((entry) => entry.controller.signal.aborted));
       return { done: interrupted };
     },
     get orchestrator() {
@@ -1410,16 +1410,15 @@ async function verifyingWithHeldGate(
 }
 
 async function attachRunnerLease(db: Db): Promise<void> {
-  for (let attempt = 0; attempt < 2000; attempt += 1) {
-    const item = (await listWorkItems(db))[0];
-    const run = item?.currentRunId ? await getRun(db, item.currentRunId) : null;
-    if (run?.status === "active") {
-      await seedRunnerLease(db, run.id);
-      return;
-    }
-    await Bun.sleep(10);
-  }
-  throw new Error("implement run did not become active");
+  const runId = (await waitFor(
+    async () => {
+      const item = (await listWorkItems(db))[0];
+      const run = item?.currentRunId ? await getRun(db, item.currentRunId) : null;
+      return run?.status === "active" ? run.id : undefined;
+    },
+    { timeoutMs: 20_000, what: "active implement run" },
+  ))!;
+  await seedRunnerLease(db, runId);
 }
 
 async function repoLayout() {

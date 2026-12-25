@@ -1,3 +1,4 @@
+import { waitFor } from "./wait-for";
 import { execFile } from "node:child_process";
 import { writeFixturePolicy } from "./helpers";
 import { writeFileSync } from "node:fs";
@@ -98,17 +99,19 @@ for (const delivered of [true, false, "completed"] as const)
       await orchestrator.onLinearEvent(event("created", null));
       running = jobs.tick();
       const item = (await listWorkItems(db))[0]!;
-      for (let attempt = 0; attempt < 500; attempt++) {
-        const current = (await listWorkItems(db))[0]!;
-        if (
-          scripts > 0 &&
-          current.currentRunId &&
-          (await getRun(db, current.currentRunId))?.status === "active"
-        )
-          break;
-        await Bun.sleep(10);
-      }
-      const runId = (await listWorkItems(db))[0]!.currentRunId!;
+      const runId = (await waitFor(
+        async () => {
+          const current = (await listWorkItems(db))[0]!;
+          if (
+            scripts > 0 &&
+            current.currentRunId &&
+            (await getRun(db, current.currentRunId))?.status === "active"
+          )
+            return current.currentRunId;
+          return undefined;
+        },
+        { what: "active scripted run" },
+      ))!;
       await orchestrator.onLinearEvent(event("created", null));
       await orchestrator.onLinearEvent(event("prompted", "   "));
       expect((await getRun(db, runId))?.status).toBe("active");
