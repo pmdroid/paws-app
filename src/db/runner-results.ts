@@ -421,9 +421,11 @@ export function* pruneRunnerEventsSteps(
           AND NOT EXISTS(SELECT 1 FROM runner_question_answer a
             WHERE a.run_id=q.run_id AND a.generation=q.generation AND a.sequence=q.sequence))`;
   // Why: Looking each row up again by its key can use an index without the sequence, which reads the whole run per row.
+  // Why: Without MATERIALIZED, missing statistics can make Postgres repeat the run check for every event.
   const prunable = sql`
+    WITH prunable_run AS MATERIALIZED (${prunableRuns})
     SELECT e.ctid FROM runner_event e
-    WHERE e.run_id IN (${prunableRuns})
+    WHERE e.run_id IN (SELECT id FROM prunable_run)
       AND EXISTS(SELECT 1 FROM runner_transcript t WHERE t.run_id=e.run_id
         AND t.generation=e.generation AND t.uri IS NOT NULL AND t.sealed_size IS NOT NULL)
       AND ${type === undefined ? sql`1=1` : sql`e.type=${type}`}
