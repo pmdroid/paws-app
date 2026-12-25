@@ -333,6 +333,8 @@ import {
   linearCallerFor,
   linearItem,
   openLinear,
+  openLinearConnection,
+  createLinearLedger,
   importLinearTokenFile,
   createLinearAuth,
   linearNeedsReconnect,
@@ -1624,6 +1626,18 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     },
     submitCommand: submitAsync,
   });
+  const linearConnection = await openLinearConnection({
+    db: store,
+    secretsDir: paths.secretsDir,
+    env: linearEnv(runtime, envSource),
+    client: linearClient,
+    isAuthorized: async () => !linearReconnect && !(await linearRevoked()),
+    onReconnect: needsReconnect,
+    ledger: createLinearLedger({
+      countItem: async (itemId) => await countLinearRequest(store, itemId),
+      shared: linearBudgetStore(store, runtime.linearClientId ?? "linear"),
+    }),
+  });
 
   if (publicDashboard && (await readStoredToken(store, paths.secretsDir)) !== null)
     await (
@@ -1639,7 +1653,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       .catch(needsReconnect);
   if (linear !== null)
     linearTaskAccess = new LinearTaskAccess(store, {
-      access: linear.access && linearCallerFor(linear.access, "task-access"),
+      access: linearConnection && linearCallerFor(linearConnection.access, "task-access"),
       lifecycle: linear.issueLifecycle && linearCallerFor(linear.issueLifecycle, "task-access"),
       oauthClientId: async () => (await linearClient()).clientId,
       appUserId: runtime.linearViewerId,
@@ -1662,9 +1676,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           return null;
         }),
     );
-  if (linear?.memberships) {
-    members = cacheLinearMemberships(linear.memberships);
-    memberSync = createWorkspaceMemberSync(store, linear.memberships);
+  if (linearConnection) {
+    members = cacheLinearMemberships(linearConnection.memberships);
+    memberSync = createWorkspaceMemberSync(store, linearConnection.memberships);
   }
   if (githubSignIn) {
     try {
@@ -1705,7 +1719,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       throw error;
     }
   } else if (publicDashboard) {
-    if (linear?.memberships === null || linear?.memberships === undefined) {
+    if (linearConnection === null || linear === null) {
       releaseSettings();
       await store.run((q) => stopInstanceSteps(q, instance.id, Date.now()));
       await database.close();
@@ -1720,7 +1734,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           origin: runtime.publicUrl!,
           clientId: linearClientId,
           memberships: members!,
-          resumeMemberships: linear.memberships,
+          resumeMemberships: linearConnection.memberships,
           lifecycle: linear.issueLifecycle,
           tracker: linear.tracker,
           accept: (event, signal) => linearTaskAccess!.accept(event, { signal }),
@@ -1744,9 +1758,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         store,
         publicUrl: runtime.publicUrl!,
         clientId: linearClientId,
-        memberships: linear.memberships,
-        verifyTeam: (id, signal) => linear.access!.team(id, { signal }),
-        readTeams: (signal) => linear.access!.teams!({ signal }),
+        memberships: linearConnection.memberships,
+        verifyTeam: (id, signal) => linearConnection.access.team(id, { signal }),
+        readTeams: (signal) => linearConnection.access.teams!({ signal }),
         onLinearSignIn: async (signIn) => linearSourcePlugin?.signedIn(signIn),
         retryable: (error) => needsReconnect(error) || linearReconnect || isTransient(error),
         refreshIntervalMs: null,
@@ -2216,7 +2230,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   });
   const findingGrouping = await createFindingGrouping({
     store,
-    ...(linear?.findingIssues ? { issues: linear.findingIssues } : {}),
+    ...(linearConnection ? { issues: linearConnection.findingIssues } : {}),
     secretsDir: paths.secretsDir,
     sources: async (workspaceId) =>
       workspaceGroupingSources(store, workspaceId, await linearClientId()),
@@ -2318,8 +2332,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     principal: Pick<WorkspacePrincipal, "workspaceId" | "userId">,
     signal: AbortSignal,
   ) => {
-    if (!workspace || !linear.memberships || linearReconnect || (await linearRevoked()))
-      return null;
+    if (!workspace || !linearConnection || linearReconnect || (await linearRevoked())) return null;
     const current = await workspace.access;
     if (current.organizationId !== scope.organizationId) return null;
     const load = () =>
@@ -2338,7 +2351,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       !canAct({ id: linearUserId, teamId: scope.teamId, member }, "delegate").allowed
     )
       return null;
-    const identity = await linear.memberships.member(scope.organizationId, linearUserId, signal);
+    const identity = await linearConnection.memberships.member(
+      scope.organizationId,
+      linearUserId,
+      signal,
+    );
     const latest = await load();
     return latest?.linearUserId === linearUserId &&
       canAct({ id: linearUserId, teamId: scope.teamId, member: latest, identity }, "delegate")
@@ -2418,11 +2435,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       ...(intakeWebhooks ? { issueIntake: intakeWebhooks } : {}),
       ...(issueSources ? { issueSources } : {}),
       healthOnly: !components.web,
-      ...(issueVmDebugScope && linear.hootIssues
+      ...(issueVmDebugScope && linearConnection
         ? {
             issueVmDebug: createIssueVmDebug({
               scope: issueVmDebugScope,
-              tracker: linear.hootIssues,
+              tracker: linearConnection.hootIssues,
               store,
               member: verifyDelegatingMember,
             }),
@@ -2432,7 +2449,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         ? {
             hootIntegration: createHootIntegration({
               config: hootConfig,
-              tracker: linear.hootIssues,
+              tracker: linearConnection?.hootIssues ?? null,
               store,
               secretsDir: paths.secretsDir,
               enabled: async () =>
@@ -2609,7 +2626,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           return new Response("Linear onboarding unavailable.", { status: 503 });
         }
       },
-      ...(linear?.findingIssues ? { findingGroups: { issues: linear.findingIssues } } : {}),
+      ...(linearConnection ? { findingGroups: { issues: linearConnection.findingIssues } } : {}),
       hostname: env.host,
       blockerChecks: async (request, _principal, sessionIds) =>
         blockerChecks?.(request, sessionIds) ??
@@ -2726,8 +2743,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       findingIssues: createFindingIssueRoute({
         db: store,
         reviews: (itemId) => itemReviews(store, itemId, paths.home, envSource),
-        file: linear?.tracker?.fileFindingIssue
-          ? (request, fileOptions) => linear.tracker!.fileFindingIssue!(request, fileOptions)
+        file: linearConnection
+          ? (request, fileOptions) => linearConnection.fileFindingIssue(request, fileOptions)
           : undefined,
       }),
       readLinearArtifact: createLinearArtifactReader({
