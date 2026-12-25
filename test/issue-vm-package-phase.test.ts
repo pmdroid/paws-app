@@ -150,3 +150,26 @@ test("the exe.dev image fallback stays inside the installed plugin", async () =>
   ]);
   expect(observations).toEqual([true]);
 });
+
+test("exe.dev checks for memory-only swap again after resume and tolerates missing support", async () => {
+  const client = createFakeExeDev();
+  const { adapter } = createExeDevVmPlugin(client, () => false);
+  const calls: string[] = [];
+  const vms = createExeDevIssueVms({
+    adapter: {
+      ...adapter,
+      async wake(name) {
+        calls.push(name);
+      },
+      async exec(_name, command) {
+        calls.push(command);
+        throw new Error("zram unavailable");
+      },
+    },
+    loadBootstrap: async () => createFakeBootstrap(),
+    loadSettings: async () => ({ exeDevImage: false, exeDevStandalone: false }),
+    remember: () => {},
+  });
+  await vms.wake("vm");
+  expect(calls).toEqual(["vm", expect.stringContaining("/dev/zram")]);
+});
