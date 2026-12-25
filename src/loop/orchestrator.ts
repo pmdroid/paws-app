@@ -2650,14 +2650,14 @@ export class Orchestrator {
       if (!(await context.isCurrent())) return;
       const id = readString(job.payload, "itemId");
       const item = id ? await this.store.run((q) => getWorkItemSteps(q, id)) : null;
-      if (!item?.sessionKey || item.cancelRequested) return;
+      const sessionId = item && this.questionSession(item);
+      if (!item || !sessionId || item.cancelRequested) return;
       const payload = job.payload as {
         kind: "agent" | "time-limit";
         reason?: string;
         body: string;
         options: string[];
       };
-      const sessionId = item.sessionKey;
       await this.store.transaction((q) =>
         askSteps(
           q,
@@ -2970,7 +2970,7 @@ export class Orchestrator {
         ask: askSteps,
         restart: (q, item, handoff) => this.restartWithStoredFeedbackSteps(q, item, handoff),
         now: () => this.now(),
-        session: (item) => this.activitySession(item),
+        session: (item) => this.questionSession(item),
         voice: {
           thought: (q, item, body, key) =>
             postSteps(this.progressPostState(), q, item, "thought", body, key),
@@ -3193,7 +3193,7 @@ export class Orchestrator {
           return [];
         }
       },
-      session: (item) => this.activitySession(item),
+      session: (item) => this.questionSession(item),
       flush: () => this.flush(),
       reviewChecks: async (item, pullNumber, since) => {
         const repository = await this.repositoryForItem(item);
@@ -3252,7 +3252,7 @@ export class Orchestrator {
         itemId: item.id,
         body,
         now: this.now(),
-        session: (current) => this.activitySession(current),
+        session: (current) => this.questionSession(current),
         ask: askSteps,
         options: [RETRY_MERGE],
       }))
@@ -3338,7 +3338,7 @@ export class Orchestrator {
         body: `${budget.message} Reply with guidance to continue, or stop the task.`,
         reason: "rebase_budget_spent",
         now: this.now(),
-        session: (current) => this.activitySession(current),
+        session: (current) => this.questionSession(current),
         ask: askSteps,
       }))
     )
@@ -4187,8 +4187,7 @@ export class Orchestrator {
     const sessionFor = this.questionSession.bind(this);
     const asked = await this.store.transaction(function* (q) {
       const current = yield* getWorkItemSteps(q, item.id);
-      const sessionId =
-        current && reason === "retired_agent" ? sessionFor(current) : current?.sessionKey;
+      const sessionId = current && sessionFor(current);
       if (
         !current ||
         !sessionId ||
@@ -10543,7 +10542,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       now: () => this.now(),
       stopped: () => this.stopped(itemId),
       stoppedSteps: (q) => this.stoppedSteps(q, itemId),
-      session: (item) => this.activitySession(item),
+      session: (item) => this.questionSession(item),
       fetchMain: (item) => this.fetchUpstreamMain(item),
       ciFixAttempts: (item) => this.store.run((q) => this.ciFixLimitSteps(q, item)),
       feedbackWait: (item) => this.feedbackWait(item),
@@ -16421,11 +16420,13 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   ): Promise<boolean> {
     if (this.runStartHeads.get(item.id) !== head || !saysNoChangeNeeded(finalMessage)) return false;
     const now = this.now();
+    const sessionFor = this.questionSession.bind(this);
     const asked = await this.store.transaction(function* (q) {
       const current = yield* getWorkItemSteps(q, item.id);
       const pull = yield* getItemPullRequestSteps(q, item.id);
       if (
-        !current?.sessionKey ||
+        !current ||
+        sessionFor(current) === null ||
         current.state !== "running" ||
         current.cancelRequested ||
         !pull ||
@@ -16465,7 +16466,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       reason: NOTHING_TO_PUBLISH_REASON,
       options: NOTHING_TO_PUBLISH_OPTIONS,
       now: this.now(),
-      session: (current: WorkItemRecord) => this.activitySession(current),
+      session: (current: WorkItemRecord) => this.questionSession(current),
       ask: askSteps,
     };
     const closed = error instanceof ClosedPullAtHeadError;
@@ -16570,7 +16571,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       itemId: item.id,
       body: `${this.withheldText(item)}${dequeued} Reply with guidance to send the task back to its agent.`,
       now: this.now(),
-      session: (current) => this.activitySession(current),
+      session: (current) => this.questionSession(current),
       ask: askSteps,
     });
     if (!asked) return { kind: "obsolete" };
