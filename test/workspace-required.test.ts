@@ -1,4 +1,3 @@
-import { waitFor } from "./wait-for";
 import { and, eq, gt } from "drizzle-orm";
 import { expect, test } from "bun:test";
 import { insertQueuedItem, setJournalSink } from "../src/db";
@@ -29,7 +28,7 @@ test("startup without a Linear workspace says why and admits nothing", async () 
           ),
         )
       ).length > 0;
-    await waitFor(ticked, { timeoutMs: 2_000 });
+    for (let waited = 0; !(await ticked()) && waited < 2_000; waited += 25) await Bun.sleep(25);
     expect(await ticked()).toBe(true);
     expect(
       await paws.store.run((q) =>
