@@ -37,6 +37,7 @@ export type LinearPathRouterStore = {
 };
 
 export type LinearPathRouterOptions = {
+  membersChanged?: (event: AcceptedLinearEvent) => Promise<unknown>;
   pluginOnly?: boolean;
   store: LinearPathRouterStore;
   webhookSecret: () => Promise<string | null>;
@@ -104,7 +105,11 @@ export function createLinearPathRouter(options: LinearPathRouterOptions) {
       now: receivedAt,
     });
     if (path === "plugin") {
-      if (options.plugin) return options.plugin(replay(request, bytes), workspaceId);
+      if (options.plugin) {
+        // Security: Someone removed from Linear loses access now, not at the daily member check.
+        await options.membersChanged?.(event);
+        return options.plugin(replay(request, bytes), workspaceId);
+      }
       // Invariant: The plugin took this delivery or its session before a restart that left it unregistered.
       journalCaught(
         new Error("A Linear delivery claimed by the plugin path went to the old path."),

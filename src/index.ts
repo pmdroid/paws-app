@@ -1358,6 +1358,17 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   let assignments: ReturnType<typeof createWorkspaceAssignments> | undefined;
   let members: ReturnType<typeof cacheLinearMemberships> | null = null;
   let memberSync: ReturnType<typeof createWorkspaceMemberSync> | undefined;
+  const linearMembersChanged = async (event: AcceptedLinearEvent): Promise<boolean> => {
+    const membershipChange = members?.invalidate(event);
+    if (membershipChange) await memberSync?.enqueue(membershipChange);
+    const userChange = parseLinearUserChange(event);
+    if (!userChange) return false;
+    const changed = await store.transaction((q) =>
+      applyLinearUserChangeSteps(q, { ...userChange, now: Date.now() }),
+    );
+    if (changed) await invalidateAuthorization();
+    return true;
+  };
   function* stopLinearSessionSteps(q: Q, sessionId: string): Steps<void> {
     for (const item of yield* listWorkItemsSteps(q)) {
       if (item.sessionKey !== sessionId) continue;
@@ -1449,18 +1460,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         return true;
       }
 
-      const membershipChange = members?.invalidate(event);
-      if (membershipChange) await memberSync?.enqueue(membershipChange);
-      const userChange = parseLinearUserChange(event);
-      if (userChange) {
-        if (
-          await store.transaction((q) =>
-            applyLinearUserChangeSteps(q, { ...userChange, now: Date.now() }),
-          )
-        )
-          await invalidateAuthorization();
-        return false;
-      }
+      if (await linearMembersChanged(event)) return false;
       const issueEvent = acceptedIssueChange(event);
       if (issueEvent) await invalidateAuthorization({ issueId: issueEvent.issueId });
       const projectChange = parseLinearIssueProjectChange(event);
@@ -2334,6 +2334,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     }),
     closeIssue,
     connectionChanged,
+    linearMembersChanged,
     releases,
     deployed,
     issueProviders: options?.issueProviders,

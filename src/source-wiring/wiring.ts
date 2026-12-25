@@ -13,7 +13,9 @@ import {
   issueSourceInstallsSteps,
   linearTrackerWorkspaceSteps,
   linearQuestionMirrorSteps,
+  linearPathDefaultSteps,
   linearWorkspaceIdsSteps,
+  setLinearPathDefaultSteps,
   releaseClosedIssueBlockerSteps,
   effectiveLinearPluginPathSteps,
   recordLinearWatchSteps,
@@ -43,6 +45,7 @@ import {
   readStoredToken,
   type LinearActivityDetail,
   type LinearAuth,
+  type AcceptedLinearEvent,
 } from "../linear";
 import { dashboardUrl } from "../dashboard-links";
 import type { IssueProviderInstance, IssueSource } from "../plugins";
@@ -69,6 +72,7 @@ export type SourceWiringOptions = {
   acts: SessionMirrorActs;
   closeIssue: (closed: IssueClosedEvent) => Promise<void>;
   connectionChanged: (changed: ConnectionChangedEvent) => Promise<void>;
+  linearMembersChanged?: (event: AcceptedLinearEvent) => Promise<unknown>;
   issueProviders?: readonly IssueProviderInstance[];
   issueSources?: readonly IssueSource[];
   githubSignIn?: boolean;
@@ -159,11 +163,17 @@ export async function createSourceWiring(options: SourceWiringOptions) {
 
   async function adoptNewLinearWorkspaces() {
     await store.transaction(function* (q) {
+      const at = (now ?? Date.now)();
+      // Why: An installation that never chose a default moves to the plugin once. Migration 0172 already copied its state, which is old by now, so it is copied again.
+      const moves = (yield* linearPathDefaultSteps(q)).changedAt === null;
       for (const id of yield* linearWorkspaceIdsSteps(q)) {
-        if ((yield* effectiveLinearPluginPathSteps(q, id)).mode !== "plugin") continue;
-        if ((yield* issueSourceInstallSteps(q, id, "linear")) !== null) continue;
-        yield* copyLinearStateToPluginSteps(q, id, (now ?? Date.now)());
+        const path = yield* effectiveLinearPluginPathSteps(q, id);
+        if (path.mode !== "plugin") continue;
+        const installed = (yield* issueSourceInstallSteps(q, id, "linear")) !== null;
+        if (installed && !(moves && path.override === null)) continue;
+        yield* copyLinearStateToPluginSteps(q, id, at);
       }
+      if (moves) yield* setLinearPathDefaultSteps(q, { mode: "plugin", changedBy: null, now: at });
     });
   }
   const allIssueSources = [
@@ -342,6 +352,7 @@ export async function createSourceWiring(options: SourceWiringOptions) {
   const linearPath = options.linearWebhooks
     ? createLinearPathRouter({
         pluginOnly: options.githubSignIn,
+        membersChanged: options.linearMembersChanged,
         webhookSecret: () => linearWebhookSecret(store, paths.home, env),
         ...(linearSource && issueIntake
           ? {
