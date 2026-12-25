@@ -1,4 +1,5 @@
-import { and, desc, eq, like, lt } from "drizzle-orm";
+import { and, desc, eq, isNotNull, like, lt, or } from "drizzle-orm";
+import { LINEAR_PROVIDER } from "../core";
 import { type Db, type Q, type Steps } from "./db";
 import { readSettingSteps } from "./settings";
 import { getWorkItemSteps, type WorkItemRecord } from "./items";
@@ -191,23 +192,57 @@ export function* hootReviewOnlySteps(
   return false;
 }
 
+type LinearIssueScope = { organizationId: string; id: string };
+
+/* Security: Work the Linear plugin started has no Linear session. Its workspace must be the one of the Linear organization that asks. */
+const pluginIssueWhere = (q: Q, scope: LinearIssueScope) =>
+  and(
+    eq(q.t.workItem.issueProvider, LINEAR_PROVIDER),
+    eq(q.t.workItem.issueExternalId, scope.id),
+    isNotNull(q.t.workItem.issueInstance),
+    eq(q.t.workspace.linearOrganizationId, scope.organizationId),
+  );
+
+export function* pluginIssueItemSteps(
+  q: Q,
+  scope: LinearIssueScope & { workspaceId: string },
+): Steps<{ id: string; createdAt: number } | null> {
+  const { workItem, workspace, workStart } = q.t;
+  const row = yield* q.one(
+    q.orm
+      .select({ id: workItem.id, createdAt: workItem.createdAt })
+      .from(workItem)
+      .innerJoin(workStart, eq(workStart.itemId, workItem.id))
+      .innerJoin(workspace, eq(workspace.id, workStart.workspaceId))
+      .where(and(eq(workspace.id, scope.workspaceId), pluginIssueWhere(q, scope)))
+      .orderBy(desc(workItem.createdAt), desc(workItem.id))
+      .limit(1),
+  );
+  return row ?? null;
+}
+
 export async function hootItemState(
   store: Db,
   scope: { organizationId: string; teamId: string; projectId: string; id: string },
 ) {
   return store.run(function* (q) {
-    const { linearSession, workItem } = q.t;
+    const { linearSession, workItem, workspace, workStart } = q.t;
     const row = yield* q.one(
       q.orm
         .select({ state: workItem.state })
         .from(workItem)
-        .innerJoin(linearSession, eq(linearSession.sessionId, workItem.sessionKey))
+        .leftJoin(linearSession, eq(linearSession.sessionId, workItem.sessionKey))
+        .leftJoin(workStart, eq(workStart.itemId, workItem.id))
+        .leftJoin(workspace, eq(workspace.id, workStart.workspaceId))
         .where(
-          and(
-            eq(workItem.linearIssueId, scope.id),
-            eq(workItem.projectId, scope.projectId),
-            eq(linearSession.organizationId, scope.organizationId),
-            eq(linearSession.teamId, scope.teamId),
+          or(
+            and(
+              eq(workItem.linearIssueId, scope.id),
+              eq(workItem.projectId, scope.projectId),
+              eq(linearSession.organizationId, scope.organizationId),
+              eq(linearSession.teamId, scope.teamId),
+            ),
+            pluginIssueWhere(q, scope),
           ),
         )
         .orderBy(desc(workItem.createdAt), desc(workItem.id))
