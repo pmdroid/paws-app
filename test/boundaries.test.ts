@@ -375,3 +375,46 @@ describe("Linear imports", () => {
     ]);
   });
 });
+
+/* Invariant: Export libraries stay inside their exporters so they can leave core. Monitoring still lives in telemetry and alerts until it moves behind the exporter interface. */
+const EXPORT_LIBRARIES: readonly { pattern: RegExp; owners: readonly string[] }[] = [
+  { pattern: /^hyparquet/, owners: ["plugins/builtins/parquet/"] },
+  { pattern: /^@(opentelemetry|grpc)\//, owners: ["telemetry/", "alerts/export.ts"] },
+];
+
+function exportLibraryViolations(file: string, source: string): string[] {
+  const rel = relative(SRC, file).split(sep).join("/");
+  const specs =
+    /(?:\bfrom\s+|\bimport\s*\(\s*|\brequire\s*\(\s*|\bimport\s+)["'`]([^"'`]+)["'`]/g;
+  return [...source.matchAll(specs)].flatMap(([, spec]) =>
+    EXPORT_LIBRARIES.filter(
+      ({ pattern, owners }) =>
+        pattern.test(spec!) && !owners.some((owner) => rel === owner || rel.startsWith(owner)),
+    ).map(() => `${rel} imports ${spec}`),
+  );
+}
+
+describe("export library boundary", () => {
+  test("rejects export libraries outside their exporters", () => {
+    const at = (path: string) => join(SRC, path);
+    expect(
+      exportLibraryViolations(at("cost-export/rows.ts"), 'import { x } from "hyparquet";'),
+    ).toEqual(["cost-export/rows.ts imports hyparquet"]);
+    expect(
+      exportLibraryViolations(at("loop/a.ts"), 'const m = await import("@opentelemetry/api");'),
+    ).toEqual(["loop/a.ts imports @opentelemetry/api"]);
+    expect(
+      exportLibraryViolations(
+        at("plugins/builtins/parquet/index.ts"),
+        'import "hyparquet-writer";',
+      ),
+    ).toEqual([]);
+  });
+
+  test("only the exporters import hyparquet, @opentelemetry or @grpc", () => {
+    const violations = walk(SRC)
+      .filter((file) => /\.(ts|tsx)$/.test(file) && !file.endsWith(".test.ts"))
+      .flatMap((file) => exportLibraryViolations(file, readFileSync(file, "utf8")));
+    expect(violations).toEqual([]);
+  });
+});
