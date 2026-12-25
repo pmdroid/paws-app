@@ -1738,7 +1738,7 @@ def apply_agent_request(request, state, bun, base, registry, save):
             write_atomic(base / "plugin-bin" / agent, release.plugin_launcher(agent, str(base)), 0o755)
         before = current_agent_version(folder)
         if switch_current(folder, version) == "waiting":
-            # A conflicting lock proves at least one holder even if a PID namespace hides it from /proc/locks.
+            # Why: A conflicting lock proves at least one holder even if a PID namespace hides it from /proc/locks.
             outcome.update(status="waiting", sessions=max(1, holders(folder / before)))
         else:
             outcome.pop("sessions", None)
@@ -1803,7 +1803,7 @@ def remove_withdrawn_plugins(base, wanted, status, save):
             status["agents"][name]["request"] = None
         else:
             status["agents"].pop(name)
-    save()  # Persist withdrawal before a crash can leave an installed receipt without a launcher.
+    save()
     for folder in sorted(plugins.iterdir()) if real_directory(plugins) else ():
         if folder.name in wanted or not real_directory(folder):
             continue
