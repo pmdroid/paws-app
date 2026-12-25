@@ -1,0 +1,371 @@
+import { randomBytes } from "node:crypto";
+import { z } from "zod";
+import type { EnvSource } from "../config";
+import {
+  claimSettingSteps,
+  hasOpenHetznerAllocationSteps,
+  readSettingForUpdateSteps,
+  readSettingSteps,
+  replaceSetting,
+  updateSettingSteps,
+  type Db,
+  type Q,
+} from "../db";
+import { MINIMUM_RUNNER_VERSION, runnerReleaseAtLeast } from "../runner-protocol";
+import { loadHetznerIssueVmConfig } from "./hetzner-runtime";
+
+export const HETZNER_UI_SETUP = "vm-provider.hetzner.setup";
+// Why: Written by the profile picker that this setup replaced; read once so its VMs stay owned.
+const PROFILE = "vm-provider.hetzner.profile";
+const IMAGE = "ubuntu-24.04";
+const MICRO = 1_000_000;
+
+const cloudKey = z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/);
+const positive = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
+const digest = z.string().regex(/^[a-f0-9]{64}$/);
+const setupSchema = z.strictObject({
+  installationId: cloudKey,
+  serverType: cloudKey,
+  location: cloudKey,
+  firewallId: positive.optional(),
+  size: z.strictObject({ vcpus: positive, memoryGb: positive, diskGb: positive }),
+  architecture: z.enum(["amd64", "arm64"]),
+  serverHourlyUsdMicros: positive,
+  primaryIpv4HourlyUsdMicros: positive,
+  runnerVersion: z.string().regex(/^[0-9]+\.[0-9]+\.[0-9]+$/),
+  runnerSha256: digest,
+  placement: z.boolean(),
+});
+
+export type HetznerUiSetup = z.infer<typeof setupSchema>;
+export type HetznerEndpoints = Readonly<{ controlPlaneUrl: string; runnerApiUrl: string }>;
+type RuntimeConfig = NonNullable<ReturnType<typeof loadHetznerIssueVmConfig>>;
+
+/* Why: Its message is meant for the admin who saved the form, so the settings route shows it
+ * instead of a generic failure.
+ */
+export class HetznerSetupRefused extends Error {
+  override name = "HetznerSetupRefused";
+}
+
+export type HetznerSetupDeps = Readonly<{
+  readToken(): string | null;
+  saveToken(token: string): Promise<void>;
+  inspect(
+    token: string,
+    serverType: string,
+    location: string,
+  ): Promise<Readonly<{ size: HetznerUiSetup["size"]; architecture: "amd64" | "arm64" }>>;
+  runnerVersion(): Promise<string | null>;
+  runnerSha256(version: string, architecture: "amd64" | "arm64"): Promise<string | null>;
+}>;
+
+function priceMicros(value: unknown, label: string): number {
+  const match = typeof value === "string" ? /^(\d{1,4})(?:\.(\d{1,6}))?$/.exec(value) : null;
+  const micros = match ? Number(match[1]) * MICRO + Number((match[2] ?? "").padEnd(6, "0")) : 0;
+  if (!(micros > 0)) throw new HetznerSetupRefused(`Enter the ${label} in USD, such as 0.03.`);
+  return micros;
+}
+
+function priceText(micros: number) {
+  return (micros / MICRO).toFixed(6).replace(/\.?0+$/, "");
+}
+
+function fromProfile(raw: string): HetznerUiSetup | null {
+  try {
+    const { config } = JSON.parse(raw) as { config: unknown };
+    const old = loadHetznerIssueVmConfig(
+      { PAWS_HETZNER_ISSUE_VM: JSON.stringify(config) },
+      "cleanup",
+    );
+    const runnerSha256 = old?.runnerSha256.amd64 ?? old?.runnerSha256.arm64;
+    if (!old || !runnerSha256) return null;
+    return {
+      installationId: old.installationId,
+      serverType: old.serverType,
+      location: old.location,
+      ...(old.firewallId === undefined ? {} : { firewallId: old.firewallId }),
+      size: old.size,
+      architecture: old.runnerSha256.amd64 ? "amd64" : "arm64",
+      serverHourlyUsdMicros: old.quote.serverHourlyUsdMicros,
+      primaryIpv4HourlyUsdMicros: old.quote.primaryIpv4HourlyUsdMicros,
+      runnerVersion: old.runnerVersion,
+      runnerSha256,
+      // Invariant: An old profile also needed a host switch, so it comes back with placement off.
+      placement: false,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function readSetup(store: Db): Promise<HetznerUiSetup | null> {
+  return (await readStoredSetup(store)).setup;
+}
+
+async function readStoredSetup(store: Db) {
+  const [saved, profile] = await store.run(function* (q) {
+    return [yield* readSettingSteps(q, HETZNER_UI_SETUP), yield* readSettingSteps(q, PROFILE)];
+  });
+  if (saved !== null) {
+    const parsed = setupSchema.safeParse(JSON.parse(saved));
+    if (!parsed.success) throw new Error("The saved Hetzner settings are not valid.");
+    return { raw: saved, setup: parsed.data };
+  }
+  return { raw: null, setup: profile === null ? null : fromProfile(profile) };
+}
+
+/* Why: Builds the same trusted configuration PAWS_HETZNER_ISSUE_VM describes, from what an admin
+ * saved in the dashboard and the addresses this Paws already uses for its runners.
+ */
+function runtimeConfig(setup: HetznerUiSetup, endpoints: HetznerEndpoints | null): RuntimeConfig {
+  const config = loadHetznerIssueVmConfig(
+    {
+      PAWS_HETZNER_ISSUE_VM: JSON.stringify({
+        placement: setup.placement && endpoints !== null,
+        serverType: setup.serverType,
+        image: IMAGE,
+        location: setup.location,
+        ...(setup.firewallId === undefined ? {} : { firewallId: setup.firewallId }),
+        installationId: setup.installationId,
+        size: setup.size,
+        runnerVersion: setup.runnerVersion,
+        runnerSha256: { [setup.architecture]: setup.runnerSha256 },
+        // Why: Cleanup needs no runner endpoints; placement stays off without them.
+        controlPlaneUrl: endpoints?.controlPlaneUrl ?? "https://paws.invalid",
+        runnerApiUrl: endpoints?.runnerApiUrl ?? "https://paws.invalid",
+        quote: {
+          currency: "USD",
+          location: setup.location,
+          serverType: setup.serverType,
+          serverHourlyUsdMicros: setup.serverHourlyUsdMicros,
+          primaryIpv4HourlyUsdMicros: setup.primaryIpv4HourlyUsdMicros,
+          hourlyCeilingUsdMicros: setup.serverHourlyUsdMicros + setup.primaryIpv4HourlyUsdMicros,
+          // Why: The admin's price holds until they save another one.
+          expiresAt: Number.MAX_SAFE_INTEGER,
+        },
+      }),
+    },
+    "cleanup",
+  );
+  if (!config) throw new Error("The saved Hetzner settings are not valid.");
+  if (!runnerReleaseAtLeast(config.runnerVersion, MINIMUM_RUNNER_VERSION))
+    return { ...config, placement: false };
+  return config;
+}
+
+const OPEN_VM =
+  "A Hetzner VM is still open. Wait until Paws has deleted it before changing the token, location, server type or firewall.";
+const CHANGED = "Someone else changed the Hetzner settings. Reload the page and try again.";
+
+function sameTarget(
+  left: Pick<HetznerUiSetup, "installationId" | "serverType" | "location" | "firewallId">,
+  right: Pick<HetznerUiSetup, "installationId" | "serverType" | "location" | "firewallId">,
+) {
+  return (
+    left.installationId === right.installationId &&
+    left.serverType === right.serverType &&
+    left.location === right.location &&
+    left.firewallId === right.firewallId
+  );
+}
+
+const PRIVATE_HOST = /\.(?:localhost|local|internal|home|lan|ts\.net)$/i;
+
+function publicOrigin(value: string | null): string | null {
+  const url = value === null ? null : URL.parse(value);
+  return url &&
+    url.protocol === "https:" &&
+    /^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}$/i.test(url.hostname) &&
+    !PRIVATE_HOST.test(url.hostname)
+    ? url.origin
+    : null;
+}
+
+/* Why: A Hetzner VM boots on the public internet with no tailnet, so it enrolls only with a Paws
+ * whose dashboard and runner listener have public HTTPS names. Returns why not, otherwise.
+ */
+export function hetznerEndpoints(
+  publicUrl: string | null,
+  runner: Readonly<{ url: string | null; port: number }> | null,
+): HetznerEndpoints | string {
+  const controlPlaneUrl = publicOrigin(publicUrl);
+  if (controlPlaneUrl === null)
+    return "Hetzner VMs reach Paws over the internet, so Paws needs a public HTTPS address, not a localhost or tailnet one.";
+  if (runner === null)
+    return "Hetzner VMs need this Paws to accept runner connections (PAWS_RUNNER_HOST), as every remote runner does.";
+  let runnerApiUrl = publicOrigin(runner.url);
+  if (runner.url === null) {
+    const url = new URL(controlPlaneUrl);
+    url.port = String(runner.port);
+    runnerApiUrl = url.origin;
+  }
+  if (runnerApiUrl === null)
+    return "Hetzner VMs need the runner address of this Paws to be a public HTTPS name, not a tailnet one.";
+  return { controlPlaneUrl, runnerApiUrl };
+}
+
+export async function openHetznerUiSetup(
+  store: Db,
+  source: EnvSource,
+  endpoints: HetznerEndpoints | string,
+) {
+  const legacy = loadHetznerIssueVmConfig(source);
+  const setup = legacy ? null : await readSetup(store);
+  const reachable = typeof endpoints === "string" ? null : endpoints;
+  const config = legacy ?? (setup ? runtimeConfig(setup, reachable) : null);
+  const outdated =
+    setup !== null && !runnerReleaseAtLeast(setup.runnerVersion, MINIMUM_RUNNER_VERSION);
+  return {
+    /* Why: PAWS_HETZNER_ISSUE_VM keeps working for operators who set it; the dashboard then only
+     * installs the first token.
+     */
+    legacy: legacy !== null,
+    config,
+    setup,
+    /* Invariant: A process that started before the last save creates no VM. It shares the setting's lock with save(), so a VM is either open before the token changes or never made. */
+    settingsCurrent:
+      setup === null
+        ? undefined
+        : function* (q: Q) {
+            const stored = yield* readSettingForUpdateSteps(q, HETZNER_UI_SETUP);
+            if (stored === null) return false;
+            const saved = setupSchema.safeParse(JSON.parse(stored));
+            return saved.success && sameTarget(saved.data, setup);
+          },
+    problem: !setup?.placement
+      ? null
+      : typeof endpoints === "string"
+        ? endpoints
+        : outdated
+          ? "The saved runner release is too old. Save the Hetzner settings again to use the current one."
+          : null,
+    // Why: Reads the store, so the form shows a save made since startup before the restart.
+    async values(): Promise<Record<string, string | boolean | null>> {
+      const saved = legacy ? null : await readSetup(store);
+      return {
+        location: saved?.location ?? null,
+        serverType: saved?.serverType ?? null,
+        serverHourlyUsd: saved ? priceText(saved.serverHourlyUsdMicros) : null,
+        ipv4HourlyUsd: saved ? priceText(saved.primaryIpv4HourlyUsdMicros) : null,
+        firewallId: saved?.firewallId === undefined ? "" : String(saved.firewallId),
+        placement: saved?.placement ?? false,
+      };
+    },
+    async save(values: Record<string, string | boolean>, deps: HetznerSetupDeps) {
+      if (legacy)
+        throw new HetznerSetupRefused(
+          "This Paws takes its Hetzner settings from PAWS_HETZNER_ISSUE_VM.",
+        );
+      const { raw, setup: current } = await readStoredSetup(store);
+      const text = (id: string) => (typeof values[id] === "string" ? values[id] : undefined);
+      const location = text("location") ?? current?.location;
+      const serverType = text("serverType") ?? current?.serverType;
+      if (!location || !serverType)
+        throw new HetznerSetupRefused("Enter the Hetzner location and server type.");
+      const serverHourlyUsdMicros =
+        text("serverHourlyUsd") === undefined && current
+          ? current.serverHourlyUsdMicros
+          : priceMicros(text("serverHourlyUsd"), "server price per hour");
+      const primaryIpv4HourlyUsdMicros =
+        text("ipv4HourlyUsd") === undefined && current
+          ? current.primaryIpv4HourlyUsdMicros
+          : priceMicros(text("ipv4HourlyUsd"), "public IPv4 price per hour");
+      const firewallText = text("firewallId");
+      const firewallId =
+        firewallText === undefined
+          ? current?.firewallId
+          : firewallText === ""
+            ? undefined
+            : Number(firewallText);
+      if (firewallId !== undefined && !(Number.isSafeInteger(firewallId) && firewallId > 0))
+        throw new HetznerSetupRefused("Enter the firewall ID as a number, or leave it empty.");
+      const placement =
+        typeof values.placement === "boolean" ? values.placement : (current?.placement ?? false);
+      const newToken = text("apiToken");
+      const savedToken = deps.readToken();
+      const token = newToken ?? savedToken;
+      if (!token) throw new HetznerSetupRefused("Enter the Hetzner Cloud API token.");
+      const changedToken = newToken !== undefined && newToken !== savedToken ? newToken : null;
+      const moved =
+        current === null ||
+        changedToken !== null ||
+        current.location !== location ||
+        current.serverType !== serverType ||
+        current.firewallId !== firewallId;
+      /* Invariant: Cleanup of an open allocation uses the account, location, shape and firewall it
+       * was created with, so none of them change until Paws has deleted that VM.
+       */
+      if (moved && (await store.run(hasOpenHetznerAllocationSteps)))
+        throw new HetznerSetupRefused(OPEN_VM);
+      if (placement && typeof endpoints === "string") throw new HetznerSetupRefused(endpoints);
+      let shape =
+        current && !moved ? { size: current.size, architecture: current.architecture } : null;
+      if (shape === null) {
+        try {
+          shape = await deps.inspect(token, serverType, location);
+        } catch (error) {
+          const code = (error as { code?: unknown }).code;
+          throw new HetznerSetupRefused(
+            code === "unauthorized" || code === "no_token"
+              ? "Hetzner did not accept the API token."
+              : code === "missing" && error instanceof Error
+                ? error.message
+                : "Paws could not reach Hetzner to check these settings. Try again.",
+            { cause: error },
+          );
+        }
+      }
+      let runner =
+        current && !moved && current.architecture === shape.architecture
+          ? { version: current.runnerVersion, sha256: current.runnerSha256 }
+          : null;
+      const wanted = await deps.runnerVersion();
+      if (wanted !== null && wanted !== runner?.version) {
+        const sha256 = await deps.runnerSha256(wanted, shape.architecture);
+        if (sha256 !== null) runner = { version: wanted, sha256 };
+      }
+      if (runner === null)
+        throw new HetznerSetupRefused(
+          "Paws could not read the runner release that Hetzner VMs install. Try again.",
+        );
+      if (placement && !runnerReleaseAtLeast(runner.version, MINIMUM_RUNNER_VERSION))
+        throw new HetznerSetupRefused(
+          "Paws could not find a current runner release for Hetzner VMs. Try again.",
+        );
+      const next = setupSchema.parse({
+        // Why: A new token can belong to another project, where the managed firewall of the old ID doesn't exist.
+        installationId:
+          current === null || changedToken !== null
+            ? `paws-${randomBytes(8).toString("hex")}`
+            : current.installationId,
+        serverType,
+        location,
+        ...(firewallId === undefined ? {} : { firewallId }),
+        size: shape.size,
+        architecture: shape.architecture,
+        serverHourlyUsdMicros,
+        primaryIpv4HourlyUsdMicros,
+        runnerVersion: runner.version,
+        runnerSha256: runner.sha256,
+        placement,
+      } satisfies HetznerUiSetup);
+      const value = JSON.stringify(next);
+      /* Invariant: The settings change before the token does, with placement off, so an interrupted save never leaves a VM that the saved token can't delete. */
+      const first = changedToken === null ? value : JSON.stringify({ ...next, placement: false });
+      const refused = await store.transaction(function* (q) {
+        if (raw === null) {
+          if (!(yield* claimSettingSteps(q, HETZNER_UI_SETUP, first, Date.now()))) return CHANGED;
+        } else if ((yield* readSettingForUpdateSteps(q, HETZNER_UI_SETUP)) !== raw) return CHANGED;
+        if (moved && (yield* hasOpenHetznerAllocationSteps(q))) return OPEN_VM;
+        if (raw !== null) yield* updateSettingSteps(q, HETZNER_UI_SETUP, () => first);
+        return null;
+      });
+      if (refused !== null) throw new HetznerSetupRefused(refused);
+      if (changedToken === null) return;
+      await deps.saveToken(changedToken);
+      if (first !== value && !(await replaceSetting(store, HETZNER_UI_SETUP, first, value)))
+        throw new HetznerSetupRefused(CHANGED);
+    },
+  };
+}

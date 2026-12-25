@@ -11,6 +11,13 @@ export type VmPluginSettings = {
   save(actor: VmConfigurationActor, values: Record<string, VmSettingValue>): Promise<void>;
 };
 
+/* Why: A save that checked the values with the provider and refused them says why, so the admin can
+ * fix the form instead of retrying blind.
+ */
+export class VmConfigurationRefused extends Error {
+  override name = "VmConfigurationRefused";
+}
+
 export function verifyVmWorkspaceAdmin(store: Db) {
   return async ({ workspaceId, userId }: VmConfigurationActor) => {
     const member = await store.run((q) => workspaceMemberSteps(q, workspaceId, userId));

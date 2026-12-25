@@ -66,8 +66,40 @@ const hetzner = {
   id: "hetzner",
   label: "Hetzner Cloud",
   canPlace: false,
-  note: "Needs an operator-approved Ubuntu profile, runner release and quote before setup.",
-  configuration: configuration("profile", "Approved profile", ""),
+  note: "Enter a Hetzner Cloud token, location, server type and prices, then restart Paws.",
+  configuration: {
+    scope: "installation",
+    canEdit: true,
+    restartRequired: true,
+    fields: [
+      { id: "apiToken", label: "Hetzner Cloud API token", type: "password" },
+      { id: "location", label: "Location", type: "text", required: true },
+      { id: "serverType", label: "Server type", type: "text", required: true },
+      {
+        id: "serverHourlyUsd",
+        label: "Server price per hour in USD",
+        type: "text",
+        required: true,
+      },
+      {
+        id: "ipv4HourlyUsd",
+        label: "Public IPv4 price per hour in USD",
+        type: "text",
+        required: true,
+      },
+      { id: "firewallId", label: "Existing firewall ID (optional)", type: "text" },
+      { id: "placement", label: "Allow new Hetzner issue VMs", type: "boolean" },
+    ],
+    values: {
+      apiToken: null,
+      location: null,
+      serverType: null,
+      serverHourlyUsd: null,
+      ipv4HourlyUsd: null,
+      firewallId: "",
+      placement: false,
+    },
+  },
   status: { set: false, off: true, check: null },
 };
 const tailscale = {

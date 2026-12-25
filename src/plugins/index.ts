@@ -158,8 +158,9 @@ export {
   createHetznerVmPlugin,
   hetznerVmDefinition,
   hetznerVmSettings,
-  hetznerVmProfileSettings,
-  hetznerVmPlacementSettings,
+  hetznerVmTokenSettings,
+  inspectHetznerServerType,
+  type HetznerServerTypeFacts,
 } from "./builtins/hetzner";
 
 export {
