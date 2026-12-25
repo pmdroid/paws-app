@@ -109,7 +109,7 @@ test.each([0, 1, 2])("the alert catalog with %i oversize repositories", async (c
       oversize,
       holds,
       keys: [{ agent: "claude", reason: "refused", since }],
-      budget: { level: 80, raisedAt: since, detail: "Paid costs are $80.00." },
+      budget: [{ month: "2026-12", level: 80, raisedAt: since, detail: "Paid costs are $80.00." }],
     },
     failures,
     causes,

@@ -11,7 +11,7 @@ import {
   failureOccurrencesSteps,
   failedWorkspaceKeysSteps,
   firstWorkspaceIdSteps,
-  reachedCostBudgetLevelSteps,
+  reachedCostBudgetLevelsSteps,
   inboxBacklogSteps,
   activeIssueVmProviderHoldsSteps,
   ISSUE_VM_TAILNET_HOLD_STATUS,
@@ -891,12 +891,12 @@ export async function readAlerts(
   const paused = await db.run((q) => listStartupPausesSteps(q));
   const { oversize, holds, keys, budget } = await db.run(function* (q) {
     const id = workspaceId ?? (yield* firstWorkspaceIdSteps(q));
-    if (id === null) return { oversize: [], holds: [], keys: [], budget: null };
+    if (id === null) return { oversize: [], holds: [], keys: [], budget: [] };
     return {
       oversize: yield* listIssueVmOversizeSteps(q, id),
       holds: yield* activeIssueVmProviderHoldsSteps(q, id, now),
       keys: yield* failedWorkspaceKeysSteps(q, id),
-      budget: yield* reachedCostBudgetLevelSteps(q, id, new Date(now).toISOString().slice(0, 7)),
+      budget: yield* reachedCostBudgetLevelsSteps(q, id, now),
     };
   });
   const failures = await db.run((q) =>
@@ -936,17 +936,13 @@ export async function readAlerts(
   const outages = await db.run(policyOutageAlertFactsSteps);
   return [
     ...workspaceKeyAlerts(keys),
-    ...(budget
-      ? [
-          {
-            id: `cost_budget:${budget.level}`,
-            severity: budget.level >= 100 ? "critical" : "warning",
-            title: `${budget.level}% of the monthly budget is used`,
-            detail: budget.detail,
-            since: budget.raisedAt,
-          } satisfies Alert,
-        ]
-      : []),
+    ...budget.map(({ month, level, detail, raisedAt }): Alert => ({
+      id: `cost_budget:${month}:${level}`,
+      severity: level >= 100 ? "critical" : "warning",
+      title: `${level}% of the ${month} budget is used`,
+      detail,
+      since: raisedAt,
+    })),
     ...setup,
     ...outages.map(({ repository, since, error, path, waiting }): Alert => ({
       id: `closeout_policy_missing:${repository}`,

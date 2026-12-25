@@ -71,7 +71,9 @@ export async function exportAlerts(
 ): Promise<void> {
   const open = new Map<string, ExportedAlertRow>();
   const workspaceId = options?.workspaceId;
-  for (const alert of await readAlerts(db, now, undefined, options?.agents, workspaceId))
+  for (const alert of await readAlerts(db, now, undefined, options?.agents, workspaceId)) {
+    // Security: Only workspace admins may see the budget, and the export has no workspace role.
+    if (alert.id.startsWith("cost_budget:")) continue;
     open.set(alert.id, {
       key: alert.id,
       severity: alert.severity,
@@ -80,6 +82,7 @@ export async function exportAlerts(
       since: alert.since,
       count: alert.count ?? 0,
     });
+  }
   const stored = await db.run((q) => exportedAlertsSteps(q));
   const known = new Set(stored.map((row) => row.key));
   const raised = [...open.values()].filter((alert) => !known.has(alert.key));
