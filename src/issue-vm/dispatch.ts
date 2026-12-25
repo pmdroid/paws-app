@@ -31,7 +31,7 @@ import {
 } from "../db";
 import { readVmProviderToken, type VmSizes } from "../config";
 import { journal, journalCaught } from "../journal";
-import { vmHostFits } from "../vm-hosts";
+import { MICROVM_SIZES, vmHostFits } from "../vm-hosts";
 import type { RepositoryVm } from "../repository-config";
 import {
   ISSUE_VM_CATALOG,
@@ -279,20 +279,13 @@ function* testSizedSteps(
   );
   if (base.vcpus === desired.vcpus && base.memoryGb === desired.memoryGb) return base;
   const { configuredHosts, cloudProviders } = yield* configuredProvidersSteps(q, input);
-  const sizes = configuredHosts.flatMap(({ cpuCount, memoryTotalBytes, host }) =>
-    cpuCount === null || memoryTotalBytes === null
-      ? []
-      : [
-          {
-            vcpus: Math.min(32, cpuCount - host.reserveVcpus),
-            memoryGb: Math.min(
-              128,
-              Math.floor(memoryTotalBytes / 1024 ** 3 - host.reserveMemoryGb),
-            ),
-            diskGb: 500,
-          },
-        ],
-  );
+  // Why: Hosts round requests up to discrete shapes. Six free CPUs can fit a four-CPU VM, not an eight-CPU one.
+  const sizes: { vcpus: number; memoryGb: number; diskGb: number }[] = [];
+  for (const machine of configuredHosts)
+    for (const vcpus of MICROVM_SIZES.vcpus)
+      for (const memoryGb of MICROVM_SIZES.memoryGb)
+        if (vmHostFits(machine, machine.host, { ...base, vcpus, memoryGb }, []))
+          sizes.push({ vcpus, memoryGb, diskGb: base.diskGb ?? machine.host.vmDiskGb });
   if (cloudProviders.includes("boat")) sizes.push(...ISSUE_VM_CATALOG.sizes.boat);
   if (cloudProviders.includes("exe-dev")) sizes.push(...EXE_DEV_ISSUE_VM_LIMITS);
   if (cloudProviders.includes("hetzner") && input.hetznerSize && !base.packages.length)

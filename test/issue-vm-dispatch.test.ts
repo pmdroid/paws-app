@@ -1051,3 +1051,16 @@ test.each([
     expect(await vms(db)).toEqual([expect.objectContaining({ id: vm!.id, provider: "boat" })]);
   }
 });
+
+test("test growth stops at the largest shape the VM host can actually allocate", async () => {
+  const db = await world();
+  // Why: Six CPUs remain after the host reserve. A six-CPU request rounds up to eight.
+  await vmHost(db, 10);
+  const request = { ...repository(4, 8), testNeed: () => ({ cpus: 4, memoryGb: 10 }) };
+  await tick(db, { host: createFakeIssueVmDriver() }, request);
+  expect(await oversize(db)).toEqual([]);
+  expect((await vms(db))[0]).toMatchObject({
+    provider: "host",
+    spec: { vcpus: 4, memoryGb: 15 },
+  });
+});
