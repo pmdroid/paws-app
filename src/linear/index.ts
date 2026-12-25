@@ -6,10 +6,19 @@ export {
   utcTime,
   LinearIntakePendingError,
   LinearIntakeRefusedError,
-  type IntakeDecision,
   LinearIssueClosedError,
   linearReadRetry,
 } from "./acknowledge";
+export type {
+  ActionDetails,
+  CandidateRepository,
+  DependencyEdge,
+  EpicSnapshot,
+  IntakeDecision,
+  LinearSubIssue,
+  ProgressUpdate,
+  SessionUpdate,
+} from "../core";
 export type { TrackerAdapter, TrackerRequestOptions } from "./adapter";
 export {
   budgetFromHeaders,
@@ -65,13 +74,7 @@ export { createLinearRepositoryMethods } from "./repositories";
 export { NOTICE_FOOTER, NOTICE_MARKER, noticeCommentId } from "./notice-comments";
 export { createLinearMergeReads } from "./merge-context";
 export type { LinearMergeContext } from "./merge-context";
-export type {
-  CandidateRepository,
-  LinearRepositoryAdapter,
-  RepositorySuggestion,
-  RepositoryHints,
-  RepositorySuggestionsInput,
-} from "./repositories";
+export type { LinearRepositoryAdapter, RepositorySuggestionsInput } from "./repositories";
 export { isMergeConflictRequest } from "./merge-conflict-request";
 export { createInboxStore } from "./inbox";
 export type { CommitResult, InboxClaim, InboxStore, QueuedLinearEvent } from "./inbox";
@@ -158,25 +161,14 @@ export type { AgentLabel, AgentProject, AgentState } from "./agent-issues";
 export type { AgentIssueCreate, AgentIssueRef, AgentIssueUpdate } from "./agent-issues";
 export type { LinearSessionAdapter } from "./sessions";
 export type {
-  ActionDetails,
-  ActivityKind,
   ActivityReceipt,
   AuthSignal,
-  DependencyEdge,
   IssueAttachment,
   Elicitation,
-  EpicSnapshot,
-  LinearSchedulingMetadata,
-  LinearSubIssue,
-  ProgressUpdate,
-  SelectOption,
   SessionElicitation,
   SessionOnComment,
   SessionOnIssue,
-  SessionPlanStep,
   SessionReceipt,
-  SessionUpdate,
-  SessionUrl,
   StatusUpdate,
 } from "./types";
 export {

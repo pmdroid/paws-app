@@ -1,14 +1,17 @@
-import type { FiledSubIssue, PlanProjectFiled } from "../core";
+import type {
+  FiledSubIssue,
+  PlanProjectFiled,
+  DependencyEdge,
+  EpicSnapshot,
+  ProgressUpdate,
+  SessionUpdate,
+} from "../core";
 import type { LinearIssueContext } from "./issue-context";
 import type { LinearSessionSnapshot, LinearActivitySnapshot } from "./history";
 import type {
-  DependencyEdge,
   IssueAttachment,
   Elicitation,
-  EpicSnapshot,
-  ProgressUpdate,
   StatusUpdate,
-  SessionUpdate,
   SessionReceipt,
   SessionOnIssue,
 } from "./types";

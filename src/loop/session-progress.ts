@@ -1,5 +1,5 @@
 import { hasPublishedPullRequestSteps } from "./activity-policy";
-import type { TaskMode } from "../core";
+import type { TaskMode, SessionPlanStep, SessionUpdate } from "../core";
 import { randomUUID } from "node:crypto";
 import {
   activeCloseoutChecksSteps,
@@ -16,7 +16,6 @@ import {
   type Q,
   type Steps,
 } from "../db";
-import type { SessionPlanStep, SessionUpdate } from "../linear";
 import type { MergeWait } from "../merge";
 
 type Phase =

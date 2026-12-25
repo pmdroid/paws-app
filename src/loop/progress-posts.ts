@@ -9,7 +9,8 @@ import {
   type WorkItemRecord,
 } from "../db";
 import { journalCaught } from "../journal";
-import type { ProgressUpdate, TrackerAdapter } from "../linear";
+import type { ProgressUpdate } from "../core";
+import type { TrackerAdapter } from "../linear";
 import { findOpenQuestionSteps } from "../questions";
 import { KEEPALIVE_MS } from "./activity";
 import { AFTER_PULL_REQUEST_RESPONSE, CLOSEOUT_KEEPALIVE_PREFIX } from "./activity-policy";

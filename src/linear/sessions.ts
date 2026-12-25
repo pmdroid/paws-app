@@ -4,15 +4,13 @@ import type { LinearSessionSnapshot, LinearActivitySnapshot } from "./history";
 import type { TrackerAdapter, TrackerRequestOptions } from "./adapter";
 import type { LinearClient } from "./graphql";
 import { isRecord, readString } from "./read";
+import type { ProgressUpdate, SessionUpdate, SessionUrl } from "../core";
 import type {
   ActivityReceipt,
   SessionElicitation,
-  ProgressUpdate,
   SessionOnComment,
   SessionOnIssue,
   SessionReceipt,
-  SessionUpdate,
-  SessionUrl,
 } from "./types";
 
 export interface LinearSessionAdapter extends TrackerAdapter {

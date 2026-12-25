@@ -5,13 +5,7 @@ import {
 import { journalCaught } from "../journal";
 import { acknowledgementBody, subIssueId } from "../linear";
 import type {
-  ActionDetails,
-  ActivityKind,
   AuthSignal,
-  SelectOption,
-  SessionPlanStep,
-  SessionUpdate,
-  SessionUrl,
   LinearFileTransfer,
   TrackerAdapter,
   TrackerRequestOptions,
@@ -56,7 +50,17 @@ import {
 import { evidenceFileUrl, inlineEvidenceImage, PULL_REQUEST_PROOF_LIMIT } from "./artifacts";
 import { proofParagraph } from "./pull-request-response";
 import { planFiledResponse, planProjectResponse } from "./plan-proposal";
-import { parseRemainingParts, remainingPartDrafts, type FiledSubIssue } from "../core";
+import {
+  parseRemainingParts,
+  remainingPartDrafts,
+  type FiledSubIssue,
+  type ActionDetails,
+  type ActivityKind,
+  type SelectOption,
+  type SessionPlanStep,
+  type SessionUpdate,
+  type SessionUrl,
+} from "../core";
 
 export type EvidenceUploads = { files: LinearFileTransfer } & EvidenceStorage;
 

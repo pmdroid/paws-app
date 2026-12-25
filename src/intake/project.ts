@@ -1,5 +1,4 @@
-import type { WorkItemProject } from "../core";
-import type { LinearSchedulingMetadata } from "../linear";
+import type { WorkItemProject, LinearSchedulingMetadata } from "../core";
 
 export function snapshotProject(
   issue: LinearSchedulingMetadata,
