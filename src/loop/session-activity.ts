@@ -21,7 +21,7 @@ import { FIRST_ACTIVITY_BODY, type AcceptedLinearEvent, type TrackerAdapter } fr
 import type { MergeWait } from "../merge";
 import type { ActivityOrigin } from "./activity";
 import { fixRoundFinishedSteps, fixRoundNoticeSteps } from "./fix-round-notice";
-import { activitySession } from "./item-reads";
+import { activitySession, questionSession } from "./item-reads";
 import { recordLinearSessionEventSteps } from "./linear-routing";
 import { capacityWaitIn, readString } from "./runner-waits";
 import { createLinearSessionProgress, linearSessionProgressSteps } from "./session-progress";
@@ -139,8 +139,8 @@ export async function sessionProgress(
   item: WorkItemRecord,
   mode: TaskMode = "code",
 ) {
-  if (!state.tracker()?.updateSession) return null;
-  const sessionId = activitySession(item);
+  const sessionId = questionSession(item);
+  if (activitySession(item) !== null && !state.tracker()?.updateSession) return null;
   return sessionId === null
     ? null
     : await createLinearSessionProgress(
@@ -159,8 +159,8 @@ export function* sessionProgressSteps(
   item: WorkItemRecord,
   mode: TaskMode = "code",
 ) {
-  if (!state.tracker()?.updateSession) return null;
-  const sessionId = activitySession(item);
+  const sessionId = questionSession(item);
+  if (activitySession(item) !== null && !state.tracker()?.updateSession) return null;
   return sessionId === null
     ? null
     : yield* linearSessionProgressSteps(q, sessionId, item.key, () => state.now(), mode, item.id);

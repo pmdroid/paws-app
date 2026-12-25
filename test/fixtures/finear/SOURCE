@@ -1,0 +1,1 @@
+A local Linear server for tests, built from https://github.com/pmdroid/finear at `d982e2a65b3a5116052e5ffbcfcf94d876d56778`. Don't edit `finear.js.gz`. To update it, run `bun install` in a Finear checkout, then `bun scripts/refresh-finear.ts <checkout>` here.
