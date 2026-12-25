@@ -56,7 +56,7 @@ import {
   providerAccessFiles,
   verifyRunnerCommand,
   withoutJournalTime,
-  type RunnerCommand,
+  type RunnerCommand, type RunnerInstalledAgent,
 } from "../src/runner-protocol";
 import { createRunnerWork } from "../src/runner-work";
 import { quotaSignal } from "../src/core";
@@ -77,18 +77,21 @@ const SAVED = {
 };
 const SECRETS = /sample-key-private|pasted-private|access-private|refresh-private|device-private/;
 
-test("a plugin stop recognises its own limit and retains the reset time",()=>{
- const message="Monthly allowance gone, resets in 2 hours";
- expect(quotaSignal(pluginStopMessage(message,["MONTHLY ALLOWANCE GONE"]),1000)).toMatchObject({state:"exhausted",resetsAt:7201000});
- expect(pluginStopMessage(message,["different"])).toBe(message);
+test("a plugin stop recognises its own limit and retains the reset time", () => {
+  const message = "Monthly allowance gone, resets in 2 hours";
+  expect(quotaSignal(pluginStopMessage(message, ["MONTHLY ALLOWANCE GONE"]), 1000)).toMatchObject({
+    state: "exhausted",
+    resetsAt: 7201000,
+  });
+  expect(pluginStopMessage(message, ["different"])).toBe(message);
 });
 
-for (const mode of ["api key", "device sign-in", "pasted token","installed program"] as const)
+for (const mode of ["api key", "device sign-in", "pasted token", "installed program"] as const)
   test.skipIf(!linux)(
     `a run on a plugin agent uses the ${mode} its member saved, and nothing shows it`,
     async () => {
-      const program=mode==="installed program";
-      const kind=program?"api key":mode;
+      const program = mode === "installed program";
+      const kind = program ? "api key" : mode;
       const root = mkdtempSync(join(tmpdir(), "paws-member-run-"));
       const store = await tempStore();
       const logged: string[] = [];
@@ -98,7 +101,7 @@ for (const mode of ["api key", "device sign-in", "pasted token","installed progr
       const capability = {
         providerId: AGENT,
         implementationVersion: "0.2.0",
-        runnerIntegrationId: program ? "plugin" as const : "codex" as const,
+        runnerIntegrationId: program ? ("plugin" as const) : ("codex" as const),
       };
       const auth = kind === "api key" ? ("api-key" as const) : ("access-only" as const);
       const policy = { provider: capability, auth, publicFields: {} };
@@ -159,12 +162,41 @@ for (const mode of ["api key", "device sign-in", "pasted token","installed progr
           ),
       };
       const base = createFakeAgentProvider();
-      const trace=join(root,"trace.json");
-      const script=join(root,"script.json");
-      const target=program?JSON.parse(execFileSync("python3",["-I","-B",join(import.meta.dir,"local/plugin-turn.py"),root,fakeAgent,process.execPath],{encoding:"utf8"})):undefined;
+      const trace = join(root, "trace.json");
+      const script = join(root, "script.json");
+      const target = program
+        ? JSON.parse(
+            execFileSync(
+              "python3",
+              [
+                "-I",
+                "-B",
+                join(import.meta.dir, "local/plugin-turn.py"),
+                root,
+                fakeAgent,
+                process.execPath,
+              ],
+              { encoding: "utf8" },
+            ),
+          )
+        : undefined;
       const provider = {
         ...base,
-        ...(program?{runnerIntegrationId:"plugin",restoresSessions:false,program:{...target,program:{...target.program,args:[trace,script],limitPhrases:["monthly allowance gone"],restoresSessions:false}}}:{}),
+        ...(program
+          ? {
+              runnerIntegrationId: "plugin",
+              restoresSessions: false,
+              program: {
+                ...target,
+                program: {
+                  ...target.program,
+                  args: [trace, script],
+                  limitPhrases: ["monthly allowance gone"],
+                  restoresSessions: false,
+                },
+              },
+            }
+          : {}),
         definition: {
           ...base.definition,
           configSchema: { type: "object", properties: { label: { type: "string" } } },
@@ -372,22 +404,30 @@ for (const mode of ["api key", "device sign-in", "pasted token","installed progr
             time,
           ),
         );
-        if(program){
-          const reply=await work.heartbeat("box",1,{},undefined,undefined,undefined,[],undefined,undefined,undefined,undefined,{protocol:3,bindings:[held]},undefined,true);
-          const current=reply.agents?.find(t=>t.agent===AGENT);
-          expect(current).toEqual({...provider.program,id:expect.stringMatching(/^[a-f0-9]{64}$/)});
-          const first=current!.id;
-          provider.program.program.args.push("changed");
-          const changed=await work.heartbeat("box",1,{},undefined,undefined,undefined,[],undefined,undefined,undefined,undefined,{protocol:3,bindings:[held]},undefined,true);
-          expect(changed.agents?.find(t=>t.agent===AGENT)?.id).not.toBe(first);
-          provider.program.program.args.pop();
+        if (program) {
+          const beat=(agents:RunnerInstalledAgent[])=>work.heartbeat("box",1,{},undefined,undefined,undefined,agents,undefined,undefined,undefined,undefined,{protocol:3,bindings:[held]},undefined,true);
+          const reply=await beat([]);
+          const current = reply.agents?.find((t) => t.agent === AGENT);
+          expect(current).toEqual({
+            ...provider.program,
+            id: expect.stringMatching(/^[a-f0-9]{64}$/),
+          });
+          const first = current!.id;
+          provider.program!.program.args.push("changed");
+          const changed=await beat([]);
+          expect(changed.agents?.find((t) => t.agent === AGENT)?.id).not.toBe(first);
+          provider.program!.program.args.pop();
           await expect(work.assign(command)).rejects.toThrow("install the plugin program");
-          await work.heartbeat("box",1,{},undefined,undefined,undefined,[{agent:AGENT,version:target.version,status:"current",target:first}],undefined,undefined,undefined,undefined,{protocol:3,bindings:[held]},undefined,true);
+          await beat([{agent:AGENT,version:current!.version,status:"current",target:first}]);
+          command.resumeSessionId="unsupported";
         }
         await work.assign(command);
-        if(program)expect(await work.commands("box",{providerLaunch:true})).toEqual([]);
+        if (program) expect(await work.commands("box", { providerLaunch: true })).toEqual([]);
 
-        const [delivery] = await work.commands("box", { providerLaunch: true,pluginPrograms:program });
+        const [delivery] = await work.commands("box", {
+          providerLaunch: true,
+          pluginPrograms: program,
+        });
         const checked = verifyRunnerCommand(delivery!, {
           runnerId: "box",
           workspaceId: "ws",
@@ -396,6 +436,7 @@ for (const mode of ["api key", "device sign-in", "pasted token","installed progr
           claimCommand: () => true,
           providerBindings: [held],
         });
+        if(program && checked.ok && checked.command.type==="run")expect(checked.command.resumeSessionId).toBeUndefined();
         if (!checked.ok || checked.command.type !== "run") throw new Error("Command was refused");
         const files = JSON.parse(
           openForRunner(
@@ -464,12 +505,21 @@ for (const mode of ["api key", "device sign-in", "pasted token","installed progr
           results,
           home,
           workRoot: join(root, "work"),
-          ...(program?{pluginInstallation:{base:join(root,"opt"),status:join(root,"status/status.json")}}:{providerIntegration: {
-            provider: capability,
-            auth,
-            command: process.execPath,
-            args: [fakeAgent, trace, script],
-          }}),
+          ...(program
+            ? {
+                pluginInstallation: {
+                  base: join(root, "opt"),
+                  status: join(root, "status/status.json"),
+                },
+              }
+            : {
+                providerIntegration: {
+                  provider: capability,
+                  auth,
+                  command: process.execPath,
+                  args: [fakeAgent, trace, script],
+                },
+              }),
         }).finally(() => (finished = true));
         await waitFor(
           () => {

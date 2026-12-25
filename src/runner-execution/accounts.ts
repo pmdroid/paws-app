@@ -129,8 +129,10 @@ export class RunnerAccountHomeError extends Error {
 }
 
 // Security: Only the local worker resolves an integration. The credential relay must never treat a provider as its underlying agent.
-// Plugin sign-ins reuse the pilot account layout. The executable is selected independently.
-function providerHomeAgent(_provider:ProviderCapability) {return "codex" as const;}
+// Why: Plugin sign-ins reuse the pilot account layout. The executable is selected independently.
+function providerHomeAgent(_provider: ProviderCapability) {
+  return "codex" as const;
+}
 export function executionAccount(command: RunnerCommand) {
   if (command.type === "run" && command.provider && command.account)
     return { account: command.account, agent: providerHomeAgent(command.provider) };

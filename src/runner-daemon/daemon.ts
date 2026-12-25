@@ -1099,7 +1099,11 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
       let reply: unknown;
       for (const [index, attempt] of shapes.entries()) {
         try {
-          reply = await authenticated(coding===undefined?"/v1/heartbeat":"/v1/heartbeat?pluginPrograms=1", "POST", attempt);
+          reply = await authenticated(
+            coding === undefined ? "/v1/heartbeat" : "/v1/heartbeat?pluginPrograms=1",
+            "POST",
+            attempt,
+          );
           const accepted = heartbeatFields(attempt);
           const learned = tried
             .map((fields) => [...fields].filter((field) => !accepted.has(field)))

@@ -13,7 +13,9 @@ export function validateAgentProvider(
   } = provider;
   if (
     (runnerIntegrationId === "plugin"
-      ? !RunnerPluginAgentTargetSchema.safeParse(provider.program).success || provider.program?.agent!==name || provider.program.program.restoresSessions!==provider.restoresSessions
+      ? !RunnerPluginAgentTargetSchema.safeParse(provider.program).success ||
+        provider.program?.agent !== name ||
+        provider.program.program.restoresSessions !== provider.restoresSessions
       : !!provider.program || !Object.hasOwn(integrations, runnerIntegrationId)) ||
     !/^[a-z][a-z0-9-]*$/.test(runnerIntegrationId)
   )
