@@ -43,7 +43,7 @@ async function inspect(page, name) {
     await page.locator(".live-bar").waitFor();
     assert.equal(await page.locator("#side .nav").count(), 2);
     const issues = await page.evaluate(async () => (await fetch("/api/issues")).json());
-    const views = ["issues", "questions", "merge-queue", "findings"];
+    const views = ["issues", "merge-queue", "findings"];
     for (const view of views) {
       const link = page.locator(`${navigation} a[href="/dashboard/${view}"]`);
       await link.click();
@@ -63,19 +63,24 @@ async function inspect(page, name) {
       fs.readFileSync(path.join(evidenceRoot, "happy-parked.json"), "utf8"),
     );
     let refresh = 0;
-    await page.goto(`${origin}/dashboard/questions`);
-    await page.route("**/api/questions", (route) =>
+    const question = parked.questions[0];
+    const issueId = encodeURIComponent(question.itemId);
+    const issuePath = `/api/issues/${issueId}`;
+    const issue = await page.evaluate(async (url) => (await fetch(url)).json(), issuePath);
+    await page.route(`**${issuePath}`, (route) =>
       route.fulfill({
         json: {
-          ...parked,
+          ...issue,
+          questions: parked.questions.filter((entry) => entry.itemId === question.itemId),
           generatedAt: new Date(Date.parse(parked.generatedAt) + ++refresh * 120_000).toISOString(),
         },
       }),
     );
+    await page.goto(`${origin}/dashboard/issues/${issueId}#issue-questions`);
     await page.locator('[data-action="refresh"]').click();
     await page.locator("#content a").filter({ hasText: "Answer in Linear" }).first().waitFor();
     assert.equal(parked.source, "live");
-    const focused = page.locator(`${navigation} a[href="/dashboard/questions"]`);
+    const focused = page.locator(`${navigation} a[href="/dashboard/issues"]`);
     await focused.focus();
     const preserved = await page.evaluate(
       () =>
@@ -88,13 +93,13 @@ async function inspect(page, name) {
           document.querySelector('[data-action="refresh"]').click();
         }),
     );
-    assert.equal(preserved, "/dashboard/questions");
+    assert.equal(preserved, "/dashboard/issues");
     observe(
       "Live question handoff and focused link survive refresh",
       parked.questions.map(({ id, links }) => ({ id, links })),
     );
     await inspect(page, "overview");
-    await page.route("**/api/questions", (route) =>
+    await page.route(`**${issuePath}`, (route) =>
       route.fulfill({ status: 503, body: "Fixture outage" }),
     );
     await page.locator('[data-action="refresh"]').click();
@@ -102,10 +107,10 @@ async function inspect(page, name) {
     assert.match(await page.locator(".err-bar").innerText(), /Showing the last loaded page/);
     assert.ok(await page.locator("#content a").filter({ hasText: "Answer in Linear" }).count());
     observe(
-      "Disconnected state preserves the last loaded questions",
+      "Disconnected state preserves the issue and its questions",
       await page.locator(".err-bar").innerText(),
     );
-    await page.unroute("**/api/questions");
+    await page.unroute(`**${issuePath}`);
     await page.locator('[data-action="refresh"]').click();
     await page.locator(".live-bar").waitFor();
     await context.close();

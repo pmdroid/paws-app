@@ -1344,13 +1344,6 @@ async function verifyDashboard() {
       ["overview", "/", "Overview", ["/api/overview"]],
       ["issues", "/dashboard/issues", "Issues", ["/api/issues", "/api/merge-queue"]],
       ["issue", "/dashboard/issues/PAS-1", "Issues", ["/api/issues/PAS-1"]],
-      ["questions", "/dashboard/questions", "Questions", ["/api/questions"]],
-      [
-        "question",
-        "/dashboard/questions/q-PAS-1",
-        "Questions",
-        ["/api/questions/q-PAS-1", "/api/questions"],
-      ],
       ["merge-queue", "/dashboard/merge-queue", "Merge queue", ["/api/merge-queue"]],
       ["evidence", "/dashboard/evidence", "Evidence", ["/api/evidence"]],
       [
@@ -2678,7 +2671,7 @@ async function verifyDashboard() {
     await follow(
       page,
       "/dashboard/questions/q-PAS-1",
-      "/dashboard/questions/q-PAS-1",
+      "/dashboard/issues/PAS-1#issue-questions",
       "Which way?",
     );
     await follow(page, "/evidence/{evidence}", "/dashboard/evidence/{evidence}", "PAS-1");
@@ -2714,12 +2707,13 @@ async function verifyDashboard() {
     current = `history@${width}`;
     await page.goto(`${f.origin}/dashboard/issues/PAS-1`);
     await page.goto(`${f.origin}/dashboard/questions`);
+    await expect(page).toHaveURL(`${f.origin}/dashboard/issues`);
     await page.goBack();
     await expect(page).toHaveURL(`${f.origin}/dashboard/issues/PAS-1`);
     await expect(page.locator("#content")).toContainText("PAS-1");
     await page.goForward();
-    await expect(page).toHaveURL(`${f.origin}/dashboard/questions`);
-    await expect(page.locator("#content h1").first()).toHaveText("Questions");
+    await expect(page).toHaveURL(`${f.origin}/dashboard/issues`);
+    await expect(page.locator("#content h1").first()).toHaveText("Issues");
 
     current = `stale@${width}`;
     let delayed = 0;
@@ -2738,9 +2732,9 @@ async function verifyDashboard() {
       history.pushState(null, "", "/dashboard/questions");
       dispatchEvent(new PopStateEvent("popstate"));
     });
-    await expect(page.locator("#content h1").first()).toHaveText("Questions");
+    await expect(page.locator("#content h1").first()).toHaveText("Issues");
     await page.waitForTimeout(2_000);
-    await expect(page.locator("#content h1").first()).toHaveText("Questions");
+    await expect(page.locator("#content h1").first()).toHaveText("Issues");
     await expect(page.locator("#content")).not.toContainText("Issue not found");
     await page.unroute(/\/api\/issues\/PAS-3$/);
 
@@ -2777,14 +2771,15 @@ async function verifyDashboard() {
     ),
   );
   await page.goto(`${f.origin}/dashboard/questions/q-PAS-1`);
-  const card = page.locator("#q-q-PAS-1");
-  const retry = card.getByRole("button", { name: /Retry Closeout/ });
+  const card = page.locator("#issue-questions [data-question-answer=q-PAS-1]");
+  const retry = card.getByRole("radio", { name: /Retry Closeout/ });
   await expect(retry).toBeVisible();
   await page.screenshot({ path: join(out, "retry-closeout-1440.png"), fullPage: true });
   const posted = page.waitForResponse((response) =>
     response.url().endsWith("/api/questions/answer"),
   );
-  await retry.click();
+  await retry.check();
+  await card.locator('button[type="submit"]').click();
   const answered = await posted;
   expect(answered.status()).toBe(200);
   expect(answered.request().headers()["x-paws-csrf"]).toBe(f.csrfToken);

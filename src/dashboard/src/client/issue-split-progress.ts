@@ -8,7 +8,7 @@ import type {
 import { pruneTextDrafts } from "./draft-store";
 import { esc, plainTask, safeHref, utcClock } from "./format";
 import { detailGlyph } from "./issue-detail";
-import { closedQuestionNotices, trackQuestions } from "./issue-questions";
+import { closedQuestionNotices, trackQuestions, questionOptions } from "./issue-questions";
 import type { IssueStatus } from "./issue-status";
 import { LINK_ASK_ACTIONS, LINK_ASK_ANCHORS } from "./link-ask";
 import {
@@ -19,7 +19,6 @@ import {
   sentReplies,
   type SentReply,
 } from "./question-answer";
-import { questionOptions } from "./questions";
 import { routeHref } from "./route";
 
 function childHref(child: StatusSplitChild): { href: string; external: boolean } | null {

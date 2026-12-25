@@ -19,11 +19,7 @@ function markup(html: string) {
   return renderToStaticMarkup(<>{themedMarkup(html)}</>);
 }
 
-function ready(
-  view: "overview" | "questions" | "issues",
-  id: string | null = null,
-  closeout = openedView(),
-) {
+function ready(view: "overview" | "issues", id: string | null = null, closeout = openedView()) {
   return render({
     phase: "ready",
     error: null,
@@ -79,7 +75,7 @@ test("state pills render a mono badge with a leading dot in the state's color", 
 });
 
 test("every dashboard view renders without authored inline styles", () => {
-  for (const view of ["overview", "issues", "questions", "settings", "runners"] as const) {
+  for (const view of ["overview", "issues", "settings", "runners"] as const) {
     const rendered = render({
       route: { view, id: null },
       phase: "ready",
@@ -92,16 +88,11 @@ test("every dashboard view renders without authored inline styles", () => {
   }
 });
 
-test("questions keep their rows, glyphs, rail and keys after markup rendering", () => {
-  const html = markup(ready("questions").content);
-  expect(classNames(html, "questions-row")).toHaveLength(3);
-  expect(classNames(html, "ds-glyph-awaiting")).toHaveLength(1);
-  expect(classNames(html, "ds-glyph-human")).toHaveLength(1);
-  expect(html).toContain('data-selected="true"');
-  expect(classNames(html, "questions-option").length).toBeGreaterThan(0);
-  expect(classNames(html, "ds-keyboard-footer")).toHaveLength(1);
-  expect(html).not.toContain('data-slot="card"');
-  expect(html).not.toContain('data-slot="badge"');
+test("a question stays inline on the issue after markup rendering", () => {
+  const html = markup(ready("issues", "ENG-103").content);
+  expect(html).toContain('id="issue-questions"');
+  expect(html).toContain('id="question-Q-41"');
+  expect(html).not.toContain('class="questions-rail"');
 });
 
 test("overview keeps shared groups, glyphs and selected rows after markup rendering", () => {
