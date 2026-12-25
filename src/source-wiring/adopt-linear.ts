@@ -14,6 +14,7 @@ import {
   createLinearInstallAuth,
   LINEAR_INSTALL_STATE,
   linearClientSettings,
+  linearNeedsReconnect,
   readLinearInstallation,
   readStoredToken,
   readStoredTokenSteps,
@@ -130,21 +131,44 @@ class Busy extends Error {}
 const adoptedInstall = (db: Db) => db.run(linearSignInInstallSteps);
 
 /* Security: Once the old credential moved, every old reader uses the install's token and refresh lock, so no two stores spend a refresh token Linear rotates. */
-export function linearCredentialAuth(input: LinearAdoptionInput, old: LinearAuth): LinearAuth {
+export function linearCredentialAuth(
+  input: LinearAdoptionInput & {
+    isAuthorized?: () => Promise<boolean>;
+    onReconnect?: (error: Error) => void;
+  },
+  old: LinearAuth,
+): LinearAuth {
   let owner: LinearAuth | null = null;
   let checkedAt = Number.NEGATIVE_INFINITY;
+  // Security: The install's auth knows neither a revoked app nor who asks for a reconnect, so the old readers keep both checks after the move.
+  const guarded = async <T>(use: () => Promise<T>): Promise<T> => {
+    if ((await input.isAuthorized?.()) === false)
+      throw new Error("Linear app access was revoked. Reconnect Linear in Paws.");
+    try {
+      return await use();
+    } catch (error) {
+      if (error instanceof Error && linearNeedsReconnect(error)) input.onReconnect?.(error);
+      throw error;
+    }
+  };
   const current = async (recheck = false): Promise<LinearAuth> => {
     if (owner !== null) return owner;
     if (!recheck && input.now() - checkedAt < UNMOVED_RECHECK_MS) return old;
     const install = await adoptedInstall(input.db);
     checkedAt = input.now();
     if (install === null) return old;
-    owner = createLinearInstallAuth({
+    const moved = createLinearInstallAuth({
       state: installState(input.db, install.id, { secrets: input.secrets, now: input.now }),
       now: input.now,
       client: () => linearClientSettings(install.config, input.env, input.client),
       ...(input.fetch ? { fetch: input.fetch } : {}),
     });
+    owner = {
+      hasToken: () => moved.hasToken(),
+      assertAuthorized: () => guarded(async () => moved.assertAuthorized?.()),
+      ensureFresh: () => guarded(() => moved.ensureFresh()),
+      forceRefresh: () => guarded(() => moved.forceRefresh()),
+    };
     return owner;
   };
   // Why: Another process may move the credential between two checks, which closes the old refresh, so a failed old call looks again before it gives up.

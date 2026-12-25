@@ -881,6 +881,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         env: envSource,
         client: linearClient,
         now: Date.now,
+        isAuthorized: async () => !linearReconnect && !(await linearRevoked()),
+        onReconnect: needsReconnect,
       },
       auth,
     );
