@@ -1,3 +1,4 @@
+import { waitFor } from "../wait-for";
 import { confirmFakeMergePg } from "../fake-workspace";
 import assert from "node:assert/strict";
 import { eq, sql } from "drizzle-orm";
@@ -279,13 +280,27 @@ export async function probeDependencySnapshots(
         await tx.execute(
           sql`LOCK TABLE work_dependency, item_dependency_snapshot IN EXCLUSIVE MODE`,
         );
-        blocked = refresh();
-        await Bun.sleep(50);
+        let finished = false;
+        blocked = refresh().finally(() => {
+          finished = true;
+        });
+        // Why: Socket-backed PGlite serializes the two connections on one backend.
+        if (process.env.PAWS_TEST_DATABASE_URL)
+          await waitFor(
+            async () => {
+              const waiting = (await tx.execute(
+                sql`SELECT 1 FROM pg_locks WHERE NOT granted AND relation IN ('work_dependency'::regclass, 'item_dependency_snapshot'::regclass) AND pg_backend_pid() = ANY(pg_blocking_pids(pid))`,
+              )) as unknown as unknown[];
+              return finished || waiting.length > 0;
+            },
+            { what: "dependency publication waiting behind the exclusive lock" },
+          );
         const locked = await tx
           .select({ generation: pgSchema.itemDependencySnapshot.generation })
           .from(pgSchema.itemDependencySnapshot)
           .where(eq(pgSchema.itemDependencySnapshot.itemId, focus));
         assert.equal(locked[0]?.generation, beforeBusy);
+        assert(!finished, "the publication must still be waiting for the lock");
       });
     } finally {
       await owner.close();

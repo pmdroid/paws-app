@@ -1,3 +1,4 @@
+import { waitFor } from "../wait-for";
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -471,20 +472,28 @@ if (mode === "agent") {
     },
     onError: (error) => console.error(error.message),
   });
-  const deadline = Date.now() + 180_000;
-  while (true) {
-    await runtime.tick();
-    const db = openDatabase(join(home, "runtime", "executions.db"));
-    const rows = db
-      .query<{ phase: string }, []>("SELECT phase FROM execution ORDER BY rowid")
-      .all();
-    db.close();
-    if (rows.length === 4 && rows.every((row) => row.phase === "complete")) break;
-    assert(Date.now() < deadline, JSON.stringify(rows));
-    await Bun.sleep(40);
+  let phases: string[] = [];
+  try {
+    await waitFor(
+      async () => {
+        await runtime.tick();
+        const db = openDatabase(join(home, "runtime", "executions.db"));
+        try {
+          phases = db
+            .query<{ phase: string }, []>("SELECT phase FROM execution ORDER BY rowid")
+            .all()
+            .map((row) => row.phase);
+          return phases.length === 4 && phases.every((phase) => phase === "complete");
+        } finally {
+          db.close();
+        }
+      },
+      { timeoutMs: 180_000, what: "all four task executions complete", observe: () => phases },
+    );
+  } finally {
+    await runtime.stop();
+    daemon.close();
   }
-  await runtime.stop();
-  daemon.close();
   const reopened = openExecutionJournal(join(home, "runtime"));
   assert.equal(reopened.executions(false).length, 4);
   reopened.close();

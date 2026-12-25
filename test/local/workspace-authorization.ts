@@ -209,7 +209,10 @@ export async function probeWorkspaceAuthorization(
     },
   });
   const origin = `http://127.0.0.1:${server.port}`;
+  let observed = now;
+  const nextObservation = () => (observed = Math.max(observed + 1, Date.now()));
   const access = createWorkspaceAccess({
+    now: nextObservation,
     store: db,
     publicUrl: origin,
     clientId: "client",
@@ -712,7 +715,6 @@ export async function probeWorkspaceAuthorization(
       invalidRole.status === 400 && invalidRoleBody.error === "Choose a workspace member and role.",
       { status: invalidRole.status, error: invalidRoleBody.error },
     );
-    await Bun.sleep(2);
     const restoredOverride = await fetch(`${origin}/api/workspaces/members`, {
       method: "PUT",
       headers: headers(owner),
@@ -746,7 +748,7 @@ export async function probeWorkspaceAuthorization(
       role: "member",
       active: false,
       teamIds: [],
-      now: Date.now(),
+      now: nextObservation(),
     });
     releaseMembership.resolve();
     const stalePromotion = await delayedPromotion;
@@ -761,7 +763,6 @@ export async function probeWorkspaceAuthorization(
     memberReadBarrier = { entered: ownerReadStarted.resolve, wait: ownerReadRelease.promise };
     guest = false;
     const beforeDemotion = (await workspaceMember(db, workspace.id, memberId))!;
-    await Bun.sleep(2);
     const demotedWrite = fetch(`${origin}/api/workspaces/members`, {
       method: "PUT",
       headers: headers(owner),
@@ -790,7 +791,7 @@ export async function probeWorkspaceAuthorization(
       active: true,
       role: "member",
       teamIds: ["team-a"],
-      now: Date.now() + 2,
+      now: nextObservation(),
     });
     await updateMember(ownerId, { role: "admin" });
     await changeLinearTeamAccess(db, {
