@@ -10,6 +10,7 @@ import {
 } from "../db";
 import { itemIssueVmStatusSteps, type IssueVmPhase } from "../issue-vm";
 import { canReportProgressSteps } from "./activity-policy";
+import { questionSession } from "./item-reads";
 
 function thought({ phase, provider, detail }: IssueVmPhase): string | null {
   switch (phase) {
@@ -50,7 +51,7 @@ export function* reportIssueVmPhaseSteps(
   const body = phase && thought(phase);
   if (!phase || !body) return;
   const item = yield* getWorkItemSteps(q, itemId);
-  const sessionId = item?.sessionKey;
+  const sessionId = item && questionSession(item);
   if (
     !item ||
     !sessionId ||

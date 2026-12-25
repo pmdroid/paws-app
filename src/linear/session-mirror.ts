@@ -133,11 +133,15 @@ const observedKey = (sessionId: string) => `observed-delegate:${sessionId}`;
 const issueSessionKey = (issueId: string) => `issue-session:${issueId}`;
 const issueStartedKey = (issueId: string) => `issue-started:${issueId}`;
 const openQuestionKey = (linearSessionId: string) => `open-question:${linearSessionId}`;
+const acknowledgedKey = (linearSessionId: string) => `acknowledged:${linearSessionId}`;
 const answeredHereKey = (questionId: string) => `answered-in-linear:${questionId}`;
 
 const commentEventId = (commentId: string) => `comment:${commentId}`;
 const promptEventId = (activityEventId: string, sourceCommentId: string | null) =>
   sourceCommentId === null ? activityEventId : commentEventId(sourceCommentId);
+
+/* Why: These can come while the work still waits for its VM, before the session starts. */
+const BEFORE_START: readonly SessionMirrorEvent["kind"][] = ["thought", "plan", "summary"];
 
 /* Invariant: The note an answer given in Paws leaves on the Linear session, as before the plugin. */
 export const answeredInPawsNote = (name: string, answer: string): string =>
@@ -192,10 +196,12 @@ export function createLinearSessionMirror(
   async function linearSessionFor(event: SessionMirrorEvent): Promise<{
     id: string;
     createdAtMs: number | null;
+    early?: boolean;
   } | null> {
     const bound = await state.externalId(SESSION_KIND, event.sessionId);
     if (bound !== null) return { id: bound, createdAtMs: null };
-    if (event.kind !== "session_started") return null;
+    const early = event.kind !== "session_started";
+    if (early && !BEFORE_START.includes(event.kind)) return null;
     const pending = await state.get(delegatedKey(event.issue.externalId));
     if (typeof pending !== "object" || pending === null || Array.isArray(pending)) return null;
     const record = pending as Readonly<Record<string, JsonValue>>;
@@ -204,6 +210,7 @@ export function createLinearSessionMirror(
     const taken = await state.localId(SESSION_KIND, linearSessionId);
     if (taken !== null && taken !== event.sessionId) return null;
     const createdAtMs = typeof record["createdAtMs"] === "number" ? record["createdAtMs"] : null;
+    if (early && (createdAtMs === null || event.occurredAtMs < createdAtMs)) return null;
     await bind(
       event.sessionId,
       linearSessionId,
@@ -211,7 +218,7 @@ export function createLinearSessionMirror(
       createdAtMs ?? event.occurredAtMs,
     );
     // Why: Keep the session ID to distinguish observed delegation from a mention or dashboard start.
-    return { id: linearSessionId, createdAtMs };
+    return { id: linearSessionId, createdAtMs, early };
   }
 
   async function acknowledge(
@@ -220,12 +227,17 @@ export function createLinearSessionMirror(
     signal: IssueRequestOptions | undefined,
     link: SessionUrl | null,
   ) {
+    // Invariant: Linear refuses a second activity under one id with another text, and the late text depends on the time, so the first text is kept for every repeat.
+    const key = acknowledgedKey(linearSessionId);
+    const kept = await state.get(key);
+    const body = typeof kept === "string" ? kept : acknowledgementBody(createdAtMs, now());
+    if (kept !== body) await state.set(key, body);
     await sessions.createActivity(
       {
         id: acknowledgementId(linearSessionId),
         sessionId: linearSessionId,
         kind: "thought",
-        body: acknowledgementBody(createdAtMs, now()),
+        body,
       },
       request(signal),
       link ? { sessionId: linearSessionId, addedExternalUrls: [link] } : undefined,
@@ -262,6 +274,13 @@ export function createLinearSessionMirror(
       issueExternalId: event.issue.externalId,
     });
     const id = activityId(linear.id, event.eventId);
+    if (linear.early)
+      await acknowledge(
+        linear.id,
+        linear.createdAtMs,
+        signal,
+        sessionLink(event.sessionId, event.itemId),
+      );
     if (!settings.mirror) {
       if (event.kind === "session_started")
         await acknowledge(

@@ -59,15 +59,17 @@ const ISSUE = { externalId: "issue-1", key: "PAS-1" };
 
 function reconcilingTracker() {
   const tracker = createFakeTracker();
-  const posted = new Set<string>();
+  const posted = new Map<string, string>();
   const sessions: LinearSessionMirrorOptions["sessions"] = {
     async createActivity(update, options, session) {
       if (options?.reconcile && update.id !== undefined && posted.has(update.id)) {
+        if (posted.get(update.id) !== update.body)
+          throw new Error("The existing Linear activity does not match this delivery");
         if (session) await tracker.updateSession(session, options);
         return { id: update.id };
       }
       const receipt = await tracker.createActivity(update, options);
-      if (update.id !== undefined) posted.add(update.id);
+      if (update.id !== undefined) posted.set(update.id, update.body);
       if (session) await tracker.updateSession(session, options);
       return receipt;
     },
@@ -75,7 +77,7 @@ function reconcilingTracker() {
       if (options?.reconcile && question.id !== undefined && posted.has(question.id))
         return { id: question.id };
       const receipt = await tracker.createElicitation(question, options);
-      if (question.id !== undefined) posted.add(question.id);
+      if (question.id !== undefined) posted.set(question.id, question.body);
       return receipt;
     },
     updateSession: (update, options) => tracker.updateSession(update, options),
@@ -353,6 +355,43 @@ describe("the Linear session mirror", () => {
     await mirror.deliver(event({ kind: "thought", body: "Reading the issue." }, 2));
     await mirror.deliver(event({ kind: "response", body: "The change is ready." }, 4));
     expect(bodies(tracker.progress)).toHaveLength(3);
+  });
+
+  test("a session that starts long after its delegation still shows its updates", async () => {
+    let now = NOW;
+    const { tracker, mirror } = mirrorFixture({ now: () => now });
+    await mirror.delegated({
+      linearSessionId: "linear-session-1",
+      issueId: ISSUE.externalId,
+      createdAtMs: NOW,
+    });
+    now = NOW + 5 * 60_000;
+    await mirror.deliver(event({ kind: "session_started" }, 1));
+    await mirror.deliver(event({ kind: "thought", body: "Reading the issue." }, 2));
+    expect(bodies(tracker.progress)).toEqual(["Picked up this issue.", "Reading the issue."]);
+    expect(tracker.sessionUpdates).toHaveLength(1);
+  });
+
+  test("updates from before the start show, but not those from before the delegation", async () => {
+    const { tracker, mirror } = mirrorFixture();
+    await mirror.delegated({
+      linearSessionId: "linear-session-1",
+      issueId: ISSUE.externalId,
+      createdAtMs: NOW,
+    });
+    await mirror.deliver(event({ kind: "thought", body: "Old work." }, -1, "paws-session-0"));
+    await mirror.deliver(event({ kind: "session_ended", outcome: "failed" }, 1, "paws-session-0"));
+    await mirror.deliver(event({ kind: "thought", body: "Requested an issue VM on boat." }, 1));
+    await mirror.deliver(event({ kind: "session_started" }, 2));
+    await mirror.deliver(event({ kind: "thought", body: "Reading the issue." }, 3));
+    expect(bodies(tracker.progress)).toEqual([
+      "Picked up this issue.",
+      "Requested an issue VM on boat.",
+      "Reading the issue.",
+    ]);
+    expect(tracker.sessionUpdates[0]).toMatchObject({
+      addedExternalUrls: [{ url: "https://paws.example/sessions/paws-session-1" }],
+    });
   });
 
   test("a Paws session with no delegation shows nowhere", async () => {
