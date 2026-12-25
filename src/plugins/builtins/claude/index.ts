@@ -61,6 +61,7 @@ export function createClaudeProvider(
             ],
           };
         },
+        runnerFiles: ({ files }) => files,
       },
       defineApiKeySignIn(
         "Anthropic",

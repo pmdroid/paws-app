@@ -752,7 +752,8 @@ export function createRunnerWork(options: {
         const { version, blob } = stored;
         const view = yield* providerCredentialSteps(q, pilot, command, { version, blob }, now());
         if (view.renew) return { state: "renew" as const, version };
-        if (view.wait || afterVersion === version) return { state: "wait" as const };
+        if (view.wait || (afterVersion === version && !view.reissue))
+          return { state: "wait" as const };
         const data = Buffer.from(JSON.stringify(view.access)).toString("base64");
         const sealed = sealForRunner(
           pem,

@@ -79,6 +79,8 @@ export interface AgentTokenSignIn {
   billing: "subscription";
   help: string;
   check(token: string): Promise<AgentCredential | null>;
+  /* Invariant: The access a runner gets. Core sets a short `expiresAt` and asks again while work runs. */
+  runnerFiles(credential: AgentCredential): readonly AgentCredentialFile[];
 }
 
 export interface AgentApiKeySignIn {
