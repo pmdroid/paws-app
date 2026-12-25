@@ -9,7 +9,8 @@ import {
   insertQueuedItem,
   listOutbox,
 } from "../src/db";
-import { createFakeTracker, type SessionUpdate } from "../src/linear";
+import { createFakeTracker } from "../src/linear";
+import type { SessionUpdate } from "../src/core";
 import { deliverLinearOutbox, Orchestrator } from "../src/loop";
 import type { ItemWait } from "../src/scheduler";
 import { seed } from "./pglite-fixtures";
