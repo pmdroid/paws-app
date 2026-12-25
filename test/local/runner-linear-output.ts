@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { openExecutionJournal, type WorkCommand } from "../../src/runner-journal";
 import { createAcpActivityReporter } from "../../src/loop";
-import { createLinearClient, createLinearTracker, type ProgressUpdate } from "../../src/linear";
+import { createLinearClient, createLinearTracker } from "../../src/linear";
+import type { ProgressUpdate } from "../../src/core";
 
 export async function probeRunnerLinearOutput(root: string) {
   mkdirSync(root, { recursive: true, mode: 0o700 });

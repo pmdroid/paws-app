@@ -10,12 +10,8 @@ import {
   stopOutboxSession,
   type Db,
 } from "../src/db";
-import {
-  createFakeTracker,
-  createLinearClient,
-  createLinearTracker,
-  type SessionUpdate,
-} from "../src/linear";
+import { createFakeTracker, createLinearClient, createLinearTracker } from "../src/linear";
+import type { SessionUpdate } from "../src/core";
 import {
   createAcpActivityReporter,
   createLinearSessionProgress,
