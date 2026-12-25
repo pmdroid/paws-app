@@ -289,6 +289,7 @@ export { hetznerCatalogue } from "./builtins/hetzner/catalogue";
 
 export {
   runVmProviderContract,
+  vmCapabilityProblem,
   type VmProviderContract,
   type VmProviderContractFixture,
 } from "./vm-provider-contract";

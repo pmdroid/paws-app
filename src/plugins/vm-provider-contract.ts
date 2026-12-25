@@ -18,6 +18,9 @@ export type VmProviderContract = (
 export function vmCapabilityProblem(plugin: VmContractPlugin): string | null {
   const { definition, capabilities, adapter, runnerBootstrap } = plugin;
   const required: (keyof typeof adapter)[] = [
+    "create",
+    "status",
+    "delete",
     ...(capabilities.sleep ? (["sleep", "wake"] as const) : []),
     ...(capabilities.exec || runnerBootstrap?.kind === "remote-exec" ? (["exec"] as const) : []),
     ...("closeInbound" in capabilities && capabilities.closeInbound
