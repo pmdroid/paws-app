@@ -220,7 +220,7 @@ export async function probeRunnerOrchestration(
       reclaimedJobId = owned.id;
       await waitFor(() => signal.aborted, {
         timeoutMs: 10_000,
-        what: "lease loss to abort selected transport",
+        what: "lease loss",
       });
       leaseAborted = signal.aborted;
       assert(leaseAborted);
@@ -1028,16 +1028,17 @@ export async function probeRunnerOrchestration(
             0,
             "the merge job ran Closeout",
           );
-          for (let idle = 0, turns = 0; turns < 40 && idle < 400;) {
+          for (let turns = 0; turns < 40;) {
             const state = (await getWorkItem(db, item.id))?.state;
             if (state === "merged" || state === "awaiting_input" || state === "failed") break;
-            if (await tickWithRestartsPg(jobs, orchestrator, db)) {
-              turns++;
-              idle = 0;
-            } else {
-              idle++;
-              await Bun.sleep(25);
-            }
+            const progress = await waitFor(
+              async () => {
+                if (await tickWithRestartsPg(jobs, orchestrator, db)) return "job";
+                return (await getWorkItem(db, item.id))?.state !== state;
+              },
+              { timeoutMs: 10_000, what: "rebase progress" },
+            );
+            if (progress === "job") turns++;
           }
         }
         const verified = (await getWorkItem(db, item.id))!;
