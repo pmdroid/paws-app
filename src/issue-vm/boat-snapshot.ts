@@ -77,7 +77,9 @@ export function createBoatSnapshots(options: BoatSnapshotOptions) {
       queue: createStartQueue({ startsPerMinute: 2, clock }),
       readToken: options.readToken,
       rememberedId: async (vm) => ids.get(vm) ?? null,
-      remember: (vm, id) => void ids.set(vm, id),
+      remember: (vm, id) => {
+        ids.set(vm, id);
+      },
       clock,
     });
   };
