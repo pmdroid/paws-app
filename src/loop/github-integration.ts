@@ -31,6 +31,7 @@ import {
   getQuestionSteps,
   type StoredQuestion,
 } from "../questions";
+import { questionSession } from "./item-reads";
 
 export const TASK_ACCESS_TTL_MS = 5 * 60_000;
 
@@ -233,8 +234,8 @@ export class GitHubInstallationCheck {
     notifications: { ready: boolean },
   ): Steps<void> {
     let latest = yield* this.unchangedSteps(q, itemId, held);
-    if (!latest?.sessionKey) return;
-    const sessionId = latest.sessionKey;
+    const sessionId = latest && questionSession(latest);
+    if (!latest || !sessionId) return;
     const latestPermission = yield* this.permissionSteps(q, latest);
     if (latestPermission !== true) {
       yield* this.denySteps(q, latest.id, latestPermission.reason, notifications);
@@ -267,7 +268,7 @@ export class GitHubInstallationCheck {
       op: "activity",
       orderingKey: sessionId,
       idempotencyKey: `github-integration:waiting:${question.id}`,
-      payload: { sessionId, kind: "thought", body },
+      payload: { sessionId, itemId: latest.id, kind: "thought", body },
       now: this.now(),
     });
     if (result === "installation")
@@ -314,7 +315,7 @@ export class GitHubInstallationCheck {
       op: "activity",
       orderingKey: question.sessionId,
       idempotencyKey: `github-integration:waiting:${question.id}:${result}`,
-      payload: { sessionId: question.sessionId, kind: "thought", body },
+      payload: { sessionId: question.sessionId, itemId: hold.item_id, kind: "thought", body },
       now: this.now(),
     });
   }
@@ -396,9 +397,9 @@ export class GitHubInstallationCheck {
           "retrying quietly until GitHub answers",
         );
       }
-      if (!outage.posted && item.sessionKey && this.now() - outage.since > UNREACHABLE_STATUS_MS) {
+      const sessionId = questionSession(item);
+      if (!outage.posted && sessionId && this.now() - outage.since > UNREACHABLE_STATUS_MS) {
         outage.posted = true;
-        const sessionId = item.sessionKey;
         await this.store.transaction((q) =>
           enqueueOutboxOnceSteps(q, {
             target: "linear",
@@ -407,6 +408,7 @@ export class GitHubInstallationCheck {
             idempotencyKey: `github-integration:unreachable:${item.id}:${outage.since}`,
             payload: {
               sessionId,
+              itemId: item.id,
               kind: "thought",
               body: `Can't reach GitHub: ${result.unreachable}. Paws keeps retrying before continuing.`,
             },
