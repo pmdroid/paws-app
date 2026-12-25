@@ -133,7 +133,11 @@ test("serves members, teams, Hoot and finding issues on the stored token", async
   });
   if (connection === null) throw new Error("Expected a connection");
   const signal = new AbortController().signal;
-  expect(await connection.memberships.installation(signal)).toEqual({ id: "org-1", name: "Acme" });
+  expect(await connection.memberships.installation(signal)).toEqual({
+    id: "org-1",
+    name: "Acme",
+    appUserId: "app-1",
+  });
   expect(await connection.memberships.member("org-1", "user-1", signal)).toMatchObject({
     admin: true,
     teamIds: ["team-1"],

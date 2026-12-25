@@ -7,6 +7,8 @@ import {
   linearWatchSummarySteps,
   recordLinearWatchSteps,
   setLinearPluginPathSteps,
+  setSyncCursor,
+  syncCursor,
 } from "../src/db";
 import {
   type AcceptedLinearEvent,
@@ -62,8 +64,16 @@ function routerFor(
         }),
       claim: (input) => db.transaction((q) => claimLinearDeliverySteps(q, input)),
       record: (input) => db.run((q) => recordLinearWatchSteps(q, input)),
+      setCursor: (name, cursorMs) => setSyncCursor(db, name, cursorMs),
     },
   });
+}
+
+async function cursors(db: Db) {
+  return {
+    webhook: await syncCursor(db, "linear:webhook"),
+    session: await syncCursor(db, "linear:webhook-session"),
+  };
 }
 
 function delivery(payload: Record<string, unknown>, deliveryId: string, secret = SECRET) {
@@ -220,6 +230,72 @@ test("a member change is reported once for a verified delivery the plugin takes"
   await router.route(change("d-2"), recorder("old", seen));
   await router.route(change("d-3", "wrong-secret"), recorder("old", seen));
   expect(seen).toEqual(["old:d-1", "member:linear-user-1", "plugin:d-2", "old:d-3"]);
+});
+
+test("a verified session delivery taken by the plugin path records both webhook cursors", async () => {
+  const db = await store();
+  await setMode(db, "plugin");
+  const seen: string[] = [];
+  const response = await routerFor(db, recorder("plugin", seen)).route(
+    delivery(sessionEvent("created"), "d-1"),
+    recorder("old", seen),
+  );
+  expect(response.status).toBe(200);
+  expect(seen).toEqual(["plugin:d-1"]);
+  expect(await cursors(db)).toEqual({ webhook: NOW, session: NOW });
+});
+
+test("a verified delivery with no session action taken by the plugin path records only the webhook cursor", async () => {
+  const db = await store();
+  await setMode(db, "plugin");
+  const seen: string[] = [];
+  await routerFor(db, recorder("plugin", seen)).route(
+    delivery(
+      {
+        type: "Issue",
+        action: "update",
+        organizationId: "org-1",
+        createdAt: at(-1_000),
+        data: { id: "issue-1", identifier: "PAS-1" },
+      },
+      "d-1",
+    ),
+    recorder("old", seen),
+  );
+  expect(seen).toEqual(["plugin:d-1"]);
+  expect(await cursors(db)).toEqual({ webhook: NOW, session: null });
+});
+
+test("a delivery with a bad signature records no webhook cursor", async () => {
+  const db = await store();
+  await setMode(db, "plugin");
+  await routerFor(db, recorder("plugin", [])).route(
+    delivery(sessionEvent("created"), "d-1", "wrong-secret"),
+    async () => Response.json({ ok: false }, { status: 401 }),
+  );
+  expect(await cursors(db)).toEqual({ webhook: null, session: null });
+});
+
+test("a plugin-only router that refuses a delivery records no webhook cursor", async () => {
+  const db = await store();
+  const router = createLinearPathRouter({
+    pluginOnly: true,
+    webhookSecret: async () => SECRET,
+    now: () => NOW,
+    plugin: recorder("plugin", []),
+    store: {
+      modeFor: async () => ({ workspaceId: "ws-1", mode: "builtin" }),
+      claim: async (input) => input.path,
+      record: async () => {},
+      setCursor: (name, cursorMs) => setSyncCursor(db, name, cursorMs),
+    },
+  });
+  const response = await router.route(
+    delivery(sessionEvent("created"), "d-1"),
+    recorder("old", []),
+  );
+  expect(response.status).toBe(503);
+  expect(await cursors(db)).toEqual({ webhook: null, session: null });
 });
 
 test("the old handler reads the same body the router verified", async () => {

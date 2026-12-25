@@ -12,7 +12,9 @@ export type LinearMemberIdentity = {
 };
 
 export interface LinearMembershipReads {
-  installation(signal?: AbortSignal): Promise<{ id: string; name: string }>;
+  installation(
+    signal?: AbortSignal,
+  ): Promise<{ id: string; name: string; appUserId?: string | null }>;
   member(
     organizationId: string,
     userId: string,
@@ -101,7 +103,7 @@ export function createLinearMembershipReads(client: LinearClient): LinearMembers
   return {
     async installation(signal) {
       const data = await client.query(
-        "query PawsBrowserInstallation { viewer { app organization { id name } } }",
+        "query PawsBrowserInstallation { viewer { id app organization { id name } } }",
         undefined,
         { signal },
       );
@@ -115,7 +117,8 @@ export function createLinearMembershipReads(client: LinearClient): LinearMembers
         organization["name"].trim() === ""
       )
         throw new Error("A verified Linear app installation is required.");
-      return { id: organization["id"], name: organization["name"] };
+      const appUserId = typeof viewer["id"] === "string" && viewer["id"] ? viewer["id"] : null;
+      return { id: organization["id"], name: organization["name"], appUserId };
     },
     async member(organizationId, userId, signal) {
       const teamIds = new Set<string>();
