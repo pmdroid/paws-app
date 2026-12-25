@@ -2191,7 +2191,7 @@ export async function openRunnerRuntime(options: {
             entry.execution.id,
             "phase.txt",
           ).toString("utf8");
-          if (/^(checkout|mise|agent|verify|push)$/.test(value)) savedPhase = value;
+          if (/^(checkout|mise|agent|verify|closeout|push)$/.test(value)) savedPhase = value;
         } catch (phaseError) {
           if ((phaseError as NodeJS.ErrnoException).code !== "ENOENT") throw phaseError;
           journalCaught(
@@ -2204,7 +2204,7 @@ export async function openRunnerRuntime(options: {
         const phase =
           savedPhase ??
           [
-            ...log.matchAll(/"event":"worker_phase","phase":"(checkout|mise|agent|verify|push)"/g),
+            ...log.matchAll(/"event":"worker_phase","phase":"(checkout|mise|agent|verify|closeout|push)"/g),
           ].at(-1)?.[1];
         if ((await broker.unitResult?.(entry.execution.id)) === "oom-kill")
           throw new WorkerOutOfMemory(
