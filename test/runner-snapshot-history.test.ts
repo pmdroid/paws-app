@@ -1,3 +1,4 @@
+import { waitFor } from "./wait-for";
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { randomBytes } from "node:crypto";
 import {
@@ -247,7 +248,7 @@ test.skipIf(!linux)(
         async checkpoint(sequence, signal) {
           if (sequence > 1)
             await new Promise((_, reject) => signal.addEventListener("abort", reject));
-          while (!existsSync(written)) await Bun.sleep(10);
+          await waitFor(() => existsSync(written));
         },
       },
     );

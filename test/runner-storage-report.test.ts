@@ -1,3 +1,4 @@
+import { waitFor } from "./wait-for";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { lstatSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -181,7 +182,7 @@ describePglite((connect) => {
     });
     cleanup.push(() => service.stop());
     await service.refresh();
-    while (sent.length === 0) await Bun.sleep(5);
+    await waitFor(() => sent.length > 0);
     expect(sent.map((command) => [command.type, command.runnerId])).toEqual([
       ["storage.report", current],
     ]);

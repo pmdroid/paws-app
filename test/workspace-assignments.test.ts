@@ -1,3 +1,4 @@
+import { waitFor } from "./wait-for";
 import { currentRunnerHost } from "./pglite-fixtures";
 import { writeFixturePolicy } from "./helpers";
 import { expect, test } from "bun:test";
@@ -958,11 +959,16 @@ test("concurrent delegations from the same member are all accepted", async () =>
     let reads = 0;
     f.onMemberRead(() => (++reads === 1 ? held : Promise.resolve()));
     const first = f.assignments.authorize(f.event);
-    await Bun.sleep(0);
-    f.clock.advance(1_000);
-    const second = await f.assignments.authorize({ ...f.event, dedupeKey: "second" });
-    release();
-    expect([await first, second]).toEqual([{ outcome: "accepted" }, { outcome: "accepted" }]);
+    try {
+      await waitFor(() => reads === 1);
+      f.clock.advance(1_000);
+      const second = await f.assignments.authorize({ ...f.event, dedupeKey: "second" });
+      release();
+      expect([await first, second]).toEqual([{ outcome: "accepted" }, { outcome: "accepted" }]);
+    } finally {
+      release();
+      await first;
+    }
     expect(await listOutbox(f.db)).toHaveLength(0);
   } finally {
     await f.close();
@@ -2082,18 +2088,20 @@ test("the creator's replies before sign-in reach the first agent prompt in order
     expect(await listWorkItems(f.db)).toHaveLength(1);
 
     const running = f.orchestratorJobs.tick();
-    const deadline = Date.now() + 15_000;
-    while (recorder.prompts().length === 0 && Date.now() < deadline) await Bun.sleep(50);
-    const [first] = recorder.prompts();
-    expect(first?.prompt).toContain("HELD_REPLY_ONE use the blue button");
-    expect(first?.prompt).toContain("HELD_REPLY_TWO and keep the footer");
-    expect(first!.prompt.indexOf("HELD_REPLY_ONE")).toBeLessThan(
-      first!.prompt.indexOf("HELD_REPLY_TWO"),
-    );
-    expect(first?.prompt).not.toContain("HELD_REPLY_INTRUDER");
-    expect(await listPendingLinearTurns(f.db, "session")).toEqual([]);
-    await f.orchestrator.shutdown();
-    await running.catch(() => undefined);
+    try {
+      await waitFor(() => recorder.prompts().length, { timeoutMs: 15000 });
+      const [first] = recorder.prompts();
+      expect(first?.prompt).toContain("HELD_REPLY_ONE use the blue button");
+      expect(first?.prompt).toContain("HELD_REPLY_TWO and keep the footer");
+      expect(first!.prompt.indexOf("HELD_REPLY_ONE")).toBeLessThan(
+        first!.prompt.indexOf("HELD_REPLY_TWO"),
+      );
+      expect(first?.prompt).not.toContain("HELD_REPLY_INTRUDER");
+      expect(await listPendingLinearTurns(f.db, "session")).toEqual([]);
+    } finally {
+      await f.orchestrator.shutdown();
+      await Promise.allSettled([running]);
+    }
   } finally {
     await f.close();
     recorder.close();

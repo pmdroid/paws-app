@@ -1,3 +1,4 @@
+import { waitFor } from "./wait-for";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import {
   linkSync,
@@ -148,7 +149,7 @@ describePglite((connect) => {
     expect(first?.status).toBe(202);
     const second = await request(service, "POST", "/api/settings/storage-usage/refresh");
     expect(second?.status).toBe(409);
-    while ((await service.read()).scanning) await Bun.sleep(10);
+    await waitFor(async () => !(await service.read()).scanning);
     const read = await request(service, "GET", "/api/settings/storage-usage");
     expect(read?.status).toBe(200);
     const body = (await read!.json()) as Awaited<ReturnType<StorageUsage["read"]>>;

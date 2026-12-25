@@ -1,3 +1,4 @@
+import { waitFor } from "./wait-for";
 import { workspaceDispatchPg } from "./fake-workspace";
 import { expect, test } from "bun:test";
 import { bindWorkItemRepository, insertQueuedItem, listJobs, startLoops } from "../src/db";
@@ -33,13 +34,18 @@ test("Paws runs more task starts at once than the four workers it used to have",
       });
     },
   });
-  for (let attempt = 0; attempt < 400 && held.length < ids.length; attempt++) await Bun.sleep(5);
-  expect(held.sort()).toEqual([...ids].sort());
-  expect(
-    (await listJobs(db)).filter((job) => job.queue === JOB_KIND.start && job.status === "running"),
-  ).toHaveLength(ids.length);
-  release();
-  controller.abort();
-  await loops.stop();
-  await close();
+  try {
+    await waitFor(() => held.length >= ids.length);
+    expect(held.sort()).toEqual([...ids].sort());
+    expect(
+      (await listJobs(db)).filter(
+        (job) => job.queue === JOB_KIND.start && job.status === "running",
+      ),
+    ).toHaveLength(ids.length);
+  } finally {
+    release();
+    controller.abort();
+    await loops.stop();
+    await close();
+  }
 });

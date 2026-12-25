@@ -1,3 +1,4 @@
+import { waitFor } from "./wait-for";
 import { migratedHome } from "./helpers";
 import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -102,7 +103,7 @@ for (const state of [
       const outbox = (await listOutbox(paws.store)).length;
       clock.sleep(2 * 60 * 60_000 + 1);
       const wakes = () => paws.store.run((q) => q.all(q.orm.select().from(q.t.wake)));
-      for (let i = 0; i < 100 && (await wakes()).length === 0; i++) await Bun.sleep(10);
+      await waitFor(async () => (await wakes()).length > 0);
       expect(await wakes()).not.toEqual([]);
       expect(
         (await listJobs(paws.store)).some(

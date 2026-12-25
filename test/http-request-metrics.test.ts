@@ -27,7 +27,7 @@ function serve(respond: (path: string) => Response | Promise<Response>) {
 }
 
 async function settled(recorded: Recorded[], count: number) {
-  for (let tries = 0; recorded.length < count && tries < 100; tries++) await Bun.sleep(5);
+  await waitFor(() => recorded.length >= count);
 }
 
 test("an issue request records the route pattern, never the id", async () => {

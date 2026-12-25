@@ -1,3 +1,4 @@
+import { waitFor } from "./wait-for";
 import { expect, test } from "bun:test";
 import { constants, createHash, generateKeyPairSync, privateDecrypt } from "node:crypto";
 import {
@@ -1137,7 +1138,7 @@ function detachedVm(shell: string) {
 }
 
 async function until(check: () => boolean, attempts = 100): Promise<void> {
-  for (let i = 0; i < attempts && !check(); i++) await Bun.sleep(50);
+  await waitFor(check, { timeoutMs: attempts * 50 });
 }
 
 test("a detached step runs in the background on a real shell and its poll reads the status", async () => {

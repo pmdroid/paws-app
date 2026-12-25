@@ -1,3 +1,4 @@
+import { waitFor as waitForState } from "./wait-for";
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { writeFileSync, rmSync } from "node:fs";
 import * as fs from "node:fs";
@@ -445,8 +446,7 @@ test("filesystem events invalidate policy evidence while stat polling is delayed
 });
 
 async function waitFor(predicate: () => boolean | Promise<boolean>): Promise<void> {
-  const deadline = Date.now() + 2000;
-  while (!(await predicate()) && Date.now() < deadline) await Bun.sleep(25);
+  await waitForState(predicate);
   expect(await predicate()).toBe(true);
 }
 

@@ -1,3 +1,4 @@
+import { waitFor } from "./wait-for";
 import { sessionFor, type AgentSessionSupport } from "../src/plugins";
 import { afterEach, expect, test } from "bun:test";
 import {
@@ -252,14 +253,14 @@ test.skipIf(!linux)("a bundle over the size cap is skipped with a notice", async
 test.skipIf(!linux)("a cancelled turn doesn't snapshot", async () => {
   const { output, project, execute, writeSession } = await fixture();
   const controller = new AbortController();
-  const waiting = (async () => {
-    while (!existsSync(join(project, SESSION, "subagents", "agent-1.jsonl"))) await Bun.sleep(10);
+  const running = execute([...writeSession(), { type: "hang" }], { signal: controller.signal });
+  try {
+    await waitFor(() => existsSync(join(project, SESSION, "subagents", "agent-1.jsonl")));
+  } finally {
     controller.abort();
-  })();
-  const result = await execute([...writeSession(), { type: "hang" }], {
-    signal: controller.signal,
-  });
-  await waiting;
+    await running;
+  }
+  const result = await running;
   expect(result.run.cancelled).toBe(true);
   expect(existsSync(join(output, "session.ndjson.gz"))).toBe(false);
   expect(existsSync(join(output, "session.json"))).toBe(false);
