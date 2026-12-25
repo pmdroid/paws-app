@@ -63,8 +63,10 @@ export default [
         },
       },
     },
-    ready: ".issue-browser .il-row",
+    ready: ".issue-browser .il-row, .issue-list .issue-row",
     async act(page) {
+      // Why: The base build has a table without an issue preview.
+      if (await page.locator(".issue-list .issue-row").first().isVisible()) return;
       if ((page.viewportSize()?.width ?? 0) > 980)
         await page.locator(".issue-browser .issue-ask").waitFor();
     },

@@ -320,7 +320,8 @@ export default [
         ],
       },
     },
-    ready: ".overview-proposal",
+    // Why: The base dashboard shows a tally in place of the saved work rail.
+    ready: ".overview-proposal, .overview-tally",
   },
   {
     name: "overview-quiet",

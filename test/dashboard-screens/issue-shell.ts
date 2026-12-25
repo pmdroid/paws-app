@@ -49,6 +49,8 @@ export default [
     ready: ".issue-layout .issue-title",
     act: async (page: Page) => {
       await detailed(page);
+      // Why: On the base dashboard the request is already expanded.
+      if (await page.locator("#issue-request [data-request-description]").isVisible()) return;
       await page.locator("#issue-request-toggle").click();
       await page.locator("#issue-description").waitFor();
       const toggle = page.locator("#issue-rail-toggle");
