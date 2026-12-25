@@ -18,6 +18,6 @@
     "forceConsistentCasingInFileNames": true,
     "isolatedModules": true
   },
-  "include": ["src", "test", ".rulecheck/rules/**/*.rule.ts"],
+  "include": ["src", "test", "packages", ".rulecheck/rules/**/*.rule.ts"],
   "exclude": ["src/dashboard/src/client"]
 }

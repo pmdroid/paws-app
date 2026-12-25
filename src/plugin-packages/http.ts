@@ -39,7 +39,10 @@ export async function handlePluginPackages(
     const plugins = await packages.list();
     return json({
       canInstall: admin && (await packages.mayInstall(actor)),
-      bundled: BUNDLED_PLUGINS,
+      bundled: BUNDLED_PLUGINS.filter(
+        ({ kind, id }) =>
+          !plugins.some(({ manifest }) => manifest.kind === kind && manifest.id === id),
+      ),
       plugins: plugins.map(({ manifest, installedAt }) => ({
         package: manifest.package,
         version: manifest.version,

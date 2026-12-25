@@ -319,3 +319,29 @@ test("the API is for admins, and with two workspaces for nobody", async () => {
 test("every plugin listed as included is one that no package can replace", () => {
   for (const { kind, id } of BUNDLED_PLUGINS) expect(SHIPPED_PLUGIN_IDS[kind]).toContain(id);
 });
+
+test("only Jira's own package replaces the bundled copy, and it can be removed while connected", async () => {
+  const { db, actor, packages, publish } = await fixture();
+  const jira = "@pmdroid/paws-plugin-jira";
+  publish(packageFiles({ manifest: { id: "jira" } }));
+  await expect(packages.install(actor, wanted)).rejects.toThrow("ships with Paws");
+  publish(packageFiles({ manifest: { id: "linear", package: jira } }), jira);
+  await expect(packages.install(actor, { package: jira, version: "1.0.0" })).rejects.toThrow(
+    "ships with Paws",
+  );
+  publish(packageFiles({ manifest: { id: "jira", package: jira } }), jira);
+  await packages.install(actor, { package: jira, version: "1.0.0" });
+  await seed(db, (q) =>
+    q.orm.insert(q.t.issueSourceInstall).values({
+      id: "install",
+      workspaceId: actor.workspaceId,
+      source: "jira",
+      instance: "jira",
+      state: "connected",
+      accountId: "acme",
+      createdAt: NOW,
+      updatedAt: NOW,
+    }),
+  );
+  expect(await packages.remove(actor, jira)).toBe(true);
+});
