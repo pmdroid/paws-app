@@ -284,7 +284,16 @@ async function fixture(input: {
     },
   });
   const tick = () => runtime.tick().catch(() => {});
-  await settleUntil(tick, "the execution starts", () => execution !== "");
+  const cleanup = async () => {
+    await runtime.stop();
+    rmSync(root, { recursive: true, force: true });
+  };
+  try {
+    await settleUntil(tick, "the execution starts", () => execution !== "");
+  } catch (error) {
+    await cleanup();
+    throw error;
+  }
   const directory = join(results.root, execution);
   const event = (value: object) =>
     appendFileSync(join(directory, "events.jsonl"), `${JSON.stringify(value)}\n`);
@@ -372,10 +381,7 @@ async function fixture(input: {
     },
     settleUntil: (what: string, holds: () => boolean, options?: { timeoutMs?: number }) =>
       settleUntil(tick, what, holds, options),
-    async cleanup() {
-      await runtime.stop();
-      rmSync(root, { recursive: true, force: true });
-    },
+    cleanup,
   };
 }
 
