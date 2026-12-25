@@ -820,14 +820,12 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     recordDuration("db.transaction", {}, ms);
     recordDbCall(ms, site);
   });
-  // Why: The Linear plugin finds work by its install, so work the removed old Linear path started would never hear from Linear again.
+  // Why: The Linear plugin finds work by its install, so work the removed old Linear path started hears nothing more from Linear. Startup names it and goes on, so nobody is locked out.
   const oldPathWork = await store.run((q) => openOldPathLinearItemsSteps(q, 10));
-  if (oldPathWork.length > 0) {
-    await database.close().catch(() => undefined);
-    throw new Error(
-      `Paws can't start: the old Linear path started this work, and this release no longer has it. Finish or stop it with the Paws release you ran before, then start this one: ${oldPathWork.join(", ")}.`,
+  if (oldPathWork.length > 0)
+    console.warn(
+      `The old Linear path started this open work, and this release no longer has it, so Linear updates no longer reach it. Finish or stop it in Paws: ${oldPathWork.join(", ")}.`,
     );
-  }
   const s3 = await Promise.try(() =>
     options?.runnerTranscriptObjects ? null : loadRunnerTranscriptS3(paths.home),
   ).catch(async (error: unknown) => {

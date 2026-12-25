@@ -72,15 +72,17 @@ test("a startLoops failure stops the server and closes the database before rejec
   await expect(fetch(new URL("/healthz", started[0]!.url))).rejects.toThrow();
 });
 
-test("open work from the old Linear path stops startup before the server starts", async () => {
-  const started = observeServer();
+test("open work from the old Linear path is named at startup, and Paws still starts", async () => {
+  const warn = spyOn(console, "warn").mockImplementation(() => undefined);
+  cleanup.push(() => warn.mockRestore());
   const home = await migratedHome();
   await withHomeStore(home, (store) => insertWorkItem(store, "PAS-7"));
-  await expect(startPaws({ PAWS_HOME: home, PAWS_PORT: "0" })).rejects.toThrow(
-    "the old Linear path started this work",
-  );
-  expect(started).toHaveLength(0);
-  await withHomeStore(home, (store) => store.run(databaseProbeSteps));
+  const paws = await startPaws({ PAWS_HOME: home, PAWS_PORT: "0" });
+  cleanup.push(() => paws.stop());
+  const named = warn.mock.calls.map((call) => String(call[0]));
+  expect(named.filter((line) => line.includes("old Linear path started"))).toEqual([
+    expect.stringContaining("PAS-7"),
+  ]);
 });
 
 test("a server start failure closes the database before rejecting", async () => {
