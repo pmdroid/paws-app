@@ -183,3 +183,33 @@ test("a sign-in from Linear environment tokens moves the same way", async () => 
   });
   expect(env.installToken()).toMatchObject({ accessToken: "env-access", refreshToken: null });
 });
+
+test("after the move, a revoked Linear app stops every old reader", async () => {
+  const env = await setup();
+  await adoptLinearCredential({ ...env.input, old: env.old });
+  let allowed = true;
+  const isAuthorized = async () => allowed;
+  const shared = linearCredentialAuth({ ...env.input, isAuthorized }, env.old);
+  expect(await shared.ensureFresh()).toBe("old-access");
+
+  allowed = false;
+  await expect(shared.assertAuthorized!()).rejects.toThrow("Linear app access was revoked");
+  await expect(shared.ensureFresh()).rejects.toThrow("Linear app access was revoked");
+  await expect(shared.forceRefresh()).rejects.toThrow("Linear app access was revoked");
+  expect(env.linear.calls.refreshes).toEqual([]);
+});
+
+test("after the move, a refresh that Linear refuses asks for a reconnect", async () => {
+  const env = await setup();
+  await adoptLinearCredential({ ...env.input, old: env.old });
+  const errors: Error[] = [];
+  const fetch = async () => Response.json({ error: "invalid_grant" }, { status: 400 });
+  const shared = linearCredentialAuth(
+    { ...env.input, fetch, onReconnect: (error) => errors.push(error) },
+    env.old,
+  );
+
+  env.advance(2 * HOUR);
+  await expect(shared.ensureFresh()).rejects.toThrow("Linear refused the token refresh");
+  expect(errors).toHaveLength(1);
+});
