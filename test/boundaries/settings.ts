@@ -9,6 +9,7 @@ export default [
   "credentials",
   "core",
   "plugins",
+  "plugin-packages",
   "db",
   "skills",
   "workspace",

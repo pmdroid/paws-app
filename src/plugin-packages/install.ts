@@ -1,0 +1,219 @@
+import { createHash } from "node:crypto";
+import { NPM_REGISTRY_URL, type NpmRegistry, type RegistryFetch } from "../agent-catalog";
+import {
+  auditWorkspaceAccessSteps,
+  deletePluginPackageSteps,
+  insertPluginPackageSteps,
+  lockPluginPackagesSteps,
+  onlyWorkspaceSteps,
+  pluginInUseSteps,
+  pluginPackagesSteps,
+  pluginPackageSteps,
+  pluginProvidedByOtherSteps,
+  workspaceMemberSteps,
+  workspaceMemberUsable,
+  type Db,
+  type Q,
+} from "../db";
+import { unpackPluginArchive } from "./archive";
+import {
+  exactVersion,
+  MAX_PLUGIN_BYTES,
+  packageName,
+  parsePluginManifest,
+  PLUGIN_MANIFEST,
+  PluginPackageError,
+  verifyPluginPackage,
+  type PluginManifest,
+} from "./manifest";
+
+export class PluginInstallDenied extends PluginPackageError {
+  override name = "PluginInstallDenied";
+}
+
+export type PluginActor = Readonly<{ workspaceId: string; userId: string }>;
+export type InstalledPlugin = Readonly<{
+  manifest: PluginManifest;
+  integrity: string;
+  installedBy: string;
+  installedAt: number;
+}>;
+
+function* requireInstallerSteps(q: Q, { workspaceId, userId }: PluginActor) {
+  const member = yield* workspaceMemberSteps(q, workspaceId, userId);
+  if (!workspaceMemberUsable(member) || member.role !== "admin")
+    throw new PluginInstallDenied("Only an admin can install or remove plugins.");
+  if ((yield* onlyWorkspaceSteps(q)) !== workspaceId)
+    throw new PluginInstallDenied(
+      "This Paws has more than one workspace, so no single workspace can install or remove plugins.",
+    );
+}
+
+async function download(request: RegistryFetch, url: string, signal: AbortSignal) {
+  const response = await request(url, { redirect: "error", signal });
+  if (!response.ok || !response.body) {
+    await response.body?.cancel();
+    throw new PluginPackageError(`npm answered ${response.status} for the package.`);
+  }
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  // Security: Counts what arrives, because the length header can be wrong or missing.
+  for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
+    size += chunk.byteLength;
+    if (size > MAX_PLUGIN_BYTES) throw new PluginPackageError("The package is larger than 10 MB.");
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
+}
+
+function sha512Of(integrity: string | null): string {
+  const value = integrity?.split(/\s+/).find((entry) => /^sha512-[A-Za-z0-9+/]{86}==$/.test(entry));
+  if (!value) throw new PluginPackageError("npm lists no SHA-512 checksum for this version.");
+  return value;
+}
+
+export function createPluginPackages(options: {
+  store: Db;
+  registry: NpmRegistry;
+  fetch?: RegistryFetch;
+  baseUrl?: string;
+  timeoutMs?: number;
+  now?: () => number;
+}) {
+  const { store, registry, now = Date.now } = options;
+  const request = options.fetch ?? ((url, init) => fetch(url, init));
+  const base = (options.baseUrl ?? NPM_REGISTRY_URL).replace(/\/+$/, "");
+
+  async function fetchPackage(
+    name: string,
+    version: string,
+    integrity: string,
+    signal: AbortSignal,
+  ) {
+    // Security: The registry's own address for the file. An address from the metadata is never followed.
+    const file = `${name.slice(name.indexOf("/") + 1)}-${version}.tgz`;
+    const archive = await download(request, `${base}/${name}/-/${file}`, signal);
+    if (`sha512-${createHash("sha512").update(archive).digest("base64")}` !== integrity)
+      throw new PluginPackageError("The package doesn't match the checksum that npm lists.");
+    const files = unpackPluginArchive(archive);
+    const manifestBytes = files.get(PLUGIN_MANIFEST);
+    if (!manifestBytes) throw new PluginPackageError("This package isn't a Paws plugin.");
+    const { entry } = parsePluginManifest(manifestBytes);
+    const code = files.get(entry);
+    if (!code) throw new PluginPackageError(`The package has no ${entry}.`);
+    const plugin = verifyPluginPackage(manifestBytes, code);
+    if (plugin.manifest.package !== name || plugin.manifest.version !== version)
+      throw new PluginPackageError("The plugin's manifest names another package or version.");
+    if (plugin.manifest.kind === "stage")
+      throw new PluginPackageError("Paws can't install plugins of this kind yet.");
+    return plugin;
+  }
+
+  return {
+    async list(): Promise<InstalledPlugin[]> {
+      const rows = await store.run(pluginPackagesSteps);
+      return rows.map(({ manifest, integrity, installedBy, installedAt }) => ({
+        manifest: manifest as PluginManifest,
+        integrity,
+        installedBy,
+        installedAt,
+      }));
+    },
+
+    /* Invariant: Fetches, checks and stores one exact version. It never runs the plugin's code. */
+    async install(
+      actor: PluginActor,
+      input: { package: string; version: string },
+    ): Promise<PluginManifest> {
+      if (!packageName.safeParse(input.package).success)
+        throw new PluginPackageError("Enter an npm package name, such as @acme/paws-tracker.");
+      if (!exactVersion.safeParse(input.version).success)
+        throw new PluginPackageError("Enter an exact version, such as 1.2.0.");
+      const { package: name, version } = input;
+      await store.run((q) => requireInstallerSteps(q, actor));
+      const signal = AbortSignal.timeout(options.timeoutMs ?? 60_000);
+      const unreachable = (error: unknown): never => {
+        if (error instanceof PluginPackageError) throw error;
+        throw new PluginPackageError("Paws could not download the package from npm. Try again.", {
+          cause: error,
+        });
+      };
+      const found = await registry.fetchPackage(name, null, signal).catch(unreachable);
+      const listed = found.status === "ok" ? found.versions[version] : undefined;
+      if (!listed) throw new PluginPackageError(`npm has no version ${version} of ${name}.`);
+      const integrity = sha512Of(listed.integrity);
+      const same = (stored: { integrity: string; manifest: unknown }) => {
+        if (stored.integrity !== integrity)
+          throw new PluginPackageError(
+            "Integrity changed: npm now lists other content for a version that is already installed.",
+          );
+        return stored.manifest as PluginManifest;
+      };
+      const stored = await store.run((q) => pluginPackageSteps(q, name, version));
+      if (stored) return same(stored);
+      const { manifest, code } = await fetchPackage(name, version, integrity, signal).catch(
+        unreachable,
+      );
+      return store.transaction(function* (q) {
+        yield* lockPluginPackagesSteps(q);
+        yield* requireInstallerSteps(q, actor);
+        const winner = yield* pluginPackageSteps(q, name, version);
+        if (winner) return same(winner);
+        const other = yield* pluginProvidedByOtherSteps(q, {
+          package: name,
+          kind: manifest.kind,
+          pluginId: manifest.id,
+        });
+        if (other)
+          throw new PluginPackageError(`The package ${other} already provides "${manifest.id}".`);
+        yield* insertPluginPackageSteps(q, {
+          package: name,
+          version,
+          kind: manifest.kind,
+          pluginId: manifest.id,
+          manifest,
+          integrity,
+          sha256: manifest.sha256,
+          code,
+          installedBy: actor.userId,
+          installedAt: now(),
+        });
+        yield* auditWorkspaceAccessSteps(q, {
+          ...actor,
+          action: "plugin.installed",
+          subject: `${name}@${version}`,
+          now: now(),
+        });
+        return manifest;
+      });
+    },
+
+    async remove(actor: PluginActor, name: string): Promise<boolean> {
+      return store.transaction(function* (q) {
+        yield* lockPluginPackagesSteps(q);
+        yield* requireInstallerSteps(q, actor);
+        const rows = (yield* pluginPackagesSteps(q)).filter((row) => row.package === name);
+        if (!rows.length) return false;
+        for (const { kind, pluginId } of rows)
+          if (yield* pluginInUseSteps(q, kind, pluginId))
+            throw new PluginPackageError(
+              kind === "issue-provider"
+                ? "This plugin is still connected. Disconnect it first."
+                : kind === "vm-provider"
+                  ? "This plugin still has VMs. Wait until Paws has deleted them."
+                  : "This plugin still has accounts. Remove them first.",
+            );
+        yield* deletePluginPackageSteps(q, name);
+        yield* auditWorkspaceAccessSteps(q, {
+          ...actor,
+          action: "plugin.removed",
+          subject: name,
+          now: now(),
+        });
+        return true;
+      });
+    },
+  };
+}
+
+export type PluginPackages = ReturnType<typeof createPluginPackages>;

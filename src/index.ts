@@ -259,7 +259,7 @@ import {
 } from "./metrics";
 import { doctorChecks, realProbe } from "./doctor";
 import type { IssueProviderInstance, IssueSource, PluginInstallation } from "./plugins";
-import { runPluginCli } from "./plugin-packages";
+import { createPluginPackages, runPluginCli } from "./plugin-packages";
 import {
   createGitHubIssueRoutes,
   githubIssueCredentials,
@@ -2686,6 +2686,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         updates: skillUpdates,
       },
       agentSettings: {
+        pluginPackages: createPluginPackages({ store, registry: createNpmRegistry() }),
         plugins:
           vmPlugins.experimental || githubIssues
             ? {

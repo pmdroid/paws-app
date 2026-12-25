@@ -16,6 +16,7 @@ export default [
   "dashboard",
   "auth",
   "settings",
+  "plugin-packages",
   "skills",
   "db",
   "workspace",

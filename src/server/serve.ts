@@ -137,6 +137,8 @@ import {
   handleIssueVmSettingsRequest,
   ISSUE_VM_SETTINGS_PATH,
   handlePluginSettings,
+  handlePluginPackages,
+  PLUGIN_PACKAGES_PATH,
   PLUGINS_SETTINGS_PATH,
   type PluginAdministration,
   EXPERIMENTAL_SETTINGS_PATH,
@@ -178,6 +180,7 @@ import {
   type VmPluginCatalogue,
   type OverlapHoldView,
 } from "../settings";
+import type { PluginPackages } from "../plugin-packages";
 import type { SkillResolver, SkillUpdates } from "../skills";
 import {
   auditWorkspaceAccess,
@@ -372,6 +375,7 @@ export type ServerOptions = {
     upToDateRules?: (signal: AbortSignal) => Promise<string[]>;
     riskGate?: { on: boolean; reason?: string };
     plugins?: PluginAdministration;
+    pluginPackages?: PluginPackages;
     readRepositoryConfig?: MergeSettingsOptions["readRepositoryConfig"];
   };
   skillSettings?: {
@@ -1512,6 +1516,19 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       trustedOrigin: workspace?.origin,
     });
   }
+  if (
+    path === PLUGIN_PACKAGES_PATH &&
+    principal &&
+    secrets.agentSettings?.pluginPackages &&
+    secrets.store
+  )
+    return handlePluginPackages(request, {
+      store: secrets.store,
+      packages: secrets.agentSettings.pluginPackages,
+      principal,
+      csrfToken,
+      trustedOrigin: workspace?.origin,
+    });
   if (path === EXPERIMENTAL_SETTINGS_PATH && secrets.agentSettings && secrets.store) {
     const store = secrets.store;
     return (await handleExperimentalSettingsRequest(request, {
