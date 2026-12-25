@@ -35,6 +35,7 @@ const setupSchema = z.strictObject({
   runnerVersion: z.string().regex(/^[0-9]+\.[0-9]+\.[0-9]+$/),
   runnerSha256: digest,
   placement: z.boolean(),
+  tokenPending: z.literal(true).optional(),
 });
 
 export type HetznerUiSetup = z.infer<typeof setupSchema>;
@@ -122,7 +123,7 @@ function runtimeConfig(setup: HetznerUiSetup, endpoints: HetznerEndpoints | null
   const config = loadHetznerIssueVmConfig(
     {
       PAWS_HETZNER_ISSUE_VM: JSON.stringify({
-        placement: setup.placement && endpoints !== null,
+        placement: setup.placement && !setup.tokenPending && endpoints !== null,
         serverType: setup.serverType,
         image: IMAGE,
         location: setup.location,
@@ -283,10 +284,17 @@ export async function openHetznerUiSetup(
       const placement =
         typeof values.placement === "boolean" ? values.placement : (current?.placement ?? false);
       const newToken = text("apiToken");
+      if (current?.tokenPending && !newToken)
+        throw new HetznerSetupRefused(
+          "The token change was interrupted. Enter the Hetzner Cloud API token again.",
+        );
       const savedToken = deps.readToken();
       const token = newToken ?? savedToken;
       if (!token) throw new HetznerSetupRefused("Enter the Hetzner Cloud API token.");
-      const changedToken = newToken !== undefined && newToken !== savedToken ? newToken : null;
+      const changedToken =
+        newToken !== undefined && (newToken !== savedToken || current?.tokenPending)
+          ? newToken
+          : null;
       const moved =
         current === null ||
         changedToken !== null ||
@@ -352,7 +360,10 @@ export async function openHetznerUiSetup(
       } satisfies HetznerUiSetup);
       const value = JSON.stringify(next);
       /* Invariant: The settings change before the token does, with placement off, so an interrupted save never leaves a VM that the saved token can't delete. */
-      const first = changedToken === null ? value : JSON.stringify({ ...next, placement: false });
+      const first =
+        changedToken === null
+          ? value
+          : JSON.stringify({ ...next, placement: false, tokenPending: true });
       const refused = await store.transaction(function* (q) {
         if (raw === null) {
           if (!(yield* claimSettingSteps(q, HETZNER_UI_SETUP, first, Date.now()))) return CHANGED;
@@ -364,7 +375,7 @@ export async function openHetznerUiSetup(
       if (refused !== null) throw new HetznerSetupRefused(refused);
       if (changedToken === null) return;
       await deps.saveToken(changedToken);
-      if (first !== value && !(await replaceSetting(store, HETZNER_UI_SETUP, first, value)))
+      if (!(await replaceSetting(store, HETZNER_UI_SETUP, first, value)))
         throw new HetznerSetupRefused(CHANGED);
     },
   };
