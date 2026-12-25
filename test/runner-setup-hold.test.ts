@@ -389,7 +389,7 @@ async function delegate(delegatorRunner: DelegatorRunner) {
   await dispatch(db, { now: Date.now() });
 
   const controller = new AbortController();
-  const loop = jobs.run(controller.signal, (ms) => Bun.sleep(ms));
+  const loop = jobs.run(controller.signal);
   const settled = async () => {
     const current = (await getWorkItem(db, item.id))!;
     if ((await getRunnerSetupHold(db, item.id)) && current.state === "queued") return true;
@@ -401,9 +401,29 @@ async function delegate(delegatorRunner: DelegatorRunner) {
         (job.payload as { itemId?: string }).itemId === item.id,
     );
   };
-  const deadline = Date.now() + 20_000;
-  while (Date.now() < deadline && !(await settled())) await Bun.sleep(10);
-  await Bun.sleep(100);
+  const shutdown = async () => {
+    controller.abort();
+    sim.stopped = true;
+    await heartbeats;
+    await orchestrator.shutdown().catch(() => undefined);
+    await loop;
+    await close();
+    rmSync(root, { recursive: true, force: true });
+  };
+  try {
+    await waitFor(
+      async () =>
+        (await settled()) &&
+        !(await listJobs(db)).some(
+          (job) =>
+            job.status === "running" && (job.payload as { itemId?: string }).itemId === item.id,
+        ),
+      { timeoutMs: 20_000, what: "setup hold or pending retry", observe: () => listJobs(db) },
+    );
+  } catch (error) {
+    await shutdown();
+    throw error;
+  }
 
   return {
     db,
@@ -420,15 +440,7 @@ async function delegate(delegatorRunner: DelegatorRunner) {
         .map((payload) => payload.body),
     itemJobs: async () =>
       (await listJobs(db)).filter((job) => (job.payload as { itemId?: string }).itemId === item.id),
-    async close() {
-      controller.abort();
-      sim.stopped = true;
-      await heartbeats;
-      await orchestrator.shutdown().catch(() => undefined);
-      await loop;
-      await close();
-      rmSync(root, { recursive: true, force: true });
-    },
+    close: shutdown,
   };
 }
 
@@ -631,11 +643,10 @@ test("re-enabling an account resumes the held item in the same run and session, 
       enabled: true,
       now: Date.now(),
     });
-    const deadline = Date.now() + 20_000;
     const active = async () =>
       (await rows(db, sql`SELECT 1 FROM run WHERE id=${hold.runId!} AND status='active'`)).length >
       0;
-    while (Date.now() < deadline && !(await active())) await Bun.sleep(10);
+    await waitFor(active, { timeoutMs: 20_000 });
 
     const resumed = (await getWorkItem(db, itemId))!;
     expect(await getRunnerSetupHold(db, itemId)).toBeNull();

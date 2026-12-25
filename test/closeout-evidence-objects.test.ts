@@ -105,6 +105,12 @@ async function setup() {
   return { db, s3, objects, homeA, homeB, storageA, storageB };
 }
 
+function replaceLog(file: string, body: string) {
+  const next = Math.floor(statSync(file).mtimeMs / 1000) + 1;
+  writeFileSync(file, body);
+  utimesSync(file, next, next);
+}
+
 test("Closeout records written by instance A are shown by instance B's dashboard", async () => {
   const { db, s3, homeB, storageA, storageB } = await setup();
   expect(await publishCloseoutEvidence(db, storageA, ITEM)).toBe(2);
@@ -253,16 +259,14 @@ test("restored records keep their modification times, and a newer stored copy re
   expect(Math.floor(statSync(restored).mtimeMs)).toBe(1_700_000_000_000);
 
   const log = join(storageA.root, ITEM, ...LOG.split("/"));
-  await Bun.sleep(5);
-  writeFileSync(log, "acme partial\nacme done\n");
+  replaceLog(log, "acme partial\nacme done\n");
   expect(await publishCloseoutEvidence(db, storageA, ITEM)).toBe(1);
   expect(await hydrateCloseoutEvidence(db, storageB, [ITEM])).toBe(1);
   expect(readFileSync(join(storageB.root, ITEM, ...LOG.split("/")), "utf8")).toBe(
     "acme partial\nacme done\n",
   );
   expect(await hydrateCloseoutEvidence(db, storageA, [ITEM])).toBe(0);
-  await Bun.sleep(5);
-  writeFileSync(log, "acme unpublished\n");
+  replaceLog(log, "acme unpublished\n");
   expect(await hydrateCloseoutEvidence(db, storageA, [ITEM])).toBe(1);
   expect(readFileSync(log, "utf8")).toBe("acme partial\nacme done\n");
 });
@@ -340,8 +344,7 @@ test("a check whose evidence can't be stored is recorded as failed, never as pas
 test("the startup upload keeps a path already in the store instead of replacing it", async () => {
   const { db, storageA, storageB } = await setup();
   await publishCloseoutEvidence(db, storageA, ITEM);
-  await Bun.sleep(5);
-  writeFileSync(join(storageA.root, ITEM, ...LOG.split("/")), "acme stale local copy\n");
+  replaceLog(join(storageA.root, ITEM, ...LOG.split("/")), "acme stale local copy\n");
   expect(await uploadLocalCloseoutEvidence(db, storageA)).toBe(0);
   await hydrateCloseoutEvidence(db, storageB, [ITEM]);
   expect(readFileSync(join(storageB.root, ITEM, ...LOG.split("/")), "utf8")).toBe(
@@ -405,8 +408,7 @@ test("a publish that another instance overtakes removes the object it replaces",
 test("a restore that started before a file was replaced reads the replacement", async () => {
   const { db, objects, storageA, storageB } = await setup();
   await publishCloseoutEvidence(db, storageA, ITEM);
-  await Bun.sleep(5);
-  writeFileSync(join(storageA.root, ITEM, ...LOG.split("/")), "acme replaced\n");
+  replaceLog(join(storageA.root, ITEM, ...LOG.split("/")), "acme replaced\n");
   let replaced = false;
   const racing = () => {
     const sealed = objects();

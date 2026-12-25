@@ -197,6 +197,7 @@ test("separate Linear clients share one durable refresh job and rotate the encry
   const { db, close } = await tempStore();
   const secretsDir = await initial(db, home);
   let requests = 0;
+  const gate = Promise.withResolvers<void>();
   const options = {
     db,
     secretsDir,
@@ -204,7 +205,7 @@ test("separate Linear clients share one durable refresh job and rotate the encry
     clientSecret: "synthetic-client-secret",
     fetch: async () => {
       requests += 1;
-      await Bun.sleep(75);
+      await gate.promise;
       return Response.json({
         access_token: "synthetic-access-new",
         refresh_token: "synthetic-refresh-new",
@@ -214,9 +215,14 @@ test("separate Linear clients share one durable refresh job and rotate the encry
   };
   try {
     const clients = await Promise.all(Array.from({ length: 5 }, () => createLinearAuth(options)));
-    expect(await Promise.all(clients.map((client) => client.ensureFresh()))).toEqual(
-      Array(5).fill("synthetic-access-new"),
-    );
+    const results = clients.map((client) => client.ensureFresh());
+    try {
+      await waitFor(() => requests > 0, { what: "provider refresh request" });
+    } finally {
+      gate.resolve();
+      await Promise.allSettled(results);
+    }
+    expect(await Promise.all(results)).toEqual(Array(5).fill("synthetic-access-new"));
     expect(requests).toBe(1);
     expect((await listJobs(db)).map((job) => job.status)).toEqual(["done"]);
     expect((await readStoredToken(db, secretsDir))?.refreshToken).toBe("synthetic-refresh-new");

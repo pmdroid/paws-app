@@ -195,7 +195,6 @@ test("the runtime passes the runs Paws names on a heartbeat to its cleaner", asy
     expect(runtime.holds()).toEqual([]);
   } finally {
     await runtime.stop();
-    await Bun.sleep(0);
     rmSync(root, { recursive: true, force: true });
   }
 });

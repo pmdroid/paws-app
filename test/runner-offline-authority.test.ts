@@ -1,3 +1,4 @@
+import { waitFor } from "./wait-for";
 import { acceptedBundles } from "./run-bundle-fake";
 import { expect, test } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
@@ -326,11 +327,27 @@ async function fixture(options: { skewMs?: number; expiresInMs?: number } = {}) 
   });
   const tick = async () => {
     await runtime.tick().catch((error: Error) => errors.push(error.message));
-    await Bun.sleep(1);
   };
-  const started = () => execution !== "";
-  for (let index = 0; index < 400 && !started(); index++) await tick();
-  if (!execution) throw new Error("The runner never started the work.");
+  const cleanup = async () => {
+    await runtime.stop();
+    await close();
+    rmSync(root, { recursive: true, force: true });
+  };
+  const tickUntil = async (done: () => boolean | Promise<boolean>) => {
+    await waitFor(
+      async () => {
+        if (!(await done())) await tick();
+        return await done();
+      },
+      { what: done.toString(), observe: () => errors },
+    );
+  };
+  try {
+    await tickUntil(() => execution !== "");
+  } catch (error) {
+    await cleanup();
+    throw error;
+  }
 
   const replaced: number[] = [];
   const pawsStep = async () => {
@@ -362,9 +379,7 @@ async function fixture(options: { skewMs?: number; expiresInMs?: number } = {}) 
     },
     setLink: (next: typeof link) => (link = next),
     tick,
-    async tickUntil(done: () => boolean | Promise<boolean>) {
-      for (let index = 0; index < 400 && !(await done()); index++) await tick();
-    },
+    tickUntil,
     async advance(ms: number, pawsUp = true) {
       for (let spent = 0; spent < ms; spent += STEP) {
         const step = Math.min(STEP, ms - spent);
@@ -416,11 +431,7 @@ async function fixture(options: { skewMs?: number; expiresInMs?: number } = {}) 
       return await recoverOnStartup(db, clock.at, RUNNER_OFFLINE_BUDGET_MS, instance.id);
     },
     nextGeneration: () => paws.work.assign(command(2)),
-    async cleanup() {
-      await runtime.stop();
-      await close();
-      rmSync(root, { recursive: true, force: true });
-    },
+    cleanup,
   };
 }
 

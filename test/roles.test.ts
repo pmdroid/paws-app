@@ -1,3 +1,4 @@
+import { waitFor } from "./wait-for";
 import { describe, expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
 import { loadRuntime } from "../src/config";
@@ -64,10 +65,14 @@ async function sharedDatabase() {
   return { first: db, second: db, close };
 }
 
-async function waitFor(done: () => boolean | Promise<boolean>): Promise<void> {
-  for (let attempt = 0; attempt < 400 && !(await done()); attempt++) await Bun.sleep(5);
+async function waitForWorker(origin: string) {
+  await waitFor(async () => {
+    const health = (await (await fetch(origin + "/health")).json()) as {
+      checks: { jobProgress?: { reason?: string } };
+    };
+    return health.checks.jobProgress?.reason !== "starting";
+  });
 }
-
 async function storeRecurringQueues(store: Db): Promise<string[]> {
   const rows = await store.run((q) =>
     q.all(
@@ -130,13 +135,18 @@ describe("roles", () => {
       start(first, web.id, "web"),
       start(second, worker.id, "worker"),
     ]);
-    await waitFor(() => runs.length > 0);
-    await Bun.sleep(50);
-    controller.abort();
-    await Promise.all(loops.map((loop) => loop.stop()));
-    expect(runs).toEqual(["worker"]);
-    expect(await storeRecurringQueues(first)).toEqual(["acme.catalog.refresh"]);
-    await close();
+    try {
+      try {
+        await waitFor(() => runs.length > 0);
+      } finally {
+        controller.abort();
+        await Promise.all(loops.map((loop) => loop.stop()));
+      }
+      expect(runs).toEqual(["worker"]);
+      expect(await storeRecurringQueues(first)).toEqual(["acme.catalog.refresh"]);
+    } finally {
+      await close();
+    }
   });
 
   test("recurring jobs are pruned only when no other live instance runs jobs", async () => {
@@ -166,7 +176,6 @@ describe("roles", () => {
           jobs.register("acme.kept", () => undefined);
         },
       });
-      await Bun.sleep(20);
       controller.abort();
       await loops.stop();
     };
@@ -197,12 +206,7 @@ describe("roles", () => {
     let web: ReturnType<typeof spawnPaws> | undefined;
     try {
       const workerUrl = await readyUrl(worker);
-      await waitFor(async () => {
-        const health = (await (await fetch(`${workerUrl}/health`)).json()) as {
-          checks: { jobProgress?: { reason?: string } };
-        };
-        return health.checks.jobProgress?.reason !== "starting";
-      });
+      await waitForWorker(workerUrl);
       const db = server.store;
       {
         await enqueueJobOnce(db, {
@@ -312,8 +316,7 @@ describe("roles", () => {
       const scheduled = await runAt();
       expect(scheduled?.status).toBe("pending");
       second = spawnPaws("worker", server.url);
-      await readyUrl(second);
-      await Bun.sleep(1_500);
+      await waitForWorker(await readyUrl(second));
       expect(await runAt()).toEqual(scheduled);
     } finally {
       first.kill("SIGKILL");
@@ -345,12 +348,15 @@ describe("roles", () => {
           });
         },
       });
-      const claimed = await loops.outbox.tick();
-      if (role !== "web") await waitFor(() => delivered.length > 0);
-      await loops.outbox.idle();
-      controller.abort();
-      await loops.stop();
-      return claimed.length;
+      try {
+        const claimed = await loops.outbox.tick();
+        if (role !== "web") await waitFor(() => delivered.length > 0);
+        await loops.outbox.idle();
+        return claimed.length;
+      } finally {
+        controller.abort();
+        await loops.stop();
+      }
     };
     expect(await run("web")).toBe(0);
     expect(delivered).toEqual([]);

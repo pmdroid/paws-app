@@ -319,11 +319,7 @@ async function fixture(
     },
   });
   const until = async (ready: () => boolean | Promise<boolean>) => {
-    for (let i = 0; i < 2_000; i++) {
-      if (await ready()) return;
-      await Bun.sleep(5);
-    }
-    throw new Error("Timed out");
+    await waitFor(ready, { timeoutMs: 10_000 });
   };
   const commandCount = async (kind?: string) => {
     const [row] = await db.run((q) =>
@@ -454,7 +450,7 @@ async function fixture(
     },
     async restart(probe?: (dir: string) => Promise<void>) {
       sim.paused = true;
-      while (sim.busy) await Bun.sleep(1);
+      await waitFor(() => !sim.busy);
       if (onDisk) {
         await store.close();
         await probe?.(dir);

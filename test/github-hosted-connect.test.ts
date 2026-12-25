@@ -1,3 +1,4 @@
+import { waitFor } from "./wait-for";
 import { mkdirSync, existsSync } from "node:fs";
 import { createHmac, randomBytes } from "node:crypto";
 import { refreshStoredSecrets, useDatabaseSecrets, readSecretFile } from "../src/credentials";
@@ -491,26 +492,25 @@ for (const invalidation of ["logout", "demotion", "repositories", "session"] as 
       const gate = Promise.withResolvers<void>();
       f.setHold(gate.promise);
       const result = f.handler()(f.request("admin", flow.callback.href));
-      for (
-        let n = 0;
-        n < 100 && !f.calls.some((call) => call.path === "/login/oauth/access_token");
-        n++
-      )
-        await Bun.sleep(1);
-      if (invalidation === "logout")
-        await deleteWorkspaceSession(f.db, f.sessions.admin!.session.tokenHash);
-      if (invalidation === "demotion") await demote(f.db, "admin");
-      if (invalidation === "repositories")
-        await replaceWorkspaceRepositories(f.db, {
-          workspaceId: "ws",
-          actorId: "owner",
-          repositories: [],
-          now: Date.now(),
-        });
-      if (invalidation === "session") {
-        expect((await f.handler()(f.request("owner", flow.callback.href)))?.status).toBe(403);
+      try {
+        await waitFor(() => f.calls.some((call) => call.path === "/login/oauth/access_token"));
+        if (invalidation === "logout")
+          await deleteWorkspaceSession(f.db, f.sessions.admin!.session.tokenHash);
+        if (invalidation === "demotion") await demote(f.db, "admin");
+        if (invalidation === "repositories")
+          await replaceWorkspaceRepositories(f.db, {
+            workspaceId: "ws",
+            actorId: "owner",
+            repositories: [],
+            now: Date.now(),
+          });
+        if (invalidation === "session") {
+          expect((await f.handler()(f.request("owner", flow.callback.href)))?.status).toBe(403);
+        }
+      } finally {
+        gate.resolve();
+        await Promise.allSettled([result]);
       }
-      gate.resolve();
       const response = await result;
       expect(response?.status).toBe(invalidation === "session" ? 303 : 403);
       if (invalidation !== "session") expect((await connection(f.db))?.generation).toBe(0);
