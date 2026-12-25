@@ -11729,12 +11729,12 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     itemId: string,
     canAct?: (q: Q) => Steps<boolean>,
     onCommitted?: (q: Q) => Steps<void>,
+    from: "paused" | "failed" = "paused",
   ): Promise<boolean> {
-    if ((await this.store.run((q) => getWorkItemSteps(q, itemId)))?.state !== "paused")
-      return false;
+    if ((await this.store.run((q) => getWorkItemSteps(q, itemId)))?.state !== from) return false;
     await this.joinChangedItems([itemId]);
     const resumed = await this.store.transaction((q) =>
-      this.resumeItemSteps(q, itemId, canAct, onCommitted),
+      this.resumeItemSteps(q, itemId, from, canAct, onCommitted),
     );
     if (resumed && resumed.armed) emitJobReady(this.store);
     if (resumed) await this.reconcileExecution();
@@ -11744,23 +11744,33 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   private *resumeItemSteps(
     q: Q,
     itemId: string,
+    from: "paused" | "failed",
     canAct?: (q: Q) => Steps<boolean>,
     onCommitted?: (q: Q) => Steps<void>,
   ): Steps<false | { armed: boolean }> {
-    const item = yield* getWorkItemSteps(q, itemId);
-    if ((canAct && !(yield* canAct(q))) || item?.state !== "paused" || item.cancelRequested)
+    const item = yield* getWorkItemSteps(q, itemId, true);
+    if (
+      item?.state !== from ||
+      (from === "failed" && !canAct) ||
+      (from === "paused" && item.cancelRequested) ||
+      (canAct && !(yield* canAct(q)))
+    )
       return false;
     const session = item.sessionKey ? yield* getLinearSessionSteps(q, item.sessionKey) : null;
     if (session?.stoppedAt != null)
       yield* advanceLinearSessionGenerationSteps(q, session.sessionId, { now: this.now() });
-    yield* cancelItemQuestionsSteps(q, item.id, this.now());
+    if (from === "paused") yield* cancelItemQuestionsSteps(q, item.id, this.now());
     const restarted = yield* restartSteps(q, item, {
       reason: "follow_up",
-      body: "Continue the task from its branch.",
+      body:
+        from === "failed"
+          ? "Retry the failed task from its last checkpoint."
+          : "Continue the task from its branch.",
       now: this.now(),
     });
+    if (!restarted) return false;
     if (onCommitted) yield* onCommitted(q);
-    return { armed: restarted?.armed ?? false };
+    return { armed: restarted.armed };
   }
 
   async deliverInstanceCommands(): Promise<number> {

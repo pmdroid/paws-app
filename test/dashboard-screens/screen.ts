@@ -34,6 +34,17 @@ export async function showIssueView(page: Page, mode: "simple" | "detailed"): Pr
     .waitFor();
 }
 
+export const standaloneSession = {
+  role: "admin",
+  signIn: "github",
+  workspaceId: "workspace",
+  userId: "admin",
+  csrfToken: "",
+  user: { name: "Jamie Chen", email: "jamie@example.com" },
+  workspaces: [{ id: "workspace", name: "Acme" }],
+  setup: { repositories: 2, complete: true },
+};
+
 export const SCREEN_NOW = "2026-10-09T22:15:00.000Z";
 
 const GIB = 1024 ** 3;

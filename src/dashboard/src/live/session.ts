@@ -55,6 +55,10 @@ export function* sessionTimelineSteps(
     startFresh: finished && (!pawsOnly || startable),
     activities: activities.map((entry) => ({
       kind: entry.kind,
+      ...(entry.sourceKey.startsWith("paws-action:message:") ||
+      entry.sourceKey.startsWith("paws-action:message-queued:")
+        ? { personMessage: true }
+        : {}),
       body: entry.body,
       at: iso(entry.createdAt),
     })),

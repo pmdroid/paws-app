@@ -70,7 +70,7 @@
   font-weight: 600;
 }
 
-/* The rail's checks (mock aside: Checks, Closeout or Verification, Merge, Pull request). */
+/* Checks, merge and pull request. */
 .issue-layout .issue-checks-group + .issue-checks-group {
   margin-top: var(--s-5);
 }
@@ -226,5 +226,142 @@
   }
   .issue-layout .issue-outcome-row {
     flex-wrap: wrap;
+  }
+}
+
+.issue-main .issue-checks,
+.issue-rail .issue-checks {
+  border-top: 1px solid var(--g3);
+  padding-top: var(--s-4);
+  margin-top: var(--s-5);
+}
+.issue-main > .issue-checks:first-child {
+  border-top: none;
+  padding-top: 0;
+}
+.issue-main .issue-checks h2 code {
+  color: var(--g7);
+}
+.issue-main .issue-fold[data-check-progress="running"] summary small {
+  color: var(--accent-fg);
+}
+.issue-main .issue-fold[data-check-progress="failed"] summary small {
+  color: var(--bad-text);
+}
+#issue-closeout {
+  container-type: inline-size;
+}
+.issue-main .issue-folds .issue-fold {
+  margin-block: 0;
+}
+.issue-main .issue-fold > summary {
+  margin-block: 0;
+  min-height: calc(var(--row) + var(--s-2));
+}
+.issue-check-stream {
+  display: grid;
+  padding: 4px 0 15px;
+  gap: 18px;
+}
+@container (min-width: 680px) {
+  .issue-check-stream {
+    grid-template-columns: minmax(250px, 34%) minmax(0, 1fr);
+  }
+}
+.issue-check-stream > * {
+  min-width: 0;
+}
+.issue-main .issue-live-log {
+  display: grid;
+  min-width: 0;
+  border: 1px solid var(--g4);
+  border-radius: var(--radius-m);
+  overflow: hidden;
+  background: var(--g1);
+}
+.issue-live-log strong {
+  padding: var(--s-2) var(--s-3);
+  font-size: var(--t-meta);
+  border-bottom: 1px solid var(--g3);
+}
+.issue-layout .issue-live-log pre {
+  padding: var(--s-2) var(--s-3);
+  background: var(--g1);
+  color: var(--g8);
+  min-height: calc(4 * var(--control));
+  max-height: min(36vh, 320px);
+  margin: 0;
+  overflow: auto;
+}
+.issue-conversation .issue-checks {
+  padding: 0;
+  margin: 12px 0 0 40px;
+  border-block: 1px solid var(--g3);
+}
+.issue-conversation .issue-checks:has(#issue-closeout-body[hidden]) {
+  border-color: transparent;
+}
+.issue-conversation .issue-checks h2 {
+  margin: 0;
+}
+#issue-closeout-toggle {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 42px;
+  font-size: var(--t-body);
+  font-weight: 600;
+  color: var(--g9);
+  cursor: pointer;
+}
+#issue-closeout-toggle svg {
+  color: var(--g7);
+}
+#issue-closeout-toggle[aria-expanded="true"] svg:last-child {
+  transform: rotate(180deg);
+}
+#issue-closeout-toggle .issue-check-revision {
+  margin-left: 6px;
+}
+#issue-closeout-toggle [data-check-count="Running"] {
+  color: var(--accent-fg);
+}
+#issue-closeout-toggle [data-check-count="Running"]::before {
+  display: inline-block;
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  margin-inline-end: 7px;
+  vertical-align: middle;
+}
+.issue-check-stream .issue-fold {
+  border: 0;
+}
+.issue-check-stream .issue-fold summary {
+  min-height: 38px;
+  font-weight: 400;
+  padding-inline: var(--s-2);
+  border-radius: var(--radius-m);
+}
+.issue-check-stream .issue-fold summary::after {
+  display: none;
+}
+.issue-check-stream .issue-fold [data-open="true"] {
+  background: var(--accent-bg);
+}
+.issue-check-stream .issue-fold-note {
+  margin: var(--s-1) var(--s-2);
+}
+@container (max-width:540px) {
+  #issue-closeout-toggle .issue-check-revision {
+    display: none;
+  }
+}
+@container issue-detail (max-width:850px) {
+  .issue-conversation .issue-checks {
+    margin-inline-start: 0;
   }
 }

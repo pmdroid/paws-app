@@ -179,8 +179,8 @@ async function executionControlsFixture(
   let revokeOnResume = false;
   const port: ExecutionControlPort = {
     pauseItem: (id, canAct, onCommitted) => orchestrator.pauseItem(id, canAct, onCommitted),
-    resumeItem(id, canAct, onCommitted) {
-      const resumed = orchestrator.resumeItem(id, canAct, onCommitted);
+    resumeItem(id, canAct, onCommitted, from) {
+      const resumed = orchestrator.resumeItem(id, canAct, onCommitted, from);
       if (!revokeOnResume) return resumed;
       const revoked = deactivate("member");
       return Promise.all([resumed, revoked]).then(([value]) => value);

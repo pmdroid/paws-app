@@ -3,6 +3,7 @@ import { fullStatusFixture, pageData } from "../../test/fixtures";
 import type { ItemState, StatusItem } from "../contract";
 import { ISSUE_SLOTS, viewToggle } from "./issue-layout";
 import { render } from "./render";
+import { setTranscriptFilters } from "./transcript-filter";
 
 type Data = ReturnType<typeof pageData>;
 
@@ -99,12 +100,10 @@ test("the rail's Run details name the runner, attempt, elapsed time and source",
       };
     }),
   );
-  expect(linked).toContain(
-    '<h2>Run details</h2><dl class="issue-run-details"><dt>Runner</dt><dd><code>hetzner-02</code></dd>',
-  );
-  expect(linked).toContain("<dt>Elapsed</dt><dd>35m 00s</dd><dt>Source</dt><dd>Linear</dd>");
-  expect(linked).toContain('Files changed <small class="issue-rail-count">2 files</small>');
-  expect(linked).toContain('<span data-diff="add">+60</span> <span data-diff="del">\u22121</span>');
+  expect(linked).toContain("Runner</dt><dd><code>hetzner-02</code></dd>");
+  expect(linked).toContain("Elapsed</dt><dd>35m 00s</dd>");
+  expect(linked).toContain("Changes</dt><dd>");
+  expect(linked).toContain('<code data-diff="add">+60</code> <code data-diff="del">\u22121</code>');
   const standalone = rail(
     page("ENG-102", "detailed", (item, data) => {
       item.links = [];
@@ -112,10 +111,12 @@ test("the rail's Run details name the runner, attempt, elapsed time and source",
       for (const run of data.issue!.runs) run.links = [];
     }),
   );
-  expect(standalone).toContain("<dt>Source</dt><dd>Paws</dd>");
+  expect(standalone).toContain("Source</dt><dd>Paws</dd>");
   expect(standalone).not.toContain("Linear");
-  expect(rail(page("ENG-99", "detailed"))).toContain("<dt>Runner</dt><dd>Not recorded</dd>");
-  expect(rail(page("ENG-104", "detailed"))).toContain("<dt>Runner</dt><dd>Not placed yet</dd>");
+  expect(linked).toContain("Source</dt><dd>Linear</dd>");
+  expect(linked).toContain("2 files");
+  expect(rail(page("ENG-99", "detailed"))).toContain("Runner</dt><dd>Not recorded</dd>");
+  expect(rail(page("ENG-104", "detailed"))).toContain("Runner</dt><dd>Not placed yet</dd>");
 });
 
 test("working, paused, stopped, unavailable and completed each read differently", () => {
@@ -172,16 +173,14 @@ test("a needed decision and a failure are distinct from waiting", () => {
   expect(answeredStop).not.toContain("Closeout needs a decision");
 });
 
-test("the checks lead the rail, and Detailed adds live evidence to the page", () => {
+test("Detailed keeps the checks and recent activity in the main column", () => {
   const simple = page("ENG-101", "simple");
   const detailed = page("ENG-101", "detailed");
   const rail = (html: string) => html.slice(html.indexOf('data-issue-slot="rail"'));
   const main = (html: string) =>
     html.slice(html.indexOf('data-issue-slot="main"'), html.indexOf('data-issue-slot="rail"'));
-  expect(rail(detailed).indexOf('id="issue-closeout"')).toBeLessThan(
-    rail(detailed).indexOf("Run details"),
-  );
-  expect(main(detailed)).not.toContain('id="issue-closeout"');
+  expect(rail(detailed)).not.toContain('id="issue-closeout"');
+  expect(main(detailed)).toContain('id="issue-closeout"');
   expect(rail(simple)).toContain("Run details");
   expect(main(simple)).not.toContain("Recent activity");
   expect(main(detailed)).toContain("Recent activity");
@@ -216,8 +215,16 @@ test("Detailed shows the bounded agent transcript and Simple leaves it out", () 
   expect(transcriptOf(page("ENG-102", "simple"))).toBe("");
   const detailed = transcriptOf(page("ENG-102", "detailed"));
   expect(detailed).toContain("<span>Agent transcript</span>");
-  expect(detailed).toContain('data-action="issue-full" data-full="true">Full transcript <svg');
-  expect(detailed).toContain("edit packages/audit/format/csv.ts");
+  expect(detailed).toContain('data-action="issue-full" data-full="true"><svg');
+  expect(detailed).not.toContain("edit packages/audit/format/csv.ts");
+  setTranscriptFilters(["messages", "tools"]);
+  try {
+    expect(transcriptOf(page("ENG-102", "detailed"))).toContain(
+      "edit packages/audit/format/csv.ts",
+    );
+  } finally {
+    setTranscriptFilters(["messages"]);
+  }
   expect(page("ENG-102", "detailed")).not.toContain("Open full transcript");
 });
 
@@ -240,7 +247,7 @@ function withSession(data: Data): void {
   };
 }
 
-test("the steer form shows in both views when the session takes a message, above the transcript", () => {
+test("the steer form shows in both views when the session takes a message, below the transcript", () => {
   expect(page("ENG-102", "detailed")).not.toContain("data-steer");
   for (const mode of ["simple", "detailed"] as const) {
     const html = page("ENG-102", mode, (_item, data) => withSession(data));
@@ -249,7 +256,9 @@ test("the steer form shows in both views when the session takes a message, above
     expect(html.match(/data-session-message=/g)?.length).toBe(1);
   }
   const detailed = page("ENG-102", "detailed", (_item, data) => withSession(data));
-  expect(detailed.indexOf("data-steer")).toBeLessThan(detailed.indexOf("issue-transcript-heading"));
+  expect(detailed.indexOf("data-steer")).toBeGreaterThan(
+    detailed.indexOf("issue-transcript-heading"),
+  );
   const done = page("ENG-102", "detailed", (item, data) => {
     withSession(data);
     item.state = "completed";
@@ -294,9 +303,14 @@ test("an opened output stays open across a refresh of the same snapshot", () => 
       issueViewMode: "detailed",
       closeout: { attempt: {}, open: open ? { [`section\n${key}`]: true } : {}, wrap: {} },
     }).content as string;
-  expect(html(false)).not.toContain("1 fail");
-  expect(html(true)).toContain("1 fail");
-  expect(html(true)).toContain(`data-item="${key}"`);
+  setTranscriptFilters(["messages", "tools"]);
+  try {
+    expect(html(false)).not.toContain("1 fail");
+    expect(html(true)).toContain("1 fail");
+    expect(html(true)).toContain(`data-item="${key}"`);
+  } finally {
+    setTranscriptFilters(["messages"]);
+  }
 });
 
 test("a queued item with no run yet still offers its controls, in both views", () => {
@@ -307,4 +321,44 @@ test("a queued item with no run yet still offers its controls, in both views", (
     });
     expect(html).toContain('<div id="execution-controls" data-item="ENG-102"');
   }
+});
+
+test("Detailed shows pending decisions once, in the transcript even with messages filtered out", () => {
+  setTranscriptFilters(["tools"]);
+  try {
+    const html = page("ENG-100", "detailed");
+    expect(transcriptOf(html)).toContain('id="issue-questions"');
+    expect(html.match(/id="issue-questions"/g)).toHaveLength(1);
+    expect(html).not.toContain("Review request");
+    expect(html.indexOf('id="issue-questions"')).toBeLessThan(html.indexOf("Recent activity"));
+  } finally {
+    setTranscriptFilters(["messages"]);
+  }
+});
+
+test("description starts folded and the details panel closes independently across polls", () => {
+  const data = pageData(fullStatusFixture(), { view: "issues", id: "ENG-102" });
+  data.issue!.request = { description: "Fix <login>", acceptanceCriteria: "Sign in" };
+  const show = (open: Record<string, boolean>) =>
+    render({
+      phase: "ready",
+      error: null,
+      engineUrl: null,
+      ...data,
+      issueViewMode: "detailed",
+      closeout: { attempt: {}, open, wrap: {} },
+    }).content as string;
+  const initial = show({});
+  expect(initial).toContain('<div id="issue-description" hidden>');
+  expect(initial).toContain('<div id="issue-details">');
+  expect(initial).toContain('aria-expanded="true" aria-controls="issue-details"');
+  expect(initial.indexOf('id="issue-request"')).toBeLessThan(
+    initial.indexOf("issue-transcript-heading"),
+  );
+  const changed = show({ "section\nissue-rail": false, "section\nissue-request:ENG-102": true });
+  expect(changed).toContain('<div id="issue-description">');
+  expect(changed).toContain("Fix &lt;login&gt;");
+  expect(changed).toContain('<div id="issue-details" hidden>');
+  expect(changed).toContain('aria-expanded="false" aria-controls="issue-details"');
+  expect(changed).toContain("Agent transcript");
 });

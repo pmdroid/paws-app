@@ -1,3 +1,5 @@
+import { Ellipsis, Maximize2 } from "lucide-react";
+import { issueIcon } from "./issue-icons";
 import { esc } from "./format";
 import type { IssueStatus } from "./issue-status";
 import { detailGlyph } from "./issue-detail";
@@ -14,6 +16,7 @@ export interface IssueLayoutSlots {
   /* Invariant: "Started at 21:34 UTC", or empty before the work has a time. */
   started: string;
   headerActions: string;
+  details?: { rail: boolean; request: string; expanded: boolean; decisionHref: string };
   back?: string;
   summary: string;
   stages: string;
@@ -67,25 +70,42 @@ export function transcriptHeading(input: {
       ? `<a class="issue-transcript-more" href="${esc(input.transcriptHref)}" target="_blank" rel="noopener">Open full transcript ${ARROW}</a>`
       : ""
     : input.run
-      ? `<button type="button" class="issue-link-button issue-transcript-more" data-action="issue-full" data-full="true">Full transcript ${ARROW}</button>`
+      ? `<button type="button" class="issue-link-button issue-transcript-more" aria-label="Expand transcript" title="Expand transcript" data-action="issue-full" data-full="true">${issueIcon(Maximize2)}</button>`
       : "";
-  return `<h2 id="issue-transcript-heading" class="issue-transcript-title"><span>${input.full ? "Full agent transcript" : "Agent transcript"}</span>${action}</h2>`;
+  return `<h2 id="issue-transcript-heading" class="issue-transcript-title"><span>${input.full ? "Full agent transcript" : "Agent transcript"}</span></h2>${action}`;
 }
 
 export function issueLayout(slots: IssueLayoutSlots): string {
   const { status } = slots;
   const full = slots.full === true;
   const simple = slots.view === "simple" && !full && slots.simple !== "";
+  const details = full ? undefined : slots.details;
+  const description = details?.request
+    ? `<button type="button" id="issue-request-toggle" class="issue-detail-toggle" data-variant="ghost" data-action="section-toggle" data-item="issue-request:${esc(slots.id)}" data-attempt="1" data-open="${details.expanded}" aria-expanded="${details.expanded}" aria-controls="issue-description">Issue description</button>`
+    : "";
+  const sidebar = details
+    ? `<button type="button" id="issue-rail-toggle" class="issue-detail-toggle" data-variant="ghost" data-action="section-toggle" data-item="issue-rail" data-attempt="1" data-open="${details.rail}" aria-expanded="${details.rail}" aria-controls="issue-details"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1.5" y="2" width="13" height="12" rx="2"/><path d="M10 2v12m-5-8 2 2-2 2"/></svg>${details.rail ? "Hide" : "Show"} details</button>`
+    : "";
+  const statusLabel = details?.decisionHref
+    ? `<a class="issue-decision-link" href="${esc(details.decisionHref)}">${esc(status.label)}</a>`
+    : `<span>${esc(status.label)}</span>`;
+  const more =
+    details && slots.headerActions
+      ? `<details class="issue-actions-menu"><summary aria-label="Issue actions">${issueIcon(Ellipsis)}</summary>${slots.headerActions}</details>`
+      : slots.headerActions;
+  const actions = `<div class="issue-intro-actions">${slot("controls", slots.controls)}${more}</div>`;
+  const title = `<h1 class="issue-title">${esc(slots.title)}</h1>`;
   return `<article class="issue-page issue-layout" data-issue-view="${slots.view}"${full ? ' data-issue-full="true"' : ""} data-issue-status="${status.kind}">
     <section class="issue-intro">
       ${slots.back ?? ""}<code class="issue-code">${esc(slots.id)}</code>
-      <h1 class="issue-title">${esc(slots.title)}</h1>
+      ${details ? `<div class="issue-headline">${title}${actions}</div>` : title}
       ${slot(
         "status",
-        `<strong class="issue-status">${detailGlyph(status.glyph)}<span>${esc(status.label)}</span></strong>${slots.started ? `<small class="issue-started">${esc(slots.started)}</small>` : ""}<div class="issue-intro-actions">${slot("controls", slots.controls)}${slots.headerActions}</div>`,
+        `<strong class="issue-status">${detailGlyph(status.glyph)}${statusLabel}</strong>${slots.started ? `<small class="issue-started">${esc(slots.started)}</small>` : ""}${details ? description + sidebar : actions}`,
         "div",
         ' class="issue-status-row"',
       )}
+      ${details?.request ? `<div id="issue-description"${details.expanded ? "" : " hidden"}>${details.request}</div>` : ""}
     </section>
     ${slot("summary", slots.summary, "div", ' class="issue-summary"')}
     ${slot("stages", slots.stages, "div", ' class="issue-steps"')}
@@ -95,7 +115,7 @@ export function issueLayout(slots: IssueLayoutSlots): string {
         ${slot("next", slots.next)}
         ${slot("main", slots.main, "div", ' class="issue-main"')}
       </div>
-      ${slots.rail}
+      ${details ? `<div id="issue-details"${details.rail ? "" : " hidden"}>${slots.rail}</div>` : slots.rail}
     </div>
   </article>`;
 }

@@ -206,6 +206,7 @@ async function proposalView(store: Db, item: WorkItemRecord, start: WorkStartRec
         ? item.proposedPriority
         : "normal",
     proposedBy: start.proposedBy,
+    proposedAt: start.proposedAt,
     proposedByName: proposer?.name ?? null,
   };
 }

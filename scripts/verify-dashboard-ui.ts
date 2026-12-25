@@ -511,7 +511,7 @@ async function verifyMergeCi() {
     await expect(page.locator(".issue-row:visible")).toHaveCount(2);
     await page.route(/\/api\/overview$/, (route) => route.fulfill({ json: overviewOf(full) }));
     await page.goto(f.origin + f.fill("/dashboard"));
-    await expect(page.locator(".overview-tally")).toContainText("4 waiting to merge");
+    await expect(page.locator('[data-overview-count="merge"]')).toHaveText("4");
     await page.screenshot({ path: join(out, `overview-ci-${width}x900.png`) });
     await page.context().close();
   }

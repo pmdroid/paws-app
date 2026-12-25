@@ -1,16 +1,18 @@
 import type { OverviewIssue, OverviewResponse, SetupResponse } from "../contract";
 import { phaseLine, phaseTiming } from "./current-phase";
 import { doingLabel } from "./doing";
-import { itemLabel, queueLine, waitReason } from "./format";
+import { itemLabel, queueLine, safeHref, waitReason } from "./format";
 import { renderIntakeAlerts } from "./intake";
 import { LINK_ASK_ACTIONS, LINK_ASK_ANCHORS } from "./link-ask";
 import { renderPushOutages } from "./push-outage";
-import { pageHeading } from "./render-model";
+import { ArrowRight, BookMarked, ChevronDown, Plus, Search } from "lucide-react";
+import { NEW_WORK_PANEL } from "./work-panel";
+import { OverviewRail, workContext, type OverviewTools } from "./overview-rail";
 import { routeHref } from "./route";
 import { renderSetupChecklist } from "./setup-checklist";
 import { compactDuration, itemAgeLine, mergedTimesSection } from "./state-times";
-import type { ReactNode } from "react";
-import { GridRow, GroupHeader, StatusGlyph, Toolbar } from "./ui/design";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { FilterTab, GridRow, StatusGlyph, Toolbar } from "./ui/design";
 
 type NeedsYou = {
   itemId: string;
@@ -41,20 +43,24 @@ function needsYou(overview: OverviewResponse): Map<string, NeedsYou> {
           title: item.title,
           reason: question.title,
           action: "Answer question",
-          href: routeHref({ view: "questions", id: question.id }),
+          href: `${routeHref({ view: "issues", id: question.itemId })}#issue-questions`,
         },
       ];
     const href = routeHref({ view: "issues", id: item.id });
-    if (item.workState === "paused")
+    if (item.workState === "paused") {
+      const actor = item.timeline?.findLast(
+        (entry) => entry.to === "paused" && entry.from !== "paused",
+      )?.actor;
       return [
         {
           itemId: item.id,
           title: item.title,
-          reason: "Paused",
+          reason: actor ? `Paused by ${actor}` : "Paused",
           action: "Resume",
           href: `${href}#execution-controls`,
         },
       ];
+    }
     if (item.workState === "failed") {
       const error = item.timeline
         ?.findLast((event) => event.to === "failed" && event.from !== "failed")
@@ -113,7 +119,7 @@ function needsYou(overview: OverviewResponse): Map<string, NeedsYou> {
       action: question.linkAsk ? LINK_ASK_ACTIONS[question.linkAsk.kind] : "Answer question",
       href: question.linkAsk
         ? `${routeHref({ view: "issues", id: question.itemId })}#${LINK_ASK_ANCHORS[question.linkAsk.kind]}`
-        : routeHref({ view: "questions", id: question.id }),
+        : `${routeHref({ view: "issues", id: question.itemId })}#issue-questions`,
     });
   }
   return needs;
@@ -146,9 +152,11 @@ function statusDetail(item: OverviewIssue): string {
   return waitReason(item) ?? doingLabel(item) ?? itemLabel(item.state);
 }
 
-function mergedAt(item: OverviewIssue): string {
+function finishedAt(item: OverviewIssue): string {
   return (
-    item.timeline?.findLast((event) => event.to === "merged")?.at ?? item.stateTimes?.until ?? ""
+    item.timeline?.findLast((event) => event.to === item.state || event.to === "cancelled")?.at ??
+    item.stateTimes?.until ??
+    ""
   );
 }
 
@@ -157,93 +165,294 @@ export function viewOverview(
   setup: SetupResponse | null | undefined,
   markup: (html: string) => ReactNode,
   selection?: string,
+  tools?: OverviewTools,
 ) {
   const helperNotice =
     setup?.role === "admin" && setup.helperKey === false
       ? '<p class="muted">New requests default to code. Choose a mode in New work or <a href="/workspace/agents#helper-settings">add a helper key</a> for automatic selection.</p>'
       : "";
   const warnings = `${renderSetupChecklist(setup)}${helperNotice}${renderPushOutages(overview)}${renderIntakeAlerts(overview)}`;
-  const stats = mergedTimesSection(overview.mergedTimes ?? undefined);
-  if (!overview.issues.length && !overview.questions.length)
-    return (
-      <div className="mx-6">
-        {markup(pageHeading("overview") + warnings)}
-        {markup(
-          `<div class="empty">${EMPTY_ISSUES}<p class="muted">${EMPTY_PAGES}</p></div>${stats}`,
-        )}
-      </div>
-    );
+  return (
+    <div className="overview-home">
+      <Toolbar
+        title="Overview"
+        filters={
+          <>
+            <a className="overview-all" href={routeHref({ view: "issues", id: null })}>
+              All issues
+              <ArrowRight size={14} />
+            </a>
+            <button
+              type="button"
+              className="btn primary work-panel-open"
+              popoverTarget={NEW_WORK_PANEL}
+              data-panel-open={NEW_WORK_PANEL}
+              aria-keyshortcuts="c"
+              hidden
+            >
+              <Plus size={14} />
+              New work
+            </button>
+          </>
+        }
+      />
+      {warnings && <div className="overview-warnings">{markup(warnings)}</div>}
+      <OverviewWork
+        overview={overview}
+        selection={selection}
+        tools={tools}
+        linear={setup?.linear}
+      />
+      {markup(mergedTimesSection(overview.mergedTimes ?? undefined))}
+    </div>
+  );
+}
+
+function OverviewWork({
+  overview,
+  selection,
+  tools,
+  linear,
+}: {
+  overview: OverviewResponse;
+  selection?: string;
+  tools?: OverviewTools;
+  linear?: boolean;
+}) {
+  const [pending, setPending] = useState("");
+  const [notice, notify] = useState("");
+  const [focused, focus] = useState("");
+  async function control(item: OverviewIssue) {
+    if (!tools?.control || !item.workItemId || item.version === undefined || pending) return;
+    setPending(item.id);
+    notify("");
+    try {
+      const retry = item.workState === "failed";
+      const queued = await tools.control(
+        retry ? "restart_failed" : "resume",
+        item.workItemId,
+        item.version,
+      );
+      notify(
+        queued
+          ? `${retry ? "Retry" : "Resume"} requested for ${item.id}.`
+          : retry
+            ? `${item.id} queued for retry.`
+            : `${item.id} resumed.`,
+      );
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Could not restart the item. Try again.");
+    } finally {
+      setPending("");
+    }
+  }
+  const [filter, setFilter] = useState("all");
+  const [query, search] = useState("");
+  const [repo, scope] = useState("");
+  const [closed, fold] = useState<string[]>([]);
+  const input = useRef<HTMLInputElement>(null);
+  const focusSearch = tools?.focusSearch;
+  useEffect(() => focusSearch?.(input.current), [focusSearch]);
   const needs = needsYou(overview);
   const items = new Map(overview.issues.map((item) => [item.id, item]));
   const open = overview.issues.filter((item) => !needs.has(item.id));
   const merge = overview.issues.filter((item) => item.state === "merge_queue");
   const queued = open.filter((item) => item.state === "queued");
   const flight = open.filter((item) => item.state === "running" || item.state === "verifying");
-  const merged = overview.issues
-    .filter((item) => item.state === "merged" && !needs.has(item.id))
-    .sort((left, right) => mergedAt(right).localeCompare(mergedAt(left)))
+  const finished = open
+    .filter((item) => DONE_STATES.includes(item.state))
+    .sort((left, right) => finishedAt(right).localeCompare(finishedAt(left)))
     .slice(0, 5);
   const attentionIds = [...needs.keys()].filter((id) => items.get(id)?.state !== "merge_queue");
-  const groups = [
-    ["attention", "Needs you", "awaiting_input", "need you", attentionIds],
-    ["flight", "In flight", "running", "in flight", flight.map((item) => item.id)],
-    ["merge", "Merge queue", "merge_queue", "waiting to merge", merge.map((item) => item.id)],
-    ["queued", "Queued", "queued", "queued", queued.map((item) => item.id)],
-    ["merged", "Recently merged", "merged", "", merged.map((item) => item.id)],
-  ] as const;
-  const ids = groups.flatMap((group) => group[4]);
-  const quiet = groups.every(([id, , , , rows]) => id === "merged" || rows.length === 0);
-  const selected = selection && ids.includes(selection) ? selection : ids[0];
+  const term = query.trim().toLowerCase();
+  const repositories = [
+    ...new Set(overview.issues.flatMap((item) => item.repository ?? [])),
+  ].sort();
+  function matches(id: string) {
+    const item = items.get(id);
+    if (repo && item?.repository !== repo) return false;
+    if (!term) return true;
+    const need = needs.get(id);
+    return [
+      id,
+      item?.title,
+      item?.project?.name,
+      item?.repository,
+      item?.mode,
+      item?.currentPhase?.text,
+      need?.title,
+      need?.reason,
+      item && statusDetail(item),
+    ]
+      .join(" ")
+      .toLowerCase()
+      .includes(term);
+  }
+  const groups = (
+    [
+      ["attention", "Needs you", attentionIds],
+      ["flight", "In flight", flight.map((item) => item.id)],
+      ["merge", "Merge queue", merge.map((item) => item.id)],
+      ["queued", "Queued", queued.map((item) => item.id)],
+      ["merged", "Finished", finished.map((item) => item.id)],
+    ] as const
+  ).map(([id, name, rows]) => ({ id, name, rows: rows.filter(matches) }));
+  const total = groups.reduce((sum, g) => sum + g.rows.length, 0);
+  const visible = groups.filter((g) => (filter === "all" || filter === g.id) && g.rows.length);
+  const ids = visible.flatMap((g) => (closed.includes(g.id) ? [] : g.rows));
+  const selected = ids.includes(focused)
+    ? focused
+    : selection && ids.includes(selection)
+      ? selection
+      : ids[0];
+  const empty = !overview.issues.length && !overview.questions.length;
+  const quiet = filter === "all" && !query && !repo && total === finished.length;
+  function choose(id: string) {
+    focus("");
+    setFilter(id);
+    fold([]);
+  }
   return (
-    <div className="overview-home">
-      <Toolbar
-        title="Overview"
-        filters={
-          <a className="overview-all" href={routeHref({ view: "issues", id: null })}>
-            All issues
-          </a>
-        }
-        summary={
-          <div className="overview-tally">
-            {groups
-              .filter((group) => group[3])
-              .map(([id, , , tally, rows]) => (
-                <span
-                  key={id}
-                  data-attention={(id === "attention" && rows.length > 0) || undefined}
-                >
-                  <b data-overview-count={id}>{rows.length}</b> {tally}
-                </span>
+    <>
+      <div className="overview-filters">
+        <div className="ds-tabs" aria-label="Work status" role="group">
+          <FilterTab
+            label="All"
+            count={total}
+            active={filter === "all"}
+            onClick={() => choose("all")}
+          />
+          {groups.map(({ id, name, rows }) => (
+            <button
+              type="button"
+              className="ds-tab"
+              key={id}
+              aria-pressed={filter === id}
+              onClick={() => choose(id)}
+            >
+              {name}
+              <b
+                className="ds-count"
+                data-attention={(id === "attention" && rows.length > 0) || undefined}
+                data-overview-count={id}
+              >
+                {rows.length}
+              </b>
+            </button>
+          ))}
+        </div>
+        <div className="ds-filters">
+          <label className="ds-filter-field">
+            <Search aria-hidden="true" size={14} />
+            <input
+              type="search"
+              placeholder="Search work…"
+              aria-label="Search work"
+              value={query}
+              ref={input}
+              onChange={(event) => {
+                if ("value" in event.target) search(String(event.target.value));
+                fold([]);
+              }}
+            />
+          </label>
+          <label className="ds-filter-field">
+            <BookMarked aria-hidden="true" size={14} />
+            <select
+              aria-label="Filter by repository"
+              value={repo}
+              onChange={(event) => {
+                if ("value" in event.target) scope(String(event.target.value));
+                fold([]);
+              }}
+            >
+              <option value="">All repositories</option>
+              {repo && !repositories.includes(repo) && <option value={repo}>{repo}</option>}
+              {repositories.map((name) => (
+                <option key={name}>{name}</option>
               ))}
-          </div>
-        }
-      />
-      <div className="mx-6">{markup(warnings)}</div>
-      {quiet && (
-        <p className="overview-quiet">Nothing needs you, and no work is running or waiting.</p>
+            </select>
+          </label>
+        </div>
+      </div>
+      {notice && (
+        <div className="overview-notice" role="status">
+          {notice}
+          <button type="button" onClick={() => notify("")}>
+            Dismiss
+          </button>
+        </div>
       )}
-      {groups
-        .filter((group) => group[4].length > 0)
-        .map(([id, name, state, , rows]) => (
-          <section
-            key={id}
-            aria-labelledby={`${id}-heading`}
-            className={id === "merged" ? "overview-done" : undefined}
-          >
-            <GroupHeader id={`${id}-heading`} name={name} state={state} count={rows.length} />
-            {rows.map((key) =>
-              overviewRow(
-                key,
-                items.get(key),
-                needs.get(key),
-                key === selected,
-                overview.generatedAt,
-              ),
-            )}
-          </section>
-        ))}
-      {markup(stats)}
-    </div>
+      <div className="overview-layout">
+        <div className="overview-work">
+          {empty ? (
+            <div className="empty">
+              {linear === false
+                ? "No issues yet. Use New work to start a task or save it for later."
+                : EMPTY_ISSUES}
+            </div>
+          ) : !visible.length ? (
+            <div className="empty">
+              No matching work.
+              <div>
+                <button
+                  className="btn"
+                  onClick={() => {
+                    scope("");
+                    search("");
+                    choose("all");
+                  }}
+                >
+                  Clear filters
+                </button>
+              </div>
+            </div>
+          ) : (
+            quiet && (
+              <p className="overview-quiet">
+                Nothing needs you, and no work is running or waiting.
+              </p>
+            )
+          )}
+          {visible.map(({ id, name, rows }) => {
+            const collapsed = closed.includes(id);
+            return (
+              <section key={id} aria-labelledby={`${id}-heading`}>
+                <h2 className="ds-group" id={`${id}-heading`}>
+                  <button
+                    type="button"
+                    aria-expanded={!collapsed}
+                    onClick={() =>
+                      fold((current) =>
+                        collapsed ? current.filter((key) => key !== id) : [...current, id],
+                      )
+                    }
+                  >
+                    <ChevronDown size={15} aria-hidden="true" />
+                    {name}
+                    <span className="ds-count">{rows.length}</span>
+                  </button>
+                </h2>
+                {!collapsed &&
+                  rows.map((key) =>
+                    overviewRow(
+                      key,
+                      items.get(key),
+                      needs.get(key),
+                      key === selected,
+                      overview.generatedAt,
+                      focus,
+                      tools?.control ? control : undefined,
+                      pending,
+                    ),
+                  )}
+              </section>
+            );
+          })}
+        </div>
+        <OverviewRail overview={overview} tools={tools} />
+      </div>
+    </>
   );
 }
 
@@ -259,6 +468,9 @@ function overviewRow(
   need: NeedsYou | undefined,
   selected: boolean,
   now: string,
+  focus: (id: string) => void,
+  control: ((item: OverviewIssue) => Promise<void>) | undefined,
+  pending: string,
 ) {
   const href = item ? routeHref({ view: "issues", id }) : need!.href;
   const title = item?.title ?? need!.title;
@@ -271,12 +483,33 @@ function overviewRow(
     ...(phaseText && quietFor ? [quietFor] : []),
   ].join(" · ");
   const since =
-    item?.state === "merged"
-      ? mergedAt(item)
+    item && !need && DONE_STATES.includes(item.state)
+      ? finishedAt(item)
       : (phase?.since ?? item?.doing?.since ?? item?.stateTimes?.since);
   const active = !need && !phaseText && item?.state === "running" ? item.activeMs : undefined;
   const age = compactDuration(active ?? Date.parse(now) - Date.parse(since ?? ""));
   const ageDetail = [timing?.start, item && itemAgeLine(item)].filter(Boolean).join(" · ");
+  const context = item && workContext(item);
+  const blocker =
+    item?.state === "queued" &&
+    (item.held?.reason === "blocked" ? item.held.blockers[0] : item.blockers[0]);
+  const ci = item?.state === "merge_queue" && item.pr && safeHref(item.pr.url);
+  const open = ci
+    ? "View CI"
+    : blocker
+      ? "Blocker"
+      : item?.state === "verifying"
+        ? "View checks"
+        : item?.state === "completed"
+          ? "View result"
+          : "Open";
+  const target = ci
+    ? ci.replace(/\/$/, "") + "/checks"
+    : blocker
+      ? routeHref({ view: "issues", id: blocker })
+      : item?.state === "verifying"
+        ? href + "#issue-closeout"
+        : href;
   const answer = need?.action === "Answer question";
   const action = answer
     ? "Answer"
@@ -286,26 +519,51 @@ function overviewRow(
   return (
     <GridRow key={id} selected={selected} className="overview-grid">
       <StatusGlyph state={item?.state ?? "awaiting_input"} glyphOnly />
-      <a className="overview-id" data-overview-open={id} href={href}>
+      <a className="overview-id" data-overview-open={id} href={href} onFocus={() => focus(id)}>
         {id}
       </a>
       <a className="overview-title" href={href} tabIndex={-1} title={title}>
-        {title}
+        <span>{title}</span>
+        {context && <small>{context}</small>}
       </a>
       <span
         className={`overview-detail${need ? " overview-wait" : ""}`}
         title={phaseText && phase ? phaseLine(phase, now) : detail}
       >
-        {detail}
+        {need?.action === "Retry" ? detail.replace(/^Failed: /, "") : detail}
       </span>
       <span className="overview-action">
-        {need && (
+        {(need?.action === "Resume" || need?.action === "Retry") &&
+        item?.workItemId &&
+        item.version !== undefined &&
+        control ? (
+          <button
+            type="button"
+            className="overview-wait-link"
+            disabled={!!pending}
+            onClick={() => void control(item)}
+            aria-label={`${need.action}: ${id}`}
+          >
+            {pending === id ? (need.action === "Resume" ? "Resuming…" : "Retrying…") : need.action}
+          </button>
+        ) : need ? (
           <a
+            className="overview-wait-link"
             href={need.href}
             aria-label={`${need.action}: ${id}`}
             data-overview-answer={answer ? "" : undefined}
           >
             {action}
+            {answer && need.href.endsWith("#issue-questions") && <ArrowRight size={14} />}
+          </a>
+        ) : (
+          <a
+            href={target}
+            aria-label={`${open} ${id}`}
+            target={ci ? "_blank" : undefined}
+            rel={ci ? "noopener noreferrer" : undefined}
+          >
+            {open}
           </a>
         )}
       </span>
@@ -316,5 +574,4 @@ function overviewRow(
   );
 }
 
-const EMPTY_PAGES = "Questions, the merge queue and findings fill as work moves through Paws.";
 export const EMPTY_ISSUES = "No issues yet. Delegate an issue to Paws in Linear.";

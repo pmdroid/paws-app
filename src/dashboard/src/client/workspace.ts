@@ -192,7 +192,10 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
   }
   const session = (await response.json()) as BrowserSession;
   const linear = session.signIn !== "github";
-  setWorkspaceReader(JSON.stringify([session.userId ?? null, session.workspaceId, session.role]));
+  setWorkspaceReader(
+    JSON.stringify([session.userId ?? null, session.workspaceId, session.role]),
+    !linear,
+  );
   signedInWorkspace =
     session.workspaces.find((workspace) => workspace.id === session.workspaceId)?.name ?? null;
   setSettingsAdmin(session.role === "admin", session.pluginSystem === true);

@@ -98,6 +98,28 @@ test("the typed answer posts trimmed, and an empty one is not sent", async () =>
   });
 });
 
+test("choosing Other opens an answer field and sends only the typed reply", () => {
+  const { id, form, submit } = card("Q-other");
+  form.classList.add("issue-ask");
+  form.innerHTML = `<fieldset data-question="${id}"><input type="radio" name="option" value="CSV" checked><input type="radio" name="option" value="" data-custom-answer></fieldset><details class="issue-ask-context"><summary>Add context</summary><textarea name="answer"></textarea></details><button type="submit">Submit answer</button>`;
+  const custom = form.querySelector("[data-custom-answer]") as unknown as HTMLInputElement;
+  const send = form.querySelector("button")!;
+  const typed = form.querySelector("textarea") as unknown as HTMLTextAreaElement;
+  custom.checked = true;
+  rememberQuestionAnswerDraft(custom);
+  expect(form.querySelector("details")!.open).toBe(true);
+  expect(typed.placeholder).toBe("Type your answer…");
+  expect(send.disabled).toBe(true);
+  typed.value = "Use YAML";
+  rememberQuestionAnswerDraft(typed);
+  expect(send.disabled).toBe(false);
+  submit(send);
+  expect(JSON.parse(requests[0]!.init.body as string)).toEqual({
+    questionId: id,
+    answer: "Use YAML",
+  });
+});
+
 test("a 409 shows the server's error and enables the controls again", async () => {
   const { id, form, submit } = card("Q-3");
   submit(form.querySelector('button[name="option"]')!);

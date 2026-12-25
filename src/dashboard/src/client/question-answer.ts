@@ -85,8 +85,8 @@ export function resetQuestionAnswerStateForTest(): void {
 
 const choices = new Map<string, string>();
 
-export function questionChoice(questionId: string): string {
-  return choices.get(questionId) ?? "";
+export function questionChoice(questionId: string): string | undefined {
+  return choices.get(questionId);
 }
 
 export function setQuestionChoice(questionId: string, choice: string | null): void {
@@ -137,6 +137,7 @@ export function rememberQuestionTarget(question: QuestionTargetInput): void {
     head,
   });
   if (!changed) return;
+  choices.delete(question.id);
   clearTextDrafts("answer", question.id);
 }
 
