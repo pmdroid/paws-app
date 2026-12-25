@@ -1,3 +1,4 @@
+import { waitFor } from "./wait-for";
 import { attachWithScriptedIntake as attachOrchestrator } from "./scripted-intake";
 import { EMPTY_CLOSEOUT_POLICY } from "./helpers";
 import { writeFileSync } from "node:fs";
@@ -138,7 +139,10 @@ test("a restart with four recovering tasks resumes them one at a time, oldest fi
       )!;
       expect(await first.gate.accept(event)).toBe(true);
       await first.orchestrator.onLinearEvent(event);
-      await Bun.sleep(5);
+      await waitFor(async () => (await listWorkItems(db)).length >= index + 1, {
+        what: "issue admission " + id,
+        timeoutMs: 10_000,
+      });
     }
     await until(
       () => implementations.length === 4,
@@ -195,6 +199,8 @@ test("a restart with four recovering tasks resumes them one at a time, oldest fi
   } finally {
     firstStop.abort();
     secondStop.abort();
+    await first.orchestrator.shutdown().catch(() => undefined);
+    await firstLoop.catch(() => undefined);
     await second?.orchestrator.shutdown().catch(() => undefined);
     await secondLoop?.catch(() => undefined);
     await close();
@@ -206,11 +212,7 @@ async function until(
   done: () => boolean | Promise<boolean>,
   describe: () => Promise<string>,
 ): Promise<void> {
-  const deadline = Date.now() + 60_000;
-  while (!(await done())) {
-    if (Date.now() > deadline) throw new Error(await describe());
-    await Bun.sleep(10);
-  }
+  await waitFor(done, { timeoutMs: 60_000, observe: describe });
 }
 
 async function detail(db: Db): Promise<string> {

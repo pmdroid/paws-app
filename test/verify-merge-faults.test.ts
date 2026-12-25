@@ -1,3 +1,4 @@
+import { waitFor } from "./wait-for";
 import { generateKeyPairSync } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import path from "node:path";
@@ -206,29 +207,32 @@ async function runWithFault(
   });
   try {
     await orchestrator.onLinearEvent(linearEvent());
-    const deadline = Date.now() + 90_000;
-    while (
-      Date.now() < deadline &&
-      !["failed", "merged", "awaiting_input"].includes((await stateOfPg(db, "ENG-7")) ?? "")
-    ) {
-      await db.run((q) =>
-        q.exec(
-          q.orm
-            .update(q.t.job)
-            .set({ maxAttempts: 3 })
-            .where(
-              and(
-                inArray(q.t.job.queue, [JOB_KIND.merge, JOB_KIND.reverify]),
-                eq(q.t.job.status, "pending"),
+    const currentState = () => stateOfPg(db, "ENG-7");
+    const settled = async () =>
+      ["failed", "merged", "awaiting_input"].includes((await currentState()) ?? "");
+    await waitFor(
+      async () => {
+        if (await settled()) return true;
+        await db.run((q) =>
+          q.exec(
+            q.orm
+              .update(q.t.job)
+              .set({ maxAttempts: 3 })
+              .where(
+                and(
+                  inArray(q.t.job.queue, [JOB_KIND.merge, JOB_KIND.reverify]),
+                  eq(q.t.job.status, "pending"),
+                ),
               ),
-            ),
-        ),
-      );
-      if ((await jobs.tick()) === null) {
-        await outbox.tick();
-        await Bun.sleep(25);
-      }
-    }
+          ),
+        );
+        if ((await jobs.tick()) === null) {
+          await outbox.tick();
+        }
+        return await settled();
+      },
+      { timeoutMs: 90_000, what: "outcome after fault", observe: currentState },
+    );
     while ((await outbox.tick()).length > 0) await outbox.idle();
     const progress = (kind: string) =>
       tracker.progress.filter((update) => update.kind === kind).map((update) => update.body);

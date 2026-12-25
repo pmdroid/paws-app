@@ -1445,20 +1445,21 @@ async function runRemoteFault(fault: Fault) {
       lifecycle,
     });
     await worker.orchestrator.reconcileExecution();
-    const deadline = Date.now() + 45_000;
-    while (
-      Date.now() < deadline &&
-      !["merge_queue", "merged", "failed", "awaiting_input"].includes(
-        (await getWorkItem(db, item.id))?.state ?? "",
-      )
-    ) {
-      const ran = await worker.jobs.tick();
-      await recover();
-      if (ran === null) {
-        await outbox.tick();
-        await Bun.sleep(10);
-      }
-    }
+    const currentState = () => getWorkItem(db, item.id).then((current) => current?.state);
+    const settled = async () =>
+      ["merge_queue", "merged", "failed", "awaiting_input"].includes((await currentState()) ?? "");
+    await waitFor(
+      async () => {
+        if (await settled()) return true;
+        const ran = await worker.jobs.tick();
+        await recover();
+        if (ran === null) {
+          await outbox.tick();
+        }
+        return await settled();
+      },
+      { timeoutMs: 45_000, what: "outcome after fault", observe: currentState },
+    );
     while ((await outbox.tick()).length > 0) await outbox.idle();
     const progress = (kind: string) =>
       tracker.progress.filter((update) => update.kind === kind).map((update) => update.body);

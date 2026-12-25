@@ -1,3 +1,4 @@
+import { waitFor } from "./wait-for";
 import { writeAgentSettings } from "./fixture-agent-defaults";
 import { readFileSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -538,39 +539,44 @@ async function runPreflight(fault: {
   try {
     await fault.pause?.(db);
     await orchestrator.onLinearEvent(createdEvent());
-    const deadline = Date.now() + 60_000;
-    while (
-      Date.now() < deadline &&
-      !["merge_queue", "merged", "failed", "cancelled", "awaiting_input"].includes(
+    const settled = async () =>
+      ["merge_queue", "merged", "failed", "cancelled", "awaiting_input"].includes(
         (await stateOfPg(db, "ENG-7")) ?? "",
-      )
-    ) {
-      if (await fault.until?.(db)) break;
-      ticking = tickWithRestartsPg(jobs, orchestrator, db);
-      const job = await Promise.race([ticking, started]);
-      if (implemented) break;
-      ticking = undefined;
-      if (clock instanceof FakeClock) {
-        const held = (await listJobs(db)).find(
-          (entry) => entry.queue === JOB_KIND.start && entry.status === "pending",
-        );
-        if (held && held.runAt > clock.now()) {
-          expect(held.runAt - clock.now()).toBe(300_000);
-          expect(await stateOfPg(db, "ENG-7")).toBe("queued");
-          clock.advance(held.runAt - clock.now());
+      );
+    await waitFor(
+      async () => {
+        if ((await settled()) || (await fault.until?.(db))) return true;
+        ticking = tickWithRestartsPg(jobs, orchestrator, db);
+        const job = await Promise.race([ticking, started]);
+        if (implemented) return true;
+        ticking = undefined;
+        if (clock instanceof FakeClock) {
+          const held = (await listJobs(db)).find(
+            (entry) => entry.queue === JOB_KIND.start && entry.status === "pending",
+          );
+          if (held && held.runAt > clock.now()) {
+            expect(held.runAt - clock.now()).toBe(300_000);
+            expect(await stateOfPg(db, "ENG-7")).toBe("queued");
+            clock.advance(held.runAt - clock.now());
+          }
         }
-      }
-      if (job === null) {
+        if (job === null) {
+          await outbox.tick();
+        }
+        return await settled();
+      },
+      { timeoutMs: 60_000, what: "preflight result", observe: () => stateOfPg(db, "ENG-7") },
+    );
+    const pending = async () => (await listOutbox(db)).some((row) => row.status === "pending");
+    await waitFor(
+      async () => {
+        if (!(await pending())) return true;
         await outbox.tick();
-        await Bun.sleep(20);
-      }
-    }
-    const drainBy = Date.now() + 10_000;
-    while (Date.now() < drainBy && (await listOutbox(db)).some((row) => row.status === "pending")) {
-      await outbox.tick();
-      await outbox.idle();
-      await Bun.sleep(10);
-    }
+        await outbox.idle();
+        return !(await pending());
+      },
+      { timeoutMs: 10_000, what: "outbox drain", observe: () => listOutbox(db) },
+    );
     const items = await listWorkItems(db);
     const runId = items.find((item) => item.linearIdentifier === "ENG-7")?.currentRunId;
     return {

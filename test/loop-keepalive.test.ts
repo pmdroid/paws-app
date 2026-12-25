@@ -139,7 +139,10 @@ test("the running keepalive names the agent's current plan step, never a bare Wo
   try {
     await orchestrator.onLinearEvent(event("created", null));
     running = tickWithRestartsPg(jobs, orchestrator, db);
-    for (let i = 0; i < 1_000 && ticks.length === 0; i++) await Bun.sleep(10);
+    await waitUntil(() => ticks.length > 0, {
+      timeoutMs: 10_000,
+      what: "keepalive callback registration",
+    });
     expect(ticks).toHaveLength(1);
 
     /* Why: Before the agent has a plan, the keepalive would repeat its last post_update line,
@@ -177,12 +180,15 @@ test("the running keepalive names the agent's current plan step, never a bare Wo
     await running;
     expect(await stateOfPg(db, "ENG-25")).toBe("paused");
   } finally {
+    intervalSpy.mockRestore();
     for (const file of [planned, release])
       if (file !== "" && !existsSync(file)) writeFileSync(file, "go");
-    await running;
-    await orchestrator.shutdown();
-    intervalSpy.mockRestore();
-    await close();
-    await layout.cleanup();
+    try {
+      await running;
+    } finally {
+      await orchestrator.shutdown();
+      await close();
+      await layout.cleanup();
+    }
   }
 }, 20_000);
