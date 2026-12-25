@@ -374,7 +374,6 @@ test("the workspace key pays for every agent, and personal work stays personal",
     bound.filter((row) => row.accountId.startsWith("key-")).map((row) => row.runnerId),
   ).toEqual(AGENTS.map(() => "requester-runner"));
 
-  // The requester has no account of their own and still gets the work done.
   await seed(db, (q) =>
     q.orm
       .update(q.t.agentAccount)
@@ -386,7 +385,6 @@ test("the workspace key pays for every agent, and personal work stays personal",
     expect(await payerOf(agent)).toBe(`key-${agent}`);
   }
 
-  // A lost key never falls back to the requester's own account.
   await seed(
     db,
     (q) => q.orm.update(q.t.agentAccount).set({ enabled: 1 }),
@@ -398,7 +396,6 @@ test("the workspace key pays for every agent, and personal work stays personal",
   );
   expect(await placed("claude")).toEqual({ offered: false, need, missing: need });
 
-  // Work that started on the member's account keeps it, whatever the setting says now.
   await seed(db, (q) =>
     q.orm.update(q.t.workItem).set({ paidBy: "member" }).where(eq(q.t.workItem.id, itemId)),
   );
@@ -413,7 +410,6 @@ test("the workspace key pays for every agent, and personal work stays personal",
   expect(await placed("codex")).toEqual(usable);
   expect(await payerOf("codex")).not.toBe("key-codex");
 
-  // Work without a VM follows the setting, and so does the setup checklist.
   await seed(db, (q) =>
     q.orm.update(q.t.workItem).set({ paidBy: null }).where(eq(q.t.workItem.id, itemId)),
   );

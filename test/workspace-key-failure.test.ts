@@ -294,7 +294,6 @@ test("three items failing on one key give one notice to each admin and none to r
   clock.advance(MINUTE);
   expect((await saveKey("sk-new")).status).toBe(200);
   expect(await notices()).toEqual([]);
-  // A turn that began with the replaced key says nothing about the new one.
   await failTurn("one", refused, clock.now() - 1);
   expect(await notices()).toEqual([]);
   await settle();
