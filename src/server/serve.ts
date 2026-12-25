@@ -137,6 +137,7 @@ import {
   handleIssueVmSettingsRequest,
   ISSUE_VM_SETTINGS_PATH,
   handlePluginSettings,
+  PLUGIN_PACKAGES_PATH,
   PLUGINS_SETTINGS_PATH,
   type PluginAdministration,
   EXPERIMENTAL_SETTINGS_PATH,
@@ -372,6 +373,10 @@ export type ServerOptions = {
     upToDateRules?: (signal: AbortSignal) => Promise<string[]>;
     riskGate?: { on: boolean; reason?: string };
     plugins?: PluginAdministration;
+    pluginPackages?: (
+      request: Request,
+      context: { principal: WorkspacePrincipal; csrfToken: string; trustedOrigin?: string },
+    ) => Promise<Response>;
     readRepositoryConfig?: MergeSettingsOptions["readRepositoryConfig"];
   };
   skillSettings?: {
@@ -1512,6 +1517,12 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       trustedOrigin: workspace?.origin,
     });
   }
+  if (path === PLUGIN_PACKAGES_PATH && principal && secrets.agentSettings?.pluginPackages)
+    return secrets.agentSettings.pluginPackages(request, {
+      principal,
+      csrfToken,
+      trustedOrigin: workspace?.origin,
+    });
   if (path === EXPERIMENTAL_SETTINGS_PATH && secrets.agentSettings && secrets.store) {
     const store = secrets.store;
     return (await handleExperimentalSettingsRequest(request, {

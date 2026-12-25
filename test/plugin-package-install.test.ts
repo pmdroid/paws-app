@@ -1,0 +1,292 @@
+import { afterEach, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
+import { gzipSync } from "node:zlib";
+import { eq } from "drizzle-orm";
+import { createFakeNpmRegistry } from "../src/agent-catalog";
+import { pluginPackageSteps, putWorkspaceUser, type Db } from "../src/db";
+import { createPluginPackages, handlePluginPackages } from "../src/plugin-packages";
+import { workspaceId } from "../src/workspace";
+import { tempStore } from "./pglite";
+import { seed } from "./pglite-fixtures";
+import { NOW, workspaceWithRunners } from "./runner-slot-fixture";
+
+const cleanups: (() => Promise<void>)[] = [];
+afterEach(async () => {
+  for (const close of cleanups.splice(0)) await close();
+});
+
+type Entry = { path: string; body?: string | Uint8Array; type?: string };
+function archive(entries: readonly Entry[]): Buffer {
+  const blocks = entries.flatMap(({ path, body = "", type = "0" }) => {
+    const bytes = Buffer.from(body);
+    const header = Buffer.alloc(512);
+    header.write(path, 0);
+    header.write("0000644\0", 100);
+    header.write(`${bytes.length.toString(8).padStart(11, "0")}\0`, 124);
+    header.write(type, 156);
+    header.write("ustar\0", 257);
+    return [header, bytes, Buffer.alloc((512 - (bytes.length % 512)) % 512)];
+  });
+  return gzipSync(Buffer.concat([...blocks, Buffer.alloc(1024)]));
+}
+const sha = (kind: "sha256" | "sha512", value: string | Uint8Array, as: "hex" | "base64") =>
+  createHash(kind).update(value).digest(as);
+
+const NAME = "@acme/paws-tracker";
+const CODE = "globalThis.pluginRan = true; export default () => null;";
+function packageFiles(
+  change: { manifest?: Record<string, unknown>; extra?: Entry[]; code?: string } = {},
+) {
+  const manifest = {
+    format: 1,
+    package: NAME,
+    version: "1.0.0",
+    id: "acme-tracker",
+    kind: "issue-provider",
+    label: "Acme",
+    apiVersion: 1,
+    needs: [],
+    entry: "plugin.js",
+    sha256: sha("sha256", CODE, "hex"),
+    ...change.manifest,
+  };
+  return [
+    { path: "package/package.json", body: "{}" },
+    { path: "package/paws-plugin.json", body: JSON.stringify(manifest) },
+    { path: "package/plugin.js", body: change.code ?? CODE },
+    ...(change.extra ?? []),
+  ];
+}
+
+async function fixture() {
+  const { db, close } = await tempStore();
+  cleanups.push(() => close());
+  const { workspace, userId } = await workspaceWithRunners(db);
+  const npm = createFakeNpmRegistry();
+  const files = new Map<string, () => Response>();
+  const downloads: string[] = [];
+  const packages = createPluginPackages({
+    store: db,
+    registry: npm.registry,
+    baseUrl: "https://registry.test",
+    now: () => NOW,
+    timeoutMs: 5_000,
+    fetch: async (url, init) => {
+      expect(init.redirect).toBe("error");
+      downloads.push(url);
+      return files.get(url)?.() ?? new Response(null, { status: 404 });
+    },
+  });
+  const publish = (content: Entry[], name = NAME, version = "1.0.0", integrity?: string) => {
+    const bytes = archive(content);
+    npm.publish(name, version, {
+      publishedAt: NOW,
+      integrity: integrity ?? `sha512-${sha("sha512", bytes, "base64")}`,
+    });
+    files.set(
+      `https://registry.test/${name}/-/${name.split("/").at(-1)}-${version}.tgz`,
+      () => new Response(new Uint8Array(bytes)),
+    );
+  };
+  const actor = { workspaceId: workspace.id, userId };
+  return { db, actor, npm, files, downloads, packages, publish };
+}
+const stored = (db: Db, version = "1.0.0") => db.run((q) => pluginPackageSteps(q, NAME, version));
+const audits = (db: Db) =>
+  db.run((q) =>
+    q.all(
+      q.orm
+        .select({
+          action: q.t.workspaceAccessAudit.action,
+          subject: q.t.workspaceAccessAudit.subject,
+        })
+        .from(q.t.workspaceAccessAudit),
+    ),
+  );
+const wanted = { package: NAME, version: "1.0.0" };
+
+test("a plugin is downloaded once, checked, stored and audited, and its code doesn't run", async () => {
+  const { db, actor, packages, publish, downloads } = await fixture();
+  publish(packageFiles());
+  const [first, second] = await Promise.all([
+    packages.install(actor, wanted),
+    packages.install(actor, wanted),
+  ]);
+  expect(first).toEqual(second);
+  expect(await packages.install(actor, wanted)).toEqual(first);
+  expect(downloads.length).toBeLessThanOrEqual(2);
+  const row = await stored(db);
+  expect(new TextDecoder().decode(row!.code)).toBe(CODE);
+  expect(row).toMatchObject({ pluginId: "acme-tracker", installedBy: actor.userId });
+  expect(await packages.list()).toHaveLength(1);
+  expect((await audits(db)).filter(({ action }) => action.startsWith("plugin."))).toEqual([
+    { action: "plugin.installed", subject: `${NAME}@1.0.0` },
+  ]);
+  expect(globalThis).not.toHaveProperty("pluginRan");
+});
+
+test("a bad package is refused and nothing is stored", async () => {
+  const { db, actor, packages, publish, files } = await fixture();
+  const refuse = async (message: string) => {
+    await expect(packages.install(actor, wanted)).rejects.toThrow(message);
+    expect(await stored(db)).toBeNull();
+  };
+  await refuse("npm has no version 1.0.0");
+  publish(packageFiles(), NAME, "1.0.0", `sha512-${"A".repeat(86)}==`);
+  await refuse("doesn't match the checksum that npm lists");
+  publish(packageFiles(), NAME, "1.0.0", "sha1-abc");
+  await refuse("no SHA-512 checksum");
+  publish(packageFiles({ code: "changed" }));
+  await refuse("doesn't match the checksum in its manifest");
+  publish(packageFiles({ extra: [{ path: "package/link", type: "2" }] }));
+  await refuse("contains a link");
+  publish(packageFiles({ extra: [{ path: "package/../../etc/passwd", body: "x" }] }));
+  await refuse("unsafe path");
+  publish(packageFiles({ extra: [{ path: "package/plugin.js", body: "x" }] }));
+  await refuse("contains a file twice");
+  publish(
+    packageFiles({ extra: [{ path: "package/zeros", body: new Uint8Array(13 * 1024 * 1024) }] }),
+  );
+  await refuse("damaged or too large");
+  publish([{ path: "package/package.json", body: "{}" }]);
+  await refuse("isn't a Paws plugin");
+  publish(packageFiles({ manifest: { version: "2.0.0" } }));
+  await refuse("names another package or version");
+  publish(packageFiles({ manifest: { id: "sample-check", kind: "stage" } }));
+  await refuse("can't install plugins of this kind yet");
+  publish(packageFiles({ manifest: { id: "linear" } }));
+  await refuse("belongs to a plugin that ships with Paws");
+
+  publish(packageFiles());
+  const url = "https://registry.test/@acme/paws-tracker/-/paws-tracker-1.0.0.tgz";
+  files.set(url, () => new Response(new Uint8Array(10 * 1024 * 1024 + 1)));
+  await refuse("larger than 10 MB");
+  files.set(url, () => {
+    throw new Error("connection reset");
+  });
+  await refuse("could not download the package");
+});
+
+test("a download that never ends is stopped", async () => {
+  const { db, actor, npm, publish } = await fixture();
+  publish(packageFiles());
+  const slow = createPluginPackages({
+    store: db,
+    registry: npm.registry,
+    timeoutMs: 20,
+    fetch: (_url, init) =>
+      new Promise((_resolve, reject) =>
+        init.signal!.addEventListener("abort", () => reject(init.signal!.reason)),
+      ),
+  });
+  await expect(slow.install(actor, wanted)).rejects.toThrow("could not download the package");
+});
+
+test("only an exact version is accepted, and a version never changes its content", async () => {
+  const { actor, packages, publish } = await fixture();
+  for (const version of ["latest", "^1.0.0", "1.x", ""])
+    await expect(packages.install(actor, { package: NAME, version })).rejects.toThrow(
+      "exact version",
+    );
+  await expect(
+    packages.install(actor, { package: "https://evil.test/x", version: "1.0.0" }),
+  ).rejects.toThrow("npm package name");
+  publish(packageFiles());
+  await packages.install(actor, wanted);
+  publish(packageFiles({ extra: [{ path: "package/README.md", body: "new" }] }));
+  await expect(packages.install(actor, wanted)).rejects.toThrow("Integrity changed");
+  publish(packageFiles({ manifest: { version: "1.1.0" } }), NAME, "1.1.0");
+  await packages.install(actor, { package: NAME, version: "1.1.0" });
+  expect((await packages.list()).map(({ manifest }) => manifest.version)).toEqual([
+    "1.0.0",
+    "1.1.0",
+  ]);
+  publish(packageFiles({ manifest: { package: "copycat" } }), "copycat");
+  await expect(packages.install(actor, { package: "copycat", version: "1.0.0" })).rejects.toThrow(
+    `${NAME} already provides`,
+  );
+});
+
+test("a plugin in use can't be removed", async () => {
+  const { db, actor, packages, publish } = await fixture();
+  publish(packageFiles());
+  await packages.install(actor, wanted);
+  const source = (state: "connected" | "disconnected") => ({
+    id: "install",
+    workspaceId: actor.workspaceId,
+    source: "acme-tracker",
+    instance: "acme",
+    state,
+    accountId: "acme",
+    createdAt: NOW,
+    updatedAt: NOW,
+  });
+  await seed(db, (q) => q.orm.insert(q.t.issueSourceInstall).values(source("connected")));
+  await expect(packages.remove(actor, NAME)).rejects.toThrow("still connected");
+  await seed(db, (q) =>
+    q.orm
+      .update(q.t.issueSourceInstall)
+      .set({ state: "disconnected" })
+      .where(eq(q.t.issueSourceInstall.id, "install")),
+  );
+  expect(await packages.remove(actor, NAME)).toBe(true);
+  expect(await packages.remove(actor, NAME)).toBe(false);
+  expect(await audits(db)).toContainEqual({ action: "plugin.removed", subject: NAME });
+});
+
+test("the API is for admins, and with two workspaces for nobody", async () => {
+  const { db, actor, packages, publish } = await fixture();
+  publish(packageFiles());
+  const call = (method: string, body?: unknown, options: { userId?: string; csrf?: string } = {}) =>
+    handlePluginPackages(
+      new Request("http://127.0.0.1/api/settings/plugin-packages", {
+        method,
+        headers: { "content-type": "application/json", "x-paws-csrf": options.csrf ?? "token" },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      }),
+      {
+        store: db,
+        packages,
+        csrfToken: "token",
+        principal: {
+          workspaceId: actor.workspaceId,
+          userId: options.userId ?? actor.userId,
+        } as Parameters<typeof handlePluginPackages>[1]["principal"],
+      },
+    );
+  const member = await putWorkspaceUser(db, {
+    id: workspaceId(),
+    linearUserId: "member",
+    name: "Member",
+    email: "member@example.invalid",
+  });
+  await seed(db, (q) =>
+    q.orm.insert(q.t.workspaceMember).values({
+      workspaceId: actor.workspaceId,
+      userId: member,
+      role: "member",
+      source: "linear",
+      active: 1,
+      checkedAt: NOW,
+    }),
+  );
+  expect((await call("GET", undefined, { userId: member })).status).toBe(403);
+  expect((await call("POST", wanted, { userId: member })).status).toBe(403);
+  await expect(packages.install({ ...actor, userId: member }, wanted)).rejects.toThrow(
+    "Only an admin",
+  );
+  expect((await call("POST", wanted, { csrf: "wrong" })).status).toBe(403);
+  expect((await call("POST", { package: NAME })).status).toBe(400);
+  expect((await call("POST", wanted)).status).toBe(200);
+  expect(await (await call("GET")).json()).toMatchObject({
+    plugins: [{ package: NAME, version: "1.0.0", id: "acme-tracker", label: "Acme" }],
+  });
+
+  await seed(db, (q) =>
+    q.orm.insert(q.t.workspace).values({ id: workspaceId(), name: "Second", createdAt: NOW }),
+  );
+  const refused = await call("DELETE", { package: NAME });
+  expect(refused.status).toBe(403);
+  expect(await refused.text()).toContain("more than one workspace");
+  expect(await stored(db)).not.toBeNull();
+});

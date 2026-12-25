@@ -23,6 +23,7 @@ import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
 import { json, localRequest, readJson, sameToken } from "./handler";
 
 export const PLUGINS_SETTINGS_PATH = "/api/settings/plugins";
+export const PLUGIN_PACKAGES_PATH = "/api/settings/plugin-packages";
 
 type Health = { state: VmProviderCheckState; facts: readonly { name: string; text: string }[] };
 type Values = Record<string, unknown>;
