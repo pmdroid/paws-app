@@ -141,7 +141,7 @@ export async function tickUntil(
     async () => {
       if (await done()) return true;
       await tickWithRestarts(jobs, orchestrator, db);
-      return false;
+      return await done();
     },
     { timeoutMs: deadline - Date.now(), what: done.toString(), observe: () => listJobs(db) },
   );
@@ -283,7 +283,10 @@ export async function runGitHubQueue(
           lastEnqueued = queue.enqueued.length;
           rounds = 0;
         }
-        if ((await tickWithRestarts(jobs, orchestrator, db)) !== null) return false;
+        if ((await tickWithRestarts(jobs, orchestrator, db)) !== null)
+          return ["merged", "failed", "awaiting_input"].includes(
+            (await stateOf(db, "ENG-95")) ?? "",
+          );
         const pull = [...pulls.values()][0] ?? 0;
         if (pull > 0 && queue.isQueued(pull)) {
           const response = await handleStatusRequest(
@@ -583,7 +586,7 @@ export async function runCiFix(options: {
           );
         }
         await tickWithRestarts(jobs, orchestrator, db);
-        return false;
+        return ["merged", "failed"].includes((await stateOf(db, "ENG-94")) ?? "");
       },
       { timeoutMs: 90_000, what: "CI fix outcome", observe: () => stateOf(db, "ENG-94") },
     );
