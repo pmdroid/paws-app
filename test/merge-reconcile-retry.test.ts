@@ -1,3 +1,4 @@
+import { waitFor } from "./wait-for";
 import { syncSteps } from "../src/runner-backend";
 import { generateKeyPairSync } from "node:crypto";
 import { writeFileSync } from "node:fs";
@@ -189,19 +190,22 @@ async function delegate(failures: number) {
         )
       )[0]!.n,
     async until(done: () => Promise<boolean>) {
-      const deadline = Date.now() + 90_000;
-      while (Date.now() < deadline && !(await done())) {
-        await seed(db, (q) =>
-          q.orm
-            .update(q.t.job)
-            .set({ runAt: 0 })
-            .where(and(eq(q.t.job.queue, JOB_KIND.merge), eq(q.t.job.status, "pending"))),
-        );
-        if ((await jobs.tick()) === null) {
-          await outbox.tick();
-          await Bun.sleep(25);
-        }
-      }
+      await waitFor(
+        async () => {
+          if (await done()) return true;
+          await seed(db, (q) =>
+            q.orm
+              .update(q.t.job)
+              .set({ runAt: 0 })
+              .where(and(eq(q.t.job.queue, JOB_KIND.merge), eq(q.t.job.status, "pending"))),
+          );
+          if ((await jobs.tick()) === null) {
+            await outbox.tick();
+          }
+          return await done();
+        },
+        { timeoutMs: 90_000, what: done.toString(), observe: () => this.detail() },
+      );
       while ((await outbox.tick()).length > 0) await outbox.idle();
       expect(await done(), await this.detail()).toBe(true);
     },

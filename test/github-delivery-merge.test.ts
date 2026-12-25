@@ -1,3 +1,4 @@
+import { waitFor } from "./wait-for";
 import { generateKeyPairSync } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import path from "node:path";
@@ -139,17 +140,19 @@ test("a green check_suite delivery for the pull request's head merges it before 
       updatedAtMs: Date.now(),
       payload: "{}",
     });
-    const deadline = Date.now() + 90_000;
-    while (
-      Date.now() < deadline &&
-      !(await parkedForCi()) &&
-      (await stateOfPg(db, "ENG-9")) !== "failed"
-    ) {
-      if ((await jobs.tick()) === null) {
-        await outbox.tick();
-        await Bun.sleep(25);
-      }
-    }
+    const tick = async () => {
+      if ((await jobs.tick()) === null) await outbox.tick();
+    };
+    const parkedOrFailed = async () =>
+      (await parkedForCi()) || (await stateOfPg(db, "ENG-9")) === "failed";
+    await waitFor(
+      async () => {
+        if (await parkedOrFailed()) return true;
+        await tick();
+        return Boolean(await parkedOrFailed());
+      },
+      { timeoutMs: 90_000, what: "ENG-9 parked for CI", observe: () => stateOfPg(db, "ENG-9") },
+    );
     const parked = await parkedForCi();
     expect(parked, (await stateOfPg(db, "ENG-9")) ?? "").toBeDefined();
     const head = (parked!.payload as { ciWaitHead: string }).ciWaitHead;
@@ -166,12 +169,18 @@ test("a green check_suite delivery for the pull request's head merges it before 
       },
       Date.now(),
     );
-    while (Date.now() < parked!.runAt && (await stateOfPg(db, "ENG-9")) !== "merged") {
-      if ((await jobs.tick()) === null) {
-        await outbox.tick();
-        await Bun.sleep(25);
-      }
-    }
+    await waitFor(
+      async () => {
+        if ((await stateOfPg(db, "ENG-9")) === "merged") return true;
+        await tick();
+        return (await stateOfPg(db, "ENG-9")) === "merged";
+      },
+      {
+        timeoutMs: parked!.runAt - Date.now(),
+        what: "ENG-9 merge before scheduled retry",
+        observe: () => stateOfPg(db, "ENG-9"),
+      },
+    );
     expect(await stateOfPg(db, "ENG-9")).toBe("merged");
     expect(Date.now()).toBeLessThan(parked!.runAt);
   } finally {

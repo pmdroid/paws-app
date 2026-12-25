@@ -207,16 +207,18 @@ test("a merge-queue re-check waits for CI, sends red CI to a fix, a conflict to 
   });
   try {
     await orchestrator.onLinearEvent(linearEvent());
-    const deadline = Date.now() + 120_000;
-    while (
-      Date.now() < deadline &&
-      !["failed", "merged", "awaiting_input"].includes((await stateOfPg(db, "ENG-8")) ?? "")
-    ) {
-      if ((await tickWithRestartsPg(jobs, orchestrator, db)) === null) {
-        await outbox.tick();
-        await Bun.sleep(25);
-      }
-    }
+    const finished = async () =>
+      ["failed", "merged", "awaiting_input"].includes((await stateOfPg(db, "ENG-8")) ?? "");
+    await waitFor(
+      async () => {
+        if (await finished()) return true;
+        if ((await tickWithRestartsPg(jobs, orchestrator, db)) === null) {
+          await outbox.tick();
+        }
+        return await finished();
+      },
+      { timeoutMs: 120_000, what: "ENG-8 outcome", observe: () => stateOfPg(db, "ENG-8") },
+    );
     while ((await outbox.tick()).length > 0) await outbox.idle();
     const detail = JSON.stringify({
       heads,

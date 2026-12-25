@@ -72,9 +72,7 @@ test("src contains no empty catches", () => {
 
 const SLEEPS = /\bawait\s+sleep\(|\bBun\.sleep\(/;
 const SLEEPING_TESTS = new Set([
-  "accepted-candidate.test.ts",
   "app-recovery-attribution.test.ts",
-  "ci-recheck.test.ts",
   "closeout-evidence-objects.test.ts",
   "closeout-session.test.ts",
   "closeout-timeout-policy.test.ts",
@@ -82,7 +80,6 @@ const SLEEPING_TESTS = new Set([
   "credential-refresh.test.ts",
   "evidence-resources.test.ts",
   "first-delegation-budget.test.ts",
-  "github-delivery-merge.test.ts",
   "github-hosted-connect.test.ts",
   "http-request-metrics.test.ts",
   "job-workers.test.ts",
@@ -117,10 +114,8 @@ const SLEEPING_TESTS = new Set([
   "loop.question-resume.test.ts",
   "loop.remote-follow-up.test.ts",
   "loop.visual-review.test.ts",
-  "merge-reconcile-retry.test.ts",
   "preflight-cleanup.test.ts",
   "preflight-retries.test.ts",
-  "push-outage.test.ts",
   "recovering-slot-reservation.test.ts",
   "remote-closeout-output.test.ts",
   "restart-activity-keys.test.ts",

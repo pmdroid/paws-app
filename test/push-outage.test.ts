@@ -1,3 +1,4 @@
+import { waitFor } from "./wait-for";
 import { generateKeyPairSync } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import path from "node:path";
@@ -153,14 +154,17 @@ async function delegate(refusal: string) {
     probeNow: () => pendingMerge(db, { runAt: 0 }),
     progress,
     async until(done: () => boolean | Promise<boolean>, each?: () => Promise<void>) {
-      const deadline = Date.now() + 90_000;
-      while (Date.now() < deadline && !(await done())) {
-        await each?.();
-        if ((await jobs.tick()) === null) {
-          await outbox.tick();
-          await Bun.sleep(25);
-        }
-      }
+      await waitFor(
+        async () => {
+          if (await done()) return true;
+          await each?.();
+          if ((await jobs.tick()) === null) {
+            await outbox.tick();
+          }
+          return await done();
+        },
+        { timeoutMs: 90_000, what: done.toString(), observe: () => this.detail() },
+      );
       while ((await outbox.tick()).length > 0) await outbox.idle();
       expect(await done(), await this.detail()).toBe(true);
     },

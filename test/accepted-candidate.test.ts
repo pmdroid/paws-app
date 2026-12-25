@@ -1,3 +1,4 @@
+import { waitFor } from "./wait-for";
 import { generateKeyPairSync } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import path from "node:path";
@@ -151,38 +152,40 @@ async function runAccepted(options: {
   });
   try {
     await orchestrator.onLinearEvent(linearEvent());
-    const deadline = Date.now() + 90_000;
-    while (
-      Date.now() < deadline &&
-      !["failed", "merged"].includes((await stateOfPg(db, "ENG-8")) ?? "")
-    ) {
-      await seed(db, (q) =>
-        q.orm
-          .update(q.t.job)
-          .set({ maxAttempts: 3 })
-          .where(and(eq(q.t.job.queue, JOB_KIND.merge), eq(q.t.job.status, "pending"))),
-      );
-      const item = (await listWorkItems(db)).find((entry) => entry.linearIdentifier === "ENG-8");
-      if (options.capAfterAcceptance && !capChecked && item?.state === "merge_queue") {
-        expect((await getWorkItem(db, item.id))?.acceptedHead).toMatch(/^[0-9a-f]{40}$/);
-        const runId = item.currentRunId;
-        if (runId) await markRun(db, runId, "active", Date.now());
+    const finished = async () =>
+      ["failed", "merged"].includes((await stateOfPg(db, "ENG-8")) ?? "");
+    await waitFor(
+      async () => {
+        if (await finished()) return true;
         await seed(db, (q) =>
           q.orm
-            .update(q.t.workItem)
-            .set({ maxAwakeMs: 1, awakeMs: 60000 })
-            .where(eq(q.t.workItem.id, item.id)),
+            .update(q.t.job)
+            .set({ maxAttempts: 3 })
+            .where(and(eq(q.t.job.queue, JOB_KIND.merge), eq(q.t.job.status, "pending"))),
         );
-        await accrueAwake(db, item.id, 0, Date.now());
-        expect((await accrueAwake(db, item.id, 4 * 60 * 60_000, Date.now())).capped).toBe(false);
-        if (runId) await markRun(db, runId, "ended", Date.now());
-        capChecked = true;
-      }
-      if ((await jobs.tick()) === null) {
-        await outbox.tick();
-        await Bun.sleep(25);
-      }
-    }
+        const item = (await listWorkItems(db)).find((entry) => entry.linearIdentifier === "ENG-8");
+        if (options.capAfterAcceptance && !capChecked && item?.state === "merge_queue") {
+          expect((await getWorkItem(db, item.id))?.acceptedHead).toMatch(/^[0-9a-f]{40}$/);
+          const runId = item.currentRunId;
+          if (runId) await markRun(db, runId, "active", Date.now());
+          await seed(db, (q) =>
+            q.orm
+              .update(q.t.workItem)
+              .set({ maxAwakeMs: 1, awakeMs: 60000 })
+              .where(eq(q.t.workItem.id, item.id)),
+          );
+          await accrueAwake(db, item.id, 0, Date.now());
+          expect((await accrueAwake(db, item.id, 4 * 60 * 60_000, Date.now())).capped).toBe(false);
+          if (runId) await markRun(db, runId, "ended", Date.now());
+          capChecked = true;
+        }
+        if ((await jobs.tick()) === null) {
+          await outbox.tick();
+        }
+        return await finished();
+      },
+      { timeoutMs: 90_000, what: "ENG-8 outcome", observe: () => stateOfPg(db, "ENG-8") },
+    );
     while ((await outbox.tick()).length > 0) await outbox.idle();
     const progress = (kind: string) =>
       tracker.progress.filter((update) => update.kind === kind).map((update) => update.body);
