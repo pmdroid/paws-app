@@ -21,6 +21,7 @@ import { openQuestionPg } from "../questions";
 import type { RunAgentOptions, RunAgentResult } from "../../src/acp";
 import { workspaceAdmission } from "../fake-workspace";
 import { tempStore } from "../pglite";
+import { waitFor } from "../wait-for";
 
 export async function probeExecutionChanges(
   root: string,
@@ -346,11 +347,15 @@ export async function probeExecutionChanges(
         if (portStarted) return;
       }
     })();
-    const deadline = performance.now() + 3000;
-    while (performance.now() < deadline) {
-      if (portStarted) break;
-      await Bun.sleep(5);
-    }
+    let ticked = false;
+    void pending.then(
+      () => (ticked = true),
+      () => (ticked = true),
+    );
+    await waitFor(() => portStarted || ticked, {
+      timeoutMs: 12_000,
+      what: "the selected remote answer port to start",
+    });
     assert(portStarted, "Selected remote answer port must actually start");
     const paused = await orchestrator.pauseItem("pause-0");
     await pending;

@@ -1,17 +1,22 @@
 import { createHash } from "node:crypto";
 import { pawsPaths } from "../config";
 import {
+  issueSourceInstallSteps,
   isLinearAppRevokedSteps,
+  linearWorkspaceForOrganizationSteps,
   listLinearInstallationRevocationsSteps,
+  restoreIssueSourceInstallSteps,
   restoreLinearInstallationSteps,
   type Db,
   type LinearInstallationRevocation,
+  type Q,
 } from "../db";
 import {
   clearLinearRefreshSteps,
-  readStoredToken,
-  writeStoredTokenSteps,
-  readStoredTokenSteps,
+  currentLinearSignInSteps,
+  endOldLinearRefreshSteps,
+  linearSignInSecrets,
+  saveLinearSignInSteps,
   type FetchLike,
   type StoredLinearToken,
 } from "../linear";
@@ -35,8 +40,10 @@ export function createLinearReconnect(options?: {
 }): LinearReconnect {
   return async (store, home) => {
     const paths = pawsPaths(home);
+    const secrets = linearSignInSecrets(paths.secretsDir);
+    const signedIn = (q: Q) => currentLinearSignInSteps(q, paths.secretsDir);
     const snapshot = options?.snapshot ?? {
-      previous: fingerprint(await readStoredToken(store, paths.secretsDir)),
+      previous: fingerprint(await store.run(signedIn)),
       grantStartedAtMs: (options?.now ?? Date.now)(),
       revocations: await store.run((q) => listLinearInstallationRevocationsSteps(q)),
     };
@@ -53,14 +60,20 @@ export function createLinearReconnect(options?: {
             "content-type": "application/json",
           },
           body: JSON.stringify({
-            query: "query PawsReconnect { viewer { id app organization { id } } }",
+            query: "query PawsReconnect { viewer { id app organization { id name } } }",
           }),
           signal: AbortSignal.timeout(15_000),
         });
         if (!response.ok) throw new Error("The new Linear authorization could not be verified.");
         const json = (await response.json()) as {
           errors?: unknown[];
-          data?: { viewer?: { id?: unknown; app?: unknown; organization?: { id?: unknown } } };
+          data?: {
+            viewer?: {
+              id?: unknown;
+              app?: unknown;
+              organization?: { id?: unknown; name?: unknown };
+            };
+          };
         };
         const viewer = json.data?.viewer;
         if (
@@ -83,7 +96,7 @@ export function createLinearReconnect(options?: {
             "The Linear app user must match a verified installation before reconnection.",
           );
         await store.transaction(function* (q) {
-          if (fingerprint(yield* readStoredTokenSteps(q, paths.secretsDir)) !== previous)
+          if (fingerprint(yield* signedIn(q)) !== previous)
             throw new Error("The stored Linear authorization changed during reconnection.");
           if (
             revoked &&
@@ -99,8 +112,32 @@ export function createLinearReconnect(options?: {
             throw new Error("Linear access changed during reconnection. Reconnect again.");
           if (!revoked && (yield* isLinearAppRevokedSteps(q, identity)))
             throw new Error("Linear access changed during reconnection. Reconnect again.");
-          yield* writeStoredTokenSteps(q, paths.secretsDir, input.token);
+          const organizationId = identity.organizationId;
+          const workspaceId = yield* linearWorkspaceForOrganizationSteps(q, organizationId);
+          const install =
+            workspaceId === null ? null : yield* issueSourceInstallSteps(q, workspaceId, "linear");
+          if (install?.state !== "connected" || install.account?.id !== organizationId)
+            throw new Error("This Linear organization is not connected to a Paws workspace.");
+          const name = viewer.organization?.name;
+          const installation = {
+            organizationId,
+            organizationName: typeof name === "string" ? name : "",
+            appUserId: viewer.id as string,
+          };
+          const at = (options?.now ?? Date.now)();
+          const restored = { grantStartedAt: grantStartedAtMs, now: at };
+          if (!(yield* restoreIssueSourceInstallSteps(q, install.id, restored)))
+            throw new Error("Linear access changed during reconnection. Reconnect again.");
+          yield* saveLinearSignInSteps(q, {
+            installId: install.id,
+            token: input.token,
+            installation,
+            secrets,
+            now: at,
+          });
           yield* clearLinearRefreshSteps(q);
+          if (!(yield* endOldLinearRefreshSteps(q, paths.secretsDir)))
+            throw new Error("Linear access changed during reconnection. Reconnect again.");
         });
         return true;
       },

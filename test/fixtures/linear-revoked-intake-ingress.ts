@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm";
 import "../quiet-journal";
 import { storeHomeLinearToken } from "../helpers";
 import { createHmac } from "node:crypto";
+import { copyLinearStateToPluginSteps } from "../../src/db";
 import { createInboxStore } from "../../src/linear";
 import { createLinearReconnect } from "../../src/onboarding";
 import { startPaws } from "../../src/index";
@@ -76,6 +77,15 @@ const revoked = await post(
   { type: "OAuthApp", action: "revoked", createdAt: new Date().toISOString() },
   "revoked",
 );
+await paws.store.transaction(function* (q) {
+  yield* q.exec(
+    q.orm
+      .insert(q.t.workspace)
+      .values({ id: "ws", linearOrganizationId: "org", name: "Org", createdAt: 1 })
+      .onConflictDoNothing(),
+  );
+  return yield* copyLinearStateToPluginSteps(q, "ws", 1);
+});
 const reconnect = await createLinearReconnect({
   now: () => Date.now() + 1000,
   fetch: async () =>

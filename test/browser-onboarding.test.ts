@@ -153,6 +153,7 @@ import {
   createBrowserOnboarding,
 } from "../src/onboarding";
 import {
+  issueSourceValueSteps,
   openPawsStore,
   workspaceForOrganization,
   listWorkspaceMembers,
@@ -179,7 +180,15 @@ const foreignWorkspace = (db: Db) =>
       createdAt: 0,
     }),
   );
-import { readStoredToken, writeStoredToken } from "../src/linear";
+import {
+  currentLinearSignInSteps,
+  LINEAR_INSTALL_STATE,
+  linearSignInInstallSteps,
+  writeStoredToken,
+} from "../src/linear";
+
+const readStoredToken = (db: Db, secretsDir: string) =>
+  db.run((q) => currentLinearSignInSteps(q, secretsDir));
 import { createWorkspaceAccess } from "../src/workspace";
 
 async function fixture(setup = false, token = setup) {
@@ -356,6 +365,17 @@ test("browser sign-in creates an owner only in the operator's configured organiz
       "fixture-app",
     );
     expect(JSON.stringify(await rows(scene.db, "credential"))).not.toContain("fixture-app");
+    const saved = await scene.db.run(function* (q) {
+      const found = yield* linearSignInInstallSteps(q);
+      const value = (key: string) => issueSourceValueSteps(q, found!.id, "value", key);
+      return {
+        workspaceId: found?.workspaceId,
+        ownToken: (yield* value(LINEAR_INSTALL_STATE.ownToken))?.value,
+        installation: (yield* value(LINEAR_INSTALL_STATE.installation))?.value,
+      };
+    });
+    expect(saved).toMatchObject({ workspaceId: workspace.id, ownToken: true });
+    expect(saved.installation).toMatchObject({ organizationId: "org" });
     const again = await scene.request(
       `/auth/linear/install/callback?state=${install.state}&code=app-code`,
       install.cookie,
