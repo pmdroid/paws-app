@@ -17,6 +17,7 @@
     "knip:all": "knip",
     "knip:production": "bun scripts/check-knip-production.ts",
     "check": "bun run lint && bun run fmt:check && bun run typecheck && bun run test && bun run build:dashboard && bun run links && bun run raw-sql && bun run graphql && bun run knip && bun run knip:production",
+    "build:plugin-sdk": "bun scripts/build-plugin-sdk.ts",
     "build:dashboard": "bun src/dashboard/build.ts",
     "verify:local": "bun --no-env-file scripts/verify-local.ts",
     "verify:vm-contract": "bun --no-env-file scripts/verify-vm-contract.ts",

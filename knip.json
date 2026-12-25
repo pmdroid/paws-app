@@ -5,6 +5,7 @@
     "src/runner-cli/main.ts!",
     "src/dashboard/src/client/main.ts!",
     "src/dashboard/src/client/transcript.tsx!",
+    "src/plugins/sdk.ts",
     "scripts/*.ts",
     "test/**/*.test.ts",
     "test/boundaries/*.ts",
