@@ -180,7 +180,7 @@ export async function noteQueued(state: WaitNoteState, itemIds: readonly string[
         idempotencyKey: `queued:${item.id}:${item.version}${reason ? `:${reason.kind}:${reason.text}` : ""}`,
         payload: {
           sessionId,
-          itemId: item.id,
+          ...(item.sessionKey === null ? { itemId: item.id } : {}),
           kind: "thought",
           body: reason
             ? reason.kind === "quota"
