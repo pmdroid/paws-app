@@ -1070,6 +1070,24 @@ class AgentInstallation(unittest.TestCase):
         _, answer = self.session("../plugin-bin/acme-agent")
         self.assertEqual(answer["result"]["name"], "acme-acp")
 
+    def test_a_withdrawal_stopped_while_deleting_leaves_nothing_a_re_added_target_takes_as_installed(self):
+        self.publish_plugin("1.0.0", {"dist/acp.js": (node_agent("acme-acp", "1.0.0"), 0o644)})
+        self.installed_one()
+        self.process([self.plugin_request("plugin-1")])
+        removed = shutil.rmtree
+        def stop(path, *arguments, **options):
+            (pathlib.Path(path) / "1.0.0" / self.installer.PROGRAM_LINK).unlink()
+            raise KeyboardInterrupt
+        with mock.patch.object(self.installer.shutil, "rmtree", stop), self.assertRaises(KeyboardInterrupt):
+            self.process([])
+        self.assertFalse((self.base / "plugin-agents/acme-agent").exists())
+        with mock.patch.object(self.installer.shutil, "rmtree", removed):
+            status = self.process([self.plugin_request("plugin-1")])
+        self.assertEqual(status["agents"]["acme-agent"]["request"]["status"], "installed")
+        self.assertEqual(sorted(path.name for path in (self.base / "plugin-agents").iterdir()), ["acme-agent"])
+        _, answer = self.session("../plugin-bin/acme-agent")
+        self.assertEqual(answer["result"]["name"], "acme-acp")
+
     def test_a_malformed_lockfile_entry_fails_only_that_agent(self):
         def resolve(arguments, cwd, **_):
             (cwd / "bun.lock").write_text(json.dumps({"lockfileVersion": 1, "workspaces": {}, "packages": {"@acme/acp-agent": "broken"}}))

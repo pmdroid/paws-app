@@ -140,15 +140,20 @@ test("a target that is not a valid catalog version or integrity is refused", () 
   runner.install("claude", "2.0.0");
   runner.point("claude", "2.0.0");
   const agents = runner.open();
+  expect(() => agents.apply([{ ...update, version: "latest" }])).toThrow();
+  expect(() => readFileSync(join(runner.state, "agent-requests.json"))).toThrow();
   for (const target of [
     { ...update, integrity: "sha1-abc" },
-    { ...update, version: "latest" },
     { ...update, agent: "left-pad" },
     { ...update, integrity: null },
     { ...update, packages: [] },
-  ])
-    expect(() => agents.apply([target as RunnerAgentTarget])).toThrow();
-  expect(() => readFileSync(join(runner.state, "agent-requests.json"))).toThrow();
+  ]) {
+    agents.apply([target]);
+    expect(runner.requests().requests).toEqual([]);
+    expect(agents.installed()).toContainEqual(
+      expect.objectContaining({ agent: target.agent, status: "failed", target: update.id }),
+    );
+  }
 });
 
 test("the request file is written once per change, and again after a restart", () => {
@@ -185,7 +190,7 @@ const plugin = {
   },
 };
 
-test("a plugin agent's package and command reach the installer, and its first install is reported", () => {
+test("a plugin agent's package and command reach the installer, and it is current only with this target's receipt and its launcher", () => {
   const runner = host();
   runner.install("claude", "2.0.0");
   runner.point("claude", "2.0.0");
@@ -196,50 +201,31 @@ test("a plugin agent's package and command reach the installer, and its first in
     update,
     { ...forwarded, program: { package: program.package, command: program.command } },
   ]);
-  expect(agents.installed()).toContainEqual({
-    agent: "acme-agent",
-    version: "1.0.0",
-    status: "installing",
-    target: plugin.id,
-  });
+  const row = { agent: "acme-agent", version: "1.0.0" };
+  const installing = (target: string) => ({ ...row, status: "installing" as const, target });
+  const current = { ...row, status: "current" as const };
+  expect(agents.installed()).toContainEqual(installing(plugin.id));
   mkdirSync(join(runner.base, "plugin-agents", "acme-agent", "1.0.0"), { recursive: true });
   symlinkSync("1.0.0", join(runner.base, "plugin-agents", "acme-agent", "current"));
-  const installing = {
-    agent: "acme-agent",
-    version: "1.0.0",
-    status: "installing" as const,
-    target: plugin.id,
-  };
-  const current = { agent: "acme-agent", version: "1.0.0", status: "current" as const };
-  expect(agents.installed()).toContainEqual(installing);
-  runner.status({
-    "acme-agent": { request: { id: plugin.id, version: "1.0.0", status: "installed" } },
-  });
-  expect(agents.installed()).toContainEqual(installing);
+  runner.status({ "acme-agent": { request: { ...row, id: plugin.id, status: "installed" } } });
+  expect(agents.installed()).toContainEqual(installing(plugin.id));
   mkdirSync(join(runner.base, "plugin-bin"));
   writeFileSync(join(runner.base, "plugin-bin", "acme-agent"), "#!/bin/sh\n");
   expect(agents.installed()).toContainEqual(current);
-  expect(agents.installed()).not.toContainEqual(installing);
+  expect(agents.installed()).not.toContainEqual(installing(plugin.id));
+  agents.apply([update, { ...plugin, id: "01KPLUGINNEW" }]);
+  expect(agents.installed()).toContainEqual(installing("01KPLUGINNEW"));
+  expect(agents.installed()).not.toContainEqual(current);
+  agents.apply([update, plugin]);
   runner.status({ "acme-agent": { request: null } });
   expect(agents.installed()).not.toContainEqual(current);
 });
 
-test("an agents batch the runner cannot take is refused without changing the forwarded targets", () => {
+test("a plugin target with a shell command, a path out of its package or a built-in name gets a failed row, and its siblings still go to the installer", () => {
   const runner = host();
+  runner.install("claude", "2.0.0");
+  runner.point("claude", "2.0.0");
   const agents = runner.open();
-  agents.apply([update]);
-  const many = Array.from({ length: 6 }, (_, index) => ({
-    ...plugin,
-    id: `01KPLUGIN${index}`,
-    agent: `acme-${index}`,
-  }));
-  for (const batch of [many, "not a list", Array(17).fill(update)])
-    expect(() => agents.apply(batch)).toThrow();
-  expect(runner.requests().requests).toEqual([update]);
-});
-
-test("a plugin target with a shell command, a path out of its package or a built-in name is refused", () => {
-  const agents = host().open();
   for (const target of [
     { ...plugin, program: { ...plugin.program, command: "node dist/acp.js" } },
     { ...plugin, program: { ...plugin.program, command: "../codex/x.js" } },
@@ -247,11 +233,18 @@ test("a plugin target with a shell command, a path out of its package or a built
     { ...plugin, program: { ...plugin.program, limitPhrases: Array(9).fill("limit reached") } },
     { ...plugin, integrity: `sha512-${"E".repeat(86)}==` },
     { ...plugin, agent: "codex" },
-  ])
-    expect(() => agents.apply([target])).toThrow();
+  ]) {
+    agents.apply([update, target]);
+    expect(runner.requests().requests).toEqual([update]);
+    expect(agents.installed()).toContainEqual(
+      expect.objectContaining({ agent: target.agent, status: "failed", target: plugin.id }),
+    );
+  }
+  agents.apply([update]);
+  expect(agents.installed()).not.toContainEqual(expect.objectContaining({ status: "failed" }));
 });
 
-test("at most five plugins are taken, so the inventory always fits the heartbeat", () => {
+test("at most five plugins are taken, and a batch the runner cannot take keeps the forwarded targets", () => {
   const runner = host();
   for (const agent of ["claude", "codex", "opencode"]) {
     runner.install(agent, "1.0.0");
@@ -264,14 +257,12 @@ test("at most five plugins are taken, so the inventory always fits the heartbeat
       id: `01KPLUGIN${index}`,
       agent: `acme-${index}`,
     }));
-  expect(() => agents.apply(many(6))).toThrow();
-  agents.apply([
-    { ...update, agent: "codex" },
-    { ...update, agent: "opencode" },
-    update,
-    ...many(5),
-  ]);
+  const batch = [{ ...update, agent: "codex" }, { ...update, agent: "opencode" }, update];
+  agents.apply([...batch, ...many(5)]);
   expect(agents.installed()!.length).toBeLessThanOrEqual(16);
+  for (const refused of [many(6), "not a list", Array(17).fill(update)])
+    expect(() => agents.apply(refused)).toThrow();
+  expect(runner.requests().requests).toHaveLength(8);
 });
 
 test("a refused request for the version already current is reported as failed", () => {

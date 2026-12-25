@@ -1809,13 +1809,20 @@ def remove_withdrawn_plugins(base, wanted, status, save):
     # Invariant: The cleared receipt is saved before any launcher goes, so no stale installed receipt survives a stop here.
     save()
     for folder in sorted(plugins.iterdir()) if real_directory(plugins) else ():
+        if folder.name.startswith(".") and real_directory(folder):
+            shutil.rmtree(folder)
+            continue
         if folder.name in wanted or not real_directory(folder):
             continue
         (base / "plugin-bin" / folder.name).unlink(missing_ok=True)
         if any(held(version) for version in folder.iterdir() if real_directory(version)):
             holding = True
             continue
-        shutil.rmtree(folder)
+        # Invariant: The folder leaves its install path in one rename, so a stop inside rmtree never leaves a partial version a re-added target would take as installed.
+        removing = plugins / f".removing-{folder.name}-{os.urandom(8).hex()}"
+        folder.rename(removing)
+        sync_directory(plugins)
+        shutil.rmtree(removing)
         status["agents"].pop(folder.name, None)
     if not holding and real_directory(plugins):
         sync_directory(plugins)

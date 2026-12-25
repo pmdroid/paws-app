@@ -202,6 +202,7 @@ export {
   RunnerAgentTargetSchema,
   CENTRAL_CREDENTIAL_AGENTS,
   RunnerAgentTargetsSchema,
+  RunnerAnyAgentTargetSchema,
   RunnerAgentIdSchema,
   legacyAgent,
   requireRunnerAgent,

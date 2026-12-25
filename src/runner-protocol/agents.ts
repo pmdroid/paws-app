@@ -77,8 +77,16 @@ export const RunnerPluginAgentTargetSchema = RunnerAgentTargetSchema.extend({
 const PLUGIN_AGENT_LIMIT = 5;
 const REQUEST_FILE_BUDGET = 60_000;
 
+export const RunnerAnyAgentTargetSchema = z.union([
+  RunnerAgentTargetSchema,
+  RunnerPluginAgentTargetSchema,
+]);
+
+/* Why: The batch is checked only for what bounds the inventory, so one target the runner refuses
+ * gets its own failed row and its siblings still install.
+ */
 export const RunnerAgentTargetsSchema = z
-  .array(z.union([RunnerAgentTargetSchema, RunnerPluginAgentTargetSchema]))
+  .array(z.looseObject({ id, agent: RunnerAgentIdSchema, version: RunnerAgentVersionSchema }))
   .max(16)
   .refine((targets) => new Set(targets.map((target) => target.agent)).size === targets.length)
   .refine(

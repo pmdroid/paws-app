@@ -8,6 +8,7 @@ import {
   legacyAgent,
   RunnerAgentTargetsSchema,
   RunnerAgentVersionSchema,
+  RunnerAnyAgentTargetSchema,
   type RunnerInstalledAgent,
 } from "../runner-protocol";
 
@@ -39,7 +40,8 @@ export function openRunnerAgents(
   const requests = options.requests ?? RUNNER_AGENT_REQUESTS;
   const statusPath = options.status ?? RUNNER_AGENT_STATUS;
   let written: string | null = null;
-  let forwarded: z.infer<typeof RunnerAgentTargetsSchema> = [];
+  let forwarded: z.infer<typeof RunnerAnyAgentTargetSchema>[] = [];
+  let refused: RunnerInstalledAgent[] = [];
 
   /* Security: A plugin program lives apart from the built-in agents, so withdrawing a plugin can
    * only ever delete plugin folders.
@@ -76,20 +78,20 @@ export function openRunnerAgents(
         const version = current(agent);
         if (version === null && legacyAgent(agent)) continue;
         const done = status[agent]?.request;
-        /* Invariant: A plugin is current only once the installer saved its successful receipt and
-         * its launcher exists; withdrawal clears the receipt first, so a re-added plugin is not
-         * reported current before its launcher is back.
+        const target = forwarded.find((entry) => entry.agent === agent);
+        const answered = target && done?.id === target.id ? done : undefined;
+        /* Invariant: A plugin is current only once the installer saved a successful receipt for
+         * this target and its launcher exists; withdrawal clears the receipt first, so a re-added
+         * plugin is not reported current before its launcher is back.
          */
         const usable =
           version !== null &&
           (legacyAgent(agent) ||
-            (done?.status === "installed" &&
-              done.version === version &&
+            (answered?.status === "installed" &&
+              answered.version === version &&
               existsSync(join(base, "plugin-bin", agent))));
         if (usable) rows.push({ agent, version, status: "current" });
-        const target = forwarded.find((entry) => entry.agent === agent);
         if (!target) continue;
-        const answered = done?.id === target.id ? done : undefined;
         // Why: A refused request for the version already current must still reach Paws.
         if (usable && target.version === version && answered?.status !== "failed") continue;
         if (answered?.status === "failed")
@@ -110,13 +112,29 @@ export function openRunnerAgents(
           });
         else rows.push({ agent, version: target.version, status: "installing", target: target.id });
       }
-      return rows;
+      return [...rows, ...refused];
     },
     apply(targets: unknown): void {
-      const accepted = RunnerAgentTargetsSchema.parse(targets).filter(
-        (target) => target.agent !== "grok",
-      );
+      const accepted: typeof forwarded = [];
+      const rejected: RunnerInstalledAgent[] = [];
+      for (const entry of RunnerAgentTargetsSchema.parse(targets)) {
+        if (entry.agent === "grok") continue;
+        const checked = RunnerAnyAgentTargetSchema.safeParse(entry);
+        if (checked.success) accepted.push(checked.data);
+        else {
+          const fields = [...new Set(checked.error.issues.map((issue) => issue.path.join(".")))];
+          const error = `Paws sent a target this runner refuses: ${fields.join(", ") || "its shape"}`;
+          rejected.push({
+            agent: entry.agent,
+            version: entry.version,
+            status: "failed",
+            target: entry.id,
+            error: error.slice(0, 500),
+          });
+        }
+      }
       forwarded = accepted;
+      refused = rejected;
       const content = JSON.stringify({
         format: 1,
         requests: accepted.map(
