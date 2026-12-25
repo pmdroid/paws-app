@@ -88,12 +88,12 @@ test("a plugin stop recognises its own limit and retains the reset time", () => 
   expect(pluginStopMessage(message, ["different"])).toBe(message);
 });
 
-for (const mode of ["api key", "device sign-in", "pasted token", "installed program"] as const)
+for (const scenario of ["api key", "device sign-in", "pasted token", "installed program"] as const)
   test.skipIf(!linux)(
-    `a run on a plugin agent uses the ${mode} its member saved, and nothing shows it`,
+    `a run on a plugin agent uses the ${scenario} its member saved, and nothing shows it`,
     async () => {
-      const program = mode === "installed program";
-      const kind = program ? "api key" : mode;
+      const program = scenario === "installed program";
+      const kind = program ? "api key" : scenario;
       const root = mkdtempSync(join(tmpdir(), "paws-member-run-"));
       const store = await tempStore();
       const logged: string[] = [];

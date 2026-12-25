@@ -170,20 +170,20 @@ export function verifyRunnerCommand(
     )
       return { ok: false, reason: "unknown_agent" };
     const held = context.providerBindings.find((b) => b.bindingId === command.account?.bindingId);
-    const target = command.provider.program;
+    const program = command.provider.program;
     if (
       (held && (held.agent !== agent || !sameProvider(held.provider, command.provider))) ||
       (command.provider.runnerIntegrationId === "plugin"
         ? !opened.credential?.sealed ||
-          target?.agent !== agent ||
+          program?.agent !== agent ||
           !context.installedPrograms?.some(
             (a) =>
               a.agent === agent &&
               a.status === "current" &&
-              a.version === target.version &&
-              a.target === target.id,
+              a.version === program.version &&
+              a.target === program.id,
           )
-        : !held || target)
+        : !held || program)
     )
       return { ok: false, reason: "unknown_agent" };
   }
