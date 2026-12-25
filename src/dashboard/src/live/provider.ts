@@ -1,4 +1,5 @@
 import { itemIssueVmAttemptsSteps, itemIssueVmStatusSteps } from "../../../issue-vm";
+import { effectiveItemLimits } from "../../../config";
 import { readIssueTimeCost } from "./time-cost-reads";
 import { issueCheckLogPath } from "../contract";
 import { journalCaught } from "../journal";
@@ -26,6 +27,7 @@ import type {
   Steps,
 } from "../../../db";
 import {
+  readSettingSectionsSteps,
   archiveEligibleItemIdsSteps,
   blockerCheckedAtForItemsSteps,
   commentsWaitingLineSteps,
@@ -370,6 +372,7 @@ type ItemDetail = IssueScope &
     | "untrustedFeedback"
     | "session"
     | "timeCost"
+    | "workspaceLimits"
     | "split"
     | "splitParent"
     | "request"
@@ -625,6 +628,7 @@ function toIssueDetail(detail: ItemDetail): IssueDetailResponse {
     ...(detail.filedFrom === undefined ? {} : { filedFrom: detail.filedFrom }),
     ...(detail.untrustedFeedback?.length ? { untrustedFeedback: detail.untrustedFeedback } : {}),
     ...(detail.session === undefined ? {} : { session: detail.session }),
+    ...(detail.workspaceLimits ? { workspaceLimits: detail.workspaceLimits } : {}),
     ...(detail.timeCost === undefined ? {} : { timeCost: detail.timeCost }),
     ...(detail.split === undefined ? {} : { split: detail.split }),
     ...(detail.splitParent === undefined ? {} : { splitParent: detail.splitParent }),
@@ -715,6 +719,9 @@ async function readItemDetail(
   const { vm, phase } = await store.run((q) => itemIssueVmStatusSteps(q, current.record.id, nowMs));
   const attempts = await store.run((q) => itemIssueVmAttemptsSteps(q, current.record.id));
   const at = (ms: number | null) => (ms === null ? null : new Date(ms).toISOString());
+  const workspaceLimits = effectiveItemLimits(
+    await store.run((q) => readSettingSectionsSteps(q, ["item_limits"])),
+  );
   let timeCost: StatusTimeCost | undefined;
   try {
     timeCost = await readIssueTimeCost(store, {
@@ -741,6 +748,7 @@ async function readItemDetail(
     agentChecks: await agentChecksFor(store, records[issueIndex]!.currentRunId, env),
     costItemId: current.record.id,
     ...(timeCost === undefined ? {} : { timeCost }),
+    ...(workspaceLimits.turns || workspaceLimits.spendUsd ? { workspaceLimits } : {}),
     ...(phase === null
       ? {}
       : {

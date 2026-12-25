@@ -273,3 +273,342 @@
     margin-left: auto;
   }
 }
+
+.issue-conversation {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 24px 0 28px;
+}
+.issue-conversation .issue-transcript {
+  display: flex;
+  flex-direction: column;
+  margin-block: 0;
+  min-width: 0;
+  flex: 1;
+}
+.issue-feed-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.issue-layout .issue-feed-toolbar .issue-transcript-title {
+  margin: 0 auto 0 0;
+  min-width: 0;
+  font-size: 16px;
+  letter-spacing: -0.02em;
+  line-height: 24px;
+}
+.issue-layout .issue-feed-toolbar .issue-transcript-more {
+  order: 2;
+  margin: 0;
+  padding: 0;
+  justify-content: center;
+}
+.issue-layout .issue-feed-toolbar button.issue-transcript-more {
+  height: 28px;
+  width: 28px;
+  flex: none;
+  color: var(--g8);
+}
+.issue-feed-filter {
+  position: relative;
+  color: var(--g8);
+}
+.issue-feed-filter button,
+.issue-feed-filter label {
+  cursor: pointer;
+}
+#transcript-filter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  padding-inline: 10px;
+  border-radius: var(--radius-s);
+  border: 1px solid var(--g4);
+  font-size: var(--t-body);
+  font-weight: 500;
+}
+#transcript-filter svg {
+  width: 14px;
+  height: 14px;
+  stroke-width: 1.7;
+  color: var(--g7);
+}
+#transcript-filter svg:last-child {
+  width: 13px;
+  height: 13px;
+}
+#transcript-filter:hover,
+#transcript-options label:hover {
+  background: var(--g2);
+}
+#transcript-options {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 15;
+  padding: 6px;
+  width: 244px;
+  background: var(--g0);
+  border: 1px solid var(--g4);
+  border-radius: var(--radius-m);
+  box-shadow: var(--pop-shadow);
+  color: var(--g9);
+}
+#transcript-options b {
+  display: block;
+  padding: 6px 8px;
+  color: var(--g7);
+  font-size: var(--t-meta);
+}
+#transcript-options label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 34px;
+  padding: 4px 8px;
+  border-radius: var(--radius-s);
+}
+#transcript-options input {
+  accent-color: var(--accent);
+  height: 14px;
+  width: 14px;
+}
+#transcript-options div {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px;
+  margin-top: 4px;
+  border-top: 1px solid var(--g3);
+  font-size: var(--t-meta);
+  color: var(--accent-fg);
+}
+#transcript-options button:hover {
+  text-decoration: underline;
+}
+.issue-chat {
+  position: relative;
+  flex: 1;
+  overflow-wrap: anywhere;
+  margin: 16px -12px 0 0;
+  padding: 4px 12px 5px 0;
+  scrollbar-width: thin;
+  scrollbar-color: var(--g4) transparent;
+}
+.issue-chat #issue-questions {
+  scroll-margin-top: 64px;
+}
+.issue-chat .issue-feed {
+  margin: 0;
+}
+.issue-chat .issue-feed-entry {
+  padding: 0 0 0 40px;
+  font-size: 14px;
+  line-height: 1.6;
+  letter-spacing: -0.01em;
+}
+.issue-chat .issue-feed-entry + .issue-feed-entry {
+  margin-top: 21px;
+}
+.issue-chat .issue-feed-entry::before {
+  display: none;
+}
+.issue-chat .issue-feed-head {
+  font-size: var(--t-body);
+  min-height: 25px;
+  gap: 9px;
+  padding-top: 2px;
+}
+.issue-chat .issue-feed-head time {
+  margin: 0;
+  letter-spacing: 0;
+}
+.issue-chat .issue-feed-icon {
+  width: 29px;
+  height: 29px;
+  display: block;
+  background: var(--g2);
+  padding: 6px;
+  border-radius: 8px;
+}
+.issue-chat .issue-feed-icon:is([data-feed-icon="agent"], [data-feed-icon="input"]) {
+  background: var(--accent-bg);
+  color: var(--accent);
+  stroke-width: 1.9;
+}
+.issue-chat .issue-feed-text {
+  margin-top: 3px;
+  text-wrap: pretty;
+}
+.issue-chat [data-feed-kind="prompt"] {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  max-width: min(85%, 74ch);
+  margin-left: auto;
+  padding: 0;
+}
+.issue-chat [data-feed-kind="prompt"] .issue-feed-icon {
+  display: none;
+}
+.issue-chat [data-feed-kind="prompt"] .issue-feed-text {
+  border-radius: 12px 12px 3px 12px;
+  background: var(--g2);
+  color: var(--g9);
+  padding: 10px 15px;
+  margin-top: 6px;
+}
+.issue-conversation .issue-steer {
+  padding-top: 12px;
+  margin: 0;
+}
+.issue-conversation .issue-steer-prompt {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.issue-conversation .issue-steer-box {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 58px;
+  margin: 0;
+  padding: 11px 12px 11px 17px;
+  border: 1px solid var(--g5);
+  border-radius: 12px;
+  box-shadow: 0 2px 6px rgb(20 20 30/0.035);
+}
+.issue-conversation .issue-steer-box:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-bg);
+}
+.issue-conversation .issue-steer-box textarea {
+  padding: 0;
+  min-height: 22px;
+  height: auto;
+  field-sizing: content;
+  resize: none;
+  font-size: 14px;
+  line-height: 22px;
+  max-height: 110px;
+}
+.issue-steer-send {
+  display: grid;
+  place-items: center;
+}
+.issue-conversation .issue-steer-send {
+  border-radius: 50%;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  flex: none;
+}
+.issue-conversation .issue-steer-send:disabled {
+  background: var(--g3);
+  color: var(--g7);
+  opacity: 1;
+}
+.issue-conversation .issue-steer-send svg {
+  width: 18px;
+  height: 18px;
+  stroke-width: 2;
+}
+.issue-conversation .issue-steer-notice:empty {
+  display: none;
+}
+@media (min-width: 801px) {
+  .issue-conversation:has(.issue-steer) {
+    height: calc(100dvh - 220px);
+    min-height: 598px;
+  }
+  .issue-conversation:has(.issue-steer) .issue-transcript {
+    min-height: 220px;
+  }
+  .issue-conversation:has(.issue-steer) .issue-chat {
+    overflow: auto;
+    min-height: 0;
+  }
+  .issue-layout[data-issue-full] .issue-conversation {
+    height: calc(100dvh - 54px);
+    min-height: 400px;
+  }
+  .issue-layout[data-issue-full] .issue-chat {
+    overflow: auto;
+    min-height: 0;
+  }
+}
+@media (min-width: 1550px) {
+  .issue-layout .issue-feed-toolbar .issue-transcript-title {
+    font-size: 18px;
+  }
+  .issue-chat .issue-feed-entry,
+  .issue-conversation .issue-steer-box textarea {
+    font-size: 15px;
+  }
+}
+@media (max-width: 620px) {
+  .issue-feed-toolbar {
+    gap: 5px;
+    flex-wrap: wrap;
+  }
+  .issue-layout .issue-feed-toolbar .issue-transcript-title {
+    font-size: 14px;
+  }
+  #transcript-filter {
+    padding-inline: 7px;
+    font-size: 12px;
+    gap: 4px;
+  }
+  #transcript-filter svg:first-child {
+    display: none;
+  }
+  .issue-chat .issue-feed-entry {
+    padding-left: 34px;
+  }
+  .issue-chat .issue-feed-icon {
+    height: 25px;
+    width: 25px;
+    padding: 4px;
+  }
+  .issue-chat .issue-feed-entry + .issue-feed-entry {
+    margin-top: 15px;
+  }
+}
+
+.issue-chat .issue-feed-text code {
+  font: var(--t-meta)/1.55 var(--font-mono);
+  padding: 1px 4px;
+  border-radius: var(--radius-s);
+  background: var(--g1);
+  border: 1px solid var(--g3);
+}
+.issue-chat .issue-feed-entry[data-feed-kind="prompt"] {
+  margin-block: 12px;
+}
+.issue-chat .issue-feed-entry[data-feed-kind="prompt"] + .issue-feed-entry {
+  margin-top: 12px;
+}
+.issue-chat .issue-feed-entry[data-feed-kind="prompt"] .issue-feed-head {
+  padding: 0 3px 0 0;
+}
+.issue-chat .issue-feed-entry[data-feed-kind="prompt"] .issue-feed-text {
+  margin-top: 4px;
+}
+.issue-chat #issue-questions:last-child {
+  margin-bottom: 0;
+}
+.issue-chat #issue-questions > :last-child {
+  margin-bottom: 0;
+}
+.issue-conversation:has(#issue-closeout-body:not([hidden])) {
+  height: auto;
+  min-height: 0;
+}
+.issue-conversation:has(#issue-closeout-body:not([hidden])) .issue-chat {
+  max-height: 42dvh;
+}

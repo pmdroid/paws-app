@@ -1,5 +1,6 @@
 import {
   fixtureProvider,
+  overviewOf,
   fullStatusFixture,
   type FullStatus,
 } from "../src/dashboard/test/fixtures";
@@ -112,7 +113,40 @@ const server = Bun.serve({
     const path = new URL(request.url).pathname;
     if (path === "/api/auth/session") return new Response(null, { status: 404 });
     if (path === "/api/runners")
-      return Response.json({ setupRequired: false, workspaceReady: true, runners: [] });
+      return Response.json({
+        setupRequired: false,
+        workspaceReady: true,
+        runners: [
+          {
+            id: "build",
+            name: "agentbox",
+            status: "active",
+            idle: false,
+            slots: { used: 2, total: 3 },
+            metrics: { reportedAt: Date.now() },
+          },
+        ],
+      });
+    if (path === "/api/work")
+      return Response.json({
+        canStart: true,
+        repositories: ["acme/platform"],
+        modes: ["code", "plan"],
+      });
+    if (path === "/api/work/proposals" && request.method === "GET")
+      return Response.json({
+        proposals: [
+          {
+            itemId: "proposal",
+            key: "PAW-121",
+            title: "Audit slow checks",
+            brief: "Review check timings.",
+            mode: "plan",
+            repository: "acme/platform",
+            version: 1,
+          },
+        ],
+      });
     if (path === "/api/metrics") return Response.json({ from: 0, to: 1, series: [] });
     if (path === "/api/metrics/stages") return Response.json({ items: [], checks: [] });
     return (
@@ -165,12 +199,12 @@ try {
         "In flight3",
         "Merge queue1",
         "Queued2",
-        "Recently merged2",
+        "Finished2",
       ]);
-      await expect(page.locator("[data-overview-count]")).toHaveText(["2", "3", "1", "2"]);
+      await expect(page.locator("[data-overview-count]")).toHaveText(["2", "3", "1", "2", "2"]);
       await expect(page.getByRole("link", { name: "Answer question: ENG-101" })).toHaveAttribute(
         "href",
-        "/dashboard/questions/Q-merge",
+        "/dashboard/issues/ENG-101#issue-questions",
       );
       await expect(page.locator("#attention-heading + .ds-row")).toHaveAttribute(
         "data-selected",
@@ -180,10 +214,36 @@ try {
         "How long should export download links stay valid?",
       );
       if (width === 1440) {
+        await page.getByRole("button", { name: "Expand menu" }).click();
         await expect(page.locator(".ds-nav-count").filter({ hasText: /^1$/ })).toBeVisible();
-        const last = await page.locator(".overview-grid").last().boundingBox();
-        expect(last!.y + last!.height).toBeLessThan(868);
-        await expect(page.locator(".ds-toolbar")).toHaveCSS("height", "44px");
+        await page.getByRole("button", { name: "Collapse menu" }).click();
+        const search = page.getByRole("searchbox", { name: "Search work" });
+        await page.keyboard.press("/");
+        await expect(search).toBeFocused();
+        await search.fill(byId("ENG-102").title);
+        await expect(page.locator(".overview-grid")).toHaveCount(1);
+        await search.fill("");
+        const status = page.locator(".overview-filters button").filter({ hasText: "In flight" });
+        await status.click();
+        await expect(page.locator(".overview-grid")).toHaveCount(3);
+        await status.blur();
+        await page.keyboard.press("j");
+        await expect(
+          page.locator(".overview-grid[data-selected=true] [data-overview-open]"),
+        ).toHaveText("ENG-105");
+        await page.locator("#flight-heading button").click();
+        await expect(page.locator(".overview-grid")).toHaveCount(0);
+        await page.locator(".overview-filters button").filter({ hasText: "All" }).click();
+        await expect(page.locator(".overview-grid")).toHaveCount(10);
+        await page.locator('.overview-filters button[aria-pressed="true"]').blur();
+        await expect(page.getByText("2 of 3 slots busy")).toBeVisible();
+        await page.locator(".overview-proposal button").first().click();
+        const panel = page.locator("#new-work-panel");
+        await expect(panel).toBeVisible();
+        await expect(panel.locator('input[name="title"]')).toHaveValue("Audit slow checks");
+        await page.keyboard.press("Escape");
+        await expect(panel).toBeHidden();
+        await page.locator(".overview-proposal button").first().blur();
       }
       await expect
         .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
@@ -205,7 +265,7 @@ try {
       byId("ENG-107").state = "merge_queue";
       await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
       await expect(page.locator('[data-overview-count="merge"]')).toHaveText("2");
-      await expect(page.locator(".ds-nav-count").filter({ hasText: /^2$/ })).toBeVisible();
+      await expect(page.locator(".ds-nav-count").filter({ hasText: /^2$/ })).toHaveCount(1);
       await expect(id()).toHaveText(second!);
       byId("ENG-107").state = "queued";
       await page.keyboard.press("k");
@@ -213,7 +273,7 @@ try {
       await page.keyboard.press("Enter");
       await expect(page).toHaveURL(new RegExp(`/issues/${first}$`));
       for (const [keys, path] of [
-        [["a"], "/questions/Q-41"],
+        [["a"], "/issues/ENG-103#issue-questions"],
         [["g", "i"], "/issues"],
         [["g", "m"], "/merge-queue"],
       ] as const) {
@@ -223,11 +283,51 @@ try {
         await expect(page).toHaveURL(new RegExp(`${path}$`));
       }
       await expect(page.locator("#content")).toContainText("Rate-limit export downloads");
-      await expect(page.locator(".ds-nav-count").filter({ hasText: /^1$/ })).toBeVisible();
+      await expect(page.locator(".ds-nav-count").filter({ hasText: /^1$/ })).toHaveCount(1);
       await page.goto(origin());
       await expect(current).toBeVisible();
       await page.keyboard.press("?");
       await expect(page.getByRole("dialog", { name: "Keyboard shortcuts" })).toBeVisible();
+      const paused = overviewOf(full);
+      const item = paused.issues.find((issue) => issue.id === "ENG-102")!;
+      Object.assign(item, {
+        workItemId: "paused-item",
+        version: 7,
+        state: "stopped",
+        workState: "paused",
+        repository: "acme/platform",
+      });
+      await page.route("**/api/overview", (route) => route.fulfill({ json: paused }));
+      let submitted: unknown;
+      await page.route("**/api/execution-controls", (route) => {
+        submitted = route.request().postDataJSON();
+        return route.fulfill({ json: { applied: false, queued: true } });
+      });
+      await page.goto(origin());
+      await page.getByLabel("Filter by repository").selectOption("acme/platform");
+      await expect(page.locator(".overview-grid")).toHaveCount(1);
+      await page.getByRole("button", { name: "Resume: ENG-102" }).click();
+      await expect(
+        page.getByRole("status").filter({ hasText: "Resume requested for ENG-102." }),
+      ).toBeVisible();
+      expect(submitted).toEqual({
+        itemId: "paused-item",
+        workItemId: "paused-item",
+        version: 7,
+        action: "resume",
+      });
+      Object.assign(item, { workItemId: "failed-item", workState: "failed", version: 8 });
+      await page.goto(origin());
+      await page.getByRole("button", { name: "Retry: ENG-102" }).click();
+      await expect(
+        page.getByRole("status").filter({ hasText: "Retry requested for ENG-102." }),
+      ).toBeVisible();
+      expect(submitted).toEqual({
+        itemId: "failed-item",
+        workItemId: "failed-item",
+        version: 8,
+        action: "restart_failed",
+      });
     }
     if (!before && width === 390) {
       full.intake = [

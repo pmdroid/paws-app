@@ -54,22 +54,24 @@ function mirrorNote(session: StatusSessionTimeline): string {
 
 export function sessionSection(
   session: StatusSessionTimeline | undefined,
-  { form: withForm = true }: { form?: boolean } = {},
+  { form: withForm = true, history = true }: { form?: boolean; history?: boolean } = {},
 ): string {
   if (!session) return "";
   const { activities } = session;
-  const entries: Entry[] = [
-    ...activities.map((activity, index) => ({
-      at: activity.at,
-      order: index,
-      html: entry(ACTIVITY_LABELS[activity.kind], activity.at, esc(plainTask(activity.body))),
-    })),
-    ...session.questions.map((question, index) => ({
-      at: question.askedAt,
-      order: activities.length + index,
-      html: questionEntry(question),
-    })),
-  ].toSorted((a, b) => Date.parse(a.at) - Date.parse(b.at) || a.order - b.order);
+  const entries: Entry[] = !history
+    ? []
+    : [
+        ...activities.map((activity, index) => ({
+          at: activity.at,
+          order: index,
+          html: entry(ACTIVITY_LABELS[activity.kind], activity.at, esc(plainTask(activity.body))),
+        })),
+        ...session.questions.map((question, index) => ({
+          at: question.askedAt,
+          order: activities.length + index,
+          html: questionEntry(question),
+        })),
+      ].toSorted((a, b) => Date.parse(a.at) - Date.parse(b.at) || a.order - b.order);
   const note = mirrorNote(session);
   const form =
     withForm && session.messageItemId
@@ -84,7 +86,7 @@ export function sessionSection(
     <h2 id="issue-session-heading">Session</h2>
     ${note ? `<p class="issue-meta" data-session-mirror-note>${esc(note)}</p>` : ""}
     ${hidden > 0 ? `<p class="issue-meta">Showing the latest ${shown.length} of ${entries.length} entries.</p>` : ""}
-    ${shown.length ? `<ul role="list">${shown.map((item) => item.html).join("")}</ul>` : `<p class="issue-meta">Nothing has been posted to this session yet.</p>`}
+    ${shown.length ? `<ul role="list">${shown.map((item) => item.html).join("")}</ul>` : history ? `<p class="issue-meta">Nothing has been posted to this session yet.</p>` : ""}
     ${form}
   </section>`;
 }

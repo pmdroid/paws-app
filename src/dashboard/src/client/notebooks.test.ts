@@ -152,9 +152,9 @@ async function opened() {
   return notebooks;
 }
 
-test("Notebooks is in the main navigation after Questions for every member", () => {
+test("Notebooks is in the main navigation after Issues for every member", () => {
   const work = NAVIGATION.find((group) => group.label === "Work")!.views as readonly string[];
-  expect(work.indexOf("notebooks")).toBe(work.indexOf("questions") + 1);
+  expect(work.indexOf("notebooks")).toBe(work.indexOf("issues") + 1);
   expect(WORKSPACE_PAGES.map((entry) => entry.id)).not.toContain("notebook" as never);
   expect(matchRoute("/notebooks")).toEqual({ view: "notebooks" });
   const rendered = render({

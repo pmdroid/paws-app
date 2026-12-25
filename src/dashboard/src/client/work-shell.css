@@ -1,0 +1,290 @@
+[data-work-view] {
+  --workspace-pad: clamp(28px, 2.6vw, 64px);
+  font-variant-numeric: tabular-nums;
+}
+[data-work-view] .ds-topbar {
+  height: 54px;
+  padding-inline: var(--workspace-pad);
+}
+[data-work-view] .ds-sidebar {
+  width: 204px;
+  border-color: var(--g3);
+}
+[data-work-view] .ds-sidebar[data-collapsed] {
+  width: 58px;
+}
+[data-work-view] .ds-sidebar [data-slot="sidebar-header"] {
+  height: 54px;
+  padding: 0 9px;
+  border-bottom: 1px solid var(--g3);
+  margin: 0;
+}
+[data-work-view] .ds-sidebar [data-slot="sidebar-content"] {
+  padding: 10px;
+}
+.workspace-menu-toggle {
+  display: flex;
+  width: 100%;
+  height: 34px;
+  align-items: center;
+  justify-content: space-between;
+  padding-inline: var(--s-2);
+  color: var(--g8);
+  border-radius: var(--radius-m);
+  cursor: pointer;
+}
+.workspace-menu-toggle[aria-expanded="false"] {
+  justify-content: center;
+}
+.workspace-menu-toggle:hover {
+  background: var(--g3);
+}
+.workspace-menu-toggle svg {
+  width: 18px;
+  height: 18px;
+  stroke-width: 1.7;
+}
+[data-work-view] .ds-nav {
+  gap: 10px;
+}
+[data-work-view] .ds-nav section + section {
+  border-top: 1px solid var(--g3);
+  padding-top: 10px;
+}
+[data-work-view] .ds-nav [data-slot="sidebar-menu-button"] {
+  position: relative;
+  min-height: 36px;
+  border-radius: var(--radius-m);
+  text-align: left;
+}
+[data-work-view] .ds-nav [data-slot="sidebar-menu-button"] svg {
+  stroke-width: 1.8;
+}
+[data-work-view] .ds-nav [data-active="true"] {
+  background: var(--accent-bg);
+  color: var(--accent-fg);
+}
+[data-work-view] .ds-nav [data-active="true"] svg {
+  stroke: var(--accent);
+}
+.ds-sidebar[data-collapsed] [data-slot="sidebar-menu-button"] {
+  justify-content: center;
+}
+.ds-sidebar[data-collapsed] .ds-nav-heading {
+  display: none;
+}
+.ds-sidebar[data-collapsed] [data-slot="sidebar-menu-button"] > span:not(.ds-nav-count) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.ds-sidebar[data-collapsed] .ds-nav-count {
+  display: none;
+}
+.ds-sidebar[data-collapsed] .ds-nav-count[data-attention] {
+  position: absolute;
+  display: block;
+  top: 6px;
+  right: 6px;
+  width: 7px;
+  height: 7px;
+  min-width: 0;
+  padding: 0;
+  border-radius: 50%;
+  overflow: hidden;
+  font-size: 0;
+  background: var(--wait);
+  box-shadow: 0 0 0 2px var(--g1);
+}
+[data-work-view] .ds-crumbs {
+  gap: 12px;
+  color: var(--g8);
+}
+[data-work-view] .ds-crumbs .ds-crumb-sep {
+  color: var(--g5);
+  font-size: 15px;
+}
+[data-work-view] .ds-crumbs [aria-current="page"] {
+  color: var(--g8);
+  font-weight: 400;
+}
+[data-work-view] .ds-crumbs code[aria-current="page"] {
+  font: 500 var(--t-meta)/1.55 var(--font-mono);
+}
+.workspace-home {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.workspace-home .ds-brand {
+  width: 22px;
+  height: 22px;
+  font-size: 14px;
+  border-radius: var(--radius-m);
+}
+.workspace-home b {
+  color: var(--g9);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+}
+.workspace-home:hover b {
+  color: var(--accent);
+}
+.copy-key {
+  margin-left: -5px;
+  display: grid;
+  place-items: center;
+  height: 22px;
+  width: 22px;
+  flex: none;
+  color: var(--g7);
+  cursor: pointer;
+}
+.copy-key svg {
+  width: 13px;
+  height: 13px;
+  stroke-width: 1.7;
+}
+[data-copied] svg {
+  display: none;
+}
+[data-copied="true"]::before {
+  content: "✓";
+  color: var(--ok-text);
+}
+[data-copied="false"]::before {
+  content: "!";
+  color: var(--bad-text);
+}
+.workspace-badge {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  border-radius: var(--radius-m);
+  padding: 4px 8px;
+  font-size: var(--t-meta);
+  color: var(--g7);
+  max-width: 22vw;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.workspace-badge:hover {
+  background: var(--g2);
+}
+.workspace-badge span {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  background: var(--ok);
+  border-radius: 50%;
+}
+.workspace-divider {
+  height: 18px;
+  border-left: 1px solid var(--g4);
+}
+[data-work-view] .ds-topbar [data-slot="button"]:not(.mobile-nav-trigger) {
+  box-shadow: none;
+  border: 0;
+  color: var(--g9);
+  background: none;
+}
+[data-work-view] .ds-topbar #issue-view-toggle {
+  gap: var(--s-2);
+  font-size: var(--t-body);
+  color: var(--g8);
+  width: auto;
+  padding-inline: 6px;
+}
+[data-work-view] .ds-topbar .ds-jump {
+  width: 28px;
+  min-width: 0;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  box-shadow: none;
+}
+[data-work-view] .ds-topbar .ds-jump :is(span, kbd) {
+  display: none;
+}
+[data-work-view] .ds-topbar .ds-jump svg {
+  stroke-width: 1.7;
+}
+[data-work-view]:has(.ds-sidebar[data-collapsed]) .ds-jump:not(:focus-visible) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+[data-work-view] .ds-topbar [data-slot="button"]:hover {
+  background: var(--g2);
+}
+@media (max-width: 1050px) {
+  [data-work-view] .ds-sidebar {
+    display: none;
+  }
+  [data-work-view] .ds-topbar .mobile-nav-trigger {
+    display: inline-flex;
+    border: none;
+    box-shadow: none;
+    margin-left: -6px;
+  }
+  [data-work-view] .ds-topbar .mobile-nav-trigger svg {
+    width: 16px;
+    height: 16px;
+  }
+}
+@media (max-width: 800px) {
+  [data-work-view] .ds-topbar {
+    height: 50px;
+    padding-inline: 16px;
+  }
+  [data-work-view] .ds-crumbs {
+    gap: 8px;
+  }
+  [data-work-view] .workspace-divider {
+    display: none;
+  }
+}
+@media (max-width: 620px) {
+  [data-work-view] .ds-topbar #issue-view-toggle span {
+    display: none;
+  }
+  .workspace-badge {
+    max-width: 28vw;
+    padding-inline: 2px;
+  }
+}
+@media (max-width: 375px) {
+  .workspace-badge {
+    display: none;
+  }
+}
+
+[data-work-view] .ds-crumbs .ds-crumb-sep {
+  margin-inline: 0;
+}
+[data-work-view] .ds-topbar #issue-view-toggle {
+  border: 0;
+  box-shadow: none;
+  background: transparent;
+  font-weight: 500;
+}
+[data-work-view] .ds-topbar #issue-view-toggle:hover {
+  background: var(--g2);
+}
+[data-work-view] .ds-nav [data-slot="sidebar-menu"] {
+  gap: 4px;
+}
+@media (min-width: 1550px) {
+  [data-work-view] {
+    --t-body: 14px;
+    --t-meta: 13px;
+    --t-head: 16px;
+    font-size: 14px;
+  }
+}

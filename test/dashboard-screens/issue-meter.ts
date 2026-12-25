@@ -191,6 +191,8 @@ const setup = issueApi(
 
 const detailed = async (page: Page) => {
   await showIssueView(page, "detailed");
+  await page.locator(".issue-actions-menu > summary").click();
+  await page.getByRole("button", { name: "Time and cost", exact: true }).click();
   await page.locator(".issue-meter[open]").waitFor();
 };
 

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
+import { setWorkspaceReader } from "./workspace-identity";
 import { Window } from "happy-dom";
 import {
   initializeIssueViewPreference,
@@ -103,4 +104,15 @@ test("coming back to Your account shows a choice made on the issue page", () => 
   writeIssueViewMode("detailed");
   settingsPageShown("account");
   expect(select.value).toBe("detailed");
+});
+
+test("standalone opens the detailed page until a viewer picks Simple", () => {
+  setWorkspaceReader("workspace", true);
+  try {
+    expect(readIssueViewMode()).toBe("detailed");
+    expect(writeIssueViewMode("simple")).toBe(true);
+    expect(readIssueViewMode()).toBe("simple");
+  } finally {
+    setWorkspaceReader("");
+  }
 });

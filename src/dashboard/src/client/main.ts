@@ -27,6 +27,8 @@ import {
 } from "./closeout";
 import { tickCloseoutTimes } from "./closeout-activity";
 import { readIssueViewMode, writeIssueViewMode } from "./issue-view-preference";
+import { captureChat, restoreChat, registerChatFilters } from "./chat-view";
+import { toggleTranscriptFilter } from "./transcript-filter";
 import { viewToggle } from "./issue-layout";
 import { captureLogs, followLog, restoreLogs } from "./log-scroll";
 import { earlierRoundsKey, findingIssueKey } from "./review-findings";
@@ -43,7 +45,7 @@ import {
 } from "./issue-filter";
 import { openDetail, renderBanner, renderPending, type RenderModel } from "./render-model";
 import { viewOverview } from "./overview-view";
-import { selectedOverviewRow } from "./shortcuts";
+import { focusFilterOnSlash, selectedOverviewRow } from "./shortcuts";
 import type { LaneFilter } from "./merge-queue";
 import { mergeQueueShortcut, mergeRows, toggleMergeRow } from "./merge-queue-rows";
 import {
@@ -69,8 +71,8 @@ import { createSessionStart } from "./session-start";
 import { createNewWork } from "./new-work";
 import { NEW_WORK_PANEL } from "./work-panel";
 import { createNeedsInput } from "./needs-input";
-import { createRunnerPresence } from "./runner-presence";
-import { createExecutionControls } from "./execution-controls";
+import { createRunnerPresence, type RunnerPresence } from "./runner-presence";
+import { createExecutionControls, sendExecutionControl } from "./execution-controls";
 import { createMcpStartRequest } from "./mcp-start-request";
 import { linkAskAnchor } from "./link-ask";
 import {
@@ -125,15 +127,23 @@ const workFiles = createWorkFiles();
 const issueRelations = createIssueRelations(reload);
 const costsPage = lazyPage(async () => (await import("./costs-page")).CostsPage);
 const sessionStart = createSessionStart(reload);
+function refreshOverview() {
+  if (workspaceReady && currentRoute().view === "overview" && page.overview) paint();
+}
 const newWork = createNewWork(async (key) => {
   await router.navigate(routePath({ view: "issues", id: key }));
-});
+}, refreshOverview);
 const findingsPage = lazyPage(async () => (await import("./findings")).createFindings());
 const needsInput = createNeedsInput((list) => {
-  shell.setCounts({ questions: list?.count ?? 0 });
+  shell.setCounts({ issues: list?.count ?? 0 });
   if (currentRoute().view === "questions" || currentRoute().view === "issues") paint();
 });
-const runnerPresence = createRunnerPresence((presence) => shell.setRunners(presence));
+let overviewRunners: RunnerPresence | null = null;
+const runnerPresence = createRunnerPresence((presence) => {
+  overviewRunners = presence;
+  shell.setRunners(presence);
+  refreshOverview();
+});
 livePoll(() => {
   if (workspaceReady) void runnerPresence.refresh();
 }, RUNNER_PRESENCE_POLL_MS);
@@ -180,6 +190,7 @@ let temporaryIssueView: { issue: string; mode: "simple" | "detailed" } | null = 
 let fullTranscriptIssue: string | null = null;
 let showAllDone = false;
 
+registerChatFilters(paint);
 document.addEventListener("click", onClick);
 document.addEventListener(
   "toggle",
@@ -448,9 +459,16 @@ function fullTranscript(): boolean {
   return id !== null && fullTranscriptIssue === id;
 }
 
+function detailAnchor() {
+  return location.hash === "#issue-questions" || location.hash === "#issue-closeout";
+}
+
 function issueMode() {
   const id = openIssue(currentRoute());
-  if (id !== null && (parseCheckHash(location.hash) || fullTranscriptIssue === id))
+  if (
+    id !== null &&
+    (parseCheckHash(location.hash) || detailAnchor() || fullTranscriptIssue === id)
+  )
     return "detailed";
   return id !== null && temporaryIssueView?.issue === id
     ? temporaryIssueView.mode
@@ -640,9 +658,7 @@ function setFullTranscript(issue: string, full: boolean): void {
 function transcriptEntryKey(key: string): boolean {
   if (!document.querySelector('.issue-layout[data-issue-view="detailed"]')) return false;
   const entries = [
-    ...document.querySelectorAll<HTMLElement>(
-      ".issue-layout :is(.issue-transcript-entry, [data-transcript-entry])",
-    ),
+    ...document.querySelectorAll<HTMLElement>(".issue-layout .issue-transcript .issue-feed-entry"),
   ];
   if (!entries.length) return false;
   const index = entries.findIndex((entry) => entry === document.activeElement);
@@ -664,6 +680,12 @@ function issueShortcut(key: string): boolean {
   const route = currentRoute();
   if (route.view !== "issues" || route.id === null) return false;
   const layout = document.querySelector(".issue-layout");
+  const actions = layout?.querySelector<HTMLDetailsElement>(".issue-actions-menu[open]");
+  if (key === "Escape" && actions) {
+    actions.open = false;
+    actions.querySelector("summary")?.focus();
+    return true;
+  }
   if (layout && (key === "t" || (key === "Escape" && fullTranscript()))) {
     setFullTranscript(route.id, !fullTranscript());
     return true;
@@ -796,6 +818,7 @@ function paint(): void {
     closeout,
     issueViewMode: issueMode(),
     issueFullTranscript: fullTranscript(),
+    issueRailDefault: matchMedia("(min-width: 851px)").matches,
     mediaInfo: evidence?.info,
   };
   const CostsPage = costsPage.value;
@@ -806,7 +829,21 @@ function paint(): void {
           banner: renderBanner(model),
           title: "Paws status · Overview",
           content: model.overview
-            ? viewOverview(model.overview, model.setup, themedMarkup, model.overviewSelection)
+            ? viewOverview(model.overview, model.setup, themedMarkup, model.overviewSelection, {
+                runners: overviewRunners,
+                control: drawsLocally()
+                  ? async (action, workItemId, version) => {
+                      const queued = await sendExecutionControl(workItemId, action, {
+                        workItemId,
+                        version,
+                      });
+                      await reload();
+                      return queued;
+                    }
+                  : undefined,
+                focusSearch: focusFilterOnSlash,
+                newWork,
+              })
             : renderPending(model),
         }
       : route.view === "costs" && CostsPage
@@ -902,7 +939,7 @@ function paint(): void {
       newWorkRoot,
       currentEngine(),
       source(),
-      model.route.view === "issues" && model.route.id === null,
+      model.route.view === "overview" || (model.route.view === "issues" && model.route.id === null),
     );
   const executionRoot = document.querySelector<HTMLElement>("#execution-controls");
   if (executionRoot) {
@@ -986,17 +1023,23 @@ function followLink(event: MouseEvent, target: Element): void {
 
 function scrollToLinkedCard(): void {
   const key = `${location.pathname}${location.hash}`;
-  if (!linkAskAnchor(location.hash) || key === linkedCard) return;
+  if (!detailAnchor() && !linkAskAnchor(location.hash)) {
+    linkedCard = "";
+    return;
+  }
+  if (key === linkedCard) return;
   const card = document.getElementById(location.hash.slice(1));
   if (card === null) return;
   linkedCard = key;
-  card.scrollIntoView({ block: "start" });
+  card.querySelector<HTMLButtonElement>('#issue-closeout-toggle[aria-expanded="false"]')?.click();
+  document.getElementById(location.hash.slice(1))?.scrollIntoView({ block: "start" });
 }
 
 function setHtml(selector: (typeof regions)[number], html: string | ReactElement): void {
   const element = document.querySelector(selector);
   if (!element || painted.get(selector) === html) return;
   const focus = selector === "#page-content" ? captureFocus(element) : null;
+  const chat = selector === "#page-content" ? captureChat(element) : null;
   const logs = selector === "#page-content" ? captureLogs(element) : [];
   const scroll = selector === "#page-content" ? window.scrollY : 0;
   painted.set(selector, html);
@@ -1005,6 +1048,7 @@ function setHtml(selector: (typeof regions)[number], html: string | ReactElement
   if (selector !== "#page-content") return;
   window.scrollTo({ top: scroll, behavior: "instant" });
   restoreLogs(element, logs);
+  restoreChat(element, chat);
   restoreFocus(element, focus);
 }
 
@@ -1114,9 +1158,38 @@ function findHeld(root: Element, held: HeldFocus): Element | null {
   return null;
 }
 
+async function copyText(button: HTMLButtonElement, value: string) {
+  const label = button.getAttribute("aria-label") || "Copy";
+  const title = button.title;
+  let result = "Copied";
+  try {
+    await navigator.clipboard.writeText(value);
+    button.dataset.copied = "true";
+  } catch (copyError) {
+    journalCaught(copyError, "main.copyText", null);
+    result = "Could not copy";
+    button.dataset.copied = "false";
+  }
+  button.title = result;
+  button.setAttribute("aria-label", result);
+  setTimeout(() => {
+    delete button.dataset.copied;
+    button.setAttribute("aria-label", label);
+    button.title = title;
+  }, 1600);
+}
+
 function onClick(event: MouseEvent): void {
   const target = event.target;
   if (!(target instanceof Element)) return;
+  const actions = document.querySelector<HTMLDetailsElement>(".issue-actions-menu[open]");
+  if (actions && (!actions.contains(target) || target.closest("a,button"))) actions.open = false;
+  const copy = target.closest<HTMLButtonElement>("[data-copy-branch],[data-copy-issue]");
+  if (copy) {
+    const value = copy.dataset.copyBranch ?? copy.dataset.copyIssue;
+    if (value) void copyText(copy, value);
+    return;
+  }
   const dismiss = target.closest<HTMLElement>("[data-dismiss-result]")?.dataset.dismissResult;
   if (dismiss) return void needsInput.seen(currentEngine(), dismiss, readCsrfToken(document));
   if (clickVisualReviewAsk(event, drawsLocally(), reload)) return;
@@ -1133,6 +1206,14 @@ function onClick(event: MouseEvent): void {
   if (!action) return;
   // Why: A fold's summary opens through the page's saved view, so a refresh keeps it as shown.
   if (target.closest("summary[data-action]")) event.preventDefault();
+  if (action === "transcript-filter") {
+    const button = target.closest<HTMLElement>("[data-group]");
+    if (button && button.getAttribute("aria-disabled") !== "true") {
+      toggleTranscriptFilter(button.dataset.group ?? "");
+      paint();
+    }
+    return;
+  }
   if (action === "issue-full") {
     const issue = openIssue(currentRoute());
     if (issue)
@@ -1145,7 +1226,7 @@ function onClick(event: MouseEvent): void {
     if (issue && (mode === "simple" || mode === "detailed")) {
       writeIssueViewMode(mode);
       temporaryIssueView = { issue, mode };
-      if (mode === "simple" && parseCheckHash(location.hash))
+      if (mode === "simple" && (parseCheckHash(location.hash) || detailAnchor()))
         history.replaceState(history.state, "", location.pathname + location.search);
       paint();
     }
@@ -1486,6 +1567,7 @@ function openLinkedCheck(): boolean {
   linkedHash = hash;
   closeout.attempt[itemId] = attempt.number;
   closeout.open[checkKey(itemId, attempt.number, check.id)] = true;
+  closeout.open[`section\ncloseout:${itemId}:${attempt.number}`] = true;
   (closeout.issueCheck ??= {})[`${itemId}\n${attempt.number}`] = check.id;
   if (check.kind === "rule") closeout.open[`section\nrules:${itemId}`] = true;
   paint();

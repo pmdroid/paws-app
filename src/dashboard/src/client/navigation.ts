@@ -22,7 +22,7 @@ export const PAGES = {
 export const NAVIGATION = [
   {
     label: "Work",
-    views: ["overview", "issues", "questions", "notebooks", "mergeQueue", "findings"],
+    views: ["overview", "issues", "notebooks", "mergeQueue", "findings"],
   },
   { label: "Manage", views: ["costs", "runners"] },
 ] as const;

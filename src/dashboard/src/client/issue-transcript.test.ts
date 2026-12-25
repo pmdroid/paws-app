@@ -1,4 +1,9 @@
 import { describe, expect, test } from "bun:test";
+import {
+  setTranscriptFilters,
+  toggleTranscriptFilter,
+  transcriptFilters,
+} from "./transcript-filter";
 import type { StatusActivity, StatusRun } from "../contract";
 import {
   OUTPUT_CHARS,
@@ -39,6 +44,7 @@ function line(index: number, kind: StatusActivity["kind"] = "thought", text?: st
 function preview(change: Partial<TranscriptPreviewInput> = {}): string {
   return transcriptPreview({
     run: run([line(1), line(2)]),
+    filters: ["messages", "tools", "results", "changes", "events", "errors"],
     disconnected: false,
     transcriptHref: "/dashboard/runs/run-1/transcript",
     open: () => false,
@@ -69,6 +75,63 @@ describe("empty states", () => {
     expect(html).toContain("<span>Full agent transcript</span>");
     expect(html).toContain('href="/dashboard/runs/run-1/transcript"');
     expect(html).not.toContain('data-full="true"');
+  });
+});
+
+describe("transcript filters", () => {
+  test("a fresh view shows messages and still offers the question when all messages are hidden", () => {
+    const activity = [
+      line(0, "system", "Started a session"),
+      line(1, "thought", "Reading the report"),
+      line(2, "tool", "Read files"),
+      line(3, "err", "Missing file"),
+      line(4, "prompt", "Toni replied."),
+    ];
+    const view = () =>
+      preview({
+        run: run(activity),
+        filters: transcriptFilters(),
+        questions: "<form>Choose a report</form>",
+      });
+    try {
+      expect(transcriptFilters()).toEqual(["messages"]);
+      expect(view()).toContain("Reading the report");
+      expect(view()).toContain("Toni replied.");
+      expect(view()).not.toContain("Read files");
+      expect(view()).not.toContain("Started a session");
+      expect(view()).not.toContain("Missing file");
+      toggleTranscriptFilter("tools");
+      expect(view()).toContain("Read files");
+      toggleTranscriptFilter("messages");
+      expect(view()).not.toContain("Reading the report");
+      expect(view()).toContain("Choose a report");
+      toggleTranscriptFilter("all");
+      expect(view()).toContain("Missing file");
+      expect(view()).toContain("Started a session");
+      toggleTranscriptFilter("reset");
+      expect(transcriptFilters()).toEqual(["messages"]);
+    } finally {
+      setTranscriptFilters(["messages"]);
+    }
+  });
+
+  test("the feed limits matching rows and keeps the same fold keys as the unfiltered feed", () => {
+    const activity = [
+      line(0, "system"),
+      line(1, "thought", "Plan\nDetails"),
+      ...Array.from({ length: TIMELINE_LIMIT }, (_, i) => line(2 + i, "tool")),
+    ];
+    const html = preview({
+      run: run(activity),
+      filters: ["messages"],
+      open: (key) => key === "transcript:run-1:1",
+    });
+    expect(html).toContain("Details");
+    expect(html).toContain('data-item="transcript:run-1:1"');
+    expect(html).not.toContain("Latest 20");
+    expect(preview({ run: run(activity), filters: ["errors"] })).toContain(
+      "No updates match this filter.",
+    );
   });
 });
 
@@ -275,7 +338,7 @@ describe("the steer form", () => {
     );
     expect(html).toContain('name="message"');
     expect(html).toContain('placeholder="Add guidance or change the next step…"');
-    expect(html).toContain("data-steer-send disabled>Send</button>");
+    expect(html).toContain("data-steer-send disabled><svg");
     expect(html).toContain('role="status"');
     expect(html).not.toContain("issue-steer-reason");
     expect(steerForm(null)).toBe("");
@@ -293,4 +356,45 @@ describe("the steer form", () => {
 test("a disconnected run warns that the latest updates may be missing", () => {
   expect(preview({ disconnected: true })).toContain("data-transcript-disconnected");
   expect(preview()).not.toContain("data-transcript-disconnected");
+});
+
+test("the conversation weaves session guidance and previous decisions into the run without repeating agent updates", () => {
+  const first = line(1, "thought", "I read `<code>.ts`.");
+  const html = preview({
+    run: run([first]),
+    filters: ["messages"],
+    session: {
+      pawsOnly: true,
+      mirrorQuestions: false,
+      activities: [
+        { at: first.at, kind: "thought", body: first.text },
+        {
+          at: line(2).at,
+          kind: "action",
+          body: "Jamie sent a message: Keep the header.",
+          personMessage: true,
+        },
+      ],
+      questions: [
+        {
+          id: "q",
+          askedAt: line(3).at,
+          body: "Use the existing format?",
+          status: "answered",
+          answer: "Yes <b>please</b>",
+          answeredAt: line(4).at,
+          answeredByName: "Chris",
+        },
+      ],
+    },
+  });
+  expect(html.match(/I read/g)).toHaveLength(1);
+  expect(html).toContain("<code>&lt;code&gt;.ts</code>");
+  expect(html.indexOf("Keep the header.")).toBeGreaterThan(html.indexOf("I read"));
+  expect(html.indexOf("Use the existing format?")).toBeGreaterThan(
+    html.indexOf("Keep the header."),
+  );
+  expect(html).toContain("Yes &lt;b&gt;please&lt;/b&gt;");
+  expect(html).toContain("<b>Jamie</b>");
+  expect(html).toContain("<b>Chris</b>");
 });

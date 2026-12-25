@@ -10,9 +10,11 @@ import {
   type DataRouter,
 } from "react-router";
 import {
+  ChevronsLeft,
+  Copy,
+  Layers,
   LayoutDashboard,
   CircleCheck,
-  CircleHelp,
   Server,
   Menu,
   GitMerge,
@@ -54,6 +56,7 @@ import {
   SidebarMenu,
   SidebarMenuLink,
 } from "./ui/sidebar";
+import { standaloneWorkspace } from "./workspace-identity";
 import { SidebarFlyoutItem } from "./sidebar-flyout";
 import { SettingsSubmenu } from "./settings-search";
 
@@ -62,7 +65,6 @@ const ICONS = {
   issues: CircleCheck,
   mergeQueue: GitMerge,
   findings: TriangleAlert,
-  questions: CircleHelp,
   runners: Server,
   notebooks: Book,
   costs: ChartColumn,
@@ -101,6 +103,7 @@ function ShortcutsHelp({
   onOpenChange,
   overview,
   issues,
+  issueDetail,
   settings,
   agentAccounts,
   settingsOverview,
@@ -111,10 +114,12 @@ function ShortcutsHelp({
   agentAccounts: boolean;
   onOpenChange(next: boolean): void;
   issues: boolean;
+  issueDetail: boolean;
   settings: boolean;
 }) {
   const rows = [
     ...(overview ? OVERVIEW_ROW_SHORTCUTS : []),
+    ...(issueDetail ? ISSUE_SHORTCUTS : []),
     ...(issues ? ISSUE_LIST_SHORTCUTS.slice(0, 4) : []),
     ...(agentAccounts ? AGENT_ACCOUNT_SHORTCUTS : []),
     ...(settingsOverview ? SETTINGS_OVERVIEW_SHORTCUTS.slice(0, 2) : []),
@@ -147,7 +152,11 @@ function ShortcutsHelp({
 
 export function SidebarBrand({ workspace }: { workspace: string | null }) {
   return (
-    <Link to="/" className="flex min-w-0 items-center gap-2">
+    <Link
+      to="/"
+      className="flex min-w-0 items-center gap-2"
+      title={workspace ? `Paws · ${workspace}` : "Paws"}
+    >
       <span aria-hidden="true" className="ds-brand">
         P
       </span>
@@ -195,6 +204,7 @@ export function Navigation({
               return (
                 <li key={view}>
                   <SidebarMenuLink
+                    title={PAGES[view].title}
                     to={routePath({ view, id: null } as Route)}
                     active={route.view === view}
                     onClick={onNavigate}
@@ -204,7 +214,7 @@ export function Navigation({
                     {count > 0 && (
                       <span
                         className="ds-nav-count"
-                        data-attention={view === "questions" || undefined}
+                        data-attention={view === "issues" || undefined}
                         aria-label={`${count} waiting`}
                       >
                         {count}
@@ -279,12 +289,15 @@ function IssueViewButton({ view }: { view: IssueViewToggle }) {
       size="compact"
       className="shrink-0 px-2.5"
       id="issue-view-toggle"
+      title={view.label}
+      aria-label={view.label}
       data-action={view.action}
       {...(view.action === "issue-mode"
         ? { "data-mode": view.value }
         : { "data-full": view.value })}
     >
-      {view.label}
+      <Layers className="size-4" aria-hidden="true" />
+      <span>{view.label}</span>
     </Button>
   );
 }
@@ -310,25 +323,45 @@ export function Breadcrumb({
     </span>
   );
   const title = PAGES[route.view].title;
-  if (authenticated && detail !== null && route.view === "issues")
+  if (authenticated && (route.view === "issues" || route.view === "overview"))
     return (
       <nav
         aria-label="Breadcrumb"
         className="flex min-w-0 items-center gap-x-2 whitespace-nowrap ds-crumbs ds-issue-crumbs"
       >
-        <b className="font-semibold text-foreground">Paws</b>
-        <span aria-hidden="true" className="ds-crumb-sep">
-          /
-        </span>
-        <Link to={routePath({ view: route.view, id: null })} className="ds-crumb shrink-0">
-          {title}
+        <Link to="/" className="workspace-home" aria-label="Paws overview">
+          <span className="ds-brand" aria-hidden="true">
+            P
+          </span>
+          <b>Paws</b>
         </Link>
         <span aria-hidden="true" className="ds-crumb-sep">
           /
         </span>
-        <code className="truncate" aria-current="page">
-          {detail.entityId}
-        </code>
+        {detail && route.view === "issues" ? (
+          <>
+            <Link to={routePath({ view: "issues", id: null })} className="ds-crumb shrink-0">
+              {title}
+            </Link>
+            <span aria-hidden="true" className="ds-crumb-sep">
+              /
+            </span>
+            <code className="truncate" aria-current="page">
+              {detail.entityId}
+            </code>
+            <button
+              type="button"
+              className="copy-key"
+              aria-label="Copy issue ID"
+              title="Copy issue ID"
+              data-copy-issue={detail.entityId}
+            >
+              <Copy aria-hidden="true" />
+            </button>
+          </>
+        ) : (
+          <span aria-current="page">{title}</span>
+        )}
       </nav>
     );
   return (
@@ -398,6 +431,9 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
     const settings = settingsPage !== null;
     const settingsOverview = settingsPage === "overview";
     const agentAccounts = route.view === "settings" && route.page === "agent-accounts";
+    const [compact, setCompact] = useState(true);
+    const workView = route.view === "issues" || route.view === "overview";
+    const collapsed = workView && compact;
     const [authenticated, setAuthenticated] = useState(false);
     const [workspace, setWorkspace] = useState<string | null>(null);
     const [runners, setRunners] = useState<RunnerPresence | null>(null);
@@ -447,7 +483,7 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
           event.defaultPrevented ||
           typing(event.target) ||
           document.querySelector('[role="dialog"]') ||
-          window.matchMedia("(min-width: 768px)").matches
+          window.matchMedia(workView ? "(min-width: 1051px)" : "(min-width: 768px)").matches
         )
           return;
         event.preventDefault();
@@ -455,13 +491,13 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
       };
       window.addEventListener("keydown", search);
       return () => window.removeEventListener("keydown", search);
-    }, [authenticated, settings]);
+    }, [authenticated, settings, workView]);
     useEffect(() => {
       const scroller = document.querySelector(".settings-scroll");
       if (scroller) scroller.scrollTop = 0;
     }, [settingsPage]);
     useEffect(() => {
-      const media = window.matchMedia("(min-width: 768px)");
+      const media = window.matchMedia(workView ? "(min-width: 1051px)" : "(min-width: 768px)");
       const close = () => {
         if (media.matches) {
           navigating.current = true;
@@ -470,14 +506,17 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
       };
       media.addEventListener("change", close);
       return () => media.removeEventListener("change", close);
-    }, []);
+    }, [workView]);
     useEffect(() => {
       navigating.current = true;
       setOpen(false);
     }, [pathname]);
     const issueList = authenticated && route.view === "issues" && !route.id;
     return (
-      <div className="flex min-h-dvh bg-background text-foreground">
+      <div
+        className="flex min-h-dvh bg-background text-foreground"
+        data-work-view={(authenticated && workView) || undefined}
+      >
         <a
           href="#content"
           className="sr-only fixed left-4 top-4 z-50 rounded-base border border-border bg-main p-3 text-main-foreground focus:not-sr-only"
@@ -489,15 +528,40 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
           Skip to content
         </a>
         {authenticated && (
-          <Sidebar className="ds-sidebar hidden shrink-0 md:block">
+          <Sidebar
+            id="desktop-navigation"
+            className="ds-sidebar hidden shrink-0 md:block"
+            data-collapsed={collapsed || undefined}
+          >
             <div className="sticky top-0 flex h-dvh min-h-0 flex-col">
               <SidebarHeader>
-                <SidebarBrand workspace={workspace} />
+                {workView ? (
+                  <button
+                    className="workspace-menu-toggle"
+                    type="button"
+                    aria-label={collapsed ? "Expand menu" : "Collapse menu"}
+                    title={collapsed ? "Expand menu" : "Collapse menu"}
+                    aria-expanded={!collapsed}
+                    aria-controls="desktop-navigation"
+                    onClick={() => setCompact((value) => !value)}
+                  >
+                    {collapsed ? (
+                      <Menu aria-hidden="true" />
+                    ) : (
+                      <>
+                        <b>Menu</b>
+                        <ChevronsLeft aria-hidden="true" />
+                      </>
+                    )}
+                  </button>
+                ) : (
+                  <SidebarBrand workspace={workspace} />
+                )}
               </SidebarHeader>
               <SidebarContent>
                 <Navigation route={route} counts={counts} flyout />
               </SidebarContent>
-              <SidebarRunners runners={runners} />
+              {!workView && <SidebarRunners runners={runners} />}
             </div>
           </Sidebar>
         )}
@@ -521,7 +585,7 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
                         type="button"
                         variant="neutral"
                         size="icon"
-                        className="md:hidden"
+                        className="md:hidden mobile-nav-trigger"
                         aria-label="Open navigation"
                       />
                     }
@@ -570,6 +634,21 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
               {authenticated && (
                 <CommandPalette onNavigate={(path) => void router.navigate(path)} />
               )}
+              {overview && (
+                <Link
+                  className="workspace-badge"
+                  title={workspace ?? "Workspace"}
+                  to={routePath(
+                    settingsAreEditable() ? { view: "workspace" } : { view: "settings" },
+                  )}
+                >
+                  <span />
+                  {standaloneWorkspace() ? "Standalone" : workspace || "Workspace"}
+                </Link>
+              )}
+              {authenticated && workView && (
+                <span className="workspace-divider" aria-hidden="true" />
+              )}
               <AppearanceControl />
             </div>
           </header>
@@ -601,13 +680,11 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
               }
             >
               <div id="page-chrome" />
-              <KeyboardFooter
-                {...(issueDetail ? { note: "All times UTC" } : {})}
-                shortcuts={
-                  issueList
-                    ? ISSUE_LIST_SHORTCUTS
-                    : issueDetail
-                      ? ISSUE_SHORTCUTS
+              {!overview && !issueDetail && (
+                <KeyboardFooter
+                  shortcuts={
+                    issueList
+                      ? ISSUE_LIST_SHORTCUTS
                       : agentAccounts
                         ? [...AGENT_ACCOUNT_SHORTCUTS, ["?", "all shortcuts"]]
                         : settingsOverview
@@ -615,14 +692,13 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
                           : settings
                             ? [...SETTINGS_SHORTCUTS, ["?", "all shortcuts"]]
                             : [
-                                ...(overview ? OVERVIEW_ROW_SHORTCUTS : []),
                                 ["g i", "issues"],
-                                ...(overview ? [] : ([["g q", "questions"]] as const)),
                                 ["g m", "merge queue"],
                                 ["?", "all shortcuts"],
                               ]
-                }
-              />
+                  }
+                />
+              )}
             </div>
           )}
           {authenticated && (
@@ -631,6 +707,7 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
               onOpenChange={setHelp}
               overview={overview}
               issues={issueList}
+              issueDetail={issueDetail}
               settings={settings}
               agentAccounts={agentAccounts}
               settingsOverview={settingsOverview}

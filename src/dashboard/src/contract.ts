@@ -1,5 +1,6 @@
 export { holdsExecution, isBlockerSatisfied } from "../../core";
 
+import { TASK_MODES, type TaskMode } from "../../core";
 import { journalCaught } from "./journal";
 import { readTimeCost, type StatusTimeCost } from "./time-cost-contract";
 
@@ -938,6 +939,7 @@ export interface IssueDetailResponse {
   filedFrom?: StatusFiledFrom;
   untrustedFeedback?: StatusUntrustedFeedback[];
   timeCost?: StatusTimeCost;
+  workspaceLimits?: { turns: number; spendUsd: number };
   session?: StatusSessionTimeline;
   split?: StatusSplit;
   splitParent?: StatusSplitParent;
@@ -957,7 +959,12 @@ export interface StatusSessionTimeline {
   mirrorQuestions: boolean;
   messageItemId?: string | null;
   startFresh?: boolean;
-  activities: { kind: (typeof SESSION_ACTIVITY_KINDS)[number]; body: string; at: string }[];
+  activities: {
+    kind: (typeof SESSION_ACTIVITY_KINDS)[number];
+    body: string;
+    at: string;
+    personMessage?: boolean;
+  }[];
   questions: {
     id: string;
     body: string;
@@ -1235,6 +1242,9 @@ export function parseIssueDetailResponse(input: unknown): IssueDetailParseResult
           ? {}
           : { session: readSessionTimeline(body.session, `${path}.session`) }),
         ...timeCostOf(body.timeCost),
+        ...(body.workspaceLimits === undefined
+          ? {}
+          : { workspaceLimits: readWorkspaceLimits(body.workspaceLimits) }),
         ...(body.split === undefined ? {} : { split: readSplit(body.split, `${path}.split`) }),
         ...(body.splitParent === undefined
           ? {}
@@ -1254,6 +1264,12 @@ function readRequest(body: Record<string, unknown>, path: string): StatusRequest
     description: nullableText(body, "description", path),
     acceptanceCriteria: nullableText(body, "acceptanceCriteria", path),
   };
+}
+
+function readWorkspaceLimits(input: unknown) {
+  const path = "issue.workspaceLimits";
+  const limits = object(input, path);
+  return { turns: count(limits, "turns", path), spendUsd: count(limits, "spendUsd", path) };
 }
 
 function timeCostOf(input: unknown): { timeCost?: StatusTimeCost } {
@@ -1352,6 +1368,8 @@ export const OVERVIEW_API_PATH = "/api/overview";
 
 export interface OverviewIssue extends Pick<
   StatusItem,
+  | "workItemId"
+  | "version"
   | "id"
   | "title"
   | "state"
@@ -1368,6 +1386,8 @@ export interface OverviewIssue extends Pick<
   | "activeMs"
   | "currentPhase"
 > {
+  repository?: string;
+  mode?: TaskMode;
   workState?: "paused" | "failed";
   visualReviews?: Pick<StatusVisualReview, "round" | "state">[];
   run: { state: RunState; usagePause?: StatusUsagePause } | null;
@@ -1492,6 +1512,12 @@ function readOverviewIssue(input: unknown, path: string): OverviewIssue {
     project: readItemProject(body.project, `${path}.project`),
     blockers: stringArray(body, "blockers", path),
     pr: readPr(body.pr, `${path}.pr`),
+    ...(body.workItemId === undefined ? {} : { workItemId: text(body, "workItemId", path) }),
+    ...(body.version === undefined ? {} : { version: count(body, "version", path) }),
+    ...(body.repository === undefined ? {} : { repository: text(body, "repository", path) }),
+    ...(body.mode === undefined
+      ? {}
+      : { mode: oneOf(string(body, "mode", path), TASK_MODES, `${path}.mode`) }),
     ...(body.workState === undefined
       ? {}
       : {
@@ -2290,6 +2316,7 @@ function readSessionTimeline(input: unknown, path: string): StatusSessionTimelin
       const activity = object(entry, at);
       return {
         kind: oneOf(string(activity, "kind", at), SESSION_ACTIVITY_KINDS, `${at}.kind`),
+        ...(optionalBoolean(activity, "personMessage") ? { personMessage: true } : {}),
         body: string(activity, "body", at),
         at: dateString(activity, "at", at),
       };

@@ -1,6 +1,6 @@
 import type { NeedsInputResponse, SetupResponse } from "../../src/dashboard/src/contract";
-import { fullStatusFixture, type FullStatus } from "../../src/dashboard/test/fixtures";
-import { SCREEN_NOW, statusApi, type Screen } from "./screen";
+import { fullStatusFixture, overviewOf, type FullStatus } from "../../src/dashboard/test/fixtures";
+import { SCREEN_NOW, standaloneSession, statusApi, type Screen } from "./screen";
 
 type Item = FullStatus["items"][number];
 
@@ -171,11 +171,152 @@ quiet.mergedTimes = {
   ],
 };
 
+const repository = "pmdroid/paws-app";
+const other = "pmdroid/rulecheck";
+const question = "How should I handle multiple matches?";
+const standalone = overviewOf({
+  ...busy,
+  generatedAt: SCREEN_NOW,
+  questions: [],
+  items: [
+    row("PAW-284", "Add exact text replacement to notebooks", "awaiting_input", 12 * MINUTE),
+    row("PAW-281", "Preserve logs after a runner reconnects", "stopped", 18 * MINUTE),
+    row("PAW-279", "Fix the trailing newline in notebook exports", "needs_human", 24 * MINUTE),
+    row("PAW-287", "Add a progress indicator to setup", "running", 6 * MINUTE),
+    row("PAW-286", "Plan incremental rule checks", "running", 9 * MINUTE),
+    row("PAW-278", "Include file paths in review findings", "merge_queue", 3 * MINUTE, {
+      pr: pull(86, "rulecheck"),
+    }),
+    row("PAW-288", "Document the setup flow", "queued", 2 * MINUTE, blockedBy("PAW-287")),
+    merged("PAW-277", "Keep scroll position on refresh", 314, 32 * MINUTE),
+    row("PAW-276", "Explain the retry policy", "completed", 54 * MINUTE),
+    merged("PAW-275", "Improve check failure messages", 81, HOUR),
+  ],
+});
+standalone.questions = [{ id: "Q-match", title: question, itemId: "PAW-284", linkAsk: null }];
+for (const issue of standalone.issues) {
+  issue.repository = ["PAW-286", "PAW-278", "PAW-275"].includes(issue.id) ? other : repository;
+  issue.mode = issue.id === "PAW-286" ? "plan" : issue.id === "PAW-276" ? "answer" : "code";
+  if (issue.id === "PAW-281") {
+    Object.assign(issue, { workState: "paused", workItemId: "paused", version: 1 });
+    issue.timeline = [
+      {
+        at: ago(18 * MINUTE),
+        kind: "transition",
+        from: "running",
+        to: "paused",
+        event: "pause",
+        actor: "Jamie Chen",
+        reason: null,
+      },
+    ];
+  }
+  if (issue.id === "PAW-287" || issue.id === "PAW-278") {
+    const start = issue.id === "PAW-287";
+    issue.timeline = [
+      {
+        at: ago((start ? 6 : 9) * MINUTE),
+        kind: "transition",
+        from: start ? "queued" : "verifying",
+        to: issue.state,
+        event: start ? "dispatched" : "closeout_accepted",
+        actor: null,
+        reason: null,
+      },
+    ];
+  }
+  if (issue.id === "PAW-279")
+    Object.assign(issue, {
+      workState: "failed",
+      workItemId: "failed",
+      version: 2,
+      timeline: [
+        {
+          at: ago(24 * MINUTE),
+          kind: "transition",
+          from: "verifying",
+          to: "failed",
+          event: "run_failed",
+          actor: null,
+          reason: "Notebook tests failed in Closeout",
+        },
+      ],
+    });
+  const update =
+    issue.id === "PAW-287"
+      ? "Implementing the progress indicator"
+      : issue.id === "PAW-286"
+        ? "Inspecting rule dependencies"
+        : issue.id === "PAW-278"
+          ? "CI · 4 of 5 checks passed"
+          : null;
+  if (update && issue.currentPhase)
+    Object.assign(issue.currentPhase, { code: "update", text: update });
+}
+const runnerList = ["PAW-287", "PAW-284", "PAW-286", null].map((identifier, index) => ({
+  id: `box-${index}`,
+  name: `runner-0${index + 1}`,
+  status: "active",
+  idle: !identifier,
+  metrics: { reportedAt: Date.parse(SCREEN_NOW) - 5000 },
+  running: identifier ? [{ identifier }] : [],
+}));
+
 export default [
   {
     name: "overview",
     path: "/",
     api: { ...statusApi(busy), "/api/setup": setup, "/api/needs-input": needsInput },
+  },
+  {
+    name: "overview-standalone",
+    path: "/",
+    api: {
+      ...statusApi(busy),
+      "/api/setup": { ...setup, linear: false },
+      "/api/overview": standalone,
+      "/api/auth/session": standaloneSession,
+      "/api/needs-input": {
+        count: 1,
+        items: [
+          {
+            ...needsInput.items[0],
+            itemId: "PAW-284",
+            itemKey: "PAW-284",
+            title: standalone.issues[0]!.title,
+          },
+        ],
+      },
+      "/api/runners": { runners: runnerList },
+      "/api/work": {
+        canStart: true,
+        repositories: [repository, other],
+        modes: ["code", "plan"],
+      },
+      "/api/work/proposals": {
+        proposals: [
+          {
+            itemId: "proposal-1",
+            key: "PAW-121",
+            title: "Add keyboard shortcuts for questions",
+            brief: "Make exports usable from the keyboard.",
+            mode: "code",
+            repository,
+            version: 1,
+          },
+          {
+            itemId: "proposal-2",
+            key: "PAW-122",
+            title: "Audit slow checks",
+            brief: "Review check timings.",
+            mode: "plan",
+            repository: other,
+            version: 1,
+          },
+        ],
+      },
+    },
+    ready: ".overview-proposal",
   },
   {
     name: "overview-quiet",

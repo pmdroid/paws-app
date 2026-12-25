@@ -535,7 +535,10 @@ async function sendTemplate(
   }
 }
 
-export function createNewWork(open: (key: string) => Promise<void>) {
+export function createNewWork(
+  open: (key: string) => Promise<void>,
+  onProposalsChanged?: () => void,
+) {
   let root: HTMLElement | null = null;
   let checked = false;
   let options: NewWorkOptions | null = null;
@@ -556,6 +559,17 @@ export function createNewWork(open: (key: string) => Promise<void>) {
     () => crypto.randomUUID(),
   );
   return {
+    get saved() {
+      return local && options !== null ? proposals : null;
+    },
+    openProposal(itemId: string, action: "edit" | "start") {
+      if (busy || !local || !visible || !proposals.some((entry) => entry.itemId === itemId)) return;
+      const panel = root?.querySelector<HTMLElement>(".work-panel");
+      if (!panel) return;
+      panel.showPopover();
+      if (action === "edit") editProposal(itemId);
+      else void decideProposal(itemId, action);
+    },
     mount(element: HTMLElement, engineUrl: string | null, source: string | undefined, show = true) {
       const fresh = root !== element;
       root = element;
@@ -751,6 +765,7 @@ export function createNewWork(open: (key: string) => Promise<void>) {
     const list = root?.querySelector<HTMLElement>("[data-new-work-proposals]");
     if (list) renderMarkup(list, renderProposalList(proposals));
     paintSchedules();
+    onProposalsChanged?.();
   }
 
   function paintSchedules(): void {

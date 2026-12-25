@@ -4,6 +4,7 @@ import type { StatusTimeCost } from "../contract";
 import { issueVmRate } from "../live/time-cost-reads";
 import { timeCostFor, type TimeCostRecords, type TimeCostSubject } from "../live/time-costs";
 import { emptyCloseoutView } from "./closeout";
+import { issueUsage } from "./issue-sidebar";
 import { issueTimeCost, meterDuration, timeCostToggleKey } from "./issue-time-cost";
 import type { IssueVmSetupView } from "./issue-vm-setup";
 import { render } from "./render";
@@ -314,7 +315,7 @@ describe("bill note", () => {
 });
 
 describe("table", () => {
-  test("Simple starts closed and Detailed open, each with its own saved choice", () => {
+  test("Simple and Detailed have separate saved choices", () => {
     const simple = meter(model(), "simple", false);
     expect(simple).toMatch(
       /^<details class="issue-time-cost issue-meter" data-time-scope="issue">/,
@@ -484,6 +485,19 @@ describe("on the issue page", () => {
     }).content as string;
   }
 
+  test("the usage rail displays configured workspace references only for comparable totals", () => {
+    const detail = pageData(fullStatusFixture(), { view: "issues", id: "ENG-102" }).issue!;
+    detail.timeCost = model();
+    expect(issueUsage(detail, false)).not.toContain("<meter");
+    detail.workspaceLimits = { turns: 40, spendUsd: 10 };
+    const html = issueUsage(detail, false);
+    expect(html).toContain('max="40"');
+    expect(html).toContain('max="10"');
+    expect(html).toContain("Workspace default");
+    detail.timeCost.issue.agent.amounts = [{ currency: "EUR", micros: 10000, estimatedMicros: 0 }];
+    expect(issueUsage(detail, false)).not.toContain('max="10"');
+  });
+
   test("sits in the summary slot, before the stages, and replaces the older cost line", () => {
     const html = page("simple", undefined, model());
     const summary = html.slice(html.indexOf('data-issue-slot="summary"'));
@@ -494,11 +508,12 @@ describe("on the issue page", () => {
     expect(page("simple", undefined)).toContain('id="issue-costs"');
   });
 
-  test("opens by view and keeps the reader's choice across a refresh with newer figures", () => {
+  test("starts collapsed in both views and keeps the reader's choice across a refresh with newer figures", () => {
     const opened = (html: string) =>
       /<details class="issue-time-cost issue-meter"[^>]* open>/.test(html);
     expect(opened(page("simple", undefined, model()))).toBe(false);
-    expect(opened(page("detailed", undefined, model()))).toBe(true);
+    expect(opened(page("detailed", undefined, model()))).toBe(false);
+    expect(opened(page("detailed", true, model()))).toBe(true);
     expect(opened(page("detailed", false, model()))).toBe(false);
     const first = page("simple", true, model());
     const refreshed = page("simple", true, model(JOURNEY, RECORDS, [], T0 + 5 * HOUR));
