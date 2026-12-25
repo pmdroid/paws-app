@@ -338,6 +338,46 @@ describe("New work panel", () => {
     }
   });
 
+  test("only the current reader handles a click on a shared proposal", async () => {
+    const previous = workspaceReader();
+    const standalone = standaloneWorkspace();
+    try {
+      setWorkspaceReader("alice", true);
+      const proposal = {
+        itemId: "01J",
+        key: "PAWS-1",
+        version: 0,
+        title: "Shared proposal",
+        brief: "Shared brief",
+        acceptanceCriteria: "",
+        repository: "acme/web",
+        mode: "code",
+      };
+      const initial = globalThis.fetch;
+      const versions: number[] = [];
+      globalThis.fetch = (async (input: URL | string, init?: RequestInit) => {
+        if (init?.method === "POST") {
+          versions.push(JSON.parse(String(init.body)).version);
+          return Response.json(proposal);
+        }
+        return String(input).endsWith("/api/work/proposals")
+          ? Response.json({ proposals: [proposal] })
+          : initial(input);
+      }) as unknown as typeof fetch;
+      const { root, form } = await mounted();
+      await until(() => form.saved?.length === 1);
+      setWorkspaceReader("bob", true);
+      proposal.version = 1;
+      form.mount(root, ENGINE, "live");
+      await until(() => form.saved?.[0]?.version === 1);
+      root.querySelector<HTMLButtonElement>('[data-proposal-action="dismiss"]')!.click();
+      await until(() => versions.length > 0);
+      expect(versions).toEqual([1]);
+    } finally {
+      setWorkspaceReader(previous, standalone);
+    }
+  });
+
   test("an old New work permission reply cannot reopen the panel after sign-out", async () => {
     const previous = workspaceReader();
     const standalone = standaloneWorkspace();

@@ -594,6 +594,7 @@ function readerPanel(open: (key: string) => Promise<void>, onProposalsChanged?: 
   return {
     detach() {
       if (root) {
+        root.removeEventListener("click", handleClick);
         root.hidden = true;
         renderMarkup(root, "", { preserveEdits: false });
       }
@@ -636,6 +637,7 @@ function readerPanel(open: (key: string) => Promise<void>, onProposalsChanged?: 
     },
     mount(element: HTMLElement, engineUrl: string | null, source: string | undefined, show = true) {
       const fresh = root !== element;
+      if (fresh) root?.removeEventListener("click", handleClick);
       root = element;
       if (fresh) {
         editing = null;
@@ -740,46 +742,47 @@ function readerPanel(open: (key: string) => Promise<void>, onProposalsChanged?: 
         showStatus("");
       }
     });
-    element.addEventListener("click", (event) => {
-      const target = event.target;
-      if (target === null || typeof target !== "object" || !("closest" in target)) return;
-      const button = (target as Element).closest<HTMLButtonElement>("button");
-      if (!button || !element.contains(button)) return;
-      if (button.hasAttribute("data-new-work-save")) {
-        event.preventDefault();
-        void sendFields("save");
-        return;
-      }
-      if (button.hasAttribute("data-new-work-template")) {
-        event.preventDefault();
-        void saveTemplate();
-        return;
-      }
-      const scheduleAction = button.dataset["scheduleAction"];
-      if (scheduleAction) {
-        void changeSchedule(
-          scheduleAction,
-          button.closest<HTMLElement>("[data-schedule-id]")?.dataset["scheduleId"],
-        );
-        return;
-      }
-      const action = button.dataset["proposalAction"];
-      const itemId = button.closest<HTMLElement>("[data-proposal-item]")?.dataset["proposalItem"];
-      if (action && itemId) {
-        event.preventDefault();
-        if (action === "edit") editProposal(itemId);
-        else void decideProposal(itemId, action);
-        return;
-      }
-      const templateAction = button.dataset["templateAction"];
-      const templateId =
-        button.closest<HTMLElement>("[data-template-item]")?.dataset["templateItem"];
-      if (!templateAction || !templateId) return;
+    element.addEventListener("click", handleClick);
+  }
+
+  function handleClick(event: Event): void {
+    const target = event.target;
+    if (target === null || typeof target !== "object" || !("closest" in target)) return;
+    const button = (target as Element).closest<HTMLButtonElement>("button");
+    if (!button || !root?.contains(button)) return;
+    if (button.hasAttribute("data-new-work-save")) {
       event.preventDefault();
-      if (templateAction === "edit" || templateAction === "reuse")
-        void loadTemplate(templateId, templateAction === "edit");
-      else if (templateAction === "remove") void removeTemplate(templateId);
-    });
+      void sendFields("save");
+      return;
+    }
+    if (button.hasAttribute("data-new-work-template")) {
+      event.preventDefault();
+      void saveTemplate();
+      return;
+    }
+    const scheduleAction = button.dataset["scheduleAction"];
+    if (scheduleAction) {
+      void changeSchedule(
+        scheduleAction,
+        button.closest<HTMLElement>("[data-schedule-id]")?.dataset["scheduleId"],
+      );
+      return;
+    }
+    const action = button.dataset["proposalAction"];
+    const itemId = button.closest<HTMLElement>("[data-proposal-item]")?.dataset["proposalItem"];
+    if (action && itemId) {
+      event.preventDefault();
+      if (action === "edit") editProposal(itemId);
+      else void decideProposal(itemId, action);
+      return;
+    }
+    const templateAction = button.dataset["templateAction"];
+    const templateId = button.closest<HTMLElement>("[data-template-item]")?.dataset["templateItem"];
+    if (!templateAction || !templateId) return;
+    event.preventDefault();
+    if (templateAction === "edit" || templateAction === "reuse")
+      void loadTemplate(templateId, templateAction === "edit");
+    else if (templateAction === "remove") void removeTemplate(templateId);
   }
 
   function restoreDraft(form: HTMLFormElement | null, shown: NewWorkOptions): void {
