@@ -1,3 +1,4 @@
+import { waitFor } from "./wait-for";
 import { acceptedBundles } from "./run-bundle-fake";
 import { expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -156,33 +157,35 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
       });
     const lines: string[] = [];
     const restoreJournal = setJournalSink((line) => lines.push(line));
-    const runtime = await open();
     try {
-      for (let tries = 0; tries < 200; tries += 1) {
-        if (posted > 0) break;
+      const runtime = await open();
+      try {
+        await waitFor(async () => {
+          await runtime.tick();
+          return posted > 0;
+        });
+        expect(posted).toBe(1);
+        expect(heartbeats[0]).toEqual([]);
         await runtime.tick();
-        await Bun.sleep(1);
+        expect(heartbeats.at(-1)).toEqual(report);
+      } finally {
+        await runtime.stop();
       }
-      expect(posted).toBe(1);
-      expect(heartbeats[0]).toEqual([]);
-      await runtime.tick();
-      expect(heartbeats.at(-1)).toEqual(report);
-    } finally {
-      await runtime.stop();
-    }
-    expect(lines.filter((line) => line.startsWith("runtimes "))).toEqual([
-      expect.stringMatching(
-        /^runtimes item=item run=run execution=\S+ requested=node@22,python@3\.99$/,
-      ),
-    ]);
-    const restarted = await open();
-    try {
-      await restarted.tick();
-      expect(heartbeats.at(-1)).toEqual(report);
-    } finally {
-      await restarted.stop();
-      restoreJournal();
+      expect(lines.filter((line) => line.startsWith("runtimes "))).toEqual([
+        expect.stringMatching(
+          /^runtimes item=item run=run execution=\S+ requested=node@22,python@3\.99$/,
+        ),
+      ]);
+      const restarted = await open();
+      try {
+        await restarted.tick();
+        expect(heartbeats.at(-1)).toEqual(report);
+      } finally {
+        await restarted.stop();
+      }
       expect(lines.filter((line) => line.startsWith("runtimes "))).toHaveLength(1);
+    } finally {
+      restoreJournal();
       rmSync(root, { recursive: true, force: true });
     }
   },

@@ -1,3 +1,4 @@
+import { waitFor } from "./wait-for";
 import { acceptedBundles } from "./run-bundle-fake";
 import { test, expect } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -185,9 +186,14 @@ async function fixture(
       },
     },
   });
-  await runtime.tick();
-  const launched = () => starts.length > 0 || gitCalls > 0;
-  for (let i = 0; i < 200 && !launched(); i++) await Bun.sleep(1);
+  try {
+    await runtime.tick();
+    await waitFor(() => starts.length || gitCalls || results.length, { observe: () => errors });
+  } catch (error) {
+    await runtime.stop();
+    rmSync(root, { recursive: true, force: true });
+    throw error;
+  }
   return {
     runtime,
     starts,
@@ -206,15 +212,11 @@ async function fixture(
   };
 }
 
-async function until(check: () => boolean) {
-  for (let i = 0; i < 400 && !check(); i++) await Bun.sleep(5);
-}
-
 test("a worker that exits without a result reports a failure with its log tail", async () => {
   const f = await fixture({ alive: false });
   try {
     await f.runtime.tick();
-    await until(() => f.results.length > 0);
+    await waitFor(() => f.results.length > 0);
     expect(f.results).toHaveLength(1);
     expect(f.results[0]!.stopReason).toBe("error");
     expect(f.results[0]!.errorMessage).toContain("worker exited without a result");
@@ -228,7 +230,7 @@ test("a worker that exits without a result reports a failure with its log tail",
 test("a plugin network fault reports a retryable runner failure without asking for sign-in", async () => {
   const f = await fixture({ plugin: "network" });
   try {
-    await until(() => f.results.length > 0);
+    await waitFor(() => f.results.length > 0);
     expect(f.results[0]!.authRequired).toBe(false);
     expect(f.results[0]!.errorMessage).toContain("Retry");
     expect(f.results[0]!.errorMessage).not.toMatch(/Sign in|private|worker output/);
@@ -241,7 +243,7 @@ test("a plugin network fault reports a retryable runner failure without asking f
 test("a refused plugin renewal ends its command before checkout or worker launch", async () => {
   const f = await fixture({ plugin: true });
   try {
-    await until(() => f.results.length > 0);
+    await waitFor(() => f.results.length > 0);
     expect(f.results).toHaveLength(1);
     expect(f.results[0]!.authRequired).toBe(true);
     expect(f.results[0]!.errorMessage).toContain("Sign in again");
@@ -260,7 +262,7 @@ test("a launch that fails on a git error reports a run failure within one tick",
   ].join("\n");
   const f = await fixture({ gitError });
   try {
-    await until(() => f.results.length > 0);
+    await waitFor(() => f.results.length > 0);
     expect(f.results).toHaveLength(1);
     expect(f.results[0]!.stopReason).toBe("error");
     expect(f.results[0]!.errorMessage).toContain("could not fetch 914306a from promisor remote");
@@ -276,10 +278,11 @@ test.each([
 ])("a launch that hits %s keeps retrying", async (_name, gitError) => {
   const f = await fixture({ gitError });
   try {
-    await until(() => f.gitCalls() > 0);
-    await Bun.sleep(20);
-    await f.runtime.tick();
-    await until(() => f.gitCalls() > 1);
+    await waitFor(() => f.gitCalls() > 0);
+    await waitFor(async () => {
+      if (f.gitCalls() < 2) await f.runtime.tick();
+      return f.gitCalls() > 1;
+    });
     expect(f.gitCalls()).toBeGreaterThan(1);
     expect(f.results).toHaveLength(0);
   } finally {
@@ -291,7 +294,7 @@ test("a lease watchdog interrupt reports a failure with its reason", async () =>
   const f = await fixture();
   try {
     f.advance(60_000 + RUNNER_LEASE_GRACE_MS);
-    await until(() => f.results.length > 0);
+    await waitFor(() => f.results.length > 0);
     expect(f.results).toHaveLength(1);
     expect(f.results[0]!.errorMessage).toContain("lease deadline passed");
     expect(f.errors.join("\n")).toContain("lease deadline passed");
@@ -314,7 +317,7 @@ test("a cancel from Paws stops the worker without reporting a failure", async ()
       expiresAt: Date.now() + 60_000,
     });
     await f.runtime.tick();
-    await Bun.sleep(100);
+    await waitFor(() => f.errors.some((message) => message.includes("cancelled by Paws")));
     expect(f.results).toHaveLength(0);
     expect(f.errors.join("\n")).toContain("cancelled by Paws");
   } finally {
@@ -329,7 +332,7 @@ test("a missing result reports the exit code and last worker phase", async () =>
   });
   try {
     await f.runtime.tick();
-    await until(() => f.results.length > 0);
+    await waitFor(() => f.results.length > 0);
     expect(f.results[0]!.errorMessage).toContain("worker exited with code 1 during phase agent");
   } finally {
     await f.cleanup();
@@ -345,7 +348,7 @@ test("persisted phase and unit exit status survive verbose worker output", async
   });
   try {
     await f.runtime.tick();
-    await until(() => f.results.length > 0);
+    await waitFor(() => f.results.length > 0);
     expect(f.results[0]!.errorMessage).toContain("worker exited with signal 9 during phase agent");
     expect(f.results[0]!.failureReason).toBe("worker_stalled");
   } finally {
@@ -362,7 +365,7 @@ test("an OOM kill during Closeout names the closeout phase, not the one before i
   });
   try {
     await f.runtime.tick();
-    await until(() => f.results.length > 0);
+    await waitFor(() => f.results.length > 0);
     expect(f.results[0]!.failureReason).toBe("out_of_memory");
     expect(f.results[0]!.errorMessage).toContain("ran out of memory during phase closeout");
   } finally {
@@ -374,7 +377,7 @@ test("a saved closeout phase names the closeout phase", async () => {
   const f = await fixture({ alive: false, phase: "closeout", exit: "signal 9", unit: "oom-kill" });
   try {
     await f.runtime.tick();
-    await until(() => f.results.length > 0);
+    await waitFor(() => f.results.length > 0);
     expect(f.results[0]!.errorMessage).toContain("ran out of memory during phase closeout");
   } finally {
     await f.cleanup();
@@ -391,7 +394,7 @@ test("a worker unit the OOM killer ended reports out_of_memory with the runner's
   });
   try {
     await f.runtime.tick();
-    await until(() => f.results.length > 0);
+    await waitFor(() => f.results.length > 0);
     expect(f.resumes()).toBe(0);
     expect(f.results[0]!.failureReason).toBe("out_of_memory");
     expect(f.results[0]!.errorMessage).toMatch(

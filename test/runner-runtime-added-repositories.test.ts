@@ -1,3 +1,4 @@
+import { waitFor } from "./wait-for";
 import { acceptedBundles } from "./run-bundle-fake";
 import { expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
@@ -181,11 +182,13 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
     });
     try {
       const started = () => execution !== "";
-      for (let tries = 0; !started(); tries++) {
-        if (tries > 2000) throw new Error("The run did not start");
-        await runtime.tick();
-        await Bun.sleep(5);
-      }
+      await waitFor(
+        async () => {
+          await runtime.tick();
+          return started();
+        },
+        { timeoutMs: 10000 },
+      );
       const events = join(results.root, execution, "events.jsonl");
       const ask = async (name: string) => {
         const requestId = randomUUID();
@@ -193,13 +196,14 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
           events,
           `${JSON.stringify({ type: "repository", requestId, repository: name, t: new Date().toISOString() })}\n`,
         );
-        for (let waited = 0; waited < 10_000; waited += 10) {
-          await runtime.tick();
-          const published = readRunnerAnswer(spool, execution, requestId);
-          if (published) return JSON.parse(published.answer) as Record<string, string>;
-          await Bun.sleep(10);
-        }
-        throw new Error("No answer");
+        const published = await waitFor(
+          async () => {
+            await runtime.tick();
+            return readRunnerAnswer(spool, execution, requestId);
+          },
+          { timeoutMs: 10000, what: "repository answer for " + name },
+        );
+        return JSON.parse(published!.answer) as Record<string, string>;
       };
       const lib = origins["acme/lib"]!.commit;
       expect(await ask("acme/lib")).toEqual({

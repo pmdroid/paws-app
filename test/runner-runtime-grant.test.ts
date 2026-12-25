@@ -53,13 +53,13 @@ async function settleUntil(
   holds: () => boolean,
   { timeoutMs = 10_000 }: { timeoutMs?: number } = {},
 ): Promise<void> {
-  const deadline = performance.now() + timeoutMs;
-  while (!holds()) {
-    if (performance.now() > deadline)
-      throw new Error(`Timed out after ${timeoutMs} ms waiting until ${what}`);
-    await tick();
-    await Bun.sleep(2);
-  }
+  await waitFor(
+    async () => {
+      if (!holds()) await tick();
+      return holds();
+    },
+    { timeoutMs, what },
+  );
 }
 
 async function fixture(input: {

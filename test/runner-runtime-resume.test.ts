@@ -1,3 +1,4 @@
+import { waitFor } from "./wait-for";
 import { acceptedBundles } from "./run-bundle-fake";
 import { expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
@@ -107,8 +108,7 @@ test("a worker that dies without a result is resumed at most twice", async () =>
   });
   try {
     await runtime.tick();
-    for (let i = 0; i < 200 && !calls.some((call) => call.startsWith("start:")); i++)
-      await Bun.sleep(5);
+    await waitFor(() => calls.some((call) => call.startsWith("start:")));
     const execution = calls.find((call) => call.startsWith("start:"))!.slice(6);
     await runtime.tick();
     expect(calls.filter((call) => call.startsWith("resume:"))).toEqual([]);
@@ -245,8 +245,7 @@ test("a cancel during a crashed worker's resume confirms termination only after 
   });
   try {
     await runtime.tick();
-    for (let i = 0; i < 200 && !calls.some((call) => call.startsWith("start:")); i++)
-      await Bun.sleep(5);
+    await waitFor(() => calls.some((call) => call.startsWith("start:")));
     const execution = calls.find((call) => call.startsWith("start:"))!.slice(6);
     alive = false;
     for (let i = 0; i < 20 && !calls.includes(`resume:${execution}`); i++) await runtime.tick();
@@ -256,10 +255,10 @@ test("a cancel during a crashed worker's resume confirms termination only after 
     expect(calls).not.toContain(`stop:${execution}`);
     expect(terminations.flat()).toEqual([]);
     release();
-    for (let i = 0; i < 50 && !calls.includes(`stop:${execution}`); i++) {
-      await Bun.sleep(5);
+    await waitFor(async () => {
       await runtime.tick();
-    }
+      return calls.includes(`stop:${execution}`);
+    });
     expect(calls).toContain(`stop:${execution}`);
     await runtime.tick();
     expect(terminations.flat()).toContainEqual({

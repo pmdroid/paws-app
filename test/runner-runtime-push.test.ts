@@ -1,3 +1,4 @@
+import { waitFor } from "./wait-for";
 import { acceptedBundles } from "./run-bundle-fake";
 import { expect, test } from "bun:test";
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -99,7 +100,6 @@ async function fixture(
   const posted: RunnerResult[] = [];
   const pushes: number[] = [];
   const fetches: number[] = [];
-  let pushed = () => {};
   const runtime = await openRunnerRuntime({
     root,
     spool,
@@ -117,7 +117,6 @@ async function fixture(
         git(["fetch", "-q", join(root, "origin.git"), "+refs/heads/*:refs/heads/*"], input.dest!);
       } else if (input.operation === "push") {
         pushes.push(clock);
-        pushed();
         const refused = typeof rejection === "string" ? rejection : rejection();
         if (refused !== null) throw new Error(refused);
         const target = input.refspec!.split(":")[1]!;
@@ -194,41 +193,51 @@ async function fixture(
       },
     },
   });
-  const tick = () => runtime.tick().catch(() => {});
-  const started = () => execution !== "";
-  for (let index = 0; index < 400 && !started(); index++) {
-    await tick();
-    await Bun.sleep(1);
-  }
-  const directory = join(results.root, execution);
-  copyFileSync(join(root, "candidate.bundle"), join(directory, "candidate.bundle"));
-  chmodSync(join(directory, "candidate.bundle"), 0o640);
-  writeFileSync(
-    join(directory, "result.json"),
-    JSON.stringify({
-      executionId: execution,
-      commandId: command.id,
-      run: {
-        role: "implementer",
-        stopReason: "end_turn",
-        timedOut: false,
-        cancelled: false,
-        authRequired: false,
-        agentExited: true,
-      },
-      candidateSha,
-    }),
-  );
-  chmodSync(join(directory, "result.json"), 0o640);
+  const tick = () => runtime.tick();
   async function untilPushes(count: number) {
-    while (pushes.length < count)
-      await Promise.race([
-        new Promise<void>((resolve) => (pushed = resolve)),
-        tick().then(() => Bun.sleep(1)),
-      ]);
+    await waitFor(
+      async () => {
+        if (pushes.length < count) await tick();
+        return pushes.length >= count;
+      },
+      { what: "push attempt " + count, observe: () => ({ pushes, posted }) },
+    );
   }
-  // Why: The clock may only move once the turn's result is being pushed, however long the start took.
-  await untilPushes(1);
+  try {
+    await waitFor(
+      async () => {
+        await tick();
+        return execution !== "";
+      },
+      { what: "push worker start" },
+    );
+    const directory = join(results.root, execution);
+    copyFileSync(join(root, "candidate.bundle"), join(directory, "candidate.bundle"));
+    chmodSync(join(directory, "candidate.bundle"), 0o640);
+    writeFileSync(
+      join(directory, "result.json"),
+      JSON.stringify({
+        executionId: execution,
+        commandId: command.id,
+        run: {
+          role: "implementer",
+          stopReason: "end_turn",
+          timedOut: false,
+          cancelled: false,
+          authRequired: false,
+          agentExited: true,
+        },
+        candidateSha,
+      }),
+    );
+    chmodSync(join(directory, "result.json"), 0o640);
+    // Why: The clock may only move once the turn's result is being pushed, however long the start took.
+    await untilPushes(1);
+  } catch (error) {
+    await runtime.stop();
+    rmSync(root, { recursive: true, force: true });
+    throw error;
+  }
   return {
     posted,
     pushes,
@@ -241,10 +250,7 @@ async function fixture(
     untilPushes,
     async run(minutes: number) {
       for (let step = 0; step <= minutes * 2; step++) {
-        for (let index = 0; index < 5; index++) {
-          await tick();
-          await Bun.sleep(1);
-        }
+        await tick();
         clock += 30_000;
       }
     },

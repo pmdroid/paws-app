@@ -292,10 +292,13 @@ async function fixture(
       .tick()
       .catch(() => {});
   async function settle(until: () => boolean, ms = 10_000) {
-    for (const deadline = Date.now() + ms; Date.now() < deadline && !until();) {
-      await tick();
-      await Bun.sleep(1);
-    }
+    await waitFor(
+      async () => {
+        if (!until()) await tick();
+        return until();
+      },
+      { timeoutMs: ms, what: until.toString() },
+    );
   }
   await waitFor(async () => {
     await tick();
@@ -562,7 +565,7 @@ test.skipIf(!linuxUser)(
       await f.restart();
       await f.tick();
       f.advance(6 * 60_000);
-      await Bun.sleep(400);
+      await waitFor(() => f.publication()?.phase === "interrupted");
       expect(f.publication()).toMatchObject({
         phase: "interrupted",
         refused: "lease deadline passed",

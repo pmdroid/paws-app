@@ -1,3 +1,4 @@
+import { waitFor } from "./wait-for";
 import { acceptedBundles } from "./run-bundle-fake";
 import { expect, test } from "bun:test";
 import { createHash, randomUUID } from "node:crypto";
@@ -163,11 +164,13 @@ async function deliverRejected(rejection: RunnerRequestError) {
     },
   });
   try {
-    const deadline = Date.now() + 5_000;
-    while (posted.length === 0 && Date.now() < deadline) {
-      await runtime.tick();
-      await Bun.sleep(1);
-    }
+    await waitFor(
+      async () => {
+        await runtime.tick();
+        return posted.length;
+      },
+      { observe: () => errors },
+    );
     return { kept, extra, uploads, events, posted, errors };
   } finally {
     await runtime.stop();

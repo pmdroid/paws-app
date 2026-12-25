@@ -1,3 +1,4 @@
+import { waitFor } from "./wait-for";
 import { acceptedBundles } from "./run-bundle-fake";
 import { test, expect } from "bun:test";
 import { createHash } from "node:crypto";
@@ -158,7 +159,7 @@ for (const purpose of ["answer", "artifact"] as const)
         };
         runtime = await f.open();
         await runtime.tick();
-        for (let i = 0; i < 100 && !f.starts.length; i++) await Bun.sleep(1);
+        await waitFor(() => f.starts.length);
         expect(f.starts.length).toBe(1);
         expect(tokens).toEqual(["1", "2"]);
         const stored = readRunnerJobInputs(f.spool, f.starts[0]!);
@@ -173,6 +174,7 @@ for (const purpose of ["answer", "artifact"] as const)
 for (const failure of ["missing-port", "corrupt", "expired", "stop", "cancel"] as const)
   test(`runtime refuses input publication after ${failure}`, async () => {
     const f = await fixture("answer", true);
+    const cancelled = Promise.withResolvers<void>();
     let entered!: () => void;
     const downloading = new Promise<void>((resolve) => {
       entered = resolve;
@@ -186,6 +188,7 @@ for (const failure of ["missing-port", "corrupt", "expired", "stop", "cancel"] a
       if (failure !== "missing-port")
         f.daemon.readInputs = async (_command, grant, signal) => {
           await grant();
+          signal.addEventListener("abort", () => cancelled.resolve(), { once: true });
           entered();
           if (failure === "stop" || failure === "cancel") await blocked;
           if (failure === "expired") f.advance(60_001);
@@ -215,12 +218,12 @@ for (const failure of ["missing-port", "corrupt", "expired", "stop", "cancel"] a
             expiresAt: f.command.expiresAt,
           });
           const ticking = runtime.tick();
-          await Bun.sleep(1);
+          await cancelled.promise;
           release();
           await ticking;
         }
       }
-      for (let i = 0; i < 100 && !f.stops.length; i++) await Bun.sleep(1);
+      await waitFor(() => f.stops.length);
       expect(f.starts).toEqual([]);
       expect(f.stops.length).toBe(1);
       expect(readdirSync(f.spool.root)).toEqual([]);

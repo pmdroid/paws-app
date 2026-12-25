@@ -1,3 +1,4 @@
+import { waitFor } from "./wait-for";
 import { acceptedBundles } from "./run-bundle-fake";
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { createHash, randomBytes } from "node:crypto";
@@ -322,10 +323,13 @@ async function fixture(options: { claudeVersion?: string; codexVersion?: string 
     );
   }
   async function drive(runtime: Awaited<ReturnType<typeof open>>, done: () => boolean) {
-    for (let index = 0; index < 2000 && !done(); index++) {
-      await runtime.tick().catch(() => {});
-      await Bun.sleep(1);
-    }
+    await waitFor(
+      async () => {
+        if (!done()) await runtime.tick();
+        return done();
+      },
+      { what: done.toString(), observe: () => runtime.status() },
+    );
   }
   return {
     root,

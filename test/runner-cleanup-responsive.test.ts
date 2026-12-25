@@ -1,3 +1,4 @@
+import { waitFor } from "./wait-for";
 import { acceptedBundles } from "./run-bundle-fake";
 import { expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
@@ -145,13 +146,12 @@ for (const failure of ["hung", "rejected"] as const)
     let runtime = await openRunnerRuntime(options);
     try {
       await runtime.tick();
-      for (let i = 0; i < 100 && !calls.includes("start"); i++) await Bun.sleep(5);
+      await waitFor(() => calls.includes("start"));
       expect(calls.filter((call) => call === "start")).toHaveLength(1);
       commands = [cancel("cancel-first", "run-a"), work("second", "run-b")];
       leased = ["run-b"];
       await runtime.tick();
-      for (let i = 0; i < 100 && !runtime.status().cleanup.some((entry) => entry.degraded); i++)
-        await Bun.sleep(5);
+      await waitFor(() => runtime.status().cleanup.some((entry) => entry.degraded));
 
       commands = [...commands, cancel("cancel-other", "run-z")];
       const before = heartbeats;
@@ -185,10 +185,10 @@ for (const failure of ["hung", "rejected"] as const)
 
       confirmed = true;
       release();
-      for (let i = 0; i < 100 && !calls.includes("ack:second"); i++) {
-        await Bun.sleep(5);
+      await waitFor(async () => {
         await runtime.tick();
-      }
+        return calls.includes("ack:second");
+      });
       expect(calls).toContain("ack:second");
       await runtime.tick();
       await runtime.tick();
@@ -201,7 +201,6 @@ for (const failure of ["hung", "rejected"] as const)
       confirmed = true;
       release();
       await runtime.stop();
-      await Bun.sleep(0);
       rmSync(root, { recursive: true, force: true });
     }
   });
