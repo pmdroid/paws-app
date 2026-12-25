@@ -1953,6 +1953,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           reportIssueVmPhaseSteps,
           Date.now,
           vmPlugins.hetznerTokenReadable,
+          vmPlugins.hetznerUi.settingsCurrent,
         )
       : null;
   const boatSnapshots = createBoatSnapshots({

@@ -13,6 +13,15 @@ export function* readSettingSteps(q: Q, key: string) {
   return row?.value ?? null;
 }
 
+/* Invariant: Holds the row until the transaction ends, so a reader and a writer of one setting take turns. */
+export function* readSettingForUpdateSteps(q: Q, key: string) {
+  const { setting } = q.t;
+  const row = yield* q.one(
+    q.orm.select({ value: setting.value }).from(setting).where(eq(setting.key, key)).for("update"),
+  );
+  return row?.value ?? null;
+}
+
 export async function readSetting(store: Db, key: string): Promise<string | null> {
   return await store.run((q) => readSettingSteps(q, key));
 }

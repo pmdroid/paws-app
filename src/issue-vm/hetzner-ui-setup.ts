@@ -2,10 +2,14 @@ import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import type { EnvSource } from "../config";
 import {
+  claimSettingSteps,
   hasOpenHetznerAllocationSteps,
+  readSettingForUpdateSteps,
   readSettingSteps,
+  replaceSetting,
   updateSettingSteps,
   type Db,
+  type Q,
 } from "../db";
 import { MINIMUM_RUNNER_VERSION, runnerReleaseAtLeast } from "../runner-protocol";
 import { loadHetznerIssueVmConfig } from "./hetzner-runtime";
@@ -96,15 +100,19 @@ function fromProfile(raw: string): HetznerUiSetup | null {
 }
 
 async function readSetup(store: Db): Promise<HetznerUiSetup | null> {
+  return (await readStoredSetup(store)).setup;
+}
+
+async function readStoredSetup(store: Db) {
   const [saved, profile] = await store.run(function* (q) {
     return [yield* readSettingSteps(q, HETZNER_UI_SETUP), yield* readSettingSteps(q, PROFILE)];
   });
   if (saved !== null) {
     const parsed = setupSchema.safeParse(JSON.parse(saved));
     if (!parsed.success) throw new Error("The saved Hetzner settings are not valid.");
-    return parsed.data;
+    return { raw: saved, setup: parsed.data };
   }
-  return profile === null ? null : fromProfile(profile);
+  return { raw: null, setup: profile === null ? null : fromProfile(profile) };
 }
 
 /* Why: Builds the same trusted configuration PAWS_HETZNER_ISSUE_VM describes, from what an admin
@@ -144,6 +152,22 @@ function runtimeConfig(setup: HetznerUiSetup, endpoints: HetznerEndpoints | null
   if (!runnerReleaseAtLeast(config.runnerVersion, MINIMUM_RUNNER_VERSION))
     return { ...config, placement: false };
   return config;
+}
+
+const OPEN_VM =
+  "A Hetzner VM is still open. Wait until Paws has deleted it before changing the token, location, server type or firewall.";
+const CHANGED = "Someone else changed the Hetzner settings. Reload the page and try again.";
+
+function sameTarget(
+  left: Pick<HetznerUiSetup, "installationId" | "serverType" | "location" | "firewallId">,
+  right: Pick<HetznerUiSetup, "installationId" | "serverType" | "location" | "firewallId">,
+) {
+  return (
+    left.installationId === right.installationId &&
+    left.serverType === right.serverType &&
+    left.location === right.location &&
+    left.firewallId === right.firewallId
+  );
 }
 
 const PRIVATE_HOST = /\.(?:localhost|local|internal|home|lan|ts\.net)$/i;
@@ -199,6 +223,16 @@ export async function openHetznerUiSetup(
     legacy: legacy !== null,
     config,
     setup,
+    /* Invariant: A process that started before the last save creates no VM. It shares the setting's lock with save(), so a VM is either open before the token changes or never made. */
+    settingsCurrent:
+      setup === null
+        ? undefined
+        : function* (q: Q) {
+            const stored = yield* readSettingForUpdateSteps(q, HETZNER_UI_SETUP);
+            if (stored === null) return false;
+            const saved = setupSchema.safeParse(JSON.parse(stored));
+            return saved.success && sameTarget(saved.data, setup);
+          },
     problem: !setup?.placement
       ? null
       : typeof endpoints === "string"
@@ -223,7 +257,7 @@ export async function openHetznerUiSetup(
         throw new HetznerSetupRefused(
           "This Paws takes its Hetzner settings from PAWS_HETZNER_ISSUE_VM.",
         );
-      const current = await readSetup(store);
+      const { raw, setup: current } = await readStoredSetup(store);
       const text = (id: string) => (typeof values[id] === "string" ? values[id] : undefined);
       const location = text("location") ?? current?.location;
       const serverType = text("serverType") ?? current?.serverType;
@@ -252,9 +286,10 @@ export async function openHetznerUiSetup(
       const savedToken = deps.readToken();
       const token = newToken ?? savedToken;
       if (!token) throw new HetznerSetupRefused("Enter the Hetzner Cloud API token.");
+      const changedToken = newToken !== undefined && newToken !== savedToken ? newToken : null;
       const moved =
         current === null ||
-        (newToken !== undefined && newToken !== savedToken) ||
+        changedToken !== null ||
         current.location !== location ||
         current.serverType !== serverType ||
         current.firewallId !== firewallId;
@@ -262,9 +297,7 @@ export async function openHetznerUiSetup(
        * was created with, so none of them change until Paws has deleted that VM.
        */
       if (moved && (await store.run(hasOpenHetznerAllocationSteps)))
-        throw new HetznerSetupRefused(
-          "A Hetzner VM is still open. Wait until Paws has deleted it before changing the token, location, server type or firewall.",
-        );
+        throw new HetznerSetupRefused(OPEN_VM);
       if (placement && typeof endpoints === "string") throw new HetznerSetupRefused(endpoints);
       let shape =
         current && !moved ? { size: current.size, architecture: current.architecture } : null;
@@ -301,7 +334,11 @@ export async function openHetznerUiSetup(
           "Paws could not find a current runner release for Hetzner VMs. Try again.",
         );
       const next = setupSchema.parse({
-        installationId: current?.installationId ?? `paws-${randomBytes(8).toString("hex")}`,
+        // Why: A new token can belong to another project, where the managed firewall of the old ID doesn't exist.
+        installationId:
+          current === null || changedToken !== null
+            ? `paws-${randomBytes(8).toString("hex")}`
+            : current.installationId,
         serverType,
         location,
         ...(firewallId === undefined ? {} : { firewallId }),
@@ -313,10 +350,22 @@ export async function openHetznerUiSetup(
         runnerSha256: runner.sha256,
         placement,
       } satisfies HetznerUiSetup);
-      if (newToken !== undefined && newToken !== savedToken) await deps.saveToken(newToken);
-      await store.transaction((q) =>
-        updateSettingSteps(q, HETZNER_UI_SETUP, () => JSON.stringify(next)),
-      );
+      const value = JSON.stringify(next);
+      /* Invariant: The settings change before the token does, with placement off, so an interrupted save never leaves a VM that the saved token can't delete. */
+      const first = changedToken === null ? value : JSON.stringify({ ...next, placement: false });
+      const refused = await store.transaction(function* (q) {
+        if (raw === null) {
+          if (!(yield* claimSettingSteps(q, HETZNER_UI_SETUP, first, Date.now()))) return CHANGED;
+        } else if ((yield* readSettingForUpdateSteps(q, HETZNER_UI_SETUP)) !== raw) return CHANGED;
+        if (moved && (yield* hasOpenHetznerAllocationSteps(q))) return OPEN_VM;
+        if (raw !== null) yield* updateSettingSteps(q, HETZNER_UI_SETUP, () => first);
+        return null;
+      });
+      if (refused !== null) throw new HetznerSetupRefused(refused);
+      if (changedToken === null) return;
+      await deps.saveToken(changedToken);
+      if (first !== value && !(await replaceSetting(store, HETZNER_UI_SETUP, first, value)))
+        throw new HetznerSetupRefused(CHANGED);
     },
   };
 }
