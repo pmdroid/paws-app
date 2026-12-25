@@ -428,6 +428,32 @@ describe("Linear source connect flow", () => {
     );
   });
 
+  test("an install with no client of its own uses the one Paws saved, read each time", async () => {
+    const linear = fakeLinear();
+    let saved: { clientId: string | null; clientSecret: string | null } = {
+      clientId: "saved-1",
+      clientSecret: "saved-secret",
+    };
+    const sharedClient = async () => saved;
+    const source = sourceWith(linear, { sharedClient });
+    const context = contextOf({});
+    const request = { state: "state", callbackUrl: CALLBACK };
+    const clientOf = async (from: IssueSourceContext, by = source) =>
+      new URL((await by.identify!.start(from, request)).url).searchParams.get("client_id");
+    const clientRow = async () =>
+      (await source.provider(context).health!()).find(({ id }) => id === "linear-client");
+    expect(await clientOf(context)).toBe("saved-1");
+    expect(await clientRow()).toMatchObject({ ok: true });
+    saved = { clientId: "saved-2", clientSecret: "saved-secret-2" };
+    expect(await clientOf(context)).toBe("saved-2");
+    expect(await clientOf(contextOf())).toBe("client-1");
+    const half = sourceWith(linear, { sharedClient, env: { LINEAR_CLIENT_ID: "env-client" } });
+    await expect(clientOf(context, half)).rejects.toThrow("OAuth client is not set");
+    saved = { clientId: null, clientSecret: null };
+    await expect(clientOf(context)).rejects.toThrow("OAuth client is not set");
+    expect(await clientRow()).toMatchObject({ ok: false });
+  });
+
   test("connecting installs the app with PKCE and keeps the token in the install", async () => {
     const linear = fakeLinear();
     const source = sourceWith(linear);

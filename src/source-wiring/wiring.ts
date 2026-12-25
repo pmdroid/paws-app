@@ -130,6 +130,13 @@ export async function createSourceWiring(options: SourceWiringOptions) {
           issueHistory: (instance, issueId) =>
             store.run((q) => sourceIssueHistorySteps(q, instance, issueId)),
           sharedAuth: () => (options.githubSignIn ? null : linearAuthFacade),
+          sharedClient: async () => {
+            const client = options.linearClient;
+            const { clientId, clientSecret } = await (typeof client === "function"
+              ? client()
+              : { clientId: null, clientSecret: null });
+            return { clientId, clientSecret };
+          },
           sharedWebhookSecret: () => linearWebhookSecret(store, paths.home, env),
           webhookConfigs: (workspaceId) =>
             store.run(function* (q) {
