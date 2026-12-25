@@ -11,7 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openRunnerAgents } from "../src/runner-runtime";
-import type { RunnerAgentTarget } from "../src/runner-protocol";
+import type { RunnerAgentTarget, RunnerPluginAgentTarget } from "../src/runner-protocol";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -43,7 +43,7 @@ function host() {
   const requests = () =>
     JSON.parse(readFileSync(join(state, "agent-requests.json"), "utf8")) as {
       format: number;
-      requests: RunnerAgentTarget[];
+      requests: unknown[];
     };
   return { root, base, state, install, point, status, open, requests };
 }
@@ -165,4 +165,105 @@ test("the request file is written once per change, and again after a restart", (
   expect(runner.requests().requests).toEqual([update]);
   agents.apply([]);
   expect(runner.requests().requests).toEqual([]);
+});
+
+const plugin: RunnerPluginAgentTarget = {
+  id: "01KPLUGIN",
+  agent: "acme-agent",
+  version: "1.0.0",
+  integrity: `sha512-${"D".repeat(86)}==`,
+  nativeVersion: null,
+  packages: [
+    { name: "@acme/acp-agent", version: "1.0.0", integrity: `sha512-${"D".repeat(86)}==` },
+  ],
+  program: {
+    package: "@acme/acp-agent",
+    command: "dist/acp.js",
+    args: ["--acp"],
+    limitPhrases: ["monthly quota used up"],
+    restoresSessions: false,
+  },
+};
+
+test("a plugin agent's package and command reach the installer, and its first install is reported", () => {
+  const runner = host();
+  runner.install("claude", "2.0.0");
+  runner.point("claude", "2.0.0");
+  const agents = runner.open();
+  agents.apply([update, plugin]);
+  const { program, ...forwarded } = plugin;
+  expect(runner.requests().requests).toEqual([
+    update,
+    { ...forwarded, program: { package: program.package, command: program.command } },
+  ]);
+  expect(agents.installed()).toContainEqual({
+    agent: "acme-agent",
+    version: "1.0.0",
+    status: "installing",
+    target: plugin.id,
+  });
+  mkdirSync(join(runner.base, "plugin-agents", "acme-agent", "1.0.0"), { recursive: true });
+  symlinkSync("1.0.0", join(runner.base, "plugin-agents", "acme-agent", "current"));
+  expect(agents.installed()).toContainEqual({
+    agent: "acme-agent",
+    version: "1.0.0",
+    status: "current",
+  });
+});
+
+test("a plugin target with a shell command, a path out of its package or a built-in name is refused", () => {
+  const agents = host().open();
+  for (const target of [
+    { ...plugin, program: { ...plugin.program, command: "node dist/acp.js" } },
+    { ...plugin, program: { ...plugin.program, command: "../codex/x.js" } },
+    { ...plugin, program: { ...plugin.program, command: "/bin/sh" } },
+    { ...plugin, program: { ...plugin.program, limitPhrases: Array(9).fill("limit reached") } },
+    { ...plugin, integrity: `sha512-${"E".repeat(86)}==` },
+    { ...plugin, agent: "codex" },
+  ])
+    expect(() => agents.apply([target])).toThrow();
+});
+
+test("at most five plugins are taken, so the inventory always fits the heartbeat", () => {
+  const runner = host();
+  for (const agent of ["claude", "codex", "opencode"]) {
+    runner.install(agent, "1.0.0");
+    runner.point(agent, "1.0.0");
+  }
+  const agents = runner.open();
+  const many = (count: number) =>
+    Array.from({ length: count }, (_, index) => ({
+      ...plugin,
+      id: `01KPLUGIN${index}`,
+      agent: `acme-${index}`,
+    }));
+  expect(() => agents.apply(many(6))).toThrow();
+  agents.apply([
+    { ...update, agent: "codex" },
+    { ...update, agent: "opencode" },
+    update,
+    ...many(5),
+  ]);
+  expect(agents.installed()!.length).toBeLessThanOrEqual(16);
+});
+
+test("a refused request for the version already current is reported as failed", () => {
+  const runner = host();
+  runner.install("claude", "2.1.0");
+  runner.point("claude", "2.1.0");
+  const agents = runner.open();
+  agents.apply([update]);
+  expect(agents.installed()).toEqual([{ agent: "claude", version: "2.1.0", status: "current" }]);
+  const error =
+    "Coding agent claude 2.1.0 was not installed: its integrity is not the one Paws sent";
+  runner.status({
+    claude: { request: { id: update.id, version: "2.1.0", status: "failed", error } },
+  });
+  expect(agents.installed()).toContainEqual({
+    agent: "claude",
+    version: "2.1.0",
+    status: "failed",
+    target: update.id,
+    error,
+  });
 });

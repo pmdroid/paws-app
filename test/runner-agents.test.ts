@@ -23,7 +23,7 @@ test("the runner installer installs the coding agents from pinned, integrity-che
     child.exited,
   ]);
   expect(stdout + stderr).not.toContain("skipped");
-  expect(stderr).toMatch(/Ran 18 tests[\s\S]*\nOK\n?$/);
+  expect(stderr).toMatch(/Ran 21 tests[\s\S]*\nOK\n?$/);
   expect(code).toBe(0);
 }, 90_000);
 
