@@ -14,6 +14,7 @@ export type BootstrapStep =
   | "reset"
   | "issue-vm-marker"
   | "account-homes-tmpfs"
+  | "swap-file"
   | "credential-store"
   | "image"
   | "start";
@@ -444,6 +445,7 @@ export function createExeDevBootstrap(options: ExeDevBootstrapOptions): ExeDevBo
         const mounted = await exec(step, vm, ACCOUNT_HOMES_TMPFS_COMMAND);
         if (mounted.exitCode !== 0)
           throw failure(step, vm, "could not mount the agent account homes tmpfs", mounted);
+        await enableIssueSwap(vm, (command) => exec("swap-file", vm, command));
         const credentials = await exec("credential-store", vm, CREDENTIAL_STORE_COMMAND);
         if (credentials.exitCode !== 0)
           throw failure(
@@ -751,6 +753,38 @@ const CHECK_IMAGE_COMMAND = `sudo sh -c ${shellQuote(
     "done",
   ].join("\n"),
 )}`;
+
+// Security: Process memory and tmpfs pages may contain credentials. Use a fresh in-memory device.
+// Security: A zram device without a backing file is safe, including after a provider wake.
+export const ISSUE_SWAP_COMMAND = `sudo sh -c ${shellQuote(`set -eu
+active=$(swapon --show --noheadings --output NAME)
+[ -z "$active" ] || exit 0
+control=/sys/class/zram-control
+if [ ! -r "$control/hot_add" ]; then
+  modprobe zram num_devices=0 || exit 0
+fi
+[ -r "$control/hot_add" ] || exit 0
+id=$(cat "$control/hot_add")
+case "$id" in ""|*[!0-9]*) exit 1;; esac
+device=/dev/zram$id
+trap 'echo "$id" > "$control/hot_remove"' EXIT
+[ -b "$device" ]
+echo 4294967296 > "/sys/block/zram$id/disksize"
+mkswap "$device"
+swapon "$device"
+trap - EXIT`)}`;
+
+export async function enableIssueSwap(
+  vm: string,
+  exec: (command: string) => Promise<{ exitCode: number }>,
+) {
+  try {
+    const result = await exec(ISSUE_SWAP_COMMAND);
+    if (result.exitCode !== 0) throw new Error(`${vm} zram setup exited ${result.exitCode}`);
+  } catch (error) {
+    journalCaught(error, "bootstrap.swap-file", null);
+  }
+}
 
 export const ACCOUNT_HOMES_TMPFS_COMMAND = `sudo sh -c ${shellQuote(
   [
