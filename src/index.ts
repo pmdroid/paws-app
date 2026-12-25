@@ -270,6 +270,7 @@ import { doctorChecks, realProbe } from "./doctor";
 import type { IssueProviderInstance, IssueSource, PluginInstallation } from "./plugins";
 import {
   createPluginPackages,
+  handlePluginPackages,
   installedPluginChecks,
   runPluginCli,
   startInstalledPlugins,
@@ -1294,6 +1295,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         await repositorySummaries.pass(AbortSignal.any([signal, abort.signal]));
       },
     });
+  const pluginPackages = createPluginPackages({ store, registry: createNpmRegistry() });
   const agentCatalog = options?.refreshAgentCatalog
     ? createAgentCatalog({ store, registry: createNpmRegistry() })
     : null;
@@ -2737,10 +2739,13 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         updates: skillUpdates,
       },
       agentSettings: {
-        pluginPackages: {
-          packages: createPluginPackages({ store, registry: createNpmRegistry() }),
-          installed: installedPlugins,
-        },
+        pluginPackages: (request, context) =>
+          handlePluginPackages(request, {
+            ...context,
+            store,
+            packages: pluginPackages,
+            installed: installedPlugins,
+          }),
         plugins:
           vmPlugins.experimental || githubIssues
             ? {

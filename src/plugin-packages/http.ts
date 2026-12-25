@@ -1,17 +1,11 @@
 import { z } from "zod";
 import type { Db } from "../db";
 import { workspaceMemberSteps, workspaceMemberUsable } from "../db";
-import {
-  PluginInstallDenied,
-  PluginPackageError,
-  pluginState,
-  type InstalledPlugins,
-  type PluginPackages,
-} from "../plugin-packages";
+import { json, localRequest, readJson, sameToken } from "../settings";
 import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
-import { json, localRequest, readJson, sameToken } from "./handler";
-
-export const PLUGIN_PACKAGES_PATH = "/api/settings/plugin-packages";
+import { PluginInstallDenied, type PluginPackages } from "./install";
+import { PluginPackageError } from "./manifest";
+import { pluginState, type InstalledPlugins } from "./startup";
 
 const install = z.strictObject({ package: z.string().max(214), version: z.string().max(64) });
 const remove = z.strictObject({ package: z.string().max(214) });
