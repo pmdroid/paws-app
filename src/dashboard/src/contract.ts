@@ -768,6 +768,10 @@ export type IssueListItem = Pick<
   | "archivable"
 > & {
   agent?: string;
+  repository?: string;
+  mode?: TaskMode;
+  workState?: "paused" | "failed";
+  owner?: string | null;
   finishedAt?: string;
   pullNumber?: number;
   linearUrl?: string;
@@ -1450,6 +1454,24 @@ export function parseOverviewResponse(input: unknown): OverviewParseResult {
   );
 }
 
+function listContext(body: Record<string, unknown>, path: string) {
+  return {
+    ...(body.repository === undefined ? {} : { repository: text(body, "repository", path) }),
+    ...(body.mode === undefined
+      ? {}
+      : { mode: oneOf(string(body, "mode", path), TASK_MODES, `${path}.mode`) }),
+    ...(body.workState === undefined
+      ? {}
+      : {
+          workState: oneOf(
+            string(body, "workState", path),
+            ["paused", "failed"] as const,
+            `${path}.workState`,
+          ),
+        }),
+  };
+}
+
 function readListItem(input: unknown, path: string): IssueListItem {
   const body = object(input, path);
   const optional = <K extends string, T>(key: K, read: (entry: unknown, at: string) => T) =>
@@ -1464,6 +1486,8 @@ function readListItem(input: unknown, path: string): IssueListItem {
     blockers: stringArray(body, "blockers", path),
     ...(body.ownerId === undefined ? {} : { ownerId: text(body, "ownerId", path) }),
     ...(body.agent === undefined ? {} : { agent: text(body, "agent", path) }),
+    ...listContext(body, path),
+    ...(body.owner === undefined ? {} : { owner: nullableText(body, "owner", path) }),
     ...(body.finishedAt === undefined ? {} : { finishedAt: dateString(body, "finishedAt", path) }),
     ...(body.version === undefined ? {} : { version: count(body, "version", path) }),
     ...(body.archivedAt === undefined ? {} : { archivedAt: dateString(body, "archivedAt", path) }),
@@ -1514,19 +1538,7 @@ function readOverviewIssue(input: unknown, path: string): OverviewIssue {
     pr: readPr(body.pr, `${path}.pr`),
     ...(body.workItemId === undefined ? {} : { workItemId: text(body, "workItemId", path) }),
     ...(body.version === undefined ? {} : { version: count(body, "version", path) }),
-    ...(body.repository === undefined ? {} : { repository: text(body, "repository", path) }),
-    ...(body.mode === undefined
-      ? {}
-      : { mode: oneOf(string(body, "mode", path), TASK_MODES, `${path}.mode`) }),
-    ...(body.workState === undefined
-      ? {}
-      : {
-          workState: oneOf(
-            string(body, "workState", path),
-            ["paused", "failed"] as const,
-            `${path}.workState`,
-          ),
-        }),
+    ...listContext(body, path),
     ...optional("queue", readQueue),
     ...optional("held", readHeld),
     ...optional("mergeQueue", readMergeQueue),

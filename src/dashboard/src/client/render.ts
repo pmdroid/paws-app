@@ -383,7 +383,7 @@ const AGENT_NAMES: Record<string, string> = {
 
 const agentName = (agent = ""): string => AGENT_NAMES[agent] ?? agent;
 
-function issueStatusText(
+export function issueStatusText(
   item: IssueListItem & { mergePhase: StatusItem["mergePhase"] },
   waits: ReadonlyMap<string, StatusMergeEntry>,
   ciGeneratedAt: string,

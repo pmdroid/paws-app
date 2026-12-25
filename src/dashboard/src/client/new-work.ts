@@ -54,6 +54,8 @@ export type ProposedWork = {
   repository: string | null;
   mode: string;
   proposedPriority?: ProposedPriority;
+  proposedAt?: number;
+  proposedBy?: string;
   proposedByName?: string | null;
 };
 
@@ -190,6 +192,8 @@ function parsedProposal(value: unknown): ProposedWork | null {
     repository: text("repository"),
     mode: text("mode") ?? "code",
     proposedPriority: priorityOf(value["proposedPriority"] ?? value["priority"]),
+    ...(typeof value.proposedBy === "string" ? { proposedBy: value.proposedBy } : {}),
+    ...(typeof value.proposedAt === "number" ? { proposedAt: value.proposedAt } : {}),
     proposedByName: text("proposedByName"),
   };
 }
@@ -561,6 +565,29 @@ export function createNewWork(
   return {
     get saved() {
       return local && options !== null ? proposals : null;
+    },
+    reuse(fields: NewWorkFields) {
+      if (!root || busy || !options || !local || !visible) return;
+      const form = root.querySelector("form");
+      const panel = root.querySelector<HTMLElement>(".work-panel");
+      if (!form || !panel) return;
+      const draft = readNewWorkDraft(options);
+      if (
+        (draft || form.querySelector<HTMLInputElement>('input[type="file"]')?.files?.length) &&
+        !window.confirm("Replace your current New work draft with this issue?")
+      )
+        return;
+      clearEditing();
+      editingTemplate = null;
+      const next = {
+        ...fields,
+        repository: options.repositories.includes(fields.repository) ? fields.repository : "",
+        mode: options.modes.includes(fields.mode) ? fields.mode : defaultNewWorkMode(options),
+      };
+      loadFields(form, next);
+      form.dispatchEvent(new Event("input", { bubbles: true }));
+      panel.showPopover();
+      form.querySelector<HTMLInputElement>('[name="title"]')?.focus();
     },
     openProposal(itemId: string, action: "edit" | "start") {
       if (busy || !local || !visible || !proposals.some((entry) => entry.itemId === itemId)) return;

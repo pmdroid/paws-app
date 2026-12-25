@@ -68,6 +68,7 @@ import {
 import { scrollToSettingsMatch } from "./settings-search";
 
 import { createSessionStart } from "./session-start";
+import { standaloneWorkspace } from "./workspace-identity";
 import { createNewWork } from "./new-work";
 import { NEW_WORK_PANEL } from "./work-panel";
 import { createNeedsInput } from "./needs-input";
@@ -130,9 +131,15 @@ const sessionStart = createSessionStart(reload);
 function refreshOverview() {
   if (workspaceReady && currentRoute().view === "overview" && page.overview) paint();
 }
-const newWork = createNewWork(async (key) => {
-  await router.navigate(routePath({ view: "issues", id: key }));
-}, refreshOverview);
+const newWork = createNewWork(
+  async (key) => {
+    await router.navigate(routePath({ view: "issues", id: key }));
+  },
+  () => {
+    if (workspaceReady && currentRoute().view === "issues" && page.issues) paint();
+    else refreshOverview();
+  },
+);
 const findingsPage = lazyPage(async () => (await import("./findings")).createFindings());
 const needsInput = createNeedsInput((list) => {
   shell.setCounts({ issues: list?.count ?? 0 });
@@ -152,6 +159,7 @@ const mcpStartRequest = createMcpStartRequest(reload);
 const deadDeliveryRetry = createDeadDeliveryRetry(reload);
 const blockerCheck = createBlockerCheck(reload);
 const reviewDraw = createReviewDraw(reload);
+const issueBrowser = lazyPage(() => import("./issue-browser"));
 const pageRenderer = lazyPage(() => import("./render"));
 const runnerPage = lazyPage(async () => (await import("./runners")).createRunners());
 const evidencePage = lazyPage(async () =>
@@ -788,11 +796,15 @@ function paint(): void {
               ? costsPage
               : null;
   lazy?.load();
+  const browserList = route.view === "issues" && route.id === null && standaloneWorkspace();
+  if (browserList) issueBrowser.load();
   if (route.view !== "overview" && route.view !== "costs") pageRenderer.load();
   const evidence = evidencePage.value;
   const settings = settingsPage.value;
   const chunkFailed =
-    lazy?.failed || (route.view !== "overview" && route.view !== "costs" && pageRenderer.failed);
+    lazy?.failed ||
+    (browserList && issueBrowser.failed) ||
+    (route.view !== "overview" && route.view !== "costs" && pageRenderer.failed);
   const model: RenderModel = {
     route,
     phase: chunkFailed ? "error" : phase,
@@ -846,22 +858,63 @@ function paint(): void {
               })
             : renderPending(model),
         }
-      : route.view === "costs" && CostsPage
+      : route.view === "issues" &&
+          route.id === null &&
+          standaloneWorkspace() &&
+          model.issues &&
+          pageRenderer.value &&
+          issueBrowser.value
         ? {
             top: "",
-            banner: "",
-            title: "Paws status · Costs",
-            content: createElement(CostsPage, {
+            banner: renderBanner(model),
+            title: "Paws status · Issues",
+            content: createElement(issueBrowser.value.IssueBrowser, {
               key: workspaceReader(),
-              admin: settingsAreEditable(),
+              list: model.issues,
+              merge: model.mergeQueue,
+              newWork,
+              local: drawsLocally(),
+              viewer: signedInUserId(),
+              reload,
+              search: router.state.location.search,
+              savedOwner: savedIssueOwner(),
+              open: (id: string, hash: string) => {
+                issueListSearch = router.state.location.search;
+                void router.navigate(routePath({ view: "issues", id }) + hash);
+              },
+              updateSearch: (search: string, owner: "all" | "mine") => {
+                if (savedIssueOwner() !== owner) {
+                  try {
+                    localStorage.setItem(ISSUE_OWNER_STORAGE, owner);
+                  } catch (caught) {
+                    journalCaught(caught, "main.setIssueFilter.owner", null);
+                  }
+                }
+                if (search === router.state.location.search) return;
+                shownSearch = search;
+                void router.navigate(routePath({ view: "issues", id: null }) + search, {
+                  replace: true,
+                });
+              },
+              describe: pageRenderer.value.issueStatusText,
             }),
           }
-        : ((route.view === "costs" ? null : pageRenderer.value?.render(model)) ?? {
-            top: "",
-            banner: renderBanner(model),
-            title: "Paws status",
-            content: renderPending({ ...model, phase: chunkFailed ? "error" : "loading" }),
-          });
+        : route.view === "costs" && CostsPage
+          ? {
+              top: "",
+              banner: "",
+              title: "Paws status · Costs",
+              content: createElement(CostsPage, {
+                key: workspaceReader(),
+                admin: settingsAreEditable(),
+              }),
+            }
+          : ((route.view === "costs" || browserList ? null : pageRenderer.value?.render(model)) ?? {
+              top: "",
+              banner: renderBanner(model),
+              title: "Paws status",
+              content: renderPending({ ...model, phase: chunkFailed ? "error" : "loading" }),
+            });
   const data = pageData();
   const shown =
     route.view === "evidence" && page.evidence?.evidence.id === route.id

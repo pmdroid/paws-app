@@ -297,7 +297,10 @@ export default [
         proposals: [
           {
             itemId: "proposal-1",
-            key: "PAW-121",
+            key: "PAW-291",
+            proposedBy: "admin",
+            proposedByName: "Jamie Chen",
+            proposedAt: Date.parse(SCREEN_NOW) - 3 * HOUR,
             title: "Add keyboard shortcuts for questions",
             brief: "Make exports usable from the keyboard.",
             mode: "code",
@@ -306,7 +309,8 @@ export default [
           },
           {
             itemId: "proposal-2",
-            key: "PAW-122",
+            key: "PAW-290",
+            proposedAt: Date.parse(SCREEN_NOW) - 26 * HOUR,
             title: "Audit slow checks",
             brief: "Review check timings.",
             mode: "plan",

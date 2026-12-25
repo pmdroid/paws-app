@@ -634,7 +634,7 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
               {authenticated && (
                 <CommandPalette onNavigate={(path) => void router.navigate(path)} />
               )}
-              {overview && (
+              {(overview || (issueList && standaloneWorkspace())) && (
                 <Link
                   className="workspace-badge"
                   title={workspace ?? "Workspace"}
@@ -680,7 +680,7 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
               }
             >
               <div id="page-chrome" />
-              {!overview && !issueDetail && (
+              {!overview && !issueDetail && !(issueList && standaloneWorkspace()) && (
                 <KeyboardFooter
                   shortcuts={
                     issueList

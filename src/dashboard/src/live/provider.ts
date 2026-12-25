@@ -386,12 +386,34 @@ type ItemDetail = IssueScope &
   };
 
 async function readIssueList(store: Db, options: LiveStatusOptions): Promise<IssueListResponse> {
-  const { scope } = await readIssueScope(store, options);
+  const { scope, records } = await readIssueScope(store, options);
+  const native = records.filter(isNativeWorkItem);
+  const ids = native.map((item) => item.id);
+  const modes = ids.length
+    ? await store.run((q) => getTaskModesSteps(q, ids))
+    : new Map<string, never>();
+  const repositories = ids.length
+    ? await store.run((q) => listWorkItemRepositoriesSteps(q, ids))
+    : new Map<string, never>();
+  const states = new Map(native.map((item) => [item.id, item.state]));
   return {
     source: scope.source,
     generatedAt: scope.generatedAt,
     project: scope.project,
-    issues: scope.items.map(issueListItem),
+    issues: scope.items.map((item) => {
+      const row = issueListItem(item);
+      const id = item.workItemId;
+      if (!id || !states.has(id)) return row;
+      const state = states.get(id);
+      const repo = repositories.get(id);
+      return {
+        ...row,
+        mode: modes.get(id),
+        ...(repo ? { repository: repo.owner + "/" + repo.repo } : {}),
+        ...(item.owner ? { owner: item.owner } : {}),
+        ...(state === "paused" || state === "failed" ? { workState: state } : {}),
+      };
+    }),
   };
 }
 
