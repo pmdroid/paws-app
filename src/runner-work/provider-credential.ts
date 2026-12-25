@@ -22,6 +22,9 @@ const signedIn = z.object({
   health: z.string().optional(),
 });
 
+// Why: Runners refuse access that lasts over an hour. A pasted token lives longer, so Paws hands it out again before this ends. Half an hour leaves room for clocks that differ.
+const TOKEN_ACCESS_MS = 30 * 60_000;
+
 export function* providerCredentialSteps(
   q: Q,
   pilot: ProviderPilot,
@@ -50,6 +53,12 @@ export function* providerCredentialSteps(
       const view = [{ path: PROVIDER_ACCESS_FILE, data: file.data }];
       const access = providerAccess({ ...policy, auth: "api-key" }, view, now);
       return { access };
+    }
+    if (method.kind === "token") {
+      const view = method.runnerFiles({ files, expiresAt: now + TOKEN_ACCESS_MS });
+      const access = providerAccess({ ...policy, auth: "access-only" }, view, now);
+      if (!("expiresAt" in access) || access.expiresAt > now + TOKEN_ACCESS_MS) throw new Error();
+      return { access, reissue: true };
     }
     if (method.kind !== "device" && method.kind !== "browser") throw new Error();
     const state = signedIn.parse(JSON.parse(raw ?? "null"));
