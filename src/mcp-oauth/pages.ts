@@ -27,15 +27,24 @@ export const PAGE_HEADERS = {
   "content-security-policy":
     "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
   "x-frame-options": "DENY",
-  "referrer-policy": "no-referrer",
+  "referrer-policy": "same-origin",
 };
 
 function page(title: string, body: string): string {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)}</title><style>${STYLE}</style></head><body><main>${body}</main></body></html>`;
 }
 
-export function htmlResponse(html: string, status = 200): Response {
-  return new Response(html, { status, headers: PAGE_HEADERS });
+export function htmlResponse(html: string, status = 200, formTarget?: string): Response {
+  const headers = new Headers(PAGE_HEADERS);
+  if (formTarget !== undefined)
+    headers.set(
+      "content-security-policy",
+      PAGE_HEADERS["content-security-policy"].replace(
+        "form-action 'self'",
+        `form-action 'self' ${formTarget}`,
+      ),
+    );
+  return new Response(html, { status, headers });
 }
 
 export function messagePage(title: string, message: string, status = 400): Response {
@@ -58,7 +67,7 @@ export function signInPage(signInPath: string): Response {
 export interface ConsentPageInput {
   clientName: string;
   clientHost: string;
-  redirectHost: string;
+  redirectUri: string;
   repositories: readonly string[];
   write?: boolean;
   control?: boolean;
@@ -68,6 +77,7 @@ export interface ConsentPageInput {
 }
 
 export function consentPage(input: ConsentPageInput): Response {
+  const redirect = new URL(input.redirectUri);
   const hidden = Object.entries(input.hidden)
     .map(
       ([name, value]) =>
@@ -115,7 +125,7 @@ ${startRepositories === "" ? "" : `<p class="muted">Approve starts in advance in
           ? "Reading alone can't change anything."
           : "It can't start, stop, answer or change anything."
   }</p>
-<p class="muted">After you allow it, your browser returns to ${escapeHtml(input.redirectHost)}. You can disconnect it any time in Paws under Account › MCP connections.</p>
+<p class="muted">After you allow it, your browser returns to ${escapeHtml(redirect.host)}. You can disconnect it any time in Paws under Account › MCP connections.</p>
 ${input.error ? `<p class="error">${escapeHtml(input.error)}</p>` : ""}
 <form method="post" action="/oauth/authorize">
 ${hidden}
@@ -133,5 +143,6 @@ ${writeChoice}
 ${controlChoice}
 <div class="actions"><button type="submit" name="decision" value="allow">${write ? "Allow" : "Allow reading"}</button><button type="submit" name="decision" value="deny" class="secondary">Don't allow</button></div>
 </form>`;
-  return htmlResponse(page("Connect an app to Paws", body));
+  // Why: Chrome applies form-action to the redirect that answers the form, which returns to the app.
+  return htmlResponse(page("Connect an app to Paws", body), 200, redirect.origin);
 }
