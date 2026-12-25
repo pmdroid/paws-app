@@ -27,7 +27,7 @@ import {
 import type { TrackerAdapter } from "../linear";
 import { overlapLine, type ItemWait } from "../scheduler";
 import { queuedNoticeSteps } from "./fix-round-notice";
-import { activitySession } from "./item-reads";
+import { questionSession } from "./item-reads";
 import { postSteps } from "./progress-posts";
 import { sessionProgressSteps } from "./session-activity";
 
@@ -168,7 +168,7 @@ export async function noteQueued(state: WaitNoteState, itemIds: readonly string[
       continue;
     }
     await state.store.transaction((q) => queuedNoticeSteps(q, item.id, now));
-    const sessionId = activitySession(item);
+    const sessionId = questionSession(item);
     if (sessionId === null) continue;
     const position = await getQueuePosition(state.store, item.id);
     const reason = position?.waitingFor?.kind === "slots" ? null : (position?.waitingFor ?? null);
@@ -180,6 +180,7 @@ export async function noteQueued(state: WaitNoteState, itemIds: readonly string[
         idempotencyKey: `queued:${item.id}:${item.version}${reason ? `:${reason.kind}:${reason.text}` : ""}`,
         payload: {
           sessionId,
+          itemId: item.id,
           kind: "thought",
           body: reason
             ? reason.kind === "quota"

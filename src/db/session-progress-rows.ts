@@ -1,7 +1,7 @@
 import { and, desc, eq, gt, inArray, isNull, like, lt, lte, max, or, sql } from "drizzle-orm";
 import { type Q, type Steps } from "./db";
 import { jsonFromText, jsonText } from "./json-text";
-import { enqueueOutboxOnceSteps } from "./outbox";
+import { enqueueOutboxOnceSteps, NO_LINEAR_SESSION } from "./outbox";
 import { emitSessionMirrorUpdateSteps } from "./session-mirror";
 
 export function* sessionFenceGenerationSteps(q: Q, sessionId: string): Steps<number> {
@@ -75,7 +75,13 @@ export function* publishSessionMetadataSteps(q: Q, input: SessionMetadataPublish
     q.orm
       .select({ payload: jsonText(o.payload) })
       .from(o)
-      .where(and(scope, eq(o.op, input.op), or(eq(o.status, "sent"), inFlight)))
+      .where(
+        and(
+          scope,
+          eq(o.op, input.op),
+          or(eq(o.status, "sent"), eq(o.error, NO_LINEAR_SESSION), inFlight),
+        ),
+      )
       .orderBy(desc(o.id))
       .limit(1),
   );
