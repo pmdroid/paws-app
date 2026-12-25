@@ -5,6 +5,7 @@ import { createBriefSettings } from "./brief-settings";
 import { createDebugSettings } from "./debug-settings";
 import { createDoctorChecks } from "./doctor-checks";
 import { createHookSettings } from "./hooks";
+import { mountPluginPackages } from "./plugin-packages";
 import { mountPlugins } from "./plugin-settings";
 import { createExperimentalSettings } from "./experimental-settings";
 import { createIssueSources } from "./issue-sources";
@@ -77,6 +78,8 @@ export function createSettingsMounts(paint: () => void) {
       limitSettings.mount(document.querySelector<HTMLElement>("#limit-settings"), engine);
       const pluginRoot = document.querySelector<HTMLElement>("#plugin-settings");
       if (pluginRoot) mountPlugins(pluginRoot, engine);
+      const packageRoot = document.querySelector<HTMLElement>("#plugin-packages");
+      if (packageRoot) mountPluginPackages(packageRoot, engine);
       const pluginProviders = document.querySelector<HTMLElement>("#plugin-vms");
       if (pluginProviders) pluginVms.mount(pluginProviders, engine);
       const experimentalRoot = document.querySelector<HTMLElement>("#experimental-settings");

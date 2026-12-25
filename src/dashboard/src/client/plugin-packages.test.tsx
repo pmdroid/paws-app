@@ -1,0 +1,185 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { Window } from "happy-dom";
+import { waitFor } from "../../../../test/wait-for";
+import { mountPluginPackages, type PluginListing } from "./plugin-packages";
+import { unmountReactRoots } from "./react-roots";
+import { settleReactWork } from "./settle-react";
+
+const GLOBALS = [
+  "window",
+  "document",
+  "Element",
+  "HTMLElement",
+  "HTMLInputElement",
+  "requestAnimationFrame",
+] as const;
+const host = globalThis as Record<string, unknown>;
+const saved = new Map<string, unknown>();
+const realFetch = globalThis.fetch;
+const tracker = {
+  package: "@acme/paws-tracker",
+  version: "1.0.0",
+  id: "acme-tracker",
+  kind: "issue-provider" as const,
+  label: "Acme Tracker",
+  needs: ["network"],
+  installedAt: 1,
+  state: "running" as const,
+  problem: null,
+};
+let window: Window;
+let root: HTMLElement;
+let listing: PluginListing;
+let calls: { method: string; body: unknown }[];
+let answers: (() => Response | Promise<Response>)[];
+
+beforeEach(() => {
+  window = new Window({ url: "https://paws.example.test/dashboard/workspace/plugins" });
+  for (const name of GLOBALS) {
+    saved.set(name, host[name]);
+    host[name] = name === "window" ? window : (window as unknown as Record<string, unknown>)[name];
+  }
+  root = document.body.appendChild(document.createElement("div"));
+  listing = {
+    canInstall: true,
+    bundled: [{ id: "linear", kind: "issue-provider", label: "Linear" }],
+    plugins: [],
+  };
+  calls = [];
+  answers = [];
+  globalThis.fetch = (async (_url: URL, init: RequestInit) => {
+    if (init.method === "GET") return Response.json(listing);
+    calls.push({ method: init.method!, body: JSON.parse(String(init.body)) });
+    return answers.shift()!();
+  }) as unknown as typeof fetch;
+});
+
+afterEach(async () => {
+  await settleReactWork();
+  await unmountReactRoots();
+  globalThis.fetch = realFetch;
+  for (const [name, value] of saved) host[name] = value;
+  saved.clear();
+  await window.happyDOM.close();
+});
+
+const text = () => root.textContent ?? "";
+const shows = (part: string) => waitFor(() => text().includes(part), { what: part });
+const button = (label: string) =>
+  [...root.querySelectorAll("button")].find(
+    (entry) => entry.textContent === label || entry.getAttribute("aria-label") === label,
+  )!;
+const type = (id: string, value: string) => {
+  const input = root.querySelector<HTMLInputElement>(`#${id}`)!;
+  input.focus();
+  Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!.call(
+    input,
+    value,
+  );
+  input.dispatchEvent(new window.KeyboardEvent("keyup", { bubbles: true }) as never);
+};
+async function open() {
+  mountPluginPackages(root, "https://paws.example.test");
+  await shows("Included with Paws");
+}
+async function check(version: string, needs: string[]) {
+  const { package: name, id, kind, label } = tracker;
+  answers.push(() =>
+    Response.json({ preview: { package: name, version, id, kind, label, needs } }),
+  );
+  type("plugin-package-name", name);
+  type("plugin-package-version", version);
+  await settleReactWork();
+  button("Check package").click();
+  await shows("Only install plugins you trust.");
+}
+
+test("an admin checks a package, reads the warning and installs it once", async () => {
+  await open();
+  expect(text()).toContain("No plugins installed yet.");
+  expect(text()).toContain("Linear");
+  await check("1.0.0", ["network"]);
+  expect(text()).toContain("Tracker · @acme/paws-tracker");
+  expect(text()).toContain("It needs: network.");
+
+  const { promise, resolve } = Promise.withResolvers<Response>();
+  answers.push(() => promise);
+  const install = button("Install plugin");
+  install.click();
+  install.click();
+  listing.plugins = [{ ...tracker, state: "waiting_for_restart" }];
+  resolve(Response.json({ installed: {} }));
+  await shows("Acme Tracker 1.0.0 is installed. Restart Paws to start it.");
+  expect(text()).toContain("Waiting for restart");
+  expect(calls).toEqual([
+    { method: "POST", body: { package: tracker.package, version: "1.0.0", preview: true } },
+    { method: "POST", body: { package: tracker.package, version: "1.0.0" } },
+  ]);
+});
+
+test("a refused package shows the reason and installs nothing", async () => {
+  await open();
+  answers.push(() =>
+    Response.json({ error: "This package isn't a Paws plugin." }, { status: 400 }),
+  );
+  type("plugin-package-name", "left-pad");
+  type("plugin-package-version", "1.0.0");
+  await settleReactWork();
+  button("Check package").click();
+  await waitFor(() => root.querySelector('[role="alert"]') !== null, { what: "the reason" });
+  expect(root.querySelector('[role="alert"]')!.textContent).toBe(
+    "This package isn't a Paws plugin.",
+  );
+  expect(button("Install plugin")).toBeUndefined();
+});
+
+test("an update names both versions and what is new", async () => {
+  listing.plugins = [tracker];
+  await open();
+  button("Update Acme Tracker").click();
+  await check("2.0.0", ["network", "files"]);
+  expect(text()).toContain("Version 1.0.0 → 2.0.0");
+  expect(text()).toContain("New in this version: files.");
+  expect(button("Update plugin")).toBeDefined();
+});
+
+test("a failed start shows its reason and the version that runs instead", async () => {
+  listing.plugins = [
+    tracker,
+    {
+      ...tracker,
+      version: "2.0.0",
+      installedAt: 2,
+      state: "failed",
+      problem: "The plugin took too long to start.",
+    },
+  ];
+  await open();
+  expect(text()).toContain("Failed to start");
+  expect(text()).toContain("The plugin took too long to start. Version 1.0.0 is running instead.");
+});
+
+test("removing asks first and says what still uses the plugin", async () => {
+  listing.plugins = [tracker];
+  await open();
+  button("Remove Acme Tracker").click();
+  await settleReactWork();
+  expect(calls).toEqual([]);
+  answers.push(() =>
+    Response.json(
+      { error: "This plugin is still connected. Disconnect it first." },
+      { status: 400 },
+    ),
+  );
+  button("Remove Acme Tracker").click();
+  await shows("This plugin is still connected. Disconnect it first.");
+  expect(calls).toEqual([{ method: "DELETE", body: { package: tracker.package } }]);
+});
+
+test("someone who can't install sees the list without the form", async () => {
+  listing = { ...listing, canInstall: false, plugins: [tracker] };
+  await open();
+  expect(text()).toContain("Acme Tracker");
+  expect(root.querySelector("form")).toBeNull();
+  expect(root.querySelectorAll("button")).toHaveLength(0);
+});

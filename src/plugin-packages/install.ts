@@ -72,6 +72,13 @@ function sha512Of(integrity: string | null): string {
   return value;
 }
 
+function unreachable(error: unknown): never {
+  if (error instanceof PluginPackageError) throw error;
+  throw new PluginPackageError("Paws could not download the package from npm. Try again.", {
+    cause: error,
+  });
+}
+
 export function createPluginPackages(options: {
   store: Db;
   registry: NpmRegistry;
@@ -80,7 +87,7 @@ export function createPluginPackages(options: {
   timeoutMs?: number;
   now?: () => number;
 }) {
-  const { store, registry, now = Date.now } = options;
+  const { store, registry, now = Date.now, timeoutMs = 60_000 } = options;
   const request = options.fetch ?? ((url, init) => fetch(url, init));
   const base = (options.baseUrl ?? NPM_REGISTRY_URL).replace(/\/+$/, "");
 
@@ -109,7 +116,44 @@ export function createPluginPackages(options: {
     return plugin;
   }
 
+  function checkedInput(input: { package: string; version: string }) {
+    if (!packageName.safeParse(input.package).success)
+      throw new PluginPackageError("Enter an npm package name, such as @acme/paws-tracker.");
+    if (!exactVersion.safeParse(input.version).success)
+      throw new PluginPackageError("Enter an exact version, such as 1.2.0.");
+    return { name: input.package, version: input.version };
+  }
+
+  async function listedIntegrity(name: string, version: string, signal: AbortSignal) {
+    const found = await registry.fetchPackage(name, null, signal).catch(unreachable);
+    const listed = found.status === "ok" ? found.versions[version] : undefined;
+    if (!listed) throw new PluginPackageError(`npm has no version ${version} of ${name}.`);
+    return sha512Of(listed.integrity);
+  }
+
   return {
+    async mayInstall(actor: PluginActor): Promise<boolean> {
+      try {
+        await store.run((q) => requireInstallerSteps(q, actor));
+        return true;
+      } catch (error) {
+        if (error instanceof PluginInstallDenied) return false;
+        throw error;
+      }
+    },
+
+    /* Why: Shows what a package says about itself before an admin decides. It stores nothing and never runs the plugin's code. */
+    async preview(
+      actor: PluginActor,
+      input: { package: string; version: string },
+    ): Promise<PluginManifest> {
+      const { name, version } = checkedInput(input);
+      await store.run((q) => requireInstallerSteps(q, actor));
+      const signal = AbortSignal.timeout(timeoutMs);
+      const integrity = await listedIntegrity(name, version, signal);
+      return (await fetchPackage(name, version, integrity, signal).catch(unreachable)).manifest;
+    },
+
     async list(): Promise<InstalledPlugin[]> {
       const rows = await store.run(pluginPackagesSteps);
       return rows.map(({ manifest, integrity, installedBy, installedAt }) => ({
@@ -125,23 +169,10 @@ export function createPluginPackages(options: {
       actor: PluginActor,
       input: { package: string; version: string },
     ): Promise<PluginManifest> {
-      if (!packageName.safeParse(input.package).success)
-        throw new PluginPackageError("Enter an npm package name, such as @acme/paws-tracker.");
-      if (!exactVersion.safeParse(input.version).success)
-        throw new PluginPackageError("Enter an exact version, such as 1.2.0.");
-      const { package: name, version } = input;
+      const { name, version } = checkedInput(input);
       await store.run((q) => requireInstallerSteps(q, actor));
-      const signal = AbortSignal.timeout(options.timeoutMs ?? 60_000);
-      const unreachable = (error: unknown): never => {
-        if (error instanceof PluginPackageError) throw error;
-        throw new PluginPackageError("Paws could not download the package from npm. Try again.", {
-          cause: error,
-        });
-      };
-      const found = await registry.fetchPackage(name, null, signal).catch(unreachable);
-      const listed = found.status === "ok" ? found.versions[version] : undefined;
-      if (!listed) throw new PluginPackageError(`npm has no version ${version} of ${name}.`);
-      const integrity = sha512Of(listed.integrity);
+      const signal = AbortSignal.timeout(timeoutMs);
+      const integrity = await listedIntegrity(name, version, signal);
       const same = (stored: { integrity: string; manifest: unknown }) => {
         if (stored.integrity !== integrity)
           throw new PluginPackageError(

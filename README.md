@@ -67,6 +67,7 @@ Delegate an issue to the Paws app in Linear. Follow progress in the issue's agen
 ## Manage your installation
 
 - [Configuration reference](docs/configuration.md).
+- [Install plugins](docs/plugins.md).
 - [Database setup](docs/postgres.md).
 - [Moving from an earlier SQLite installation](docs/database-reset.md).
 - [Security and runner access](docs/security-considerations.md).

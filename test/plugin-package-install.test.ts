@@ -5,6 +5,7 @@ import { eq } from "drizzle-orm";
 import { createFakeNpmRegistry } from "../src/agent-catalog";
 import { pluginPackageSteps, putWorkspaceUser, type Db } from "../src/db";
 import { createPluginPackages, handlePluginPackages } from "../src/plugin-packages";
+import { BUNDLED_PLUGINS, SHIPPED_PLUGIN_IDS } from "../src/plugins";
 import { workspaceId } from "../src/workspace";
 import { tempStore } from "./pglite";
 import { seed } from "./pglite-fixtures";
@@ -277,13 +278,27 @@ test("the API is for admins, and with two workspaces for nobody", async () => {
       checkedAt: NOW,
     }),
   );
-  expect((await call("GET", undefined, { userId: member })).status).toBe(403);
+  const list = async (userId?: string) =>
+    (await call("GET", undefined, userId ? { userId } : {})).json();
+  expect(await list(member)).toMatchObject({ canInstall: false, plugins: [] });
+  expect(await list()).toMatchObject({ canInstall: true });
   expect((await call("POST", wanted, { userId: member })).status).toBe(403);
   await expect(packages.install({ ...actor, userId: member }, wanted)).rejects.toThrow(
     "Only an admin",
   );
   expect((await call("POST", wanted, { csrf: "wrong" })).status).toBe(403);
   expect((await call("POST", { package: NAME })).status).toBe(400);
+  expect((await call("POST", { ...wanted, preview: true }, { userId: member })).status).toBe(403);
+  expect(await (await call("POST", { ...wanted, preview: true })).json()).toEqual({
+    preview: {
+      ...wanted,
+      id: "acme-tracker",
+      kind: "issue-provider",
+      label: "Acme",
+      needs: [],
+    },
+  });
+  expect(await packages.list()).toEqual([]);
   expect((await call("POST", wanted)).status).toBe(200);
   expect(await (await call("GET")).json()).toMatchObject({
     plugins: [
@@ -294,8 +309,13 @@ test("the API is for admins, and with two workspaces for nobody", async () => {
   await seed(db, (q) =>
     q.orm.insert(q.t.workspace).values({ id: workspaceId(), name: "Second", createdAt: NOW }),
   );
+  expect(await list()).toMatchObject({ canInstall: false });
   const refused = await call("DELETE", { package: NAME });
   expect(refused.status).toBe(403);
   expect(await refused.text()).toContain("more than one workspace");
   expect(await stored(db)).not.toBeNull();
+});
+
+test("every plugin listed as included is one that no package can replace", () => {
+  for (const { kind, id } of BUNDLED_PLUGINS) expect(SHIPPED_PLUGIN_IDS[kind]).toContain(id);
 });

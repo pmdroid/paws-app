@@ -165,7 +165,10 @@ test("a member can open Agents and lands on Your account for admin pages", () =>
   expect(renderSettingsPage("agents")).toContain('id="agent-settings"');
   const account = USER_SETTINGS_PAGES.find((entry) => entry.id === "account")!;
   for (const page of WORKSPACE_PAGES.filter(
-    (entry) => !["agents", "item-limits", "issue-vms", "splits", "experimental"].includes(entry.id),
+    (entry) =>
+      !["agents", "item-limits", "issue-vms", "splits", "plugins", "experimental"].includes(
+        entry.id,
+      ),
   )) {
     const doc = new Window().document;
     doc.body.innerHTML = renderSettingsPage(page.id);
