@@ -17,7 +17,7 @@ export const COST_BUDGET_EVERY_MS = 3_600_000;
 const LEVELS = [50, 80, 100];
 const MICROS = 1_000_000;
 
-export const costMonth = (now: number) => new Date(now).toISOString().slice(0, 7);
+const costMonth = (now: number) => new Date(now).toISOString().slice(0, 7);
 const usd = (micros: number) => `$${(micros / MICROS).toFixed(2)}`;
 
 async function budgetState(db: Db, workspaceId: string, budgetMicros: number, now: number) {

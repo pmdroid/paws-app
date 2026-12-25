@@ -105,7 +105,12 @@ test.each([0, 1, 2])("the alert catalog with %i oversize repositories", async (c
     ],
     { holds: [], rounds: [] },
     [{ repository: "paws/app", since }],
-    { oversize, holds, keys: [{ agent: "claude", reason: "refused", since }] },
+    {
+      oversize,
+      holds,
+      keys: [{ agent: "claude", reason: "refused", since }],
+      budget: { level: 80, raisedAt: since, detail: "Paid costs are $80.00." },
+    },
     failures,
     causes,
     [{ agent: "codex", model: "test", message: "failed", since: recent, count: 3 }],

@@ -44,7 +44,6 @@ import {
   workAccountPolicySteps,
 } from "../db";
 import { formatBytes, JOB_KIND, normalizeFailure } from "../core";
-import { costMonth } from "../costs";
 import { filesystemAlmostFull } from "../runner-protocol";
 import { deployLagAlerts, type DeployLagCheck } from "./deploy-lag";
 import { closeoutLatencyAlerts } from "./closeout-latency";
@@ -897,7 +896,7 @@ export async function readAlerts(
       oversize: yield* listIssueVmOversizeSteps(q, id),
       holds: yield* activeIssueVmProviderHoldsSteps(q, id, now),
       keys: yield* failedWorkspaceKeysSteps(q, id),
-      budget: yield* reachedCostBudgetLevelSteps(q, id, costMonth(now)),
+      budget: yield* reachedCostBudgetLevelSteps(q, id, new Date(now).toISOString().slice(0, 7)),
     };
   });
   const failures = await db.run((q) =>

@@ -1,1 +1,1 @@
-export default ["db", "runner-protocol", "workspace"];
+export default ["db", "runner-protocol", "settings", "workspace"];
