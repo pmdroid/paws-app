@@ -91,6 +91,7 @@ test("admins and members see the Settings submenu on a Settings page, marking th
         ["Agents", "agents"],
         ["Item limits", "item-limits"],
         ["Issue VMs", "issue-vms"],
+        ["Plugins", "plugins"],
         ["Experimental", "experimental"],
       ] as const
     ).map(([text, id]) => ({

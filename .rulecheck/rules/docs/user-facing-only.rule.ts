@@ -37,6 +37,7 @@ export default defineRule({
     "docs/improvement-review.md",
     "docs/linear-agent-sessions.md",
     "docs/local-skills.md",
+    "docs/plugins.md",
     "docs/postgres.md",
     "docs/project-context.md",
     "docs/repository-selection.md",

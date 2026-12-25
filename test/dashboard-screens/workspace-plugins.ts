@@ -1,12 +1,85 @@
+import type { Page } from "@playwright/test";
 import { statusApi, type Screen } from "./screen";
+
+const PACKAGES = "/api/settings/plugin-packages";
+const path = "/workspace/plugins";
+const tracker = {
+  package: "@acme/paws-tracker",
+  version: "1.4.0",
+  id: "acme-tracker",
+  kind: "issue-provider",
+  label: "Acme Tracker",
+  needs: ["Network access to acme.example"],
+  installedAt: 1,
+  state: "running",
+  problem: null,
+};
+const packages = {
+  canInstall: true,
+  bundled: [
+    { id: "linear", kind: "issue-provider", label: "Linear" },
+    { id: "jira", kind: "issue-provider", label: "Jira" },
+    { id: "claude", kind: "agent-provider", label: "Claude" },
+    { id: "codex", kind: "agent-provider", label: "Codex" },
+    { id: "exe-dev", kind: "vm-provider", label: "exe.dev" },
+  ],
+  plugins: [
+    tracker,
+    {
+      ...tracker,
+      package: "paws-harbor",
+      version: "0.3.0",
+      id: "harbor",
+      kind: "vm-provider",
+      label: "Harbor",
+      state: "waiting_for_restart",
+    },
+    {
+      ...tracker,
+      package: "paws-quill",
+      version: "2.0.0",
+      id: "quill",
+      kind: "agent-provider",
+      label: "Quill",
+      state: "failed",
+      problem: "The plugin took too long to start.",
+    },
+  ],
+};
+const api = { ...statusApi(), [PACKAGES]: packages };
+
+async function checkUpdate(page: Page) {
+  const { package: name, id, kind, label, needs } = tracker;
+  const preview = { package: name, version: "1.5.0", id, kind, label, needs };
+  await page.route(`**${PACKAGES}`, (route) => route.fulfill({ json: { preview } }));
+  await page.fill("#plugin-package-name", name);
+  await page.fill("#plugin-package-version", "1.5.0");
+  await page.getByRole("button", { name: "Check package" }).click();
+  await page.locator("[data-plugin-preview]").scrollIntoViewIfNeeded();
+}
+
 export default [
   {
+    name: "workspace-plugin-packages",
+    path,
+    widths: [1440, 1024, 390],
+    api,
+    ready: "#plugin-package-name",
+  },
+  {
+    name: "workspace-plugin-update",
+    path,
+    api,
+    ready: "#plugin-package-name",
+    act: checkUpdate,
+  },
+  {
     name: "workspace-plugins",
-    path: "/workspace/plugins",
+    path,
     widths: [1440, 390],
     ready: "#plugin-settings [aria-label=Count]",
     api: {
-      ...statusApi(),
+      ...api,
       "/api/auth/session": {
         role: "admin",
         pluginSystem: true,

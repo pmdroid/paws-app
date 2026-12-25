@@ -1,0 +1,341 @@
+import { useEffect, useRef, useState } from "react";
+import { journalCaught } from "../journal";
+import { readCsrfToken } from "./csrf";
+import { renderMarkup } from "./theme";
+import { Button } from "./ui/button";
+import { SettingsRow, SettingsSection, StatusGlyph } from "./ui/design";
+import { workspaceReader } from "./workspace-identity";
+
+type Kind = "issue-provider" | "agent-provider" | "vm-provider" | "stage";
+type Manifest = {
+  package: string;
+  version: string;
+  id: string;
+  kind: Kind;
+  label: string;
+  needs: string[];
+};
+type Installed = Manifest & {
+  installedAt: number;
+  state: "running" | "waiting_for_restart" | "failed" | "off";
+  problem: string | null;
+};
+export type PluginListing = {
+  canInstall: boolean;
+  bundled: { id: string; kind: Kind; label: string }[];
+  plugins: Installed[];
+};
+
+const kinds: Record<Kind, string> = {
+  "issue-provider": "Tracker",
+  "agent-provider": "Coding agent",
+  "vm-provider": "Cloud VMs",
+  stage: "Check",
+};
+const states = {
+  running: ["completed", "Running"],
+  waiting_for_restart: ["queued", "Waiting for restart"],
+  failed: ["needs_human", "Failed to start"],
+  off: ["stopped", "Off"],
+} as const;
+
+/* Why: An update keeps the version before it until the new one has started, so one package can have two rows. */
+function byPackage(plugins: readonly Installed[]): Installed[][] {
+  const groups = new Map<string, Installed[]>();
+  for (const plugin of plugins.toSorted((a, b) => b.installedAt - a.installedAt))
+    groups.set(plugin.package, [...(groups.get(plugin.package) ?? []), plugin]);
+  return [...groups.values()].toSorted((a, b) => a[0]!.label.localeCompare(b[0]!.label));
+}
+
+function detail([newest, ...older]: Installed[]): string {
+  const running = older.find((entry) => entry.state === "running");
+  const parts = [kinds[newest!.kind], newest!.package, `version ${newest!.version}`];
+  const kept = running ? ` Version ${running.version} is running until then.` : "";
+  if (newest!.state === "waiting_for_restart")
+    return `${parts.join(" · ")}. Restart Paws to start it.${kept}`;
+  if (newest!.state === "failed")
+    return `${parts.join(" · ")}. ${newest!.problem ?? "Ask a workspace admin for the reason."}${
+      running ? ` Version ${running.version} is running instead.` : ""
+    }`;
+  if (newest!.state === "off")
+    return `${parts.join(" · ")}. Paws was started with PAWS_PLUGINS=off.`;
+  return `${parts.join(" · ")}.`;
+}
+
+function PluginPackages({ engine }: { engine: string }) {
+  const [data, setData] = useState<PluginListing>();
+  const [name, setName] = useState("");
+  const [version, setVersion] = useState("");
+  const [preview, setPreview] = useState<Manifest>();
+  const [removing, setRemoving] = useState("");
+  const [busy, setBusy] = useState("");
+  const [note, setNote] = useState("");
+  const [error, setError] = useState("");
+  const pending = useRef(false);
+  const versionField = useRef<HTMLInputElement>(null);
+
+  const request = async (method: string, body?: unknown) => {
+    const response = await fetch(new URL("/api/settings/plugin-packages", engine), {
+      method,
+      cache: "no-store",
+      headers: { "content-type": "application/json", "x-paws-csrf": readCsrfToken(document) },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || "Paws could not load the plugins.");
+    return result;
+  };
+  const run = async (what: string, action: () => Promise<void>) => {
+    if (pending.current) return;
+    pending.current = true;
+    setBusy(what);
+    setNote("");
+    setError("");
+    try {
+      await action();
+    } catch (caught) {
+      journalCaught(caught, "plugin-packages.run", null);
+      setError(caught instanceof Error ? caught.message : "Try again.");
+    } finally {
+      pending.current = false;
+      setBusy("");
+    }
+  };
+  const load = async () => setData(await request("GET"));
+  useEffect(() => {
+    void run("Loading plugins…", load);
+  }, [engine]);
+
+  const look = () =>
+    run("Checking the package…", async () => {
+      const wanted = { package: name.trim(), version: version.trim() };
+      setPreview((await request("POST", { ...wanted, preview: true })).preview);
+    });
+  const install = (wanted: Manifest) =>
+    run("Installing…", async () => {
+      await request("POST", { package: wanted.package, version: wanted.version });
+      setPreview(undefined);
+      setName("");
+      setVersion("");
+      await load();
+      setNote(`${wanted.label} ${wanted.version} is installed. Restart Paws to start it.`);
+    });
+  const remove = (plugin: Installed) =>
+    run("Removing…", async () => {
+      setRemoving("");
+      await request("DELETE", { package: plugin.package });
+      await load();
+      setNote(
+        plugin.state === "running"
+          ? `${plugin.label} is removed. It keeps running until Paws restarts.`
+          : `${plugin.label} is removed.`,
+      );
+    });
+
+  const groups = byPackage(data?.plugins ?? []);
+  const current = preview && groups.find(([entry]) => entry!.package === preview.package)?.[0];
+  const added = preview?.needs.filter((need) => !current?.needs.includes(need)) ?? [];
+  return (
+    <div data-design-primitive="">
+      {error && <p role="alert">{error}</p>}
+      {(busy || note) && <p role="status">{busy || note}</p>}
+      {!data && error && (
+        <Button
+          variant="neutral"
+          size="sm"
+          type="button"
+          onClick={() => void run("Loading plugins…", load)}
+        >
+          Reload
+        </Button>
+      )}
+      {data && (
+        <>
+          <SettingsSection>Installed</SettingsSection>
+          {groups.length === 0 && <p className="settings-empty">No plugins installed yet.</p>}
+          {groups.map((versions) => {
+            const plugin = versions[0]!;
+            const [glyph, label] = states[plugin.state];
+            return (
+              <SettingsRow key={plugin.package} label={plugin.label} hint={detail(versions)}>
+                <div className="settings-panel-actions">
+                  <StatusGlyph state={glyph} label={label} />
+                  {data.canInstall && removing !== plugin.package && (
+                    <>
+                      <Button
+                        variant="neutral"
+                        size="sm"
+                        type="button"
+                        disabled={!!busy}
+                        aria-label={`Update ${plugin.label}`}
+                        onClick={() => {
+                          setPreview(undefined);
+                          setName(plugin.package);
+                          setVersion("");
+                          versionField.current?.focus();
+                        }}
+                      >
+                        Update
+                      </Button>
+                      <Button
+                        variant="neutral"
+                        size="sm"
+                        type="button"
+                        disabled={!!busy}
+                        aria-label={`Remove ${plugin.label}`}
+                        onClick={() => setRemoving(plugin.package)}
+                      >
+                        Remove
+                      </Button>
+                    </>
+                  )}
+                  {removing === plugin.package && (
+                    <>
+                      <Button
+                        size="sm"
+                        type="button"
+                        disabled={!!busy}
+                        onClick={() => void remove(plugin)}
+                      >
+                        Remove {plugin.label}
+                      </Button>
+                      <Button
+                        variant="neutral"
+                        size="sm"
+                        type="button"
+                        onClick={() => setRemoving("")}
+                      >
+                        Cancel
+                      </Button>
+                    </>
+                  )}
+                </div>
+              </SettingsRow>
+            );
+          })}
+          {data.canInstall && (
+            <>
+              <SettingsSection>Install a plugin</SettingsSection>
+              <form
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void look();
+                }}
+              >
+                <SettingsRow
+                  label="Package name"
+                  hint="The plugin's name on npm."
+                  controlId="plugin-package-name"
+                >
+                  <input
+                    id="plugin-package-name"
+                    type="text"
+                    required
+                    maxLength={214}
+                    autoComplete="off"
+                    spellCheck={false}
+                    placeholder="@acme/paws-tracker"
+                    value={name}
+                    disabled={!!busy}
+                    onChange={(event) => {
+                      setPreview(undefined);
+                      setName(event.target.value);
+                    }}
+                  />
+                </SettingsRow>
+                <SettingsRow
+                  label="Exact version"
+                  hint="Paws never updates a plugin by itself."
+                  controlId="plugin-package-version"
+                >
+                  <input
+                    id="plugin-package-version"
+                    ref={versionField}
+                    type="text"
+                    required
+                    maxLength={64}
+                    autoComplete="off"
+                    spellCheck={false}
+                    placeholder="1.2.0"
+                    value={version}
+                    disabled={!!busy}
+                    onChange={(event) => {
+                      setPreview(undefined);
+                      setVersion(event.target.value);
+                    }}
+                  />
+                  {!preview && (
+                    <div className="settings-panel-actions">
+                      <Button type="submit" variant="neutral" size="sm" disabled={!!busy}>
+                        Check package
+                      </Button>
+                    </div>
+                  )}
+                </SettingsRow>
+              </form>
+              {preview && (
+                <section aria-label={`Install ${preview.label}`} data-plugin-preview="">
+                  <SettingsRow
+                    label={preview.label}
+                    hint={`${kinds[preview.kind]} · ${preview.package}`}
+                  >
+                    <p>
+                      {current && current.version !== preview.version
+                        ? `Version ${current.version} → ${preview.version}`
+                        : `Version ${preview.version}`}
+                    </p>
+                    <p>
+                      {preview.needs.length === 0
+                        ? "It asks for nothing extra."
+                        : `It needs: ${preview.needs.join(", ")}.`}
+                    </p>
+                    {current && added.length > 0 && <p>New in this version: {added.join(", ")}.</p>}
+                    <p>
+                      This plugin runs inside Paws and can do anything Paws can. Only install
+                      plugins you trust.
+                    </p>
+                    <div className="settings-panel-actions">
+                      <Button
+                        size="sm"
+                        type="button"
+                        disabled={!!busy}
+                        onClick={() => void install(preview)}
+                      >
+                        {current ? "Update plugin" : "Install plugin"}
+                      </Button>
+                      <Button
+                        variant="neutral"
+                        size="sm"
+                        type="button"
+                        disabled={!!busy}
+                        onClick={() => setPreview(undefined)}
+                      >
+                        Cancel
+                      </Button>
+                    </div>
+                  </SettingsRow>
+                </section>
+              )}
+            </>
+          )}
+          <SettingsSection>Included with Paws</SettingsSection>
+          {data.bundled.map((plugin) => (
+            <SettingsRow
+              key={`${plugin.kind}:${plugin.id}`}
+              label={plugin.label}
+              hint={kinds[plugin.kind]}
+            >
+              <span className="settings-tag">Included</span>
+            </SettingsRow>
+          ))}
+        </>
+      )}
+    </div>
+  );
+}
+
+export function mountPluginPackages(root: HTMLElement, engine: string) {
+  renderMarkup(root, <PluginPackages engine={engine} key={workspaceReader()} />, {
+    preserveEdits: false,
+  });
+}

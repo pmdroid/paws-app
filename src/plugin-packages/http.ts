@@ -3,11 +3,16 @@ import type { Db } from "../db";
 import { workspaceMemberSteps, workspaceMemberUsable } from "../db";
 import { json, localRequest, readJson, sameToken } from "../settings";
 import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
+import { BUNDLED_PLUGINS } from "./bundled";
 import { PluginInstallDenied, type PluginPackages } from "./install";
 import { PluginPackageError } from "./manifest";
 import { pluginState, type InstalledPlugins } from "./startup";
 
-const install = z.strictObject({ package: z.string().max(214), version: z.string().max(64) });
+const install = z.strictObject({
+  package: z.string().max(214),
+  version: z.string().max(64),
+  preview: z.literal(true).optional(),
+});
 const remove = z.strictObject({ package: z.string().max(214) });
 
 export async function handlePluginPackages(
@@ -28,10 +33,13 @@ export async function handlePluginPackages(
   const member = await options.store.run((q) =>
     workspaceMemberSteps(q, actor.workspaceId, actor.userId),
   );
-  if (!workspaceMemberUsable(member) || !isWorkspaceAdmin(member.role)) return denied();
+  if (!workspaceMemberUsable(member)) return denied();
   if (request.method === "GET") {
+    const admin = isWorkspaceAdmin(member.role);
     const plugins = await packages.list();
     return json({
+      canInstall: admin && (await packages.mayInstall(actor)),
+      bundled: BUNDLED_PLUGINS,
       plugins: plugins.map(({ manifest, installedAt }) => ({
         package: manifest.package,
         version: manifest.version,
@@ -41,9 +49,12 @@ export async function handlePluginPackages(
         needs: manifest.needs,
         installedAt,
         ...pluginState(options.installed, manifest.package, manifest.version),
+        // Security: The reason can quote a plugin's own text, so only admins get it.
+        ...(admin ? {} : { problem: null }),
       })),
     });
   }
+  if (!isWorkspaceAdmin(member.role)) return denied();
   if (!sameToken(request.headers.get("x-paws-csrf"), options.csrfToken)) return denied();
   if (request.method !== "POST" && request.method !== "DELETE")
     return json({ error: "Method not allowed." }, 405);
@@ -52,7 +63,19 @@ export async function handlePluginPackages(
     if (request.method === "POST") {
       const input = install.safeParse(body);
       if (!input.success) return json({ error: "Enter a package name and an exact version." }, 400);
-      const manifest = await packages.install(actor, input.data);
+      const { preview, ...wanted } = input.data;
+      if (preview) {
+        const {
+          package: name,
+          version,
+          id,
+          kind,
+          label,
+          needs,
+        } = await packages.preview(actor, wanted);
+        return json({ preview: { package: name, version, id, kind, label, needs } });
+      }
+      const manifest = await packages.install(actor, wanted);
       return json({ installed: { package: manifest.package, version: manifest.version } });
     }
     const input = remove.safeParse(body);
