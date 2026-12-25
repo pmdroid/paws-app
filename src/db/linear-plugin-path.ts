@@ -1,7 +1,7 @@
-import { and, desc, eq, gte, isNotNull, isNull, notInArray } from "drizzle-orm";
+import { and, eq, isNotNull, isNull, notInArray } from "drizzle-orm";
 import { getWorkspaceSteps } from "./workspace";
 import { workspaceIssueHasOpenItemSteps } from "./parent-delegations";
-import { LINEAR_PROVIDER, TERMINAL_WORK_ITEM_STATES, ulid } from "../core";
+import { LINEAR_PROVIDER, TERMINAL_WORK_ITEM_STATES } from "../core";
 import type { Q, Steps } from "./db";
 import { readSettingSteps, updateSettingSteps } from "./settings";
 
@@ -16,14 +16,12 @@ export type LinearPluginPathSetting = {
   changedAt: number | null;
 };
 
-export function isLinearPluginPathMode(value: unknown): value is LinearPluginPathMode {
+function isLinearPluginPathMode(value: unknown): value is LinearPluginPathMode {
   return (LINEAR_PLUGIN_PATH_MODES as readonly unknown[]).includes(value);
 }
 
 /* Invariant: The setting that holds the path every workspace without its own choice uses. */
 export const LINEAR_PATH_DEFAULT_SETTING = "linear.path.default";
-
-export const LINEAR_PATH_ROLLBACK_MS = 14 * 24 * 60 * 60_000;
 
 /* Invariant: Every workspace's path unless it chose its own. With no setting, the Linear plugin. */
 export function* linearPathDefaultSteps(q: Q): Steps<LinearPluginPathSetting> {
@@ -99,7 +97,7 @@ export function* effectiveLinearPluginPathSteps(
   return { mode: override?.mode ?? fallback.mode, override, default: fallback };
 }
 
-export function* linearPluginPathSteps(q: Q, workspaceId: string): Steps<LinearPluginPathSetting> {
+function* linearPluginPathSteps(q: Q, workspaceId: string): Steps<LinearPluginPathSetting> {
   const { linearPluginPath } = q.t;
   const row = yield* q.one(
     q.orm.select().from(linearPluginPath).where(eq(linearPluginPath.workspaceId, workspaceId)),
@@ -207,107 +205,23 @@ function asPath(value: string): LinearDeliveryPath {
   return value === "plugin" ? "plugin" : "builtin";
 }
 
-export type LinearWatchRecordInput = {
-  workspaceId: string | null;
-  dedupeKey: string;
-  deliveryId: string | null;
-  receivedAt: number;
-  builtin: unknown;
-  plugin: unknown;
-  matches: boolean;
-  differences: readonly string[];
-};
-
-export function* recordLinearWatchSteps(q: Q, input: LinearWatchRecordInput): Steps<void> {
-  const { linearWatchRecord } = q.t;
-  yield* q.exec(
-    q.orm
-      .insert(linearWatchRecord)
-      .values({
-        id: ulid(),
-        workspaceId: input.workspaceId,
-        dedupeKey: input.dedupeKey,
-        deliveryId: input.deliveryId,
-        receivedAt: input.receivedAt,
-        builtin: JSON.stringify(input.builtin),
-        plugin: JSON.stringify(input.plugin),
-        matches: input.matches,
-        differences: JSON.stringify(input.differences),
-      })
-      .onConflictDoNothing({ target: linearWatchRecord.dedupeKey }),
-  );
-}
-
-export type LinearWatchDifference = {
-  dedupeKey: string;
-  deliveryId: string | null;
-  receivedAt: number;
-  differences: string[];
-};
-
-export type LinearWatchSummary = {
-  compared: number;
-  matched: number;
-  kinds: Record<string, number>;
-  /* Invariant: The newest differences first, at most `limit`. */
-  differences: LinearWatchDifference[];
-  firstAt: number | null;
-};
-
-export function* linearWatchSummarySteps(
-  q: Q,
-  input: { workspaceId: string | null; sinceMs: number; limit?: number },
-): Steps<LinearWatchSummary> {
-  const { linearWatchRecord: record } = q.t;
-  const scope =
-    input.workspaceId === null
-      ? isNull(record.workspaceId)
-      : eq(record.workspaceId, input.workspaceId);
+/* Invariant: Open work that the old Linear path started. The Linear plugin finds work by its install, and these items have none, so nothing would reach them after the old path is gone. */
+export function* openOldPathLinearItemsSteps(q: Q, limit: number): Steps<string[]> {
+  const { workItem } = q.t;
   const rows = yield* q.all(
     q.orm
-      .select({
-        dedupeKey: record.dedupeKey,
-        deliveryId: record.deliveryId,
-        receivedAt: record.receivedAt,
-        matches: record.matches,
-        differences: record.differences,
-      })
-      .from(record)
-      .where(and(scope, gte(record.receivedAt, input.sinceMs)))
-      .orderBy(desc(record.receivedAt)),
+      .select({ key: workItem.linearIdentifier, title: workItem.title })
+      .from(workItem)
+      .where(
+        and(
+          isNotNull(workItem.linearIssueId),
+          isNull(workItem.issueInstance),
+          isNull(workItem.archivedAt),
+          notInArray(workItem.state, [...TERMINAL_WORK_ITEM_STATES]),
+        ),
+      )
+      .orderBy(workItem.createdAt)
+      .limit(limit),
   );
-  const limit = input.limit ?? 20;
-  const differences: LinearWatchDifference[] = [];
-  const kinds: Record<string, number> = {};
-  for (const row of rows) {
-    for (const kind of new Set(parseList(row.differences).map(differenceKind)))
-      kinds[kind] = (kinds[kind] ?? 0) + 1;
-    if (row.matches || differences.length >= limit) continue;
-    differences.push({
-      dedupeKey: row.dedupeKey,
-      deliveryId: row.deliveryId,
-      receivedAt: row.receivedAt,
-      differences: parseList(row.differences),
-    });
-  }
-  return {
-    compared: rows.length,
-    matched: rows.filter((row) => row.matches).length,
-    kinds,
-    differences,
-    firstAt: rows.length ? rows[rows.length - 1]!.receivedAt : null,
-  };
-}
-
-function differenceKind(difference: string): string {
-  return /^([a-z ]+): /.exec(difference)?.[1] ?? "delivery";
-}
-
-function parseList(text: string): string[] {
-  try {
-    const value: unknown = JSON.parse(text);
-    return Array.isArray(value) ? value.filter((entry) => typeof entry === "string") : [];
-  } catch {
-    return [];
-  }
+  return rows.map((row) => row.key ?? row.title);
 }

@@ -227,7 +227,7 @@ import {
   submitCommandSteps,
   workItemForSessionSteps,
   workspaceForOrganizationSteps,
-  claimLinearDeliverySteps,
+  openOldPathLinearItemsSteps,
   workspaceLinearMemberSteps,
   latestCloseoutProgressMarkerSteps,
   listWorkspaceMembersSteps,
@@ -354,8 +354,6 @@ import {
   webhookIssue,
   LinearIntakeRefusedError,
   type HootIssueScope,
-  POLL_DUE_CURSOR,
-  POLL_INTERVAL_FAILING_MS,
   type LinearRunning,
 } from "./linear";
 import {
@@ -822,6 +820,14 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     recordDuration("db.transaction", {}, ms);
     recordDbCall(ms, site);
   });
+  // Why: The Linear plugin finds work by its install, so work the removed old Linear path started would never hear from Linear again.
+  const oldPathWork = await store.run((q) => openOldPathLinearItemsSteps(q, 10));
+  if (oldPathWork.length > 0) {
+    await database.close().catch(() => undefined);
+    throw new Error(
+      `Paws can't start: the old Linear path started this work, and this release no longer has it. Finish or stop it with the Paws release you ran before, then start this one: ${oldPathWork.join(", ")}.`,
+    );
+  }
   const s3 = await Promise.try(() =>
     options?.runnerTranscriptObjects ? null : loadRunnerTranscriptS3(paths.home),
   ).catch(async (error: unknown) => {
@@ -1437,22 +1443,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     db: store,
     store,
     signal: abort.signal,
-    ...(options?.linearPlugin
-      ? {
-          ownedElsewhere: async (event: AcceptedLinearEvent) =>
-            (await store.transaction((q) =>
-              claimLinearDeliverySteps(q, {
-                dedupeKey: event.dedupeKey,
-                sessionId: event.sessionId,
-                sessionStartKey:
-                  event.sessionId === null ? null : sessionCreatedKey(event.sessionId),
-                workspaceId: null,
-                path: "builtin",
-                now: Date.now(),
-              }),
-            )) === "plugin",
-        }
-      : {}),
     consume: roleRunsJobs(runtime.role),
     countItemRequest: async (itemId) => await countLinearRequest(store, itemId),
     budget: linearBudgetStore(store, runtime.linearClientId ?? "linear"),
@@ -2357,7 +2347,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     return binding && github ? { ...binding, ...github } : null;
   });
   const deployed = (mergeSha: string) => runningDeployIncludes(deployLag, mergeSha);
-  const linearWebhookDeps = linear?.webhook ?? (webhooks ? { store: inbox } : undefined);
   const {
     sessionMirror,
     issueIntake,
@@ -2394,7 +2383,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     installedIssueSources: installedPlugins.issueSources,
     githubSignIn,
     linearPlugin: options?.linearPlugin,
-    linearWebhooks: githubSignIn || linearWebhookDeps !== undefined,
+    linearWebhooks: true,
     linearClient,
   });
   const forWorkspace = (id: string) =>
@@ -2654,7 +2643,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           );
         },
       },
-      linearWebhook: linearWebhookDeps,
       webhooks: webhooks || env.githubWebhookSecret !== null,
       db: store,
       store,
@@ -2808,17 +2796,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   void sweepTemporaryFiles({ paths, store }).catch((error: unknown) =>
     journalCaught(error, "storage-cleanup.sweep", null),
   );
-  let running: LinearRunning = linear
-    ? await linear.start().catch((error: unknown) => startFailed(error, startedServer))
-    : down();
-  if (linear)
-    periodic.push({
-      queue: "linear.catch-up",
-      everyMs: POLL_INTERVAL_FAILING_MS,
-      atStartup: true,
-      startup: () => inbox.setCursor(POLL_DUE_CURSOR, 0),
-      run: () => running.pollDue(),
-    });
+  // Why: Linear events reach Paws only through the Linear plugin, which polls for what its webhooks missed.
+  const running: LinearRunning = down();
 
   const tracker = linear?.tracker ?? null;
   const managed = workspaceAdmitsStarts({

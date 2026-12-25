@@ -1,20 +1,15 @@
 import { createHmac } from "node:crypto";
-import { join } from "node:path";
 import { describe, expect, test } from "bun:test";
 import {
   createInboxStore,
   handleLinearWebhook,
   isQueuedIntake,
-  openLinear,
   type AcceptedLinearEvent,
   type IntakeQueue,
 } from "../src/linear";
-import { startServer } from "../src/server";
-import { tempHome } from "./helpers";
 import { tempStore } from "./pglite";
 
 const SECRET = "webhook-secret";
-const LINEAR_DEADLINE_MS = 5_000;
 const scope = { organizationId: "org", oauthClientId: "client", appUserId: "app" };
 
 function bodies(now: number): Record<string, unknown>[] {
@@ -62,59 +57,6 @@ function bodies(now: number): Record<string, unknown>[] {
 }
 
 describe("Linear webhook acknowledgement", () => {
-  test("every Linear webhook answers 200 within 5 seconds while the Linear client is stalled", async () => {
-    const { db, close } = await tempStore();
-    const home = tempHome();
-    const stall = Promise.withResolvers<void>();
-    const stalled: string[] = [];
-    const linear = await openLinear({
-      db,
-      store: db,
-      secretsDir: join(home, "secrets"),
-      env: { LINEAR_ACCESS_TOKEN: "fixture-token", LINEAR_CLIENT_ID: "client" },
-      followUp: async () => {
-        await stall.promise;
-      },
-      async fetch(_url, init) {
-        stalled.push(String(init?.body));
-        await stall.promise;
-        throw new Error("Linear stalled");
-      },
-    });
-    const server = startServer({
-      hostname: "127.0.0.1",
-      port: 0,
-      webhooks: true,
-      linearWebhookSecret: SECRET,
-      linearWebhook: linear.webhook,
-    });
-    try {
-      const url = `http://127.0.0.1:${server.port}/webhooks/linear`;
-      let delivery = 0;
-      for (const body of bodies(Date.now())) {
-        delivery += 1;
-        const raw = JSON.stringify(body);
-        const started = performance.now();
-        const response = await Promise.race([
-          fetch(url, signedInit(raw, crypto.randomUUID())),
-          Bun.sleep(LINEAR_DEADLINE_MS).then(() => null),
-        ]);
-        expect({ delivery, status: response?.status ?? "timed out" }).toEqual({
-          delivery,
-          status: 200,
-        });
-        expect(performance.now() - started).toBeLessThan(LINEAR_DEADLINE_MS);
-      }
-      await waitFor(() => stalled.length > 0);
-    } finally {
-      stall.resolve();
-      await linear.webhook.intake?.idle();
-      await Bun.sleep(10);
-      await server.stop(true);
-      await close();
-    }
-  });
-
   test("a repeated Linear-Delivery is processed once", async () => {
     const { db, close } = await tempStore();
     const store = createInboxStore(db);
@@ -183,12 +125,4 @@ function signedInit(body: string, deliveryId: string): RequestInit {
     },
     body,
   };
-}
-
-async function waitFor(check: () => boolean): Promise<void> {
-  for (let attempt = 0; attempt < 200; attempt += 1) {
-    if (check()) return;
-    await Bun.sleep(5);
-  }
-  throw new Error("condition not met");
 }

@@ -1,4 +1,3 @@
-import { mountLinearPathSetting } from "./linear-path-setting";
 import { initializeAccountSettings } from "./account-settings";
 import { clearAllTextDrafts } from "./draft-store";
 import { setWorkspaceReader } from "./workspace-identity";
@@ -231,11 +230,7 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
     () => signOut(session.csrfToken),
   );
   if (session.role === "admin") {
-    if (linear) {
-      const section = root.querySelector("#workspace-linear-integration");
-      mountLinearPathSetting(section, session.csrfToken);
-      initializeLinearRotations(root, session.csrfToken);
-    }
+    if (linear) initializeLinearRotations(root, session.csrfToken);
     initializeWorkspaceGitHub(root, session.csrfToken, linear, session.pluginSystem === true);
   }
   showWorkspaceSettingsPage(page());

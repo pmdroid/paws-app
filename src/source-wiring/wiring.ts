@@ -13,12 +13,12 @@ import {
   issueSourceInstallsSteps,
   linearTrackerWorkspaceSteps,
   linearQuestionMirrorSteps,
+  clearLinearPluginPathSteps,
   linearPathDefaultSteps,
   linearWorkspaceIdsSteps,
   setLinearPathDefaultSteps,
   releaseClosedIssueBlockerSteps,
   effectiveLinearPluginPathSteps,
-  recordLinearWatchSteps,
   workspaceForOrganizationSteps,
   type Db,
   type Q,
@@ -36,10 +36,8 @@ import {
   sessionCreatedKey,
   type LinearSessionTarget,
   type StartedLinearSession,
-  createLinearPathRouter,
-  recordEndedLinearSends,
   createLinearSource,
-  gateLinearSource,
+  createLinearWebhookRoute,
   isLinearSource,
   isLinearSourceInstance,
   readStoredToken,
@@ -103,8 +101,6 @@ export async function createSourceWiring(options: SourceWiringOptions) {
     acts: options.acts,
     now,
   });
-  const onLinearPluginPath = async (workspaceId: string) =>
-    (await store.run((q) => effectiveLinearPluginPathSteps(q, workspaceId))).mode === "plugin";
   let sharedLinearAuth: Promise<LinearAuth> | null = null;
   const oldLinearAuth = () =>
     (sharedLinearAuth ??= createLinearAuth({
@@ -173,21 +169,28 @@ export async function createSourceWiring(options: SourceWiringOptions) {
     await store.transaction(function* (q) {
       const at = (now ?? Date.now)();
       // Why: An installation that never chose a default moves to the plugin once. Migration 0172 already copied its state, which is old by now, so it is copied again.
-      const moves = (yield* linearPathDefaultSteps(q)).changedAt === null;
+      const fallback = yield* linearPathDefaultSteps(q);
+      const moves = fallback.changedAt === null;
       for (const id of yield* linearWorkspaceIdsSteps(q)) {
         const path = yield* effectiveLinearPluginPathSteps(q, id);
-        if (path.mode !== "plugin") continue;
+        // Why: The old path is gone, so a workspace that chose it moves too, with its Linear state copied first.
+        if (path.mode !== "plugin") {
+          yield* copyLinearStateToPluginSteps(q, id, at);
+          yield* clearLinearPluginPathSteps(q, id);
+          continue;
+        }
         const installed = (yield* issueSourceInstallSteps(q, id, "linear")) !== null;
         if (installed && !(moves && path.override === null)) continue;
         yield* copyLinearStateToPluginSteps(q, id, at);
       }
-      if (moves) yield* setLinearPathDefaultSteps(q, { mode: "plugin", changedBy: null, now: at });
+      if (moves || fallback.mode !== "plugin")
+        yield* setLinearPathDefaultSteps(q, { mode: "plugin", changedBy: null, now: at });
     });
   }
   const allIssueSources = [
     ...issueSourcePlugins,
     ...(options.installedIssueSources ?? []),
-    ...(linearSource ? [gateLinearSource(linearSource, onLinearPluginPath)] : []),
+    ...(linearSource ? [linearSource] : []),
   ];
   const blockerHolds = createBlockerHolds({
     store,
@@ -285,7 +288,7 @@ export async function createSourceWiring(options: SourceWiringOptions) {
     workspaceId: string,
     builtin?: SessionStarter,
   ): Promise<SessionStarter | undefined> {
-    if (!linearSource || !(await onLinearPluginPath(workspaceId))) return builtin;
+    if (!linearSource) return builtin;
     const install = linearSource.install(workspaceId);
     if (
       !install ||
@@ -305,8 +308,7 @@ export async function createSourceWiring(options: SourceWiringOptions) {
         active.state !== "connected" ||
         active.revokedAt !== null ||
         active.connectedAt !== initial.connectedAt ||
-        active.account?.id !== organizationId ||
-        (yield* effectiveLinearPluginPathSteps(q, workspaceId)).mode !== "plugin"
+        active.account?.id !== organizationId
       )
         throw new Error("The Linear installation changed.");
     };
@@ -359,47 +361,36 @@ export async function createSourceWiring(options: SourceWiringOptions) {
     };
   }
   const linearPath = options.linearWebhooks
-    ? createLinearPathRouter({
-        pluginOnly: options.githubSignIn,
-        membersChanged: options.linearMembersChanged,
-        webhookSecret: () => linearWebhookSecret(store, paths.home, env),
-        ...(linearSource && issueIntake
-          ? {
-              pluginWebhookSecrets: () => linearSource.webhookSecrets(),
-              plugin: async (request: Request, workspaceId: string | null) => {
-                const linearInstance = await linearInstanceFor(workspaceId);
-                if (linearInstance === null)
-                  return Response.json({ ok: false, reason: "unavailable" }, { status: 503 });
-                return issueIntake.handleWebhook(linearInstance, request);
-              },
-              pluginReadyFor: async (workspaceId: string | null) =>
-                (await linearInstanceFor(workspaceId)) !== null,
-            }
-          : {}),
-        store: {
-          modeFor: (organizationId) =>
-            store.run(function* (q) {
-              const found =
-                organizationId === null
-                  ? null
-                  : options.githubSignIn
-                    ? yield* linearTrackerWorkspaceSteps(q, organizationId)
-                    : yield* workspaceForOrganizationSteps(q, organizationId);
-              if (!found) return { workspaceId: null, mode: "builtin" as const };
-              const setting = yield* effectiveLinearPluginPathSteps(q, found.id);
-              return { workspaceId: found.id, mode: setting.mode };
-            }),
-          claim: (input) => store.transaction((q) => claimLinearDeliverySteps(q, input)),
-          record: (input) => store.run((q) => recordLinearWatchSteps(q, input)),
-          recordSends: (input) => recordEndedLinearSends(store, input),
-        },
-      })
+    ? {
+        route: createLinearWebhookRoute({
+          ...(options.linearMembersChanged ? { membersChanged: options.linearMembersChanged } : {}),
+          webhookSecrets: async () => [
+            await linearWebhookSecret(store, paths.home, env),
+            ...((await linearSource?.webhookSecrets()) ?? []),
+          ],
+          workspaceFor: async (organizationId) =>
+            organizationId === null
+              ? null
+              : ((
+                  await store.run((q) =>
+                    options.githubSignIn
+                      ? linearTrackerWorkspaceSteps(q, organizationId)
+                      : workspaceForOrganizationSteps(q, organizationId),
+                  )
+                )?.id ?? null),
+          plugin: async (request, workspaceId) => {
+            const linearInstance = await linearInstanceFor(workspaceId);
+            if (linearInstance === null || !issueIntake) return null;
+            return issueIntake.handleWebhook(linearInstance, request);
+          },
+        }),
+      }
     : undefined;
   const intakeWebhooks = issueIntake && {
     handleWebhook: (target: string, request: Request) =>
       linearSource && isLinearSourceInstance(target)
         ? options.githubSignIn && linearPath
-          ? linearPath.route(request, async () => new Response(null, { status: 404 }))
+          ? linearPath.route(request)
           : Promise.resolve(new Response("not found", { status: 404 }))
         : issueIntake.handleWebhook(target, request),
   };

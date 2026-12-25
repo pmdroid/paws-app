@@ -10,7 +10,7 @@ import {
 } from "./local/runner-control-startup";
 
 const expected: Record<(typeof runnerControlStartupModes)[number], number> = {
-  enabled: 12,
+  enabled: 6,
   disabled: 2,
   missing: 3,
   pending: 2,

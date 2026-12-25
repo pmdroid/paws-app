@@ -1,19 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
-import {
-  effectiveLinearPluginPathSteps,
-  getWorkItemSteps,
-  LINEAR_PATH_ROLLBACK_MS,
-  setLinearPathDefaultSteps,
-  setLinearPluginPathSteps,
-  type Db,
-} from "../src/db";
-import {
-  gateLinearSource,
-  isLinearSourceInstance,
-  manageLinearPluginPath,
-  type LinearSource,
-} from "../src/linear";
-import type { IssueProvider, IssueSourceContext } from "../src/plugins";
+import { createHmac } from "node:crypto";
+import { getWorkItemSteps, openOldPathLinearItemsSteps, type Db } from "../src/db";
+import { createLinearWebhookRoute, isLinearSourceInstance } from "../src/linear";
 import { startWorkFromIssue } from "../src/work-start";
 import { sqlRows, sqlRun, tempStore } from "./pglite";
 
@@ -45,131 +33,83 @@ async function store(): Promise<Db> {
   return db;
 }
 
-function put(body: unknown) {
-  return new Request("http://127.0.0.1/api/settings/linear-path", {
-    method: "PUT",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
+const SECRET = "plugin-secret";
+
+function delivery(payload: Record<string, unknown>, secret = SECRET): Request {
+  const body = JSON.stringify({ webhookTimestamp: NOW, ...payload });
+  return new Request("https://paws.example/webhooks/linear", {
+    method: "POST",
+    headers: {
+      "linear-signature": createHmac("sha256", secret).update(body).digest("hex"),
+      "linear-delivery": "delivery-1",
+      "content-type": "application/json",
+    },
+    body,
   });
 }
 
-const read = () => new Request("http://127.0.0.1/api/settings/linear-path");
-
-test("a workspace with no choice of its own follows the default, and the Linear plugin is the default", async () => {
-  const db = await store();
-  expect(await db.run((q) => effectiveLinearPluginPathSteps(q, "ws-1"))).toMatchObject({
-    mode: "plugin",
-    override: null,
-  });
-  await db.transaction((q) =>
-    setLinearPluginPathSteps(q, {
-      workspaceId: "ws-2",
-      mode: "builtin",
-      changedBy: "user-1",
-      now: NOW,
+function route(plugin: (request: Request, workspaceId: string) => Promise<Response | null>) {
+  const changed: string[] = [];
+  return {
+    changed,
+    route: createLinearWebhookRoute({
+      membersChanged: async (event) => changed.push(event.deliveryId ?? ""),
+      webhookSecrets: async () => [null, SECRET],
+      workspaceFor: async (organizationId) => (organizationId === "org-1" ? "ws-1" : null),
+      plugin,
+      now: () => NOW,
     }),
-  );
-  expect((await db.run((q) => effectiveLinearPluginPathSteps(q, "ws-1"))).mode).toBe("plugin");
-  expect((await db.run((q) => effectiveLinearPluginPathSteps(q, "ws-2"))).mode).toBe("builtin");
-  await db.transaction((q) =>
-    setLinearPathDefaultSteps(q, { mode: "builtin", changedBy: "user-1", now: NOW }),
-  );
-  expect((await db.run((q) => effectiveLinearPluginPathSteps(q, "ws-1"))).mode).toBe("builtin");
-});
-
-test("the switch of every workspace waits for the plugin path and keeps the old path two weeks", async () => {
-  const db = await store();
-  await db.transaction((q) =>
-    setLinearPathDefaultSteps(q, { mode: "builtin", changedBy: "user-1", now: NOW - 1 }),
-  );
-  const options = { store: db, workspaceId: "ws-1", userId: "user-1", now: () => NOW };
-  const refused = await manageLinearPluginPath(put({ default: "plugin" }), {
-    ...options,
-    pluginReady: false,
-  });
-  expect(refused.status).toBe(409);
-  expect((await db.run((q) => effectiveLinearPluginPathSteps(q, "ws-1"))).mode).toBe("builtin");
-
-  const switched = await manageLinearPluginPath(put({ default: "plugin" }), {
-    ...options,
-    pluginReady: true,
-  });
-  expect(switched.status).toBe(200);
-  expect(await switched.json()).toMatchObject({
-    mode: "plugin",
-    override: null,
-    default: { mode: "plugin", changedBy: "user-1", changedAt: NOW },
-    rollbackUntil: NOW + LINEAR_PATH_ROLLBACK_MS,
-    rollbackOpen: true,
-  });
-  expect((await db.run((q) => effectiveLinearPluginPathSteps(q, "ws-2"))).mode).toBe("plugin");
-
-  const back = await manageLinearPluginPath(put({ mode: "builtin" }), {
-    ...options,
-    pluginReady: true,
-  });
-  expect(await back.json()).toMatchObject({ mode: "builtin", override: "builtin" });
-  const again = await manageLinearPluginPath(put({ mode: "default" }), {
-    ...options,
-    pluginReady: true,
-  });
-  expect(await again.json()).toMatchObject({ mode: "plugin", override: null });
-
-  const later = await manageLinearPluginPath(read(), {
-    ...options,
-    pluginReady: true,
-    now: () => NOW + LINEAR_PATH_ROLLBACK_MS + 1,
-  });
-  expect(await later.json()).toMatchObject({ rollbackOpen: false });
-  expect(
-    await sqlRows(
-      db,
-      "SELECT action, subject FROM workspace_access_audit WHERE workspace_id = 'ws-1' ORDER BY created_at, action",
-    ),
-  ).toEqual(
-    expect.arrayContaining([
-      { action: "linear.path.default_changed", subject: "plugin" },
-      { action: "linear.path.changed", subject: "builtin" },
-      { action: "linear.path.changed", subject: "default" },
-    ]),
-  );
-});
-
-test("the setting refuses a default of default and a mode beside a default", async () => {
-  const db = await store();
-  const options = {
-    store: db,
-    workspaceId: "ws-1",
-    userId: "user-1",
-    pluginReady: true,
-    now: () => NOW,
   };
-  expect((await manageLinearPluginPath(put({ default: "default" }), options)).status).toBe(400);
-  expect(
-    (await manageLinearPluginPath(put({ default: "watch", mode: "watch" }), options)).status,
-  ).toBe(400);
+}
+
+const session = {
+  type: "AgentSessionEvent",
+  action: "created",
+  organizationId: "org-1",
+  agentSession: { id: "session-1", issue: { id: "issue-1" } },
+};
+
+test("/webhooks/linear hands a signed delivery to the workspace's Linear plugin", async () => {
+  const seen: string[] = [];
+  const { route: handle, changed } = route(async (request, workspaceId) => {
+    seen.push(`${workspaceId} ${JSON.parse(await request.text()).agentSession.id}`);
+    return new Response(null, { status: 200 });
+  });
+  expect((await handle(delivery(session))).status).toBe(200);
+  expect(seen).toEqual(["ws-1 session-1"]);
+  expect(changed).toEqual(["delivery-1"]);
 });
 
-test("the Linear plugin reads nothing for a workspace that is not on the plugin path", async () => {
-  const polled: (string | null)[] = [];
-  const provider = {
-    poll: async (cursor: string | null) => {
-      polled.push(cursor);
-      return { events: [], cursor: "next" };
-    },
-  } as unknown as IssueProvider;
-  const source = { provider: () => provider } as unknown as LinearSource;
-  let onPlugin = false;
-  const gated = gateLinearSource(source, async (workspaceId) => {
-    expect(workspaceId).toBe("ws-1");
-    return onPlugin;
-  });
-  const context = { install: { workspaceId: "ws-1" } } as unknown as IssueSourceContext;
-  expect(await gated.provider(context).poll("kept")).toEqual({ events: [], cursor: "kept" });
-  expect(polled).toEqual([]);
-  onPlugin = true;
-  expect(await gated.provider(context).poll("kept")).toEqual({ events: [], cursor: "next" });
-  expect(polled).toEqual(["kept"]);
+test("/webhooks/linear refuses an unsigned delivery and waits while the plugin can't take it", async () => {
+  let ready = false;
+  const { route: handle, changed } = route(async () =>
+    ready ? new Response(null, { status: 200 }) : null,
+  );
+  expect((await handle(delivery(session, "other-secret"))).status).toBe(401);
+  const unsigned = delivery(session);
+  unsigned.headers.delete("linear-signature");
+  expect((await handle(unsigned)).status).toBe(401);
+  expect((await handle(delivery({ ...session, organizationId: "org-2" }))).status).toBe(503);
+  expect((await handle(delivery(session))).status).toBe(503);
+  ready = true;
+  expect((await handle(delivery(session))).status).toBe(200);
+  expect(changed).toEqual(["delivery-1", "delivery-1"]);
+});
+
+test("open work that the old Linear path started is named, and finished or plugin work is not", async () => {
+  const db = await store();
+  await sqlRun(
+    db,
+    `INSERT INTO work_item (id, delegation_id, linear_issue_id, linear_identifier, issue_instance, title, state, branch_name, position, created_at)
+     VALUES ('old-open', 'd-1', 'issue-1', 'PAS-1', NULL, 'Old open', 'running', 'paws/pas-1', 0, 1),
+            ('old-done', 'd-2', 'issue-2', 'PAS-2', NULL, 'Old done', 'merged', 'paws/pas-2', 1, 2),
+            ('plugin', 'd-3', 'issue-3', 'PAS-3', 'linear', 'Plugin', 'running', 'paws/pas-3', 2, 3),
+            ('native', 'd-4', NULL, NULL, NULL, 'Native', 'running', 'paws/native', 3, 4)`,
+  );
+  expect(await db.run((q) => openOldPathLinearItemsSteps(q, 10))).toEqual(["PAS-1"]);
+});
+
+test("the Linear plugin's installs are named linear or linear-<id>", () => {
   expect(isLinearSourceInstance("linear")).toBe(true);
   expect(isLinearSourceInstance("linear-ab12cd34")).toBe(true);
   expect(isLinearSourceInstance("github")).toBe(false);

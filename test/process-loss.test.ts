@@ -97,27 +97,6 @@ async function lose(paws: Paws) {
   rmSync(paws.home, { recursive: true, force: true });
 }
 
-function linearDelegation(deliveryId: string, now: number): Request {
-  const body = JSON.stringify({
-    organizationId: "org",
-    oauthClientId: "client",
-    appUserId: "app",
-    webhookTimestamp: now,
-    type: "AgentSessionEvent",
-    action: "created",
-    agentSession: { id: "acme-session", issue: { id: "acme-issue" } },
-  });
-  return new Request("http://127.0.0.1/webhooks/linear", {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      "linear-signature": createHmac("sha256", LINEAR_SECRET).update(body).digest("hex"),
-      "linear-delivery": deliveryId,
-    },
-    body,
-  });
-}
-
 function ciUpdate(deliveryId: string): Request {
   const body = JSON.stringify({
     action: "completed",
@@ -276,6 +255,12 @@ test("a web replaced after acknowledging and a killed run owner lose no accepted
 
   const now = Date.now();
   await insertQueuedItem(db, { id: "acme-1", sessionKey: "acme-session", now });
+  await seed(db, (q) =>
+    q.orm
+      .update(q.t.workItem)
+      .set({ issueInstance: "linear" })
+      .where(eq(q.t.workItem.id, "acme-1")),
+  );
   await bindWorkItemRepository(db, "acme-1", {
     owner: "acme",
     repo: "app",
@@ -296,12 +281,10 @@ test("a web replaced after acknowledging and a killed run owner lose no accepted
   );
 
   const firstWeb = await spawnPaws("web", shared);
-  const delegation = await post(firstWeb, linearDelegation("acme-linear-1", Date.now()));
   const ci = await post(firstWeb, ciUpdate("acme-github-1"));
   await lose(firstWeb);
   const atLoss = (await jobsOf(db, JOB_KIND.ciHistory)).map((job) => job.status);
-  expect({ delegation, ci, atLoss }).toEqual({
-    delegation: { status: 200, body: { ok: true, duplicate: false } },
+  expect({ ci, atLoss }).toEqual({
     ci: { status: 200, body: expect.objectContaining({ ok: true }) },
     atLoss: ["pending"],
   });
@@ -311,7 +294,6 @@ test("a web replaced after acknowledging and a killed run owner lose no accepted
   await claimRun(db, run.id, owner.instance);
   await stopInstance(db, placeholder.id, Date.now());
   const web = await spawnPaws("web", shared);
-  const replayed = await post(web, linearDelegation("acme-linear-1", Date.now()));
   const read = await fetch(`${web.url}/api/linear/artifacts/${artifactId}`);
   const served = sha256(new Uint8Array(await read.arrayBuffer()));
 
@@ -345,9 +327,6 @@ test("a web replaced after acknowledging and a killed run owner lose no accepted
     observe: async () => JSON.stringify(await jobsOf(db, JOB_KIND.resume)),
     timeoutMs: 60_000,
   });
-  const inbox = await db.run((q) =>
-    q.all(q.orm.select({ key: q.t.inboxEvent.dedupeKey }).from(q.t.inboxEvent)),
-  );
   const deliveries = await db.run((q) =>
     q.all(q.orm.select({ id: q.t.githubDelivery.deliveryId }).from(q.t.githubDelivery)),
   );
@@ -376,8 +355,6 @@ test("a web replaced after acknowledging and a killed run owner lose no accepted
       attempts: job.attempts,
       afterKill: job.createdAt >= killedAt,
     })),
-    replayedDelegation: replayed,
-    inbox: inbox.map((row) => row.key),
     githubDeliveries: deliveries.map((row) => row.id),
     ciHistory: {
       jobs: (await jobsOf(db, JOB_KIND.ciHistory)).length,
@@ -401,8 +378,6 @@ test("a web replaced after acknowledging and a killed run owner lose no accepted
     recoveryAttempts: 1,
     resumesBeforeKill: 0,
     resume: [{ status: "done", attempts: 1, afterKill: true }],
-    replayedDelegation: { status: 200, body: { ok: true, duplicate: true } },
-    inbox: ["session:acme-session:created"],
     githubDeliveries: ["acme-github-1"],
     ciHistory: {
       jobs: 1,
