@@ -574,10 +574,11 @@ test("an issue VM's runner takes only its own item, and an item with a VM runs o
       });
     await vm("other", placed.pool, "pool");
     const rejected: string[] = [];
-    const onRejected = ({ runnerId, detail }: PlacementRefusal) =>
-      rejected.push(`${runnerId}: ${detail}`);
+    const onRejected = ({ runnerId, code, detail }: PlacementRefusal) =>
+      rejected.push(`${runnerId}: ${detail}`, `${runnerId}: ${code}`);
     expect(await placed.ids({ onRejected })).toEqual(["own", "pool-two", "second"]);
     expect(rejected).toContain("pool: the issue VM of another item");
+    expect(rejected).toContain("pool: offline");
     expect(await placed.ids({ previousRunnerId: "own" })).toEqual(["own", "pool-two", "second"]);
     await vm("item", placed.owner, "pool-two");
     expect(await placed.ids({ onRejected })).toEqual(["pool-two"]);
