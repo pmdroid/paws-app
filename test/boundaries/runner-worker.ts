@@ -1,5 +1,6 @@
 export default [
   "plugins",
+  "public-address",
   "process",
   "runner-failure",
   "github",

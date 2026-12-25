@@ -1,4 +1,5 @@
 import { RunnerAgentCredentialSchema } from "./agent-credentials";
+import { RUNNER_ARTIFACT_LIMITS } from "./artifacts";
 import { z } from "zod";
 import { RunnerAgentIdSchema } from "./agents";
 import { ProviderLaunchRefSchema, RunnerAccountSchema } from "./accounts";
@@ -239,6 +240,29 @@ const closeoutFields = {
     .optional(),
 };
 
+export const RUNNER_TOOL_LIMITS = {
+  toolBytes: 200 * 1024 * 1024,
+  outputBytes: RUNNER_ARTIFACT_LIMITS.file,
+  seconds: 600,
+} as const;
+
+/* Security: One executable, bound to its checksum. The runner starts it by path with these arguments and never through a shell. */
+export const RunnerToolSchema = z.strictObject({
+  name: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/),
+  url: z.url({ protocol: /^https$/ }).max(2048),
+  sha256: z.string().regex(/^[a-f0-9]{64}$/),
+  args: z
+    .array(
+      z
+        .string()
+        .max(4096)
+        .refine((value) => !value.includes("\0")),
+    )
+    .max(64),
+  timeoutSeconds: z.number().int().min(1).max(RUNNER_TOOL_LIMITS.seconds),
+});
+export type RunnerTool = z.infer<typeof RunnerToolSchema>;
+
 export const RunnerCommandSchema = z
   .discriminatedUnion("type", [
     z.strictObject({
@@ -314,6 +338,8 @@ export const RunnerCommandSchema = z
       ...common,
       type: z.literal("checks"),
       ...work,
+      // Why: With a tool, the command runs only that tool on the commit and no Closeout.
+      tool: RunnerToolSchema.optional(),
       ...closeoutFields,
       closeoutRulesFirst: z.literal(true),
       rulecheckMode: z.enum(["shadow", "enforce"]),

@@ -88,6 +88,7 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/process`                                            | Owned child processes and process anchors                             |
 | `src/project-context`                                    | Secret-free text for prompts and notes                                |
 | `src/provisioning`                                       | Remote VM bootstrap, releases, mise and Tailscale setup               |
+| `src/public-address`                                     | Check that an address is on the public internet                       |
 | `src/questions`                                          | Elicitations, answer authorization, lifecycle and visual review       |
 | `src/rulecheck-shadow`                                   | Rulecheck CI and Closeout receipt comparison, shadow only             |
 | `src/run-files`                                          | Encrypted, chunked run files: transcripts and session snapshots       |
