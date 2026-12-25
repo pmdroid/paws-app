@@ -29,6 +29,7 @@ import {
 } from "../src/linear";
 import { deliverLinearOutbox, handleLinearAdministration } from "../src/loop";
 import { startServer } from "../src/server";
+import { waitFor } from "./wait-for";
 import { tempHome, migratedHome } from "./helpers";
 import { copyMigratedPglite, sqlRun, tempStore } from "./pglite";
 
@@ -196,15 +197,14 @@ test("one session cleanup failure still interrupts every session and remains ret
   f.cleanupFailure.sessionId = "session";
   const event = revoked();
   expect((await f.post(event, "cleanup-revocation")).status).toBe(200);
-  for (let i = 0; i < 100 && f.interrupted.length < 2; i++) await Bun.sleep(5);
+  await waitFor(() => f.interrupted.length >= 2);
   expect(f.interrupted).toEqual(["session", "session-two"]);
   expect(await createInboxStore(f.db).listUnhandled()).toHaveLength(1);
   expect(await getLinearSessionAccess(f.db, "session-two")).toBe("revoked");
   expect((await getLinearSession(f.db, "session-two"))?.generation).toBe(1);
   f.cleanupFailure.sessionId = null;
   expect((await f.post(event, "cleanup-revocation")).status).toBe(200);
-  for (let i = 0; i < 100 && (await createInboxStore(f.db).listUnhandled()).length > 0; i++)
-    await Bun.sleep(5);
+  await waitFor(async () => (await createInboxStore(f.db).listUnhandled()).length === 0);
   expect(await createInboxStore(f.db).listUnhandled()).toEqual([]);
   expect(f.interrupted).toEqual(["session", "session-two", "session", "session-two"]);
   expect((await getLinearSession(f.db, "session-two"))?.generation).toBe(1);
@@ -253,8 +253,7 @@ test("a rejected second-child cancellation rolls back signed revocation before n
   expect(f.owned.signal.aborted).toBe(false);
   await f.db.run((q) => q.exec(q.orm.execute(sql`DROP TRIGGER reject_second_cancel ON work_item`)));
   expect((await f.post(event, "atomic-revocation")).status).toBe(200);
-  for (let i = 0; i < 100 && (await createInboxStore(f.db).listUnhandled()).length > 0; i++)
-    await Bun.sleep(5);
+  await waitFor(async () => (await createInboxStore(f.db).listUnhandled()).length === 0);
   expect(await createInboxStore(f.db).listUnhandled()).toEqual([]);
   expect(
     await Promise.all(f.task.items.map(async (item) => (await getWorkItem(f.db, item.id))?.state)),
