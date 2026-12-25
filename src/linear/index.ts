@@ -132,6 +132,8 @@ export {
 } from "./poller";
 export type { CatchUpPoller, PollSignals, Sleeper } from "./poller";
 export { REDELEGATION_CHECK_DELAY_MS, checkRedelegation } from "./redelegation";
+export { openLinearConnection } from "./connection";
+export type { LinearConnection } from "./connection";
 export { openLinear, sessionHasItemInFlight } from "./runtime";
 export type { LinearRunning, OpenLinear } from "./runtime";
 export { createLinearTracker } from "./tracker";
