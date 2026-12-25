@@ -202,3 +202,23 @@ test("Paws starts with an installed sample tracker, and without it when plugins 
   expect(await check({ PAWS_PLUGINS: "off" })).toBeUndefined();
   await expect(startPaws({ ...env, PAWS_PLUGINS: "no" })).rejects.toThrow("PAWS_PLUGINS");
 });
+
+test("an upgrade lacking a promised VM operation leaves the working version in place", async () => {
+  const { db, start, versions } = await fixture();
+  for (const [offset, version] of ["1.0.0", "2.0.0"].entries()) {
+    const code = `export default () => ({
+      definition:{kind:"vm-provider",name:"acme-cloud",apiVersion:1,implementationVersion:"${version}",needs:[],configSchema:{type:"object"}},
+      secret:{name:"acme",label:"Acme"}, capabilities:{sleep:true,exec:false,snapshot:false},
+      adapter:{create(){},status(){},delete(){},sleep(){},${offset === 0 ? "wake(){}" : ""}},
+      runnerBootstrap:null,catalogue:{pricesCheckedOn:null,billedWhile:"awake",sizes:()=>[],smallest:()=>null,price:()=>null}
+    });`;
+    await store(db, code, { kind: "vm-provider", id: "acme-cloud", version }, NOW + offset);
+  }
+  const installed = await start();
+  expect(pluginState(installed, NAME, "2.0.0")).toMatchObject({
+    state: "failed",
+    problem: expect.stringContaining("lacks wake()"),
+  });
+  expect(installed.vmProviders.map((p) => p.definition.implementationVersion)).toEqual(["1.0.0"]);
+  expect(await versions()).toEqual([`${NAME}@1.0.0`, `${NAME}@2.0.0`]);
+});
