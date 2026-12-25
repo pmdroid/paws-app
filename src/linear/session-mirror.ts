@@ -112,6 +112,8 @@ export type LinearSessionMirror = SessionMirror & {
     input: { linearSessionId: string; issueId: string; createdAtMs: number | null },
     options?: IssueRequestOptions,
   ): Promise<void>;
+  observeDelegate(issueId: string, at: number): Promise<void>;
+  clearDelegate(issueId: string, at: number): Promise<void>;
   delegationAt(issueId: string): Promise<number | null>;
   fromWebhook(event: AcceptedLinearEvent): Promise<SessionMirrorInboundEvent[]>;
   fromPoll(
@@ -127,6 +129,7 @@ export type LinearSessionMirror = SessionMirror & {
 
 const SESSION_KIND = "agent-session";
 const delegatedKey = (issueId: string) => `delegated:${issueId}`;
+const observedKey = (sessionId: string) => `observed-delegate:${sessionId}`;
 const issueSessionKey = (issueId: string) => `issue-session:${issueId}`;
 const issueStartedKey = (issueId: string) => `issue-started:${issueId}`;
 const openQuestionKey = (linearSessionId: string) => `open-question:${linearSessionId}`;
@@ -207,7 +210,7 @@ export function createLinearSessionMirror(
       event.issue.externalId,
       createdAtMs ?? event.occurredAtMs,
     );
-    // Why: Keep the delegation for a missed removal. The session mapping fences a second bind.
+    // Why: Keep the session ID to distinguish observed delegation from a mention or dashboard start.
     return { id: linearSessionId, createdAtMs };
   }
 
@@ -243,6 +246,7 @@ export function createLinearSessionMirror(
     const linear = await linearSessionFor(event);
     if (linear === null) return;
     if (event.kind === "session_ended") {
+      await state.delete(observedKey(linear.id));
       const key = delegatedKey(event.issue.externalId);
       const latest = await state.get(key);
       if (
@@ -439,23 +443,51 @@ export function createLinearSessionMirror(
     });
   }
 
-  async function delegationAt(issueId: string) {
+  async function currentSession(issueId: string) {
     const latest = await state.get(delegatedKey(issueId));
-    return latest &&
-      typeof latest === "object" &&
-      "createdAtMs" in latest &&
-      typeof latest.createdAtMs === "number"
-      ? latest.createdAtMs
-      : null;
+    if (
+      !latest ||
+      typeof latest !== "object" ||
+      !("linearSessionId" in latest) ||
+      typeof latest.linearSessionId !== "string"
+    )
+      return null;
+    return {
+      id: latest.linearSessionId,
+      at:
+        "createdAtMs" in latest && typeof latest.createdAtMs === "number"
+          ? latest.createdAtMs
+          : null,
+    };
   }
+
   async function remember(issueId: string, linearSessionId: string, createdAtMs: number | null) {
-    const previous = await delegationAt(issueId);
-    if (previous !== null && (createdAtMs === null || previous > createdAtMs)) return;
+    const previous = await currentSession(issueId);
+    if (previous?.at != null && (createdAtMs === null || previous.at > createdAtMs)) return;
     await state.set(delegatedKey(issueId), { linearSessionId, createdAtMs });
   }
   return {
     deliver,
-    delegationAt,
+    async observeDelegate(issueId, at) {
+      const session = await currentSession(issueId);
+      if (!session || session.at === null || at < session.at) return;
+      const key = observedKey(session.id);
+      const previous = await state.get(key);
+      if (typeof previous !== "number" || at > previous) await state.set(key, at);
+    },
+    async clearDelegate(issueId, at) {
+      const session = await currentSession(issueId);
+      if (!session) return;
+      const key = observedKey(session.id);
+      const observed = await state.get(key);
+      if (typeof observed === "number" && observed <= at) await state.delete(key);
+    },
+    async delegationAt(issueId) {
+      const session = await currentSession(issueId);
+      if (!session || session.at === null) return null;
+      const observed = await state.get(observedKey(session.id));
+      return typeof observed === "number" && observed >= session.at ? observed : null;
+    },
     async delegated(input, signal) {
       await remember(input.issueId, input.linearSessionId, input.createdAtMs);
       try {

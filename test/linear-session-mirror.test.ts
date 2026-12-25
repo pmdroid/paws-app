@@ -677,10 +677,26 @@ describe("the Linear session mirror", () => {
       createdAtMs: NOW,
     });
     await mirror.deliver(event({ kind: "session_started" }, 1));
+    expect(await mirror.delegationAt(ISSUE.externalId)).toBeNull();
+    await mirror.observeDelegate(ISSUE.externalId, NOW);
     expect(await mirror.delegationAt(ISSUE.externalId)).toBe(NOW);
     await mirror.deliver(event({ kind: "session_ended", outcome: "cancelled" }, 2));
     expect(await mirror.delegationAt(ISSUE.externalId)).toBeNull();
     expect(bodies(tracker.progress).at(-1)).toBe("Stopped.");
+  });
+
+  test("a later session never inherits the old delegation or its withdrawal", async () => {
+    const { mirror } = mirrorFixture();
+    const issueId = ISSUE.externalId;
+    await mirror.delegated({ issueId, linearSessionId: "first", createdAtMs: NOW });
+    await mirror.observeDelegate(issueId, NOW);
+    await mirror.delegated({ issueId, linearSessionId: "second", createdAtMs: NOW + 10 });
+    expect(await mirror.delegationAt(issueId)).toBeNull();
+    await mirror.observeDelegate(issueId, NOW + 11);
+    await mirror.clearDelegate(issueId, NOW + 5);
+    expect(await mirror.delegationAt(issueId)).toBe(NOW + 11);
+    await mirror.clearDelegate(issueId, NOW + 12);
+    expect(await mirror.delegationAt(issueId)).toBeNull();
   });
 
   test("the catch-up read finds a missed delegation and a missed prompt", async () => {

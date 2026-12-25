@@ -74,6 +74,77 @@ function recordOf(row: typeof issueProviderEvent.$inferSelect): IssueProviderEve
   };
 }
 
+export const DELEGATION_REFUSAL = "Issue was not delegated.";
+
+const DASHBOARD_DELIVERY = "dashboard";
+export function dashboardStart(record: IssueProviderEventRecord) {
+  return record.source === "poll" && record.deliveryId === DASHBOARD_DELIVERY;
+}
+
+function dashboardMarker(table: typeof issueProviderEvent) {
+  return and(eq(table.source, "poll"), eq(table.deliveryId, DASHBOARD_DELIVERY));
+}
+
+function sameStart(table: typeof issueProviderEvent) {
+  return and(
+    eq(table.event, "start_requested"),
+    sql`excluded.event = ${table.event} AND excluded.instance = ${table.instance}
+      AND excluded.event_id = ${table.eventId} AND excluded.external_id = ${table.externalId}`,
+  );
+}
+
+/* Invariant: A signed webhook may arrive before the dashboard mutation returns.
+   Promote its matching start without taking the worker's lease or reopening unrelated refusals. */
+export function* commitDashboardStartSteps(
+  q: Q,
+  event: IssueProviderEventInsert,
+  now: number,
+): Steps<boolean> {
+  if (event.event !== "start_requested") return false;
+  const table = q.t.issueProviderEvent;
+  const marker = { source: "poll", deliveryId: DASHBOARD_DELIVERY };
+  const row = yield* q.one(
+    q.orm
+      .insert(table)
+      .values({
+        dedupeKey: issueProviderEventKey(event.instance, event.eventId),
+        instance: event.instance,
+        eventId: event.eventId,
+        externalId: event.externalId,
+        issueKey: event.key,
+        event: event.event,
+        actorId: event.actorId,
+        occurredAtMs: event.occurredAtMs,
+        receivedAt: now,
+        ...marker,
+      })
+      .onConflictDoUpdate({
+        target: table.dedupeKey,
+        set: {
+          ...marker,
+          actorId: sql`coalesce(${table.actorId}, excluded.actor_id)`,
+          handledAt: null,
+          outcome: null,
+          lastError: null,
+          nextAttemptAt: null,
+        },
+        setWhere: and(
+          sameStart(table),
+          or(
+            isNull(table.actorId),
+            sql`excluded.actor_id IS NULL OR excluded.actor_id = ${table.actorId}`,
+          ),
+          or(
+            isNull(table.handledAt),
+            and(eq(table.outcome, "refused"), eq(table.lastError, DELEGATION_REFUSAL)),
+          ),
+        ),
+      })
+      .returning({ dedupeKey: table.dedupeKey }),
+  );
+  return row !== undefined;
+}
+
 export function* commitIssueProviderEventsSteps(
   q: Q,
   events: readonly IssueProviderEventInsert[],
@@ -100,7 +171,7 @@ export function* commitIssueProviderEventsSteps(
           actorId: event.actorId,
           closeOutcome: event.closeOutcome ?? null,
           source: input.source,
-          deliveryId: input.deliveryId,
+          deliveryId: input.source === "poll" ? null : input.deliveryId,
           occurredAtMs: event.occurredAtMs,
           receivedAt: input.now,
         })),
@@ -110,12 +181,12 @@ export function* commitIssueProviderEventsSteps(
         set: {
           actorId: sql`excluded.actor_id`,
           issueKey: sql`coalesce(excluded.issue_key, ${table.issueKey})`,
-          source: sql`excluded.source`,
-          deliveryId: sql`excluded.delivery_id`,
+          source: sql`CASE WHEN ${dashboardMarker(table)} THEN ${table.source} ELSE excluded.source END`,
+          deliveryId: sql`CASE WHEN ${dashboardMarker(table)} THEN ${table.deliveryId} ELSE excluded.delivery_id END`,
           nextAttemptAt: null,
         },
         setWhere: and(
-          eq(table.event, "start_requested"),
+          sameStart(table),
           isNull(table.handledAt),
           isNull(table.actorId),
           sql`excluded.actor_id IS NOT NULL`,
@@ -246,18 +317,37 @@ export function* issuesClosedSinceSteps(
 export function* settleIssueProviderEventSteps(
   q: Q,
   dedupeKey: string,
-  input: { owner: string; outcome: IssueProviderEventOutcome; now: number; error?: string },
+  input: {
+    owner: string;
+    outcome: IssueProviderEventOutcome;
+    now: number;
+    error?: string;
+    dashboard?: boolean;
+  },
 ): Steps<boolean> {
   const table = q.t.issueProviderEvent;
+  // Why: A dashboard start promoted during dispatch needs another pass under the new policy.
+  const staleRefusal =
+    !input.dashboard && input.outcome === "refused" && input.error === DELEGATION_REFUSAL;
   const rows = yield* q.all(
     q.orm
       .update(table)
       .set({
-        outcome: input.outcome,
-        handledAt: input.now,
+        outcome: staleRefusal
+          ? sql`CASE WHEN ${dashboardMarker(table)} THEN NULL ELSE 'refused' END`
+          : input.outcome,
+        handledAt: staleRefusal
+          ? sql`CASE WHEN ${dashboardMarker(table)} THEN NULL ELSE ${input.now}::bigint END`
+          : input.now,
         claimedBy: null,
         claimExpiresAt: null,
-        ...(input.error === undefined ? {} : { lastError: input.error }),
+        ...(input.error === undefined
+          ? {}
+          : {
+              lastError: staleRefusal
+                ? sql`CASE WHEN ${dashboardMarker(table)} THEN NULL ELSE ${input.error}::text END`
+                : input.error,
+            }),
       })
       .where(
         and(

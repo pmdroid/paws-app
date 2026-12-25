@@ -47,6 +47,7 @@ export type LinearIssueProviderOptions = {
   users?: (linearUserId: string) => Promise<ResolvedIssueActor | null>;
   connection: () => Promise<IssueProviderConnection>;
   mirror?: LinearSessionMirror;
+  deferSessionStart?: boolean;
   appUserId?: () => Promise<string | null>;
   now?: () => number;
 };
@@ -94,7 +95,7 @@ export function createLinearIssueProvider(options: LinearIssueProviderOptions): 
     try {
       const sessions =
         (await options.pollSource?.issueSessions?.(notice.issueId, notice.appUserId)) ?? [];
-      await options.mirror?.fromPoll({ sessions, activities: [] });
+      if (!options.deferSessionStart) await options.mirror?.fromPoll({ sessions, activities: [] });
       return openStarts(sessions);
     } catch (error) {
       journalCaught(error, "linearIssueProvider.assignedStarts", null);
@@ -103,6 +104,9 @@ export function createLinearIssueProvider(options: LinearIssueProviderOptions): 
   }
 
   return {
+    async closeHandled(issueId, at) {
+      await options.mirror?.clearDelegate(issueId, at);
+    },
     async webhook(request): Promise<IssueWebhookResult> {
       const signature = request.headers["linear-signature"] ?? null;
       const secret = await options.webhookSecret();
@@ -130,15 +134,41 @@ export function createLinearIssueProvider(options: LinearIssueProviderOptions): 
       const type = readString(payload, "type");
       const events: IssueProviderEvent[] = [];
       const sessionEvents: SessionMirrorInboundEvent[] = [];
+      const observe = async (issueId: string, issue: Record<string, unknown>, at: number) => {
+        const delegate = issue["delegate"];
+        const id = isRecord(delegate)
+          ? readString(delegate, "id")
+          : readString(issue, "delegateId");
+        if (id && id === (await options.appUserId?.()))
+          await options.mirror?.observeDelegate(issueId, at);
+      };
       if (type === "AgentSessionEvent" && accepted.action === "created") {
         const session = isRecord(payload["agentSession"]) ? payload["agentSession"] : null;
         const issue = session && isRecord(session["issue"]) ? session["issue"] : null;
-        if (session && accepted.sessionId && accepted.issueId && options.mirror)
+        if (
+          !options.deferSessionStart &&
+          session &&
+          accepted.sessionId &&
+          accepted.issueId &&
+          options.mirror
+        )
           await options.mirror.delegated({
             linearSessionId: accepted.sessionId,
             issueId: accepted.issueId,
             createdAtMs: timeOf(readString(session, "createdAt")),
           });
+        if (
+          !options.deferSessionStart &&
+          session &&
+          issue &&
+          accepted.issueId &&
+          accepted.sessionId
+        )
+          await observe(
+            accepted.issueId,
+            issue,
+            timeOf(readString(session, "createdAt")) ?? request.receivedAtMs,
+          );
         if (session && accepted.sessionId && accepted.issueId)
           events.push(
             startEvent({
@@ -161,6 +191,10 @@ export function createLinearIssueProvider(options: LinearIssueProviderOptions): 
           closed === null && readString(previous, "delegateId") !== null
             ? parseLinearUndelegation(accepted, (await options.appUserId?.()) ?? null)
             : null;
+        if (!withdrawn && !closed && data && issueId) {
+          const at = timeOf(readString(data, "updatedAt"));
+          if (at !== null) await observe(issueId, data, at);
+        }
         if (closed)
           events.push({
             instance,
@@ -216,23 +250,18 @@ export function createLinearIssueProvider(options: LinearIssueProviderOptions): 
       const events: IssueProviderEvent[] = [];
       let latest = sinceMs;
       for (const session of sighting.sessions) latest = Math.max(latest, session.updatedAtMs);
-      const withdrawn = new Set<string>();
+      const withdrawn = new Map<string, number>();
       for (const issue of sighting.issues) {
         if (issue.closed || !issue.undelegated || issue.labeled || !options.mirror) continue;
-        // Why: The poll also returns issues never delegated to Paws and edits from before a new session.
-        const started = await options.mirror.delegationAt(issue.id);
-        if (
-          started !== null &&
-          started <= issue.updatedAtMs &&
-          !sighting.sessions.some(
-            (session) => session.issueId === issue.id && session.createdAtMs > issue.updatedAtMs,
-          )
-        )
-          withdrawn.add(issue.id);
+        const observed = await options.mirror.delegationAt(issue.id);
+        if (observed !== null && observed < issue.updatedAtMs)
+          withdrawn.set(issue.id, issue.updatedAtMs);
       }
-      events.push(
-        ...openStarts(sighting.sessions.filter((session) => !withdrawn.has(session.issueId))),
-      );
+      const sessions = sighting.sessions.filter((session) => {
+        const removedAt = withdrawn.get(session.issueId);
+        return removedAt === undefined || session.createdAtMs > removedAt;
+      });
+      events.push(...openStarts(sessions));
       for (const issue of sighting.issues) {
         latest = Math.max(latest, issue.updatedAtMs);
         if (issue.closed)
@@ -274,9 +303,14 @@ export function createLinearIssueProvider(options: LinearIssueProviderOptions): 
       const sessionEvents = options.mirror
         ? await options.mirror.fromPoll({
             ...sighting,
-            sessions: sighting.sessions.filter((session) => !withdrawn.has(session.issueId)),
+            sessions: options.deferSessionStart ? [] : sessions,
           })
         : null;
+      if (options.mirror)
+        for (const issue of sighting.issues) {
+          if (!issue.closed && issue.delegated)
+            await options.mirror.observeDelegate(issue.id, issue.updatedAtMs);
+        }
       return {
         events,
         cursor: sighting.caughtUp ? String(latest) : (cursor ?? String(sinceMs)),

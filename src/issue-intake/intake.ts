@@ -11,6 +11,8 @@ import {
   activeWorkspaceMemberByEmailSteps,
   claimNextIssueProviderEventSteps,
   commitIssueProviderEventsSteps,
+  dashboardStart,
+  DELEGATION_REFUSAL,
   issueProviderCursorSteps,
   newerIssueProviderEventHandledSteps,
   retryIssueProviderEventSteps,
@@ -359,11 +361,22 @@ export function createIssueIntake(options: IssueIntakeOptions) {
         outcome: record.closeOutcome ?? "completed",
         closedAtMs: record.occurredAtMs,
       });
+      await provider.closeHandled?.(record.externalId, record.occurredAtMs);
       return { outcome: "handled" };
     }
     const connection = await provider.connection();
     if (!connection.connected) return { outcome: "refused", reason: "not connected" };
     if (record.actorId === null) return { outcome: "refused", reason: NO_ACTOR };
+    if (
+      provider.startAllowed &&
+      !dashboardStart(record) &&
+      !(await provider.startAllowed(record.externalId, {
+        eventId: record.eventId,
+        occurredAtMs: record.occurredAtMs,
+        finalAttempt: record.attempts + 1 >= MAX_EVENT_ATTEMPTS,
+      }))
+    )
+      return { outcome: "refused", reason: DELEGATION_REFUSAL };
     const actor = await provider.resolveActor({ id: record.actorId });
     if (actor === null) return { outcome: "refused", reason: "the source doesn't know the actor" };
     const ownerOfWork = await authorize(actor, {
@@ -453,6 +466,7 @@ export function createIssueIntake(options: IssueIntakeOptions) {
     const settle = (outcome: IssueProviderEventOutcome, error?: string) =>
       options.db.transaction((q) =>
         settleIssueProviderEventSteps(q, record.dedupeKey, {
+          dashboard: dashboardStart(record),
           owner,
           outcome,
           now: now(),

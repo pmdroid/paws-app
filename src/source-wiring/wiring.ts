@@ -4,7 +4,7 @@ import type { ConnectionChangedEvent, IssueClosedEvent } from "../core";
 import { openSecret, sealSecret } from "../credentials";
 import {
   claimLinearDeliverySteps,
-  commitIssueProviderEventsSteps,
+  commitDashboardStartSteps,
   copyLinearStateToPluginSteps,
   issueSourceInstallSteps,
   issueSourceInstallsSteps,
@@ -304,22 +304,19 @@ export async function createSourceWiring(options: SourceWiringOptions) {
               now: at,
             });
             if (path !== "plugin") return false;
-            yield* commitIssueProviderEventsSteps(
+            return yield* commitDashboardStartSteps(
               q,
-              [
-                {
-                  instance: install.instance,
-                  eventId,
-                  event: "start_requested",
-                  externalId: session.issueId,
-                  key: session.key,
-                  actorId: session.actorId,
-                  occurredAtMs: session.createdAtMs,
-                },
-              ],
-              { source: "poll", deliveryId: null, now: at },
+              {
+                instance: install.instance,
+                eventId,
+                event: "start_requested",
+                externalId: session.issueId,
+                key: session.key,
+                actorId: session.actorId,
+                occurredAtMs: session.createdAtMs,
+              },
+              at,
             );
-            return true;
           });
         },
       );
