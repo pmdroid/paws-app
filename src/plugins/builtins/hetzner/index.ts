@@ -33,35 +33,69 @@ const OWNER_VALUE = /^[A-Za-z0-9](?:[a-zA-Z0-9_.-]{0,61}[a-zA-Z0-9])?$/;
 const IMAGE = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}$/;
 const CLOUD_INIT_LIMIT = 32 * 1024;
 
-export const hetznerVmProfileSettings = {
+export const hetznerVmSettings = {
   scope: "installation",
   restartRequired: true,
   fields: [
     {
-      id: "profile",
-      type: "text",
-      label: "Approved installation profile",
-      help: "The operator catalogue defines the Ubuntu version, server size, location, and managed or existing deny-inbound firewall.",
-      required: true,
-      pattern: "^[a-z][a-z0-9-]{0,63}$",
+      id: "apiToken",
+      type: "password",
+      label: "Hetzner Cloud API token",
+      help: "A read and write token from a Hetzner Cloud project used only by this Paws. Paws checks it with Hetzner when you save.",
+      pattern: "^\\S{1,4096}$",
     },
-  ],
-} as const satisfies import("../../api").VmSettingsDescription;
-
-export const hetznerVmPlacementSettings = {
-  scope: "installation",
-  restartRequired: true,
-  fields: [
+    {
+      id: "location",
+      type: "text",
+      label: "Location",
+      help: "The Hetzner location for new VMs, such as fsn1, nbg1, hel1, ash or hil.",
+      required: true,
+      pattern: "^[a-z0-9][a-z0-9-]{0,62}$",
+    },
+    {
+      id: "serverType",
+      type: "text",
+      label: "Server type",
+      help: "The Hetzner server type for each issue VM, such as cpx31. Paws reads its CPU, memory and disk from Hetzner.",
+      required: true,
+      pattern: "^[a-z0-9][a-z0-9-]{0,62}$",
+    },
+    {
+      id: "serverHourlyUsd",
+      type: "text",
+      label: "Server price per hour in USD",
+      help: "What one server of this type costs per hour in this location, such as 0.03. Paws counts it against the monthly issue VM limit.",
+      required: true,
+      pattern: "^(?:0|[1-9][0-9]{0,3})(?:\\.[0-9]{1,6})?$",
+    },
+    {
+      id: "ipv4HourlyUsd",
+      type: "text",
+      label: "Public IPv4 price per hour in USD",
+      help: "What Hetzner charges per hour for each server's public IPv4 address, from its price list.",
+      required: true,
+      pattern: "^(?:0|[1-9][0-9]{0,3})(?:\\.[0-9]{1,6})?$",
+    },
+    {
+      id: "firewallId",
+      type: "text",
+      label: "Existing firewall ID (optional)",
+      help: "Leave empty and Paws creates its own Cloud Firewall that blocks inbound traffic. Or give the ID of a firewall with no rules.",
+      pattern: "^(?:[1-9][0-9]{0,15})?$",
+    },
     {
       id: "placement",
       type: "boolean",
-      label: "Allow new Hetzner Issue VMs",
-      help: "Requires host approval and a current quote. Does not interrupt cleanup of existing resources.",
+      label: "Allow new Hetzner issue VMs",
+      help: "Turning this off stops new VMs and still cleans up existing ones.",
     },
   ],
 } as const satisfies import("../../api").VmSettingsDescription;
 
-export const hetznerVmSettings = {
+/* Why: An installation configured with PAWS_HETZNER_ISSUE_VM keeps its operator profile; the
+ * dashboard only installs the first token for it.
+ */
+export const hetznerVmTokenSettings = {
   scope: "installation",
   restartRequired: false,
   fields: [
@@ -69,12 +103,61 @@ export const hetznerVmSettings = {
       id: "apiToken",
       type: "password",
       label: "Hetzner Cloud API token",
-      help: "Install the first token for the operator-approved profile. Rotate existing credentials through the operator's secret store.",
+      help: "Install the first token for the operator profile. Rotate existing credentials through the operator's secret store.",
       required: true,
       pattern: "^\\S{1,4096}$",
     },
   ],
 } as const satisfies import("../../api").VmSettingsDescription;
+
+export type HetznerServerTypeFacts = Readonly<{
+  size: Readonly<{ vcpus: number; memoryGb: number; diskGb: number }>;
+  architecture: "amd64" | "arm64";
+}>;
+
+/* Why: The dashboard setup reads the VM shape from Hetzner instead of asking for it, and proves the
+ * token, server type and location belong together before anything is saved.
+ */
+export async function inspectHetznerServerType(
+  options: HetznerTransportOptions,
+  serverType: string,
+  location: string,
+): Promise<HetznerServerTypeFacts> {
+  if (!NAME.test(serverType) || !NAME.test(location))
+    throw new HetznerVmError("get", "invalid_config", "Invalid Hetzner server type or location.");
+  return createHetznerTransport(options)("get", async (http) => {
+    const types = object(
+      await http.request("GET", `/server_types?name=${encodeURIComponent(serverType)}`),
+    )?.server_types;
+    const type = Array.isArray(types) && types.length === 1 ? object(types[0]) : null;
+    if (!type || type.name !== serverType)
+      throw new HetznerVmError("get", "missing", `Hetzner has no server type ${serverType}.`);
+    const { cores, memory, disk, architecture } = type;
+    const prices = Array.isArray(type.prices) ? type.prices : [];
+    if (
+      typeof cores !== "number" ||
+      typeof memory !== "number" ||
+      typeof disk !== "number" ||
+      !(cores > 0 && memory > 0 && disk > 0) ||
+      (architecture !== "x86" && architecture !== "arm")
+    )
+      throw invalid("get");
+    if (!prices.some((price) => object(price)?.location === location))
+      throw new HetznerVmError(
+        "get",
+        "missing",
+        `Hetzner does not offer ${serverType} in ${location}.`,
+      );
+    return {
+      size: {
+        vcpus: Math.floor(cores),
+        memoryGb: Math.floor(memory),
+        diskGb: Math.floor(disk),
+      },
+      architecture: architecture === "arm" ? "arm64" : "amd64",
+    };
+  });
+}
 
 export const hetznerVmDefinition = definePlugin({
   kind: "vm-provider",

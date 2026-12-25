@@ -29,7 +29,7 @@ const installation = z.strictObject({
     .refine(({ amd64, arm64 }) => amd64 !== undefined || arm64 !== undefined),
   controlPlaneUrl: z.url(),
   runnerApiUrl: z.url(),
-  serverCaFile: z.string().min(1),
+  serverCaFile: z.string().min(1).optional(),
   quote: z.strictObject({
     currency: z.literal("USD"),
     location: cloudKey,
@@ -86,6 +86,7 @@ export function createHetznerIssueVmRuntime(
   onPhase?: IssueVmPhaseObserver,
   now = Date.now,
   tokenReadable: () => boolean = () => true,
+  settingsCurrent?: Parameters<typeof reserveHetznerIssueVmAllocation>[1]["settingsCurrent"],
 ) {
   if (!plugin.runnerBootstrap) throw new Error("Missing trusted Hetzner first-boot configuration.");
   const { adapter, runnerBootstrap: bootstrap } = plugin;
@@ -116,6 +117,7 @@ export function createHetznerIssueVmRuntime(
           serverType: config.serverType,
           location: config.location,
           quote: config.quote,
+          settingsCurrent,
         });
         if (!outcome.ok) throw new Error(`Hetzner allocation refused: ${outcome.reason}.`);
       },

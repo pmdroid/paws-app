@@ -28,7 +28,13 @@ export const AREAS: Record<string, readonly string[]> = {
     "linear-switch",
   ],
   jira: ["issue-source-jira"],
-  vm: ["issue-vm-dispatch", "issue-vm-provider-*", "vm-provider*"],
+  vm: [
+    "hetzner-*",
+    "issue-vm-dispatch",
+    "issue-vm-hetzner-runtime",
+    "issue-vm-provider-*",
+    "vm-provider*",
+  ],
   standalone: ["item-order-native", "standalone-*", "work-start*", "workspace-github-sign-in"],
   "standalone-slow": ["native-work-*"],
 };

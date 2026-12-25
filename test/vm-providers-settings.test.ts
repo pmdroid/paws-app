@@ -22,7 +22,10 @@ import { tempHome } from "./helpers";
 import { seed, withoutForeignKeys } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 import { boatVmSettings, exeDevVmSettings, hetznerVmSettings } from "../src/plugins";
-import { verifyVmWorkspaceAdmin } from "../src/settings/vm-plugin-configuration";
+import {
+  verifyVmWorkspaceAdmin,
+  VmConfigurationRefused,
+} from "../src/settings/vm-plugin-configuration";
 
 const base = "http://127.0.0.1:8787/api/settings";
 const headers = { "content-type": "application/json", "x-paws-csrf": "csrf" };
@@ -294,6 +297,8 @@ test("plugin settings validate declared fields and let any admin of the workspac
         canEdit: admin,
         values: async () => ({ apiToken: "secret-must-not-leak", snapshot: "fixture" }),
         save: async (actor, patch) => {
+          if (patch.serverType === "cpx99")
+            throw new VmConfigurationRefused("Hetzner has no server type cpx99.");
           writes.push({ actor, patch });
         },
       },
@@ -322,7 +327,12 @@ test("plugin settings validate declared fields and let any admin of the workspac
     (await request("hetzner", { apiToken: "test-key" }, "u1", "https://untrusted.test")).status,
   ).toBe(403);
   expect((await request("hetzner", { apiToken: "test key" }, "u1")).status).toBe(400);
-  expect((await request("hetzner", { placement: true }, "u1")).status).toBe(400);
+  expect((await request("hetzner", { placement: "true" }, "u1")).status).toBe(400);
+  expect((await request("hetzner", { hourly: "0.04" }, "u1")).status).toBe(400);
+  expect((await request("hetzner", { serverHourlyUsd: "four cents" }, "u1")).status).toBe(400);
+  const refused = await request("hetzner", { serverType: "cpx99" }, "u1");
+  expect(refused.status).toBe(400);
+  expect(await refused.json()).toEqual({ error: "Hetzner has no server type cpx99." });
   expect((await request("boat", { snapshot: "bad snapshot" }, "u2")).status).toBe(400);
   expect((await request("exe-dev", { exeDevImage: "true" }, "u1")).status).toBe(400);
   expect(writes).toEqual([]);

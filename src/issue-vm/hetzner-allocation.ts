@@ -6,6 +6,8 @@ import {
   lockIssueVmSteps,
   openHetznerAllocationSteps,
   type Db,
+  type Q,
+  type Steps,
   type HetznerAllocationIdentity,
 } from "../db";
 import { issueVmSpendSteps } from "./spend";
@@ -31,13 +33,21 @@ type Request = Claim & {
   serverType: string;
   location: string;
   quote: HetznerAllocationQuote;
+  /* Invariant: False once an admin saved other Hetzner settings than this process runs with. */
+  settingsCurrent?: (q: Q) => Steps<boolean>;
 };
 
 type ReservationResult =
   | { ok: true }
   | {
       ok: false;
-      reason: "invalid_quote" | "stale_claim" | "capacity" | "monthly_limit" | "already_reserved";
+      reason:
+        | "invalid_quote"
+        | "stale_claim"
+        | "settings_changed"
+        | "capacity"
+        | "monthly_limit"
+        | "already_reserved";
     };
 
 function approvedRate(input: Request) {
@@ -90,6 +100,8 @@ export async function reserveHetznerIssueVmAllocation(
     yield* lockHetznerAllocationBudgetSteps(q, vm.workspaceId);
     if ((yield* hetznerAllocationForUpdateSteps(q, input.vmId)) !== null)
       return { ok: false, reason: "already_reserved" };
+    if (input.settingsCurrent && !(yield* input.settingsCurrent(q)))
+      return { ok: false, reason: "settings_changed" };
     const spend = yield* issueVmSpendSteps(q, { workspaceId: vm.workspaceId, at: input.now });
     if (spend.spentUsd === null) return { ok: false, reason: "monthly_limit" };
     const remaining =
