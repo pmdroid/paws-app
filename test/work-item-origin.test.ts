@@ -192,8 +192,18 @@ async function detail(db: Db, title: string) {
   const raw = JSON.stringify(await provider(db).issue(id));
   const parsed = parseIssueDetailResponse(JSON.parse(raw));
   if (!parsed.ok) throw new Error(parsed.error);
-  return { raw, issue: parsed.response.issue };
+  return { raw, issue: parsed.response.issue, response: parsed.response };
 }
+
+test("the issue page carries the request text the work was saved with", async () => {
+  const db = await openStore();
+  await propose(db, "request-1", "With a request", false);
+  const { response } = await detail(db, "With a request");
+  expect(response.request).toEqual({
+    description: "Add a colour sort to the widget list.",
+    acceptanceCriteria: null,
+  });
+});
 
 test("work added through MCP shows the way in, the proposer's login and the client, then its start", async () => {
   const db = await openStore();
