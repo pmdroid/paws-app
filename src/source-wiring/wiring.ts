@@ -184,9 +184,11 @@ export async function createSourceWiring(options: SourceWiringOptions) {
       if (moves) yield* setLinearPathDefaultSteps(q, { mode: "plugin", changedBy: null, now: at });
     });
   }
+  const installedIssueSources = options.installedIssueSources ?? [];
+  const installedNames = new Set(installedIssueSources.map(({ definition }) => definition.name));
   const allIssueSources = [
-    ...issueSourcePlugins,
-    ...(options.installedIssueSources ?? []),
+    ...issueSourcePlugins.filter(({ definition }) => !installedNames.has(definition.name)),
+    ...installedIssueSources,
     ...(linearSource ? [gateLinearSource(linearSource, onLinearPluginPath)] : []),
   ];
   const blockerHolds = createBlockerHolds({

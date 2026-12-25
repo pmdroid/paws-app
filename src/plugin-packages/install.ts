@@ -23,6 +23,7 @@ import {
   parsePluginManifest,
   PLUGIN_MANIFEST,
   PluginPackageError,
+  replacesBundled,
   verifyPluginPackage,
   type PluginManifest,
 } from "./manifest";
@@ -226,7 +227,11 @@ export function createPluginPackages(options: {
         const rows = (yield* pluginPackagesSteps(q)).filter((row) => row.package === name);
         if (!rows.length) return false;
         for (const { kind, pluginId } of rows)
-          if (yield* pluginInUseSteps(q, kind, pluginId))
+          // Why: The bundled copy takes over again, so nothing in use loses its plugin.
+          if (
+            !replacesBundled(kind as PluginManifest["kind"], pluginId, name) &&
+            (yield* pluginInUseSteps(q, kind, pluginId))
+          )
             throw new PluginPackageError(
               kind === "issue-provider"
                 ? "This plugin is still connected. Disconnect it first."

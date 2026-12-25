@@ -90,7 +90,7 @@ export async function buildPluginPackage(folder: string) {
     const built = join(scratch, "plugin.js");
     await writeFile(built, code);
     const { definition } = await startPlugin(built);
-    refuseReserved(definition.kind, definition.name);
+    refuseReserved(definition.kind, definition.name, source.name);
     if (definition.implementationVersion !== source.version)
       throw new PluginPackageError(
         `package.json has version ${source.version}, but the plugin says ${definition.implementationVersion}.`,
