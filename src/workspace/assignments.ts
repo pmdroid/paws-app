@@ -31,14 +31,13 @@ import {
   type WorkspaceAssignmentHold,
   type Db,
 } from "../db";
+import type { EpicSnapshot, IntakeDecision } from "../core";
 import {
   followUpSessionOwner,
   linearItem,
   linearReadRetry,
   LinearIntakeRefusedError,
   type AcceptedLinearEvent,
-  type EpicSnapshot,
-  type IntakeDecision,
   type LinearIssueLifecycle,
   type LinearMembershipReads,
   type TrackerAdapter,

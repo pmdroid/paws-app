@@ -1,12 +1,6 @@
 import { journalCaught } from "../journal";
-import type { IssueBrief, WorkBrief } from "../core";
-import type {
-  DependencyEdge,
-  EpicSnapshot,
-  LinearIssueLifecycle,
-  LinearSubIssue,
-  TrackerAdapter,
-} from "../linear";
+import type { IssueBrief, WorkBrief, DependencyEdge, EpicSnapshot, LinearSubIssue } from "../core";
+import type { LinearIssueLifecycle, TrackerAdapter } from "../linear";
 import {
   readyItemsSteps,
   syncItemDependencies,

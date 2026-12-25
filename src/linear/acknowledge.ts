@@ -52,15 +52,6 @@ function journalRefusal(event: AcceptedLinearEvent, error: LinearIntakeRefusedEr
     );
 }
 
-export type IntakeDecision =
-  | { outcome: "accepted" }
-  | {
-      outcome: "refused" | "retry";
-      reason: string;
-      quiet?: boolean;
-      response?: boolean;
-    };
-
 export function linearReadRetry(error: unknown): { outcome: "retry"; reason: string } {
   if (error instanceof LinearRateLimitError || error instanceof LinearEntityNotFoundError)
     throw error;

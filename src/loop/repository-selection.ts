@@ -1,6 +1,11 @@
 import { journalCaught } from "../journal";
-import { isRepositoryName, repositoryMentions, type RepositoryBinding } from "../core";
-import type { RepositoryHints, RepositorySuggestion } from "../linear";
+import {
+  isRepositoryName,
+  repositoryMentions,
+  type RepositoryBinding,
+  type RepositoryHints,
+  type RepositorySuggestion,
+} from "../core";
 import { z } from "zod";
 import type { IntakeHelper } from "./task-classifier";
 

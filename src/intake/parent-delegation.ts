@@ -44,13 +44,16 @@ import {
   type Db,
 } from "../db";
 import { journalCaught } from "../journal";
-import { isBlockerSatisfied, ulid } from "../core";
 import {
-  LinearGraphQLError,
-  type AcceptedLinearEvent,
+  isBlockerSatisfied,
+  ulid,
   type DependencyEdge,
   type EpicSnapshot,
   type IntakeDecision,
+} from "../core";
+import {
+  LinearGraphQLError,
+  type AcceptedLinearEvent,
   type LinearIssueLifecycle,
   type TrackerAdapter,
   type createSessionStarter,

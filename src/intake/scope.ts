@@ -1,4 +1,4 @@
-import type { EpicSnapshot, LinearSubIssue } from "../linear";
+import type { EpicSnapshot, LinearSubIssue } from "../core";
 import type { DelegationScope } from "../db";
 
 const FINISHED_ISSUE_STATES = ["completed", "canceled", "duplicate"];

@@ -1,24 +1,19 @@
-import { isRepositoryName, repositoryMentions } from "../core";
+import {
+  isRepositoryName,
+  repositoryMentions,
+  type CandidateRepository,
+  type RepositoryHints,
+  type RepositorySuggestion,
+} from "../core";
 import type { TrackerRequestOptions } from "./adapter";
 import { isNoticeComment } from "./notice-comments";
 import { LinearGraphQLError, type LinearClient } from "./graphql";
 import { readString, isRecord } from "./read";
 
-export type CandidateRepository = { hostname: string; repositoryFullName: string };
-
-export type RepositorySuggestion = CandidateRepository & { confidence: number };
-
 export type RepositorySuggestionsInput = {
   issueId: string;
   agentSessionId?: string;
   candidateRepositories: readonly CandidateRepository[];
-};
-
-export type RepositoryHints = {
-  mentions: string[];
-  issueLabels: string[];
-  parentLabels: string[];
-  projectLabels: string[];
 };
 
 export const NO_REPOSITORY_HINTS: RepositoryHints = {

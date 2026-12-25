@@ -14,7 +14,7 @@ import type { AcceptedLinearEvent } from "./events";
 import { activityKey } from "./events";
 import type { LinearSessionAdapter } from "./sessions";
 import { stableUuid } from "./sub-issues";
-import type { SelectOption, SessionUrl } from "./types";
+import type { SelectOption, SessionUrl } from "../core";
 
 export const LINEAR_MIRROR_DETAILS = ["quiet", "standard", "detailed"] as const;
 export type LinearMirrorDetail = (typeof LINEAR_MIRROR_DETAILS)[number];
