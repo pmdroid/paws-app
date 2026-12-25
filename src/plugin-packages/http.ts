@@ -3,7 +3,7 @@ import type { Db } from "../db";
 import { workspaceMemberSteps, workspaceMemberUsable } from "../db";
 import { json, localRequest, readJson, sameToken } from "../settings";
 import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
-import { BUNDLED_PLUGINS } from "./bundled";
+import { BUNDLED_PLUGINS } from "../plugins";
 import { PluginInstallDenied, type PluginPackages } from "./install";
 import { PluginPackageError } from "./manifest";
 import { pluginState, type InstalledPlugins } from "./startup";
