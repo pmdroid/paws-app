@@ -1,3 +1,3 @@
 export { runPluginCli } from "./cli";
-export { createPluginPackages, PluginInstallDenied, type PluginPackages } from "./install";
-export { PluginPackageError } from "./manifest";
+export { handlePluginPackages } from "./http";
+export { createPluginPackages } from "./install";

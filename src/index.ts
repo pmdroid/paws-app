@@ -267,7 +267,7 @@ import {
 } from "./metrics";
 import { doctorChecks, realProbe } from "./doctor";
 import type { IssueProviderInstance, IssueSource, PluginInstallation } from "./plugins";
-import { createPluginPackages, runPluginCli } from "./plugin-packages";
+import { createPluginPackages, handlePluginPackages, runPluginCli } from "./plugin-packages";
 import {
   createGitHubIssueRoutes,
   githubIssueCredentials,
@@ -1265,6 +1265,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         await repositorySummaries.pass(AbortSignal.any([signal, abort.signal]));
       },
     });
+  const pluginPackages = createPluginPackages({ store, registry: createNpmRegistry() });
   const agentCatalog = options?.refreshAgentCatalog
     ? createAgentCatalog({ store, registry: createNpmRegistry() })
     : null;
@@ -2706,7 +2707,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         updates: skillUpdates,
       },
       agentSettings: {
-        pluginPackages: createPluginPackages({ store, registry: createNpmRegistry() }),
+        pluginPackages: (request, context) =>
+          handlePluginPackages(request, { ...context, store, packages: pluginPackages }),
         plugins:
           vmPlugins.experimental || githubIssues
             ? {
