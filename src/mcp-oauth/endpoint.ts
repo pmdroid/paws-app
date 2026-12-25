@@ -387,7 +387,7 @@ export function createMcpEndpoint(options: McpEndpointOptions): McpEndpoint {
         clientName: client.name,
         clientHost:
           client.kind === "cimd" ? new URL(client.clientId).host : "a dynamically registered app",
-        redirectHost: new URL(value.redirectUri).host,
+        redirectUri: value.redirectUri,
         repositories: visible,
         write: value.write,
         control: value.control,

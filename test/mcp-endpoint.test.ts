@@ -501,6 +501,15 @@ describe("MCP endpoint over direct requests", () => {
       expect(response.headers.get("referrer-policy")).toBe("same-origin");
     });
 
+    test("the consent page lets the form return to the app that asked, and nowhere else", async () => {
+      const { challenge } = pkce();
+      const params = authorizeParams(world, challenge);
+      const response = await getAuthorize(world, params);
+      expect(response.headers.get("content-security-policy")).toContain(
+        `form-action 'self' ${new URL(REDIRECT).origin};`,
+      );
+    });
+
     test("without a Paws session the member is asked to sign in", async () => {
       const { challenge } = pkce();
       const response = await getAuthorize(world, authorizeParams(world, challenge), false);
