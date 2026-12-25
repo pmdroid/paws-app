@@ -1653,6 +1653,68 @@ describe("Linear source in the source host", () => {
     }
   });
 
+  test.each(["pending", "stale"])(
+    "delegating after a mention starts work when Linear hands back the earlier session (%s)",
+    async (status) => {
+      const store = await tempStore();
+      const linear = fakeLinear();
+      const { host, intake, signInToLinear, post } = await wireLinear(store.db, linear);
+      const created = new Date(Date.now() - 10 * 60_000).toISOString();
+      const items = () => store.db.run((q) => q.all(q.orm.select().from(q.t.workItem)));
+      linear.issueSessions = [
+        {
+          id: "session-1",
+          status: "pending",
+          createdAt: created,
+          updatedAt: created,
+          appUser: { id: "app-user" },
+          creator: { id: "linear-ada" },
+          issue: { id: "issue-1", team: { id: "team-1", key: "ENG" } },
+        },
+      ];
+      try {
+        await signInToLinear();
+        linear.delegateId = null;
+        await intake.pollOnce("linear");
+        await intake.drain();
+        expect(await items()).toEqual([]);
+        linear.delegateId = "app-user";
+        linear.issueSessions = linear.issueSessions.map((session) => ({ ...session, status }));
+        const at = new Date().toISOString();
+        expect(
+          await post(
+            delivery(
+              {
+                type: "AppUserNotification",
+                action: "issueAssignedToYou",
+                organizationId: "org",
+                oauthClientId: "client-1",
+                appUserId: "app-user",
+                createdAt: at,
+                webhookTimestamp: Date.now(),
+                notification: {
+                  id: "n-1",
+                  type: "issueAssignedToYou",
+                  userId: "app-user",
+                  actorId: "linear-ada",
+                  issueId: "issue-1",
+                  issue: { id: "issue-1", teamId: "team-1" },
+                },
+              },
+              "delivery-n-1",
+            ),
+          ),
+        ).toBe(200);
+        await intake.drain();
+        expect(await items()).toMatchObject([{ issueKey: "ENG-1", ownerUserId: "ada" }]);
+      } finally {
+        await host.stop();
+        await intake.stop();
+        await store.close();
+      }
+    },
+  );
+
   test("a Linear sign-in lets a member with another email delegate work", async () => {
     const store = await tempStore();
     const wired = await wireLinear(store.db, fakeLinear(), "ada@home.example");
