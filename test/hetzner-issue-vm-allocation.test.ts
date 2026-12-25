@@ -14,6 +14,8 @@ import {
   reserveHetznerIssueVmAllocation,
   type HetznerAllocationQuote,
 } from "../src/issue-vm/hetzner-allocation";
+import { openHetznerUiSetup, type HetznerSetupDeps } from "../src/issue-vm";
+import { MINIMUM_RUNNER_VERSION } from "../src/runner-protocol";
 import { issueVmSpendSteps } from "../src/issue-vm/spend";
 import { seed, withoutForeignKeys } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
@@ -222,4 +224,104 @@ test("a month boundary does not reset an open VM's billing reservation", async (
   expect(await spent(DEC - 1)).toBe(0.015);
   expect(await spent(DEC)).toBe(0.015);
   expect(await spent(DEC + HOUR + 1)).toBe(0.03);
+});
+
+const dashboard = {
+  controlPlaneUrl: "https://paws.example.com",
+  runnerApiUrl: "https://runner.example.com",
+};
+const settings = {
+  apiToken: "old-project",
+  location: "fsn1",
+  serverType: "cx23",
+  serverHourlyUsd: "0.014",
+  ipv4HourlyUsd: "0.001",
+  firewallId: "",
+  placement: true,
+};
+
+async function configured(db: Db) {
+  let token: string | null = null;
+  let whileChecking = async () => {};
+  let failToken = false;
+  const deps: HetznerSetupDeps = {
+    readToken: () => token,
+    saveToken: async (value) => {
+      if (failToken) throw new Error("disk full");
+      token = value;
+    },
+    inspect: async () => {
+      await whileChecking();
+      return { size: { vcpus: 2, memoryGb: 4, diskGb: 40 }, architecture: "amd64" };
+    },
+    runnerVersion: async () => MINIMUM_RUNNER_VERSION.join("."),
+    runnerSha256: async () => "b".repeat(64),
+  };
+  await (await openHetznerUiSetup(db, {}, dashboard)).save(settings, deps);
+  const running = await openHetznerUiSetup(db, {}, dashboard);
+  const create = (vmId: string, setup = running) =>
+    reserve(db, vmId, {
+      installationId: setup.config!.installationId,
+      settingsCurrent: setup.settingsCurrent,
+    });
+  return {
+    deps,
+    running,
+    create,
+    token: () => token,
+    during: (work: () => Promise<void>) => (whileChecking = work),
+    failToken: (value: boolean) => (failToken = value),
+  };
+}
+
+test("a VM created while Paws checks a new token keeps the token that can delete it", async () => {
+  const { db, create: vm } = await fixture();
+  await vm("vm");
+  const { deps, running, create, token, during } = await configured(db);
+  during(async () => expect(await create("vm")).toEqual({ ok: true }));
+  await expect(running.save({ apiToken: "new-project" }, deps)).rejects.toThrow("still open");
+  expect(token()).toBe("old-project");
+  const kept = await openHetznerUiSetup(db, {}, dashboard);
+  expect(kept.config!.installationId).toBe(running.config!.installationId);
+});
+
+test("a new token starts a new installation, and the running Paws creates nothing until it restarts", async () => {
+  const { db, create: vm } = await fixture();
+  await vm("vm");
+  const { deps, running, create, token } = await configured(db);
+  await running.save({ apiToken: "new-project" }, deps);
+  expect(token()).toBe("new-project");
+  expect(await create("vm")).toEqual({ ok: false, reason: "settings_changed" });
+  const restarted = await openHetznerUiSetup(db, {}, dashboard);
+  expect(restarted.config!.placement).toBe(true);
+  expect(restarted.config!.installationId).not.toBe(running.config!.installationId);
+  expect(await create("vm", restarted)).toEqual({ ok: true });
+});
+
+test("a price change keeps the installation, and a token that can't be stored leaves placement off", async () => {
+  const { db, create: vm } = await fixture();
+  await vm("vm");
+  const { deps, running, create, token, failToken } = await configured(db);
+  await running.save({ serverHourlyUsd: "0.013" }, deps);
+  const priced = await openHetznerUiSetup(db, {}, dashboard);
+  expect(priced.config!.installationId).toBe(running.config!.installationId);
+  failToken(true);
+  await expect(running.save({ apiToken: "new-project" }, deps)).rejects.toThrow("disk full");
+  expect(token()).toBe("old-project");
+  expect(await create("vm")).toEqual({ ok: false, reason: "settings_changed" });
+  expect((await openHetznerUiSetup(db, {}, dashboard)).config!.placement).toBe(false);
+  failToken(false);
+  await running.save({ apiToken: "new-project", placement: true }, deps);
+  expect((await openHetznerUiSetup(db, {}, dashboard)).config!.placement).toBe(true);
+});
+
+test("two admins saving at once don't overwrite each other", async () => {
+  const { db } = await fixture();
+  const { deps, running, during } = await configured(db);
+  during(async () => {
+    during(async () => {});
+    await running.save({ serverHourlyUsd: "0.013" }, deps);
+  });
+  await expect(running.save({ location: "nbg1" }, deps)).rejects.toThrow("Someone else changed");
+  expect(await running.values()).toMatchObject({ location: "fsn1", serverHourlyUsd: "0.013" });
 });

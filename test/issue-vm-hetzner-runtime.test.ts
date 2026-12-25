@@ -1,4 +1,3 @@
-import { openHetznerUiProfile } from "../src/issue-vm/hetzner-ui-profile";
 import { expect, test } from "bun:test";
 import {
   enrollRunnerSteps,
@@ -11,8 +10,12 @@ import {
   createHetznerIssueVmRuntime,
   createIssueVmLifecycle,
   createIssueVmSweep,
+  hetznerEndpoints,
+  HetznerSetupRefused,
   loadHetznerIssueVmConfig,
+  openHetznerUiSetup,
   recordIssueVmSteps,
+  type HetznerSetupDeps,
 } from "../src/issue-vm";
 import { MINIMUM_RUNNER_VERSION } from "../src/runner-protocol";
 import { workspaceId, workspaceTokenHash } from "../src/workspace";
@@ -56,53 +59,164 @@ test("operator configuration defaults off and is strict about repository-style o
   expect(() => parse({ ...input, runnerVersion: "0.0.0" })).toThrow("below the minimum");
 });
 
-const catalogue = (profile = input, allow = true) => ({
-  PAWS_HETZNER_UI_PROFILES: JSON.stringify({
-    staging: {
-      ...profile,
-      quote: { ...profile.quote, expiresAt: Math.max(NOW, Date.now()) + 600_000 },
+const endpoints = {
+  controlPlaneUrl: "https://paws.example.com",
+  runnerApiUrl: "https://paws.example.com:8788",
+};
+const form = {
+  apiToken: "fixture-token",
+  location: "fsn1",
+  serverType: "cpx31",
+  serverHourlyUsd: "0.04",
+  ipv4HourlyUsd: "0.002",
+  firewallId: "",
+  placement: true,
+};
+
+function setupDeps(overrides: Partial<HetznerSetupDeps> = {}) {
+  let token: string | null = null;
+  const calls: string[] = [];
+  const deps: HetznerSetupDeps = {
+    readToken: () => token,
+    saveToken: async (value) => {
+      calls.push("save token");
+      token = value;
     },
-  }),
-  ...(allow ? { PAWS_HETZNER_UI_ALLOW_PLACEMENT: "1" } : {}),
+    inspect: async (used, serverType, location) => {
+      calls.push(`inspect ${used} ${serverType} ${location}`);
+      return { size: { vcpus: 4, memoryGb: 8, diskGb: 160 }, architecture: "amd64" };
+    },
+    runnerVersion: async () => runnerVersion,
+    runnerSha256: async (version, architecture) => {
+      calls.push(`checksum ${version} ${architecture}`);
+      return "b".repeat(64);
+    },
+    ...overrides,
+  };
+  return { deps, calls };
+}
+
+test("runner endpoints come from the public dashboard and runner listener", () => {
+  expect(hetznerEndpoints("https://paws.example.com", { url: null, port: 8788 })).toEqual(
+    endpoints,
+  );
+  expect(
+    hetznerEndpoints("https://paws.example.com", { url: "https://runner.example.com", port: 8788 }),
+  ).toEqual({
+    controlPlaneUrl: "https://paws.example.com",
+    runnerApiUrl: "https://runner.example.com",
+  });
+  expect(hetznerEndpoints(null, { url: null, port: 8788 })).toContain("public HTTPS address");
+  expect(hetznerEndpoints("https://box.tail1.ts.net", { url: null, port: 8788 })).toContain(
+    "public HTTPS address",
+  );
+  expect(hetznerEndpoints("https://paws.example.com", null)).toContain("PAWS_RUNNER_HOST");
 });
 
-test("operator-selected Hetzner profiles cannot be remapped or bypass the host veto", async () => {
+test("an admin sets up Hetzner from the dashboard with nothing else configured", async () => {
   const { db, close } = await tempStore();
   try {
-    const picker = await openHetznerUiProfile(db, catalogue());
-    expect(picker.config).toBeNull();
-    expect(picker.profiles).toEqual([
-      { value: "staging", label: expect.stringContaining("existing firewall") },
-    ]);
-    await expect(picker.select("unapproved")).rejects.toThrow("approved quote");
-    await picker.select("staging");
-    await expect(picker.select("staging")).rejects.toThrow("already owns a Hetzner profile");
-    const first = await openHetznerUiProfile(db, catalogue());
-    expect(first.config).toMatchObject({
-      installationId: "isolated-paws",
-      firewallId: 4,
-      placement: false,
-    });
-    await first.setPlacement(true);
-    const vetoed = await openHetznerUiProfile(db, catalogue(input, false));
-    expect(vetoed.config?.placement).toBe(false);
-    await expect(vetoed.setPlacement(true)).rejects.toThrow("explicit host approval");
-    const changed = await openHetznerUiProfile(
-      db,
-      catalogue({ ...input, installationId: "wrong-cloud-project", firewallId: 17 }),
+    const empty = await openHetznerUiSetup(db, {}, endpoints);
+    expect(empty.config).toBeNull();
+    expect(await empty.values()).toMatchObject({ location: null, placement: false });
+    const { deps, calls } = setupDeps();
+    await expect(empty.save({ ...form, apiToken: "" }, deps)).rejects.toThrow(HetznerSetupRefused);
+    await expect(empty.save({ ...form, serverHourlyUsd: "0" }, deps)).rejects.toThrow(
+      "server price per hour",
     );
-    expect(changed.config).toMatchObject({
-      installationId: "isolated-paws",
-      firewallId: 4,
-      placement: false,
+    await empty.save(form, deps);
+    expect(calls).toEqual([
+      "inspect fixture-token cpx31 fsn1",
+      `checksum ${runnerVersion} amd64`,
+      "save token",
+    ]);
+    const saved = await openHetznerUiSetup(db, {}, endpoints);
+    expect(saved.problem).toBeNull();
+    expect(saved.config).toMatchObject({
+      placement: true,
+      serverType: "cpx31",
+      image: "ubuntu-24.04",
+      location: "fsn1",
+      size: { vcpus: 4, memoryGb: 8, diskGb: 160 },
+      runnerVersion,
+      runnerSha256: { amd64: "b".repeat(64) },
+      ...endpoints,
+      quote: {
+        serverHourlyUsdMicros: 40_000,
+        primaryIpv4HourlyUsdMicros: 2_000,
+        hourlyCeilingUsdMicros: 42_000,
+      },
     });
-    await expect(changed.select("staging")).rejects.toThrow();
-    const removed = await openHetznerUiProfile(db, {});
-    expect(removed.config).toMatchObject({
-      installationId: "isolated-paws",
-      firewallId: 4,
-      placement: false,
+    expect(saved.config!.installationId).toMatch(/^paws-[a-f0-9]{16}$/);
+    expect(saved.config!.firewallId).toBeUndefined();
+    expect(await saved.values()).toEqual({
+      location: "fsn1",
+      serverType: "cpx31",
+      serverHourlyUsd: "0.04",
+      ipv4HourlyUsd: "0.002",
+      firewallId: "",
+      placement: true,
     });
+
+    const unreachable = await openHetznerUiSetup(db, {}, "Needs a public address.");
+    expect(unreachable.config?.placement).toBe(false);
+    expect(unreachable.problem).toBe("Needs a public address.");
+    await expect(unreachable.save({ placement: true }, deps)).rejects.toThrow(
+      "Needs a public address.",
+    );
+
+    calls.length = 0;
+    await saved.save({ placement: false, serverHourlyUsd: "0.05" }, deps);
+    expect(calls).toEqual([]);
+    const again = await openHetznerUiSetup(db, {}, endpoints);
+    expect(again.config).toMatchObject({
+      placement: false,
+      installationId: saved.config!.installationId,
+      quote: { serverHourlyUsdMicros: 50_000 },
+    });
+  } finally {
+    await close();
+  }
+});
+
+test("Hetzner refuses the token and unknown shapes with a reason the admin can act on", async () => {
+  const { db, close } = await tempStore();
+  try {
+    const setup = await openHetznerUiSetup(db, {}, endpoints);
+    const rejected = setupDeps({
+      inspect: async () => {
+        throw Object.assign(new Error("HTTP 401"), { code: "unauthorized" });
+      },
+    });
+    await expect(setup.save(form, rejected.deps)).rejects.toThrow("did not accept the API token");
+    const missing = setupDeps({
+      inspect: async () => {
+        throw Object.assign(new Error("Hetzner does not offer cpx31 in fsn1."), {
+          code: "missing",
+        });
+      },
+    });
+    await expect(setup.save(form, missing.deps)).rejects.toThrow("does not offer cpx31 in fsn1");
+    const noRelease = setupDeps({ runnerSha256: async () => null });
+    await expect(setup.save(form, noRelease.deps)).rejects.toThrow("runner release");
+    expect([...rejected.calls, ...missing.calls, ...noRelease.calls]).not.toContain("save token");
+    expect((await openHetznerUiSetup(db, {}, endpoints)).config).toBeNull();
+  } finally {
+    await close();
+  }
+});
+
+test("an operator profile in PAWS_HETZNER_ISSUE_VM wins over the dashboard", async () => {
+  const { db, close } = await tempStore();
+  try {
+    const legacy = await openHetznerUiSetup(
+      db,
+      { PAWS_HETZNER_ISSUE_VM: JSON.stringify(input) },
+      endpoints,
+    );
+    expect(legacy.legacy).toBe(true);
+    expect(legacy.config).toMatchObject({ installationId: "isolated-paws", firewallId: 4 });
+    await expect(legacy.save(form, setupDeps().deps)).rejects.toThrow("PAWS_HETZNER_ISSUE_VM");
   } finally {
     await close();
   }
@@ -123,10 +237,9 @@ test("the default-off Hetzner runtime bills only after preflight and holds until
       }),
     );
     const runnerId = workspaceId(NOW + 1);
-    await (await openHetznerUiProfile(db, catalogue())).select("staging");
-    const installed = await openHetznerUiProfile(db, catalogue());
-    await installed.setPlacement(true);
-    const active = await openHetznerUiProfile(db, catalogue());
+    const { deps } = setupDeps();
+    await (await openHetznerUiSetup(db, {}, endpoints)).save(form, deps);
+    const active = await openHetznerUiSetup(db, {}, endpoints);
     const allocation = () => db.run((q) => hasOpenHetznerAllocationSteps(q));
     const identity = { serverId: "42", ipv4Id: "11", ipv6Id: "12" };
     let running = false;
@@ -219,9 +332,10 @@ test("the default-off Hetzner runtime bills only after preflight and holds until
     expect((await row())?.state).toBe("awake");
     expect(calls).toEqual(["preflight", "boot"]);
     await expect(allocation()).resolves.toBe(true);
-    await active.setPlacement(false);
-    await expect(active.select("staging")).rejects.toThrow();
-    const restarted = await openHetznerUiProfile(db, catalogue());
+    await expect(active.save({ location: "nbg1" }, deps)).rejects.toThrow("still open");
+    await expect(active.save({ apiToken: "other-project" }, deps)).rejects.toThrow("still open");
+    await active.save({ placement: false }, deps);
+    const restarted = await openHetznerUiSetup(db, {}, endpoints);
     const paused = createHetznerIssueVmRuntime(
       db,
       restarted.config!,

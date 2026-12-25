@@ -52,7 +52,7 @@ export { createFakeBoat } from "./fake-boat";
 export type { FakeBoat, FakeBoatCall, FakeBoatOptions, FakeBoatSandbox } from "./fake-boat";
 export { PINNED_MISE, PINNED_MISE_VERSION } from "./mise";
 export { PINNED_TAILSCALE, PINNED_TAILSCALE_VERSION } from "./tailscale";
-export { LATEST_RUNNER_RELEASE_URL, latestRunnerRelease } from "./release";
+export { LATEST_RUNNER_RELEASE_URL, latestRunnerRelease, runnerPackageSha256 } from "./release";
 export type { FakeBootstrap, FakeBootstrapCall, FakeBootstrapOptions } from "./fake-bootstrap";
 export type { FakeExecScript, FakeExeDev, FakeExeDevCall, FakeFailure } from "./fake";
 export { isExeDevPoolName, isExeDevVmName, MAX_EXEC_COMMAND_BYTES } from "./names";

@@ -3,6 +3,8 @@ import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { readSecretFile, writeSecretFile } from "../src/credentials";
 import { loadSettings, writeExperimentalSettings } from "../src/config";
+import { updateSettingSteps } from "../src/db";
+import { HETZNER_UI_SETUP } from "../src/issue-vm/hetzner-ui-setup";
 import { startPaws } from "../src/index";
 import { createFakeAgentProvider, definePlugin, PLUGIN_API_VERSION } from "../src/plugins";
 import { MINIMUM_RUNNER_VERSION } from "../src/runner-protocol";
@@ -196,6 +198,44 @@ test.each([4, undefined])(
   },
   20_000,
 );
+
+test("Hetzner settings saved in the dashboard load without operator configuration", async () => {
+  await withPluginHome(false, async (env) => {
+    await withHomeStore(env.PAWS_HOME, (db) =>
+      db.transaction((q) =>
+        updateSettingSteps(q, HETZNER_UI_SETUP, () =>
+          JSON.stringify({
+            installationId: "paws-0123456789abcdef",
+            serverType: "cpx31",
+            location: "fsn1",
+            size: { vcpus: 4, memoryGb: 8, diskGb: 160 },
+            architecture: "amd64",
+            serverHourlyUsdMicros: 40_000,
+            primaryIpv4HourlyUsdMicros: 2_000,
+            runnerVersion: MINIMUM_RUNNER_VERSION.join("."),
+            runnerSha256: "a".repeat(64),
+            placement: true,
+          }),
+        ),
+      ),
+    );
+    writeSecretFile(join(env.PAWS_HOME, "secrets", "hetzner-token"), "fixture-only-key");
+    const paws = await startPaws(env);
+    try {
+      const catalogue = (await vmCatalogue(paws.server)) as { plugins: Array<{ id: string }> };
+      const hetzner = catalogue.plugins.find(({ id }) => id === "hetzner");
+      // Why: This Paws listens on localhost, which a Hetzner VM cannot reach, so placement stays off.
+      expect(hetzner).toMatchObject({
+        canPlace: false,
+        note: expect.stringContaining("public HTTPS address"),
+        configuration: { scope: "installation", restartRequired: true },
+      });
+      expect(JSON.stringify(catalogue)).not.toContain("fixture-only-key");
+    } finally {
+      await paws.stop();
+    }
+  });
+}, 30_000);
 
 test("provider configuration, retired off switches and existing secret survive repeated startup", async () => {
   await withPluginHome(false, async (env) => {
