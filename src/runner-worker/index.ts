@@ -3423,7 +3423,7 @@ function installedProgram(provider: ProviderLaunchRef, base: string, status: str
       !existsSync(command)
     )
       return;
-    return { provider: identity, command, args: target.program.args };
+    return { provider: identity, command, args: target.program.args, auth: undefined };
   } catch (error) {
     journalCaught(error, "worker.installedProgram", null);
     return;
@@ -3481,13 +3481,12 @@ export async function runRunnerWorker(options: {
       signInError = "This runner cannot receive sign-in credentials for plugin agents yet.";
     else if (
       !binding ||
-      !("auth" in installed ? [installed.auth] : (["api-key", "access-only"] as const)).some(
-        (auth) =>
-          providerSignInReady(options.home, binding.account, owners, {
-            provider: installed.provider,
-            auth,
-            publicFields: {},
-          }),
+      !(installed.auth ? [installed.auth] : (["api-key", "access-only"] as const)).some((auth) =>
+        providerSignInReady(options.home, binding.account, owners, {
+          provider: installed.provider,
+          auth,
+          publicFields: {},
+        }),
       )
     )
       signInError = "Plugin agent sign-in unavailable. Sign in again.";
