@@ -1,0 +1,99 @@
+import { mkdtemp, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import {
+  createPluginRegistry,
+  PLUGIN_API_VERSION,
+  type AgentProvider,
+  type IssueSource,
+  type PluginDefinition,
+  type StagePlugin,
+  type StageNeed,
+  type VmProviderPlugin,
+} from "../plugins";
+import { PluginPackageError, type PluginManifest, type PluginPackage } from "./manifest";
+
+/* Invariant: What Paws passes to a package's default export. */
+export type PluginHost = Readonly<{ apiVersion: typeof PLUGIN_API_VERSION }>;
+export type LoadedPlugin = IssueSource | AgentProvider | VmProviderPlugin | StagePlugin<StageNeed>;
+
+type PluginSummary = Pick<PluginDefinition, "kind" | "name" | "apiVersion" | "needs"> & {
+  implementationVersion: string;
+};
+
+const METHODS: Readonly<Record<PluginDefinition["kind"], readonly string[]>> = {
+  "issue-provider": ["start", "callback", "disconnect", "provider"],
+  "agent-provider": [],
+  "vm-provider": [],
+  stage: ["run"],
+};
+const FIELDS: Readonly<Record<PluginDefinition["kind"], readonly string[]>> = {
+  "issue-provider": ["label"],
+  "agent-provider": ["label", "signIns", "defaultSignIn", "settings"],
+  "vm-provider": ["secret", "capabilities", "adapter", "catalogue"],
+  stage: ["phase"],
+};
+
+export async function startPlugin(path: string): Promise<LoadedPlugin> {
+  let plugin: unknown;
+  try {
+    const module: { default?: unknown } = await import(pathToFileURL(path).href);
+    if (typeof module.default !== "function")
+      throw new PluginPackageError("The plugin has no default export that is a function.");
+    const host: PluginHost = Object.freeze({ apiVersion: PLUGIN_API_VERSION });
+    plugin = await module.default(host);
+  } catch (error) {
+    if (error instanceof PluginPackageError) throw error;
+    throw new PluginPackageError("The plugin failed to start.", { cause: error });
+  }
+  const definition = (plugin as { definition?: PluginDefinition } | null | undefined)?.definition;
+  if (!definition) throw new PluginPackageError("The plugin returned no definition.");
+  try {
+    createPluginRegistry([{ definition }]);
+  } catch (error) {
+    throw new PluginPackageError(
+      error instanceof Error ? error.message : "The plugin's definition is invalid.",
+      { cause: error },
+    );
+  }
+  const members = plugin as Record<string, unknown>;
+  const missing = [
+    ...METHODS[definition.kind].filter((name) => typeof members[name] !== "function"),
+    ...FIELDS[definition.kind].filter((name) => members[name] == null),
+  ];
+  if (missing.length)
+    throw new PluginPackageError(`The plugin is incomplete. Missing: ${missing.join(", ")}.`);
+  return plugin as LoadedPlugin;
+}
+
+function sameNeeds(left: readonly string[], right: readonly string[]) {
+  return JSON.stringify([...left].sort()) === JSON.stringify([...right].sort());
+}
+
+/* Security: The code must be what the approved manifest describes. */
+export function definitionProblem(
+  definition: PluginSummary,
+  manifest: PluginManifest,
+): string | null {
+  const wrong = [
+    definition.kind !== manifest.kind && "kind",
+    definition.name !== manifest.id && "ID",
+    definition.apiVersion !== manifest.apiVersion && "API version",
+    definition.implementationVersion !== manifest.version && "version",
+    !sameNeeds(definition.needs, manifest.needs) && "needs",
+  ].filter((name) => name !== false);
+  return wrong.length ? `The plugin's code and its manifest differ in: ${wrong.join(", ")}.` : null;
+}
+
+/* Security: Runs the checked bytes, not whatever is in the package folder by now. `folder` must be private to Paws. */
+export async function loadPluginPackage(
+  { manifest, code }: PluginPackage,
+  folder: string,
+): Promise<LoadedPlugin> {
+  const path = join(await mkdtemp(join(folder, `${manifest.id}-`)), "plugin.js");
+  await writeFile(path, code, { flag: "wx", mode: 0o600 });
+  const plugin = await startPlugin(path);
+  const problem = definitionProblem(plugin.definition, manifest);
+  if (problem) throw new PluginPackageError(problem);
+  return plugin;
+}

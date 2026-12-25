@@ -1,0 +1,126 @@
+import { createHash } from "node:crypto";
+import { constants } from "node:fs";
+import { lstat, open } from "node:fs/promises";
+import { join } from "node:path";
+import { z } from "zod";
+import {
+  PLUGIN_API_VERSION,
+  PLUGIN_KINDS,
+  SHIPPED_PLUGIN_IDS,
+  type PluginDefinition,
+} from "../plugins";
+
+export const PLUGIN_MANIFEST = "paws-plugin.json";
+export const MAX_PLUGIN_BYTES = 10 * 1024 * 1024;
+const MAX_MANIFEST_BYTES = 64 * 1024;
+
+export class PluginPackageError extends Error {
+  override name = "PluginPackageError";
+}
+
+export const pluginId = z
+  .string()
+  .max(64)
+  .regex(/^[a-z][a-z0-9-]*$/);
+export const pluginLabel = z.string().trim().min(1).max(80);
+export const packageName = z
+  .string()
+  .max(214)
+  .regex(/^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/);
+export const exactVersion = z
+  .string()
+  .max(64)
+  .regex(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/);
+
+const Manifest = z.strictObject({
+  format: z.literal(1),
+  package: packageName,
+  version: exactVersion,
+  id: pluginId,
+  kind: z.enum(PLUGIN_KINDS),
+  label: pluginLabel,
+  apiVersion: z.literal(PLUGIN_API_VERSION),
+  needs: z.array(z.string().trim().min(1).max(64)).max(32),
+  /* Security: A plain file name, so it can't point outside the package. */
+  entry: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}\.js$/),
+  sha256: z.string().regex(/^[a-f0-9]{64}$/),
+});
+export type PluginManifest = z.infer<typeof Manifest>;
+
+export type PluginPackage = Readonly<{ manifest: PluginManifest; code: Uint8Array<ArrayBuffer> }>;
+
+export function sha256(bytes: Uint8Array): string {
+  return createHash("sha256").update(bytes).digest("hex");
+}
+
+export function refuseReserved(kind: PluginDefinition["kind"], id: string) {
+  if (SHIPPED_PLUGIN_IDS[kind].includes(id))
+    throw new PluginPackageError(`The ID "${id}" belongs to a plugin that ships with Paws.`);
+}
+
+export function problems(error: z.ZodError): string {
+  return [...new Set(error.issues.map(({ path }) => path.join(".") || "file"))].join(", ");
+}
+
+export function parsePluginManifest(bytes: Uint8Array): PluginManifest {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+  } catch (error) {
+    throw new PluginPackageError(`${PLUGIN_MANIFEST} isn't valid JSON.`, { cause: error });
+  }
+  const versions = z.object({ format: z.unknown(), apiVersion: z.unknown() }).safeParse(raw);
+  if (versions.success && versions.data.format !== 1)
+    throw new PluginPackageError("This plugin uses a package format that this Paws can't read.");
+  if (versions.success && versions.data.apiVersion !== PLUGIN_API_VERSION)
+    throw new PluginPackageError(
+      `This plugin needs plugin API version ${String(versions.data.apiVersion)}. This Paws has version ${PLUGIN_API_VERSION}.`,
+    );
+  const parsed = Manifest.safeParse(raw);
+  if (!parsed.success)
+    throw new PluginPackageError(`${PLUGIN_MANIFEST} is invalid: ${problems(parsed.error)}.`);
+  refuseReserved(parsed.data.kind, parsed.data.id);
+  return parsed.data;
+}
+
+/* Security: Check everything about a package without running any of its code. */
+export function verifyPluginPackage(manifestBytes: Uint8Array, code: Uint8Array<ArrayBuffer>) {
+  const manifest = parsePluginManifest(manifestBytes);
+  if (code.byteLength > MAX_PLUGIN_BYTES)
+    throw new PluginPackageError("The plugin file is larger than 10 MB.");
+  if (sha256(code) !== manifest.sha256)
+    throw new PluginPackageError("The plugin file doesn't match the checksum in its manifest.");
+  return Object.freeze({ manifest, code }) satisfies PluginPackage;
+}
+
+async function readRegularFile(folder: string, name: string, limit: number) {
+  const path = join(folder, name);
+  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW).catch(
+    (error: NodeJS.ErrnoException) => {
+      throw new PluginPackageError(
+        error.code === "ELOOP" ? `${name} is a link.` : `${name} can't be read.`,
+        { cause: error },
+      );
+    },
+  );
+  try {
+    const { size } = await file.stat().then((stat) => {
+      if (!stat.isFile()) throw new PluginPackageError(`${name} isn't a regular file.`);
+      return stat;
+    });
+    if (size > limit) throw new PluginPackageError(`${name} is too large.`);
+    return new Uint8Array(await file.readFile());
+  } finally {
+    await file.close();
+  }
+}
+
+export async function readPluginPackage(folder: string): Promise<PluginPackage> {
+  const stat = await lstat(folder).catch((error: unknown) => {
+    throw new PluginPackageError("The plugin folder can't be read.", { cause: error });
+  });
+  if (!stat.isDirectory()) throw new PluginPackageError("The plugin path isn't a folder.");
+  const manifestBytes = await readRegularFile(folder, PLUGIN_MANIFEST, MAX_MANIFEST_BYTES);
+  const { entry } = parsePluginManifest(manifestBytes);
+  return verifyPluginPackage(manifestBytes, await readRegularFile(folder, entry, MAX_PLUGIN_BYTES));
+}

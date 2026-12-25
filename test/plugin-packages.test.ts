@@ -1,0 +1,180 @@
+import { afterAll, describe, expect, test } from "bun:test";
+import { cpSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { runPluginCli } from "../src/plugin-packages";
+
+const FIXTURES = resolve(import.meta.dir, "fixtures");
+const folders: string[] = [];
+afterAll(() => {
+  for (const folder of folders) rmSync(folder, { recursive: true, force: true });
+});
+
+/* Why: The sample imports the plugin API from this repository, so its copy stays beside it. */
+function sample() {
+  const folder = mkdtempSync(join(FIXTURES, "tmp-plugin-"));
+  folders.push(folder);
+  cpSync(join(FIXTURES, "plugin-package"), folder, { recursive: true });
+  return folder;
+}
+
+async function paws(command: string, folder: string) {
+  const out: string[] = [];
+  const code = await runPluginCli(
+    [command, folder],
+    (text) => out.push(text),
+    (text) => out.push(text),
+  );
+  return { code, text: out.join("\n") };
+}
+
+const read = (folder: string, name: string) => readFileSync(join(folder, name), "utf8");
+function edit(folder: string, name: string, change: (value: Record<string, unknown>) => void) {
+  const value = JSON.parse(read(folder, name));
+  change(value);
+  writeFileSync(join(folder, name), JSON.stringify(value));
+}
+
+describe("plugin packages", () => {
+  test("a sample tracker builds, loads and passes the tracker contract", async () => {
+    const folder = sample();
+    expect(await paws("build", folder)).toMatchObject({ code: 0 });
+    const first = read(folder, "dist/paws-plugin.json");
+    expect(JSON.parse(first)).toMatchObject({
+      format: 1,
+      package: "@acme/paws-sample-tracker",
+      version: "1.2.0",
+      id: "sample-tracker",
+      kind: "issue-provider",
+      apiVersion: 1,
+      entry: "plugin.js",
+    });
+    expect(JSON.parse(read(folder, "dist/package.json"))).toEqual({
+      name: "@acme/paws-sample-tracker",
+      version: "1.2.0",
+      description: "A tracker plugin that tests build and load",
+      type: "module",
+      files: ["plugin.js", "paws-plugin.json"],
+    });
+
+    const checked = await paws("check", folder);
+    expect(checked.text).not.toContain("FAIL");
+    expect(checked.text).toContain("ok  ");
+    expect(checked.code).toBe(0);
+
+    expect(await paws("build", folder)).toMatchObject({ code: 0 });
+    expect(read(folder, "dist/paws-plugin.json")).toBe(first);
+  });
+
+  test("a changed or unsafe package is refused before its code runs", async () => {
+    const built = sample();
+    expect(await paws("build", built)).toMatchObject({ code: 0 });
+    const cases: [string, (folder: string) => void][] = [
+      [
+        "doesn't match the checksum",
+        (folder) => writeFileSync(join(folder, "dist/plugin.js"), "globalThis.ranPlugin = true;"),
+      ],
+      [
+        "is a link",
+        (folder) => {
+          rmSync(join(folder, "dist/plugin.js"));
+          symlinkSync(join(built, "dist/plugin.js"), join(folder, "dist/plugin.js"));
+        },
+      ],
+      ["can't be read", (folder) => rmSync(join(folder, "dist/plugin.js"))],
+      [
+        "is too large",
+        (folder) =>
+          writeFileSync(join(folder, "dist/plugin.js"), Buffer.alloc(10 * 1024 * 1024 + 1)),
+      ],
+      [
+        "invalid: entry",
+        (folder) => edit(folder, "dist/paws-plugin.json", (m) => (m.entry = "../plugin.js")),
+      ],
+      [
+        "needs plugin API version 9",
+        (folder) => edit(folder, "dist/paws-plugin.json", (m) => (m.apiVersion = 9)),
+      ],
+      [
+        "package format that this Paws can't read",
+        (folder) => edit(folder, "dist/paws-plugin.json", (m) => (m.format = 2)),
+      ],
+      [
+        "belongs to a plugin that ships with Paws",
+        (folder) => edit(folder, "dist/paws-plugin.json", (m) => (m.id = "jira")),
+      ],
+      [
+        "older than package.json",
+        (folder) => edit(folder, "package.json", (m) => (m.version = "1.3.0")),
+      ],
+    ];
+    for (const [message, change] of cases) {
+      const folder = mkdtempSync(join(FIXTURES, "tmp-plugin-"));
+      folders.push(folder);
+      cpSync(built, folder, { recursive: true });
+      change(folder);
+      const result = await paws("check", folder);
+      expect(result.text).toContain(message);
+      expect(result.code).toBe(1);
+    }
+    expect(globalThis).not.toHaveProperty("ranPlugin");
+  });
+
+  test("a manifest that hides what the code needs is refused", async () => {
+    const folder = sample();
+    expect(await paws("build", folder)).toMatchObject({ code: 0 });
+    edit(folder, "dist/paws-plugin.json", (manifest) => (manifest.needs = ["storeEvidence"]));
+    expect(await paws("check", folder)).toEqual({
+      code: 1,
+      text: "The plugin's code and its manifest differ in: needs.",
+    });
+  });
+
+  test("the build refuses a wrong version, a reserved ID and an incomplete plugin", async () => {
+    const version = sample();
+    edit(version, "package.json", (value) => (value.version = "2.0.0"));
+    expect((await paws("build", version)).text).toContain(
+      "package.json has version 2.0.0, but the plugin says 1.2.0",
+    );
+
+    const write = (folder: string, name: string, rest: string) =>
+      writeFileSync(
+        join(folder, "src/index.ts"),
+        `export default () => ({ definition: { kind: "issue-provider", name: "${name}", apiVersion: 1, implementationVersion: "1.2.0", needs: [], configSchema: true }${rest} });`,
+      );
+    const reserved = sample();
+    write(
+      reserved,
+      "linear",
+      ', label: "Linear", start() {}, callback() {}, disconnect() {}, provider() {}',
+    );
+    expect((await paws("build", reserved)).text).toContain(
+      'The ID "linear" belongs to a plugin that ships with Paws.',
+    );
+
+    const incomplete = sample();
+    write(incomplete, "half", ', label: "Half", start() {}');
+    expect((await paws("build", incomplete)).text).toContain(
+      "Missing: callback, disconnect, provider.",
+    );
+
+    const outside = sample();
+    edit(outside, "package.json", (value) => {
+      value.paws = { label: "Outside", entry: "../plugin-package/src/index.ts" };
+    });
+    expect((await paws("build", outside)).text).toContain("is outside the plugin folder");
+  });
+
+  test("a failed contract check fails the command", async () => {
+    const folder = sample();
+    const path = join(folder, "contract.ts");
+    writeFileSync(path, read(folder, "contract.ts").replace('"SAMPLE-1" },', '"WRONG-1" },'));
+    expect(await paws("build", folder)).toMatchObject({ code: 0 });
+    const result = await paws("check", folder);
+    expect(result.text).toContain("FAIL");
+    expect(result.code).toBe(1);
+  });
+
+  test("the command explains itself", async () => {
+    expect(await paws("publish", "x")).toMatchObject({ code: 2 });
+  });
+});

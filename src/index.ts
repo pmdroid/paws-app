@@ -267,6 +267,7 @@ import {
 } from "./metrics";
 import { doctorChecks, realProbe } from "./doctor";
 import type { IssueProviderInstance, IssueSource, PluginInstallation } from "./plugins";
+import { runPluginCli } from "./plugin-packages";
 import {
   createGitHubIssueRoutes,
   githubIssueCredentials,
@@ -4205,6 +4206,8 @@ Commands:
   paws setup-link               print the browser setup link
   paws runner <command>         enroll and run a remote runner
   paws storage backfill         copy this host's Linear files to shared storage
+  paws plugin build <folder>    build a plugin package from its source folder
+  paws plugin check <folder>    load a built plugin package and run its contract
 
 GitHub access uses the GitHub App only. See docs/github-app.md.`;
 
@@ -4370,6 +4373,7 @@ if (import.meta.main || compiled()) {
     );
   if (command === "storage" && argv[1] === "backfill")
     process.exit(await storageBackfillMain(argv.slice(2), process.env));
+  if (command === "plugin") process.exit(await runPluginCli(argv.slice(1)));
   if (command === "setup-link") process.exit(await setupLinkMain(argv.slice(1), process.env));
   const unknown = argv.find((arg) => arg !== "--no-tunnel");
   if (unknown) {

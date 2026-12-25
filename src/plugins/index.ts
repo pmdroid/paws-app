@@ -22,6 +22,7 @@ import { createJiraIssueSource } from "./builtins/jira";
 
 export {
   PLUGIN_API_VERSION,
+  PLUGIN_KINDS,
   definePlugin,
   type JsonValue,
   type PluginDefinition,
@@ -277,7 +278,9 @@ export { boatCatalogue } from "./builtins/boat/catalogue";
 export { exeDevCatalogue, exeDevLimits } from "./builtins/exe-dev/catalogue";
 export { hetznerCatalogue } from "./builtins/hetzner/catalogue";
 
+export { SHIPPED_PLUGIN_IDS } from "./shipped";
 export type * from "./stage-api";
+export type { VmProviderPlugin } from "./vm-api";
 export {
   checkPluginInputs,
   validatePluginInput,

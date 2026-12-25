@@ -1,0 +1,129 @@
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { isAbsolute, join, relative, resolve } from "node:path";
+import { z } from "zod";
+import { PLUGIN_API_VERSION } from "../plugins";
+import { startPlugin } from "./load";
+import {
+  exactVersion,
+  MAX_PLUGIN_BYTES,
+  packageName,
+  PLUGIN_MANIFEST,
+  pluginLabel,
+  PluginPackageError,
+  problems,
+  refuseReserved,
+  sha256,
+  type PluginManifest,
+} from "./manifest";
+
+const inside = z.string().min(1).max(200);
+const Source = z.object({
+  name: packageName,
+  version: exactVersion,
+  description: z.string().max(500).optional(),
+  license: z.string().max(100).optional(),
+  paws: z.strictObject({
+    label: pluginLabel,
+    entry: inside,
+    /* Invariant: The author's fixture for the shared contract. It never goes into the package. */
+    contract: inside.optional(),
+  }),
+});
+
+export async function readPluginSource(folder: string) {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(await readFile(join(folder, "package.json"), "utf8"));
+  } catch (error) {
+    throw new PluginPackageError("The folder has no readable package.json.", { cause: error });
+  }
+  const parsed = Source.safeParse(raw);
+  if (!parsed.success)
+    throw new PluginPackageError(`package.json is invalid: ${problems(parsed.error)}.`);
+  const path = (name: string) => {
+    const full = resolve(folder, name);
+    const from = relative(resolve(folder), full);
+    if (from === "" || from.startsWith("..") || isAbsolute(from))
+      throw new PluginPackageError(`${name} is outside the plugin folder.`);
+    return full;
+  };
+  const { paws, ...info } = parsed.data;
+  return {
+    ...info,
+    label: paws.label,
+    entry: path(paws.entry),
+    contract: paws.contract === undefined ? null : path(paws.contract),
+  };
+}
+
+async function bundle(entry: string): Promise<Uint8Array<ArrayBuffer>> {
+  const result = await Bun.build({
+    entrypoints: [entry],
+    target: "bun",
+    format: "esm",
+    minify: true,
+    throw: false,
+  });
+  const [output, ...more] = result.outputs;
+  if (!result.success || !output)
+    throw new PluginPackageError(
+      `The plugin can't be built.\n${result.logs.map(String).join("\n")}`,
+    );
+  if (more.length)
+    throw new PluginPackageError("The plugin must build into one file. Bundle its assets as text.");
+  const code = new Uint8Array(await output.arrayBuffer());
+  if (code.byteLength > MAX_PLUGIN_BYTES)
+    throw new PluginPackageError("The built plugin is larger than 10 MB.");
+  return code;
+}
+
+const json = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
+
+/* Invariant: Writes a package to `dist` that can be published as it is: no scripts, no dependencies. The same source gives the same bytes. */
+export async function buildPluginPackage(folder: string) {
+  const source = await readPluginSource(folder);
+  const code = await bundle(source.entry);
+  const scratch = await mkdtemp(join(tmpdir(), "paws-plugin-build-"));
+  let manifest: PluginManifest;
+  try {
+    const built = join(scratch, "plugin.js");
+    await writeFile(built, code);
+    const { definition } = await startPlugin(built);
+    refuseReserved(definition.kind, definition.name);
+    if (definition.implementationVersion !== source.version)
+      throw new PluginPackageError(
+        `package.json has version ${source.version}, but the plugin says ${definition.implementationVersion}.`,
+      );
+    manifest = {
+      format: 1,
+      package: source.name,
+      version: source.version,
+      id: definition.name,
+      kind: definition.kind,
+      label: source.label,
+      apiVersion: PLUGIN_API_VERSION,
+      needs: [...definition.needs].sort(),
+      entry: "plugin.js",
+      sha256: sha256(code),
+    };
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+  const output = join(folder, "dist");
+  await mkdir(output, { recursive: true });
+  await writeFile(join(output, "plugin.js"), code);
+  await writeFile(join(output, PLUGIN_MANIFEST), json(manifest));
+  await writeFile(
+    join(output, "package.json"),
+    json({
+      name: source.name,
+      version: source.version,
+      ...(source.description === undefined ? {} : { description: source.description }),
+      ...(source.license === undefined ? {} : { license: source.license }),
+      type: "module",
+      files: ["plugin.js", PLUGIN_MANIFEST],
+    }),
+  );
+  return { folder: output, manifest, bytes: code.byteLength };
+}
