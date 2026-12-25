@@ -6,6 +6,9 @@ import {
   claimLinearDeliverySteps,
   commitDashboardStartSteps,
   copyLinearStateToPluginSteps,
+  issueProviderEventSteps,
+  issueProviderEventKey,
+  sourceIssueHistorySteps,
   issueSourceInstallSteps,
   issueSourceInstallsSteps,
   linearTrackerWorkspaceSteps,
@@ -118,6 +121,14 @@ export async function createSourceWiring(options: SourceWiringOptions) {
       ? createLinearSource({
           env,
           fetch: options.linearFetch,
+          handledStart: async (instance, issueId, eventId) => {
+            const event = await store.run((q) =>
+              issueProviderEventSteps(q, issueProviderEventKey(instance, eventId)),
+            );
+            return event?.externalId === issueId && event.outcome === "handled";
+          },
+          issueHistory: (instance, issueId) =>
+            store.run((q) => sourceIssueHistorySteps(q, instance, issueId)),
           sharedAuth: () => (options.githubSignIn ? null : linearAuthFacade),
           sharedWebhookSecret: () => linearWebhookSecret(store, paths.home, env),
           webhookConfigs: (workspaceId) =>

@@ -1,5 +1,6 @@
 import {
   and,
+  asc,
   desc,
   eq,
   gt,
@@ -46,6 +47,7 @@ export type IssueProviderEventInsert = {
   key: string | null;
   event: IssueProviderEventRecord["event"];
   actorId: string | null;
+  notBeforeMs?: number;
   closeOutcome?: IssueClosedOutcome | null;
   occurredAtMs: number;
 };
@@ -174,6 +176,7 @@ export function* commitIssueProviderEventsSteps(
           deliveryId: input.source === "poll" ? null : input.deliveryId,
           occurredAtMs: event.occurredAtMs,
           receivedAt: input.now,
+          nextAttemptAt: event.notBeforeMs ?? null,
         })),
       )
       .onConflictDoUpdate({
@@ -183,7 +186,7 @@ export function* commitIssueProviderEventsSteps(
           issueKey: sql`coalesce(excluded.issue_key, ${table.issueKey})`,
           source: sql`CASE WHEN ${dashboardMarker(table)} THEN ${table.source} ELSE excluded.source END`,
           deliveryId: sql`CASE WHEN ${dashboardMarker(table)} THEN ${table.deliveryId} ELSE excluded.delivery_id END`,
-          nextAttemptAt: null,
+          nextAttemptAt: sql`excluded.next_attempt_at`,
         },
         setWhere: and(
           sameStart(table),
@@ -204,6 +207,19 @@ export function* issueProviderEventSteps(
   const table = q.t.issueProviderEvent;
   const row = yield* q.one(q.orm.select().from(table).where(eq(table.dedupeKey, dedupeKey)));
   return row ? recordOf(row) : null;
+}
+
+export function* nextIssueProviderAttemptSteps(q: Q, after: number) {
+  const table = q.t.issueProviderEvent;
+  const row = yield* q.one(
+    q.orm
+      .select({ at: table.nextAttemptAt })
+      .from(table)
+      .where(and(isNull(table.handledAt), gt(table.nextAttemptAt, after)))
+      .orderBy(asc(table.nextAttemptAt))
+      .limit(1),
+  );
+  return row?.at ?? null;
 }
 
 /* Why: Claim the next unhandled event. Events of one issue are claimed one at a time, oldest first, so a close never overtakes the start it follows. A start that waits for its actor holds up nothing. */
@@ -232,6 +248,12 @@ export function* claimNextIssueProviderEventSteps(
                 eq(earlier.instance, candidate.instance),
                 eq(earlier.externalId, candidate.externalId),
                 or(ne(earlier.event, "start_requested"), isNotNull(earlier.actorId)),
+                // Why: A deferred first attempt leaves room for the original start or its withdrawal.
+                or(
+                  gt(earlier.attempts, 0),
+                  isNull(earlier.nextAttemptAt),
+                  lte(earlier.nextAttemptAt, claim.now),
+                ),
                 or(
                   lt(earlier.occurredAtMs, candidate.occurredAtMs),
                   and(

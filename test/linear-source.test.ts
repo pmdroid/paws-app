@@ -173,6 +173,12 @@ function fakeLinear(childTeamAccess?: string): FakeLinear {
       };
       linear.queries.push({ query, variables, token });
       if (linear.refused.has(token)) return Response.json({ errors: [] }, { status: 401 });
+      if (query.includes("mutation AgentSessionCreateOnIssue"))
+        return Response.json({
+          data: {
+            agentSessionCreateOnIssue: { success: true, agentSession: { id: "replacement" } },
+          },
+        });
       if (query.includes("mutation StartLinearSession")) {
         const { commentId } = variables["input"] as { commentId?: string };
         const operation = commentId ? "agentSessionCreateOnComment" : "agentSessionCreateOnIssue";
@@ -1653,36 +1659,69 @@ describe("Linear source in the source host", () => {
     }
   });
 
-  test.each(["pending", "stale"])(
+  test.each([
+    "pending",
+    "stale",
+    "withdrawn",
+    "webhook",
+    "cancelled",
+    "used",
+    "restart",
+    "open",
+    "unseen",
+    "superseded",
+    "changed",
+  ])(
     "delegating after a mention starts work when Linear hands back the earlier session (%s)",
     async (status) => {
       const store = await tempStore();
       const linear = fakeLinear();
-      const { host, intake, signInToLinear, post } = await wireLinear(store.db, linear);
-      const created = new Date(Date.now() - 10 * 60_000).toISOString();
+      let now = Date.now();
+      const clock = () => now;
+      const wired = await wireLinear(store.db, linear, undefined, { now: clock });
+      let { host, intake } = wired;
+      const created = new Date(now - 10 * 60_000).toISOString();
       const items = () => store.db.run((q) => q.all(q.orm.select().from(q.t.workItem)));
-      linear.issueSessions = [
-        {
-          id: "session-1",
-          status: "pending",
-          createdAt: created,
-          updatedAt: created,
-          appUser: { id: "app-user" },
-          creator: { id: "linear-ada" },
-          issue: { id: "issue-1", team: { id: "team-1", key: "ENG" } },
-        },
-      ];
+      const sessions = () =>
+        linear.queries.filter((q) => q.query.includes("mutation AgentSessionCreateOnIssue"));
+      const old = {
+        id: "session-1",
+        status: "pending",
+        createdAt: created,
+        updatedAt: created,
+        appUser: { id: "app-user" },
+        creator: { id: "linear-ada" },
+        issue: { id: "issue-1", team: { id: "team-1", key: "ENG" } },
+      };
+      linear.issueSessions = [old];
+      const used = ["used", "cancelled", "open"].includes(status);
       try {
-        await signInToLinear();
-        linear.delegateId = null;
-        await intake.pollOnce("linear");
+        await wired.signInToLinear();
+        linear.delegateId = used ? "app-user" : null;
+        if (status !== "unseen") await intake.pollOnce("linear");
         await intake.drain();
-        expect(await items()).toEqual([]);
+        expect(await items()).toHaveLength(used ? 1 : 0);
+        if (used && status !== "open")
+          await store.db.transaction((q) =>
+            q.exec(q.orm.update(q.t.workItem).set({ state: "cancelled" })),
+          );
+        now += 1000;
         linear.delegateId = "app-user";
-        linear.issueSessions = linear.issueSessions.map((session) => ({ ...session, status }));
-        const at = new Date().toISOString();
-        expect(
-          await post(
+        linear.issueSessions =
+          status === "cancelled"
+            ? []
+            : [
+                {
+                  ...old,
+                  status: status === "stale" ? "stale" : "pending",
+                  creator: {
+                    id: ["pending", "unseen"].includes(status) ? "different-user" : "linear-ada",
+                  },
+                },
+              ];
+        let at = new Date(now).toISOString();
+        const assign = (id: string) =>
+          wired.post(
             delivery(
               {
                 type: "AppUserNotification",
@@ -1691,22 +1730,97 @@ describe("Linear source in the source host", () => {
                 oauthClientId: "client-1",
                 appUserId: "app-user",
                 createdAt: at,
-                webhookTimestamp: Date.now(),
+                webhookTimestamp: now,
                 notification: {
-                  id: "n-1",
+                  id,
                   type: "issueAssignedToYou",
                   userId: "app-user",
-                  actorId: "linear-ada",
+                  ...(["stale", "changed"].includes(status) ? {} : { actorId: "linear-ada" }),
                   issueId: "issue-1",
                   issue: { id: "issue-1", teamId: "team-1" },
                 },
               },
-              "delivery-n-1",
+              id,
             ),
-          ),
-        ).toBe(200);
+          );
+        expect(await assign("n-1")).toBe(200);
+        expect(await assign("n-2")).toBe(200);
+        if (status === "withdrawn") linear.delegateId = null;
+        if (status === "unseen") {
+          await intake.pollOnce("linear");
+          await intake.drain();
+        }
+        if (status === "changed") linear.issueSessions = [{ ...old, id: "different" }];
+        if (status === "superseded") {
+          at = new Date(now + 20_000).toISOString();
+          expect(await assign("later")).toBe(200);
+        }
+        if (status === "webhook") {
+          const fresh = {
+            ...old,
+            id: "new",
+            createdAt: new Date(now + 10).toISOString(),
+            creatorId: "linear-ada",
+          };
+          linear.issueSessions.push(fresh);
+          expect(
+            await wired.post(
+              delivery(
+                {
+                  type: "AgentSessionEvent",
+                  action: "created",
+                  organizationId: "org",
+                  createdAt: fresh.createdAt,
+                  webhookTimestamp: now,
+                  agentSession: fresh,
+                },
+                "fresh",
+              ),
+            ),
+          ).toBe(200);
+          expect(await assign("n-3")).toBe(200);
+        }
+        if (status === "restart") {
+          await host.stop();
+          await intake.stop();
+          ({ host, intake } = await wireSourceHost(store.db, {
+            linearPlugin: true,
+            linearWebhooks: true,
+            linearFetch: linear.fetch,
+            now: clock,
+            env: { LINEAR_WEBHOOK_SECRET: WEBHOOK_SECRET },
+            secrets: {
+              seal: (_name, value) => "sealed:" + value,
+              open: (_name, text) => text.slice(7),
+            },
+          }));
+          await host.start();
+        }
+        now += 59_900;
+        if (status === "restart") intake.start();
         await intake.drain();
-        expect(await items()).toMatchObject([{ issueKey: "ENG-1", ownerUserId: "ada" }]);
+        expect(await items()).toHaveLength(used || status === "webhook" ? 1 : 0);
+        now += 100;
+        if (status === "restart")
+          await waitFor(async () => (await items()).length === 1, {
+            what: "scheduled start without another delivery",
+          });
+        else await intake.drain();
+        if (status === "superseded") {
+          expect(await items()).toHaveLength(0);
+          now += 20_000;
+          await intake.drain();
+        }
+        const expected = ["withdrawn", "changed"].includes(status)
+          ? 0
+          : used && status !== "open"
+            ? 2
+            : 1;
+        const rows = await items();
+        expect(rows).toHaveLength(expected);
+        for (const row of rows)
+          expect(row).toMatchObject({ issueKey: "ENG-1", ownerUserId: "ada" });
+        expect(sessions()).toHaveLength(expected === 2 ? 1 : 0);
       } finally {
         await host.stop();
         await intake.stop();

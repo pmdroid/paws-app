@@ -90,6 +90,7 @@ export function createLinearIssueProvider(options: LinearIssueProviderOptions): 
   }
 
   async function assignedStarts(accepted: AcceptedLinearEvent): Promise<IssueProviderEvent[]> {
+    if (options.deferSessionStart) return [];
     const notice = parseLinearAdministration(accepted);
     if (notice?.kind !== "notification" || notice.action !== "issueAssignedToYou") return [];
     try {
