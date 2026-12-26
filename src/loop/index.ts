@@ -71,8 +71,6 @@ export {
   type LinearArtifactObjects,
 } from "./artifacts";
 
-export { refreshLinearNotificationContext } from "./linear-notification-context";
-
 export { acceptCloseout, acceptGitHubDelivery, enqueueVerifiedMerge } from "./merge-jobs";
 export { itemCiJob } from "./item-ci";
 export { repositoryCommentFilter, type PullCommentFilter } from "./pull-comments";

@@ -19,7 +19,6 @@ import {
   mergedPathsSinceSteps,
   metricMinutesSteps,
   orphanedBlockerFactsSteps,
-  redelegationFailuresSteps,
   listStartupPausesSteps,
   stuckOverlapHoldersSteps,
   quotaExhaustionFactsSteps,
@@ -868,19 +867,6 @@ export async function readAlerts(
   const backlog = await db.run((q) => inboxBacklogSteps(q, now));
   const orphans = orphanedBlockers(await db.run((q) => orphanedBlockerFactsSteps(q)), now);
   const sessionAlerts = new Map(orphans.map((alert) => [alert.id, alert]));
-  for (const { identifier, reason, since } of await db.run(redelegationFailuresSteps)) {
-    const id = `orphaned_blocker:${identifier}`;
-    const failure = `Paws could not start a new session after 3 attempts. ${reason}`;
-    const prior = sessionAlerts.get(id);
-    sessionAlerts.set(id, {
-      id,
-      severity: "warning",
-      title: `${identifier} has no live Paws item`,
-      ...prior,
-      detail: prior ? `${prior.detail} ${failure}` : failure,
-      since: Math.min(since, prior?.since ?? since),
-    });
-  }
   const quota = await db.run((q) => quotaExhaustionFactsSteps(q));
   const merges = await db.run((q) => mergeStallFactsSteps(q));
   const stuckBefore = now - 120 * MINUTE_MS;

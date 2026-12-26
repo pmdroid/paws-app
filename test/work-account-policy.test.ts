@@ -11,7 +11,6 @@ import {
   type Db,
 } from "../src/db";
 import { missingAgentAccountSteps } from "../src/loop/item-reads";
-import { createOnboardingReadiness } from "../src/onboarding-readiness";
 import { createRunnerPlacement, type PlacementRefusal } from "../src/runner-placement";
 import { saveWork, startWork } from "../src/work-start";
 import { tempStore } from "./pglite";
@@ -213,9 +212,6 @@ for (const row of TABLE)
         expect(missing).toEqual(signedIn ? null : { reason: "no-agent-account", agent });
         const facts = await db.run((q) => viewerSetupFactsSteps(q, "acme", "requester", false));
         expect(facts.agent).toBe(signedIn);
-        const viewer = { workspaceId: "acme", userId: "requester", teamId: TEAM, now: NOW };
-        const { agents } = await createOnboardingReadiness(db)(viewer);
-        if (agent !== "opencode") expect(agents[agent] === "connected").toBe(signedIn);
       });
 
 const TYPES = ["subscription", "api_key"] as const;

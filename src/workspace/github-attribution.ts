@@ -17,7 +17,6 @@ import { createGitHubUserGrants } from "./github-user-grant";
 import {
   cookieValue,
   requestWorkspaceSession,
-  sameSecret,
   validWorkspaceCsrf,
   workspaceSecret,
   workspaceTokenHash,
@@ -81,67 +80,6 @@ export function createGitHubAttributionLink(options: {
     configured: options.client !== undefined,
     githubUserToken: (workspaceId: string, userId: string) =>
       grants?.token(workspaceId, userId) ?? Promise.resolve(null),
-    async startFromPage(request: Request, returnPath: string): Promise<Response> {
-      const url = new URL(request.url);
-      if (request.method !== "POST") return reply({ error: "Method not allowed" }, 405);
-      if (attributionReturnPath(returnPath) !== returnPath)
-        throw new Error("GitHub credit can only return to Settings or an onboarding page.");
-      if (
-        url.origin !== origin ||
-        request.headers.get("origin") !== origin ||
-        (request.headers.has("host") &&
-          request.headers.get("host")?.toLowerCase() !== url.host.toLowerCase())
-      )
-        return reply({ error: "Use the configured Paws origin." }, 403);
-      let access = await requestWorkspaceSession(options.store, request, now());
-      if (!access) return reply({ error: "Sign in to Paws." }, 401);
-      const form = await readForm(request).catch((caughtError1) => {
-        journalCaught(caughtError1, "github-attribution.startFromPage.readForm", null);
-        return null;
-      });
-      if (form === null || !sameSecret(form.get("csrf"), access.session.csrfToken))
-        return reply({ error: "CSRF token required." }, 403);
-      if (form.get("consent") !== "yes")
-        return reply(
-          { error: "Explicit consent to public commit and pull request attribution is required." },
-          400,
-        );
-      if (!options.client) return reply({ error: NOT_CONFIGURED }, 503);
-      const binding: AttributionBinding = {
-        workspaceId: access.principal.workspaceId,
-        userId: access.principal.userId,
-        sessionHash: access.session.tokenHash,
-      };
-      try {
-        await options.refresh(binding.workspaceId, binding.userId);
-        access = await requestWorkspaceSession(options.store, request, now());
-        if (
-          !access ||
-          access.session.tokenHash !== binding.sessionHash ||
-          access.principal.workspaceId !== binding.workspaceId
-        )
-          throw new Error("Session changed.");
-        await requireAttributionSession(options.store, binding, now());
-        const started = await begin(options.client, binding, returnPath);
-        return new Response(null, {
-          status: 303,
-          headers: {
-            location: started.authorizeUrl,
-            "set-cookie": started.cookie,
-            "cache-control": "no-store",
-            "referrer-policy": "no-referrer",
-          },
-        });
-      } catch (caughtError2) {
-        journalCaught(caughtError2, "github-attribution.startFromPage.refresh", null);
-        return reply(
-          {
-            error: "GitHub attribution could not be verified. Check membership and sign in again.",
-          },
-          403,
-        );
-      }
-    },
     async handle(request: Request): Promise<Response | null> {
       const url = new URL(request.url);
       if (![PATH, CALLBACK].includes(url.pathname)) return null;
@@ -298,31 +236,6 @@ function verifier(browser: string, state: string) {
   return createHmac("sha256", browser).update(state).digest("base64url");
 }
 
-async function readForm(request: Request): Promise<URLSearchParams> {
-  if (
-    request.headers.get("content-type")?.split(";")[0]?.trim() !==
-    "application/x-www-form-urlencoded"
-  )
-    throw new Error("Expected a form.");
-  const reader = request.body?.getReader();
-  if (reader === undefined) throw new Error("Missing body");
-  const chunks: Uint8Array[] = [];
-  let length = 0;
-  try {
-    for (;;) {
-      const result = await reader.read();
-      if (result.done) return new URLSearchParams(Buffer.concat(chunks).toString("utf8"));
-      length += result.value.byteLength;
-      if (length > 4096) {
-        await reader.cancel();
-        throw new Error("Request too large");
-      }
-      chunks.push(result.value);
-    }
-  } finally {
-    reader.releaseLock();
-  }
-}
 function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }

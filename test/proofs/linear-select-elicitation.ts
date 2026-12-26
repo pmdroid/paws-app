@@ -1,11 +1,10 @@
-import { createHmac } from "node:crypto";
 import { enqueueOutbox } from "../../src/db";
-import { createInboxStore, handleLinearWebhook } from "../../src/linear";
+import { parseAgentEvent } from "../../src/linear";
 import type { Proof } from "./harness";
 
 export default {
   covers: ["src/linear/events.ts", "src/linear/sessions.ts", "src/loop/dispatch.ts"],
-  summary: "Linear receives select options, and a signed reply keeps its author and signal.",
+  summary: "Linear receives select options, and a reply keeps its author and signal.",
   agent: () => [],
   async run(proof) {
     const sessionId = "select-session";
@@ -36,8 +35,6 @@ export default {
     );
 
     const signalMetadata = { value: "approve" };
-    const store = createInboxStore(proof.store);
-    const secret = "linear-proof-secret";
     const body = JSON.stringify({
       type: "AgentSessionEvent",
       action: "prompted",
@@ -52,23 +49,10 @@ export default {
         signalMetadata,
       },
     });
-    const response = await handleLinearWebhook(
-      new Request("http://localhost/webhooks/linear", {
-        method: "POST",
-        body,
-        headers: {
-          "linear-signature": createHmac("sha256", secret).update(body).digest("hex"),
-          "linear-delivery": "select-delivery",
-        },
-      }),
-      secret,
-      { store },
-    );
-    const reply = (await store.listUnhandled())[0];
+    const reply = parseAgentEvent(body, "select-delivery", Date.now());
     proof.expect(
-      "the signed and persisted prompt exposes its author, signal and metadata",
-      response.ok &&
-        reply?.actorId === "actual-author" &&
+      "the prompt exposes its author, signal and metadata",
+      reply?.actorId === "actual-author" &&
         reply.signal === "select" &&
         Bun.deepEquals(reply.signalMetadata, signalMetadata),
       reply,

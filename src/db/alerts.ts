@@ -28,9 +28,6 @@ import { alias } from "drizzle-orm/pg-core";
 import { JOB_KIND, LINEAR_PROVIDER } from "../core";
 import type { CloseoutFailedTests } from "./closeout-progress";
 import { type Q, type Steps } from "./db";
-import { syncCursorSteps } from "./inbox-rows";
-import { getWorkItemSteps } from "./items";
-import { itemsForLinearIssueSteps } from "./work-item-fields";
 import { jsonItemId } from "./jobs";
 import { jsonField, jsonText } from "./json-text";
 import { activeRunnerIdsSteps, runnerOccupancySteps } from "./runner-capacity";
@@ -453,27 +450,6 @@ export function* orphanedBlockerFactsSteps(q: Q): Steps<OrphanedBlockerRow[]> {
     }
   }
   return rows;
-}
-
-export function* redelegationFailuresSteps(q: Q) {
-  const { job } = q.t;
-  const dead = yield* q.all(
-    q.orm
-      .select({ payload: job.payload, reason: job.lastError, since: job.finishedAt })
-      .from(job)
-      .where(and(eq(job.queue, "linear.redelegation"), eq(job.status, "dead"))),
-  );
-  const failures = [];
-  for (const { payload, reason, since } of dead) {
-    const { issueId, delegatedAtMs } = payload as { issueId: string; delegatedAtMs: number };
-    if (reason === null || since === null) continue;
-    if ((yield* syncCursorSteps(q, `delegated:${issueId}`)) !== delegatedAtMs) continue;
-    const [latest] = yield* itemsForLinearIssueSteps(q, issueId);
-    if (latest?.state !== "cancelled" || latest.createdAt > delegatedAtMs) continue;
-    const item = yield* getWorkItemSteps(q, latest.id);
-    if (item) failures.push({ identifier: item.key, reason, since });
-  }
-  return failures;
 }
 
 export function* admittedRunnerVersionsSteps(q: Q) {

@@ -1,145 +1,62 @@
+import { TIMESTAMP_WINDOW_MS, createLinearWebhookRoute, parseAgentEvent } from "../src/linear";
 import { createHmac } from "node:crypto";
 import { describe, expect, test } from "bun:test";
 import { startPaws } from "../src/index";
-import {
-  TIMESTAMP_WINDOW_MS,
-  handleLinearWebhook,
-  isPawsStop,
-  sessionCreatedKey,
-  type InboxStore,
-} from "../src/linear";
-import { createInboxStore } from "../src/linear";
 import { migratedHome } from "./helpers";
 import { localEnv, ownPage } from "./local-paws";
-import { tempStore } from "./pglite";
-import { waitFor } from "./wait-for";
 
 const SECRET = "webhook-secret";
 
 describe("linear webhooks", () => {
   test.each([
-    ["missing_signature", ""],
-    ["missing_secret", undefined],
-    ["bad_signature", "x"],
-    ["bad_signature", "ff".repeat(32)],
-    ["stale_timestamp", undefined],
-    ["missing_timestamp", undefined],
-  ] as const)("rejects %s without calling the inbox store", async (reason, signature) => {
+    ["a missing signature", ""],
+    ["an unset secret", undefined],
+    ["a malformed signature", "x"],
+    ["a wrong signature", "ff".repeat(32)],
+    ["an old delivery", undefined],
+    ["a delivery without a time", undefined],
+  ] as const)("refuses %s without calling the plugin", async (reason, signature) => {
     const now = 1_700_000_000_000;
-    const calls: PropertyKey[] = [];
-    const store = new Proxy({} as InboxStore, {
-      get: (_, method) => async () => {
-        calls.push(method);
-        return { inserted: true, handled: false };
-      },
-    });
-    const at = reason === "stale_timestamp" ? now - TIMESTAMP_WINDOW_MS - 1 : now;
+    const calls: string[] = [];
+    const at = reason === "an old delivery" ? now - TIMESTAMP_WINDOW_MS - 1 : now;
     const body =
-      reason === "missing_timestamp"
+      reason === "a delivery without a time"
         ? JSON.stringify({ type: "AgentSessionEvent", action: "created" })
         : agentBody(at, "ses_1", "iss_1");
-    const request = signedRequest(body, SECRET, "del-1", signature);
-    if (reason === "missing_timestamp") request.headers.set("linear-timestamp", String(now));
-    const response = await handleLinearWebhook(
-      request,
-      reason === "missing_secret" ? null : SECRET,
-      {
-        store,
-        now: () => now,
-      },
+    const request = new Request(
+      "http://127.0.0.1/webhooks/linear",
+      signedInit(body, SECRET, "del-1", signature),
     );
+    request.headers.set("linear-timestamp", String(now));
+    const response = await createLinearWebhookRoute({
+      webhookSecrets: async () => [reason === "an unset secret" ? null : SECRET],
+      workspaceFor: async () => "workspace",
+      membersChanged: async () => calls.push("members"),
+      plugin: async () => {
+        calls.push("plugin");
+        return new Response(null, { status: 200 });
+      },
+      setCursor: async (name) => void calls.push(name),
+      now: () => now,
+    })(request);
     expect(response.status).toBe(401);
-    expect(await response.json()).toEqual({ ok: false, reason });
     expect(calls).toEqual([]);
   });
 
-  test("commits a delivery before acknowledging and does not wait on the follow-up", async () => {
-    const { db, close } = await tempStore();
-    const store = createInboxStore(db);
-    const now = 1_700_000_000_000;
-    const body = agentBody(now, "ses_1", "iss_1");
-    let release = () => {};
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const calls: string[] = [];
-    let followedUp = false;
-    const response = await handleLinearWebhook(signedRequest(body, SECRET, "del-1"), SECRET, {
-      store,
-      now: () => now,
-      onEvent: async (event) => {
-        calls.push(event.dedupeKey);
-        await gate;
-        followedUp = true;
-      },
-    });
-    expect(followedUp).toBe(false);
-    expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ ok: true, duplicate: false });
-    expect((await store.listUnhandled()).map((event) => event.dedupeKey)).toEqual([
-      sessionCreatedKey("ses_1"),
-    ]);
-    await waitFor(() => calls.length === 1, { what: "the webhook to start delivering" });
-    expect(calls).toEqual([sessionCreatedKey("ses_1")]);
-
-    const replay = await handleLinearWebhook(signedRequest(body, SECRET, "del-2"), SECRET, {
-      store,
-      now: () => now,
-      onEvent: () => {
-        calls.push("again");
-        return Promise.resolve();
-      },
-    });
-    expect(replay.status).toBe(200);
-    expect(await replay.json()).toEqual({ ok: true, duplicate: true });
-    expect(calls).toEqual([sessionCreatedKey("ses_1")]);
-
-    release();
-    await waitFor(async () => (await store.listUnhandled()).length === 0, {
-      what: "the delivered event to be marked handled",
-    });
-    expect(followedUp).toBe(true);
-    await close();
-  });
-
-  test("a prompted /paws stop reply arrives as a stop signal, like the poller reads it", async () => {
-    const { db, close } = await tempStore();
-    const store = createInboxStore(db);
-    const now = 1_700_000_000_000;
-    const prompted = (id: string, body: string) =>
-      JSON.stringify({
-        webhookTimestamp: now,
-        type: "AgentSessionEvent",
-        action: "prompted",
-        agentSession: { id: "ses_1", issueId: "iss_1" },
-        agentActivity: { id, content: { type: "prompt", body } },
-      });
-    const seen: { body: string | null; signal: string | null }[] = [];
-    for (const [id, body] of [
-      ["act_1", "  /paws stop please"],
-      ["act_2", "Please do not /paws stop yet"],
-    ] as const) {
-      const response = await handleLinearWebhook(
-        signedRequest(prompted(id, body), SECRET, `del-${id}`),
-        SECRET,
-        {
-          store,
-          now: () => now,
-          onEvent: (event) => {
-            seen.push({ body: event.body, signal: event.signal });
-            return Promise.resolve();
-          },
-        },
-      );
-      expect(response.status).toBe(200);
-    }
-    await waitFor(() => seen.length === 2, { what: "both prompted events to be delivered" });
-    const stop = { body: "  /paws stop please", signal: "stop" };
-    const plain = { body: "Please do not /paws stop yet", signal: null };
-    expect(seen).toHaveLength(2);
-    expect(seen).toEqual(expect.arrayContaining([stop, plain]));
-    expect(isPawsStop(stop.body)).toBe(true);
-    await close();
+  test("a prompted /paws stop reply arrives as a stop signal", () => {
+    const signal = (body: string) =>
+      parseAgentEvent(
+        JSON.stringify({
+          type: "AgentSessionEvent",
+          action: "prompted",
+          agentSession: { id: "ses_1", issueId: "iss_1" },
+          agentActivity: { id: "act", content: { type: "prompt", body } },
+        }),
+        "delivery",
+        1,
+      )?.signal;
+    expect(signal("  /paws stop please")).toBe("stop");
+    expect(signal("Please do not /paws stop yet")).toBeNull();
   });
 
   test("startPaws leaves webhook routes off unless PAWS_WEBHOOKS is set", async () => {
@@ -200,18 +117,6 @@ function agentBody(now: number, sessionId: string, issueId: string): string {
     webhookTimestamp: now,
     agentSession: { id: sessionId, issueId },
   });
-}
-
-function signedRequest(
-  body: string,
-  secret: string,
-  deliveryId: string,
-  signature?: string,
-): Request {
-  return new Request(
-    "http://127.0.0.1/webhooks/linear",
-    signedInit(body, secret, deliveryId, signature),
-  );
 }
 
 function signedInit(

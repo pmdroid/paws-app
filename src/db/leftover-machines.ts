@@ -1,7 +1,14 @@
 import { and, eq, inArray, isNull, ne, notInArray } from "drizzle-orm";
 import type { Q, Steps } from "./db";
 
-const RETIRED_QUEUES = ["member_vm.provision", "member_vm.delete"];
+const RETIRED_QUEUES = [
+  "member_vm.provision",
+  "member_vm.delete",
+  "linear.redelegation",
+  "parent.delegations",
+  "workspace.assignment",
+  "workspace.assignment.expire",
+];
 
 export type LeftoverMachines = { vms: string[]; runners: { id: string; name: string }[] };
 
@@ -16,7 +23,7 @@ export function* leftoverMachinesSteps(q: Q, now: number): Steps<LeftoverMachine
         finishedAt: now,
         lockedBy: null,
         lockedUntil: null,
-        lastError: "member VMs were removed from Paws",
+        lastError: "Paws no longer has this kind of job",
       })
       .where(and(inArray(job.queue, RETIRED_QUEUES), inArray(job.status, ["pending", "running"]))),
   );

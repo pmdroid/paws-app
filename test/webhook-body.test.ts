@@ -1,8 +1,7 @@
 import { expect, test } from "bun:test";
 import { createHmac } from "node:crypto";
-import { createInboxStore, handleLinearWebhook, type InboxStore } from "../src/linear";
+import { createLinearWebhookRoute } from "../src/linear";
 import { readWebhookBody } from "../src/webhook-body";
-import { tempStore } from "./pglite";
 import { postGitHubWebhook } from "./github-host";
 
 const secret = "synthetic-webhook-body-secret";
@@ -16,7 +15,7 @@ type Endpoint = {
   handle: (request: Request, secret: string | null) => Promise<Response>;
 };
 
-function endpoints(store: InboxStore): [Endpoint, Endpoint] {
+function endpoints(): [Endpoint, Endpoint] {
   return [
     {
       name: "github",
@@ -37,14 +36,20 @@ function endpoints(store: InboxStore): [Endpoint, Endpoint] {
         "linear-signature": createHmac("sha256", secret).update(body).digest("hex"),
         "linear-delivery": "body-delivery",
       }),
-      handle: (request, key) => handleLinearWebhook(request, key, { store, now: () => now }),
+      handle: (request, key) =>
+        createLinearWebhookRoute({
+          webhookSecrets: async () => [key],
+          workspaceFor: async () => "workspace",
+          plugin: async () => new Response(null, { status: 200 }),
+          setCursor: async () => {},
+          now: () => now,
+        })(request),
     },
   ];
 }
 
 test("GitHub body reader saturation leaves Linear and internal capacity available", async () => {
-  const { db, close } = await tempStore();
-  const [github, linear] = endpoints(createInboxStore(db));
+  const [github, linear] = endpoints();
   const controller = new AbortController();
   const delivery = (
     endpoint: Endpoint,
@@ -76,19 +81,13 @@ test("GitHub body reader saturation leaves Linear and internal capacity availabl
   } finally {
     controller.abort();
     await Promise.all(pending);
-    await close();
   }
   expect((await Promise.all(pending)).map(({ status }) => status)).toEqual(Array(16).fill(408));
 });
 
 for (const name of ["github", "linear"]) {
   async function withEndpoint(run: (endpoint: Endpoint) => Promise<void>) {
-    const { db, close } = await tempStore();
-    try {
-      await run(endpoints(createInboxStore(db)).find((endpoint) => endpoint.name === name)!);
-    } finally {
-      await close();
-    }
+    await run(endpoints().find((endpoint) => endpoint.name === name)!);
   }
 
   test(`${name} rejects malformed signatures without consuming the request body`, async () => {
