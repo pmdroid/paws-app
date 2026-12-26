@@ -144,7 +144,7 @@ function runtimeConfig(
 const OPEN_VM =
   "A Hetzner VM is still open. Wait until Paws has deleted it before changing the token, location, server type or firewall.";
 const UNREADABLE = "Paws could not load the saved Hetzner settings.";
-const UNREADABLE_OPEN = `${UNREADABLE} It can't delete the Hetzner VM that is still open, so delete that server in the Hetzner console. It costs money until then.`;
+const UNREADABLE_OPEN = `${UNREADABLE} A Hetzner VM is still open and costs money. Paws can't delete it or take new settings until it can read the old ones, for example with the plugin version that saved them. You can delete the server in the Hetzner console, but Paws keeps counting its cost.`;
 
 export async function unreadableProblem(host: VmPluginSetupHost) {
   return (await host.hasOpenVms()) ? UNREADABLE_OPEN : `${UNREADABLE} Save them again.`;

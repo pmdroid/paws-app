@@ -1266,7 +1266,29 @@ test("settings that a newer copy extended still work, so its server can be delet
   const { plugin, sweep } = await w.start("bundled");
   expect(plugin.setup.ready).toBe(true);
   await sweep();
-  expect(await w.bill()).toMatchObject({ serverId: "75", endedAt: null });
+  expect(await w.release()).toBe(true);
+  await sweep();
+  await sweep();
+  expect(await w.bill()).toMatchObject({ serverId: "75", cleanup: "deleted" });
+});
+
+test("an installed copy that alone can read the saved settings runs and deletes the server", async () => {
+  const w = await switching();
+  await (await w.start("bundled")).sweep();
+  expect(await w.release()).toBe(true);
+  await w.save(savedSetup.replace('"architecture"', '"arch"'));
+  expect((await w.start("bundled")).plugin.setup.ready).toBe(false);
+  await w.install((code) =>
+    code.replace(
+      /,(\w+) as default\};?\s*$/,
+      `};export default ({vm})=>$1({vm:{...vm,setup:{...vm.setup,read:async(name)=>(await vm.setup.read(name))?.replace('"arch"','"architecture"')??null}}})`,
+    ),
+  );
+  const { fromPackage, sweep } = await w.start("installed");
+  expect(fromPackage).toBe(true);
+  await sweep();
+  await sweep();
+  expect(await w.bill()).toMatchObject({ serverId: "75", cleanup: "deleted" });
 });
 
 test("a server that is still open when its settings can't be read is named, and never forgotten", async () => {
@@ -1278,7 +1300,7 @@ test("a server that is still open when its settings can't be read is named, and 
   await w.save("not JSON");
   for (const copy of ["bundled", "installed"] as const) {
     const { plugin, sweep } = await w.start(copy);
-    expect(plugin.setup.note()).toContain("delete that server in the Hetzner console");
+    expect(plugin.setup.note()).toContain("still open and costs money");
     await sweep();
     await sweep();
     expect(

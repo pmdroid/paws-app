@@ -284,8 +284,6 @@ export function createPluginPackages(options: {
         const rows = (yield* pluginPackagesSteps(q)).filter((row) => row.package === name);
         if (!rows.length) return false;
         for (const { kind, pluginId } of rows) {
-          // Why: The bundled copy takes over again. It knows the same servers and deletes them, so nothing in use loses its plugin.
-          if (replacesBundled(kind as PluginManifest["kind"], pluginId, name)) continue;
           if (kind === "vm-provider") {
             const [open] = yield* openVmAllocationsSteps(q, pluginId);
             if (open)
@@ -293,7 +291,11 @@ export function createPluginPackages(options: {
                 `Server ${open.name} still has an open billing record. Wait for confirmed deletion before removing the plugin.`,
               );
           }
-          if (yield* pluginInUseSteps(q, kind, pluginId))
+          // Why: The bundled copy takes over again, so nothing in use loses its plugin.
+          if (
+            !replacesBundled(kind as PluginManifest["kind"], pluginId, name) &&
+            (yield* pluginInUseSteps(q, kind, pluginId))
+          )
             throw new PluginPackageError(
               kind === "issue-provider"
                 ? "This plugin is still connected. Disconnect it first."

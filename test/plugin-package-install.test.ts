@@ -482,7 +482,7 @@ test("only Jira's own package replaces the bundled copy, and it can be removed w
   expect(await packages.remove(actor, jira)).toBe(true);
 });
 
-test("Hetzner's own package can be removed while a server is open, because the bundled copy takes over", async () => {
+test("Hetzner's own package stays while a server is open, because the bundled copy may not read its settings", async () => {
   const { db, actor, packages, publish } = await fixture();
   const hetzner = "@pmdroid/paws-plugin-hetzner";
   publish(
@@ -515,6 +515,10 @@ test("Hetzner's own package can be removed while a server is open, because the b
     }),
   );
   expect(await db.run((q) => openVmAllocationsSteps(q, "hetzner"))).toHaveLength(1);
+  await expect(packages.remove(actor, hetzner)).rejects.toThrow("open billing record");
+  await db.run((q) =>
+    q.exec(q.orm.update(q.t.hetznerAllocation).set({ endedAt: NOW, cleanup: "deleted" })),
+  );
   expect(await packages.remove(actor, hetzner)).toBe(true);
 });
 
