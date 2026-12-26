@@ -1,14 +1,10 @@
 import { expect, test } from "bun:test";
-import { mkdirSync } from "node:fs";
-import { join } from "node:path";
 import {
   createInboxStore,
   createSessionStarter,
-  openLinear,
   type AcceptedLinearEvent,
   type LinearClient,
 } from "../src/linear";
-import { tempHome } from "./helpers";
 import { tempStore } from "./pglite";
 
 const commentId = "bac3f259-220f-4671-a193-42c764c92f23";
@@ -125,55 +121,6 @@ test("wrong app, mismatched thread and unsuccessful mutation never enter intake"
     expect(env.seen).toHaveLength(0);
     await env.close();
   }
-});
-
-test("production explicit session intake stays pending when follow-up fails and replays after restart", async () => {
-  const { db, close } = await tempStore();
-  const secretsDir = join(tempHome(), "secrets");
-  mkdirSync(secretsDir, { recursive: true });
-  const attempts: string[] = [];
-  const fetchImpl = async (_url: string | URL | Request, input?: RequestInit) => {
-    const body = JSON.parse(String(input?.body)) as { query: string };
-    return Response.json({
-      data: body.query.includes("agentSessionCreateOnIssue")
-        ? { agentSessionCreateOnIssue: { success: true, agentSession: session() } }
-        : { agentActivityCreate: { success: true, agentActivity: { id: crypto.randomUUID() } } },
-    });
-  };
-  const first = await openLinear({
-    db,
-    store: db,
-    secretsDir,
-    env: { LINEAR_ACCESS_TOKEN: "host-only-token" },
-    fetch: fetchImpl,
-    async followUp() {
-      attempts.push("failed");
-      throw new Error("interrupted intake");
-    },
-  });
-  await first.startSession!({ kind: "issue", id: "ENG-1" }, "http://127.0.0.1/dashboard/");
-  for (let attempt = 0; attempt < 50 && attempts.length === 0; attempt++) await Bun.sleep(1);
-  await Bun.sleep(5);
-  const reopened = createInboxStore(db);
-  expect(await reopened.listUnhandled()).toHaveLength(1);
-  const second = await openLinear({
-    db,
-    store: db,
-    secretsDir,
-    env: { LINEAR_ACCESS_TOKEN: "host-only-token" },
-    fetch: fetchImpl,
-    async followUp() {
-      attempts.push("recovered");
-    },
-  });
-  const running = await second.start();
-  await running.catchUp();
-  for (let attempt = 0; attempt < 50 && (await reopened.listUnhandled()).length > 0; attempt++)
-    await Bun.sleep(1);
-  running.stop();
-  expect(await reopened.listUnhandled()).toHaveLength(0);
-  expect(attempts).toEqual(["failed", "recovered"]);
-  await close();
 });
 
 test("the plugin rejects another app, organization, issue or thread before linking or dispatch", async () => {

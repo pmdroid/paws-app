@@ -178,7 +178,6 @@ export type PlacementPrecomputed = {
 type PlacementOptions = {
   store: Db;
   apiKeySteps?: (q: Q, accountId: string) => Steps<boolean>;
-  sessionActorSteps?: (q: Q, sessionId: string) => Steps<string | undefined>;
   canCreateIssueVmSteps?: (
     q: Q,
     input: { workspaceId: string; memberUserId: string; at: number },
@@ -286,11 +285,7 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
         missing: "issue_missing",
       });
     const placement = item ? { ownerUserId: yield* itemOwnerUserIdSteps(q, item.id) } : null;
-    const ownership = item
-      ? yield* delegatedLinearUserIdSteps(q, item.id)
-      : ((options.sessionActorSteps
-          ? yield* options.sessionActorSteps(q, session.sessionId)
-          : undefined) ?? session.creatorId);
+    const ownership = item ? yield* delegatedLinearUserIdSteps(q, item.id) : session.creatorId;
     return {
       item,
       session: session as typeof session | null,

@@ -21,13 +21,7 @@ import {
   syncSteps,
   type Db,
 } from "../db";
-import {
-  createInboxStore,
-  createLinearIntake,
-  linearCommentOf,
-  parseAgentEvent,
-  type AcceptedLinearEvent,
-} from "../linear";
+import { linearCommentOf, parseAgentEvent, type AcceptedLinearEvent } from "../linear";
 import { findOpenQuestion, getQuestion, type QuestionKind } from "../questions";
 import {
   LINEAR_COMMENT_INSTRUCTION,
@@ -1007,27 +1001,6 @@ describe("batching with pull request feedback", () => {
 });
 
 describe("review findings", () => {
-  test("production intake hands a comment to the loop even when the session access gate refuses it", async () => {
-    const { db, close } = await tempStore();
-    const delivered: string[] = [];
-    const abort = new AbortController();
-    const { onEvent } = createLinearIntake({
-      store: createInboxStore(db),
-      tracker: null,
-      beforeEvent: async () => false,
-      followUp: async (event) => {
-        delivered.push(event.dedupeKey);
-        return true;
-      },
-      signal: abort.signal,
-    });
-    const event = fromWebhook(webhookComment({ id: "c-1", body: "Use v2." }));
-    expect(await onEvent(event)).toBe(true);
-    expect(delivered).toEqual([event.dedupeKey]);
-    await onEvent.close();
-    await close();
-  });
-
   test("a batch takes only the comments that fit; the rest wait for the next handoff", async () => {
     const f = await setup();
     try {

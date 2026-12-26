@@ -39,6 +39,5 @@ const paws = await startPaws({
   LINEAR_CLIENT_ID: "client",
   LINEAR_CLIENT_SECRET: "fake-secret",
 });
-await paws.catchUp();
 paws.stop();
 console.log(JSON.stringify({ requests }));
