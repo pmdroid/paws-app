@@ -295,16 +295,17 @@ export function githubClient(
   let n = 0;
   const mergeShas = new Map<number, string>();
   const mergedHeads = new Map<number, string>();
+  const edits = new Map<number, { title?: string; body?: string }>();
   const tip = (branch: string) =>
     exec("git", ["--git-dir", bare, "rev-parse", "--verify", `refs/heads/${branch}`])
       .then(({ stdout }) => stdout.trim())
       .catch(() => null);
   const pullJson = async (number: number) => {
-    const { title, body, head, base } = github.opened[number - 1]!;
+    const { title, body, head, base } = { ...github.opened[number - 1]!, ...edits.get(number) };
     const merged = mergeShas.get(number);
     const sha = mergedHeads.get(number) ?? (await tip(head)) ?? "0".repeat(40);
     const pull = { repository: fullName, number, title, body, branch: head, base, sha };
-    return fakePull({ ...pull, ...(merged ? { merged } : {}) });
+    return { ...fakePull({ ...pull, ...(merged ? { merged } : {}) }), mergeable: !merged };
   };
   return {
     async request(req): Promise<GitHubResponse> {
@@ -359,9 +360,9 @@ export function githubClient(
       }
       if (/\/pulls\/\d+$/.test(req.path)) {
         const number = Number(req.path.split("/").at(-1));
-        const pull = github.opened[number - 1];
-        if (!pull) return { status: 404, body: {} };
-        if (req.method === "PATCH") Object.assign(pull, req.body);
+        if (!github.opened[number - 1]) return { status: 404, body: {} };
+        if (req.method === "PATCH")
+          edits.set(number, { ...edits.get(number), ...(req.body as { title?: string }) });
         return { status: 200, body: await pullJson(number) };
       }
       const branch = /\/git\/ref\/heads\/(main|paws\/.+)$/.exec(req.path)?.[1];

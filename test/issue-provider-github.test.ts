@@ -1,6 +1,6 @@
 import { test, expect } from "bun:test";
 import { generateKeyPairSync, createHmac } from "node:crypto";
-import { handleGitHubWebhook, checkGitHubSignature } from "../src/github";
+import { checkGitHubSignature } from "../src/github";
 import {
   createGitHubIssuesProvider,
   createFakeIssueSource,
@@ -24,6 +24,7 @@ import { createGitHubIssueRoutes, registerGitHubIssues } from "../src/source-wir
 import { startWorkFromIssue } from "../src/work-start";
 import { tempStore } from "./pglite";
 import { seed } from "./pglite-fixtures";
+import { postGitHubWebhook } from "./github-host";
 
 const secret = "synthetic-webhook-key";
 const repository = "demo/tools";
@@ -493,7 +494,7 @@ test("routing pins the signing App, rejects changed installations and rechecks q
     expect(intake.instances()).toHaveLength(2);
     const send = async (key: string, body: unknown) => {
       const eventRequest = delivery(body, key);
-      return handleGitHubWebhook(
+      return postGitHubWebhook(
         new Request("https://example.test/webhooks/github", {
           method: "POST",
           headers: eventRequest.headers,

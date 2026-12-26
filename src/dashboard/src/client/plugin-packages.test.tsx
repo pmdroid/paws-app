@@ -96,6 +96,12 @@ async function check(version: string, needs: string[]) {
   await shows("Only install plugins you trust.");
 }
 
+test("a bundled connected app shows its plugin kind", async () => {
+  listing.bundled.push({ id: "hoot", kind: "connected-app", label: "Hoot" });
+  await open();
+  expect(text()).toContain("Connected app");
+});
+
 test("an admin checks a package, reads the warning and installs it once", async () => {
   await open();
   expect(text()).toContain("No plugins installed yet.");

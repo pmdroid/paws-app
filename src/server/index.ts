@@ -1,3 +1,4 @@
+export { connectedAppRoutes } from "./connected-app";
 export { serverStore, startServer, type TlsServer } from "./serve";
 export type { ServerOptions } from "./serve";
 export {
@@ -6,11 +7,12 @@ export {
   retireHootSignIns,
   loadHootIntegration,
 } from "./hoot-integration";
+export { codeHostChecks } from "./code-host-health";
+export { createGitHubSetupPages } from "./github-setup-pages";
 export { createHostedGitHubConnect } from "./github-connect";
 export { createGitHubStatusCache, type GitHubStatusCache } from "./github-status-cache";
 export {
   createInstallationRepositoryCache,
-  refreshingInstallations,
   type InstallationRepositoryCache,
 } from "./github-installation-cache";
 

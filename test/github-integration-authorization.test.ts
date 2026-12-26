@@ -23,6 +23,7 @@ import {
   recordLinearInstallation,
   revokeLinearInstallation,
 } from "../src/db";
+import { noApp } from "./github-host";
 import { copyMigratedPglite, tempStore } from "./pglite";
 
 test("transient production authorization persists a wait, survives restart and recovers once alongside a sibling", async () => {
@@ -36,7 +37,7 @@ test("transient production authorization persists a wait, survives restart and r
   const env = { GITHUB_AUTH: "app", PAWS_HOME: root };
   const host = createGitHubIntegration({
     runtime: loadRuntime(env),
-    env,
+    resolveApp: noApp,
     repositoryForItem: async () => ({
       owner: "acme",
       repo: "widgets",
@@ -149,7 +150,7 @@ test("real LinearTaskAccess distinguishes revoked installation from unavailable 
   };
   const host = createGitHubIntegration({
     runtime: loadRuntime({ GITHUB_AUTH: "app" }),
-    env: {},
+    resolveApp: noApp,
     repositoryForItem: async () => ({
       owner: "acme",
       repo: "widgets",
@@ -186,7 +187,7 @@ test("an App task with a selected repository starts without an attribution wait"
   const env = { GITHUB_AUTH: "app" };
   const host = createGitHubIntegration({
     runtime: loadRuntime(env),
-    env,
+    resolveApp: noApp,
     repositoryForItem: async () => ({
       owner: "acme",
       repo: "chosen",
@@ -222,7 +223,7 @@ for (const later of [60_000, 11 * 60_000]) {
     const env = { GITHUB_AUTH: "app" };
     const host = createGitHubIntegration({
       runtime: loadRuntime(env),
-      env,
+      resolveApp: noApp,
       repositoryForItem: async () => ({
         owner: "acme",
         repo: "widgets",
@@ -263,7 +264,7 @@ test("a denied authorization after an issue change still stops the task", async 
   let allowed = true;
   const host = createGitHubIntegration({
     runtime: loadRuntime(env),
-    env,
+    resolveApp: noApp,
     repositoryForItem: async () => ({
       owner: "acme",
       repo: "widgets",
@@ -295,7 +296,7 @@ test("an item whose repository Paws cannot work out stops with that reason", asy
   const env = { GITHUB_AUTH: "app" };
   const host = createGitHubIntegration({
     runtime: loadRuntime(env),
-    env,
+    resolveApp: noApp,
     repositoryForItem: async () => null,
     integrationIdentity: () => syncSteps(() => "member"),
   });
@@ -336,7 +337,7 @@ test("invalidation forgets an ended item instead of reading it on every later ev
   const env = { GITHUB_AUTH: "app" };
   const host = createGitHubIntegration({
     runtime: loadRuntime(env),
-    env,
+    resolveApp: noApp,
     repositoryForItem: async () => ({
       owner: "acme",
       repo: "widgets",
@@ -367,7 +368,7 @@ test("production App authorization retries an unavailable check for about a minu
   const env = { GITHUB_AUTH: "app", PAWS_HOME: mkdtempSync(join(tmpdir(), "paws-retry-")) };
   const host = createGitHubIntegration({
     runtime: loadRuntime(env),
-    env,
+    resolveApp: noApp,
     repositoryForItem: async () => null,
     integrationIdentity: () => syncSteps(() => "member"),
   });
@@ -383,7 +384,7 @@ async function cachedAuthorization() {
   let ready = true;
   const host = createGitHubIntegration({
     runtime: loadRuntime(env),
-    env,
+    resolveApp: noApp,
     repositoryForItem: async () => ({
       owner: "acme",
       repo: "widgets",

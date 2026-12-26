@@ -5,17 +5,22 @@ export function* activeGithubConnectionsSteps(q: Q) {
   const c = q.t.workspaceGithubConnection;
   const rows = yield* q.all(
     q.orm
-      .select({ secret_id: c.secretId, generation: c.generation })
+      .select({
+        workspaceId: c.workspaceId,
+        secretId: c.secretId,
+        generation: c.generation,
+        installationId: c.installationId,
+        repositories: c.repositories,
+      })
       .from(c)
       .where(and(isNotNull(c.secretId), isNotNull(c.installationId))),
   );
-  return rows.map((row) => ({ secret_id: row.secret_id!, generation: row.generation }));
-}
-
-export function activeGithubConnections(
-  db: Db,
-): Promise<{ secret_id: string; generation: number }[]> {
-  return db.run((q) => activeGithubConnectionsSteps(q));
+  return rows.map((row) => ({
+    ...row,
+    secretId: row.secretId!,
+    installationId: row.installationId!,
+    repositories: JSON.parse(row.repositories) as string[],
+  }));
 }
 
 export function* anyWorkspaceSteps(q: Q): Steps<boolean> {

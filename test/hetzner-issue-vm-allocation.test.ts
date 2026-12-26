@@ -325,3 +325,21 @@ test("two admins saving at once don't overwrite each other", async () => {
   await expect(running.save({ location: "nbg1" }, deps)).rejects.toThrow("Someone else changed");
   expect(await running.values()).toMatchObject({ location: "fsn1", serverHourlyUsd: "0.013" });
 });
+
+test("an interrupted token change cannot re-enable placement with the previous project", async () => {
+  const { db } = await fixture();
+  const { deps, running, failToken, token } = await configured(db);
+  failToken(true);
+  await expect(running.save({ apiToken: "new-project", location: "nbg1" }, deps)).rejects.toThrow(
+    "disk full",
+  );
+  const restarted = await openHetznerUiSetup(db, {}, dashboard);
+  expect(restarted.config!.placement).toBe(false);
+  expect(token()).toBe("old-project");
+  failToken(false);
+  await expect(restarted.save({ placement: true }, deps)).rejects.toThrow("token");
+  expect((await openHetznerUiSetup(db, {}, dashboard)).config!.placement).toBe(false);
+  await restarted.save({ apiToken: "new-project", placement: true }, deps);
+  expect(token()).toBe("new-project");
+  expect((await openHetznerUiSetup(db, {}, dashboard)).config!.placement).toBe(true);
+});

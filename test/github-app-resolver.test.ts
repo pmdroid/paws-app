@@ -3,7 +3,7 @@ import { createHmac, createPublicKey, createVerify, generateKeyPairSync } from "
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createGitHubInstallationCheck, createWorkspaceGitHubActivation } from "../src/auth";
+import { createCodeHostContext, createWorkspaceGitHubActivation } from "../src/auth";
 import {
   gitHubWebhookSecret,
   importLegacyGitHubApp,
@@ -13,6 +13,7 @@ import {
 import { readSecretFile, saveSecret } from "../src/credentials";
 import type { Db } from "../src/db";
 import { startServer } from "../src/server";
+import { createGitHubInstallationCheck, gitHubHost } from "./github-host";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 
@@ -120,7 +121,7 @@ test("webhook checks follow a Settings rotation without a restart", async () => 
     port: 0,
     hostname: "127.0.0.1",
     webhooks: true,
-    statusEnv: { PAWS_HOME: dir },
+    codeHost: gitHubHost({ home: dir }),
   });
   const post = (secret: string) => {
     const body = "{}";
@@ -185,10 +186,10 @@ async function rotatedConnection(server: Record<string, string> = {}) {
   );
   const reads = async () => [
     await activation.resolve("acme/widgets"),
-    ...(await activation.installations()),
     activation.connection("secret-1", 5),
   ];
-  return { close, dir, env, stored, current, activation, reads };
+  const listed = () => createCodeHostContext({ db, home: dir, env }).connections.list();
+  return { close, dir, env, stored, current, activation, reads, listed };
 }
 
 test("stored connections use the server's current key and client secret for the same App", async () => {
@@ -201,6 +202,10 @@ test("stored connections use the server's current key and client secret for the 
         clientSecret: "server-secret-marker",
         generation: 5,
       });
+    expect(await f.listed()).toMatchObject([
+      { id: "ws", generation: 5, details: { installationId: "42" } },
+    ]);
+    expect((await f.listed())[0]!.details).not.toHaveProperty("appId");
   } finally {
     await f.close();
   }
@@ -215,6 +220,7 @@ test("stored connections keep their copy when the server names another App or ha
     const f = await rotatedConnection(server);
     try {
       for (const app of await f.reads()) expect(app).toEqual({ ...f.stored, generation: 5 });
+      expect((await f.listed())[0]!.details).toEqual({ installationId: "42", appId: "11" });
     } finally {
       await f.close();
     }
@@ -233,8 +239,6 @@ test("a rotated key passes the installation check without a reconnect", async ()
       return verifier.verify(accepted, signature ?? "", "base64url");
     };
     const check = createGitHubInstallationCheck({
-      home: f.dir,
-      env: f.env,
       resolve: (repository) => f.activation.resolve(repository),
       fetch: async (input, init) => {
         const path = new URL(String(input)).pathname;

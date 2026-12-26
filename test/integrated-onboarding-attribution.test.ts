@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { rmSync } from "node:fs";
-import { createGitHubInstallationCheck, createGitHubTokenProvider } from "../src/auth";
+import { createGitHubInstallationCheck, createGitHubTokenProvider } from "./github-host";
 import {
   FakeClock,
   appBotCommitIdentity,
@@ -296,8 +296,6 @@ test("onboarded authoritative creator resumes once with current App and no perso
       throw new Error(`Unexpected provider request ${url.pathname}`);
     }) as typeof fetch;
     const installation = createGitHubInstallationCheck({
-      home: root,
-      env: {},
       resolve: async () => app(),
       fetch: githubFetch,
     });

@@ -21,6 +21,7 @@ export {
 export {
   PROPOSED_PRIORITIES,
   TASK_MODES,
+  CODE_NEEDS_REPOSITORY,
   isReadOnlyTaskMode,
   isResponseTaskMode,
   type ProposedPriority,
@@ -281,6 +282,7 @@ export {
   usageLimitNotice,
   type QuotaSignal,
 } from "./quota";
+export { mapLimited } from "./map-limited";
 export { ULID_PATTERN, ulid } from "./ulid";
 export { linearBudgetIsLow, LOW_BUDGET_FRACTION } from "./linear-budget";
 export { assertQuestionOwner, StaleQuestionOwner } from "./question-owner";

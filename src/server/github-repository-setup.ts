@@ -37,16 +37,10 @@ import {
   readWorkspaceJson,
   requestWorkspaceSessionSteps,
   validWorkspaceCsrf,
-  type RequestedWorkspaceSession,
 } from "../workspace";
-import { discoverGitHubInstallation } from "./github-connect-status";
 import type { GitHubStatusCache } from "./github-status-cache";
-import { githubRepositoryChoices } from "./github-repository-choices";
-import {
-  createInstallationRepositoryCache,
-  type InstallationRepositoryCache,
-} from "./github-installation-cache";
-import { GitHubTokenError } from "../github";
+import type { GitHubSetupCalls } from "./github-setup-calls";
+import type { InstallationRepositoryCache } from "./github-installation-cache";
 import { dashboardUrl } from "../dashboard-links";
 
 const START = "/api/workspaces/github-setup";
@@ -71,6 +65,7 @@ export function createGitHubRepositorySetup(options: {
   home: string;
   env: Record<string, string | undefined>;
   origin: string;
+  github: GitHubSetupCalls;
   teams: (
     request: Request,
     signal: AbortSignal,
@@ -78,20 +73,15 @@ export function createGitHubRepositorySetup(options: {
   fetch?: typeof fetch;
   now?: () => number;
   cache?: GitHubStatusCache;
-  installations?: InstallationRepositoryCache;
+  installations: InstallationRepositoryCache;
 }) {
   const { store } = options;
   const now = options.now ?? Date.now;
   const http = options.fetch ?? fetch;
-  const installations =
-    options.installations ?? createInstallationRepositoryCache({ fetch: http, now });
   const activation = createWorkspaceGitHubActivation(store, options.home, options.env);
   const origin = new URL(options.origin).origin;
   if (!origin.startsWith("https://")) throw new Error("GitHub setup requires HTTPS.");
-  return async (
-    request: Request,
-    signedInAs?: RequestedWorkspaceSession | null,
-  ): Promise<Response | null> => {
+  return async (request: Request): Promise<Response | null> => {
     const url = new URL(request.url);
     if (url.pathname !== START && url.pathname !== CALLBACK) return null;
     const state = url.searchParams.get("state");
@@ -102,8 +92,7 @@ export function createGitHubRepositorySetup(options: {
         !(await store.run((q) => githubOAuthStateExistsSteps(q, hash(state), KIND))))
     )
       return null;
-    const access =
-      signedInAs ?? (await store.run((q) => requestWorkspaceSessionSteps(q, request, now())));
+    const access = await store.run((q) => requestWorkspaceSessionSteps(q, request, now()));
     const denied = () =>
       reply(
         {
@@ -298,7 +287,7 @@ export function createGitHubRepositorySetup(options: {
             signal,
             fetch: http,
           });
-          await discoverGitHubInstallation(secret.app, [], signal, http);
+          await options.github.discover(secret.app, [], signal);
           if (
             !(await permitted()) ||
             pending.expires_at <= now() ||
@@ -367,14 +356,18 @@ export function createGitHubRepositorySetup(options: {
         const installationId = connected.installation_id;
         const template = activation.template();
         const app = { ...template, installationId };
-        const listing = await installations.list(app).catch((error: unknown) => {
-          if (!(error instanceof GitHubTokenError) || error.status !== 404) throw error;
-          return null;
+        const listing = await options.installations.list({
+          id: workspaceId,
+          workspaceId,
+          account: null,
+          repositories: initialRepositories.map((entry) => entry.repository),
+          generation: connected.generation,
+          details: { installationId },
         });
         if (!listing) {
           if (!(await permitted())) return denied();
           const repositories = [...new Set(initialRepositories.map((entry) => entry.repository))];
-          const discovered = await discoverGitHubInstallation(template, repositories, signal, http);
+          const discovered = await options.github.discover(template, repositories, signal);
           if (!(await permitted())) return denied();
           if (
             (await scope()) !== JSON.stringify(initialRepositories) ||
@@ -439,7 +432,7 @@ export function createGitHubRepositorySetup(options: {
       if (selection !== null && (typeof selection !== "string" || !/^[1-9][0-9]*$/.test(selection)))
         return reply({ error: "Choose a GitHub account." }, 400);
       const [choices, teams] = await Promise.all([
-        githubRepositoryChoices(secret.app, user.token, selection as string | null, signal, http),
+        options.github.choices(secret.app, user.token, selection as string | null, signal),
         options.teams(request, signal),
       ]);
       if (!(await unchanged(pending, secret))) return denied();

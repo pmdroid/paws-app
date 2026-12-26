@@ -22,6 +22,7 @@ import {
   commandReceipt,
   pendingCommand,
   pendingRetroCommand,
+  supersededReturn,
 } from "./commands-schema";
 import { describeRunnerCertificate } from "../runner-identity";
 import {
@@ -39,6 +40,7 @@ import {
   agentCredentialContext,
   agentCredentialReturnContext,
   agentCredentialDigest,
+  fixedRunnerSignIn,
   openForRunner,
   sealForRunner,
   runnerCommandAccount,
@@ -166,6 +168,16 @@ export const EnrollmentTokenSchema = z
 
 class CredentialUnavailable extends Error {}
 
+function newerReturn(held: RunnerAgentCredentialFiles | null, files: RunnerAgentCredentialFiles) {
+  if (!files.length || fixedRunnerSignIn(files)) return false;
+  const current = held && rotatingRunnerCredential(held);
+  if (current?.issuedAt == null) return true;
+  const next = rotatingRunnerCredential(files);
+  return (
+    next?.agent === current.agent && next.issuedAt !== null && next.issuedAt > current.issuedAt
+  );
+}
+
 const RETIRED_RECEIPT_RETENTION_MS = 24 * 60 * 60_000;
 const RETIRED_PRUNE_INTERVAL_MS = 10 * 60_000;
 const IDENTITY_REJECTED_RETRY_MS = 60_000;
@@ -289,12 +301,19 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
           .returning({ id: pendingCommand.id }),
       );
       yield* tx.exec(q.delete(pendingRetroCommand).where(inArray(pendingRetroCommand.id, expired)));
+      // Invariant: Sign-in returns can outlive acknowledged commands and still need their receipt.
+      const held = q
+        .select({ commands: agentCredential.commands })
+        .from(agentCredential)
+        .all()
+        .flatMap((row) => JSON.parse(row.commands) as string[]);
       const receipts = yield* tx.all(
         q
           .delete(commandReceipt)
           .where(
             and(
               lt(commandReceipt.expiresAt, cutoff),
+              notInArray(commandReceipt.id, held),
               notInArray(
                 commandReceipt.id,
                 q.select({ id: pendingCommand.id }).from(pendingCommand),
@@ -476,22 +495,29 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
     if (stored && stored.accountId !== accountId) throw new Error("Agent account binding changed.");
     const moved = stored !== undefined && credential.version > stored.version;
     let held = moved ? undefined : stored;
+    let cleanNewHome = false;
     let written: RunnerAgentCredentialFiles = [];
     try {
       const context = agentCredentialContext(command.id, accountId, credential.version);
       written = credentialFiles(openForRunner(localKey(options.root), credential.sealed, context));
-      if (!written.length) return;
+      if (!written.length) throw new CredentialUnavailable();
+      // Security: Rotating credentials stay sealed and would otherwise skip the file store's validation.
+      files.validate?.(named.agent, written);
       if (held?.files) {
         const previous = openHeld(bindingId, held.files);
         if (
           written.length &&
           accessCredentialExpiry(written) !== null &&
-          credential.version >= held.version
+          credential.version >= held.version &&
+          agentCredentialDigest(written) !== agentCredentialDigest(previous)
         )
           held = undefined;
         else written = previous;
       }
       const rotating = options.refreshAgentCredential && rotatingRunnerCredential(written);
+      // Invariant: Never acknowledge a replacement while the running command still owns the old files.
+      if (!held && files.busy(named.account)) throw new CredentialUnavailable();
+      cleanNewHome = !stored && files.hasHome?.(named.account) === false;
       if (written.length) files.write(named.account, named.agent, rotating ? [] : written);
     } catch (error) {
       const logged = credentialFailures.get(bindingId);
@@ -499,7 +525,14 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
         credentialFailures.set(bindingId, now());
         journalCaught(error, "daemon.receiveCredential", null);
       }
-      if (!held) files.remove(named.account, named.agent);
+      // Security: An existing home can contain a pending return even without a daemon row.
+      if (cleanNewHome) {
+        try {
+          if (!files.busy(named.account)) files.remove(named.account, named.agent);
+        } catch (cleanupError) {
+          journalCaught(cleanupError, "daemon.receiveCredential.cleanup", null);
+        }
+      }
       throw new CredentialUnavailable();
     }
     if (held) {
@@ -508,13 +541,21 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
       return;
     }
     if (stored) {
+      const previous = JSON.parse(stored.commands) as string[];
+      // Security: A command keeps its cleanup hold, but cannot return a prior sign-in as the next version.
+      if (moved)
+        for (const id of previous) {
+          // Why: A prior runner could prune the receipt while its account still held the command.
+          claimCommand(id, now());
+          yield* tx.exec(q.insert(supersededReturn).values({ id }).onConflictDoNothing());
+        }
       yield* tx.exec(
         q
           .update(agentCredential)
           .set({
             version: credential.version,
             digest: agentCredentialDigest(written),
-            commands: JSON.stringify([...(JSON.parse(stored.commands) as string[]), command.id]),
+            commands: JSON.stringify([...previous, command.id]),
             files: written.length ? sealHeld(bindingId, written) : null,
             upload: null,
             latest: null,
@@ -641,7 +682,9 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
       const expiresAt = accessCredentialExpiry(ready);
       if (expiresAt === null) throw new Error("Missing leased access token expiry.");
       if (reply.version < (installedAccess.get(bindingId)?.version ?? row.version)) return;
-      if (!heldCredential(commandId)) throw new CredentialUnavailable();
+      const current = heldCredential(commandId);
+      if (!current || current.version > reply.version || current.files !== row.files)
+        throw new CredentialUnavailable();
       credentials.write({ accountId, bindingId }, row.agent as RunnerCodingAgent, ready, true);
       installedAccess.set(bindingId, { version: reply.version, expiresAt });
       return;
@@ -677,15 +720,16 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
       (JSON.parse(row.commands) as string[]).filter((id) => id !== commandId),
     );
     const where = eq(agentCredential.bindingId, row.bindingId);
-    if (row.files) {
-      const held = openHeld(row.bindingId, row.files);
-      if (
-        (options.refreshAgentCredential && rotatingRunnerCredential(held)) ||
-        accessCredentialExpiry(held) !== null
-      ) {
-        q.update(agentCredential).set({ commands }).where(where).run();
-        return;
-      }
+    const held = row.files ? openHeld(row.bindingId, row.files) : null;
+    if (
+      q.select().from(supersededReturn).where(eq(supersededReturn.id, commandId)).get() ||
+      (held &&
+        (fixedRunnerSignIn(held) ||
+          (options.refreshAgentCredential && rotatingRunnerCredential(held)) ||
+          accessCredentialExpiry(held) !== null))
+    ) {
+      q.update(agentCredential).set({ commands }).where(where).run();
+      return;
     }
     let files: RunnerAgentCredentialFiles;
     try {
@@ -697,21 +741,23 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
           agentCredentialReturnContext(executionId),
         ),
       );
-    } catch (error) {
+      if (files.length) options.agentCredentials?.validate?.(row.agent as RunnerCodingAgent, files);
+    } catch {
       journal(
-        `runner.agent_credential.not_returned binding=${row.bindingId} command=${commandId} reason=${error instanceof Error ? error.message : "unreadable"}`,
+        `runner.agent_credential.not_returned binding=${row.bindingId} command=${commandId} reason=unreadable`,
       );
       q.update(agentCredential).set({ commands }).where(where).run();
       return;
     }
     const newest = row.latest ?? row.upload;
     const known = newest ? agentCredentialDigest(openHeld(row.bindingId, newest)) : row.digest;
-    const changed = files.length > 0 && agentCredentialDigest(files) !== known;
+    const digest = agentCredentialDigest(files);
+    const changed = digest !== known && digest !== row.digest && newerReturn(held, files);
+    const updated = changed ? sealHeld(row.bindingId, files) : null;
     q.update(agentCredential)
       .set({
         commands,
-        ...(files.length ? { files: sealHeld(row.bindingId, files) } : {}),
-        ...(changed ? { latest: sealHeld(row.bindingId, files) } : {}),
+        ...(updated ? { files: updated, latest: updated } : {}),
       })
       .where(where)
       .run();
@@ -776,6 +822,18 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
                 }),
               );
               if (!fresh.sealed || fresh.version < row.version) break;
+              // Invariant: A delivery can replace the binding while the current grant is in flight.
+              const current = q.select().from(agentCredential).where(where).get();
+              if (
+                !current ||
+                current.accountId !== row.accountId ||
+                current.agent !== row.agent ||
+                current.version !== row.version ||
+                current.files !== row.files ||
+                current.upload !== row.upload ||
+                current.latest !== row.latest
+              )
+                break;
               const updated = credentialFiles(
                 openForRunner(
                   localKey(options.root),
@@ -824,7 +882,13 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
                   digest: agentCredentialDigest(sent),
                   upload: null,
                 })
-                .where(where)
+                .where(
+                  and(
+                    where,
+                    eq(agentCredential.version, row.version),
+                    eq(agentCredential.upload, row.upload),
+                  ),
+                )
                 .run();
               continue;
             }
