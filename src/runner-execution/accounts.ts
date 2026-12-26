@@ -422,6 +422,7 @@ export function runnerAgentCredentials(
         writeSharedFile(target, Buffer.from(file.data, "base64"), owners, 0o660);
       }
     },
+    validate: (agent, files) => runnerCredentialProfile(agent).validate(files),
     hasHome: (account) => present(runnerAccountHome(agentHome, account)),
     busy: (account) => activeExecutions(runnerAccountHome(agentHome, account)).length > 0,
     readReturned: (account, executionId) =>

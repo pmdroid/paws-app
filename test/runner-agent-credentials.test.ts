@@ -1027,3 +1027,24 @@ test("a busy binding admits a concurrent command using the identical access gran
     expect(result.commands.map((c) => c.id)).toContain("access-two");
   });
 });
+
+test("the sealed refresh path rejects duplicate and cross-profile files before accepting work", async () => {
+  const unexpected = async (): Promise<never> => {
+    throw new Error("Unexpected refresh");
+  };
+  await withRunner(
+    async ({ daemon, plane }) => {
+      const login = command("sealed-check", "login_check");
+      plane.commands = () => [login];
+      for (const path of [".codex/auth.json", ".claude/.credentials.json"]) {
+        plane.files = [stored[0]!, { path, data: "e30=" }];
+        const result = await daemon.pollCommands();
+        expect(result.rejected).toEqual(["account_unavailable"]);
+        expect(result.commands).toHaveLength(0);
+        expect(daemon.carriesCredential(login.id)).toBe(false);
+      }
+    },
+    false,
+    { provider: unexpected, request: unexpected },
+  );
+});
