@@ -1,6 +1,20 @@
 import { api, type RouteEntry } from "./entry";
 
 export const LINEAR_ROUTES: RouteEntry[] = [
+  api("GET POST", "/api/integrations/:app/v1/:path", "canonical", "src/server", {
+    via: "/api/integrations/:app/v1",
+    sample: "/api/integrations/sample/v1/work",
+    anonymous: 404,
+    member: 404,
+    publicReason: "disabled without an installed and configured app",
+  }),
+  api("GET POST", "/api/integrations/:app/v1/links/authorize/:id", "canonical", "src/server", {
+    via: "/api/integrations/:app/v1/links/authorize",
+    sample: "/api/integrations/sample/v1/links/authorize/pending",
+    anonymous: 404,
+    member: 404,
+    publicReason: "disabled without an installed and configured app",
+  }),
   api("GET", "/api/integrations/hoot/v1/connection", "preserved", "src/server", {
     anonymous: 404,
     publicReason: "disabled without a machine credential configuration",

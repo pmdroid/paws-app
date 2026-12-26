@@ -43,7 +43,6 @@ import {
   unreportedReviewRepliesSteps,
   commandInstance,
   type HeldHandoff,
-  type PlanProposal,
   type Q,
   type Steps,
   type VisualReviewMark,
@@ -63,9 +62,8 @@ import {
   planDecision,
   planEditHandoff,
   planOptions,
-  planSavedResponse,
 } from "./plan-proposal";
-import { saveFollowUpsSteps } from "../follow-ups";
+import { savePlanStepsInPaws } from "./plan-steps";
 import {
   RETRY_CLOSEOUT,
   RETRY_REVIEW,
@@ -432,7 +430,7 @@ export function questionEffects(
         { itemId: item.id, runId: null, sessionId: question.sessionId, version: item.version },
         "plan-approval",
         PLAN_EDIT_QUESTION,
-        { options: planOptions(proposal.drafts.length, project), now: input.now },
+        { options: planOptions(proposal.drafts.length), now: input.now },
       );
       yield* savePlanProposalSteps(q, {
         ...proposal,
@@ -465,53 +463,7 @@ export function questionEffects(
         },
         now: input.now,
       });
-    else if (proposal.parentIssueId === null) yield* savePlanStepsInPaws(q, question, proposal);
-    else
-      yield* enqueueOutboxOnceSteps(q, {
-        target: "linear",
-        op: project ? "linear.plan_project" : "linear.sub_issues",
-        orderingKey: question.sessionId,
-        idempotencyKey: `plan-create:${question.id}`,
-        payload: {
-          questionId: question.id,
-          itemId: item.id,
-          sessionId: question.sessionId,
-          issueId: proposal.parentIssueId,
-          identifier: item.linearIdentifier,
-          ...(decision === "create-delegate" ? { delegate: true } : {}),
-        },
-        now: input.now,
-      });
-  }
-  function* savePlanStepsInPaws(
-    q: Q,
-    question: StoredQuestion,
-    proposal: PlanProposal,
-  ): Steps<void> {
-    const saved = yield* saveFollowUpsSteps(q, {
-      originItemId: question.itemId,
-      kind: "plan",
-      key: `plan:${question.id}`,
-      drafts: proposal.drafts,
-      runId: question.runId,
-      now: input.now,
-    });
-    const item = yield* getWorkItemSteps(q, question.itemId);
-    yield* enqueueOutboxOnceSteps(q, {
-      target: "linear",
-      op: "activity",
-      orderingKey: question.sessionId,
-      idempotencyKey: `plan-filed:${question.id}`,
-      payload: {
-        sessionId: question.sessionId,
-        itemId: question.itemId,
-        kind: "response",
-        body: saved.ok
-          ? planSavedResponse(item?.key ?? question.itemId, saved.items)
-          : `Paws saved none of the steps: ${saved.refusal.message}`,
-      },
-      now: input.now,
-    });
+    else yield* savePlanStepsInPaws(q, question, proposal, input.now);
   }
   function* agentHung(q: Q, question: StoredQuestion): Steps<void> {
     if (question.answer?.trim().toLowerCase() !== AGENT_HUNG_STOP.toLowerCase()) {

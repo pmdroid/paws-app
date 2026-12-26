@@ -2,6 +2,7 @@ import { manageHelpers, hasHelperKeySteps } from "../helper-models";
 import { issueWebhookInstance, type IssueIntake } from "../issue-intake";
 import { handleIssueSourceRequest, ISSUE_SOURCES_PATH, type IssueSources } from "../issue-sources";
 import { ISSUE_VM_DEBUG_PATH, type IssueVmDebug } from "./issue-vm-debug";
+import { routeApp } from "./connected-app";
 import { routeHootIntegration } from "./hoot-integration";
 import {
   manageWebhookSetup,
@@ -359,6 +360,7 @@ export type ServerOptions = {
     workspaceId: string,
     builtin?: StartLinearSession,
   ) => Promise<StartLinearSession | undefined>;
+  connectedApp?: (request: Request) => Promise<Response> | undefined;
   hootIntegration?: (request: Request) => Promise<Response>;
   agentSettings?: Omit<AgentSettingsOptions, "csrfToken"> & {
     readIssue?: BriefSettingsOptions["readIssue"];
@@ -550,6 +552,7 @@ export function startServer(options: ServerOptions = {}): TlsServer {
         (isMcpOAuthPath(new URL(request.url).pathname)
           ? await mcp()?.handle(request, { ip })
           : null) ??
+        (await (options.connectedApp ?? routeApp)(request)) ??
         (await routeHootIntegration(request, options.hootIntegration)) ??
         (await options.onboarding?.(request, { ip })) ??
         route(request, {

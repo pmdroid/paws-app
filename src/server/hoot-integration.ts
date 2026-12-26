@@ -39,6 +39,8 @@ const browserPath = (path: string) => path.startsWith(`${LINK_APPROVE}/`);
 const servicePath = (path: string) =>
   path === LINK_START || path === LINK_EXCHANGE || path === LINK_REVOKE;
 
+export const APP_CALLBACK_PATH = "/auth/paws/callback";
+
 function httpsUrl(value: string | undefined, path: string) {
   try {
     const url = new URL(value ?? "");
@@ -79,7 +81,7 @@ export function loadHootIntegration(env: Record<string, string | undefined>): Ho
     !creates
   )
     return null;
-  const callback = httpsUrl(PAWS_HOOT_CALLBACK_URL, "/auth/paws/callback");
+  const callback = httpsUrl(PAWS_HOOT_CALLBACK_URL, APP_CALLBACK_PATH);
   const origin = httpsUrl(env.PAWS_PUBLIC_URL, "/")?.origin;
   if (creates !== undefined && creates !== "linear_issue" && creates !== "paws_work")
     throw new Error("Set PAWS_HOOT_CREATES to paws_work.");
