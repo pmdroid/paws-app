@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { defaultGitExec, redact, withCredential } from "./git";
+import { relayAccess } from "./publication";
 import { GitCommandError } from "./types";
 
 const MALFORMED_TOKEN_MESSAGE = "The GitHub token is malformed.";
@@ -21,6 +22,8 @@ export async function runGitHubGit(input: {
   signal?: AbortSignal;
 }): Promise<void> {
   input.signal?.throwIfAborted();
+  const relay = input.token === null ? relayAccess(input.remoteUrl) : null;
+  if (relay) return runGitHubGit({ ...input, ...relay, username: "paws" });
   if (input.token !== null && /\s/.test(input.token)) throw new Error(MALFORMED_TOKEN_MESSAGE);
   assertCleanRemote(input.remoteUrl, input.token);
   const gitExec = defaultGitExec(input.gitBin ?? trustedGitBin(input.env));

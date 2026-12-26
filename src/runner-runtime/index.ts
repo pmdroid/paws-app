@@ -24,6 +24,7 @@ import {
 import {
   GitHubReadExpiryError,
   RunnerRequestError,
+  type GitRelay,
   type RunnerDaemon,
   type RunnerGrant,
 } from "../runner-daemon";
@@ -49,6 +50,7 @@ import {
   RUNNER_PRESERVE_STALLED_ID,
   runnerCheckpointRequestId,
   runnerCheckpointPublishedId,
+  RUNNER_CODE_ADDRESS_ID,
   runnerGitHubReadId,
   runnerGitHubReadFailedId,
   removeRunnerGitHubRead,
@@ -213,6 +215,7 @@ type Active = {
   checkpointsPublished?: number;
   checkpointUpload?: Promise<void>;
   checkpointWait?: () => void;
+  code?: ReturnType<GitRelay["open"]>;
   githubRead?: {
     sent: number;
     expiresAt: number;
@@ -258,6 +261,7 @@ export async function openRunnerRuntime(options: {
     | "answers"
     | "postResult"
     | "repositoryCredential"
+    | "gitRelay"
     | "renewCertificate"
     | "uploadArtifact"
     | "uploadTranscript"
@@ -277,6 +281,7 @@ export async function openRunnerRuntime(options: {
         | "repositoryCommandCredential"
         | "postRepositoryCommandResult"
         | "githubReadCredential"
+        | "addedRepository"
         | "carriesCredential"
         | "credentialRecipient"
         | "restoreCredentials"
@@ -678,9 +683,26 @@ export async function openRunnerRuntime(options: {
   function ingestWorkerJournal(id: string, bytes: Buffer) {
     return journal.ingest(id, bytes, () => workerFile(id, "closeout-output.json"));
   }
+  // Security: The address reads this run's repository only and ends with the run.
+  async function codeAddress(entry: Active) {
+    const { command } = entry.execution;
+    if (!command.repository) throw new Error("Runner work has no repository");
+    const { runId, generation } = command;
+    const repository = `${command.repository.owner}/${command.repository.repo}`;
+    entry.code ??= options.daemon.gitRelay.open({ kind: "run", runId, generation, repository });
+    return (await entry.code).url;
+  }
+  async function closeCode(entry: Active) {
+    const { code } = entry;
+    entry.code = undefined;
+    await (await code)?.close();
+  }
   function retire(entry: Active) {
     active.delete(key(entry.execution.command));
     const command = entry.execution.command;
+    void closeCode(entry).catch(
+      journalRejection("runner-runtime.retire.closeCode", report, command.itemId),
+    );
     if (command.type === "run" && command.githubRead)
       try {
         removeRunnerGitHubRead(options.spool, entry.execution.id);
@@ -761,26 +783,22 @@ export async function openRunnerRuntime(options: {
     if (!requested.has(repository) && requested.size >= RUNNER_HELPER_REPOSITORIES)
       throw new Error("Runner run repository limit reached");
     requested.add(repository);
-    const credential = await withGrant(entry, (token) =>
-      options.daemon.repositoryCredential(
-        command.runId,
-        command.generation,
-        "read",
-        token,
-        repository,
-      ),
+    const { runId, generation } = command;
+    const { addedRepository } = options.daemon;
+    if (!addedRepository) throw new Error("Runner added repositories are unavailable");
+    const { commit } = await withGrant(entry, (token) =>
+      addedRepository(runId, generation, token, repository),
     );
-    const commit = credential.commit;
-    if (!commit) throw new Error("Paws granted no added repository commit");
     check(entry);
     const [owner, repo] = repository.split("/") as [string, string];
     const workspace = join(options.repositoryRoot, `added-${entry.execution.id}`, owner, repo);
     const env = snapshotEnv(options.home);
+    const code = await options.daemon.gitRelay.open({ kind: "run", runId, generation, repository });
     try {
       const prepared = await prepareRepositorySnapshot({
         owner,
         repo,
-        remoteUrl: credential.remoteUrl,
+        remoteUrl: code.url,
         workspace,
         commit,
         maxArchiveBytes: 536_870_912,
@@ -789,8 +807,8 @@ export async function openRunnerRuntime(options: {
         async networkGit(args) {
           await (options.networkGit ?? runGitHubGit)({
             operation: "clone",
-            remoteUrl: credential.remoteUrl,
-            token: credential.token,
+            remoteUrl: code.url,
+            token: null,
             cwd: options.repositoryRoot,
             dest: args.at(-1)!,
             env,
@@ -807,6 +825,7 @@ export async function openRunnerRuntime(options: {
       });
       return { path, commit: prepared.commit };
     } finally {
+      await code.close();
       await rm(join(options.repositoryRoot, `added-${entry.execution.id}`), {
         recursive: true,
         force: true,
@@ -1387,21 +1406,26 @@ export async function openRunnerRuntime(options: {
     }
     entry.abort.signal.throwIfAborted();
   }
+  function activeEntry(command: { id: string; runId: string; generation: number }) {
+    const entry = active.get(key(command));
+    if (!entry || entry.execution.command.id !== command.id)
+      throw new Error("Runner command is not active");
+    return entry;
+  }
   const repositories = createRunnerRepositories({
     root: options.repositoryRoot,
     home: options.home,
     networkGit: (input) =>
       remote(() => (options.networkGit ?? runGitHubGit)(input), GITHUB_UNAVAILABLE),
-    async credential(command, access) {
-      const entry = active.get(key(command));
-      if (!entry || entry.execution.command.id !== command.id)
-        throw new Error("Runner command is not active");
+    readUrl: (command) => codeAddress(activeEntry(command)),
+    async writeToken(command) {
+      const entry = activeEntry(command);
       check(entry);
       const credential = await withGrant(entry, (token) =>
-        options.daemon.repositoryCredential(command.runId, command.generation, access, token),
+        options.daemon.repositoryCredential(command.runId, command.generation, "write", token),
       );
       check(entry);
-      if (access === "write" && credential.branch !== entry.publicationBranch)
+      if (credential.branch !== entry.publicationBranch)
         throw new Error("Runner publication branch changed");
       return credential.token;
     },
@@ -1420,26 +1444,33 @@ export async function openRunnerRuntime(options: {
     }
     let result = repositoryResults.get(command.id);
     if (!result) {
-      result = await repositories
-        .rebase(
+      const code = await options.daemon.gitRelay.open({
+        kind: "repository_command",
+        commandId: command.id,
+      });
+      try {
+        result = await repositories.rebase(
           command,
+          code.url,
           async () => {
             const issued = await remote(() => repositoryCommandGrant(command.id));
             return (await remote(() => repositoryCommandCredential(command.id, issued.token)))
               .token;
           },
           closing.signal,
+        );
+      } catch (error) {
+        if (
+          closing.signal.aborted ||
+          (error instanceof RemoteFailure && !(error instanceof GitHubFailure))
         )
-        .catch((error: unknown): RunnerRepositoryCommandResult => {
-          if (
-            closing.signal.aborted ||
-            (error instanceof RemoteFailure && !(error instanceof GitHubFailure))
-          )
-            throw error;
-          journalCaught(error, "runner-runtime.runRepositoryCommand.rebase", command.itemId);
-          const reason = error instanceof Error ? error.message : String(error);
-          return { outcome: "failed", reason: (reason || "Rebase failed").slice(0, 4096) };
-        });
+          throw error;
+        journalCaught(error, "runner-runtime.runRepositoryCommand.rebase", command.itemId);
+        const reason = error instanceof Error ? error.message : String(error);
+        result = { outcome: "failed", reason: (reason || "Rebase failed").slice(0, 4096) };
+      } finally {
+        await code.close();
+      }
       repositoryResults.set(command.id, result);
     }
     try {
@@ -1678,14 +1709,11 @@ export async function openRunnerRuntime(options: {
         if (command.repository) {
           const repository = command.repository;
           const env = snapshotEnv(options.home);
-          const token = await grant(entry);
-          const credential = await remote(() =>
-            options.daemon.repositoryCredential(command.runId, command.generation, "read", token),
-          );
-          check(entry);
+          const remoteUrl = await codeAddress(entry);
           snapshotWorkspace = join(options.repositoryRoot, `task-${entry.execution.id}`);
           const prepared = await prepareRepositorySnapshot({
             ...repository,
+            remoteUrl,
             workspace: snapshotWorkspace,
             commit: repository.baseSha,
             maxArchiveBytes: 536_870_912,
@@ -1696,8 +1724,8 @@ export async function openRunnerRuntime(options: {
                 () =>
                   (options.networkGit ?? runGitHubGit)({
                     operation: "clone",
-                    remoteUrl: repository.remoteUrl,
-                    token: credential.token,
+                    remoteUrl,
+                    token: null,
                     cwd: options.repositoryRoot,
                     dest: args.at(-1)!,
                     env,
@@ -1750,6 +1778,11 @@ export async function openRunnerRuntime(options: {
           ...inputs,
         },
       );
+      if (command.type === "run")
+        publishRunnerAnswer(options.spool, entry.execution.id, {
+          requestId: RUNNER_CODE_ADDRESS_ID,
+          answer: await codeAddress(entry),
+        });
       await fetchGitHubRead(entry);
       check(entry);
       if (entry.execution.command.expiresAt <= now())
@@ -2808,6 +2841,7 @@ export async function openRunnerRuntime(options: {
          */
         void draining.then(() => journal.close());
         await settle([draining]);
+        await settle([...active.values()].map(closeCode));
       })();
       return stopping;
     },

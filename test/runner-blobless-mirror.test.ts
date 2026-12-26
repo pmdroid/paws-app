@@ -32,7 +32,7 @@ const env = {
   GIT_COMMITTER_EMAIL: "fixture@example.com",
 };
 
-type Call = { operation: string; token: string; filter?: string; objects?: string[] };
+type Call = { operation: string; token: string | null; filter?: string; objects?: string[] };
 
 async function fixture(options: { fullMirror?: boolean; skipPrefetch?: boolean } = {}) {
   const root = mkdtempSync(join(tmpdir(), "paws-blobless-mirror-"));
@@ -101,7 +101,8 @@ async function fixture(options: { fullMirror?: boolean; skipPrefetch?: boolean }
   const repositories = createRunnerRepositories({
     root: join(root, "cache"),
     home,
-    credential: async (_, access) => `synthetic-${access}`,
+    readUrl: async () => `file://${origin}`,
+    writeToken: async () => "synthetic-write",
     async networkGit(input) {
       calls.push({
         operation: input.operation,
@@ -225,7 +226,7 @@ test.skipIf(!linux)(
     const prepared = await f.repositories.prepare(f.command);
     expect(f.calls[0]).toEqual({
       operation: "clone",
-      token: "synthetic-read",
+      token: null,
       filter: "blob:none",
     });
     expect(f.inMirror(["config", "remote.origin.promisor"]).stdout.toString().trim()).toBe("true");
@@ -239,7 +240,7 @@ test.skipIf(!linux)(
     const fetched = f.calls.filter((call) => call.objects);
     expect(fetched.length).toBeGreaterThan(0);
     for (const call of fetched) {
-      expect(call).toMatchObject({ operation: "fetch", token: "synthetic-read" });
+      expect(call).toMatchObject({ operation: "fetch", token: null });
       expect(call.objects!.length).toBeLessThanOrEqual(1_000);
     }
     expect(fetched.flatMap((call) => call.objects!).sort()).toEqual(await f.snapshotBlobs());
@@ -250,7 +251,7 @@ test.skipIf(!linux)(
 
     f.calls.length = 0;
     const again = await f.repositories.prepare({ ...f.command, id: "cmd-2" });
-    expect(f.calls).toEqual([{ operation: "fetch", token: "synthetic-read" }]);
+    expect(f.calls).toEqual([{ operation: "fetch", token: null }]);
     expect(again.blobs).toBeDefined();
     expect(f.lazyFetches()).toBe("");
   },
@@ -283,7 +284,7 @@ test.skipIf(!linux)(
     expect(f.calls.filter((call) => call.objects)).toEqual([]);
     f.calls.length = 0;
     const again = await f.repositories.prepare({ ...f.command, id: "cmd-2" });
-    expect(f.calls).toEqual([{ operation: "fetch", token: "synthetic-read" }]);
+    expect(f.calls).toEqual([{ operation: "fetch", token: null }]);
     expect(again.blobs).toBeDefined();
   },
   60_000,

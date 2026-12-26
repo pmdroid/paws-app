@@ -33,6 +33,7 @@ export {
   type IssueVmStopReason,
   type IssueVmUnits,
 } from "./issue-vm-machines";
+export { createGitRelay, type GitRelay } from "./git-relay";
 export { heldCredentialsLeft } from "./credential-store";
 export { createRunnerHostSampler, type RunnerHostSamplerOptions } from "./host";
 export { sampleRunnerFilesystems } from "./host";

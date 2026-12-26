@@ -7,7 +7,9 @@ import { gzipSync } from "node:zlib";
 import type { GitAccess, HostAnswer } from "../src/core";
 import type { Db } from "../src/db";
 import { createGitProxyHttp } from "../src/git-proxy";
+import { redact, runGitHubGit } from "../src/git";
 import { setJournalSink } from "../src/journal";
+import { createGitRelay } from "../src/runner-daemon";
 import { HelperFencedError } from "../src/runner-helpers";
 import {
   createRunnerKey,
@@ -15,7 +17,11 @@ import {
   startRunnerListener,
   type RunnerRequestLabels,
 } from "../src/runner-identity";
-import { GIT_READ_BODY_LIMIT, type RunnerCommand } from "../src/runner-protocol";
+import {
+  GIT_READ_BODY_LIMIT,
+  type GitReadTarget,
+  type RunnerCommand,
+} from "../src/runner-protocol";
 import { RunnerWorkFencedError } from "../src/runner-work";
 import { serverIdentity } from "./local/runner-daemon";
 import { waitFor } from "./wait-for";
@@ -551,3 +557,177 @@ test("a host that breaks off mid-answer ends the clone without naming itself", a
   expect(lines).toContain("git-read failed repository=fixture/app step=refs");
   expectNoSecrets(lines, broken.port);
 });
+
+function asking(address: string) {
+  const { origin, pathname, username, password } = new URL(address);
+  const login = Buffer.from(`${username}:${password}`).toString("base64");
+  return { url: `${origin}${pathname}`, headers: { authorization: `Basic ${login}` } };
+}
+const refs = (address: string) => {
+  const { url, headers } = asking(address);
+  return fetch(`${url}/${REFS}`, { headers });
+};
+
+function relayTo(base: string, grant: (target: GitReadTarget) => string | null = () => GRANT) {
+  const targets: GitReadTarget[] = [];
+  const relay = createGitRelay({
+    origin: base,
+    serverCa: server.cert,
+    identity: () => ({
+      key: readFileSync(client.keyPath, "utf8"),
+      certificate: readFileSync(client.certPath, "utf8"),
+    }),
+    async grant(target) {
+      targets.push(target);
+      return grant(target);
+    },
+  });
+  const run = (repository = "fixture/app", runId = "run") =>
+    relay.open({ kind: "run", runId, generation: 1, repository });
+  return { relay, run, targets };
+}
+
+test("a relay on the machine lets Git read without a certificate, with a fresh grant for each request", async () => {
+  const host = gitHost();
+  const { base } = await paws(host);
+  const { run, targets } = relayTo(base);
+  const first = await run();
+  const lazy = join(root, "relay-lazy");
+  await ok(["clone", "-q", "--bare", "--filter=blob:none", first.url, lazy]);
+  expect(targets.length).toBeGreaterThanOrEqual(2);
+  await first.close();
+  await first.close();
+  expect((await git(["-C", lazy, "cat-file", "-p", "HEAD:d7/f7"])).code).not.toBe(0);
+
+  const second = await run();
+  expect(second.url).not.toBe(first.url);
+  await ok(["-C", lazy, "config", "remote.origin.url", second.url]);
+  expect(await ok(["-C", lazy, "cat-file", "-p", "HEAD:d7/f7"])).toBe("app file 7");
+  await second.close();
+
+  const helper = await relayTo(base, () => null).relay.open({
+    kind: "helper",
+    commandId: "helper",
+    repository: "fixture/library",
+  });
+  expect(await ok(["ls-remote", helper.url, "main"])).toEndWith("refs/heads/main");
+  await helper.close();
+}, 60_000);
+
+test("the runner's own Git clones, fetches a branch and reads one file through a relay, and never pushes there", async () => {
+  const { run } = relayTo((await paws(gitHost())).base);
+  const code = await run();
+  const source = { remoteUrl: code.url, token: null, cwd: root, dest: "relay-own.git" };
+  const runner = { ...source, env: { PATH: "/usr/bin:/bin", HOME: root } };
+  await runGitHubGit({ operation: "clone", ...runner, filter: "blob:none" });
+  const mirror = ["-C", join(root, "relay-own.git")];
+  expect(await ok([...mirror, "config", "remote.origin.url"])).toBe(asking(code.url).url);
+  const head = await ok([...mirror, "rev-parse", "main"]);
+  await ok([...mirror, "update-ref", "-d", "refs/heads/main"]);
+  await runGitHubGit({
+    ...{ operation: "fetch", ...runner },
+    refspec: "+refs/heads/main:refs/heads/main",
+  });
+  expect(await ok([...mirror, "rev-parse", "main"])).toBe(head);
+  const [, , blob] = (await ok([...mirror, "ls-tree", "main", "d7/f7"])).split(/\s/);
+  await runGitHubGit({ operation: "fetch", ...runner, objects: [blob!] });
+  await code.close();
+  expect(await ok([...mirror, "cat-file", "-p", blob!])).toBe("app file 7");
+
+  const push = { operation: "push", ...runner, refspec: "HEAD:refs/heads/main" } as const;
+  await expect(runGitHubGit(push)).rejects.toThrow("publication requires an HTTPS URL");
+  const other = { operation: "fetch", ...runner, remoteUrl: "http://127.0.0.1:1/other" } as const;
+  await expect(runGitHubGit(other)).rejects.toThrow("publication requires an HTTPS URL");
+}, 60_000);
+
+test("the runner's own Git never shows a relay's secret in its arguments", async () => {
+  const code = await relayTo((await paws(gitHost())).base).run();
+  const secret = new URL(code.url).password;
+  const seen = join(root, "arguments");
+  const bin = join(root, "traced-git");
+  writeFileSync(bin, `#!/bin/sh\necho "$@" >> '${seen}'\nexec /usr/bin/git "$@"\n`, {
+    mode: 0o755,
+  });
+  const source = { remoteUrl: code.url, token: null, cwd: root, dest: "relay-args.git" };
+  const runner = { ...source, gitBin: bin, env: { PATH: "/usr/bin:/bin", HOME: root } };
+  await runGitHubGit({ operation: "clone", ...runner, filter: "blob:none" });
+  const refspec = "+refs/heads/main:refs/heads/main";
+  await runGitHubGit({ operation: "fetch", ...runner, refspec });
+  await code.close();
+  const gone = await runGitHubGit({ operation: "fetch", ...runner, refspec }).catch(String);
+  expect(gone).toContain("access 'Paws/'");
+  expect(redact("", code.url)).toBe("Paws");
+  const shown = readFileSync(seen, "utf8");
+  expect(shown).toContain(asking(code.url).url);
+  expect(shown).not.toContain(secret);
+}, 60_000);
+
+test("a relay answers for its own repository only, never pushes and shows neither Paws nor the host", async () => {
+  const host = gitHost();
+  const { base, port } = await paws(host);
+  const { run } = relayTo(base);
+  const code = await run();
+  const { url, headers } = asking(code.url);
+  const { origin } = new URL(url);
+  const before = host.asked.length;
+  for (const [method, path] of [
+    ["GET", `/${REFS}`],
+    ["GET", `/gitx/${REFS}`],
+    ["GET", "/git"],
+    ["GET", "/git/info/refs?service=git-receive-pack"],
+    ["POST", "/git/git-receive-pack"],
+    ["POST", "/git/../../../../runs/run/git/1/fixture%2Flibrary/git-upload-pack"],
+    ["POST", `/git/${REFS}`],
+  ] as const)
+    expect([path, (await fetch(`${origin}${path}`, { method, headers })).status]).toEqual([
+      path,
+      404,
+    ]);
+  const other = asking((await run("fixture/library")).url).headers;
+  for (const wrong of [{}, { authorization: "Basic cGF3czo=" }, other]) {
+    const unknown = await fetch(`${url}/${REFS}`, { headers: wrong });
+    expect([unknown.status, unknown.headers.get("www-authenticate")]).toEqual([
+      401,
+      'Basic realm="Paws"',
+    ]);
+  }
+  expect(host.asked).toHaveLength(before);
+
+  const big = new Uint8Array(GIT_READ_BODY_LIMIT + 1);
+  const upload = `${url}/git-upload-pack`;
+  expect((await fetch(upload, { method: "POST", body: big, headers })).status).toBe(413);
+  await code.close();
+
+  const secret = await run("fixture/secret");
+  const refused = await refs(secret.url);
+  expect(refused.status).toBe(403);
+  const shown = JSON.stringify([[...refused.headers], await refused.text()]);
+  expectNoSecrets(shown, host.port);
+  expect(shown).not.toContain(String(port));
+  await secret.close();
+}, 60_000);
+
+test("a relay without a grant or without Paws answers 503, and closing it ends a clone under way", async () => {
+  const host = gitHost();
+  const { base } = await paws(host);
+  const refusing = await relayTo(base, () => {
+    throw new Error("no grant");
+  }).run();
+  expect((await refs(refusing.url)).status).toBe(503);
+  await refusing.close();
+  const away = await relayTo("https://localhost:1").run();
+  expect((await refs(away.url)).status).toBe(503);
+  await away.close();
+
+  let waiting = false;
+  const slow = gitHost((from) => {
+    if (from.method !== "POST") return null;
+    waiting = true;
+    return new Promise<Response>(() => {});
+  });
+  const code = await relayTo((await paws(slow)).base).run();
+  const clone = git(["clone", "-q", "--bare", code.url, join(root, "relay-cut")]);
+  await waitFor(() => waiting);
+  await code.close();
+  expect((await clone).code).not.toBe(0);
+}, 60_000);
