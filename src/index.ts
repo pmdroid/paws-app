@@ -2920,9 +2920,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       findingIssues: createFindingIssueRoute({
         db: store,
         reviews: (itemId) => itemReviews(store, itemId, paths.home, envSource),
-        file: linearConnection
-          ? (request, fileOptions) => linearConnection.fileFindingIssue(request, fileOptions)
-          : undefined,
       }),
       readLinearArtifact: createLinearArtifactReader({
         store,

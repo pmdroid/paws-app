@@ -96,6 +96,7 @@ export async function itemReviews(
   pawsHome: string,
   env: NodeJS.ProcessEnv,
   progress?: readonly CloseoutProgressRecord[],
+  canRead: (id: string) => boolean = (id) => id === itemId,
 ): Promise<StatusReview[]> {
   const reviews = reviewsOf(
     (progress ?? (await store.run(listCloseoutProgressSteps))).filter(
@@ -124,7 +125,7 @@ export async function itemReviews(
   const mark = (finding: StatusReviewFinding): StatusReviewFinding => {
     const key = keyOf(finding);
     const issue = key === null ? undefined : filed.get(key);
-    return issue
+    return issue?.itemId && canRead(issue.itemId)
       ? { ...finding, filed: { identifier: issue.identifier, url: issue.url } }
       : finding;
   };
