@@ -10,6 +10,7 @@ import {
 } from "../src/db";
 import {
   recordIssueVmSteps,
+  WakeCheckError,
   createFakeIssueVmDriver,
   createIssueVmLifecycle,
   createIssueVmSweep,
@@ -348,6 +349,21 @@ describePglite((connect) => {
     await sweep(w);
     expect(await row(w.db)).toMatchObject({ state: "asleep", operation: null, failure: null });
     expect(ops(w).slice(-3)).toEqual(["sleep", "reconcile", "reconcile"]);
+  });
+
+  test("losing the wake reply after power-on cannot skip network and storage checks", async () => {
+    const w = await world(connect);
+    await asleepVm(w);
+    await awake(w);
+    w.driver.aroundNext("wake", async (run) => {
+      run();
+      throw new Error("lost response");
+    });
+    w.driver.recheckWake = async () => {
+      throw new WakeCheckError("unverified wake");
+    };
+    await sweep(w);
+    expect(await row(w.db)).toMatchObject({ state: "failed", failure: "unverified wake" });
   });
 
   test("a VM awake after its wake deadline passed reconciles to failed", async () => {

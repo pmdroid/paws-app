@@ -1,7 +1,11 @@
 import type { PluginDefinition, VmAdapter, VmRunnerBootstrap } from "./api";
 
-import type { VmCatalogue, VmCapacity } from "../core";
-export type { VmLifecyclePolicy, VmCapacity, VmRate, VmSize, VmCatalogue } from "../core";
+import type { VmCatalogue, VmCapacity, VmProviderCatalogue } from "../core";
+export type VmLifecyclePolicy = Pick<
+  VmProviderCatalogue,
+  "namePrefix" | "recheckWake" | "reuseSleeping"
+>;
+export type { VmCapacity, VmRate, VmSize, VmCatalogue } from "../core";
 
 export interface VmProviderPlugin {
   definition: PluginDefinition & { readonly kind: "vm-provider" };

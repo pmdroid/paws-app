@@ -296,11 +296,4 @@ export {
   workItemSourceRef,
   type WorkItemProject,
 } from "./work-scope";
-export type {
-  VmCapacity,
-  VmRate,
-  VmSize,
-  VmLifecyclePolicy,
-  VmCatalogue,
-  VmProviderCatalogue,
-} from "./vm-catalogue";
+export type { VmCapacity, VmRate, VmSize, VmCatalogue, VmProviderCatalogue } from "./vm-catalogue";

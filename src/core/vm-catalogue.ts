@@ -11,16 +11,12 @@ export interface VmCatalogue {
   price(size: VmCapacity): VmRate | null;
 }
 
-export type VmLifecyclePolicy = Readonly<{
+export type VmProviderCatalogue = Readonly<{
+  id: string;
+  label: string;
   namePrefix?: string;
   recheckWake?: boolean;
   reuseSleeping?: boolean;
+  allocationLedger?: true;
+  catalogue: VmCatalogue;
 }>;
-
-export type VmProviderCatalogue = VmLifecyclePolicy &
-  Readonly<{
-    id: string;
-    label: string;
-    allocationLedger?: true;
-    catalogue: VmCatalogue;
-  }>;

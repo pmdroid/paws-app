@@ -18,6 +18,7 @@ import {
   type ExeDevBootstrap,
   type ProviderVm,
 } from "../provisioning";
+import { journal } from "../journal";
 import { recordTailnetJoin } from "../vm-provider-checks";
 import { workspaceId, workspaceSecret, workspaceTokenHash } from "../workspace";
 import {
@@ -233,18 +234,22 @@ export function createCloudIssueVmDrivers(
     for (const plugin of installed.providers) {
       const id = plugin.definition.name;
       if (id === "host" || id === "hetzner" || id in drivers) continue;
-      const driver = installedVmDriver(plugin, {
-        store,
-        now,
-        mintToken,
-        remember,
-        clock: given.clock,
-        onPhase: given.onPhase,
-        reportProviderProgress: true,
-        runnerVersion: installed.runnerVersion,
-        loadBootstrap: async () => recordingJoins(store, now, await installed.bootstrap(plugin)),
-      });
-      if (driver) drivers[id] = driver;
+      try {
+        const driver = installedVmDriver(plugin, {
+          store,
+          now,
+          mintToken,
+          remember,
+          clock: given.clock,
+          onPhase: given.onPhase,
+          reportProviderProgress: true,
+          runnerVersion: installed.runnerVersion,
+          loadBootstrap: async () => recordingJoins(store, now, await installed.bootstrap(plugin)),
+        });
+        if (driver) drivers[id] = driver;
+      } catch {
+        journal(`Could not initialize the issue VM driver for ${id}.`);
+      }
     }
   return drivers;
 }

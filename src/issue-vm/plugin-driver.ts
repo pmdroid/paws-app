@@ -22,10 +22,15 @@ export function issueVmDriverProblem(plugin: VmProviderPlugin): string | null {
     return "The plugin cannot verify inbound access.";
   if (!/^[a-z][a-z0-9-]{0,35}-$/.test(definition.vm?.namePrefix ?? "paws-"))
     return "The plugin has an invalid VM name prefix.";
-  if (boot?.kind === "first-boot")
-    return typeof adapter.createFirstBoot === "function" && boot.plan().startPoweredOff
-      ? null
-      : "The plugin cannot confirm a protected first boot.";
+  if (boot?.kind === "first-boot") {
+    try {
+      if (typeof adapter.createFirstBoot !== "function" || boot.plan().startPoweredOff !== true)
+        return "The plugin cannot confirm a protected first boot.";
+      return plugin.catalogue.sizes().length ? null : "The plugin offers no VM sizes.";
+    } catch {
+      return "The plugin could not report its first-boot configuration.";
+    }
+  }
   if (boot?.kind !== "remote-exec" || typeof adapter.exec !== "function")
     return "The plugin cannot install a runner.";
   if (plugin.capabilities.sleep && (!adapter.sleep || !adapter.wake))
