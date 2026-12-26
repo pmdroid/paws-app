@@ -199,7 +199,7 @@ export async function deliverLinearOutbox(
   }
   if (message.op === "linear.split") {
     if (!store) throw new Error("Split filing needs the database");
-    return fileSplit(payload, tracker, store, options);
+    return fileSplit(payload, tracker, store, options, fence);
   }
   if (message.op === "linear.remaining_issues") {
     const itemId = readString(payload, "itemId");
@@ -343,6 +343,7 @@ async function fileSplit(
   tracker: TrackerAdapter,
   store: Db,
   options?: TrackerRequestOptions,
+  fence?: OutboxDeliveryContext["isCurrentSteps"],
 ) {
   const splitId = readString(payload, "splitId");
   const split = splitId ? await store.run((q) => getIssueSplitSteps(q, splitId)) : null;
@@ -361,6 +362,8 @@ async function fileSplit(
   if (options?.isCurrent && !(await options.isCurrent())) throw new Error("Split was superseded");
   await store.transaction(function* (q) {
     const item = yield* getWorkItemSteps(q, split.itemId, true);
+    if (fence && !(yield* fence(q))) throw new Error("Split was superseded");
+    if (yield* outboxKeyExistsSteps(q, `split-filed:${split.id}`)) return;
     if (
       !item ||
       item.sessionKey !== readString(payload, "sessionId") ||
