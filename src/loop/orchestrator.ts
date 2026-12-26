@@ -40,7 +40,14 @@ import {
 } from "../db";
 import { resolvePipeline, checkPipeline, type Pipeline } from "./pipeline";
 import { pluginSettings, type PluginHost } from "./plugin-inputs";
-import { PluginConfigError, reviewStage, type ImplementTask, type PluginInputs } from "../plugins";
+import { boundGitHubHost } from "../code-host";
+import {
+  PluginConfigError,
+  reviewStage,
+  type CodeHost,
+  type ImplementTask,
+  type PluginInputs,
+} from "../plugins";
 import { closeoutStages, type VerifyRegistration } from "./verify-stages";
 import { drainPendingSessionMessages } from "../session-controls";
 import { queueWaitingFor } from "./queue-waiting-for";
@@ -1217,6 +1224,7 @@ export type OrchestratorOptions = {
     access: "read" | "write",
   ) => Promise<string>;
   githubForRepository?: (repository: RepositoryBinding) => GitHubBinding | null;
+  codeHostForRepository?: (repository: RepositoryBinding) => CodeHost | null;
   appLogin?: (repository: string) => string | null;
   commentFilter?: PullCommentFilter;
   githubMirrors?: boolean;
@@ -16989,6 +16997,21 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
 
   private githubForRepository(repository: RepositoryBinding): GitHubBinding | null {
     return this.options.githubForRepository?.(repository) ?? null;
+  }
+
+  private codeHost(repository: RepositoryBinding): CodeHost | null {
+    if (this.options.codeHostForRepository) return this.options.codeHostForRepository(repository);
+    const github = this.githubForRepository(repository);
+    return (
+      github &&
+      boundGitHubHost(github, {
+        gitAccess: async () => ({
+          state: "ready",
+          value: { url: repository.remoteUrl, signIn: null },
+        }),
+        bot: async () => ({ state: "refused", message: "This Paws has no bot account." }),
+      })
+    );
   }
 
   private launchAgent: AgentLaunch = (input) => {
