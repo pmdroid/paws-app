@@ -2,7 +2,9 @@ export {
   isVmProviderError as isProvisioningError,
   VmProviderError as ProvisioningError,
 } from "../plugins";
+import type { VmExecResult } from "../plugins";
 export type {
+  VmExecResult,
   VmErrorCode as ProvisioningErrorCode,
   VmOperation as ProvisioningOperation,
 } from "../plugins";
@@ -18,19 +20,13 @@ export type ExeDevVm = ExeDevCreatedVm & {
   region: string | null;
 };
 
-export type ExeDevExecResult = {
-  exitCode: number;
-  stdout: string;
-  stderr: string;
-};
-
-export type ExeDevExecOptions = {
+export type VmExecOptions = {
   timeoutMs?: number;
 };
 
-export type ExeDevDeleteResult = "deleted" | "missing";
+export type VmDeleteResult = "deleted" | "missing";
 
-export type ExeDevVmSize = {
+export type RequestedVmSize = {
   cpu?: number;
   memoryGb?: number;
   diskGb?: number;
@@ -64,9 +60,9 @@ export type ProviderVm = { name: string; status: string; state: VmState };
 
 export type VmProvider = {
   id: VmProviderId;
-  createVm(name: string, size?: ExeDevVmSize, request?: VmCreateRequest): Promise<CreatedVm>;
-  deleteVm(name: string): Promise<ExeDevDeleteResult>;
-  execVm(name: string, command: string, options?: ExeDevExecOptions): Promise<ExeDevExecResult>;
+  createVm(name: string, size?: RequestedVmSize, request?: VmCreateRequest): Promise<CreatedVm>;
+  deleteVm(name: string): Promise<VmDeleteResult>;
+  execVm(name: string, command: string, options?: VmExecOptions): Promise<VmExecResult>;
   getVm(name: string): Promise<ProviderVm>;
   closeInbound?(name: string): Promise<void>;
 };
@@ -81,7 +77,7 @@ export type BoatProvider = VmProvider & {
 export type ExeDev = Omit<VmProvider, "createVm" | "getVm"> & {
   createVm(
     name: string,
-    size?: ExeDevVmSize,
+    size?: RequestedVmSize,
     request?: Partial<VmCreateRequest> & { image?: string },
   ): Promise<ExeDevCreatedVm & CreatedVm>;
   getVm(name: string): Promise<ExeDevVm & ProviderVm>;

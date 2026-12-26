@@ -30,7 +30,7 @@ export type { BoatIssueVm, BoatIssueVmCreate, BoatIssueVmOptions, BoatIssueVms }
 export { issueVmDriverProblem } from "./plugin-driver";
 export { createIssueVmBootstrap } from "./bootstrap";
 export type { IssueVmBootstrapSource } from "./bootstrap";
-export { createExeDevIssueVms } from "./exe-dev";
+export { createRemoteIssueVms } from "./remote-vms";
 export { createStartQueue } from "./start-queue";
 export type { StartQueue, StartQueueOptions } from "./start-queue";
 export { ISSUE_VM_SLEEP_CHECK } from "./sleep-check";

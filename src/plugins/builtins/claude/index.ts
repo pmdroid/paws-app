@@ -40,6 +40,15 @@ export function createClaudeProvider(
     settings: { scope: "workspace", restartRequired: false, fields: [] },
     restoresSessions: true,
     usage: (credential) => claudeUsage(credential, now, usageOrigin),
+    models: () =>
+      ["opus", "fable", "sonnet", "haiku"].map((id) => ({
+        id,
+        label: id,
+        efforts: ["low", "medium", "high", "xhigh", "max"],
+        fast: false,
+        ...(id === "fable" && { default: true }),
+      })),
+    modelsDev: { provider: "anthropic", prefix: "claude-" },
     signIns: [
       {
         kind: "token",

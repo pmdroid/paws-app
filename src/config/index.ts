@@ -142,11 +142,11 @@ export {
   vmProviderInfo,
   requireVmProvider,
   type VmRegistry,
+  type VmProviderTokenStatus,
   vmProviders,
   vmProviderTokenPath,
 } from "./vm-provider-tokens";
 export { exeDevTokenPath, exeDevTokenStatus, readExeDevToken } from "./exe-dev";
-export type { ExeDevTokenStatus } from "./exe-dev";
 export {
   boatTokenPath,
   readVmProviderToken,

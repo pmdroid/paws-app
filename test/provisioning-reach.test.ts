@@ -2,7 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createExeDevBootstrap, createFakeExeDev, PINNED_TAILSCALE } from "../src/provisioning";
+import { createRunnerBootstrap, createFakeExeDev, PINNED_TAILSCALE } from "../src/provisioning";
 import { detaching, fakeClock } from "./provisioning-detached";
 
 const VM = "ada-paws";
@@ -37,8 +37,8 @@ async function reachScript(): Promise<string> {
   }));
   exe.scriptExec(VM, /\/health'/, () => ({}));
   exe.scriptExec(VM, /systemd-resolved|probe\.localhost/, () => ({}));
-  await createExeDevBootstrap({
-    exeDev: detaching(exe),
+  await createRunnerBootstrap({
+    provider: detaching(exe),
     clock: fakeClock(),
     runnerVersion: "1.4.0",
     installer: "#!/bin/sh\n",

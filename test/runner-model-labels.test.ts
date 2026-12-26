@@ -8,6 +8,7 @@ import {
   putWorkspaceUser,
   syncWorkspaceMember,
 } from "../src/db";
+import { builtinAgentProviders, type AgentProvider } from "../src/plugins";
 import { createRunnerModelCatalog, createRunnerModels } from "../src/runner-models";
 import { createRunnerPlacementBrowser } from "../src/runner-placement";
 import { workspaceId } from "../src/workspace";
@@ -271,6 +272,19 @@ test("without runner catalogs the bundled choices stand in for claude and codex"
     "haiku",
   ]);
   expect(catalogs[1]!.models[0]!.defaultEffort).toBeNull();
+});
+
+test("an installed package brings its own default models, and a missing agent offers none", async () => {
+  const { db, principal } = await fixture();
+  await seed(db, (q) => q.orm.delete(q.t.agentModelCatalog));
+  const codex = builtinAgentProviders().find(({ definition }) => definition.name === "codex")!;
+  const model = { id: "gpt-9", label: "gpt-9", efforts: ["high"], fast: false, default: true };
+  const agents = () => [{ ...codex, models: () => [model] as const }] as AgentProvider[];
+  const catalogs = await createRunnerModelCatalog({ store: db, agents }).read(principal);
+  expect(catalogs).toMatchObject([
+    { agent: "codex", defaultModel: "gpt-9", models: [{ id: "gpt-9", efforts: [{ id: "high" }] }] },
+  ]);
+  expect(catalogs[0]!.models).toHaveLength(1);
 });
 
 test("a runner's catalog replaces only its own agent's bundled choices", async () => {

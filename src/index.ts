@@ -59,7 +59,7 @@ import {
   tailscaleAuthKeyReader,
   latestRunnerRelease,
   type ExeDev,
-  type ExeDevBootstrap,
+  type RunnerBootstrap,
   type VmProvider,
   type BoatProvider,
 } from "./provisioning";
@@ -278,6 +278,7 @@ import {
   createPluginPackages,
   handlePluginPackages,
   installedPluginChecks,
+  keepBundledAgents,
   movedPluginChecks,
   pluginSetup,
   runPluginCli,
@@ -672,7 +673,7 @@ export type StartOptions = {
   evidenceObjects?: EvidenceObjects;
   refreshRepositories?: boolean;
   refreshAgentCatalog?: boolean;
-  memberVm?: { exeDev: ExeDev; bootstrap: ExeDevBootstrap };
+  memberVm?: { exeDev: ExeDev; bootstrap: RunnerBootstrap };
   issueVmDrivers?: IssueVmDrivers;
   healthStatfs?: (path: string) => { bavail: number; blocks: number; bsize: number };
 };
@@ -886,7 +887,13 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       throw error;
     });
   const { createBoat } = await import("./plugins");
-  const { boat: installedBoat, setupVms, ...installedPlugins } = takeInstalledBoat(startedPlugins);
+  const bundledAgents =
+    options?.bundledAgents ?? (await import("./plugins")).builtinAgentProviders();
+  const {
+    boat: installedBoat,
+    setupVms,
+    ...installedPlugins
+  } = takeInstalledBoat(keepBundledAgents(startedPlugins, bundledAgents));
   const agentProviders = installedPlugins.agentProviders.length
     ? {
         experimental: () => [
@@ -904,8 +911,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const pluginAgent = (agent: string) => agentPlugins?.find(agent);
   const exporter = costExporter(installedPlugins);
   const vmCatalogues = buildIssueVmProviders(installedPlugins.vmProviders);
-  const bundledAgents =
-    options?.bundledAgents ?? (await import("./plugins")).builtinAgentProviders();
   const installedAgents = () => [
     ...bundledAgents,
     ...(agentPlugins?.list().map(({ name }) => agentPlugins!.resolve(name)) ?? []),
@@ -1927,7 +1932,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       latestRunner = { at: Date.now(), version: latestRunnerRelease() };
     return latestRunner.version;
   };
-  const runnerModels = createRunnerModelCatalog({ store, secretsDir: paths.secretsDir });
+  const runnerModels = createRunnerModelCatalog({
+    store,
+    secretsDir: paths.secretsDir,
+    agents: installedAgents,
+  });
   const runnerServiceOptions = (root: string): RunnerServiceOptions => ({
     ...(agentPlugins
       ? {
