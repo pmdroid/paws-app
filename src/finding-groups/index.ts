@@ -185,6 +185,14 @@ export function validateGroups(
       used.add(finding.id);
       return true;
     });
+    // Security: Helper prose can quote any session in its prompt, including a discarded duplicate.
+    const sessions = new Set(same.map((f) => f.sessionId));
+    if (findings.some((f) => !sessions.has(f.sessionId))) {
+      group.title = "Review findings";
+      group.summary = "See the findings below.";
+      group.scope = "";
+      group.suggestedIssue = null;
+    }
     const teamId = same.every((f) => f.teamId === first.teamId) ? first.teamId : "";
     return [
       {
@@ -350,7 +358,7 @@ export async function createFindingGrouping(
           let count = 0;
           for (const group of groups) {
             const ids = group.memberIds.filter((id) => current.has(id) && !held.has(id));
-            if (!ids.length) continue;
+            if (ids.length !== group.memberIds.length || !ids.length) continue;
             yield* insertFindingGroupSteps(q, {
               id: randomUUID(),
               workspaceId,

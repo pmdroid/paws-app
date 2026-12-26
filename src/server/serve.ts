@@ -76,7 +76,6 @@ import {
   handleFindingsRequest,
   handleFindingGroupsRequest,
   FINDING_GROUPS_API_PATH,
-  type FindingGroupServices,
   handleStatusRequest,
   dashboardResources,
   SETUP_API_PATH,
@@ -230,7 +229,6 @@ import {
 
 export type ServerOptions = {
   metrics?: RequestMetrics;
-  findingGroups?: FindingGroupServices;
   server?: Bun.Server<undefined>;
   onboarding?: (request: Request, client: WorkspaceClient) => Promise<Response | null>;
   tls?: PublicTls;
@@ -573,7 +571,6 @@ export function startServer(options: ServerOptions = {}): TlsServer {
             : {}),
           mcpWrites: workControl(),
           ...(options.blockerChecks ? { blockerChecks: options.blockerChecks } : {}),
-          ...(options.findingGroups ? { findingGroups: options.findingGroups } : {}),
           ...(options.linkAsks ? { linkAsks: options.linkAsks } : {}),
           ...(options.linearPath ? { linearPath: options.linearPath } : {}),
           ...(options.questionAnswers ? { questionAnswers: options.questionAnswers } : {}),
@@ -687,7 +684,6 @@ function publicRequest(request: Request): Request {
 }
 
 type Secrets = {
-  findingGroups?: FindingGroupServices;
   health: ReturnType<typeof createHealthReport>;
   ip?: string | null;
   workspaceAccess?: WorkspaceAccess | null;
@@ -1110,10 +1106,10 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
     if (!secrets.store) return Response.json({ error: "Not found." }, { status: 404 });
     return (await handleFindingGroupsRequest(request, {
       saveGroup: saveFindingGroupSteps,
+      ...(workspace ? { clientId: await workspace.clientId() } : {}),
       store: secrets.store,
       ...(principal ? { principal } : {}),
       ...(sessionIds ? { sessionIds } : {}),
-      ...(secrets.findingGroups ? { services: secrets.findingGroups } : {}),
     }))!;
   }
   if (path === FINDINGS_API_PATH) {
