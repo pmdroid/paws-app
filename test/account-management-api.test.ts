@@ -159,8 +159,8 @@ describePglite((connect) => {
         checks++;
         return null;
       };
-      provider.usage = async ({ files }) => {
-        seen.push(files);
+      provider.usage = async (credential) => {
+        seen.push(credential.files);
         entered.resolve();
         await resume.promise;
         return { state: "sign-in-refused", retryAfterMs: null };
