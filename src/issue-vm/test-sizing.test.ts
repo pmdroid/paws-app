@@ -60,3 +60,19 @@ test("pins and caps take precedence, and only growth for tests can be clipped", 
   expect(limitTestGrowth(DEFAULT_ISSUE_VM, huge, sizes)).toMatchObject({ vcpus: 8, memoryGb: 16 });
   expect(limitTestGrowth(base, huge, sizes)).toEqual(base);
 });
+
+test.each(["absent", "invalid"])(
+  "an %s Closeout policy preserves repository sizing",
+  async (state) => {
+    const git = createFakeGitReader({
+      ".agents/paws.yaml": "version: 1\nvm:\n  resources: { cpus: 8, memory_gb: 16 }\n",
+    });
+    if (state === "invalid") git.put(".agents/closeout.yaml", "items: [");
+    const errors: unknown[] = [];
+    const read = createRepositoryVmReader(git, (error) => errors.push(error));
+    const file = await waitFor(() => read("mirror"));
+    expect(errors).toEqual([]);
+    expect(read.testNeed("mirror")).toBeUndefined();
+    expect(resolveIssueVm(file, read.testNeed("mirror"))).toMatchObject({ vcpus: 8, memoryGb: 16 });
+  },
+);

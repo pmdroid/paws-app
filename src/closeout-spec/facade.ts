@@ -784,8 +784,8 @@ async function mainPolicy(
   return commitPolicy(repo, main.commit);
 }
 
-async function commitPolicy(repo: string, commit: string, git = gitReader) {
-  const loaded = await loadCommitPolicy({ repo, git }, commit).catch((error: unknown) => {
+async function commitPolicy(repo: string, commit: string, reader = gitReader) {
+  const loaded = await loadCommitPolicy({ repo, git: reader }, commit).catch((error: unknown) => {
     journalCaught(error, "facade.commitPolicy.load", null);
     return null;
   });

@@ -1064,3 +1064,15 @@ test("test growth stops at the largest shape the VM host can actually allocate",
     spec: { vcpus: 4, memoryGb: 15 },
   });
 });
+
+test("an intake VM accounts for each candidate's test needs within Boat limits", async () => {
+  const db = await world();
+  const cpu = { ...plain, testNeed: () => ({ cpus: 32, memoryGb: 2 }) };
+  const ram = { ...repository(4, 8), testNeed: () => ({ cpus: 1, memoryGb: 10 }) };
+  await tickCandidates(db, { boat: createFakeIssueVmDriver() }, [cpu, ram]);
+  expect(await oversize(db)).toEqual([]);
+  expect((await vms(db))[0]).toMatchObject({
+    provider: "boat",
+    spec: { vcpus: 16, memoryGb: 15, packages: ["jq"] },
+  });
+});
