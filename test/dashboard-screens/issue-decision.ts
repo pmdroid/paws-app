@@ -1,5 +1,6 @@
 import type { Page } from "@playwright/test";
 import type {
+  IssueDetailResponse,
   StatusLinkAsk,
   StatusQuestion,
   StatusSpendAsk,
@@ -76,6 +77,85 @@ function bypassAsk(id: string, check: string, finding: string, passed: string[])
   );
 }
 
+function reviewRounds(): FullStatus {
+  const full = withAsk("Q-58", {
+    kind: "rounds",
+    head: HEAD,
+    title: "Two rounds found new issues with signed links.",
+    detail: "The reviewer found new issues with the expiry check in both rounds.",
+    link: `https://paws.example.com/dashboard/issues/${ITEM}#review-rounds`,
+    rounds: {
+      rounds: [
+        { head: "1a2b3c4d5e", findings: 4, lines: 184, files: 4 },
+        { head: HEAD, findings: 3, lines: 217, files: 5 },
+      ],
+      open: [
+        {
+          severity: "P1",
+          location: "src/delivery/signed-url.ts:42",
+          bugClass: "unclassified",
+          sentence: "A cached URL can outlive the user's session.",
+        },
+        {
+          severity: "P2",
+          location: "src/delivery/cache.ts:17",
+          bugClass: "unclassified",
+          sentence: "Wait until the cache entry exists before checking expiry.",
+        },
+        {
+          severity: "P2",
+          location: "src/delivery/clock.ts:62",
+          bugClass: "unclassified",
+          sentence: "Use the same clock in the signer and cache.",
+        },
+      ],
+      bugClass: null,
+      limit: 1,
+    },
+  });
+  const item = full.items.find((entry) => entry.id === ITEM)!;
+  item.timeline = [
+    {
+      at: "2026-10-09T21:35:00.000Z",
+      kind: "restart",
+      from: "verifying",
+      to: "queued",
+      event: "restart",
+      reason: "findings",
+      actor: null,
+    },
+    {
+      at: ASKED_AT,
+      kind: "ask",
+      from: "verifying",
+      to: "awaiting_input",
+      event: "blocking_question",
+      reason: "link:rounds",
+      actor: null,
+    },
+  ];
+  const run = full.runs.find((r) => r.id === "r-103")!;
+  run.summary = "Waiting for a decision on signed link expiry.";
+  run.activity = [
+    {
+      at: "2026-10-09T21:20:00.000Z",
+      kind: "thought",
+      text: "I'll check when the signed URL expires and how the cache handles sign-out.",
+    },
+    {
+      at: "2026-10-09T21:45:00.000Z",
+      kind: "thought",
+      text: "The tests pass, but the reviewer found a case where a cached link can outlive a session.",
+    },
+    {
+      at: ASKED_AT,
+      kind: "thought",
+      text: "I paused after two reviews. Three findings remain open, including a high-priority issue.",
+    },
+  ];
+  return full;
+}
+
 const SCENARIOS: Record<string, { full: FullStatus; ready: string }> = {
   questions: {
     full: withQuestions([
@@ -141,27 +221,7 @@ const SCENARIOS: Record<string, { full: FullStatus; ready: string }> = {
     ready: "#spend-budget",
   },
   rounds: {
-    full: withAsk("Q-58", {
-      kind: "rounds",
-      head: HEAD,
-      title: `Review rounds ran out on ${HEAD.slice(0, 7)}.`,
-      detail:
-        "Two findings remain open after four independent reviews. Allow another four rounds or ask the agent to rethink how it locates the passage.",
-      link: `https://paws.example.com/dashboard/issues/${ITEM}#review-rounds`,
-      rounds: {
-        rounds: ["1a2b3c4d5e", "2b3c4d5e6f", "3c4d5e6f70", HEAD].map((head, round) => ({
-          head,
-          findings: [3, 3, 2, 2][round]!,
-        })),
-        open: [
-          { severity: "P1", location: "src/notebook.ts:84", bugClass: "overlapping match" },
-          { severity: "P2", location: "src/notebook.ts:131", bugClass: "overlapping match" },
-        ],
-        bugClass: "overlapping match",
-        limit: 4,
-        split: true,
-      },
-    }),
+    full: reviewRounds(),
     ready: "#review-rounds",
   },
   failed: {
@@ -188,17 +248,35 @@ async function detailed(page: Page): Promise<void> {
   await showIssueView(page, "detailed");
 }
 
-const SIMPLE = new Set(["questions", "turns", "failed"]);
+const SIMPLE = new Set(["questions", "turns", "failed", "rounds"]);
 
 export default Object.entries(SCENARIOS).flatMap(([scenario, { full, ready }]) => {
-  const base = { path: `/issues/${ITEM}`, api: statusApi(full), widths: [1440, 390], ready };
+  const api = statusApi(full);
+  if (scenario === "rounds") {
+    const detail = api[`/api/issues/${ITEM}`] as IssueDetailResponse;
+    detail.request = {
+      description: "Expire signed export URLs when a session ends.",
+      acceptanceCriteria: "A cached URL must also expire when its session ends.",
+    };
+    detail.session = {
+      pawsOnly: false,
+      mirrorQuestions: true,
+      messageItemId: ITEM,
+      questions: [],
+      activities: [],
+    };
+  }
+  const base = { path: `/issues/${ITEM}`, api, widths: [1440, 390], ready };
   return [
     ...(SIMPLE.has(scenario)
       ? [
           {
             ...base,
             name: `issue-decision-${scenario}-simple`,
-            ...(scenario === "questions" ? { act: debugStyles } : {}),
+            act: async (page: Page) => {
+              await showIssueView(page, "simple");
+              if (scenario === "questions") await debugStyles(page);
+            },
           },
         ]
       : []),

@@ -1,4 +1,4 @@
-import { ArrowUp, ChevronDown, SlidersHorizontal } from "lucide-react";
+import { ArrowUp, ChevronDown, SlidersHorizontal, LoaderCircle } from "lucide-react";
 import { issueIcon } from "./issue-icons";
 import type {
   ItemState,
@@ -34,6 +34,10 @@ export interface TranscriptPreviewInput {
   plain: (text: string) => string;
   full?: boolean;
   questions?: string;
+  working?: boolean;
+  setup?: string;
+  setupAt?: number;
+  checks?: string;
   session?: StatusSessionTimeline;
   filters: readonly TranscriptGroup[];
 }
@@ -79,7 +83,7 @@ const lines = (count: number) => `${count} ${count === 1 ? "line" : "lines"}`;
 function entryHtml(
   entry: StatusActivity,
   key: string,
-  input: Pick<TranscriptPreviewInput, "open" | "plain" | "transcriptHref">,
+  input: Pick<TranscriptPreviewInput, "open" | "plain" | "transcriptHref" | "run">,
 ): string {
   const text = input.plain(entry.text);
   const { summary, body } = splitEntry(text);
@@ -88,7 +92,9 @@ function entryHtml(
   const time = Number.isNaN(Date.parse(entry.at))
     ? ""
     : `<time datetime="${esc(entry.at)}" title="${esc(entry.at)}">${esc(clock24(entry.at))}</time>`;
-  const title = esc(kind.title ?? summary);
+  const title = esc(
+    entry.kind === "thought" && input.run?.agent ? input.run.agent : (kind.title ?? summary),
+  );
   const formatted = esc(summary).replace(/`([^`\n]+)`/g, "<code>$1</code>");
   const paragraph = kind.title && summary ? `<p class="issue-feed-text">${formatted}</p>` : "";
   const icon = bodyKind === "diff" ? "edit" : kind.icon;
@@ -222,14 +228,21 @@ export function transcriptPreview(input: TranscriptPreviewInput): string {
   const disconnected = input.disconnected
     ? `<p class="issue-feed-meta" data-transcript-disconnected>Paws has had no recent report from this run, so the latest updates may be missing.</p>`
     : "";
-  const list = entries.length
-    ? `<div data-design-primitive><div class="issue-feed" role="feed" aria-label="Recent agent updates">${entries
-        .map((row) => renderChatEntry(row, input))
-        .join("")}</div></div>`
+  const working =
+    input.working && run && !input.questions
+      ? `<div class="issue-chat-working" role="status">${issueIcon(LoaderCircle)}${esc(run.agent)} is working…</div>`
+      : "";
+  const rows = entries.map((row) => renderChatEntry(row, input));
+  const { setupAt, setup = "" } = input;
+  const next = setupAt ? entries.findIndex(({ entry }) => Date.parse(entry.at) > setupAt) : -1;
+  if (setup && next >= 0)
+    rows.splice(next, 0, `<article class="issue-check-update">${setup}</article>`);
+  const list = rows.length
+    ? `<div data-design-primitive><div class="issue-feed" role="feed" aria-label="Recent agent updates">${rows.join("")}</div></div>`
     : input.questions
       ? ""
       : `<p class="issue-feed-meta">${activity.length ? "No updates match this filter." : run ? "No agent updates yet." : "No agent run yet."}</p>`;
-  return `<section class="issue-line-section issue-transcript" aria-labelledby="issue-transcript-heading"><div class="issue-feed-toolbar">${transcriptHeading({ full: input.full, run: run !== undefined, transcriptHref: input.transcriptHref })}${filterControls(input)}</div><div class="issue-chat" data-chat="${esc(run?.id ?? "")}">${disconnected}${count}${list}${input.questions ?? ""}</div></section>`;
+  return `<section class="issue-line-section issue-transcript" aria-labelledby="issue-transcript-heading"><div class="issue-feed-toolbar">${transcriptHeading({ full: input.full, run: run !== undefined, transcriptHref: input.transcriptHref })}${filterControls(input)}</div><div class="issue-chat" data-chat="${esc(run?.id ?? "")}">${disconnected}${count}${list}${next < 0 ? setup : ""}${input.questions ?? ""}${working}${input.checks ?? ""}</div></section>`;
 }
 
 export interface SteerView {

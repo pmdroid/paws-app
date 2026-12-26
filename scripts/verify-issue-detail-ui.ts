@@ -98,7 +98,11 @@ try {
     }
     await click("Show details");
     await expect(page.locator("#issue-details")).toBeVisible();
-    if (width < 800) await click("Hide details");
+    if (width <= 1050) {
+      await expect(page.getByRole("dialog", { name: "Issue details" })).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(page.locator("#issue-details")).toBeHidden();
+    }
     await expect(page.locator("#issue-description")).toBeHidden();
     await click("Issue description");
     await expect(page.locator("#issue-description")).toContainText(
@@ -116,10 +120,18 @@ try {
     await page.keyboard.press("Escape");
     await expect(page.locator("#transcript-options")).toBeHidden();
     await expect(chat.getByText("Read export.ts")).toHaveCount(0);
+    const original = await page.locator(".issue-layout").getAttribute("data-issue-view");
     await click("Expand transcript");
     await expect(card).toBeVisible();
     await click("Back to issue");
+    await expect(page.locator(".issue-layout")).toHaveAttribute("data-issue-view", original!);
     const message = page.locator("#issue-steer-message");
+    if (width === 390) {
+      await page.setViewportSize({ width, height: 640 });
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await expect(page.locator(".issue-steer-box")).toBeInViewport({ ratio: 1 });
+      await page.setViewportSize({ width, height: 900 });
+    }
     await message.fill("Include a test.");
     await message.press("Enter");
     await expect.poll(() => messages.length).toBe(1);
@@ -145,7 +157,7 @@ try {
     await page.goto(base + checks.path);
     const mode = page.locator("#issue-view-toggle");
     await mode.waitFor();
-    if ((await mode.getAttribute("data-mode")) === "detailed") await mode.click();
+    if ((await mode.getAttribute("data-mode")) === "simple") await mode.click();
     const logs = page.locator(".issue-conversation #issue-closeout");
     await expect(logs).toContainText("Running");
     await expect(page.locator("#issue-details #issue-closeout")).toHaveCount(0);
@@ -154,6 +166,9 @@ try {
     await logs.locator("#issue-closeout-toggle").click();
     await expect(logs.locator("#issue-closeout-body")).toBeVisible();
     await page.screenshot({ path: join(out, `checks-${width}.png`) });
+    await click("Detailed view");
+    await expect(logs.locator("#issue-closeout-body")).toBeVisible();
+    await expect(page.locator("#issue-details #issue-closeout")).toHaveCount(0);
     expect(errors).toEqual([]);
     await page.close();
     console.log(`Issue detail passed at ${width}px`);

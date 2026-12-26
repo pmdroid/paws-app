@@ -1061,7 +1061,14 @@ describe("live status provider", () => {
         recommendSplit: "The findings sit in two modules.",
       },
     });
-    const detail = (await createLiveStatusProvider(db).issue("ENG-8"))!;
+    const provider = createLiveStatusProvider(db);
+    const overview = parseOverviewResponse(await provider.overview());
+    if (!overview.ok) throw new Error(overview.error);
+    expect(overview.response.questions[0]?.linkAsk?.review).toEqual({
+      failedRounds: 1,
+      openFindings: 0,
+    });
+    const detail = (await provider.issue("ENG-8"))!;
     const parsed = parseIssueDetailResponse(JSON.parse(JSON.stringify(detail)));
     if (!parsed.ok) throw new Error(parsed.error);
     const ask = parsed.response.questions[0]!.linkAsk!;

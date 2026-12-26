@@ -352,7 +352,8 @@ describe("the parent issue page", () => {
         expect(html).not.toContain('data-issue-next="');
         expect(text(html)).toContain("Split details Approved By a person");
         expect(html).toContain('class="issue-family-activity"');
-        expect(html.indexOf("issue-family-rail")).toBeLessThan(html.indexOf(">Run details<"));
+        expect(html.indexOf("issue-family-rail")).toBeLessThan(html.indexOf(">Issue details<"));
+        expect(html.includes(">Run details<")).toBe(mode === "detailed");
       }
     });
 

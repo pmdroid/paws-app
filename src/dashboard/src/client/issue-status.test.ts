@@ -116,7 +116,7 @@ test("only relevant stages show, and later ones read Not reached once work stops
   ]);
 });
 
-test("the stage strip writes every stage as a glyph plus text and marks the current step", () => {
+test("the progress rail names every stage, shows its status and marks the current step", () => {
   const html = stageStrip(
     issueStages({
       journey: { step: "checking", fixRounds: 0 },
@@ -128,8 +128,11 @@ test("the stage strip writes every stage as a glyph plus text and marks the curr
     }),
   );
   expect(html).toContain('data-stage="closeout" data-stage-state="current" aria-current="step"');
-  expect(html).toContain('<span class="issue-stage-text sr-only">In progress</span>');
-  expect(html).toContain("Verification");
-  expect(html.match(/data-issue-glyph=/g)?.length).toBe(3);
+  expect(html).toContain("<h2>Progress</h2>");
+  expect(html).toContain("<span>Implementation</span><small>Done</small>");
+  expect(html).toContain("<span>Verification</span><small>In progress</small>");
+  expect(html).toContain("<span>Merge</span><small>Pending</small>");
+  expect(html.match(/<svg /g)?.length).toBe(3);
+  expect(stageStrip([])).toBe("");
   expect(html).not.toContain("✓");
 });

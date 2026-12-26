@@ -1,0 +1,255 @@
+div#issue-details .issue-rail:not(.issue-vm-rail) {
+  min-width: 0;
+  min-height: 100%;
+  padding: 0 0 22px clamp(20px, 2.1vw, 44px);
+  border-inline-start: 1px solid var(--g3);
+}
+#issue-details .issue-rail > section {
+  padding: 22px 0 19px;
+}
+#issue-details .issue-rail > section:not(:first-child) {
+  border-top: 1px solid var(--g3);
+}
+#issue-details .issue-rail > section > h2,
+.issue-rail .issue-rail-usage h2 {
+  min-height: var(--control);
+  line-height: 24px;
+  margin: 0 0 10px;
+  color: var(--g9);
+  letter-spacing: -0.016em;
+  font-size: var(--t-head);
+}
+#issue-details .issue-rail > section > h2:not(:first-child) {
+  margin-top: var(--s-5);
+}
+.issue-rail .issue-stages,
+.issue-rail .issue-rail-usage {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.issue-rail .issue-stages > li,
+.issue-fact,
+.issue-fact dt,
+.issue-fact dd,
+.issue-fact a,
+.issue-rail .issue-link-button,
+.issue-rail-usage > summary,
+.issue-usage > div {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.issue-rail .issue-stages > li,
+.issue-fact {
+  min-height: 36px;
+  padding-block: var(--s-1);
+}
+.issue-rail .issue-stages > li {
+  position: relative;
+  color: var(--g8);
+}
+.issue-rail .issue-stages > li:not(:last-child)::after {
+  position: absolute;
+  content: "";
+  background: var(--g4);
+  width: 1px;
+  height: 13px;
+  top: calc(50% + 12px);
+  left: 7.5px;
+}
+.issue-rail .issue-stages svg,
+.issue-rail-usage > summary svg {
+  width: 16px;
+  height: 16px;
+  color: var(--g6);
+  stroke-width: 1.7;
+}
+.issue-rail .issue-stages [data-stage-state="done"] svg {
+  color: var(--ok-text);
+}
+.issue-rail .issue-stages [aria-current] span {
+  font-weight: 600;
+  color: var(--g9);
+}
+.issue-rail .issue-stages [aria-current] svg {
+  color: var(--accent);
+}
+[data-issue-status="decision"] .issue-rail .issue-stages [aria-current] :is(svg, small) {
+  color: var(--wait-text);
+  font-weight: 500;
+}
+[data-issue-status="failed"] .issue-rail .issue-stages [aria-current] :is(svg, small) {
+  color: var(--bad-text);
+}
+.issue-rail .issue-stages small,
+.issue-fact dd,
+.issue-rail-usage > summary span,
+.issue-usage span {
+  margin-inline-start: auto;
+  text-align: right;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.issue-fact dt {
+  flex: none;
+  color: var(--g7);
+}
+.issue-fact dd code {
+  font-size: var(--t-meta);
+}
+.issue-fact a {
+  gap: 5px;
+}
+.issue-fact [data-copy-branch] {
+  flex: none;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  margin-inline-start: -5px;
+}
+.issue-fact dd svg {
+  width: 13px;
+  height: 13px;
+  color: var(--g7);
+}
+.issue-fact :is([data-copy-branch], a),
+.issue-rail-usage .issue-link-button {
+  color: var(--g7);
+  cursor: pointer;
+}
+.issue-fact a:hover,
+.issue-rail-usage .issue-link-button:hover {
+  text-decoration: underline;
+}
+.issue-fact details {
+  margin: 0;
+}
+.issue-fact details > summary {
+  margin-block: 0;
+  font-weight: 400;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  list-style: none;
+}
+.issue-fact details[open] > summary svg {
+  transform: rotate(90deg);
+}
+.issue-fact details > summary::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--g6);
+}
+.issue-fact details[data-tone="running"] > summary::before {
+  background: var(--ok);
+}
+.issue-fact details[data-tone="needs_human"] > summary::before {
+  background: var(--bad);
+}
+.issue-fact details > div {
+  margin-top: var(--s-2);
+  color: var(--g7);
+  font-size: var(--t-meta);
+}
+.issue-rail .issue-rail-usage h2 {
+  margin-bottom: 0;
+}
+.issue-rail-usage > summary > svg {
+  color: var(--g7);
+}
+.issue-rail-usage > summary {
+  padding: 7px 0;
+  gap: var(--s-2);
+  list-style: none;
+  cursor: pointer;
+  margin: 0;
+  font-size: var(--t-meta);
+  color: var(--g7);
+  font-weight: 400;
+}
+.issue-rail-usage > summary::-webkit-details-marker {
+  display: none;
+}
+.issue-rail-usage[open] > summary > svg {
+  transform: rotate(180deg);
+}
+.issue-rail-usage .issue-link-button {
+  gap: var(--s-1);
+  font-size: var(--t-meta);
+}
+.issue-rail .issue-usage,
+.issue-rail-usage .issue-limits,
+.issue-rail-usage .issue-link-button {
+  margin: var(--s-3) 0 0;
+}
+.issue-usage {
+  color: var(--g8);
+}
+.issue-usage .issue-meter-scale,
+.issue-usage .issue-meter-scale::-webkit-meter-bar {
+  height: 6px;
+  background: var(--g3);
+}
+.issue-usage .issue-meter-scale {
+  margin-top: var(--s-2);
+}
+.issue-rail .issue-deliveries li {
+  padding-block: var(--s-2);
+}
+.issue-rail .issue-deliveries li + li {
+  border-top: 1px solid var(--g3);
+}
+.issue-rail .issue-deliveries p,
+.issue-rail .issue-run-meta p {
+  color: var(--g7);
+  margin: 0 0 var(--s-2);
+}
+.issue-deliveries details {
+  margin: var(--s-2) 0;
+  font-size: var(--t-meta);
+}
+.issue-deliveries details[open] summary {
+  margin-bottom: var(--s-1);
+}
+.issue-pull-number {
+  color: var(--accent);
+}
+.issue-fact [data-diff="add"] {
+  color: var(--ok-text);
+}
+.issue-fact [data-diff="del"] {
+  color: var(--bad-text);
+}
+
+.issue-run-meta > details {
+  margin: 0 0 var(--s-2);
+}
+.issue-run-meta > details > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--s-1);
+  list-style: none;
+  margin: 0;
+  color: var(--g7);
+  font-weight: 400;
+  cursor: pointer;
+}
+.issue-run-meta > details > summary svg {
+  margin-inline-start: auto;
+}
+.issue-run-meta > details[open] > summary svg {
+  transform: rotate(180deg);
+}
+.issue-run-meta > details > summary:hover {
+  color: var(--g9);
+}
+#issue-usage-limits summary {
+  font-size: var(--t-meta);
+  font-weight: 400;
+  color: var(--g7);
+  cursor: pointer;
+}
