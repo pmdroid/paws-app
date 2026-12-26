@@ -113,6 +113,7 @@ import {
 } from "../credentials";
 import { journal, journalCaught } from "../journal";
 import {
+  externalProvider,
   executionAuthorityUntil,
   RUNNER_LEASE_GRACE_MS,
   isLeasedRunnerCommand,
@@ -777,6 +778,7 @@ export function createRunnerWork(options: {
           command.runnerId !== runnerId ||
           command.type !== "run" ||
           !command.provider ||
+          !externalProvider(command) ||
           command.account?.accountId !== accountId ||
           !(yield* activeAccountRunnerWorkSteps(q, runnerId, accountId, now(), commandId))
         )
@@ -989,7 +991,7 @@ export function createRunnerWork(options: {
       const waiting = new Set<string>();
       for (const { payload } of envelopes) {
         const command = JSON.parse(Buffer.from(payload, "base64url").toString()) as RunnerCommand;
-        if (command.type !== "run" || !command.provider || !command.account) continue;
+        if (command.type !== "run" || !command.account || !externalProvider(command)) continue;
         const result = await pluginCredential(
           runnerId,
           command.account.accountId,
@@ -1000,7 +1002,7 @@ export function createRunnerWork(options: {
         if (result?.state === "ready")
           delivery.set(payload, { version: result.version, sealed: result.sealed });
         // Why: A bound integration renews expiring access during command preparation. Plugin programs require sealed access up front.
-        if (result?.state === "wait" && command.provider.runnerIntegrationId !== "plugin")
+        if (result?.state === "wait" && command.provider?.runnerIntegrationId !== "plugin")
           waiting.add(payload);
       }
       return store.transaction(function* (q) {
@@ -1017,9 +1019,10 @@ export function createRunnerWork(options: {
           ) as RunnerCommand;
           if (!(yield* currentWorkAdmissionSteps(q, command, runnerId, now()))) continue;
           if (command.type === "run" && command.provider) {
+            const external = externalProvider(command);
             const credential = delivery.get(envelope.payload);
             if (q.workspaceAgents) {
-              if (!credential && !waiting.has(envelope.payload)) continue;
+              if (external && !credential && !waiting.has(envelope.payload)) continue;
               try {
                 yield* providerSteps(q, command);
               } catch (error) {
@@ -1027,8 +1030,10 @@ export function createRunnerWork(options: {
                 continue;
               }
             }
-            sent.push({ ...envelope, credential });
-            continue;
+            if (external) {
+              sent.push({ ...envelope, credential });
+              continue;
+            }
           }
           const named = runnerCommandAccount(command);
           if (named && onDisk) continue;

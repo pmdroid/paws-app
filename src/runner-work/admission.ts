@@ -13,6 +13,7 @@ import {
   type Q,
 } from "../db";
 import {
+  externalProvider,
   MINIMUM_RUNNER_VERSION,
   runnerReleaseAtLeast,
   type RunnerCommand,
@@ -54,7 +55,7 @@ export function* workAdmissionSteps(q: Q, command: RunnerCommand, now: number) {
   )
     return null;
   if (
-    !(command.type === "run" && command.provider) &&
+    !externalProvider(command) &&
     (yield* runnerAccountUnsupportedSteps(q, runnerId, account.bindingId, agent))
   )
     return null;

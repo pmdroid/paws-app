@@ -31,6 +31,7 @@ import {
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { z } from "zod";
 import {
+  externalProvider,
   accessCredentialExpiry,
   RUNNER_AGENT_CREDENTIAL_FILES,
   PROVIDER_ACCESS_FILE,
@@ -137,8 +138,9 @@ function providerHomeAgent(provider: ProviderCapability): RunnerCodingAgent {
   return provider.providerId === claudeCredentials.id ? claudeCredentials.id : "codex";
 }
 export function executionAccount(command: RunnerCommand) {
-  if (command.type === "run" && command.provider && command.account)
-    return { account: command.account, agent: providerHomeAgent(command.provider) };
+  const provider = externalProvider(command);
+  if (provider && command.type === "run" && command.account)
+    return { account: command.account, agent: providerHomeAgent(provider) };
   return runnerCommandAccount(command);
 }
 

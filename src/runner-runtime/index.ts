@@ -65,6 +65,7 @@ import {
   type RunnerHandOver,
 } from "../runner-repositories";
 import {
+  externalProvider,
   PLUGIN_SIGN_IN,
   PLUGIN_RETRY,
   creditedLeaseUntil,
@@ -1023,7 +1024,7 @@ export async function openRunnerRuntime(options: {
   }
   function returnCredentials(execution: Execution) {
     const { id } = execution.command;
-    if (execution.command.type === "run" && execution.command.provider) {
+    if (externalProvider(execution.command)) {
       options.daemon.returnCredentials?.(id, execution.id, null);
       return;
     }
@@ -1682,7 +1683,7 @@ export async function openRunnerRuntime(options: {
             );
           else if (!entry.abort.signal.aborted) {
             const { command, phase } = entry.execution;
-            if (phase === "running" && command.type === "run" && command.provider) {
+            if (phase === "running" && externalProvider(command)) {
               void options.daemon
                 .prepareCredentials?.(command.id)
                 .catch(async (error: unknown) => {
@@ -1794,7 +1795,7 @@ export async function openRunnerRuntime(options: {
       if (entry.execution.command.expiresAt <= now())
         throw new Error("Runner command expired before dispatch");
       const command = entry.execution.command;
-      if (command.type === "run" && command.provider) {
+      if (externalProvider(command)) {
         if (!options.daemon.prepareCredentials) throw new Error(PLUGIN_RETRY);
         await options.daemon.prepareCredentials(command.id).catch((error: unknown) => {
           throw new Error(pluginFailure(error));
