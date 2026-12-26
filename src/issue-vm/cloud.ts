@@ -236,6 +236,7 @@ export function createCloudIssueVmDrivers(
       if (id === "host" || id === "hetzner" || id in drivers) continue;
       try {
         const driver = installedVmDriver(plugin, {
+          startupVmOptions: installed.startupVmOptions,
           store,
           now,
           mintToken,

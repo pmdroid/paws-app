@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { runAgent } from "../src/acp";
 import { startInstalledPlugins } from "../src/plugin-packages";
 import {
+  readSettingSections,
   saveVmPluginOptions,
   useSettingsStore,
   boatTokenPath,
@@ -1432,6 +1433,10 @@ test("first boot receives only options from the workspace that claimed the VM", 
   const configurations: unknown[] = [];
   const plugin: VmProviderPlugin = {
     ...provider!,
+    definition: {
+      ...provider!.definition,
+      vm: { ...provider!.definition.vm!, settings: { ...settings, restartRequired: true } },
+    },
     runnerBootstrap: {
       kind: "first-boot",
       plan: () => ({ image: "fixture", startPoweredOff: true }),
@@ -1452,8 +1457,14 @@ test("first boot receives only options from the workspace that claimed the VM", 
   const setup = cloud();
   const drivers = createIssueVmDrivers(db, undefined, {
     ...setup,
-    installed: { providers, bootstrap: setup.bootstrap, runnerVersion: "3.4.5" },
+    installed: {
+      providers,
+      bootstrap: setup.bootstrap,
+      runnerVersion: "3.4.5",
+      startupVmOptions: readSettingSections(home).vm_options,
+    },
   });
+  await saveVmPluginOptions(home, "fake", settings, { zone: "zone-5" }, "ws");
   await tick(db, { fake: drivers.fake }, repository(2, 4));
   await createIssueVmSweep(db, { drivers })();
   expect(configurations).toEqual([

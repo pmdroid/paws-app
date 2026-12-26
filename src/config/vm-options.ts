@@ -1,6 +1,5 @@
 import type { PluginSettingsSpec } from "../plugins";
 import { saveSettingsSections } from "./file";
-import type { StoredIssueVmSettings } from "./issue-vm";
 import { readSettingSections, type SettingSections } from "./settings-store";
 import { MOVED_VM_OPTIONS, table } from "./vm-options-migration";
 
@@ -29,7 +28,7 @@ export function readVmPluginOptions(
     const provider = table(table(options[moved ? "installation" : scope])[id]);
     const value = provider[name] ?? moved?.fallback;
     const patch = vmConfigurationPatch(spec, { [name]: value });
-    if (patch) values.push(...Object.entries(patch));
+    if (patch && patch[name] !== "") values.push(...Object.entries(patch));
   }
   return Object.fromEntries(values);
 }
@@ -73,18 +72,6 @@ export async function saveVmPluginOptions(
   return saveSettingsSections(home, (stored) => withOptions(stored, id, scope, patch));
 }
 
-export function patchIssueVmPluginOptions(home: string, patch: StoredIssueVmSettings) {
-  return saveSettingsSections(home, (stored) => {
-    let next = stored;
-    for (const { id, name, field } of MOVED_VM_OPTIONS) {
-      const value = patch[field];
-      if (typeof value === "boolean")
-        next = { ...next, ...withOptions(next, id, "installation", { [name]: value }) };
-    }
-    return next;
-  });
-}
-
 export function vmConfigurationPatch(description: PluginSettingsSpec, value: unknown) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const entries: [string, VmSettingValue][] = [];
@@ -99,8 +86,8 @@ export function vmConfigurationPatch(description: PluginSettingsSpec, value: unk
       const text = raw.trim();
       if (
         (field.required && !text) ||
-        (field.pattern && !new RegExp(field.pattern).test(text)) ||
-        (field.choices && !field.choices.some((choice) => choice.value === text))
+        (text && field.pattern && !new RegExp(field.pattern).test(text)) ||
+        (text && field.choices && !field.choices.some((choice) => choice.value === text))
       )
         return null;
       entries.push([id, text]);

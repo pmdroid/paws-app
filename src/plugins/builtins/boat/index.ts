@@ -78,7 +78,12 @@ export const boatVmDefinition = definePlugin({
     recheckWake: true,
     reuseSleeping: true,
     label: "Boat",
-    secret: { name: "boat", label: "boat API key" },
+    secret: {
+      name: "boat",
+      label: "Boat API key",
+      help: "Connect a Boat workspace for runner VMs.",
+    },
+    settings: boatVmSettings,
     member: true,
   },
   name: "boat",
