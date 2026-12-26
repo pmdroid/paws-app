@@ -24,7 +24,7 @@ export function buildIssueVmProviders(
   installed: readonly VmProviderPlugin[],
 ): readonly VmProviderCatalogue[] {
   const providers = new Map<string, VmProviderCatalogue>(vmProviders().map((p) => [p.id, p]));
-  for (const { definition, catalogue } of installed) {
+  for (const { definition, catalogue, adapter, capabilities, runnerBootstrap } of installed) {
     const id = definition.name;
     if (!providers.has(id))
       providers.set(id, {
@@ -38,6 +38,12 @@ export function buildIssueVmProviders(
           price: (size) => readCatalogue(() => catalogue.price(size)),
           smallest: (spec) => readCatalogue(() => catalogue.smallest(spec)),
         },
+        verifiesInbound: typeof adapter.verifyInbound === "function",
+        firstBoot: runnerBootstrap?.kind === "first-boot",
+        reuseSleeping:
+          runnerBootstrap?.kind === "remote-exec" &&
+          capabilities.sleep &&
+          definition.vm?.reuseSleeping !== false,
         namePrefix: definition.vm?.namePrefix,
       });
   }
@@ -81,7 +87,6 @@ export const ISSUE_VM_CATALOG = {
     boat: boatCatalogue.sizes().map(displaySize),
   },
 };
-export const EXE_DEV_ISSUE_VM_LIMITS = exeDevCatalogue.limits.map(displaySize);
 
 const compareSizes = (a: Size, b: Size) =>
   a.vcpus - b.vcpus || a.memoryGb - b.memoryGb || a.diskGb - b.diskGb;
