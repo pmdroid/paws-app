@@ -305,15 +305,20 @@ export function createBranchWriter(copies: FolderCopies) {
       ),
 
     /* Why: A Git that is stopped right after it wrote leaves its lock file, and the owner's own Git
-     * then can't commit on the branch. Paws names the file and never removes it.
+     * then can't commit on the branch. Paws names the file and never removes it. A lock that goes
+     * away belongs to a Git that is still at work.
      */
     async leftLock({ path, branch }: Folder, newBranch: string): Promise<string | null> {
-      const lockFile = await reading(async () => ({
-        lockFile: (await hasLinkOnPath(path, branch, newBranch))
-          ? null
-          : await lockOf(path, [branch, newBranch]),
-      }));
-      return "lockFile" in lockFile ? lockFile.lockFile : null;
+      for (let waits = 0; ; waits += 1) {
+        const seen = await reading(async () => ({
+          lockFile: (await hasLinkOnPath(path, branch, newBranch))
+            ? null
+            : await lockOf(path, [branch, newBranch]),
+        }));
+        const lockFile = "lockFile" in seen ? seen.lockFile : null;
+        if (!lockFile || waits >= LOCK_TRIES) return lockFile;
+        await sleep(LOCK_WAIT_MS);
+      }
     },
   };
 }

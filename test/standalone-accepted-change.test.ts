@@ -371,6 +371,20 @@ test("a lock that Git holds for a moment is waited for", async () => {
   expect(await accepting).toMatchObject({ outcome: "accepted" });
 });
 
+test("a lock that Git holds for a moment isn't one that was left behind", async () => {
+  const work = await finished();
+  const accepted = await work.accept();
+  for (const lock of ["master.lock", `${NEW}.lock`].map((name) => work.inGit("refs/heads", name))) {
+    writeFileSync(lock, "");
+    const answers = Promise.all([
+      work.accept(),
+      folders.change(actor.workspaceId, work.itemId).then((change) => change?.lockFile),
+    ]);
+    setTimeout(() => rmSync(lock), 300);
+    expect(await answers).toEqual([accepted, null]);
+  }
+});
+
 test("a name is written the same way whoever typed it", async () => {
   const work = await finished();
   const newBranch = "paws/cafe\u0301";
@@ -610,8 +624,8 @@ async function races(rounds: number) {
     const input = { itemId, baseSha: work.base, headSha: work.head, newBranch };
     const began = performance.now();
     const accepting = folders.accept(actor, input);
-    // Why: The owner moves the branch a little later each time, from its middle to after its end.
-    const from = took * (0.3 + (round % 20) / 20);
+    // Why: 20 moments from the middle of Paws's work to after its end, early and late ones in turn.
+    const from = took * (0.3 + ((round * 7) % 20) / 20);
     while (performance.now() - began < from) await work.git("rev-parse", "HEAD");
     const own = await gitFeed(
       work.path,
@@ -637,8 +651,8 @@ async function races(rounds: number) {
       seen.accepted += 1;
     }
     await work.git("update-ref", "refs/heads/master", work.base);
-    // Why: How long Paws takes changes with the load of the machine. The owner comes later after coming first, and earlier after coming too late, so both keep happening.
-    took *= own ? 1.1 : 0.9;
+    // Why: How long Paws takes can change many times over with the load of the machine. The owner comes much later after coming first, and much earlier after coming too late, so both keep happening within a few rounds.
+    took *= own ? 1.5 : 1 / 1.5;
   }
   return seen;
 }
