@@ -158,6 +158,7 @@ import {
   RUNNER_PRESERVE_STALLED_ID,
   runnerCheckpointRequestId,
   runnerCheckpointPublishedId,
+  RUNNER_CODE_ADDRESS_ID,
   runnerGitHubReadId,
   runnerGitHubReadFailedId,
   GITHUB_READ_TOKENS_PER_TURN,
@@ -282,6 +283,7 @@ export interface RunnerWorkerOptions {
   checkpointPublished?: (sequence: number) => string | null;
   checkpointIntervalMs?: number;
   livePreviewSystem?: LivePreviewSystem;
+  codeAddress?: () => string | undefined;
   githubRead?: GitHubReadSource;
   githubReadFailures?: () => readonly GitHubReadFailure[];
   githubReadConfirmMs?: number;
@@ -2743,8 +2745,7 @@ export async function executeRunnerCommand(
               worktree,
               head: saved.sha,
               bases,
-              remoteUrl: run.repository.remoteUrl,
-              token: githubRead?.tokens().at(-1),
+              remoteUrl: options.codeAddress?.(),
               env,
               signal: options.signal,
             });
@@ -3188,8 +3189,7 @@ export async function executeRunnerCommand(
             worktree,
             head: sha,
             bases: excluded,
-            remoteUrl: command.repository.remoteUrl,
-            token: githubRead?.tokens().at(-1),
+            remoteUrl: options.codeAddress?.(),
             env,
             signal: options.signal,
           });
@@ -3602,6 +3602,8 @@ export async function runRunnerWorker(options: {
               await delay(250, undefined, { signal });
             }
           },
+          codeAddress: () =>
+            readRunnerAnswer(spool, options.executionId, RUNNER_CODE_ADDRESS_ID)?.answer,
           githubRead(sequence: number) {
             const published = readRunnerAnswer(
               spool,

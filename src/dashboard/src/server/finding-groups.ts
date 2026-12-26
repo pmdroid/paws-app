@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
   workspaceMemberUsable,
   auditWorkspaceAccessSteps,
+  alreadyFiledFindingSteps,
   claimFindingGroupAction,
   claimFindingGroupActionSteps,
   type SaveFindingGroup,
@@ -12,6 +13,7 @@ import {
   firstWorkspaceId,
   reviewFindingsByIdsSteps,
   getFindingGroup,
+  hiddenFindingLinksSteps,
   lastFindingGroupRun,
   listFindingGroups,
   markReviewFindingFiledSteps,
@@ -115,11 +117,21 @@ export async function handleFindingGroupsRequest(
           groups.flatMap((g) => g.memberIds),
         ),
       );
+      const hidden = await store.run((q) =>
+        hiddenFindingLinksSteps(
+          q,
+          [...groups, ...snapshot.rows.values()].map((entry) => entry.filedIssue),
+          options.sessionIds,
+        ),
+      );
+      for (const row of snapshot.rows.values())
+        if (row.filedIssue && hidden.has(row.filedIssue)) row.filedIssue = null;
       const repositories =
         principal && !isAdmin
           ? await store.run((q) => memberRepositoriesSteps(q, workspaceId, principal.userId))
           : null;
       data.groups = groups.flatMap((group) => {
+        if (group.filedIssue && hidden.has(group.filedIssue)) return [];
         if (repositories && !repositories.includes(group.repository)) return [];
         const accessible = members(group, snapshot, options.sessionIds);
         if (!accessible) return [];
@@ -255,6 +267,13 @@ export async function handleFindingGroupsRequest(
           throw Object.assign(new Error("The group changed. Refresh the page."), {
             findingConflict: true,
           });
+        const findings = rows.map((row) => ({
+          repository: row.repository,
+          location: row.lines ? row.path + ":" + row.lines : row.path,
+          text: row.text,
+        }));
+        if (yield* alreadyFiledFindingSteps(q, findings))
+          throw Object.assign(new Error("A finding was already saved."), { findingConflict: true });
         identifier = yield* local(q, {
           group,
           actor: principal,
@@ -278,13 +297,20 @@ export async function handleFindingGroupsRequest(
               new Error("A finding changed. Refresh the group before dismissing."),
               { noFindingWrite: true, findingConflict: true },
             );
-        } else
-          yield* markReviewFindingFiledSteps(q, {
-            key: finding.key,
-            issue: identifier!,
-            by,
-            now,
-          });
+        } else {
+          const updated = yield* markReviewFindingFiledSteps(
+            q,
+            {
+              key: finding.key,
+              issue: identifier!,
+              by,
+              now,
+            },
+            local ? finding.status : undefined,
+          );
+          if (local && !updated)
+            throw Object.assign(new Error("A finding changed."), { findingConflict: true });
+        }
       }
       yield* closeFindingGroupSteps(q, {
         id: group.id,

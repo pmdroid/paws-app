@@ -11,6 +11,7 @@ import { readPackageStatus, writePackageRequests } from "./packages";
 import { providerCredentials } from "./provider-credentials";
 import { createCommandStore } from "./commands-ddl";
 import { attachCredentialStore } from "./credential-store";
+import { createGitRelay, type GitRelay } from "./git-relay";
 import {
   ISSUE_VM_DISKS_QUERY,
   IssueVmHostViewSchema,
@@ -50,6 +51,7 @@ import {
   type RunnerCodingAgent,
   type RunnerAccountCapability,
   RunnerCommandSchema,
+  RunnerRepositoryIdSchema,
   RunnerRepositoryNameSchema,
   RunnerArtifactChunkSchema,
   RunBundleChunkSchema,
@@ -65,6 +67,7 @@ import {
   RunnerRepositoryCommandResultSchema,
   SignedRunnerCommandSchema,
   verifyRunnerCommand,
+  isLeasedRunnerCommand,
   type RunnerCommand,
   type RunnerArtifactChunk,
   type RunnerCommandRejection,
@@ -465,6 +468,42 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
       throw new Error("Runner repository command is unavailable or expired.");
     return command;
   }
+  function workCommand(runId: string, generation: number) {
+    paired();
+    identifier.parse(runId);
+    const field = (path: string) => sql`json_extract(${pendingCommand.payload},${path})`;
+    const stored = q
+      .select({ payload: pendingCommand.payload })
+      .from(pendingCommand)
+      .where(
+        and(
+          eq(field("$.runId"), runId),
+          eq(field("$.generation"), generation),
+          inArray(field("$.type"), ["run", "review", "task", "checks"]),
+        ),
+      )
+      .orderBy(desc(sql`rowid`))
+      .limit(1)
+      .get();
+    if (!stored) throw new Error("Runner work command is unknown.");
+    const command = RunnerCommandSchema.parse(JSON.parse(stored.payload));
+    if (!isLeasedRunnerCommand(command)) throw new Error("Runner work command is invalid.");
+    return command;
+  }
+  const gitRelay: GitRelay = createGitRelay({
+    origin: origins.runnerApiUrl,
+    ...(options.serverCa ? { serverCa: options.serverCa } : {}),
+    identity: () => ({ certificate: paired().certificate, key: localKey(options.root) }),
+    async grant(target) {
+      // Why: Paws knows a helper by the runner's certificate, so a helper has no grant.
+      if (target.kind === "helper") return null;
+      if (target.kind === "repository_command")
+        return (await api.repositoryCommandGrant(target.commandId)).token;
+      const { runId, generation } = target;
+      const commandId = workCommand(runId, generation).id;
+      return (await api.issueRunGrant(runId, { commandId, generation })).token;
+    },
+  });
   const repositoryCommandPath = (id: string, action: string) =>
     `/v1/repository-commands/${encodeURIComponent(id)}/${action}`;
   let agentImplementations = false;
@@ -1013,6 +1052,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
     return false;
   }
   const api = {
+    gitRelay,
     credentialRecipient: () => paired().certificate,
     credentialSync: () => syncing ?? Promise.resolve(),
     carriesCredential: (commandId: string) =>
@@ -1573,30 +1613,8 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
         ...(repository === undefined ? {} : { repository }),
       });
       RunnerGrantTokenSchema.parse(grantToken);
-      const field = (path: string) => sql`json_extract(${pendingCommand.payload},${path})`;
-      const stored = q
-        .select({ payload: pendingCommand.payload })
-        .from(pendingCommand)
-        .where(
-          and(
-            eq(field("$.runId"), runId),
-            eq(field("$.generation"), generation),
-            inArray(field("$.type"), ["run", "review", "task", "checks"]),
-          ),
-        )
-        .orderBy(desc(sql`rowid`))
-        .limit(1)
-        .get();
-      if (!stored) throw new Error("Runner work command is unknown.");
-      const command = RunnerCommandSchema.parse(JSON.parse(stored.payload));
-      if (
-        (command.type !== "run" &&
-          command.type !== "review" &&
-          command.type !== "task" &&
-          command.type !== "checks") ||
-        !command.repository
-      )
-        throw new Error("Runner work command is invalid.");
+      const command = workCommand(runId, generation);
+      if (!command.repository) throw new Error("Runner work command is invalid.");
       if (access === "write" && command.type !== "run")
         throw new Error("Review commands cannot request repository write access.");
       if (
@@ -1630,6 +1648,27 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
       )
         throw new Error("Runner repository credential does not match the admitted work.");
       return credential as z.infer<typeof RunnerRepositoryCredentialSchema> & { commit?: string };
+    },
+    async addedRepository(
+      runId: string,
+      generation: number,
+      grantToken: string,
+      repository: string,
+    ) {
+      const command = workCommand(runId, generation);
+      if (command.type !== "run" || !command.addRepositories)
+        throw new Error("Runner work takes no added repositories.");
+      RunnerGrantTokenSchema.parse(grantToken);
+      return z
+        .strictObject({ commit: z.string().regex(/^[a-f0-9]{40}$/) })
+        .parse(
+          await authenticated(
+            `/v1/runs/${encodeURIComponent(runId)}/repository`,
+            "POST",
+            { generation, repository: RunnerRepositoryIdSchema.parse(repository) },
+            grantToken,
+          ),
+        );
     },
     async githubReadCredential(runId: string, generation: number, grantToken: string) {
       ensureOpen();

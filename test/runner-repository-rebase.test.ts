@@ -119,7 +119,10 @@ function fixture(options: { conflict?: boolean; shape?: "three" | "single" } = {
     root: cache,
     home: root,
     agentHome,
-    credential: async () => {
+    readUrl: async () => {
+      throw new Error("A rebase reads through its own address");
+    },
+    writeToken: async () => {
       throw new Error("A rebase uses its own credential");
     },
     networkGit,
@@ -137,7 +140,7 @@ function fixture(options: { conflict?: boolean; shape?: "three" | "single" } = {
     credentials,
     networkGit,
     rebase: (input = command) =>
-      repositories.rebase(input, async () => {
+      repositories.rebase(input, input.repository.remoteUrl, async () => {
         credentials.push(input.id);
         return "synthetic-write-token";
       }),
@@ -171,7 +174,11 @@ test("a clean rebase pushes a head on main with the branch's own patches, under 
   );
   expect(f.credentials).toEqual([f.command.id]);
   expect(f.calls.map((call) => call.operation)).toEqual(["clone", "push"]);
-  expect(f.calls.every((call) => call.token === "synthetic-write-token")).toBe(true);
+  expect(
+    f.calls.every(
+      (call) => call.token === (call.operation === "push" ? "synthetic-write-token" : null),
+    ),
+  ).toBe(true);
   expect(f.calls.at(-1)!.lease).toBe(f.command.head);
   f.clean();
   const again = await f.rebase({ ...f.command, head: result.head });
@@ -238,7 +245,8 @@ test("a candidate pushed to a moved branch lands on its tip as one commit", asyn
     root: join(f.root, "publish-cache"),
     home: f.root,
     agentHome: f.agentHome,
-    credential: async () => "synthetic-write-token",
+    readUrl: async (read) => read.repository.remoteUrl,
+    writeToken: async () => "synthetic-write-token",
     networkGit: f.networkGit,
   });
   const run = {
@@ -324,10 +332,11 @@ test("a rebase refuses a repository cache under the agent's home", async () => {
     root: join(f.agentHome, "cache"),
     home: f.root,
     agentHome: f.agentHome,
-    credential: async () => "unused",
+    readUrl: async () => "unused",
+    writeToken: async () => "unused",
     networkGit: f.networkGit,
   });
-  await expect(repositories.rebase(f.command, async () => "unused")).rejects.toThrow(
+  await expect(repositories.rebase(f.command, "unused", async () => "unused")).rejects.toThrow(
     "under the agent's home",
   );
   expect(f.calls).toEqual([]);
@@ -441,7 +450,8 @@ test("publication fetches main and leaves its commits out of attribution, and fa
       root: join(f.root, `cache-${target}`),
       home: f.root,
       agentHome: f.agentHome,
-      credential: async () => "synthetic-token",
+      readUrl: async (read) => read.repository.remoteUrl,
+      writeToken: async () => "synthetic-token",
       networkGit: async (input) => {
         if (!fetchMain && input.refspec?.startsWith("+refs/heads/main:"))
           throw new Error("GitHub is unavailable");

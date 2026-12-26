@@ -92,20 +92,25 @@ export async function probeRunnerRepositories(
     new Response(compiler.stderr).text(),
   ]);
   assert.equal(compiled, 0, compilationError);
-  const calls: { operation: string; token: string; args: string[]; signal?: AbortSignal }[] = [];
+  const calls: { operation: string; token: string | null; args: string[]; signal?: AbortSignal }[] =
+    [];
   const credentials: string[] = [];
   const options = {
     root: join(root, "cache"),
     home,
-    async credential(job: RunnerCommand, access: "read" | "write") {
+    async readUrl(job: RunnerCommand) {
       assert.equal("runId" in job ? job.runId : null, command.runId);
-      credentials.push(access);
-      return `fixture-${access}`;
+      credentials.push("read");
+      return command.repository.remoteUrl;
+    },
+    async writeToken() {
+      credentials.push("write");
+      return "fixture-write";
     },
     async networkGit(input: {
       operation: "clone" | "fetch" | "push";
       remoteUrl: string;
-      token: string;
+      token: string | null;
       cwd: string;
       dest?: string;
       refspec?: string;
@@ -114,14 +119,15 @@ export async function probeRunnerRepositories(
     }) {
       assert.equal(input.remoteUrl, command.repository.remoteUrl);
       assert.equal(input.env.HOME, home);
-      assert(!Object.values(input.env).includes(input.token));
+      const token = input.token;
+      if (token) assert(!Object.values(input.env).includes(token));
       const args =
         input.operation === "clone"
           ? ["clone", "--bare", origin, input.dest!]
           : input.operation === "fetch"
             ? ["--git-dir", input.dest!, "fetch", origin, "+refs/heads/*:refs/heads/*"]
             : ["--git-dir", input.cwd, "push", origin, input.refspec!];
-      assert(!args.some((value) => value.includes(input.token)));
+      if (token) assert(!args.some((value) => value.includes(token)));
       calls.push({ operation: input.operation, token: input.token, args, signal: input.signal });
       await runGitHubGit({ ...input, remoteUrl: origin, gitBin });
     },
@@ -201,7 +207,7 @@ export async function probeRunnerRepositories(
   calls.length = 0;
   const prepared = await repositories.prepare(command);
   assert.equal(statSync(prepared.bundle).mode & 0o777, 0o600);
-  assert.equal(calls[0]?.token, "fixture-read");
+  assert.equal(calls[0]?.token, null);
   const tree = join(root, "worker-checkout");
   await cloneSnapshot(prepared, tree);
   await invoke(["-C", tree, "checkout", "-b", "candidate", baseSha]);
@@ -227,7 +233,7 @@ export async function probeRunnerRepositories(
   };
   const reviewSnapshot = await repositories.prepare(review);
   assert((await invoke(["bundle", "list-heads", reviewSnapshot.bundle])).startsWith(baseSha));
-  assert.equal(calls.at(-1)?.token, "fixture-read");
+  assert.equal(calls.at(-1)?.token, null);
   writeFileSync(join(tree, "candidate.txt"), "change\n");
   await invoke(["-C", tree, "add", "."]);
   await invoke(["-C", tree, "commit", "-m", "candidate"]);

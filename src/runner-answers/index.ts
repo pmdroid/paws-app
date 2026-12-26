@@ -54,6 +54,9 @@ export function runnerCheckpointPublishedId(sequence: number): string {
   return `00000000-0000-4000-b000-${sequence.toString(16).padStart(12, "0")}`;
 }
 
+// Why: The address on this machine where a run reads its repository from Paws.
+export const RUNNER_CODE_ADDRESS_ID = "00000000-0000-4000-8003-000000000001";
+
 export function runnerGitHubReadId(sequence: number): string {
   if (!Number.isSafeInteger(sequence) || sequence < 1)
     throw new Error("Invalid GitHub read token sequence");

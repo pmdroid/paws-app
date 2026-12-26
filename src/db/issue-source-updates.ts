@@ -95,17 +95,6 @@ function* enqueueSteps(
   }
 }
 
-export function* enqueueFollowUpIssuesSteps(
-  q: Q,
-  itemId: string,
-  followUps: Omit<Extract<IssueSourceUpdate, { kind: "follow_ups" }>, "kind">,
-  now: number,
-): Steps<void> {
-  yield* enqueueSteps(q, itemId, now, [
-    { key: `follow-ups:${followUps.key}`, update: { kind: "follow_ups", ...followUps } },
-  ]);
-}
-
 export function* unfiledFollowUpsSteps(
   q: Q,
   itemIds: readonly string[],

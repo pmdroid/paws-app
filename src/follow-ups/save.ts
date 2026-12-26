@@ -5,10 +5,9 @@ import {
   workspaceLinearMemberSteps,
   workspaceMemberSteps,
   workspaceMemberUsable,
-  enqueueFollowUpIssuesSteps,
   type SaveFindingGroup,
-  sourceIssueOfItemSteps,
   itemVisibleWith,
+  followUpAccessibleSteps,
   getWorkItemRepositorySteps,
   getWorkItemSteps,
   inheritPersonMergeSteps,
@@ -286,42 +285,33 @@ export const saveFindingGroupSteps: SaveFindingGroup = function* (
       "Open [Findings](/dashboard/findings), select Groups and find the group filed under this work key. Address its review findings.",
     mode: "code",
     idempotencyKey: key,
+    createOnly: true,
     now,
   });
   if (!saved.ok) throw new Error(saved.refusal.message);
-  // Invariant: A proposal can link to one source. Never send another source's findings to that tracker.
+  // Security: The proposal must inherit the intersection of its source grants, including nested work.
+  const origins = new Set<string>();
   for (const row of rows) {
-    for (const { itemId, sessionKey } of items.get(row.id) ?? []) {
-      if (
-        sessionKey !== null ||
-        (sessions && !itemVisibleWith({ id: itemId, sessionKey }, sessions))
-      )
-        continue;
-      if (
-        !(yield* sourceIssueOfItemSteps(q, itemId)) ||
-        (yield* workStartSteps(q, itemId))?.workspaceId !== actor.workspaceId
-      )
-        continue;
-      const own = rows.filter((f) => items.get(f.id)?.some((i) => i.itemId === itemId));
-      // Security: Helper output can mention any input in the batch, including another source.
-      const draft = {
-        title: "Address review findings",
-        description: own.map((f) => `- ${f.path}: ${f.text}`).join("\n"),
-      };
-      yield* enqueueFollowUpIssuesSteps(
-        q,
-        itemId,
-        {
-          key,
-          from: "finding",
-          repository,
-          drafts: [{ ...draft, blockedBy: [], acceptanceCriteria: [] }],
-          itemIds: [saved.item.id],
-        },
-        now,
-      );
-      return saved.item.key;
-    }
+    const visible = (items.get(row.id) ?? []).filter(
+      ({ itemId, sessionKey }) =>
+        !sessions || itemVisibleWith({ id: itemId, sessionKey }, sessions),
+    );
+    if (!visible.length) throw new Error("This finding is no longer available.");
+    for (const item of visible) origins.add(item.itemId);
   }
+  for (const itemId of origins)
+    yield* recordItemFiledIssueSteps(q, {
+      itemId,
+      sourceKind: ITEM_DEPENDENCY,
+      sourceRef: saved.item.id,
+      identifier: saved.item.key,
+      title: saved.item.title,
+      url: null,
+      started: false,
+      runId: null,
+      filedAt: now,
+    });
+  if (!(yield* followUpAccessibleSteps(q, saved.item.id, actor)))
+    throw new Error("This group is no longer available.");
   return saved.item.key;
 };

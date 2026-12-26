@@ -21,7 +21,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { isAbsolute, join } from "node:path";
-import { defaultGitExec, runGitHubGit } from "../git";
+import { defaultGitExec, relayAccess, runGitHubGit } from "../git";
 import { UPSTREAM_MAIN_REF } from "../github";
 import {
   RunnerCommandSchema,
@@ -34,7 +34,7 @@ type WorkCommand = Extract<RunnerCommand, { type: "run" | "review" | "checks" }>
 type NetworkOperation = {
   operation: "clone" | "fetch" | "push";
   remoteUrl: string;
-  token: string;
+  token: string | null;
   cwd: string;
   dest?: string;
   refspec?: string;
@@ -50,7 +50,8 @@ const queues = new Map<string, Promise<unknown>>();
 export function createRunnerRepositories(options: {
   root: string;
   home: string;
-  credential(command: WorkCommand, access: "read" | "write"): Promise<string>;
+  readUrl(command: WorkCommand): Promise<string>;
+  writeToken(command: WorkCommand): Promise<string>;
   networkGit?: (input: NetworkOperation) => Promise<void>;
   snapshotFilter?: string;
   agentHome?: string;
@@ -283,7 +284,29 @@ export function createRunnerRepositories(options: {
       signal,
     );
   }
-  async function sync(mirror: string, remoteUrl: string, token: string, signal?: AbortSignal) {
+  /* Why: Git reads a missing delta base from the address stored in a partial clone, and the relay
+   * has a new address each time.
+   */
+  async function read(
+    mirror: string,
+    remoteUrl: string,
+    wanted: { refspec?: string; objects?: string[] },
+    signal?: AbortSignal,
+  ) {
+    const origin = relayAccess(remoteUrl)?.remoteUrl ?? remoteUrl;
+    await invoke(["--git-dir", mirror, "config", "remote.origin.url", origin], signal);
+    await network({
+      operation: "fetch",
+      remoteUrl,
+      token: null,
+      cwd: options.root,
+      dest: mirror,
+      ...wanted,
+      env,
+      signal,
+    });
+  }
+  async function sync(mirror: string, remoteUrl: string, signal?: AbortSignal) {
     let exists = false;
     try {
       const directory = lstatSync(mirror);
@@ -312,20 +335,21 @@ export function createRunnerRepositories(options: {
         "optional file may be absent",
       );
     }
-    const destination = exists ? mirror : join(options.root, `clone-${randomUUID()}.git`);
-    try {
-      await network({
-        operation: exists ? "fetch" : "clone",
-        remoteUrl,
-        token,
-        cwd: options.root,
-        dest: destination,
-        ...(exists ? {} : { filter: "blob:none" }),
-        env,
-        signal,
-      });
-      signal?.throwIfAborted();
-      if (!exists) {
+    if (exists) await read(mirror, remoteUrl, {}, signal);
+    else {
+      const destination = join(options.root, `clone-${randomUUID()}.git`);
+      try {
+        await network({
+          operation: "clone",
+          remoteUrl,
+          token: null,
+          cwd: options.root,
+          dest: destination,
+          filter: "blob:none",
+          env,
+          signal,
+        });
+        signal?.throwIfAborted();
         if (
           (
             await invoke(["--git-dir", destination, "rev-parse", "--is-bare-repository"], signal)
@@ -335,9 +359,9 @@ export function createRunnerRepositories(options: {
         chmodSync(destination, 0o700);
         signal?.throwIfAborted();
         renameSync(destination, mirror);
+      } finally {
+        rmSync(destination, { recursive: true, force: true });
       }
-    } finally {
-      if (!exists) rmSync(destination, { recursive: true, force: true });
     }
     signal?.throwIfAborted();
     chmodSync(mirror, 0o700);
@@ -346,19 +370,10 @@ export function createRunnerRepositories(options: {
     command: WorkCommand,
     mirror: string,
     signal?: AbortSignal,
-    token?: string,
   ): Promise<string | null> {
     try {
-      await network({
-        operation: "fetch",
-        remoteUrl: command.repository.remoteUrl,
-        token: token ?? (await options.credential(command, "read")),
-        cwd: options.root,
-        dest: mirror,
-        refspec: `+refs/heads/main:${UPSTREAM_MAIN_REF}`,
-        env,
-        signal,
-      });
+      const refspec = `+refs/heads/main:${UPSTREAM_MAIN_REF}`;
+      await read(mirror, await options.readUrl(command), { refspec }, signal);
       const main = (
         await invoke([
           "--git-dir",
@@ -462,9 +477,9 @@ export function createRunnerRepositories(options: {
       const command = parse(input);
       return serialize(command, async (mirror) => {
         signal?.throwIfAborted();
-        const token = await options.credential(command, "read");
+        const remoteUrl = await options.readUrl(command);
         signal?.throwIfAborted();
-        await sync(mirror, command.repository.remoteUrl, token, signal);
+        await sync(mirror, remoteUrl, signal);
         const base = (
           await invoke(
             [
@@ -490,16 +505,7 @@ export function createRunnerRepositories(options: {
         if (restore) {
           const hidden = checkpointRef(restore.branch);
           await invoke(["check-ref-format", hidden], signal);
-          await network({
-            operation: "fetch",
-            remoteUrl: command.repository.remoteUrl,
-            token,
-            cwd: options.root,
-            dest: mirror,
-            refspec: `+${hidden}:${hidden}`,
-            env,
-            signal,
-          });
+          await read(mirror, remoteUrl, { refspec: `+${hidden}:${hidden}` }, signal);
           signal?.throwIfAborted();
           const saved = (
             await invoke(
@@ -524,17 +530,7 @@ export function createRunnerRepositories(options: {
         await prefetch(
           mirror,
           tips,
-          (objects) =>
-            network({
-              operation: "fetch",
-              remoteUrl: command.repository.remoteUrl,
-              token,
-              cwd: options.root,
-              dest: mirror,
-              objects,
-              env,
-              signal,
-            }),
+          (objects) => read(mirror, remoteUrl, { objects }, signal),
           signal,
         );
         signal?.throwIfAborted();
@@ -650,7 +646,7 @@ export function createRunnerRepositories(options: {
             },
           );
           if (command.commitPolicy) {
-            const main = await freshMain(command, mirror, signal, writeToken);
+            const main = await freshMain(command, mirror, signal);
             if (main) excluded.push(`^${main}`);
             const commits = (
               await invoke(
@@ -722,7 +718,7 @@ export function createRunnerRepositories(options: {
           try {
             await invoke(["--git-dir", mirror, "update-ref", ref, sha]);
             signal?.throwIfAborted();
-            const token = writeToken ?? (await options.credential(command, "write"));
+            const token = writeToken ?? (await options.writeToken(command));
             signal?.throwIfAborted();
             const push = (source: string, expected?: string, force = false) =>
               network({
@@ -828,7 +824,8 @@ export function createRunnerRepositories(options: {
     },
     async rebase(
       input: RunnerRepositoryCommand,
-      credential: () => Promise<string>,
+      readUrl: string,
+      writeToken: () => Promise<string>,
       signal?: AbortSignal,
     ): Promise<RunnerRepositoryCommandResult> {
       const command = RunnerCommandSchema.parse(input);
@@ -839,9 +836,7 @@ export function createRunnerRepositories(options: {
         throw new Error("Runner rebase worktree cannot be under the agent's home");
       return serialize(command, async (mirror) => {
         signal?.throwIfAborted();
-        const token = await credential();
-        signal?.throwIfAborted();
-        await sync(mirror, command.repository.remoteUrl, token, signal);
+        await sync(mirror, readUrl, signal);
         for (const [name, sha] of [
           ["head", command.head],
           ["main", command.main],
@@ -856,17 +851,7 @@ export function createRunnerRepositories(options: {
         await prefetch(
           mirror,
           [command.head, command.main],
-          (objects) =>
-            network({
-              operation: "fetch",
-              remoteUrl: command.repository.remoteUrl,
-              token,
-              cwd: options.root,
-              dest: mirror,
-              objects,
-              env,
-              signal,
-            }),
+          (objects) => read(mirror, readUrl, { objects }, signal),
           signal,
         );
         const worktree = join(repositoryRoot, `rebase-${randomUUID()}`);
@@ -972,7 +957,7 @@ export function createRunnerRepositories(options: {
             await network({
               operation: "push",
               remoteUrl: command.repository.remoteUrl,
-              token,
+              token: await writeToken(),
               cwd: mirror,
               refspec: `${head}:refs/heads/${command.branch}`,
               lease: command.head,
