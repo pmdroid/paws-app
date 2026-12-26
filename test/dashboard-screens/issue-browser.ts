@@ -12,11 +12,27 @@ const example = transcript.find((s) => s.name === "issue-transcript-standalone")
 const overviewData = base["/api/overview"] as OverviewResponse;
 const detail = example["/api/issues/PAW-284"] as IssueDetailResponse;
 const descriptions: Record<string, string> = {
-  "PAW-284": "How should I handle multiple matches?",
   "PAW-281": "Paused by Jamie Chen",
   "PAW-279": "Notebook tests failed in Closeout",
 };
-const issues: IssueListItem[] = overviewData.issues.map((row, index) => {
+// Why: The Issues preview answers the transcript's notebook question. Overview shows a review decision instead.
+const question = detail.questions[0]!;
+const rows: IssueListItem[] = [
+  {
+    ...detail.issue,
+    mode: "code",
+    repository: detail.project.repo,
+    currentPhase: {
+      code: "awaiting_input",
+      kind: "waiting",
+      text: question.title,
+      since: new Date(Date.parse(overviewData.generatedAt) - 12 * 60_000).toISOString(),
+      lastSignalAt: null,
+    },
+  },
+  ...overviewData.issues.filter((issue) => issue.state !== "awaiting_input"),
+];
+const issues: IssueListItem[] = rows.map((row, index) => {
   const finished = row.state === "merged" || row.state === "completed";
   return {
     id: row.id,
@@ -45,6 +61,7 @@ export default [
     widths: [1440, 1920, 1024, 390],
     api: {
       ...base,
+      "/api/needs-input": example["/api/needs-input"],
       "/api/execution-controls": example["/api/execution-controls"],
       "/api/work/templates": { templates: [] },
       "/api/work/schedules": { schedules: [] },
