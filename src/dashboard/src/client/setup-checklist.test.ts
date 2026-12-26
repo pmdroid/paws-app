@@ -104,6 +104,55 @@ test("an admin without an allowance is sent to set one", async () => {
   );
 });
 
+const steps = (checklist: Awaited<ReturnType<typeof overview>>["checklist"]) =>
+  [...(checklist?.querySelectorAll("li") ?? [])].map((row) => [
+    row.querySelector(".setup-step-title")?.textContent,
+    row.querySelector("a")?.getAttribute("href") ?? null,
+  ]);
+
+test("a Paws without plugins first asks for a coding agent and a place to run work", async () => {
+  const plugins = { agent: "missing", place: "missing" };
+  const { checklist } = await overview(Response.json({ ...admin, plugins }));
+  expect(steps(checklist).slice(2, 4)).toEqual([
+    ["Add a place to run work", "/workspace/plugins"],
+    ["Add a coding agent", "/workspace/plugins"],
+  ]);
+  expect(checklist?.textContent).toContain("Your own Linux machine needs none");
+});
+
+test("installed plugins ask for a restart, and then the usual steps follow", async () => {
+  const waiting = { agent: "restart", place: "restart" };
+  const { checklist } = await overview(Response.json({ ...admin, plugins: waiting }));
+  expect(steps(checklist).slice(2, 4)).toEqual([
+    ["Add a place to run work", null],
+    ["Add a coding agent", null],
+  ]);
+  expect(checklist?.textContent).toContain("Restart Paws to start it.");
+  const running = { agent: "ready", place: "ready" };
+  const after = await overview(Response.json({ ...admin, plugins: running }));
+  expect(steps(after.checklist).slice(2, 4)).toEqual([
+    ["Set up issue VMs", "/workspace/issue-vms"],
+    ["Add your agent account", "/settings/agent-accounts"],
+  ]);
+});
+
+test("a machine of your own is a place to run work, and needs no plugin", async () => {
+  const plugins = { agent: "ready", place: "missing" };
+  const { checklist } = await overview(Response.json({ ...admin, issueVms: true, plugins }));
+  expect(checklist?.textContent).not.toContain("Add a place to run work");
+});
+
+test.each([false, true])(
+  "a member learns that an admin has to add a coding agent (workspace pays %s)",
+  async (workspacePays) => {
+    const plugins = { agent: "missing", place: "ready" };
+    const member = { ...admin, role: "member", workspacePays, plugins };
+    const { checklist } = await overview(Response.json(member));
+    expect(checklist?.textContent).toContain("An admin has to add a coding agent.");
+    expect(checklist?.querySelector("a")).toBeNull();
+  },
+);
+
 test("a member with an agent account and an issue VM sees no checklist", async () => {
   const ready = { ...admin, role: "member", agent: true, issueVms: true };
   expect((await overview(Response.json(ready))).checklist).toBeNull();
