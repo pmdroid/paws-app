@@ -613,7 +613,7 @@ linuxOnly(
         { what: "the checkpoint event or a stop", timeoutMs: 10_000 },
       );
       expect(f.stopped).toEqual([]);
-      expect(f.accesses).toEqual(["read", "read", "write", "write", "write", "write"]);
+      expect(f.accesses).toEqual(["write", "write", "write", "write"]);
       expect(f.sent.map((event) => event.type)).toContain("checkpoint");
     } finally {
       await f.cleanup();
@@ -638,8 +638,8 @@ linuxOnly(
       );
       expect(f.posted[0]!.candidateSha).toBe(f.checkpointSha);
       expect(f.posted[0]!.interrupted).toBeUndefined();
-      expect(f.accesses).toEqual(["read", "read", "write", "write", "write", "write"]);
-      expect(f.calls).toEqual({ credential: 6, transcript: 2, finish: 2 });
+      expect(f.accesses).toEqual(["write", "write", "write", "write"]);
+      expect(f.calls).toEqual({ credential: 4, transcript: 2, finish: 2 });
     } finally {
       await f.cleanup();
     }

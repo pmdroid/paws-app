@@ -265,8 +265,12 @@ test("protected helper rejects a bad intermediate commit even with a valid final
   const repositories = createRunnerRepositories({
     root: join(f.root, "cache"),
     home: f.home,
-    credential: async (_, access) => {
-      accesses.push(access);
+    readUrl: async (read) => {
+      accesses.push("read");
+      return read.repository.remoteUrl;
+    },
+    writeToken: async () => {
+      accesses.push("write");
       return "synthetic";
     },
     networkGit: async (input) => {

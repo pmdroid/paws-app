@@ -92,7 +92,6 @@ test("a missing blob a carried-over commit needs is fetched from the remote befo
     head: f.head,
     bases: [f.base],
     remoteUrl: f.remote,
-    token: "read-token",
     env,
   });
   expect(fetched).toEqual([f.blob]);
@@ -107,7 +106,6 @@ test("an unreachable remote reports the missing blob and the first commit that n
     head: f.head,
     bases: [f.base],
     remoteUrl: f.remote,
-    token: "read-token",
     env,
   }).catch((error: unknown) => error);
   expect(failure).toBeInstanceOf(MissingObjectsError);
@@ -115,18 +113,17 @@ test("an unreachable remote reports the missing blob and the first commit that n
   expect((failure as MissingObjectsError).commit).toBe(f.intermediate);
 });
 
-test("no read token reports the missing blob without fetching", async () => {
+test("no address to read from reports the missing blob without fetching", async () => {
   const f = fixture(true);
   const failure = await fillMissingObjects({
     worktree: f.worktree,
     head: f.head,
     bases: [f.base],
-    remoteUrl: f.remote,
-    token: undefined,
+    remoteUrl: undefined,
     env,
   }).catch((error: unknown) => error);
   expect(failure).toBeInstanceOf(MissingObjectsError);
-  expect((failure as MissingObjectsError).message).toContain("no GitHub read token");
+  expect((failure as MissingObjectsError).message).toContain("no address to read from");
 });
 
 test("a worktree with no missing objects runs no fetch", async () => {
@@ -137,7 +134,6 @@ test("a worktree with no missing objects runs no fetch", async () => {
     head: f.head,
     bases: [f.base],
     remoteUrl: f.remote,
-    token: "read-token",
     env,
     fetch: async (objects) => {
       calls.push(objects);

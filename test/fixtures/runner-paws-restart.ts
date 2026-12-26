@@ -1,5 +1,5 @@
 import { pinFixtureModel } from "../choose-fixture-agent";
-import { acceptedBundles } from "../run-bundle-fake";
+import { acceptedBundles, directGitRelay } from "../run-bundle-fake";
 import { bindFixtureAccounts } from "../pglite-fixtures";
 import { boundHeartbeat, boundResultSubmissions } from "../bound-runner-account";
 import { migratedHome } from "../helpers";
@@ -368,6 +368,16 @@ const runtimeOptions: Parameters<typeof openRunnerRuntime>[0] = {
   },
   daemon: {
     ...acceptedBundles(),
+    gitRelay: {
+      async open(target) {
+        if (preparationGate) {
+          preparing = true;
+          await preparationGate;
+        }
+        reachable();
+        return directGitRelay().open(target);
+      },
+    },
     status: () => paired,
     async heartbeat(skills, runtimes, agents, live) {
       reachable();
@@ -446,10 +456,6 @@ const runtimeOptions: Parameters<typeof openRunnerRuntime>[0] = {
     },
     async repositoryCredential(runId) {
       reachable();
-      if (preparationGate) {
-        preparing = true;
-        await preparationGate;
-      }
       const item = (await listWorkItems(paws.store)).find((i) => i.currentRunId === runId)!;
       return {
         token: "fixture",

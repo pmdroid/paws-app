@@ -1,4 +1,4 @@
-import { acceptedBundles } from "./run-bundle-fake";
+import { acceptedBundles, directGitRelay } from "./run-bundle-fake";
 import { expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -8,8 +8,6 @@ import { readRunnerAnswer } from "../src/runner-answers";
 import type { RunnerEventDelivery } from "../src/runner-daemon";
 import { openRunnerRuntime } from "../src/runner-runtime";
 import type { RunnerCommand } from "../src/runner-protocol";
-
-const TOKEN = "ghs_addedRepositorySecret0123456789";
 
 function git(args: string[], cwd: string) {
   const child = Bun.spawnSync(["git", ...args], {
@@ -94,6 +92,7 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
     let pending: RunnerCommand[] = [command];
     let execution = "";
     const asked: string[] = [];
+    const closed: string[] = [];
     const sent: RunnerEventDelivery[] = [];
     const runtime = await openRunnerRuntime({
       root,
@@ -104,7 +103,7 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
       onError: () => {},
       async networkGit(request) {
         const name = request.remoteUrl.slice(19, -4);
-        if (name !== "acme/widgets") expect(request.token).toBe(TOKEN);
+        expect(request.token).toBeNull();
         git(["clone", "-q", "--bare", origins[name]!.bare, request.dest!], request.cwd);
       },
       broker: {
@@ -146,24 +145,14 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
         async postResult() {
           return { duplicate: false };
         },
-        async repositoryCredential(_runId, _generation, access, _token, repository) {
-          if (repository === undefined)
-            return {
-              token: "ghs_task",
-              expiresAt: Date.now() + 600_000,
-              remoteUrl: "https://github.com/acme/widgets.git",
-              branch: null,
-            };
+        gitRelay: directGitRelay((url) => closed.push(url)),
+        async repositoryCredential() {
+          throw new Error("Reading takes no credential");
+        },
+        async addedRepository(_runId, _generation, _token, repository) {
           asked.push(repository);
-          expect(access).toBe("read");
           if (repository === "acme/refused") throw new Error("Paws refused acme/refused");
-          return {
-            token: TOKEN,
-            expiresAt: Date.now() + 600_000,
-            remoteUrl: `https://github.com/${repository}.git`,
-            branch: null,
-            commit: origins[repository]?.commit ?? "a".repeat(40),
-          };
+          return { commit: origins[repository]?.commit ?? "a".repeat(40) };
         },
         async renewCertificate() {
           return paired;
@@ -211,7 +200,8 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
       expect(await ask("acme/lib")).toMatchObject({ commit: lib });
       expect(asked).toEqual(["acme/lib", "acme/refused", "acme/three", "acme/four", "acme/five"]);
       expect(sent.filter((delivery) => delivery.event.type === "repository")).toEqual([]);
-      expect(Bun.spawnSync(["grep", "-rlF", TOKEN, spool.root]).stdout.toString()).toBe("");
+      expect(closed).toContain("https://github.com/acme/lib.git");
+      expect(closed).not.toContain("https://github.com/acme/widgets.git");
     } finally {
       await runtime.stop();
       rmSync(root, { recursive: true, force: true });

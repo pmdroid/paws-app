@@ -55,7 +55,8 @@ async function fixture() {
   const repositories = createRunnerRepositories({
     root: join(root, "cache"),
     home: join(root, "home"),
-    credential: async () => "synthetic",
+    readUrl: async (read) => read.repository.remoteUrl,
+    writeToken: async () => "synthetic",
     networkGit: async (input) => {
       if (input.operation !== "clone") {
         await runGitHubGit({ ...input, remoteUrl: remote, env });

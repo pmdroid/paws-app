@@ -86,8 +86,11 @@ export async function probeRunnerRebaseReturn(
   const repositories = createRunnerRepositories({
     root: join(root, "cache"),
     home,
-    async credential(_command, access) {
-      return `fixture-${access}`;
+    async readUrl(command) {
+      return command.repository.remoteUrl;
+    },
+    async writeToken() {
+      return "fixture-write";
     },
     async networkGit(input) {
       assert.equal(input.remoteUrl, remoteUrl);
