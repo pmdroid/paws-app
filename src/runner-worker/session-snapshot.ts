@@ -116,7 +116,10 @@ function bundleWriter(output: number, maxBytes: number, redact?: (text: string) 
         if (!redact) await encode(buffer.subarray(0, filled), last);
         else {
           const text = carry + buffer.subarray(0, filled).toString("latin1");
-          const word = last ? text.length : text.search(/[A-Za-z0-9_]{0,4096}$/);
+          let word = text.length;
+          if (!last)
+            while (word > 0 && text.length - word < 4096 && /[A-Za-z0-9_]/.test(text[word - 1]!))
+              word--;
           // Security: An account key can cross both a read boundary and the GitHub token boundary.
           const cleaned = redact(text.slice(0, word));
           const end = last ? cleaned.length : Math.max(0, cleaned.length - 196_608);
