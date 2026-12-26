@@ -955,6 +955,8 @@ export type PolicyUnreadable = PolicyReadError & {
   path: string;
   main: string;
   commit: string | null;
+  /** The fault is in the `probes` of `.agents/paws.yaml`. */
+  probes?: boolean;
 };
 
 export async function readMainPolicy(
@@ -973,6 +975,7 @@ export async function readMainPolicy(
     kind: loaded.ok ? "not_found" : (loaded.kind ?? "invalid"),
     retryAfterMs: loaded.ok ? undefined : loaded.retryAfterMs,
     commit: loaded.ok ? null : await lastPolicyChange(repo, main),
+    ...(!loaded.ok && loaded.probes ? { probes: true } : {}),
   };
 }
 
