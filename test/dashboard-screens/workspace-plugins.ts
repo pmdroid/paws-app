@@ -16,6 +16,16 @@ const tracker = {
 };
 const packages = {
   canInstall: true,
+  moved: [
+    {
+      package: "@acme/paws-orbit",
+      version: "1.0.0",
+      id: "orbit",
+      kind: "issue-provider",
+      label: "Orbit",
+      bundled: true,
+    },
+  ],
   bundled: [
     { id: "linear", kind: "issue-provider", label: "Linear" },
     { id: "jira", kind: "issue-provider", label: "Jira" },
