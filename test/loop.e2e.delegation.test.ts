@@ -33,12 +33,7 @@ import type { SessionUpdate } from "../src/core";
 import { createEvidenceStore } from "../src/evidence";
 import { findOpenQuestion, getQuestion } from "../src/questions";
 import { handleStatusRequest, parseIssueDetailResponse } from "../src/dashboard";
-import {
-  attachOrchestrator,
-  createAcpCodexReviewer,
-  KEEPALIVE_MS,
-  type AgentLaunch,
-} from "../src/loop";
+import { attachOrchestrator, createAcpReviewer, KEEPALIVE_MS, type AgentLaunch } from "../src/loop";
 import {
   CLOSEOUT_POLICY,
   emptyReview,
@@ -1639,7 +1634,7 @@ test("ACP review timeout rejects a partial clean array", async () => {
     ],
   };
   writeFileSync(scriptPath, JSON.stringify(script));
-  const reviewer = createAcpCodexReviewer({
+  const reviewer = createAcpReviewer({
     pawsRoot: layout.pawsRoot,
     home: layout.home,
     timeoutMs: 500,

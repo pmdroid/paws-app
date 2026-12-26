@@ -1425,7 +1425,7 @@ def install_agent_version(agent, entry, bun, base=BASE, registry=DEFAULT_REGISTR
             install_review(roles, staging, bun, base, registry)
         if program is not None:
             (staging / START_RECORD).write_text(json.dumps(start_checksums(staging, bool(roles and "review" in roles)), sort_keys=True))
-        if program is None:
+        if program is None or roles:
             trim_agent_tree(agent, staging)
         normalize_modes(staging)
         os.rename(staging, destination)
@@ -1705,10 +1705,23 @@ def verify_requested_packages(request, packages):
     for item in packages:
         expected = checked.get(item["name"])
         # Security: A plugin's pins are its whole install; a dependency Paws did not pin is refused.
-        if expected is None and "program" in request:
+        # Why: An approved package replaces an agent of ours, so it follows the rule for that agent above.
+        if expected is None and "program" in request and "implementation" not in request:
             raise AgentInstallError(agent, version, f"{item['name']}@{item['version']} is not in the package list Paws sent")
         if expected is not None and expected.get(item["version"]) != item["integrity"]:
             raise AgentInstallError(agent, version, f"{item['name']}@{item['version']} does not carry the integrity Paws checked")
+
+
+def native_pins(packages, package):
+    """One version per pinned name. A platform build published as another version of its carrier follows the carrier."""
+    versions = {}
+    for pin in packages:
+        if pin["name"] != package:
+            versions.setdefault(pin["name"], set()).add(pin["version"])
+    pins = {name: {version for version in found if not any(version.startswith(other + "-") for other in found)} for name, found in versions.items()}
+    if any(len(found) != 1 for found in pins.values()):
+        raise ValueError("An agent package needs one version per pinned name")
+    return {name: found.pop() for name, found in pins.items()}
 
 
 def resolve_requested_agent(request, bun, registry):
@@ -1722,7 +1735,9 @@ def resolve_requested_agent(request, bun, registry):
             pins = {native: request["nativeVersion"]} if request["nativeVersion"] is not None and native != package else None
             if "program" in request:
                 pins = {pin["name"]: pin["version"] for pin in request["packages"] if pin["name"] != package}
-                if len(pins) != len(request["packages"]) - 1:
+                if "implementation" in request:
+                    pins = native_pins(request["packages"], package)
+                elif len(pins) != len(request["packages"]) - 1:
                     raise ValueError("A plugin needs one exact pin per package")
             entry = release.agent_entry(bun, agent, version, pathlib.Path(workspace), registry=registry, pins=pins, program_package=package)
         except subprocess.TimeoutExpired as error:
@@ -1761,17 +1776,23 @@ def installed_agent_packages(base, agent, version, root=None):
 
 
 def selected_program(request, platform):
-    program = request["program"]
-    files = program["command"]
-    if isinstance(files, dict) and platform not in files:
-        raise ValueError(f"No adapter for {platform}")
-    return {**program, "command": files[platform]} if isinstance(files, dict) else program
+    chosen = {}
+    for key, value in request["program"].items():
+        if isinstance(value, dict) and platform not in value:
+            raise ValueError(f"No adapter for {platform}")
+        chosen[key] = value[platform] if isinstance(value, dict) else value
+    return chosen
 
 
 def selected_roles(request):
     platform = "linux-" + release.ARCHITECTURE[0]
     adapter = selected_program(request, platform)
-    selected = {"adapter": {**request, "program": adapter}}
+    integrity = next((pin["integrity"] for pin in request["packages"] if pin["name"] == adapter["package"] and pin["version"] == request["version"]), None)
+    if integrity is None:
+        raise ValueError(f"Paws sent no integrity for {adapter['package']}@{request['version']}")
+    if isinstance(request["program"]["package"], str) and integrity != request["integrity"]:
+        raise ValueError(f"The integrity of {adapter['package']} is not the one Paws sent")
+    selected = {"adapter": {**request, "integrity": integrity, "program": adapter}}
     if native := request.get("review", {}).get(platform):
         selected["review"] = {**native, "agent": request["agent"], "nativeVersion": None}
     return selected
@@ -1823,6 +1844,7 @@ def apply_agent_request(request, state, bun, base, registry, save):
         save()
     try:
         roles = selected_roles(request) if "implementation" in request else None
+        wanted = roles["adapter"] if roles else request
         program = roles["adapter"]["program"] if roles else request.get("program")
         revision = request.get("implementation", request)["version"]
         root = folder / revision
@@ -1836,7 +1858,7 @@ def apply_agent_request(request, state, bun, base, registry, save):
             os.rename(root, tempfile.mkdtemp(prefix=".install-broken-", dir=folder))
         if root.is_dir() and not root.is_symlink():
             # Why: An installed folder is never changed, so it must already hold the bytes Paws sent.
-            verify_requested_packages(request, installed_agent_packages(base, agent, version, root if plugin else None))
+            verify_requested_packages(wanted, installed_agent_packages(base, agent, version, root if plugin else None))
             if roles:
                 check_roles(roles, root)
             if program is not None:
@@ -1844,7 +1866,7 @@ def apply_agent_request(request, state, bun, base, registry, save):
                 if not (root / PROGRAM_LINK).is_symlink():
                     raise AgentInstallError(agent, version, "the installed version names no program")
         else:
-            install_agent_version(agent, resolve_requested_agent(request, bun, registry), bun, base, registry, program, roles)
+            install_agent_version(agent, resolve_requested_agent(wanted, bun, registry), bun, base, registry, program, roles)
         if program is not None:
             root_directory(base / "plugin-bin")
             write_atomic(base / "plugin-bin" / agent, release.plugin_launcher(agent, str(base)), 0o755)
