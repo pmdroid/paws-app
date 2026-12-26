@@ -1,3 +1,4 @@
+import type { AccountRedaction } from "./account-redaction";
 import type { GitCommitIdentity, GitCommitPolicy, HookEvent, WorkspaceHook } from "../core";
 import type { RunnerCommand } from "../runner-protocol";
 import type { AgentInputFile } from "./input-files";
@@ -166,6 +167,7 @@ export interface RunAgentOptions {
   withTestPermit?: CloseoutSessionOptions["withTestPermit"];
   closeoutPolicy?: () => Promise<PolicyFilesLoad>;
   githubRead?: { prompt: string };
+  accountRedaction?: AccountRedaction;
   serializeTranscript?: (record: unknown) => string;
   ghConfigDir?: string;
   ciRerun?: (reason: string) => Promise<string>;

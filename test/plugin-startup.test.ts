@@ -304,10 +304,31 @@ test("a VM plugin with a declared key appears without enabling placement", async
 
 test("trusted agent registrations follow the live plugin gate in nested database steps", async () => {
   await withPluginHome(true, async (env) => {
+    const provider = createFakeAgentProvider();
+    provider.definition = {
+      ...provider.definition,
+      configSchema: { type: "object", properties: {} },
+      configuration: { schemaVersion: 1, repoOverrideKeys: [] },
+    };
+    const unsupported = createFakeAgentProvider("requires-slots");
+    unsupported.definition = {
+      ...unsupported.definition,
+      configSchema: { type: "object", properties: {} },
+      configuration: {
+        schemaVersion: 1,
+        repoOverrideKeys: [],
+        secretSlots: [{ id: "example", credentialKind: "example" }],
+      },
+    };
     const paws = await startPaws(env, {
       agentProviders: {
-        allowed: new Set(["sample-agent"]),
-        experimental: () => [createFakeAgentProvider(), createFakeAgentProvider("not-allowed")],
+        allowed: new Set(["sample-agent", "requires-slots", "no-config"]),
+        experimental: () => [
+          provider,
+          unsupported,
+          createFakeAgentProvider("no-config"),
+          createFakeAgentProvider("not-allowed"),
+        ],
       },
     });
     try {
@@ -322,7 +343,11 @@ test("trusted agent registrations follow the live plugin gate in nested database
       expect(owner).not.toBeNull();
       const catalogue = () =>
         paws.store.run((q) => workspaceAgentChoiceSteps(q, owner!.workspaceId));
-      expect(await labels()).toEqual([["sample-agent", "Sample agent"]]);
+      expect(await labels()).toEqual([
+        ["sample-agent", "Sample agent"],
+        ["requires-slots", "Sample agent"],
+        ["no-config", "Sample agent"],
+      ]);
       const enabled = await catalogue();
       expect(enabled.agents.map((p) => p.id)).toEqual([
         "claude",

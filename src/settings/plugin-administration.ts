@@ -131,8 +131,13 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
       const { revision, values } = await settings.current();
       const resolved = resolvePluginInputs(
         registry,
-        values,
+        Object.fromEntries(
+          Object.entries(values).filter(
+            ([id]) => !id.startsWith("agent-provider:") || definitions.get(id)?.configuration,
+          ),
+        ),
         overrides && { ...overrides, source: "trusted-main" },
+        "settings",
       );
       const entries = await Promise.all(
         [...definitions].map(async ([id, d]) => {
@@ -150,7 +155,7 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
             version: d.implementationVersion,
             schemaVersion: spec?.schemaVersion,
             schema: spec ? d.configSchema : false,
-            workspace: values[id] ?? {},
+            workspace: spec ? (values[id] ?? {}) : {},
             defaults: spec?.defaults ?? {},
             effective: effective?.values ?? {},
             sources: effective?.provenanceByKey ?? {},

@@ -15,6 +15,7 @@ export interface FakePermissionOption {
 }
 
 export type FakeStep =
+  | { type: "unknown_response"; id: unknown }
   | {
       type: "update";
       update: Record<string, unknown>;
