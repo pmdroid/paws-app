@@ -60,6 +60,15 @@ export function stallReport(files: RunningFile[], quietMs: number, now = Date.no
 async function main(args: string[]): Promise<number> {
   const selected = await shardArgs(args);
   if (selected === null) return 0;
+  // Why: Build the shared template once before the workers start their test clocks.
+  if (process.env.PAWS_TEST_DATABASE_URL) {
+    const setup = Bun.spawnSync([process.execPath, join(import.meta.dir, "warm-pglite.ts")], {
+      stdout: "inherit",
+      stderr: "inherit",
+      timeout: STALL_MS,
+    });
+    if (!setup.success) throw new Error("Postgres template setup failed");
+  }
   const directory = mkdtempSync(join(tmpdir(), "paws-test-progress-"));
   const child = Bun.spawn(["bun", "test", ...selected], {
     env: { ...process.env, PAWS_TEST_PROGRESS_DIR: directory },
