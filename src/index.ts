@@ -1275,7 +1275,13 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const codeHost = activeCodeHost(
     options?.codeHosts ?? [createGitHubCodeHost({ setup: setupPages.connect })],
   );
-  repositorySweep = setInterval(() => void setupPages.sweep(), 60_000);
+  repositorySweep = setInterval(
+    () =>
+      void setupPages
+        .sweep()
+        .catch((error: unknown) => journalCaught(error, "index.repositorySweep", null)),
+    60_000,
+  );
   repositorySweep.unref();
   const resolveApp = async (repository: string) => {
     if (!codeHost) throw new Error("No code host is connected.");
