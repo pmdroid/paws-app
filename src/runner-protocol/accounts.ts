@@ -1,6 +1,8 @@
 import { z } from "zod";
 import {
   RunnerPluginAgentTargetSchema,
+  AgentPackageSchema,
+  validAgentPackage,
   legacyAgent,
   RunnerAgentIdSchema,
   type RunnerCodingAgent,
@@ -16,18 +18,30 @@ const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/);
 
 export const RunnerAccountSchema = z.strictObject({ accountId: id, bindingId: id });
 
-export const ProviderCapabilitySchema = z.strictObject({
-  providerId: RunnerAgentIdSchema.refine((agent) => !legacyAgent(agent)),
+const capability = z.strictObject({
+  providerId: RunnerAgentIdSchema,
+  implementation: AgentPackageSchema.optional(),
   implementationVersion: z
     .string()
     .max(64)
     .regex(/^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$/),
   runnerIntegrationId: z.enum(["codex", "plugin"]),
 });
-export const ProviderLaunchRefSchema = ProviderCapabilitySchema.extend({
+export const ProviderCapabilitySchema = capability.refine(
+  (cap) =>
+    validAgentPackage(cap.providerId, cap.implementation) &&
+    (!cap.implementation ||
+      (cap.runnerIntegrationId === "plugin" &&
+        cap.implementationVersion === cap.implementation.version)),
+);
+export const ProviderLaunchRefSchema = ProviderCapabilitySchema.safeExtend({
   program: RunnerPluginAgentTargetSchema.optional(),
   settingsSnapshotId: z.string().regex(/^[a-f0-9]{64}$/),
-});
+}).refine(
+  ({ program, providerId, implementation }) =>
+    (!program || program.agent === providerId) &&
+    Bun.deepEquals(program?.implementation, implementation),
+);
 export type ProviderCapability = z.infer<typeof ProviderCapabilitySchema>;
 export type ProviderLaunchRef = z.infer<typeof ProviderLaunchRefSchema>;
 
@@ -35,6 +49,7 @@ export function sameProvider(a: ProviderCapability | undefined, b: ProviderCapab
   return (
     a?.providerId === b?.providerId &&
     a?.implementationVersion === b?.implementationVersion &&
+    Bun.deepEquals(a?.implementation, b?.implementation) &&
     a?.runnerIntegrationId === b?.runnerIntegrationId
   );
 }
@@ -73,6 +88,7 @@ export function runnerAccountAgentUnsupported(agent: string): string | null {
 export function runnerCommandAccount(
   command: RunnerCommand,
 ): { account: RunnerAccount; agent: RunnerCodingAgent } | null {
+  if (command.type === "run" && command.provider) return null;
   if (!("account" in command) || !command.account) return null;
   const agent =
     "agent" in command ? command.agent : "profile" in command ? command.profile.agent : null;
