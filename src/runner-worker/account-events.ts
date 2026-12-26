@@ -89,7 +89,7 @@ export function accountSafeEvent(
     case "tool":
       return guard(event.name, event.arguments);
     case "artifact":
-      return guard(event.artifact.path, event.artifact.displayName);
+      return guard(event.artifact.path, event.artifact.displayName, event.artifact.mimeType);
     case "repository":
       return guard(event.repository);
     case "question":

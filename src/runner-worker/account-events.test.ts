@@ -10,6 +10,18 @@ test("a renewed account stays out of live messages and the runner refuses secret
   expect(
     accountSafeEvent({ type: "reply", text: "synthetic-first synthetic-second" }, keys),
   ).toEqual({ type: "reply", text: "[redacted] [redacted]" });
+  const artifact = {
+    id: crypto.randomUUID(),
+    path: "result",
+    displayName: "result",
+    mimeType: "application/synthetic-second",
+    sha256: "0".repeat(64),
+    sizeBytes: 1,
+    attachToIssue: false,
+  };
+  expect(() =>
+    accountSafeEvent({ type: "artifact", requestId: artifact.id, artifact }, keys),
+  ).toThrow("contains the account sign-in");
   const tool = {
     type: "tool",
     requestId: "request",
@@ -34,6 +46,18 @@ test("short keys cannot corrupt a Closeout attempt or a plan state", () => {
     attempt: 1,
     maxAttempts: 2,
   };
+  const content = "a".repeat(200);
+  const plan = accountSafeEvent({ type: "plan", steps: [{ status: "pending", content }] }, keys);
+  expect(RunnerEventSchema.parse(plan)).toMatchObject({ steps: [{ content: "*".repeat(200) }] });
+  const tail = "a".repeat(550000);
+  const output = accountSafeEvent(
+    {
+      type: "closeout",
+      progress: { ...check, type: "output", tail, bytes: tail.length, elapsedMs: 2 },
+    },
+    keys,
+  );
+  expect(RunnerEventSchema.safeParse(output).success).toBe(true);
   for (const stage of [
     { type: "started" },
     { type: "output", tail: "a", bytes: 1, elapsedMs: 2 },
@@ -51,15 +75,15 @@ test("short keys cannot corrupt a Closeout attempt or a plan state", () => {
     const event = accountSafeEvent({ type: "closeout", progress: { ...check, ...stage } }, keys);
     expect(RunnerEventSchema.parse(event)).toMatchObject({
       type: "closeout",
-      progress: { type: stage.type, head: check.head, command: "ex[redacted]mple" },
+      progress: { type: stage.type, head: check.head, command: "ex*mple" },
     });
     if (stage.type === "finished")
       expect(event).toMatchObject({
-        progress: { state: "failed", stdout: "[redacted]", stderr: "[redacted]" },
+        progress: { state: "failed", stdout: "*", stderr: "*" },
       });
-    if (stage.type === "output") expect(event).toMatchObject({ progress: { tail: "[redacted]" } });
+    if (stage.type === "output") expect(event).toMatchObject({ progress: { tail: "*" } });
   }
   expect(
     accountSafeEvent({ type: "plan", steps: [{ status: "pending", content: "a" }] }, keys),
-  ).toMatchObject({ steps: [{ status: "pending", content: "[redacted]" }] });
+  ).toMatchObject({ steps: [{ status: "pending", content: "*" }] });
 });

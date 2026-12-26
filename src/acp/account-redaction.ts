@@ -23,7 +23,12 @@ export class AccountRedaction {
   }
 
   text(input: string): string {
-    for (const value of this.#values) input = input.replaceAll(value, "[redacted]");
+    // Invariant: Redaction must not expand bounded protocol fields, including byte-limited tails.
+    for (const value of this.#values)
+      input = input.replaceAll(
+        value,
+        value.length >= 10 ? "[redacted]" : value === "*" ? "#" : "*",
+      );
     return input;
   }
 
