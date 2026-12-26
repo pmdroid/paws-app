@@ -957,9 +957,14 @@ test.each([true, false])(
       writeReturnedCredentials(dir, EXECUTION, "pending");
       plane.version++;
       plane.commands = () => [command("next-check", "login_check")];
-      plane.files = [{ path: ".codex/auth.json", data: "e30=" }];
-      expect((await daemon.pollCommands()).rejected).toEqual(["account_unavailable"]);
-      expect(existsSync(join(dir, ".claude/.credentials.json"))).toBe(true);
+      const original = join(dir, ".claude/.credentials.json");
+      const before = readFileSync(original);
+      const replacement = { path: ".claude/.credentials.json", data: "e30=" };
+      for (const path of [".codex/auth.json", replacement.path]) {
+        plane.files = [replacement, { path, data: "e30=" }];
+        expect((await daemon.pollCommands()).rejected).toEqual(["account_unavailable"]);
+        expect(readFileSync(original).equals(before)).toBe(true);
+      }
       expect(readFileSync(join(dir, ".paws-returned", EXECUTION), "utf8")).toBe("pending");
     });
   },

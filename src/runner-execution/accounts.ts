@@ -390,6 +390,10 @@ export function runnerAgentCredentials(
       rmSync(path, { force: true });
     },
     write(account, agent, written, replace = false) {
+      // Security: Reject the entire delivery before it can replace any existing file.
+      const allowed = new Set(RUNNER_AGENT_CREDENTIAL_FILES[agent]);
+      for (const { path } of written)
+        if (!allowed.delete(path)) throw new RunnerAccountHomeError("Agent sign-in is unsafe");
       if (tmpfs && agent === "opencode") {
         if (owners.agentUid === owners.runnerUid)
           throw new RunnerAccountHomeError("Issue VM OpenCode requires paws-agent");
@@ -404,10 +408,8 @@ export function runnerAgentCredentials(
       const busy = activeExecutions(home).length > 0;
       const oauth =
         agent === "claude" && written.some((file) => file.path === ".claude/paws-oauth.json");
-      const allowed = new Set(RUNNER_AGENT_CREDENTIAL_FILES[agent]);
       for (const file of written) {
         if (oauth && file.path === ".claude/.credentials.json") continue;
-        if (!allowed.has(file.path)) throw new RunnerAccountHomeError("Agent sign-in is unsafe");
         const target = join(home, file.path);
         let folder = home;
         for (const part of relative(home, dirname(target)).split(sep).filter(Boolean))
