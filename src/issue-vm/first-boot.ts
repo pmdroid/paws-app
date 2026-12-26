@@ -48,6 +48,7 @@ export type FirstBootIssueVmAdapter = {
     operationId: string,
     receipt: FirstBootReceipt,
     reporter?: VmLifecycleReporter,
+    call?: IssueVmCall,
   ): Promise<{ name: string; id: string }>;
   status(name: string): Promise<FirstBootState>;
   delete(name: string, reporter?: VmLifecycleReporter): Promise<"deleted" | "missing">;
@@ -62,6 +63,7 @@ type FirstBootOptions = {
     | readonly NonNullable<IssueVm["provisionedSize"]>[]
     | VmCatalogue;
   namePrefix?: string;
+  allocationLedger?: boolean;
   verifyInbound?(name: string): Promise<void>;
   runnerVersion: string;
   // Security: A separate admission gate; changing it never removes the cleanup driver.
@@ -158,7 +160,7 @@ export function createFirstBootIssueVmDriver(options: FirstBootOptions): IssueVm
           });
           if (!quote) throw new Error("No matching first-boot VM size.");
           const { cpu, memoryGb, diskGb } = quote;
-          if (confirmedIssueVmQuote(source, quote) === null)
+          if (confirmedIssueVmQuote(source, quote, options.allocationLedger) === null)
             throw new Error("Cannot confirm the price of this first-boot VM.");
           size = requireIssueVmSize([{ vcpus: cpu, memoryGb, diskGb }], spec);
         } else size = requireIssueVmSize("vcpus" in source ? [source] : source, spec);
@@ -240,6 +242,7 @@ export function createFirstBootIssueVmDriver(options: FirstBootOptions): IssueVm
           },
         },
         progress,
+        call,
       );
       await progress.report({ stage: "waiting_for_runner" });
       while (now() < deadlineAt) {

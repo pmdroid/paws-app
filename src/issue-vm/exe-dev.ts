@@ -42,6 +42,7 @@ export type IssueExeDevVmAdapter = {
       beforeFallback(): void;
     },
     reporter?: VmLifecycleReporter,
+    call?: import("./lifecycle").IssueVmCall,
   ): Promise<{
     vm: CreatedVm;
     image: "yes" | "no";
@@ -128,6 +129,7 @@ export function createExeDevIssueVms({
           beforeFallback: () => budget.check("creating the VM without a runner image"),
         },
         input.reporter,
+        input.call,
       );
       await input.owned?.();
       budget.check("recording the created VM");

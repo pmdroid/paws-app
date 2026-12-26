@@ -7,7 +7,7 @@ import {
   getWorkItemRepositorySteps,
   getWorkItemSteps,
   hasLiveIssueVm,
-  hasOpenHetznerAllocationSteps,
+  openVmAllocationsSteps,
   issueVmBuild,
   ISSUE_VM_KEEP_ITEM_STATES,
   upsertIssueVmOversizeSteps,
@@ -159,9 +159,9 @@ function* availableProvidersSteps(
   at: number,
 ) {
   const held = yield* heldIssueVmProvidersSteps(q, workspaceId, at);
-  const hetznerInUse = providers.includes("hetzner") && (yield* hasOpenHetznerAllocationSteps(q));
+  const reserved = yield* openVmAllocationsSteps(q);
   return providers.filter(
-    (provider) => !held.includes(provider) && (provider !== "hetzner" || !hetznerInUse),
+    (provider) => !held.includes(provider) && !reserved.some((row) => row.provider === provider),
   );
 }
 
@@ -219,7 +219,7 @@ function cloudChoices(
   input: IssueVmDispatchInput,
   spec: IssueVmSpec,
 ) {
-  return providers.flatMap(({ id, catalogue, firstBoot }) => {
+  return providers.flatMap(({ id, catalogue, firstBoot, allocationLedger }) => {
     // Invariant: Hetzner uses only the separately admitted operator-owned allocation.
     if (id === "hetzner") {
       const size = input.hetznerSize;
@@ -236,7 +236,7 @@ function cloudChoices(
       memoryGb: spec.memoryGb,
       diskGb: spec.diskGb ?? 0,
     });
-    if (choice && confirmedIssueVmQuote(catalogue, choice) === null) return [];
+    if (choice && confirmedIssueVmQuote(catalogue, choice, allocationLedger) === null) return [];
     const fits =
       !!choice &&
       choice.cpu >= spec.vcpus &&

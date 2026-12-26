@@ -1,6 +1,7 @@
 import { readVmPluginOptions } from "../config";
 import {
   issueVmByIdSteps,
+  issueVmSpendSettingsSteps,
   lockPluginPackagesSteps,
   lockSettingSectionsSteps,
   pluginPackagesSteps,
@@ -18,6 +19,7 @@ import {
 } from "./vm-allocation";
 
 type Size = {
+  snapshot?: string;
   cpu?: number;
   memoryGb?: number;
   diskGb?: number;
@@ -86,10 +88,14 @@ export function pluginBilling(plugin: VmProviderPlugin, store: Db, now: () => nu
         if (current?.hourlyUsd !== price.hourlyUsd || current.stoppedHourlyUsd !== price.hourlyUsd)
           return false;
         const form = definition.vm?.settings;
-        if (!form) return true;
-        yield* lockSettingSectionsSteps(q);
         const vm = yield* issueVmByIdSteps(q, vmId);
         if (!vm) return false;
+        if (plugin.capabilities.snapshot) {
+          const admin = (yield* issueVmSpendSettingsSteps(q, vm.workspaceId))?.snapshots[provider];
+          if ((admin || undefined) !== size.snapshot) return false;
+        }
+        if (!form) return true;
+        yield* lockSettingSectionsSteps(q);
         const sections = yield* readSettingSectionsSteps(q, ["vm_options"]);
         return (
           JSON.stringify(readVmPluginOptions(sections, provider, form, vm.workspaceId)) ===

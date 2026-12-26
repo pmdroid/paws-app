@@ -14,6 +14,7 @@ import { createExeDevIssueVms, type IssueExeDevVmAdapter } from "./exe-dev";
 import { createFirstBootIssueVmDriver } from "./first-boot";
 import { ISSUE_VM_REFUSED_STATUSES, PluginVmRefusal } from "./admission";
 import type { PreparedSnapshots } from "./boat";
+import type { pluginBilling } from "./plugin-billing";
 import { WakeCheckError } from "./wake-error";
 
 export type InstalledVmDrivers = {
@@ -87,6 +88,7 @@ async function allocating<T>(create: () => Promise<T>) {
 export function installedVmDriver(
   plugin: VmProviderPlugin,
   options: Omit<IssueVmDriverOptions, "getVm" | "snapshot"> & {
+    billing: ReturnType<typeof pluginBilling>;
     runnerVersion?: string;
     clock?: BootstrapClock;
     prepared?: PreparedSnapshots;
@@ -97,6 +99,7 @@ export function installedVmDriver(
 ) {
   const { adapter, runnerBootstrap: boot, definition, catalogue } = plugin;
   if (!boot || issueVmDriverProblem(plugin)) return null;
+  const { billing } = options;
   async function createOptions(name: string) {
     const spec = definition.vm?.settings;
     if (!spec && !plugin.capabilities.snapshot) return {};
@@ -122,15 +125,31 @@ export function installedVmDriver(
   if (boot.kind === "first-boot") {
     if (!options.runnerVersion || !adapter.createFirstBoot) return null;
     return createFirstBootIssueVmDriver({
+      allocationLedger: billing.enabled,
       ...options,
       runnerVersion: options.runnerVersion,
       bootstrap: boot,
       adapter: {
         status: (name) => adapter.status(name),
         delete: (name) => adapter.delete(name),
-        async createFirstBoot(name, spec, ...rest) {
+        async createFirstBoot(name, spec, key, receipt, reporter, call) {
           const configured = { ...spec, ...(await createOptions(name)) };
-          return allocating(() => adapter.createFirstBoot!(name, configured, ...rest));
+          const confirm = await billing.reserve(name, configured, call);
+          return allocating(() =>
+            adapter.createFirstBoot!(
+              name,
+              configured,
+              key,
+              {
+                ...receipt,
+                async beforePowerOn(vm) {
+                  await confirm?.(vm);
+                  await receipt.beforePowerOn(vm);
+                },
+              },
+              reporter,
+            ),
+          );
         },
       },
       verifyInbound: (name) => adapter.verifyInbound!(name),
@@ -144,17 +163,21 @@ export function installedVmDriver(
     return state === "missing" ? null : { state, status: state };
   }
   const remote: IssueExeDevVmAdapter = {
-    async createIssueVm(name, size, key, _image, reporter) {
+    async createIssueVm(name, size, key, _image, reporter, call) {
       const configured = { ...size, ...(await createOptions(name)) };
       const chosen = plugin.capabilities.snapshot
         ? (configured.snapshot ?? configured.options?.snapshot)
         : null;
       let prepared =
-        plugin.capabilities.snapshot && !chosen && configured.options?.prepareSnapshot !== false
+        !billing.enabled &&
+        plugin.capabilities.snapshot &&
+        !chosen &&
+        configured.options?.prepareSnapshot !== false
           ? await options.prepared?.find(configured.options)
           : null;
       const snapshot = chosen || prepared;
       const spec = typeof snapshot === "string" ? { ...configured, snapshot } : configured;
+      const confirm = await billing.reserve(name, configured, call);
       const vm = await allocating(async () => {
         _image.beforeCreate();
         try {
@@ -175,6 +198,7 @@ export function installedVmDriver(
         }
       });
       if (vm.name !== name || !vm.id) throw new Error("The provider returned the wrong VM.");
+      await confirm?.(vm);
       await adapter.closeInbound?.(name);
       await adapter.verifyInbound!(name);
       const from = prepared;
@@ -220,6 +244,7 @@ export function installedVmDriver(
     {
       ...definition.vm,
       id: definition.name,
+      ...(billing.enabled ? { allocationLedger: true } : {}),
       label: definition.vm?.label ?? definition.name,
       catalogue,
       recheckWake: definition.vm?.recheckWake ?? true,
