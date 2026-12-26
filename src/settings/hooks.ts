@@ -59,7 +59,6 @@ export async function handleHookSettingsRequest(
     json({
       hooks: await store.run(listHooksSteps),
       events: HOOK_EVENTS.map((id) => ({ id, label: HOOK_EVENT_LABELS[id] })),
-      agents: HOOK_AGENTS,
       skills: await skills(),
       limit: WORKSPACE_HOOK_LIMIT,
       limitBytes: options.limit ?? SKILL_BUNDLE_LIMIT,
