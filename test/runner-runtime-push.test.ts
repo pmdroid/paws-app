@@ -3,7 +3,7 @@ import { expect, test } from "bun:test";
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { PUBLICATION_STAGING_FAILURE } from "../src/github";
+import { PUBLICATION_STAGING_FAILURE } from "../src/git";
 import { openRunnerRuntime } from "../src/runner-runtime";
 import type { RunnerCommand, RunnerResult } from "../src/runner-protocol";
 

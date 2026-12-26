@@ -302,7 +302,9 @@ import {
   type ActiveGitHubApp,
   type GitHubTokenProvider as AuthTokenProvider,
 } from "./auth";
+import { useGitTempDirectory, usePublicationRepositories } from "./git";
 import {
+  createGitHubRepositoryAccess,
   checkRepositoryWriteAccess,
   checkRepositoryReadAccess,
   createFetchGitHubClient,
@@ -319,8 +321,6 @@ import {
   parseGitHubRemote,
   readRef,
   readCommit,
-  useGitTempDirectory,
-  usePublicationRepositories,
   type GitHubBinding,
   type GitHubTokenProvider,
   cachedRepositoryPermission,
@@ -573,6 +573,7 @@ import {
   createS3RunBundleObjects,
   loadRunBundleKey,
   publishStoredBundle,
+  type AllowedPositions,
   RUN_BUNDLE_KEY_FILE,
   RunBundleCorruptError,
   type RunBundles,
@@ -2191,24 +2192,27 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       commit: (sha, signal) => readCommit({ ...read(), sha, signal }),
     };
   };
+  const gitHubAccess = createGitHubRepositoryAccess({
+    account: (repository, access) => authProvider(runtime, repository, access, resolveApp),
+  });
+  const onlyAt = (expected: string | null): AllowedPositions => ({
+    absent: expected === null,
+    heads: expected === null ? [] : [expected],
+  });
   const storedCheckpoint =
     (bundles: RunBundles) =>
     async (itemId: string, workspaceId: string, sha: string): Promise<StoredCheckpoint | null> => {
       const receipt = await bundles.latest(itemId, workspaceId, "checkpoint", sha);
       if (!receipt) return null;
-      const [owner = "", repo = ""] = receipt.repository.split("/");
-      const repository = { owner, repo, remoteUrl: githubHttpsUrl(owner, repo) };
       return {
         ...receipt,
         async publish(ref, expected, beforePush) {
-          const binding = githubBinding(authProvider(runtime, repository, "write", resolveApp));
-          if (!binding)
-            throw new Error(`The GitHub App installation does not cover ${owner}/${repo}.`);
           return publishStoredBundle(receipt, {
-            ...binding,
             bundles,
+            access: gitHubAccess,
+            repository: receipt.repository,
             ref,
-            expected,
+            allowed: onlyAt(expected),
             beforePush,
           }).then(
             () => true,
@@ -2957,14 +2961,17 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         const authority = await runnerReady;
         const bundles = authority?.runBundles;
         if (!authority || !bundles) throw new Error("The stored candidate bundle is unavailable.");
-        const publish: PublishReceipt = async (stored, push) => {
+        const publish: PublishReceipt = async (stored, { ref, expected, beforePush }) => {
           const receipt = await bundles.receipt(stored.id, stored.workspaceId);
           if (!receipt) throw new Error("The stored candidate bundle is unavailable.");
-          const [owner = "", repo = ""] = receipt.repository.split("/");
-          const repository = { owner, repo, remoteUrl: githubHttpsUrl(owner, repo) };
-          const binding = githubBinding(authProvider(runtime, repository, "write", resolveApp));
-          if (!binding) throw new Error(`GitHub access to ${receipt.repository} is unavailable.`);
-          await publishStoredBundle(receipt, { ...binding, bundles, ...push });
+          await publishStoredBundle(receipt, {
+            bundles,
+            access: gitHubAccess,
+            repository: receipt.repository,
+            ref,
+            allowed: onlyAt(expected),
+            beforePush,
+          });
         };
         await publicationRecoveryHandler(store, publish, (q, runId, workspaceId) =>
           authority.work.scopeSteps(q, runId, workspaceId),
@@ -4179,6 +4186,7 @@ export function authProvider(
     return {
       source: "app",
       token: (purpose) => perform((current) => current.token(purpose)),
+      signIn: (purpose) => perform((current) => current.signIn(purpose)),
       user: () => perform((current) => current.user()),
       botIdentity: () => perform((current) => current.botIdentity!()),
     };

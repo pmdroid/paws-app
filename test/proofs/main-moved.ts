@@ -10,6 +10,7 @@ export default {
     "src/loop/merge-jobs.ts",
     "src/loop/pull-ci.ts",
     "src/loop/repository-git.ts",
+    "src/git/**",
     "src/github/**",
   ],
   summary:

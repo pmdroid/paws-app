@@ -34,15 +34,13 @@ import {
   type Db,
   type PgliteDb,
 } from "../src/db";
+import { defaultGitExec, GitCommandError, type GitExec } from "../src/git";
 import {
   CI_TEST_SHARDS,
   createFakeCiRuns,
   createFakeGitHub,
-  defaultGitExec,
   type FakeCiRun,
-  GitCommandError,
   pushBranch,
-  type GitExec,
 } from "../src/github";
 import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
 import { attachOrchestrator, itemPathId, type AgentLaunch } from "../src/loop";

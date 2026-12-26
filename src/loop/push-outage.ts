@@ -15,7 +15,7 @@ import {
   type Job,
   type PushOutage,
 } from "../db";
-import { PushOutageError, pushOutageProbeDelayMs } from "../github";
+import { PushOutageError, pushOutageProbeDelayMs } from "../git";
 import { journal } from "../journal";
 import { cancelQuestionSteps, getQuestionSteps } from "../questions";
 import { askSteps } from "./operations";

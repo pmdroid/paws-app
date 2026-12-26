@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { git } from "../src/acp";
-import { runGitHubGit } from "../src/github";
+import { runGitHubGit } from "../src/git";
 import type { FakeScript } from "../src/acp/testing/script";
 import type { RunnerJob } from "../src/runner-execution";
 import { checkpointRef, createRunnerRepositories } from "../src/runner-repositories";

@@ -42,13 +42,12 @@ import {
   type Q,
 } from "../src/db";
 
+import { defaultGitExec, type GitExec } from "../src/git";
 import {
   createFakeGitHub,
   createFakeMergeQueue,
-  defaultGitExec,
   fakeMergeReadiness,
   type FakeMergeQueue,
-  type GitExec,
 } from "../src/github";
 
 import {

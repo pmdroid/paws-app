@@ -28,13 +28,12 @@ import {
   type JobLoop,
 } from "../src/db";
 import type { Orchestrator } from "../src/loop";
+import { defaultGitExec, type GitExec } from "../src/git";
 import {
   INSTALLATION_PERMISSIONS,
-  defaultGitExec,
   fakeMergeReadiness,
   fakeRequiredChecks,
   type createFakeGitHub,
-  type GitExec,
   type GitHubClient,
   type GitHubResponse,
 } from "../src/github";

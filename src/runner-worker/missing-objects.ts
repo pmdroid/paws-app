@@ -1,4 +1,4 @@
-import { runGitHubGit } from "../github";
+import { runGitHubGit } from "../git";
 import { fetchMissingObjects } from "../runner-repositories";
 
 const BUNDLE_SIZE_LIMIT = 536_870_912;

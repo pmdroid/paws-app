@@ -21,7 +21,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import { isAbsolute, join } from "node:path";
-import { defaultGitExec, runGitHubGit, UPSTREAM_MAIN_REF } from "../github";
+import { defaultGitExec, runGitHubGit } from "../git";
+import { UPSTREAM_MAIN_REF } from "../github";
 import {
   RunnerCommandSchema,
   type RunnerCommand,

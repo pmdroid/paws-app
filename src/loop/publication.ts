@@ -1,10 +1,9 @@
 import { git, GitError } from "../acp";
+import { GitCommandError, type GitExec } from "../git";
 import {
   createAppTokenProvider,
-  GitCommandError,
   PullRequestWithheldError,
   readinessClient,
-  type GitExec,
   type GitHubBinding,
   type GitHubClient,
   type TokenPurpose,
