@@ -472,7 +472,7 @@ export const RunnerCommandSchema = z
       !command.provider ||
       (command.profile.agent === command.provider.providerId &&
         command.account &&
-        !command.restoreSession),
+        (!command.restoreSession || !!command.provider.implementation)),
   )
   .refine(
     (command) =>
