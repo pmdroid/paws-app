@@ -337,10 +337,11 @@ test.each(["claude", "codex", "opencode"] as const)(
   },
 );
 
-test.each(["claude", "codex"] as const)(
+test.each(["claude", "codex", "legacy"] as const)(
   "%s rejects a delayed credential return across newer deliveries and a restart",
-  async (agent) => {
-    await withRunner(async ({ daemon, home, uploads, plane, restart }) => {
+  async (kind) => {
+    const agent = kind === "legacy" ? "claude" : kind;
+    await withRunner(async ({ daemon, home, uploads, plane, restart, root }) => {
       const path = agent === "claude" ? ".claude/.credentials.json" : ".codex/auth.json";
       const deliver = async (id: string) => {
         plane.files = [{ path, data: Buffer.from(JSON.stringify({ id })).toString("base64") }];
@@ -364,11 +365,17 @@ test.each(["claude", "codex"] as const)(
           ),
         ),
       );
+      if (kind === "legacy") {
+        const db = new Database(join(root, "daemon", "commands.db"));
+        db.run("DELETE FROM pending_command WHERE id = 'original'");
+        db.run("DELETE FROM command_receipt WHERE id = 'original'");
+        db.close();
+      }
       await deliver("replacement");
       await deliver("latest");
       const before = plane.now;
       plane.now += 2 * 86400000;
-      expect(await daemon.pruneRetired()).toBe(1);
+      expect(await daemon.pruneRetired()).toBe(kind === "legacy" ? 0 : 1);
       plane.now = before;
       daemon = restart();
       daemon.returnCredentials("original", EXECUTION, null);

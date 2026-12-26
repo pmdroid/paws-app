@@ -543,18 +543,12 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
     if (stored) {
       const previous = JSON.parse(stored.commands) as string[];
       // Security: A command keeps its cleanup hold, but cannot return a prior sign-in as the next version.
-      if (moved && previous.length)
-        yield* tx.exec(
-          q
-            .insert(supersededReturn)
-            .select(
-              q
-                .select({ id: commandReceipt.id })
-                .from(commandReceipt)
-                .where(inArray(commandReceipt.id, previous)),
-            )
-            .onConflictDoNothing(),
-        );
+      if (moved)
+        for (const id of previous) {
+          // Why: A prior runner could prune the receipt while its account still held the command.
+          claimCommand(id, now());
+          yield* tx.exec(q.insert(supersededReturn).values({ id }).onConflictDoNothing());
+        }
       yield* tx.exec(
         q
           .update(agentCredential)
