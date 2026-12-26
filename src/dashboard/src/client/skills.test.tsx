@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { renderToStaticMarkup } from "react-dom/server";
+import { bundledAgents, sampleAgent } from "../../../../test/installed-agents-fixture";
 import { unmountReactRoots } from "./react-roots";
 import { themedMarkup } from "./theme";
 import {
@@ -17,7 +18,6 @@ import {
 const TREE = "https://github.com/pbakaus/impeccable/tree/main/.claude/skills/impeccable";
 
 const listing: SkillListing = {
-  agents: ["claude", "codex", "grok"],
   limitBytes: 50 * 1024 * 1024,
   updates: {
     "a-review-skill-with-a-rather-long-name-for-a-phone":
@@ -80,7 +80,13 @@ function classNames(html: string, marker: string): string[] {
 
 describe("skills section", () => {
   const html = markup(
-    renderSkillSettings({ data: listing, busy: null, error: null, notice: null }),
+    renderSkillSettings({
+      data: listing,
+      agents: bundledAgents,
+      busy: null,
+      error: null,
+      notice: null,
+    }),
   );
 
   test("lists each pin with its version, source, agents and checksum", () => {
@@ -115,7 +121,7 @@ describe("skills section", () => {
     expect(html).toContain('placeholder="npm package or git URL"');
     expect(html).toContain('name="skill-ref"');
     expect(html).toContain('name="skill-subfolder"');
-    for (const agent of ["claude", "codex", "grok"])
+    for (const agent of ["claude", "codex"])
       expect(html).toContain(`name="skill-agent" checked="" value="${agent}"`);
     expect(html).toContain('type="file"');
     expect(html).toContain("webkitdirectory");
@@ -131,9 +137,34 @@ describe("skills section", () => {
     for (const button of classNames(html, "btn")) expect(button).toContain("whitespace-normal");
   });
 
+  test("a removed agent keeps its skills and is not offered for a new one", () => {
+    const agents = bundledAgents.filter((agent) => agent.id !== "codex");
+    const one = markup(
+      renderSkillSettings({ data: listing, agents, busy: null, error: null, notice: null }),
+    );
+    expect(one).toContain("<td>npm impeccable</td><td>Claude, Codex (not installed)</td>");
+    expect(one).toContain('name="skill-agent" checked="" value="claude"');
+    expect(one).not.toContain('value="codex"');
+  });
+
+  test("without an agent, or without its list, the skills stay and none can be added", () => {
+    const view = { data: listing, busy: null, error: null, notice: null };
+    const none = markup(renderSkillSettings({ ...view, agents: [] }));
+    expect(none).toContain('href="/workspace/plugins"');
+    const unread = markup(renderSkillSettings({ ...view, agents: null }));
+    expect(unread).toContain("The installed agents could not be loaded.");
+    const unable = markup(renderSkillSettings({ ...view, agents: [sampleAgent] }));
+    expect(unable).toContain("No installed agent can use skills.");
+    for (const shown of [none, unread, unable]) {
+      expect(shown).toContain('aria-label="Remove impeccable"');
+      expect(shown).not.toContain('id="skill-add"');
+    }
+  });
+
   test("errors and progress are announced", () => {
     const failed = renderSkillSettings({
       data: listing,
+      agents: bundledAgents,
       busy: null,
       error: "This source has no SKILL.md at the top of the skill folder.",
       notice: null,
@@ -142,6 +173,7 @@ describe("skills section", () => {
     expect(failed).toContain("no SKILL.md");
     const busy = renderSkillSettings({
       data: listing,
+      agents: bundledAgents,
       busy: "Fetching impeccable…",
       error: null,
       notice: null,
@@ -224,6 +256,7 @@ describe("filled-in ref and subfolder", () => {
   const html = markup(
     renderSkillSettings({
       data: listing,
+      agents: bundledAgents,
       busy: null,
       error: null,
       notice: null,
@@ -249,6 +282,7 @@ describe("skills found in a repository", () => {
     markup(
       renderSkillSettings({
         data: listing,
+        agents: bundledAgents,
         busy: null,
         error: null,
         notice: null,
@@ -375,6 +409,7 @@ describe("a found skill's own hooks", () => {
     markup(
       renderSkillSettings({
         data: listing,
+        agents: bundledAgents,
         busy: null,
         error: null,
         notice: null,
@@ -441,7 +476,9 @@ test("installed skills lead; Add skill and skill roots open on demand and close 
     Element: window.Element,
     HTMLElement: window.HTMLElement,
     Event: window.Event,
-    fetch: async (_url: URL, init?: RequestInit) => {
+    fetch: async (url: URL, init?: RequestInit) => {
+      if (url.pathname === "/api/agents")
+        return Response.json({ admin: true, agents: bundledAgents });
       if (init?.method === "POST") posts.push(JSON.parse(String(init.body)));
       return Response.json(data);
     },
@@ -471,7 +508,7 @@ test("installed skills lead; Add skill and skill roots open on demand and close 
       {
         action: "add",
         source: { kind: "npm", package: "polish", version: "2.0.0" },
-        agents: ["claude", "codex", "grok"],
+        agents: ["claude", "codex"],
       },
     ]);
     expect(add().open).toBe(false);

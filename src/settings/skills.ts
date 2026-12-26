@@ -10,7 +10,6 @@ import { journalCaught } from "../journal";
 import {
   firstWorkspaceId,
   listSkillsSteps,
-  SKILL_AGENTS,
   skillRolloutsSteps,
   type SkillPin,
   type SkillSource,
@@ -33,7 +32,7 @@ import {
   type SkillUpdates,
 } from "../skills";
 import { isRecord, json, localRequest, readJson, sameToken } from "./handler";
-import { describeHook } from "./hooks";
+import { agentNames, describeHook } from "./hooks";
 import { readSkillUpload } from "./upload";
 
 export const SKILL_SETTINGS_PATH = "/api/settings/skills";
@@ -51,8 +50,6 @@ export type SkillSettingsOptions = Pick<
   audit: (action: string, subject: string) => Promise<void>;
   now?: () => number;
 };
-
-const AGENT_NAMES: Record<string, string> = { claude: "Claude", codex: "Codex", grok: "Grok" };
 
 export async function handleSkillSettingsRequest(
   request: Request,
@@ -77,7 +74,6 @@ export async function handleSkillSettingsRequest(
       skills,
       rollouts: await store.run((q) => skillRolloutsSteps(q, skills)),
       ...(options.updates ? { updates: await options.updates.available(skills) } : {}),
-      agents: SKILL_AGENTS,
       limitBytes: options.limit ?? SKILL_BUNDLE_LIMIT,
       ...(options.home ? { projectRoots: readProjectSkillRoots(loadSettings(options.home)) } : {}),
       ...(notice ? { notice } : {}),
@@ -182,9 +178,9 @@ export async function handleSkillSettingsRequest(
         const { after } = await changeSkillAgents(registry, name, agents);
         await options.audit(
           "settings.skill.agents",
-          `Skill ${name} now applies to ${agentList(after.agents)}`,
+          `Skill ${name} now applies to ${agentNames(after.agents)}`,
         );
-        return await listing(`${name} now applies to ${agentList(after.agents)}.`);
+        return await listing(`${name} now applies to ${agentNames(after.agents)}.`);
       }
       case "remove": {
         const skill = await removeSkill(registry, name);
@@ -242,7 +238,7 @@ function stringList(value: unknown): string[] | undefined {
 }
 
 function added(skill: SkillPin): string {
-  return `Added skill ${skill.name} ${shortVersion(skill)} from ${describeSource(skill.source)} for ${agentList(skill.agents)}`;
+  return `Added skill ${skill.name} ${shortVersion(skill)} from ${describeSource(skill.source)} for ${agentNames(skill.agents)}`;
 }
 
 export function describeSource(source: SkillSource): string {
@@ -255,8 +251,4 @@ export function describeSource(source: SkillSource): string {
 
 function shortVersion(skill: SkillPin): string {
   return skill.source.kind === "git" ? skill.version.slice(0, 7) : skill.version;
-}
-
-function agentList(agents: readonly string[]): string {
-  return agents.map((agent) => AGENT_NAMES[agent] ?? agent).join(", ");
 }
