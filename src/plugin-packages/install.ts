@@ -15,6 +15,7 @@ import {
   type Db,
   type Q,
 } from "../db";
+import { BUNDLED_PLUGINS, MOVED_PLUGINS, type MovedPlugin } from "../plugins";
 import { unpackPluginArchive } from "./archive";
 import {
   exactVersion,
@@ -38,6 +39,17 @@ export type InstalledPlugin = Readonly<{
   integrity: string;
   installedBy: string;
   installedAt: number;
+}>;
+
+/* Invariant: A plugin this Paws uses that has moved to its own package, which isn't installed yet. */
+export type MovedPluginInUse = Readonly<{
+  kind: MovedPlugin["kind"];
+  id: string;
+  label: string;
+  package: string;
+  version: string | null;
+  /* Why: While true, the copy inside Paws still runs. When false, the plugin's work waits for the package. */
+  bundled: boolean;
 }>;
 
 function* requireInstallerSteps(q: Q, { workspaceId, userId }: PluginActor) {
@@ -87,9 +99,14 @@ export function createPluginPackages(options: {
   baseUrl?: string;
   timeoutMs?: number;
   now?: () => number;
+  moved?: readonly MovedPlugin[];
+  bundled?: readonly Readonly<{ kind: string; id: string }>[];
+  /* Why: VM keys are kept with the secrets, so the database can't tell whether a provider has one. */
+  savedVmKeys?: () => readonly string[];
 }) {
   const { store, registry, now = Date.now, timeoutMs = 60_000 } = options;
   const request = options.fetch ?? ((url, init) => fetch(url, init));
+  const { moved = MOVED_PLUGINS, bundled = BUNDLED_PLUGINS, savedVmKeys = () => [] } = options;
   const base = (options.baseUrl ?? NPM_REGISTRY_URL).replace(/\/+$/, "");
 
   async function fetchPackage(
@@ -129,7 +146,13 @@ export function createPluginPackages(options: {
     const found = await registry.fetchPackage(name, null, signal).catch(unreachable);
     const listed = found.status === "ok" ? found.versions[version] : undefined;
     if (!listed) throw new PluginPackageError(`npm has no version ${version} of ${name}.`);
-    return sha512Of(listed.integrity);
+    const integrity = sha512Of(listed.integrity);
+    const release = moved.find((plugin) => plugin.package === name)?.release;
+    if (release?.version === version && release.integrity !== integrity)
+      throw new PluginPackageError(
+        "The checksum on npm differs from the one that this Paws knows, so it wasn't installed.",
+      );
+    return integrity;
   }
 
   return {
@@ -163,6 +186,29 @@ export function createPluginPackages(options: {
         installedBy,
         installedAt,
       }));
+    },
+
+    async movedInUse(): Promise<MovedPluginInUse[]> {
+      const keys = savedVmKeys();
+      return store.run(function* (q) {
+        const installed = new Set((yield* pluginPackagesSteps(q)).map((row) => row.package));
+        const found: MovedPluginInUse[] = [];
+        for (const { kind, id, label, package: name, release } of moved) {
+          const ships = bundled.some((entry) => entry.kind === kind && entry.id === id);
+          if (installed.has(name) || (ships && release === null)) continue;
+          const keyed = kind === "vm-provider" && keys.includes(id);
+          if (!keyed && !(yield* pluginInUseSteps(q, kind, id))) continue;
+          found.push({
+            kind,
+            id,
+            label,
+            package: name,
+            version: release?.version ?? null,
+            bundled: ships,
+          });
+        }
+        return found;
+      });
     },
 
     /* Invariant: Fetches, checks and stores one exact version. It never runs the plugin's code. */

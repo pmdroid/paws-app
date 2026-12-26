@@ -55,8 +55,9 @@ export function sha256(bytes: Uint8Array): string {
 }
 
 export function replacesBundled(kind: PluginDefinition["kind"], id: string, name: string) {
-  const moved = MOVED_PLUGINS[kind];
-  return moved !== undefined && Object.hasOwn(moved, id) && moved[id] === name;
+  return MOVED_PLUGINS.some(
+    (moved) => moved.kind === kind && moved.id === id && moved.package === name,
+  );
 }
 
 export function refuseReserved(kind: PluginDefinition["kind"], id: string, name: string) {
