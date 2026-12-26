@@ -37,13 +37,16 @@ import {
   runnerCommandAccount,
   signRunnerCommand,
   verifyRunnerCommand,
+  type RunnerAccountCapability,
   type RunnerAgentSignIn,
   type RunnerCodingAgent,
   type RunnerCommand,
+  type RunnerInstalledAgent,
   type SignedRunnerCommand,
 } from "../src/runner-protocol";
 import { createRunnerWork } from "../src/runner-work";
 import { describePglite, seed, withoutForeignKeys, type PgliteTestDb } from "./pglite-fixtures";
+import { launchOf, packaged } from "./agent-package";
 import { seedRunner } from "./runner-rows";
 
 const NOW = 1_800_000_000_000;
@@ -305,8 +308,14 @@ describePglite((connect) => {
     }
 
     const trustedKeys = new Map([["coordinator", signing.publicKey]]);
-    const verify = (envelope: SignedRunnerCommand) =>
+    const verify = (
+      envelope: SignedRunnerCommand,
+      installedPrograms: RunnerInstalledAgent[] = [],
+      providerBindings: RunnerAccountCapability["bindings"] = [],
+    ) =>
       verifyRunnerCommand(envelope, {
+        installedPrograms,
+        providerBindings,
         trustedKeys,
         runnerId: "runner",
         workspaceId: "acme",
@@ -366,6 +375,35 @@ describePglite((connect) => {
             ),
           ),
         );
+        if (path === "run") {
+          const program = packaged(agent, agent === "opencode" ? ["acp"] : []);
+          const fromPackage = {
+            ...command,
+            id: `${command.id}-package`,
+            provider: launchOf(program),
+          };
+          const [packageRun] = await host.attachCredentials("runner", [sign(fromPackage)]);
+          const { sealed, version } = packageRun!.credential!;
+          const context = agentCredentialContext(fromPackage.id, accountId, version);
+          expect(JSON.parse(openForRunner(privateKey, sealed!, context)), cell).toEqual(delivered);
+          const row = { agent, version: program.version, implementation: program.implementation };
+          const current = { ...row, status: "current" as const, target: program.id };
+          expect(verify(packageRun!, [current]).ok, cell).toBe(true);
+          expect(verify(sign(fromPackage), [current]), cell).toEqual({
+            ok: false,
+            reason: "account_unavailable",
+          });
+          const provider = {
+            ...launchOf(program),
+            program: undefined,
+            settingsSnapshotId: undefined,
+          };
+          const held = [{ bindingId, agent, provider: JSON.parse(JSON.stringify(provider)) }];
+          expect(verify(packageRun!, [current], held), cell).toEqual({
+            ok: false,
+            reason: "unknown_agent",
+          });
+        }
         const text = delivered.map((file) => Buffer.from(file.data, "base64").toString()).join();
         expect(text, cell).toContain(ACCESS);
         if (mode === "central") expect(text, cell).not.toContain(REFRESH);

@@ -17,6 +17,7 @@ import { publishRunnerAnswer } from "../src/runner-answers";
 import { publishRunnerJob, runnerAgentCredentials } from "../src/runner-execution";
 import { RunnerCommandSchema, RunnerPluginAgentTargetSchema } from "../src/runner-protocol";
 import { executeRunnerCommand, runRunnerWorker } from "../src/runner-worker";
+import { launchOf, packaged } from "./agent-package";
 import { serverIdentity } from "./local/runner-daemon";
 import { RUNNER_ACCOUNT } from "./runner-account-home";
 import { waitFor } from "./wait-for";
@@ -31,31 +32,6 @@ function directory() {
   return root;
 }
 
-const integrity = `sha512-${"D".repeat(86)}==`;
-function packaged(agent: string, args: readonly string[]) {
-  const version = "1.0.0";
-  return {
-    id: "program-1",
-    agent,
-    version,
-    integrity,
-    nativeVersion: null,
-    packages: [{ name: "@acme/acp", version, integrity }],
-    program: {
-      package: "@acme/acp",
-      command: "dist/acp.js",
-      args: [...args],
-      limitPhrases: [],
-      restoresSessions: false,
-    },
-    implementation: {
-      kind: "package" as const,
-      package: `@pmdroid/paws-plugin-${agent}`,
-      version,
-      sha256: "a".repeat(64),
-    },
-  };
-}
 const agents = [
   ["claude", "ANTHROPIC_API_KEY", []],
   ["codex", "OPENAI_API_KEY", []],
@@ -217,14 +193,7 @@ async function turn(
     checkpoint: false,
     ...(options.package
       ? {
-          provider: {
-            providerId: agent,
-            implementationVersion: target.version,
-            implementation: target.implementation,
-            runnerIntegrationId: "plugin",
-            program: target,
-            settingsSnapshotId: "a".repeat(64),
-          },
+          provider: launchOf(target),
         }
       : {}),
     prompt: "Implement the issue",
