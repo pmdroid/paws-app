@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import {
   hootWorkSteps,
   markHootWorkSteps,
+  markPersonMergeSteps,
   reserveHootWrite,
   WorkStartKeyTakenError,
   type Db,
@@ -71,6 +72,7 @@ const refusalStatus: Record<StartRefusal["reason"], number> = {
 export function createHootWork(options: {
   store: Db;
   origin: string;
+  app?: string;
   /* Security: The workspace whose Hoot work the service credential may read. */
   scope: { workspaceId: string } | { organizationId: string };
 }) {
@@ -86,7 +88,9 @@ export function createHootWork(options: {
   }
 
   async function start(actor: HootActor, input: HootWorkInput): Promise<Response> {
-    const idempotencyKey = `hoot:${digest([actor.userId, input.requestId])}`;
+    const idempotencyKey = options.app
+      ? `app:${digest([options.app, actor.workspaceId, actor.userId, input.requestId])}`
+      : `hoot:${digest([actor.userId, input.requestId])}`;
     if (
       !(await reserveHootWrite(
         store,
@@ -109,8 +113,21 @@ export function createHootWork(options: {
           now,
         });
         if (!saved.ok) return saved;
+        if (
+          options.app &&
+          !saved.created &&
+          !(yield* hootWorkSteps(q, saved.item.id, options.scope, options.app))
+        )
+          return {
+            ok: false as const,
+            refusal: {
+              reason: "changed" as const,
+              message: "Work belongs to a different connection.",
+            },
+          };
         // Why: The mark lands before the start, so the work is review-only from its first turn.
-        yield* markHootWorkSteps(q, saved.item.id, now);
+        if (options.app) yield* markPersonMergeSteps(q, saved.item.id, options.app, now);
+        else yield* markHootWorkSteps(q, saved.item.id, now);
         if (saved.start.startedAt !== null) return { ok: true as const, item: saved.item };
         const started = yield* startWorkSteps(q, {
           actor: startActor,
@@ -133,7 +150,7 @@ export function createHootWork(options: {
   }
 
   async function status(itemId: string): Promise<Response> {
-    const item = await store.run((q) => hootWorkSteps(q, itemId, options.scope));
+    const item = await store.run((q) => hootWorkSteps(q, itemId, options.scope, options.app));
     return item
       ? jsonResponse(body(item))
       : jsonResponse({ error: "Work not found for this Hoot connection." }, 404);

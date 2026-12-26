@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { startServer } from "../src/server";
+import { gitHubHost } from "./github-host";
 
 describe("server", () => {
   test("health, status, webhooks, and unknown paths", async () => {
@@ -78,7 +79,12 @@ describe("server", () => {
   });
 
   test("webhook routes fail closed when linear.webhooks is on", async () => {
-    const server = startServer({ port: 0, hostname: "127.0.0.1", webhooks: true });
+    const server = startServer({
+      port: 0,
+      hostname: "127.0.0.1",
+      webhooks: true,
+      codeHost: gitHubHost(null),
+    });
     const base = `http://${server.hostname}:${server.port}`;
     try {
       const noLinear = await fetch(`${base}/webhooks/linear`, { method: "POST" });

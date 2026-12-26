@@ -2,6 +2,8 @@ import type { UpdatePlanHook } from "../acp";
 import type { RepositoryBinding } from "../core";
 import {
   getRunSteps,
+  enqueueOutboxOnceSteps,
+  type PlanProposal,
   getWorkItemRepositorySteps,
   getWorkItemSteps,
   markRunSteps,
@@ -13,6 +15,9 @@ import {
   type Steps,
   type WorkItemRecord,
 } from "../db";
+import { saveFollowUpsSteps } from "../follow-ups";
+import { followUpSummary } from "./left-for-later";
+import type { StoredQuestion } from "../questions";
 import { questionSession } from "./item-reads";
 import { askSteps } from "./operations";
 import { parsePlanResult, planOptions, planProposalBody } from "./plan-proposal";
@@ -134,8 +139,8 @@ export function* proposePlanSteps(
     q,
     { itemId: item.id, runId, sessionId, version: current.version },
     "plan-approval",
-    planProposalBody(item.key, plan, inPaws),
-    { options: planOptions(plan.drafts.length, plan.project !== undefined), now: now() },
+    planProposalBody(item.key, plan),
+    { options: planOptions(plan.drafts.length), now: now() },
   );
   yield* savePlanProposalSteps(q, {
     questionId: asked.question.id,
@@ -172,4 +177,47 @@ export function* closeActiveRunSteps(
 ): Steps<void> {
   const run = yield* getRunSteps(q, runId);
   if (run && run.status === "active") yield* markRunSteps(q, runId, status, now);
+}
+
+export function* savePlanStepsInPaws(
+  q: Q,
+  question: StoredQuestion,
+  proposal: PlanProposal,
+  now: number,
+  previousIssues: (string | null)[] = [],
+) {
+  const item = yield* getWorkItemSteps(q, question.itemId);
+  if (!item || proposal.itemId !== item.id) throw new Error("Plan approval has no matching work");
+  const previous = proposal.filed ?? proposal.projectFiled?.issues ?? [];
+  for (const [i, issue] of previous.entries()) previousIssues[i] = issue.id;
+  const drafts = proposal.drafts.filter((_, i) => !previousIssues[i]);
+  const saved = drafts.length
+    ? yield* saveFollowUpsSteps(q, {
+        originItemId: item.id,
+        kind: "plan",
+        key: `plan:${question.id}`,
+        drafts: proposal.drafts,
+        previousIssues,
+        runId: question.runId,
+        answeredBy: question.answeredBy,
+        now,
+      })
+    : null;
+  const body = [];
+  if (drafts.length < proposal.drafts.length) body.push("Previously filed issues are unchanged.");
+  if (saved?.ok) body.push(`Saved ${saved.items.length} steps under ${item.key} in Paws.`);
+  if (saved) body.push(followUpSummary(saved, drafts));
+  yield* enqueueOutboxOnceSteps(q, {
+    target: "linear",
+    op: "activity",
+    orderingKey: question.sessionId,
+    idempotencyKey: `plan-filed:${question.id}`,
+    payload: {
+      sessionId: question.sessionId,
+      itemId: item.id,
+      kind: "response",
+      body: body.join("\n"),
+    },
+    now,
+  });
 }

@@ -3,7 +3,7 @@ import { generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createGitHubInstallationCheck } from "../src/auth";
+import { createGitHubInstallationCheck, environmentApp } from "./github-host";
 import { beginImplementRun, getWorkItem, insertQueuedItem, listOutbox, syncSteps } from "../src/db";
 import { GitHubInstallationCheck, type GitHubIntegration } from "../src/loop";
 import { tempStore } from "./pglite";
@@ -54,15 +54,14 @@ async function scene() {
     throw new Error(`Unexpected fake GitHub request ${input}`);
   };
   const installation = createGitHubInstallationCheck({
-    home,
-    env: {
+    resolve: environmentApp(home, {
       PAWS_HOME: home,
       GITHUB_APP_ID: "99",
       GITHUB_APP_INSTALLATION_ID: "22",
       PAWS_GITHUB_CLIENT_ID: "Iv1.acme",
       PAWS_GITHUB_CLIENT_SECRET: "fake-secret",
       GITHUB_APP_PRIVATE_KEY_PATH: privateKeyPath,
-    },
+    }),
     fetch,
   });
   const { db, close } = await tempStore();

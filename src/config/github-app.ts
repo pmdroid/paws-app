@@ -91,9 +91,13 @@ export async function saveGitHubWebhookSecrets(home: string, secrets: Record<str
     pendingWebhookSecret: undefined,
     rotatingUntil: undefined,
   };
+  await saveGitHubAppFields(home, { ...cleared, ...secrets });
+}
+
+export async function saveGitHubAppFields(home: string, fields: Record<string, unknown>) {
   await saveSecret(
     join(pawsPaths(home).secretsDir, APP_RECORD),
-    JSON.stringify({ ...readSavedGitHubApp(home), ...cleared, ...secrets }),
+    JSON.stringify({ ...readSavedGitHubApp(home), ...fields }),
   );
 }
 

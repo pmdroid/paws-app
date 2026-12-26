@@ -66,6 +66,7 @@ export {
   gitHubWebhookSecrets,
   importLegacyGitHubApp,
   loadGitHubAppCredentials,
+  saveGitHubAppFields,
   saveGitHubWebhookSecrets,
   savedGitHubWebhookSecrets,
 } from "./github-app";

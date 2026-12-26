@@ -38,7 +38,7 @@ export type {
 export {
   checkGitHubSignature,
   deliveryBody,
-  handleGitHubWebhook,
+  GITHUB_APP_EVENTS,
   hasGitHubSignatureFormat,
 } from "./webhook";
 export type { SignatureCheck } from "./webhook";
@@ -182,7 +182,7 @@ export type {
   SerialMergeResult,
   CiCheckState,
 } from "./types";
-export type { GitHubDelivery, GitHubWebhook } from "./webhook";
+export type { GitHubDelivery } from "./webhook";
 export type { GitHubBinding } from "./binding";
 
 export { closeStoppedPull, deleteRemoteBranch } from "./stopped";

@@ -3,7 +3,7 @@ import {
   UNTRUSTED_FEEDBACK_COMMENT_OP,
 } from "./untrusted-feedback";
 import { journalCaught } from "../journal";
-import { acknowledgementBody, subIssueId } from "../linear";
+import { acknowledgementBody, planProjectIssueId, subIssueId } from "../linear";
 import type {
   AuthSignal,
   LinearFileTransfer,
@@ -24,8 +24,6 @@ import {
   inheritPersonMergeSteps,
   recordSplitFiledSteps,
   prepareLinearActivitySteps,
-  recordPlanFiledSteps,
-  recordPlanProjectProgress,
   setEvidenceAssetUrlSteps,
   listOutboxSteps,
   outboxKeyExistsSteps,
@@ -52,7 +50,8 @@ import {
 import { evidenceFileUrl, inlineEvidenceImage, PULL_REQUEST_PROOF_LIMIT } from "./artifacts";
 import { keepLeftForLaterSteps } from "./left-for-later";
 import { proofParagraph } from "./pull-request-response";
-import { planFiledResponse, planProjectResponse } from "./plan-proposal";
+import { planDecision } from "./plan-proposal";
+import { savePlanStepsInPaws } from "./plan-steps";
 import {
   parseRemainingParts,
   remainingPartDrafts,
@@ -175,13 +174,33 @@ export async function deliverLinearOutbox(
     if (!issueId || !repository) throw new Error("Repository label is missing required fields");
     return tracker.addRepositoryLabel({ issueId, repository }, options);
   }
-  if (message.op === "linear.sub_issues") {
-    if (!store) throw new Error("Sub-issue filing needs the database");
-    return fileSubIssues(message, payload, tracker, store, options);
-  }
-  if (message.op === "linear.plan_project") {
-    if (!store) throw new Error("Project filing needs the database");
-    return filePlanProject(payload, tracker, store, options);
+  if (message.op === "linear.sub_issues" || message.op === "linear.plan_project") {
+    const id = readString(payload, "questionId");
+    if (!store || !id || !tracker.existingIssueIds) throw new Error("Cannot verify approved plan");
+    const plan = await store.run((q) => getPlanProposalSteps(q, id));
+    if (!plan) throw new Error("Missing plan");
+    const issueId = plan.project ? planProjectIssueId : subIssueId;
+    const ids = plan.drafts.map((_, index) => issueId(id, index));
+    const existing = await tracker.existingIssueIds(ids, options);
+    const filed = ids.map((key) => (existing.has(key) ? key : null));
+    return store.transaction(function* (q) {
+      if (fence && !(yield* fence(q))) throw new Error("Plan superseded");
+      if (yield* outboxKeyExistsSteps(q, `plan-filed:${id}`)) return;
+      const proposal = yield* getPlanProposalSteps(q, id);
+      const question = yield* getQuestionSteps(q, id);
+      if (!question || !proposal || question.itemId !== readString(payload, "itemId"))
+        throw new Error("Missing approved plan");
+      if (
+        question.status !== "answered" ||
+        question.kind !== "plan-approval" ||
+        question.sessionId !== readString(payload, "sessionId")
+      )
+        throw new Error("Plan approval is not current");
+      const answer = question.answer ?? "";
+      const decision = planDecision(answer, proposal.drafts.length, !!proposal.project);
+      if (decision === "create" || decision === "create-delegate")
+        yield* savePlanStepsInPaws(q, question, proposal, now, filed);
+    });
   }
   if (message.op === "linear.split") {
     if (!store) throw new Error("Split filing needs the database");
@@ -337,105 +356,6 @@ async function startSubIssues(
       ensureLinearSessionSteps(q, { sessionId: session.id, issueId: issue.id, creatorId }),
     );
   }
-}
-
-async function fileSubIssues(
-  message: OutboxRow,
-  payload: Record<string, unknown>,
-  tracker: TrackerAdapter,
-  store: Db,
-  options?: TrackerRequestOptions,
-): Promise<void> {
-  if (!tracker.createSubIssues) throw new Error("Linear sub-issue creation is unavailable");
-  const questionId = readString(payload, "questionId");
-  const sessionId = readString(payload, "sessionId") ?? message.orderingKey;
-  const proposal = questionId ? await store.run((q) => getPlanProposalSteps(q, questionId)) : null;
-  if (!questionId || !sessionId || !proposal)
-    throw new Error("Sub-issue filing is missing its approved proposal");
-  const parentIssueId = proposal.parentIssueId;
-  if (parentIssueId === null) throw new Error("Sub-issue filing needs a Linear parent issue");
-  const filed =
-    proposal.filed ??
-    (await tracker.createSubIssues(
-      {
-        key: questionId,
-        parentIssueId,
-        drafts: proposal.drafts,
-        repository: proposal.repository,
-      },
-      options,
-    ));
-  const recorded = await store.transaction((q) =>
-    recordPlanFiledSteps(q, questionId, filed, Date.now()),
-  );
-  await store.transaction((q) =>
-    enqueueOutboxOnceSteps(q, {
-      target: "linear",
-      op: "activity",
-      orderingKey: sessionId,
-      idempotencyKey: `plan-filed:${questionId}`,
-      payload: {
-        sessionId,
-        questionId,
-        kind: "response",
-        body: planFiledResponse(
-          readString(payload, "identifier") ?? "the issue",
-          recorded.filed ?? filed,
-        ),
-      },
-    }),
-  );
-}
-
-async function filePlanProject(
-  payload: Record<string, unknown>,
-  tracker: TrackerAdapter,
-  store: Db,
-  options?: TrackerRequestOptions,
-): Promise<void> {
-  if (!tracker.createPlanProject) throw new Error("Linear project creation is unavailable");
-  const questionId = readString(payload, "questionId");
-  const sessionId = readString(payload, "sessionId");
-  const proposal = questionId ? await store.run((q) => getPlanProposalSteps(q, questionId)) : null;
-  const project = proposal?.project;
-  const placeholderIssueId = proposal?.parentIssueId;
-  if (!questionId || !sessionId || !proposal || !project || !placeholderIssueId)
-    throw new Error("Project filing is missing its approved proposal");
-  const filed =
-    proposal.filed && proposal.projectFiled
-      ? proposal.projectFiled
-      : await tracker.createPlanProject(
-          {
-            key: questionId,
-            placeholderIssueId,
-            project,
-            drafts: proposal.drafts,
-            repository: proposal.repository,
-            filed: proposal.projectFiled,
-            saved: (progress) => recordPlanProjectProgress(store, questionId, progress),
-          },
-          options,
-        );
-  await store.transaction((q) => recordPlanFiledSteps(q, questionId, filed.issues, Date.now()));
-  const first = payload["delegate"] === true ? filed.issues[0] : undefined;
-  if (first) {
-    if (!tracker.delegatePlanIssue) throw new Error("Linear delegation is unavailable");
-    await tracker.delegatePlanIssue(first.id, options);
-  }
-  await store.transaction((q) =>
-    enqueueOutboxOnceSteps(q, {
-      target: "linear",
-      op: "activity",
-      orderingKey: sessionId,
-      idempotencyKey: `plan-filed:${questionId}`,
-      payload: {
-        sessionId,
-        questionId,
-        kind: "response",
-        body: planProjectResponse({ name: project.name, url: filed.url }, filed.issues, first),
-      },
-    }),
-  );
 }
 
 async function fileSplit(
