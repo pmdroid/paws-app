@@ -1,10 +1,10 @@
+import { chooseAgent } from "../../test/choose-fixture-agent";
 import { expect, test } from "bun:test";
 import {
   enqueueJobSteps,
   insertRunSteps,
   insertRunProfileIfMissingSteps,
   setCurrentRunSteps,
-  chooseWorkspaceAgentSteps,
   postgresDb,
   workspaceAgentChoiceSteps,
   saveTaskMode,
@@ -26,36 +26,24 @@ test("pending work waits for a choice and never switches agents after removal", 
     await queue("fresh");
     const ids: string[] = [];
     let invalid = false;
-    const store = postgresDb(db.orm, undefined, undefined, undefined, (workspaceId) =>
-      workspaceId === workspace.id
-        ? ids.map((id) => ({
-            id,
-            label: id,
-            version: "1.0.0",
-            program: invalid ? null : undefined,
-          }))
-        : [],
-    );
+    const provider = (id: string) => {
+      const program = invalid ? null : undefined;
+      return { id, label: id, version: "1.0.0", program };
+    };
+    const registry = (id: string) => (id === workspace.id ? ids.map(provider) : []);
+    const store = postgresDb(db.orm, undefined, undefined, undefined, registry);
     const read = (id = "pending") => store.transaction((q) => itemAgentSteps(q, id));
     const home = tempHome();
     useMemorySettings(home);
     const blocked = (): never => {
       throw new Error("No fallback may run");
     };
+    const repositoryAdmissions = new Map();
+    const state = { admissionProfilesSteps: blocked, repositoryAdmissions, now: () => NOW };
+    const config = loadSettings(home);
     const missing = async (itemId = "pending") => {
       const result = await store.transaction((q) =>
-        itemRunnersSteps(
-          {
-            admissionProfilesSteps: blocked,
-            repositoryAdmissions: new Map(),
-            now: () => NOW,
-          },
-          q,
-          itemId,
-          blocked,
-          loadSettings(home),
-          new Map(),
-        ),
+        itemRunnersSteps(state, q, itemId, blocked, config, new Map()),
       );
       return queueWaitingFor(result, false, "").text;
     };
@@ -78,56 +66,29 @@ test("pending work waits for a choice and never switches agents after removal", 
     expect(unsupportedProviderCommand("sample", "probe")).toContain("independent review");
     expect(unsupportedProviderCommand("codex", "probe")).toBeNull();
     ids.push("codex");
-    const { revision } = await store.run((q) => workspaceAgentChoiceSteps(q, workspace.id));
-    expect(
-      await store.transaction((q) =>
-        chooseWorkspaceAgentSteps(
-          q,
-          { workspaceId: workspace.id, userId },
-          { agent: "codex", revision },
-          NOW,
-        ),
-      ),
-    ).toBe(200);
+    await chooseAgent(store, workspace.id, userId, "codex");
     expect(await read()).toMatchObject({ profile: { agent: "sample", model: null } });
     ids.shift();
     expect(await missing()).toBe("Agent not installed: sample");
     await saveTaskMode(store, "fresh", "answer");
     expect(await read("fresh")).toMatchObject({ profile: { agent: "codex", model: null } });
-    await store.transaction(function* (q) {
-      const row = yield* insertRunSteps(q, { itemId: "fresh", agent: "claude", now: NOW });
-      yield* setCurrentRunSteps(q, "fresh", row.id);
-      const profiles = { implementer: { agent: "claude", model: null } };
-      const sources = { implementer: "repository" };
-      yield* insertRunProfileIfMissingSteps(q, row.id, { profiles, sources }, NOW);
-    });
+    const save = (itemId: string, agent: string, source: string, model: string | null = null) =>
+      store.transaction(function* (q) {
+        const row = yield* insertRunSteps(q, { itemId, agent, now: NOW });
+        yield* setCurrentRunSteps(q, itemId, row.id);
+        const profiles = { implementer: { agent, model } };
+        const sources = { implementer: source };
+        yield* insertRunProfileIfMissingSteps(q, row.id, { profiles, sources }, NOW);
+      });
+    await save("fresh", "claude", "repository");
     expect(await missing("fresh")).toBe("Agent not installed: claude");
     ids.push("sample");
     expect(await read()).toMatchObject({ profile: { agent: "sample", model: null } });
     ids.pop();
-    const override = { agent: "codex", model: "kept" };
-    await store.transaction(function* (q) {
-      const run = yield* insertRunSteps(q, { itemId: "pending", agent: "codex", now: NOW });
-      yield* setCurrentRunSteps(q, "pending", run.id);
-      yield* insertRunProfileIfMissingSteps(
-        q,
-        run.id,
-        { profiles: { implementer: override }, sources: { implementer: "override" } },
-        NOW,
-      );
-    });
-    expect(await read()).toMatchObject({ profile: override });
+    await save("pending", "codex", "override", "kept");
+    expect(await read()).toMatchObject({ profile: { agent: "codex", model: "kept" } });
     await queue("retired");
-    await store.transaction(function* (q) {
-      const row = yield* insertRunSteps(q, { itemId: "retired", agent: "grok", now: NOW });
-      yield* setCurrentRunSteps(q, "retired", row.id);
-      yield* insertRunProfileIfMissingSteps(
-        q,
-        row.id,
-        { profiles: { implementer: { agent: "grok", model: null } } },
-        NOW,
-      );
-    });
+    await save("retired", "grok", "workspace");
     expect(await read("retired")).toMatchObject({ profile: null, retired: true });
     ids.push("claude");
     await store.transaction((q) =>

@@ -1,3 +1,4 @@
+import { chooseAgent } from "../choose-fixture-agent";
 import { mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { and, eq } from "drizzle-orm";
@@ -147,6 +148,7 @@ export default {
         { mode: session.mode, signIn: session.signIn, role: session.role },
       );
 
+      await chooseAgent(first.paws.store, session.workspaceId, session.userId);
       const accounts = "/api/runners/agent-accounts";
       const account = await send(accounts, { agent: "claude", label: "Claude" });
       await send(`${accounts}/${account.id}/token`, { token: SIGN_IN }, "PUT");
