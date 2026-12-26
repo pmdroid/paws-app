@@ -1398,6 +1398,74 @@ describe("advanceMerge while the pull request waits for a review", () => {
     expect(h.bodies("afterPullRequest")).toEqual([]);
   });
 
+  test("an unreadable review stops an item that has a place, which it keeps until it merges", async () => {
+    const h = await start({ settings: { order: "queue" } });
+    await h.addItem("ENG-1");
+    await joinMergeQueue(h.db, { itemId: "ENG-1", repository: "acme/app", now: h.clock.now() });
+    h.state.reviews.set(1, "UNREADABLE");
+    for (let pass = 0; pass < 2; pass++) {
+      expect(await h.pass("ENG-1")).toMatchObject({
+        kind: "wait",
+        reason: "review",
+        message: "Could not read the pull request's reviews.",
+      });
+      expect(h.github.merged).toEqual([]);
+      expect(await queued(h)).toEqual(["ENG-1"]);
+    }
+    h.state.reviews.set(1, "APPROVED");
+    expect(await h.pass("ENG-1")).toEqual({ kind: "merged" });
+    expect(h.github.merged).toHaveLength(1);
+  });
+
+  test("an unreadable review stops the merge when finished work merges without a queue", async () => {
+    const h = await start({ settings: { order: "ci-green" } });
+    await h.addItem("ENG-1");
+    h.state.reviews.set(1, "UNREADABLE");
+    expect(await h.pass("ENG-1")).toMatchObject({
+      kind: "wait",
+      reason: "review",
+      message: "Could not read the pull request's reviews.",
+    });
+    expect(h.github.merged).toEqual([]);
+    h.state.reviews.delete(1);
+    expect(await h.pass("ENG-1")).toEqual({ kind: "merged" });
+  });
+
+  test("an unreadable review keeps the pull request out of GitHub's merge queue", async () => {
+    let head = async (): Promise<string> => "";
+    const queue = createFakeMergeQueue({ headOf: () => head() });
+    const h = await start({ settings: { order: "ci-green" }, queue });
+    await h.addItem("ENG-1");
+    head = () => h.remoteHead("ENG-1");
+    h.state.reviews.set(1, "UNREADABLE");
+    expect(await h.pass("ENG-1")).toMatchObject({
+      kind: "wait",
+      reason: "review",
+      message: "Could not read the pull request's reviews.",
+    });
+    expect(queue.enqueued).toEqual([]);
+
+    h.state.reviews.set(1, "APPROVED");
+    expect(await h.pass("ENG-1")).toMatchObject({ kind: "wait", githubQueue: { queued: true } });
+    expect(queue.enqueued).toHaveLength(1);
+
+    h.state.reviews.set(1, "UNREADABLE");
+    queue.merge(1);
+    expect(await h.pass("ENG-1")).toEqual({ kind: "merged" });
+  });
+
+  test("a check Paws can't read stops the merge, and the item keeps its place", async () => {
+    const h = await start({ settings: { order: "queue" } });
+    await h.addItem("ENG-1");
+    const passed = { name: "test", conclusion: "SUCCESS", detailsUrl: null };
+    h.state.ci = () => [passed, null];
+    await expect(h.pass("ENG-1")).rejects.toThrow("could not read GitHub CI and review threads");
+    expect(h.github.merged).toEqual([]);
+    expect(await queued(h)).toEqual(["ENG-1"]);
+    h.state.ci = () => [passed];
+    expect(await h.pass("ENG-1")).toEqual({ kind: "merged" });
+  });
+
   test("the GitHub merge queue path waits for the review before any git work", async () => {
     const queue = createFakeMergeQueue();
     const h = await start({ settings: { order: "queue" }, queue });
