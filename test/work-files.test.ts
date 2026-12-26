@@ -3,6 +3,7 @@ import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { eq, sql } from "drizzle-orm";
+import { ArtifactRejectedError } from "../src/acp";
 import { applyWorkItemEvent, type Db } from "../src/db";
 import { createFakeRunFileObjects } from "../src/run-files";
 import {
@@ -20,6 +21,8 @@ import {
   listWorkItemFiles,
   readWorkItemFile,
   removeWorkItemFiles,
+  reportRefusedFiles,
+  workFileLinks,
   WORK_FILE_INPUT_DIRECTORY,
   WORK_FILE_MAX_BYTES,
   workFileDownloadName,
@@ -698,6 +701,71 @@ describe("agent", () => {
       { store: db, storage, principal: BEA },
     );
     expect(await download!.text()).toBe("# Summary\n");
+  });
+
+  test("the finished message links each published file once, as its newest version", async () => {
+    const { db, storage } = await setup();
+    const itemId = await start(db, storage);
+    const add = async (filename: string, body: string, now: number) => {
+      const added = await addWorkItemFile(db, storage, {
+        itemId,
+        direction: "output",
+        source: "agent",
+        filename,
+        bytes: text(body),
+        now,
+      });
+      if (!added.ok) throw new Error(added.refusal.message);
+      return added.file.id;
+    };
+    await add("shelves [1].csv", "old\n", 1);
+    const notes = await add("notes.md", "# Notes\n", 2);
+    const newest = await add("shelves [1].csv", "new\n", 3);
+    expect(await workFileLinks(db, itemId, "https://paws.example.test")).toEqual([
+      `- [shelves \\[1\\].csv](<https://paws.example.test/api/work/files/${newest}>)`,
+      `- [notes.md](<https://paws.example.test/api/work/files/${notes}>)`,
+    ]);
+    expect(await workFileLinks(db, itemId, null)).toContain(
+      `- [notes.md](</api/work/files/${notes}>)`,
+    );
+  });
+
+  test("a refused or failed upload is reported and still fails for the agent", async () => {
+    const reported: string[] = [];
+    const publish = (error: Error, signal = new AbortController().signal) =>
+      reportRefusedFiles(
+        {
+          async publish() {
+            throw error;
+          },
+        },
+        async (message) => reported.push(message),
+      ).publish(
+        {
+          path: "a.zip",
+          displayName: "a.zip",
+          mimeType: "application/zip",
+          sizeBytes: 1,
+          sha256: "",
+          bytes: new Blob(["a"]),
+        },
+        {
+          itemId: "item",
+          runId: "run",
+          worktreePath: "/work",
+          role: "implementer" as never,
+          signal,
+        },
+      );
+    await expect(publish(new ArtifactRejectedError("Paws can't keep a.zip."))).rejects.toThrow(
+      "can't keep",
+    );
+    await expect(publish(new Error("disk /srv/private is full"))).rejects.toThrow("disk");
+    await expect(publish(new Error("stopped"), AbortSignal.abort())).rejects.toThrow("stopped");
+    expect(reported).toEqual([
+      "a.zip was not saved. Paws can't keep a.zip.",
+      "a.zip was not saved, because the upload failed.",
+    ]);
   });
 
   test("a page the agent publishes is kept as plain text and downloads as text", async () => {

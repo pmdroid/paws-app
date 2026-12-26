@@ -27,7 +27,7 @@ export default {
     "test/proofs/fixtures/standalone-workspace.ts",
   ],
   summary:
-    "Work started in Paws with no issue, saved as a plan, runs one read-only plan turn on the connected repository. The plan is the response on its Paws session, nothing is filed and no pull request opens.",
+    "Work started in Paws with no issue, saved as a plan, runs one read-only plan turn on the connected repository. The plan is the response on its Paws session, nothing is filed and no pull request opens. A plan with no repository gets a prompt that mentions neither a repository nor Closeout.",
   linearTaskModes: true,
   agent(input) {
     if (input.purpose !== "plan") return [];
@@ -86,6 +86,32 @@ export default {
         response[0]!.body.includes("Blocked by 1.") &&
         !response[0]!.body.includes("```"),
       activity,
+    );
+    const open = await proof.store.transaction((q) =>
+      saveAndStartWorkSteps(q, {
+        actor: { workspaceId: WORKSPACE, userId: ADMIN },
+        idempotencyKey: "native-work-open-plan",
+        title: "Plan the summer fair",
+        brief: "Plan the work for a summer fair with ten stalls.",
+        mode: "plan",
+      }),
+    );
+    proof.expect("a plan starts with no repository", open.ok, open);
+    if (!open.ok) return;
+    const openState = async () =>
+      (await proof.store.run((q) => getWorkItemSteps(q, open.item.id)))?.state;
+    await proof.dispatch();
+    await proof.waitFor(
+      "the plan with no repository completes",
+      async () => (await openState()) === "completed",
+    );
+    const openLaunch = proof.launches.find(
+      (launch) => launch.purpose === "plan" && launch.prompt.includes("summer fair"),
+    );
+    proof.expect(
+      "its prompt mentions neither a repository nor Closeout",
+      openLaunch !== undefined && !/repository|closeout/i.test(openLaunch.prompt),
+      openLaunch?.prompt,
     );
     proof.expect("no pull request opened", proof.github.opened.length === 0, proof.github.opened);
     await proof.flushLinear();
