@@ -250,7 +250,7 @@ await seed(
       repository: "acme/widgets",
     }),
 );
-await pinFixtureModel(paws.store, workspace, colleague);
+await pinFixtureModel(paws.store, workspace, colleague, remoteUrl, origin);
 const control = createRunnerControl({
   store: paws.store,
   authority: await initializeRunnerAuthority(join(root, "issuer")),

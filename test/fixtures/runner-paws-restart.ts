@@ -226,7 +226,7 @@ await seed(paws.store, (q) =>
     .insert(q.t.workspaceRepository)
     .values({ workspaceId: workspace.id, repository: "pmdroid/paws-demo", teamId: "team" }),
 );
-await pinFixtureModel(paws.store, workspace.id, userId);
+await pinFixtureModel(paws.store, workspace.id, userId, remoteUrl, origin);
 const issuer = join(root, "issuer");
 const control = createRunnerControl({
   store: paws.store,

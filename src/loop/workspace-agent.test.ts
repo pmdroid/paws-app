@@ -1,14 +1,6 @@
 import { chooseAgent } from "../../test/choose-fixture-agent";
 import { expect, test } from "bun:test";
-import {
-  enqueueJobSteps,
-  insertRunSteps,
-  insertRunProfileIfMissingSteps,
-  setCurrentRunSteps,
-  postgresDb,
-  workspaceAgentChoiceSteps,
-  saveTaskMode,
-} from "../db";
+import * as records from "../db";
 import { JOB_KIND } from "../core";
 import { loadSettings, useMemorySettings } from "../config";
 import { tempHome } from "../../test/helpers";
@@ -31,7 +23,7 @@ test("pending work waits for a choice and never switches agents after removal", 
       return { id, label: id, version: "1.0.0", program };
     };
     const registry = (id: string) => (id === workspace.id ? ids.map(provider) : []);
-    const store = postgresDb(db.orm, undefined, undefined, undefined, registry);
+    const store = records.postgresDb(db.orm, undefined, undefined, undefined, registry);
     const read = (id = "pending") => store.transaction((q) => itemAgentSteps(q, id));
     const home = tempHome();
     useMemorySettings(home);
@@ -54,13 +46,13 @@ test("pending work waits for a choice and never switches agents after removal", 
     expect(await read()).toMatchObject({ profile: { agent: "sample", model: null } });
     invalid = true;
     expect(await missing()).toContain("cannot launch sample");
-    expect((await store.run((q) => workspaceAgentChoiceSteps(q, workspace.id))).reason).toContain(
-      "cannot launch sample",
-    );
+    expect(
+      (await store.run((q) => records.workspaceAgentChoiceSteps(q, workspace.id))).reason,
+    ).toContain("cannot launch sample");
     invalid = false;
     for (const mode of ["answer", "artifact", "plan"] as const) {
       await queue(mode);
-      await saveTaskMode(store, mode, mode);
+      await records.saveTaskMode(store, mode, mode);
       expect(await missing(mode)).toContain("cannot use sample for " + mode + " tasks");
     }
     expect(unsupportedProviderCommand("sample", "probe")).toContain("independent review");
@@ -70,15 +62,15 @@ test("pending work waits for a choice and never switches agents after removal", 
     expect(await read()).toMatchObject({ profile: { agent: "sample", model: null } });
     ids.shift();
     expect(await missing()).toBe("Agent not installed: sample");
-    await saveTaskMode(store, "fresh", "answer");
+    await records.saveTaskMode(store, "fresh", "answer");
     expect(await read("fresh")).toMatchObject({ profile: { agent: "codex", model: null } });
     const save = (itemId: string, agent: string, source: string, model: string | null = null) =>
       store.transaction(function* (q) {
-        const row = yield* insertRunSteps(q, { itemId, agent, now: NOW });
-        yield* setCurrentRunSteps(q, itemId, row.id);
+        const row = yield* records.insertRunSteps(q, { itemId, agent, now: NOW });
+        yield* records.setCurrentRunSteps(q, itemId, row.id);
         const profiles = { implementer: { agent, model } };
         const sources = { implementer: source };
-        yield* insertRunProfileIfMissingSteps(q, row.id, { profiles, sources }, NOW);
+        yield* records.insertRunProfileIfMissingSteps(q, row.id, { profiles, sources }, NOW);
       });
     await save("fresh", "claude", "repository");
     expect(await missing("fresh")).toBe("Agent not installed: claude");
@@ -92,7 +84,7 @@ test("pending work waits for a choice and never switches agents after removal", 
     expect(await read("retired")).toMatchObject({ profile: null, retired: true });
     ids.push("claude");
     await store.transaction((q) =>
-      enqueueJobSteps(q, {
+      records.enqueueJobSteps(q, {
         queue: JOB_KIND.resume,
         payload: { itemId: "retired", handoff: "Continue", recoveryAgent: "claude" },
         now: NOW + 1,
