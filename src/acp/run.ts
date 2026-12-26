@@ -1,3 +1,4 @@
+import { AccountRedaction } from "./account-redaction";
 import { journal, journalCaught } from "../journal";
 import { appendFile, lstat, mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -190,9 +191,12 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
     profile.agent === "claude"
       ? claudeSessionMeta(stopHook?.sessionMeta, options.agentSkills?.claude)
       : stopHook?.sessionMeta;
+  const accountEnv = sourceEnv.HOME ? accountAgentEnv(profile.agent, sourceEnv.HOME) : {};
+  const redaction = options.accountRedaction ?? new AccountRedaction();
+  redaction.remember(Object.values(accountEnv));
   const agentEnv = {
     ...minimalAgentEnv(sourceEnv),
-    ...(sourceEnv.HOME ? accountAgentEnv(profile.agent, sourceEnv.HOME) : {}),
+    ...accountEnv,
     ...openCodeModelEnv(profile.agent, profile.model),
     ...(options.openCodeHome && profile.agent === "opencode"
       ? { OPENCODE_DB: join(options.openCodeHome, ".local/share/opencode/opencode.db") }
@@ -252,7 +256,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
       void activeCtx
         .notify(methods.agent.session.cancel, { sessionId: activeSessionId })
         .catch((caughtError1) => {
-          journalCaught(caughtError1, "run.runAgent.notify", options.itemId);
+          journalCaught(redaction.caught(caughtError1), "run.runAgent.notify", options.itemId);
           return undefined;
         });
     }
@@ -270,7 +274,8 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
   ]);
   let bridge: AskTeamBridge | undefined;
   let emitQueue: Promise<void> = Promise.resolve();
-  const emit: AcpEventListener = (event) => {
+  const emit: AcpEventListener = (raw) => {
+    const event = redaction.record(raw);
     const emitted = emitQueue.then(async () => {
       const record = { t: new Date().toISOString(), event };
       await appendFile(
@@ -280,13 +285,13 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
       if (!state.cancelling || event.type === "cancelled") await options.onEvent?.(event);
     });
     emitQueue = emitted.catch((caughtError4) => {
-      journalCaught(caughtError4, "run.runAgent", options.itemId);
+      journalCaught(redaction.caught(caughtError4), "run.runAgent", options.itemId);
     });
     return emitted;
   };
   const reported = (sent: void | Promise<void>) =>
     Promise.resolve(sent).catch((caughtError) => {
-      journalCaught(caughtError, "run.runAgent.reported", options.itemId);
+      journalCaught(redaction.caught(caughtError), "run.runAgent.reported", options.itemId);
     });
   const stopWatchingHooks = stopHook
     ? watchHookFailures(directory, (failure) => {
@@ -299,7 +304,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
             reason: failure.reason,
           }),
         ).catch((caughtError2) => {
-          journalCaught(caughtError2, "run.runAgent.resolve", options.itemId);
+          journalCaught(redaction.caught(caughtError2), "run.runAgent.resolve", options.itemId);
           return undefined;
         });
       })
@@ -521,7 +526,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
             } catch (error) {
               phaseSignal.throwIfAborted();
               if (options.requireProviderSession || isAuthRequired(error)) throw error;
-              journalCaught(error, "run.runAgent.withTimeout", options.itemId);
+              journalCaught(redaction.caught(error), "run.runAgent.withTimeout", options.itemId);
             } finally {
               loading = false;
             }
@@ -549,7 +554,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
           if (isAuthRequired(error)) {
             await emit({ type: "error", message: AUTH_REQUIRED_MESSAGE });
 
-            journalCaught(error, "run.runAgent.assertRunning", options.itemId);
+            journalCaught(redaction.caught(error), "run.runAgent.assertRunning", options.itemId);
             return baseResult(options.role, child, {
               stopReason: "error",
               auth,
@@ -585,6 +590,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
             auth,
           });
         const outcome = await runPrompt({
+          redaction,
           ctx,
           child,
           sessionId,
@@ -638,9 +644,10 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
       }),
     ]);
   } catch (error) {
-    journalCaught(error, "run.runAgent.startAskTeamBridge", options.itemId);
+    journalCaught(redaction.caught(error), "run.runAgent.startAskTeamBridge", options.itemId);
     const message = error instanceof Error ? error.message : String(error);
-    const detail = stderr.text().trim();
+    const detail =
+      redaction.active && stderr.truncated() ? "" : redaction.text(stderr.text()).trim();
     const intentional = state.cancelling;
     result = baseResult(options.role, child, {
       stopReason: state.kind === "timeout" ? "timeout" : state.cancelling ? "cancelled" : "error",
@@ -695,7 +702,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
           await emit({ type: "checkpoint", reason, checkpoint });
         }
       } catch (error) {
-        journalCaught(error, "run.runAgent.commitCheckpoint", options.itemId);
+        journalCaught(redaction.caught(error), "run.runAgent.commitCheckpoint", options.itemId);
         const message = error instanceof Error ? error.message : String(error);
         result.errorMessage = result.errorMessage ?? message;
         await reported(emit({ type: "error", message }));
@@ -719,7 +726,11 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
         const checkResults = bridge.checkResults(report);
         if (checkResults !== undefined) result.checkResults = checkResults;
       } catch (caughtError3) {
-        journalCaught(caughtError3, "run.runAgent.closeoutReport", options.itemId);
+        journalCaught(
+          redaction.caught(caughtError3),
+          "run.runAgent.closeoutReport",
+          options.itemId,
+        );
         result.closeoutReport = undefined;
       } finally {
         options.onAgentProcessState?.("exited");
@@ -758,12 +769,12 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
         options.commitIdentityAtPublish,
       );
     } catch (error) {
-      journalCaught(error, "run.runAgent.trim", options.itemId);
+      journalCaught(redaction.caught(error), "run.runAgent.trim", options.itemId);
       result.stopReason = "error";
       result.errorMessage = error instanceof Error ? error.message : String(error);
     }
   }
-  return result;
+  return redaction.record(result);
 }
 
 function endTurnAtPromptResponse(stream: Stream, drainReply: boolean): Stream {
@@ -830,6 +841,7 @@ const usageFields = [
 ] as const;
 
 async function runPrompt(options: {
+  redaction: AccountRedaction;
   ctx: ClientContext;
   child: OwnedProcess;
   sessionId: string;
@@ -882,12 +894,15 @@ async function runPrompt(options: {
         usage[field] = count;
     }
   } catch (error) {
-    journalCaught(error, "run.runPrompt.request", null);
+    journalCaught(options.redaction.caught(error), "run.runPrompt.request", null);
     if (isAuthRequired(error)) {
       authRequired = true;
       errorMessage = AUTH_REQUIRED_MESSAGE;
     } else if (!state.cancelling) {
-      errorMessage = [error instanceof Error ? error.message : String(error), agentErrorData(error)]
+      errorMessage = [
+        error instanceof Error ? error.message : String(error),
+        agentErrorData(error, options.redaction),
+      ]
         .filter(Boolean)
         .join(": ");
     }
@@ -1060,12 +1075,12 @@ function claudeSessionMeta(
   };
 }
 
-function agentErrorData(error: unknown): string {
+function agentErrorData(error: unknown, redaction: AccountRedaction): string {
   const data = (error as { data?: unknown } | null)?.data;
   if (typeof data !== "object" || data === null) return "";
   const { message, codexErrorInfo } = data as { message?: unknown; codexErrorInfo?: unknown };
   return [
-    typeof message === "string" ? message.trim().slice(0, 2000) : "",
+    typeof message === "string" ? redaction.text(message).trim().slice(0, 2000) : "",
     codexErrorInfo === "usageLimitExceeded" ? "usage limit exceeded" : "",
   ]
     .filter(Boolean)

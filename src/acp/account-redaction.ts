@@ -1,0 +1,37 @@
+// Security: A sign-in may be removed or renewed by the time a turn reports an error.
+export class AccountRedaction {
+  #values: string[] = [];
+
+  remember(values: readonly string[]) {
+    for (const value of values) {
+      if (!value) continue;
+      for (const form of [value, JSON.stringify(value).slice(1, -1)])
+        if (!this.#values.includes(form)) this.#values.push(form);
+    }
+    this.#values.sort((a, b) => b.length - a.length);
+  }
+
+  get active() {
+    return this.#values.length > 0;
+  }
+
+  text(input: string): string {
+    for (const value of this.#values) input = input.replaceAll(value, "[redacted]");
+    return input;
+  }
+
+  record<T>(input: T): T {
+    if (!this.active) return input;
+    return JSON.parse(
+      JSON.stringify(input, (_, value: unknown) =>
+        typeof value === "string" ? this.text(value) : value,
+      ),
+    ) as T;
+  }
+
+  caught(error: unknown): unknown {
+    if (!this.active) return error;
+    if (error instanceof SyntaxError) return "Invalid agent response";
+    return this.text(error instanceof Error ? error.message : String(error));
+  }
+}
