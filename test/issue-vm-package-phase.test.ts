@@ -1,7 +1,7 @@
 import { createExeDevVmPlugin } from "../src/plugins";
 import { fakeBoatAdapter } from "./fake-boat-plugin";
 import { expect, test } from "bun:test";
-import { createBoatIssueVms, createExeDevIssueVms, createStartQueue } from "../src/issue-vm";
+import { createBoatIssueVms, createRemoteIssueVms, createStartQueue } from "../src/issue-vm";
 import {
   createFakeBoat,
   createFakeBootstrap,
@@ -40,7 +40,7 @@ const adapters: Record<string, () => Adapter> = {
     const exeDev = createFakeExeDev();
     exeDev.scriptExec("vm", /setsid nohup/, { exitCode: 0 });
     exeDev.scriptExec("vm", /^if \[ -s/, { exitCode: 0, stdout: "exited 0\n" });
-    const vms = createExeDevIssueVms({
+    const vms = createRemoteIssueVms({
       adapter: createExeDevVmPlugin(
         exeDev,
         (error) => isProvisioningError(error) && error.code === "missing",
@@ -130,7 +130,7 @@ test("the exe.dev image fallback stays inside the installed plugin", async () =>
     (error) => isProvisioningError(error) && error.code === "missing",
   ).adapter;
   const observations: unknown[] = [];
-  const vms = createExeDevIssueVms({
+  const vms = createRemoteIssueVms({
     adapter,
     loadBootstrap: async () => createFakeBootstrap({ runnerVersion: "1.2.3" }),
     loadSettings: async () => ({ exeDevImage: true, exeDevStandalone: false }),
@@ -155,7 +155,7 @@ test("exe.dev checks for memory-only swap again after resume and tolerates missi
   const client = createFakeExeDev();
   const { adapter } = createExeDevVmPlugin(client, () => false);
   const calls: string[] = [];
-  const vms = createExeDevIssueVms({
+  const vms = createRemoteIssueVms({
     adapter: {
       ...adapter,
       async wake(name) {

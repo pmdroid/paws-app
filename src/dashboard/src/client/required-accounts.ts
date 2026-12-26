@@ -1,4 +1,6 @@
+import type { InstalledAgent } from "../agents";
 import { journalCaught } from "../journal";
+import { addAgentNotice, installedName, loadAgents } from "./agents";
 import { readCsrfToken } from "./csrf";
 import { esc } from "./format";
 import { settingsStatus, settingsTable } from "./settings-markup";
@@ -8,7 +10,6 @@ import { renderMarkup } from "./theme";
 import { settingsRow, settingsSection } from "./ui/design-markup";
 import { workspaceReader } from "./workspace-identity";
 
-const agents = { claude: "Claude", codex: "Codex", opencode: "OpenCode" };
 const choices = {
   "": "Not required",
   subscription: "Subscription",
@@ -16,27 +17,29 @@ const choices = {
   either: "Subscription or API key",
 };
 const labels = { ready: "Ready", wrong_type: "Wrong type", expired: "Expired", missing: "Missing" };
-type Agent = keyof typeof agents;
-type Requirements = Partial<Record<Agent, keyof typeof choices>>;
+type Agents = readonly InstalledAgent[] | null;
+type Requirements = Record<string, keyof typeof choices>;
 type View = {
   requirements: Requirements;
-  suggested: Agent[];
-  members: { name: string; states: Record<Agent, keyof typeof labels> }[];
+  suggested: string[];
+  members: { name: string; states: Record<string, keyof typeof labels> }[];
 };
 
-function readiness(view: View, page: number) {
-  const saved = Object.keys(view.requirements) as Agent[];
+function readiness(view: View, agents: Agents, page: number) {
+  const saved = Object.keys(view.requirements);
   const columns = saved.length ? saved : view.suggested;
   const offset = page * 50;
   const table = settingsTable({
     label: "Member readiness",
-    columns: ["Member", ...columns.map((agent) => agents[agent])].map((label) => ({ label })),
+    columns: ["Member", ...columns.map((agent) => installedName(agents, agent))].map((label) => ({
+      label,
+    })),
     empty: "No active members.",
     rows: view.members.slice(offset, offset + 50).map((member) => ({
       cells: [
         esc(member.name),
         ...columns.map((agent) => {
-          const state = member.states[agent];
+          const state = member.states[agent] ?? "missing";
           return settingsStatus(
             state === "ready" ? "ok" : state === "expired" ? "bad" : "attention",
             labels[state],
@@ -72,6 +75,7 @@ export function createRequiredAccounts() {
       const path = new URL("/api/settings/required-accounts", engine);
       let page = 0;
       let busy = false;
+      let known: Agents = null;
       async function load(requirements?: Requirements) {
         if (!active() || busy) return;
         busy = true;
@@ -79,6 +83,7 @@ export function createRequiredAccounts() {
         for (const field of selectors) field.disabled = true;
         if (requirements) paintSaveBar(prefix, { busy: "Saving…" });
         try {
+          const listed = loadAgents(engine!);
           const response = await fetch(path, {
             cache: "no-store",
             method: requirements ? "PUT" : "GET",
@@ -89,9 +94,10 @@ export function createRequiredAccounts() {
           });
           const data = await response.json();
           if (!response.ok) throw new Error(data.error || "Could not load account requirements.");
+          known = (await listed)?.agents ?? known;
           if (active()) {
             paintSaveBar(prefix, null);
-            paint(data, !!requirements);
+            paint(data, known, !!requirements);
           }
         } catch (error) {
           journalCaught(error, "required-accounts.load", null);
@@ -104,8 +110,18 @@ export function createRequiredAccounts() {
           for (const field of selectors) field.disabled = false;
         }
       }
-      function paint(view: View, saved: boolean) {
-        const rows = (Object.keys(agents) as Agent[]).map((agent) => {
+      function paint(view: View, agents: Agents, saved: boolean) {
+        const offered = (agents ?? []).filter((agent) => agent.supports.presets);
+        // Invariant: A saved requirement keeps its row when its agent was removed, so saving never drops it.
+        const ids = new Set([...offered.map(({ id }) => id), ...Object.keys(view.requirements)]);
+        const note = !agents
+          ? '<p role="alert">The installed agents could not be loaded. Reload to require another account.</p>'
+          : !agents.length
+            ? addAgentNotice(true)
+            : ids.size
+              ? ""
+              : '<p class="settings-empty">No installed agent can be required.</p>';
+        const rows = [...ids].map((agent) => {
           const id = "require-" + agent;
           const options = Object.entries(choices)
             .map(
@@ -115,19 +131,19 @@ export function createRequiredAccounts() {
             .join("");
           return settingsRow(
             {
-              label: agents[agent],
+              label: installedName(agents, agent),
               controlId: id,
               hint: view.suggested.includes(agent)
                 ? "Suggested by your agent settings."
                 : undefined,
             },
-            `<select id="${id}" name="${agent}">${options}</select>`,
+            `<select id="${esc(id)}" name="${esc(agent)}">${options}</select>`,
           );
         });
         page = Math.max(0, Math.min(page, Math.ceil(view.members.length / 50) - 1));
         renderMarkup(
           root,
-          `<form id="${prefix}-settings-form">${settingsSection("Sign-in requirements")}${rows.join("")}</form>${saved ? '<p role="status">Requirements saved.</p>' : ""}<div data-readiness>${readiness(view, page)}</div>`,
+          `<form id="${prefix}-settings-form">${settingsSection("Sign-in requirements")}${note}${rows.join("")}</form>${saved ? '<p role="status">Requirements saved.</p>' : ""}<div data-readiness>${agents?.length === 0 && !ids.size ? "" : readiness(view, agents, page)}</div>`,
           { preserveEdits: false },
         );
         if (root.closest(".ws-layout"))
@@ -148,7 +164,7 @@ export function createRequiredAccounts() {
           const delta = (e.target as HTMLElement).closest("button")?.dataset.delta;
           if (!delta) return;
           page += Number(delta);
-          renderMarkup(table, readiness(view, page));
+          renderMarkup(table, readiness(view, agents, page));
         };
       }
       renderMarkup(

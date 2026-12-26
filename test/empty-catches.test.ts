@@ -63,7 +63,8 @@ test.each(["src", "packages"])("%s contains no empty catches", (folder) => {
   for (const file of readdirSync(root, { recursive: true })) {
     if (typeof file !== "string" || !/\.[cm]?[jt]sx?$/.test(file)) continue;
 
-    if (file.startsWith("dashboard/dist/")) continue;
+    // Why: Built files, such as dashboard/dist and packages/*/dist, are git-ignored.
+    if (/^[^/]+\/dist\//.test(file)) continue;
     for (const line of emptyCatches(file, readFileSync(join(root, file), "utf8")))
       violations.push(`${file}:${line}`);
   }

@@ -1,22 +1,17 @@
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { writeInfraCostDay } from "../src/infra-costs/ledger";
-import {
-  pgSchema,
-  insertQueuedItem,
-  hasOpenHetznerAllocationSteps,
-  saveIssueVmSpendSettingsSteps,
-  type Db,
-} from "../src/db";
+import { pgSchema, insertQueuedItem, saveIssueVmSpendSettingsSteps, type Db } from "../src/db";
 import {
   finishIssueVmAllocation,
   recordIssueVmAllocation,
   reserveIssueVmAllocation,
 } from "../src/issue-vm/vm-allocation";
-import { openHetznerUiSetup, type HetznerSetupDeps } from "../src/issue-vm";
+import type { HetznerSetupDeps } from "../src/plugins/builtins/hetzner/setup";
 import { MINIMUM_RUNNER_VERSION } from "../src/runner-protocol";
 import { issueVmSpendSteps } from "../src/issue-vm/spend";
 import { seed, withoutForeignKeys } from "./pglite-fixtures";
+import { hasOpenHetznerAllocationSteps, openHetznerUiSetup } from "./hetzner-setup";
 import { tempStore } from "./pglite";
 
 const HOUR = 3_600_000;

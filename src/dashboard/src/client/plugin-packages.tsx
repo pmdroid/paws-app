@@ -19,11 +19,12 @@ type Installed = Manifest & {
   installedAt: number;
   state: "running" | "waiting_for_restart" | "failed" | "off";
   problem: string | null;
+  bundledCopy: string | null;
 };
 type Moved = Omit<Manifest, "needs" | "version"> & { version: string | null; bundled: boolean };
 export type PluginListing = {
   canInstall: boolean;
-  bundled: { id: string; kind: Kind; label: string }[];
+  bundled: { id: string; kind: Kind; label: string; version: string | null }[];
   plugins: Installed[];
   moved: Moved[];
   available: Moved[];
@@ -54,18 +55,20 @@ function byPackage(plugins: readonly Installed[]): Installed[][] {
 }
 
 function detail([newest, ...older]: Installed[]): string {
-  const running = older.find((entry) => entry.state === "running");
+  const copy = newest!.bundledCopy;
+  const running = copy ? undefined : older.find((entry) => entry.state === "running");
   const parts = [kinds[newest!.kind], newest!.package, `version ${newest!.version}`];
-  const kept = running ? ` Version ${running.version} is running until then.` : "";
+  const own = copy ? ` Work uses the copy that ships with Paws, version ${copy}.` : "";
+  const kept = running ? ` Version ${running.version} is running until then.` : own;
   if (newest!.state === "waiting_for_restart")
     return `${parts.join(" · ")}. Restart Paws to start it.${kept}`;
   if (newest!.state === "failed")
     return `${parts.join(" · ")}. ${newest!.problem ?? "Ask a workspace admin for the reason."}${
-      running ? ` Version ${running.version} is running instead.` : ""
+      running ? ` Version ${running.version} is running instead.` : own
     }`;
   if (newest!.state === "off")
-    return `${parts.join(" · ")}. Paws was started with PAWS_PLUGINS=off.`;
-  return `${parts.join(" · ")}.`;
+    return `${parts.join(" · ")}. Paws was started with PAWS_PLUGINS=off.${own}`;
+  return `${parts.join(" · ")}.${own}`;
 }
 
 function movedHint(plugin: PluginListing["moved"][number], canInstall: boolean): string {
@@ -143,13 +146,17 @@ function PluginPackages({ engine }: { engine: string }) {
       await request("DELETE", { package: plugin.package });
       await load();
       setNote(
-        plugin.state === "running"
+        plugin.state === "running" && !plugin.bundledCopy
           ? `${plugin.label} is removed. It keeps running until Paws restarts.`
           : `${plugin.label} is removed.`,
       );
     });
 
   const groups = byPackage(data?.plugins ?? []);
+  const shipped =
+    preview?.kind === "agent-provider" &&
+    (data?.plugins.some((plugin) => plugin.bundledCopy && plugin.id === preview.id) ||
+      data?.bundled.some(({ kind, id }) => kind === preview.kind && id === preview.id));
   const current = preview && groups.find(([entry]) => entry!.package === preview.package)?.[0];
   const added = preview?.needs.filter((need) => !current?.needs.includes(need)) ?? [];
   return (
@@ -195,7 +202,10 @@ function PluginPackages({ engine }: { engine: string }) {
           {groups.length === 0 && <p className="settings-empty">No plugins installed yet.</p>}
           {groups.map((versions) => {
             const plugin = versions[0]!;
-            const [glyph, label] = states[plugin.state];
+            const [glyph, label] =
+              plugin.state === "running" && plugin.bundledCopy
+                ? (["queued", "Not in use yet"] as const)
+                : states[plugin.state];
             return (
               <SettingsRow key={plugin.package} label={plugin.label} hint={detail(versions)}>
                 <div className="settings-panel-actions">
@@ -351,6 +361,7 @@ function PluginPackages({ engine }: { engine: string }) {
                         : `It needs: ${preview.needs.join(", ")}.`}
                     </p>
                     {current && added.length > 0 && <p>New in this version: {added.join(", ")}.</p>}
+                    {shipped && <p>Work stays on the copy that ships with Paws for now.</p>}
                     <p>
                       This plugin runs inside Paws and can do anything Paws can. Only install
                       plugins you trust.
@@ -384,7 +395,7 @@ function PluginPackages({ engine }: { engine: string }) {
             <SettingsRow
               key={`${plugin.kind}:${plugin.id}`}
               label={plugin.label}
-              hint={kinds[plugin.kind]}
+              hint={`${kinds[plugin.kind]}${plugin.version ? ` · version ${plugin.version}` : ""}`}
             >
               <span className="settings-tag">Included</span>
             </SettingsRow>

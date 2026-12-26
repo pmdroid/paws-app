@@ -13,6 +13,7 @@ const tracker = {
   installedAt: 1,
   state: "running",
   problem: null,
+  bundledCopy: null,
 };
 const packages = {
   canInstall: true,
@@ -29,8 +30,7 @@ const packages = {
   bundled: [
     { id: "linear", kind: "issue-provider", label: "Linear" },
     { id: "jira", kind: "issue-provider", label: "Jira" },
-    { id: "claude", kind: "agent-provider", label: "Claude" },
-    { id: "codex", kind: "agent-provider", label: "Codex" },
+    { id: "opencode", kind: "agent-provider", label: "OpenCode", version: "1.0.0" },
     { id: "exe-dev", kind: "vm-provider", label: "exe.dev" },
   ],
   available: [
@@ -63,6 +63,26 @@ const packages = {
       label: "Quill",
       state: "failed",
       problem: "The plugin took too long to start.",
+    },
+    {
+      ...tracker,
+      package: "@pmdroid/paws-plugin-claude",
+      version: "1.1.0",
+      id: "claude",
+      kind: "agent-provider",
+      label: "Claude",
+      bundledCopy: "1.0.0",
+    },
+    {
+      ...tracker,
+      package: "@pmdroid/paws-plugin-codex",
+      version: "1.1.0",
+      id: "codex",
+      kind: "agent-provider",
+      label: "Codex",
+      state: "failed",
+      problem: "The plugin took too long to start.",
+      bundledCopy: "1.0.0",
     },
   ],
 };

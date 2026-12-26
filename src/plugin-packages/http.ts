@@ -6,7 +6,7 @@ import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
 import { BUNDLED_PLUGINS } from "../plugins";
 import { PluginInstallDenied, type PluginPackages } from "./install";
 import { PluginPackageError } from "./manifest";
-import { pluginState, type InstalledPlugins } from "./startup";
+import { bundledCopy, pluginState, type InstalledPlugins } from "./startup";
 
 const install = z.strictObject({
   package: z.string().max(214),
@@ -45,7 +45,12 @@ export async function handlePluginPackages(
       bundled: BUNDLED_PLUGINS.filter(
         ({ kind, id }) =>
           !plugins.some(({ manifest }) => manifest.kind === kind && manifest.id === id),
-      ),
+      ).map((plugin) => ({
+        ...plugin,
+        version:
+          (plugin.kind === "agent-provider" && options.installed.bundledAgents?.get(plugin.id)) ||
+          null,
+      })),
       plugins: plugins.map(({ manifest, installedAt }) => ({
         package: manifest.package,
         version: manifest.version,
@@ -55,6 +60,7 @@ export async function handlePluginPackages(
         needs: manifest.needs,
         installedAt,
         ...pluginState(options.installed, manifest.package, manifest.version),
+        bundledCopy: bundledCopy(options.installed, manifest.package),
         // Security: The reason can quote a plugin's own text, so only admins get it.
         ...(admin ? {} : { problem: null }),
       })),

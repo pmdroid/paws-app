@@ -7,10 +7,10 @@ import {
   isBootstrapError,
   isProvisioningError,
   type BootstrapClock,
-  type ExeDevBootstrap,
+  type RunnerBootstrap,
 } from "../provisioning";
 import { createProviderIssueVmDriver, type IssueVmDriverOptions } from "./driver";
-import { createExeDevIssueVms, type IssueExeDevVmAdapter } from "./exe-dev";
+import { createRemoteIssueVms, type RemoteVmAdapter } from "./remote-vms";
 import { createFirstBootIssueVmDriver } from "./first-boot";
 import { ISSUE_VM_REFUSED_STATUSES, PluginVmRefusal } from "./admission";
 import type { PreparedSnapshots } from "./boat";
@@ -20,7 +20,7 @@ import { WakeCheckError } from "./wake-error";
 export type InstalledVmDrivers = {
   providers: readonly VmProviderPlugin[];
   startupVmOptions?: unknown;
-  bootstrap(provider: VmProviderPlugin): Promise<ExeDevBootstrap>;
+  bootstrap(provider: VmProviderPlugin): Promise<RunnerBootstrap>;
   runnerVersion?: string;
 };
 
@@ -57,7 +57,7 @@ export function issueVmDriverProblem(plugin: VmProviderPlugin): string | null {
   return null;
 }
 
-export function verifyRemoteWake(adapter: Pick<IssueExeDevVmAdapter, "verifyInbound" | "exec">) {
+export function verifyRemoteWake(adapter: Pick<RemoteVmAdapter, "verifyInbound" | "exec">) {
   return async (name: string) => {
     try {
       // Security: Only the built-in exe.dev client has no check. Its VMs' web proxy is private by default, and Paws never makes it public. issueVmDriverProblem refuses an installed plugin without one.
@@ -92,7 +92,7 @@ export function installedVmDriver(
     runnerVersion?: string;
     clock?: BootstrapClock;
     prepared?: PreparedSnapshots;
-    loadBootstrap(): Promise<ExeDevBootstrap>;
+    loadBootstrap(): Promise<RunnerBootstrap>;
     remember(name: string, id: string): Promise<void>;
     startupVmOptions?: unknown;
   },
@@ -171,7 +171,7 @@ export function installedVmDriver(
     const state = await adapter.status(name);
     return state === "missing" ? null : { state, status: state };
   }
-  const remote: IssueExeDevVmAdapter = {
+  const remote: RemoteVmAdapter = {
     async createIssueVm(name, size, key, _image, reporter, call) {
       const configured = { ...size, ...(await createOptions(name)) };
       const chosen = plugin.capabilities.snapshot
@@ -244,7 +244,7 @@ export function installedVmDriver(
       },
     },
   };
-  const vms = createExeDevIssueVms({
+  const vms = createRemoteIssueVms({
     ...options,
     adapter: remote,
     loadSettings: async () => ({ exeDevImage: false, exeDevStandalone: false }),

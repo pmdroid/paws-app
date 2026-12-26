@@ -1,3 +1,5 @@
+import type { InstalledAgent } from "../agents";
+import { addAgentNotice, agentName, installedName, loadAgents } from "./agents";
 import { readCsrfToken } from "./csrf";
 import { esc } from "./format";
 import { routeHref } from "./route";
@@ -7,7 +9,6 @@ import { renderMarkup } from "./theme";
 import { settingsRow, settingsSection } from "./ui/design-markup";
 import { workspaceReader } from "./workspace-identity";
 
-const agents = { claude: "Claude", codex: "Codex", opencode: "OpenCode" };
 const states = {
   ready: ["ok", "Ready"],
   missing: ["attention", "Missing"],
@@ -23,22 +24,40 @@ const hints = {
 const BEFORE_SWITCHING =
   "All members' new work will use the workspace's keys. Work that already started keeps its account. Set a spending limit with each provider first.";
 
-type Agent = keyof typeof agents;
 type View = {
   payer: "member" | "workspace";
   machines: boolean;
-  keys: { agent: Agent; required: boolean; state: keyof typeof states }[];
+  agents: readonly InstalledAgent[] | null;
+  keys: { agent: string; required: boolean; state: keyof typeof states }[];
 };
 
-function keyRow({ agent, state }: View["keys"][number], editing: boolean) {
-  const name = agents[agent];
+const isRemoved = (view: View, id: string) =>
+  view.agents !== null && !view.agents.some((agent) => agent.id === id);
+
+function keyRow(view: View, { agent, state }: View["keys"][number], editing: boolean) {
+  const name = agentName(view.agents ?? [], agent);
+  const removed = isRemoved(view, agent);
   const [tone, label] = states[state];
   const id = "workspace-key-" + agent;
   const button = (action: string, text: string) =>
-    `<button type="button" class="btn compact" data-action="${action}" data-agent="${agent}" aria-label="${text} the ${name} key">${text}</button>`;
+    `<button type="button" class="btn compact" data-action="${action}" data-agent="${esc(agent)}" aria-label="${text} the ${esc(name)} key">${text}</button>`;
+  if (removed)
+    return settingsRow(
+      {
+        label: installedName(view.agents, agent) + " API key",
+        hint:
+          state === "missing"
+            ? "Add this agent again or choose another one for the work."
+            : state === "ready"
+              ? "The saved key is kept and works again when the agent is added."
+              : "The saved key no longer works. Remove it, or replace it once the agent is added again.",
+      },
+      settingsStatus("attention", "Not installed") +
+        (state === "missing" ? "" : ` ${button("remove", "Remove")}`),
+    );
   const controls =
     state === "missing" || editing
-      ? `<form data-agent="${agent}"><input id="${id}" type="password" autocomplete="new-password" spellcheck="false" maxlength="512" required> <button type="submit" class="btn compact">Save key</button>${editing ? " " + button("cancel", "Cancel") : ""}</form>`
+      ? `<form data-agent="${esc(agent)}"><input id="${esc(id)}" type="password" autocomplete="new-password" spellcheck="false" maxlength="512" required> <button type="submit" class="btn compact">Save key</button>${editing ? " " + button("cancel", "Cancel") : ""}</form>`
       : `<div class="settings-buttons">${button("replace", "Replace")}${button("remove", "Remove")}</div>`;
   return settingsRow(
     {
@@ -52,14 +71,17 @@ function keyRow({ agent, state }: View["keys"][number], editing: boolean) {
 
 function missingLine(view: View) {
   const missing = view.keys
-    .filter((key) => key.required && key.state !== "ready")
-    .map((key) => `a working ${agents[key.agent]} key`);
+    .filter((key) => key.required && (key.state !== "ready" || isRemoved(view, key.agent)))
+    .map((key) => {
+      const name = agentName(view.agents ?? [], key.agent);
+      return isRemoved(view, key.agent) ? `the ${name} agent` : `a working ${name} key`;
+    });
   if (!view.keys.some((key) => key.required)) missing.push("an agent chosen for work");
   if (!view.machines) missing.push("a VM host or a cloud provider");
   return missing.length ? `Still needed: ${missing.join(", ")}.` : "";
 }
 
-function markup(view: View, editing: Agent | null) {
+function markup(view: View, editing: string | null) {
   const workspace = view.payer === "workspace";
   const missing = missingLine(view);
   const note = missing || (workspace ? "" : BEFORE_SWITCHING);
@@ -84,7 +106,7 @@ function markup(view: View, editing: Agent | null) {
       : `${settingsStatus("attention", "Not set up")} <a class="btn compact" href="${routeHref({ view: "workspace", page: "issue-vms" })}">Set up VMs</a>`,
   )}
   ${settingsSection("Workspace keys")}
-  ${view.keys.map((key) => keyRow(key, key.agent === editing)).join("")}
+  ${view.agents?.length === 0 ? addAgentNotice(true) : ""}${view.keys.map((key) => keyRow(view, key, key.agent === editing)).join("")}
   </fieldset>`;
 }
 
@@ -102,7 +124,9 @@ export function mountWorkPayer(root: HTMLElement, engine: string) {
     settingsAreEditable();
   let view: View | undefined;
   let busy = false;
-  const paint = (message = "", failed = false, editing: Agent | null = null) => {
+  let known: View["agents"] = null;
+  const nameOf = (agent: string) => agentName(view?.agents ?? [], agent);
+  const paint = (message = "", failed = false, editing: string | null = null) => {
     if (!current()) return;
     renderMarkup(
       root,
@@ -131,9 +155,13 @@ export function mountWorkPayer(root: HTMLElement, engine: string) {
     const data = (await response.json()) as { error?: string; changed?: boolean };
     return { ok: response.ok, data };
   };
-  async function load(message = "", failed = false, editing: Agent | null = null) {
-    const { ok, data } = await call("/api/runners/agent-accounts/payer");
-    view = ok ? (data as View) : undefined;
+  async function load(message = "", failed = false, editing: string | null = null) {
+    const [{ ok, data }, listed] = await Promise.all([
+      call("/api/runners/agent-accounts/payer"),
+      loadAgents(engine),
+    ]);
+    known = listed?.agents ?? known;
+    view = ok ? { ...(data as View), agents: known } : undefined;
     paint(ok ? message : (data.error ?? "Could not load who pays."), failed || !ok, editing);
   }
   async function run(work: () => Promise<void>) {
@@ -153,7 +181,7 @@ export function mountWorkPayer(root: HTMLElement, engine: string) {
   const change = (
     request: () => ReturnType<typeof call>,
     done: string,
-    editing: Agent | null = null,
+    editing: string | null = null,
   ) =>
     run(async () => {
       const { ok, data } = await request();
@@ -165,7 +193,7 @@ export function mountWorkPayer(root: HTMLElement, engine: string) {
   root.onclick = (event) => {
     const button = (event.target as Element).closest<HTMLElement>("[data-action]");
     const action = button?.dataset.action;
-    const agent = button?.dataset.agent as Agent | undefined;
+    const agent = button?.dataset.agent;
     if (action === "retry") void run(() => load());
     if (action === "cancel") paint();
     if (action === "replace" && agent) {
@@ -176,12 +204,12 @@ export function mountWorkPayer(root: HTMLElement, engine: string) {
       action === "remove" &&
       agent &&
       confirm(
-        `Remove the workspace's ${agents[agent]} key? Work that the workspace pays for waits until you add another.`,
+        `Remove the workspace's ${nameOf(agent)} key? Work that the workspace pays for waits until you add another.`,
       )
     )
       void change(
         () => call(`/api/runners/agent-accounts/workspace-keys/${agent}`, "DELETE"),
-        `${agents[agent]} key removed.`,
+        `${nameOf(agent)} key removed.`,
       );
     if (action !== "workspace" && action !== "member") return;
     if (action === "workspace" && !confirm(BEFORE_SWITCHING)) return;
@@ -194,13 +222,13 @@ export function mountWorkPayer(root: HTMLElement, engine: string) {
   };
   root.onsubmit = (event) => {
     event.preventDefault();
-    const agent = (event.target as HTMLElement).dataset.agent as Agent;
+    const agent = (event.target as HTMLElement).dataset.agent!;
     const input = root.querySelector<HTMLInputElement>("#workspace-key-" + agent)!;
     const key = input.value.trim();
     input.value = "";
     void change(
       () => call(`/api/runners/agent-accounts/workspace-keys/${agent}`, "PUT", { key }),
-      `${agents[agent]} key saved.`,
+      `${nameOf(agent)} key saved.`,
       agent,
     );
   };

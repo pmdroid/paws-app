@@ -1,4 +1,5 @@
 import type { AgentModelCatalog, AgentSettings } from "../../src/dashboard/src/agent-settings";
+import { bundledAgents } from "../installed-agents-fixture";
 import { statusApi, type Screen } from "./screen";
 
 const path = "/workspace/agents";
@@ -6,7 +7,7 @@ const source = (role: string) => ({ variable: `PAWS_DEFAULT_${role}_AGENT` });
 const settings: AgentSettings = {
   workspaceChoice: {
     agents: [
-      { id: "claude", label: "Claude Code", version: "1.0.0" },
+      { id: "claude", label: "Claude", version: "1.0.0" },
       { id: "codex", label: "Codex", version: "1.0.0" },
       { id: "editor", label: "Editor", version: "1.2.0" },
     ],
@@ -85,8 +86,13 @@ const catalogs: AgentModelCatalog[] = [
   },
   { agent: "codex", updatedAt: 1, efforts, models: [{ id: "gpt-5.5", name: "GPT-5.5", efforts }] },
 ];
-const api = (body: AgentSettings, models: AgentModelCatalog[]) => ({
+const api = (
+  body: AgentSettings,
+  models: AgentModelCatalog[],
+  agents: readonly object[] = bundledAgents,
+) => ({
   ...statusApi(),
+  "/api/agents": { admin: true, agents },
   "/api/settings/agents": body,
   "/api/settings/helpers": {
     revision: 1,
@@ -126,6 +132,31 @@ export default [
           reason: "Agent not installed: retired",
         },
       },
+      [],
+    ),
+  },
+  {
+    name: "workspace-agents-preset-missing",
+    path,
+    ready,
+    widths: [1440, 390],
+    api: api(withPresets, catalogs, bundledAgents.slice(1)),
+    async act(page) {
+      await page.locator("#preset-0-editor > summary").click();
+      await page.locator("#preset-0-remove").scrollIntoViewIfNeeded();
+    },
+  },
+  {
+    name: "workspace-agents-none",
+    path,
+    ready,
+    widths: [1440, 390],
+    api: api(
+      {
+        ...withPresets,
+        workspaceChoice: { agents: [], selected: null, revision: "fixture", reason: null },
+      },
+      [],
       [],
     ),
   },

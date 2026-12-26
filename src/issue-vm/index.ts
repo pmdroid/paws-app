@@ -30,7 +30,7 @@ export type { BoatIssueVm, BoatIssueVmCreate, BoatIssueVmOptions, BoatIssueVms }
 export { issueVmDriverProblem } from "./plugin-driver";
 export { createIssueVmBootstrap } from "./bootstrap";
 export type { IssueVmBootstrapSource } from "./bootstrap";
-export { createExeDevIssueVms } from "./exe-dev";
+export { createRemoteIssueVms } from "./remote-vms";
 export { createStartQueue } from "./start-queue";
 export type { StartQueue, StartQueueOptions } from "./start-queue";
 export { ISSUE_VM_SLEEP_CHECK } from "./sleep-check";
@@ -59,7 +59,6 @@ export { createHostIssueVmDriver } from "./host";
 export { issueVmProviderVmId, pluginVmId } from "./cloud";
 export type { HostIssueVmDriverOptions } from "./host";
 export { createFirstBootIssueVmDriver } from "./first-boot";
-export { loadHetznerIssueVmConfig } from "./hetzner-runtime";
 export { issueVmName } from "./driver";
 export type { IssueVmDriverOptions } from "./driver";
 export { createIssueVmReplacer, requestIssueVmReplacementSteps } from "./replace";
@@ -89,9 +88,4 @@ export {
 } from "./resources";
 export { issueVmPhaseSteps, itemIssueVmStatusSteps, type IssueVmPhase } from "./phase";
 export { itemIssueVmAttemptsSteps, type IssueVmAttempt } from "./attempts";
-export {
-  hetznerEndpoints,
-  HetznerSetupRefused,
-  openHetznerUiSetup,
-  type HetznerSetupDeps,
-} from "./hetzner-ui-setup";
+export { createVmPluginHost, startSetupVms } from "./plugin-setup";

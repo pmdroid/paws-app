@@ -1,8 +1,8 @@
-import { AGENTS_API_PATH, type InstalledAgent, type InstalledAgentsResponse } from "../agents";
+import type { InstalledAgent } from "../agents";
 import type { AgentAccountUsage } from "../contract";
 import { journalCaught } from "../journal";
 import { openAgentDeviceDialog } from "./agent-device-dialog";
-import { addAgentNotice, agentName } from "./agents";
+import { addAgentNotice, agentName, loadAgents, refreshAgents } from "./agents";
 import { readCsrfToken } from "./csrf";
 import { esc } from "./format";
 import { agentAccountsHeader } from "./settings-pages";
@@ -14,6 +14,9 @@ import {
   settingsSection,
   statusGlyph,
 } from "./ui/design-markup";
+
+const UNREADABLE_AGENTS =
+  "The installed agents could not be loaded. Reload to sign in to an account.";
 
 export type CentralAccount = {
   id: string;
@@ -483,10 +486,7 @@ export function createAgentAccountSettings(): {
         googleNotice?: { text: string; url: string };
         accounts: CentralAccount[];
       }>("/api/runners/agent-accounts"),
-      request<InstalledAgentsResponse>(AGENTS_API_PATH).catch((error) => {
-        journalCaught(error, "agent-account-settings.load.agents", null);
-        return null;
-      }),
+      loadAgents(engine!),
       Promise.all([
         request<{ userId: string }>("/api/auth/session"),
         request<{ runners: { id: string; name: string; ownerUserId: string }[] }>("/api/runners"),
@@ -508,8 +508,7 @@ export function createAgentAccountSettings(): {
         )
       : null;
     if (!listed) view.error = "Your runners could not be loaded. Reload to try again.";
-    if (!installed)
-      view.error = "The installed agents could not be loaded. Reload to sign in to an account.";
+    if (!installed) view.error = UNREADABLE_AGENTS;
   };
   const run = async (
     busy: string,
@@ -809,7 +808,17 @@ export function createAgentAccountSettings(): {
         view.error = "Connect to your Paws dashboard to manage agent accounts.";
         paint();
       } else if (!view.accounts && !view.busy) void run("Loading agent accounts…");
-      else paint();
+      else {
+        paint();
+        const known = view.error === UNREADABLE_AGENTS ? null : view.agents;
+        if (view.accounts)
+          void refreshAgents(engine, next, known, (listed, repaint) => {
+            if (root !== next || engine !== nextEngine) return;
+            view.agents = listed;
+            if (view.error === UNREADABLE_AGENTS) view.error = null;
+            if (repaint) paint();
+          });
+      }
     },
   };
 }
