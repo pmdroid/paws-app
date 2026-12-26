@@ -695,7 +695,13 @@ test("untouched groups follow individual dismissals immediately and locks are wo
         { store: f.db, principal: { workspaceId, userId: "ada" } },
       );
     expect((await dismiss(f.ids[0]!))!.status).toBe(200);
-    expect((await listFindingGroups(f.db, "ws"))[0]!.memberIds).toEqual([f.ids[1]!]);
+    expect((await listFindingGroups(f.db, "ws"))[0]).toMatchObject({
+      memberIds: [f.ids[1]!],
+      title: "Review remaining findings",
+      scope: "",
+      suggestedIssue: null,
+    });
+    expect(await claimFindingGroupAction(f.db, group.id, "add", f.ids, group)).toBe(0);
     expect((await post(f, { action: "file", id: group.id })).status).toBe(200);
     await write(
       f.db,
@@ -1262,18 +1268,31 @@ test.each([true, false])("file one proposal without Linear, mixed sources %s", a
     const url = "http://localhost/api/finding-groups";
     const sessions = rows.map((finding) => finding.sessionId);
     const body = JSON.stringify({ action: "file", id: group!.id });
-    const file = async (sessionIds: string[]) => {
+    const file = async (sessionIds: string[], clientId = "client") => {
       const req = new Request(url, { method: "POST", body });
       const options = {
         store: f.db,
         principal: actor,
+        clientId,
         sessionIds,
         saveGroup: saveFindingGroupSteps,
       };
       return (await handleFindingGroupsRequest(req, options))?.status;
     };
     expect(await file(sessions.filter((id) => id !== sessions[0]))).toBe(403);
+    if (mixed) {
+      const visible = await workspaceSessionIds(f.db, "ws", "ada", "");
+      expect(await file(sessions, "")).toBe(409);
+      for (const row of rows.filter((finding) => !visible.includes(finding.sessionId)))
+        await write(f.db, (q) =>
+          q.orm
+            .update(q.t.reviewFinding)
+            .set({ status: "gone" })
+            .where(eq(q.t.reviewFinding.id, row.id)),
+        );
+    }
     expect(await file(sessions)).toBe(200);
+    expect((await listFindingGroups(f.db, "ws"))[0]!.memberIds).toEqual(group!.memberIds);
     expect(await file(sessions)).toBe(409);
     const pending = await f.db.run((q) => listOutboxSteps(q));
     const followUps = pending.filter((row) => row.op === "follow_ups");

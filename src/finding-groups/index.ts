@@ -350,7 +350,7 @@ export async function createFindingGrouping(
           let count = 0;
           for (const group of groups) {
             const ids = group.memberIds.filter((id) => current.has(id) && !held.has(id));
-            if (!ids.length) continue;
+            if (ids.length !== group.memberIds.length || !ids.length) continue;
             yield* insertFindingGroupSteps(q, {
               id: randomUUID(),
               workspaceId,

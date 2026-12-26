@@ -21,35 +21,30 @@ import type { ReviewFindingRecord, ReviewFindingItem } from "./review-findings";
 // Security: The helper can repeat a title in any group. Offer only workspace-wide native work.
 export function* findingWorkSteps(q: Q, workspaceId: string, ids?: readonly string[]) {
   if (ids && !ids.length) return [];
-  const { workStart, workItem: work, itemFiledIssue: origin } = q.t;
+  const { workStart: s, workItem: w, itemFiledIssue: origin } = q.t;
   const inherited = q.orm
     .select({ item: origin.itemId })
     .from(origin)
-    .where(and(eq(origin.sourceKind, ITEM_DEPENDENCY), eq(origin.sourceRef, work.id)));
+    .where(and(eq(origin.sourceKind, ITEM_DEPENDENCY), eq(origin.sourceRef, w.id)));
   const rows = yield* q.all(
     q.orm
-      .select({
-        item: work.id,
-        identifier: work.pawsKey,
-        title: work.title,
-        repository: workStart.repository,
-      })
-      .from(workStart)
-      .innerJoin(work, eq(work.id, workStart.itemId))
+      .select({ item: w.id, identifier: w.pawsKey, title: w.title, repository: s.repository })
+      .from(s)
+      .innerJoin(w, eq(w.id, s.itemId))
       .where(
         and(
-          eq(workStart.workspaceId, workspaceId),
-          isNotNull(workStart.repository),
-          isNotNull(work.pawsKey),
-          isNull(work.sessionKey),
-          isNull(work.linearIssueId),
-          isNull(work.issueProvider),
+          eq(s.workspaceId, workspaceId),
+          isNotNull(s.repository),
+          isNotNull(w.pawsKey),
+          isNull(w.sessionKey),
+          isNull(w.linearIssueId),
+          isNull(w.issueProvider),
           notExists(inherited),
-          notInArray(work.state, [...TERMINAL_WORK_ITEM_STATES]),
-          ids ? inArray(work.id, [...ids]) : undefined,
+          notInArray(w.state, [...TERMINAL_WORK_ITEM_STATES]),
+          ids ? inArray(w.id, [...ids]) : undefined,
         ),
       )
-      .orderBy(desc(work.createdAt), work.id)
+      .orderBy(desc(w.createdAt), w.id)
       .limit(200),
   );
   return rows.flatMap(({ item, identifier, title, repository }) =>
@@ -196,6 +191,15 @@ export async function getFindingGroup(
   return store.run((q) => getFindingGroupSteps(q, workspaceId, id));
 }
 
+// Security: The helper's original description may quote a source the remaining readers cannot see.
+const reducedGroup = {
+  title: "Review remaining findings",
+  summary: "Some findings in this group have already been handled.",
+  scope: "",
+  teamId: "",
+  suggestedIssue: null,
+};
+
 export function* removeFindingFromOpenGroupsSteps(
   q: Q,
   workspaceId: string,
@@ -212,6 +216,7 @@ export function* removeFindingFromOpenGroupsSteps(
     q.orm
       .update(findingGroup)
       .set({
+        ...reducedGroup,
         memberIds: sql`COALESCE((SELECT jsonb_agg(e.value ORDER BY e.position) FROM jsonb_array_elements(${members}) WITH ORDINALITY AS e(value, position) WHERE e.value<>to_jsonb(${id}::bigint)), '[]'::jsonb)`,
       })
       .where(and(untouched, sql`${members} @> to_jsonb(${id}::bigint)`)),
@@ -458,7 +463,10 @@ export function* dropProcessedFindingGroupMembersSteps(
   const open = JSON.stringify(current);
   const members = sql`(SELECT COALESCE(jsonb_agg(member.value ORDER BY member.position), '[]'::jsonb) FROM jsonb_array_elements(${group.memberIds}) WITH ORDINALITY AS member(value, position) WHERE member.value NOT IN (SELECT jsonb_array_elements(${done}::text::jsonb)) AND member.value IN (SELECT jsonb_array_elements(${open}::text::jsonb)))`;
   yield* q.exec(
-    q.orm.update(group).set({ memberIds: members }).where(untouchedGroups(q, workspaceId)),
+    q.orm
+      .update(group)
+      .set({ ...reducedGroup, memberIds: members })
+      .where(and(untouchedGroups(q, workspaceId), sql`${group.memberIds} <> ${members}`)),
   );
   const length = sql`jsonb_array_length`;
   yield* q.exec(
@@ -547,13 +555,22 @@ export function* claimFindingGroupActionSteps(
   id: string,
   action: GroupAction,
   members: readonly number[],
+  expected?: FindingGroup,
 ) {
   const { findingGroup: g } = q.t;
   const claimed = yield* q.all(
     q.orm
       .update(g)
       .set({ action, memberIds: members })
-      .where(and(eq(g.id, id), eq(g.status, "open"), or(isNull(g.action), eq(g.action, action))))
+      .where(
+        and(
+          eq(g.id, id),
+          eq(g.status, "open"),
+          or(isNull(g.action), eq(g.action, action)),
+          expected && eq(g.memberIds, expected.memberIds),
+          expected && sql`${g.suggestedIssue} IS NOT DISTINCT FROM ${expected.suggestedIssue}`,
+        ),
+      )
       .returning({ id: g.id }),
   );
   return claimed.length;
@@ -564,8 +581,9 @@ export async function claimFindingGroupAction(
   id: string,
   action: GroupAction,
   members: readonly number[],
+  expected?: FindingGroup,
 ): Promise<number> {
-  return store.run((q) => claimFindingGroupActionSteps(q, id, action, members));
+  return store.run((q) => claimFindingGroupActionSteps(q, id, action, members, expected));
 }
 
 export type FindingGroupClose = {

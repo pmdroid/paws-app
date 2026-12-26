@@ -1106,6 +1106,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
     if (!secrets.store) return Response.json({ error: "Not found." }, { status: 404 });
     return (await handleFindingGroupsRequest(request, {
       saveGroup: saveFindingGroupSteps,
+      ...(workspace ? { clientId: await workspace.clientId() } : {}),
       store: secrets.store,
       ...(principal ? { principal } : {}),
       ...(sessionIds ? { sessionIds } : {}),

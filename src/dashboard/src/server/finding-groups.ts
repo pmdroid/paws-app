@@ -25,6 +25,7 @@ import {
   reviewFindingItemsSteps,
   setReviewFindingStatusSteps,
   workspaceMemberSteps,
+  workspaceSessionIdsSteps,
   type FindingGroup,
   type Q,
   type ReviewFindingItem,
@@ -82,6 +83,7 @@ export async function handleFindingGroupsRequest(
   request: Request,
   options: FindingsOptions & {
     saveGroup?: SaveFindingGroup;
+    clientId?: string;
   },
 ): Promise<Response | null> {
   if (new URL(request.url).pathname !== FINDING_GROUPS_API_PATH) return null;
@@ -229,10 +231,11 @@ export async function handleFindingGroupsRequest(
     return Response.json({ error: "Follow-ups are unavailable." }, { status: 503 });
   if (activeActions.has(group.id))
     return Response.json({ error: "This group action is still running." }, { status: 409 });
-  const ids = rows.map((f) => f.id);
+  // Security: Preserve every source grant even when only the open members change status.
+  const ids = group.memberIds;
   if (
     action.action === "dismiss" &&
-    !(await claimFindingGroupAction(store, group.id, action.action, ids))
+    !(await claimFindingGroupAction(store, group.id, action.action, ids, group))
   )
     return Response.json({ error: "The group changed. Refresh the page." }, { status: 409 });
   activeActions.add(group.id);
@@ -242,10 +245,17 @@ export async function handleFindingGroupsRequest(
     await store.transaction(function* (q) {
       const live = yield* workspaceMemberSteps(q, principal.workspaceId, principal.userId);
       if (!workspaceMemberUsable(live) || live.role !== "admin") throw conflict();
+      let sessions = options.sessionIds;
+      if (options.clientId !== undefined) {
+        const { workspaceId, userId } = principal;
+        const visible = yield* workspaceSessionIdsSteps(q, workspaceId, userId, options.clientId);
+        sessions = sessions?.filter((id) => visible.includes(id)) ?? visible;
+        if (!members(group, yield* snapshotSteps(q, ids), sessions)) throw conflict();
+      }
       if (resume) yield* releaseFindingGroupActionSteps(q, group.id, "add");
       if (
         action.action !== "dismiss" &&
-        !(yield* claimFindingGroupActionSteps(q, group.id, action.action, ids))
+        !(yield* claimFindingGroupActionSteps(q, group.id, action.action, ids, group))
       )
         throw conflict();
       if (
@@ -261,19 +271,12 @@ export async function handleFindingGroupsRequest(
       )
         throw conflict();
       if (action.action === "add") {
-        const targets = yield* suggestedSteps(q, [group], options.sessionIds);
+        const targets = yield* suggestedSteps(q, [group], sessions);
         identifier = targets.get(group.id) ?? null;
         if (!identifier) throw conflict();
       }
       if (action.action === "file" && save) {
-        identifier = yield* save(q, {
-          group,
-          actor: principal,
-          rows,
-          items: accessible.items,
-          sessions: options.sessionIds,
-          now,
-        });
+        identifier = yield* save(q, { group, actor: principal, ...accessible, sessions, now });
       }
       for (const finding of rows) {
         if (action.action === "dismiss") {
