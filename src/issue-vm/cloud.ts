@@ -229,6 +229,8 @@ export function createCloudIssueVmDrivers(
       ),
     ),
   };
+  if (typeof options.exeDevVmAdapter.verifyInbound !== "function")
+    drivers["exe-dev"]!.placementProblem = "The plugin cannot verify inbound access.";
   const { installed } = given;
   if (installed)
     for (const plugin of installed.providers) {
@@ -246,7 +248,12 @@ export function createCloudIssueVmDrivers(
           runnerVersion: installed.runnerVersion,
           loadBootstrap: async () => recordingJoins(store, now, await installed.bootstrap(plugin)),
         });
-        if (driver) drivers[id] = driver;
+        if (driver) {
+          if (plugin.catalogue.billedWhile !== "awake")
+            driver.placementProblem =
+              "This plugin needs billing for the entire VM lifetime, which Paws cannot track yet.";
+          drivers[id] = driver;
+        }
       } catch {
         journal(`Could not initialize the issue VM driver for ${id}.`);
       }
