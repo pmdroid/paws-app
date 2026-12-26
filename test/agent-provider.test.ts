@@ -6,6 +6,7 @@ import {
   agentSignIn,
   createAgentProviderRegistry,
   createFakeAgentProvider,
+  createOpencodeProvider,
   type AgentProvider,
 } from "../src/plugins";
 
@@ -67,6 +68,12 @@ test("ambiguous registrations and installation instructions fail before discover
     /default/,
   );
   expect(() => register({ defaultSignIn: { subscription: "plan" } })).toThrow(/default/);
+  const browser = createOpencodeProvider().signIns[1];
+  expect(browser.quotaRecheckMs).toBe(86_400_000);
+  for (const quotaRecheckMs of [59_999, 60_000.1, 86_400_001])
+    expect(() =>
+      register({ signIns: [...sample.signIns, { ...browser, quotaRecheckMs }] }),
+    ).toThrow(/quota recheck interval/);
   for (const runnerIntegrationId of [
     "unknown",
     "constructor",

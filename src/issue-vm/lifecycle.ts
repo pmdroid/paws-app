@@ -467,9 +467,14 @@ export function createIssueVmLifecycle(
     );
     if (found === TIMED_OUT || found === STOPPED) return false;
     const released = vm.operation !== null && vm.failure === issueVmStopFailure(vm.operation);
-    // Security: Shutdown can interrupt a wake between power-on and verification.
+    // Security: A lost response or shutdown can interrupt a wake between power-on and verification.
     const verify = driver.recheckWake;
-    if (verify && released && vm.operation === "wake" && found === "awake") {
+    if (
+      verify &&
+      vm.operation === "wake" &&
+      found === "awake" &&
+      (released || now() <= (vm.deadlineAt ?? 0))
+    ) {
       try {
         const result = await bounded(vm, "wake", limits.wake, () => verify(vm.id));
         if (result === STOPPED || result === TIMED_OUT) return false;

@@ -12,7 +12,12 @@ import { registerCostExport } from "./cost-export";
 import { registerInfraCosts } from "./infra-costs";
 import { revokeTokensInText } from "./mcp-oauth";
 import { assetPath, buildVersion, compiled } from "./assets";
-import { accountProvider, createAccountUsage, createAgentAuth } from "./agent-auth";
+import {
+  accountProvider,
+  createAccountUsage,
+  createAgentAuth,
+  createSignInPolicy,
+} from "./agent-auth";
 import {
   browserSetupRuntime,
   forgetSetupToken,
@@ -353,6 +358,7 @@ import {
   parseLinearUserChange,
   cacheLinearMemberships,
   type LinearSource,
+  type LinearSourceInstall,
   sessionCreatedKey,
   type AcceptedLinearEvent,
   type TrackerAdapter,
@@ -867,6 +873,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     : options?.agentProviders;
   let agentLabels: ReadonlyMap<string, string> | undefined;
   let agentPlugins: ReturnType<typeof import("./plugins").createAgentProviderRegistry> | undefined;
+  const pluginAgent = (agent: string) =>
+    experimentalSettings(paths.home).pluginSystem ? agentPlugins?.find(agent) : undefined;
   const vmCatalogues = buildIssueVmProviders(installedPlugins.vmProviders);
   const providersStore = postgresDb(
     database.store.orm,
@@ -874,6 +882,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       ? () => (experimentalSettings(paths.home).pluginSystem ? agentLabels : undefined)
       : undefined,
     vmCatalogues,
+    createSignInPolicy(pluginAgent),
   );
   const store = observeDb(providersStore, (ms, site) => {
     recordDuration("db.transaction", {}, ms);
@@ -2194,8 +2203,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     ...(parents ? { sessionActorSteps: parents.actorSteps } : {}),
   });
   const placementBrowser = createRunnerPlacementBrowser({ store });
-  const pluginAgent = (agent: string) =>
-    experimentalSettings(paths.home).pluginSystem ? agentPlugins?.find(agent) : undefined;
   const agentAuth = createAgentAuth({
     store,
     secretsDir: paths.secretsDir,
@@ -2426,8 +2433,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     scope: LinearProjectScope,
     principal: Pick<WorkspacePrincipal, "workspaceId" | "userId">,
     signal: AbortSignal,
+    install?: Pick<LinearSourceInstall, "member">,
   ) => {
-    if (!workspace || !linearConnection || linearReconnect || (await linearRevoked())) return null;
+    if (!workspace || linearReconnect || (await linearRevoked())) return null;
     const current = await workspace.access;
     if (current.organizationId !== scope.organizationId) return null;
     const load = () =>
@@ -2446,11 +2454,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       !canAct({ id: linearUserId, teamId: scope.teamId, member }, "delegate").allowed
     )
       return null;
-    const identity = await linearConnection.memberships.member(
-      scope.organizationId,
-      linearUserId,
-      signal,
-    );
+    const identity = install
+      ? await install.member(linearUserId, signal, { fresh: true })
+      : await linearConnection?.memberships.member(scope.organizationId, linearUserId, signal);
+    if (identity?.organizationId !== scope.organizationId) return null;
     const latest = await load();
     return latest?.linearUserId === linearUserId &&
       canAct({ id: linearUserId, teamId: scope.teamId, member: latest, identity }, "delegate")
@@ -2531,17 +2538,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       ...(intakeWebhooks ? { issueIntake: intakeWebhooks } : {}),
       ...(issueSources ? { issueSources } : {}),
       healthOnly: !components.web,
-      ...(issueVmDebugScope && linearConnection && linearSource
+      ...(issueVmDebugScope && linearSource
         ? {
             issueVmDebug: createIssueVmDebug({
               scope: issueVmDebugScope,
-              tracker: {
-                async status(scope, identifier, signal) {
-                  const install = linearSource?.install(issueVmDebugScope.workspaceId);
-                  if (!install || !(await install.connection()).connected) return null;
-                  return install.projectIssues.status(scope, identifier, signal);
-                },
-              },
+              install: (workspaceId) => linearSource.install(workspaceId),
               store,
               member: verifyDelegatingMember,
             }),

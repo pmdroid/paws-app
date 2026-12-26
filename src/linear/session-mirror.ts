@@ -303,19 +303,25 @@ export function createLinearSessionMirror(
       case "thought":
       case "action":
       case "response":
-      case "error":
+      case "error": {
         if (event.origin?.instance === instance) return;
         if (!shows(event.level ?? settings.detail, event.kind, event.eventId)) return;
+        const session = event.eventId.startsWith("activity:reply:remaining:")
+          ? options.sessionUrl?.(event.sessionId, event.itemId)
+          : null;
         await sessions.createActivity(
           {
             id,
             sessionId: linear.id,
             kind: event.interim ? "thought" : event.kind,
-            body: event.body,
+            body: session
+              ? event.body.replaceAll("](</dashboard/", `](<${new URL(session).origin}/dashboard/`)
+              : event.body,
           },
           request(signal),
         );
         return;
+      }
       case "plan":
         if (event.steps.length === 0) return;
         await sessions.updateSession(

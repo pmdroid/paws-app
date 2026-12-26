@@ -21,7 +21,8 @@ export type PluginDefinition = Readonly<{
   apiVersion: typeof PLUGIN_API_VERSION;
   implementationVersion: string;
   needs: readonly string[];
-  vm?: Readonly<{ label: string; secret: { name: string; label: string }; member?: boolean }>;
+  vm?: import("./vm-api").VmLifecyclePolicy &
+    Readonly<{ label: string; secret: { name: string; label: string }; member?: boolean }>;
   configuration?: Readonly<{
     schemaVersion: number;
     defaults?: Readonly<Record<string, JsonValue>>;
