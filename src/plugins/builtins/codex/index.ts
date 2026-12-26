@@ -20,6 +20,20 @@ function claims(token: string) {
     .record(z.string(), z.unknown())
     .parse(JSON.parse(Buffer.from(token.split(".")[1] ?? "", "base64url").toString()));
 }
+const MODELS = [
+  "gpt-6.3-astra",
+  "gpt-6.2-sol",
+  "gpt-6.2-astra",
+  "gpt-6.1-sol",
+  "gpt-6-astra",
+  "gpt-6.1-terra",
+  "gpt-6-sol",
+  "gpt-6-luna",
+  "gpt-5.6-sol",
+  "gpt-5.6-terra",
+  "gpt-5.6-luna",
+];
+
 export function createCodexProvider(
   issuer = "https://auth.openai.com",
   now = Date.now,
@@ -165,6 +179,15 @@ export function createCodexProvider(
     settings: { scope: "workspace", restartRequired: false, fields: [] },
     restoresSessions: true,
     usage: (saved) => codexUsage(saved, now, usageOrigin),
+    models: () =>
+      MODELS.map((id) => ({
+        id,
+        label: id,
+        efforts: ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"],
+        fast: false,
+        ...(id === "gpt-6.1-sol" && { default: true }),
+      })),
+    modelsDev: { provider: "openai", prefix: "gpt-" },
     signIns: [
       signIn,
       defineApiKeySignIn(

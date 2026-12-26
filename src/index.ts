@@ -1927,7 +1927,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       latestRunner = { at: Date.now(), version: latestRunnerRelease() };
     return latestRunner.version;
   };
-  const runnerModels = createRunnerModelCatalog({ store, secretsDir: paths.secretsDir });
+  const runnerModels = createRunnerModelCatalog({
+    store,
+    secretsDir: paths.secretsDir,
+    agents: installedAgents,
+  });
   const runnerServiceOptions = (root: string): RunnerServiceOptions => ({
     ...(agentPlugins
       ? {
