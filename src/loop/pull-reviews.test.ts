@@ -40,6 +40,7 @@ import {
   type PullReviewCapabilities,
 } from "./pull-reviews";
 import { withoutPawsComments, withoutUntrustedComments } from "./review-replies";
+import { knownThreads, THREADS_NOT_AVAILABLE } from "./review-threads";
 import { worktreeBranch } from "./sources";
 import { UNTRUSTED_FEEDBACK_COMMENT_OP } from "./untrusted-feedback";
 import { seed } from "../../test/pglite-fixtures";
@@ -213,7 +214,7 @@ describe("changes-requested reviews", () => {
       { commentsPerPage: 2 },
     );
     const item = (await getWorkItem(db, "eng-1"))!;
-    const threads = await caps.threads(item, 7);
+    const threads = knownThreads(await caps.threads(item, 7));
     const parsed = (comment: FakeReviewThread["comments"][number]) => ({
       ...comment,
       author: comment.author ?? null,
@@ -253,7 +254,7 @@ describe("changes-requested reviews", () => {
     ]);
     const threads = caps.threads;
     caps.threads = async (item, pullNumber) =>
-      withoutPawsComments(await threads(item, pullNumber), "paws-test[bot]");
+      withoutPawsComments(knownThreads(await threads(item, pullNumber)), "paws-test[bot]");
     await deliver({ id: 501, state: "changes_requested", body: "Please fix the ranking." });
     expect(await handlePullReview(db, 501, caps)).toBe("restarted");
     const [resume] = await resumeJobs(db);
@@ -262,6 +263,18 @@ describe("changes-requested reviews", () => {
     expect(payload.handoff).toContain("This sorts the wrong way round.");
     expect(payload.handoff).not.toContain("Paws noted this.");
     expect(payload.handoff).not.toContain("src/paws.ts");
+  });
+
+  test("say that review threads are not available on a host without them", async () => {
+    const { db, caps, deliver } = await setup();
+    caps.threads = async () => "not_available";
+    await deliver({ id: 501, state: "changes_requested", body: "Please fix the ranking." });
+    expect(await handlePullReview(db, 501, caps)).toBe("restarted");
+    const [resume] = await resumeJobs(db);
+    const payload = resume?.payload as { handoff: string };
+    expect(payload.handoff).toContain("Please fix the ranking.");
+    expect(payload.handoff).toContain(THREADS_NOT_AVAILABLE);
+    expect(payload.handoff).not.toContain("Unresolved review threads");
   });
 
   test("restart the item once per review id with the review and its unresolved threads", async () => {

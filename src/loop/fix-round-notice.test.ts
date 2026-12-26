@@ -15,14 +15,6 @@ import {
   recordItemPullRequest,
   type Db,
 } from "../db";
-import {
-  commentOnPullRequest,
-  createFakeReviewReplies,
-  editPullRequestComment,
-  listPullRequestComments,
-  reactToComment,
-  type GitHubClient,
-} from "../github";
 import { createFakeTracker } from "../linear";
 import { REBASE_CONFLICT_INSTRUCTION } from "../merge";
 import { deliverLinearOutbox } from "./dispatch";
@@ -36,6 +28,7 @@ import { acceptGitHubDelivery } from "./merge-jobs";
 import { restart } from "./operations";
 import { recordReplyTargets } from "./review-replies";
 import { worktreeBranch } from "./sources";
+import { createFeedbackHost } from "../../test/feedback-host";
 import { tempStore } from "../../test/pglite";
 import { linkReviewers, reviewer } from "../../test/linked-reviewers";
 
@@ -61,16 +54,7 @@ async function setup() {
     pullUrl: null,
     openedAt: 1,
   });
-  const github = createFakeReviewReplies();
-  const client: GitHubClient = {
-    request: async (request) => github.respond(request) ?? { status: 404, body: null },
-  };
-  const access = {
-    client,
-    owner: "acme",
-    repo: "one",
-    tokenProvider: { mode: "app" as const, tokenFor: async () => "token" },
-  };
+  const github = createFeedbackHost();
   const outbox = new OutboxDispatcher(db, clock);
   const tracker = createFakeTracker();
   const lost = { records: 0 };
@@ -83,11 +67,9 @@ async function setup() {
     row.target === "linear"
       ? deliverLinearOutbox(row, tracker, async () => {}, undefined, db)
       : deliverGitHubOutbox(row, {
-          commentOnPullRequest: (prNumber, body) =>
-            commentOnPullRequest({ ...access, prNumber, body }),
-          reactToComment: (commentId, on) => reactToComment({ ...access, commentId, on }),
-          pullRequestComments: (prNumber) => listPullRequestComments({ ...access, prNumber }),
-          editComment: (commentId, body) => editPullRequestComment({ ...access, commentId, body }),
+          changes: github.host.changes,
+          repository: "acme/one",
+          reactToComment: github.reactToComment,
         }).then(lose),
   );
   const startRestart = async (reason: RestartReason, body: string, jobKey: string) => {
@@ -139,9 +121,9 @@ test("a review restart posts one working-on-it comment and 👀 on each comment,
   expect(github.reactions).toHaveLength(3);
   expect(github.reactions).toEqual(
     expect.arrayContaining([
-      { on: "review", commentId: 9001, content: "eyes" },
-      { on: "review", commentId: 9101, content: "eyes" },
-      { on: "conversation", commentId: 5001, content: "eyes" },
+      { on: "review", commentId: 9001 },
+      { on: "review", commentId: 9101 },
+      { on: "conversation", commentId: 5001 },
     ]),
   );
 });
@@ -167,27 +149,19 @@ test("a working-on-it comment sent once whose record is lost is not posted again
 });
 
 test("a first send posts without reading comments; a retry posts only without its marker", async () => {
-  const posted: string[] = [];
-  const reads: number[] = [];
-  const writes = {
-    commentOnPullRequest: async (_: number, body: string) => {
-      posted.push(body);
-    },
-    reactToComment: async () => {},
-    pullRequestComments: async (prNumber: number) => {
-      reads.push(prNumber);
-      return posted.map((body, index) => ({ id: index + 1, body }));
-    },
-    editComment: async () => {},
-  };
+  const { host, comments, reads, reactToComment } = createFeedbackHost();
+  const writes = { changes: host.changes, repository: "acme/one", reactToComment };
   const row = { id: 41, op: "pull.comment", payload: { pullNumber: 7, body: "Hi." } };
 
   await deliverGitHubOutbox({ ...row, attempts: 1 }, writes);
   await deliverGitHubOutbox({ ...row, attempts: 2 }, writes);
   await deliverGitHubOutbox({ ...row, id: 42, attempts: 2 }, writes);
 
-  expect(reads).toEqual([7, 7]);
-  expect(posted).toEqual(["Hi.\n<!-- paws-outbox:41 -->", "Hi.\n<!-- paws-outbox:42 -->"]);
+  expect(reads()).toBe(2);
+  expect(comments).toEqual([
+    { prNumber: 7, body: "Hi.\n<!-- paws-outbox:41 -->" },
+    { prNumber: 7, body: "Hi.\n<!-- paws-outbox:42 -->" },
+  ]);
 });
 
 test("a conflict restart names the merge conflict and reacts to nothing", async () => {
@@ -287,7 +261,7 @@ test("an inline comment gets 👀 when it arrives, and the fix round adds no sec
   );
   await drain();
 
-  expect(github.reactions).toEqual([{ on: "review", commentId: 9001, content: "eyes" }]);
+  expect(github.reactions).toEqual([{ on: "review", commentId: 9001 }]);
   expect(github.comments).toHaveLength(1);
   expect((await listJobs(db)).some((job) => job.queue === JOB_KIND.resume)).toBe(false);
 

@@ -14,24 +14,6 @@ type Access = {
   privateKeyPem?: string;
 };
 
-export async function replyToReviewComment(
-  input: Access & { prNumber: number; commentId: number; body: string },
-): Promise<void> {
-  const token = await acquireOperationToken(input, "pr");
-  const response = await input.client.request({
-    method: "POST",
-    path: repoApiPath(
-      input.owner,
-      input.repo,
-      `/pulls/${input.prNumber}/comments/${input.commentId}/replies`,
-    ),
-    token,
-    body: { body: input.body },
-  });
-  if (response.status !== 201)
-    throw new Error(`GitHub review comment reply failed: status ${response.status}`);
-}
-
 export async function reactToComment(
   input: Access & { commentId: number; on: "review" | "conversation" },
 ): Promise<void> {
@@ -45,59 +27,6 @@ export async function reactToComment(
   });
   if (response.status !== 200 && response.status !== 201)
     throw new Error(`GitHub comment reaction failed: status ${response.status}`);
-}
-
-export async function commentOnPullRequest(
-  input: Access & { prNumber: number; body: string },
-): Promise<void> {
-  const token = await acquireOperationToken(input, "pr");
-  const response = await input.client.request({
-    method: "POST",
-    path: repoApiPath(input.owner, input.repo, `/issues/${input.prNumber}/comments`),
-    token,
-    body: { body: input.body },
-  });
-  if (response.status !== 201)
-    throw new Error(`GitHub pull request comment failed: status ${response.status}`);
-}
-
-export async function listPullRequestComments(
-  input: Access & { prNumber: number },
-): Promise<{ id: number; body: string }[]> {
-  const token = await acquireOperationToken(input, "pr");
-  const comments: { id: number; body: string }[] = [];
-  for (let page = 1; ; page += 1) {
-    const response = await input.client.request({
-      method: "GET",
-      path: repoApiPath(
-        input.owner,
-        input.repo,
-        `/issues/${input.prNumber}/comments?per_page=100&page=${page}`,
-      ),
-      token,
-    });
-    const parsed = z
-      .array(z.object({ id: z.number(), body: z.string().nullable() }))
-      .safeParse(response.body);
-    if (response.status !== 200 || !parsed.success)
-      throw new Error(`GitHub pull request comments read failed: status ${response.status}`);
-    comments.push(...parsed.data.map((comment) => ({ id: comment.id, body: comment.body ?? "" })));
-    if (parsed.data.length < 100) return comments;
-  }
-}
-
-export async function editPullRequestComment(
-  input: Access & { commentId: number; body: string },
-): Promise<void> {
-  const token = await acquireOperationToken(input, "pr");
-  const response = await input.client.request({
-    method: "PATCH",
-    path: repoApiPath(input.owner, input.repo, `/issues/comments/${input.commentId}`),
-    token,
-    body: { body: input.body },
-  });
-  if (response.status !== 200)
-    throw new Error(`GitHub pull request comment edit failed: status ${response.status}`);
 }
 
 const resolveMutation = `mutation ResolveReviewThread($id: ID!) {

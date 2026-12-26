@@ -19,13 +19,16 @@ import {
   type ReviewReplyRecord,
   type WorkItemRecord,
 } from "../db";
-import type { ReviewThread } from "../github";
+import { hostPart } from "../code-host";
+import { readyValue } from "../git";
+import type { CodeHost, HostThread, RepositoryId } from "../plugins";
 import { askSteps, restartSteps } from "./operations";
 import {
   prepareFeedbackTrust,
   trustedFeedbackAuthor,
   type PullCommentFilter,
 } from "./pull-comments";
+import type { ReviewThread } from "./review-threads";
 
 // Why: Marks a comment Paws posted as a review reply, so it never comes back as a new comment.
 export const REVIEW_REPLY_MARKER = "<!-- paws-review-reply -->";
@@ -320,71 +323,85 @@ export function parseFindingDecisions(
   return decisions;
 }
 
-export type ReviewReplyGitHub = {
-  replyToReviewComment(prNumber: number, commentId: number, body: string): Promise<void>;
-  commentOnPullRequest(prNumber: number, body: string): Promise<void>;
-  resolveReviewThread(threadId: string): Promise<void>;
-  threads?(prNumber: number): Promise<readonly ReviewThread[]>;
-};
+export type ReviewReplyHost = Readonly<{
+  host: Pick<CodeHost, "threads"> & { changes: Pick<CodeHost["changes"], "comment"> };
+  repository: RepositoryId;
+  appLogin: string | null;
+}>;
 
 export async function postReviewReplies(
   store: Db,
   input: { itemId: string; pullNumber: number; head: string; now: () => number },
-  github: ReviewReplyGitHub,
+  { host, repository, appLogin }: ReviewReplyHost,
 ): Promise<number> {
+  const change = { repository, number: input.pullNumber };
+  const part = hostPart(host, "threads");
+  const threads = "state" in part ? null : part;
   let posted = 0;
   const errors: unknown[] = [];
   const replies = await store.run((q) =>
     unpostedReviewRepliesSteps(q, input.itemId, input.pullNumber),
   );
-  let threads: Promise<readonly ReviewThread[]> | null = null;
-  const read = () =>
-    (threads ??= (github.threads?.(input.pullNumber) ?? Promise.resolve([])).catch(
-      (error: unknown) => {
+  let listed: Promise<readonly HostThread[]> | null = null;
+  const list = () =>
+    (listed ??= (threads?.list(change) ?? Promise.resolve({ known: true as const, value: [] }))
+      .then((answer) => {
+        if (answer.known) return answer.value;
+        throw new Error(`Review threads read failed: ${answer.reason}`);
+      })
+      .catch((error: unknown) => {
         errors.push(error);
         return [];
-      },
-    ));
+      }));
   for (const reply of replies) {
     try {
-      const thread = await replyThread(reply, read);
+      const thread = threads && (await replyThread(reply, list, appLogin));
       const body = replyBody(reply, input.head);
-      const commentId = thread?.commentId ?? reply.commentId;
-      if (reply.target === "thread" && commentId !== null)
-        await github.replyToReviewComment(input.pullNumber, commentId, body);
-      else await github.commentOnPullRequest(input.pullNumber, quoted(reply, body));
+      if (threads && thread) readyValue(await threads.reply(change, thread.id, body));
+      else readyValue(await host.changes.comment(change, quoted(reply, body)));
       await store.run((q) => markReviewReplyPostedSteps(q, reply.id, input.now(), false));
       posted += 1;
-      if (thread !== null && closes(thread)) {
-        await github.resolveReviewThread(thread.threadId);
+      if (threads && thread && !thread.resolved && closes(reply, thread.authorBot)) {
+        readyValue(await threads.resolve(change, thread.id));
         await store.run((q) => markReviewReplyPostedSteps(q, reply.id, input.now(), true));
       }
     } catch (error) {
       errors.push(error);
     }
   }
-  if (errors.length > 0) throw new AggregateError(errors, "GitHub review replies failed");
+  if (errors.length > 0) throw new AggregateError(errors, "Posting the review replies failed");
   return posted;
 }
 
 async function replyThread(
   reply: ReviewReplyRecord,
-  read: () => Promise<readonly ReviewThread[]>,
-): Promise<(ReviewReplyRecord & { threadId: string }) | null> {
+  list: () => Promise<readonly HostThread[]>,
+  appLogin: string | null,
+): Promise<{ id: string; resolved: boolean; authorBot: boolean } | null> {
   if (reply.target !== "thread") return null;
-  if (reply.threadId !== null) return { ...reply, threadId: reply.threadId };
-  if (reply.commentId === null) return null;
-  const thread = (await read()).find((candidate) =>
-    candidate.comments.some((comment) => comment.databaseId === reply.commentId),
+  if (reply.threadId !== null)
+    return { id: reply.threadId, resolved: false, authorBot: reply.authorBot };
+  const { commentId } = reply;
+  if (commentId === null) return null;
+  const thread = (await list()).find(({ comments }) =>
+    comments.some((comment) => comment.id === String(commentId)),
   );
-  if (thread?.id === undefined) return null;
-  const commentId = thread.comments[0]?.databaseId ?? reply.commentId;
-  return { ...reply, threadId: thread.id, commentId, authorBot: openerBot(thread) };
+  if (!thread) return null;
+  const { id, resolved } = thread;
+  return { id, resolved, authorBot: startedByBot(thread, appLogin) };
 }
 
-function closes(reply: ReviewReplyRecord): boolean {
+function startedByBot({ comments }: HostThread, appLogin: string | null): boolean {
+  const first = comments[0];
+  return (
+    first?.author?.bot === true &&
+    !isPawsComment({ author: first.author.login, body: first.body }, appLogin)
+  );
+}
+
+function closes(reply: ReviewReplyRecord, authorBot: boolean): boolean {
   if (reply.outcome === "fixed") return true;
-  return reply.authorBot && (reply.outcome === "not_changed" || reply.outcome === "answered");
+  return authorBot && (reply.outcome === "not_changed" || reply.outcome === "answered");
 }
 
 function replyBody(reply: ReviewReplyRecord, head: string): string {

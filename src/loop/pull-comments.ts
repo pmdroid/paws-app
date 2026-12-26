@@ -22,7 +22,6 @@ import {
   type WorkItemRecord,
   type Db,
 } from "../db";
-import { readRecentPullFeedback, type RepositoryPermission, type ReviewThread } from "../github";
 import { journal, journalCaught } from "../journal";
 import { resolveRepositoryMergeSettings, type RepositoryConfigReader } from "../repository-config";
 import { REBASE_CONFLICT_INSTRUCTION, rebaseBudgetForSteps } from "../merge";
@@ -54,6 +53,7 @@ import {
 import { REVIEW_REPLY_MARKER, replyTargets } from "./review-replies";
 import { holdForReviewChecks } from "./review-checks";
 import { REVIEW_FIX_INSTRUCTION } from "./review-instructions";
+import { knownThreads, THREADS_NOT_AVAILABLE, type OpenThreads } from "./review-threads";
 import {
   clip,
   itemForBranchSteps,
@@ -96,6 +96,8 @@ export function suggestedFindingsSection(
     `${findings[0]!.id} declined: why you left it, in one sentence`,
   ].join("\n");
 }
+
+export type RepositoryPermission = "write" | "read" | "unknown";
 
 export type PullCommentFilter = {
   appId(repository: string): Promise<string | null>;
@@ -266,14 +268,20 @@ async function commentRules(name: string, filter: PullCommentFilter, trust: Feed
   };
 }
 
+/* Why: As the code host sent them, newest first. Paws trusts a person by the account ID inside. */
+type RecentFeedback = readonly {
+  source: PullCommentRecord["source"];
+  entries: readonly unknown[];
+}[];
+
 export async function preparePullCommentSync(
   item: WorkItemRecord,
-  input: Parameters<typeof readRecentPullFeedback>[0],
+  input: { owner: string; repo: string; number: number; read: () => Promise<RecentFeedback> },
   filter: PullCommentFilter,
   now: () => number,
   members: () => Promise<readonly { id: number }[]>,
 ): Promise<((q: Q) => Steps<boolean>) | null> {
-  const batches = await readRecentPullFeedback(input).catch((error: unknown) => {
+  const batches = await input.read().catch((error: unknown) => {
     journalCaught(error, "pull-comments.syncPullComments", item.id);
     return [];
   });
@@ -558,7 +566,12 @@ export async function handlePullComments(
         : yield* pullCiQuestionSteps(q, failure!, limit),
       { reason: "budget_spent", now },
     );
-    const targets = replyTargets({ pullNumber, threads, reviews: [], comments });
+    const targets = replyTargets({
+      pullNumber,
+      threads: knownThreads(threads),
+      reviews: [],
+      comments,
+    });
     if (targets.length > 0)
       yield* recordReviewRepliesSteps(q, {
         itemId: current.id,
@@ -577,7 +590,7 @@ export async function handlePullComments(
 
 export function commentDigest(
   comments: readonly PullCommentRecord[],
-  threads: readonly ReviewThread[],
+  threads: OpenThreads,
 ): string | null {
   const entries: ({ text: string } | { reviewId: number })[] = [];
   const reviews = new Map<number, PullCommentRecord[]>();
@@ -602,7 +615,7 @@ export function commentDigest(
   function reviewEntry(reviewId: number): string | null {
     const group = reviews.get(reviewId)!;
     const review = group.find((comment) => comment.source === "review");
-    const own = threads.filter((thread) =>
+    const own = knownThreads(threads).filter((thread) =>
       thread.comments.some((comment) => comment.reviewId === reviewId),
     );
     const lines = [`${who((review ?? group[0]!).author)} reviewed:`];
@@ -619,6 +632,7 @@ export function commentDigest(
   const pull = comments[0]!.pullNumber;
   const lines = [`New comments on pull request #${pull}.`, ""];
   rendered.forEach((entry, index) => lines.push(`${index + 1}. ${entry}`, ""));
+  if (threads === "not_available") lines.push(THREADS_NOT_AVAILABLE);
   return clip(lines.join("\n").trimEnd(), DIGEST_CHARS);
 }
 

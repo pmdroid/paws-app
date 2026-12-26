@@ -40,7 +40,7 @@ import {
 } from "../db";
 import { resolvePipeline, checkPipeline, type Pipeline } from "./pipeline";
 import { pluginSettings, type PluginHost } from "./plugin-inputs";
-import { boundGitHubHost } from "../code-host";
+import { boundGitHubHost, hostPart } from "../code-host";
 import {
   PluginConfigError,
   reviewStage,
@@ -184,6 +184,7 @@ import {
   workMark,
   type SessionActivityState,
 } from "./session-activity";
+import { closeStoppedChange } from "./close-change";
 import { takeLinkedPull } from "./linked-pull";
 import {
   canReportProgressSteps,
@@ -683,11 +684,11 @@ import {
 import {
   addPullRequestLabels,
   removePullRequestLabels,
+  readRecentPullFeedback,
   pushBranch,
   publishPullRequestArtifact,
   canPushToRepository,
   storeEvidenceFiles,
-  closeStoppedPull,
   cancelSupersededCiRuns,
   ciBranchForIssue,
   deleteRemoteBranch,
@@ -707,12 +708,7 @@ import {
   candidateCiResult,
   type CiRerunTarget,
   CI_TEST_SHARDS,
-  commentOnPullRequest,
-  editPullRequestComment,
-  listPullRequestComments,
   reactToComment,
-  replyToReviewComment,
-  resolveReviewThread,
   mergedPullHeads,
   readPullMerge,
   branchContains,
@@ -1051,6 +1047,7 @@ import type { LinearTaskAccess } from "./linear-task-access";
 import { guardGitHubPublication } from "./github-publication";
 import { guardCodeHost, publicationGuard } from "./publication";
 import { ForeignPullError, publishChange, type ChangeMember } from "./publish-change";
+import { draftLabelsLine } from "./pull-request-labels";
 import { applyPullRequestDraft } from "./pull-request-text";
 import {
   askAboutPushOutage,
@@ -3006,18 +3003,26 @@ export class Orchestrator {
       await this.joinChangedItems([item.id]);
       const repository = await this.repositoryForItem(item);
       const github = repository ? this.githubForRepository(repository) : null;
-      if (!repository || !github) return;
+      const host = repository && this.codeHost(repository);
+      if (!repository || !host) return;
       context.signal.throwIfAborted();
-      await closeStoppedPull({
-        client: github.client,
-        owner: repository.owner,
-        repo: repository.repo,
-        branch: worktreeBranch(item),
-        ...this.gitHubCredentials(github),
+      const branch = worktreeBranch(item);
+      await closeStoppedChange({
+        changes: host.changes,
+        repository: `${repository.owner}/${repository.repo}`,
+        branch,
         signal: context.signal,
         ...(comment ? { comment } : {}),
-        deleteBranch: completed,
       });
+      if (completed && github)
+        await deleteRemoteBranch({
+          client: github.client,
+          owner: repository.owner,
+          repo: repository.repo,
+          branch,
+          ...this.gitHubCredentials(github),
+          signal: context.signal,
+        });
       const pull = await this.store.run((q) => getItemPullRequestSteps(q, item.id));
       if (pull?.pullUrl)
         await enqueueIssuePullUpdate(this.store, {
@@ -3099,18 +3104,18 @@ export class Orchestrator {
     const item = itemId ? await this.store.run((q) => getWorkItemSteps(q, itemId)) : null;
     const repository = item ? await this.repositoryForItem(item) : null;
     const github = repository ? this.githubForRepository(repository) : null;
-    if (!repository || !github) throw new Error("No GitHub binding for the item's repository");
-    const access = {
-      client: github.client,
-      owner: repository.owner,
-      repo: repository.repo,
-      ...this.gitHubCredentials(github),
-    };
+    const host = repository && this.codeHost(repository);
+    if (!repository || !host) throw new Error("No code host for the item's repository");
+    const { owner, repo } = repository;
     await deliverGitHubOutbox(message, {
-      commentOnPullRequest: (prNumber, body) => commentOnPullRequest({ ...access, prNumber, body }),
-      reactToComment: (commentId, on) => reactToComment({ ...access, commentId, on }),
-      pullRequestComments: (prNumber) => listPullRequestComments({ ...access, prNumber }),
-      editComment: (commentId, body) => editPullRequestComment({ ...access, commentId, body }),
+      changes: host.changes,
+      repository: `${owner}/${repo}`,
+      reactToComment: async (commentId, on) => {
+        if (!github) return;
+        const { client } = github;
+        const credentials = this.gitHubCredentials(github);
+        await reactToComment({ client, owner, repo, ...credentials, commentId, on });
+      },
     });
   }
 
@@ -3123,7 +3128,10 @@ export class Orchestrator {
       threads: async (item, pullNumber) => {
         const repository = await this.repositoryForItem(item);
         const github = repository ? this.githubForRepository(repository) : null;
-        if (!repository || !github) return [];
+        const host = repository && this.codeHost(repository);
+        /* Security: Trust in a comment needs its author's account ID, which only GitHub gives so far. */
+        if (!repository || !github || !host || "state" in hostPart(host, "threads"))
+          return "not_available";
         const threads = await readReviewThreads({
           client: github.client,
           owner: repository.owner,
@@ -9954,7 +9962,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     await this.addDraftLabels(
       item,
       repository,
-      github,
       published.pull.number,
       draft?.labels,
       live.controller.signal,
@@ -10060,7 +10067,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         published.head,
         await this.riskDisplayInputs(item, worktree),
       );
-    await this.postReviewReplies(item, github, repository, published.pull.number, published.head);
+    await this.postReviewReplies(item, repository, published.pull.number, published.head);
     const sessionKey = item.sessionKey;
     const { generation, runs, filed } = await this.store.run(function* (q) {
       return {
@@ -13119,28 +13126,14 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   private async addDraftLabels(
     item: WorkItemRecord,
     repository: RepositoryBinding,
-    github: GitHubBinding,
     pullNumber: number,
     labels: readonly string[] | undefined,
     signal?: AbortSignal,
   ): Promise<void> {
-    if (!labels?.length) return;
-    const line = await addPullRequestLabels({
-      client: github.client,
-      owner: repository.owner,
-      repo: repository.repo,
-      number: pullNumber,
-      labels,
-      ...(signal ? { signal } : {}),
-      ...this.gitHubCredentials(github),
-    }).then(
-      ({ missing }) =>
-        missing.length
-          ? `Skipped pull request labels missing from ${repository.owner}/${repository.repo}: ${missing.join(", ")}.`
-          : null,
-      (error: unknown) =>
-        `Couldn't add pull request labels: ${error instanceof Error ? error.message : String(error)}`,
-    );
+    const host = labels?.length ? this.codeHost(repository) : null;
+    if (!labels || !host) return;
+    const change = { repository: `${repository.owner}/${repository.repo}`, number: pullNumber };
+    const line = await draftLabelsLine(host, change, labels, signal);
     if (line)
       await this.post(item, "thought", line, `${item.id}:pull-request-labels:${this.now()}`);
   }
@@ -13154,7 +13147,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         await this.store.run((q) => savePullRequestDraftSteps(q, item.id, description, this.now()));
         const repository = await this.repositoryForItem(item);
         const signal = await this.signalForItem(item.id);
-        const github = repository ? this.githubForRepository(repository) : null;
         const applied = await applyPullRequestDraft({
           store: this.store,
           itemId: item.id,
@@ -13176,15 +13168,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         const pull = await this.store.run((q) => getItemPullRequestSteps(q, item.id));
         if (applied === "withheld")
           throw new Error(await this.askWithheldDuringTurn(item, runId, pull?.pullNumber ?? null));
-        if (pull && repository && github && (applied === "updated" || applied === "unchanged"))
-          await this.addDraftLabels(
-            item,
-            repository,
-            github,
-            pull.pullNumber,
-            description.labels,
-            signal,
-          );
+        if (pull && repository && (applied === "updated" || applied === "unchanged"))
+          await this.addDraftLabels(item, repository, pull.pullNumber, description.labels, signal);
       },
     };
   }
@@ -14024,10 +14009,15 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       item,
       {
         ...repository,
-        client: github.client,
-        ...this.gitHubCredentials(github),
         number,
-        signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+        read: () =>
+          readRecentPullFeedback({
+            ...repository,
+            client: github.client,
+            ...this.gitHubCredentials(github),
+            number,
+            signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+          }),
       },
       this.pullCommentFilter(item, repository, github),
       () => this.now(),
@@ -15515,31 +15505,19 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
 
   private async postReviewReplies(
     item: WorkItemRecord,
-    github: GitHubBinding,
-    repository: { owner: string; repo: string },
+    repository: RepositoryBinding,
     pullNumber: number,
     head: string,
   ): Promise<void> {
-    const access = {
-      client: github.client,
-      owner: repository.owner,
-      repo: repository.repo,
-      ...this.gitHubCredentials(github),
-    };
+    const host = this.codeHost(repository);
+    if (!host) return;
     await postReviewReplies(
       this.store,
       { itemId: item.id, pullNumber, head, now: () => this.now() },
       {
-        replyToReviewComment: (prNumber, commentId, body) =>
-          replyToReviewComment({ ...access, prNumber, commentId, body }),
-        commentOnPullRequest: (prNumber, body) =>
-          commentOnPullRequest({ ...access, prNumber, body }),
-        resolveReviewThread: (threadId) => resolveReviewThread({ ...access, threadId }),
-        threads: async (prNumber) =>
-          withoutPawsComments(
-            await readReviewThreads({ ...access, prNumber }),
-            this.appLogin(repository),
-          ),
+        host,
+        repository: `${repository.owner}/${repository.repo}`,
+        appLogin: this.appLogin(repository),
       },
     ).catch((error: unknown) =>
       journalCaught(
