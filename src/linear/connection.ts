@@ -4,7 +4,7 @@ import type { LinearLedger } from "./budget";
 import { createFindingIssueAdapter, type FindingIssueAdapter } from "./finding-group-issues";
 import { createLinearFindingIssueMethods } from "./finding-issues";
 import { callerClient, createLinearClient, defaultCallerClient } from "./graphql";
-import { createLinearProjectIssues } from "./hoot-issues";
+import { createLinearProjectIssues } from "./project-issues";
 import { createLinearMembershipReads, type LinearMembershipReads } from "./membership";
 import {
   createLinearAuth,
