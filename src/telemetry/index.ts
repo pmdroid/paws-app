@@ -1,4 +1,4 @@
-export { createTelemetry } from "./telemetry";
+export { createTelemetry, NOT_RUNNING as TELEMETRY_NOT_RUNNING } from "./telemetry";
 export { itemTransitionLogs } from "./items";
 export type { Telemetry, TelemetryCheck, TelemetrySignal, TelemetryStatus } from "./telemetry";
 export {
