@@ -32,6 +32,12 @@ Open the setup link, or the dashboard once a workspace exists, and select **Sign
 
 If Linear revokes the app authorization, the dashboard offers **Reconnect Linear**. A workspace admin signs in and authorizes the same installation again. Paws preserves the workspace and its roles. The stored workspace binds reconnection to its organization. If `LINEAR_ORGANIZATION_ID` is set, it must match that stored organization.
 
+Subsequent members use **Sign in with Linear** to open the workspace. A connected instance verifies each user's current membership against its installed Linear workspace.
+
+Paws has two workspace roles: `admin` and `member`. Admins assign roles on Workspace > Members lists workspace members and lets administrators filter active or revoked access, change roles, revoke access and restore it. Before revoking someone, review the confirmation naming the runners and work it will stop. Changes appear in Workspace > Audit history.
+
+You cannot revoke yourself or remove the last active administrator. Restoring a member does not restore their runners. Their new work runs in issue VMs. Ask an administrator to change members or roles.
+
 ### When nobody can sign in
 
 An admin gets in without Linear or GitHub from the server Paws runs on:
@@ -43,12 +49,6 @@ paws admin-link ada@example.com
 It prints a link that signs that person in once, within 15 minutes. It needs the same `PAWS_HOME`, `PAWS_DATABASE_URL` and `PAWS_PUBLIC_URL` as Paws. Leave out the email when there is one admin. On the built-in database, stop Paws first, run the command, then start Paws and open the link. The link works only for someone who is already an active admin, and Workspace > Audit history records it.
 
 Paws still asks Linear first, so someone removed there stays out. Only when Linear doesn't answer does the link stand in for that membership check. Without Linear, a sign-in lasts until the next check, at most 6 hours after the last one. After that, make another link.
-
-Subsequent members use **Sign in with Linear** to open the workspace. A connected instance verifies each user's current membership against its installed Linear workspace.
-
-Paws has two workspace roles: `admin` and `member`. Admins assign roles on Workspace > Members lists workspace members and lets administrators filter active or revoked access, change roles, revoke access and restore it. Before revoking someone, review the confirmation naming the runners and work it will stop. Changes appear in Workspace > Audit history.
-
-You cannot revoke yourself or remove the last active administrator. Restoring a member does not restore their runners. Their new work runs in issue VMs. Ask an administrator to change members or roles.
 
 ## Sign in with GitHub, without Linear
 
