@@ -1,3 +1,4 @@
+import { itemAgentWaitSteps } from "./workspace-agent";
 import { loadSettings, type AgentProfiles } from "../config";
 import type { RepositoryBinding } from "../core";
 import {
@@ -100,9 +101,11 @@ export async function heldForCodeAccounts(
 ): Promise<boolean> {
   const config = loadSettings(state.options.pawsRoot);
   const missing = await state.store.transaction(function* (q: Q) {
+    if (yield* itemAgentWaitSteps(q, item.id)) return "unavailable";
     const profiles = yield* state.admissionProfilesSteps(q, item, config);
     return profiles ? yield* missingAgentAccountSteps(q, item.id, profiles) : null;
   });
+  if (missing === "unavailable") return true;
   if (missing) await noteMissingAccount(state, item.id, config, missing, handoff);
   return missing !== null;
 }
@@ -115,6 +118,7 @@ export function* placeAndReportIssueVmSteps(
 ): Steps<IssueVmPlacement | null> {
   const now = state.now();
   const item = yield* getWorkItemSteps(q, itemId);
+  if (yield* itemAgentWaitSteps(q, itemId)) return null;
   const probeAgent =
     item && options?.create !== false && !hasLiveIssueVm(yield* latestItemIssueVmSteps(q, itemId))
       ? (yield* state.admissionProfilesSteps(q, item, loadSettings(state.options.pawsRoot)))
@@ -133,7 +137,7 @@ export function* placeAndReportIssueVmSteps(
 }
 
 export function* itemRunnersSteps(
-  state: IssueVmPlacementState,
+  state: Pick<IssueVmPlacementState, "admissionProfilesSteps" | "now" | "repositoryAdmissions">,
   q: Q,
   itemId: string,
   itemRunners: NonNullable<Options["itemRunners"]>,
@@ -143,6 +147,8 @@ export function* itemRunnersSteps(
   const item = yield* getWorkItemSteps(q, itemId);
   if (!item || item.cancelRequested) return { missing: "discard" };
   if (!config) return { missing: "settings_unavailable" };
+  const agentDetail = yield* itemAgentWaitSteps(q, itemId);
+  if (agentDetail) return { missing: "profile_missing", agentDetail };
   if (item.brief?.issueVmIntake) return { missing: "vm_intake" };
   const profile = (yield* state.admissionProfilesSteps(q, item, config))?.implementer;
   if (!profile)
@@ -180,6 +186,7 @@ export function* ownerHasRunnerSteps(
 ): Steps<boolean | "no-agent-account" | MissingAgentAccount | null> {
   const item = yield* getWorkItemSteps(q, itemId);
   if (!item) return null;
+  if (yield* itemAgentWaitSteps(q, itemId)) return null;
   if (state.options.issueVm && hasLiveIssueVm(yield* latestItemIssueVmSteps(q, itemId)))
     return true;
   const profiles = yield* state.admissionProfilesSteps(q, item, config);

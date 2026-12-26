@@ -8,7 +8,11 @@ import {
   JobLoop,
   OutboxDispatcher,
   beginImplementRun,
+  postgresDb,
+  insertRunSteps,
+  setCurrentRunSteps,
   getRunProfileSteps,
+  readSettingSteps,
   getWorkItem,
   insertQueuedItem,
   insertRunProfileIfMissingSteps,
@@ -19,6 +23,7 @@ import { runDir } from "../src/acp";
 import { useMemorySettings } from "../src/config";
 import { Orchestrator, backfillRunProfiles } from "../src/loop";
 import { tempStore } from "./pglite";
+import { workspaceWithRunners, NOW } from "./runner-slot-fixture";
 import { seed } from "./pglite-fixtures";
 import { eq } from "drizzle-orm";
 
@@ -239,4 +244,35 @@ test("waiting profile reconciliation updates reviewers without replacing a retry
     profiles: { implementer, reviewer: changed.reviewer, reviewerFallback },
     sources: { implementer: "override", reviewer: "workspace" },
   });
+});
+
+test("missing run profiles never restore the deployment agent over a workspace choice", async () => {
+  const db = await store();
+  const root = home();
+  await writeAgentSettings(root, { defaults: first });
+  const { queue } = await workspaceWithRunners(db);
+  const selected = postgresDb(db.orm, undefined, undefined, undefined, () => [
+    { id: "opencode", label: "OpenCode", version: "1.0.0" },
+  ]);
+  const current = worker(selected, root);
+  for (const agent of ["opencode", "sample"]) {
+    await queue(agent);
+    const run = await db.transaction(function* (q) {
+      const row = yield* insertRunSteps(q, { itemId: agent, agent, now: NOW });
+      yield* setCurrentRunSteps(q, agent, row.id);
+      return row;
+    });
+    if (agent === "opencode") {
+      expect(await current.profileSnapshot(run.id)).toMatchObject({
+        implementer: { agent, model: null },
+        reviewer: first.reviewer,
+      });
+    } else {
+      await expect(current.profileSnapshot(run.id)).rejects.toThrow(
+        "profile is missing for sample",
+      );
+      expect(await profileOf(db, run.id)).toBeNull();
+      expect(await db.run((q) => readSettingSteps(q, "item-implementer:" + agent))).toBeNull();
+    }
+  }
 });
