@@ -11,6 +11,9 @@ import {
   writeAgentAuthSteps,
   assignRunnerWorkSteps,
   bindAgentAccountSteps,
+  agentAccountOverviewSteps,
+  bindingAccountHealthSteps,
+  nextRoutineHealthCommandSteps,
   recordRunnerAccountCapabilitySteps,
 } from "../src/db";
 import { setJournalSink } from "../src/journal";
@@ -18,7 +21,7 @@ import { createRunnerKey, initializeRunnerAuthority } from "../src/runner-identi
 import { onTmpfs, runnerAgentCredentials, runnerAccountHome } from "../src/runner-execution";
 import { createRunnerHealth } from "../src/runner-health";
 import { createRunnerModels } from "../src/runner-models";
-import { resolveRunnerAccountSteps } from "../src/runner-placement";
+import { bindingReadinessSteps, resolveRunnerAccountSteps } from "../src/runner-placement";
 import {
   agentCredentialContext,
   openForRunner,
@@ -51,6 +54,64 @@ afterEach(async () => {
 const files = [{ path: ".codex/auth.json", data: Buffer.from('{"token":"a"}').toString("base64") }];
 
 describePglite((connect) => {
+  test("a paused account does not block other routine checks or override a running one", async () => {
+    const handle = await connect();
+    open.push(handle);
+    const { db } = handle;
+    await withoutForeignKeys(db);
+    await seedRunner(db, "runner", { lastSeenAt: NOW });
+    for (const id of ["paused", "healthy"]) {
+      await seedCommand(db, id, { runnerId: "runner", runId: id, kind: "login_check" });
+      await seed(db, (q) =>
+        q.orm.insert(q.t.runnerCommandAccount).values({
+          commandId: id,
+          runnerId: "runner",
+          workspaceId: "acme",
+          agent: "codex",
+          accountId: id,
+          bindingId: id,
+          named: 1,
+          recordedAt: NOW,
+        }),
+      );
+    }
+    const next = () => db.run((q) => nextRoutineHealthCommandSteps(q, "runner", NOW));
+    const ordinal = await next();
+    expect(ordinal).not.toBeNull();
+    await seed(db, (q) =>
+      q.orm.insert(q.t.agentAccountCredential).values({
+        accountId: "paused",
+        agent: "codex",
+        ciphertext: "test",
+        version: 1,
+        updatedAt: NOW,
+        refreshLease: {
+          id: "lease",
+          runnerId: "runner",
+          commandId: "other",
+          version: 1,
+          expiresAt: NOW - 1,
+        },
+      }),
+    );
+    const healthy = await db.run((q) =>
+      q.one(
+        q.orm
+          .select({ ordinal: q.t.runnerCommand.ordinal })
+          .from(q.t.runnerCommand)
+          .where(eq(q.t.runnerCommand.id, "healthy")),
+      ),
+    );
+    expect(await next()).toBe(healthy!.ordinal);
+    await seed(db, (q) =>
+      q.orm
+        .update(q.t.runnerCommand)
+        .set({ acknowledgedAt: NOW })
+        .where(eq(q.t.runnerCommand.id, "paused")),
+    );
+    expect(await next()).toBeNull();
+  });
+
   test("stored sign-ins are sealed to the runner and rotating sign-ins are leased", async () => {
     const handle = await connect();
     open.push(handle);
@@ -129,14 +190,16 @@ describePglite((connect) => {
     );
     const signing = generateKeyPairSync("ed25519");
     let refreshClock = NOW;
-    const work = createRunnerWork({
-      store: db,
-      keyId: "coordinator",
-      privateKey: signing.privateKey,
-      eventKey: randomBytes(32),
-      secretsDir,
-      now: () => refreshClock,
-    });
+    const createWork = () =>
+      createRunnerWork({
+        store: db,
+        keyId: "coordinator",
+        privateKey: signing.privateKey,
+        eventKey: randomBytes(32),
+        secretsDir,
+        now: () => refreshClock,
+      });
+    const work = createWork();
     const envelope = (
       runnerId: string,
       type: "login_check",
@@ -527,7 +590,7 @@ describePglite((connect) => {
               recordedAt: NOW,
             }),
           );
-          return { runnerId, input: { accountId, commandId } };
+          return { runnerId, bindingId, input: { accountId, commandId } };
         }),
       );
     };
@@ -594,6 +657,15 @@ describePglite((connect) => {
           files: ready,
         });
       expect(await publish(winner, lease.leaseId)).toBe("written");
+      await expect(publish(winner, lease.leaseId)).rejects.toThrow();
+      expect(
+        (
+          await work.refreshCredential(winner.runnerId, {
+            ...winner.input,
+            afterVersion: lease.version,
+          })
+        ).state,
+      ).toBe("ready");
       const refreshed = await request(waiter);
       if (refreshed.state !== "ready") throw new Error("Missing refreshed access");
       expect(unseal(waiter.input, refreshed)).toEqual(
@@ -608,19 +680,124 @@ describePglite((connect) => {
         if (abandoned.state !== "refresh") throw new Error("Missing abandoned lease");
         expect(await request(next!)).toEqual({ state: "wait" });
         expect((await request(waiter)).state).toBe("ready");
+        const { accountId, commandId } = next!.input;
+        const health = () =>
+          db.run((q) => bindingAccountHealthSteps(q, next!.bindingId, null, refreshClock));
+        const visible = async () =>
+          (await db.run((q) => agentAccountOverviewSteps(q, "acme", refreshClock, "owner"))).find(
+            (row) => row.id === accountId,
+          )!.credential;
+        expect(await health()).toEqual([]);
+        expect(await visible()).not.toBeNull();
+        const abandonedDelivery = envelope("new", "login_check", commandId, agent, accountId);
+        expect(await work.attachCredentials("new", [abandonedDelivery])).toEqual([]);
+        await seed(db, (q) =>
+          q.orm
+            .update(q.t.runnerCommand)
+            .set({ expiresAt: refreshClock })
+            .where(eq(q.t.runnerCommand.id, lost!.input.commandId)),
+        );
+        await expect(publish(lost!, abandoned.leaseId)).rejects.toThrow();
         refreshClock += RUNNER_CREDENTIAL_REFRESH_MS;
+        const restarted = createWork();
+        await expect(restarted.refreshCredential("new", next!.input)).rejects.toThrow(
+          "Sign-in renewal was not confirmed",
+        );
+        await expect(request(next!)).rejects.toThrow("Sign-in renewal was not confirmed");
+        expect(await health()).toMatchObject([
+          { state: "auth_required", scope: "account", nextCheckAt: null },
+        ]);
+        expect(await visible()).toBeNull();
+        const result = await http(
+          new Request("https://runner/v1/agent-credentials/refresh", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ ...next!.input, afterVersion: abandoned.version }),
+          }),
+          "new",
+        );
+        expect(result?.status).toBe(409);
+        expect(await result!.json()).toEqual({ error: "Runner work is fenced.", code: "fenced" });
+        await seed(db, (q) =>
+          q.orm
+            .update(q.t.runner)
+            .set({ lastSeenAt: refreshClock })
+            .where(eq(q.t.runner.id, "new")),
+        );
+        const readiness = (purpose: "work" | "prepare" = "work") =>
+          db.run((q) =>
+            bindingReadinessSteps(q, {
+              purpose,
+              bindingId: next!.bindingId,
+              now: refreshClock,
+              runnerCapacity: false,
+            }),
+          );
+        expect(await readiness()).toEqual({ ready: false, reason: "auth-required", until: null });
+        expect(await readiness("prepare")).toMatchObject({ ready: false, reason: "auth-required" });
+        expect(await restarted.attachCredentials("new", [abandonedDelivery])).toEqual([]);
+        expect(
+          await restarted.storeCredential("new", { accountId, version: 2, files: ready }),
+        ).toBe("stale_version");
+        const paused = await db.run((q) => readAgentCredentialSteps(q, secretsDir, accountId));
+        expect(paused?.version).toBe(1);
+        expect(paused?.blob === JSON.stringify(old)).toBe(true);
+        expect(paused?.refreshLease?.id).toBe(abandoned.leaseId);
+        const expiredReplacement = signIn(NOW - 3600_000, NOW - 1000);
+        expect(
+          await db.transaction((q) =>
+            writeAgentCredentialSteps(q, secretsDir, {
+              accountId,
+              runnerId: null,
+              version: 2,
+              blob: JSON.stringify(expiredReplacement),
+              now: refreshClock,
+              replaced: true,
+            }),
+          ),
+        ).toBe("written");
+        expect(await health()).toEqual([]);
+        expect(await visible()).not.toBeNull();
+        expect((await readiness()).ready).toBe(true);
         const replacement = await request(next!);
-        if (replacement.state !== "refresh") throw new Error("Abandoned lease did not expire");
+        if (replacement.state !== "refresh")
+          throw new Error("The replacement sign-in could not renew");
         expect(await publish(next!, replacement.leaseId)).toBe("written");
         await expect(publish(lost!, abandoned.leaseId)).rejects.toThrow();
         expect(
           await work.storeCredential(lost!.runnerId, {
             accountId: lost!.input.accountId,
-            version: 3,
+            version: 4,
             files: old,
           }),
         ).toBe("stale_version");
+        const replaced = await request(next!);
+        expect(replaced.state).toBe("ready");
+        if (replaced.state === "ready") expect(replaced.version).toBe(3);
       }
+      const [pending] = await bound(agent, "changed-" + agent, old);
+      const pendingLease = await request(pending!);
+      if (pendingLease.state !== "refresh") throw new Error("Missing pending lease");
+      const newer = signIn(NOW + 70000, NOW + 7200000);
+      const { accountId } = pending!.input;
+      expect(
+        await db.transaction((q) =>
+          writeAgentCredentialSteps(q, secretsDir, {
+            accountId,
+            runnerId: null,
+            version: 2,
+            blob: JSON.stringify(newer),
+            now: refreshClock,
+            replaced: true,
+          }),
+        ),
+      ).toBe("written");
+      await expect(publish(pending!, pendingLease.leaseId)).rejects.toThrow();
+      const confirmed = await request(pending!);
+      if (confirmed.state !== "ready") throw new Error("Owner sign-in did not win");
+      expect(unseal(pending!.input, confirmed)).toEqual(
+        rotatingRunnerCredential(newer)!.accessFiles(),
+      );
     }
     for (const agent of ["claude", "codex", "grok"] as const) {
       const apiKeyFile = credential(".paws/api-key.json", { kind: "api_key", agent, key: "fake" });

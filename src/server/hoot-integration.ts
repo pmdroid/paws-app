@@ -12,7 +12,6 @@ import {
 import {
   linearIssueLink,
   isHootIssueIdentifier,
-  type HootIssueActor,
   type LinearProjectScope,
   type LinearProjectIssues,
 } from "../linear";
@@ -25,6 +24,7 @@ import {
   LINK_REVOKE,
   LINK_START,
   type HootConfig,
+  type HootIssueActor,
 } from "./hoot-links";
 import { createHootWork, HOOT_WORK_PATH, hootWorkId, hootWorkInput } from "./hoot-work";
 

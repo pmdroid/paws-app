@@ -8,7 +8,7 @@ import {
   type Db,
   type Q,
 } from "../db";
-import type { HootIssueActor, LinearProjectScope } from "../linear";
+import type { LinearProjectScope } from "../linear";
 import { createBodyReader, jsonResponse, readBoundedJson } from "../webhook-body";
 import {
   canAct,
@@ -42,6 +42,7 @@ export type HootConfig = {
   origin: string;
 };
 
+export type HootIssueActor = { workspaceId: string; userId: string; linearUserId: string };
 export type HootActor = { workspaceId: string; userId: string; linearUserId: string | null };
 
 type Pending = { installation: string; state: string; challenge: string; expiresAt: number };

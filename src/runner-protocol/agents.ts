@@ -41,15 +41,32 @@ export const RunnerAgentTargetSchema = z.strictObject({
     .max(64),
 });
 
+const command = z
+  .string()
+  .max(256)
+  .regex(/^[A-Za-z0-9_][A-Za-z0-9._-]*(?:\/[A-Za-z0-9_][A-Za-z0-9._-]*)*$/);
+const reviewTool = RunnerAgentTargetSchema.pick({ version: true, integrity: true, packages: true })
+  .extend({
+    program: z.strictObject({
+      package: RunnerAgentTargetSchema.shape.packages.element.shape.name,
+      command,
+    }),
+  })
+  .refine((tool) =>
+    tool.packages.some(
+      (pin) =>
+        pin.name === tool.program.package &&
+        pin.version === tool.version &&
+        pin.integrity === tool.integrity,
+    ),
+  );
+
 /* Security: Everything here is data. `command` is a file inside `package`, never a shell line,
  * and the installer refuses one that leaves the package or is a shell script.
  */
 const RunnerPluginProgramSchema = z.strictObject({
   package: RunnerAgentTargetSchema.shape.packages.element.shape.name,
-  command: z
-    .string()
-    .max(256)
-    .regex(/^[A-Za-z0-9_][A-Za-z0-9._-]*(?:\/[A-Za-z0-9_][A-Za-z0-9._-]*)*$/),
+  command: z.union([command, z.strictObject({ "linux-x64": command, "linux-arm64": command })]),
   args: z
     .array(
       z
@@ -80,6 +97,10 @@ const pluginTarget = RunnerAgentTargetSchema.extend({
   implementation: AgentPackageSchema.optional(),
   nativeVersion: z.null(),
   program: RunnerPluginProgramSchema,
+  review: z
+    .strictObject({ "linux-x64": reviewTool.optional(), "linux-arm64": reviewTool.optional() })
+    .refine((tools) => !!(tools["linux-x64"] || tools["linux-arm64"]))
+    .optional(),
 }).refine((target) =>
   target.packages.some(
     (pin) =>
@@ -89,8 +110,10 @@ const pluginTarget = RunnerAgentTargetSchema.extend({
   ),
 );
 
-export const RunnerPluginAgentTargetSchema = pluginTarget.refine((t) =>
-  validAgentPackage(t.agent, t.implementation),
+export const RunnerPluginAgentTargetSchema = pluginTarget.refine(
+  (t) =>
+    validAgentPackage(t.agent, t.implementation) &&
+    (t.implementation || (!t.review && typeof t.program.command === "string")),
 );
 
 /* Invariant: Each agent reports at most two inventory rows and the heartbeat takes 16, so the

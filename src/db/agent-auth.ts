@@ -5,7 +5,7 @@ import {
 import { and, eq, isNull, like, ne, sql } from "drizzle-orm";
 import { agentIdProblem } from "./agent-id";
 import { AgentAccountError } from "./agent-accounts";
-import { readSettingSteps, updateSettingSteps } from "./settings";
+import { readSettingForUpdateSteps, readSettingSteps, updateSettingSteps } from "./settings";
 import type { Q, Steps } from "./db";
 const key = (id: string) => `agent-auth:${id}`;
 export function* deviceAccountSteps(q: Q, workspaceId: string, id: string): Steps<string> {
@@ -20,8 +20,8 @@ export function* deviceAccountSteps(q: Q, workspaceId: string, id: string): Step
     throw new AgentAccountError("not_found", "Device sign-in account is unavailable");
   return row.agent;
 }
-export function* readAgentAuthSteps(q: Q, id: string) {
-  return yield* readSettingSteps(q, key(id));
+export function* readAgentAuthSteps(q: Q, id: string, lock = false) {
+  return yield* (lock ? readSettingForUpdateSteps : readSettingSteps)(q, key(id));
 }
 export function* writeAgentAuthSteps(q: Q, id: string, value: string) {
   yield* updateSettingSteps(q, key(id), () => value);
@@ -76,7 +76,18 @@ export function* listDeviceAgentAuthSteps(q: Q) {
   );
   return rows.map((row) => ({ id: row.key.slice(key("device:").length), value: row.value }));
 }
-export function* agentAuthFailureSteps(q: Q, id: string) {
+export function* agentAuthFailureSteps(q: Q, id: string, now = Date.now()) {
+  const credential = yield* agentCredentialCiphertextSteps(q, id);
+  const lease = credential?.refreshLease;
+  // Invariant: Only a confirmed refresh or a new sign-in clears this lease when saving the next credential version.
+  if (lease && lease.expiresAt <= now)
+    return {
+      health: "auth-expired",
+      version: lease.version,
+      failures: 1,
+      updatedAt: lease.expiresAt,
+      retryAt: undefined,
+    };
   const raw = yield* readAgentAuthSteps(q, id);
   if (!raw) return null;
   const state = JSON.parse(raw) as {
@@ -85,7 +96,6 @@ export function* agentAuthFailureSteps(q: Q, id: string) {
     retryAt?: number;
     failures: number;
   };
-  const credential = yield* agentCredentialCiphertextSteps(q, id);
   return state.health === "auth-expired" &&
     credential?.ciphertext &&
     credential.version === state.version

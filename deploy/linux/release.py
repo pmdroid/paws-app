@@ -522,6 +522,46 @@ def agent_entry(bun, agent, version, workspace, seed=None, registry=None, pins=N
 AGENT_REQUEST_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}\Z")
 
 
+def plugin_package(agent, pin):
+    if agent not in AGENT_PACKAGES:
+        return pin is None and agent != "grok"
+    return (isinstance(pin, dict) and set(pin) == {"kind", "package", "version", "sha256"}
+            and pin["kind"] == "package" and pin["package"] == f"@pmdroid/paws-plugin-{agent}"
+            and isinstance(pin["version"], str) and len(pin["version"]) <= 64 and EXACT_VERSION.fullmatch(pin["version"])
+            and isinstance(pin["sha256"], str) and re.fullmatch("[0-9a-f]{64}", pin["sha256"]))
+
+
+def check_programs(request):
+    agent, program = request["agent"], request["program"]
+    if not PLUGIN_AGENT.fullmatch(agent) or not plugin_package(agent, request.get("implementation")) or request["nativeVersion"] is not None:
+        raise ValueError("Invalid plugin agent request")
+    if agent not in AGENT_PACKAGES and ("review" in request or "implementation" in request):
+        raise ValueError("Multiple programs require an approved agent package")
+    check_program_path(program, agent in AGENT_PACKAGES)
+    if "review" in request:
+        review = request["review"]
+        if not isinstance(review, dict) or not review or not set(review) <= {"linux-x64", "linux-arm64"}:
+            raise ValueError("Invalid review platforms")
+        for item in review.values():
+            if not isinstance(item, dict) or set(item) != {"version", "integrity", "packages", "program"}:
+                raise ValueError("Invalid review program")
+            check_program_path(item["program"], False)
+
+
+def check_program_path(program, allow_platforms):
+    if not isinstance(program, dict) or set(program) != {"package", "command"} or not isinstance(program["package"], str):
+        raise ValueError("Invalid plugin agent program")
+    if not PACKAGE_PATH.fullmatch(program["package"]) or program["package"].count("/") > (1 if program["package"].startswith("@") else 0):
+        raise ValueError("Invalid plugin agent package")
+    platforms = {"linux-x64", "linux-arm64"}
+    files = program["command"]
+    if isinstance(files, dict) and (not allow_platforms or set(files) != platforms):
+        raise ValueError("Missing adapter platform")
+    for command in files.values() if isinstance(files, dict) else [files]:
+        if not isinstance(command, str) or len(command) > 256 or not PROGRAM_PATH.fullmatch(command):
+            raise ValueError("Invalid plugin agent program")
+
+
 def parse_agent_requests(content):
     """The agent versions Paws sent the runner: {"format": 1, "requests": [{id, agent, version, integrity, nativeVersion, packages}]}.
 
@@ -530,28 +570,31 @@ def parse_agent_requests(content):
     never empty. At most one request per agent.
 
     A plugin agent's request also carries `program`: {package, command}, the npm package Paws checked and
-    the file inside it that speaks ACP on standard input and output. It has no native build.
+    the file inside it that speaks ACP. An approved package may also pin a review tool per platform.
     """
     document = json.loads(content, object_pairs_hook=unique_object)
     if not isinstance(document, dict) or set(document) != {"format", "requests"} or document["format"] != 1 or type(document["format"]) is not int or not isinstance(document["requests"], list):
         raise ValueError("Invalid agent request file")
     seen = set()
+    pins = []
     for request in document["requests"]:
         plugin = isinstance(request, dict) and "program" in request
-        if not isinstance(request, dict) or set(request) != {"id", "agent", "version", "integrity", "nativeVersion", "packages", *(("program",) if plugin else ())}:
+        required = {"id", "agent", "version", "integrity", "nativeVersion", "packages"}
+        if plugin:
+            required.add("program")
+            required.update({"review", "implementation"} & request.keys())
+        if not isinstance(request, dict) or set(request) != required or not isinstance(request["agent"], str):
             raise ValueError("Invalid agent request")
         if not isinstance(request["id"], str) or not AGENT_REQUEST_ID.fullmatch(request["id"]) or request["agent"] in seen:
             raise ValueError("Invalid agent request")
         if plugin:
-            program = request["program"]
-            if not isinstance(request["agent"], str) or not PLUGIN_AGENT.fullmatch(request["agent"]) or request["agent"] in AGENT_PACKAGES or request["agent"] == "grok" or request["nativeVersion"] is not None:
-                raise ValueError("Invalid plugin agent request")
-            if not isinstance(program, dict) or set(program) != {"package", "command"} or not all(isinstance(program[key], str) for key in program):
-                raise ValueError("Invalid plugin agent program")
-            if not PACKAGE_PATH.fullmatch(program["package"]) or program["package"].count("/") > (1 if program["package"].startswith("@") else 0) or len(program["command"]) > 256 or not PROGRAM_PATH.fullmatch(program["command"]):
-                raise ValueError("Invalid plugin agent program")
+            check_programs(request)
         elif request["agent"] not in AGENT_PACKAGES:
             raise ValueError("Invalid agent request")
+        seen.add(request["agent"])
+        pins.append(request)
+        pins.extend({**item, "nativeVersion": None} for item in request.get("review", {}).values())
+    for request in pins:
         for key in ("version", "nativeVersion"):
             value = request[key]
             if (value is not None or key == "version") and (not isinstance(value, str) or len(value) > 64 or not EXACT_VERSION.fullmatch(value)):
@@ -566,7 +609,6 @@ def parse_agent_requests(content):
                 raise ValueError("Invalid agent request package")
             if not PACKAGE_PATH.fullmatch(item["name"]) or item["name"].count("/") > (1 if item["name"].startswith("@") else 0) or len(item["version"]) > 64 or not EXACT_VERSION.fullmatch(item["version"]) or not INTEGRITY.fullmatch(item["integrity"]):
                 raise ValueError("Invalid agent request package")
-        seen.add(request["agent"])
     return document["requests"]
 
 
@@ -589,20 +631,21 @@ def agent_launcher(name, base="/opt/paws-runner"):
     ).encode()
 
 
-def plugin_launcher(agent, base="/opt/paws-runner"):
+def plugin_launcher(agent, base="/opt/paws-runner", role="adapter"):
     """Launcher for a plugin agent's program, holding its version folder for the session like agent_launcher.
 
     The program is the version folder's own .paws-program link, so a pending switch never mixes versions.
     The agent name passed PLUGIN_AGENT, so it cannot close the quotes.
     """
     folder = f"{base}/plugin-agents/{agent}"
+    link = {"adapter": ".paws-program", "review": ".paws-review"}[role]
     return (
         "#!/bin/sh\n"
         "set -eu\n"
         f"version=$(/usr/bin/readlink -e -- '{folder}/current') || {{ echo 'Plugin agent {agent} is not installed.' >&2; exit 127; }}\n"
         'exec 9<"$version"\n'
         "/usr/bin/flock --shared 9\n"
-        'program="$version/.paws-program"\n'
+        f'program="$version/{link}"\n'
         f'if [ "$(/usr/bin/head -c 2 -- "$program")" = "#!" ]; then exec {base}/bin/bun --no-env-file "$program" "$@"; fi\n'
         'exec "$program" "$@"\n'
     ).encode()
