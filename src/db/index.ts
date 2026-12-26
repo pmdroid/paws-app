@@ -152,6 +152,7 @@ export * from "./intake-queue";
 export * from "./inbox-claim";
 export * from "./linear-webhook";
 export * from "./agent-versions";
+export * from "./workspace-agents";
 export * from "./runner-repositories";
 export * from "./runner-agents";
 export * from "./halt";
