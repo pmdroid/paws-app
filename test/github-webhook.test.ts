@@ -2,12 +2,13 @@ import { expect, spyOn, test } from "bun:test";
 import { createHmac } from "node:crypto";
 import { readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { checkGitHubSignature, handleGitHubWebhook } from "../src/github";
+import { checkGitHubSignature } from "../src/github";
 import { startPaws } from "../src/index";
 import { setJournalSink } from "../src/journal";
 import { migratedHome } from "./helpers";
 import { localEnv, ownPage } from "./local-paws";
 import { githubDeliveryRows } from "./pglite-fixtures";
+import { postGitHubWebhook } from "./github-host";
 
 const secret = "synthetic-github-webhook-secret";
 function request(payload: string, change: Record<string, string> = {}): Request {
@@ -28,15 +29,10 @@ test("a failed GitHub secret refresh is journaled and rejects the delivery", asy
   const restore = setJournalSink((line) => journal.push(line));
   let refreshes = 0;
   try {
-    const response = await handleGitHubWebhook(
-      request("{}"),
-      "stale-secret",
-      undefined,
-      async () => {
-        refreshes += 1;
-        throw new Error("fixture secret refresh failed");
-      },
-    );
+    const response = await postGitHubWebhook(request("{}"), "stale-secret", undefined, async () => {
+      refreshes += 1;
+      throw new Error("fixture secret refresh failed");
+    });
     expect(response.status).toBe(401);
     expect(await response.json()).toEqual({ ok: false, reason: "invalid_signature" });
     expect(refreshes).toBe(1);
@@ -70,20 +66,20 @@ test("GitHub webhook rejects unsigned, changed or invalid payloads before accept
   const body = JSON.stringify(parsed);
   const valid = request(body);
   expect(
-    (await handleGitHubWebhook(new Request(valid, { body: body + " " }), secret, inbox)).status,
+    (await postGitHubWebhook(new Request(valid, { body: body + " " }), secret, inbox)).status,
   ).toBe(401);
   expect(
-    (await handleGitHubWebhook(request(body, { "x-hub-signature-256": "" }), secret, inbox)).status,
+    (await postGitHubWebhook(request(body, { "x-hub-signature-256": "" }), secret, inbox)).status,
   ).toBe(401);
-  expect((await handleGitHubWebhook(request(body), null, inbox)).status).toBe(401);
-  const invalid = await handleGitHubWebhook(request("invalid"), secret, inbox);
+  expect((await postGitHubWebhook(request(body), null, inbox)).status).toBe(401);
+  const invalid = await postGitHubWebhook(request("invalid"), secret, inbox);
   expect(invalid.status).toBe(400);
   expect(await invalid.json()).toEqual({ ok: false, reason: "invalid_payload" });
   expect(
-    (await handleGitHubWebhook(request(body, { "x-github-delivery": "" }), secret, inbox)).status,
+    (await postGitHubWebhook(request(body, { "x-github-delivery": "" }), secret, inbox)).status,
   ).toBe(400);
   expect(accepted).toEqual([]);
-  expect((await handleGitHubWebhook(request(body), secret, inbox)).status).toBe(200);
+  expect((await postGitHubWebhook(request(body), secret, inbox)).status).toBe(200);
   expect(accepted).toEqual([
     { deliveryId: "delivery-1", event: "ping", payload: body, body: parsed },
   ]);
@@ -91,8 +87,8 @@ test("GitHub webhook rejects unsigned, changed or invalid payloads before accept
 
 test("GitHub webhook does not acknowledge a verified event until its inbox accepts it", async () => {
   const body = JSON.stringify({ action: "opened" });
-  expect((await handleGitHubWebhook(request(body), secret)).status).toBe(503);
-  const response = await handleGitHubWebhook(request(body), secret, {
+  expect((await postGitHubWebhook(request(body), secret)).status).toBe(503);
+  const response = await postGitHubWebhook(request(body), secret, {
     async accept() {
       throw new Error(secret);
     },

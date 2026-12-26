@@ -76,8 +76,8 @@ export function* advanceGithubConnectionSteps(
   input: {
     workspaceId: string;
     expectedGeneration: number;
-    secretId: string;
-    actorId: string;
+    secretId: string | null;
+    actorId: string | null;
     installationId: string | null;
     repositories: readonly string[];
   },

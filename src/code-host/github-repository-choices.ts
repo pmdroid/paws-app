@@ -1,16 +1,12 @@
-import type { ActiveGitHubApp } from "../auth";
-import { createFetchGitHubClient, INSTALLATION_PERMISSIONS } from "../github";
+import { INSTALLATION_PERMISSIONS, type GitHubClient } from "../github";
 
 export async function githubRepositoryChoices(
-  app: ActiveGitHubApp,
+  client: GitHubClient,
+  app: { appId: string },
   token: string,
   selected: string | null,
   signal: AbortSignal,
-  http: typeof fetch,
 ) {
-  const client = createFetchGitHubClient((url, init) =>
-    http(String(url), { ...init, signal, redirect: "error" }),
-  );
   async function pages(path: string, field: string) {
     const result: Record<string, unknown>[] = [];
     const seen = new Set<number>();

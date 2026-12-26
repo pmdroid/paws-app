@@ -7,7 +7,8 @@ import {
   createGitHubTokenProvider,
   createGitHubInstallationCheck,
   MISSING_GITHUB_APP_MESSAGE,
-} from "../src/auth";
+  environmentApp,
+} from "./github-host";
 import { isTransient } from "../src/core";
 import { GitHubTokenError, INSTALLATION_PERMISSIONS } from "../src/github";
 
@@ -68,8 +69,7 @@ test("missing App credentials fail with a message that names the GitHub App doc"
 test("installation checks use App authority without reading a saved human token", async () => {
   const scene = fixture();
   const check = createGitHubInstallationCheck({
-    home: scene.home,
-    env: { ...scene.options.env, GITHUB_APP_INSTALLATION_ID: "22" },
+    resolve: environmentApp(scene.home, { ...scene.options.env, GITHUB_APP_INSTALLATION_ID: "22" }),
     fetch: scene.options.fetch,
   });
   expect(await check("acme/widgets", "write", new AbortController().signal)).toBe(true);
@@ -80,16 +80,17 @@ test("installation checks reject revoked, foreign and permission-reduced install
   for (const failure of ["installation", "permissions"] as const) {
     const scene = fixture(failure);
     const check = createGitHubInstallationCheck({
-      home: scene.home,
-      env: { ...scene.options.env, GITHUB_APP_INSTALLATION_ID: "22" },
+      resolve: environmentApp(scene.home, {
+        ...scene.options.env,
+        GITHUB_APP_INSTALLATION_ID: "22",
+      }),
       fetch: scene.options.fetch,
     });
     expect(await check("acme/widgets", "write", new AbortController().signal)).toBe(false);
   }
   const scene = fixture();
   const check = createGitHubInstallationCheck({
-    home: scene.home,
-    env: { ...scene.options.env, GITHUB_APP_INSTALLATION_ID: "23" },
+    resolve: environmentApp(scene.home, { ...scene.options.env, GITHUB_APP_INSTALLATION_ID: "23" }),
     fetch: scene.options.fetch,
   });
   expect(await check("acme/widgets", "write", new AbortController().signal)).toBe(false);
@@ -98,8 +99,7 @@ test("installation checks reject revoked, foreign and permission-reduced install
 test("a rejected App key fails the installation check instead of reporting a missing installation", async () => {
   const scene = fixture("key");
   const check = createGitHubInstallationCheck({
-    home: scene.home,
-    env: { ...scene.options.env, GITHUB_APP_INSTALLATION_ID: "22" },
+    resolve: environmentApp(scene.home, { ...scene.options.env, GITHUB_APP_INSTALLATION_ID: "22" }),
     fetch: scene.options.fetch,
   });
   const error = await check("acme/widgets", "write", new AbortController().signal).catch(

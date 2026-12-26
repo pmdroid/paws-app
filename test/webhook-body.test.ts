@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
 import { createHmac } from "node:crypto";
-import { handleGitHubWebhook } from "../src/github";
 import { createInboxStore, handleLinearWebhook, type InboxStore } from "../src/linear";
 import { readWebhookBody } from "../src/webhook-body";
 import { tempStore } from "./pglite";
+import { postGitHubWebhook } from "./github-host";
 
 const secret = "synthetic-webhook-body-secret";
 const now = 1_700_000_000_000;
@@ -27,7 +27,7 @@ function endpoints(store: InboxStore): [Endpoint, Endpoint] {
         "x-github-delivery": "body-delivery",
         "x-github-event": "ping",
       }),
-      handle: (request, key) => handleGitHubWebhook(request, key, { async accept() {} }),
+      handle: (request, key) => postGitHubWebhook(request, key, { async accept() {} }),
     },
     {
       name: "linear",

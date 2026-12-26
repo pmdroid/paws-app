@@ -1,0 +1,54 @@
+import type { DoctorCheck } from "../doctor";
+import { journalCaught } from "../journal";
+import type { HostConnection, IssueProviderHealthRow } from "../plugins";
+import type { ServerCodeHost } from "./code-host-webhook";
+
+const HEALTH_TIMEOUT_MS = 20_000;
+
+/* Invariant: null without a code host, so Doctor shows it as not connected and not as broken. */
+export async function codeHostChecks(
+  codeHost: Pick<ServerCodeHost, "plugin" | "context"> | null,
+  scope: { workspaceId: string | null; repositories: readonly string[] },
+): Promise<DoctorCheck[] | null> {
+  if (!codeHost) return null;
+  const { plugin, context } = codeHost;
+  const failed = (detail: string): DoctorCheck[] => [
+    {
+      name: plugin.definition.name,
+      ok: false,
+      detail,
+      fix: "Connect it in Workspace > Integrations.",
+    },
+  ];
+  const read = async (connection: HostConnection) => {
+    // Why: The app from the environment names no repository, the settings do.
+    const repositories = connection.repositories.length
+      ? connection.repositories
+      : scope.repositories;
+    const signal = AbortSignal.timeout(HEALTH_TIMEOUT_MS);
+    const host = plugin.host(context, { ...connection, repositories });
+    return ((await host.health?.({ signal })) ?? []).map(doctorRow);
+  };
+  try {
+    const connections = (await context.connections.list()).filter(
+      ({ workspaceId }) => !scope.workspaceId || !workspaceId || workspaceId === scope.workspaceId,
+    );
+    if (connections.length === 0) return failed(`${plugin.label} is not connected`);
+    const rows = (await Promise.all(connections.map(read))).flat();
+    // Why: One row for each check. Of several connections the broken one shows.
+    return [...new Set(rows.map(({ name }) => name))].map((name) => {
+      const same = rows.filter((row) => row.name === name);
+      return same.find((row) => !row.ok) ?? same.find((row) => row.note) ?? same[0]!;
+    });
+  } catch (error) {
+    journalCaught(error, "code-host-health.read", null);
+    return failed(error instanceof Error ? error.message : String(error));
+  }
+}
+
+/* Why: A row that passes and still names a fix is advice. */
+function doctorRow({ id, ok, detail, fix }: IssueProviderHealthRow): DoctorCheck {
+  const row = { name: id, ok, detail: detail ?? (ok ? "ok" : "needs attention") };
+  if (fix === undefined) return row;
+  return ok ? { ...row, note: true } : { ...row, fix };
+}

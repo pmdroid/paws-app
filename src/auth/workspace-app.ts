@@ -2,13 +2,7 @@ import { join } from "node:path";
 import { readSecretFile, removeSecret, saveSecret } from "../credentials";
 import { loadGitHubAppCredentials } from "../config";
 import { journalCaught } from "../journal";
-import {
-  activeGithubConnections,
-  anyWorkspace,
-  repositoryCatalogued,
-  repositoryGithubConnections,
-  type Db,
-} from "../db";
+import { anyWorkspace, repositoryCatalogued, repositoryGithubConnections, type Db } from "../db";
 
 export type ActiveGitHubApp = {
   appId: string;
@@ -57,14 +51,6 @@ export function createWorkspaceGitHubActivation(
       await removeSecret(path(id)).catch((error: unknown) =>
         journalCaught(error, "workspace-app.remove", null, "the unused secret stays stored"),
       );
-    },
-    async installations(): Promise<ActiveGitHubApp[]> {
-      const rows = await activeGithubConnections(db);
-      if (rows.length === 0 && !(await anyWorkspace(db))) {
-        const app = loadGitHubAppCredentials(home, env);
-        return app?.installationId ? [template()] : [];
-      }
-      return rows.map((row) => connection(row.secret_id, row.generation));
     },
     async resolve(repository: string): Promise<ActiveGitHubApp> {
       const rows = await repositoryGithubConnections(db, repository);

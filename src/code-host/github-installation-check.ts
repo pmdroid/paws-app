@@ -1,5 +1,4 @@
 import { journalCaught } from "../journal";
-import { loadGitHubAppCredentials } from "../config";
 import { isTransient } from "../core";
 import {
   createFetchGitHubClient,
@@ -7,14 +6,12 @@ import {
   mintInstallationToken,
   signAppJwt,
 } from "../github";
-import type { ActiveGitHubApp } from "./workspace-app";
-import type { GitHubFetch } from "./provider";
+import type { InstalledApp } from "./github-installation";
+import type { GitHubFetch } from "./github-provider";
 
 export function createGitHubInstallationCheck(options: {
-  home: string;
-  env: Record<string, string | undefined>;
   fetch?: GitHubFetch;
-  resolve?: (repository: string) => Promise<ActiveGitHubApp>;
+  resolve: (repository: string) => Promise<InstalledApp>;
 }) {
   return async (
     repository: string,
@@ -23,10 +20,8 @@ export function createGitHubInstallationCheck(options: {
   ): Promise<boolean> => {
     signal.throwIfAborted();
     try {
-      const app =
-        (await options.resolve?.(repository)) ??
-        loadGitHubAppCredentials(options.home, options.env);
-      if (!app?.installationId || !/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(repository))
+      const app = await options.resolve(repository);
+      if (!app.installationId || !/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(repository))
         return false;
       const [owner, repo] = repository.split("/") as [string, string];
       const privateKeyPem = app.privateKeyPem;
@@ -67,18 +62,13 @@ export function createGitHubInstallationCheck(options: {
         access,
       });
       signal.throwIfAborted();
-      if (
-        options.resolve &&
-        "generation" in app &&
-        JSON.stringify(await options.resolve(repository)) !== JSON.stringify(app)
-      )
-        return false;
+      if (JSON.stringify(await options.resolve(repository)) !== JSON.stringify(app)) return false;
       return true;
     } catch (caughtError1) {
       signal.throwIfAborted();
       if (!(caughtError1 instanceof GitHubTokenError) || isTransient(caughtError1))
         throw caughtError1;
-      journalCaught(caughtError1, "installation.createGitHubInstallationCheck.resolve", null);
+      journalCaught(caughtError1, "github-installation-check.resolve", null);
       return false;
     }
   };

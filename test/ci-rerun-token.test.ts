@@ -1,8 +1,7 @@
 import { expect, test } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
-import { authProvider, gitHostToken } from "../src/index";
 import type { ActiveGitHubApp } from "../src/auth";
-import { loadRuntime } from "../src/config";
+import { createGitHubAccess } from "./github-host";
 import { createFetchGitHubClient, rerunFailedCi } from "../src/github";
 
 const key = generateKeyPairSync("rsa", { modulusLength: 2048 })
@@ -68,19 +67,19 @@ test("the merge lane and rerun_ci re-run CI with the App's Actions write token",
   const native = globalThis.fetch;
   globalThis.fetch = http;
   try {
-    const runtime = loadRuntime({ PAWS_HOME: "/tmp/synthetic-paws-unused", GITHUB_AUTH: "app" });
     const repository = {
       owner: "acme",
       repo: "widgets",
       remoteUrl: "https://github.com/acme/widgets.git",
     };
+    const provider = createGitHubAccess(async () => active).provider(repository);
     const result = await rerunFailedCi({
       client: createFetchGitHubClient(http),
       owner: "acme",
       repo: "widgets",
       prNumber: 5,
       alreadyRerun: async () => false,
-      tokenProvider: gitHostToken(authProvider(runtime, repository, "write", async () => active)!),
+      tokenProvider: { mode: provider.source, tokenFor: (purpose) => provider.token(purpose) },
     });
     expect(result.rerun).toEqual({ head, runIds: [77] });
     expect(requested.at(-1)).toEqual({ actions: "write", contents: "read", metadata: "read" });
