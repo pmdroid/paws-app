@@ -6,6 +6,7 @@ import {
   type Q,
 } from "../db";
 
+import { vmProviders } from "../config";
 import { ISSUE_VM_CATALOG, issueVmAwakeRate, issueVmHourlyUsd } from "./resources";
 
 export const DEFAULT_MONTHLY_LIMIT_USD = 50;
@@ -45,6 +46,7 @@ export function* issueVmSpendLimitSteps(q: Q, workspaceId: string) {
 }
 
 export function* issueVmSpendSteps(q: Q, { workspaceId, at }: { workspaceId: string; at: number }) {
+  const providers = q.vmProviders ?? vmProviders();
   const limit = yield* issueVmSpendLimitSteps(q, workspaceId);
   const { month, from, to } = monthBounds(at);
   const until = Math.min(to, at);
@@ -56,7 +58,7 @@ export function* issueVmSpendSteps(q: Q, { workspaceId, at }: { workspaceId: str
     const start = Math.max(interval.startedAt, from);
     const end = Math.min(interval.endedAt ?? until, until);
     if (end <= start) continue;
-    const price = issueVmAwakeRate(interval);
+    const price = issueVmAwakeRate(interval, providers);
     if (price === "allocation") continue;
     if (price === null) incomplete = true;
     else spentUsd += ((end - start) / HOUR) * price;
@@ -80,13 +82,14 @@ export function* issueVmSpendSteps(q: Q, { workspaceId, at }: { workspaceId: str
     ...limit,
     month,
     spentUsd: incomplete ? null : Math.round(spentUsd * MICRO) / MICRO,
-    prices: defaultPrices,
+    prices: Object.fromEntries(
+      providers
+        .filter((p) => p.catalogue.billedWhile === "awake")
+        .map(({ id: provider }) => [provider, issueVmHourlyUsd({ provider }, providers)]),
+    ),
   };
 }
 
-const defaultPrices = Object.fromEntries(
-  Object.keys(ISSUE_VM_CATALOG.sizes).map((provider) => [provider, issueVmHourlyUsd({ provider })]),
-);
 const dollars = (value: number) => `$${value.toFixed(2)}`;
 
 export function* issueVmSpendCheckSteps(
@@ -104,7 +107,7 @@ export function* issueVmSpendCheckSteps(
       message:
         "Monthly issue VM spend is unknown. Use a VM host or ask the Paws operator to restore the missing provider price.",
     } satisfies IssueVmSpendCheck;
-  if (issueVmAwakeRate({ provider: input.provider, hourlyUsd: null }) === null)
+  if (issueVmAwakeRate({ provider: input.provider, hourlyUsd: null }, q.vmProviders) === null)
     return {
       ok: false,
       reason: "spend_limit",
