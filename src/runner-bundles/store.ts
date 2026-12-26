@@ -191,10 +191,13 @@ export function createRunBundles(options: {
         bytes.length > RUN_BUNDLE_CHUNK_BYTES ||
         bytes.toString("base64") !== chunk.data ||
         createHash("sha256").update(bytes).digest("hex") !== chunk.sha256 ||
-        chunk.offset % RUN_BUNDLE_CHUNK_BYTES !== 0 ||
-        end > RUN_BUNDLE_MAX_BYTES
+        chunk.offset % RUN_BUNDLE_CHUNK_BYTES !== 0
       )
         refused();
+      if (end > RUN_BUNDLE_MAX_BYTES)
+        throw new RunBundleRefusedError(
+          `The commits of this run are larger than the ${RUN_BUNDLE_MAX_BYTES / 1024 ** 3} GiB that Paws takes`,
+        );
       const address = addressOf(access, chunk);
       const duplicate = async (row: RunBundleRow) => {
         if (!(await readChunk(row, chunk.offset)).equals(bytes)) conflict();

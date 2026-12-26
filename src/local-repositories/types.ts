@@ -1,4 +1,5 @@
 import type { GitAccess, LocalRepositoryId } from "../core";
+import type { PublicationRefusalReason } from "../runner-protocol";
 
 // Security: `path` stays inside Paws. Runners, prompts and logs only see `id` and `name`.
 export type LocalRepository = Readonly<{
@@ -34,6 +35,11 @@ export type FolderRefusal = (typeof FOLDER_REFUSALS)[number];
 export type FolderCheck =
   | Readonly<{ usable: true; branch: string; head: string }>
   | Readonly<{ usable: false; reason: FolderRefusal; message: string }>;
+
+// Why: What Paws found in the commits that came back, before the owner sees them.
+export type ReturnedChange =
+  | Readonly<{ state: "ready"; baseSha: string; headSha: string }>
+  | Readonly<{ state: "refused"; reason: PublicationRefusalReason; message: string }>;
 
 // Invariant: Where the Git proxy reads from. A runner can't tell the two apart.
 export type RepositorySource =

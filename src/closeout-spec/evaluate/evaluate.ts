@@ -60,6 +60,7 @@ export type EvaluateRequest = {
   retryBaseline?: readonly string[];
   evidenceError?: string;
   policyLoadError?: string;
+  policyUnread?: true;
   candidatePolicyError?: string;
   published?: readonly PublishedEvidence[];
   approvals?: readonly EvidenceApproval[];
@@ -68,6 +69,11 @@ export type EvaluateRequest = {
 };
 
 export const POLICY_VALID_ID = "policy-valid";
+
+const POLICY_UNREAD_CODE = "policy-unread";
+
+export const policyUnread = (decision: DecisionDocument): boolean =>
+  decision.warnings.some((warning) => warning.code === POLICY_UNREAD_CODE);
 
 export type RuleRequirement = ResolvedRule & { kind: "rule" };
 
@@ -95,7 +101,9 @@ export function evaluate(
       candidate,
       policy: { path: null, digest: null, absent: false },
       items: [],
-      warnings: [],
+      warnings: request.policyUnread
+        ? [{ code: POLICY_UNREAD_CODE, message: "Nobody read the commit that the rules come from" }]
+        : [],
     };
   }
 

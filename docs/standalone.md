@@ -157,7 +157,7 @@ If Paws runs in a container, it sees only folders that are mounted there. Mount 
 
 ## What a standalone Paws can't do yet
 
-- Finish a change to code. The agent's commits stay in Paws' copy of the folder: Paws can't check them or give them back to your folder yet, so this work stops with a question.
+- Give a finished change back to your folder. Paws runs the final checks on the agent's commits, but the commits stay in its own copy of the folder for now.
 - Connect GitHub or Linear while it is open without sign-in.
 - Serve more than one person, or a browser on another computer at another address. There are no invites.
 - Receive webhooks, or answer scripts and `curl`: only your own browser gets in.

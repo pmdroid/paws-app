@@ -32,7 +32,7 @@ export type LoadPolicyInput = {
 
 export async function loadPolicy(input: LoadPolicyInput): Promise<PolicyLoadOutcome> {
   const confirmed = await confirmedOriginMain(input);
-  if (!confirmed.ok) return blocked("repo", confirmed.message, confirmed);
+  if (!confirmed.ok) return { ...blocked("repo", confirmed.message, confirmed), unread: true };
   const staged = await filled(input, () => materialize(input.git, input.repo, confirmed.commit));
   if (!staged.ok)
     return blocked(
@@ -269,7 +269,7 @@ function blocked(
   message: string,
   error: PolicyReadError = {},
   main?: string,
-): PolicyLoadOutcome {
+): Extract<PolicyLoadOutcome, { ok: false }> {
   return {
     ok: false,
     source,

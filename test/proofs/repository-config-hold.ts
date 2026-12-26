@@ -13,7 +13,7 @@ export default {
   summary: "Both queued issues start after main gets a valid repository config.",
   repositoryConfig: null,
   secondIssue: true,
-  readRepositoryConfig: readMirrorRepositoryConfig,
+  readRepositoryConfig: (mirror) => readMirrorRepositoryConfig(mirror),
   agent: () => [],
   async run(proof) {
     const outage = () => getPolicyOutage(proof.store, ACME.repository);
