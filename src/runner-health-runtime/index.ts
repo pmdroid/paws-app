@@ -7,7 +7,7 @@ import { z } from "zod";
 import { openDatabase, readRunnerToolRequests } from "../runner-journal";
 import { publishRunnerAnswer } from "../runner-answers";
 import { git, prepareRepositorySnapshot } from "../acp";
-import { runGitHubGit } from "../github";
+import { runGitHubGit } from "../git";
 import { eq, notInArray, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import { createHealthStore } from "./health-ddl";

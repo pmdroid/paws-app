@@ -4,7 +4,13 @@ import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import * as store from "../src/db";
-import { BranchMovedError, type GitHubClient } from "../src/github";
+import { isTransient, retryAfterMs } from "../src/core";
+import {
+  BranchMovedError,
+  createFakeRepositoryAccess,
+  RepositoryRefusedError,
+  RepositoryUnavailableError,
+} from "../src/git";
 import { createRunnerControl } from "../src/runner-control";
 import { createRunnerKey, initializeRunnerAuthority } from "../src/runner-identity";
 import { RUN_BUNDLE_CHUNK_BYTES as CHUNK, type RunBundleKind } from "../src/runner-protocol";
@@ -429,32 +435,34 @@ describe("run bundles", () => {
     const wrong = { ...receipt, candidateSha: sh(remote, "git rev-parse main") };
     let reads = 0;
     const read: bundles.RunBundles["read"] = (r) => (reads++, b.read(r));
-    const calls: string[] = [];
-    const client: GitHubClient = {
-      async request({ method, path }) {
-        calls.push(`${method} ${path}`);
-        const ref = decodeURIComponent(path.replace("/repos/fixture/repository/git/ref/", "refs/"));
-        const tip = sh(remote, `git rev-parse --verify -q ${ref} || true`);
-        return tip
-          ? { status: 200, body: { object: { sha: tip, type: "commit" } } }
-          : { status: 404, body: {} };
-      },
-    };
+    const host = createFakeRepositoryAccess({ [receipt.repository]: remote });
+    const publishAllowed = (
+      ref: string,
+      allowed: bundles.AllowedPositions,
+      beforePush: bundles.StoredBundlePublication["beforePush"] = async () => {},
+      r = receipt,
+    ) =>
+      bundles.publishStoredBundle(r, {
+        ...{ bundles: { read }, access: host, repository: receipt.repository },
+        ...{ ref, allowed, beforePush },
+      });
     const publish = (
       ref: string,
       expected: string | null,
       r = receipt,
       beforePush?: bundles.StoredBundlePublication["beforePush"],
     ) =>
-      bundles.publishStoredBundle(r, {
-        ...{ bundles: { read }, client, ref, expected, remoteUrl: remote, beforePush },
-        tokenProvider: { mode: "token", tokenFor: async () => "token" },
-      });
+      publishAllowed(
+        ref,
+        { absent: expected === null, heads: expected === null ? [] : [expected] },
+        beforePush,
+        r,
+      );
     const pushed: recovery.PublishReceipt = async (r, p) => {
       await publish(p.ref, p.expected, (await b.receipt(r.id, r.workspaceId))!, p.beforePush);
     };
-    const fixture = { base, candidate, remote, publish, pushed, calls, wrong, client };
-    return { ...fixture, access, receipt, reads: () => reads };
+    const fixture = { base, candidate, remote, publish, publishAllowed, pushed, host, wrong };
+    return { ...fixture, access, receipt, read, reads: () => reads };
   }
 
   test("pushes a stored candidate to a branch at its expected tip, then leaves it alone", async () => {
@@ -467,10 +475,10 @@ describe("run bundles", () => {
     expect(sh(s.remote, "git show paws/item:f")).toBe("c");
     expect(s.reads()).toBe(2);
 
-    s.calls.length = 0;
+    s.host.calls.length = 0;
     expect(await s.publish("paws/item", s.base)).toEqual({ ref: "paws/item", head: s.candidate });
     expect(s.reads()).toBe(2);
-    expect(s.calls).toEqual(["GET /repos/fixture/repository/git/ref/heads/paws/item"]);
+    expect(s.host.calls).toEqual(["write fixture/repository"]);
   });
 
   test("refuses a branch that moved past the expected tip and pushes a hidden ref", async () => {
@@ -497,23 +505,75 @@ describe("run bundles", () => {
   test("an absent hidden ref is leased as absent, and a branch name may carry a #", async () => {
     const s = await storedCandidate("lease", "fix#123");
     const hidden = "refs/paws/checkpoints/lease";
-    let created = false;
-    const { request } = s.client;
-    s.client.request = async (call) => {
-      const read = await request(call);
-      if (!created && call.path.endsWith("/checkpoints/lease")) {
-        created = true;
-        sh(s.remote, `git update-ref ${hidden} ${s.base}`);
-      }
-      return read;
-    };
-    const error = await s.publish(hidden, null).catch((caught: unknown) => caught);
+    const taken = s.publish(hidden, null, undefined, async () => {
+      sh(s.remote, `git update-ref ${hidden} ${s.base}`);
+    });
+    const error = await taken.catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(BranchMovedError);
     expect(sh(s.remote, `git rev-parse ${hidden}`)).toBe(s.base);
 
     expect(await s.publish("fix#123", s.base)).toEqual({ ref: "fix#123", head: s.candidate });
     expect(sh(s.remote, "git rev-parse 'fix#123'")).toBe(s.candidate);
-    expect(s.calls).toContain("GET /repos/fixture/repository/git/ref/heads/fix%23123");
+  });
+
+  test("pushes from any allowed position and leases the one it read", async () => {
+    const s = await storedCandidate("allowed");
+    const main = sh(s.remote, "git rev-parse main");
+    const allowed = { absent: false, heads: [main, s.base] };
+    await expect(s.publishAllowed("paws/new", { ...allowed, heads: [] })).rejects.toBeInstanceOf(
+      BranchMovedError,
+    );
+
+    const raced = s.publishAllowed("paws/item", allowed, async () => {
+      sh(s.remote, "git update-ref refs/heads/paws/item $(git commit-tree -m new main^{tree})");
+    });
+    await expect(raced).rejects.toBeInstanceOf(BranchMovedError);
+    expect(sh(s.remote, "git log -1 --format=%s paws/item")).toBe("new");
+
+    sh(s.remote, `git update-ref refs/heads/paws/item ${s.base}`);
+    await s.publishAllowed("paws/item", allowed);
+    expect(sh(s.remote, "git rev-parse paws/item")).toBe(s.candidate);
+    await s.publishAllowed("paws/new", { absent: true, heads: [] });
+    expect(sh(s.remote, "git rev-parse paws/new")).toBe(s.candidate);
+  });
+
+  test("a failed check pushes nothing, and a push without a check does not compile", async () => {
+    const s = await storedCandidate("checked");
+    const refused = s.publish("paws/item", s.base, undefined, async ({ git }) => {
+      expect((await git(["show", `${s.candidate}:f`])).trim()).toBe("c");
+      throw new Error("not this commit");
+    });
+    await expect(refused).rejects.toThrow("not this commit");
+    expect(sh(s.remote, "git rev-parse paws/item")).toBe(s.base);
+    const input = { bundles: { read: s.read }, access: s.host, repository: "fixture/repository" };
+    const unchecked = { ...input, ref: "paws/item", allowed: { absent: false, heads: [s.base] } };
+    // @ts-expect-error every push names its check
+    const missing: bundles.StoredBundlePublication = unchecked;
+    expect(missing.beforePush).toBeUndefined();
+  });
+
+  test("a refused repository and a host without an answer stay different", async () => {
+    const s = await storedCandidate("answers");
+    const failure = () => s.publish("paws/item", s.base).catch((error: unknown) => error);
+    s.host.answers.write = { state: "refused", message: "no access" };
+    const refused = await failure();
+    expect(refused).toBeInstanceOf(RepositoryRefusedError);
+    expect(refused).toMatchObject({ message: "no access" });
+    expect(isTransient(refused)).toBe(false);
+    s.host.answers.write = {
+      state: "unavailable",
+      message: "try later",
+      retryAt: Date.now() + 1e6,
+    };
+    const unavailable = await failure();
+    expect(unavailable).toBeInstanceOf(RepositoryUnavailableError);
+    expect(isTransient(unavailable)).toBe(true);
+    expect(retryAfterMs(unavailable)).toBeGreaterThan(9e5);
+    expect(s.reads()).toBe(0);
+    expect(sh(s.remote, "git rev-parse paws/item")).toBe(s.base);
+    s.host.answers = {};
+    const other = { ...s.receipt, repository: "fixture/other" };
+    await expect(s.publish("paws/item", s.base, other)).rejects.toThrow("another repository");
   });
 
   async function patchCommand(commandId: string, edit: (command: EditableCommand) => void) {

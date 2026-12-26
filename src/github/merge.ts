@@ -7,26 +7,33 @@ import { acquireOperationToken } from "./auth/provider";
 import type { GitHubTokenProvider } from "./auth/types";
 import { branchForIssue, githubHttpsUrl, squashCommitMessage } from "./branch";
 import { githubRateLimitResetAt, repoApiPath } from "./client";
-import { defaultGitExec, git, gitEnv, gitFailureReason, redact, withCredential } from "./git";
+import {
+  defaultGitExec,
+  git,
+  gitEnv,
+  gitFailureReason,
+  redact,
+  withCredential,
+  publicationRemote,
+  gitTempDirectory,
+  pushOutageCause,
+  BranchMovedError,
+  GitCommandError,
+  type GitExec,
+} from "../git";
 import { repositoryGet } from "./compare";
 import { comparedOverlap, mainOverlap, readUpToDateRule } from "./overlap";
-import { publicationRemote } from "./publication";
 import { pushDenial, pushWithLease } from "./push";
 import { compareOnGitHub, readMainOnGitHub, sameRangePatchesOnGitHub } from "./merge-reads";
 import { readBranchTip } from "./pull-head";
-import { gitTempDirectory } from "./temp";
-import { pushOutageCause } from "./transport";
 import { readPullMergeable } from "./pull-mergeable";
 import { waitForMergeReadiness, type OwnComment, type Readiness } from "./readiness";
 import { readPullReview, type PullReview } from "./review";
 import { isTransient, sleep as pause } from "../core";
 import {
-  BranchMovedError,
-  GitCommandError,
   GitHubHttpError,
   SquashServerError,
   UPSTREAM_MAIN_REF,
-  type GitExec,
   type GitHubClient,
   type GitHubResponse,
   type SerialMergeResult,

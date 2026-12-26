@@ -22,7 +22,7 @@ import {
   type RunBundleRow,
   type Steps,
 } from "../db";
-import { BranchMovedError } from "../github";
+import { BranchMovedError } from "../git";
 import { journal } from "../journal";
 import { RunnerCommandSchema, RunnerResultSchema, type RunnerCommand } from "../runner-protocol";
 import { recordRunnerResultSteps } from "../runner-results";

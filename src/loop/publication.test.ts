@@ -5,7 +5,8 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createFetchGitHubClient, type GitExec } from "../github";
+import type { GitExec } from "../git";
+import { createFetchGitHubClient } from "../github";
 import { getWorkItem, recordLinearInstallation, syncSteps } from "../db";
 import { intakeDelegatedIssue } from "../intake";
 import {

@@ -4,20 +4,25 @@ import { journalCaught } from "../journal";
 import { branchForIssue, ciBranchForIssue, githubHttpsUrl, pullRequestBody } from "./branch";
 import { repoApiPath } from "./client";
 import { memberOwnsChangedPath } from "./codeowners";
-import { defaultGitExec, git, gitFailureReason, redact } from "./git";
+import {
+  defaultGitExec,
+  git,
+  gitFailureReason,
+  redact,
+  BranchMovedError,
+  GitCommandError,
+  type GitExec,
+} from "../git";
 import { moveBranchToCandidate } from "./publication";
 import { readPullComments } from "./pull-comments";
 import { pushDenial, pushWithLease } from "./push";
 import { commentOnPullRequest } from "./review-replies";
 import {
-  BranchMovedError,
-  GitCommandError,
   GitHubHttpError,
   NothingToPublishError,
   ClosedPullAtHeadError,
   ForeignPullError,
   MergedPullAtHeadError,
-  type GitExec,
   type GitHubClient,
   type OpenedPull,
   type PublishResult,

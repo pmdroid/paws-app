@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { runGitHubGit } from "../../src/github";
+import { runGitHubGit } from "../../src/git";
 
 export async function probeGitCancellation(
   root: string,

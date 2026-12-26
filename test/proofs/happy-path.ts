@@ -12,6 +12,7 @@ export default {
     "src/loop/**",
     "src/merge/**",
     "src/closeout/**",
+    "src/git/**",
     "src/github/**",
     "src/linear/**",
     "src/scheduler/**",
