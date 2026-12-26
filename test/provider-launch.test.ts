@@ -312,7 +312,10 @@ test("provider commands require a dedicated current binding, frozen profile and 
     let refreshes = 0;
     let failRefresh = false;
     let refused = false;
-    const restart = (supported = true) =>
+    const restart = (
+      supported = true,
+      approved?: NonNullable<Parameters<typeof createRunnerWork>[0]["providerPilot"]>["approved"],
+    ) =>
       createRunnerWork({
         store: db,
         secretsDir,
@@ -321,6 +324,7 @@ test("provider commands require a dedicated current binding, frozen profile and 
         eventKey: Buffer.alloc(32, 7),
         now: () => now,
         providerPilot: {
+          approved,
           forWorkspace: () => (allowed ? installed : undefined),
           ...(supported
             ? {
@@ -414,6 +418,23 @@ test("provider commands require a dedicated current binding, frozen profile and 
     expect(await restart().refreshCredential("box", { ...request, afterVersion: 3 })).toEqual({
       state: "wait",
     });
+    // Why: An update of the agent must not end the turn that a runner already works on.
+    provider.definition = { ...provider.definition, implementationVersion: "1.0.0" };
+    expect(await restart().refreshCredential("box", request)).toMatchObject({ version: 3 });
+    expect(await poll()).toEqual([]);
+    const other = {
+      kind: "package" as const,
+      package: "@pmdroid/paws-plugin-other",
+      version: "1.0.0",
+      sha256: "a".repeat(64),
+    };
+    await expect(
+      restart(true, new Map([[provider, other]])).refreshCredential("box", request),
+    ).rejects.toThrow();
+    allowed = false;
+    await expect(restart().refreshCredential("box", request)).rejects.toThrow();
+    allowed = true;
+    provider.definition = { ...provider.definition, implementationVersion: "0.2.0" };
     await expect(
       restart().refreshCredential("box", { ...request, commandId: "other" }),
     ).rejects.toThrow();

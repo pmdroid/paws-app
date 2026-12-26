@@ -27,6 +27,8 @@ import { Orchestrator, questionEffects } from "../src/loop";
 import { findOpenQuestion, answerSteps } from "../src/questions";
 import { seed as seedRows, withoutForeignKeys } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
+import { createFakeAgentProvider, createPluginRegistry, resolvePluginInputs } from "../src/plugins";
+import type { PluginHost } from "../src/loop/plugin-inputs";
 
 const basis = expect.any(String);
 const profilesAt = expect.any(Number);
@@ -557,4 +559,59 @@ test("a fixed Grok turn asks before launch and carries the replacement into a fr
     ),
   );
   expect(await pendingRestartHandoff(f.db, item.id)).toMatchObject({ recoveryAgent: "claude" });
+});
+
+test("a waiting run goes on with the new version of its updated agent", async () => {
+  const f = await fixture();
+  const { item, run, stored } = await f.seed("running");
+  await withoutForeignKeys(f.db);
+  await seedRows(f.db, (q) =>
+    q.orm.insert(q.t.workStart).values({
+      itemId: item.id,
+      workspaceId: "workspace",
+      idempotencyKey: item.id,
+      mode: "code",
+      proposedBy: "owner",
+      proposedAt: 1000,
+      startedBy: "owner",
+      startedAt: 1000,
+    }),
+  );
+  const { definition } = createFakeAgentProvider();
+  const load = (implementationVersion: string) => ({
+    definition: {
+      ...definition,
+      implementationVersion,
+      configSchema: { type: "object", properties: {} },
+      configuration: { schemaVersion: 1, repoOverrideKeys: [] },
+    },
+  });
+  const internal = f.orchestrator as unknown as {
+    options: { pluginHost?: PluginHost };
+    checkRunProfiles(item: WorkItemRecord, runId: string): Promise<boolean>;
+  };
+  const check = async () => internal.checkRunProfiles((await getWorkItem(f.db, item.id))!, run.id);
+  await f.db.run((q) =>
+    saveRunProfileSteps(
+      q,
+      run.id,
+      {
+        profiles: { ...profiles, implementer: { agent: definition.name, model: "sample" } },
+        pluginInputs: resolvePluginInputs(createPluginRegistry([load("1.0.0")]), {}),
+      },
+      1000,
+    ),
+  );
+  internal.options.pluginHost = { installations: [load("1.0.0")] };
+  expect(await check()).toBe(true);
+  const before = await stored();
+  internal.options.pluginHost = { installations: [load("2.0.0")] };
+  expect(await check()).toBe(true);
+  expect(await stored()).toMatchObject({
+    profiles: before!.profiles,
+    pluginInputs: [{ implementationVersion: "2.0.0" }],
+  });
+  internal.options.pluginHost = { installations: [] };
+  expect(await check()).toBe(false);
+  expect((await getWorkItem(f.db, item.id))?.state).toBe("failed");
 });

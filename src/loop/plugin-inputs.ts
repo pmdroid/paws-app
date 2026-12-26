@@ -121,15 +121,34 @@ export function pluginSettings(
       const frozen = inputs.filter(({ pluginId }) => selected(pluginId));
       return frozen.length ? frozen : undefined;
     },
-    async launch(itemId: string, inputs?: PluginInputs[]) {
-      if (!inputs?.length) return;
+    async launch(
+      itemId: string,
+      inputs?: PluginInputs[],
+      file?: RepositoryConfig,
+      agent?: string | null,
+    ) {
+      if (!inputs?.length) return inputs;
       if (!enabled() && inputs.some(({ pluginId }) => !isAgent(pluginId)))
         throw new PluginConfigError("Plugin system disabled. Start a new attempt.");
+      const installed = registry();
+      const updated = ({ pluginId, implementationVersion }: PluginInputs) => {
+        const loaded =
+          pluginId === "agent-provider:" + agent &&
+          installed.resolveInstalled("agent-provider", agent!);
+        return !!loaded && loaded.implementationVersion !== implementationVersion;
+      };
+      // Why: A run can outlive an update of its agent. The next turn then starts on the new version.
+      const next = inputs.some(updated) ? await this.prepare(file, agent) : undefined;
+      const current = inputs.map(
+        (input) =>
+          (updated(input) && next?.find(({ pluginId }) => pluginId === input.pluginId)) || input,
+      );
       await checkPluginInputs(
-        registry(),
-        inputs,
+        installed,
+        current,
         async (id, slot, kind) => (await host?.granted?.(itemId, id, slot, kind)) ?? false,
       );
+      return next ? current : inputs;
     },
   };
 }

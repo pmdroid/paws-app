@@ -271,9 +271,12 @@ test("an unrelated agent cannot hold admission or invalidate a saved run", async
       throw new Error("unused");
     },
   });
-  const settings = (installed: boolean) =>
+  const settings = (installed: boolean, implementationVersion = "1.0.0") =>
     pluginSettings(db, home, async () => "team", {
-      installations: [...installations, ...(installed ? [{ definition: agent }] : [])],
+      installations: [
+        ...installations,
+        ...(installed ? [{ definition: { ...agent, implementationVersion } }] : []),
+      ],
       granted: async () => true,
     });
   const file = (key: string) =>
@@ -304,7 +307,27 @@ test("an unrelated agent cannot hold admission or invalidate a saved run", async
     const removed = settings(false);
     expect(await removed.prepare(undefined, "claude")).toEqual(builtin);
     await removed.launch("task", builtin);
-    await expect(removed.launch("task", selected)).rejects.toThrow("new attempt");
+    for (const chosen of [undefined, "sample"])
+      await expect(removed.launch("task", selected, allowed, chosen)).rejects.toThrow(
+        "new attempt",
+      );
+    expect(await host.launch("task", selected, allowed, "sample")).toBe(selected);
+    const updated = settings(true, "2.0.0");
+    const next = await updated.launch("task", selected, allowed, "sample");
+    expect(next).toMatchObject([
+      selected![0]!,
+      {
+        pluginId: agentId,
+        implementationVersion: "2.0.0",
+        values: { mode: "updated" },
+        mainCommit: allowed.mainCommit,
+      },
+    ]);
+    // Why: Only an update of the chosen agent goes on. Any other changed plugin needs a new attempt.
+    for (const chosen of [undefined, "claude"])
+      await expect(updated.launch("task", selected, allowed, chosen)).rejects.toThrow(
+        "new attempt",
+      );
     await expect(removed.prepare(allowed, null)).rejects.toThrow("Unknown plugin");
   } finally {
     snapshot.release();

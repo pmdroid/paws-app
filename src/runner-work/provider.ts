@@ -99,6 +99,7 @@ export function resolveProviderLaunch(
   pilot: ProviderPilot | undefined,
   command: Extract<RunnerCommand, { type: "run" }>,
   snapshot: unknown,
+  delivered = false,
 ) {
   if (!pilot) throw new Error("This Paws has no installed agents.");
   const providerId = command.profile.agent;
@@ -121,6 +122,14 @@ export function resolveProviderLaunch(
     provider.definition.configuration?.secretSlots?.length
   )
     throw new Error("Provider or saved settings unavailable.");
+  // Invariant: A turn that a runner already has keeps the version it started with after an update.
+  const started = delivered ? command.provider : undefined;
+  if (
+    started?.providerId === providerId &&
+    started.implementationVersion !== provider.definition.implementationVersion &&
+    started.implementation?.package === pilot.approved?.get(provider)?.package
+  )
+    return started;
   validatePluginInput(createPluginRegistry([provider]), settings);
   if (provider.program && !provider.program.program.restoresSessions) {
     delete command.resumeSessionId;

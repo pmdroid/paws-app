@@ -12890,7 +12890,14 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     if (!saved) return true;
     try {
       checkPipeline(this.options.pawsRoot, saved.pipeline, this.options.verifyStages);
-      await this.pluginSettings(item.id).launch(item.id, saved.pluginInputs);
+      const pluginInputs = await this.pluginSettings(item.id).launch(
+        item.id,
+        saved.pluginInputs,
+        saved.repositoryConfig,
+        saved.profiles.implementer.agent,
+      );
+      if (pluginInputs !== saved.pluginInputs)
+        await this.saveProfileSnapshot(runId, { ...saved, pluginInputs });
     } catch (error) {
       await this.fail(
         item,
