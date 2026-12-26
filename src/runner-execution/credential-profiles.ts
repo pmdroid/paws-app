@@ -40,6 +40,8 @@ export function runnerCredentialProfile(agent: string) {
           throw new Error("Agent sign-in is unsafe");
         seen.add(file.path);
       }
+      if (profile && seen.size === 1 && seen.has(profile.state))
+        throw new Error("Missing Claude sign-in");
       // Security: A key in the same delivery would bypass the stored sign-in's refresh lease.
       if (profile && seen.has(profile.key) && seen.has(profile.stored))
         throw new Error("Agent sign-in is unsafe");

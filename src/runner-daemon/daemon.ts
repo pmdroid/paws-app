@@ -481,7 +481,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
     try {
       const context = agentCredentialContext(command.id, accountId, credential.version);
       written = credentialFiles(openForRunner(localKey(options.root), credential.sealed, context));
-      if (!written.length) return;
+      if (!written.length) throw new CredentialUnavailable();
       // Security: Rotating credentials stay sealed and would otherwise skip the file store's validation.
       files.validate?.(named.agent, written);
       if (held?.files) {

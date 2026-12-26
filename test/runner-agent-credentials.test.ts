@@ -1036,8 +1036,13 @@ test("the sealed refresh path rejects duplicate and cross-profile files before a
     async ({ daemon, plane }) => {
       const login = command("sealed-check", "login_check");
       plane.commands = () => [login];
-      for (const path of [".codex/auth.json", ".claude/.credentials.json"]) {
-        plane.files = [stored[0]!, { path, data: "e30=" }];
+      for (const payload of [
+        [],
+        [stored[1]!],
+        [stored[0]!, { path: ".codex/auth.json", data: "e30=" }],
+        [stored[0]!, stored[0]!],
+      ]) {
+        plane.files = payload;
         const result = await daemon.pollCommands();
         expect(result.rejected).toEqual(["account_unavailable"]);
         expect(result.commands).toHaveLength(0);
