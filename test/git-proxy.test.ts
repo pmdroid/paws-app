@@ -164,7 +164,7 @@ function gitHost(before?: (request: Request) => Response | Promise<Response> | n
 
 type State = { ended?: boolean; access?: () => HostAnswer<GitAccess>; onAccess?: () => void };
 
-const repositoryOf = (name: string) => ({ owner: "fixture", repo: name });
+const repositoryOf = (name: string) => ({ id: `fixture/${name}` });
 
 async function paws(options: {
   url: (name: string) => string;

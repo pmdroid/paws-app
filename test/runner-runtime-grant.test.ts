@@ -45,7 +45,7 @@ function git(args: string[], cwd: string) {
 }
 
 type Refusal = "expired-once" | "fenced" | null;
-type InTransit = Partial<Record<"credential" | "transcript" | "finish", number[]>>;
+type InTransit = Partial<Record<"handOver" | "transcript" | "finish", number[]>>;
 
 async function settleUntil(
   tick: () => Promise<unknown>,
@@ -63,11 +63,11 @@ async function settleUntil(
 }
 
 async function fixture(input: {
-  pushMs?: number;
+  publishMs?: number;
   chunkMs?: number;
   refuse?: Refusal;
   inTransit?: InTransit;
-  fenceWriteCredential?: boolean;
+  fenceHandOver?: boolean;
   githubRead?: { failures: number; token: string; error?: () => Error };
 }) {
   const root = mkdtempSync(join(tmpdir(), "paws-runtime-grant-"));
@@ -108,12 +108,7 @@ async function fixture(input: {
     generation: 1,
     issuedAt: wall,
     expiresAt: wall + 36_000_000,
-    repository: {
-      owner: "acme",
-      repo: "widgets",
-      remoteUrl: "https://github.com/acme/widgets.git",
-      baseSha,
-    },
+    repository: { id: "acme/widgets", baseSha },
     profile: { agent: "claude", model: null },
     prompt: "Implement the assigned issue",
     ...(input.githubRead ? { githubRead: true as const } : {}),
@@ -137,9 +132,10 @@ async function fixture(input: {
   let alive = true;
   let preserving = false;
   let readAttempts = 0;
-  const calls = { credential: 0, transcript: 0, finish: 0 };
+  const calls = { handOver: 0, transcript: 0, finish: 0 };
   const posted: RunnerResult[] = [];
-  const accesses: string[] = [];
+  const handOvers: string[] = [];
+  const bundles = acceptedBundles();
   const refuseInTransit = (endpoint: keyof InTransit) => {
     if (input.inTransit?.[endpoint]?.includes(++calls[endpoint]))
       throw new RunnerRequestError(403, "POST", endpoint, 1, "Runner grant expired.");
@@ -155,6 +151,13 @@ async function fixture(input: {
         "Runner work request is denied or invalid.",
       );
   };
+  const handingOver = (step: string, token: string) => {
+    if (offline) throw new RunnerRequestError(503, "POST", step, 1);
+    handOvers.push(step);
+    if (input.fenceHandOver) throw new RunnerRequestError(409, "POST", step, 1, "fenced");
+    refuseInTransit("handOver");
+    refuseExpired(token, step);
+  };
   const runtime = await openRunnerRuntime({
     root,
     spool,
@@ -169,10 +172,6 @@ async function fixture(input: {
         git(["clone", "-q", "--bare", join(root, "origin.git"), request.dest!], request.cwd);
       else if (request.operation === "fetch")
         git(["fetch", "-q", join(root, "origin.git"), "+refs/heads/*:refs/heads/*"], request.dest!);
-      else if (request.operation === "push") {
-        wall += input.pushMs ?? 0;
-        git(["push", "-q", "--force", join(root, "origin.git"), request.refspec!], request.cwd);
-      }
     },
     broker: {
       async start(id) {
@@ -196,7 +195,7 @@ async function fixture(input: {
       },
     },
     daemon: {
-      ...acceptedBundles(),
+      ...bundles,
       status: () => paired,
       async heartbeat() {
         return { leases: [{ runId: "run", generation: 1, expiresAt: wall + 60_000 }], fenced: [] };
@@ -238,25 +237,18 @@ async function fixture(input: {
         posted.push(result);
         return { duplicate: false };
       },
-      async repositoryCredential(_runId, _generation, access, token) {
-        if (offline) throw new RunnerRequestError(503, "POST", "/credential", 1);
-        accesses.push(access);
-        if (access === "write" && input.fenceWriteCredential)
-          throw new RunnerRequestError(
-            409,
-            "POST",
-            "/v1/runs/run/repository-credential",
-            1,
-            "fenced",
-          );
-        refuseInTransit("credential");
-        refuseExpired(token, "/v1/runs/run/repository-credential");
-        return {
-          token: "acme-token",
-          expiresAt: wall + 3_600_000,
-          remoteUrl: command.repository.remoteUrl,
-          branch: access === "write" ? "paws/acme" : null,
-        };
+      async uploadBundle(owner, chunk, token) {
+        handingOver("upload", token);
+        return bundles.uploadBundle(owner, chunk);
+      },
+      async finishBundle(owner, finish, token) {
+        handingOver("finish", token);
+        return bundles.finishBundle(owner, finish);
+      },
+      async bundlePublication(owner, id, token) {
+        handingOver("publication", token);
+        wall += input.publishMs ?? 0;
+        return bundles.bundlePublication(owner, id);
       },
       async renewCertificate() {
         return paired;
@@ -295,7 +287,7 @@ async function fixture(input: {
     grants,
     posted,
     calls,
-    accesses,
+    handOvers,
     checkpointSha,
     preserving: () => preserving,
     offline(value: boolean) {
@@ -409,9 +401,9 @@ linuxOnly("a stalled run publishes its queued checkpoint after reconnecting", as
 });
 
 linuxOnly(
-  "a fenced write credential during stalled checkpoint publication stops retrying the failure result",
+  "a fenced hand-over of a stalled checkpoint stops retrying the failure result",
   async () => {
-    const f = await fixture({ fenceWriteCredential: true });
+    const f = await fixture({ fenceHandOver: true });
     try {
       f.checkpoint();
       f.agentExited();
@@ -424,12 +416,12 @@ linuxOnly(
       await f.settleUntil("preservation timed out", () => f.stopped.length === 2);
       f.offline(false);
       f.advance(60_000);
-      await f.settleUntil("write credential refused", () => f.accesses.includes("write"));
+      await f.settleUntil("hand-over refused", () => f.handOvers.length > 0);
       await f.settleUntil("failure retired", () => f.status().active === null);
-      const writes = f.accesses.filter((access) => access === "write").length;
+      const attempts = f.handOvers.length;
       f.advance(120_000);
       await f.tick();
-      expect(f.accesses.filter((access) => access === "write")).toHaveLength(writes);
+      expect(f.handOvers).toHaveLength(attempts);
       expect(f.posted).toHaveLength(0);
     } finally {
       await f.cleanup();
@@ -482,9 +474,9 @@ linuxOnly("the independent worker preserves the stalled run's candidate", async 
 });
 
 linuxOnly(
-  "a checkpoint whose push outlasts the run grant still sends its event with a fresh grant",
+  "a checkpoint whose publication outlasts the run grant still sends its event with a fresh grant",
   async () => {
-    const f = await fixture({ pushMs: 2 * GRANT_MS });
+    const f = await fixture({ publishMs: 2 * GRANT_MS });
     try {
       f.checkpoint();
       await f.settleUntil("the checkpoint event is sent", () =>
@@ -602,7 +594,7 @@ linuxOnly(
 linuxOnly(
   "a checkpoint whose credential requests outlive their grant retries each with a new grant",
   async () => {
-    const f = await fixture({ inTransit: { credential: [1, 3, 5] } });
+    const f = await fixture({ inTransit: { handOver: [1, 3, 5] } });
     try {
       f.checkpoint();
       await waitFor(
@@ -613,7 +605,14 @@ linuxOnly(
         { what: "the checkpoint event or a stop", timeoutMs: 10_000 },
       );
       expect(f.stopped).toEqual([]);
-      expect(f.accesses).toEqual(["write", "write", "write", "write"]);
+      expect(f.handOvers).toEqual([
+        "upload",
+        "upload",
+        "finish",
+        "finish",
+        "publication",
+        "publication",
+      ]);
       expect(f.sent.map((event) => event.type)).toContain("checkpoint");
     } finally {
       await f.cleanup();
@@ -625,7 +624,7 @@ linuxOnly(
 linuxOnly(
   "a finished turn whose publication requests outlive their grant still posts its candidate",
   async () => {
-    const f = await fixture({ inTransit: { credential: [1, 3, 5], transcript: [1], finish: [1] } });
+    const f = await fixture({ inTransit: { handOver: [1, 3, 5], transcript: [1], finish: [1] } });
     try {
       f.progress("Working on the acme widgets");
       f.finish();
@@ -638,8 +637,15 @@ linuxOnly(
       );
       expect(f.posted[0]!.candidateSha).toBe(f.checkpointSha);
       expect(f.posted[0]!.interrupted).toBeUndefined();
-      expect(f.accesses).toEqual(["write", "write", "write", "write"]);
-      expect(f.calls).toEqual({ credential: 4, transcript: 2, finish: 2 });
+      expect(f.handOvers).toEqual([
+        "upload",
+        "upload",
+        "finish",
+        "finish",
+        "publication",
+        "publication",
+      ]);
+      expect(f.calls).toEqual({ handOver: 6, transcript: 2, finish: 2 });
     } finally {
       await f.cleanup();
     }

@@ -6,7 +6,11 @@ import { commitPatchIds, git, validateCandidateAttribution } from "../src/acp";
 import type { GitCommitPolicy } from "../src/core";
 
 const policy: GitCommitPolicy = {
-  bot: { appId: "99", id: 88, login: "paws-test[bot]" },
+  bot: {
+    login: "paws-test[bot]",
+    name: "Paws",
+    email: "88+paws-test[bot]@users.noreply.github.com",
+  },
   credit: null,
 };
 const roots: string[] = [];

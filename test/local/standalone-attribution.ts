@@ -106,7 +106,11 @@ export async function probeStandaloneAttribution(root: string) {
   });
   await bindLinearSessionTask(db, "session", item.delegationId, { actorId: "steerer" });
   const { run } = await beginImplementRun(db, item.id, now);
-  const bot = { appId: "99", id: 88, login: "paws-test[bot]" };
+  const bot = {
+    login: "paws-test[bot]",
+    name: "Paws",
+    email: "88+paws-test[bot]@users.noreply.github.com",
+  };
   const policyForItem = async (): Promise<GitCommitPolicy> => ({
     bot,
     credit: await delegatorCommitCredit(db, item.id),
@@ -185,12 +189,7 @@ export async function probeStandaloneAttribution(root: string) {
         runId: run.id,
         itemId: item.id,
         generation: 1,
-        repository: {
-          owner: "fixture",
-          repo: "repository",
-          remoteUrl: "https://github.com/fixture/repository.git",
-          baseSha: "a".repeat(40),
-        },
+        repository: { id: "fixture/repository", baseSha: "a".repeat(40) },
         profile: { agent: "claude", model: null },
         prompt: "Implement",
         commitPolicy: policy,

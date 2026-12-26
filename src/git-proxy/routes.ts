@@ -47,9 +47,6 @@ function gitReadStep(method: string, asked: string): GitReadStep | null {
   return method === "POST" && asked === "git-upload-pack" ? "objects" : null;
 }
 
-const repositoryId = (repository: { owner: string; repo: string }): RepositoryId =>
-  `${repository.owner}/${repository.repo}`;
-
 async function readableRepository(
   options: Options,
   runnerId: string,
@@ -75,12 +72,12 @@ async function readableRepository(
       { runnerId, commandId, token },
       now,
     );
-    return repositoryId(command.repository);
+    return command.repository;
   }
   const { runId, generation, repository } = target;
   const { command } = await options.work.authorizeAsync({ runnerId, runId, generation, token });
   if (!command.repository) return null;
-  if (repositoryId(command.repository) === repository) return repository;
+  if (command.repository.id === repository) return repository;
   return command.type === "run" ? ((await options.listed?.(runId, repository)) ?? null) : null;
 }
 

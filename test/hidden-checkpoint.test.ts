@@ -15,8 +15,9 @@ import { git } from "../src/acp";
 import { runGitHubGit } from "../src/git";
 import type { FakeScript } from "../src/acp/testing/script";
 import type { RunnerJob } from "../src/runner-execution";
-import { checkpointRef, createRunnerRepositories } from "../src/runner-repositories";
+import { createRunnerRepositories } from "../src/runner-repositories";
 import { CHECKPOINT_COMMIT_MESSAGE, executeRunnerCommand } from "../src/runner-worker";
+import { landBundle } from "./run-bundle-fake";
 import { RUNNER_ACCOUNT, signInRunnerAccount } from "./runner-account-home";
 
 const linux = process.platform === "linux" && process.getuid!() !== 0;
@@ -55,8 +56,7 @@ async function fixture() {
   const repositories = createRunnerRepositories({
     root: join(root, "cache"),
     home: join(root, "home"),
-    readUrl: async (read) => read.repository.remoteUrl,
-    writeToken: async () => "synthetic",
+    readUrl: async () => remote,
     networkGit: async (input) => {
       if (input.operation !== "clone") {
         await runGitHubGit({ ...input, remoteUrl: remote, env });
@@ -80,12 +80,7 @@ async function fixture() {
       expiresAt: Date.now() + 60_000,
       profile: { agent: "claude", model: "fixture-model" },
       account: RUNNER_ACCOUNT,
-      repository: {
-        owner: "acme",
-        repo: "repo",
-        remoteUrl: "https://github.com/acme/repo.git",
-        baseSha,
-      },
+      repository: { id: "acme/repo", baseSha },
       prompt: "Implement the request",
       ...extra,
     }) as Extract<RunnerJob["command"], { type: "run" }>;
@@ -132,28 +127,15 @@ async function fixture() {
         .filter(Boolean)
         .map((line) => JSON.parse(line) as { type: string; reason?: string; sha?: string })
         .filter((event) => event.type === "checkpoint" && event.sha);
-    let lease: string | undefined;
-    const pushCheckpoint = async (sha: string) => {
-      await repositories.publish(
-        run,
-        {
-          bundle: readFileSync(join(output, `checkpoint-${sha}.bundle`)),
-          sha,
-          branch: BRANCH,
-          ref: checkpointRef(BRANCH),
-        },
-        undefined,
-        lease,
-      );
-      lease = sha;
-    };
-    const publishCandidate = async (sha: string) =>
-      repositories.publish(run, {
-        bundle: readFileSync(join(output, "candidate.bundle")),
+    const pushCheckpoint = (sha: string) =>
+      landBundle(remote, readFileSync(join(output, `checkpoint-${sha}.bundle`)), sha, HIDDEN);
+    const publishCandidate = (sha: string) =>
+      landBundle(
+        remote,
+        readFileSync(join(output, "candidate.bundle")),
         sha,
-        branch: BRANCH,
-        rebase: true,
-      });
+        `refs/heads/${BRANCH}`,
+      );
     return { running, checkout, events, checkpoints, pushCheckpoint, publishCandidate };
   }
   const until = async (ready: () => boolean) => {
@@ -251,7 +233,7 @@ test.skipIf(!linux)(
     await git(["-C", second.checkout, "commit", "-qm", "Add the findings contract"], { env });
     const result = await second.running;
     expect(result.candidateSha).toMatch(/^[a-f0-9]{40}$/);
-    expect(await second.publishCandidate(result.candidateSha!)).toBe(result.candidateSha!);
+    await second.publishCandidate(result.candidateSha!);
     expect(await f.remoteRef(`refs/heads/${BRANCH}`)).toBe(result.candidateSha!);
     const subjects = (
       await git(["--git-dir", f.remote, "log", "--format=%s", `refs/heads/${BRANCH}`])
@@ -269,13 +251,7 @@ test.skipIf(!linux)(
     const f = await fixture();
     const branchHead = await f.commitOn(f.baseSha, `refs/heads/${BRANCH}`, "branch.txt");
     const main = await f.commitOn(f.baseSha, "refs/heads/main", "main.txt");
-    const repository = {
-      owner: "acme",
-      repo: "repo",
-      remoteUrl: "https://github.com/acme/repo.git",
-      baseSha: branchHead,
-      mainSha: main,
-    };
+    const repository = { id: "acme/repo", baseSha: branchHead, mainSha: main };
     let ask!: () => void;
     const asked = new Promise<void>((resolve) => (ask = resolve));
     const first = await f.execute(f.command({ repository }), [working, { type: "hang" }], {

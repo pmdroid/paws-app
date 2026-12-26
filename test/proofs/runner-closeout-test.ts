@@ -1,4 +1,4 @@
-import { ulid } from "../../src/core";
+import { repositoryIdOf, ulid } from "../../src/core";
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
 import { eq } from "drizzle-orm";
@@ -54,8 +54,7 @@ export default {
               );
             const remoteUrl = `https://github.com/${ACME.repository}.git`;
             const repository = {
-              ...repo,
-              remoteUrl,
+              id: repositoryIdOf(repo),
               baseSha: (await getItemCandidate(db, item!.id))!.sha,
             };
             const start = Date.now();

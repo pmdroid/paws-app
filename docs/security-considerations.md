@@ -10,7 +10,7 @@ Keep credentials in Paws' configured secret storage. Follow [Database setup](pos
 
 ## Runner accounts and Docker
 
-Use the separate `paws-agent` account described in [runner enrollment](runner-enrollment.md). Keep the runner's identity keys and personal credentials out of agent workspaces.
+Use the separate `paws-agent` account described in [runner enrollment](runner-enrollment.md). Keep the runner's identity keys and personal credentials out of agent workspaces. Runners get no token that can write to a repository: [Paws publishes their commits](runner-enrollment.md#how-a-runner-reads-and-hands-over-code).
 
 When enabling Docker for agent work, use the rootless daemon provided for the agent account. A container can access files that account can read or write. Consider the repositories and credentials available to the account before enabling it.
 

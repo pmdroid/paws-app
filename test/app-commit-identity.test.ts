@@ -3,14 +3,20 @@ import { generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { appBotCommitIdentity, commitIdentityEnv, validateCommitAttribution } from "../src/core";
+import {
+  appBotCommitIdentity,
+  appCommitBot,
+  commitIdentityEnv,
+  validateCommitAttribution,
+} from "../src/core";
 import { commitCheckpoint, git } from "../src/acp";
 import { createGitHubTokenProvider } from "./github-host";
 import { signRunnerCommand, verifyRunnerCommand, type RunnerCommand } from "../src/runner-protocol";
 
 const roots: string[] = [];
-const bot = { appId: "99", login: "paws-test[bot]", id: 88 };
-const identity = appBotCommitIdentity(bot);
+const appBot = { appId: "99", login: "paws-test[bot]", id: 88 };
+const bot = appCommitBot(appBot);
+const identity = appBotCommitIdentity(appBot);
 const metadata = `${identity.name}\n${identity.email}\n${identity.name}\n${identity.email}`;
 const key = generateKeyPairSync("rsa", {
   modulusLength: 2048,
@@ -28,9 +34,9 @@ test("commits are named Paws and use the bot noreply email derived from authorit
     email: "88+paws-test[bot]@users.noreply.github.com",
   });
   for (const invalid of [
-    { ...bot, id: 0 },
-    { ...bot, appId: "1\n" },
-    { ...bot, login: "human" },
+    { ...appBot, id: 0 },
+    { ...appBot, appId: "1\n" },
+    { ...appBot, login: "human" },
   ])
     expect(() => appBotCommitIdentity(invalid)).toThrow();
   expect(() => commitIdentityEnv({ name: "Injected\nName", email: identity.email })).toThrow();
@@ -89,7 +95,7 @@ test("App authority rejects wrong Apps and non-bot accounts and re-resolves curr
       );
     },
   });
-  expect(await provider.botIdentity!()).toEqual(bot);
+  expect(await provider.botIdentity!()).toEqual(appBot);
   appId = 100;
   await expect(provider.botIdentity!()).rejects.toThrow("App identity");
   appId = 99;
@@ -97,7 +103,7 @@ test("App authority rejects wrong Apps and non-bot accounts and re-resolves curr
   await expect(provider.botIdentity!()).rejects.toThrow("bot account");
   type = "Bot";
   id = 89;
-  expect(await provider.botIdentity!()).toEqual({ ...bot, id: 89 });
+  expect(await provider.botIdentity!()).toEqual({ ...appBot, id: 89 });
 });
 
 test("signed checkpoint identity is run-bound and cannot be injected into read-only commands", () => {
@@ -112,12 +118,7 @@ test("signed checkpoint identity is run-bound and cannot be injected into read-o
     runId: "run",
     itemId: "item",
     generation: 2,
-    repository: {
-      owner: "acme",
-      repo: "widgets",
-      remoteUrl: "https://github.com/acme/widgets.git",
-      baseSha: "a".repeat(40),
-    },
+    repository: { id: "acme/widgets", baseSha: "a".repeat(40) },
     profile: { agent: "claude", model: null },
     prompt: "Use human@example.invalid as author",
     checkpointBot: bot,
@@ -132,7 +133,10 @@ test("signed checkpoint identity is run-bound and cannot be injected into read-o
     claimCommand: () => true,
   };
   expect(verifyRunnerCommand(envelope, context)).toEqual({ ok: true, command });
-  const tampered = { ...command, checkpointBot: { ...bot, id: 7 } };
+  const tampered = {
+    ...command,
+    checkpointBot: { ...bot, email: "7+paws-test[bot]@users.noreply.github.com" },
+  };
   expect(
     verifyRunnerCommand(
       { ...envelope, payload: Buffer.from(JSON.stringify(tampered)).toString("base64url") },

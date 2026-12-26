@@ -94,12 +94,7 @@ const SIGN_INS: Record<
   },
 };
 
-const repository = {
-  owner: "acme",
-  repo: "app",
-  remoteUrl: "https://github.com/acme/app.git",
-  baseSha: "a".repeat(40),
-};
+const repository = { id: "acme/app", baseSha: "a".repeat(40) };
 const work = (agent: RunnerCodingAgent) => ({
   runId: "run",
   itemId: "item",

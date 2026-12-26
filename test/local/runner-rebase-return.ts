@@ -4,12 +4,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { git } from "../../src/acp";
-import {
-  appBotCommitIdentity,
-  commitIdentityEnv,
-  commitPolicyMessage,
-  type GitCommitPolicy,
-} from "../../src/core";
+import { commitIdentityEnv, commitPolicyMessage, type GitCommitPolicy } from "../../src/core";
 import { runGitHubGit } from "../../src/git";
 import { REBASE_CONFLICT_INSTRUCTION } from "../../src/merge";
 import { fetchRunnerCandidate } from "../../src/runner-backend";
@@ -17,12 +12,16 @@ import type { RunnerJob } from "../../src/runner-execution";
 import type { RunnerCommand } from "../../src/runner-protocol";
 import { createRunnerRepositories } from "../../src/runner-repositories";
 import { executeRunnerCommand } from "../../src/runner-worker";
+import { publishThroughPaws } from "../run-bundle-fake";
 import { RUNNER_ACCOUNT, signInRunnerAccount } from "../runner-account-home";
 
 const policy: GitCommitPolicy = {
-  bot: { appId: "99", id: 88, login: "paws-test[bot]" },
+  bot: {
+    login: "paws-test[bot]",
+    name: "Paws",
+    email: "88+paws-test[bot]@users.noreply.github.com",
+  },
   credit: {
-    id: 8,
     login: "steerer",
     name: "Task Steerer",
     email: "8+steerer@users.noreply.github.com",
@@ -48,7 +47,7 @@ export async function probeRunnerRebaseReturn(
     GIT_COMMITTER_NAME: "Fixture",
     GIT_COMMITTER_EMAIL: "fixture@example.invalid",
   };
-  const bot = { ...env, ...commitIdentityEnv(appBotCommitIdentity(policy.bot)) };
+  const bot = { ...env, ...commitIdentityEnv(policy.bot) };
   const invoke = (args: string[], as: NodeJS.ProcessEnv = env) => git(args, { env: as });
   const source = join(root, "source");
   const origin = join(root, "github.git");
@@ -81,20 +80,13 @@ export async function probeRunnerRebaseReturn(
   const newerSha = await commit("newer.txt", "newer\n", "Main moved again");
   await invoke(["-C", source, "push", "-q", origin, "main"]);
 
-  const remoteUrl = "https://github.com/fixture/repository.git";
-  const leases: (string | null)[] = [];
+  const remoteUrl = "http://127.0.0.1:1/relayed.git";
   const repositories = createRunnerRepositories({
     root: join(root, "cache"),
     home,
-    async readUrl(command) {
-      return command.repository.remoteUrl;
-    },
-    async writeToken() {
-      return "fixture-write";
-    },
+    readUrl: async () => remoteUrl,
     async networkGit(input) {
       assert.equal(input.remoteUrl, remoteUrl);
-      if (input.operation === "push") leases.push(input.lease ?? null);
       await runGitHubGit({ ...input, remoteUrl: origin });
     },
   });
@@ -112,7 +104,7 @@ export async function probeRunnerRebaseReturn(
         runId: randomUUID(),
         itemId: randomUUID(),
         generation: 2,
-        repository: { owner: "fixture", repo: "repository", remoteUrl, baseSha: headSha, mainSha },
+        repository: { id: "fixture/repository", baseSha: headSha, mainSha },
         profile: { agent: "claude", model: "fixture-model" },
         account: RUNNER_ACCOUNT,
         prompt: REBASE_CONFLICT_INSTRUCTION,
@@ -192,7 +184,7 @@ export async function probeRunnerRebaseReturn(
   const metadata = (
     await invoke(["-C", source, "show", "-s", "--format=%an <%ae>%n%cn <%ce>", candidateSha])
   ).trim();
-  const identity = appBotCommitIdentity(policy.bot);
+  const identity = policy.bot;
   observe(
     "the agent rebases the conflicting branch onto the run's main as the App bot",
     parents.length === 2 &&
@@ -202,16 +194,17 @@ export async function probeRunnerRebaseReturn(
     { candidateSha, parents, metadata },
   );
 
-  await repositories.publish(rebased.command, {
-    bundle: readFileSync(rebased.bundle),
-    sha: candidateSha,
-    branch,
-  });
+  const handOver = (to: string, bundle: string, sha: string) =>
+    publishThroughPaws({
+      ...{ remote: origin, branch: to, bases: [headSha, mainSha], policy },
+      candidate: { bundle: readFileSync(bundle), sha },
+    });
+  await handOver(branch, rebased.bundle, candidateSha);
   const published = (await invoke(["--git-dir", origin, "rev-parse", branch])).trim();
   observe(
-    "the runner repository cache replaces the branch head with --force-with-lease",
-    published === candidateSha && leases.at(-1) === headSha,
-    { published, leases },
+    "Paws replaces the branch head that the run started from with the rebased commits",
+    published === candidateSha,
+    { published },
   );
 
   await fetchRunnerCandidate({
@@ -221,10 +214,10 @@ export async function probeRunnerRebaseReturn(
     mainSha,
     candidateSha,
     branch,
-    remoteUrl,
+    remoteUrl: origin,
     networkGit: (args) => {
-      assert.equal(args.at(-2), remoteUrl);
-      return invoke(args.with(-2, origin));
+      assert.equal(args.at(-2), origin);
+      return invoke(args);
     },
     signal: AbortSignal.timeout(30_000),
   });
@@ -237,14 +230,10 @@ export async function probeRunnerRebaseReturn(
   const merged = await run(2, merge);
   const mergedSha = merged.result.candidateSha;
   const mergedPublished = mergedSha
-    ? await repositories.publish(merged.command, {
-        bundle: readFileSync(merged.bundle),
-        sha: mergedSha,
-        branch: `${branch}-merged`,
-      })
+    ? await handOver(`${branch}-merged`, merged.bundle, mergedSha)
     : null;
   observe(
-    "a merge commit that pulls in a main newer than the run's main publishes once the runner fetches main",
+    "a merge commit that pulls in a main newer than the run's main is published, because Paws knows the host's main",
     merged.result.run.stopReason === "end_turn" &&
       mergedPublished === mergedSha &&
       (await invoke(["--git-dir", origin, "merge-base", "--is-ancestor", newerSha, mergedSha!]))

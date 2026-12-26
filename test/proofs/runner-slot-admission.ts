@@ -15,7 +15,7 @@ import {
   schedulerRunnerSlots,
 } from "../../src/db";
 import { createRunnerPlacement, itemRunnerVerdictsSteps } from "../../src/runner-placement";
-import { JOB_KIND, RunnerCapacityWait } from "../../src/core";
+import { JOB_KIND, repositoryIdOf, RunnerCapacityWait } from "../../src/core";
 import { workspaceWithRunners, REPOSITORY, NOW } from "../runner-slot-fixture";
 import { recordPlacementRace } from "../../src/scheduler";
 import { createRunnerWork } from "../../src/runner-work";
@@ -95,7 +95,7 @@ export default {
         work.assignSteps(q, {
           ...assignment(itemId, runId),
           type: "checks",
-          repository: { ...repository, baseSha: "a".repeat(40) },
+          repository: { id: repositoryIdOf(repository), baseSha: "a".repeat(40) },
           closeoutRulesFirst: true,
           rulecheckMode: "enforce",
         }),
@@ -169,7 +169,7 @@ export default {
                 },
               }
             : {}),
-          repository: { ...repository, baseSha: "a".repeat(40) },
+          repository: { id: repositoryIdOf(repository), baseSha: "a".repeat(40) },
           prompt: "Implement",
         },
         true,
@@ -209,7 +209,7 @@ export default {
         ...assignment("b", second),
         type: "review",
         profile,
-        repository: { ...repository, baseSha: "a".repeat(40) },
+        repository: { id: repositoryIdOf(repository), baseSha: "a".repeat(40) },
         prompt: "Review",
         account: { accountId: binding.accountId, bindingId: binding.id },
       }),

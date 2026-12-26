@@ -192,9 +192,7 @@ describe("runner command runtimes", () => {
     itemId: "i1",
     generation: 1,
     repository: {
-      owner: "o",
-      repo: "r",
-      remoteUrl: "https://github.com/o/r.git",
+      id: "o/r",
       baseSha: "a".repeat(40),
     },
     profile: { agent: "claude", model: null },

@@ -22,13 +22,10 @@ import { createRunnerWork } from "../src/runner-work";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
 import { seed } from "./pglite-fixtures";
 import { copyMigratedPglite } from "./pglite";
+import { answeredCandidate } from "./published-candidate";
+import { repositoryBinding } from "./repository-binding";
 
-const repository = {
-  owner: "fixture",
-  repo: "repository",
-  remoteUrl: "https://github.com/fixture/repository.git",
-  baseSha: "a".repeat(40),
-};
+const repository = { id: "fixture/repository", baseSha: "a".repeat(40) };
 
 export async function runnerWorkFixture() {
   const root = mkdtempSync(join(tmpdir(), "paws-result-recovery-"));
@@ -91,7 +88,7 @@ export async function runnerWorkFixture() {
     observedAtMs: now(),
   });
   await bindLinearSessionTask(db, "session", item.delegationId, { actorId: "owner" });
-  await bindWorkItemRepository(db, item.id, repository);
+  await bindWorkItemRepository(db, item.id, repositoryBinding(repository));
   const keys = generateKeyPairSync("ed25519");
   const open = () => {
     const work = createRunnerWork({
@@ -144,7 +141,12 @@ export async function runnerWorkFixture() {
     };
     const submit = () =>
       services.results.submit({ runnerId, runId: run.id, generation, token, result });
-    return { command, result, submit };
+    // Why: A result may name a commit only once Paws has published it.
+    const submitPublished = async () => {
+      await answeredCandidate(db, { runId: run.id, generation }, result.candidateSha!);
+      return submit();
+    };
+    return { command, result, submit: submitPublished, submitUnpublished: submit };
   }
   return {
     clock,

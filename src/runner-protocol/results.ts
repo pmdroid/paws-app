@@ -100,13 +100,6 @@ export const RunnerResultSchema = z.strictObject({
     .optional(),
   handedOver: z.literal(true).optional(),
   handoverFailure: z.enum(RUNNER_HANDOVER_FAILURES).optional(),
-  pushFailure: z
-    .strictObject({
-      branch: z.string().min(1).max(256),
-      error: z.string().min(1).max(4096),
-      conflicts: z.array(z.string().min(1).max(4096)).max(100).optional(),
-    })
-    .optional(),
   missingObjects: z
     .strictObject({
       commit: z.string().regex(/^[a-f0-9]{40}$/),
@@ -119,6 +112,13 @@ export const RunnerResultSchema = z.strictObject({
 });
 
 export type RunnerResult = z.infer<typeof RunnerResultSchema>;
+
+// Why: Results stored while runners pushed themselves can hold a failed push.
+export const StoredRunnerResultSchema = z.preprocess((stored) => {
+  if (typeof stored !== "object" || stored === null || !("pushFailure" in stored)) return stored;
+  const { pushFailure: _, ...result } = stored;
+  return result;
+}, RunnerResultSchema);
 
 export const AGENT_SIGNED_OUT = /(?:Not logged in|Invalid API key) · Please run \/login/;
 

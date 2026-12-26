@@ -78,6 +78,7 @@ import {
   RUNNER_TRANSCRIPT_CHUNK_BYTES,
 } from "../../src/runner-transcripts";
 import { answerQuestionSteps, openQuestionSteps } from "../../src/questions";
+import { answeredCandidate } from "../published-candidate";
 import { answerQuestionPg as answerQuestion, askPg as askQuestion } from "../questions";
 import { tempStore } from "../pglite";
 import { seed } from "../pglite-fixtures";
@@ -276,7 +277,11 @@ export async function probeRunnerBackend(
   let importWrongHead = false;
   const artifacts = createRunnerArtifactStore({ root: join(root, "artifact-store"), work });
   let published = false;
-  const bot = { appId: "99", login: "paws-test[bot]", id: 88 };
+  const bot = {
+    login: "paws-test[bot]",
+    name: "Paws",
+    email: "88+paws-test[bot]@users.noreply.github.com",
+  };
   const instanceId = await runnerFixtureInstance(db, now);
   const advance = async (at: number) => {
     await advanceRunnerFixtureInstance(db, instanceId, at);
@@ -2665,8 +2670,10 @@ items:
       commandId: pushCommand.id,
       generation: pushCommand.generation,
     });
-    const pushError =
-      "GitHub git operation failed: fatal: unable to access 'https://github.com/fixture/repository.git/': The requested URL returned error: 502";
+    const pushError = "remote: error: GH006: Protected branch update failed";
+    await answeredCandidate(db, pushCommand, head, {
+      ...{ state: "refused", reason: "host_refused", message: pushError },
+    });
     await results.submit({
       runnerId,
       runId: pushCommand.runId,
@@ -2675,17 +2682,17 @@ items:
       result: {
         ...result(pushCommand),
         stopReason: "error",
-        errorMessage: `The runner stopped this run: the candidate push to paws/unpushed failed 6 times: ${pushError}.`,
-        pushFailure: { branch: "paws/unpushed", error: pushError },
+        errorMessage: "Paws could not publish the commits of this run.",
       },
     });
     const unpushedResult = await pushing;
     assert.equal(unpushedResult.stopReason, "error");
     assert.equal(pushQuestions.length, 1);
-    assert(pushQuestions[0]!.includes("`paws/unpushed`"));
-    assert(pushQuestions[0]!.includes("The requested URL returned error: 502"));
+    const pushBranch = (await getWorkItem(db, unpushed.id))!.branchName!;
+    assert(pushQuestions[0]!.includes(`\`${pushBranch}\``));
+    assert(pushQuestions[0]!.includes(pushError));
     observe(
-      "a candidate push the runner gave up on asks the team once with the push error and branch",
+      "commits that the host refused ask the team once with its answer and the branch",
       true,
       { questions: pushQuestions.length },
     );

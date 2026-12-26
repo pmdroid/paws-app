@@ -28,6 +28,7 @@ import type { RunnerAgentUser } from "../runner-protocol";
 import {
   RUNNER_HELPER_REPOSITORIES,
   RunnerCommandSchema,
+  StoredRunnerCommandSchema,
   RunnerHealthResultSchema,
   RunnerHelperResultSchema,
   type RunnerCommand,
@@ -165,7 +166,7 @@ export async function openRunnerHealthRuntime(options: {
       .orderBy(sql`rowid`)
       .all()) {
       await broker.stop(row.id);
-      const parsed = RunnerCommandSchema.safeParse(JSON.parse(row.payload));
+      const parsed = StoredRunnerCommandSchema.safeParse(JSON.parse(row.payload));
       if (!parsed.success) {
         setPhase(row.id, "interrupted");
         continue;

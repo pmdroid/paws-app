@@ -16,6 +16,7 @@ import {
 import { TERMINAL_WORK_ITEM_STATES } from "../core";
 import type { RunBundleKind } from "../runner-protocol";
 import { type Q, type Steps } from "./db";
+import { reenqueueJobSteps } from "./jobs";
 import type { runBundle } from "./schema-pg/run-bundles";
 
 export type RunBundleRow = typeof runBundle.$inferSelect;
@@ -42,6 +43,58 @@ export function* runBundleSteps(q: Q, where: { id: string } | RunBundleAddress, 
         );
   const query = q.orm.select().from(b).where(match);
   return (yield* q.one(lock ? query.for("update") : query)) ?? null;
+}
+
+export function* lastRunCandidateSteps(q: Q, runId: string, generation: number) {
+  const b = q.t.runBundle;
+  const run = and(eq(b.runId, runId), eq(b.generation, generation));
+  const query = q.orm
+    .select()
+    .from(b)
+    .where(and(run, eq(b.kind, "candidate"), eq(b.status, "ready")));
+  return (yield* q.one(query.orderBy(desc(b.sequence)).limit(1))) ?? null;
+}
+
+// Why: The commits of a finished turn that are not on its branch, and what the host said instead.
+export function* unpublishedCandidateSteps(q: Q, runId: string, generation: number) {
+  const answer = (yield* lastRunCandidateSteps(q, runId, generation))?.publication;
+  return answer?.state === "moved" || answer?.state === "refused" ? answer : null;
+}
+
+export function* runCommitPublishedSteps(q: Q, runId: string, generation: number, head: string) {
+  const b = q.t.runBundle;
+  const kinds = inArray(b.kind, ["candidate", "failed_run"]);
+  const rows = yield* q.all(
+    q.orm
+      .select({ publication: b.publication })
+      .from(b)
+      .where(and(eq(b.runId, runId), eq(b.generation, generation), kinds)),
+  );
+  return rows.some(
+    (row) => row.publication?.state === "published" && row.publication.head === head,
+  );
+}
+
+export const PUBLISH_BUNDLE_JOB = "publish_bundle";
+
+/* Why: A candidate's key names its run, and recovery leaves a run alone while such a job is open.
+ * No other hand-over may hold a run.
+ */
+export function publishBundleJobKey(
+  receipt: Pick<RunBundleRow, "id" | "kind" | "runId" | "generation" | "sequence">,
+): string {
+  if (receipt.kind !== "candidate") return `${PUBLISH_BUNDLE_JOB}:receipt:${receipt.id}`;
+  const key = `${PUBLISH_BUNDLE_JOB}:${receipt.runId}:${receipt.generation}`;
+  return receipt.sequence === 0 ? key : `${key}:${receipt.sequence}`;
+}
+
+/* Why: Also called when the runner asks for the answer, so a job that died, and a bundle stored
+ * before Paws published on hand-over, still get one.
+ */
+export function* publishRunBundleSteps(q: Q, receipt: RunBundleRow, at: number) {
+  const jobKey = publishBundleJobKey(receipt);
+  const payload = { receiptId: receipt.id };
+  return yield* reenqueueJobSteps(q, { queue: PUBLISH_BUNDLE_JOB, jobKey, payload, now: at });
 }
 
 export function* latestReadyRunBundleSteps(

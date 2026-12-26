@@ -60,12 +60,7 @@ async function fixture(
     fingerprint: "fixture",
     expiresAt: now + 3_600_000,
   };
-  const repository = {
-    owner: "acme",
-    repo: "widgets",
-    remoteUrl: "https://github.com/acme/widgets.git",
-    baseSha: "a".repeat(40),
-  };
+  const repository = { id: "acme/widgets", baseSha: "a".repeat(40) };
   const commands: RunnerCommand[] = [
     options.plugin
       ? {
@@ -161,15 +156,6 @@ async function fixture(
       async postResult(_runId, _generation, result) {
         results.push(result);
         return { duplicate: false };
-      },
-      async repositoryCredential() {
-        if (!options.gitError) throw new Error("Repository-free task");
-        return {
-          token: "token",
-          expiresAt: now + 60_000,
-          remoteUrl: repository.remoteUrl,
-          branch: null,
-        };
       },
       async renewCertificate() {
         return paired;

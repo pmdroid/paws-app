@@ -25,12 +25,7 @@ afterEach(async () => {
   for (const handle of open.splice(0)) await handle.close();
 });
 
-const repository = {
-  owner: "fixture",
-  repo: "repository",
-  remoteUrl: "https://github.com/fixture/repository.git",
-  baseSha: "a".repeat(40),
-};
+const repository = { id: "fixture/repository", baseSha: "a".repeat(40) };
 
 function runCommand(generation: number): RunnerCommand {
   return {

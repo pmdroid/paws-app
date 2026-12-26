@@ -125,9 +125,6 @@ for (const failure of ["hung", "rejected"] as const)
         async postResult() {
           return { duplicate: false };
         },
-        async repositoryCredential() {
-          throw new Error("unused");
-        },
         async renewCertificate() {
           return paired;
         },

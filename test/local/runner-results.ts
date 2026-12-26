@@ -1,3 +1,4 @@
+import { answeredCandidate } from "../published-candidate";
 import assert from "node:assert/strict";
 import { createPublicKey, generateKeyPairSync, randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
@@ -28,6 +29,7 @@ import { createRunnerWork } from "../../src/runner-work";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../../src/workspace";
 import { seed } from "../pglite-fixtures";
 import { tempStore } from "../pglite";
+import { repositoryBinding } from "../repository-binding";
 
 type Observe = (name: string, passed: boolean, observed: unknown) => void;
 export async function probeRunnerResults(root: string, observe: Observe) {
@@ -92,13 +94,8 @@ export async function probeRunnerResults(root: string, observe: Observe) {
     await bindLinearSessionTask(db, "result-session", item.delegationId, {
       actorId: "owner",
     });
-    const repository = {
-      owner: "fixture",
-      repo: "repository",
-      remoteUrl: "https://github.com/fixture/repository.git",
-      baseSha: "a".repeat(40),
-    };
-    await bindWorkItemRepository(db, item.id, repository);
+    const repository = { id: "fixture/repository", baseSha: "a".repeat(40) };
+    await bindWorkItemRepository(db, item.id, repositoryBinding(repository));
     await seed(db, (q) =>
       q.orm.insert(q.t.workspaceRepository).values({
         workspaceId: workspace.id,
@@ -264,6 +261,12 @@ export async function probeRunnerResults(root: string, observe: Observe) {
           .status,
         403,
       );
+      if (result.candidateSha) {
+        // Security: A commit that Paws didn't publish for this run is refused.
+        const unpublished = await results.fetch(request({ generation, result }), runnerId);
+        assert.equal(unpublished!.status, 403);
+        await answeredCandidate(db, { runId: run.id, generation }, result.candidateSha);
+      }
       const first = await results.fetch(request({ generation, result }), runnerId);
       assert.equal(first!.status, 200);
       assert.deepEqual(await first!.json(), { duplicate: false });

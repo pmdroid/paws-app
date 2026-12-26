@@ -21,12 +21,7 @@ export async function probeRunnerLinearOutput(root: string) {
     runId: "run",
     itemId: "item",
     generation: 1,
-    repository: {
-      owner: "fixture",
-      repo: "repository",
-      remoteUrl: "https://github.com/fixture/repository.git",
-      baseSha: "a".repeat(40),
-    },
+    repository: { id: "fixture/repository", baseSha: "a".repeat(40) },
     profile: { agent: "codex", model: null },
     prompt: "Inspect source",
   };

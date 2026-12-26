@@ -34,7 +34,6 @@ import { createGitProxyHttp } from "../git-proxy";
 import {
   createAgentReadAccess,
   createAgentReadTokens,
-  createRepositoryCommandAccess,
   createRunnerRepositoryAccess,
 } from "../runner-repository-access";
 import { createRepositoryCommandsHttp } from "../runner-repository-commands";
@@ -56,7 +55,6 @@ import {
 export type RunnerRepositoryAccessOptions = {
   github: GitHubApp;
   installationForRepository(repository: string): Promise<string | null>;
-  checkpointBot?: (repository: string) => Promise<{ appId: string; login: string; id: number }>;
   revokeToken?: (token: string) => Promise<void>;
   granted?: (runId: string, repository: string) => Promise<{ commit: string } | null>;
   listed?: (runId: string, repository: string) => Promise<string | null>;
@@ -327,7 +325,7 @@ export async function startRunnerHttp(services: RunnerServices, options: RunnerH
     },
   });
   const repository = options.repositoryAccess
-    ? createRunnerRepositoryAccess({ ...options.repositoryAccess, work, now: options.now })
+    ? createRunnerRepositoryAccess({ ...options.repositoryAccess, work })
     : undefined;
   const host = options.repositoryAccess?.host;
   const gitProxy =
@@ -353,9 +351,6 @@ export async function startRunnerHttp(services: RunnerServices, options: RunnerH
   void agentRead?.recover();
   const agentReadAccess = agentRead ? createAgentReadAccess({ work, agentRead }) : undefined;
   const repositoryCommands = createRepositoryCommandsHttp({ store: db, now: options.now });
-  const repositoryCommandAccess = options.repositoryAccess
-    ? createRepositoryCommandAccess({ ...options.repositoryAccess, store: db, now: options.now })
-    : undefined;
   const transcriptsHttp = services.transcripts
     ? createRunnerTranscriptsHttp(services.transcripts)
     : undefined;
@@ -392,7 +387,6 @@ export async function startRunnerHttp(services: RunnerServices, options: RunnerH
         (await repository?.(request, runnerId)) ??
         (await agentReadAccess?.(request, runnerId)) ??
         (await repositoryCommands(request, runnerId)) ??
-        (await repositoryCommandAccess?.(request, runnerId)) ??
         (await artifacts.fetch(request, runnerId)) ??
         (await inputs.fetch(request, runnerId)) ??
         (await transcriptsHttp?.(request, runnerId)) ??

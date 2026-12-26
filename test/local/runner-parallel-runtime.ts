@@ -102,9 +102,6 @@ export async function probeParallelRuntime(root: string) {
         async postResult() {
           throw new Error("A held worker cannot complete");
         },
-        async repositoryCredential() {
-          throw new Error("An independent answer needs no repository");
-        },
         async renewCertificate() {
           return paired;
         },

@@ -7,6 +7,7 @@ import {
   offerFixtureModels,
   seed,
 } from "./pglite-fixtures";
+import { answeredCandidate } from "./published-candidate";
 /* Why: Paws gives work only to issue VM runners, and enrollment marks a runner as one only through its VM row. */
 export async function boundPlacementAccounts(db: database.Db) {
   await seed(db, (q) => q.orm.update(q.t.runner).set({ isolation: "issue_vm" }));
@@ -62,7 +63,12 @@ export function boundResultSubmissions(
       : result;
   }
   const submit = results.submit;
-  results.submit = async (input) => submit({ ...input, result: await echo(input.result) });
+  // Why: A runner names a commit only once Paws has published it.
+  results.submit = async (input) => {
+    const { candidateSha } = input.result;
+    if (candidateSha) await answeredCandidate(db, input, candidateSha);
+    return submit({ ...input, result: await echo(input.result) });
+  };
   const probe = health.submit;
   health.submit = async (runnerId, result) => probe(runnerId, await echo(result));
 }

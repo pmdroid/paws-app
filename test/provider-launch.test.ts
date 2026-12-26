@@ -47,6 +47,7 @@ import {
   resolvePluginInputs,
 } from "../src/plugins";
 import { AGENT_PACKAGES } from "../src/agent-catalog";
+import { repositoryBinding } from "./repository-binding";
 
 test("provider commands require a dedicated current binding, frozen profile and live gate at both assignment and delivery", async () => {
   const root = mkdtempSync(join(tmpdir(), "paws-pilot-"));
@@ -124,13 +125,8 @@ test("provider commands require a dedicated current binding, frozen profile and 
       observedAtMs: now,
     });
     await bindLinearSessionTask(db, "session", item.delegationId, { actorId: "owner" });
-    const repository = {
-      owner: "fixture",
-      repo: "repository",
-      remoteUrl: "https://github.com/fixture/repository.git",
-      baseSha: "a".repeat(40),
-    };
-    await bindWorkItemRepository(db, item.id, repository);
+    const repository = { id: "fixture/repository", baseSha: "a".repeat(40) };
+    await bindWorkItemRepository(db, item.id, repositoryBinding(repository));
     const command: Extract<RunnerCommand, { type: "run" }> = {
       id: "work-1",
       type: "run",

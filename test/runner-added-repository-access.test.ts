@@ -1,132 +1,68 @@
 import { expect, test } from "bun:test";
-import { createFakeGitHub } from "../src/github";
+import type { CommitBot } from "../src/core";
 import type { RunnerCommand } from "../src/runner-protocol";
-import { createRunnerRepositoryAccess, REMEMBERED_RUNS } from "../src/runner-repository-access";
+import {
+  createRunnerRepositoryAccess,
+  REMEMBERED_RUNS,
+  rememberCommitBots,
+} from "../src/runner-repository-access";
 import { RunnerWorkFencedError, type RunnerWork } from "../src/runner-work";
 
 const commit = "b".repeat(40);
+const command = {
+  id: "command",
+  type: "run",
+  addRepositories: true,
+  repository: { id: "fixture/repository", baseSha: "a".repeat(40) },
+} as unknown as RunnerCommand;
+const post = (path: string, body: Record<string, unknown>) =>
+  new Request(`https://paws.invalid${path}`, {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${"t".repeat(43)}` },
+    body: JSON.stringify({ generation: 1, ...body }),
+  });
 
 function fixture(
   granted?: (runId: string, repository: string) => Promise<{ commit: string } | null>,
 ) {
-  const now = Date.now();
-  const github = createFakeGitHub();
-  const original = github.mintInstallationToken;
-  const minted: unknown[] = [];
-  github.mintInstallationToken = async (input) => {
-    minted.push(input);
-    return { ...(await original(input)), expiresAt: now + 60 * 60_000 };
-  };
-  const command = {
-    id: "command",
-    type: "run",
-    addRepositories: true,
-    repository: {
-      owner: "fixture",
-      repo: "repository",
-      remoteUrl: "https://github.com/fixture/repository.git",
-      baseSha: "a".repeat(40),
-    },
-  } as unknown as RunnerCommand;
   const work = {
     authorizeAsync: async () => ({ command, branch: "paws/fixture" }),
   } as unknown as RunnerWork;
-  const endpoint = createRunnerRepositoryAccess({
-    github,
-    work,
-    installationForRepository: async () => "1",
-    ...(granted ? { granted } : {}),
-    now: () => now,
-  });
-  const request = (body: Record<string, unknown>) =>
-    endpoint(
-      new Request("https://paws.invalid/v1/runs/run/repository-credential", {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          authorization: `Bearer ${"t".repeat(43)}`,
-        },
-        body: JSON.stringify({ generation: 1, access: "read", ...body }),
-      }),
-      "runner",
-    );
-  const add = (body: Record<string, unknown>) =>
-    endpoint(
-      new Request("https://paws.invalid/v1/runs/run/repository", {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          authorization: `Bearer ${"t".repeat(43)}`,
-        },
-        body: JSON.stringify({ generation: 1, ...body }),
-      }),
-      "runner",
-    );
-  return { minted, request, add };
+  const endpoint = createRunnerRepositoryAccess({ work, ...(granted ? { granted } : {}) });
+  return {
+    endpoint,
+    add: (body: Record<string, unknown>) => endpoint(post("/v1/runs/run/repository", body), "r"),
+  };
 }
 
-test("an added repository gets a read token only when granted, at most five per run", async () => {
+test("an added repository is named by its commit only when granted, at most five per run", async () => {
   const asked: string[] = [];
-  const { minted, request } = fixture(async (runId, repository) => {
+  const { add } = fixture(async (runId, repository) => {
     asked.push(`${runId} ${repository}`);
     return { commit };
   });
-  const response = (await request({ repository: "acme/lib" }))!;
-  expect(response.status).toBe(200);
-  expect(await response.json()).toMatchObject({
-    remoteUrl: "https://github.com/acme/lib.git",
-    branch: null,
-    commit,
-  });
-  expect(asked).toEqual(["run acme/lib"]);
-  expect(minted).toEqual([{ access: "read", repository: "acme/lib", installationId: "1" }]);
-  for (const name of ["two", "three", "four", "five", "two"])
-    expect((await request({ repository: `acme/${name}` }))!.status).toBe(200);
-  expect((await request({ repository: "acme/six" }))!.status).toBe(403);
-  for (const granted of [undefined, async () => null]) {
-    const refused = fixture(granted);
-    expect((await refused.request({ repository: "acme/lib" }))!.status).toBe(403);
-    expect(refused.minted).toEqual([]);
-  }
-});
-
-test("adding a repository names its commit without a token, and counts toward the five of a run", async () => {
-  const { minted, request, add } = fixture(async () => ({ commit }));
   const added = (await add({ repository: "acme/lib" }))!;
   expect([added.status, await added.json()]).toEqual([200, { commit }]);
+  expect(asked).toEqual(["run acme/lib"]);
   for (const body of [{}, { repository: "acme" }, { repository: "acme/lib", access: "read" }])
     expect((await add(body))!.status).toBe(403);
   expect((await add({ repository: "fixture/repository" }))!.status).toBe(403);
-  for (const name of ["two", "three", "four"])
+  for (const name of ["two", "three", "four", "five", "two"])
     expect((await add({ repository: `acme/${name}` }))!.status).toBe(200);
-  expect(minted).toEqual([]);
-  expect((await request({ repository: "acme/five" }))!.status).toBe(200);
   expect((await add({ repository: "acme/six" }))!.status).toBe(403);
-  expect((await fixture(async () => null).add({ repository: "acme/lib" }))!.status).toBe(403);
+  for (const granted of [undefined, async () => null])
+    expect((await fixture(granted).add({ repository: "acme/lib" }))!.status).toBe(403);
 });
 
-test("a request without repository is served for the run's own repository", async () => {
-  const response = (await fixture().request({}))!;
-  expect(response.status).toBe(200);
-  expect(await response.json()).toMatchObject({
-    remoteUrl: "https://github.com/fixture/repository.git",
-    branch: null,
-  });
+test("no route hands a runner a token for the host", async () => {
+  const { endpoint } = fixture(async () => ({ commit }));
+  for (const path of ["/v1/runs/run", "/v1/repository-commands/run"])
+    for (const access of ["read", "write"])
+      expect(await endpoint(post(`${path}/repository-credential`, { access }), "r")).toBeNull();
 });
 
 test("an ended run's added repositories are forgotten once many runs have added one", async () => {
-  const github = createFakeGitHub();
   const ended = new Set<string>();
-  const command = {
-    id: "command",
-    type: "run",
-    repository: {
-      owner: "fixture",
-      repo: "repository",
-      remoteUrl: "https://github.com/fixture/repository.git",
-      baseSha: "a".repeat(40),
-    },
-  } as unknown as RunnerCommand;
   const work = {
     authorizeAsync: async () => ({ command, branch: "paws/fixture" }),
     currentAsync: async (runId: string) => {
@@ -134,30 +70,37 @@ test("an ended run's added repositories are forgotten once many runs have added 
       return { command };
     },
   } as unknown as RunnerWork;
-  const endpoint = createRunnerRepositoryAccess({
-    github,
-    work,
-    installationForRepository: async () => "1",
-    granted: async () => ({ commit }),
-  });
-  const request = async (runId: string, repository: string) =>
-    (await endpoint(
-      new Request(`https://paws.invalid/v1/runs/${runId}/repository-credential`, {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          authorization: `Bearer ${"t".repeat(43)}`,
-        },
-        body: JSON.stringify({ generation: 1, access: "read", repository }),
-      }),
-      "runner",
-    ))!.status;
+  const endpoint = createRunnerRepositoryAccess({ work, granted: async () => ({ commit }) });
+  const add = async (runId: string, repository: string) =>
+    (await endpoint(post(`/v1/runs/${runId}/repository`, { repository }), "runner"))!.status;
   for (const runId of ["live", "ended"])
     for (const name of ["one", "two", "three", "four", "five"])
-      expect(await request(runId, `acme/${name}`)).toBe(200);
+      expect(await add(runId, `acme/${name}`)).toBe(200);
   ended.add("ended");
   for (let index = 0; index < REMEMBERED_RUNS; index++)
-    expect(await request(`run-${index}`, "acme/one")).toBe(200);
-  expect(await request("live", "acme/six")).toBe(403);
-  expect(await request("ended", "acme/six")).toBe(200);
+    expect(await add(`run-${index}`, "acme/one")).toBe(200);
+  expect(await add("live", "acme/six")).toBe(403);
+  expect(await add("ended", "acme/six")).toBe(200);
+});
+
+test("the commit bot is looked up once for each installation, and again after a failure", async () => {
+  const bot: CommitBot = { login: "paws", name: "Paws", email: "paws@paws.invalid" };
+  const lookups: string[] = [];
+  let installation = "1";
+  let fail = true;
+  const botFor = rememberCommitBots({
+    installationForRepository: async () => installation,
+    async bot(repository) {
+      lookups.push(repository);
+      if (fail) throw new Error("GitHub is unavailable");
+      return bot;
+    },
+  });
+  await expect(botFor("acme/one")).rejects.toThrow("unavailable");
+  fail = false;
+  for (let index = 0; index < 3; index++) expect(await botFor("acme/one")).toEqual(bot);
+  expect(lookups).toHaveLength(2);
+  installation = "2";
+  await botFor("acme/one");
+  expect(lookups).toHaveLength(3);
 });

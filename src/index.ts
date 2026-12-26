@@ -162,6 +162,8 @@ import {
   JOB_KIND,
   type IssueClosedEvent,
   type IntakeDecision,
+  repositoryIdOf,
+  storedCommitPolicy,
 } from "./core";
 import {
   workspaceMemberUsable,
@@ -320,7 +322,12 @@ import {
   createGitHubSetupCalls,
   gitHubDelivery,
 } from "./code-host";
-import { createRepositoryReader, useGitTempDirectory, usePublicationRepositories } from "./git";
+import {
+  createRepositoryReader,
+  readyValue,
+  useGitTempDirectory,
+  usePublicationRepositories,
+} from "./git";
 import {
   createGitHubRepositoryAccess,
   checkRepositoryWriteAccess,
@@ -562,7 +569,7 @@ import {
   type RunnerServices,
 } from "./runner-coordinator";
 import { moveWorkItemFilesToObjects } from "./work-files";
-import { cacheRepositoryCredentials } from "./runner-repository-access";
+import { rememberCommitBots } from "./runner-repository-access";
 import { rebaseCommitTitle, rebaseOnRunner } from "./runner-repository-commands";
 import {
   encryptRunnerEvents,
@@ -865,7 +872,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       journal(`Runner authority initialized. Command key: ${ensured.signingKeys[0].keyId}`);
   }
   const env = { ...runtime.env, host: publicDashboard ? runtime.env.host : LOOPBACK };
-  let repositoryAccess = options?.runnerRepositoryAccess;
   const placeOnRunner = runnerDispatch !== null;
   const recordDbCall = observeDbCalls({ log: journal });
   const installedPlugins = await startInstalledPlugins({
@@ -1288,13 +1294,16 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     const repository = repositoryBinding(name);
     return repository && hostFor(repository, "read");
   };
-  repositoryAccess ??= cacheRepositoryCredentials(gitHub.runners);
-  repositoryAccess &&= {
-    ...repositoryAccess,
+  const runnerAccess: RunnerRepositoryAccessOptions = {
+    ...(options?.runnerRepositoryAccess ?? gitHub.runners),
     granted: repositoryGrant({ store, codeHost: repositoryHost }),
     listed: listedRepository(store),
     host: gitHubAccess,
   };
+  const commitBot = rememberCommitBots({
+    installationForRepository: runnerAccess.installationForRepository,
+    bot: async (repository) => readyValue(await gitHubAccess.bot(repository)),
+  });
   const repositoryReader = createRepositoryReader({
     locate: async (path) => {
       const repository = await repositoryAtPath(store, paths.home, path);
@@ -1897,17 +1906,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         ? await store.run((q) => getWorkItemRepositorySteps(q, item.id))
         : chosen;
     if (!selected) throw new Error("Attribution repository is missing");
-    const bot = await gitHub.provider(selected, "read").botIdentity();
-    if (!bot) throw new Error("Attribution App bot authority is unavailable");
+    const bot = readyValue(await gitHubAccess.bot(repositoryIdOf(selected)));
     const policy = options?.commitPolicyForItem
       ? await options.commitPolicyForItem(item)
-      : { bot, credit: await delegatorCommitCredit(store, item.id) };
-    if (
-      bot.appId !== policy.bot.appId ||
-      bot.id !== policy.bot.id ||
-      bot.login !== policy.bot.login
-    )
-      throw new Error("Attribution App bot authority changed");
+      : storedCommitPolicy({ bot, credit: await delegatorCommitCredit(store, item.id) });
+    if (!Bun.deepEquals(bot, policy.bot)) throw new Error("Attribution App bot authority changed");
     return policy;
   };
   const agentSessionObjects = () => {
@@ -2010,7 +2013,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     defaultProfiles: () => resolveAgentProfiles(loadSettings(paths.home)),
     checkSignIn: false,
     root,
-    repositoryAccess,
+    repositoryAccess: runnerAccess,
     transcripts: transcriptObjects && {
       objects: transcriptObjects,
       key: loadRunnerTranscriptKey(join(paths.secretsDir, RUNNER_TRANSCRIPT_KEY_FILE)),
@@ -2357,7 +2360,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             store,
             ...coordinator,
             fetchCandidate: fetchRunnerCandidate,
-            checkpointBot: repositoryAccess?.checkpointBot,
+            checkpointBot: commitBot,
             storedCandidates: githubCommits,
             ...(coordinator.runBundles && {
               storedCheckpoint: storedCheckpoint(coordinator.runBundles),
@@ -3308,9 +3311,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                 const repository = await store.run((q) => getWorkItemRepositorySteps(q, item.id));
                 if (!target || !repository)
                   return { outcome: "failed" as const, reason: "no eligible runner" };
-                const name = `${repository.owner}/${repository.repo}`;
-                const bot = await repositoryAccess?.checkpointBot?.(name);
-                if (!bot) return { outcome: "failed" as const, reason: "no GitHub App bot" };
+                const name = repositoryIdOf(repository);
+                const bot = await commitBot(name);
                 const title = rebaseCommitTitle(
                   (await store.run((q) => getPullRequestDraftSteps(q, item.id)))?.title ??
                     item.title,
@@ -3321,11 +3323,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                     runnerId: target.id,
                     workspaceId: target.workspaceId,
                     itemId: item.id,
-                    repository: {
-                      owner: repository.owner,
-                      repo: repository.repo,
-                      remoteUrl: repository.remoteUrl,
-                    },
+                    repository: name,
                     branch: item.branchName,
                     head: heads.head,
                     main: heads.main,

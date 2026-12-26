@@ -20,6 +20,7 @@ import { openRunnerRuntime } from "../src/runner-runtime";
 import { createRunnerWork } from "../src/runner-work";
 import { issueWorkspaceBootstrap, workspaceTokenHash } from "../src/workspace";
 import { tempStore } from "./pglite";
+import { repositoryBinding } from "./repository-binding";
 
 async function tornDownRun(state: string) {
   const root = mkdtempSync(join(tmpdir(), "paws-checkout-cleanup-"));
@@ -69,13 +70,8 @@ async function tornDownRun(state: string) {
       observedAtMs: now,
     });
     await bindLinearSessionTask(db, "session", item.delegationId, { actorId: "owner" });
-    const repository = {
-      owner: "fixture",
-      repo: "repository",
-      remoteUrl: "https://github.com/fixture/repository.git",
-      baseSha: "a".repeat(40),
-    };
-    await bindWorkItemRepository(db, item.id, repository);
+    const repository = { id: "fixture/repository", baseSha: "a".repeat(40) };
+    await bindWorkItemRepository(db, item.id, repositoryBinding(repository));
     const command: Extract<RunnerCommand, { type: "run" }> = {
       id: "work-1",
       type: "run",
@@ -174,9 +170,6 @@ test("the runtime passes the runs Paws names on a heartbeat to its cleaner", asy
       sendEvent: async () => ({ duplicate: false }),
       answers: async () => ({ answers: [] }),
       postResult: async () => ({ duplicate: false }),
-      repositoryCredential: async () => {
-        throw new Error("Unexpected repository access");
-      },
       renewCertificate: async () => {
         throw new Error("Unexpected renewal");
       },

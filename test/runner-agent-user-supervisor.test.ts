@@ -124,12 +124,7 @@ function prepared(
               itemId: "item",
               runId: "run",
               generation: 1,
-              repository: {
-                owner: "fixture",
-                repo: "repository",
-                remoteUrl: "https://github.com/fixture/repository.git",
-                baseSha: "a".repeat(40),
-              },
+              repository: { id: "fixture/repository", baseSha: "a".repeat(40) },
               closeoutRulesFirst: true,
               rulecheckMode: "shadow",
             }),
