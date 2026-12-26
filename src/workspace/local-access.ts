@@ -26,7 +26,93 @@ const SOURCE_CALLBACK = /^\/api\/settings\/issue-sources\/[a-z][a-z0-9-]*\/callb
 const under = (paths: readonly string[], path: string) =>
   paths.some((entry) => path === entry || path.startsWith(`${entry}/`));
 
-export function isIssueSourceCallback(request: Request): boolean {
+export type LocalRequestFacts = Readonly<{
+  peer: string | null;
+  host: string | null;
+  origin: string | null;
+  fetchSite: string | null;
+  fetchMode: string | null;
+  fetchDest: string | null;
+  forwarded: boolean;
+  write: boolean;
+  upgrade: boolean;
+  target: "page" | "api" | "callback";
+}>;
+
+const REFUSALS = {
+  not_this_computer: "This Paws opens only on the computer that it runs on.",
+  forwarded: "This Paws doesn't answer through a proxy.",
+  wrong_host: "This Paws opens only at the address that it printed at its start.",
+  missing_origin: "This Paws takes changes only from its own dashboard.",
+  wrong_origin: "This Paws answers only its own dashboard.",
+  other_site: "This Paws answers only its own dashboard, in a current browser.",
+} as const;
+type LocalRefusal = keyof typeof REFUSALS;
+
+export type LocalRequestCheck =
+  | Readonly<{ allowed: true }>
+  | Readonly<{ allowed: false; reason: LocalRefusal }>;
+
+const LOOPBACK_PEERS = ["127.0.0.1", "::1", "::ffff:127.0.0.1"];
+/* Security: A name of another site can point at this computer, and pages of other sites and ports run in the owner's browser. So the address has to be the dashboard's own, and only its own pages read or write. */
+export function checkLocalRequest(facts: LocalRequestFacts, listening: URL): LocalRequestCheck {
+  const refuse = (reason: LocalRefusal) => ({ allowed: false, reason }) as const;
+  if (facts.peer === null || !LOOPBACK_PEERS.includes(facts.peer))
+    return refuse("not_this_computer");
+  if (facts.forwarded) return refuse("forwarded");
+  const byName = new URL(listening);
+  byName.hostname = "localhost";
+  const host = facts.host?.toLowerCase();
+  const own = [listening, byName].find((address) => address.host === host);
+  if (own === undefined) return refuse("wrong_host");
+  if (facts.origin === null && (facts.write || facts.upgrade)) return refuse("missing_origin");
+  if (facts.origin !== null && facts.origin !== own.origin) return refuse("wrong_origin");
+  if (facts.fetchSite === "same-origin" || facts.fetchSite === "none") return { allowed: true };
+  if (facts.fetchSite === null)
+    return facts.target === "page" ? { allowed: true } : refuse("other_site");
+  // Why: A link on another site may open a page, and a source's own site sends the browser back to its callback. Neither answers data to that site.
+  const opened =
+    !facts.write &&
+    !facts.upgrade &&
+    facts.fetchMode === "navigate" &&
+    facts.fetchDest === "document" &&
+    facts.target !== "api";
+  return opened ? { allowed: true } : refuse("other_site");
+}
+
+/* Invariant: Every request of a local Paws passes this before anything reads or makes a session. `peer` and `listening` come from the server and never from a header. */
+export function refuseLocalRequest(
+  request: Request,
+  server: { peer: string | null; listening: URL | undefined },
+): Response | null {
+  const { headers, method } = request;
+  const { pathname } = new URL(request.url);
+  if (server.listening === undefined) return refusal(REFUSALS.not_this_computer, 403);
+  const check = checkLocalRequest(
+    {
+      peer: server.peer,
+      host: headers.get("host"),
+      origin: headers.get("origin"),
+      fetchSite: headers.get("sec-fetch-site"),
+      fetchMode: headers.get("sec-fetch-mode"),
+      fetchDest: headers.get("sec-fetch-dest"),
+      forwarded: [...headers.keys()].some(
+        (name) => name === "forwarded" || name.startsWith("x-forwarded-"),
+      ),
+      write: !["GET", "HEAD", "OPTIONS"].includes(method),
+      upgrade: headers.has("upgrade"),
+      target: isIssueSourceCallback(request)
+        ? "callback"
+        : pathname.split("/")[1] === "api"
+          ? "api"
+          : "page",
+    },
+    server.listening,
+  );
+  return check.allowed ? null : refusal(REFUSALS[check.reason], 403);
+}
+
+function isIssueSourceCallback(request: Request): boolean {
   return request.method === "GET" && SOURCE_CALLBACK.test(new URL(request.url).pathname);
 }
 
@@ -40,7 +126,7 @@ export function startLocalWorkspaceAccess(options: {
   now?: () => number;
 }) {
   const now = options.now ?? Date.now;
-  // Why: The owner opens Paws under 127.0.0.1 or localhost and any port, so the origin comes from each request. The server checks first that the request is local.
+  // Why: The owner opens Paws under 127.0.0.1 or localhost, so the origin comes from each request. `refuseLocalRequest` runs first.
   const at = (request: Request) =>
     createWorkspaceAccess({
       ...options,
