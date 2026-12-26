@@ -499,7 +499,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
         credentialFailures.set(bindingId, now());
         journalCaught(error, "daemon.receiveCredential", null);
       }
-      if (!held) files.remove(named.account, named.agent);
+      if (!stored && !files.busy(named.account)) files.remove(named.account, named.agent);
       throw new CredentialUnavailable();
     }
     if (held) {
