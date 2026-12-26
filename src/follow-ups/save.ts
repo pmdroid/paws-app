@@ -146,6 +146,8 @@ export function* saveFollowUpsSteps(q: Q, input: SaveFollowUpsInput): Steps<Save
     now: input.now,
   });
   if (!saved.ok) return saved;
+  const ids = saved.items.map((item) => item.id);
+  if (input.kind === "plan") yield* inheritPersonMergeSteps(q, origin, ids, input.now);
   yield* groupDraftItemsSteps(q, origin.id, saved.items, {
     drafts: input.drafts,
     group: input.kind === "plan",
