@@ -658,11 +658,11 @@ describePglite((connect) => {
             agentCredentialContext(input.commandId, input.accountId, reply.version),
           ),
         );
-      const publish = (runner: typeof winner, leaseId: string, files = ready) =>
+      const publish = (runner: typeof winner, leaseId: string, renewed = ready) =>
         work.finishCredentialRefresh(runner.runnerId, {
           ...runner.input,
           leaseId,
-          files,
+          files: renewed,
         });
       if (agent === "codex") {
         for (const invalid of [
