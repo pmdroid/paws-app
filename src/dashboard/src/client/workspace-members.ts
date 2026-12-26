@@ -1,3 +1,10 @@
+import {
+  contextFacts,
+  contextLink,
+  contextSection,
+  contextTotal,
+  workspaceContext,
+} from "./workspace-context";
 import { journalCaught } from "../journal";
 import { readCsrfToken } from "./csrf";
 import { esc } from "./format";
@@ -80,16 +87,24 @@ function roleCell(member: WorkspaceMemberRow, own: boolean, lastAdmin: boolean):
 
 export function membersTableMarkup(
   members: readonly WorkspaceMemberRow[],
-  input: { userId: string | null; filter: MemberFilter },
+  input: { userId: string | null; filter: MemberFilter; query?: string },
 ): string {
   const usableAdmins = members.filter(
     (member) => member.role === "admin" && memberStatus(member) === "active",
   ).length;
+  const term = input.query?.trim().toLowerCase();
   return settingsTable({
     label: "Workspace members",
     columns: COLUMNS,
     rows: members
-      .filter((member) => matches(member, input.filter))
+      .filter(
+        (member) =>
+          matches(member, input.filter) &&
+          (!term ||
+            [member.name, member.email, member.role].some((value) =>
+              value.toLowerCase().includes(term),
+            )),
+      )
       .map((member) => {
         const own = member.id === input.userId;
         const lastAdmin =
@@ -106,7 +121,7 @@ export function membersTableMarkup(
           ],
         };
       }),
-    empty: EMPTY[input.filter],
+    empty: term ? "No matching members." : EMPTY[input.filter],
   });
 }
 
@@ -157,10 +172,25 @@ export function createMembersSettings() {
   function paint() {
     const [filters, table] = [slot("filters"), slot("table")];
     if (!filters || !table || !members) return;
+    const query = root?.querySelector<HTMLInputElement>("[data-member-query]")?.value;
+    const active = members.filter((member) => memberStatus(member) === "active");
+    workspaceContext(
+      table,
+      contextSection(
+        "Workspace access",
+        contextTotal(active.length, "active members") +
+          contextFacts([
+            ["Admins", active.filter((member) => member.role === "admin").length],
+            ["Members", active.filter((member) => member.role === "member").length],
+            ["Revoked", members.filter((member) => memberStatus(member) === "revoked").length],
+          ]) +
+          contextLink("Audit history", { view: "workspace", page: "audit" }),
+      ),
+    );
     renderMarkup(filters, filtersMarkup(members, filter));
     renderMarkup(
       table,
-      `<div>${membersTableMarkup(members, { userId: workspaceUserId(), filter })}<p class="ds-hint settings-records-note">The workspace must keep an active admin. Revoke is on each row's menu.</p></div>`,
+      `<div>${membersTableMarkup(members, { userId: workspaceUserId(), filter, query })}<p class="ds-hint settings-records-note">The workspace must keep an active admin. Revoke is on each row's menu.</p></div>`,
     );
   }
 
@@ -282,8 +312,10 @@ export function createMembersSettings() {
       }
       renderMarkup(
         root,
-        `<div class="settings-records"><div class="settings-records-bar"><div data-members-filters></div><p class="ds-hint" role="status" data-members-feedback>${esc(message)}</p></div><div data-members-table></div><div data-members-dialog></div></div>`,
+        `<div class="settings-records"><div class="settings-records-bar"><input class="ws-filter" type="search" aria-label="Find a member" placeholder="Find a member" data-member-query><div data-members-filters></div><p class="ds-hint" role="status" data-members-feedback>${esc(message)}</p></div><div data-members-table></div><div data-members-dialog></div></div>`,
       );
+      const search = root.querySelector<HTMLInputElement>("[data-member-query]");
+      if (search) search.oninput = paint;
       paintRefresh();
       paint();
       if (!members) void load();

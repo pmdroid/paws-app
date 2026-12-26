@@ -44,6 +44,7 @@ import {
   setIssueVmStateSteps,
 } from "./records";
 
+import { WakeCheckError } from "./wake-error";
 import { DEFAULT_ISSUE_VM, IssueVmTooLargeError } from "./resources";
 
 export const ISSUE_VM_DEADLINE_MS: Record<IssueVmOperation, number> = {
@@ -88,6 +89,7 @@ export type IssueVmDriver = {
    */
   retireInsteadOfSleep?: boolean;
   create(name: string, call: IssueVmCall): Promise<void>;
+  recheckWake?(name: string): Promise<void>;
   wake(name: string, call: IssueVmCall): Promise<void>;
   sleep(name: string, call: IssueVmCall): Promise<void>;
   delete(name: string, call: IssueVmCall): Promise<void>;
@@ -432,7 +434,7 @@ export function createIssueVmLifecycle(
         return;
       }
       const set: IssueVmMove =
-        op === "create"
+        op === "create" || (op === "wake" && error instanceof WakeCheckError)
           ? { state: "failed", operation: null, deadlineAt: null }
           : { state: "unknown" };
       const hold = op === "create" ? createHold(error) : undefined;
@@ -465,6 +467,21 @@ export function createIssueVmLifecycle(
     );
     if (found === TIMED_OUT || found === STOPPED) return false;
     const released = vm.operation !== null && vm.failure === issueVmStopFailure(vm.operation);
+    // Security: Shutdown can interrupt a wake between power-on and verification.
+    const verify = driver.recheckWake;
+    if (verify && released && vm.operation === "wake" && found === "awake") {
+      try {
+        const result = await bounded(vm, "wake", limits.wake, () => verify(vm.id));
+        if (result === STOPPED || result === TIMED_OUT) return false;
+      } catch (error) {
+        if (!(error instanceof WakeCheckError)) throw error;
+        return move(
+          vm,
+          { state: "failed", operation: null, deadlineAt: null, failure: errorText(error) },
+          "wake verification failed",
+        );
+      }
+    }
     const overdue =
       found === "awake" &&
       !released &&

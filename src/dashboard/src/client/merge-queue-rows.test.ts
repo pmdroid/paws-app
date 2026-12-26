@@ -39,7 +39,7 @@ test("j and k move the selection through waiting and finished rows and stop at b
   expect(selected()).toBe("ENG-101");
   expect(press("j")).toBe(true);
   expect(selected()).toBe("ENG-99");
-  expect(globalThis.document.activeElement?.textContent).toBe("ENG-99");
+  expect(globalThis.document.activeElement?.id).toBe("merge-toggle-ENG-99");
   expect(press("j")).toBe(true);
   expect(selected()).toBe("ENG-99");
   press("k");

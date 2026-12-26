@@ -263,6 +263,8 @@ export default SCENARIOS.flatMap((scenario): Screen[] => [
     act: async (page) => {
       await view("detailed")(page);
       const target = page.locator(READY[scenario].detailed).first();
+      const setup = page.locator("details.issue-setup:not([open]) > summary");
+      if (await setup.isVisible()) await setup.click();
       await target.waitFor();
       if (scenario === "verify") await target.scrollIntoViewIfNeeded();
     },

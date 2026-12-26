@@ -1,5 +1,10 @@
 import { z } from "zod";
-import { legacyAgent, RunnerAgentIdSchema, type RunnerCodingAgent } from "./agents";
+import {
+  RunnerPluginAgentTargetSchema,
+  legacyAgent,
+  RunnerAgentIdSchema,
+  type RunnerCodingAgent,
+} from "./agents";
 import type { RunnerCommand } from "./commands";
 
 export const RUNNER_ACCOUNT_PROTOCOL = 1;
@@ -17,9 +22,10 @@ export const ProviderCapabilitySchema = z.strictObject({
     .string()
     .max(64)
     .regex(/^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$/),
-  runnerIntegrationId: z.literal("codex"),
+  runnerIntegrationId: z.enum(["codex", "plugin"]),
 });
 export const ProviderLaunchRefSchema = ProviderCapabilitySchema.extend({
+  program: RunnerPluginAgentTargetSchema.optional(),
   settingsSnapshotId: z.string().regex(/^[a-f0-9]{64}$/),
 });
 export type ProviderCapability = z.infer<typeof ProviderCapabilitySchema>;

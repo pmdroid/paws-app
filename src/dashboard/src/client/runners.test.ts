@@ -233,8 +233,8 @@ describe("runner list rows", () => {
     );
     expect(group.match(/data-runner-row=/g)).toHaveLength(3);
     expect(group.match(/>2\/4 slots</g)).toHaveLength(2);
-    expect(group.match(/role="columnheader"/g)).toHaveLength(6);
-    expect(group).toContain(">Version</span>");
+    expect(group.match(/role="columnheader"/g)).toHaveLength(4);
+    expect(group).toContain(">CPU</span>");
     expect(group).not.toContain(">Price</span>");
     expect(text(runnerTallyMarkup(list, [], row))).toBe("2 online 4/10 slots");
     const prices = new Map([
@@ -242,7 +242,7 @@ describe("runner list rows", () => {
       [list[1]!.id, 10.5],
       [list[2]!.id, null],
     ]);
-    expect(yourRunnersMarkup(list, { ...row, prices })).toContain(">Price</span>");
+    expect(yourRunnersMarkup(list, { ...row, prices })).toContain("runner-price");
     expect(text(runnerTallyMarkup(list, [host], { ...row, prices }))).toBe(
       "3 online 5/12 slots $99.50/mo",
     );

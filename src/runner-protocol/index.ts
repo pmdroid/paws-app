@@ -201,6 +201,8 @@ export {
 
 export {
   RUNNER_CODING_AGENTS,
+  RunnerPluginAgentTargetSchema,
+  type RunnerPluginAgentTarget,
   RunnerAgentTargetSchema,
   CENTRAL_CREDENTIAL_AGENTS,
   RunnerAgentTargetsSchema,

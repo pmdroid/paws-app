@@ -13,18 +13,22 @@ import { ago, esc, safeHref } from "./format";
 import { ciWaitLine } from "./closeout-activity";
 import { phaseLine, phaseTimeHtml } from "./current-phase";
 import { ciMinutes } from "./github-ci";
-import { filterField, filterTab, keyboardFooter, statusGlyph, toolbar } from "./ui/design-markup";
+import { filterField, filterTab, statusGlyph } from "./ui/design-markup";
 import { renderPushOutages } from "./push-outage";
 import { routeHref } from "./route";
 
-const SHORTCUTS = [
-  ["j k", "move"],
-  ["↵", "expand"],
-  ["o", "open PR"],
-  ["r", "refresh"],
-  ["g i", "issues"],
-  ["?", "all shortcuts"],
-] as const;
+import {
+  ArrowRight,
+  ChevronDown,
+  CircleCheck,
+  CircleMinus,
+  CircleX,
+  Clock3,
+  GitBranch,
+  GitMerge,
+  RefreshCw,
+} from "lucide-react";
+import { actionStyle, heading, icon, workToolbar } from "./work-pages";
 
 export type LaneFilter = "all" | "mine";
 
@@ -95,7 +99,13 @@ export function renderMergeQueue(
     : waiting.length || query
       ? ""
       : `<div class="mq-empty" role="status"><p>${mine ? "None of your lanes has work waiting to merge." : "Nothing is waiting to merge."}</p></div>`;
-  return `<div class="merge-queue">${toolbar("Merge queue", tabs, search)}${renderPushOutages(queue)}<div data-design-primitive="">${empty}${waiting.map((group) => laneSection(rows, group)).join("")}${finished(rows, "Back with the agent", back)}${finished(rows, "Recently merged", merged)}</div>${keyboardFooter({ shortcuts: SHORTCUTS })}</div>`;
+  const header = heading(
+    "Merge queue",
+    "Track pull requests from Closeout through CI and merge.",
+    `<button type="button" ${actionStyle("outline")} data-action="refresh">${icon(RefreshCw)}Refresh checks</button>`,
+  );
+  const waitingCount = waiting.reduce((n, g) => n + g.waiting.length, 0);
+  return `<div data-design-primitive=""><div class="wp-view" data-merge-queue>${header}${workToolbar(tabs, search)}${renderPushOutages(queue)}<div class="wp-split"><div><h2 class="line">Waiting to merge <small>${waitingCount}</small></h2>${empty}${waiting.map((group) => laneSection(rows, group)).join("")}${finished(rows, "Back with the agent", back)}${finished(rows, "Recently merged", merged)}</div>${rail(rows, shown)}</div></div></div>`;
 }
 
 function matching(queue: MergeQueueResponse, group: Group, query: string): Group[] {
@@ -210,17 +220,105 @@ const AFTER_MAIN_MOVES: Record<StatusMergeSettings["mainMoved"], string | null> 
 
 function waitingRow(rows: Rows, group: Group, entry: StatusMergeEntry): string {
   const { queue } = rows;
-  const item = queue.issues.find((candidate) => candidate.id === entry.itemId);
+  const item = queue.issues.find((i) => i.id === entry.itemId);
+  const status = waitStatus(queue, group, entry);
+  const steps = mergeSteps(entry, isMerging(entry, item));
+  const position =
+    entry.position ??
+    (group.settings.order === "queue" ? '<span aria-label="No place yet">–</span>' : "");
+  return renderRow(
+    rows,
+    entry,
+    item,
+    status,
+    entry.acceptedAt,
+    String(position),
+    () => openRow(queue, group, entry, item, steps),
+    notes(group, entry),
+  );
+}
+
+function renderRow(
+  rows: Rows,
+  entry: StatusMergeEntry | StatusMergeOutcome,
+  item: MergeQueueIssue | undefined,
+  status: WaitStatus,
+  at: string,
+  position: string,
+  body: () => string,
+  extra: string[] = [],
+) {
   const id = esc(entry.itemId);
   const open = rows.open(entry.itemId);
-  const steps = mergeSteps(entry, isMerging(entry, item));
-  const status = waitStatus(queue, group, entry);
-  const place =
-    entry.position ??
-    (group.settings.order === "queue" ? `<span aria-label="No place yet">–</span>` : "");
-  const segments = steps.map((step) => `<i data-step="${step.state}"></i>`).join("");
-  const accepted = `Closeout accepted it ${ago(entry.acceptedAt, queue.generatedAt)}`;
-  return `<div role="listitem" class="ds-row mq-row" data-merge-item="${id}" data-merge-row="${id}"${rows.selected === entry.itemId ? ' data-selected="true"' : ""}><span class="mq-place">${place}</span>${issueCells(item, entry.itemId)}${pullLink(item)}<button type="button" class="mq-status" id="merge-toggle-${id}" data-action="merge-expand" aria-expanded="${open}" title="${esc([status.text, status.title, ...notes(group, entry)].filter(Boolean).join(" · "))}">${statusGlyph({ state: status.glyph, glyphOnly: true })}<span class="mq-segments" aria-hidden="true">${segments}</span><span class="mq-text">${esc(status.text)}</span></button><span class="mq-age" title="${esc(accepted)}">${age(entry.acceptedAt, queue.generatedAt)}</span>${open ? openRow(queue, group, entry, item, steps) : ""}</div>`;
+  const active = rows.selected === entry.itemId;
+  const href = routeHref({ view: "issues", id: entry.itemId });
+  const label = [status.text, status.title, ...extra].filter(Boolean).join(" · ");
+  const meta = [entry.repository ?? "repository not known", item?.owner]
+    .filter(Boolean)
+    .join(" · ");
+  return `<div role="listitem" class="wp-pr" data-merge-${"at" in entry ? "outcome" : "item"}="${id}" data-merge-row="${id}"${active ? ' data-selected="true"' : ""} data-active="${active}">
+ <div class="wp-pr-head"><button type="button" id="merge-toggle-${id}" aria-label="${esc(item?.title || entry.itemId)}" data-action="merge-expand" aria-expanded="${open}" title="${esc(label)}">${icon(ChevronDown)}</button>
+ ${statusGlyph({ state: status.glyph, glyphOnly: true })}
+ <div class="ov-name"><b>${esc(item?.title ?? entry.itemId)}</b><small>${position ? position + " · " : ""}<a href="${href}" data-merge-open>${id}</a> · ${esc(meta)} ${pullLink(item)}</small></div>
+ <span class="mq-text">${esc(status.text)}</span><time title="${esc(ago(at, rows.queue.generatedAt))}">${age(at, rows.queue.generatedAt)}</time></div>
+ ${open ? `<div class="wp-pr-body">${item?.branch ? `<div class="wp-branch line">${icon(GitBranch)}<code>${esc(item.branch)}</code>${icon(ArrowRight)}<code>main</code></div>` : ""}${body()}<a ${actionStyle("outline")} href="${href}">Open ${id}${icon(ArrowRight)}</a></div>` : ""}
+ </div>`;
+}
+
+function checks(entry: StatusMergeEntry) {
+  const ci = entry.ciWait?.checks ?? [];
+  if (!ci.length) return "";
+  return ci
+    .map((c) => {
+      const href = safeHref(c.url ?? "");
+      const name = href
+        ? `<a href="${esc(href)}" target="_blank" rel="noopener noreferrer">${esc(c.name)}</a>`
+        : esc(c.name);
+      const duration =
+        c.startedAt && c.completedAt
+          ? Math.max(0, Math.round((Date.parse(c.completedAt) - Date.parse(c.startedAt)) / 1000))
+          : null;
+      const elapsed =
+        duration !== null && Number.isFinite(duration)
+          ? (duration >= 60 ? Math.floor(duration / 60) + "m " : "") + (duration % 60) + "s"
+          : null;
+      return `<div class="line wp-check" data-state="${c.state}">${icon(c.state === "passed" ? CircleCheck : c.state === "failed" ? CircleX : c.state === "skipped" ? CircleMinus : Clock3)}${name}<small>${c.state === "passed" && elapsed ? elapsed : c.state}</small></div>`;
+    })
+    .join("");
+}
+
+function rail(rows: Rows, lanes: Group[]): string {
+  const { queue, selected } = rows;
+  const entry =
+    queue.entries.find((e) => e.itemId === selected) ??
+    queue.history.find((e) => e.itemId === selected);
+  if (!entry) return "";
+  const item = queue.issues.find((i) => i.id === selected);
+  const group = lanes.find((g) =>
+    "waitingFor" in entry ? g.waiting.includes(entry) : g.history.includes(entry),
+  );
+  if (!group) return "";
+  const facts = [
+    ["Repository", entry.repository ?? "Unknown"],
+    ["Project", group.name],
+    ["Owner", group.owner],
+    ["Method", "Squash"],
+    ["Merge order", entry.settings.order === "queue" ? "Queue" : "Each when green"],
+    ["After main moves", AFTER_MAIN_MOVES[entry.settings.mainMoved]],
+  ];
+  const progress =
+    "waitingFor" in entry
+      ? mergeSteps(entry, isMerging(entry, item))
+          .map(
+            (s) =>
+              `<div class="line wp-step">${statusGlyph({ ...STEP_GLYPH[s.state], glyphOnly: true })}${esc(s.name)}<small>${STEP_GLYPH[s.state].label}</small></div>`,
+          )
+          .join("")
+      : "";
+  return `<div class="wp-rail"><h2 class="line">${icon(GitMerge)}Merge lane</h2><p>${pullLink(item)} ${esc("waitingFor" in entry ? waitStatus(queue, group, entry).text : outcomeText(entry))}</p>
+ <dl>${facts.map(([k, v]) => (v ? `<div class="line"><dt>${k}</dt><dd>${esc(v)}</dd></div>` : "")).join("")}</dl>
+ ${progress ? `<h2>Progress${item?.pr ? " · #" + item.pr.number : ""}</h2>${progress}` : ""}
+ <a class="wp-link line" href="${routeHref({ view: "issues", id: entry.itemId })}"><code>${esc(entry.itemId)}</code>${esc(item?.title ?? "Open issue")}${icon(ArrowRight)}</a></div>`;
 }
 
 function openRow(
@@ -246,7 +344,12 @@ function openRow(
     ...(entry.waiting ? [`<span>${ciWaitLine(entry.waiting)}</span>`] : []),
     ...notes(group, entry).map((note) => `<span>${esc(note)}</span>`),
   ];
-  return `<div class="mq-open"><ol class="mq-steps" aria-label="Merge steps">${line}</ol>${about.length ? `<div class="mq-notes">${about.join("")}</div>` : ""}</div>`;
+  const ci = entry.ciWait?.checks ?? [];
+  const segments = ci.length
+    ? ci.map((c) => `<i data-ci="${c.state}"></i>`)
+    : steps.map((step) => `<i data-step="${step.state}"></i>`);
+  const list = `<ol class="mq-steps" aria-label="Merge steps">${line}</ol>`;
+  return `<div class="wp-track" aria-hidden="true">${segments.join("")}</div>${checks(entry)}<div class="wp-merge">${ci.length ? `<details><summary>Merge steps</summary>${list}</details>` : list}${about.length ? `<div class="mq-notes">${about.join("")}</div>` : ""}</div>`;
 }
 
 const STEP_GLYPH: Record<StepState, { state: ItemState; label: string }> = {
@@ -377,21 +480,24 @@ function finished(rows: Rows, title: string, entries: StatusMergeOutcome[]): str
 function finishedRow(rows: Rows, entry: StatusMergeOutcome): string {
   const { queue } = rows;
   const item = queue.issues.find((candidate) => candidate.id === entry.itemId);
-  const id = esc(entry.itemId);
-  const merged = entry.outcome === "merged";
-  const when = `${entry.repository ? `${entry.repository} · ` : ""}${ago(entry.at, queue.generatedAt)}`;
-  return `<div role="listitem" class="ds-row mq-row" data-merge-outcome="${id}" data-merge-row="${id}"${rows.selected === entry.itemId ? ' data-selected="true"' : ""}><span class="mq-place">${statusGlyph({ state: merged ? "merged" : "stopped", glyphOnly: true, ...(merged ? {} : { label: "Left the queue" }) })}</span>${issueCells(item, entry.itemId)}${pullLink(item)}<span class="mq-status" title="${esc(when)}"><span class="mq-text">${esc(outcomeText(entry))}</span></span><span class="mq-age" title="${esc(when)}">${age(entry.at, queue.generatedAt)}</span></div>`;
+  const status: WaitStatus = {
+    glyph: entry.outcome === "merged" ? "merged" : "stopped",
+    text: outcomeText(entry),
+  };
+  return renderRow(
+    rows,
+    entry,
+    item,
+    status,
+    entry.at,
+    "",
+    () => `<p>${esc(status.text)} · ${esc(ago(entry.at, queue.generatedAt))}</p>`,
+  );
 }
 
 function outcomeText(entry: StatusMergeOutcome): string {
   if (entry.outcome === "merged") return "merged to main";
   return entry.reason === "conflict" ? "merge conflict, sent back" : "CI failed, sent back";
-}
-
-function issueCells(item: MergeQueueIssue | undefined, id: string): string {
-  const href = routeHref({ view: "issues", id });
-  const title = item?.title ?? "";
-  return `<a class="mq-id" href="${href}" data-merge-open>${esc(id)}</a><a class="mq-title" href="${href}" tabindex="-1" title="${esc(title)}">${esc(title)}</a>`;
 }
 
 function pullLink(item: MergeQueueIssue | undefined): string {

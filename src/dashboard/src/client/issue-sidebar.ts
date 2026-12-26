@@ -1,6 +1,7 @@
 import {
   BookMarked,
   Bot,
+  ChevronDown,
   ChevronRight,
   Clock3,
   Copy,
@@ -16,33 +17,25 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import type { IssueDetailResponse, StatusRun } from "../contract";
-import { esc, safeHref } from "./format";
+import { durationLabel, esc, safeHref } from "./format";
 import { issueIcon } from "./issue-icons";
 import { issueVmProperty, issueVmStatus } from "./issue-vms";
+import type { IssueVmSetupView } from "./issue-vm-setup";
+import type { IssueView } from "./issue-layout";
+import { sectionOpen, type CloseoutView } from "./closeout";
 import { agentCost, timeCostToggleKey } from "./issue-time-cost";
 
 function fact(icon: LucideIcon, label: string, value: string): string {
   return `<div class="issue-fact"><dt>${issueIcon(icon)}${label}</dt><dd>${value}</dd></div>`;
 }
 
-export function issuePropertiesList({
-  issue: item,
-  project,
-  splitParent,
-}: IssueDetailResponse): string {
-  const owner = item.owner;
-  const initials = owner
-    ?.split(/\s+/)
-    .slice(0, 2)
-    .map((part) => part[0])
-    .join("")
-    .toUpperCase();
-  const avatar = initials
-    ? `<span class="issue-avatar" aria-hidden="true">${esc(initials)}</span>`
-    : "";
+export function issuePropertiesList(
+  { issue: item, project, splitParent }: IssueDetailResponse,
+  run: StatusRun | undefined,
+  elapsed: string,
+): string {
   const rows = [
-    fact(UserRound, "Owner", avatar + esc(owner ?? "Unassigned")),
-    fact(Folder, "Project", esc(item.project?.name ?? "No project")),
+    fact(UserRound, "Owner", esc(item.owner ?? "Unassigned")),
     fact(BookMarked, "Repository", esc(project.repo)),
   ];
   if (item.branch)
@@ -53,6 +46,8 @@ export function issuePropertiesList({
         `<code>${esc(item.branch.replace(/\b[0-9A-HJKMNP-TV-Z]{26}\b/g, "…"))}</code><button type="button" class="issue-link-button" data-copy-branch="${esc(item.branch)}" aria-label="Copy branch">${issueIcon(Copy)}</button>`,
       ),
     );
+  rows.push(fact(Bot, "Agent", esc(run?.agent ?? item.agent)));
+  if (elapsed) rows.push(fact(Clock3, "Elapsed", esc(elapsed)));
   const pr = item.pr;
   if (pr) {
     const url = safeHref(pr.url);
@@ -87,17 +82,18 @@ export function issuePropertiesList({
       );
     }
   }
-  return `<h2>${splitParent ? "Properties" : "Issue details"}</h2><dl>${rows.join("")}</dl>`;
+  return `<section><h2>${splitParent ? "Properties" : "Issue details"}</h2><dl>${rows.join("")}</dl></section>`;
 }
 
 export function issueRunList(
-  { issue: item, issueVm, generatedAt }: IssueDetailResponse,
+  { issue: item, issueVm, generatedAt, questions }: IssueDetailResponse,
   run: StatusRun | undefined,
-  elapsed: string,
   route: string,
+  source: string,
+  setup: IssueVmSetupView | null,
 ): string {
   const rows = [
-    fact(Bot, "Agent", esc(run?.agent ?? item.agent)),
+    fact(Folder, "Project", esc(item.project?.name ?? "No project")),
     fact(
       Server,
       "Runner",
@@ -116,44 +112,80 @@ export function issueRunList(
   }
   const attempt = run?.attempt || item.attempts;
   if (attempt > 0) rows.push(fact(History, "Attempt", String(attempt)));
-  if (elapsed) rows.push(fact(Clock3, "Elapsed", esc(elapsed)));
   if (route) rows.push(fact(Waypoints, "Route", route));
-  return `<h2>Run details</h2><dl class="issue-run-details">${rows.join("")}</dl>`;
+  rows.push(fact(BookMarked, "Source", esc(source)));
+  const caption = [item.project?.name, attempt > 0 ? `Attempt ${attempt}` : "", run?.runner]
+    .filter(Boolean)
+    .join(" · ");
+  const reused = setup?.attempts.at(-1)?.steps.find((step) => step.id === "reused");
+  const vmNote = reused
+    ? `<p>The runner reused a VM.${reused.ms === null ? "" : ` Setup took ${durationLabel(reused.ms)}.`}</p>`
+    : "";
+  const rounds = questions.find((q) => q.itemId === item.id && q.linkAsk?.rounds)?.linkAsk?.rounds;
+  const high = rounds?.open.filter((finding) => finding.severity === "P1").length;
+  const review = high
+    ? `<p>The reviewer flagged ${high} P1 ${high === 1 ? "finding" : "findings"}.</p>`
+    : "";
+  return `<section class="issue-run-meta"><h2>Run details</h2>
+    <details id="issue-run-properties"><summary>${esc(caption || "Runner and source")}${issueIcon(ChevronDown)}</summary><dl>${rows.join("")}</dl></details>
+    ${vmNote}${review}</section>`;
 }
 
-export function issueSource(source: string): string {
-  return `<dl class="issue-source">${fact(BookMarked, "Source", esc(source))}</dl>`;
-}
-
-export function issueUsage(snapshot: IssueDetailResponse, expanded: boolean): string {
+export function issueUsage(
+  snapshot: IssueDetailResponse,
+  {
+    mode,
+    costsOpen,
+    closeout,
+    limits,
+  }: {
+    mode: IssueView;
+    costsOpen: boolean;
+    closeout: CloseoutView;
+    limits: string;
+  },
+): string {
   const { issue: item, timeCost } = snapshot;
   const spend = snapshot.questions.find((q) => q.itemId === item.id && q.linkAsk?.spend)?.linkAsk
     ?.spend;
-  if (!timeCost && !spend) return "";
+  if (!timeCost && !spend && !limits) return "";
   const agent = timeCost?.issue.agent;
   const usd = (n: number) => "$" + n.toFixed(2);
-  const usage = (
-    label: string,
-    value: string,
-    count?: number,
-    limit?: number,
-    units: (n: number) => string = String,
-  ) => {
-    const bounded = limit !== undefined && limit > 0 && count !== undefined;
-    // Why: Only a spend question knows about repository overrides and grants.
-    const reference =
-      bounded && !spend
-        ? ' title="Workspace default. Repository limits and approved increases can differ."'
-        : "";
-    return `<div class="issue-usage"${reference}><div>${label}<span><b>${esc(value)}</b>${bounded ? " / " + units(limit) : ""}</span></div>${bounded ? `<meter aria-label="${label}" class="issue-meter-scale" min="0" max="${limit}" value="${Math.min(limit, count)}"></meter>` : ""}</div>`;
-  };
+  const budget = (n: number) => (Number.isInteger(n) ? "$" + n : usd(n));
   const defaults = spend ? undefined : snapshot.workspaceLimits;
   const amount = agent?.amounts.length === 1 ? agent.amounts[0] : undefined;
-  const dollars = amount?.currency === "USD" ? amount.micros / 1_000_000 : undefined;
-  const turns = spend?.turns?.count ?? agent?.turns;
+  const dollars =
+    spend?.spentUsd ?? (amount?.currency === "USD" ? amount.micros / 1_000_000 : undefined);
+  const limit = spend?.budgetUsd ?? defaults?.spendUsd;
   const price = spend ? usd(spend.spentUsd) : agent ? agentCost(agent) : "";
-  const toggle = timeCost
-    ? `<button type="button" class="issue-link-button" data-action="section-toggle" data-item="${esc(timeCostToggleKey(item.id, "detailed"))}" data-open="${expanded}" data-attempt="1" aria-expanded="${expanded}" aria-label="Time and cost breakdown">Details${issueIcon(ChevronRight)}</button>`
+  const boundedSpend = dollars !== undefined && limit !== undefined && limit > 0;
+  const total = boundedSpend ? `${price} of ${budget(limit)}` : price;
+  const turns = spend?.turns?.count ?? agent?.turns;
+  const turnLimit = spend?.turns?.limit ?? defaults?.turns;
+  // Why: Only a spend question knows about repository overrides and grants.
+  const reference = defaults
+    ? ' title="Workspace default. Repository limits and approved increases can differ."'
     : "";
-  return `<h2>Usage${toggle}</h2>${turns === undefined ? "" : usage("Turns", String(turns), turns, spend?.turns?.limit ?? defaults?.turns)}${usage("Agent spend", price, spend?.spentUsd ?? dollars, spend?.budgetUsd ?? defaults?.spendUsd, (n) => (Number.isInteger(n) ? "$" + n : usd(n)))}`;
+  const usage = (label: string, value: string, count?: number, maximum?: number) => {
+    const bounded = maximum !== undefined && maximum > 0 && count !== undefined;
+    const meter = bounded
+      ? `<meter aria-label="${label}" class="issue-meter-scale" min="0" max="${maximum}" value="${Math.min(maximum, count)}"></meter>`
+      : "";
+    return `<div class="issue-usage"${bounded ? reference : ""}><div>${label}${value ? `<span>${esc(value)}</span>` : ""}</div>${meter}</div>`;
+  };
+  const toggle = timeCost
+    ? `<button type="button" class="issue-link-button" data-action="section-toggle" data-item="${esc(timeCostToggleKey(item.id, mode))}" data-open="${costsOpen}" data-attempt="1" aria-expanded="${costsOpen}" aria-label="Time and cost breakdown">Time and cost${issueIcon(ChevronRight)}</button>`
+    : "";
+  const key = `issue-usage:${mode}:${item.id}`;
+  const open = sectionOpen(closeout, key, mode === "detailed");
+  const turnValue =
+    turns === undefined
+      ? ""
+      : turnLimit && turnLimit > 0
+        ? `${turns} of ${turnLimit}`
+        : String(turns);
+  return `<section><details class="issue-rail-usage"${open ? " open" : ""}><summary data-action="section-toggle" data-item="${esc(key)}" data-attempt="1" data-open="${open}"${reference}><h2>Usage</h2><span>${esc(total)}</span>${issueIcon(ChevronDown)}</summary>
+    ${price ? usage("Agent spend", boundedSpend ? "" : price, dollars, limit) : ""}
+    ${turns === undefined ? "" : usage("Turns", turnValue, turns, turnLimit)}
+    ${limits && price ? `<details id="issue-usage-limits"><summary>View limits</summary>${limits}</details>` : limits}${toggle}</details></section>`;
 }

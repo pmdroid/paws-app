@@ -94,7 +94,10 @@ test("the page names its issue, check and repository and lists the issue's other
   expect(status).toContain("Attempt 2");
   expect(status).toContain(">visual-proof</a>");
   expect(status).toContain("Video 1:23");
-  expect(html).toContain('loading="lazy"');
+  expect(html).toContain('data-proof-file="before"');
+  expect(html).toContain("data-proof-review");
+  expect(html).toContain('data-proof-filter="video"');
+  expect(html).not.toContain("<video");
   expect(html).toContain(`href="${closeoutOutputHref(shown)}"`);
   expect(html).toContain("pmdroid/paws-app");
   expect(html).toContain(`href="${evidencePageHref("before")}"`);

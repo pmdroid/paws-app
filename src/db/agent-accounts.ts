@@ -40,6 +40,7 @@ import {
   type RunnerCommand,
 } from "../runner-protocol";
 import { type Q, type Db, type Steps } from "./db";
+import { runnerAgentCurrentVersionSteps } from "./runner-agents";
 import { jsonText } from "./json-text";
 import { TEARDOWN_UNRESOLVED } from "./runner-capacity";
 import { runnerLeaseCutoff } from "./runner-lease";
@@ -878,7 +879,7 @@ export function* runnerAccountUnsupportedSteps(
   target: string | { accountId: string },
   agent: string,
 ) {
-  const refusal = agentIdProblem(q, agent, "dispatch");
+  const refusal = agentIdProblem(q, agent, "active");
   if (refusal) return refusal;
   const { runnerAccountCapability: c, runner: r } = q.t;
   const row = yield* q.one(
@@ -895,6 +896,25 @@ export function* runnerAccountUnsupportedSteps(
     return "The issue VM runner can't keep agent sign-ins in memory only";
   if (issueVm && agent === "opencode" && row.protocol < RUNNER_OPENCODE_MEMORY_PROTOCOL)
     return "The issue VM runner is too old for OpenCode: it can't keep OpenCode's sign-in in memory only";
+  if (!legacyAgent(agent)) {
+    const reported = RunnerAccountCapabilitySchema.safeParse({
+      protocol: row.protocol,
+      bindings: JSON.parse(row.bindings),
+    });
+    if (
+      typeof target !== "string" ||
+      !reported.success ||
+      reported.data.bindings.some(
+        (b) =>
+          b.bindingId === target &&
+          (b.agent !== agent || b.provider?.runnerIntegrationId !== "plugin"),
+      ) ||
+      !(yield* runnerAgentCurrentVersionSteps(q, runnerId, agent)) ||
+      !(yield* bindingHasControlPlaneAuthSteps(q, target, issueVm))
+    )
+      return agentIdProblem(q, agent, "dispatch");
+    return null;
+  }
   const agentUnsupported = runnerAccountAgentUnsupported(agent);
   if (agentUnsupported) return agentUnsupported;
   if (typeof target !== "string")

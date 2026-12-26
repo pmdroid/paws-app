@@ -196,6 +196,12 @@ export function linkAskAnchor(hash: string): boolean {
   return Object.values(LINK_ASK_ANCHORS).includes(hash.replace(/^#/, ""));
 }
 
+export function decisionScope(ask: StatusLinkAsk, options: LinkAskCardOptions): string {
+  const sourceless = options.sourceless ?? false;
+  const linear = options.linear !== false ? ` ${LINEAR_REPLY[ask.kind]}` : "";
+  return `${ask.head ? `Commit <span class="mono">${esc(ask.head.slice(0, 7))}</span>. ` : ""}${sourceless ? LINK_ASK_SOURCELESS_ANSWERERS : `${LINK_ASK_ANSWERERS}${linear}`}`;
+}
+
 export function linkAskCard(question: StatusQuestion, options: LinkAskCardOptions = {}): string {
   const sourceless = options.sourceless ?? false;
   const ask = question.linkAsk;
@@ -213,7 +219,6 @@ export function linkAskCard(question: StatusQuestion, options: LinkAskCardOption
       : ask.kind === "rounds" || ask.kind === "spend"
         ? limitButtons(ask, disabled)
         : `<button class="btn primary" type="submit" name="decision" value="approve"${disabled}>${APPROVE[ask.kind]}</button><button class="btn" type="submit" name="decision" value="changes"${disabled}>${ask.kind === "bypass" ? "Send guidance" : ask.kind === "rule" ? "Send back" : "Request changes"}</button>`;
-  const linear = options.linear !== false ? ` ${LINEAR_REPLY[ask.kind]}` : "";
   const heading = ask.spend
     ? spendHeading(ask.spend)
     : ask.rounds
@@ -231,11 +236,11 @@ export function linkAskCard(question: StatusQuestion, options: LinkAskCardOption
   const note = limit
     ? `<details class="issue-decision-note"${draft ? " open" : ""}><summary>Add a note for the agent</summary>${textarea}</details>`
     : `<label class="field"><span>${NOTE_LABELS[ask.kind]}</span>${textarea}</label>`;
-  const who = `${ask.head ? `Commit <span class="mono">${esc(ask.head.slice(0, 7))}</span>. ` : ""}${sourceless ? LINK_ASK_SOURCELESS_ANSWERERS : `${LINK_ASK_ANSWERERS}${linear}`}`;
+  const who = decisionScope(ask, options);
   return `<section id="${LINK_ASK_ANCHORS[ask.kind]}" class="issue-decision link-ask" aria-labelledby="link-ask-${esc(id)}" aria-describedby="link-ask-kind-${esc(id)}" data-link-ask-kind="${ask.kind}"${ask.spend ? ` data-limits="${spendLimits(ask.spend)}"` : ""}><h2 id="link-ask-${esc(id)}">${heading}</h2><span class="sr-only" id="link-ask-kind-${esc(id)}">${ask.spend ? spendKind(ask.spend) : HEADINGS[ask.kind]}</span>${lead}${ask.rounds ? roundsFolds(ask.rounds) : ""}<form class="link-ask-form" data-link-ask="${esc(id)}">${note}<div class="row wrap issue-decision-actions">${buttons}</div><small class="issue-decision-who">${who}</small><p class="muted" role="status">${esc(messages.get(id) ?? "")}</p>${discardLinkAskButton(id, draft !== "")}</form></section>`;
 }
 
-function limitButtons(ask: StatusLinkAsk, disabled: string): string {
+export function limitChoices(ask: StatusLinkAsk) {
   const offered = (
     [
       ["continue", ask.spend ? keepGoingLabel(ask.spend) : allowRoundsLabel(ask.rounds)],
@@ -245,7 +250,7 @@ function limitButtons(ask: StatusLinkAsk, disabled: string): string {
     ] as const
   ).filter(([decision]) => linkAskOffers(ask, decision));
   const recommended = !!ask.rounds?.recommendSplit && linkAskOffers(ask, "split");
-  const ordered = recommended
+  return recommended
     ? [
         ...offered.filter(([decision]) => decision === "split"),
         ...offered.filter(([decision]) => decision === "rethink"),
@@ -253,7 +258,10 @@ function limitButtons(ask: StatusLinkAsk, disabled: string): string {
         ...offered.filter(([decision]) => decision === "stop"),
       ]
     : offered;
-  return ordered
+}
+
+function limitButtons(ask: StatusLinkAsk, disabled: string): string {
+  return limitChoices(ask)
     .map(
       ([decision, label], index) =>
         `<button class="btn${index === 0 ? " primary" : ""}" type="submit" name="decision" value="${decision}"${disabled}>${esc(label)}</button>`,
@@ -262,7 +270,9 @@ function limitButtons(ask: StatusLinkAsk, disabled: string): string {
 }
 
 function allowRoundsLabel(rounds: StatusReviewRounds | undefined): string {
-  return rounds?.limit ? `Allow ${rounds.limit} more rounds` : "Allow more rounds";
+  return rounds?.limit
+    ? `Allow ${rounds.limit} more ${rounds.limit === 1 ? "round" : "rounds"}`
+    : "Allow more rounds";
 }
 
 function ruleCard(question: StatusQuestion, rules: StatusBypassAsk, sourceless: boolean): string {

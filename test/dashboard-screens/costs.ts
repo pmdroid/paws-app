@@ -139,6 +139,13 @@ const unused = {
 const api = {
   ...statusApi(),
   [costs("day")]: { total, entries: days },
+  [costs("repository")]: {
+    total,
+    entries: split([
+      [{ key: "acme/platform" }, 0.68, 0.6, 0.63],
+      [{ key: "acme/web" }, 0.32, 0.4, 0.37],
+    ]),
+  },
   [costs("model")]: { total, entries: models },
   [costs("item")]: { total, entries: issues },
   [unusedRunnerTime]: unused,
@@ -151,10 +158,15 @@ const nothing: CostTotals = {
 };
 
 const press = (name: string) => async (page: Page) => {
-  await page
-    .getByRole("group", { name: "Group by" })
-    .getByRole("button", { name, exact: true })
-    .click();
+  await page.locator(".op-page, .costs-groups").first().waitFor();
+  const choice = page.getByRole("combobox", { name: "Group by" });
+  if ((await choice.isVisible()) || (await page.locator(".op-page").count()))
+    await choice.selectOption({ label: name });
+  else
+    await page
+      .getByRole("group", { name: "Group by" })
+      .getByRole("button", { name, exact: true })
+      .click();
 };
 
 export default [
@@ -167,7 +179,7 @@ export default [
     api,
     widths: [1440],
     async act(page) {
-      await page.locator(".costs-bars > div").nth(13).hover();
+      await page.locator(".op-bars button, .costs-bars > div").nth(13).hover();
     },
   },
   {
@@ -185,6 +197,10 @@ export default [
         setup: { repositories: 2, complete: true },
       },
       [costs("day")]: { total: sum(projects), entries: days },
+      [costs("repository")]: {
+        total: sum(projects),
+        entries: [{ key: "acme/platform", ...sum(projects) }],
+      },
       [costs("project")]: { total: sum(projects), entries: [...projects, ...sharedProjects] },
     },
     act: press("Project"),
@@ -199,7 +215,10 @@ export default [
     path: "/costs",
     api,
     async act(page) {
-      await page.getByRole("tab", { name: "Settings" }).click();
+      await page
+        .getByRole("tab", { name: "Settings" })
+        .or(page.getByRole("button", { name: "Cost settings" }))
+        .click();
     },
   },
 ] satisfies Screen[];

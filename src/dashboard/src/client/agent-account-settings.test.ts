@@ -233,7 +233,7 @@ test("the add form omits an agent with an account and disappears when all agents
     confirm: null,
   };
   const html = renderAgentAccountSettings(view);
-  expect(html).toContain("One account per agent. Sign in to it on each runner.");
+  expect(html).toContain('aria-current="page">Agent accounts</a>');
   expect(html).not.toContain('<option value="claude">');
   expect(html).toContain('<option value="codex">');
   expect(html).not.toContain('<option value="grok">');
@@ -369,7 +369,7 @@ test("Add account sits closed above the lists and opens when there are none", ()
   const add = render([account("A1", "Work")]);
   expect(add.open).toBe(false);
   expect(add.querySelector("summary")?.textContent).toBe("Add account");
-  expect(add.closest("header")?.nextElementSibling?.matches(".acct-group")).toBe(true);
+  expect(add.closest(".acct-page")?.firstElementChild?.contains(add)).toBe(true);
   expect(render([]).open).toBe(true);
 });
 

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { assignShards, shardArgs } from "./test-shards";
@@ -59,5 +59,30 @@ test("missing and unreadable timings preserve the prior Bun invocation", async (
     expect(await shardArgs(args, root, path)).toEqual(expected);
   } finally {
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("Postgres setup must succeed before the watchdog starts test workers", () => {
+  const directory = mkdtempSync(join(tmpdir(), "watchdog-postgres-"));
+  try {
+    const marker = join(directory, "started");
+    const file = join(directory, "worker.test.ts");
+    writeFileSync(
+      file,
+      `import {test} from "bun:test";
+      test("worker", async () => { await Bun.write(${JSON.stringify(marker)}, "started"); });`,
+    );
+    const run = Bun.spawnSync(
+      [process.execPath, join(import.meta.dir, "test-watchdog.ts"), "--parallel=4", file],
+      {
+        cwd: directory,
+        env: { ...process.env, PAWS_TEST_DATABASE_URL: "postgres://[invalid" },
+      },
+    );
+    expect(run.exitCode).not.toBe(0);
+    expect(run.stderr.toString()).toContain("Postgres template");
+    expect(existsSync(marker)).toBe(false);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
   }
 });

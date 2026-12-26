@@ -95,7 +95,8 @@ async function mount(page = createFindings()): Promise<HTMLElement> {
 const grouping = (root: HTMLElement) =>
   root.querySelector<HTMLInputElement>('[name="finding-grouping"]')!;
 
-const tally = (root: HTMLElement) => root.querySelector(".ds-toolbar .findings-tally")?.textContent;
+const tally = (root: HTMLElement) =>
+  root.querySelector(".wp-schedule .findings-tally")?.textContent;
 
 test("the Findings page shows the grouping switch and saves through the settings API", async () => {
   const root = await mount();
@@ -181,21 +182,20 @@ test("j and k move between findings, enter opens one and f goes to the filters",
   findings = [finding(1), finding(2)];
   const page = createFindings();
   const root = await mount(page);
-  const selected = () =>
-    root.querySelector('.ds-row[data-selected="true"]')?.closest(".findings-item")?.id;
+  const selected = () => root.querySelector('[data-findings-open][data-selected="true"]')?.id;
   expect(page.key("Enter")).toBe(false);
   expect(page.key("j")).toBe(true);
   expect(selected()).toBe("finding-1");
   page.key("j");
   page.key("j");
   expect(selected()).toBe("finding-2");
-  expect(document.activeElement?.textContent).toBe("src/file-2.ts:1");
+  expect(document.activeElement?.getAttribute("aria-label")).toBe("src/file-2.ts:1");
   expect(page.key("Enter")).toBe(false);
   (document.activeElement as HTMLElement).click();
-  expect(root.querySelector("#finding-2 .findings-detail")).not.toBeNull();
+  expect(root.querySelector('[data-finding-preview="finding-2"]')).not.toBeNull();
   (document.activeElement as HTMLElement).blur();
   expect(page.key("Enter")).toBe(true);
-  expect(root.querySelector(".findings-detail")).toBeNull();
+  expect(root.querySelector('[data-finding-preview="finding-2"]')).not.toBeNull();
   page.key("k");
   expect(selected()).toBe("finding-1");
   expect(page.key("f")).toBe(true);
@@ -203,6 +203,28 @@ test("j and k move between findings, enter opens one and f goes to the filters",
   expect(page.key("x")).toBe(false);
 });
 
+test("New work uses the selected finding, repository and path", async () => {
+  findings = [finding(1), finding(2)];
+  const drafts: unknown[] = [];
+  const page = createFindings({
+    saved: [],
+    reuse(fields) {
+      drafts.push(fields);
+    },
+  });
+  const root = await mount(page);
+  root.querySelector<HTMLButtonElement>("#finding-2")!.click();
+  root.querySelector<HTMLButtonElement>("[data-finding-work]")!.click();
+  expect(drafts).toEqual([
+    {
+      title: "Finding text",
+      repository: "acme/platform",
+      brief: "src/file-2.ts:1\nFinding text",
+      mode: "code",
+      acceptanceCriteria: "",
+    },
+  ]);
+});
 test("a chosen filter goes into the address and the request", async () => {
   const root = await mount();
   root
@@ -254,5 +276,5 @@ test("following a finding from a group opens it among all findings", async () =>
   await settle();
   await settle();
   expect(searches.at(-1)).toBe("?status=all");
-  expect(root.querySelector("#finding-2 .findings-detail")).not.toBeNull();
+  expect(root.querySelector('[data-finding-preview="finding-2"]')).not.toBeNull();
 });

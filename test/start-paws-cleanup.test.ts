@@ -1,10 +1,9 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import * as db from "../src/db";
 import { applyWorkItemEvent, databaseProbeSteps, onCommittedTransition, type Db } from "../src/db";
-import * as linear from "../src/linear";
 import * as server from "../src/server";
 import { startPaws } from "../src/index";
-import { migratedHome } from "./helpers";
+import { migratedHome, withHomeStore } from "./helpers";
 import { insertWorkItem } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 
@@ -73,24 +72,17 @@ test("a startLoops failure stops the server and closes the database before rejec
   await expect(fetch(new URL("/healthz", started[0]!.url))).rejects.toThrow();
 });
 
-test("a Linear start failure stops the server and closes the database before rejecting", async () => {
-  const started = observeServer();
-  let store: Db | undefined;
-  const real = linear.openLinear;
-  const spy = spyOn(linear, "openLinear").mockImplementation(async (options) => {
-    store = options.store;
-    const opened = await real(options);
-    opened.start = () => Promise.reject(new Error("fake Linear start failure"));
-    return opened;
-  });
-  cleanup.push(() => spy.mockRestore());
-  await expect(startPaws({ PAWS_HOME: await migratedHome(), PAWS_PORT: "0" })).rejects.toThrow(
-    "fake Linear start failure",
-  );
-  expect(spy).toHaveBeenCalledTimes(1);
-  await expect(store!.run(databaseProbeSteps)).rejects.toThrow();
-  expect(started).toHaveLength(1);
-  await expect(fetch(new URL("/healthz", started[0]!.url))).rejects.toThrow();
+test("open work from the old Linear path is named at startup, and Paws still starts", async () => {
+  const warn = spyOn(console, "warn").mockImplementation(() => undefined);
+  cleanup.push(() => warn.mockRestore());
+  const home = await migratedHome();
+  await withHomeStore(home, (store) => insertWorkItem(store, "PAS-7"));
+  const paws = await startPaws({ PAWS_HOME: home, PAWS_PORT: "0" });
+  cleanup.push(() => paws.stop());
+  const named = warn.mock.calls.map((call) => String(call[0]));
+  expect(named.filter((line) => line.includes("old Linear path started"))).toEqual([
+    expect.stringContaining("PAS-7"),
+  ]);
 });
 
 test("a server start failure closes the database before rejecting", async () => {

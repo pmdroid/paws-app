@@ -243,6 +243,8 @@ export function createRunnerArtifactStore(options: {
         ...input,
         generation: value.generation,
       });
+      if (command.type === "task" && command.purpose !== "artifact")
+        throw new Error("Response task cannot upload artifacts.");
       const bytes = Buffer.from(value.data, "base64");
       const expected = Math.min(
         RUNNER_ARTIFACT_CHUNK_BYTES,

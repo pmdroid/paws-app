@@ -93,7 +93,7 @@ test("an admin loads the GitHub section only on Workspace › Integrations", asy
   expect(requests).not.toContain("/api/settings/linear-path");
   showWorkspaceSettingsPage("integrations");
   await settle();
-  expect(requests).toContain("/api/settings/linear-path");
+  expect(requests).not.toContain("/api/settings/linear-path");
   expect(requests).toContain("/api/workspaces/github-app");
   expect(requests).toContain("/api/workspaces/github-setup");
   const section = window.document.querySelector("#workspace-github-integration");

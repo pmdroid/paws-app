@@ -52,6 +52,7 @@ const findings = [
     "Legal-hold rows are deleted when the hold flag is null.",
     2,
     [RETENTION, DELIVERY, EXPORT],
+    { bugClass: "Retention removes rows with unknown hold status" },
   ),
   finding(
     2,
@@ -160,7 +161,7 @@ export default [
     api,
     ready,
     act: async (page: Page) =>
-      await page.getByRole("button", { name: "src/db/retention.ts:88" }).click(),
+      await page.getByRole("button", { name: "apps/api/exports/deliver.ts:41" }).click(),
   },
   {
     name: "findings-schedule",

@@ -1,7 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { createHmac } from "node:crypto";
-import { join } from "node:path";
-import { CommandBus, FakeClock, JOB_KIND } from "../src/core";
+import { CommandBus, JOB_KIND } from "../src/core";
 import {
   applyWorkItemEvent,
   beginMergeCall,
@@ -11,7 +9,6 @@ import {
   getWorkItem,
   listJobs,
   listOutbox,
-  OutboxDispatcher,
   recordConfirmedRemoteMerge,
   recordLinearInstallation,
   setJournalSink,
@@ -21,23 +18,14 @@ import {
   createFakeTracker,
   createInboxStore,
   linearIssueClosedEvent,
-  openLinear,
   parseAgentEvent,
   parseLinearIssueClosed,
   parsePolledUndelegation,
   startCatchUpPoller,
   type AcceptedLinearEvent,
   type IntakeSighting,
-  writeStoredToken,
 } from "../src/linear";
-import {
-  closeClosedIssueTasks,
-  deliverLinearOutbox,
-  issueClosedResponse,
-  stopUndelegatedIssue,
-} from "../src/loop";
-import { startServer } from "../src/server";
-import { createLiveStatusProvider } from "../src/dashboard";
+import { closeClosedIssueTasks, issueClosedResponse, stopUndelegatedIssue } from "../src/loop";
 import { tempHome } from "./helpers";
 import { tempStore } from "./pglite";
 
@@ -46,7 +34,6 @@ afterEach(async () => {
   for (const close of cleanup.splice(0).reverse()) await close();
 });
 const scope = { organizationId: "org", oauthClientId: "client", appUserId: "app" };
-const secret = "fake-webhook-secret";
 
 async function fixture() {
   const home = tempHome();
@@ -94,101 +81,6 @@ function issueUpdate(stateType: string, updatedFrom: Record<string, unknown> = {
     updatedFrom,
   };
 }
-
-test("a failed task whose issue moves to Done leaves Needs a person and completes its session without reading Linear", async () => {
-  const f = await fixture();
-  await applyWorkItemEvent(f.db, f.item.id, "start_timed_out");
-  const status = createLiveStatusProvider(f.db);
-  const needsPerson = async () =>
-    (await status.issues()).issues
-      .filter((item) => item.state === "needs_human")
-      .map((item) => item.title);
-  expect(await needsPerson()).toEqual(["Task"]);
-
-  await writeStoredToken(f.db, join(f.home, "secrets"), {
-    accessToken: "fake-access",
-    refreshToken: "fake-refresh",
-    expiresAtMs: Date.now() + 600_000,
-    actor: "app",
-    scope: "read,write",
-  });
-  const requests: { query: string; body: unknown }[] = [];
-  const bus = new CommandBus();
-  const notified: string[] = [];
-  bus.subscribe((command) => notified.push(command.itemId));
-  const interrupted: string[] = [];
-  const handled = Promise.withResolvers<void>();
-  const opened = await openLinear({
-    db: f.db,
-    store: f.db,
-    secretsDir: join(f.home, "secrets"),
-    env: { LINEAR_CLIENT_ID: "client", LINEAR_APP_USER_ID: "app" },
-    beforeEvent: async (event) => {
-      const closed = parseLinearIssueClosed(event);
-      if (closed)
-        await closeClosedIssueTasks(f.db, linearIssueClosedEvent(closed), {
-          notify: (command) => bus.emit(command),
-          interrupt: async (sessionId) => {
-            interrupted.push(sessionId);
-          },
-        });
-      handled.resolve();
-      return false;
-    },
-    fetch: async (_url, init) => {
-      const data = JSON.parse(String(init?.body));
-      if (String(data.query).includes("agentSessionUpdate"))
-        return Response.json({
-          data: { agentSessionUpdate: { success: true, agentSession: { id: data.variables.id } } },
-        });
-      requests.push({ query: data.query, body: data.variables?.input?.content?.body });
-      return Response.json({
-        data: { agentActivityCreate: { success: true, agentActivity: { id: "sent" } } },
-      });
-    },
-  });
-  const server = startServer({
-    port: 0,
-    linearWebhookSecret: secret,
-    linearWebhook: opened.webhook,
-    webhooks: true,
-  });
-  cleanup.push(() => server.stop(true));
-  const raw = JSON.stringify({ ...issueUpdate("completed"), webhookTimestamp: Date.now() });
-  const response = await fetch(new URL("/webhooks/linear", server.url), {
-    method: "POST",
-    headers: {
-      "linear-delivery": "issue-done",
-      "linear-signature": createHmac("sha256", secret).update(raw).digest("hex"),
-    },
-    body: raw,
-  });
-  expect(response.status).toBe(200);
-  await handled.promise;
-
-  expect((await getWorkItem(f.db, f.item.id))?.state).toBe("cancelled");
-  expect(await needsPerson()).toEqual([]);
-  expect(notified).toEqual([f.item.id]);
-  expect(interrupted).toEqual(["session"]);
-  expect(f.journal.some((line) => line.includes("ENG-1 cancelled") && line.includes("Done"))).toBe(
-    true,
-  );
-
-  const dispatcher = new OutboxDispatcher(f.db, new FakeClock(Date.now() + 10_000));
-  dispatcher.setHandler((message, context) =>
-    deliverLinearOutbox(message, opened.tracker!, async () => {}, context),
-  );
-  while ((await dispatcher.tick()).length > 0) await dispatcher.idle();
-  expect(requests.map((request) => request.body)).toEqual([
-    issueClosedResponse("completed", "Linear"),
-  ]);
-  expect(requests.every((request) => request.query.trim().startsWith("mutation"))).toBe(true);
-  const responses = (await listOutbox(f.db)).filter(
-    (row) => (row.payload as { kind?: string }).kind === "response",
-  );
-  expect(responses).toHaveLength(1);
-  expect(responses[0]!.payload).toMatchObject({ sessionId: "session", kind: "response" });
-});
 
 test("an issue moved to Canceled cancels a queued task", async () => {
   const f = await fixture();

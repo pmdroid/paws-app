@@ -183,6 +183,8 @@ describe("merge queue page", () => {
     expect(statusIntegrity(snapshot)).toEqual([]);
     const html = page(snapshot);
     expect(html).toContain("<h1>Merge queue</h1>");
+    expect(html).toContain("Refresh checks");
+    expect(html).toContain("Merge lane");
     const platform = lane(html, "Aisha Khan · acme/platform");
     const web = lane(html, "Aisha Khan · acme/web");
     expect(html.indexOf(platform)).toBeLessThan(html.indexOf(web));
@@ -194,20 +196,22 @@ describe("merge queue page", () => {
     expect(platform.indexOf("ENG-101")).toBeLessThan(platform.indexOf("ENG-102"));
     expect(platform.indexOf("ENG-102")).toBeLessThan(platform.indexOf("ENG-107"));
     expect(rowText(html, "ENG-102")).toBe(
-      "2 ENG-102 CSV / JSON formatters #415 Waiting for ENG-101 35m",
+      "CSV / JSON formatters 2 · ENG-102 · acme/platform · Aisha Khan #415 Waiting for ENG-101 35m",
     );
-    expect(rowText(html, "ENG-120")).toBe("ENG-120 Landing copy #31 Waiting on CI 5m");
+    expect(rowText(html, "ENG-120")).toBe(
+      "Landing copy ENG-120 · acme/web · Aisha Khan #31 Waiting on CI 5m",
+    );
     expect(html).toContain('href="https://github.com/acme/web/pull/31"');
     for (const gone of ["mergeable(", "<table", 'class="card', 'class="st ', 'class="tag'])
       expect(html).not.toContain(gone);
   });
 
-  test("the first waiting row opens to its four steps in one line, and a person can close it", () => {
+  test("the first waiting row opens to its branch and four steps, and a person can close it", () => {
     const snapshot = twoRepositories();
     const html = page(snapshot);
     expect(html.match(/class="mq-steps"/g)).toHaveLength(1);
     expect(rowText(html, "ENG-101")).toBe(
-      "1 ENG-101 Audit log model #412 Waiting on CI · 4 of 6 checks 50m Rebase onto main 9f1c2ab Re-run Closeout Check closeout-verified Squash merge",
+      "Audit log model 1 · ENG-101 · acme/platform · Aisha Khan #412 Waiting on CI · 4 of 6 checks 50m paws/ENG-101 main Rebase onto main 9f1c2ab Re-run Closeout Check closeout-verified Squash merge Open ENG-101",
     );
     expect(rowHtml(html, "ENG-101")).toContain('aria-expanded="true"');
     const opened = new Map([
@@ -217,7 +221,7 @@ describe("merge queue page", () => {
     const moved = page(snapshot, { filter: "all", userId: null, opened, selected: "ENG-107" });
     expect(rowHtml(moved, "ENG-101")).not.toContain("mq-steps");
     expect(rowText(moved, "ENG-107")).toEndWith(
-      "Squash merge Bug rule: merge order: queue, after main moves: re-run closeout",
+      "Squash merge Bug rule: merge order: queue, after main moves: re-run closeout Open ENG-107",
     );
     expect(moved.match(/data-selected="true"/g)).toHaveLength(1);
     expect(moved).toContain('data-merge-row="ENG-107" data-selected="true"');
@@ -318,7 +322,7 @@ describe("merge queue page", () => {
     const snapshot = twoRepositories();
     snapshot.mergeQueue[0] = entry("ENG-101", "acme/platform", null, "review", 3);
     const html = page(snapshot);
-    expect(rowText(html, "ENG-101")).toStartWith("– ENG-101");
+    expect(rowText(html, "ENG-101")).toStartWith("Audit log model – · ENG-101");
     expect(rowHtml(html, "ENG-101")).toContain('aria-label="No place yet"');
     expect(rowHtml(html, "ENG-121")).not.toContain("No place yet");
   });
@@ -331,9 +335,11 @@ describe("merge queue page", () => {
     expect(back).toBeLessThan(merged);
     expect(html.slice(merged)).toContain("last 24 hours · 1<");
     expect(rowText(html, "ENG-130")).toBe(
-      "ENG-130 Retention job #420 merge conflict, sent back 30m",
+      "Retention job ENG-130 · acme/platform · Aisha Khan #420 merge conflict, sent back 30m",
     );
-    expect(rowText(html, "ENG-99")).toBe("ENG-99 Export button #405 merged to main 2h");
+    expect(rowText(html, "ENG-99")).toBe(
+      "Export button ENG-99 · acme/platform · Aisha Khan #405 merged to main 2h",
+    );
     expect(rowHtml(html, "ENG-99")).toContain("ds-glyph-merged");
     expect(rowHtml(html, "ENG-99")).toContain('aria-label="Pull request 405"');
     const snapshot = twoRepositories();
@@ -363,7 +369,7 @@ describe("merge queue page", () => {
     const lost = lane(html, "Aisha Khan · repository not known");
     expect(html.indexOf(lost)).toBeGreaterThan(html.indexOf(lane(html, "Aisha Khan · acme/web")));
     expect(lost).not.toContain("mq-chip");
-    expect(rowText(html, "ENG-131")).toStartWith("– ENG-131 Lost repository");
+    expect(rowText(html, "ENG-131")).toStartWith("Lost repository – · ENG-131");
   });
 
   test("the empty state", () => {

@@ -11,20 +11,14 @@ import {
   parseIssueListResponse,
   parseMergeQueueResponse,
   parseOverviewResponse,
-  parseQuestionDetailResponse,
-  parseQuestionListResponse,
   parseSetupResponse,
   SETUP_API_PATH,
-  questionPath,
-  QUESTIONS_API_PATH,
   type EvidenceListResponse,
   type EvidenceMetadataResponse,
   type IssueDetailResponse,
   type IssueListResponse,
   type MergeQueueResponse,
   type OverviewResponse,
-  type QuestionDetailResponse,
-  type QuestionListResponse,
   type SetupResponse,
 } from "../contract";
 import { journalCaught } from "../journal";
@@ -37,9 +31,6 @@ export interface PageResources {
   overview: OverviewResponse | null;
   setup: SetupResponse | null;
   mergeQueue: MergeQueueResponse | null;
-  questions: QuestionListResponse | null;
-  question: QuestionDetailResponse | null;
-  missingQuestion: string | null;
   evidenceList: EvidenceListResponse | null;
   evidence: EvidenceMetadataResponse | null;
   missingEvidence: string | null;
@@ -73,16 +64,6 @@ function parseMergeQueue(input: unknown) {
   return parsed.ok ? { ok: true as const, body: parsed.response } : parsed;
 }
 
-function parseQuestions(input: unknown) {
-  const parsed = parseQuestionListResponse(input);
-  return parsed.ok ? { ok: true as const, body: parsed.response } : parsed;
-}
-
-function parseQuestion(input: unknown) {
-  const parsed = parseQuestionDetailResponse(input);
-  return parsed.ok ? { ok: true as const, body: parsed.response } : parsed;
-}
-
 function parseEvidenceList(input: unknown) {
   const parsed = parseEvidenceListResponse(input);
   return parsed.ok ? { ok: true as const, body: parsed.response } : parsed;
@@ -106,9 +87,6 @@ export function createPageLoader(options: PageLoaderOptions) {
     overview: null,
     setup: null,
     mergeQueue: null,
-    questions: null,
-    question: null,
-    missingQuestion: null,
     evidenceList: null,
     evidence: null,
     missingEvidence: null,
@@ -185,35 +163,6 @@ export function createPageLoader(options: PageLoaderOptions) {
           data.mergeQueue = merge?.kind === "loaded" ? merge.body : null;
         });
       }
-      if (resource === "questions") {
-        const read = await resources.read(QUESTIONS_API_PATH, reader, parseQuestions);
-        if (read.kind === "response") return await refused(read.response);
-        return apply(() => (data.questions = read.body));
-      }
-      if (resource === "question" && route.view === "questions" && route.id !== null) {
-        const id = route.id;
-        const [read, list] = await Promise.all([
-          resources.read(questionPath(id), reader, parseQuestion),
-          resources.read(QUESTIONS_API_PATH, reader, parseQuestions).catch((caught) => {
-            journalCaught(caught, "pageLoader.load.questionList", null);
-            return null;
-          }),
-        ]);
-        const questions = list?.kind === "loaded" ? list.body : null;
-        if (read.kind === "response" && read.response.status === 404)
-          return apply(() => {
-            data.questions = questions;
-            data.question = null;
-            data.missingQuestion = id;
-          });
-        if (read.kind === "response") return await refused(read.response);
-        if (read.body.question.id !== id) throw new Error("The engine returned another question");
-        return apply(() => {
-          data.questions = questions;
-          data.question = read.body;
-          data.missingQuestion = null;
-        });
-      }
       if (resource === "evidenceGallery") {
         const read = await resources.read(EVIDENCE_RESOURCE_PATH, reader, parseEvidenceList);
         if (read.kind === "response") return await refused(read.response);
@@ -257,9 +206,6 @@ export function createPageLoader(options: PageLoaderOptions) {
       data.overview = null;
       data.setup = null;
       data.mergeQueue = null;
-      data.questions = null;
-      data.question = null;
-      data.missingQuestion = null;
       data.evidenceList = null;
       data.evidence = null;
       data.missingEvidence = null;

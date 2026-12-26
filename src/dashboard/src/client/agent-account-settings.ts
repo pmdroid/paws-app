@@ -85,7 +85,7 @@ function limitReached(account: CentralAccount) {
   return (account.usage?.limits ?? []).filter((limit) => limit.usedPercent >= 100);
 }
 
-function accountState(account: CentralAccount) {
+export function accountState(account: CentralAccount) {
   if (account.enabled === false) return ["stopped", "Disabled"] as const;
   if (account.signingIn) return ["running", "Signing in"] as const;
   if (!account.credential) return ["awaiting_input", "Signed out"] as const;

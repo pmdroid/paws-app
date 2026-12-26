@@ -1,9 +1,9 @@
 import { providerCredentialSteps } from "./provider-credential";
-import { resolveProviderLaunch, type ProviderPilot } from "./provider";
+import { programTargets, resolveProviderLaunch, type ProviderPilot } from "./provider";
 import { runnerAccessFiles } from "../agent-auth";
 import { randomUUID, type KeyObject } from "node:crypto";
 import type { z } from "zod";
-import { RunnerBlockedError, RunnerCapacityWait } from "../core";
+import { isResponseTaskMode, RunnerBlockedError, RunnerCapacityWait } from "../core";
 import { RunnerWorkFencedError } from "./failure";
 import { blockingIssuesSteps } from "../intake";
 import {
@@ -35,6 +35,7 @@ import {
   getTaskModeSteps,
   getWorkItemRepositorySteps,
   getWorkItemSteps,
+  isNativeWorkItem,
   insertRunnerCommandSteps,
   parkRunnerTurnWaitSteps,
   wakeRunnerTurnWaitSteps,
@@ -62,6 +63,7 @@ import {
   recordRunnerRuntimesSteps,
   recordRunnerSkillsSteps,
   runnerAgentTargetsSteps,
+  runnerAgentCurrentVersionSteps,
   runnerCancelPendingSteps,
   runnerCheckpointPendingSteps,
   branchHeldByOtherItemSteps,
@@ -84,6 +86,7 @@ import {
   taskRequiresRepositorySteps,
   wakeRunnerSlotWaitsSteps,
   workspaceInLinearOrganizationSteps,
+  workspaceMemberSteps,
   workspaceSessionIdsSteps,
   workspaceSessionRepositoryAllowedSteps,
   type Db,
@@ -121,6 +124,8 @@ import {
   type RunnerCommand,
   RunnerAgentTargetSchema,
   type RunnerAgentTarget,
+  type RunnerPluginAgentTarget,
+  RunnerAgentTargetsSchema,
   type RunnerAccountCapability,
   type RunnerInstalledAgent,
   type RunnerInstalledRuntime,
@@ -147,7 +152,7 @@ import {
   RUNNER_CHECKPOINT_LIMIT_MS,
   RUNNER_WAKE_EVENT_TYPES,
 } from "../runner-protocol";
-import { workspaceSecret, workspaceTokenHash } from "../workspace";
+import { canStartWork, workspaceSecret, workspaceTokenHash } from "../workspace";
 import { findOpenQuestionSteps } from "../questions";
 import {
   deliverRepositoryCommands,
@@ -227,7 +232,12 @@ export function createRunnerWork(options: {
     allowPendingQuestion = false,
     allowQueued = false,
     retryAfterAnswer = true,
-  ): Steps<{ item: WorkItemRecord; sessionId: string | null; startedIn: string | null }> {
+  ): Steps<{
+    item: WorkItemRecord;
+    sessionId: string | null;
+    startedIn: string | null;
+    startedBy: string | null;
+  }> {
     const execution = yield* getRunSteps(q, runId);
     const item = execution ? yield* getWorkItemSteps(q, execution.itemId) : null;
     const checkpointing =
@@ -263,7 +273,7 @@ export function createRunnerWork(options: {
         throw new Error("Run has no matching open question.");
       }
     }
-    return { item, sessionId, startedIn };
+    return { item, sessionId, startedIn, startedBy: start?.startedBy ?? null };
   }
   function* taskSteps(
     q: Q,
@@ -297,25 +307,44 @@ export function createRunnerWork(options: {
     userId?: string,
     allowQueued = false,
   ) {
-    const { item, sessionId } = yield* activeTaskSteps(q, runId, allowPendingQuestion, allowQueued);
-    if (sessionId === null) throw new Error("Linear task access is unavailable.");
-    const session = yield* getLinearSessionSteps(q, sessionId);
+    const { item, sessionId, startedIn, startedBy } = yield* activeTaskSteps(
+      q,
+      runId,
+      allowPendingQuestion,
+      allowQueued,
+    );
     const purpose = yield* getTaskModeSteps(q, item.id);
-    const clientId = yield* linearSessionClientIdSteps(q, sessionId);
-    if (
-      !session ||
-      session.stoppedAt !== null ||
-      !clientId ||
-      (purpose !== "answer" && purpose !== "artifact" && purpose !== "plan") ||
-      !(yield* workspaceInLinearOrganizationSteps(q, workspaceId, session.organizationId)) ||
-      (userId !== undefined &&
-        !(yield* workspaceSessionIdsSteps(q, workspaceId, userId, clientId)).includes(sessionId))
-    )
-      throw new RunnerWorkFencedError("Linear response task authority changed");
+    if (!isResponseTaskMode(purpose)) throw new RunnerWorkFencedError("Response task mode changed");
+    let sessionGeneration: number;
+    if (sessionId === null) {
+      if (!isNativeWorkItem(item)) throw new Error("Linear task access is unavailable.");
+      if (
+        startedIn !== workspaceId ||
+        !startedBy ||
+        startedBy !== userId ||
+        !canStartWork(yield* workspaceMemberSteps(q, workspaceId, startedBy)).allowed
+      )
+        throw new RunnerWorkFencedError("Paws response task authority changed");
+      // Security: Paws sessions have no generation. Recheck the starter on every live request.
+      sessionGeneration = 0;
+    } else {
+      const session = yield* getLinearSessionSteps(q, sessionId);
+      const clientId = yield* linearSessionClientIdSteps(q, sessionId);
+      if (
+        !session ||
+        session.stoppedAt !== null ||
+        !clientId ||
+        !(yield* workspaceInLinearOrganizationSteps(q, workspaceId, session.organizationId)) ||
+        (userId !== undefined &&
+          !(yield* workspaceSessionIdsSteps(q, workspaceId, userId, clientId)).includes(sessionId))
+      )
+        throw new RunnerWorkFencedError("Linear response task authority changed");
+      sessionGeneration = session.generation;
+    }
     return {
       item,
-      sessionId,
-      sessionGeneration: session.generation,
+      sessionId: sessionId ?? item.sessionId,
+      sessionGeneration,
       taskModeGeneration: yield* getTaskModeGenerationSteps(q, item.id),
       purpose,
       publishArtifacts: purpose === "artifact",
@@ -340,7 +369,7 @@ export function createRunnerWork(options: {
           command.repository.repo !== current.repository.repo ||
           command.repository.remoteUrl !== current.repository.remoteUrl))
     )
-      throw new RunnerWorkFencedError("Linear response task binding changed");
+      throw new RunnerWorkFencedError("Response task binding changed");
   }
   function* liveSteps(
     q: Q,
@@ -487,6 +516,16 @@ export function createRunnerWork(options: {
       )
     )
       throw new Error("Upgrade the runner to use this provider.");
+    if (
+      reference.program &&
+      (yield* runnerAgentCurrentVersionSteps(
+        q,
+        command.runnerId,
+        reference.providerId,
+        reference.program.id,
+      )) !== reference.program.version
+    )
+      throw new Error("Waiting for the runner to install the plugin program.");
     yield* providerAccountSteps(q, { ...command, provider: reference }, recordAt);
     return reference;
   }
@@ -818,6 +857,7 @@ export function createRunnerWork(options: {
     async commands(
       runnerId: string,
       supports: {
+        pluginPrograms?: boolean;
         providerLaunch?: boolean;
         closeoutStopLimits?: boolean;
         reviewFallback?: boolean;
@@ -864,7 +904,11 @@ export function createRunnerWork(options: {
             const profile = "profile" in payload ? payload.profile : undefined;
             const agent = profile?.agent ?? ("agent" in payload ? payload.agent : null);
             if (payload.type === "run" && payload.provider) {
-              if (!supports.providerLaunch) continue;
+              if (
+                !supports.providerLaunch ||
+                (payload.provider.program && !supports.pluginPrograms)
+              )
+                continue;
               try {
                 yield* providerSteps(q, payload);
               } catch (error) {
@@ -1218,6 +1262,7 @@ export function createRunnerWork(options: {
       liveAfter?: number,
       accounts?: RunnerAccountCapability,
       conversations?: number,
+      pluginPrograms = false,
     ) {
       const running =
         reported && new Set(reported.map(({ runId, generation }) => `${runId}:${generation}`));
@@ -1228,7 +1273,7 @@ export function createRunnerWork(options: {
       );
       let woke = false;
       const reply = await store.transaction(function* (q) {
-        yield* runnerSteps(q, runnerId);
+        const runner = yield* runnerSteps(q, runnerId);
         const aliveAt = yield* lastInstanceHeartbeatSteps(q);
         const offlineCredit =
           aliveAt !== null ? { offlineBudgetMs: RUNNER_OFFLINE_BUDGET_MS, aliveAt } : undefined;
@@ -1252,6 +1297,12 @@ export function createRunnerWork(options: {
         const skills: RunnerSkill[] | undefined = installed && (yield* skillManifestSteps(q));
         if (installed) yield* recordRunnerSkillsSteps(q, runnerId, installed, at);
         if (runtimes) yield* recordRunnerRuntimesSteps(q, runnerId, runtimes, at);
+        if (pluginPrograms) {
+          const known = ({ agent }: { agent: string }) =>
+            legacyAgent(agent) || q.agentProviders?.()?.has(agent);
+          agents = agents?.filter(known);
+          if (accounts) accounts = { ...accounts, bindings: accounts.bindings.filter(known) };
+        }
         if (agents) yield* recordRunnerAgentsSteps(q, runnerId, agents, at);
         if (
           repositories !== undefined &&
@@ -1264,12 +1315,24 @@ export function createRunnerWork(options: {
         if ((reconnected || placementChanged) && (yield* wakeRunnerSlotWaitsSteps(q, runnerId, at)))
           woke = true;
         if (placementChanged) woke = true;
-        let targets: RunnerAgentTarget[] | undefined;
+        let targets: (RunnerAgentTarget | RunnerPluginAgentTarget)[] | undefined;
         if (agents) {
           targets = [];
           for (const target of yield* runnerAgentTargetsSteps(q, runnerId)) {
             const parsed = RunnerAgentTargetSchema.safeParse(target);
             if (parsed.success) targets.push(parsed.data);
+          }
+          if (pluginPrograms) {
+            try {
+              const programs = programTargets(options.providerPilot, runner.workspaceId, [
+                ...(q.agentProviders?.()?.keys() ?? []),
+              ]);
+              const batch = RunnerAgentTargetsSchema.safeParse([...targets, ...programs]);
+              targets = batch.success ? batch.data : undefined;
+            } catch (error) {
+              journalCaught(error, "control.heartbeat.programTargets", null);
+              targets = undefined;
+            }
           }
         }
         /* Invariant: A receipt ACK and an expired command never confirm worker termination. Only

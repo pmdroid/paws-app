@@ -1,5 +1,6 @@
 import type { StatusQuestion } from "../contract";
 import { CornerDownLeft } from "lucide-react";
+import { reviewDecision } from "./review-decision";
 import { issueIcon } from "./issue-icons";
 import { pruneTextDrafts } from "./draft-store";
 import { esc, linkList, plainTask } from "./format";
@@ -24,12 +25,12 @@ import {
   setQuestionChoice,
   type SentReply,
 } from "./question-answer";
-import { questionOptions } from "./questions";
 
 export interface IssueQuestionsOptions {
   linear: boolean;
   sourceless?: boolean;
   inline?: boolean;
+  transcript?: boolean;
   open?: readonly StatusQuestion[];
 }
 
@@ -105,6 +106,21 @@ export function closedQuestionNotices(itemId: string, linear: boolean): string {
 /* Invariant: A reply this tab sent that its question has since taken, shown until dismissed. */
 export function sentReplyNotice(itemId: string, reply: SentReply, lead: string): string {
   return `<section class="issue-line-section issue-question-replied" data-closed-question="${esc(reply.questionId)}" data-replied-question="${esc(reply.questionId)}" role="status"><h2>${esc(plainTask(reply.title))}</h2><p>${esc(lead)}</p><blockquote class="issue-question-draft">${esc(reply.answer)}</blockquote><div class="row wrap"><button class="btn" type="button" data-dismiss-closed-question="${esc(reply.questionId)}" data-item="${esc(itemId)}">Dismiss</button></div></section>`;
+}
+
+export function questionOptions(question: StatusQuestion, disabled: string): string {
+  return question.options
+    .map((option, index) => {
+      const selected = index === question.recommendedOption ? " sel" : "";
+      const rec =
+        index === question.recommendedOption
+          ? '<span class="rec tag lin">agent recommends</span>'
+          : "";
+      return question.answerable
+        ? `<button class="opt btn${selected}" type="submit" name="option" value="${esc(option)}"${disabled}><span class="mono dim">${index + 1}</span>${esc(option)}${rec}</button>`
+        : `<div class="opt static${selected}"><span class="mono dim">${index + 1}</span>${esc(option)}${rec}</div>`;
+    })
+    .join("");
 }
 
 function staticQuestion(question: StatusQuestion): string {
@@ -248,9 +264,12 @@ export function issueQuestions(
   const answerable = plain.filter((question) => question.answerable);
   const decisions = asked
     .filter((question) => question.linkAsk)
-    .map((question) =>
-      linkAskCard(question, { linear: options.linear, sourceless: options.sourceless ?? false }),
-    )
+    .map((question) => {
+      const ask = question.linkAsk!;
+      return options.transcript && ask.kind === "rounds" && ask.rounds
+        ? reviewDecision(question, ask.rounds, options)
+        : linkAskCard(question, options);
+    })
     .join("");
   const cards = `${decisions}${answerable.length ? askForm(answerable, options.linear, options.inline === true) : ""}${plain
     .filter((question) => !question.answerable)

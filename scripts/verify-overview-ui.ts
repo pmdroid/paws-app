@@ -348,6 +348,12 @@ try {
       full.linearBudget!.holdUntil = at(-15);
       await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
       const alerts = page.getByRole("alert", { name: "Linear and intake alerts" });
+      const webhook = alerts.locator("#overview-webhook");
+      const integrations = webhook.getByRole("link", { name: "Open integrations" });
+      await expect(webhook.locator("summary")).toHaveText("Linear webhooks are delayed.");
+      await expect(integrations).toBeHidden();
+      await webhook.locator("summary").click();
+      await expect(integrations).toHaveAttribute("href", "/dashboard/workspace/integrations");
       await expect(alerts).toContainText("Linear has missed webhook deliveries.");
       await expect(alerts).toContainText("Linear rate limit: waiting until");
       await expect(alerts).not.toContainText("requests left this hour");
@@ -356,11 +362,45 @@ try {
       full.intake[0]!.attempts = 2;
       await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
       await expect(alerts.getByText(/2 failed attempts/)).toBeVisible();
+      await expect(integrations).toBeVisible();
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
         width,
       );
     }
     if (!before && scheme === "light") {
+      const review = overviewOf(full);
+      const question = review.questions.find((entry) => entry.itemId === "ENG-103")!;
+      const issue = review.issues.find((entry) => entry.id === question.itemId)!;
+      issue.title = "Review launcher cleanup ".repeat(20);
+      question.linkAsk = {
+        kind: "rounds",
+        detail: "Failed replacement target validation. ".repeat(100),
+        title: "Review rounds ran out",
+        review: { failedRounds: 2, openFindings: 9 },
+      };
+      await page.route("**/api/overview", (route) => route.fulfill({ json: review }));
+      await page.goto(origin());
+      const row = page
+        .locator(".overview-grid")
+        .filter({ has: page.locator('[data-overview-open="ENG-103"]') });
+      await expect(row.locator(".overview-detail")).toHaveText(
+        "2 review rounds failed · 9 open findings",
+      );
+      await expect(row.getByRole("link", { name: "Answer question: ENG-103" })).toHaveAttribute(
+        "href",
+        "/dashboard/issues/ENG-103#review-rounds",
+      );
+      await page.getByRole("searchbox", { name: "Search work" }).fill("replacement target");
+      await expect(page.locator(".overview-grid")).toHaveCount(1);
+      await expect(row).toBeVisible();
+      expect(
+        await row
+          .locator(".overview-title > span")
+          .evaluate(
+            (title) =>
+              title.clientHeight <= Math.ceil(2 * parseFloat(getComputedStyle(title).lineHeight)),
+          ),
+      ).toBe(true);
       await page.goto(`${origin()}/workspace/performance`);
       const services = page.getByRole("region", { name: "Linear, GitHub and the dashboard" });
       await expect(services).toContainText("4,999 of 5,000 left");
