@@ -95,8 +95,14 @@ async function finished(prepare: (path: string) => Promise<unknown> = async () =
   const before = folderState(path);
   return {
     ...{ at, id, path, copy, checkout, base, head, itemId, git, commit, before },
-    accept: (more: { newBranch?: string; headSha?: string; baseSha?: string } = {}, by = folders) =>
-      by.accept(actor, { itemId, baseSha: base, headSha: head, newBranch: NEW, ...more }),
+    // Why: `toMatchObject` writes its matchers into what it compares, and answers can be shared.
+    accept: async (
+      more: { newBranch?: string; headSha?: string; baseSha?: string } = {},
+      by = folders,
+    ) =>
+      structuredClone(
+        await by.accept(actor, { itemId, baseSha: base, headSha: head, newBranch: NEW, ...more }),
+      ),
     unchanged: () => expect(folderState(path)).toEqual(before),
     refs: () => git("for-each-ref", "--format=%(refname:lstrip=2) %(objectname)", "refs/heads"),
     inGit: (...parts: string[]) => join(path, ".git", ...parts),

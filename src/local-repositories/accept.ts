@@ -151,8 +151,9 @@ async function isWritable(path: string, target: string): Promise<boolean> {
   try {
     await Promise.all(places.map((place) => access(place, constants.W_OK | constants.X_OK)));
     return true;
-  } catch {
-    return false;
+  } catch (error) {
+    // Why: The owner's Git removes an empty directory at any moment. The write itself decides then.
+    return error instanceof Error && "code" in error && error.code === "ENOENT";
   }
 }
 
