@@ -1,0 +1,134 @@
+import { expect, test } from "bun:test";
+import { generateKeyPairSync } from "node:crypto";
+import { join } from "node:path";
+import { eq } from "drizzle-orm";
+import { writeAgentCredentialSteps } from "../src/credentials";
+import {
+  listAgentBindings,
+  postgresDb,
+  recordRunnerAgentsSteps,
+  saveRunProfileSteps,
+} from "../src/db";
+import { createRunnerWork } from "../src/runner-work";
+import { SignedRunnerCommandSchema } from "../src/runner-protocol";
+import { tempHome } from "./helpers";
+import { seed, signInFixtureRunner, CURRENT_RUNNER_RELEASE } from "./pglite-fixtures";
+import { runnerWorkFixture } from "./runner-work-fixture";
+
+test("assignment and redelivery recheck the admitted program, workspace and account", async () => {
+  const f = await runnerWorkFixture();
+  try {
+    const { db, runnerId, workspaceId } = f;
+    const command = f.runCommand(1);
+    const { agent } = command.profile;
+    await signInFixtureRunner(db, runnerId, agent);
+    const binding = (await listAgentBindings(db, workspaceId)).find(
+      (row) => row.runnerId === runnerId && row.agent === agent,
+    )!;
+    const { accountId } = binding;
+    command.account = { accountId, bindingId: binding.id };
+    const secretsDir = join(tempHome(), "secrets");
+    const now = () => f.clock.at;
+    const rotate = (version: number) =>
+      db.transaction((q) =>
+        writeAgentCredentialSteps(q, secretsDir, {
+          accountId,
+          runnerId: null,
+          version,
+          now: now(),
+          blob: JSON.stringify([
+            {
+              path: ".codex/auth.json",
+              data: Buffer.from(JSON.stringify({ placeholder: version })).toString("base64"),
+            },
+          ]),
+        }),
+      );
+    await rotate(2);
+    const keys = generateKeyPairSync("ed25519");
+    const row = { id: agent, version: "1.0.0", label: "Codex" };
+    let agents: (typeof row)[] = [];
+    const restart = () =>
+      createRunnerWork({
+        store: postgresDb(db.orm, undefined, undefined, undefined, (id) =>
+          id === workspaceId ? agents : [],
+        ),
+        keyId: "fixture",
+        privateKey: keys.privateKey,
+        eventKey: Buffer.alloc(32, 7),
+        now,
+        secretsDir,
+      });
+    const report = (version: string) =>
+      db.transaction((q) =>
+        recordRunnerAgentsSteps(q, runnerId, [{ agent, version, status: "current" }], now()),
+      );
+    const work = restart();
+    await report("2.0.0");
+    await expect(work.assign(command)).rejects.toThrow("coding agent");
+    agents = [row];
+    const save = (name: string) =>
+      db.transaction((q) =>
+        saveRunProfileSteps(
+          q,
+          command.runId,
+          { profiles: { implementer: { agent: name } } },
+          now(),
+        ),
+      );
+    await save("claude");
+    await expect(work.assign(command)).rejects.toThrow("coding agent");
+    await save(agent);
+    const { envelope } = await work.assign(command);
+    const receive = () => restart().commands(runnerId);
+    const [sent] = await receive();
+    expect(SignedRunnerCommandSchema.safeParse(sent).success).toBe(true);
+    expect(sent?.credential?.version).toBe(2);
+    expect(await f.work.commands(runnerId)).toEqual([]);
+    await save("claude");
+    expect(await receive()).toEqual([]);
+    await save(agent);
+    agents = [];
+    expect(await receive()).toEqual([]);
+    expect(await restart().attachCredentials(runnerId, [envelope])).toEqual([]);
+    agents = [{ ...row, version: "1.1.0" }];
+    expect(await receive()).toEqual([]);
+    agents = [row];
+    await report("2.1.0");
+    expect(await receive()).toEqual([]);
+    await report("2.0.0");
+    const host = (runnerVersion: string) =>
+      seed(db, (q) =>
+        q.orm
+          .update(q.t.runnerHostStatus)
+          .set({ runnerVersion })
+          .where(eq(q.t.runnerHostStatus.runnerId, runnerId)),
+      );
+    await host("0.0.1");
+    expect(await receive()).toEqual([]);
+    await host(CURRENT_RUNNER_RELEASE);
+    const enable = (enabled: number) =>
+      seed(db, (q) =>
+        q.orm.update(q.t.agentAccount).set({ enabled }).where(eq(q.t.agentAccount.id, accountId)),
+      );
+    await enable(0);
+    expect(await receive()).toEqual([]);
+    await enable(1);
+    expect((await receive())[0]?.credential?.version).toBe(2);
+    const remove = (removedAt: number | null) =>
+      seed(db, (q) =>
+        q.orm
+          .update(q.t.agentAccountBinding)
+          .set({ removedAt })
+          .where(eq(q.t.agentAccountBinding.id, binding.id)),
+      );
+    await remove(now());
+    expect(await receive()).toEqual([]);
+    await remove(null);
+    expect((await receive())[0]?.credential?.version).toBe(2);
+    await rotate(3);
+    expect(await receive()).toEqual([]);
+  } finally {
+    await f.close();
+  }
+});
