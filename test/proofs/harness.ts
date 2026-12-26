@@ -793,7 +793,7 @@ export async function runProof(name: string, proof: Proof, dir: string) {
             },
           }
         : {}),
-      workFiles: { root: join(pawsRoot, "work-files") },
+      workFiles: { root: join(pawsRoot, "work-files"), secrets: async () => false },
       repositories: [
         { owner, repo, remoteUrl: bare },
         ...(proof.secondRepository

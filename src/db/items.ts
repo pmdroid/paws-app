@@ -1880,6 +1880,8 @@ function* commitFailureSteps(
     idempotencyKey: afterPr ? `closed:${item.id}:${generation}` : idempotencyKey(version),
     payload: {
       sessionId,
+      // Why: The session page of work with no Linear session lists only the posts that name the item.
+      ...(item.linearIssueId === null && item.sessionKey === null ? { itemId: item.id } : {}),
       kind: afterPr ? "response" : "error",
       body: afterPr ? yield* withOpenFindingsSteps(q, item.id, `Closed: ${text}`) : text,
     },

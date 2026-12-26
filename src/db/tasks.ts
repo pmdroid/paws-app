@@ -9,6 +9,7 @@ import { artifactPublicationReadySteps, listArtifactsSteps } from "./artifacts";
 import { getLinearSessionGenerationSteps } from "./linear-sessions";
 import { enqueueIssueStatusSteps } from "./linear-delegation";
 import { recordSessionActivitySteps } from "./session-activity";
+import { workItemFilesSteps } from "./work-item-files";
 
 type TaskRow = typeof workItemTask.$inferSelect;
 
@@ -160,10 +161,12 @@ export function* completeArtifactTaskSteps(
   finish: ResultFinish = {},
 ) {
   const item = yield* getWorkItemSteps(q, itemId);
-  if (
-    !(item && pawsOnlyItem(item)) &&
-    (!(yield* artifactPublicationReadySteps(q, itemId)) ||
-      !(yield* listArtifactsSteps(q, itemId)).some((artifact) => artifact.state === "uploaded"))
+  if (item && pawsOnlyItem(item)) {
+    if ((yield* workItemFilesSteps(q, itemId, "output")).length === 0)
+      throw new Error("File work is finished only once the agent has published a file");
+  } else if (
+    !(yield* artifactPublicationReadySteps(q, itemId)) ||
+    !(yield* listArtifactsSteps(q, itemId)).some((artifact) => artifact.state === "uploaded")
   )
     throw new Error("Artifact completion requires a successfully uploaded deliverable");
   yield* completeResultTaskSteps(q, itemId, response, "artifact", now, finish);
