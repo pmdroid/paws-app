@@ -1,3 +1,4 @@
+import { AgentExitUnconfirmed } from "../../process";
 import { journalCaught } from "../../journal";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -55,6 +56,7 @@ export async function runReviewCommand(
     await writeFile(schemaPath, schema);
     return await runCommand({ runner, options, schemaPath, schema });
   } catch (error) {
+    if (error instanceof AgentExitUnconfirmed) throw error;
     journalCaught(error, "reviewer.runReviewCommand.run", null);
     return { ok: false, producer: blank, reason: messageOf(error) };
   } finally {

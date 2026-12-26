@@ -1,5 +1,14 @@
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { expect, test } from "bun:test";
-import { claudeLimits, claudeUsageLimits, codexLimits, codexWindow } from "./usage";
+import {
+  claudeLimits,
+  claudeUsageLimits,
+  codexLimits,
+  codexWindow,
+  readCodexRateLimits,
+} from "./usage";
 
 test("Claude rate-limit events report the 5-hour and weekly windows as percentages", () => {
   const event = {
@@ -74,3 +83,30 @@ test("Codex rate limits name their window from its duration and clamp the percen
     "30-day",
   ]);
 });
+
+test.each([true, false])(
+  "the Codex rate reader waits for final writes on exit (valid response %s)",
+  async (valid) => {
+    const home = mkdtempSync(join(tmpdir(), "codex-rate-"));
+    const program = join(home, "fake");
+    try {
+      writeFileSync(
+        program,
+        `#!/bin/sh
+set -eu
+trap 'echo renewed > "$CODEX_HOME/rotation"; exit 0' TERM
+read -r first
+echo '${valid ? '{"id":2,"result":"ok"}' : "broken"}'
+while read -r input; do :; done
+`,
+        { mode: 0o700 },
+      );
+      const probe = readCodexRateLimits({ CODEX_HOME: home }, program);
+      if (valid) expect(await probe).toBe("ok");
+      else await expect(probe).rejects.toThrow();
+      expect(readFileSync(join(home, "rotation"), "utf8").trim()).toBe("renewed");
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  },
+);

@@ -1,3 +1,4 @@
+import { finishAgentCommand } from "../../process";
 import { journalCaught } from "../../journal";
 import type { EarlierFinding } from "../types";
 import { renderEarlierFindings } from "./earlier";
@@ -441,6 +442,7 @@ export function createReviewCommandRunner(
       } finally {
         clearTimeout(timer);
         options.signal?.removeEventListener("abort", stop);
+        await finishAgentCommand(proc);
       }
     },
   };

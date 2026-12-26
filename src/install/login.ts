@@ -1,3 +1,4 @@
+import { finishAgentCommand } from "../process";
 import { minimalAgentEnv } from "../acp";
 import { journalCaught } from "../journal";
 export type DeveloperCli = "claude" | "codex";
@@ -176,7 +177,7 @@ async function spawnLogin(
   let timedOut = false;
   const timer = setTimeout(() => {
     timedOut = true;
-    child.kill();
+    child.kill("SIGKILL");
   }, timeoutMs);
   try {
     const stdoutStream = child.stdout;
@@ -198,6 +199,7 @@ async function spawnLogin(
     };
   } finally {
     clearTimeout(timer);
+    await finishAgentCommand(child);
   }
 }
 

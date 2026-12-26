@@ -1,3 +1,4 @@
+import { AgentExitUnconfirmed } from "../src/process";
 import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -104,3 +105,9 @@ test("a signed-out or unreadable Claude check reports no usage and still finishe
   expect(failed.result.login?.authenticated).toBe(true);
   expect(failed.result.run.agentLimits).toBeUndefined();
 }, 20_000);
+
+test("missing exit confirmation cannot be treated as missing rate limits", async () => {
+  await expect(loginCheck("codex", true, new AgentExitUnconfirmed())).rejects.toBeInstanceOf(
+    AgentExitUnconfirmed,
+  );
+}, 20000);

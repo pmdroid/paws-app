@@ -1,3 +1,4 @@
+import { AgentExitUnconfirmed } from "../process";
 import { accountSafeEvent } from "./account-events";
 import { sessionFor, type AgentSessionSupport } from "../plugins";
 import {
@@ -1305,13 +1306,14 @@ export async function executeRunnerCommand(
   const issueVm = existsSync(ISSUE_VM_MARKER);
   const issueOpenCode = !!temporary || (issueVm && binding?.agent === "opencode");
   let credentialsReturned = false;
+  let exitPending = false;
   const handoffFailure = new Error("OpenCode sign-in return or cleanup could not be verified");
 
   let placedOpenCode: string | null = null;
   const googlePlan = !!binding && usesGoogleAiPlan(home, binding.agent);
   const returnCredentials = () => {
     const recipient = job.credentials?.certificate;
-    if (credentialsReturned || !recipient || !binding) return;
+    if (exitPending || credentialsReturned || !recipient || !binding) return;
     credentialsReturned = true;
     try {
       temporary?.clean();
@@ -3104,6 +3106,7 @@ export async function executeRunnerCommand(
             agentEnv,
             providerCli("codex"),
           ).catch((caughtError2) => {
+            if (caughtError2 instanceof AgentExitUnconfirmed) throw caughtError2;
             journalCaught(caughtError2, "runner-worker.executeRunnerCommand.providerCli", null);
             return null;
           }),
@@ -3114,6 +3117,7 @@ export async function executeRunnerCommand(
             loginEnv,
             providerCli("claude"),
           ).catch((caughtError2) => {
+            if (caughtError2 instanceof AgentExitUnconfirmed) throw caughtError2;
             journalCaught(caughtError2, "runner-worker.executeRunnerCommand.claudeUsage", null);
             return null;
           }),
@@ -3298,6 +3302,10 @@ export async function executeRunnerCommand(
     finishResult(redacted);
     return result;
   } catch (error) {
+    if (error instanceof AgentExitUnconfirmed) {
+      exitPending = true;
+      throw error;
+    }
     if (error === handoffFailure) throw handoffFailure;
     const full =
       issueOpenCode &&
