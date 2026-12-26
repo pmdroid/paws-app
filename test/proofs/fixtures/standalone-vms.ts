@@ -1,0 +1,247 @@
+import assert from "node:assert/strict";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import type { FakeStep } from "../../../src/acp/testing/script";
+import { issueVmReconciler } from "../../../src/runner-cli/daemon";
+import {
+  createFakeIssueVmUnits,
+  createRunnerHostSampler,
+  openRunnerDaemon,
+} from "../../../src/runner-daemon";
+import {
+  createRunnerResultDirectory,
+  readRunnerJob,
+  readRunnerJobInputs,
+  runnerAgentCredentials,
+  type RunnerBrokerClient,
+} from "../../../src/runner-execution";
+import { readRunnerAnswer } from "../../../src/runner-answers";
+import { openRunnerHealthRuntime } from "../../../src/runner-health-runtime";
+import { MINIMUM_RUNNER_VERSION, type RunnerCommand } from "../../../src/runner-protocol";
+import { openRunnerRuntime } from "../../../src/runner-runtime";
+import { executeRunnerCommand } from "../../../src/runner-worker";
+
+export type PawsAddresses = { controlPlaneUrl: string; runnerApiUrl: string; serverCa?: string };
+export type AgentSteps = (command: RunnerCommand) => FakeStep[];
+
+const TICK_MS = 50;
+const fakeAgent = new URL("../../../src/acp/testing/fake-agent.ts", import.meta.url).pathname;
+
+function every(work: () => Promise<unknown>, failed: (error: unknown) => void) {
+  const stopping = new AbortController();
+  const running = (async () => {
+    while (!stopping.signal.aborted) {
+      await work().catch(failed);
+      await Bun.sleep(TICK_MS);
+    }
+  })();
+  return async () => {
+    stopping.abort();
+    await running;
+  };
+}
+
+function privateFolder(path: string, mode = 0o700): string {
+  mkdirSync(path, { recursive: true });
+  chmodSync(path, mode);
+  return path;
+}
+
+// Why: Room for three VMs whatever computer the proof runs on.
+const size = {
+  cpuCount: 16,
+  memoryTotalBytes: 64 * 1024 ** 3,
+  memoryAvailableBytes: 60 * 1024 ** 3,
+};
+const release = { runnerVersion: MINIMUM_RUNNER_VERSION.join(".") };
+
+/* Why: One issue VM without the VM. It is the real runner an issue VM starts, joined with the token
+ * its host was given; only the coding agent inside it is fake.
+ */
+async function startVm(input: {
+  id: string;
+  root: string;
+  token: string;
+  paws: PawsAddresses;
+  steps: AgentSteps;
+  ran: (command: RunnerCommand) => void;
+  failed: (error: unknown) => void;
+}) {
+  const { id, root, failed } = input;
+  const uid = process.getuid!();
+  const gid = process.getgid!();
+  // Invariant: An issue VM keeps sign-ins in memory only, and the runner checks that.
+  const memory = mkdtempSync("/dev/shm/paws-standalone-");
+  const home = privateFolder(join(memory, "agent"));
+  const owners = { runnerUid: uid, agentGid: gid, agentUid: uid };
+  const sample = createRunnerHostSampler({ workRoot: root });
+  const daemon = openRunnerDaemon({
+    root: privateFolder(join(root, "runner")),
+    ...input.paws,
+    allowedRepositories: [],
+    sampleHost: () => ({ ...sample(), ...release }),
+    agentCredentials: runnerAgentCredentials(home, owners, true),
+    credentialStore: privateFolder(join(memory, "sign-ins")),
+    memorySignIns: () => true,
+  });
+  const paired = await daemon.enroll(`paws-vm-${id.toLowerCase()}`, input.token);
+  assert(paired.phase === "paired");
+
+  const spool = {
+    root: privateFolder(join(root, "spool"), 0o750),
+    runnerUid: uid,
+    agentGid: gid,
+  };
+  const results = {
+    root: privateFolder(join(root, "results"), 0o770),
+    agentUid: uid,
+    resultsGid: gid,
+  };
+  const scripts = privateFolder(join(root, "scripts"));
+  const workRoot = privateFolder(join(root, "work"));
+  const running = new Map<string, { abort: AbortController; done: Promise<void> }>();
+  const broker: RunnerBrokerClient = {
+    async start(executionId) {
+      const job = readRunnerJob(spool, executionId);
+      const { command } = job;
+      input.ran(command);
+      // Why: On a VM the root supervisor makes this folder before the agent's user starts.
+      if (command.type === "task") privateFolder(join(workRoot, executionId), 0o770);
+      const model = "profile" in command ? (command.profile.model ?? "test-model") : "test-model";
+      const script = join(scripts, `${executionId}.json`);
+      writeFileSync(
+        script,
+        JSON.stringify({
+          model,
+          models: [model],
+          promptCapabilities: { embeddedContext: true },
+          steps: [...input.steps(command), { type: "end", stopReason: "end_turn" }],
+        }),
+      );
+      const abort = new AbortController();
+      const work = executeRunnerCommand({
+        job,
+        inputs: readRunnerJobInputs(spool, executionId),
+        outputDirectory: createRunnerResultDirectory(results, executionId),
+        workRoot,
+        home,
+        resultsGid: gid,
+        owners,
+        signal: abort.signal,
+        async answer(requestId, signal) {
+          for (;;) {
+            signal.throwIfAborted();
+            const found = readRunnerAnswer(spool, executionId, requestId);
+            if (found) return { answer: found.answer };
+            await Bun.sleep(TICK_MS);
+          }
+        },
+        launch: {
+          command: process.execPath,
+          args: ["--no-env-file", fakeAgent, `${script}.log`, script],
+        },
+        loginCommand: async () => ({ exitCode: 0, stdout: '{"loggedIn":true}', stderr: "" }),
+      });
+      const done = work.then(() => undefined, failed).finally(() => running.delete(executionId));
+      running.set(executionId, { abort, done });
+      return { alreadyAdmitted: false };
+    },
+    async stop(executionId) {
+      const found = running.get(executionId);
+      found?.abort.abort();
+      await found?.done;
+    },
+    alive: (executionId) => running.has(executionId),
+  };
+  const shared = { daemon, spool, results, broker, onError: failed };
+  const runtime = await openRunnerRuntime({
+    ...shared,
+    root: privateFolder(join(root, "runtime")),
+    repositoryRoot: privateFolder(join(root, "repositories")),
+    home,
+  });
+  const health = await openRunnerHealthRuntime({
+    ...shared,
+    root: privateFolder(join(root, "health")),
+  });
+  const stopTicks = every(async () => {
+    await runtime.tick();
+    await health.tick();
+  }, failed);
+  return async () => {
+    await stopTicks();
+    for (const executionId of [...running.keys()]) await broker.stop(executionId);
+    await Promise.all([runtime.stop(), health.stop()]);
+    daemon.close();
+    rmSync(memory, { recursive: true, force: true });
+  };
+}
+
+/* Why: The VM host's own runner and its own reconcile loop, with fake VM units. Paws creates, names
+ * and stops the VMs, and each one joins with the token Paws made for it.
+ */
+export async function startVmHost(input: {
+  root: string;
+  token: string;
+  paws: PawsAddresses;
+  steps: AgentSteps;
+}) {
+  const failures: string[] = [];
+  const failed = (error: unknown) =>
+    void failures.push(error instanceof Error ? (error.stack ?? error.message) : String(error));
+  const ran: { vm: string; command: RunnerCommand }[] = [];
+  const vms = new Map<string, Promise<() => Promise<void>>>();
+  const tokens = join(input.root, "vm-tokens");
+  const sample = createRunnerHostSampler({ workRoot: input.root });
+  const daemon = openRunnerDaemon({
+    root: privateFolder(join(input.root, "host")),
+    ...input.paws,
+    allowedRepositories: [],
+    sampleHost: () => ({ ...sample(), ...release, ...size }),
+  });
+  assert((await daemon.enroll("Home server", input.token)).phase === "paired");
+  const fake = createFakeIssueVmUnits();
+  const idOf = (unit: string) => unit.slice("paws-issue-vm@".length).split("-")[0]!;
+  const units: typeof fake.units = {
+    ...fake.units,
+    async start(unit) {
+      await fake.units.start(unit);
+      const id = idOf(unit);
+      const started = startVm({
+        id,
+        root: privateFolder(join(input.root, "vms", id)),
+        token: readFileSync(join(tokens, id), "utf8").split("\n")[0]!,
+        paws: input.paws,
+        steps: input.steps,
+        ran: (command) => void ran.push({ vm: id, command }),
+        failed,
+      });
+      started.catch(failed);
+      vms.set(id, started);
+    },
+    async stop(unit) {
+      await fake.units.stop(unit);
+      const id = idOf(unit);
+      const stop = await vms.get(id);
+      vms.delete(id);
+      await stop?.();
+    },
+  };
+  let clock = 0;
+  const reconcile = issueVmReconciler(daemon, units, () => (clock += 60_000), tokens);
+  const stopTicks = every(async () => {
+    await daemon.heartbeat();
+    await reconcile();
+  }, failed);
+  return {
+    ran,
+    failures,
+    started: () =>
+      fake.calls.filter((call) => call.startsWith("start ")).map((call) => idOf(call.slice(6))),
+    async stop() {
+      await stopTicks();
+      for (const vm of vms.values()) await (await vm.catch(() => undefined))?.();
+      daemon.close();
+    },
+  };
+}

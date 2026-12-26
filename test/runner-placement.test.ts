@@ -29,6 +29,7 @@ import {
 import {
   createRunnerPlacement,
   createRunnerPlacementBrowser,
+  itemRunnerVerdictsSteps,
   SESSION_GRACE_MS,
   type PlacementRefusal,
   type PlacementRequest,
@@ -434,6 +435,11 @@ test("an item never runs on its owner's runner that hosts issue VMs, and does on
       }),
     ).toEqual(["second"]);
     expect(rejected).toContain("own: hosts issue VMs only");
+    const verdicts = await placed.db.run((q) =>
+      itemRunnerVerdictsSteps(q, placed.db, { itemId: "item", agent: "codex", now: placed.now() }),
+    );
+    // Why: Work that a listed runner refuses waits for it. Work that only a VM host sees gets a VM on it.
+    expect(verdicts?.runners.map(({ id }) => id)).toEqual(["second"]);
     await seed(placed.db, (q) => q.orm.delete(q.t.vmHost).where(eq(q.t.vmHost.runnerId, "own")));
     expect(await placed.ids()).toEqual(["own", "second"]);
   } finally {

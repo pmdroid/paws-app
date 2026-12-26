@@ -24,14 +24,15 @@ import {
 } from "../src/db";
 import { defaultGitExec } from "../src/git";
 import {
-  CI_TEST_SHARDS,
   createFakeCiRuns,
   createFakeGitHub,
   fakeMergeReadiness,
+  fakePull,
   type FakeCheckContext,
   type FakeCiRun,
   type GitHubResponse,
 } from "../src/github";
+import { CI_TEST_SHARDS } from "../src/loop/candidate-ci";
 import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
 import { attachOrchestrator, itemPathId } from "../src/loop";
 import { testFromCandidateCi } from "../src/loop/ci-recheck";
@@ -80,7 +81,7 @@ const shard = (index: number, conclusion: string | null, run: number): FakeCheck
 /* Invariant: One task through the merge queue. CI fails on the first accepted head, so the lane
  * sends it back. CI fails again on the fix, so the re-check sends it back without running
  * Closeout. On the third head the pull request conflicts, so the re-check sends it back to rebase
- * without reading CI (PAS-990). On the fourth head CI is pending, then green: the re-check waits,
+ * whatever its CI says (PAS-990). On the fourth head CI is pending, then green: the re-check waits,
  * takes `test` from CI and runs only the review. That head would fail `test` if it ran.
  */
 test("a merge-queue re-check waits for CI, sends red CI to a fix, a conflict to a rebase and takes green CI's results", async () => {
@@ -98,10 +99,12 @@ test("a merge-queue re-check waits for CI, sends red CI to a fix, a conflict to 
   const { db, close } = await tempStore();
   const jobs = new JobLoop(db, systemClock, { backoffBaseMs: 10 });
   const outbox = new OutboxDispatcher(db, systemClock);
-  const client = githubClient(layout.bare, createFakeGitHub());
+  const github = createFakeGitHub();
+  const client = githubClient(layout.bare, github);
   const heads: string[] = [];
   const reads = new Map<string, number>();
   const ci = (head: string): GitHubResponse => {
+    if (head === conflicted) return { status: 200, body: fakeMergeReadiness(head) };
     if (!heads.includes(head)) heads.push(head);
     const read = (reads.get(head) ?? 0) + 1;
     reads.set(head, read);
@@ -115,14 +118,15 @@ test("a merge-queue re-check waits for CI, sends red CI to a fix, a conflict to 
     return { status: 200, body };
   };
   let conflicted: string | null = null;
-  const pull = async (): Promise<GitHubResponse | null> => {
-    if (conflicted !== null || heads.length !== 2) return null;
+  const pull = async (answer: GitHubResponse, number: number): Promise<GitHubResponse> => {
     const [row] = await listWorkItems(db);
     const worktree = worktreePath(layout.pawsRoot, itemPathId((await getWorkItem(db, row!.id))!));
-    const head = (await git(worktree, ["rev-parse", "HEAD"])).trim();
-    if (heads.includes(head)) return null;
-    conflicted = head;
-    return { status: 200, body: { state: "open", mergeable: false, head: { sha: head } } };
+    const sha = (await git(worktree, ["rev-parse", "HEAD"])).trim();
+    if (heads.length === 2 && !heads.includes(sha)) conflicted ??= sha;
+    const { repository, title, head: branch } = github.opened[number - 1]!;
+    const merged = (answer.body as { merge_commit_sha: string | null }).merge_commit_sha;
+    const shown = fakePull({ number, repository, title, branch, sha, ...(merged && { merged }) });
+    return { status: 200, body: { ...shown, mergeable: sha !== conflicted } };
   };
   const ran: string[] = [];
   const ciAtCheck: string[] = [];
@@ -173,10 +177,8 @@ test("a merge-queue re-check waits for CI, sends red CI to a fix, a conflict to 
             await git(layout.bare, ["update-ref", "-d", ref]);
             return { status: 204, body: null };
           }
-          if (req.method === "GET" && /\/pulls\/\d+$/.test(req.path)) {
-            const conflict = await pull();
-            if (conflict) return conflict;
-          }
+          const number = Number(/\/pulls\/(\d+)$/.exec(req.path)?.[1]);
+          if (number) return pull(await client.request({ ...req, method: "GET" }), number);
           return client.request(req);
         },
       },
@@ -254,12 +256,14 @@ test("a merge-queue re-check waits for CI, sends red CI to a fix, a conflict to 
     expect(ciAtCheck.length, detail).toBeGreaterThan(0);
     expect(ciAtCheck, detail).toEqual(ciAtCheck.map(() => `@${first}`));
     expect(ciAtRead, detail).toEqual(ciAtRead.map(([, head]) => ["", head]));
-    expect(new Set(ciAtRead.map(([, head]) => head)).size, detail).toBe(3);
+    expect(new Set(ciAtRead.map(([, head]) => head)), detail).toEqual(
+      new Set([first, second, conflicted!, third]),
+    );
     expect(deleted.length, detail).toBeGreaterThan(0);
     expect(await ciTip(layout.bare), detail).toBe("");
     const message = await git(layout.bare, ["log", "-1", "--format=%B", "main"]);
     expect(message, detail).toContain(
-      `- test (command): passed attempt 1 — from CI run ${RUNS}/3: \`test (0/2)\` success, \`test (1/2)\` success`,
+      `- test (command): passed attempt 1 — from CI run ${RUNS}/3/job/30: \`test (0/2)\` success, \`test (1/2)\` success`,
     );
   } finally {
     commands.mockRestore();
@@ -407,7 +411,8 @@ async function pushedCandidate(mode: Selection): Promise<void> {
           if (unwritable && JSON.stringify(req.body ?? null).includes('"actions":"write"'))
             return { status: 422, body: { message: "permissions not granted" } };
           const sha = /head_sha=(\w+)/.exec(req.path)?.[1];
-          if (sha && mode === "transient" && resets++ === 0)
+          const outage = sha || req.path === "/repos/pmdroid/paws-demo";
+          if (outage && mode === "transient" && resets++ < 2)
             throw Object.assign(new Error("The socket connection was closed unexpectedly"), {
               code: "ECONNRESET",
             });
@@ -416,8 +421,7 @@ async function pushedCandidate(mode: Selection): Promise<void> {
             slotFree.push(await runnerSlotFree(db, ["box"], Date.now()));
           } else if (sha && !runs.some((run) => run.head_sha === sha)) {
             const shards = CI_TEST_SHARDS.map((name) => ({ name, conclusion: "success" }));
-            const receipt = { sha, run_id: 41, run_attempt: 1, jobs: shards };
-            runs.push({ id: 41, head_sha: sha, head_branch: "paws-ci/ENG-8", receipt });
+            runs.push({ id: 41, head_sha: sha, head_branch: "paws-ci/ENG-8", jobs: shards });
           }
           return ciRuns.respond(req) ?? client.request(req);
         },
@@ -531,7 +535,7 @@ async function pushedCandidate(mode: Selection): Promise<void> {
       expect(JSON.stringify(await Promise.all(marks)), detail).not.toContain('"kind":"ci"');
     const failed = journal.filter((line) => line.includes("ci_candidate_push_failed"));
     expect(failed, detail).toHaveLength(refused ? 1 : 0);
-    expect(resets > 1, detail).toBe(mode === "transient");
+    expect(resets > 2, detail).toBe(mode === "transient");
     expect(
       ran.some((entry) => entry.startsWith("test@")),
       detail,
@@ -549,7 +553,7 @@ async function pushedCandidate(mode: Selection): Promise<void> {
         `item ENG-8 test at ${runs[0]!.head_sha.slice(0, 7)} from CI: runs locally, CI did not finish in time`,
       );
     if (ci === "passed")
-      expect(message, detail).toContain(`passed attempt 1 — from CI run ${RUNS}/41:`);
+      expect(message, detail).toContain(`passed attempt 1 — from CI run ${RUNS}/41/attempts/1:`);
   } finally {
     commands.mockRestore();
     await orchestrator.shutdown().catch(() => undefined);
@@ -670,7 +674,6 @@ test.each([true, false])(
         sleep,
         deferred,
         now: () => 0,
-        runUrl: (run) => `${RUNS}/${run}`,
       }),
     ).toEqual({ kind: deferred ? "unreported" : "local", reason });
     expect(read).toHaveBeenCalledTimes(1);

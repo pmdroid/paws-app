@@ -362,6 +362,8 @@ const OUT_OF_SCOPE = new Set<EligibleRunnerReason>([
   "revoked",
   "owner-inactive",
   "owner-not-in-team",
+  // Why: A VM host never takes work itself. Counted as a refusal, it kept waiting work from getting a VM on it.
+  "vm-host",
 ]);
 
 export function isInRunnerScope(reason?: EligibleRunnerReason): boolean {

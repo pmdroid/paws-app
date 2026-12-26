@@ -3,7 +3,13 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, expect, test } from "bun:test";
 import { git, worktreePath } from "../src/acp";
-import { FakeClock, IDENTITY_REJECTION, type GitCommitPolicy } from "../src/core";
+import { boundGitHubHost } from "../src/code-host";
+import {
+  FakeClock,
+  IDENTITY_REJECTION,
+  type GitCommitPolicy,
+  type RepositoryAccess,
+} from "../src/core";
 import {
   JobLoop,
   OutboxDispatcher,
@@ -12,8 +18,8 @@ import {
   getWorkItem,
   insertQueuedItem,
   recordItemPullRequest,
-  saveCheckpoint,
 } from "../src/db";
+import { createFakeRepositoryAccess } from "../src/git";
 import { createFakeGitHub, type GitHubClient } from "../src/github";
 import { createFakeTracker } from "../src/linear";
 import { Orchestrator } from "../src/loop";
@@ -21,6 +27,7 @@ import { KEEP_FOREIGN_COMMITS } from "../src/loop/attribution-return";
 import { questionEffects } from "../src/loop/question-effects";
 import { answerSteps, findOpenQuestion } from "../src/questions";
 import { githubClient, repoLayout } from "./e2e-harness";
+import { createGitRemote } from "./git-remote";
 import { tempStore } from "./pglite";
 
 const { privateKey } = generateKeyPairSync("rsa", {
@@ -211,7 +218,10 @@ test("a runner rejection of a commit main gained during the turn returns the tur
   expect(await f.returned(await f.commit("unpushed.txt", person))).toBeNull();
 });
 
-async function storedFixture(client: GitHubClient) {
+async function storedFixture(
+  client: GitHubClient,
+  remote: RepositoryAccess = createFakeRepositoryAccess({}),
+) {
   const { db, close } = await tempStore();
   cleanups.push(close);
   const clock = new FakeClock(1_000);
@@ -219,6 +229,17 @@ async function storedFixture(client: GitHubClient) {
     owner: "pmdroid",
     repo: "paws-demo",
     remoteUrl: "https://github.com/pmdroid/paws-demo.git",
+  };
+  const binding = {
+    appId: "1",
+    installationId: "2",
+    privateKeyPem: privateKey as string,
+    tokenProvider: { mode: "token" as const, tokenFor: async () => "token" },
+    client,
+  };
+  const access: RepositoryAccess = {
+    ...remote,
+    gitAccess: (_repository, mode, call) => remote.gitAccess("acme/widgets", mode, call),
   };
   const orchestrator = new Orchestrator({
     store: db,
@@ -232,13 +253,8 @@ async function storedFixture(client: GitHubClient) {
       ConstructorParameters<typeof Orchestrator>[0]["remoteExecution"]
     >,
     githubMirrors: false,
-    githubForRepository: () => ({
-      appId: "1",
-      installationId: "2",
-      privateKeyPem: privateKey as string,
-      tokenProvider: { mode: "token", tokenFor: async () => "token" },
-      client,
-    }),
+    githubForRepository: () => binding,
+    codeHostForRepository: () => boundGitHubHost(binding, access),
     commitPolicyForItem: async () => policy,
   });
   cleanups.push(() => orchestrator.shutdown());
@@ -251,41 +267,24 @@ async function storedFixture(client: GitHubClient) {
   return { db, internal };
 }
 
-test("a stored candidate checks against the saved main when the refresh fails", async () => {
-  const base = "a".repeat(40);
-  const onMain = "b".repeat(40);
-  const work = "c".repeat(40);
-  const main = "d".repeat(40);
-  const commit = (sha: string, who: typeof bot) => ({
-    sha,
-    commit: { author: who, committer: who, message: "Work" },
-  });
-  const paths: string[] = [];
-  const client: GitHubClient = {
-    async request(input) {
-      paths.push(input.path);
-      if (input.path.endsWith("/git/ref/heads/main")) return { status: 502, body: null };
-      if (input.path.includes(`/compare/${base}...${work}`))
-        return {
-          status: 200,
-          body: {
-            status: "ahead",
-            total_commits: 2,
-            commits: [commit(onMain, person), commit(work, bot)],
-          },
-        };
-      if (input.path.includes(`/compare/${base}...${main}`))
-        return { status: 200, body: { commits: [{ sha: onMain }] } };
-      return { status: 404, body: null };
-    },
-  };
-  const { db, internal } = await storedFixture(client);
-  const check = async () =>
+test("a stored candidate is checked against main, and an outage never counts as a rejection", async () => {
+  const remote = createGitRemote();
+  cleanups.push(async () => remote.remove());
+  remote.commit({ "main.txt": "On main\n" }, person);
+  const work = remote.commit({ "work.txt": "Work\n" }, bot);
+  remote.run(["update-ref", "refs/heads/work", work]);
+  const client: GitHubClient = { request: async () => ({ status: 404, body: null }) };
+  const { db, internal } = await storedFixture(client, remote.access);
+  const check = async (base = remote.start) =>
     internal.checkAttribution!((await getWorkItem(db, "item"))!, "", base, work, policy);
+
+  remote.run(["update-ref", "refs/heads/main", remote.start]);
   await expect(check()).rejects.toThrow("attribution rejected");
-  await saveCheckpoint(db, "item", { phase: "running", checkpointMain: { sha: work, main } });
+  remote.access.answers.read = { state: "unavailable", message: "Down" };
+  await expect(check()).rejects.toThrow("Down");
+  delete remote.access.answers.read;
+  remote.run(["update-ref", "refs/heads/main", `${work}~1`]);
   await check();
-  expect(paths.filter((p) => p.endsWith("/git/ref/heads/main"))).toHaveLength(2);
 });
 
 test("a stored candidate's runner rejection of a commit on GitHub's main returns the turn once", async () => {

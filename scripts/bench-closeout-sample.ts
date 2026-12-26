@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { listWorkItemEventRows, listWorkItemsByStates } from "../src/db";
-import { CI_TEST_SHARDS, createFakeCiRuns } from "../src/github";
+import { createFakeCiRuns } from "../src/github";
+import { CI_TEST_SHARDS } from "../src/loop/candidate-ci";
 import { runProof } from "../test/proofs/harness";
 
 export const workloads = ["narrow", "full-suite", "in-turn-pass", "without-test"] as const;
@@ -67,9 +68,7 @@ items:
         const fakeCi = createFakeCiRuns();
         const request = proof.github.client.request.bind(proof.github.client);
         proof.github.client.request = async (req) => {
-          const sha = /\/actions\/workflows\/ci\.yml\/runs\?head_sha=([a-f0-9]+)/.exec(
-            req.path,
-          )?.[1];
+          const sha = /\/actions\/runs\?head_sha=([a-f0-9]+)/.exec(req.path)?.[1];
           if (sha) {
             if (!Number.isFinite(readyAt)) readyAt = performance.now() + ciDelay;
             const status = performance.now() >= readyAt ? "completed" : "in_progress";
@@ -78,12 +77,12 @@ items:
               head_sha: sha,
               head_branch: "paws-ci/benchmark",
               status,
-              receipt: {
-                sha,
-                run_id: 1,
-                run_attempt: 1,
-                jobs: CI_TEST_SHARDS.map((name) => ({ name, conclusion: "success" })),
-              },
+              conclusion: status === "completed" ? "success" : null,
+              jobs: CI_TEST_SHARDS.map((name) => ({
+                name,
+                status,
+                conclusion: status === "completed" ? "success" : null,
+              })),
             });
           }
           return fakeCi.respond(req) ?? request(req);

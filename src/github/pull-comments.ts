@@ -69,10 +69,6 @@ export async function readRecentPullFeedback(input: ReadInput & { number: number
   );
 }
 
-export const listMergedPullsSince = async (
-  input: ReadInput & { since: Date },
-): Promise<MergedPull[]> => (await readMergedPullsSince(input)).pulls;
-
 /* Invariant: `complete` is false when GitHub has more pages than Paws reads. */
 export async function readMergedPullsSince(
   input: ReadInput & { since: Date },

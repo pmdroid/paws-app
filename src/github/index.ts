@@ -59,7 +59,7 @@ export { compareOnGitHub } from "./merge-reads";
 export { githubCaller } from "./call-metrics";
 export { checkRepositoryWriteAccess, checkRepositoryReadAccess } from "./repository-access";
 export type { FetchLike } from "./client";
-export { ciBranchForIssue, githubHttpsUrl } from "./branch";
+export { githubHttpsUrl } from "./branch";
 export { openPullRequest, pushBranch } from "./pulls";
 export { addPullRequestLabels, removePullRequestLabels } from "./pull-labels";
 export { createFakePullRequestArtifacts, publishPullRequestArtifact } from "./pull-artifacts";
@@ -94,12 +94,7 @@ export {
 } from "./collaborator-permission";
 export { createFakeReviewReplies, reactToComment, resolveReviewThread } from "./review-replies";
 export type { ReviewThread } from "./review-threads";
-export {
-  listMergedPullsSince,
-  readMergedPull,
-  readMergedPullsSince,
-  readPullComments,
-} from "./pull-comments";
+export { readMergedPull, readMergedPullsSince, readPullComments } from "./pull-comments";
 export { readRecentPullFeedback } from "./pull-comments";
 export type { MergedPull } from "./pull-comments";
 export type { PullFacts, PullFactsRead, RebaseResult, SerialMergeInput } from "./merge";
@@ -110,7 +105,6 @@ export {
   isGitHubWorkspaceFault,
 } from "./workspace-fault";
 export {
-  cleanLogLines,
   latestPerName,
   PULL_RUN_MISSING,
   readCommitChecks,
@@ -121,8 +115,7 @@ export {
 } from "./readiness";
 export { rerunFailedCi, CI_ALREADY_RERUN, CI_RERUN_PERMISSION_MISSING } from "./ci-rerun";
 export type { CiRerunRequest, CiRerunTarget } from "./ci-rerun";
-export { candidateCiResult, classifyCiFailure, failedRunJobs, CI_TEST_SHARDS } from "./ci-result";
-export type { CandidateCiResult } from "./ci-result";
+export { classifyCiFailure, failedRunJobs } from "./ci-result";
 export { cancelSupersededCiRuns } from "./ci-cancel";
 export { readinessClient, trackReadinessReads } from "./readiness";
 export type {
@@ -166,7 +159,6 @@ export {
   branchContains,
   remoteMemberCommit,
   hasOpenPullOnPrefix,
-  type BranchArrival,
   readBranchTip,
   readBranchWork,
   readRef,
@@ -175,16 +167,4 @@ export {
   readOpenPullHead,
   canPushToRepository,
 } from "./pull-head";
-export { createGitHubGitReader, type GitHubGitReader } from "./git-reader";
-
-export {
-  validateGitHubCandidateAttribution,
-  gitHubCommitPatchIds,
-  readGitHubCandidateRange,
-  readGitHubChangedLines,
-  readGitHubChangedPathsAtHead,
-  sameGitHubCandidatePatch,
-} from "./candidate-reads";
-export { createFakeSnapshotReader, createGitHubSnapshotReader } from "./snapshot";
-export type { FakeSnapshotRepository, GitHubSnapshotReader, RepositorySnapshot } from "./snapshot";
 export { createFakeRunnerReleases, createRunnerReleaseLookup } from "./releases";

@@ -2,10 +2,8 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { acquireOperationToken } from "./auth/provider";
 import { repoApiPath } from "./client";
-import { diffBytes } from "./candidate-reads";
-import { repositoryGet, type RepositoryGet } from "./compare";
+import { repositoryGet, type GitHubGitRepository, type RepositoryGet } from "./compare";
 import { gitEnv } from "../git";
-import type { GitHubGitRepository } from "./git-reader";
 import { readBranchTip } from "./pull-head";
 
 type Read = GitHubGitRepository & { signal?: AbortSignal };
@@ -64,4 +62,9 @@ export async function sameRangePatchesOnGitHub(
     rangePatchId(repository, token, after.from, after.to),
   ]);
   return left === right;
+}
+
+function diffBytes(body: unknown): Buffer | null {
+  if (typeof body === "string") return Buffer.from(body);
+  return body instanceof Uint8Array ? Buffer.from(body) : null;
 }
