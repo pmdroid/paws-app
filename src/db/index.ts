@@ -58,6 +58,7 @@ export { UnknownDatabaseError } from "./db-check";
 export * from "./linear-budget";
 export {
   afterCommit,
+  type ApprovedAgentPackage,
   observeDb,
   postgresDb,
   type Db,
