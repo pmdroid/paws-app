@@ -187,7 +187,7 @@ export * from "./agent-models";
 export * from "./leftover-machines";
 export * from "./issue-vms";
 export * from "./vm-provider";
-export * from "./hetzner-allocations";
+export * from "./vm-allocations";
 export * from "./issue-vm-oversize";
 export * from "./issue-vm-provider-hold";
 export * from "./vm-hosts";

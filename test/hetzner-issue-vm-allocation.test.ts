@@ -9,11 +9,11 @@ import {
   type Db,
 } from "../src/db";
 import {
-  finishHetznerIssueVmAllocation,
-  recordHetznerIssueVmAllocation,
+  finishIssueVmAllocation,
+  recordIssueVmAllocation,
   reserveHetznerIssueVmAllocation,
   type HetznerAllocationQuote,
-} from "../src/issue-vm/hetzner-allocation";
+} from "../src/issue-vm/vm-allocation";
 import { openHetznerUiSetup, type HetznerSetupDeps } from "../src/issue-vm";
 import { MINIMUM_RUNNER_VERSION } from "../src/runner-protocol";
 import { issueVmSpendSteps } from "../src/issue-vm/spend";
@@ -142,6 +142,10 @@ test("the next rounded server plus IPv4 hour must fit under the monthly limit", 
     ok: false,
     reason: "monthly_limit",
   });
+  expect(await reserve(db, "other", { installationId: "later", now: DEC - 1 })).toEqual({
+    ok: false,
+    reason: "monthly_limit",
+  });
   expect(await spent(DEC)).toBe(0.015);
 });
 
@@ -156,7 +160,7 @@ test("un-enrolled, stopped, and deleting VMs accrue at the persisted rate until 
   };
   expect(await ledger()).toEqual([]);
   const record = (generation: number) =>
-    recordHetznerIssueVmAllocation(db, { vmId: "vm", generation, now: DEC + 1, identity });
+    recordIssueVmAllocation(db, { vmId: "vm", generation, now: DEC + 1, identity });
   expect(await record(0)).toBe(false);
   expect(await record(1)).toBe(true);
   expect(await spent(DEC + 1)).toBe(0.015);
@@ -178,10 +182,8 @@ test("un-enrolled, stopped, and deleting VMs accrue at the persisted rate until 
   const now = DEC + 2 * HOUR + 20;
   await deleting("vm", now, 3);
   expect(await spent(now)).toBe(0.045);
-  const finish = (
-    proof: Parameters<typeof finishHetznerIssueVmAllocation>[1]["proof"],
-    generation = 3,
-  ) => finishHetznerIssueVmAllocation(db, { vmId: "vm", generation, now, proof });
+  const finish = (proof: Parameters<typeof finishIssueVmAllocation>[1]["proof"], generation = 3) =>
+    finishIssueVmAllocation(db, { vmId: "vm", generation, now, proof });
   expect(await finish({ kind: "not_allocated" })).toBe(false);
   expect(await finish({ kind: "deleted", ...identity, primaryIpv4Id: "99" })).toBe(false);
   expect(await finish({ kind: "deleted", ...identity }, 2)).toBe(false);
@@ -203,7 +205,7 @@ test("lost create remains reserved until authoritative absence proof", async () 
   await deleting("vm", now);
   expect(await spent(now)).toBe(0.075);
   expect(
-    await finishHetznerIssueVmAllocation(db, {
+    await finishIssueVmAllocation(db, {
       vmId: "vm",
       generation: 2,
       now,

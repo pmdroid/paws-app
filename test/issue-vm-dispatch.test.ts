@@ -1422,6 +1422,47 @@ test("a provider billed until deletion keeps its cleanup driver but cannot take 
   expect(await adapter.status("paws-paid")).toBe("missing");
 });
 
+test.each([true, false])("billing upgrade retires old VMs, lost reply %s", async (lost) => {
+  const home = tempHome();
+  closers.push(async () => rmSync(home, { recursive: true, force: true }));
+  const original = await world();
+  const providers = await installFake(original, home);
+  const db = postgresDb(original.orm, undefined, buildIssueVmProviders(providers));
+  await member(db);
+  const bootstrap = createFakeBootstrap();
+  const drivers = () =>
+    createIssueVmDrivers(db, undefined, {
+      ...cloud(),
+      installed: { providers, bootstrap: async () => bootstrap },
+    });
+  await tick(db, { fake: drivers().fake });
+  const name = issueVmName((await vms(db))[0]!.id);
+  bootstrap.installed.add(name);
+  const plugin = providers[0]!;
+  if (lost) {
+    await plugin.adapter.create(name, {}, "lost-reply");
+    const cleanup = { state: "deleting", operation: null, deadlineAt: null };
+    await db.run((q) => q.exec(q.orm.update(q.t.issueVm).set(cleanup)));
+    expect((await vms(db))[0]).toMatchObject({ providerVmId: null });
+  } else {
+    await createIssueVmSweep(db, { drivers: drivers() })();
+    expect((await vms(db))[0]?.state).toBe("awake");
+  }
+  expect(await plugin.adapter.status(name)).toBe("running");
+  plugin.catalogue = { ...boatCatalogue, billedWhile: "exists" };
+  plugin.billing = {
+    installationId: "upgrade",
+    listOwned: async () => null,
+    deleteOwned: async () => [],
+  };
+  await setState(db, "completed");
+  const sweep = createIssueVmSweep(db, { drivers: drivers() });
+  await sweep();
+  await sweep();
+  expect(await plugin.adapter.status(name)).toBe("missing");
+  expect((await vms(db))[0]?.state).toBe("deleted");
+});
+
 test("first boot receives only options from the workspace that claimed the VM", async () => {
   const home = tempHome();
   closers.push(async () => rmSync(home, { recursive: true, force: true }));

@@ -17,6 +17,13 @@ export interface VmSnapshots {
 
 export interface VmProviderPlugin {
   snapshots?: VmSnapshots;
+  billing?: {
+    readonly installationId: string;
+    // Invariant: Server first, followed by up to two other charges. Null means ownership is uncertain.
+    listOwned(name: string): Promise<readonly string[] | "not_allocated" | null>;
+    // Invariant: Return the original IDs only after verifying every resource is gone, including on a retry.
+    deleteOwned(name: string, ids: readonly string[]): Promise<readonly string[]>;
+  };
   definition: PluginDefinition & { readonly kind: "vm-provider" };
   checkKey?(
     key: string,
