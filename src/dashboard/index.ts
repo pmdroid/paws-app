@@ -22,6 +22,8 @@ export type { ReadLinearArtifact } from "./src/server/linear-artifact";
 export type { StartLinearSession } from "./src/server/session-start";
 export { handleFindingsRequest } from "./src/server/findings";
 export type { FindingsOptions } from "./src/server/findings";
+export { AGENTS_API_PATH } from "./src/agents";
+export type { InstalledAgent, InstalledAgentsResponse } from "./src/agents";
 export { FINDINGS_API_PATH } from "./src/findings";
 export type { FindingView, FindingsResponse } from "./src/findings";
 

@@ -43,7 +43,7 @@ import type {
   EligibleRunnersInput,
   RepositoryRefusal,
 } from "./index";
-import type { RunnerSetupNeed } from "../core";
+import { repositoryIdOf, type RunnerSetupNeed } from "../core";
 
 export { RUNNER_ONLINE_MS };
 
@@ -243,7 +243,7 @@ export function* startedItemScopeSteps(
   const member = yield* workspaceMemberSteps(q, workspaceId, ownerUserId);
   const binding = yield* getWorkItemRepositorySteps(q, itemId);
   const mapped = binding
-    ? yield* connectedRepositoryTeamIdsSteps(q, workspaceId, `${binding.owner}/${binding.repo}`)
+    ? yield* connectedRepositoryTeamIdsSteps(q, workspaceId, repositoryIdOf(binding))
     : [];
   const own = standaloneTeamId(workspaceId);
   const teamId =
@@ -380,7 +380,7 @@ function* itemRepositoryRunnersSteps(q: Q, input: { itemId: string; now?: number
     purpose: "prepare",
     ...(input.now === undefined ? {} : { now: input.now }),
   })).filter((runner) => !OUT_OF_SCOPE.has(runner.reason));
-  return { repository: `${binding.owner}/${binding.repo}`, runners };
+  return { repository: repositoryIdOf(binding), runners };
 }
 
 export function* itemRepositoryAllowedOnSteps(
@@ -399,11 +399,9 @@ function* itemReleaseRepositoriesSteps(q: Q, itemId: string): Steps<string[]> {
   const binding =
     (yield* getWorkItemRepositorySteps(q, itemId)) ??
     (yield* getWorkItemRepositoryChoiceSteps(q, itemId));
-  if (binding) return [`${binding.owner}/${binding.repo}`];
+  if (binding) return [repositoryIdOf(binding)];
   const item = (yield* getWorkItemSteps(q, itemId)) ?? { sessionKey: null };
-  return (yield* listRepositoryCandidatesSteps(q, item, [])).map(
-    (candidate) => `${candidate.owner}/${candidate.repo}`,
-  );
+  return (yield* listRepositoryCandidatesSteps(q, item, [])).map(repositoryIdOf);
 }
 
 export function* itemRunnerOnReleaseSteps(q: Q, itemId: string, tag: string): Steps<boolean> {

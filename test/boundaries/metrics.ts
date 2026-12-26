@@ -1,1 +1,1 @@
-export default ["db"];
+export default ["core", "db"];

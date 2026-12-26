@@ -15,6 +15,7 @@ import {
 } from "../src/db";
 import { createEvidenceStore } from "../src/evidence";
 import type { LinearUsage } from "../src/linear";
+import { builtinAgentProviders } from "../src/plugins";
 import { handleQuestionAnswer, type QuestionAnswer } from "../src/questions";
 import { createRunnerModelCatalog } from "../src/runner-models";
 import { startServer, type ServerOptions } from "../src/server";
@@ -183,6 +184,7 @@ export async function startDashboardFixture(
     issueVmDebug: options.issueVmDebug?.(db),
     issueVmProviders: options.issueVmProviders,
     runnerModels: createRunnerModelCatalog({ store: db }).browser,
+    installedAgents: builtinAgentProviders,
     runnerControl: options.runnerControl,
     costs: createCostsHandler(db, () => clock),
     evidenceDir,

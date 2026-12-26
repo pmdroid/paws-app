@@ -1,4 +1,5 @@
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { repositoryIdSql } from "./repository-id";
 import type { WorkItemState } from "../core";
 import { type Q, type Steps } from "./db";
 import { itemKeySql } from "./item-key";
@@ -30,9 +31,7 @@ export function* keyedWorkItemsSteps(
         itemId: workItem.id,
         key,
         state: workItem.state,
-        bound: sql<
-          string | null
-        >`lower(${workItemRepository.owner} || '/' || ${workItemRepository.repo})`,
+        bound: sql<string | null>`lower(${repositoryIdSql(workItemRepository)})`,
         requested: workStart.repository,
         proposedBy: workStart.proposedBy,
         startedBy: workStart.startedBy,

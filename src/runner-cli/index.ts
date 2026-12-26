@@ -46,7 +46,7 @@ const configuration = z.strictObject({
   controlPlaneUrl: z.string().max(2048),
   runnerApiUrl: z.string().max(2048),
   allowedRepositories: z
-    .array(z.string().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/))
+    .array(z.string().regex(/^(?:[A-Za-z0-9-]+\/[A-Za-z0-9._-]+|local:[0-9A-HJKMNP-TV-Z]{26})$/))
     .max(256)
     .optional(),
   serverCa: z.string().max(32768).optional(),

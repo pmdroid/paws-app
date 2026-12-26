@@ -1,4 +1,4 @@
-import { normalizeFailure } from "../core";
+import { normalizeFailure, repositoryIdOf } from "../core";
 import {
   deleteStartupPausesSteps,
   getWorkItemRepositorySteps,
@@ -27,7 +27,7 @@ function shown(message: string): string {
 
 function* repositoryOf(q: Q, itemId: string): Steps<string | null> {
   const bound = yield* getWorkItemRepositorySteps(q, itemId);
-  return bound ? `${bound.owner}/${bound.repo}`.toLowerCase() : null;
+  return bound ? repositoryIdOf(bound).toLowerCase() : null;
 }
 
 export function startupProbeLive(

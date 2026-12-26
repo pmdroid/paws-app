@@ -9,6 +9,7 @@ import {
   queueLine,
   type RepositoryBinding,
   type WorkBrief,
+  repositoryIdOf,
 } from "../core";
 import {
   closeExpiredRunnerLeasesSteps,
@@ -224,14 +225,14 @@ function* overlapGate(
     return found;
   };
   return function* (item: Item, occupants: readonly Item[]): Steps<Overlap | null> {
-    if (!item.owner || !item.repo) return null;
+    if (item.owner === null || item.repo === null) return null;
     const key = repositoryKey(item.owner, item.repo);
     const hotPaths = hot.get(key);
     const mine = hotPaths ? (paths.get(item.id) ?? []).filter((path) => hotPaths.has(path)) : [];
     if (!mine.length) return null;
     const waiting = dependents(item.issueId ?? item.id);
     const sharedWith = (other: Item): string[] => {
-      if (compare(other, item) >= 0 || !other.owner || !other.repo) return [];
+      if (compare(other, item) >= 0 || other.owner === null || other.repo === null) return [];
       if (waiting.has(other.issueId ?? other.id) || !mergesFirst(other, item)) return [];
       if (repositoryKey(other.owner, other.repo) !== key) return [];
       const theirs = new Set(paths.get(other.id) ?? []);
@@ -437,12 +438,23 @@ function holdsSession(item: Item): boolean {
   return holdsExecution(item) || item.state === "awaiting_input" || item.state === "paused";
 }
 
+const repositoryName = (
+  item: Pick<Item, "owner" | "repo">,
+  provisional?: { owner: string; repo: string } | null,
+): string => {
+  const owner = item.owner ?? provisional?.owner;
+  const repo = item.repo ?? provisional?.repo;
+  return owner === undefined || repo === undefined
+    ? ""
+    : repositoryIdOf({ owner, repo }).toLowerCase();
+};
+
 function footprint(item: Item, options: SchedulerOptions): Admission {
   const repository =
-    item.owner && item.repo
-      ? `${item.owner}/${item.repo}`
+    item.owner !== null && item.repo !== null
+      ? repositoryIdOf({ owner: item.owner, repo: item.repo })
       : options.defaultRepository
-        ? `${options.defaultRepository.owner}/${options.defaultRepository.repo}`
+        ? repositoryIdOf(options.defaultRepository)
         : "unbound";
   return {
     itemId: item.id,
@@ -677,9 +689,7 @@ async function admit(
       if (item.state === "queued" && !item.cancelRequested && !item.absent && !item.setupHeld) {
         const provisional =
           item.owner === null ? options.admissionRepository?.(item.id, item.version) : undefined;
-        const outage = outages.get(
-          `${item.owner ?? provisional?.owner}/${item.repo ?? provisional?.repo}`.toLowerCase(),
-        );
+        const outage = outages.get(repositoryName(item, provisional));
         if (outage) {
           const label =
             outage.path === ".agents/closeout.yaml" ? "Closeout policy" : `\`${outage.path}\``;
@@ -693,7 +703,7 @@ async function admit(
       }
     const pauses = new Map((yield* listStartupPausesSteps(q)).map((p) => [p.repository, p]));
     for (const entry of starts) {
-      const pause = pauses.get(`${entry.item.owner}/${entry.item.repo}`.toLowerCase());
+      const pause = pauses.get(repositoryName(entry.item));
       if (!pause?.line || !entry.start.ok || pause.probeItemId === entry.item.id) continue;
       const probing = startupProbeLive(pause.probeItemId ? byId.get(pause.probeItemId) : null);
       if (!probing && now >= pause.probeAt) continue;

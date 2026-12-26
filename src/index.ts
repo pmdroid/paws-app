@@ -166,12 +166,14 @@ import {
   githubHttpsUrl,
   parseGitHubRemote,
   cachedRepositoryPermission,
+  isLocalRepository,
 } from "./core";
 import {
   workspaceMemberUsable,
   enqueueCommandSteps,
   getWorkItemSteps,
   listRepositoryCandidatesSteps,
+  localRepositoryNamesSteps,
   journal,
   getWorkItemRepositoryChoiceSteps,
   getWorkItemRepositoryAnswerSteps,
@@ -324,6 +326,11 @@ import {
   noRepositoryAccess,
   type BundledCodeHost,
 } from "./code-host";
+import {
+  accessByRepository,
+  createLocalRepositories,
+  repositorySourceFor,
+} from "./local-repositories";
 import {
   createRepositoryReader,
   readyValue,
@@ -901,16 +908,17 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const vmCatalogues = buildIssueVmProviders(installedPlugins.vmProviders);
   const bundledAgents =
     options?.bundledAgents ?? (await import("./plugins")).builtinAgentProviders();
+  const installedAgents = () => [
+    ...bundledAgents,
+    ...(agentPlugins?.list().map(({ name }) => agentPlugins!.resolve(name)) ?? []),
+  ];
   const providersStore = postgresDb(
     database.store.orm,
     agentProviders ? () => agentLabels : undefined,
     vmCatalogues,
     createSignInPolicy(pluginAgent),
     () =>
-      [
-        ...bundledAgents,
-        ...(agentPlugins?.list().map(({ name }) => agentPlugins!.resolve(name)) ?? []),
-      ]
+      installedAgents()
         .map((provider) => ({
           id: provider.definition.name,
           label: provider.label,
@@ -1292,6 +1300,14 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     }
   };
   const gitHubAccess = gitHub?.access ?? noRepositoryAccess;
+  const localRepositories = createLocalRepositories({
+    store,
+    root: join(paths.home, "local-repositories"),
+  });
+  const repositoryAccess = accessByRepository({
+    local: localRepositories.access,
+    host: gitHubAccess,
+  });
   const hostFor = (repository: RepositoryBinding, access: "read" | "write" = "write") =>
     connected().host(repository, access);
   const repositoryHost = (name: string) => {
@@ -1305,18 +1321,20 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     }),
     granted: repositoryGrant({ store, codeHost: repositoryHost }),
     listed: listedRepository(store),
-    host: gitHubAccess,
+    source: repositorySourceFor(repositoryAccess),
   };
   const commitBot = rememberCommitBots({
     installationForRepository: async (repository) =>
-      (await gitHub?.installationForRepository(repository)) ?? null,
-    bot: async (repository) => readyValue(await gitHubAccess.bot(repository)),
+      isLocalRepository(repository)
+        ? null
+        : ((await gitHub?.installationForRepository(repository)) ?? null),
+    bot: async (repository) => readyValue(await repositoryAccess.bot(repository)),
   });
   const repositoryReader = createRepositoryReader({
     locate: async (path) => {
       const repository = await repositoryAtPath(store, paths.home, path);
       if (!repository) return null;
-      return { access: gitHubAccess, repository: `${repository.owner}/${repository.repo}` };
+      return { access: repositoryAccess, repository: repositoryIdOf(repository) };
     },
     blobs: githubBlobCache(store),
   });
@@ -1912,7 +1930,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         ? await store.run((q) => getWorkItemRepositorySteps(q, item.id))
         : chosen;
     if (!selected) throw new Error("Attribution repository is missing");
-    const bot = readyValue(await gitHubAccess.bot(repositoryIdOf(selected)));
+    const bot = readyValue(await repositoryAccess.bot(repositoryIdOf(selected)));
     const policy = options?.commitPolicyForItem
       ? await options.commitPolicyForItem(item)
       : storedCommitPolicy({ bot, credit: await delegatorCommitCredit(store, item.id) });
@@ -2324,7 +2342,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         async publish(ref, expected, beforePush) {
           return publishStoredBundle(receipt, {
             bundles,
-            access: gitHubAccess,
+            access: repositoryAccess,
             repository: receipt.repository,
             ref,
             allowed: onlyAt(expected),
@@ -2354,7 +2372,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             ...coordinator,
             fetchCandidate: fetchRunnerCandidate,
             checkpointBot: commitBot,
-            storedCandidates: (repository) => connected().commits(repository),
+            storedCandidates: (repository) =>
+              isLocalRepository(repository.owner)
+                ? localRepositories.commits(repositoryIdOf(repository))
+                : connected().commits(repository),
             ...(coordinator.runBundles && {
               storedCheckpoint: storedCheckpoint(coordinator.runBundles),
             }),
@@ -2803,7 +2824,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       ...(workspace ? { workspaceAccess: workspace.access } : {}),
       closed: closedReason,
       runnerModels: runnerModels.browser,
+      installedAgents,
       agentAccounts: accountManagement,
+      localRepositories,
       ...(runnerConfig === null
         ? {}
         : {
@@ -2974,7 +2997,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             }
           : {}),
         home: paths.home,
-        repos: repositories.map((value) => `${value.owner}/${value.repo}`),
+        repos: repositories.map((value) => repositoryIdOf(value)),
         readRepositoryConfig,
         riskGate: riskGateOn(runtime.publicUrl)
           ? { on: true }
@@ -3115,7 +3138,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         const publish: PublishReceipt = async (stored, target) => {
           const receipt = await bundles.receipt(stored.id, stored.workspaceId);
           if (!receipt) throw new RunBundleCorruptError("The stored bundle is unavailable.");
-          await publishStoredBundle(receipt, { bundles, access: gitHubAccess, ...target });
+          await publishStoredBundle(receipt, { bundles, access: repositoryAccess, ...target });
         };
         await publishBundleHandler(store, publish, (q, runId, workspaceId) =>
           authority.work.scopeSteps(q, runId, workspaceId),
@@ -3267,7 +3290,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                     admitted: opts?.repository,
                     configured: repositories,
                     source: ({ owner, repo }) => ({
-                      name: `${owner}/${repo}`,
+                      name: repositoryIdOf({ owner, repo }),
                       read: () => issueVmRepositoryFile(mirrorPath(paths.home, owner, repo)),
                       testNeed: () =>
                         issueVmRepositoryFile.testNeed(mirrorPath(paths.home, owner, repo)),
@@ -3419,7 +3442,13 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
               const answer = yield* getWorkItemRepositoryAnswerSteps(q, item.id);
               const selected =
                 (yield* getWorkItemRepositoryChoiceSteps(q, item.id)) ??
-                (answer ? repositoryAnswer(answer.answer, answer.candidates) : null);
+                (answer
+                  ? repositoryAnswer(
+                      answer.answer,
+                      answer.candidates,
+                      yield* localRepositoryNamesSteps(q, answer.candidates.map(repositoryIdOf)),
+                    )
+                  : null);
               const configured = yield* listRepositoryCandidatesSteps(q, item, repositories);
               return selected
                 ? (configured.find(
@@ -3576,7 +3605,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           await running.catchUp();
         },
         repositories,
+        localRepositories,
         repositoryAccess: async (candidate, signal, access) =>
+          isLocalRepository(candidate.owner) ||
           connected().canReach(candidate, access ?? "write", signal),
         repositoryToken: async (_item, candidate, signal, access) => {
           signal.throwIfAborted();
@@ -3819,7 +3850,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             createRepositoryReader({
               locate: () => ({
                 access: gitHub?.accessWith(workspaceApp(workspaceId)) ?? noRepositoryAccess,
-                repository: `${repository.owner}/${repository.repo}`,
+                repository: repositoryIdOf(repository),
               }),
               blobs: githubBlobCache(store),
               signal,
@@ -4229,17 +4260,19 @@ export function createGitHubIntegration(input: {
           reason:
             "Paws couldn't work out which repository this task uses, so it stopped. Label the issue with the repository or write [repo=owner/name] in it, then delegate it again.",
         };
+      if (isLocalRepository(selected.owner)) return true;
       return input.authorizeItem ? input.authorizeItem(item, signal, selected, options) : true;
     },
     async check(item: WorkItemRecord, signal: AbortSignal) {
       const selected = await input.repositoryForItem(item);
       return (
         selected !== null &&
-        (await input.installed(
-          `${selected.owner}/${selected.repo}`,
-          (await input.accessForItem?.(item)) ?? "write",
-          signal,
-        ))
+        (isLocalRepository(selected.owner) ||
+          (await input.installed(
+            repositoryIdOf(selected),
+            (await input.accessForItem?.(item)) ?? "write",
+            signal,
+          )))
       );
     },
   };

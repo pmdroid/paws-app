@@ -1,4 +1,4 @@
-import { WORK_ITEM_STATES, type RepositoryBinding } from "../core";
+import { WORK_ITEM_STATES, type RepositoryBinding, repositoryIdOf } from "../core";
 import { createLiveStatusProvider, type LiveStatusOptions } from "../dashboard";
 import {
   agentAccountOverviewSteps,
@@ -34,7 +34,7 @@ export interface LiveRuntimeReaderOptions {
 }
 
 function repositoryName(binding: RepositoryBinding): string {
-  return `${binding.owner}/${binding.repo}`.toLowerCase();
+  return repositoryIdOf(binding).toLowerCase();
 }
 
 function pullUrl(binding: RepositoryBinding, number: number): string | null {

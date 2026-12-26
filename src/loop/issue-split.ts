@@ -6,6 +6,7 @@ import {
   ulid,
   type SubIssueDraft,
   type SubIssueSections,
+  repositoryIdOf,
 } from "../core";
 import {
   applyWorkItemEventSteps,
@@ -343,9 +344,7 @@ export function* startSplitSteps(
   }
   const bound = yield* getWorkItemRepositorySteps(q, item.id);
   const start = yield* workStartSteps(q, item.id);
-  const candidate = bound
-    ? `${bound.owner}/${bound.repo}`
-    : (start?.repository ?? current.repository);
+  const candidate = bound ? repositoryIdOf(bound) : (start?.repository ?? current.repository);
   let repository: string | null = null;
   if (candidate !== null) {
     if (!(yield* connectedRepositorySteps(q, actor.workspaceId, candidate)))

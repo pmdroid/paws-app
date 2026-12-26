@@ -24,6 +24,27 @@ export function packaged(agent: string, args: readonly string[] = []) {
   };
 }
 
+export function withReview(target: ReturnType<typeof packaged>) {
+  const { version } = target;
+  const name = "@acme/review";
+  return {
+    ...target,
+    review: {
+      "linux-x64": tool(name, version),
+      "linux-arm64": tool(name, version),
+    },
+  };
+}
+
+function tool(name: string, version: string) {
+  return {
+    version,
+    integrity,
+    packages: [{ name, version, integrity }],
+    program: { package: name, command: "bin/review" },
+  };
+}
+
 export function launchOf(
   target: ReturnType<typeof packaged> & { program: { sessionVersions?: string[] } },
 ) {

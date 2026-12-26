@@ -20,6 +20,7 @@ import {
 } from "../../src/runner-transcripts";
 import { S3Client } from "bun";
 import { createFakeRepositoryAccess } from "../../src/git";
+import { repositorySourceFor } from "../../src/local-repositories";
 import { RUNNER_LEASE_GRACE_MS, type RunnerCommand } from "../../src/runner-protocol";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../../src/workspace";
 import { tempStore } from "../pglite";
@@ -142,7 +143,7 @@ export async function probeRunnerCoordinatorData(
       throw error;
     },
     repositoryAccess: {
-      host,
+      source: repositorySourceFor(host),
     },
     transcripts: { objects, key: randomBytes(32) },
   };

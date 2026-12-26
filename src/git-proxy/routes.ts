@@ -1,4 +1,4 @@
-import type { RepositoryAccess, RepositoryId } from "../core";
+import type { RepositoryId } from "../core";
 import type { Db } from "../db";
 import { journalCaught } from "../journal";
 import type { RunnerHelpers } from "../runner-helpers";
@@ -6,7 +6,7 @@ import { isGitReadPath, RunnerRepositoryIdSchema, type GitReadTarget } from "../
 import { runnerGrantToken } from "../runner-repository-access";
 import { authorizeRepositoryCommand } from "../runner-repository-commands";
 import type { RunnerWork } from "../runner-work";
-import { createGitProxy, refuse, type GitReadStep } from "./http";
+import { createGitProxy, refuse, type FindRepositorySource, type GitReadStep } from "./http";
 import { z } from "zod";
 
 const idSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/);
@@ -15,7 +15,7 @@ type Options = {
   store: Db;
   work: Pick<RunnerWork, "authorizeAsync">;
   helpers: Pick<RunnerHelpers, "current">;
-  host: Pick<RepositoryAccess, "gitAccess">;
+  source: FindRepositorySource;
   /* Why: Any Paws process can get the next request, so a repository added during a run is looked
    * up again instead of remembered.
    */
@@ -90,7 +90,7 @@ export function createGitProxyHttp(options: Options) {
       const step = gitReadStep(request.method, `${rest}${url.search}`);
       if (!step) return refuse(403);
       const proxy = createGitProxy({
-        host: options.host,
+        source: options.source,
         hostAnswerMs: options.hostAnswerMs,
         authorize: (asked, from) => readableRepository(options, runnerId, asked, from),
       });

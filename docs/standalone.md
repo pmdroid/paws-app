@@ -1,6 +1,6 @@
 # Run Paws on your own, without GitHub or Linear
 
-A standalone Paws runs on one Linux computer for one person. It needs no Paws account, no GitHub App and no Linear workspace: you open the dashboard, sign one coding agent in, and Paws answers questions, writes plans and makes files. Each piece of work runs in an issue VM on the same computer. Results, files and transcripts stay in Paws's own folder.
+A standalone Paws runs on one Linux computer for one person. It needs no Paws account, no GitHub App and no Linear workspace: you open the dashboard, sign one coding agent in, and Paws answers questions, writes plans and makes files. It can also change code in a copy of a [folder on the computer](#work-on-a-folder-of-this-computer). Each piece of work runs in an issue VM on the same computer. Results, files and transcripts stay in Paws's own folder.
 
 [What a standalone Paws can't do yet](#what-a-standalone-paws-cant-do-yet) lists the limits. To check a whole installation step by step, use the [checklist](#check-the-installation) at the end.
 
@@ -114,7 +114,7 @@ Open **Settings › Agent accounts** and add one account. For Claude, run `claud
 
 ## Ask, plan and make files
 
-Select **New work** and choose **Ask a question**, **Write a plan** or **Make a file**. Leave the repository on **Choose later**. The first work takes longer, because Paws starts a VM for it.
+Select **New work** and choose **Ask a question**, **Write a plan** or **Make a file**. Leave the repository on **Choose later**, or choose a [folder](#work-on-a-folder-of-this-computer) that the work is about. The first work takes longer, because Paws starts a VM for it.
 
 - **Answers and plans** appear on the work's page.
 - **Files** are listed there too, and stay after a restart. Paws keeps files up to 10 MiB each.
@@ -122,9 +122,43 @@ Select **New work** and choose **Ask a question**, **Write a plan** or **Make a 
 
 You can have 2 issue VMs at once, so a third piece of work waits until one is free. To change that, open **Workspace › Issue VMs** and set **Each member**. New work can also start in a VM that finished earlier work of yours and is asleep.
 
+## Work on a folder of this computer
+
+Paws can work on a Git repository that is on the same computer. It makes its own copy of one branch and never writes to your folder.
+
+1. Commit two files to the branch: `.agents/paws.yaml`, with at least the line `version: 1`, and a [Closeout policy](closeout-policy.md) in `.agents/closeout.yaml`. Work on code waits until the branch has both.
+2. Open **New work**. Under **Folders on this computer**, enter the folder's full path. Paws takes the branch that is checked out, unless you name another one. Select **Add folder**.
+3. Choose the folder as the repository of new work.
+
+What you can rely on:
+
+- **Only committed work is copied.** Changed, staged and new files stay out until you commit them. Paws reads new commits of the branch each time work starts.
+- **Your folder stays as it is.** Paws changes no file, branch or setting in it, and starts none of the programs that its Git settings and hooks name.
+- **The path stays in Paws.** Runners, agents, transcripts and logs see the folder's name, never where it is.
+
+Commits that Paws makes there have the author `Paws <paws@paws.invalid>`.
+
+**Remove** takes a folder off the list. No new work can start on it, and work that already uses it goes on with Paws' copy.
+
+Paws refuses a folder that it can't copy safely and says why. It checks this again before each use, and the folder works again once you remove the cause:
+
+| Paws refuses                                             | What helps                                                                           |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| A folder without its own `.git` directory                | Give the top folder of a normal clone, not a bare repository or a linked worktree    |
+| Links to other places inside `.git`, or borrowed objects | Make a full clone, without `--shared` or `--reference`                               |
+| A shallow or partial clone                               | Make a full clone                                                                    |
+| A branch with submodules or Git LFS files                | Choose a branch without them                                                         |
+| `include`, `includeIf` or `hook` in `.git/config`        | Move these settings to your own `~/.gitconfig`                                       |
+| Replaced commits, or a repository format it can't read   | Remove the replacements, or clone the repository in Git's default format             |
+| A folder of another user                                 | Run Paws as the user that owns the folder                                            |
+| A damaged or very large repository                       | Repair it with a new clone. Paws reads at most 2 million files and folders in `.git` |
+
+If Paws runs in a container, it sees only folders that are mounted there. Mount the folder read-only, and enter its path inside the container.
+
 ## What a standalone Paws can't do yet
 
-- Change code. That needs a repository, and Paws can't connect GitHub or Linear while it is open without sign-in. It can't work on a folder on your computer either.
+- Finish a change to code. The agent's commits stay in Paws' copy of the folder: Paws can't check them or give them back to your folder yet, so this work stops with a question.
+- Connect GitHub or Linear while it is open without sign-in.
 - Serve more than one person, or a browser on another computer at another address. There are no invites.
 - Receive webhooks, or answer scripts and `curl`: only your own browser gets in.
 - Turn into a Paws with sign-in. To use Linear or GitHub, set up a new Paws with an empty database and [workspace access](workspace-access.md); the work of this one stays behind.

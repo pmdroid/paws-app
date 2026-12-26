@@ -1,4 +1,4 @@
-import { legacyAgent } from "./agents";
+import { legacyAgent, type RunnerPluginAgentTarget } from "./agents";
 import { journalCaught } from "../journal";
 import {
   externalProvider,
@@ -162,6 +162,18 @@ export function verifyRunnerCommand(
     return { ok: false, reason: "grok_no_longer_supported" };
   const agent =
     "profile" in command ? command.profile.agent : "agent" in command ? command.agent : null;
+  const installed = (program: RunnerPluginAgentTarget | undefined) =>
+    program?.agent === agent &&
+    !!context.installedPrograms?.some(
+      (a) =>
+        a.agent === agent &&
+        a.status === "current" &&
+        a.version === program.version &&
+        Bun.deepEquals(a.implementation, program.implementation) &&
+        a.target === program.id,
+    );
+  if ("agentPackage" in command && command.agentPackage && !installed(command.agentPackage))
+    return { ok: false, reason: "unknown_agent" };
   if (agent && (!legacyAgent(agent) || (command.type === "run" && command.provider))) {
     if (
       command.type !== "run" ||
@@ -177,16 +189,7 @@ export function verifyRunnerCommand(
     if (
       (held && (held.agent !== agent || !sameProvider(held.provider, external))) ||
       (command.provider.runnerIntegrationId === "plugin"
-        ? (external && !opened.credential?.sealed) ||
-          program?.agent !== agent ||
-          !context.installedPrograms?.some(
-            (a) =>
-              a.agent === agent &&
-              a.status === "current" &&
-              a.version === program.version &&
-              Bun.deepEquals(a.implementation, program.implementation) &&
-              a.target === program.id,
-          )
+        ? (external && !opened.credential?.sealed) || !installed(program)
         : !held || program)
     )
       return { ok: false, reason: "unknown_agent" };

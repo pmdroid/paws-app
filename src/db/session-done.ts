@@ -11,6 +11,7 @@ import {
   notInArray,
   sql,
 } from "drizzle-orm";
+import { repositoryIdOf } from "../core";
 import { type Db, type Q } from "./db";
 import { jsonField } from "./json-text";
 import { sessionHasFinalResponseSteps } from "./outbox";
@@ -179,7 +180,7 @@ export function* lastPullActivityAtSteps(q: Q, itemId: string, pullNumber: numbe
       .where(eq(pullReview.itemId, itemId)),
   );
   const repository = yield* getWorkItemRepositorySteps(q, itemId);
-  const name = repository ? `${repository.owner}/${repository.repo}`.toLowerCase() : null;
+  const name = repository ? repositoryIdOf(repository).toLowerCase() : null;
   const deliveries = yield* q.all(
     q.orm
       .select({ at: max(githubDelivery.receivedAt) })

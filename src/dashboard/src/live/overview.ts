@@ -1,7 +1,7 @@
 import {
   getTaskModesSteps,
   isNativeWorkItem,
-  listWorkItemRepositoriesSteps,
+  itemRepositoryNamesSteps,
   itemActivityFactsForItemsSteps,
   listCiRerunsForItemsSteps,
   listCloseoutProgressStatesSteps,
@@ -199,7 +199,7 @@ function* overviewReadsSteps(
     edges,
     items: itemsByIssue,
     modes: yield* getTaskModesSteps(q, [...ids, ...blockers]),
-    repositories: yield* listWorkItemRepositoriesSteps(q, ids),
+    names: yield* itemRepositoryNamesSteps(q, ids),
     merges: yield* listConfirmedMergeShasSteps(q, blockers),
     events: yield* listWorkItemEventRowsForItemsSteps(q, ids, HISTORY_LIMIT),
     reruns: yield* listCiRerunsForItemsSteps(q, ids),
@@ -235,7 +235,6 @@ function overviewIssue(
 ): OverviewIssue {
   const { reads, nowMs } = context;
   const id = publicId(record);
-  const bound = reads.repositories.get(record.id);
   const current = context.storedRuns.get(record.id)?.find((run) => run.id === record.currentRunId);
   const paused = current ? reads.pauses.get(current.id) : undefined;
   const pause = paused ? usagePauseOf(paused, context.generatedAt) : null;
@@ -272,7 +271,7 @@ function overviewIssue(
   return {
     id,
     title: textOr(record.title, id),
-    repository: bound ? `${bound.owner}/${bound.repo}` : (place?.repository ?? undefined),
+    repository: reads.names.get(record.id) ?? place?.repository,
     mode: reads.modes.get(record.id),
     ...(record.state === "paused" ||
     (record.state === "failed" && isNativeWorkItem(record) && record.archivedAt === null)

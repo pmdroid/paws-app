@@ -1,4 +1,5 @@
 import { itemKeySql } from "./item-key";
+import { repositoryIdOf } from "../core";
 import {
   aliasedTable,
   and,
@@ -102,7 +103,7 @@ export function* mergedPathsSinceSteps(q: Q, since: number): Steps<MergedPaths[]
 }
 
 export function repositoryKey(owner: string, repo: string): string {
-  return `${owner}/${repo}`.toLowerCase();
+  return repositoryIdOf({ owner, repo }).toLowerCase();
 }
 
 export function* hotFilesSteps(q: Q, now: number, rule: ConflictProneRule): Steps<HotFile[]> {
@@ -205,7 +206,7 @@ export function* hotFilesSteps(q: Q, now: number, rule: ConflictProneRule): Step
     for (const path of new Set(files)) {
       const id = `${key}\0${path}`;
       const hot = found.get(id) ?? {
-        repository: `${row.owner}/${row.repo}`,
+        repository: repositoryIdOf(row),
         path,
         conflicts: 0,
         items: [],

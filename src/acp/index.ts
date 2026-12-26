@@ -60,6 +60,7 @@ export {
   assertSafeSegment,
   branchName,
   candidateRef,
+  localRepositoryAtMirror,
   mirrorPath,
   runDir,
   worktreePath,

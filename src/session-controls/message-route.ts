@@ -1,4 +1,10 @@
-import { isTerminalWorkItemState, TERMINAL_WORK_ITEM_STATES, ulid, type TaskMode } from "../core";
+import {
+  isTerminalWorkItemState,
+  TERMINAL_WORK_ITEM_STATES,
+  ulid,
+  type TaskMode,
+  repositoryIdOf,
+} from "../core";
 import {
   auditWorkspaceAccess,
   auditWorkspaceAccessSteps,
@@ -205,7 +211,7 @@ function* freshNativeWorkSteps(
     return { outcome: "conflict", error: START_FRESH_SUPERSEDED };
   const bound = yield* getWorkItemRepositorySteps(q, current.id);
   const modes = yield* getTaskModesSteps(q, [current.id]);
-  const repository = bound ? `${bound.owner}/${bound.repo}` : (start?.repository ?? null);
+  const repository = bound ? repositoryIdOf(bound) : (start?.repository ?? null);
   const mode: TaskMode = start?.mode ?? modes.get(current.id) ?? "code";
   const original = current.brief?.issue;
   const title = (current.title.trim() || current.key).slice(0, 200);

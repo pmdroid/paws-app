@@ -38,6 +38,7 @@ import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 import { answeredCandidate } from "./published-candidate";
 import { repositoryBinding } from "./repository-binding";
+import { repositorySourceFor } from "../src/local-repositories";
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => {
@@ -149,12 +150,12 @@ test("a worker dispatches through web without a listener or a second authority",
     tls,
     port: 0,
     repositoryAccess: {
-      host: {
+      source: repositorySourceFor({
         gitAccess: async (name) => ({
           state: "ready",
           value: { url: `http://127.0.0.1:${gitHost.port}/${name}.git`, signIn: null },
         }),
-      },
+      }),
     },
   });
   cleanup.push(() => http?.stop());

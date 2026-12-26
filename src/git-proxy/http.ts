@@ -1,9 +1,11 @@
-import type { GitAccess, HostAnswer, RepositoryAccess, RepositoryId } from "../core";
+import type { GitAccess, HostAnswer, RepositoryId } from "../core";
 import { journal, journalCaught } from "../journal";
+import type { RepositorySource } from "../local-repositories";
 import { HelperFencedError } from "../runner-helpers";
 import { GIT_READ_BODY_LIMIT, runnerFailureStatus, type GitReadTarget } from "../runner-protocol";
 import { promisify } from "node:util";
 import { gunzip } from "node:zlib";
+import { readCopy, refsPreamble } from "./copy";
 
 // Invariant: The two steps of a clone or a fetch. A push has no step here.
 export type GitReadStep = "refs" | "objects";
@@ -13,6 +15,11 @@ export type GitReadRefusal =
   | Readonly<{ status: 403; error: "Runner repository access is denied." }>
   | Readonly<{ status: 409; error: "Runner work is fenced."; code: "fenced" }>
   | Readonly<{ status: 503; error: "The repository is unavailable. Try again." }>;
+
+export type FindRepositorySource = (
+  repository: RepositoryId,
+  options: Readonly<{ signal: AbortSignal }>,
+) => Promise<HostAnswer<RepositorySource>>;
 
 export interface GitProxy {
   read(target: GitReadTarget, step: GitReadStep, request: Request): Promise<Response>;
@@ -121,7 +128,7 @@ async function askHost(
     accept: STEPS[step].answer,
     "accept-encoding": "identity",
     "user-agent": "git/2 (paws)",
-    ...(version !== null && /^[\w=:.-]{1,64}$/.test(version) ? { "git-protocol": version } : {}),
+    ...(version === null ? {} : { "git-protocol": version }),
     ...(signIn && {
       authorization: `Basic ${Buffer.from(`${signIn.username}:${signIn.token}`).toString("base64")}`,
     }),
@@ -151,9 +158,41 @@ async function askHost(
   throw new HostFailure("redirect_limit");
 }
 
+async function askCopy(
+  copy: string,
+  body: Body | null,
+  version: string | null,
+  signal: AbortSignal,
+): Promise<ReadableStream<Uint8Array>> {
+  const { answer, exited } = readCopy(copy, body, version, signal);
+  const reader = answer.getReader();
+  const next = async () => {
+    const chunk = await reader.read();
+    if (!chunk.done) return chunk.value;
+    const code = await exited;
+    if (code !== 0) throw new HostFailure(`copy_exit_${code}`);
+    return null;
+  };
+  // Why: The first bytes show that Git could read the copy, while a refusal can still be sent.
+  const first = await next();
+  if (first === null) throw new HostFailure("copy_empty");
+  let start: Uint8Array | null = body ? first : Buffer.concat([refsPreamble(version), first]);
+  return new ReadableStream<Uint8Array>(
+    {
+      async pull(controller) {
+        const chunk = start ?? (await next());
+        start = null;
+        if (chunk === null) controller.close();
+        else controller.enqueue(chunk);
+      },
+    },
+    { highWaterMark: 0 },
+  );
+}
+
 export function createGitProxy(options: {
   authorize(target: GitReadTarget, request: Request): Promise<RepositoryId | null>;
-  host: Pick<RepositoryAccess, "gitAccess">;
+  source: FindRepositorySource;
   hostAnswerMs?: number;
 }): GitProxy {
   async function authorized(target: GitReadTarget, request: Request) {
@@ -181,17 +220,19 @@ export function createGitProxy(options: {
         options.hostAnswerMs ?? HOST_ANSWER_MS,
       );
       try {
-        const access: HostAnswer<GitAccess> = await options.host.gitAccess(repository, "read", {
-          signal,
-        });
-        if (access.state !== "ready")
-          throw new HostFailure(`access_${access.state}`, access.state === "refused" ? 403 : 503);
+        const source = await options.source(repository, { signal });
+        if (source.state !== "ready")
+          throw new HostFailure(`access_${source.state}`, source.state === "refused" ? 403 : 503);
         // Why: The host's sign-in takes time, and the work can end meanwhile.
         const current = await authorized(target, request);
         if (current instanceof Response) return current;
         if (current !== repository) return refuse(403);
-        const version = request.headers.get("git-protocol");
-        const answer = await askHost(access.value, step, body, version, signal);
+        const asked = request.headers.get("git-protocol");
+        const version = asked !== null && /^[\w=:.-]{1,64}$/.test(asked) ? asked : null;
+        const answer =
+          source.value.kind === "copy"
+            ? await askCopy(source.value.path, body, version, signal)
+            : await askHost(source.value.access, step, body, version, signal);
         return new Response(relay(answer, stop, failed), {
           headers: { "content-type": STEPS[step].answer, ...noStore },
         });

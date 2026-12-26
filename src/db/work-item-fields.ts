@@ -1,4 +1,5 @@
 import { itemKeySql, pawsSessionIdOf } from "./item-key";
+import { repositoryIdSql } from "./repository-id";
 import { and, asc, desc, eq, isNull, lte, ne, notExists, notInArray, or, sql } from "drizzle-orm";
 import { delegationIssueIdSql, LINEAR_PROVIDER, parentTaskKeySql } from "../core";
 import { type Q } from "./db";
@@ -140,7 +141,7 @@ export function* recentRepositoryNamesSteps(q: Q, limit: number) {
   const rows = yield* q.all(
     q.orm
       .select({
-        name: sql<string>`lower(${workItemRepository.owner} || '/' || ${workItemRepository.repo})`,
+        name: sql<string>`lower(${repositoryIdSql(workItemRepository)})`,
       })
       .from(workItemRepository)
       .innerJoin(workItem, eq(workItem.id, workItemRepository.itemId))

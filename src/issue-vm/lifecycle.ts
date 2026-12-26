@@ -1,4 +1,5 @@
 import { once } from "node:events";
+import { repositoryIdOf } from "../core";
 import {
   claimIssueVmCreateSteps,
   errorText,
@@ -293,7 +294,7 @@ export function createIssueVmLifecycle(
         if (binding) {
           yield* upsertIssueVmOversizeSteps(q, {
             workspaceId: vm.workspaceId,
-            repository: `${binding.owner}/${binding.repo}`,
+            repository: repositoryIdOf(binding),
             ...(vm.spec ?? DEFAULT_ISSUE_VM),
             largest: oversize.largest,
             since: at,

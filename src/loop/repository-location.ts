@@ -1,6 +1,13 @@
 import { githubHttpsUrl } from "../core";
 import { join, relative } from "node:path";
-import { getWorkItem, getWorkItemRepository, listWorkItems, type Db } from "../db";
+import { localRepositoryAtMirror } from "../acp";
+import {
+  localRepositoryBinding,
+  getWorkItem,
+  getWorkItemRepository,
+  listWorkItems,
+  type Db,
+} from "../db";
 import { itemPathId } from "./sources";
 
 export async function repositoryAtPath(store: Db, home: string, path: string) {
@@ -13,6 +20,8 @@ export async function repositoryAtPath(store: Db, home: string, path: string) {
     const item = matches.length === 1 ? matches[0] : null;
     return item && itemPathId(item) === name ? getWorkItemRepository(store, item.id) : null;
   }
+  const local = localRepositoryAtMirror(home, path);
+  if (local) return localRepositoryBinding(local);
   const mirror = relative(join(home, "repos"), path);
   const match = /^([A-Za-z0-9][A-Za-z0-9._-]*)\/([A-Za-z0-9][A-Za-z0-9._-]*)\.git$/.exec(mirror);
   if (!match) return null;

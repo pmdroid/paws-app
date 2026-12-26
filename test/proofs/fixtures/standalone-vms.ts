@@ -12,6 +12,8 @@ import {
   createRunnerResultDirectory,
   readRunnerJob,
   readRunnerJobInputs,
+  runnerRepositoryBlobsPath,
+  runnerRepositoryBundlePath,
   runnerAgentCredentials,
   type RunnerBrokerClient,
 } from "../../../src/runner-execution";
@@ -78,7 +80,6 @@ async function startVm(input: {
   const daemon = openRunnerDaemon({
     root: privateFolder(join(root, "runner")),
     ...input.paws,
-    allowedRepositories: [],
     sampleHost: () => ({ ...sample(), ...release }),
     agentCredentials: runnerAgentCredentials(home, owners, true),
     credentialStore: privateFolder(join(memory, "sign-ins")),
@@ -119,7 +120,11 @@ async function startVm(input: {
         }),
       );
       const abort = new AbortController();
+      const hasBundle = ["run", "review", "checks"].includes(command.type);
+      const blobs = hasBundle ? runnerRepositoryBlobsPath(spool, executionId) : undefined;
       const work = executeRunnerCommand({
+        ...(hasBundle ? { repositoryBundle: runnerRepositoryBundlePath(spool, executionId) } : {}),
+        ...(blobs ? { repositoryBlobs: blobs } : {}),
         job,
         inputs: readRunnerJobInputs(spool, executionId),
         outputDirectory: createRunnerResultDirectory(results, executionId),
