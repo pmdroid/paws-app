@@ -299,3 +299,41 @@ test.skipIf(!linux)(
     }
   },
 );
+
+test("the session snapshot redacts a sign-in even if a read chunk ends in the middle of it", async () => {
+  const { home, execute, writeSession, bundle, project } = await fixture();
+  const key = "synthetic-hyphenated-account-key";
+  mkdirSync(join(home, ".paws"), { recursive: true });
+  writeFileSync(
+    join(home, ".paws/api-key.json"),
+    JSON.stringify({ kind: "api_key", agent: "claude", key }),
+  );
+  const prefix = "x".repeat(196_608 - 13) + " ";
+  const next = "synthetic-replacement-key";
+  const result = await execute([
+    ...writeSession(prefix + key + " tail " + next),
+    {
+      type: "write_file",
+      path: join(project, SESSION, "subagents", key, "child.jsonl"),
+      content: "sidecar",
+    },
+    {
+      type: "write_file",
+      path: join(project, SESSION, "subagents", next + ".jsonl"),
+      content: "sidecar",
+    },
+    {
+      type: "write_file",
+      path: join(home, ".paws/api-key.json"),
+      content: JSON.stringify({ kind: "api_key", agent: "claude", key: next }),
+    },
+    { type: "end" },
+  ]);
+  expect(result.run.stopReason).toBe("end_turn");
+  const entries = bundle();
+  expect(entries.map((e) => e.path).join(" ")).not.toContain("synthetic-");
+  const [entry] = entries;
+  const text = Buffer.from(entry!.data, "base64").toString();
+  expect(text.slice(prefix.length)).toBe("[redacted] tail [redacted]");
+  expect(text.slice(0, prefix.length) === prefix).toBe(true);
+});

@@ -1,3 +1,4 @@
+import { accountSafeEvent } from "./account-events";
 import { sessionFor, type AgentSessionSupport } from "../plugins";
 import {
   FULL,
@@ -979,7 +980,7 @@ async function snapshotAgentSession(
   redact?: (text: string) => string,
 ): Promise<void> {
   const support = (options.sessionSupport ?? sessionFor)(agent);
-  if (!support) return;
+  if (!support || (redact && redact(session.sessionId) !== session.sessionId)) return;
   const stagingName = `.session-${randomUUID()}.tmp`;
   const stagingPath = join(options.outputDirectory, stagingName);
   try {
@@ -1045,13 +1046,7 @@ async function snapshotAgentSession(
       }
       return;
     }
-    console.warn(
-      JSON.stringify({
-        event: "agent_session_snapshot_failed",
-        executionId,
-        message: error instanceof Error ? error.message : String(error),
-      }),
-    );
+    console.warn(JSON.stringify({ event: "agent_session_snapshot_failed", executionId }));
   } finally {
     rmSync(stagingPath, { force: true });
   }
@@ -1409,18 +1404,14 @@ export async function executeRunnerCommand(
   let checkout: string | undefined;
   let runTemp: string | undefined;
   const redaction = new AccountRedaction();
-  const readRedactor = () =>
+  const sessionRedactor = () =>
     command.type === "run" && command.githubRead
-      ? (text: string) => redactGitHubTokens(text, githubRead?.tokens())
-      : undefined;
+      ? (text: string) => redactGitHubTokens(redaction.bytes(text), githubRead?.tokens())
+      : redaction.active
+        ? (text: string) => redaction.bytes(text)
+        : undefined;
   function emit(event: RunnerWorkerEvent): void {
-    if (event.type === "acp") {
-      const clean = redaction.record(event.event, true);
-      clean.type = event.event.type;
-      event = { type: "acp", event: clean };
-    }
-    if (event.type === "progress") event = { ...event, text: redaction.text(event.text) };
-    const stamped = { ...event, t: new Date().toISOString() };
+    const stamped = { ...accountSafeEvent(event, redaction), t: new Date().toISOString() };
     const line = `${command.type === "run" && command.githubRead ? redactedJson(stamped, githubRead?.tokens()) : JSON.stringify(stamped)}\n`;
     const length = Buffer.byteLength(line);
     if (event.type === "acp" && journalSize + length > ACTIVITY_JOURNAL_LIMIT) {
@@ -1446,7 +1437,7 @@ export async function executeRunnerCommand(
     });
     if (!parsed.success || parsed.data.type !== "closeout") return;
     if (parsed.data.progress.type !== "output") return emit(parsed.data);
-    const snapshot = redactedJson(parsed.data, githubRead?.tokens());
+    const snapshot = redactedJson(accountSafeEvent(parsed.data, redaction), githubRead?.tokens());
     replaceOutputFile(options, "closeout-output.json", snapshot);
     emit({ type: "closeout_output", sha256: createHash("sha256").update(snapshot).digest("hex") });
   }
@@ -2635,6 +2626,7 @@ export async function executeRunnerCommand(
       try {
         if (!turn.sessionId) throw new Error("The agent reported no session to save");
         const sessionId = turn.sessionId;
+        redaction.remember(agentKeys(agentEnv.HOME ?? home, [binding.agent]) ?? []);
         await bounded("snapshot", async (signal) =>
           snapshotAgentSession(
             { ...options, home, signal },
@@ -2647,7 +2639,7 @@ export async function executeRunnerCommand(
               turn: runCommand!.generation,
             },
             emit,
-            readRedactor(),
+            sessionRedactor(),
           ),
         );
         if (!existsSync(join(options.outputDirectory, SESSION_METADATA_FILE)))
@@ -3278,7 +3270,7 @@ export async function executeRunnerCommand(
           turn: command.generation,
         },
         emit,
-        readRedactor(),
+        sessionRedactor(),
       );
     const serialized = JSON.stringify(
       command.type === "helper"

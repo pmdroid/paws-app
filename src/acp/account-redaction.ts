@@ -27,6 +27,12 @@ export class AccountRedaction {
     return input;
   }
 
+  bytes(input: string): string {
+    for (const value of this.#values)
+      input = input.replaceAll(Buffer.from(value).toString("latin1"), "[redacted]");
+    return input;
+  }
+
   turn(input: RunAgentResult): RunAgentResult {
     const { role, stopReason, failureReason } = input;
     return {

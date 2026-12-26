@@ -1,0 +1,65 @@
+import { expect, test } from "bun:test";
+import { AccountRedaction } from "../acp";
+import { RunnerEventSchema } from "../runner-protocol";
+import { accountSafeEvent } from "./account-events";
+
+test("a renewed account stays out of live messages and the runner refuses secret tool arguments", () => {
+  const keys = new AccountRedaction();
+  keys.remember(["synthetic-first"]);
+  keys.refresh = () => keys.remember(["synthetic-second"]);
+  expect(
+    accountSafeEvent({ type: "reply", text: "synthetic-first synthetic-second" }, keys),
+  ).toEqual({ type: "reply", text: "[redacted] [redacted]" });
+  const tool = {
+    type: "tool",
+    requestId: "request",
+    name: "example",
+    arguments: { "synthetic-second": true },
+  } as const;
+  expect(() => accountSafeEvent(tool, keys)).toThrow("contains the account sign-in");
+  expect(accountSafeEvent({ ...tool, arguments: { accepted: true } }, keys)).toEqual({
+    ...tool,
+    arguments: { accepted: true },
+  });
+});
+
+test("short keys cannot corrupt a Closeout attempt or a plan state", () => {
+  const keys = new AccountRedaction();
+  keys.remember(["started", "failed", "a", "pending"]);
+  const check = {
+    head: "a".repeat(40),
+    id: "test",
+    kind: "test",
+    command: "example",
+    attempt: 1,
+    maxAttempts: 2,
+  };
+  for (const stage of [
+    { type: "started" },
+    { type: "output", tail: "a", bytes: 1, elapsedMs: 2 },
+    {
+      type: "finished",
+      state: "failed",
+      exitCode: 1,
+      timedOut: false,
+      durationMs: 10,
+      stdout: "a",
+      stderr: "a",
+      truncated: false,
+    },
+  ] as const) {
+    const event = accountSafeEvent({ type: "closeout", progress: { ...check, ...stage } }, keys);
+    expect(RunnerEventSchema.parse(event)).toMatchObject({
+      type: "closeout",
+      progress: { type: stage.type, head: check.head, command: "ex[redacted]mple" },
+    });
+    if (stage.type === "finished")
+      expect(event).toMatchObject({
+        progress: { state: "failed", stdout: "[redacted]", stderr: "[redacted]" },
+      });
+    if (stage.type === "output") expect(event).toMatchObject({ progress: { tail: "[redacted]" } });
+  }
+  expect(
+    accountSafeEvent({ type: "plan", steps: [{ status: "pending", content: "a" }] }, keys),
+  ).toMatchObject({ steps: [{ status: "pending", content: "[redacted]" }] });
+});
