@@ -3,6 +3,7 @@ import type { PluginDefinition } from "./api";
 /* Security: IDs of what ships with Paws. A package may not stand in for one of them. */
 export const SHIPPED_PLUGIN_IDS: Readonly<Record<PluginDefinition["kind"], readonly string[]>> = {
   "agent-provider": ["claude", "codex", "grok", "opencode"],
+  "code-host": ["github"],
   "issue-provider": ["github", "github-issues", "jira", "linear"],
   stage: ["checks", "implement", "review"],
   "vm-provider": ["boat", "exe-dev", "hetzner", "host", "tailscale"],
@@ -21,6 +22,7 @@ export const BUNDLED_PLUGINS: readonly {
   kind: PluginDefinition["kind"];
   label: string;
 }[] = [
+  { id: "github", kind: "code-host", label: "GitHub" },
   { id: "linear", kind: "issue-provider", label: "Linear" },
   { id: "jira", kind: "issue-provider", label: "Jira" },
   { id: "github-issues", kind: "issue-provider", label: "GitHub Issues" },

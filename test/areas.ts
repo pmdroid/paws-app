@@ -9,6 +9,7 @@ export const AREAS: Record<string, readonly string[]> = {
   ],
   contract: [
     "agent-provider",
+    "code-host*",
     "issue-provider-contract",
     "issue-provider-github",
     "issue-sources",
