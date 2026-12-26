@@ -87,15 +87,15 @@ export function* eligibleRunnersSteps(q: Q, input: EligibleRunnersInput): Steps<
       if (upgradingTo !== null) return "upgrading";
       const provider = input.agent && workspaceAgent(q, input.workspaceId, input.agent);
       if (input.agent && !provider) return "agent-removed";
-      if (input.purpose !== "prepare" || (provider && provider.program)) {
+      const program = provider && (provider.program || provider.packageTarget);
+      if (input.purpose !== "prepare" || program) {
         if (
           !runnerReleaseAtLeast(yield* runnerHostVersionSteps(q, runner.id), MINIMUM_RUNNER_VERSION)
         )
           return "outdated";
         if (
           input.agent &&
-          provider &&
-          provider.program &&
+          program &&
           !(yield* runnerAgentPinSteps(q, input.workspaceId, runner.id, input.agent))
         )
           return "program-unavailable";

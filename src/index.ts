@@ -328,7 +328,12 @@ import {
   usePublicationRepositories,
 } from "./git";
 import { startHost, createLagWatchdog, createProcessMetrics } from "./host";
-import { agentRequestFile, providerProgramPin, recoverRunnerWorkStall } from "./runner-work";
+import {
+  agentPackageTargets,
+  agentRequestFile,
+  providerProgramPin,
+  recoverRunnerWorkStall,
+} from "./runner-work";
 import {
   checkRedelegation,
   createInboxStore,
@@ -658,6 +663,8 @@ export type StartOptions = {
   >;
   /* Invariant: The agents that ship with Paws. An empty list is a Paws whose admin installs the first one. */
   bundledAgents?: readonly AgentProvider[];
+  /* Why: Lets a test start work from installed agent packages before the minimum runner version allows it. */
+  startAgentPackages?: boolean;
   issueProviders?: readonly IssueProviderInstance[];
   /* Invariant: The code hosts to use. An empty list is Paws without a code host. */
   codeHosts?: readonly CodeHostPlugin[];
@@ -894,7 +901,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     boat: installedBoat,
     setupVms,
     ...installedPlugins
-  } = takeInstalledBoat(keepBundledAgents(startedPlugins, bundledAgents));
+  } = takeInstalledBoat(
+    keepBundledAgents(startedPlugins, bundledAgents, options?.startAgentPackages),
+  );
+  const packageTargets = agentPackageTargets(installedPlugins.agentPackages);
   const agentProviders = installedPlugins.agentProviders.length
     ? {
         experimental: () => [
@@ -910,6 +920,20 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   let agentLabels: ReadonlyMap<string, string> | undefined;
   let agentPlugins: ReturnType<typeof import("./plugins").createAgentProviderRegistry> | undefined;
   const pluginAgent = (agent: string) => agentPlugins?.find(agent);
+  const agentPrograms = () => {
+    const packages = [...installedPlugins.agentPackages.keys()];
+    return {
+      approved: installedPlugins.agentPackages,
+      forWorkspace: () => ({
+        resolve(id: string) {
+          const found =
+            packages.find(({ definition }) => definition.name === id) ?? agentPlugins?.find(id);
+          if (!found) throw new Error("Unknown agent provider.");
+          return found;
+        },
+      }),
+    };
+  };
   const exporter = costExporter(installedPlugins);
   const monitoring = monitoringExporter(installedPlugins);
   const vmCatalogues = buildIssueVmProviders(installedPlugins.vmProviders);
@@ -929,6 +953,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           label: provider.label,
           version: provider.definition.implementationVersion,
           ...providerProgramPin(provider),
+          packageTarget: packageTargets.get(provider.definition.name),
         }))
         .sort((a, b) => a.id.localeCompare(b.id)),
   );
@@ -1950,10 +1975,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     agents: installedAgents,
   });
   const runnerServiceOptions = (root: string): RunnerServiceOptions => ({
-    ...(agentPlugins
+    ...(agentPlugins || packageTargets.size > 0
       ? {
           providerPilot: {
-            forWorkspace: () => agentPlugins,
+            ...agentPrograms(),
             credentials: { refresh: (id: string) => agentAuth.refresh(id) },
           },
         }
@@ -2087,7 +2112,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       bootstrap: () => issueVmBootstrap(id),
       agents: () => {
         const names = agentPlugins?.list().map((agent) => agent.name) ?? [];
-        return agentRequestFile({ forWorkspace: () => agentPlugins }, names);
+        return agentRequestFile(agentPrograms(), [...names, ...packageTargets.keys()]);
       },
       readToken: () => readVmProviderToken(paths.home, id),
       enabled: () =>

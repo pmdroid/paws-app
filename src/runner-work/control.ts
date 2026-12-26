@@ -1,6 +1,11 @@
 import { workAdmissionSteps, currentWorkAdmissionSteps } from "./admission";
 import { providerCredentialSteps } from "./provider-credential";
-import { programTargets, resolveProviderLaunch, type ProviderPilot } from "./provider";
+import {
+  agentPackageLaunch,
+  programTargets,
+  resolveProviderLaunch,
+  type ProviderPilot,
+} from "./provider";
 import { legacySignInMethod, runnerAccessFiles } from "../agent-auth";
 import { randomUUID, type KeyObject } from "node:crypto";
 import type { z } from "zod";
@@ -69,6 +74,7 @@ import {
   recordRunnerRuntimesSteps,
   recordRunnerSkillsSteps,
   runnerAgentTargetsSteps,
+  chooseAgentPackageSteps,
   runnerAgentCurrentVersionSteps,
   runnerCancelPendingSteps,
   savesFinalCheckpointSteps,
@@ -543,8 +549,13 @@ export function createRunnerWork(options: {
     return reference;
   }
   function* queueSteps(q: Q, command: RunnerCommand) {
+    const agentPackage = yield* chooseAgentPackageSteps(q, command, now());
+    if (agentPackage) {
+      if (command.type === "run") command.provider = agentPackageLaunch(agentPackage);
+      else Object.assign(command, { agentPackage });
+    }
     if (command.type === "run") {
-      if (!legacyAgent(command.profile.agent) || command.provider?.implementation)
+      if (!legacyAgent(command.profile.agent))
         command.provider = yield* providerSteps(q, command, now());
       else if (options.providerPilot || q.agentProviders || command.resumeSessionId) {
         const snapshot = (yield* getRunProfileSteps(q, command.runId)) as {
@@ -560,7 +571,7 @@ export function createRunnerWork(options: {
       privateKey: options.privateKey,
       command,
     });
-    if (command.type !== "run" || !command.provider)
+    if (!externalProvider(command))
       yield* q.transaction((savepoint) => recordCommandAccountSteps(savepoint, command, now()));
     const admission = yield* workAdmissionSteps(q, command, now());
     if (admission === null)
@@ -932,8 +943,9 @@ export function createRunnerWork(options: {
                 (payload.provider.program && !supports.pluginPrograms)
               )
                 continue;
+              // Why: The work admission above already compared an agent package with the installed one.
               try {
-                yield* providerSteps(q, payload);
+                if (externalProvider(payload)) yield* providerSteps(q, payload);
               } catch (error) {
                 journalCaught(error, "runner-work.provider-unavailable", payload.itemId);
                 continue;
@@ -1036,7 +1048,7 @@ export function createRunnerWork(options: {
             if (q.workspaceAgents) {
               if (external && !credential && !waiting.has(envelope.payload)) continue;
               try {
-                yield* providerSteps(q, command);
+                if (external) yield* providerSteps(q, command);
               } catch (error) {
                 journalCaught(error, "runner-work.provider-changed", command.itemId);
                 continue;
@@ -1368,10 +1380,18 @@ export function createRunnerWork(options: {
         let programs: ReturnType<typeof programTargets> | undefined;
         if (agents) {
           const pilot = options.providerPilot;
-          const names = [...(q.agentProviders?.()?.keys() ?? [])];
+          const packages = [...(pilot?.approved?.keys() ?? [])].map((p) => p.definition.name);
+          const names = [...new Set([...(q.agentProviders?.()?.keys() ?? []), ...packages])];
+          // Invariant: A runner below the minimum may refuse a whole list that names an agent package.
+          const takesPackages =
+            agentImplementations &&
+            runnerReleaseAtLeast(
+              yield* runnerHostVersionSteps(q, runnerId),
+              MINIMUM_RUNNER_VERSION,
+            );
           try {
             if (pluginPrograms)
-              programs = programTargets(pilot, runner.workspaceId, names, agentImplementations);
+              programs = programTargets(pilot, runner.workspaceId, names, takesPackages);
           } catch (error) {
             journalCaught(error, "control.heartbeat.programTargets", null);
           }
@@ -1380,7 +1400,17 @@ export function createRunnerWork(options: {
               ? programs?.matches(row)
               : !legacyAgent(row.agent) || row.status !== "current" || !row.target,
           );
-          yield* recordRunnerAgentsSteps(q, runnerId, reports, at);
+          const packaged = new Set(
+            reports
+              .filter((row) => row.implementation?.kind === "package" && row.status === "current")
+              .map((row) => row.agent),
+          );
+          const rows = reports.map((row) =>
+            packaged.has(row.agent) && row.status === "current" && !row.target
+              ? { ...row, status: "previous" as const }
+              : row,
+          );
+          yield* recordRunnerAgentsSteps(q, runnerId, rows, at);
         }
         if (
           repositories !== undefined &&

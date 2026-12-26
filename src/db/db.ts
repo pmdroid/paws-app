@@ -1,5 +1,6 @@
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 import type { VmProviderCatalogue } from "../core";
+import type { RunnerPluginAgentTarget } from "../runner-protocol";
 import * as pgSchema from "./schema-pg";
 
 export type PgOrm = PgDatabase<PgQueryResultHKT, typeof pgSchema>;
@@ -13,6 +14,9 @@ export type Steps<T> = Generator<Step, T, unknown>;
 type Body<T> = (q: Q) => Steps<T>;
 
 type AgentProviders = () => ReadonlyMap<string, string> | undefined;
+export type ApprovedAgentPackage = RunnerPluginAgentTarget & {
+  implementation: NonNullable<RunnerPluginAgentTarget["implementation"]>;
+};
 export type Q = {
   readonly agentProviders?: AgentProviders;
   readonly workspaceAgents?: (workspaceId: string) => readonly {
@@ -20,6 +24,8 @@ export type Q = {
     label: string;
     version: string;
     program?: { id: string; version: string } | null;
+    /* Invariant: The installed package of an agent that also ships with Paws. The fields above describe the copy in Paws. */
+    packageTarget?: ApprovedAgentPackage;
   }[];
   readonly vmProviders?: readonly VmProviderCatalogue[];
   readonly signInPolicy?: (

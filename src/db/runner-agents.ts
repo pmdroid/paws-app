@@ -1,11 +1,12 @@
 import { legacyAgent } from "../runner-protocol";
 import { requireAgentId } from "./agent-id";
 import { and, eq, exists, inArray, ne, isNull, sql } from "drizzle-orm";
-import { type Q, type Db, type Steps } from "./db";
+import { type ApprovedAgentPackage, type Q, type Db, type Steps } from "./db";
 import { auditWorkspaceAccessSteps } from "./workspace";
 import { agentCatalogSummarySteps, readAgentVersionSteps } from "./agent-versions";
 
-type ReportedStatus = "current" | "installing" | "waiting" | "failed";
+/* Invariant: "previous" is the copy that ships with the runner, kept beside the "current" program of an installed package. */
+type ReportedStatus = "current" | "previous" | "installing" | "waiting" | "failed";
 
 type RunnerAgentReport = {
   agent: string;
@@ -150,13 +151,19 @@ export function* recordRunnerAgentsSteps(
   );
 }
 
+/* Why: An installed package brings its own program version, so the runner gets no catalog version of that agent. */
+export function agentPackage(q: Q, workspaceId: string, agent: string) {
+  return q.workspaceAgents?.(workspaceId).find((a) => a.id === agent)?.packageTarget;
+}
+
 type TargetRecord = RunnerAgentTargetRow & { requestedAt: number };
 
 function* targets(q: Q, runnerId: string) {
-  const { runnerAgentTarget } = q.t;
+  const { runner, runnerAgentTarget } = q.t;
   const rows = yield* q.all(
     q.orm
       .select({
+        workspaceId: runner.workspaceId,
         id: runnerAgentTarget.id,
         agent: runnerAgentTarget.agent,
         version: runnerAgentTarget.version,
@@ -166,13 +173,16 @@ function* targets(q: Q, runnerId: string) {
         requestedAt: runnerAgentTarget.requestedAt,
       })
       .from(runnerAgentTarget)
+      .innerJoin(runner, eq(runner.id, runnerAgentTarget.runnerId))
       .where(eq(runnerAgentTarget.runnerId, runnerId))
       .orderBy(runnerAgentTarget.agent),
   );
-  return rows.map((row): TargetRecord => ({
-    ...row,
-    packages: row.packages as CatalogPackage[],
-  }));
+  return rows
+    .filter((row) => !agentPackage(q, row.workspaceId, row.agent))
+    .map(({ workspaceId: _, packages, ...row }): TargetRecord => ({
+      ...row,
+      packages: packages as CatalogPackage[],
+    }));
 }
 
 /* Invariant: Why Paws no longer sends a target, or null. It must still be eligible in the catalog
@@ -292,6 +302,48 @@ export function* runnerAgentCurrentVersionSteps(
   return targetId && row?.targetId !== targetId ? null : (row?.version ?? null);
 }
 
+/* Why: The version of the copy that ships with the runner, also when a package of the same agent is installed. */
+export function* runnerAgentBuiltinVersionSteps(q: Q, runnerId: string, agent: string) {
+  const { runnerAgent } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .select({ version: runnerAgent.version, status: runnerAgent.status })
+      .from(runnerAgent)
+      .where(
+        and(
+          eq(runnerAgent.runnerId, runnerId),
+          eq(runnerAgent.agent, agent),
+          inArray(runnerAgent.status, ["current", "previous"]),
+        ),
+      ),
+  );
+  return (rows.find((row) => row.status === "previous") ?? rows[0])?.version ?? null;
+}
+
+/* Why: "failed" is the runner's own report that it can't install the package. */
+export function* runnerAgentPackageStateSteps(
+  q: Q,
+  runnerId: string,
+  { id, agent, version }: ApprovedAgentPackage,
+): Steps<"ready" | "failed" | "waiting"> {
+  if ((yield* runnerAgentCurrentVersionSteps(q, runnerId, agent, id)) === version) return "ready";
+  const { runnerAgent } = q.t;
+  const failed = yield* q.one(
+    q.orm
+      .select({ version: runnerAgent.version })
+      .from(runnerAgent)
+      .where(
+        and(
+          eq(runnerAgent.runnerId, runnerId),
+          eq(runnerAgent.agent, agent),
+          eq(runnerAgent.status, "failed"),
+          eq(runnerAgent.targetId, id),
+        ),
+      ),
+  );
+  return failed ? "failed" : "waiting";
+}
+
 const AGENT_UPDATE_STALL_MS = 2 * 60 * 60 * 1000;
 
 type PendingRunnerAgentUpdate = {
@@ -314,6 +366,7 @@ export function* pendingRunnerAgentUpdatesSteps(
       .select({
         runnerId: runnerAgentTarget.runnerId,
         runner: runner.name,
+        workspaceId: runner.workspaceId,
         agent: runnerAgentTarget.agent,
         id: runnerAgentTarget.id,
         version: runnerAgentTarget.version,
@@ -332,6 +385,7 @@ export function* pendingRunnerAgentUpdatesSteps(
   );
   const pending: PendingRunnerAgentUpdate[] = [];
   for (const row of rows) {
+    if (agentPackage(q, row.workspaceId, row.agent)) continue;
     const current = yield* runnerAgentCurrentVersionSteps(q, row.runnerId, row.agent);
     if (current === null || Bun.semver.order(row.version, current) <= 0) continue;
     if ((yield* blocked(q, row)) !== null) continue;
@@ -411,6 +465,10 @@ export function* requestRunnerAgentUpdateSteps(q: Q, input: UpdateRequest) {
   if (!legacyAgent(input.agent))
     throw new RunnerAgentUpdateError("Agent updates are only available for built-in agents.");
   if (input.agent === "grok") throw new RunnerAgentUpdateError("Grok is no longer supported.");
+  if (agentPackage(q, input.workspaceId, input.agent))
+    throw new RunnerAgentUpdateError(
+      `${name(input.agent)} comes from its installed plugin. Update the plugin under Workspace › Plugins instead.`,
+    );
   const current = yield* runnerAgentCurrentVersionSteps(q, input.runnerId, input.agent);
   if (current === null)
     throw new RunnerAgentUpdateError(
@@ -478,6 +536,7 @@ export function* requestAllRunnerAgentUpdatesSteps(q: Q, input: UpdateAllRequest
   let count = 0;
   for (const row of rows) {
     if (!legacyAgent(row.agent) || row.agent === "grok") continue;
+    if (agentPackage(q, input.workspaceId, row.agent)) continue;
     const version = offered.get(row.agent);
     /* Invariant: Only forward: a runner already on a newer version (one still inside its 48
      * hours, say) is never moved back to the catalog's newest eligible one.
