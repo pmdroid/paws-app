@@ -63,6 +63,43 @@ describePglite((connect) => {
     expect(await rows(db)).toMatchObject([{ name: "fake", state: "limited" }]);
   });
 
+  test("a late plugin check cannot overwrite a replacement key or restore a cleared result", async () => {
+    const { db, home } = await setup(connect);
+    const { plugin } = fakeVmProvider();
+    const path = vmProviderTokenPath(home, "fake");
+    let started = Promise.withResolvers<void>();
+    let finish = Promise.withResolvers<void>();
+    const checkKey = async (key: string) => {
+      if (key === "replacement") return { state: "rejected" as const };
+      started.resolve();
+      await finish.promise;
+      return { state: "working" as const };
+    };
+    const checks = createVmProviderChecks({
+      db,
+      home,
+      checks: vmPluginKeyChecks(home, [], [{ ...plugin, checkKey }]),
+    });
+    await saveSecret(path, "first");
+    const earlier = checks.runVmProviderCheck("fake");
+    await started.promise;
+    await saveSecret(path, "replacement");
+    await checks.runVmProviderCheck("fake");
+    finish.resolve();
+    expect(await earlier).toBeNull();
+    expect(await rows(db)).toMatchObject([{ state: "rejected" }]);
+    started = Promise.withResolvers<void>();
+    finish = Promise.withResolvers<void>();
+    await saveSecret(path, "third");
+    const cleared = checks.runVmProviderCheck("fake");
+    await started.promise;
+    await removeSecret(path);
+    await checks.runVmProviderCheck("fake");
+    finish.resolve();
+    expect(await cleared).toBeNull();
+    expect(await rows(db)).toEqual([]);
+  });
+
   test("a working ls stores working, a 401 keeps last_working_at, a timeout is unreachable", async () => {
     const { db, home, exe, checks, tick } = await setup(connect);
     await saveSecret(exeDevTokenPath(home), "exe-token");
