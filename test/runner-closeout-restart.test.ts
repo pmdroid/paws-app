@@ -2,7 +2,7 @@ import { waitFor } from "./wait-for";
 import { boundResultSubmissions } from "./bound-runner-account";
 import { boundHeartbeat } from "./bound-runner-account";
 import { boundPlacementAccounts } from "./bound-runner-account";
-import { createFakeGitHub } from "../src/github";
+import { createFakeGitHub } from "../packages/plugin-github/src/github";
 import { createAgentReadAccess, createAgentReadTokens } from "../src/runner-repository-access";
 import { NO_HOST_READ_PROMPT } from "../src/acp";
 import { agentReadTokenFrom } from "./agent-read-host";
@@ -1177,7 +1177,7 @@ test("a new control-plane process rebuilds read access using a persisted overlap
         import { openPawsStore } from "./src/db";
         import { createRunnerWork } from "./src/runner-work";
         import { createAgentReadAccess, createAgentReadTokens } from "./src/runner-repository-access";
-        import { createFakeGitHub } from "./src/github";
+        import { createFakeGitHub } from "./packages/plugin-github/src/github";
         import { agentReadTokenFrom } from "./test/agent-read-host";
         const store = await openPawsStore({ url: null, pgliteDir: process.env.PROBE_DIR });
         try {

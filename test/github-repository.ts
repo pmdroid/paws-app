@@ -1,7 +1,7 @@
-import { gitHubRepository } from "../src/code-host";
+import { gitHubRepository } from "../packages/plugin-github/src/host";
 import type { RepositoryBinding } from "../src/core";
 import type { GitExec } from "../src/git";
-import type { GitHubBinding } from "../src/github";
+import type { GitHubBinding } from "../packages/plugin-github/src/github";
 
 type Binding = GitHubBinding & { gitExec?: GitExec };
 

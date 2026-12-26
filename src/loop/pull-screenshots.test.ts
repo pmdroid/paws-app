@@ -11,7 +11,7 @@ import {
   uploadPullRequestArtifactAttachment,
   type FakeGitData,
   type GitHubClient,
-} from "../github";
+} from "../../packages/plugin-github/src/github";
 import { EVIDENCE_INLINE_LIMITS } from "./artifacts";
 import {
   artifactScreenshots,

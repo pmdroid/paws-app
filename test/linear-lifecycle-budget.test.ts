@@ -11,7 +11,7 @@ import type { FakeScript } from "../src/acp/testing/script";
 import { FakeClock } from "../src/core";
 import { JobLoop, OutboxDispatcher, listWorkItems, putWorkspaceUser, syncSteps } from "../src/db";
 import { createEvidenceStore } from "../src/evidence";
-import { createFakeGitHub, fakeMergeReadiness } from "../src/github";
+import { createFakeGitHub, fakeMergeReadiness } from "../packages/plugin-github/src/github";
 import {
   currentLinearCaller,
   handleLinearWebhook,

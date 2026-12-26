@@ -45,7 +45,7 @@ function runAgentsHere(home: string, answer: string) {
   return () => started[0]!.tick();
 }
 
-test("without a code host Paws starts, answers a question and shows it as not connected", async () => {
+test("without a code host Paws starts, answers a question and says what is missing", async () => {
   const home = await migratedHome();
   closers.push(() => rmSync(home, { recursive: true, force: true }));
   const lines: string[] = [];
@@ -60,7 +60,13 @@ test("without a code host Paws starts, answers a question and shows it as not co
     checks: { name: string; ok: boolean; detail: string; note?: boolean }[];
   };
   expect(checks.filter(({ name }) => name.startsWith("github"))).toEqual([
-    { name: "github", ok: true, detail: "not connected", note: true },
+    {
+      name: "github",
+      ok: true,
+      detail:
+        "this Paws has no GitHub plugin (@pmdroid/paws-plugin-github), so it can't deliver code to GitHub",
+      note: true,
+    },
   ]);
   expect(checks.filter(({ ok }) => !ok)).toEqual([]);
 

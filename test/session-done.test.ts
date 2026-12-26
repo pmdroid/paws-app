@@ -14,7 +14,7 @@ import {
   type Db,
   type SessionDoneSettings,
 } from "../src/db";
-import type { PullCi } from "../src/github";
+import type { PullCi } from "../packages/plugin-github/src/github";
 import { createFakeTracker } from "../src/linear";
 import { askSteps, deliverLinearOutbox } from "../src/loop";
 import { finishOpenedSessions } from "../src/loop/session-done";

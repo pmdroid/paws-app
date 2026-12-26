@@ -83,7 +83,7 @@ export function rawCalls(path: string, source: string): RawCall[] {
 }
 
 function sourceCalls(root: string): RawCall[] {
-  const files = new Bun.Glob("src/**/*.{ts,tsx}").scanSync({ cwd: root });
+  const files = new Bun.Glob("{src,packages}/**/*.{ts,tsx}").scanSync({ cwd: root });
   return [...files]
     .sort()
     .flatMap((file) => rawCalls(file, readFileSync(join(root, file), "utf8")));

@@ -1,5 +1,5 @@
 import { openItemIdForPullSteps } from "../../src/db";
-import { createFakeReviewThreads } from "../../src/github";
+import { createFakeReviewThreads } from "../../packages/plugin-github/src/github";
 import { setJournalSink } from "../../src/journal";
 import { parseRepositoryConfig } from "../../src/repository-config";
 import { reviewer } from "../linked-reviewers";

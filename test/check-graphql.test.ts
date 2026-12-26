@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test";
+import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   apiForFile,
@@ -14,7 +16,7 @@ const schemas = loadSchemas(root);
 test("a GitHub field that does not exist fails, as Commit.pushedAt did in #1550", () => {
   const problems = checkDocument(
     {
-      file: "src/github/acme.ts",
+      file: "packages/plugin-github/src/github/acme.ts",
       line: 1,
       api: "github",
       text: `query AcmeReadiness($head: GitObjectID!) {
@@ -67,7 +69,7 @@ test("an interpolated value that is not a constant is reported, not skipped", ()
 });
 
 test("only GitHub and Linear modules are checked", () => {
-  expect(apiForFile("src/github/readiness.ts")).toBe("github");
+  expect(apiForFile("packages/plugin-github/src/github/readiness.ts")).toBe("github");
   expect(apiForFile("src/linear/sessions.ts")).toBe("linear");
   expect(apiForFile("src/doctor/probe.ts")).toBe("linear");
   expect(apiForFile("src/merge/advance.ts")).toBeNull();
@@ -75,4 +77,26 @@ test("only GitHub and Linear modules are checked", () => {
 
 test("every GitHub and Linear document in src matches the published schemas", async () => {
   expect(await checkRepository(root)).toEqual([]);
+});
+
+test("the repository check finds a wrong GitHub query in the package", async () => {
+  const copy = mkdtempSync(join(tmpdir(), "paws-graphql-"));
+  try {
+    cpSync(join(root, "scripts/graphql-schemas"), join(copy, "scripts/graphql-schemas"), {
+      recursive: true,
+    });
+    for (const folder of ["github", "host"]) {
+      mkdirSync(join(copy, "packages/plugin-github/src", folder), { recursive: true });
+      writeFileSync(
+        join(copy, "packages/plugin-github/src", folder, "acme.ts"),
+        "export const QUERY = `query Acme { viewer { nickname } }`;\n",
+      );
+    }
+    expect((await checkRepository(copy)).map(({ file, api }) => `${api} ${file}`)).toEqual([
+      "github packages/plugin-github/src/github/acme.ts",
+      "github packages/plugin-github/src/host/acme.ts",
+    ]);
+  } finally {
+    rmSync(copy, { recursive: true, force: true });
+  }
 });

@@ -22,7 +22,7 @@ import type { Proof } from "./harness";
 export default {
   covers: [
     "src/loop/closeout-stall.ts",
-    "src/github/ci-result.ts",
+    "packages/plugin-github/src/github/ci-result.ts",
     "src/loop/ci-recheck.ts",
     "src/db/item-activity.ts",
     "src/runner-backend/index.ts",

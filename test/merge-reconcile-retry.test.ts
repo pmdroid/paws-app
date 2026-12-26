@@ -7,7 +7,7 @@ import type { FakeScript } from "../src/acp/testing/script";
 import { JOB_KIND, systemClock } from "../src/core";
 import { and, count, eq } from "drizzle-orm";
 import { JobLoop, OutboxDispatcher, listJobs } from "../src/db";
-import { createFakeGitHub } from "../src/github";
+import { createFakeGitHub } from "../packages/plugin-github/src/github";
 import {
   createItemReconciler,
   createPublicationReadiness,

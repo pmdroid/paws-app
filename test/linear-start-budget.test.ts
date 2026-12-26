@@ -6,7 +6,7 @@ import { expect, test } from "bun:test";
 import type { FakeScript } from "../src/acp/testing/script";
 import { systemClock } from "../src/core";
 import { JobLoop, OutboxDispatcher, syncSteps } from "../src/db";
-import { createFakeGitHub } from "../src/github";
+import { createFakeGitHub } from "../packages/plugin-github/src/github";
 import { handleLinearWebhook, linearCallerFor, openLinear } from "../src/linear";
 import { LinearTaskAccess, type AgentLaunch } from "../src/loop";
 import { githubClient, repoLayout } from "./e2e-harness";

@@ -1,5 +1,5 @@
-import { boundGitHubHost } from "../src/code-host";
-import type { GitHubBinding } from "../src/github";
+import { boundGitHubHost } from "../packages/plugin-github/src/host";
+import type { GitHubBinding } from "../packages/plugin-github/src/github";
 import { createFakeCodeHost, type CodeHost, type HostCheck, type HostRun } from "../src/plugins";
 
 const STARTED = Date.UTC(2026, 11, 4, 0, 17);

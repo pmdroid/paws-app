@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { setJournalSink } from "../src/journal";
-import type { GitHubApp, MintTokenInput } from "../src/github";
+import type { GitHubApp, MintTokenInput } from "../packages/plugin-github/src/github";
 import {
   AGENT_READ_REFRESH_MS,
   CLOSED_TURNS_KEPT,

@@ -4,9 +4,9 @@ import {
   createGitHubCodeHost,
   createGitHubInstallationCheck,
   gitHubDelivery,
-} from "../src/code-host";
+} from "../packages/plugin-github/src/host";
 import { loadGitHubAppCredentials } from "../src/config";
-import type { GitHubDelivery } from "../src/github";
+import type { GitHubDelivery } from "../packages/plugin-github/src/github";
 import type { CodeHostContext } from "../src/plugins";
 import type { ServerOptions } from "../src/server";
 import { handleCodeHostWebhook } from "../src/server/code-host-webhook";
@@ -14,7 +14,7 @@ import { handleCodeHostWebhook } from "../src/server/code-host-webhook";
 export {
   createGitHubTokenProvider,
   MISSING_GITHUB_APP_MESSAGE,
-} from "../src/code-host/github-provider";
+} from "../packages/plugin-github/src/host/github-provider";
 export { createGitHubAccess, createGitHubInstallationCheck };
 
 type Host = NonNullable<ServerOptions["codeHost"]>;

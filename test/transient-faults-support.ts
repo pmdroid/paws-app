@@ -46,7 +46,7 @@ import {
   parseAgentEvent,
 } from "../src/linear";
 
-import { createFakeGitHub, type GitHubClient } from "../src/github";
+import { createFakeGitHub, type GitHubClient } from "../packages/plugin-github/src/github";
 
 import { LinearTaskAccess } from "../src/loop";
 

@@ -17,9 +17,9 @@ import {
   saveCheckpoint,
   type Db,
 } from "../db";
-import { boundGitHubHost } from "../code-host";
+import { boundGitHubHost } from "../../packages/plugin-github/src/host";
 import { createFakeRepositoryAccess, createRepositoryReader } from "../git";
-import type { GitHubClient } from "../github";
+import type { GitHubClient } from "../../packages/plugin-github/src/github";
 import { createFakeTracker } from "../linear";
 import { getQuestion } from "../questions";
 import { askCloseoutHelp } from "./closeout-help";

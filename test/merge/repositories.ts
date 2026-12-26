@@ -12,7 +12,7 @@ import {
   INSTALLATION_PERMISSIONS,
   type GitHubClient,
   type SerialMergeInput,
-} from "../../src/github";
+} from "../../packages/plugin-github/src/github";
 
 export const exec = promisify(execFile);
 export const { privateKey: PRIVATE_KEY } = generateKeyPairSync("rsa", {

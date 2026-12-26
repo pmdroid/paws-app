@@ -37,7 +37,11 @@ import {
 import { createFakeTracker } from "../../src/linear";
 import { findOpenQuestion } from "../../src/questions";
 import { intakeDelegatedIssue } from "../../src/intake";
-import { fakeMergeReadiness, fakePull, fakeRequiredChecks } from "../../src/github";
+import {
+  fakeMergeReadiness,
+  fakePull,
+  fakeRequiredChecks,
+} from "../../packages/plugin-github/src/github";
 import { attachOrchestrator, itemPathId } from "../../src/loop";
 import { saveSchedulingContextSteps } from "../../src/scheduler";
 import { cloneRunnerPg, tickWithRestartsPg } from "../e2e-harness";

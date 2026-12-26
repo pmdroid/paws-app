@@ -15,7 +15,12 @@ import {
   listWorkItems,
   type Db,
 } from "../src/db";
-import { createFakeGitHub, fakeMergeReadiness, fakePull, type GitHubClient } from "../src/github";
+import {
+  createFakeGitHub,
+  fakeMergeReadiness,
+  fakePull,
+  type GitHubClient,
+} from "../packages/plugin-github/src/github";
 import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
 import { attachOrchestrator } from "../src/loop";
 import {

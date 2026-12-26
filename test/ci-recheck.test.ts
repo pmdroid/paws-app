@@ -30,7 +30,7 @@ import {
   fakePull,
   type FakeCheckContext,
   type FakeCiRun,
-} from "../src/github";
+} from "../packages/plugin-github/src/github";
 import { CI_TEST_SHARDS } from "../src/loop/candidate-ci";
 import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
 import { attachOrchestrator, itemPathId } from "../src/loop";

@@ -6,7 +6,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { GitExec } from "../git";
-import { createFetchGitHubClient } from "../github";
+import { createFetchGitHubClient } from "../../packages/plugin-github/src/github";
 import { getWorkItem, recordLinearInstallation, syncSteps } from "../db";
 import { intakeDelegatedIssue } from "../intake";
 import {
@@ -15,7 +15,7 @@ import {
   createFakeTracker,
 } from "../linear";
 import { LinearTaskAccess } from "./linear-task-access";
-import { guardedGitHub } from "../code-host";
+import { guardedGitHub } from "../../packages/plugin-github/src/host";
 import { publicationGuard } from "./publication";
 import { seed } from "../../test/pglite-fixtures";
 import { tempStore } from "../../test/pglite";

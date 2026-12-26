@@ -13,7 +13,7 @@ import { useMemorySettings, type AgentProfiles } from "../src/config";
 import { JOB_KIND, type Clock } from "../src/core";
 import { JobLoop, OutboxDispatcher, getRunProfileSteps, listJobs, listWorkItems } from "../src/db";
 import { createFakeCloseoutGate, type CloseoutVerdict } from "../src/closeout";
-import { createFakeGitHub } from "../src/github";
+import { createFakeGitHub } from "../packages/plugin-github/src/github";
 import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
 import { attachOrchestrator, itemPathId, questionEffects, type AgentLaunch } from "../src/loop";
 import { findOpenQuestion } from "../src/questions";

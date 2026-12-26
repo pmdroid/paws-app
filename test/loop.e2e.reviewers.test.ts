@@ -21,7 +21,7 @@ import {
   recoverOnStartup,
   listJobs,
 } from "../src/db";
-import { createFakeGitHub, fakeMergeReadiness } from "../src/github";
+import { createFakeGitHub, fakeMergeReadiness } from "../packages/plugin-github/src/github";
 import { createFakeTracker } from "../src/linear";
 
 import { findOpenQuestion } from "../src/questions";

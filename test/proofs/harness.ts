@@ -40,7 +40,7 @@ import {
   type AcceptedLinearEvent,
   type FakeTracker,
 } from "../../src/linear";
-import { boundGitHubHost } from "../../src/code-host";
+import { boundGitHubHost } from "../../packages/plugin-github/src/host";
 import { createFakeRepositoryAccess, createRepositoryReader, defaultGitExec } from "../../src/git";
 import {
   createFakeGitHub,
@@ -52,7 +52,7 @@ import {
   type FakeMergeQueue,
   type GitHubClient,
   type GitHubBinding,
-} from "../../src/github";
+} from "../../packages/plugin-github/src/github";
 import {
   acceptGitHubDelivery,
   repositoryCommentFilter,

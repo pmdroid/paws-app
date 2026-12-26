@@ -69,20 +69,23 @@ test("removed void calls require lowering the baseline", () => {
   ]);
 });
 
-test("src void calls stay at or below the baseline with reductions recorded", () => {
-  const root = new URL("../src/", import.meta.url).pathname;
+const sources = (root: string, folder: string) =>
+  readdirSync(join(root, folder), { recursive: true, encoding: "utf8" })
+    .map((file) => `${folder}/${file}`)
+    .sort();
+
+test("void calls stay at or below the baseline with reductions recorded", () => {
+  const root = new URL("../", import.meta.url).pathname;
   const actual = new Map<string, string[]>();
-  for (const file of readdirSync(root, { recursive: true }).sort()) {
-    if (typeof file !== "string") continue;
+  for (const path of ["src", "packages"].flatMap((folder) => sources(root, folder))) {
     if (
-      !file.endsWith(".ts") ||
-      /(?:^|\/)tests?\//.test(file) ||
-      file.endsWith(".test.ts") ||
-      file.startsWith("dashboard/src/client/")
+      !path.endsWith(".ts") ||
+      /\/(?:tests?|node_modules)\//.test(path) ||
+      path.endsWith(".test.ts") ||
+      path.startsWith("src/dashboard/src/client/")
     )
       continue;
-    const path = `src/${file}`;
-    const locations = voidCalls(path, readFileSync(join(root, file), "utf8"));
+    const locations = voidCalls(path, readFileSync(join(root, path), "utf8"));
     if (locations.length) actual.set(path, locations);
   }
   const baseline = new Map(

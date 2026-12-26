@@ -211,10 +211,10 @@ test.each([
 ])("adding %s outside src/loop fails", (_, body) => {
   const ran = probe(
     "restart-and-ask-from-loop",
-    candidate(MERGE, { "src/github/send-back.ts": body }),
+    candidate(MERGE, { "src/git/send-back.ts": body }),
   );
   expect(ran.exitCode).toBe(1);
-  expect(ran.output).toContain("src/github/send-back.ts:");
+  expect(ran.output).toContain("src/git/send-back.ts:");
 });
 
 test.each([

@@ -19,7 +19,7 @@ import {
   syncSteps,
   type Db,
 } from "../src/db";
-import { createFakeGitHub } from "../src/github";
+import { createFakeGitHub } from "../packages/plugin-github/src/github";
 import {
   cacheLinearMemberships,
   currentLinearCaller,

@@ -11,7 +11,11 @@ import {
   listRepositoryCatalogSteps,
   refreshRepositoryCatalog,
 } from "../src/db";
-import { listAppRepositories, type CatalogRepository, type GitHubClient } from "../src/github";
+import {
+  listAppRepositories,
+  type CatalogRepository,
+  type GitHubClient,
+} from "../packages/plugin-github/src/github";
 import { tempHome } from "./helpers";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";

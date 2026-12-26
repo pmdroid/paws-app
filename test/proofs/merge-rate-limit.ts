@@ -2,11 +2,15 @@ import { join } from "node:path";
 import { and, eq } from "drizzle-orm";
 import { JOB_KIND } from "../../src/core";
 import { listJobs } from "../../src/db";
-import { createFetchGitHubClient } from "../../src/github";
+import { createFetchGitHubClient } from "../../packages/plugin-github/src/github";
 import { type Proof } from "./harness";
 
 export default {
-  covers: ["src/github/client.ts", "src/github/pull-mergeable.ts", "src/loop/merge-jobs.ts"],
+  covers: [
+    "packages/plugin-github/src/github/client.ts",
+    "packages/plugin-github/src/github/pull-mergeable.ts",
+    "src/loop/merge-jobs.ts",
+  ],
   summary:
     "GitHub answers the merge step with a spent rate limit; the merge waits for the reset without spending an attempt, then merges.",
   ciPending: true,

@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
-import { boundGitHubHost } from "../src/code-host";
+import { boundGitHubHost } from "../packages/plugin-github/src/host";
 import { FakeClock } from "../src/core";
 import {
   JobLoop,
@@ -27,7 +27,7 @@ import { syncItemDependencies } from "../src/intake";
 import { createFakeLinearIssueLifecycle, createFakeTracker } from "../src/linear";
 import { attachOrchestrator } from "../src/loop";
 import { createFakeRepositoryAccess } from "../src/git";
-import type { GitHubClient } from "../src/github";
+import type { GitHubClient } from "../packages/plugin-github/src/github";
 import { createRemoteAgentRunner, type GitHubCommits } from "../src/runner-backend";
 import { createRunnerControl } from "../src/runner-control";
 import { createRunnerHealth } from "../src/runner-health";
