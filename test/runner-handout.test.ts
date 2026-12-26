@@ -7,6 +7,7 @@ import {
   listAgentBindings,
   postgresDb,
   recordRunnerAgentsSteps,
+  recordAccountObservationSteps,
   saveRunProfileSteps,
   writeAgentAuthSteps,
 } from "../src/db";
@@ -140,6 +141,26 @@ test("assignment and redelivery recheck the admitted program, workspace and acco
     await mark("auth-expired");
     expect((await receive()).length).toBe(0);
     await mark("ok");
+    expect((await receive())[0]?.credential?.version).toBe(2);
+    const login = { bindingId: binding.id, source: "login_check" as const, now: now() };
+    await db.transaction((q) =>
+      recordAccountObservationSteps(q, {
+        ...login,
+        sourceId: "expired",
+        observedAt: now(),
+        state: "auth_required",
+      }),
+    );
+    expect((await receive()).length).toBe(0);
+    await db.transaction((q) =>
+      recordAccountObservationSteps(q, {
+        ...login,
+        sourceId: "restored",
+        observedAt: now() + 1,
+        state: "ok",
+        clears: ["auth"],
+      }),
+    );
     expect((await receive())[0]?.credential?.version).toBe(2);
     await rotate(3);
     expect(await receive()).toEqual([]);

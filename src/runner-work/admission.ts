@@ -1,7 +1,7 @@
 import {
   activeAccountRunnerWorkSteps,
   agentAccountSignInMethodSteps,
-  agentAuthFailureSteps,
+  bindingAccountHealthSteps,
   agentCredentialCiphertextSteps,
   lockAgentAccountSteps,
   getRunProfileSteps,
@@ -65,7 +65,8 @@ export function* workAdmissionSteps(q: Q, command: RunnerCommand, now: number) {
     (!credential.ciphertext || credential.agent !== agent || credential.refreshLease)
   )
     return null;
-  if (yield* agentAuthFailureSteps(q, account.accountId, now)) return null;
+  const health = yield* bindingAccountHealthSteps(q, account.bindingId, undefined, now);
+  if (health.some((row) => row.state === "auth_required")) return null;
   const method = yield* agentAccountSignInMethodSteps(q, account.accountId);
   return JSON.stringify([pin, account.accountId, account.bindingId, method, credential?.version]);
 }
