@@ -46,12 +46,15 @@ export const ProviderLaunchRefSchema = ProviderCapabilitySchema.safeExtend({
 export type ProviderCapability = z.infer<typeof ProviderCapabilitySchema>;
 export type ProviderLaunchRef = z.infer<typeof ProviderLaunchRefSchema>;
 
+/* Invariant: An account belongs to a plugin, not to one version of it, so an update keeps it. The exact program is checked against the installed one before it starts. */
 export function sameProvider(a: ProviderCapability | undefined, b: ProviderCapability | undefined) {
+  if (a?.providerId !== b?.providerId || a?.runnerIntegrationId !== b?.runnerIntegrationId)
+    return false;
+  if (a?.runnerIntegrationId === "plugin")
+    return a.implementation?.package === b?.implementation?.package;
   return (
-    a?.providerId === b?.providerId &&
     a?.implementationVersion === b?.implementationVersion &&
-    Bun.deepEquals(a?.implementation, b?.implementation) &&
-    a?.runnerIntegrationId === b?.runnerIntegrationId
+    Bun.deepEquals(a?.implementation, b?.implementation)
   );
 }
 
