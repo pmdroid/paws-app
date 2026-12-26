@@ -71,6 +71,7 @@ import {
   PRE_EXISTING_P1,
   BELOW_FAIL_ON_P2,
 } from "./loop-e2e-support";
+import { forGitHub } from "./github-repository";
 
 test("a task from start to merge reads its Linear issue context once", async () => {
   const result = await runCiFix({ failRounds: 0, linearTaskModes: true });
@@ -109,12 +110,12 @@ test("Closeout retries when main regains a policy lost during the turn", async (
     tracker,
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
     publicationGitExec,
-    githubForRepository: () => ({
+    githubForRepository: forGitHub(() => ({
       appId: "1",
       installationId: "2",
       privateKeyPem: PRIVATE_KEY,
       client: githubClient(layout.bare, github),
-    }),
+    })),
     closeoutGate(options) {
       const gate = createCloseoutGate(options);
       return {
@@ -289,7 +290,7 @@ test("a reverify after a pushed rebase uses the new main as its base", async () 
     tracker,
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
     publicationGitExec,
-    githubForRepository: () => ({
+    githubForRepository: forGitHub(() => ({
       appId: "1",
       installationId: "2",
       privateKeyPem: PRIVATE_KEY,
@@ -306,7 +307,7 @@ test("a reverify after a pushed rebase uses the new main as its base", async () 
           return { status: 200, body };
         },
       },
-    }),
+    })),
     launch(input) {
       sequence += 1;
       const scriptPath = path.join(layout.root, `base-${sequence}.json`);
@@ -403,7 +404,7 @@ test("an unreadable CI read retries the merge job and fails the task with the re
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
     retryBaseMs: 10,
     publicationGitExec,
-    githubForRepository: () => ({
+    githubForRepository: forGitHub(() => ({
       appId: "1",
       installationId: "2",
       privateKeyPem: PRIVATE_KEY,
@@ -414,7 +415,7 @@ test("an unreadable CI read retries the merge job and fails the task with the re
           return { status: 502, body: {} };
         },
       },
-    }),
+    })),
     launch(input) {
       sequence += 1;
       const scriptPath = path.join(layout.root, `unreadable-${sequence}.json`);
@@ -507,12 +508,12 @@ test.each([
       tracker,
       repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
       publicationGitExec,
-      githubForRepository: () => ({
+      githubForRepository: forGitHub(() => ({
         appId: "1",
         installationId: "2",
         privateKeyPem: PRIVATE_KEY,
         client,
-      }),
+      })),
       launch(input) {
         sequence += 1;
         const scriptPath = path.join(layout.root, `reverify-${sequence}.json`);
@@ -609,7 +610,7 @@ for (const race of ["token", "merge", "followup"] as const) {
       home: layout.home,
       tracker,
       repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
-      githubForRepository: () => ({
+      githubForRepository: forGitHub(() => ({
         appId: "1",
         installationId: "2",
         privateKeyPem: PRIVATE_KEY,
@@ -633,7 +634,7 @@ for (const race of ["token", "merge", "followup"] as const) {
             return response;
           },
         },
-      }),
+      })),
       launch(input) {
         const script = path.join(layout.root, `publication-${++sequence}.json`);
         writeFileSync(
@@ -897,12 +898,12 @@ test("a Linear correction interrupts code, returns a screenshot, and completes a
       home: layout.home,
       repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
       publicationGitExec,
-      githubForRepository: () => ({
+      githubForRepository: forGitHub(() => ({
         appId: "1",
         installationId: "2",
         privateKeyPem: PRIVATE_KEY,
         client: githubClient(layout.bare, github),
-      }),
+      })),
       launch,
       linearTaskModes: true,
       linearAccess: gate,

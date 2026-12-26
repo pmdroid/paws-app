@@ -51,6 +51,7 @@ import { workspaceAdmission } from "./fake-workspace";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 import { waitFor } from "./wait-for";
+import { forGitHub } from "./github-repository";
 
 const exec = promisify(execFile);
 const fakeAgent = new URL("../src/acp/testing/fake-agent.ts", import.meta.url).pathname;
@@ -160,7 +161,7 @@ test("a merge-queue re-check waits for CI, sends red CI to a fix, a conflict to 
     retryBaseMs: 10,
     journal: (line) => journal.push(line),
     ciRecheckWait: { pollMs: 10, maxWaitMs: 60_000 },
-    githubForRepository: () => ({
+    githubForRepository: forGitHub(() => ({
       appId: "1",
       installationId: "2",
       privateKeyPem: privateKey as string,
@@ -182,7 +183,7 @@ test("a merge-queue re-check waits for CI, sends red CI to a fix, a conflict to 
           return client.request(req);
         },
       },
-    }),
+    })),
     launch(input) {
       sequence += 1;
       let steps: FakeScript["steps"] = emptyReview().steps;
@@ -396,7 +397,7 @@ async function pushedCandidate(mode: Selection): Promise<void> {
       }
       return result;
     },
-    githubForRepository: () => ({
+    githubForRepository: forGitHub(() => ({
       appId: "1",
       installationId: "2",
       privateKeyPem: privateKey as string,
@@ -426,7 +427,7 @@ async function pushedCandidate(mode: Selection): Promise<void> {
           return ciRuns.respond(req) ?? client.request(req);
         },
       },
-    }),
+    })),
     launch(input) {
       if (input.purpose === "review")
         marks.push(

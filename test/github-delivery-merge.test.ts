@@ -20,6 +20,7 @@ import {
 } from "./e2e-harness";
 import { workspaceAdmission } from "./fake-workspace";
 import { tempStore } from "./pglite";
+import { forGitHub } from "./github-repository";
 
 const fakeAgent = new URL("../src/acp/testing/fake-agent.ts", import.meta.url).pathname;
 const { privateKey } = generateKeyPairSync("rsa", {
@@ -83,7 +84,7 @@ test("a green check_suite delivery for the pull request's head merges it before 
     ciReadDebounceMs: 0,
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
     publicationGitExec: unownedGitExec,
-    githubForRepository: () => ({
+    githubForRepository: forGitHub(() => ({
       appId: "1",
       installationId: "2",
       privateKeyPem: privateKey as string,
@@ -98,7 +99,7 @@ test("a green check_suite delivery for the pull request's head merges it before 
           return { status: 200, body };
         },
       },
-    }),
+    })),
     launch(input) {
       sequence += 1;
       const scriptPath = path.join(layout.root, `delivery-${sequence}.json`);

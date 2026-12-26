@@ -13,6 +13,7 @@ import { emptyReview, githubClient, repoLayout, stateOfPg, writeOk } from "./e2e
 import { workspaceAdmission } from "./fake-workspace";
 import { tempStore } from "./pglite";
 import { waitFor } from "./wait-for";
+import { forGitHub } from "./github-repository";
 
 const fakeAgent = new URL("../src/acp/testing/fake-agent.ts", import.meta.url).pathname;
 const { privateKey } = generateKeyPairSync("rsa", {
@@ -119,7 +120,7 @@ async function delegate(
     tracker,
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
     retryBaseMs: 10,
-    githubForRepository: () => ({
+    githubForRepository: forGitHub(() => ({
       appId: "1",
       installationId: "2",
       privateKeyPem: privateKey as string,
@@ -137,7 +138,7 @@ async function delegate(
           return client.request(req);
         },
       },
-    }),
+    })),
     launch(input) {
       sequence += 1;
       const scriptPath = path.join(layout.root, `limited-${sequence}.json`);

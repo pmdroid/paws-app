@@ -37,6 +37,7 @@ import { saveAndStartWork } from "../../src/work-start";
 import { workspaceId } from "../../src/workspace";
 import { githubClient } from "../e2e-harness";
 import { waitFor } from "../wait-for";
+import { forGitHub } from "../github-repository";
 
 setJournalSink(() => {});
 process.umask(0o022);
@@ -164,13 +165,13 @@ spyOn(loop, "attachOrchestrator").mockImplementation((options) => {
     outboxWaitMs: 50,
     repositories: [{ owner: "acme", repo: "widgets", remoteUrl }],
     repositoryToken: async () => "fixture",
-    githubForRepository: () => ({
+    githubForRepository: forGitHub(() => ({
       appId: "",
       installationId: "",
       privateKeyPem: "",
       tokenProvider: { mode: "token", tokenFor: async () => "fixture" },
       client: githubClient(origin, github),
-    }),
+    })),
     remoteExecution: {
       agentForItem: backend.forItem,
       agentForSession() {

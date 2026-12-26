@@ -48,7 +48,8 @@ import {
 } from "../../src/merge/advance";
 import type { CodeHost } from "../../src/plugins";
 import type { RiskApproval } from "../../src/merge/mergeable";
-import { boundRepositoryHost, mergePublication, mergePull } from "../../src/loop/merge-host";
+import { gitHubRepository } from "../../src/code-host";
+import { mergePublication, mergePull } from "../../src/loop/merge-host";
 import { returnQueuedConflicts } from "../../src/merge/queue-conflicts";
 import type { MergeAsk } from "../../src/merge/returns";
 import type { MergeStep } from "../../src/merge/step";
@@ -449,17 +450,19 @@ async function harness(store: Db, options: HarnessOptions, close: () => Promise<
     },
   };
 
+  const target = { owner: "acme", repo: "app", remoteUrl: bare };
+
   function openPull(item: HarnessItem, current: WorkItemRecord) {
-    const repository = { owner: "acme", repo: "app", remoteUrl: bare };
+    const bound = gitHubRepository(binding, target, async () => {});
     return mergePull(
       {
-        repository,
+        repository: target,
         pull: { number: item.pull, url: `https://github.com/acme/app/pull/${item.pull}` },
         head: current.checkpoint?.wipCommit ?? item.accepted,
         signal: state.publication.signal,
       },
-      binding,
-      state.wrapHost(boundRepositoryHost(repository, binding, async () => {})),
+      bound,
+      state.wrapHost(bound.host),
     );
   }
 
@@ -710,7 +713,7 @@ async function harness(store: Db, options: HarnessOptions, close: () => Promise<
         };
         return mergePublication(
           openPull(item, current),
-          { ...binding, gitExec },
+          gitHubRepository({ ...binding, gitExec }, target),
           {
             worktree: mirror ?? item.worktree,
             ...(mirror

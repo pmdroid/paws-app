@@ -3,7 +3,8 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { FakeClock } from "../../src/core";
 import { type GitHubBinding, type GitHubClient, type SerialMergeInput } from "../../src/github";
-import { boundRepositoryHost, mergePublication, mergePull } from "../../src/loop/merge-host";
+import { gitHubRepository } from "../../src/code-host";
+import { mergePublication, mergePull } from "../../src/loop/merge-host";
 import { mergeOnHost, readLaneFacts, type MergeCalls } from "../../src/merge/host";
 import type { MergeLane } from "../../src/merge/result";
 import { pullAnswer } from "./pull-answers";
@@ -60,7 +61,7 @@ function pullClient(input: LaneInput): GitHubClient {
 
 function open(input: LaneInput, head: string, summary: string) {
   const { owner, repo, remoteUrl, prNumber, issue, branch, gitExec, tokenProvider } = input;
-  const github: GitHubBinding = {
+  const binding: GitHubBinding = {
     appId: input.appId ?? "",
     installationId: input.installationId ?? "",
     privateKeyPem: input.privateKeyPem ?? "",
@@ -71,13 +72,14 @@ function open(input: LaneInput, head: string, summary: string) {
   const url = `https://github.com/${owner}/${repo}/pull/${prNumber}`;
   const { signal } = new AbortController();
   const sleep = input.sleep ?? (async () => {});
+  const github = gitHubRepository(
+    { ...binding, ...(gitExec ? { gitExec } : {}) },
+    repository,
+    sleep,
+  );
   const publication = mergePublication(
-    mergePull(
-      { repository, pull: { number: prNumber, url }, head, signal },
-      github,
-      boundRepositoryHost(repository, github, sleep),
-    ),
-    { ...github, ...(gitExec ? { gitExec } : {}) },
+    mergePull({ repository, pull: { number: prNumber, url }, head, signal }, github),
+    github,
     {
       worktree: input.worktree,
       issue,

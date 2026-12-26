@@ -16,6 +16,7 @@ import {
 } from "../db";
 import { Orchestrator } from "./orchestrator";
 import { tempStore } from "../../test/pglite";
+import { forGitHub } from "../../test/github-repository";
 
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), "paws-merge-outcome-"));
@@ -28,13 +29,13 @@ async function fixture() {
     jobs: new JobLoop(db, clock),
     outbox: new OutboxDispatcher(db, clock),
     pawsRoot: root,
-    githubForRepository: () => ({
+    githubForRepository: forGitHub(() => ({
       appId: "1",
       installationId: "2",
       privateKeyPem: "unused",
       tokenProvider: { mode: "token", tokenFor: async () => "fake-token" },
       client: { request: () => response() },
-    }),
+    })),
   });
   await insertQueuedItem(db, { id: "item", now: clock.now() });
   await bindWorkItemRepository(db, "item", {

@@ -22,6 +22,7 @@ import { emptyReview, githubClient, repoLayout, stateOfPg, writeOk } from "./e2e
 import { seed } from "./pglite-fixtures";
 import { workspaceAdmission } from "./fake-workspace";
 import { tempStore } from "./pglite";
+import { forGitHub } from "./github-repository";
 
 const fakeAgent = new URL("../src/acp/testing/fake-agent.ts", import.meta.url).pathname;
 const { privateKey } = generateKeyPairSync("rsa", {
@@ -112,7 +113,7 @@ async function runAccepted(options: {
     tracker,
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
     retryBaseMs: 10,
-    githubForRepository: () => ({
+    githubForRepository: forGitHub(() => ({
       appId: "1",
       installationId: "2",
       privateKeyPem: PRIVATE_KEY,
@@ -131,7 +132,7 @@ async function runAccepted(options: {
           return client.request(req);
         },
       },
-    }),
+    })),
     launch(input) {
       sequence += 1;
       if (input.purpose === "implement") implementRuns += 1;

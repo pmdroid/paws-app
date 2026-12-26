@@ -324,6 +324,7 @@ import {
   createGitHubInstallationCheck,
   createGitHubSetupCalls,
   gitHubDelivery,
+  gitHubRepository,
 } from "./code-host";
 import {
   createRepositoryReader,
@@ -3589,7 +3590,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           signal.throwIfAborted();
           return token;
         },
-        githubForRepository: (selected) => gitHub.binding(selected, "write"),
+        githubForRepository: (selected) =>
+          gitHubRepository(gitHub.binding(selected, "write"), selected),
         codeHostForRepository: (selected) => hostFor(selected),
         githubMirrors: false,
         caps: {

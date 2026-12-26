@@ -18,6 +18,7 @@ import {
 } from "./e2e-harness";
 import { workspaceAdmission } from "./fake-workspace";
 import { tempStore } from "./pglite";
+import { forGitHub } from "./github-repository";
 
 const fakeAgent = new URL("../src/acp/testing/fake-agent.ts", import.meta.url).pathname;
 const { privateKey } = generateKeyPairSync("rsa", {
@@ -96,12 +97,12 @@ for (const review of invalidReviews) {
       home: layout.home,
       tracker,
       repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
-      githubForRepository: () => ({
+      githubForRepository: forGitHub(() => ({
         appId: "1",
         installationId: "2",
         privateKeyPem: PRIVATE_KEY,
         client: githubClient(layout.bare, github),
-      }),
+      })),
       launch(input) {
         launches += 1;
         const scriptPath = path.join(layout.root, `review-script-${launches}.json`);

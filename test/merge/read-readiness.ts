@@ -1,7 +1,7 @@
 import type { GitHubResponse } from "../../src/git";
 import type { FakeCheckContext, GitHubClient } from "../../src/github";
 import { fakeMergeReadiness } from "../../src/github";
-import { boundRepositoryHost } from "../../src/loop/merge-host";
+import { gitHubRepository } from "../../src/code-host";
 import { readState, withLogs } from "../../src/merge/host";
 import type { Readiness } from "../../src/merge/readiness";
 import type { StateLane } from "../../src/merge/result";
@@ -80,8 +80,7 @@ export async function readMergeReadiness(input: ReadinessInput): Promise<Readine
   const { token = async () => "synthetic-token", sleep = async () => {} } = input;
   const repository = { owner: "owner", repo: "repo", remoteUrl: "https://github.com/owner/repo" };
   const lane: StateLane = {
-    host: boundRepositoryHost(
-      repository,
+    host: gitHubRepository(
       {
         appId: "",
         installationId: "",
@@ -89,8 +88,9 @@ export async function readMergeReadiness(input: ReadinessInput): Promise<Readine
         client: pullClient(input),
         tokenProvider: { mode: "token", tokenFor: token },
       },
+      repository,
       sleep,
-    ),
+    ).host,
     change: { repository: "owner/repo", number: 12 },
     signal: new AbortController().signal,
     now: () => Date.now(),

@@ -61,6 +61,7 @@ import { workspaceAdmission } from "./fake-workspace";
 import { tempStore } from "./pglite";
 
 import { waitFor } from "./wait-for";
+import { forGitHub } from "./github-repository";
 
 export const fakeAgent = new URL("../src/acp/testing/fake-agent.ts", import.meta.url).pathname;
 
@@ -270,7 +271,7 @@ export async function runWithFault(fault: {
     linearTaskModes: true,
     linearAccess: gate,
     retryBaseMs: 10,
-    ...(refusing ? { githubForRepository: () => refusing } : {}),
+    ...(refusing ? { githubForRepository: forGitHub(() => refusing) } : {}),
     placementPollMs: 1_000,
     clock,
     journal: (line) => journal.push(line),
