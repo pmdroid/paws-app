@@ -339,7 +339,7 @@ test("a merge with two remaining parts replies with both steps after the Merged 
     expect(f.tracker.progress[0]?.body).toStartWith("Merged #7");
     expect(f.tracker.progress[1]?.body).toContain("Part 2");
     expect(f.tracker.progress[1]?.body).toContain("Part 3");
-    expect(f.tracker.subIssueRequests).toEqual([]);
+    expect(f.tracker).not.toHaveProperty("createSubIssues");
     expect(await outboxStatuses(f.db)).toEqual(["sent", "sent", "sent"]);
   } finally {
     await f.close();
@@ -357,7 +357,7 @@ test("a remaining-issues row keyed by the issue id resolves its session from the
     await f.outbox.idle();
     await f.outbox.tick();
     await f.outbox.idle();
-    expect(f.tracker.subIssueRequests).toEqual([]);
+    expect(f.tracker).not.toHaveProperty("createSubIssues");
     expect(f.tracker.progress.find((p) => p.body.includes("Part 2"))?.sessionId).toBe("session");
   } finally {
     await f.close();
@@ -388,7 +388,7 @@ test("a remaining row skips the part already filed before the update", async () 
     await deliverLinearOutbox(row, f.tracker, async () => {}, undefined, f.db);
     const links = await f.db.run((q) => itemFiledIssuesSteps(q, f.item.id));
     expect(links.map((link) => link.title)).toEqual(["Part 3"]);
-    expect(f.tracker.subIssueRequests).toEqual([]);
+    expect(f.tracker).not.toHaveProperty("createSubIssues");
   } finally {
     await f.close();
   }
@@ -406,7 +406,7 @@ test("remaining issues are not filed once a person stopped Paws and removed its 
     const row = (await listOutbox(f.db)).find((r) => r.op === "linear.remaining_issues")!;
     expect(row.status).not.toBe("sent");
     expect(row.error).toBe("Linear delivery access was stopped or superseded.");
-    expect(f.tracker.subIssueRequests).toEqual([]);
+    expect(f.tracker).not.toHaveProperty("createSubIssues");
   } finally {
     await f.close();
   }

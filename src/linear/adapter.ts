@@ -1,11 +1,4 @@
-import type {
-  FiledSubIssue,
-  PlanProjectFiled,
-  DependencyEdge,
-  EpicSnapshot,
-  ProgressUpdate,
-  SessionUpdate,
-} from "../core";
+import type { DependencyEdge, EpicSnapshot, ProgressUpdate, SessionUpdate } from "../core";
 import type { LinearIssueContext } from "./issue-context";
 import type { LinearSessionSnapshot, LinearActivitySnapshot } from "./history";
 import type {
@@ -19,11 +12,8 @@ import type { LinearRepositoryAdapter } from "./repositories";
 import type { LinearProject, ProjectOverviewRead } from "./project-scope";
 import type { IssuePullRequest } from "./issue-pulls";
 import type { LinearMergeContext } from "./merge-context";
-import type { SubIssueRequest } from "./sub-issues";
-import type { PlanProjectRequest } from "./plan-project";
 import type { BriefIssueRead } from "./brief-issue";
 import type { LinearIssueClosed } from "./administration";
-import type { FiledFindingIssue, FindingIssueRequest } from "./finding-issues";
 import type { createLinearAgentIssueMethods } from "./agent-issues";
 
 export type TrackerRequestOptions = {
@@ -60,19 +50,6 @@ export interface TrackerAdapter extends Partial<ReturnType<typeof createLinearAg
   projectOverview?(issueId: string, options?: TrackerRequestOptions): Promise<ProjectOverviewRead>;
   projectTeams?(projectId: string, options?: TrackerRequestOptions): Promise<LinearProject | null>;
   addRepositoryLabel?: LinearRepositoryAdapter["addRepositoryLabel"];
-  createSubIssues?(
-    request: SubIssueRequest,
-    options?: TrackerRequestOptions,
-  ): Promise<FiledSubIssue[]>;
-  createPlanProject?(
-    request: PlanProjectRequest,
-    options?: TrackerRequestOptions,
-  ): Promise<PlanProjectFiled>;
-  delegatePlanIssue?(issueId: string, options?: TrackerRequestOptions): Promise<void>;
-  fileFindingIssue?(
-    request: FindingIssueRequest,
-    options?: TrackerRequestOptions,
-  ): Promise<FiledFindingIssue>;
   issueMergeContext?(id: string, options?: TrackerRequestOptions): Promise<LinearMergeContext>;
   supportsActivityReconciliation?: true;
   loadEpic(linearIssueId: string): Promise<EpicSnapshot>;

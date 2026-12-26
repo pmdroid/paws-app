@@ -3,9 +3,6 @@ import { createIssuePullRequestReads } from "./issue-pulls";
 import { createIssueClosureReads, existingIssueIds } from "./issue-closures";
 import { createLinearProjectScopeReads } from "./project-scope";
 import { createLinearAttachmentMethods } from "./attachments";
-import { createLinearSubIssueMethods } from "./sub-issues";
-import { createLinearPlanProjectMethods } from "./plan-project";
-import { createLinearFindingIssueMethods } from "./finding-issues";
 import { createLinearAgentIssueMethods } from "./agent-issues";
 import type { createLinearSessionReads } from "./history";
 import type { LinearSessionAdapter } from "./sessions";
@@ -90,9 +87,6 @@ type LinearTracker = LinearSessionAdapter &
   Required<Pick<import("./adapter").TrackerAdapter, "readBriefIssue">> &
   ReturnType<typeof createLinearSessionReads> &
   LinearRepositoryAdapter &
-  ReturnType<typeof createLinearSubIssueMethods> &
-  ReturnType<typeof createLinearPlanProjectMethods> &
-  ReturnType<typeof createLinearFindingIssueMethods> &
   ReturnType<typeof createLinearAgentIssueMethods> &
   ReturnType<typeof createLinearMergeReads> &
   Required<
@@ -125,19 +119,12 @@ const TRACKER_CALLERS: Record<TrackerMethod, string> = {
   issueMergeContext: "merge-context",
   createIssueAttachment: "issue-attachment",
   deleteIssueAttachment: "issue-attachment",
-  createSubIssues: "sub-issues",
-  createPlanProject: "plan-project",
-  delegatePlanIssue: "plan-project",
-  fileFindingIssue: "finding-issue",
   searchAgentIssues: "agent-issue-read",
   readAgentIssue: "agent-issue-read",
   listAgentTeams: "agent-issue-read",
   listAgentProjects: "agent-issue-read",
   listAgentLabels: "agent-issue-read",
   listAgentStates: "agent-issue-read",
-  createAgentIssue: "agent-issue-write",
-  updateAgentIssue: "agent-issue-write",
-  assignAgentIssue: "agent-issue-write",
   listIssuePullRequests: "issue-pull-requests",
   existingIssueIds: "issue-closures",
   readIssueClosures: "issue-closures",
@@ -179,9 +166,6 @@ function createUnlabelledTracker(client: LinearClient, starts?: IssueStartReads)
     ...sessions,
     ...createLinearProjectScopeReads(client),
     ...repositories,
-    ...createLinearSubIssueMethods(client, repositories.addRepositoryLabel),
-    ...createLinearPlanProjectMethods(client, repositories.addRepositoryLabel),
-    ...createLinearFindingIssueMethods(client),
     ...createLinearAgentIssueMethods(client),
     ...createLinearMergeReads(client, starts),
     ...createLinearAttachmentMethods(client),

@@ -1,5 +1,5 @@
 import { isRecord } from "./read";
-import { stableUuid } from "./sub-issues";
+import { stableUuid } from "./legacy-ids";
 
 export const NOTICE_MARKER = "<!-- paws-untrusted-feedback -->";
 export const NOTICE_FOOTER = "To send it to the agent, reply in this issue's Paws session.";

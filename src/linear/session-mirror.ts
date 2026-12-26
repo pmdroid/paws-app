@@ -13,7 +13,7 @@ import { isPawsStop } from "./event-dispatch";
 import type { AcceptedLinearEvent } from "./events";
 import { activityKey } from "./events";
 import type { LinearSessionAdapter } from "./sessions";
-import { stableUuid } from "./sub-issues";
+import { stableUuid } from "./legacy-ids";
 import type { SelectOption, SessionUrl } from "../core";
 
 export const LINEAR_MIRROR_DETAILS = ["quiet", "standard", "detailed"] as const;

@@ -1,8 +1,6 @@
 import type { Db } from "../db";
 import { createLinearAccessReads, type LinearAccessReads } from "./access";
 import type { LinearLedger } from "./budget";
-import { createFindingIssueAdapter, type FindingIssueAdapter } from "./finding-group-issues";
-import { createLinearFindingIssueMethods } from "./finding-issues";
 import { callerClient, createLinearClient, defaultCallerClient } from "./graphql";
 import { createLinearProjectIssues } from "./project-issues";
 import { createLinearMembershipReads, type LinearMembershipReads } from "./membership";
@@ -19,8 +17,6 @@ export type LinearConnection = {
   memberships: LinearMembershipReads;
   access: LinearAccessReads;
   hootIssues: ReturnType<typeof createLinearProjectIssues>;
-  findingIssues: FindingIssueAdapter;
-  fileFindingIssue: ReturnType<typeof createLinearFindingIssueMethods>["fileFindingIssue"];
 };
 
 // Why: Sign-in, members, team checks, Hoot and finding issues need the Linear app connection without the old event path, and they read it before issue sources start.
@@ -62,8 +58,5 @@ export async function openLinearConnection(options: {
       read ? async () => (await read()).clientId : settings.clientId,
     ),
     hootIssues: createLinearProjectIssues(defaultCallerClient(client, "hoot")),
-    findingIssues: createFindingIssueAdapter(defaultCallerClient(client, "finding-groups")),
-    fileFindingIssue: createLinearFindingIssueMethods(defaultCallerClient(client, "finding-issue"))
-      .fileFindingIssue,
   };
 }

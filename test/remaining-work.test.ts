@@ -93,7 +93,7 @@ test("two legacy stored parts stay in Paws after the merge, not before", async (
 
   await deliverAll(db, tracker);
   expect((await listOutbox(db)).filter((row) => row.op === "linear.remaining_issues")).toEqual([]);
-  expect(tracker.subIssueRequests).toEqual([]);
+  expect(tracker).not.toHaveProperty("createSubIssues");
 
   await ensureLinearSession(db, { sessionId: item.sessionKey!, creatorId: "delegator" });
   await recordLinearInstallation(db, {
@@ -114,7 +114,7 @@ test("two legacy stored parts stay in Paws after the merge, not before", async (
   await deliverAll(db, tracker);
   await deliverAll(db, tracker);
 
-  expect(tracker.subIssueRequests).toEqual([]);
+  expect(tracker).not.toHaveProperty("createSubIssues");
   expect(tracker.issueSessions).toEqual([]);
   const links = await db.run((q) => itemFiledIssuesSteps(q, item.id));
   expect(links.map((l) => l.title)).toEqual([
@@ -143,7 +143,7 @@ test("a report without remaining files nothing after the merge", async () => {
   await merge(db, item.id);
   await deliverAll(db, tracker);
   expect((await listOutbox(db)).filter((row) => row.op === "linear.remaining_issues")).toEqual([]);
-  expect(tracker.subIssueRequests).toEqual([]);
+  expect(tracker).not.toHaveProperty("createSubIssues");
 });
 
 const part = (n: number) => ({

@@ -52,12 +52,6 @@ function fakeLinear(refreshes: string[] = []) {
         ],
       },
     },
-    FindingOpenIssues: {
-      issues: {
-        nodes: [{ identifier: "ENG-2", title: "Open finding" }],
-        pageInfo: { hasNextPage: false, endCursor: null },
-      },
-    },
   };
   const fetchImpl: FetchLike = async (input, init) => {
     if (String(input).includes("/oauth/token")) {
@@ -70,30 +64,12 @@ function fakeLinear(refreshes: string[] = []) {
         scope: "read write",
       });
     }
-    const { query, variables } = JSON.parse(String(init?.body)) as {
+    const { query } = JSON.parse(String(init?.body)) as {
       query: string;
       variables?: { ids?: string[] };
     };
     const name = /(?:query|mutation)\s+(\w+)/.exec(query)?.[1] ?? "";
     operations.push(name);
-    if (name === "FindingIssueTarget") {
-      const id = variables?.ids?.[0];
-      return Response.json({
-        data: {
-          issue: { id: "related-1", team: { id: "team-1", states: { nodes: [] } }, project: null },
-          issues: {
-            nodes: [
-              {
-                id,
-                identifier: "ENG-3",
-                url: null,
-                relations: { nodes: [{ type: "related", relatedIssue: { id: "related-1" } }] },
-              },
-            ],
-          },
-        },
-      });
-    }
     return Response.json({ data: answers[name] ?? null });
   };
   return { fetch: fetchImpl, operations };
@@ -120,7 +96,7 @@ test("opens no connection without a stored Linear token", async () => {
   expect(linear.operations).toEqual([]);
 });
 
-test("serves members, teams, Hoot and finding issues on the stored token", async () => {
+test("serves members, teams, Hoot and no finding writers on the stored token", async () => {
   const { db, secretsDir } = await stored();
   const linear = fakeLinear();
   const ledger = createLinearLedger();
@@ -149,24 +125,9 @@ test("serves members, teams, Hoot and finding issues on the stored token", async
     id: "issue-1",
     delegated: true,
   });
-  expect(await connection.findingIssues.openTitles(["team-1"], signal)).toEqual([
-    { identifier: "ENG-2", title: "Open finding", teamId: "team-1" },
-  ]);
-  expect(
-    await connection.fileFindingIssue({
-      key: "finding-1",
-      relatedIssueId: "related-1",
-      title: "Finding",
-      description: "Body",
-    }),
-  ).toMatchObject({ identifier: "ENG-3" });
-  expect(Object.keys(ledger.usage().callers).sort()).toEqual([
-    "auth",
-    "finding-groups",
-    "finding-issue",
-    "hoot",
-    "task-access",
-  ]);
+  expect(connection).not.toHaveProperty("findingIssues");
+  expect(connection).not.toHaveProperty("fileFindingIssue");
+  expect(Object.keys(ledger.usage().callers).sort()).toEqual(["auth", "hoot", "task-access"]);
 });
 
 test("a refresh shared with the old auth spends the refresh token once", async () => {
