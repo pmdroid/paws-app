@@ -12,6 +12,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openRunnerAgents } from "../src/runner-runtime";
 import type { RunnerAgentTarget } from "../src/runner-protocol";
+import type { RunnerPluginAgentTarget } from "../src/runner-protocol/agents";
+import { RunnerHeartbeatSchema } from "../src/runner-daemon/work";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -43,7 +45,7 @@ function host() {
   const requests = () =>
     JSON.parse(readFileSync(join(state, "agent-requests.json"), "utf8")) as {
       format: number;
-      requests: RunnerAgentTarget[];
+      requests: unknown[];
     };
   return { root, base, state, install, point, status, open, requests };
 }
@@ -129,6 +131,10 @@ test("only the versions Paws sent are forwarded to the installer, and its progre
 
   runner.install("claude", "2.1.0");
   runner.point("claude", "2.1.0");
+  const request = { id: update.id, version: update.version, status: "failed", error } as const;
+  runner.status({ claude: { request } });
+  const { id: target, ...failure } = request;
+  expect(agents.installed()).toContainEqual({ agent: update.agent, target, ...failure });
   runner.status({
     claude: { request: { id: update.id, version: "2.1.0", status: "installed" } },
   });
@@ -165,4 +171,87 @@ test("the request file is written once per change, and again after a restart", (
   expect(runner.requests().requests).toEqual([update]);
   agents.apply([]);
   expect(runner.requests().requests).toEqual([]);
+});
+
+const plugin: RunnerPluginAgentTarget = {
+  id: "01KPLUGIN",
+  agent: "acme-agent",
+  version: "1.0.0",
+  integrity: `sha512-${"D".repeat(86)}==`,
+  nativeVersion: null,
+  packages: [
+    { name: "@acme/acp-agent", version: "1.0.0", integrity: `sha512-${"D".repeat(86)}==` },
+  ],
+  program: {
+    package: "@acme/acp-agent",
+    command: "dist/acp.js",
+    args: ["--acp"],
+    limitPhrases: ["monthly quota used up"],
+    restoresSessions: false,
+  },
+};
+
+test("a plugin agent's package and command reach the installer, and its first install is reported", () => {
+  const runner = host();
+  runner.install("claude", "2.0.0");
+  runner.point("claude", "2.0.0");
+  const agents = runner.open();
+  agents.apply([update, plugin]);
+  const { program, ...forwarded } = plugin;
+  expect(runner.requests().requests).toEqual([
+    update,
+    { ...forwarded, program: { package: program.package, command: program.command } },
+  ]);
+  const { agent, id, version } = plugin;
+  const pending = { agent, version, status: "installing", target: id } as const;
+  expect(agents.installed()).toContainEqual(pending);
+  const folder = join(runner.base, "plugin-agents", agent);
+  mkdirSync(join(folder, version), { recursive: true });
+  symlinkSync(version, join(folder, "current"));
+  expect(agents.installed()).toContainEqual(pending);
+  runner.status({ [agent]: { request: { id, version, status: "installed" } } });
+  expect(agents.installed()).toContainEqual(pending);
+  mkdirSync(join(runner.base, "plugin-bin"));
+  writeFileSync(join(runner.base, "plugin-bin", plugin.agent), "", { mode: 0o755 });
+  expect(agents.installed()).toContainEqual({ agent, version, status: "current" });
+});
+
+test("a plugin target with a shell command, a path out of its package or a built-in name is refused", () => {
+  const agents = host().open();
+  for (const target of [
+    { ...plugin, program: { ...plugin.program, command: "node dist/acp.js" } },
+    { ...plugin, program: { ...plugin.program, command: "../codex/x.js" } },
+    { ...plugin, program: { ...plugin.program, command: "/bin/sh" } },
+    { ...plugin, program: { ...plugin.program, limitPhrases: Array(9).fill("limit reached") } },
+    { ...plugin, integrity: `sha512-${"E".repeat(86)}==` },
+    { ...plugin, agent: "codex" },
+  ])
+    expect(() => agents.apply([target])).toThrow();
+});
+
+test("at most five plugins are taken, so the inventory always fits the heartbeat", () => {
+  const runner = host();
+  for (const agent of ["claude", "codex", "opencode"]) {
+    runner.install(agent, "1.0.0");
+    runner.point(agent, "1.0.0");
+  }
+  const agents = runner.open();
+  const many = (length: number) =>
+    Array.from({ length }, (_, i) => ({ ...plugin, id: "p" + i, agent: "acme-" + i }));
+  expect(() => agents.apply(many(6))).toThrow();
+  const leases = [{ runId: "run-1", generation: 1, expiresAt: 1234 }];
+  for (const batch of [
+    many(6),
+    many(5).map((t) => ({
+      ...t,
+      packages: [t.packages[0], ...Array(63).fill({ ...t.packages[0], name: "a".repeat(200) })],
+    })),
+  ]) {
+    const reply = RunnerHeartbeatSchema.parse({ leases, fenced: [], agents: batch });
+    expect(reply.leases).toEqual(leases);
+    expect(reply.agents).toBeUndefined();
+  }
+  const builtin = (agent: string) => ({ ...update, agent });
+  agents.apply([builtin("codex"), builtin("opencode"), update, ...many(5)]);
+  expect(agents.installed()!.length).toBeLessThanOrEqual(16);
 });

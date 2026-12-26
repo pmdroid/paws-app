@@ -41,10 +41,57 @@ export const RunnerAgentTargetSchema = z.strictObject({
     .max(64),
 });
 
+/* Security: Everything here is data. `command` is a file inside `package`, never a shell line,
+ * and the installer refuses one that leaves the package or is a shell script.
+ */
+const RunnerPluginProgramSchema = z.strictObject({
+  package: RunnerAgentTargetSchema.shape.packages.element.shape.name,
+  command: z
+    .string()
+    .max(256)
+    .regex(/^[A-Za-z0-9_][A-Za-z0-9._-]*(?:\/[A-Za-z0-9_][A-Za-z0-9._-]*)*$/),
+  args: z
+    .array(
+      z
+        .string()
+        .max(256)
+        .refine((arg) => ![...arg].some((char) => char.charCodeAt(0) < 0x20 || char === "\x7f")),
+    )
+    .max(16),
+  limitPhrases: z.array(z.string().trim().min(3).max(80)).max(8),
+  restoresSessions: z.boolean(),
+});
+
+export const RunnerPluginAgentTargetSchema = RunnerAgentTargetSchema.extend({
+  agent: RunnerAgentIdSchema.refine((agent) => !legacyAgent(agent)),
+  nativeVersion: z.null(),
+  program: RunnerPluginProgramSchema,
+}).refine((target) =>
+  target.packages.some(
+    (pin) =>
+      pin.name === target.program.package &&
+      pin.version === target.version &&
+      pin.integrity === target.integrity,
+  ),
+);
+
+/* Invariant: Each agent reports at most two inventory rows and the heartbeat takes 16, so the
+ * three built-ins leave room for five plugins. The installer reads at most 65,536 bytes.
+ */
+const PLUGIN_AGENT_LIMIT = 5;
+const REQUEST_FILE_BUDGET = 60_000;
+
 export const RunnerAgentTargetsSchema = z
-  .array(RunnerAgentTargetSchema)
-  .max(RUNNER_CODING_AGENTS.length)
-  .refine((targets) => new Set(targets.map((target) => target.agent)).size === targets.length);
+  .array(z.union([RunnerAgentTargetSchema, RunnerPluginAgentTargetSchema]))
+  .max(16)
+  .refine((targets) => new Set(targets.map((target) => target.agent)).size === targets.length)
+  .refine(
+    (targets) =>
+      targets.filter((target) => !legacyAgent(target.agent)).length <= PLUGIN_AGENT_LIMIT,
+  )
+  .refine(
+    (targets) => new TextEncoder().encode(JSON.stringify(targets)).length <= REQUEST_FILE_BUDGET,
+  );
 
 export const RunnerInstalledAgentSchema = z.object({
   agent: RunnerAgentIdSchema,
@@ -58,4 +105,5 @@ export const RunnerInstalledAgentSchema = z.object({
 export const RunnerInstalledAgentsSchema = z.array(RunnerInstalledAgentSchema).max(16);
 
 export type RunnerAgentTarget = z.infer<typeof RunnerAgentTargetSchema>;
+export type RunnerPluginAgentTarget = z.infer<typeof RunnerPluginAgentTargetSchema>;
 export type RunnerInstalledAgent = z.infer<typeof RunnerInstalledAgentSchema>;

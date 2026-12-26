@@ -5,9 +5,9 @@ import { existsSync, readFileSync, readlinkSync, renameSync, rmSync, writeFileSy
 import { dirname, join } from "node:path";
 import { z } from "zod";
 import {
-  RunnerAgentTargetSchema,
+  legacyAgent,
+  RunnerAgentTargetsSchema,
   RunnerAgentVersionSchema,
-  type RunnerAgentTarget,
   type RunnerInstalledAgent,
 } from "../runner-protocol";
 
@@ -39,9 +39,13 @@ export function openRunnerAgents(
   const requests = options.requests ?? RUNNER_AGENT_REQUESTS;
   const statusPath = options.status ?? RUNNER_AGENT_STATUS;
   let written: string | null = null;
-  let forwarded: RunnerAgentTarget[] = [];
+  let forwarded: z.infer<typeof RunnerAgentTargetsSchema> = [];
 
-  const folder = (agent: string) => join(base, "agents", agent);
+  /* Security: A plugin program lives apart from the built-in agents, so withdrawing a plugin can
+   * only ever delete plugin folders.
+   */
+  const folder = (agent: string) =>
+    join(base, legacyAgent(agent) ? "agents" : "plugin-agents", agent);
   function current(agent: string): string | null {
     try {
       const target = readlinkSync(join(folder(agent), "current"));
@@ -67,14 +71,29 @@ export function openRunnerAgents(
       if (!existsSync(join(base, "agents"))) return undefined;
       const status = readStatus();
       const rows: RunnerInstalledAgent[] = [];
-      for (const agent of SUPPORTED_AGENTS) {
+      const plugins = forwarded.filter((target) => !legacyAgent(target.agent));
+      for (const agent of [...SUPPORTED_AGENTS, ...plugins.map((target) => target.agent)]) {
         const version = current(agent);
-        if (version === null) continue;
-        rows.push({ agent, version, status: "current" });
+        if (version === null && legacyAgent(agent)) continue;
+        if (version !== null && legacyAgent(agent))
+          rows.push({ agent, version, status: "current" });
         const target = forwarded.find((entry) => entry.agent === agent);
-        if (!target || target.version === version) continue;
+        if (!target) continue;
         const done = status[agent]?.request;
         const answered = done?.id === target.id ? done : undefined;
+        // Why: A refused request for the version already current must still reach Paws.
+        if (target.version === version) {
+          if (legacyAgent(agent) && answered?.status !== "failed") continue;
+          if (
+            !legacyAgent(agent) &&
+            answered?.status === "installed" &&
+            answered.version === version &&
+            existsSync(join(base, "plugin-bin", agent))
+          ) {
+            rows.push({ agent, version, status: "current" });
+            continue;
+          }
+        }
         if (answered?.status === "failed")
           rows.push({
             agent,
@@ -95,21 +114,17 @@ export function openRunnerAgents(
       }
       return rows;
     },
-    apply(targets: readonly RunnerAgentTarget[]): void {
-      const accepted = targets
-        .map((candidate) => RunnerAgentTargetSchema.parse(candidate))
-        .filter((target) => target.agent !== "grok");
-      forwarded = accepted;
+    apply(targets: readonly unknown[]): void {
+      const accepted = RunnerAgentTargetsSchema.parse(targets).filter(
+        (target) => target.agent !== "grok",
+      );
       const content = JSON.stringify({
         format: 1,
-        requests: accepted.map(({ id, agent, version, integrity, nativeVersion, packages }) => ({
-          id,
-          agent,
-          version,
-          integrity,
-          nativeVersion,
-          packages,
-        })),
+        requests: accepted.map((target) => {
+          if (!("program" in target)) return target;
+          const { package: name, command } = target.program;
+          return { ...target, program: { package: name, command } };
+        }),
       });
       /* Why: Written once after every start, so a switch still waiting when the host restarted
        * resumes.
@@ -119,6 +134,7 @@ export function openRunnerAgents(
       try {
         writeFileSync(partial, content, { mode: 0o600 });
         renameSync(partial, requests);
+        forwarded = accepted;
         written = content;
       } finally {
         rmSync(partial, { force: true });
