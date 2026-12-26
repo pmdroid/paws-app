@@ -43,7 +43,7 @@ function fakeContexts(nodes: FakeCheckContext[]) {
   };
 }
 
-export function fakeMergeReadiness(head: string) {
+export function fakeMergeReadiness(head: string, base = "f".repeat(40)) {
   return {
     data: {
       repository: {
@@ -61,7 +61,7 @@ export function fakeMergeReadiness(head: string) {
           baseRefName: "main",
           baseRef: {
             target: {
-              oid: "f".repeat(40),
+              oid: base,
               statusCheckRollup: { state: "SUCCESS", contexts: fakeContexts([]) },
             },
           },

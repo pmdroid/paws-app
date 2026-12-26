@@ -293,12 +293,44 @@ export function githubClient(
   const fullName = `${repository.owner}/${repository.repo}`;
   let n = 0;
   const mergeShas = new Map<number, string>();
+  const heads = new Map<number, string>();
+  const revision = (...args: string[]) =>
+    exec("git", ["--git-dir", bare, ...args])
+      .then(({ stdout }) => stdout.trim())
+      .catch(() => null);
+  const tip = (branch: string) => revision("rev-parse", "--verify", `refs/heads/${branch}`);
+  const pullBody = async (number: number) => {
+    const pull = github.opened[number - 1];
+    if (!pull) return null;
+    const merged = mergeShas.get(number);
+    const head = heads.get(number) ?? (await tip(pull.head));
+    const from = { full_name: pull.repository };
+    return {
+      number,
+      html_url: `https://github.com/${fullName}/pull/${number}`,
+      title: pull.title,
+      body: pull.body,
+      user: { login: "paws[bot]", type: "Bot" },
+      state: merged ? "closed" : "open",
+      merged: merged !== undefined,
+      merged_at: merged ? "2026-01-01T00:05:00Z" : null,
+      merge_commit_sha: merged ?? null,
+      mergeable: merged ? null : true,
+      mergeable_state: merged ? "unknown" : "clean",
+      created_at: "2026-01-01T00:00:00Z",
+      head: { ref: pull.head, sha: head, repo: from },
+      base: { ref: pull.base, sha: await tip(pull.base), repo: from },
+    };
+  };
   return {
     async request(req): Promise<GitHubResponse> {
       seen.push(req.path);
       if (req.path === "/graphql") {
-        const { head } = (req.body as { variables: { head: string } }).variables;
-        return { status: 200, body: fakeMergeReadiness(head) };
+        const { query, variables } = req.body as { query: string; variables: { head: string } };
+        if (query.includes("query MergeQueueExists"))
+          return { status: 200, body: { data: { repository: { mergeQueue: null } } } };
+        const main = (await tip("main")) ?? undefined;
+        return { status: 200, body: fakeMergeReadiness(variables.head, main) };
       }
       const required = fakeRequiredChecks(req);
       if (required) return required;
@@ -340,53 +372,36 @@ export function githubClient(
           body: { number: opened.number, html_url: opened.url, body: body.body },
         };
       }
-      if (req.method === "GET" && /\/pulls\/\d+$/.test(req.path)) {
+      if (["GET", "PATCH"].includes(req.method) && /\/pulls\/\d+$/.test(req.path)) {
         const number = Number(req.path.split("/").at(-1));
         const pull = github.opened[number - 1];
-        if (!pull) return { status: 404, body: {} };
-        const sha = mergeShas.get(number);
-        return {
-          status: 200,
-          body: {
-            merged: sha !== undefined,
-            merge_commit_sha: sha ?? null,
-            html_url: `https://github.com/${fullName}/pull/${number}`,
-            base: { ref: pull.base, repo: { full_name: pull.repository } },
-          },
-        };
+        if (pull && req.method === "PATCH")
+          Object.assign(pull, req.body as { title?: string; body?: string });
+        const body = await pullBody(number);
+        return body ? { status: 200, body } : { status: 404, body: {} };
       }
       const listing = /\/pulls\?(.*)$/.exec(req.path);
-      const listedHead = listing ? new URLSearchParams(listing[1]).get("head") : null;
+      const query = new URLSearchParams(listing?.[1]);
+      const listedHead = query.get("head");
       if (req.method === "GET" && listedHead) {
         const ref = listedHead.slice(listedHead.indexOf(":") + 1);
-        return {
-          status: 200,
-          body: github.opened.flatMap((pull, index) =>
-            pull.head === ref && !mergeShas.has(index + 1)
-              ? [
-                  {
-                    number: index + 1,
-                    state: "open",
-                    html_url: `https://github.com/${fullName}/pull/${index + 1}`,
-                    head: { ref, repo: { full_name: pull.repository } },
-                    base: { ref: pull.base, repo: { full_name: pull.repository } },
-                  },
-                ]
-              : [],
-          ),
-        };
+        const state = query.get("state") ?? "open";
+        const pulls = await Promise.all(github.opened.map((_, index) => pullBody(index + 1)));
+        const listed = pulls.filter(
+          (pull) => pull?.head.ref === ref && (state === "all" || pull.state === state),
+        );
+        return { status: 200, body: listed };
       }
-      const branch = /\/git\/ref\/(heads\/paws\/.+)$/.exec(req.path)?.[1];
+      const range = /\/compare\/([0-9a-f]{40})\.\.\.([0-9a-f]{40})\?per_page=1$/.exec(req.path);
+      if (req.method === "GET" && range) {
+        const base = await revision("merge-base", range[1]!, range[2]!);
+        return base
+          ? { status: 200, body: { merge_base_commit: { sha: base } } }
+          : { status: 404, body: {} };
+      }
+      const branch = /\/git\/ref\/heads\/(main|paws\/.+)$/.exec(req.path)?.[1];
       if (req.method === "GET" && branch) {
-        const sha = await exec("git", [
-          "--git-dir",
-          bare,
-          "rev-parse",
-          "--verify",
-          `refs/${branch}`,
-        ])
-          .then(({ stdout }) => stdout.trim())
-          .catch(() => null);
+        const sha = await tip(branch);
         return sha
           ? { status: 200, body: { object: { type: "commit", sha } } }
           : { status: 404, body: {} };
@@ -401,6 +416,7 @@ export function githubClient(
         });
         const sha = await squashBranch(bare, body.sha ?? "", body);
         mergeShas.set(number, sha);
+        heads.set(number, body.sha ?? "");
         return { status: 200, body: { sha, merged: true } };
       }
       return { status: 404, body: {} };

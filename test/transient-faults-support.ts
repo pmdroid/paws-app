@@ -522,7 +522,7 @@ export function refusingGitHub(bare: string, refusal: string, pulls: { posts: nu
             await github.open({
               repository: "pmdroid/paws-demo",
               title: "",
-              head: "",
+              head: (req.body as { head: string }).head,
               base: "main",
               body: "",
             });

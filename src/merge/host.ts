@@ -94,8 +94,8 @@ async function readOnce(lane: StateLane, head: string): Promise<LaneRead> {
   return { state, readiness, noAnswer };
 }
 
-const behindUnread = (state: ChangeState | null) =>
-  state?.change.state === "open" && !state.behindBase.known;
+const behindUnread = ({ state, readiness }: LaneRead) =>
+  readiness.outcome === "ready" && state?.behindBase.known === false;
 
 /* Invariant: Every call reads the host again. A state is never kept for a later decision. */
 export async function readState(lane: StateLane, head: string): Promise<LaneRead> {
@@ -103,7 +103,7 @@ export async function readState(lane: StateLane, head: string): Promise<LaneRead
     if (await lane.isCancelled())
       return { state: null, readiness: { outcome: "blocked", message: "merge cancelled" } };
     const now = await readOnce(lane, head);
-    const unread = now.readiness === UNREADABLE || behindUnread(now.state);
+    const unread = now.readiness === UNREADABLE || behindUnread(now);
     if (!unread || now.noAnswer?.retryAt !== undefined || read === STATE_READS) return now;
     await lane.sleep(STATE_RETRY_MS);
   }
