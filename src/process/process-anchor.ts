@@ -51,15 +51,13 @@ const table = (): Entry[] =>
     }
   });
 const family = (entries = table()): Entry[] => {
-  const children = new Map<number, Entry[]>();
-  for (const entry of entries)
-    children.set(entry.parent, [...(children.get(entry.parent) ?? []), entry]);
+  const children = Map.groupBy(entries, (entry) => entry.parent);
   const found = new Map<number, Entry>();
   for (const entry of entries)
     if (entry.group === process.pid && entry.pid !== process.pid) found.set(entry.pid, entry);
   const queue = [process.pid, ...found.keys()];
-  while (queue.length)
-    for (const child of children.get(queue.shift()!) ?? [])
+  for (const parent of queue)
+    for (const child of children.get(parent) ?? [])
       if (child.pid !== process.pid && !found.has(child.pid)) {
         found.set(child.pid, child);
         queue.push(child.pid);
