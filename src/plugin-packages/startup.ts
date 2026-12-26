@@ -125,7 +125,7 @@ export async function startInstalledPlugins(options: {
           allowed: new Set([id]),
         });
         if (replacement && provider.program) {
-          const { version, sha256 } = checked.manifest;
+          const { sha256 } = checked.manifest;
           const implementation = { kind: "package" as const, package: name, version, sha256 };
           const target = { ...provider.program, implementation };
           if (!RunnerPluginAgentTargetSchema.safeParse(target).success)

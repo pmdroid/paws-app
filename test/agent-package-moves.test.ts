@@ -340,8 +340,8 @@ test("an agent that comes from its package gets no version from the catalog", as
         runnerId,
         agent: "codex",
         version: "9.0.0",
-        *catalogPackages() {
-          return [];
+        catalogPackages: () => {
+          throw new Error("The catalog was asked.");
         },
       }),
     ),

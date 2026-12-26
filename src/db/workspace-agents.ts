@@ -3,7 +3,6 @@ import { z } from "zod";
 import { agentIdProblem } from "./agent-id";
 import { commandAgentPackage, legacyAgent, type RunnerCommand } from "../runner-protocol";
 import {
-  agentPackage,
   runnerAgentBuiltinVersionSteps,
   runnerAgentCurrentVersionSteps,
   runnerAgentPackageStateSteps,
