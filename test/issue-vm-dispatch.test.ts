@@ -182,10 +182,7 @@ test("plugin drivers verify inbound access and memory-only homes before reusing 
       ...setup,
       installed: { providers: [p], bootstrap: async () => bootstrap },
     });
-  const unverified = createExeDevVmPlugin(
-    { ...setup.exeDev, verifyInbound: undefined },
-    () => false,
-  );
+  const unverified = createExeDevVmPlugin(setup.exeDev, () => false);
   expect(issueVmDriverProblem(unverified)).toContain("inbound");
   const unsafe = { ...provider, adapter: plugin.adapter };
   expect(issueVmDriverProblem(unsafe)).toContain("inbound");
@@ -222,6 +219,21 @@ test("plugin drivers verify inbound access and memory-only homes before reusing 
   await expect(driver.wake(id, call)).rejects.toBeInstanceOf(WakeCheckError);
   await driver.delete(id, call);
   expect(await driver.reconcile(id, call)).toBe("missing");
+});
+
+test("an exe.dev VM wakes although exe.dev offers no inbound check, but not without memory-only homes", async () => {
+  const setup = cloud();
+  const driver = createIssueVmDrivers(await world(), undefined, setup)["exe-dev"]!;
+  const id = "01KDC0000000000000000000AA";
+  const name = `paws-iv-${id.toLowerCase()}`;
+  setup.exeDev.addVm(name, { status: "paused" });
+  let exitCode = 0;
+  setup.exeDev.scriptExec(name, /[^]/, () => ({ exitCode }));
+  const call = { generation: 1, signal: new AbortController().signal };
+  await driver.wake(id, call);
+  expect(await driver.reconcile(id, call)).toBe("awake");
+  exitCode = 1;
+  await expect(driver.recheckWake!(id)).rejects.toBeInstanceOf(WakeCheckError);
 });
 
 test("with a VM host on, an item waits for its VM, runs in it and sleeps on awaiting_input", async () => {
