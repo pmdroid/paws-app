@@ -595,13 +595,14 @@ describePglite((connect) => {
       );
     };
     for (const agent of ["claude", "codex"] as const) {
-      const signIn = (iat: number, exp: number) =>
+      const signIn = (iat: number, exp: number, account_id = "device-one") =>
         agent === "claude"
           ? credential(".claude/.credentials.json", {
               claudeAiOauth: { accessToken: String(iat), refreshToken: "fake", expiresAt: exp },
             })
           : credential(".codex/auth.json", {
               tokens: {
+                account_id,
                 access_token: `e30.${Buffer.from(JSON.stringify({ iat: iat / 1000, exp: exp / 1000 })).toString("base64url")}.test`,
                 refresh_token: "fake",
               },
@@ -650,12 +651,16 @@ describePglite((connect) => {
             agentCredentialContext(input.commandId, input.accountId, reply.version),
           ),
         );
-      const publish = (runner: typeof winner, leaseId: string) =>
+      const publish = (runner: typeof winner, leaseId: string, files = ready) =>
         work.finishCredentialRefresh(runner.runnerId, {
           ...runner.input,
           leaseId,
-          files: ready,
+          files,
         });
+      if (agent === "codex")
+        await expect(
+          publish(winner, lease.leaseId, signIn(NOW, NOW + 3600_000, "different-device")),
+        ).rejects.toThrow();
       expect(await publish(winner, lease.leaseId)).toBe("written");
       await expect(publish(winner, lease.leaseId)).rejects.toThrow();
       expect(
