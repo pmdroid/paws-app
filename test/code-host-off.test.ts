@@ -1,3 +1,4 @@
+import { chooseAgent } from "./choose-fixture-agent";
 import { eq } from "drizzle-orm";
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { rmSync, writeFileSync } from "node:fs";
@@ -63,6 +64,7 @@ test("without a code host Paws starts, answers a question and shows it as not co
   ]);
   expect(checks.filter(({ ok }) => !ok)).toEqual([]);
 
+  await chooseAgent(paws.store, session.workspaceId, session.userId);
   const account = await createAgentAccount(paws.store, {
     workspaceId: session.workspaceId,
     ownerUserId: session.userId,

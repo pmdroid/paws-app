@@ -58,6 +58,7 @@ export function* beginImplementRunSteps(
   itemId: string,
   now: number,
   checkpoint?: Checkpoint,
+  agent = "cursor",
 ) {
   yield* applyWorkItemEventSteps(q, itemId, "dispatched");
   const run = yield* insertRunSteps(q, {
@@ -65,7 +66,7 @@ export function* beginImplementRunSteps(
     now,
     status: "active",
     kind: "implement",
-    agent: "cursor",
+    agent,
   });
   yield* setCurrentRunSteps(q, itemId, run.id);
   if (checkpoint !== undefined) yield* saveCheckpointSteps(q, itemId, checkpoint);
@@ -79,8 +80,9 @@ export async function beginImplementRun(
   itemId: string,
   now: number,
   checkpoint?: Checkpoint,
+  agent = "cursor",
 ): Promise<{ item: WorkItemRecord; run: StoredRun }> {
-  return store.transaction((q) => beginImplementRunSteps(q, itemId, now, checkpoint));
+  return store.transaction((q) => beginImplementRunSteps(q, itemId, now, checkpoint, agent));
 }
 
 export function* enterMergeQueueSteps(q: Q, itemId: string, checkpoint: Checkpoint) {
