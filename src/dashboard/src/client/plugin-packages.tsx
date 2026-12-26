@@ -94,7 +94,7 @@ function agentsHint(agents: readonly Offered[], data: PluginListing): string {
     : `${these} will no longer ship with Paws.`;
   if (!data.canInstall) return `${state} An admin has to install ${packages}.`;
   const update = data.outdatedRunners.length
-    ? ` These runners can't run packages yet: ${data.outdatedRunners.join(", ")}. Update them first. A VM made for an issue keeps its runner, so finish its work instead.`
+    ? ` These runners can't run packages yet: ${data.outdatedRunners.join(", ")}. Update them first. A VM made for an issue can't be updated. Paws deletes it some time after its work ends.`
     : "";
   return `${state}${update} Install ${packages}, then restart Paws once. Accounts, models and prices stay as they are.`;
 }
@@ -150,17 +150,27 @@ function PluginPackages({ engine }: { engine: string }) {
     });
   const install = (...wanted: Pick<Manifest, "package" | "version" | "label">[]) =>
     run("Installing…", async () => {
-      try {
-        for (const plugin of wanted)
+      const done: string[] = [];
+      const problems: string[] = [];
+      for (const plugin of wanted)
+        try {
           await request("POST", { package: plugin.package, version: plugin.version });
+          done.push(`${plugin.label} ${plugin.version}`);
+        } catch (caught) {
+          journalCaught(caught, "plugin-packages.install", null);
+          const problem = caught instanceof Error ? caught.message : "Try again.";
+          problems.push(wanted.length === 1 ? problem : `${plugin.label}: ${problem}`);
+        }
+      setError(problems.join(" "));
+      if (problems.length === 0) {
         setPreview(undefined);
         setName("");
         setVersion("");
-      } finally {
-        await load();
       }
-      const installed = wanted.map((plugin) => `${plugin.label} ${plugin.version}`).join(", ");
-      const [are, them] = wanted.length === 1 ? ["is", "it"] : ["are", "them"];
+      await load();
+      if (done.length === 0) return;
+      const installed = done.join(", ");
+      const [are, them] = done.length === 1 ? ["is", "it"] : ["are", "them"];
       setNote(
         `${installed} ${are} installed. Restart Paws to start ${them}. You can install more before you restart.`,
       );

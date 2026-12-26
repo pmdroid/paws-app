@@ -262,21 +262,22 @@ test("one button installs the packages of all agents in use, also after one of t
     kind: "agent-provider" as const,
     label,
   });
-  listing.moved = [agent("quill", "Quill"), orbit, agent("lantern", "Lantern")];
+  listing.moved = [agent("lantern", "Lantern"), orbit, agent("quill", "Quill")];
   listing.outdatedRunners = ["den", "attic"];
   await open();
   expect(text()).toContain("These agents will no longer ship with Paws.");
   expect(text()).toContain("These runners can't run packages yet: den, attic. Update them first.");
   expect(button("Install Quill")).toBeUndefined();
   answers.push(
+    () => Response.json({ error: "npm is down." }, { status: 400 }),
     () => {
-      listing.moved = [orbit, { ...agent("lantern", "Lantern"), bundled: false }];
+      listing.moved = [{ ...agent("lantern", "Lantern"), bundled: false }, orbit];
       return Response.json({ installed: {} });
     },
-    () => Response.json({ error: "npm is down." }, { status: 400 }),
   );
-  button("Install Quill, Lantern").click();
-  await shows("npm is down.");
+  button("Install Lantern, Quill").click();
+  await shows("Lantern: npm is down.");
+  await shows("Quill 1.0.0 is installed. Restart Paws to start it.");
   expect(text()).toContain("Work for Lantern waits until the package is installed.");
   answers.push(() => {
     listing.moved = [orbit];
@@ -285,8 +286,8 @@ test("one button installs the packages of all agents in use, also after one of t
   button("Install Lantern").click();
   await shows("Lantern 1.0.0 is installed. Restart Paws to start it.");
   expect(calls.map(({ body }) => (body as { package: string }).package)).toEqual([
-    "@acme/paws-quill",
     "@acme/paws-lantern",
+    "@acme/paws-quill",
     "@acme/paws-lantern",
   ]);
   expect(button("Install Orbit")).toBeDefined();
