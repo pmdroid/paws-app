@@ -14,6 +14,7 @@ const TYPES = [
   "connected-app",
   "vm-api",
   "code-host-api",
+  "exporter-api",
   "key-check",
   "usage-response",
   "issue-provider-contract",

@@ -8,6 +8,7 @@ import {
   type AgentProvider,
   type CodeHostPlugin,
   type ConnectedApp,
+  type Exporter,
   type IssueSource,
   type PluginDefinition,
   type StagePlugin,
@@ -30,7 +31,8 @@ export type LoadedPlugin =
   | VmProviderPlugin
   | ConnectedApp
   | CodeHostPlugin
-  | StagePlugin<StageNeed>;
+  | StagePlugin<StageNeed>
+  | Exporter;
 
 type PluginSummary = Pick<PluginDefinition, "kind" | "name" | "apiVersion" | "needs"> & {
   implementationVersion: string;
@@ -39,6 +41,7 @@ type PluginSummary = Pick<PluginDefinition, "kind" | "name" | "apiVersion" | "ne
 const METHODS: Readonly<Record<PluginDefinition["kind"], readonly string[]>> = {
   "issue-provider": ["start", "callback", "disconnect", "provider"],
   "agent-provider": [],
+  exporter: [],
   "vm-provider": [],
   "connected-app": ["handle"],
   "code-host": ["connect", "disconnect", "host"],
@@ -47,6 +50,7 @@ const METHODS: Readonly<Record<PluginDefinition["kind"], readonly string[]>> = {
 const FIELDS: Readonly<Record<PluginDefinition["kind"], readonly string[]>> = {
   "issue-provider": ["label"],
   "agent-provider": ["label", "signIns", "defaultSignIn", "settings"],
+  exporter: [],
   "vm-provider": ["secret", "capabilities", "adapter", "catalogue"],
   "connected-app": [],
   "code-host": ["label"],
@@ -90,6 +94,12 @@ export async function startPlugin(
     const catalogue = members.catalogue as Record<string, unknown> | undefined;
     for (const method of ["sizes", "smallest", "price"])
       if (typeof catalogue?.[method] !== "function") missing.push("catalogue." + method);
+  }
+  if (definition.kind === "exporter") {
+    const costs = members.costs as Record<string, unknown> | undefined;
+    if (typeof costs?.export !== "function") missing.push("costs.export");
+    // Security: The extension becomes part of the storage key.
+    if (!/^[a-z0-9]{1,20}$/.test(String(costs?.extension ?? ""))) missing.push("costs.extension");
   }
   if (missing.length)
     throw new PluginPackageError(`The plugin is incomplete. Missing: ${missing.join(", ")}.`);
