@@ -2,6 +2,8 @@ import { setJournalSink } from "../journal";
 import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
 import {
   lstatSync,
+  linkSync,
+  symlinkSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -1379,3 +1381,24 @@ test("with review_first an exhausted fast check ends the turn while a slow one i
     );
   expect(await finish()).toBe("{}");
 });
+
+test.each([linkSync, symlinkSync])(
+  "a recovered hook file never overwrites its previous target (%p)",
+  async (link) => {
+    const root = temp();
+    const overlay = join(root, "codex");
+    mkdirSync(overlay);
+    const sentinel = join(root, "sentinel");
+    writeFileSync(sentinel, "original");
+    link(sentinel, join(overlay, "hooks.json"));
+    await installCloseoutStopHook({
+      agent: "codex",
+      codexTurnHome: overlay,
+      runDirectory: join(root, "run"),
+      socketPath: join(root, "ask.sock"),
+      sourceEnv: { HOME: root },
+    });
+    expect(readFileSync(sentinel, "utf8")).toBe("original");
+    expect(lstatSync(join(overlay, "hooks.json")).nlink).toBe(1);
+  },
+);
