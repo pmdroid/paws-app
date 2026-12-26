@@ -54,6 +54,8 @@ const FIX = {
   workspace: LINEAR_WORKSPACE_REQUIRED,
   standaloneWorkspace:
     'Run "paws setup-link", open the link and sign in with GitHub to become the first admin.',
+  localWorkspace:
+    "Restart Paws with PAWS_SIGN_IN=local, then read its log if the owner is still missing.",
   adapter: "Run bun install in the paws checkout.",
   closeout: "Fix .agents/closeout.yaml on origin/main.",
   pawsConfig: "Add a valid .agents/paws.yaml on origin/main (at least `version: 1`)",
@@ -67,12 +69,12 @@ const FIX = {
     "Enable the GitHub App webhook at PAWS_PUBLIC_URL/webhooks/github with GITHUB_WEBHOOK_SECRET and the Check runs, Check suites, Statuses, Pull requests, Pull request reviews, Pull request review comments, Issue comments and Merge groups events (docs/github-app.md).",
 } as const;
 
+const NOT_CONNECTED = "not connected; a local Paws can't connect it yet";
+
 export function doctorChecks(probe: DoctorProbe, context: DoctorContext = {}): DoctorCheck[] {
   const env = loadEnv(probe.env);
   const paths = pawsPaths(env.home);
   const facts = probe.facts;
-  const repoOk =
-    facts.repos.length > 0 && facts.repos.every((repo) => /^[^/\s]+\/[^/\s]+$/.test(repo));
   const checks: DoctorCheck[] = [
     check("git", probe.which("git") !== null, probe.which("git") ?? "git is not on PATH", FIX.git),
     check(
@@ -99,28 +101,16 @@ export function doctorChecks(probe: DoctorProbe, context: DoctorContext = {}): D
       checks.push(linearClientCheck(facts.linearClient));
     if (facts.configError !== null)
       checks.push(check("config", false, facts.configError, FIX.config));
-    if (facts.linearConnected === false) checks.push(standaloneWorkspaceCheck(facts));
+    if (facts.local) checks.push(localWorkspaceCheck(facts), note("linear", NOT_CONNECTED));
+    else if (facts.linearConnected === false) checks.push(standaloneWorkspaceCheck(facts));
   }
   checks.push(...codeHostRows(probe, facts));
   checks.push(
     ...agentChecks(facts, context),
     closeoutCheck(facts),
-    check(
-      "paws-config",
-      facts.pawsConfig.ok,
-      facts.pawsConfig.detail,
-      facts.pawsConfig.ok ? undefined : FIX.pawsConfig,
-    ),
-    check(
-      "repository",
-      repoOk,
-      repoOk
-        ? facts.repos.join(", ")
-        : facts.repos.length === 0
-          ? "no repository is chosen"
-          : "repository must be owner/name",
-      FIX.repo,
-    ),
+    ...(facts.local && facts.repos.length === 0
+      ? [note("repository", "no repository yet; questions, files and plans need none")]
+      : repositoryChecks(facts)),
   );
   if (context.deployLagUnavailable)
     checks.push(note("deploy-lag", `deploy lag can't be checked: ${context.deployLagUnavailable}`));
@@ -245,6 +235,9 @@ export async function realProbe(
 
 function codeHostRows(probe: DoctorProbe, facts: ProbeFacts): readonly DoctorCheck[] {
   if (facts.codeHost === null) return [note("github", "not connected")];
+  const { appId, privateKeyPath } = facts.githubDoctor;
+  if (facts.local && appId === null && privateKeyPath === null)
+    return [note("github", NOT_CONNECTED)];
   const credentials = githubAppCheck(probe, facts.githubDoctor);
   return credentials.ok ? [credentials, ...facts.codeHost] : [credentials];
 }
@@ -273,6 +266,34 @@ function standaloneWorkspaceCheck(facts: ProbeFacts): DoctorCheck {
   return facts.workspace
     ? check("workspace", true, facts.workspace)
     : check("workspace", false, "no admin has signed in with GitHub yet", FIX.standaloneWorkspace);
+}
+
+function localWorkspaceCheck(facts: ProbeFacts): DoctorCheck {
+  return facts.workspace
+    ? check("workspace", true, facts.workspace)
+    : check("workspace", false, "this local Paws has no workspace", FIX.localWorkspace);
+}
+
+function repositoryChecks({ repos, pawsConfig }: ProbeFacts): DoctorCheck[] {
+  const repoOk = repos.length > 0 && repos.every((repo) => /^[^/\s]+\/[^/\s]+$/.test(repo));
+  return [
+    check(
+      "paws-config",
+      pawsConfig.ok,
+      pawsConfig.detail,
+      pawsConfig.ok ? undefined : FIX.pawsConfig,
+    ),
+    check(
+      "repository",
+      repoOk,
+      repoOk
+        ? repos.join(", ")
+        : repos.length === 0
+          ? "no repository is chosen"
+          : "repository must be owner/name",
+      FIX.repo,
+    ),
+  ];
 }
 
 function closeoutCheck(facts: ProbeFacts): DoctorCheck {

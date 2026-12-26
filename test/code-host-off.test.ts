@@ -61,6 +61,7 @@ test("without a code host Paws starts, answers a question and shows it as not co
   expect(checks.filter(({ name }) => name.startsWith("github"))).toEqual([
     { name: "github", ok: true, detail: "not connected", note: true },
   ]);
+  expect(checks.filter(({ ok }) => !ok)).toEqual([]);
 
   const account = await createAgentAccount(paws.store, {
     workspaceId: session.workspaceId,
