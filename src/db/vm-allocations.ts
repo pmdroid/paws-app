@@ -1,7 +1,7 @@
 import { and, eq, gte, isNull, lte, or, sql } from "drizzle-orm";
 import type { Q } from "./db";
 
-export function* lockHetznerAllocationBudgetSteps(q: Q, workspaceId: string) {
+export function* lockVmAllocationBudgetSteps(q: Q, workspaceId: string) {
   const key = JSON.stringify(["hetzner-allocation-budget", workspaceId]);
   yield* q.exec(
     q.orm
@@ -10,12 +10,12 @@ export function* lockHetznerAllocationBudgetSteps(q: Q, workspaceId: string) {
   );
 }
 
-export function* hetznerAllocationForUpdateSteps(q: Q, vmId: string) {
+export function* vmAllocationForUpdateSteps(q: Q, vmId: string) {
   const t = q.t.hetznerAllocation;
   return (yield* q.one(q.orm.select().from(t).where(eq(t.vmId, vmId)).for("update"))) ?? null;
 }
 
-export function* openHetznerAllocationSteps(
+export function* openVmAllocationSteps(
   q: Q,
   input: {
     vmId: string;
@@ -34,30 +34,48 @@ export function* openHetznerAllocationSteps(
   return rows.length === 1;
 }
 
-export function* hasOpenHetznerAllocationSteps(q: Q) {
-  const t = q.t.hetznerAllocation;
-  return (
-    (yield* q.one(q.orm.select({ id: t.vmId }).from(t).where(isNull(t.endedAt)).limit(1))) !==
-    undefined
+export function* openVmAllocationsSteps(q: Q, provider?: string, workspaceId?: string) {
+  const { hetznerAllocation: a, issueVm: v } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .select({
+        provider: v.provider,
+        vmId: v.id,
+        name: a.serverType,
+        installation: a.installationId,
+      })
+      .from(a)
+      .innerJoin(v, eq(v.id, a.vmId))
+      .where(
+        and(
+          isNull(a.endedAt),
+          provider === undefined ? undefined : eq(v.provider, provider),
+          workspaceId === undefined ? undefined : eq(v.workspaceId, workspaceId),
+        ),
+      ),
   );
+  return rows.map((row) => ({
+    ...row,
+    name: row.provider === "hetzner" ? "paws-" + row.vmId.toLowerCase() : row.name,
+  }));
 }
 
-export type HetznerAllocationIdentity = {
+export function* hasOpenHetznerAllocationSteps(q: Q) {
+  return (yield* openVmAllocationsSteps(q, "hetzner")).length > 0;
+}
+
+export type VmAllocationIdentity = {
   serverId: string;
   primaryIpv4Id: string;
   primaryIpv6Id: string;
 };
 
-export function* attachHetznerAllocationSteps(
-  q: Q,
-  vmId: string,
-  identity: HetznerAllocationIdentity,
-) {
+export function* attachVmAllocationSteps(q: Q, vmId: string, identity: VmAllocationIdentity) {
   const t = q.t.hetznerAllocation;
   yield* q.exec(q.orm.update(t).set(identity).where(eq(t.vmId, vmId)));
 }
 
-export function* endHetznerAllocationSteps(
+export function* endVmAllocationSteps(
   q: Q,
   vmId: string,
   input: { endedAt: number; cleanup: "deleted" | "not_allocated" },
@@ -66,7 +84,7 @@ export function* endHetznerAllocationSteps(
   yield* q.exec(q.orm.update(t).set(input).where(eq(t.vmId, vmId)));
 }
 
-export function* hetznerAllocationIntervalsSteps(
+export function* vmAllocationIntervalsSteps(
   q: Q,
   input: { workspaceId: string; from: number; to: number },
 ) {

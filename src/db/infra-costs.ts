@@ -159,10 +159,12 @@ export function* infraUsageSteps(q: Q, from: number, to: number, runnerIds: stri
       })
       .from(awake)
       .innerJoin(vm, eq(vm.id, awake.issueVmId))
+      .leftJoin(allocation, eq(allocation.vmId, vm.id))
       .innerJoin(workItem, eq(workItem.id, vm.itemId))
       .leftJoin(workItemRepository, eq(workItemRepository.itemId, workItem.id))
       .where(
         and(
+          isNull(allocation.vmId),
           lt(awake.startedAt, to),
           or(
             gt(awake.endedAt, from),

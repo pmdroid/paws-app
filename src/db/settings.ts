@@ -129,7 +129,7 @@ export function* readSettingSectionsSteps(q: Q, names: readonly string[]) {
 }
 
 // Invariant: Two first starts must serialize even before any settings rows exist.
-function* lockSettingSectionsSteps(q: Q) {
+export function* lockSettingSectionsSteps(q: Q) {
   yield* q.exec(
     q.orm
       .select({ lock: sql`pg_advisory_xact_lock(hashtextextended('settings-sections', 0))` })

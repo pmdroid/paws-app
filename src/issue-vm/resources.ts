@@ -20,6 +20,16 @@ function readCatalogue<T>(read: () => T) {
   }
 }
 
+export function supportsVmBilling(billing: VmProviderPlugin["billing"]) {
+  return (
+    !!billing &&
+    typeof billing.installationId === "string" &&
+    /^[a-zA-Z0-9._-]{1,128}$/.test(billing.installationId) &&
+    typeof billing.listOwned === "function" &&
+    typeof billing.deleteOwned === "function"
+  );
+}
+
 export function buildIssueVmProviders(
   installed: readonly VmProviderPlugin[],
 ): readonly VmProviderCatalogue[] {
