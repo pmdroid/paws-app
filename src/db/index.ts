@@ -32,6 +32,7 @@ export { createRunWaker, idleBackstopMs, listenForNotify, wakeRunWatches } from 
 export { PG_MIGRATIONS_FOLDER, migrationTags } from "./migrate";
 export * from "./repositories";
 export * from "./local-repositories";
+export * from "./local-acceptance";
 export * from "./linked-pulls";
 export * from "./repository-catalog";
 export * from "./repository-descriptions";

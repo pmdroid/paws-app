@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
 import { throwawayEnvironment } from "../scripts/throwaway-environment";
 import { runProof } from "./proofs/harness";
+import acceptedChange from "./proofs/standalone-accepted-change";
 import brokenSettings from "./proofs/standalone-broken-settings";
 import localFolder from "./proofs/standalone-local-folder";
 import stoppedRun from "./proofs/standalone-stopped-run";
@@ -26,6 +27,10 @@ const scenarios = [
   {
     ...{ name: "standalone-broken-settings", proof: brokenSettings, claims: 4 },
     does: "waits while the folder's settings are broken",
+  },
+  {
+    ...{ name: "standalone-accepted-change", proof: acceptedChange, claims: 9 },
+    does: "is reviewed, goes on from newer commits, and is accepted as a new branch",
   },
 ];
 const skipped = process.platform !== "linux" || process.getuid!() === 0 || process.getgid!() === 0;

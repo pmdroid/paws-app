@@ -196,8 +196,10 @@ import {
 } from "../workspace";
 import { createNotebookHttp } from "../notebook";
 import {
+  handleLocalChangeRequest,
   handleLocalRepositoriesRequest,
   isLocalRepositoriesPath,
+  LOCAL_CHANGE_PATH,
   type LocalRepositories,
 } from "../local-repositories";
 import {
@@ -250,7 +252,7 @@ export type ServerOptions = {
   runnerHostEnrollment?: (request: Request) => Promise<Response>;
   agentAccounts?: (request: Request, principal: WorkspacePrincipal) => Promise<Response | null>;
   /* Invariant: Registers and removes the Git folders of the computer that runs Paws. */
-  localRepositories?: Pick<LocalRepositories, "register" | "remove">;
+  localRepositories?: Pick<LocalRepositories, "register" | "remove" | "accept" | "change">;
   runnerModels?: (request: Request, principal: WorkspacePrincipal) => Promise<Response>;
   installedAgents?: () => readonly AgentProvider[];
   runnerControl?: (
@@ -1017,6 +1019,12 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         const response = await secrets.runnerControl(request, access.principal, sessionIds);
         if (response !== null) return response;
       }
+      if (path === LOCAL_CHANGE_PATH)
+        return handleLocalChangeRequest(request, {
+          folders: secrets.localRepositories,
+          principal: access.principal,
+          session: access.session,
+        });
       if (isLocalRepositoriesPath(path))
         return handleLocalRepositoriesRequest(request, {
           folders: secrets.localRepositories,

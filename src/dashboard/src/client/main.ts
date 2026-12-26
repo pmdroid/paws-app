@@ -34,6 +34,7 @@ import { viewToggle } from "./issue-layout";
 import { captureLogs, followLog, restoreLogs } from "./log-scroll";
 import { earlierRoundsKey, findingIssueKey } from "./review-findings";
 import { createIssueCosts } from "./costs";
+import { createLocalChange } from "./local-change";
 import { createWorkFiles } from "./work-files";
 import { createIssueRelations } from "./issue-relations-submit";
 import { readCsrfToken } from "./csrf";
@@ -123,6 +124,7 @@ const shell = mountShell((key) =>
 const router = shell.router;
 
 const issueCosts = createIssueCosts();
+const localChange = createLocalChange();
 const workFiles = createWorkFiles();
 const issueRelations = createIssueRelations(reload);
 const costsPage = lazyPage(async () => (await import("./costs-page")).CostsPage);
@@ -952,6 +954,13 @@ function paint(): void {
       ? (model.issue.costItemId ?? model.issue.issue.id)
       : null,
     workspaceReader(),
+  );
+  const localChangeRoot = document.querySelector<HTMLElement>("#issue-local-change");
+  localChange.mount(
+    localChangeRoot,
+    openDetail(model) && model.issue?.source === "live"
+      ? (localChangeRoot?.dataset.item ?? null)
+      : null,
   );
   const workFilesRoot = document.querySelector<HTMLElement>("#issue-work-files");
   workFiles.mount(

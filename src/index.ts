@@ -1975,6 +1975,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     journalCaught(error, "index.startPaws.moveWorkItemFilesToObjects", null),
   );
   useEvidenceRecordObjects(closeoutRecordObjects(store, closeoutEvidence));
+  void localRepositories
+    .recover()
+    .catch((error: unknown) =>
+      journalCaught(error, "index.startPaws.recoverAcceptedChanges", null),
+    );
   void uploadLocalCloseoutEvidence(store, closeoutEvidence).catch((error: unknown) =>
     journalCaught(error, "index.startPaws.uploadLocalCloseoutEvidence", null),
   );

@@ -91,11 +91,35 @@ export function createReturnedChanges(copies: FolderCopies) {
     return { state: "ready", baseSha, headSha };
   }
 
+  /* Security: The commit that work now starts from, when it went on from an earlier change and may
+   * have brought in newer commits. It is always one of the owner's own branch, so the agent can't
+   * choose the rules of its final checks. When the owner rewrote the branch, the work starts there
+   * only once it holds all of the new branch.
+   */
+  async function start(
+    repository: RepositoryId,
+    change: Readonly<{ baseSha: string; headSha: string }>,
+    signal?: AbortSignal,
+  ): Promise<string> {
+    const id = folder(repository);
+    const { baseSha, headSha } = change;
+    const tip = await copies.commitAt(id, COPY_BRANCH, signal);
+    if (!tip || tip === baseSha || !(await copies.commitAt(id, headSha, signal))) return baseSha;
+    const holds = async (commit: string, older: string) =>
+      (await copies.git(id, ["rev-list", "--count", "-1", older, `^${commit}`], { signal })) ===
+      "0\n";
+    if (await holds(headSha, tip)) return tip;
+    if (!(await copies.commitAt(id, baseSha, signal))) return baseSha;
+    if (!(await holds(tip, baseSha)) || !(await holds(headSha, baseSha))) return baseSha;
+    return (await copies.git(id, ["merge-base", headSha, tip], { signal })).trim();
+  }
+
   return {
     /* Security: Takes checked commits into Paws' copy, and nothing goes to the owner's folder.
      * A ref of its own keeps them there, also after the branch moves on.
      */
     keep: (...given: Parameters<typeof keep>) => whenCopyAnswers(() => keep(...given)),
     check: (...given: Parameters<typeof check>) => whenCopyAnswers(() => check(...given)),
+    start: (...given: Parameters<typeof start>) => whenCopyAnswers(() => start(...given)),
   };
 }

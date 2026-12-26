@@ -1806,10 +1806,13 @@ export function createRemoteAgentRunner(options: {
               const checkpointBase = (await store.run((q) => getWorkItemSteps(q, itemId)))
                 ?.checkpoint?.baseSha;
               /* Why: The owner can commit while the work runs. The work of a folder keeps the
-               * commit it started from, and its final checks read their rules there.
+               * commit it started from, and its final checks read their rules there. Work that
+               * goes on from an earlier change gets the newest commit, because the owner may have
+               * asked for it to bring the change up to date.
                */
               const upstreamMain =
-                taskScope || isLocalRepository(scoped.repository!.owner)
+                taskScope ||
+                (isLocalRepository(scoped.repository!.owner) && !scoped.item.continuesBranch)
                   ? undefined
                   : github
                     ? ((await github.ref("refs/heads/main", signal).catch((caughtError1) => {

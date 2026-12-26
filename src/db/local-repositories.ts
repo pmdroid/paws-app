@@ -44,6 +44,17 @@ export function* activeLocalRepositorySteps(
   return found?.workspaceId === workspaceId && found.removedAt === null ? found : null;
 }
 
+export function* localFolderInUseSteps(q: Q, workspaceId: string, path: string): Steps<boolean> {
+  const t = q.t.localRepository;
+  const found = yield* q.one(
+    q.orm
+      .select({ id: t.id })
+      .from(t)
+      .where(and(eq(t.workspaceId, workspaceId), eq(t.path, path), isNull(t.removedAt))),
+  );
+  return found !== undefined;
+}
+
 export function* listLocalRepositoriesSteps(
   q: Q,
   workspaceId: string,

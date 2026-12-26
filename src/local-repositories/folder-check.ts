@@ -59,9 +59,12 @@ export function refused(reason: FolderRefusal): FolderCheck & { usable: false } 
   return { usable: false, reason, message: MESSAGES[reason] };
 }
 
-async function stats(path: string): Promise<Stats | null> {
+/* Why: The folder's owner works on while Paws looks. Their Git removes an empty directory at any
+ * moment, also one that Paws saw just before.
+ */
+export async function unlessGone<T>(work: Promise<T>): Promise<T | null> {
   try {
-    return await lstat(path);
+    return await work;
   } catch (error) {
     const { code } = error as NodeJS.ErrnoException;
     if (code === "ENOENT" || code === "ENOTDIR") return null;
@@ -69,18 +72,31 @@ async function stats(path: string): Promise<Stats | null> {
   }
 }
 
+export const stats = (path: string): Promise<Stats | null> => unlessGone(lstat(path));
+
 class Refused extends Error {
   constructor(readonly reason: FolderRefusal) {
     super(reason);
   }
 }
 
+/* Security: The system's own error names the folder, so what goes on from here is only its code. */
+export function refusalOf(error: unknown): FolderRefusal {
+  if (error instanceof Refused) return error.reason;
+  const { code } = error as NodeJS.ErrnoException;
+  if (code === "ELOOP") return "git_is_a_link";
+  if (code === "EACCES" || code === "EPERM") return "other_owner";
+  if (code) throw new Error(`Paws couldn't read the registered folder (${code}).`);
+  throw error;
+}
+
 /* Security: The kind and size are those of the file that is open. Another file can stand there by
  * now, and one that is no plain file could keep Paws waiting.
  */
-async function plainFile(path: string, limit: number): Promise<Buffer | null> {
-  if (!(await stats(path))) return null;
-  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+export async function plainFile(path: string, limit: number): Promise<Buffer | null> {
+  const how = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
+  const file = await unlessGone(open(path, how));
+  if (!file) return null;
   try {
     const found = await file.stat();
     if (!found.isFile()) throw new Refused("not_a_repository");
@@ -100,11 +116,14 @@ async function entriesRefusal(
   dir: string,
   signal: AbortSignal | undefined,
 ): Promise<FolderRefusal | null> {
-  const waiting = [join(dir, "objects"), join(dir, "refs")];
+  const roots = [join(dir, "objects"), join(dir, "refs")];
+  const waiting = [...roots];
   let seen = 0;
   for (let at = waiting.pop(); at !== undefined; at = waiting.pop()) {
     signal?.throwIfAborted();
-    const entries = await readdir(at, { withFileTypes: true });
+    const entries = await unlessGone(readdir(at, { withFileTypes: true }));
+    if (!entries && roots.includes(at)) return "not_a_repository";
+    if (!entries) continue;
     seen += entries.length;
     if (seen > MAX_ENTRIES) return "too_large";
     for (const entry of entries) {
@@ -230,7 +249,7 @@ function settingsRefusal(settings: readonly [string, string][]): FolderRefusal |
 }
 
 async function namesIn(path: string): Promise<string[]> {
-  return (await stats(path)) ? await readdir(path) : [];
+  return (await unlessGone(readdir(path))) ?? [];
 }
 
 export const usesLargeFileStorage = (attributes: string) =>
@@ -308,15 +327,7 @@ export async function checkFolder(input: FolderInput): Promise<FolderCheck> {
     if (reason) return refused(reason);
   } catch (error) {
     input.signal?.throwIfAborted();
-    if (error instanceof Refused) return refused(error.reason);
-    const { code } = error as NodeJS.ErrnoException;
-    if (code === "ELOOP") return refused("git_is_a_link");
-    if (code === "EACCES" || code === "EPERM") return refused("other_owner");
-    // Security: The system's own error names the folder.
-    if (code)
-      // oxlint-disable-next-line preserve-caught-error
-      throw new Error(`Paws couldn't read the registered folder (${code}).`);
-    throw error;
+    return refused(refusalOf(error));
   }
   const found = await branchHead(input);
   return found ? { usable: true, ...found } : refused("no_branch");

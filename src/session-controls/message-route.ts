@@ -11,14 +11,17 @@ import {
   cancelUnhandledJobSteps,
   claimSessionMessageSteps,
   enqueueCommandJob,
+  finishedLocalChangeSteps,
   finishSessionMessage,
   getSessionMessageByKey,
   getTaskModesSteps,
   getWorkItem,
   getWorkItemRepositorySteps,
   getWorkItemSteps,
+  insertItemContinuationSteps,
   insertSessionMessageOnce,
   ITEM_DEPENDENCY,
+  moreWorkSteps,
   itemFiledIssuesSteps,
   linearSessionClientIdSteps,
   followUpClientIdSteps,
@@ -76,6 +79,10 @@ const START_FRESH_SUPERSEDED =
 const START_FRESH_NOT_STARTED = "Start fresh begins from work that has started.";
 const START_FRESH_KEY_TAKEN =
   "That request id is already used by other work. Try Start fresh again.";
+// Why: A run on a folder has no remote, so its agent can't fetch what the owner asks it to bring in.
+const NEWEST_COMMITS =
+  "origin/main is already the newest commit of the owner's branch, and there is nothing to fetch. To bring in newer commits, merge origin/main.";
+const NO_CHANGE_TO_CONTINUE = "This work has no finished change of a local folder to continue.";
 const NOT_AVAILABLE = "This session is not available.";
 const MESSAGE_STOPPED = "This work has stopped and no longer takes messages.";
 const MESSAGE_FINISHED = "This work has finished and no longer takes messages.";
@@ -115,6 +122,8 @@ type QueuedMessage = {
   key: string;
   requestId?: string;
   startFresh: boolean;
+  // Invariant: Only with `startFresh`. The new work starts from the finished change of this one.
+  continueChange?: boolean;
   workspaceId: string;
   userId: string;
   requestedAt: number;
@@ -186,6 +195,15 @@ function* freshNativeWorkSteps(
   const start = yield* workStartSteps(q, current.id);
   if (start !== null && start.startedAt === null)
     return { outcome: "conflict", error: START_FRESH_NOT_STARTED };
+  // Security: A continuation runs on this branch, so it is one that Paws made for a finished change.
+  const change =
+    message.continueChange === true
+      ? (yield* finishedLocalChangeSteps(q, current.id))?.item
+      : undefined;
+  // Why: Work that went on from an earlier change has its commits on the branch of that one.
+  const continued = change && (change.continuesBranch ?? change.branchName);
+  if (message.continueChange === true && !continued?.startsWith("paws/"))
+    return { outcome: "conflict", error: NO_CHANGE_TO_CONTINUE };
   const requestId = message.requestId ?? message.key;
   const key = freshStartKey(current.id, requestId);
   const linkedChildren = new Set(
@@ -207,8 +225,11 @@ function* freshNativeWorkSteps(
     message.workspaceId,
     freshStartPrefix(current.id),
   );
-  if (earlier.some((row) => linkedChildren.has(row.itemId)))
-    return { outcome: "conflict", error: START_FRESH_SUPERSEDED };
+  // Why: More work that was cancelled doesn't keep the owner from asking again.
+  const superseded = continued
+    ? (yield* moreWorkSteps(q, current.id)) !== null
+    : earlier.some((row) => linkedChildren.has(row.itemId));
+  if (superseded) return { outcome: "conflict", error: START_FRESH_SUPERSEDED };
   const bound = yield* getWorkItemRepositorySteps(q, current.id);
   const modes = yield* getTaskModesSteps(q, [current.id]);
   const repository = bound ? repositoryIdOf(bound) : (start?.repository ?? null);
@@ -219,7 +240,7 @@ function* freshNativeWorkSteps(
   const started = yield* saveAndStartWorkSteps(q, {
     actor: { workspaceId: message.workspaceId, userId: message.userId },
     title,
-    brief: `${description}\n\nFollow-up instructions:\n${message.message}`,
+    brief: `${description}\n\nFollow-up instructions:\n${message.message}${continued ? `\n\n${NEWEST_COMMITS}` : ""}`,
     acceptanceCriteria: original?.acceptanceCriteria ?? null,
     repository,
     mode,
@@ -256,6 +277,7 @@ function* freshNativeWorkSteps(
     return { outcome: "conflict", error: started.refusal.message };
   }
   const fresh = started.item;
+  if (continued) yield* insertItemContinuationSteps(q, fresh.id, current.id, continued);
   yield* recordItemFiledIssueSteps(q, {
     itemId: current.id,
     sourceKind: ITEM_DEPENDENCY,
@@ -272,7 +294,7 @@ function* freshNativeWorkSteps(
     workspaceId: message.workspaceId,
     userId: message.userId,
     action: "session.start_fresh",
-    body: `${permission.name} started fresh: ${message.message}`,
+    body: `${permission.name} ${continued ? "asked for more work" : "started fresh"}: ${message.message}`,
     key: `message:${message.key}`,
     now: message.requestedAt,
   });
@@ -499,6 +521,7 @@ function parseQueuedMessage(payload: unknown): QueuedMessage | null {
     text("workspaceId") &&
     text("userId") &&
     typeof value["startFresh"] === "boolean" &&
+    (value["continueChange"] === undefined || typeof value["continueChange"] === "boolean") &&
     Number.isSafeInteger(value["requestedAt"]) &&
     (requestId === undefined ||
       (typeof requestId === "string" &&
@@ -692,6 +715,7 @@ export async function handleSessionMessage(
     message?: unknown;
     requestId?: unknown;
     startFresh?: unknown;
+    continueChange?: unknown;
   } | null;
   const message = typeof body?.message === "string" ? body.message.trim() : "";
   const requestId = body?.requestId;
@@ -704,7 +728,9 @@ export async function handleSessionMessage(
       (typeof requestId !== "string" ||
         requestId.trim() === "" ||
         requestId.length > MAX_REQUEST_ID)) ||
-    (body.startFresh !== undefined && typeof body.startFresh !== "boolean")
+    (body.startFresh !== undefined && typeof body.startFresh !== "boolean") ||
+    (body.continueChange !== undefined &&
+      (typeof body.continueChange !== "boolean" || body.startFresh !== true))
   )
     return Response.json({ error: "Send an item and a message." }, { status: 400 });
   const startFresh = body.startFresh === true;
@@ -735,6 +761,7 @@ export async function handleSessionMessage(
     key: `${permission.item.id}:${principal.userId}:${normalizedRequestId}`,
     requestId: normalizedRequestId,
     startFresh,
+    ...(body.continueChange === true ? { continueChange: true } : {}),
     workspaceId: principal.workspaceId,
     userId: principal.userId,
     requestedAt: now,
