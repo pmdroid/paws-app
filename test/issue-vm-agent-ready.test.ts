@@ -27,7 +27,7 @@ afterEach(async () => {
   for (const close of closers.splice(0).reverse()) await close();
 });
 
-async function world() {
+async function world(packaged = false) {
   const opened = await tempStore();
   closers.push(opened.close);
   const { pair, queue, workspace, userId } = await workspaceWithRunners(opened.db);
@@ -60,7 +60,17 @@ async function world() {
     },
   };
   const { program } = providerProgramPin(provider);
-  const row = { id: AGENT, label: provider.label, version: "1.0.0", program };
+  const implementation = {
+    kind: "package" as const,
+    package: "@pmdroid/paws-plugin-sample",
+    version: "3.0.0",
+    sha256: "a".repeat(64),
+  };
+  const packageTarget = { ...provider.program, id: program!.id, implementation };
+  const row = {
+    ...{ id: AGENT, label: provider.label, version: "1.0.0" },
+    ...(packaged ? { packageTarget } : { program }),
+  };
   const db = postgresDb(
     opened.db.orm,
     () => new Map([[AGENT, provider.label]]),
@@ -176,6 +186,21 @@ test("an agent that can't be installed fails the VM at its start limit with the 
     failure: expect.stringContaining("the registry didn't answer"),
   });
   expect((await w.paid())[0]).toBeGreaterThan(14 * 60_000);
+});
+
+test.each([
+  ["is installed", installed],
+  ["can't be installed", failed],
+])("a new VM starts once the package of an agent in Paws %s", async (_, outcome) => {
+  const w = await world(true);
+  await w.report([installed()]);
+  const seen: unknown[] = [];
+  await w.start(async (poll) => {
+    seen.push((await w.phase())?.detail);
+    if (poll === 2) await w.report([outcome(w.target)]);
+  });
+  expect(seen).toEqual(Array(2).fill("Installing sample-agent 2.0.0"));
+  expect((await w.vm()).state).toBe("awake");
 });
 
 test("a restart of Paws while the agent is missing replaces the VM", async () => {

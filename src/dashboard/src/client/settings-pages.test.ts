@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Window } from "happy-dom";
+import { bundledAgents } from "../../../../test/installed-agents-fixture";
 import { createBriefSettings } from "./brief-settings";
 import { createHookSettings, type HookListing } from "./hooks";
 import { render } from "./render";
@@ -207,7 +208,6 @@ const BRIEF = {
   projects: [],
 };
 const SKILLS: SkillListing = {
-  agents: ["claude"],
   limitBytes: 1024,
   skills: [
     {
@@ -263,6 +263,7 @@ beforeEach(() => {
   globalThis.fetch = (async (url: URL | string, init: RequestInit) => {
     const path = new URL(String(url)).pathname;
     requests.push({ method: init.method ?? "GET", path });
+    if (path === "/api/agents") return Response.json({ admin: true, agents: bundledAgents });
     return Response.json(
       path.endsWith("/brief") ? BRIEF : path.endsWith("/skills") ? SKILLS : HOOKS,
     );
@@ -319,6 +320,7 @@ test("the brief, skills and hooks load and save from Agent instructions", async 
   expect(requests).toEqual([
     { method: "GET", path: "/api/settings/brief" },
     { method: "GET", path: "/api/settings/skills" },
+    { method: "GET", path: "/api/agents" },
     { method: "GET", path: "/api/settings/hooks" },
   ]);
   expect(root("brief-settings").textContent).toContain("Customized for this workspace");
@@ -343,6 +345,7 @@ test("Agent instructions leads with the brief source and keeps Hooks usable when
   const posts: unknown[] = [];
   globalThis.fetch = (async (url: URL | string, init: RequestInit) => {
     const path = new URL(String(url)).pathname;
+    if (path === "/api/agents") return Response.json({ admin: true, agents: [bundledAgents[0]!] });
     if (init.method === "POST") posts.push(JSON.parse(String(init.body)));
     if (path.endsWith("/skills"))
       return Response.json({ error: "Skills could not be read" }, { status: 503 });

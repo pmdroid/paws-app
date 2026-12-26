@@ -16,11 +16,14 @@ import { followIssueVmSpendSteps } from "./records";
 const POLL_MS = 2_000;
 
 /* Invariant: The program the VM's own item needs, by the same identity that placement checks. Null
- * when Paws sends no program for that agent, so nothing has to be installed.
+ * when Paws sends no program for that agent, so nothing has to be installed. When a package of an
+ * agent that ships with Paws can't be installed, the work goes on with the copy in Paws.
  */
 export function* issueVmAgentSteps(q: Q, vm: Pick<IssueVm, "workspaceId" | "runnerId" | "spec">) {
   const agent = vm.spec?.probeAgent;
-  const program = agent && workspaceAgent(q, vm.workspaceId, agent)?.program;
+  const found = agent && workspaceAgent(q, vm.workspaceId, agent);
+  const packaged = found ? found.packageTarget : undefined;
+  const program = packaged ?? (found ? found.program : null);
   if (!agent || !program) return null;
   const report = vm.runnerId
     ? yield* runnerAgentReportSteps(q, vm.runnerId, agent, program.id)
@@ -30,7 +33,9 @@ export function* issueVmAgentSteps(q: Q, vm: Pick<IssueVm, "workspaceId" | "runn
     report?.status === "failed" ? (report.error ?? "the installer gave no reason") : null;
   return {
     name,
-    ready: report?.status === "current" && report.version === program.version,
+    ready:
+      (report?.status === "current" && report.version === program.version) ||
+      (packaged !== undefined && report?.status === "failed"),
     error,
     line: error ? redactAgentText(`could not install ${name}: ${error}`) : `installing ${name}`,
   };

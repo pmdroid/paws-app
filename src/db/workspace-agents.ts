@@ -1,7 +1,13 @@
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { agentIdProblem } from "./agent-id";
-import { runnerAgentCurrentVersionSteps } from "./runner-agents";
+import { commandAgentPackage, legacyAgent, type RunnerCommand } from "../runner-protocol";
+import {
+  runnerAgentBuiltinVersionSteps,
+  runnerAgentCurrentVersionSteps,
+  runnerAgentPackageStateSteps,
+} from "./runner-agents";
+import { getRunProfileSteps, saveRunProfileSteps } from "./run-profiles";
 import type { Q } from "./db";
 import { claimSettingSteps, readSettingSteps, updateSettingSteps } from "./settings";
 import { auditWorkspaceAccessSteps, workspaceMemberUsable } from "./workspace";
@@ -11,7 +17,7 @@ export function workspaceAgent(q: Q, workspaceId: string, agent: string) {
     return q.workspaceAgents(workspaceId).find((a) => a.id === agent && a.program !== null);
   return agentIdProblem(q, agent, "dispatch")
     ? undefined
-    : { id: agent, version: null, program: undefined };
+    : { id: agent, version: null, program: undefined, packageTarget: undefined };
 }
 
 export function workspaceAgentProblem(q: Q, workspaceId: string, agent: string) {
@@ -21,13 +27,87 @@ export function workspaceAgentProblem(q: Q, workspaceId: string, agent: string) 
     : "Agent not installed: " + agent;
 }
 
-export function* runnerAgentPinSteps(q: Q, workspaceId: string, runnerId: string, agent: string) {
+/* Invariant: With a command, the pin names the copy that this command starts. Without one, a runner fits once it has the agent's package or has reported that it can't install it. */
+export function* runnerAgentPinSteps(
+  q: Q,
+  workspaceId: string,
+  runnerId: string,
+  agent: string,
+  command?: RunnerCommand,
+) {
   const provider = workspaceAgent(q, workspaceId, agent);
   if (!provider) return null;
-  const { version, program } = provider;
-  const installed = yield* runnerAgentCurrentVersionSteps(q, runnerId, agent, program?.id);
+  const { version, program, packageTarget } = provider;
+  if (legacyAgent(agent)) {
+    const started = command && commandAgentPackage(command);
+    if (started && started.id !== packageTarget?.id) return null;
+    if (packageTarget && (started || !command)) {
+      const state = yield* runnerAgentPackageStateSteps(q, runnerId, packageTarget);
+      if (state === "ready")
+        return JSON.stringify([
+          agent,
+          packageTarget.implementation.version,
+          packageTarget.id,
+          packageTarget.version,
+        ]);
+      if (started || state === "waiting") return null;
+    }
+  }
+  const installed = program
+    ? yield* runnerAgentCurrentVersionSteps(q, runnerId, agent, program.id)
+    : yield* runnerAgentBuiltinVersionSteps(q, runnerId, agent);
   if (program && installed !== program.version) return null;
   return JSON.stringify([agent, version, program?.id, installed]);
+}
+
+type AgentCopy =
+  | { kind: "builtin"; version: string }
+  | { kind: "package"; package: string; version: string };
+export type AgentCopies = Record<string, AgentCopy>;
+
+const packageCopy = (pin: { package: string; version: string }): AgentCopy => ({
+  kind: "package",
+  package: pin.package,
+  version: pin.version,
+});
+
+/* Why: What a new run saves for each agent that ships with Paws, so its later turns, retries and reviews stay on the same copy. */
+export function agentCopies(q: Q, workspaceId: string): AgentCopies | undefined {
+  const copies: AgentCopies = {};
+  for (const { id, version, packageTarget } of q.workspaceAgents?.(workspaceId) ?? [])
+    if (legacyAgent(id))
+      copies[id] = packageTarget
+        ? packageCopy(packageTarget.implementation)
+        : { kind: "builtin", version };
+  return Object.keys(copies).length ? copies : undefined;
+}
+
+/* Invariant: The package whose programs this command has to start, or undefined for the copy in Paws. A run without a saved choice started before the package was installed and stays on the copy in Paws. A run whose package was removed or can't be installed goes on with the copy in Paws, and that is saved. */
+export function* chooseAgentPackageSteps(q: Q, command: RunnerCommand, now: number) {
+  const agent =
+    "profile" in command ? command.profile.agent : "agent" in command ? command.agent : null;
+  if (!agent || !legacyAgent(agent) || !("account" in command) || !command.account) return;
+  const registered = q.workspaceAgents?.(command.workspaceId).find((a) => a.id === agent);
+  if (!registered) return;
+  const target = registered.packageTarget;
+  const state = target && (yield* runnerAgentPackageStateSteps(q, command.runnerId, target));
+  if (!("runId" in command)) return state === "ready" ? target : undefined;
+  const snapshot = (yield* getRunProfileSteps(q, command.runId)) as {
+    agentCopies?: AgentCopies;
+  } | null;
+  const saved = snapshot?.agentCopies?.[agent];
+  if (!saved) return;
+  if (saved.kind === "package" && state === "waiting")
+    throw new Error("Waiting for the runner to install the agent's package.");
+  const chosen = saved.kind === "package" && state === "ready" ? target : undefined;
+  const used: AgentCopy = chosen
+    ? packageCopy(chosen.implementation)
+    : { kind: "builtin", version: registered.version };
+  if (!Bun.deepEquals(saved, used)) {
+    const copies = { ...snapshot!.agentCopies, [agent]: used };
+    yield* saveRunProfileSteps(q, command.runId, { ...snapshot, agentCopies: copies }, now);
+  }
+  return chosen;
 }
 
 const key = (id: string) => "workspace-implementer:" + id;
@@ -49,7 +129,9 @@ export function* preserveAgentChoicesSteps(q: Q, current: z.infer<typeof profile
 
 export function* workspaceAgentChoiceSteps(q: Q, workspaceId: string) {
   const registered = q.workspaceAgents?.(workspaceId) ?? [];
-  const agents = registered.filter((a) => a.program !== null);
+  const agents = registered
+    .filter((a) => a.program !== null)
+    .map(({ packageTarget: _, ...agent }) => agent);
   const raw = yield* readSettingSteps(q, key(workspaceId));
   const stored = raw === null ? null : choice.parse(JSON.parse(raw));
   const saved = stored?.profile;

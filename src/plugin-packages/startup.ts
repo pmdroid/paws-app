@@ -23,6 +23,11 @@ import {
   type VmPluginHost,
   type VmProviderPlugin,
 } from "../plugins";
+import {
+  RunnerPluginAgentTargetSchema,
+  runnersInstallAgentPackages,
+  type RunnerPluginAgentTarget,
+} from "../runner-protocol";
 import type { MovedPluginInUse } from "./install";
 import { loadPluginPackage, type LoadedPlugin } from "./load";
 import { PluginPackageError, replacesBundled, verifyPluginPackage } from "./manifest";
@@ -30,6 +35,7 @@ import { PluginPackageError, replacesBundled, verifyPluginPackage } from "./mani
 const LOAD_TIMEOUT_MS = 10_000;
 
 export type PluginStart = Readonly<{ version: string; problem: string | null }>;
+type AgentPackagePin = NonNullable<RunnerPluginAgentTarget["implementation"]>;
 export type InstalledPlugins = Readonly<{
   off: boolean;
   connectedApps?: readonly {
@@ -40,8 +46,10 @@ export type InstalledPlugins = Readonly<{
   }[];
   issueSources: readonly IssueSource[];
   agentProviders: readonly AgentProvider[];
-  /* Why: The version of each agent that Paws brings itself. Work uses it, also when a package of the same agent is installed. */
+  /* Why: The version of each agent that Paws brings itself. */
   bundledAgents?: ReadonlyMap<string, string>;
+  /* Security: Our own packages of agents that ship with Paws, each with the digest that was checked. */
+  agentPackages?: ReadonlyMap<AgentProvider, AgentPackagePin>;
   vmProviders: readonly VmProviderPlugin[];
   exporters: readonly Exporter[];
   starts: ReadonlyMap<string, readonly PluginStart[]>;
@@ -70,6 +78,7 @@ export async function startInstalledPlugins(options: {
   const { store, folder, off, integrations, timeoutMs = LOAD_TIMEOUT_MS } = options;
   const issueSources: IssueSource[] = [];
   const agentProviders: AgentProvider[] = [];
+  const agentPackages = new Map<AgentProvider, AgentPackagePin>();
   const vmProviders: VmProviderPlugin[] = [];
   const exporters: Exporter[] = [];
   const starts = new Map<string, PluginStart[]>();
@@ -79,6 +88,7 @@ export async function startInstalledPlugins(options: {
     connectedApps,
     issueSources,
     agentProviders,
+    agentPackages,
     vmProviders,
     exporters,
     starts,
@@ -114,6 +124,14 @@ export async function startInstalledPlugins(options: {
           experimental: () => (replacement ? [] : [provider]),
           allowed: new Set([id]),
         });
+        if (replacement && provider.program) {
+          const { sha256 } = checked.manifest;
+          const implementation = { kind: "package" as const, package: name, version, sha256 };
+          const target = { ...provider.program, implementation };
+          if (!RunnerPluginAgentTargetSchema.safeParse(target).success)
+            throw new PluginPackageError("Runners can't install this package's programs.");
+          agentPackages.set(provider, implementation);
+        }
       }
       return plugin;
     } finally {
@@ -182,16 +200,25 @@ export function takeInstalledBoat<T extends Pick<InstalledPlugins, "vmProviders"
   };
 }
 
-/* Invariant: Each agent has one provider. A package for an agent that ships with Paws is checked and shown, but it never joins the others, so it can't bring back an agent that this Paws doesn't have. Work stays on the bundled copy until every kind of run can name its package. */
-export function keepBundledAgents<T extends Pick<InstalledPlugins, "agentProviders">>(
+/* Invariant: Each agent has one provider. A package for an agent that ships with Paws is checked and shown, but it never joins the others, so it can't bring back an agent that this Paws doesn't have. Runs start its programs once every supported runner can install them. */
+export function keepBundledAgents<
+  T extends Pick<InstalledPlugins, "agentProviders" | "agentPackages">,
+>(
   installed: T,
   bundled: readonly AgentProvider[],
+  startPackages: boolean = runnersInstallAgentPackages(),
 ) {
+  const agents = new Set(bundled.map(({ definition }) => definition.name));
   const shipped = SHIPPED_PLUGIN_IDS["agent-provider"];
   return {
     ...installed,
     agentProviders: installed.agentProviders.filter(
       ({ definition }) => !shipped.includes(definition.name),
+    ),
+    agentPackages: new Map(
+      [...(installed.agentPackages ?? [])].filter(
+        ([{ definition }]) => startPackages && agents.has(definition.name),
+      ),
     ),
     bundledAgents: new Map(
       bundled.map(({ definition }) => [definition.name, definition.implementationVersion]),
@@ -199,8 +226,10 @@ export function keepBundledAgents<T extends Pick<InstalledPlugins, "agentProvide
   };
 }
 
-/* Why: The version of Paws' own copy that work uses instead of this package, or null for every other plugin. */
+/* Why: The version of Paws' own copy that work uses instead of this package, or null when work uses the package. */
 export function bundledCopy(installed: InstalledPlugins, name: string): string | null {
+  if ([...(installed.agentPackages?.values() ?? [])].some((pin) => pin.package === name))
+    return null;
   const agent = MOVED_PLUGINS.find((p) => p.kind === "agent-provider" && p.package === name);
   return (agent && installed.bundledAgents?.get(agent.id)) ?? null;
 }

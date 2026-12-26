@@ -17,6 +17,7 @@ import {
 } from "../src/plugin-packages";
 import { migratedHome, withHomeStore } from "./helpers";
 import { localEnv, openLocalPaws } from "./local-paws";
+import { installPackagedPlugin } from "./packaged-plugin";
 import { tempStore } from "./pglite";
 
 const NOW = Date.UTC(2026, 11, 25);
@@ -252,6 +253,27 @@ test("Paws starts with an installed sample tracker, and without it when plugins 
   expect(await check({})).toBe("Version 1.2.0 is running.");
   expect(await check({ PAWS_PLUGINS: "off" })).toBeUndefined();
   await expect(startPaws({ ...env, PAWS_PLUGINS: "no" })).rejects.toThrow("PAWS_PLUGINS");
+});
+
+test("Paws starts with an installed agent package, and work keeps the copy in Paws until runners can install it", async () => {
+  const home = await migratedHome();
+  cleanups.push(() => rmSync(home, { recursive: true, force: true }));
+  await withHomeStore(home, (db) => installPackagedPlugin(db, "claude"));
+  const check = async (options?: Parameters<typeof startPaws>[1]) => {
+    const paws = await startPaws(localEnv(home), options);
+    try {
+      const { request } = await openLocalPaws(paws.server);
+      const response = await request("/api/settings/doctor");
+      const { checks } = (await response.json()) as { checks: { name: string; detail: string }[] };
+      return checks.find(({ name }) => name === "Plugin @pmdroid/paws-plugin-claude")?.detail;
+    } finally {
+      await paws.stop();
+    }
+  };
+  expect(await check({ startAgentPackages: false })).toBe(
+    "Version 1.1.0 can start. Paws uses its own copy, version 1.0.0.",
+  );
+  expect(await check({ startAgentPackages: true })).toBe("Version 1.1.0 is running.");
 });
 
 test("a Paws without bundled agents asks for one, then for a restart, and then it's ready", async () => {
