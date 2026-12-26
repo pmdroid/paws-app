@@ -48,6 +48,7 @@ import {
   type RunnerAgentCredentialStore,
   type RunnerCodingAgent,
 } from "../runner-protocol";
+import { claudeCredentials, runnerCredentialProfile } from "./credential-profiles";
 import { ExecutionIdSchema } from "./jobs";
 import { listExecutionProcesses, startTime } from "./processes";
 import { SETGID, clearInheritedSetgid, sharedDirectoryAllowed } from "./shared";
@@ -129,9 +130,8 @@ export class RunnerAccountHomeError extends Error {
 }
 
 // Security: Only the local worker resolves an integration. The credential relay must never treat a provider as its underlying agent.
-// Why: Plugin sign-ins reuse the pilot account layout. The executable is selected independently.
-function providerHomeAgent(_provider: ProviderCapability) {
-  return "codex" as const;
+function providerHomeAgent(provider: ProviderCapability): RunnerCodingAgent {
+  return provider.providerId === claudeCredentials.id ? claudeCredentials.id : "codex";
 }
 export function executionAccount(command: RunnerCommand) {
   if (command.type === "run" && command.provider && command.account)
@@ -203,12 +203,11 @@ export function markRunnerAccountSignedIn(
   writeSharedFile(join(home, MANIFEST), `${JSON.stringify(manifest)}\n`, owners);
 }
 
-const CLAUDE_STATE = ".claude/.claude.json";
 const CREDENTIAL_LIMIT = 196_608;
 const SIGN_IN_FILES = [
   PROVIDER_ACCESS_FILE,
   ...new Set(Object.values(RUNNER_AGENT_CREDENTIAL_FILES).flat()),
-].filter((path) => path !== CLAUDE_STATE);
+].filter((path) => path !== claudeCredentials.state);
 
 export function onTmpfs(path: string): boolean {
   return Number(statfsSync(path).type) === TMPFS_MAGIC;
@@ -285,17 +284,23 @@ export function writeReturnedCredentials(
   verify = false,
 ) {
   const folder = join(home, RETURNED);
-  mkdirSync(folder, { recursive: true, mode: 0o770 });
   const target = join(folder, ExecutionIdSchema.parse(executionId));
-  const temporary = `${target}.${randomUUID()}.tmp`;
-  try {
-    writeFileSync(temporary, sealed, { mode: 0o640, flag: "wx" });
-    renameSync(temporary, target);
-    if (verify && readCredentialFile(target, RETURN_LIMIT)?.toString() !== sealed)
-      throw new RunnerAccountHomeError("Unverified sign-in return");
-  } finally {
-    rmSync(temporary, { force: true });
-  }
+  withCredentialPath(folder, (entry) => mkdirSync(entry, { recursive: true, mode: 0o770 }), false);
+  withCredentialPath(
+    target,
+    (entry) => {
+      const temporary = `${entry}.${randomUUID()}.tmp`;
+      try {
+        writeFileSync(temporary, sealed, { mode: 0o640, flag: "wx" });
+        renameSync(temporary, entry);
+      } finally {
+        rmSync(temporary, { force: true });
+      }
+    },
+    false,
+  );
+  if (verify && readCredentialFile(target, RETURN_LIMIT)?.toString() !== sealed)
+    throw new RunnerAccountHomeError("Unverified sign-in return");
 }
 
 function writerStopped(name: string, home: string): boolean {
@@ -311,14 +316,8 @@ function writerStopped(name: string, home: string): boolean {
 
 export function runnerSignInsLeft(agentHome: string) {
   const root = join(agentHome, RUNNER_ACCOUNT_HOMES);
-  const entries = (path: string) => {
-    try {
-      return readdirSync(path, { withFileTypes: true });
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
-      throw error;
-    }
-  };
+  const entries = (path: string) =>
+    withCredentialPath(path + "/.", (dir) => readdirSync(dir, { withFileTypes: true })) ?? [];
   const left: string[] = [];
   for (const entry of entries(root)) {
     if (entry.name.startsWith(OPENCODE_EXECUTION_PREFIX) || !entry.isDirectory()) {
@@ -327,12 +326,12 @@ export function runnerSignInsLeft(agentHome: string) {
     }
     const home = join(root, entry.name);
     for (const path of SIGN_IN_FILES) {
-      if (present(join(home, path))) left.push(`${entry.name}/${path}`);
+      if (withCredentialPath(join(home, path), present)) left.push(`${entry.name}/${path}`);
       for (const staged of entries(dirname(join(home, path)))) {
         if (!staged.name.startsWith(`${basename(path)}.`) || !staged.name.endsWith(".tmp"))
           continue;
         const file = join(dirname(join(home, path)), staged.name);
-        if (writerStopped(staged.name, home)) rmSync(file, { force: true });
+        if (writerStopped(staged.name, home)) withCredentialPath(file, unlinkSync);
         else left.push(`${entry.name}/${dirname(path)}/${staged.name}`);
       }
     }
@@ -356,7 +355,7 @@ export function runnerAgentCredentials(
   removeProvider(account: RunnerAccount, provider: ProviderCapability): void;
 } {
   const files = (account: RunnerAccount, agent: RunnerCodingAgent) =>
-    RUNNER_AGENT_CREDENTIAL_FILES[agent].map((path) => ({
+    runnerCredentialProfile(agent).files.map((path) => ({
       path,
       target: join(runnerAccountHome(agentHome, account), path),
     }));
@@ -376,7 +375,11 @@ export function runnerAgentCredentials(
       markRunnerAccountSignedIn(home, account, providerHomeAgent(provider), owners, provider);
       const path = join(home, PROVIDER_ACCESS_FILE);
       credentialFolder(dirname(path), owners);
-      writeSharedFile(path, JSON.stringify(access), owners);
+      withCredentialPath(
+        path,
+        (entry) => writeSharedFile(entry, JSON.stringify(access), owners),
+        false,
+      );
     },
     removeProvider(account, provider) {
       const home = openRunnerAccountHome(agentHome, account, providerHomeAgent(provider), {
@@ -387,9 +390,11 @@ export function runnerAgentCredentials(
       if (activeExecutions(home).length) return;
       const path = join(home, PROVIDER_ACCESS_FILE);
       credentialFolder(dirname(path), owners);
-      rmSync(path, { force: true });
+      withCredentialPath(path, unlinkSync);
     },
     write(account, agent, written, replace = false) {
+      const selected = runnerCredentialProfile(agent);
+      const { profile } = selected;
       if (tmpfs && agent === "opencode") {
         if (owners.agentUid === owners.runnerUid)
           throw new RunnerAccountHomeError("Issue VM OpenCode requires paws-agent");
@@ -397,42 +402,50 @@ export function runnerAgentCredentials(
         if (!onTmpfs(existsSync(root) ? root : agentHome))
           throw new RunnerAccountHomeError("OpenCode requires a tmpfs account root");
       }
+      const paths = selected.validate(written);
       const home = openRunnerAccountHome(agentHome, account, agent, { signIn: true, owners });
       if (tmpfs && !onTmpfs(dirname(home)))
         throw new RunnerAccountHomeError("Agent sign-ins on an issue VM need a tmpfs account root");
       markRunnerAccountSignedIn(home, account, agent, owners);
       const busy = activeExecutions(home).length > 0;
-      const oauth =
-        agent === "claude" && written.some((file) => file.path === ".claude/paws-oauth.json");
-      const allowed = new Set(RUNNER_AGENT_CREDENTIAL_FILES[agent]);
+      const oauth = profile && paths.has(profile.oauth);
+      if (
+        profile &&
+        !oauth &&
+        ((paths.has(profile.stored) && withCredentialPath(join(home, profile.key), present)) ||
+          (paths.has(profile.key) && withCredentialPath(join(home, profile.stored), present)))
+      )
+        throw new RunnerAccountHomeError("Agent sign-in is unsafe");
       for (const file of written) {
-        if (oauth && file.path === ".claude/.credentials.json") continue;
-        if (!allowed.has(file.path)) throw new RunnerAccountHomeError("Agent sign-in is unsafe");
+        if (oauth && (file.path === profile.stored || file.path === profile.key)) continue;
         const target = join(home, file.path);
         let folder = home;
         for (const part of relative(home, dirname(target)).split(sep).filter(Boolean))
           credentialFolder((folder = join(folder, part)), owners);
         if (
-          ((busy && !replace && file.path !== ".claude/paws-oauth.json") ||
-            file.path === CLAUDE_STATE) &&
+          ((busy && !replace && file.path !== profile?.oauth) || file.path === profile?.state) &&
           present(target)
         )
           continue;
-        writeSharedFile(target, Buffer.from(file.data, "base64"), owners, 0o660);
+        withCredentialPath(
+          target,
+          (entry) => writeSharedFile(entry, Buffer.from(file.data, "base64"), owners, 0o660),
+          false,
+        );
       }
     },
     busy: (account) => activeExecutions(runnerAccountHome(agentHome, account)).length > 0,
     readReturned: (account, executionId) =>
       readCredentialFile(returnedPath(account, executionId), RETURN_LIMIT),
-    dropReturned: (account, executionId) =>
-      rmSync(returnedPath(account, executionId), { force: true }),
+    dropReturned: (account, executionId) => {
+      withCredentialPath(returnedPath(account, executionId), unlinkSync);
+    },
     remove(account, agent) {
       for (const { path, target } of files(account, agent))
-        if (path !== CLAUDE_STATE) rmSync(target, { force: true });
-      rmSync(join(runnerAccountHome(agentHome, account), RETURNED), {
-        recursive: true,
-        force: true,
-      });
+        if (path !== claudeCredentials.state) withCredentialPath(target, unlinkSync);
+      withCredentialPath(join(runnerAccountHome(agentHome, account), RETURNED), (entry) =>
+        rmSync(entry, { recursive: true, force: true }),
+      );
     },
   };
 }
@@ -444,30 +457,34 @@ export function returnRunnerAgentCredentials(
   publish: (files: RunnerAgentCredentialFiles) => void,
   signingIn = false,
 ): void {
-  const oauth = agent === "claude" && present(join(home, ".claude/paws-oauth.json"));
+  const { files, profile, validate } = runnerCredentialProfile(agent);
+  const oauth = profile && withCredentialPath(join(home, profile.oauth), present);
   if (!signingIn && oauth) return;
   const read: RunnerAgentCredentialFiles = [];
   const raw = new Map<string, Buffer>();
-  for (const path of RUNNER_AGENT_CREDENTIAL_FILES[agent]) {
-    if (oauth && path === ".claude/.credentials.json") continue;
+  for (const path of files) {
+    if (oauth && (path === profile.stored || path === profile.key)) continue;
     let data = readCredentialFile(join(home, path));
-    if (data && path !== CLAUDE_STATE) raw.set(path, data);
-    if (data && path === CLAUDE_STATE) {
-      const { oauthAccount } = JSON.parse(data.toString("utf8")) as { oauthAccount?: unknown };
-      data = oauthAccount === undefined ? null : Buffer.from(JSON.stringify({ oauthAccount }));
-    }
+    if (data && path !== profile?.state) raw.set(path, data);
+    if (data && path === profile?.state) data = profile.stateForReturn(data);
     if (data) read.push({ path, data: data.toString("base64") });
   }
+  validate(read);
   publish(read);
   if (activeExecutions(home, executionId).length > 0) return;
-  for (const path of raw.keys()) rmSync(join(home, path), { force: true });
+  for (const path of raw.keys()) withCredentialPath(join(home, path), unlinkSync);
   if (activeExecutions(home, executionId).length === 0) return;
   for (const [path, data] of raw)
-    if (!present(join(home, path))) {
-      const temporary = `${join(home, path)}.${randomUUID()}.tmp`;
-      writeFileSync(temporary, data, { mode: 0o600, flag: "wx" });
-      renameSync(temporary, join(home, path));
-    }
+    withCredentialPath(
+      join(home, path),
+      (entry) => {
+        if (present(entry)) return;
+        const temporary = `${entry}.${randomUUID()}.tmp`;
+        writeFileSync(temporary, data, { mode: 0o600, flag: "wx" });
+        renameSync(temporary, entry);
+      },
+      false,
+    );
 }
 
 function present(path: string): boolean {
@@ -500,18 +517,35 @@ function credentialFolder(path: string, owners: RunnerAccountOwners): void {
     throw new RunnerAccountHomeError("Agent sign-in folder is not shared with the runner");
 }
 
+// Security: The agent can replace its configuration directory as well as the sign-in file.
+function withCredentialPath<T>(path: string, act: (entry: string) => T, optional = true): T | null {
+  if (!isAbsolute(path)) throw new RunnerAccountHomeError("Agent sign-in path must be absolute");
+  const flags = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
+  let folder = openSync("/", flags);
+  try {
+    for (const part of dirname(path).split(sep).filter(Boolean)) {
+      const next = openSync(`/proc/self/fd/${folder}/${part}`, flags);
+      closeSync(folder);
+      folder = next;
+    }
+    return act(`/proc/self/fd/${folder}/${basename(path)}`);
+  } catch (error) {
+    if (optional && (error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  } finally {
+    closeSync(folder);
+  }
+}
+
 function readCredentialFile(
   path: string,
   limit = CREDENTIAL_LIMIT,
   owners?: RunnerAccountOwners,
 ): Buffer | null {
-  let descriptor: number;
-  try {
-    descriptor = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-    throw error;
-  }
+  const descriptor = withCredentialPath(path, (entry) =>
+    openSync(entry, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK),
+  );
+  if (descriptor === null) return null;
   try {
     const info = fstatSync(descriptor);
     if (
@@ -522,7 +556,7 @@ function readCredentialFile(
         info.nlink !== 1)
     )
       throw new RunnerAccountHomeError("Invalid provider credential permissions");
-    if (!info.isFile() || info.size > limit)
+    if (!info.isFile() || info.nlink !== 1 || info.size > limit)
       throw new RunnerAccountHomeError("Agent sign-in file is unsafe");
     return readFileSync(descriptor);
   } finally {
@@ -685,17 +719,13 @@ export function publishRunnerAccountHome(
 }
 
 export function activeExecutions(home: string, except?: string): string[] {
-  const active = join(home, ACTIVE);
-  let names: string[];
-  try {
-    names = readdirSync(active);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-      journalCaught(error, "accounts.activeExecutions", null, "optional file may be absent");
-      return [];
-    }
-    throw error;
-  }
+  return (
+    withCredentialPath(join(home, ACTIVE) + "/.", (active) => activeHolds(active, except)) ?? []
+  );
+}
+
+function activeHolds(active: string, except?: string) {
+  const names = readdirSync(active);
   const live: string[] = [];
   for (const name of names) {
     if (name === except || !ExecutionIdSchema.safeParse(name).success) continue;

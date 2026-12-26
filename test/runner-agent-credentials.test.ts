@@ -465,6 +465,12 @@ test("the runner installs access-only credentials and refetches once after an un
         refreshToken: null,
       });
       expect(calls).toEqual(["lease", "provider", "refetch", "renew"]);
+      await daemon.prepareCredentials(run.id);
+      expect(calls.at(-1)).toBe("late");
+      expect(JSON.parse(readFileSync(path, "utf8")).claudeAiOauth).toMatchObject({
+        accessToken: "renewed",
+        refreshToken: null,
+      });
       daemon.returnCredentials(run.id, EXECUTION, null);
       await sync(daemon);
       expect(uploads).toEqual([]);
@@ -494,6 +500,13 @@ test("the runner installs access-only credentials and refetches once after an un
             state: "refresh",
             leaseId: "00000000-0000-4000-8000-000000000001",
             ...reply(3, stored),
+          });
+        }
+        if (calls.includes("renew")) {
+          calls.push("late");
+          return Response.json({
+            state: "ready",
+            ...reply(4, rotatingRunnerCredential(fresh)!.accessFiles()),
           });
         }
         const renewing = afterVersion === undefined;

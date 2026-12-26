@@ -27,10 +27,14 @@ import {
   runnerAccountBindings,
   runnerAccountHome,
   runnerAgentCredentials,
+  returnRunnerAgentCredentials,
+  runnerSignInsLeft,
+  writeReturnedCredentials,
   shareAgentConfigFolders,
   shareRunnerAgentState,
   shareRunnerWorkRoot,
 } from "./accounts";
+import { ProviderCapabilitySchema } from "../runner-protocol";
 import { setJournalSink } from "../journal";
 import { executionScope, executionTag, startTime } from "./processes";
 
@@ -673,3 +677,136 @@ test.skipIf(process.getuid?.() === 0)(
     expect(lines.some((line) => line.includes(named))).toBe(true);
   },
 );
+
+test("unknown credential profiles, package overrides and mixed-path deliveries fail before writing", () => {
+  const root = agentHome();
+  const store = runnerAgentCredentials(root);
+  expect(() => store.write(a, "unknown" as "claude", [])).toThrow(
+    "Unknown runner credential profile",
+  );
+  const token = {
+    path: ".claude/paws-oauth.json",
+    data: Buffer.from("synthetic").toString("base64"),
+  };
+  for (const invalid of [".codex/auth.json", "../other", token.path])
+    expect(() => store.write(a, "claude", [token, { ...token, path: invalid }])).toThrow(
+      "Agent sign-in is unsafe",
+    );
+  expect(readdirSync(root)).toEqual([]);
+  const provider = {
+    providerId: "another",
+    implementationVersion: "1.0.0",
+    runnerIntegrationId: "plugin",
+  };
+  expect(ProviderCapabilitySchema.safeParse(provider).success).toBe(true);
+  for (const extra of [{ profile: "claude" }, { path: token.path }, { env: "ANTHROPIC_API_KEY" }])
+    expect(ProviderCapabilitySchema.safeParse({ ...provider, ...extra }).success).toBe(false);
+});
+
+test("Claude setup tokens, keys and rotating state stay in their own account", () => {
+  const root = agentHome();
+  const store = runnerAgentCredentials(root);
+  const file = (path: string, payload: object) => ({
+    path,
+    data: Buffer.from(JSON.stringify(payload)).toString("base64"),
+  });
+  const key = file(".paws/api-key.json", {
+    kind: "api_key",
+    agent: "claude",
+    key: "synthetic-key",
+  });
+  const stored = file(".claude/.credentials.json", {
+    claudeAiOauth: { accessToken: "synthetic-access" },
+  });
+  const state = file(".claude/.claude.json", {
+    oauthAccount: { emailAddress: "person@example.test" },
+    other: "private",
+  });
+  const oauth = file(".claude/paws-oauth.json", { kind: "oauth_token", token: "synthetic-token" });
+  expect(() => store.write(a, "claude", [key, stored, state])).toThrow("unsafe");
+  expect(readdirSync(root)).toEqual([]);
+  store.write(a, "claude", [key]);
+  store.write(b, "claude", [stored, state]);
+  const ha = runnerAccountHome(root, a);
+  const hb = runnerAccountHome(root, b);
+  expect(readFileSync(join(ha, key.path)).toString("base64")).toBe(key.data);
+  expect(() => readFileSync(join(hb, key.path))).toThrow();
+  expect(() => readFileSync(join(ha, stored.path))).toThrow();
+  expect(() => store.write(a, "claude", [stored])).toThrow("unsafe");
+  expect(() => store.write(b, "claude", [key])).toThrow("unsafe");
+  writeFileSync(join(ha, stored.path), "mixed");
+  expect(() => returnRunnerAgentCredentials(ha, "claude", execution, () => {})).toThrow("unsafe");
+  rmSync(join(ha, stored.path));
+  expect(() =>
+    returnRunnerAgentCredentials(hb, "claude", execution, () => {
+      throw new Error("return failed");
+    }),
+  ).toThrow("return failed");
+  expect(runnerSignInsLeft(root)).toContain(`${b.bindingId}/${stored.path}`);
+  const published: string[] = [];
+  returnRunnerAgentCredentials(hb, "claude", execution, (files) => {
+    published.push(...files.map((entry) => Buffer.from(entry.data, "base64").toString()));
+  });
+  expect(published.map((entry) => JSON.parse(entry))).toEqual([
+    { claudeAiOauth: { accessToken: "synthetic-access" } },
+    { oauthAccount: { emailAddress: "person@example.test" } },
+  ]);
+  store.write(b, "claude", [oauth, stored]);
+  expect(() => readFileSync(join(hb, stored.path))).toThrow();
+  returnRunnerAgentCredentials(hb, "claude", other, () => {
+    throw new Error("setup token must never be returned");
+  });
+  store.remove(a, "claude");
+  expect(runnerSignInsLeft(root)).toEqual([`${b.bindingId}/${oauth.path}`]);
+  store.remove(b, "claude");
+  expect(runnerSignInsLeft(root)).toEqual([]);
+});
+
+test.each([".claude", ""])(
+  "a redirected account path %s cannot return or delete another binding's sign-in",
+  (subdir) => {
+    const root = agentHome();
+    const store = runnerAgentCredentials(root);
+    store.write(a, "claude", []);
+    const path = ".claude/.credentials.json";
+    store.write(b, "claude", [{ path, data: Buffer.from("other").toString("base64") }]);
+    const ha = runnerAccountHome(root, a);
+    const hb = runnerAccountHome(root, b);
+    rmSync(join(ha, subdir), { recursive: true });
+    symlinkSync(join(hb, subdir), join(ha, subdir));
+    let published = false;
+    expect(() =>
+      returnRunnerAgentCredentials(ha, "claude", execution, () => {
+        published = true;
+      }),
+    ).toThrow();
+    expect(published).toBe(false);
+    expect(() => store.remove(a, "claude")).toThrow();
+    expect(() =>
+      store.write(a, "claude", [{ path, data: Buffer.from("wrong").toString("base64") }]),
+    ).toThrow();
+    expect(readFileSync(join(hb, path), "utf8")).toBe("other");
+  },
+);
+
+test("return and sleep cleanup refuse redirected directories", () => {
+  const root = agentHome(),
+    otherHome = agentHome();
+  const store = runnerAgentCredentials(root);
+  store.write(a, "claude", []);
+  const home = runnerAccountHome(root, a);
+  const returned = join(home, ".paws-returned");
+  symlinkSync(otherHome, returned);
+  expect(() => writeReturnedCredentials(home, execution, "synthetic", true)).toThrow();
+  expect(readdirSync(otherHome)).toEqual([]);
+  expect(() => runnerSignInsLeft(root)).toThrow();
+  rmSync(returned);
+  writeReturnedCredentials(home, execution, "synthetic", true);
+  expect(store.readReturned!(a, execution)?.toString()).toBe("synthetic");
+  const staged = join(otherHome, ".credentials.json.old.tmp");
+  writeFileSync(staged, "other");
+  rmSync(join(home, ".claude"), { recursive: true });
+  symlinkSync(otherHome, join(home, ".claude"));
+  expect(() => runnerSignInsLeft(root)).toThrow();
+  expect(readFileSync(staged, "utf8")).toBe("other");
+});
