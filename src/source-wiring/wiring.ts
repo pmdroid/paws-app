@@ -1,4 +1,5 @@
 import { journalCaught } from "../journal";
+import { activeCodeHost, createGitHubCodeHost } from "../code-host";
 import type { EnvSource, PawsPaths } from "../config";
 import type { ConnectionChangedEvent, IssueClosedEvent } from "../core";
 import { openSecret, sealSecret } from "../credentials";
@@ -433,5 +434,6 @@ export async function createSourceWiring(options: SourceWiringOptions) {
     ),
     linearSource: allIssueSources.find(isLinearSource) ?? null,
     linearAdoption,
+    codeHost: activeCodeHost([createGitHubCodeHost()]),
   };
 }

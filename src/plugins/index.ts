@@ -284,7 +284,7 @@ export function builtinAgentProviders(
   ];
 }
 export { boatCatalogue } from "./builtins/boat/catalogue";
-export { exeDevCatalogue, exeDevLimits } from "./builtins/exe-dev/catalogue";
+export { exeDevCatalogue } from "./builtins/exe-dev/catalogue";
 export { hetznerCatalogue } from "./builtins/hetzner/catalogue";
 
 export {

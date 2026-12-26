@@ -5,6 +5,7 @@ import { handleStatusRequest } from "../src/dashboard";
 import { attemptsOf } from "../src/dashboard/src/client/closeout";
 import type { StatusCheck, StatusItemRisk } from "../src/dashboard/src/contract";
 import { fixtureProvider, fullStatusFixture } from "../src/dashboard/test/fixtures";
+import { localSessionResponse } from "../test/local-session";
 
 const directory = process.argv[2];
 if (!directory) throw new Error("Provide a directory for the screenshots");
@@ -135,7 +136,7 @@ const server = Bun.serve({
   port: 0,
   async fetch(request) {
     const path = new URL(request.url).pathname;
-    if (path === "/api/auth/session") return new Response(null, { status: 404 });
+    if (path === "/api/auth/session") return localSessionResponse("ui-fixture");
     if (path === "/api/runners")
       return Response.json({ setupRequired: false, workspaceReady: true, runners: [] });
     return (

@@ -3,6 +3,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fixtureProvider, fullStatusFixture } from "../src/dashboard/test/fixtures";
 import { handleStatusRequest } from "../src/dashboard";
+import { localSessionResponse } from "../test/local-session";
 
 const directory = process.argv[2];
 if (!directory) throw new Error("Provide a directory for the screenshots");
@@ -16,7 +17,7 @@ const server = Bun.serve({
   port: 0,
   async fetch(request) {
     const url = new URL(request.url);
-    if (url.pathname === "/api/auth/session") return new Response(null, { status: 404 });
+    if (url.pathname === "/api/auth/session") return localSessionResponse("ui-fixture");
     if (/^\/api\/(status|issues|questions)/.test(url.pathname)) requests.push(url.pathname);
     await held.get(url.pathname);
     return (

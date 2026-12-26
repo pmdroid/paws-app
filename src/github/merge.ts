@@ -658,7 +658,7 @@ async function behindMain(
 
 const DENIAL_REASON_LIMIT = 500;
 
-function denialReason(body: unknown): string | undefined {
+export function denialReason(body: unknown): string | undefined {
   if (!isRecord(body)) return undefined;
   const first = Array.isArray(body.errors) ? body.errors[0] : undefined;
   const detail = typeof first === "string" ? first : isRecord(first) ? first.message : undefined;
@@ -926,7 +926,7 @@ const SQUASH_RETRY_MS = [30_000, 120_000];
 const COMMIT_MESSAGE_LIMIT = 32 * 1024;
 const TRUNCATED_LINE = "… message truncated by Paws";
 
-function capCommitMessage(message: string): string {
+export function capCommitMessage(message: string): string {
   const bytes = Buffer.from(message);
   if (bytes.length <= COMMIT_MESSAGE_LIMIT) return message;
   const room = COMMIT_MESSAGE_LIMIT - Buffer.byteLength(`\n${TRUNCATED_LINE}`);

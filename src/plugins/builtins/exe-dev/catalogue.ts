@@ -2,7 +2,7 @@ import type { VmCatalogue, VmCapacity } from "../../api";
 
 const cores = [1, 2, 4, 8, 16, 32];
 const included = 25;
-export const exeDevLimits = cores.map((cpu) => ({ cpu, memoryGb: cpu * 2, diskGb: 1000 }));
+const exeDevLimits = cores.map((cpu) => ({ cpu, memoryGb: cpu * 2, diskGb: 1000 }));
 function price({ cpu, diskGb, memoryGb }: VmCapacity) {
   if (
     !cores.includes(cpu) ||
@@ -24,6 +24,7 @@ function size(cpu: number, diskGb: number) {
 export const exeDevCatalogue = {
   pricesCheckedOn: "2026-12-06",
   billedWhile: "awake",
+  limits: exeDevLimits,
   sizes: () => cores.map((cpu) => size(cpu, included)),
   smallest({ cpu = 0, memoryGb = 0, diskGb = 0 }) {
     const match = exeDevLimits.find(

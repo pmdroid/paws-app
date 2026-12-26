@@ -32,6 +32,9 @@ globalThis.fetch = Object.assign(
 const paws = await startPaws({
   PAWS_HOME: home,
   PAWS_PORT: "0",
+  PAWS_PUBLIC_DASHBOARD: "1",
+  PAWS_PUBLIC_TLS: "proxy",
+  PAWS_PUBLIC_URL: "https://paws.example",
   LINEAR_MODE: "agent-session",
   LINEAR_CLIENT_ID: "client",
   LINEAR_CLIENT_SECRET: "fake-secret",

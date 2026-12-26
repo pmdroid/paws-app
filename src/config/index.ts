@@ -59,7 +59,7 @@ export {
   signInModeOf,
   startupSettings,
 } from "./runtime";
-export type { PawsRole, RuntimeConfig } from "./runtime";
+export type { PawsRole, RuntimeConfig, SignInSetting } from "./runtime";
 export {
   gitHubAppSources,
   gitHubWebhookSecret,
@@ -69,6 +69,7 @@ export {
   saveGitHubWebhookSecrets,
   savedGitHubWebhookSecrets,
 } from "./github-app";
+export { linearOrGitHubCredential } from "./saved-sign-in";
 export {
   ENV_SETTINGS,
   envSetting,

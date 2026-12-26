@@ -193,6 +193,7 @@ import {
 } from "../db";
 import {
   handleWorkspaceGitHubIntegration,
+  isIssueSourceCallback,
   isWorkspaceAdmin,
   requestWorkspaceSessionSteps,
   validWorkspaceCsrf,
@@ -245,7 +246,10 @@ export type ServerOptions = {
   onboarding?: (request: Request, client: WorkspaceClient) => Promise<Response | null>;
   tls?: PublicTls;
   proxy?: boolean;
+  /* Invariant: `startPaws` always gives the access or says with `closed` why there is none. Only tests serve without both. */
   workspaceAccess?: WorkspaceAccess | Promise<WorkspaceAccess>;
+  /* Security: Why this Paws opens nothing. Every request but the health check gets a 503. */
+  closed?: string | null;
   runnerHostEnrollment?: (request: Request) => Promise<Response>;
   agentAccounts?: (request: Request, principal: WorkspacePrincipal) => Promise<Response | null>;
   runnerModels?: (request: Request, principal: WorkspacePrincipal) => Promise<Response>;
@@ -471,7 +475,8 @@ export function startServer(options: ServerOptions = {}): TlsServer {
   const metrics = options.metrics ?? { recordDuration };
   let mcpWrites: McpWorkControl | undefined;
   function workControl(): McpWorkControl | null {
-    if (!workspaceAccess || !store || !options.mcpControls) return null;
+    if (!workspaceAccess || workspaceAccess.mode === "local" || !store || !options.mcpControls)
+      return null;
     const access = workspaceAccess;
     mcpWrites ??= createMcpWorkControl({
       store,
@@ -482,7 +487,8 @@ export function startServer(options: ServerOptions = {}): TlsServer {
   }
   let mcpEndpoint: McpEndpoint | undefined;
   function mcp(): McpEndpoint | null {
-    if (!workspaceAccess || !store) return null;
+    // Why: MCP clients sign in with Linear, which a local Paws doesn't have.
+    if (!workspaceAccess || workspaceAccess.mode === "local" || !store) return null;
     if (mcpEndpoint === undefined) {
       const access = workspaceAccess;
       const env = options.statusEnv ?? process.env;
@@ -528,6 +534,7 @@ export function startServer(options: ServerOptions = {}): TlsServer {
       if (request.method === "POST" && new URL(request.url).pathname === COST_EXPORT_RUN_PATH)
         current?.timeout(received, 0);
       const operation = (async () =>
+        (options.closed ? closedResponse(request, options.closed) : null) ??
         (workspaceAccess && store && new URL(request.url).pathname === WEBHOOK_SETUP_REDEEM_PATH
           ? await redeemWebhookSetup(request, {
               store,
@@ -683,6 +690,26 @@ export function startServer(options: ServerOptions = {}): TlsServer {
   return withReloadTls(server, reloadTls);
 }
 
+function closedResponse(request: Request, reason: string): Response | null {
+  const { pathname } = new URL(request.url);
+  if (pathname === "/health" && request.method === "GET") return null;
+  const init = { status: 503, headers: { "cache-control": "no-store" } };
+  return pathname.startsWith("/api/")
+    ? Response.json({ error: reason }, init)
+    : new Response(`${reason}\n`, init);
+}
+
+/* Why: The browser comes back to a source's callback from that source's own site, so this one GET is checked for a local host only. Its single-use connect state ties it to the connect that began here. */
+function localSourceCallback(request: Request): boolean {
+  const url = new URL(request.url);
+  const host = request.headers.get("host");
+  return (
+    isIssueSourceCallback(request) &&
+    ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname) &&
+    (host === null || host.toLowerCase() === url.host.toLowerCase())
+  );
+}
+
 function publicRequest(request: Request): Request {
   const url = new URL(request.url);
   if (url.protocol !== "http:") return request;
@@ -768,6 +795,16 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
   }
   if (path === "/api/runner-enrollments" && secrets.runnerHostEnrollment !== undefined)
     return secrets.runnerHostEnrollment(request);
+  if (
+    secrets.workspaceAccess?.mode === "local" &&
+    !path.startsWith("/webhooks") &&
+    !localRequest(request) &&
+    !localSourceCallback(request)
+  )
+    return Response.json(
+      { error: "This Paws opens only on the computer that it runs on." },
+      { status: 403 },
+    );
   const setupHeaders = path === SETUP_API_PATH ? { "cache-control": "no-store" } : undefined;
   if (setupHeaders && !secrets.workspaceAccess)
     return Response.json({ error: "Sign in to Paws." }, { status: 401, headers: setupHeaders });
@@ -781,7 +818,10 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       { status: 503 },
     );
   }
-  const workspace = secrets.workspaceAccess ?? undefined;
+  const workspace =
+    secrets.workspaceAccess?.mode === "local"
+      ? { ...secrets.workspaceAccess, origin: new URL(request.url).origin }
+      : (secrets.workspaceAccess ?? undefined);
   let csrfToken = secrets.csrfToken;
   let sessionIds: readonly string[] | undefined;
   let principal: WorkspacePrincipal | undefined;
@@ -1225,32 +1265,21 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
     secrets.store
   ) {
     const store = secrets.store;
-    const workspaceId = principal?.workspaceId ?? (await store.run(firstWorkspaceIdSteps));
-    if (!workspaceId) return Response.json({ error: "Set up a workspace first." }, { status: 404 });
-    // Why: On a local Paws with no sign-in, only the local origin may change sources. The browser comes back to the callback from the source's own site, so that one GET is checked for a local host only; its single-use connect state is what ties it to the connect that began here.
-    const callback = request.method === "GET" && path.endsWith("/callback");
-    if (
-      workspace === undefined &&
-      !(callback
-        ? ["127.0.0.1", "localhost", "[::1]"].includes(new URL(request.url).hostname)
-        : localRequest(request))
-    )
-      return Response.json(
-        { error: "Source plugins are only available on the local Paws origin" },
-        { status: 403 },
-      );
+    if (principal === undefined || workspace === undefined)
+      return Response.json({ error: "Sign in to Paws." }, { status: 401 });
+    const { workspaceId, userId } = principal;
     return (await handleIssueSourceRequest(request, {
-      memberOnly: principal !== undefined && !isWorkspaceAdmin(principal.role),
+      memberOnly: !isWorkspaceAdmin(principal.role),
       sources: secrets.issueSources,
       workspaceId,
-      userId: principal?.userId ?? null,
+      userId,
       csrfToken,
-      origin: workspace?.origin ?? new URL(request.url).origin,
+      origin: workspace.origin,
       integrationsPath: dashboardPath("/workspace/integrations"),
       audit: (action, subject) =>
         auditWorkspaceAccess(store, {
-          workspaceId: principal?.workspaceId ?? null,
-          userId: principal?.userId ?? null,
+          workspaceId,
+          userId,
           action,
           subject,
           now: Date.now(),
@@ -1451,7 +1480,6 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
   }
   if (isIssueVmGrantPath(path) && secrets.store && principal) {
     return (await handleIssueVmGrantRequest(request, {
-      ...(secrets.vmPluginCatalogue ? { providers: secrets.vmPluginCatalogue() ?? [] } : {}),
       db: secrets.store,
       principal,
       csrfToken,

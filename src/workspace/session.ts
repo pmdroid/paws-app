@@ -6,6 +6,7 @@ import {
   deleteWorkspaceSessionSteps,
   readWorkspaceSessionSteps,
   saveWorkspaceSession,
+  storedWorkspaceModeSteps,
   workspaceMemberSteps,
   type Db,
   type Q,
@@ -26,6 +27,9 @@ export type WorkspacePrincipal = {
 };
 
 export const WORKSPACE_COOKIE = "__Host-paws-session";
+export const LOCAL_WORKSPACE_COOKIE = "paws-local-session";
+/* Why: No `Secure`, because this cookie is only for Paws on this computer over HTTP. */
+export const LOCAL_COOKIE_ATTRIBUTES = "HttpOnly; SameSite=Strict; Path=/";
 export const WORKSPACE_SESSION_MS = 30 * 24 * 60 * 60_000;
 
 export function workspaceSecret(): string {
@@ -102,7 +106,20 @@ export function* signedInMemberSteps(
   now: number,
   hold = false,
 ): Steps<SignedInMember | null> {
-  const token = cookieValue(request, WORKSPACE_COOKIE);
+  return (
+    (yield* memberOfCookieSteps(q, cookieValue(request, WORKSPACE_COOKIE), false, now, hold)) ??
+    (yield* memberOfCookieSteps(q, cookieValue(request, LOCAL_WORKSPACE_COOKIE), true, now, hold))
+  );
+}
+
+/* Security: Each cookie opens only its own kind of member: the local one the owner of a Paws that is still local, the other one people who signed in. */
+function* memberOfCookieSteps(
+  q: Q,
+  token: string | null,
+  local: boolean,
+  now: number,
+  hold: boolean,
+): Steps<SignedInMember | null> {
   if (token === null || !/^[A-Za-z0-9_-]{43}$/.test(token)) return null;
   const session = yield* readWorkspaceSessionSteps(
     q,
@@ -117,6 +134,8 @@ export function* signedInMemberSteps(
     yield* deleteWorkspaceSessionSteps(q, session.tokenHash);
     return null;
   }
+  if ((member.source === "local") !== local) return null;
+  if (local && (yield* storedWorkspaceModeSteps(q)) !== "local") return null;
   return { member, session };
 }
 
@@ -166,6 +185,14 @@ export function workspaceSessionCookie(token: string): string {
 
 export function clearWorkspaceSessionCookie(): string {
   return `${WORKSPACE_COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`;
+}
+
+export function localWorkspaceSessionCookie(token: string): string {
+  return `${LOCAL_WORKSPACE_COOKIE}=${token}; ${LOCAL_COOKIE_ATTRIBUTES}`;
+}
+
+export function clearLocalWorkspaceSessionCookie(): string {
+  return `${LOCAL_WORKSPACE_COOKIE}=; ${LOCAL_COOKIE_ATTRIBUTES}; Max-Age=0`;
 }
 
 export function cookieValue(request: Request, name: string): string | null {

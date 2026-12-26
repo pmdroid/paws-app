@@ -12,6 +12,7 @@ import {
   startInstalledPlugins,
 } from "../src/plugin-packages";
 import { migratedHome, withHomeStore } from "./helpers";
+import { localEnv, openLocalPaws } from "./local-paws";
 import { tempStore } from "./pglite";
 
 const NOW = Date.UTC(2026, 11, 25);
@@ -187,11 +188,12 @@ test("Paws starts with an installed sample tracker, and without it when plugins 
       id: "sample-tracker",
     }),
   );
-  const env = { PAWS_HOME: home, PAWS_PORT: "0", PAWS_HOST: "127.0.0.1" };
+  const env = localEnv(home);
   const check = async (extra: Record<string, string>) => {
     const paws = await startPaws({ ...env, ...extra });
     try {
-      const response = await fetch(new URL("/api/settings/doctor", paws.server.url));
+      const { request } = await openLocalPaws(paws.server);
+      const response = await request("/api/settings/doctor");
       const { checks } = (await response.json()) as { checks: { name: string; detail: string }[] };
       return checks.find(({ name }) => name === "Plugin @acme/paws-sample-tracker")?.detail;
     } finally {

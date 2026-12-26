@@ -69,6 +69,11 @@ export async function startPlugin(path: string): Promise<LoadedPlugin> {
     ...METHODS[definition.kind].filter((name) => typeof members[name] !== "function"),
     ...FIELDS[definition.kind].filter((name) => members[name] == null),
   ];
+  if (definition.kind === "vm-provider") {
+    const catalogue = members.catalogue as Record<string, unknown> | undefined;
+    for (const method of ["sizes", "smallest", "price"])
+      if (typeof catalogue?.[method] !== "function") missing.push("catalogue." + method);
+  }
   if (missing.length)
     throw new PluginPackageError(`The plugin is incomplete. Missing: ${missing.join(", ")}.`);
   return plugin as LoadedPlugin;
