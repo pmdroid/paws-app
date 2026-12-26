@@ -282,6 +282,7 @@ export {
   usageLimitNotice,
   type QuotaSignal,
 } from "./quota";
+export { cleanLogLines, logTail } from "./check-log";
 export { mapLimited } from "./map-limited";
 export { ULID_PATTERN, ulid } from "./ulid";
 export { linearBudgetIsLow, LOW_BUDGET_FRACTION } from "./linear-budget";

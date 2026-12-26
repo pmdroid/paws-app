@@ -1,6 +1,6 @@
 import { runnerFixtureInstance } from "./runner-instance-fixture";
 import { boundResultSubmissions } from "./bound-runner-account";
-import { EMPTY_CLOSEOUT_POLICY, writeFixturePolicy } from "./helpers";
+import { writeFixturePolicy } from "./helpers";
 import { boundHeartbeat } from "./bound-runner-account";
 import { boundPlacementAccounts } from "./bound-runner-account";
 import { generateKeyPairSync } from "node:crypto";
@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
+import { boundGitHubHost } from "../src/code-host";
 import { FakeClock } from "../src/core";
 import {
   JobLoop,
@@ -25,6 +26,7 @@ import {
 import { syncItemDependencies } from "../src/intake";
 import { createFakeLinearIssueLifecycle, createFakeTracker } from "../src/linear";
 import { attachOrchestrator } from "../src/loop";
+import { createFakeRepositoryAccess } from "../src/git";
 import type { GitHubClient } from "../src/github";
 import { createRemoteAgentRunner, type GitHubCommits } from "../src/runner-backend";
 import { createRunnerControl } from "../src/runner-control";
@@ -80,6 +82,7 @@ test("with mirrors off a runner run starts from the stored candidate and never c
   await git(["-C", source, "add", "."]);
   await git(["-C", source, "commit", "-m", "Fixture"]);
   await git(["clone", "--bare", source, origin]);
+  await git(["--git-dir", origin, "config", "uploadpack.allowFilter", "true"]);
   Object.assign(process.env, {
     GIT_CONFIG_COUNT: "1",
     GIT_CONFIG_KEY_0: `url.${origin}.insteadOf`,
@@ -174,23 +177,6 @@ test("with mirrors off a runner run starts from the stored candidate and never c
   const client: GitHubClient = {
     async request({ method, path }) {
       refCalls.push(`${method} ${path}`);
-      if (path === `/repos/acme/fixture/compare/main...${candidate}?per_page=1`)
-        return { status: 200, body: { merge_base_commit: { sha: main }, ahead_by: 1 } };
-      if (path === `/repos/acme/fixture/git/trees/${main}?recursive=1`)
-        return {
-          status: 200,
-          body: {
-            tree: [{ path: ".agents/closeout.yaml", mode: "100644", type: "blob", sha: main }],
-          },
-        };
-      if (path === `/repos/acme/fixture/git/blobs/${main}`)
-        return {
-          status: 200,
-          body: {
-            encoding: "base64",
-            content: Buffer.from(EMPTY_CLOSEOUT_POLICY).toString("base64"),
-          },
-        };
       return path === "/repos/acme/fixture/git/ref/heads/main"
         ? { status: 200, body: { object: { sha: main, type: "commit" } } }
         : { status: 404, body: { message: "Not Found" } };
@@ -229,6 +215,13 @@ test("with mirrors off a runner run starts from the stored candidate and never c
   );
   const jobs = new JobLoop(db, clock, { concurrency: 2, pollMs: 5 });
   const outbox = new OutboxDispatcher(db, clock);
+  const binding = {
+    appId: "1",
+    installationId: "2",
+    privateKeyPem: "unused",
+    client,
+    tokenProvider: { mode: "app" as const, tokenFor: async () => "ghs_test" },
+  };
   const orchestrator = attachOrchestrator({
     store: db,
     jobs,
@@ -240,13 +233,9 @@ test("with mirrors off a runner run starts from the stored candidate and never c
     repositories: [{ owner: "acme", repo: "fixture", remoteUrl: GITHUB_URL }],
     scheduling: async () => ({}),
     githubMirrors: false,
-    githubForRepository: () => ({
-      appId: "1",
-      installationId: "2",
-      privateKeyPem: "unused",
-      client,
-      tokenProvider: { mode: "app", tokenFor: async () => "ghs_test" },
-    }),
+    githubForRepository: () => binding,
+    codeHostForRepository: () =>
+      boundGitHubHost(binding, createFakeRepositoryAccess({ "acme/fixture": origin })),
     reviewRequirements: async () => ({ ok: true, items: [] }),
     launch() {
       return { command: "/forbidden-local-agent", args: [] };

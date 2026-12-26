@@ -11,8 +11,8 @@ import {
   type RepositoryDescription,
   type Steps,
 } from "../db";
-import type { GitHubSnapshotReader, RepositorySnapshot } from "../github";
 import { journalCaught } from "../journal";
+import type { CodeHost } from "../plugins";
 import type { RepositoryConfigReader } from "../repository-config";
 
 export const REPOSITORY_SUMMARIES_PER_PASS = 5;
@@ -50,12 +50,12 @@ function summaryPrompt(repository: string, files: { path: string; text: string }
 
 export function createRepositorySummaries(
   options: HelperHost & {
-    reader: GitHubSnapshotReader;
+    codeHost(repository: string): Pick<CodeHost, "files" | "repositories"> | null;
     readConfig?: RepositoryConfigReader;
     now?: () => number;
   },
 ) {
-  const { store, reader } = options;
+  const { store } = options;
   const now = options.now ?? Date.now;
   const settled = new Map<string, string>();
 
@@ -75,17 +75,49 @@ export function createRepositorySummaries(
     return false;
   }
 
-  async function sources(snapshot: RepositorySnapshot, signal: AbortSignal) {
-    const listed = await reader.files(snapshot, signal);
-    const byPath = new Map(listed.map((file) => [file.path, file]));
+  async function sources(
+    files: CodeHost["files"],
+    repository: string,
+    commit: string,
+    signal: AbortSignal,
+  ) {
+    const listed = await files.list(repository, commit, { signal });
+    // Why: A refusal stays the same for this commit. Without an answer the next pass asks again.
+    if (listed.state === "refused") return [];
+    if (listed.state === "unavailable") throw new Error(listed.message);
+    const byPath = new Map(listed.value.map((file) => [file.path, file]));
     const manifest = MANIFESTS.find((path) => byPath.has(path));
     const paths = ["README.md", "AGENTS.md", ...(manifest ? [manifest] : [])];
     const found: { path: string; bytes: Uint8Array }[] = [];
     for (const path of paths) {
       const file = byPath.get(path);
-      if (file) found.push({ path, bytes: await reader.read(snapshot, file, signal) });
+      if (!file) continue;
+      const read = await files.read(repository, commit, file, { signal });
+      if (read.state !== "ready") throw new Error(read.message);
+      found.push({ path, bytes: read.value });
     }
     return found;
+  }
+
+  /* Why: The host lists every repository of an account at once, so one pass asks once an account. */
+  function hostDescriptions(signal: AbortSignal) {
+    const accounts = new Map<string, Promise<Map<string, string>>>();
+    const read = async (host: Pick<CodeHost, "repositories">) => {
+      const listed = await host.repositories({ signal });
+      return new Map(
+        (listed.state === "ready" ? listed.value : []).map(({ id, description }) => [
+          id.toLowerCase(),
+          description ?? "",
+        ]),
+      );
+    };
+    return async (host: Pick<CodeHost, "repositories">, repository: string) => {
+      const id = repository.toLowerCase();
+      const account = id.slice(0, id.indexOf("/"));
+      const listed = accounts.get(account) ?? read(host);
+      accounts.set(account, listed);
+      return (await listed).get(id) ?? "";
+    };
   }
 
   const write = (input: Omit<Parameters<typeof writeRepositoryDescriptionSteps>[1], "now">) =>
@@ -96,22 +128,27 @@ export function createRepositorySummaries(
     githubActorId: string | null,
     repository: string,
     row: RepositoryDescription | undefined,
+    hostDescription: ReturnType<typeof hostDescriptions>,
     signal: AbortSignal,
   ): Promise<"dispatched" | "skipped"> {
     const key = `${workspaceId}\0${repository.toLowerCase()}`;
-    const snapshot = await reader.resolve(repository, null, signal);
-    if (!snapshot || (row && settled.get(key) === snapshot.commit)) return "skipped";
+    const host = options.codeHost(repository);
+    const main = await host?.files.resolve(repository, null, { signal });
+    if (!host || main?.state !== "ready") return "skipped";
+    const { commit } = main.value;
+    if (row && settled.get(key) === commit) return "skipped";
     if ((await options.readConfig?.(repository))?.description !== undefined) return "skipped";
-    const github = repositoryDescriptionText(snapshot.description ?? "");
-    if (github && (!row || row.source === "github"))
-      await write({ workspaceId, repository, text: github, source: "github", contentHash: null });
-    const files = await sources(snapshot, signal);
+    if (!row || row.source === "github") {
+      const text = repositoryDescriptionText(await hostDescription(host, repository));
+      if (text) await write({ workspaceId, repository, text, source: "github", contentHash: null });
+    }
+    const files = await sources(host.files, repository, commit, signal);
     const hash = createHash("sha256");
     for (const file of files)
       hash.update(`${file.path}\0${file.bytes.byteLength}\0`).update(file.bytes);
     const contentHash = hash.digest("hex");
     if (files.length === 0 || row?.contentHash === contentHash) {
-      settled.set(key, snapshot.commit);
+      settled.set(key, commit);
       return "skipped";
     }
     if (!(await store.run((q) => canReadSteps(q, workspaceId, githubActorId, repository))))
@@ -133,13 +170,14 @@ export function createRepositorySummaries(
     signal.throwIfAborted();
     const text = "answer" in result ? repositoryDescriptionText(result.answer) : null;
     if (text && (await write({ workspaceId, repository, text, source: "paws", contentHash })))
-      settled.set(key, snapshot.commit);
+      settled.set(key, commit);
     return "dispatched";
   }
 
   return {
     async pass(signal: AbortSignal = new AbortController().signal): Promise<number> {
       let dispatched = 0;
+      const hostDescription = hostDescriptions(signal);
       const workspaces = await store.run((q) => repositoryDescriptionWorkspacesSteps(q));
       for (const { workspaceId, githubActorId } of workspaces) {
         if (!(await helperReady(store, workspaceId))) continue;
@@ -154,8 +192,15 @@ export function createRepositorySummaries(
           const row = rows.get(repository.toLowerCase());
           if (row?.source === "admin") continue;
           try {
-            if ((await visit(workspaceId, githubActorId, repository, row, signal)) === "dispatched")
-              dispatched++;
+            const visited = await visit(
+              workspaceId,
+              githubActorId,
+              repository,
+              row,
+              hostDescription,
+              signal,
+            );
+            if (visited === "dispatched") dispatched++;
           } catch (error) {
             signal.throwIfAborted();
             journalCaught(error, "repository-summaries.visit", null);

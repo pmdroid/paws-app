@@ -34,6 +34,10 @@ export function worktreeBranch(item: BranchItem): string {
   return item.linkedPull?.headBranch ?? `paws/${taskBranchKey(item)}`;
 }
 
+export function ciBranch(item: BranchItem): string {
+  return `paws-ci/${taskBranchKey(item)}`;
+}
+
 export function linkedBranch(item: BranchItem): { branch: string } | Record<string, never> {
   return item.linkedPull ? { branch: item.linkedPull.headBranch } : {};
 }

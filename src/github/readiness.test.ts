@@ -1,8 +1,9 @@
 import { expect, spyOn, test } from "bun:test";
+import { logTail } from "../core";
 import { setJournalSink } from "../journal";
 import { fakeMergeReadiness, fakeRequiredChecks, type FakeCheckContext } from "./fake";
 import { createFetchGitHubClient } from "./client";
-import { logTail, readMergeReadiness, waitForMergeReadiness } from "./readiness";
+import { readMergeReadiness, waitForMergeReadiness } from "./readiness";
 import type { CiCheckState, GitHubResponse } from "./types";
 
 const head = "a".repeat(40);

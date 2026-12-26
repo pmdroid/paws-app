@@ -1,4 +1,4 @@
-import type { BranchArrival } from "../github";
+export type BranchArrival = { sha: string; author: string; subject: string };
 
 export function arrivalsPrompt(branch: string, commits: readonly BranchArrival[]): string {
   return [

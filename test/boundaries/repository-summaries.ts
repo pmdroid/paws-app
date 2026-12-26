@@ -1,1 +1,1 @@
-export default ["helper-models", "github", "db", "journal", "workspace", "repository-config"];
+export default ["helper-models", "plugins", "db", "journal", "workspace", "repository-config"];

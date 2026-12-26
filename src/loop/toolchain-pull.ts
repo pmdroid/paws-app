@@ -1,11 +1,17 @@
-import type { RepositoryBinding } from "../core";
+import { rm, writeFile } from "node:fs/promises";
+import path from "node:path";
+import type { RepositoryBinding, RepositoryId } from "../core";
 import {
-  createAppTokenProvider,
-  openPullRequest,
-  type GitHubBinding,
-  type GitHubResponse,
-} from "../github";
+  defaultGitExec,
+  gitTempDirectory,
+  readRepositoryCopy,
+  readyValue,
+  remoteRefSha,
+  runGitHubGit,
+  type RepositoryCopy,
+} from "../git";
 import { journal as defaultJournal } from "../journal";
+import type { CodeHost } from "../plugins";
 import {
   parseToolchainQuestion,
   type ToolchainEntry,
@@ -66,7 +72,7 @@ export type ToolchainPullInput = {
   question: string;
   item: { id: string; key: string };
   repository: RepositoryBinding | null;
-  github: GitHubBinding | null;
+  host: CodeHost | null;
   journal?: (line: string) => void;
 };
 
@@ -79,9 +85,10 @@ export async function toolchainPullContext(input: ToolchainPullInput): Promise<s
     );
     return null;
   };
-  if (!input.repository || !input.github) return fail("the repository is unknown");
+  if (!input.repository || !input.host) return fail("the repository is unknown");
+  const repository = `${input.repository.owner}/${input.repository.repo}`;
   try {
-    const url = await openToolchainPull(parsed, input.item, input.repository, input.github);
+    const url = await openToolchainPull(parsed, input.item, repository, input.host);
     return `Paws opened ${url} with these entries. Merge it and this issue continues by itself.`;
   } catch (error) {
     return fail(error instanceof Error ? error.message : String(error));
@@ -91,106 +98,89 @@ export async function toolchainPullContext(input: ToolchainPullInput): Promise<s
 async function openToolchainPull(
   question: ToolchainQuestion,
   item: { key: string },
-  repository: RepositoryBinding,
-  github: GitHubBinding,
+  repository: RepositoryId,
+  host: CodeHost,
 ): Promise<string> {
-  const { owner, repo } = repository;
-  const provider =
-    github.tokenProvider ??
-    createAppTokenProvider({
-      client: github.client,
-      appId: github.appId,
-      installationId: github.installationId,
-      privateKeyPem: github.privateKeyPem,
-      owner,
-      repo,
-    });
-  const token = await provider.tokenFor("push");
-  const call = async (method: "GET" | "POST" | "PATCH", suffix: string, body?: unknown) =>
-    github.client.request({
-      method,
-      path: `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}${suffix}`,
-      token,
-      ...(body === undefined ? {} : { body }),
-    });
-  const ok = (response: GitHubResponse, statuses: number[], what: string) => {
-    if (!statuses.includes(response.status))
-      throw new Error(`${what} failed with status ${response.status}`);
-    return (response.body ?? {}) as Record<string, unknown>;
-  };
-  const sha = (body: Record<string, unknown>, what: string) => {
-    const value = (body.object as { sha?: unknown } | undefined)?.sha ?? body.sha;
-    if (typeof value !== "string") throw new Error(`${what} has no sha`);
-    return value;
-  };
-  const listed = ok(
-    await call(
-      "GET",
-      `/pulls?head=${encodeURIComponent(`${owner}:${TOOLCHAIN_BRANCH}`)}&state=open`,
-    ),
-    [200],
-    "listing open toolchain pull requests",
-  );
-  const open = Array.isArray(listed) ? (listed[0] as Record<string, unknown> | undefined) : null;
-  const existing = open && typeof open.html_url === "string" ? open.html_url : null;
-  const branchRead = await call("GET", `/git/ref/heads/${TOOLCHAIN_BRANCH}`);
-  const branchTip =
-    branchRead.status === 404
-      ? null
-      : sha(ok(branchRead, [200], `reading ${TOOLCHAIN_BRANCH}`), TOOLCHAIN_BRANCH);
-  if (existing && branchTip === null) throw new Error(`${TOOLCHAIN_BRANCH} is missing`);
-  const base =
-    existing && branchTip
-      ? branchTip
-      : sha(ok(await call("GET", "/git/ref/heads/main"), [200], "reading main"), "main");
-  const read = await call("GET", `/contents/${question.file}?ref=${encodeURIComponent(base)}`);
-  const file = read.status === 404 ? null : ok(read, [200], `reading ${question.file}`);
-  const current =
-    file === null ? null : Buffer.from(String(file.content ?? ""), "base64").toString("utf8");
-  const next = addToolchainEntries(question.file, current, question.entries);
-  if (next !== current) {
-    const commit = ok(await call("GET", `/git/commits/${base}`), [200], "reading the base");
-    const tree = ok(
-      await call("POST", "/git/trees", {
-        base_tree: (commit.tree as { sha?: unknown } | undefined)?.sha,
-        tree: [{ path: question.file, mode: "100644", type: "blob", content: next }],
-      }),
-      [201],
-      "writing the tree",
-    );
-    const created = ok(
-      await call("POST", "/git/commits", {
-        message: `Declare the tools Paws runners need in ${question.file}`,
-        tree: sha(tree, "tree"),
-        parents: [base],
-      }),
-      [201],
-      "writing the commit",
-    );
-    const head = sha(created, "commit");
-    ok(
-      branchTip === null
-        ? await call("POST", "/git/refs", { ref: `refs/heads/${TOOLCHAIN_BRANCH}`, sha: head })
-        : await call("PATCH", `/git/refs/heads/${TOOLCHAIN_BRANCH}`, {
-            sha: head,
-            force: !existing,
-          }),
-      [200, 201],
-      `moving ${TOOLCHAIN_BRANCH}`,
-    );
-  } else if (!existing) throw new Error(`main already declares these entries in ${question.file}`);
-  if (existing) return existing;
-  const opened = await openPullRequest({
-    issue: "toolchain",
-    branchKey: "toolchain",
-    owner,
-    repo,
+  const found = readyValue(await host.changes.find(repository, TOOLCHAIN_BRANCH));
+  const existing = found.find(({ state }) => state === "open");
+  const head = await writeToolchainBranch(question, repository, host, existing !== undefined);
+  if (existing) return existing.url;
+  const result = await host.changes.open({
+    repository,
+    branch: TOOLCHAIN_BRANCH,
+    expectedHead: head,
+    base: "main",
     title: TOOLCHAIN_TITLE,
-    description: `Adds the tools that runners asked for to ${question.file} for ${item.key}. Runners install tools only from main, so the item waits until a person merges this.`,
-    evidence: "",
-    client: github.client,
-    tokenProvider: provider,
+    body: `Adds the tools that runners asked for to ${question.file} for ${item.key}. Runners install tools only from main, so the item waits until a person merges this.`,
   });
-  if (!opened.url) throw new Error("the opened pull request has no URL");
-  return opened.url;
+  if (result.outcome === "opened" || result.outcome === "found") return result.change.url;
+  if ("message" in result) throw new Error(result.message);
+  throw new Error(`no pull request for ${TOOLCHAIN_BRANCH}: ${result.outcome}`);
+}
+
+async function writeToolchainBranch(
+  question: ToolchainQuestion,
+  repository: RepositoryId,
+  host: CodeHost,
+  hasPull: boolean,
+): Promise<string> {
+  const { url, signIn } = readyValue(await host.gitAccess(repository, "write"));
+  const signedIn = { token: signIn?.token ?? null, ...(signIn && { username: signIn.username }) };
+  return readRepositoryCopy({ access: host, repository }, undefined, async (copy) => {
+    const ref = `refs/heads/${TOOLCHAIN_BRANCH}`;
+    const tip = await remoteRefSha({ url, ref, cwd: copy.dir, tokenInFile: true, ...signedIn });
+    if (hasPull && tip === null) throw new Error(`${TOOLCHAIN_BRANCH} is missing`);
+    const base = hasPull && tip ? tip : await copy.readMain();
+    await copy.readCommits([base]);
+    await copy.readTrees([base]);
+    const [, object] =
+      /^\S+ blob (\S+)\t/.exec(await copy.git(["ls-tree", base, question.file])) ?? [];
+    const [blob] = object ? await copy.readBlobs([object]) : [];
+    const current = blob ? new TextDecoder().decode(blob) : null;
+    const next = addToolchainEntries(question.file, current, question.entries);
+    if (next === current) {
+      if (hasPull) return base;
+      throw new Error(`main already declares these entries in ${question.file}`);
+    }
+    const bot = readyValue(await host.bot(repository));
+    const head = await commitFile(copy, { base, file: question.file, content: next, bot });
+    const staged = `refs/paws/toolchain/${head}`;
+    await copy.git(["update-ref", staged, head]);
+    try {
+      const push = { cwd: copy.dir, refspec: `${staged}:${ref}`, lease: tip ?? "" };
+      await runGitHubGit({ operation: "push", remoteUrl: url, ...signedIn, ...push });
+    } finally {
+      await copy.git(["update-ref", "-d", staged]);
+    }
+    return head;
+  });
+}
+
+async function commitFile(
+  copy: RepositoryCopy,
+  change: { base: string; file: string; content: string; bot: { name: string; email: string } },
+): Promise<string> {
+  const { base, file, content, bot } = change;
+  const dir = await gitTempDirectory("paws-toolchain-");
+  const env = {
+    ...copy.env,
+    GIT_INDEX_FILE: path.join(dir, "index"),
+    GIT_AUTHOR_NAME: bot.name,
+    GIT_AUTHOR_EMAIL: bot.email,
+    GIT_COMMITTER_NAME: bot.name,
+    GIT_COMMITTER_EMAIL: bot.email,
+  };
+  const git = async (args: string[]) =>
+    (await defaultGitExec()(["--git-dir", copy.dir, ...args], { cwd: dir, env })).stdout.trim();
+  try {
+    await writeFile(path.join(dir, "content"), content);
+    const blob = await git(["hash-object", "-w", "--no-filters", "content"]);
+    await git(["read-tree", base]);
+    await git(["update-index", "--add", "--cacheinfo", `100644,${blob},${file}`]);
+    const tree = await git(["write-tree", "--missing-ok"]);
+    const message = `Declare the tools Paws runners need in ${file}`;
+    return await git(["commit-tree", tree, "-p", base, "-m", message]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 }

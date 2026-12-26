@@ -17,6 +17,7 @@ const runSchema = z.object({
   run_started_at: nullable,
   updated_at: nullable,
   html_url: z.string(),
+  head_repository: z.object({ full_name: z.string() }).nullish(),
 });
 const stepSchema = z.object({ name: z.string(), status: nullable, conclusion: nullable });
 const jobSchema = stepSchema.extend({
@@ -86,17 +87,20 @@ export function gitHubRuns(
     const runs = await list(github, path, "workflow_runs", runSchema);
     if (runs.some(({ head_sha }) => head_sha !== commit))
       throw new Error("GitHub showed a run of another commit.");
+    const ownRun = ({ head_repository }: z.infer<typeof runSchema>) =>
+      head_repository?.full_name.toLowerCase() === repository.toLowerCase();
     const shown = runs.map((run): HostRun => ({
       run: { runId: String(run.id) },
       attempt: run.run_attempt,
       workflow: run.path,
       event: EVENTS.get(run.event) ?? "other",
-      branch: run.head_branch ?? null,
+      // Why: A fork can use any branch name, so its branch would pass for one of this repository.
+      branch: ownRun(run) ? (run.head_branch ?? null) : null,
       commit: run.head_sha,
       state: state(run),
       startedAt: time(run.run_started_at ?? null),
       completedAt: run.status === "completed" ? time(run.updated_at ?? null) : null,
-      url: run.html_url,
+      url: `${run.html_url}/attempts/${run.run_attempt}`,
     }));
     return { github, runs: shown };
   };

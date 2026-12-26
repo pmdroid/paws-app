@@ -317,15 +317,13 @@ import {
   createGitHubSetupCalls,
   gitHubDelivery,
 } from "./code-host";
-import { useGitTempDirectory, usePublicationRepositories } from "./git";
+import { createRepositoryReader, useGitTempDirectory, usePublicationRepositories } from "./git";
 import {
   createGitHubRepositoryAccess,
   checkRepositoryWriteAccess,
   checkRepositoryReadAccess,
   createRunnerReleaseLookup,
   githubHttpsUrl,
-  createGitHubGitReader,
-  createGitHubSnapshotReader,
   branchContains,
   githubSourceRepository,
   parseGitHubRemote,
@@ -1325,28 +1323,28 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       return undefined;
     }
   };
-  const snapshotReader = createGitHubSnapshotReader({
-    locate: (name) => {
-      const repository = repositoryBinding(name);
-      return repository && { ...gitHub.binding(repository, "read"), ...repository };
-    },
-  });
   const gitHubAccess = createGitHubRepositoryAccess({
     account: (repository, access) => gitHub.provider(repository, access),
   });
-  const hostFor = (repository: RepositoryBinding) =>
-    boundGitHubHost(gitHub.binding(repository, "write"), gitHubAccess);
+  const hostFor = (repository: RepositoryBinding, access: "read" | "write" = "write") =>
+    boundGitHubHost(gitHub.binding(repository, access), gitHubAccess);
+  const repositoryHost = (name: string) => {
+    const repository = repositoryBinding(name);
+    return repository && hostFor(repository, "read");
+  };
   repositoryAccess ??= cacheRepositoryCredentials(gitHub.runners);
   repositoryAccess &&= {
     ...repositoryAccess,
-    granted: repositoryGrant({ store, reader: snapshotReader }),
+    granted: repositoryGrant({ store, codeHost: repositoryHost }),
     listed: listedRepository(store),
     host: gitHubAccess,
   };
-  const githubGitReader = createGitHubGitReader({
+  const repositoryReader = createRepositoryReader({
     locate: async (path) => {
       const repository = await repositoryAtPath(store, paths.home, path);
-      return repository && { ...gitHub.binding(repository, "read"), ...repository };
+      if (!repository) return null;
+      const access = hostFor(repository, "read");
+      return { access, repository: `${repository.owner}/${repository.repo}` };
     },
     blobs: githubBlobCache(store),
   });
@@ -1354,14 +1352,14 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     const [owner, repo] = name.split("/");
     return readMirrorRepositoryConfig(
       mirrorPath(paths.home, owner ?? "", repo ?? ""),
-      githubGitReader,
+      repositoryReader,
     );
   };
   const commentFilter = pullCommentFilter(runtime, gitHub, resolveApp, readRepositoryConfig);
-  const issueVmRepositoryFile = createRepositoryVmReader(githubGitReader, (error) =>
+  const issueVmRepositoryFile = createRepositoryVmReader(repositoryReader, (error) =>
     journalCaught(error, "index.issueVmRepositoryFile", null),
   );
-  useGitReader(githubGitReader);
+  useGitReader(repositoryReader);
   if (components.worker) {
     /* Invariant: Before this instance's runs can move to another one, store the profiles only its
      * home has.
@@ -1429,7 +1427,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   };
   const repositorySummaries = createRepositorySummaries({
     store,
-    reader: snapshotReader,
+    codeHost: repositoryHost,
     readConfig: readRepositoryConfig,
     secretsDir: paths.secretsDir,
   });
@@ -1439,12 +1437,12 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     secretsDir: paths.secretsDir,
     locate: (name) => {
       const binding = repositoryBinding(name);
-      if (!binding) return null;
+      const host = repositoryHost(name);
+      if (!binding || !host) return null;
       const provider = gitHub.provider(binding, "read");
-      const github = gitHub.binding(binding, "read");
       return {
         repository: binding,
-        github: { client: github.client, tokenProvider: github.tokenProvider },
+        codeHost: host,
         networkGit: createRepositoryGit({
           remoteUrl: binding.remoteUrl,
           token: () => provider.token(),
@@ -2713,7 +2711,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             workspaceId: scope?.workspaceId ?? null,
             repositories: chosen,
           });
-        return realProbe(envSource, store, githubGitReader, codeHostHealth).then(
+        return realProbe(envSource, store, repositoryReader, codeHostHealth).then(
           async (probe) => [
             ...withSourceChecks(
               [
@@ -3218,7 +3216,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         JOB_KIND.ciHistory,
         itemCiJob(store, (repository) => {
           const selected = repositoryBinding(repository);
-          return selected && gitHub.binding(selected, "read");
+          return selected && hostFor(selected, "read");
         }),
       );
       created.jobs.register(ISSUE_VM_SWEEP_JOB, () => issueVmSweep());
@@ -3282,7 +3280,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         appLogin: (repository) => commentFilter.appLogin(repository),
         commentFilter,
         remoteExecution,
-        readRepositoryConfig: (mirror) => readMirrorRepositoryConfig(mirror, githubGitReader),
+        readRepositoryConfig: (mirror) => readMirrorRepositoryConfig(mirror, repositoryReader),
         readDescriptionConfig: readRepositoryConfig,
         repositoryProfile: function* (q, itemId, role, profile, repository) {
           try {
@@ -3666,7 +3664,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           return token;
         },
         githubForRepository: (selected) => gitHub.binding(selected, "write"),
-        codeHostForRepository: hostFor,
+        codeHostForRepository: (selected) => hostFor(selected),
         githubMirrors: false,
         caps: {
           maxAwakeMs: runtime.maxAwakeMs,
@@ -3898,10 +3896,12 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           store,
           pawsRoot: paths.home,
           github: (repository, workspaceId, signal) =>
-            createGitHubGitReader({
+            createRepositoryReader({
               locate: () => ({
-                ...gitHub.binding(repository, "read", workspaceApp(workspaceId)),
-                ...repository,
+                access: createGitHubRepositoryAccess({
+                  account: (id, access) => gitHub.provider(id, access, workspaceApp(workspaceId)),
+                }),
+                repository: `${repository.owner}/${repository.repo}`,
               }),
               blobs: githubBlobCache(store),
               signal,

@@ -199,12 +199,14 @@ function startFakeExternal(branch: () => string) {
           { status: 201 },
         );
       }
-      if (url.pathname === "/api.github.com/repos/acme/app/actions/workflows/ci.yml/runs")
+      if (url.pathname === "/api.github.com/repos/acme/app/actions/runs")
         return Response.json({
+          total_count: 1,
           workflow_runs: [
             {
               id: 901,
-              check_suite_id: 7001,
+              path: ".github/workflows/ci.yml",
+              html_url: "https://github.com/acme/app/actions/runs/901",
               event: "pull_request",
               run_attempt: 1,
               head_branch: branch(),
@@ -218,7 +220,7 @@ function startFakeExternal(branch: () => string) {
           ],
         });
       if (url.pathname === "/api.github.com/repos/acme/app/actions/runs/901/attempts/1/jobs")
-        return Response.json({ jobs: [] });
+        return Response.json({ total_count: 0, jobs: [] });
       return Response.json({ message: "Not Found" }, { status: 404 });
     },
   });
@@ -415,7 +417,7 @@ test("a web replaced after acknowledging and a killed run owner lose no accepted
       runs: [{ itemId: "acme-1", runId: 901, kind: "pull_request" }],
     },
     externalCalls: {
-      "GET /api.github.com/repos/acme/app/actions/workflows/ci.yml/runs": 1,
+      "GET /api.github.com/repos/acme/app/actions/runs": 1,
       "GET /api.github.com/repos/acme/app/actions/runs/901/attempts/1/jobs": 1,
     },
     files: {
