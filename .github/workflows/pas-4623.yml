@@ -1,0 +1,43 @@
+name: PAS-4623 pre-PR checks
+on:
+  push:
+    branches: [codex/pas-4623-checks]
+permissions:
+  contents: read
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: 5854ac236ad051bd592c5996814f7a8854d2b483
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+      - run: bun install --frozen-lockfile
+      - run: test "$(id -u)" != 0 && git rev-parse HEAD
+      - run: bun scripts/warm-pglite.ts
+      - run: bun scripts/test-watchdog.ts --parallel=4 --timeout=20000 --no-orphans ./src/issue-vm/test-sizing.test.ts ./src/closeout-spec/facade.test.ts ./src/db/runner-test-permits.test.ts ./test/repository-config-head.test.ts ./test/repository-vm.test.ts ./test/issue-vm-dispatch.test.ts ./test/issue-vm-delete.test.ts ./test/issue-vm-enrollment.test.ts ./test/issue-vm-tailnet-hold.test.ts ./test/loop.reviewer-park.test.ts ./test/scheduler-issue-vm-slots.test.ts ./test/scheduler-model-catalog.test.ts ./test/scheduler-query-budget.test.ts ./test/vm-hosts.test.ts ./test/issue-vm-boat.test.ts ./test/issue-vm-drivers.test.ts ./test/hetzner-issue-vm-allocation.test.ts
+      - run: bun run lint
+      - run: bun run fmt:check
+      - run: bun run typecheck
+      - run: bun run knip
+      - name: Install the pinned Rulecheck
+        run: |
+          python3 -I -B - "$RUNNER_TEMP/rulecheck" <<'PY'
+          import importlib.util, pathlib, sys
+          spec = importlib.util.spec_from_file_location("paws_release", "deploy/linux/release.py")
+          release = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(release)
+          release.check_rulecheck_pin(pathlib.Path("mise.toml").read_text())
+          out = pathlib.Path(sys.argv[1])
+          out.mkdir(parents=True)
+          for name, content in release.download_rulecheck("linux-x64").items():
+              (out / name).write_bytes(content)
+              (out / name).chmod(0o755)
+          PY
+          echo "$RUNNER_TEMP/rulecheck" >> "$GITHUB_PATH"
+      - run: rulecheck test --strict-fixtures
+      - run: rulecheck check --baseline .rulecheck/baseline.json
