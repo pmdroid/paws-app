@@ -11,6 +11,7 @@ import {
 export type IssueVmBootstrapSource = {
   installer: () => string | null;
   publicUrl: string | null;
+  enrollmentUrl?: string | null;
   runnerUrl?: string | null;
   serverCa?: string | null;
   runnerControl: () => Promise<{ port?: number; serverVersion: string | null } | null>;
@@ -32,11 +33,14 @@ export function createIssueVmBootstrap(
   return async (id) => {
     const provider = [source.exeDev, ...(source.providers ?? [])].find((entry) => entry.id === id);
     if (!provider) throw new Error(`Create VM does not support the provider "${id}" yet.`);
-    if (source.publicUrl === null)
+    const controlPlaneUrl = source.enrollmentUrl ?? source.publicUrl;
+    if (controlPlaneUrl === null)
       throw new Error("Create VM needs PAWS_PUBLIC_URL so the VM can reach this Paws.");
     const authKey = source.tailscaleAuthKey ?? (() => null);
-    const tailnetUrl = isTailnetUrl(source.publicUrl)
-      ? "PAWS_PUBLIC_URL"
+    const tailnetUrl = isTailnetUrl(controlPlaneUrl)
+      ? source.enrollmentUrl
+        ? "PAWS_RUNNER_ENROLLMENT_URL"
+        : "PAWS_PUBLIC_URL"
       : isTailnetUrl(source.runnerUrl ?? null)
         ? "PAWS_RUNNER_URL"
         : null;
@@ -76,7 +80,7 @@ export function createIssueVmBootstrap(
     const installer = source.installer();
     if (installer === null)
       throw new Error("Create VM needs deploy/linux/install.sh next to Paws.");
-    const runnerApi = new URL(source.runnerUrl ?? source.publicUrl);
+    const runnerApi = new URL(source.runnerUrl ?? controlPlaneUrl);
     if (!source.runnerUrl && control.port !== undefined) runnerApi.port = String(control.port);
     return guarded(
       createExeDevBootstrap({
@@ -85,7 +89,7 @@ export function createIssueVmBootstrap(
         installer,
         mise: PINNED_MISE["linux-x64"],
         runnerApiUrl: runnerApi.origin,
-        controlPlaneUrl: new URL(source.publicUrl).origin,
+        controlPlaneUrl: new URL(controlPlaneUrl).origin,
         serverCa: source.serverCa ?? null,
         tailnet: { authKey, release: PINNED_TAILSCALE.amd64 },
       }),

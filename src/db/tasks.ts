@@ -1,5 +1,5 @@
 import { eq, inArray } from "drizzle-orm";
-import type { TaskMode } from "../core";
+import { isResponseTaskMode, type TaskMode } from "../core";
 import { type Q, type Db, type Steps } from "./db";
 import { workItemTask } from "./schema-pg";
 import { applyWorkItemEventSteps, cancelAdvancingJobsSteps, getWorkItemSteps } from "./items";
@@ -83,6 +83,13 @@ export async function saveTaskMode(
 
 export function* taskRequiresRepositorySteps(q: Q, itemId: string) {
   return (yield* taskColumnSteps(q, itemId, "repositoryContext")) === 1;
+}
+
+export function* taskNeedsNoRepositorySteps(q: Q, itemId: string) {
+  return (
+    isResponseTaskMode(yield* getTaskModeSteps(q, itemId)) &&
+    !(yield* taskRequiresRepositorySteps(q, itemId))
+  );
 }
 
 export function* getTaskModeGenerationSteps(q: Q, itemId: string) {

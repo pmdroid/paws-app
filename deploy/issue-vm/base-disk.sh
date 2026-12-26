@@ -5,6 +5,7 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 . "$here/image.env"
 
 work=${PAWS_IMAGE_WORK:-/var/lib/paws-issue-vm-build}
+files=${PAWS_IMAGE_FILES:-}
 tap=${PAWS_IMAGE_TAP:-pawsimg0}
 net=${PAWS_IMAGE_NET:-10.199.250}
 host_ip=$net.1
@@ -39,6 +40,8 @@ image_sha=UBUNTU_IMAGE_SHA256_$arch
 ch_sha=CLOUD_HYPERVISOR_SHA256_$arch
 firmware_name=CLOUDHV_FIRMWARE_$arch
 firmware_sha=CLOUDHV_FIRMWARE_SHA256_$arch
+kind_name=kind-linux-$arch
+kind_sha=KIND_SHA256_$arch
 image_name=paws-issue-vm-$UBUNTU_SERIAL-runner-$PAWS_RUNNER_VERSION-$arch.raw
 
 download() {
@@ -51,12 +54,33 @@ download() {
   fi
 }
 
+provided() {
+  local path=$1 name=$2 sha=$3
+  [ -f "$files/$name" ] || die "Missing file: $name is not in $files (PAWS_IMAGE_FILES)"
+  rm -f "$path.part"
+  cp "$files/$name" "$path.part"
+  printf '%s  %s\n' "$sha" "$path.part" | sha256sum -c --quiet - 2>/dev/null || {
+    rm -f "$path.part"
+    die "Checksum mismatch for $files/$name"
+  }
+  mv "$path.part" "$path"
+}
+
+obtain() {
+  local path=$1 url=$2 sha=$3
+  if [ -n "$files" ]; then
+    provided "$path" "${url##*/}" "$sha"
+  else
+    download "$path" "$url" "$sha"
+  fi
+}
+
 fetch_tools() {
   mkdir -p "$work/cache"
-  download "$work/cache/$ch_asset-$CLOUD_HYPERVISOR_VERSION" \
+  obtain "$work/cache/$ch_asset-$CLOUD_HYPERVISOR_VERSION" \
     "https://github.com/cloud-hypervisor/cloud-hypervisor/releases/download/$CLOUD_HYPERVISOR_VERSION/$ch_asset" "${!ch_sha}"
   chmod 0755 "$work/cache/$ch_asset-$CLOUD_HYPERVISOR_VERSION"
-  download "$work/cache/$CLOUDHV_FIRMWARE_RELEASE-${!firmware_name}" \
+  obtain "$work/cache/$CLOUDHV_FIRMWARE_RELEASE-${!firmware_name}" \
     "https://github.com/cloud-hypervisor/edk2/releases/download/$CLOUDHV_FIRMWARE_RELEASE/${!firmware_name}" "${!firmware_sha}"
   hypervisor=$work/cache/$ch_asset-$CLOUD_HYPERVISOR_VERSION
   firmware=$work/cache/$CLOUDHV_FIRMWARE_RELEASE-${!firmware_name}
@@ -116,8 +140,10 @@ ethernets:
     routes: [ { to: default, via: "$host_ip" } ]
     nameservers: { addresses: [ "1.1.1.1", "9.9.9.9" ] }
 EOF
+  local size=8M
+  [ ! -f "$dir/$kind_name" ] || size=32M
   rm -f "$image"
-  truncate -s 8M "$image"
+  truncate -s "$size" "$image"
   mkfs.vfat -n CIDATA "$image" >/dev/null
   mcopy -o -i "$image" "$dir"/* ::/
 }
@@ -197,6 +223,7 @@ build() {
   local dir=$work/build-$arch
   rm -rf "$dir"
   mkdir -p "$dir/seed" "$out"
+  [ -z "$files" ] || provided "$dir/seed/$kind_name" "$kind_name" "${!kind_sha}"
   local cloud=$work/cache/$UBUNTU_SUITE-$UBUNTU_SERIAL-server-cloudimg-$arch.img
   download "$cloud" "https://cloud-images.ubuntu.com/$UBUNTU_SUITE/$UBUNTU_SERIAL/$UBUNTU_SUITE-server-cloudimg-$arch.img" "${!image_sha}"
   qemu-img convert -f qcow2 -O raw "$cloud" "$dir/disk.raw"

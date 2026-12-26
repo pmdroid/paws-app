@@ -12,11 +12,10 @@ import {
 import { findOpenQuestion } from "../../src/questions";
 import { itemOwnerScopeSteps } from "../../src/runner-placement";
 import { handleWorkRequest, WORK_API_PATH } from "../../src/work-start";
-import { workspaceId as newId } from "../../src/workspace";
 import { cloneRunnerPg } from "../e2e-harness";
 import { githubSignIn, ORIGIN } from "../github-sign-in";
 import { runnerCheckout } from "../helpers";
-import { currentRunnerHost, reportFixtureBindings } from "../pglite-fixtures";
+import { enrollingVmDriver } from "./fixtures/enrolling-vm";
 import { connectRepository } from "./fixtures/standalone-workspace";
 import { widgetAgent } from "./fixtures/widget-agent";
 import type { Proof } from "./harness";
@@ -46,6 +45,7 @@ export default {
         memberUserId: scope.ownerUserId,
         itemId,
         now,
+        repository: { kind: "none" },
         providers: ["exe-dev"],
         create: options?.create,
       });
@@ -125,47 +125,9 @@ export default {
         now,
       }),
     );
-    const runnerId = newId(now);
+    const enrolling = enrollingVmDriver(db, driver, { workspaceId, userId }, [repository]);
     const sweep = createIssueVmSweep(db, {
-      drivers: {
-        "exe-dev": {
-          ...driver,
-          async create(id, call) {
-            await driver.create(id, call);
-            const enrollment = { name: "paws-iv-" + id.toLowerCase(), tokenHash: "fixture", now };
-            await db.transaction(function* (q) {
-              yield* data.createRunnerEnrollmentSteps(q, {
-                ...enrollment,
-                id: newId(now),
-                workspaceId,
-                userId,
-                expiresAt: now + 600000,
-                issueVmId: id,
-              });
-              yield* data.enrollRunnerSteps(q, {
-                ...enrollment,
-                runnerId,
-                certificate: {
-                  fingerprint: "fake",
-                  serial: "1",
-                  pem: "pem",
-                  notBefore: now,
-                  notAfter: now + 600000,
-                },
-              });
-              yield* data.noteRunnerSeenSteps(q, runnerId, now);
-              yield* q.exec(currentRunnerHost(q, runnerId, now));
-              yield* data.recordRunnerRepositoriesSteps(q, runnerId, [repository], now);
-            });
-            await reportFixtureBindings(db, workspaceId, runnerId, now);
-            const bindings = await data.listAgentBindings(db, workspaceId);
-            proof.expect(
-              "the VM binds both stored accounts",
-              bindings.filter((b) => b.runnerId === runnerId).length === 2,
-            );
-          },
-        },
-      },
+      drivers: { "exe-dev": enrolling.driver },
       now: Date.now,
     });
     const form = {
@@ -190,6 +152,11 @@ export default {
     await proof.dispatch();
     await sweep();
     await sweep();
+    const bindings = await data.listAgentBindings(db, workspaceId);
+    proof.expect(
+      "the VM binds both stored accounts",
+      bindings.filter((b) => b.runnerId === enrolling.runnerId).length === 2,
+    );
     await proof.dispatch();
     const question = () => findOpenQuestion(proof.store, item.sessionId);
     assert(await proof.waitFor("the agent asks in Paws", async () => !!(await question()), 15000));

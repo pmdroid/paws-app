@@ -86,6 +86,7 @@ test("a steady-state scheduler tick over 20 queued items stays within its query 
           workspaceId: workspace.id,
           itemId,
           memberUserId: userId,
+          repository: { kind: "none" },
           providers: ["host"],
           now,
         }),

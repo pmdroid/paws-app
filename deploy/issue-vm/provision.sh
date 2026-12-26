@@ -19,9 +19,13 @@ case $arch in
   *) die "Unsupported architecture: $arch" ;;
 esac
 
+verify() {
+  printf '%s  %s\n' "$3" "$1" | sha256sum -c --quiet - || die "Checksum mismatch for $2"
+}
+
 fetch() {
   curl --proto '=https' --tlsv1.2 -fsSL --retry 5 --retry-delay 2 -o "$1" "$2"
-  printf '%s  %s\n' "$3" "$1" | sha256sum -c --quiet - || die "Checksum mismatch for $2"
+  verify "$1" "$2" "$3"
 }
 
 printf '%s\n' 'vm.overcommit_memory = 1' > /etc/sysctl.d/90-paws-overcommit.conf
@@ -37,7 +41,7 @@ workdir=$(mktemp -d)
 trap 'rm -rf "$workdir"' EXIT
 
 deb="$workdir/paws-runner_${PAWS_RUNNER_VERSION}_$arch.deb"
-fetch "$deb" "https://github.com/pmdroid/paws-app/releases/download/v$PAWS_RUNNER_VERSION/paws-runner_${PAWS_RUNNER_VERSION}_$arch.deb" "$runner_sha256"
+fetch "$deb" "https://get.paws.boo/apt/pool/main/p/paws-runner/paws-runner_${PAWS_RUNNER_VERSION}_$arch.deb" "$runner_sha256"
 chmod 0644 "$deb"
 install -D -o root -g root -m 0644 /dev/null /etc/paws-runner/issue-vm
 [ -f /etc/paws-runner/issue-vm ] || die "The issue VM marker is missing"
@@ -52,7 +56,13 @@ if ! grep -Fxq -- "$entry" /etc/fstab; then
   printf '%s\n' "$entry" >> /etc/fstab
 fi
 
-fetch "$workdir/kind" "https://github.com/kubernetes-sigs/kind/releases/download/$KIND_VERSION/kind-linux-$arch" "$kind_sha256"
+provided="$(dirname "$1")/kind-linux-$arch"
+if [ -f "$provided" ]; then
+  cp "$provided" "$workdir/kind"
+  verify "$workdir/kind" "$provided" "$kind_sha256"
+else
+  fetch "$workdir/kind" "https://github.com/kubernetes-sigs/kind/releases/download/$KIND_VERSION/kind-linux-$arch" "$kind_sha256"
+fi
 install -m 0755 "$workdir/kind" /usr/local/bin/kind
 
 cat > /etc/systemd/system/paws-sleep-check.socket <<'EOF'

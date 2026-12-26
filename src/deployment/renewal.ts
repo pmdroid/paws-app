@@ -2,6 +2,7 @@ import { loadRunnerControl, loadRuntime, type EnvSource } from "../config";
 import {
   certificateCovers,
   loadPublicTls,
+  loadRunnerCa,
   loadRunnerTls,
   publicTlsProxy,
   type PublicTls,
@@ -37,9 +38,16 @@ export function validatePublicTlsFiles(source: EnvSource): PublicTls {
 
 export function validateTlsRenewal(source: EnvSource): TlsRenewal {
   const proxy = publicTlsProxy(source);
-  const publicTls = proxy ? undefined : validatePublicTls(source);
   const control = loadRunnerControl(source, loadRuntime(source).env);
-  const runnerTls = control === null ? undefined : loadRunnerTls(control, publicTls, proxy);
+  const localDashboard = source.PAWS_PUBLIC_DASHBOARD !== "1" && control?.enrollment;
+  const publicTls = proxy
+    ? undefined
+    : localDashboard
+      ? loadPublicTls(source)
+      : validatePublicTls(source);
+  if (control === null) return { publicTls, runnerTls: undefined };
+  const runnerTls = loadRunnerTls(control, publicTls, proxy);
+  loadRunnerCa(control.caPath, runnerTls);
   return { publicTls, runnerTls };
 }
 

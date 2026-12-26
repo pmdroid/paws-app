@@ -1,5 +1,6 @@
 export {
   loadPublicTls,
+  loadRunnerCa,
   loadRunnerTls,
   publicTlsProxy,
   PROXY_RUNNER_TLS_REQUIRED,
