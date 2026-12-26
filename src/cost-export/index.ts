@@ -31,6 +31,7 @@ export type CostExportStorage = {
 
 const PREFIX = "paws/costs";
 const NEEDS_S3 = "Cost export needs S3 storage: set PAWS_S3_* or Workspace › Storage.";
+const NEEDS_PLUGIN = "Install the cost export plugin first.";
 
 function safeError(error: unknown, storage: CostExportStorage) {
   return storage
@@ -63,7 +64,7 @@ async function runCostExport(
   trigger: "schedule" | "manual",
   { from, to }: { from: number; to: number },
   now = Date.now,
-  exporter: Exporter = parquetExporter,
+  exporter: Exporter,
   timeoutMs = COST_EXPORT_TIMEOUT_MS,
 ) {
   const startedAt = now();
@@ -118,13 +119,23 @@ const JOB = "cost-export.daily";
 const HOUR_MS = 3_600_000;
 const midnight = (time: number) => Math.floor(time / DAY_MS) * DAY_MS;
 
+export async function costExportEnabled(store: Db, home: string): Promise<boolean> {
+  return (await listWorkspaceIds(store)).some((id) => {
+    try {
+      return readCostSettings(home, id).enabled;
+    } catch {
+      return false;
+    }
+  });
+}
+
 export async function registerCostExport(
   store: Db,
   jobs: Pick<JobLoop, "register">,
   home: string,
   storage: CostExportStorage | null,
   now = Date.now,
-  exporter: Exporter = parquetExporter,
+  exporter: Exporter | null = parquetExporter,
   timeoutMs = COST_EXPORT_TIMEOUT_MS,
 ) {
   async function enqueue(at: number) {
@@ -141,7 +152,7 @@ export async function registerCostExport(
   }
   jobs.register(JOB, async (job) => {
     await enqueue(now() + 1);
-    if (!storage) return;
+    if (!storage || !exporter) return;
     const { day } = job.payload as { day: number };
     for (const id of await listWorkspaceIds(store)) {
       const settings = readCostSettings(home, id);
@@ -183,7 +194,7 @@ export async function handleCostExportRequest(
   csrfToken: string,
   origin?: string,
   storage: CostExportStorage | null = null,
-  exporter: Exporter = parquetExporter,
+  exporter: Exporter | null = parquetExporter,
 ) {
   const local = localRequest(request, origin);
   if (principal ? !isWorkspaceAdmin(principal.role) : !local)
@@ -202,7 +213,9 @@ export async function handleCostExportRequest(
     return Response.json({ runs: await store.run((q) => costExportRunsSteps(q, workspaceId)) });
   if (path === SETTINGS) {
     const settings = readCostSettings(home, workspaceId);
-    if (request.method === "GET") return Response.json(settings);
+    if (request.method === "GET")
+      return Response.json({ ...settings, available: exporter !== null });
+    if (!exporter) return Response.json({ error: NEEDS_PLUGIN }, { status: 409 });
     const input = parseCostSettings(await readJson(request).catch(() => null));
     if (!input.success)
       return Response.json({ error: "Invalid cost export settings." }, { status: 400 });
@@ -210,6 +223,7 @@ export async function handleCostExportRequest(
     if (enabled && !storage) return Response.json({ error: NEEDS_S3 }, { status: 400 });
     return Response.json(await saveCostSettings(home, workspaceId, enabled));
   }
+  if (!exporter) return Response.json({ error: NEEDS_PLUGIN }, { status: 409 });
   if (!storage) return Response.json({ error: NEEDS_S3 }, { status: 400 });
   if (path === CHECK) {
     try {

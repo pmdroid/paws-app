@@ -36,7 +36,7 @@ const priceDraft = (price?: ModelPrice) =>
     const micros = price?.[key];
     return micros == null ? "" : String(micros / MICROS_PER_USD);
   });
-type ExportSettings = { enabled: boolean };
+type ExportSettings = { enabled: boolean; available?: boolean };
 type ExportRun = {
   id: string;
   trigger: "schedule" | "manual";
@@ -487,6 +487,7 @@ function ExportControls({
 
 function ExportToS3() {
   const { data, message, retry } = useResource(loadExport);
+  if (data?.[0].available === false) return null;
   return (
     <section aria-label="Export to S3" className="mt-4 min-w-0">
       <SettingsSection>Export to S3</SettingsSection>

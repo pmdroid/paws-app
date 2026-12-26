@@ -104,10 +104,13 @@ export function createPluginPackages(options: {
   bundled?: readonly Readonly<{ kind: string; id: string }>[];
   /* Why: VM keys are kept with the secrets, so the database can't tell whether a provider has one. */
   savedVmKeys?: () => readonly string[];
+  /* Why: The exports that a workspace switched on, by plugin ID. */
+  usedExporters?: () => Promise<readonly string[]>;
 }) {
   const { store, registry, now = Date.now, timeoutMs = 60_000 } = options;
   const request = options.fetch ?? ((url, init) => fetch(url, init));
   const { moved = MOVED_PLUGINS, bundled = BUNDLED_PLUGINS, savedVmKeys = () => [] } = options;
+  const { usedExporters = async () => [] } = options;
   const base = (options.baseUrl ?? NPM_REGISTRY_URL).replace(/\/+$/, "");
 
   async function fetchPackage(
@@ -130,7 +133,7 @@ export function createPluginPackages(options: {
     const plugin = verifyPluginPackage(manifestBytes, code);
     if (plugin.manifest.package !== name || plugin.manifest.version !== version)
       throw new PluginPackageError("The plugin's manifest names another package or version.");
-    if (["stage", "code-host", "exporter"].includes(plugin.manifest.kind))
+    if (["stage", "code-host"].includes(plugin.manifest.kind))
       throw new PluginPackageError("Paws can't install plugins of this kind yet.");
     return plugin;
   }
@@ -192,6 +195,7 @@ export function createPluginPackages(options: {
     /* Invariant: `inUse` needs its package to go on. `available` is what a new Paws can add from the fixed list. */
     async moved(): Promise<{ inUse: MovedPluginInUse[]; available: MovedPluginInUse[] }> {
       const keys = savedVmKeys();
+      const exporters = await usedExporters();
       return store.run(function* (q) {
         const installed = new Set((yield* pluginPackagesSteps(q)).map((row) => row.package));
         const inUse: MovedPluginInUse[] = [];
@@ -200,7 +204,8 @@ export function createPluginPackages(options: {
           const ships = bundled.some((entry) => entry.kind === kind && entry.id === id);
           if (installed.has(name) || (ships && release === null)) continue;
           const keyed = kind === "vm-provider" && keys.includes(id);
-          const used = keyed || (yield* pluginInUseSteps(q, kind, id));
+          const exporting = kind === "exporter" && exporters.includes(id);
+          const used = keyed || exporting || (yield* pluginInUseSteps(q, kind, id));
           if (!used && (ships || release === null)) continue;
           (used ? inUse : available).push({
             kind,

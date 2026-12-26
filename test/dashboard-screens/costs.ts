@@ -169,6 +169,24 @@ const press = (name: string) => async (page: Page) => {
       .click();
 };
 
+const openSettings: Screen["act"] = async (page) => {
+  await page
+    .getByRole("tab", { name: "Settings" })
+    .or(page.getByRole("button", { name: "Cost settings" }))
+    .click();
+  await page.getByRole("spinbutton", { name: "build-runner-01" }).waitFor();
+};
+const settings = (available: boolean) => ({
+  ...api,
+  "/api/settings/runner-prices": {
+    runners: [{ runnerId: "runner", name: "build-runner-01", monthlyUsd: 120 }],
+  },
+  "/api/settings/model-prices": { seenModels: [], prices: [] },
+  "/api/settings/storage": { kind: "s3" },
+  "/api/settings/cost-export": { enabled: true, available },
+  "/api/settings/cost-export/runs": { runs: [] },
+});
+
 export default [
   { name: "costs", path: "/costs", api },
   { name: "costs-by-model", path: "/costs", api, act: press("Model") },
@@ -210,15 +228,6 @@ export default [
     path: "/costs",
     api: { ...statusApi(), "/api/costs": { total: nothing, entries: [] } },
   },
-  {
-    name: "costs-settings-tab",
-    path: "/costs",
-    api,
-    async act(page) {
-      await page
-        .getByRole("tab", { name: "Settings" })
-        .or(page.getByRole("button", { name: "Cost settings" }))
-        .click();
-    },
-  },
+  { name: "costs-settings-tab", path: "/costs", api: settings(true), act: openSettings },
+  { name: "costs-settings-no-export", path: "/costs", api: settings(false), act: openSettings },
 ] satisfies Screen[];

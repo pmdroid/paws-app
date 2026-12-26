@@ -14,7 +14,7 @@ import {
   type VmPluginSettings,
 } from "./settings";
 import { workspaceWebhookDeliverer } from "./workspace-webhooks";
-import { registerCostExport } from "./cost-export";
+import { costExportEnabled, registerCostExport } from "./cost-export";
 import { registerInfraCosts } from "./infra-costs";
 import { revokeTokensInText } from "./mcp-oauth";
 import { assetPath, buildVersion, compiled } from "./assets";
@@ -287,6 +287,7 @@ import type {
   PluginInstallation,
 } from "./plugins";
 import {
+  costExporter,
   createPluginPackages,
   handlePluginPackages,
   installedPluginChecks,
@@ -1458,6 +1459,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     store,
     registry: createNpmRegistry(),
     savedVmKeys: () => savedVmProviderKeys(paths.home),
+    usedExporters: async () => ((await costExportEnabled(store, paths.home)) ? ["parquet"] : []),
   });
   const agentCatalog = options?.refreshAgentCatalog
     ? createAgentCatalog({ store, registry: createNpmRegistry() })
@@ -2649,6 +2651,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       deployLag,
       costs: createCostsHandler(store),
       costExportStorage: s3,
+      costExporter: costExporter(installedPlugins),
       issueVmProviders,
       pluginSetup: async () => {
         const stored = await pluginPackages.list();
@@ -3954,7 +3957,16 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       });
       await maintainPglite(store, created.jobs, journal);
       await registerInfraCosts(store, created.jobs);
-      await registerCostExport(store, created.jobs, paths.home, s3);
+      await registerCostExport(
+        store,
+        created.jobs,
+        paths.home,
+        s3,
+        Date.now,
+        costExporter(installedPlugins),
+      );
+      for (const { detail } of movedPluginChecks((await pluginPackages.moved()).inUse))
+        journal(detail);
       if (agentCatalog) {
         const agentUpdates = createAgentUpdates({ store, catalog: agentCatalog, journal });
         created.jobs.register(AGENT_UPDATES_JOB, (_job, context) =>

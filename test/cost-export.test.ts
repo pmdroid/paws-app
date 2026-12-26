@@ -9,6 +9,8 @@ import { openSecretAt, saveSecret, useDatabaseSecrets } from "../src/credentials
 import { setJournalSink } from "../src/journal";
 import { loadRunnerTranscriptS3 } from "../src/runner-transcript-config";
 import { listJobs, readSecretSteps, pgSchema, type JobContext, type JobHandler } from "../src/db";
+import { parquetExporter, type Exporter } from "../src/plugins";
+import { packagedPlugin } from "./packaged-plugin";
 import { tempStore } from "./pglite";
 import { withoutForeignKeys } from "./pglite-fixtures";
 
@@ -18,7 +20,12 @@ const to = "2026-12-03";
 const time = Date.parse(from);
 const secret = "fake-shared-key-secret";
 
-test("admin export writes typed daily Parquet and records redacted failures", async () => {
+const title = "admin export (%s) writes typed daily Parquet and records redacted failures";
+test.each(["bundled", "packaged"])(title, async (copy) => {
+  const exporter =
+    copy === "bundled"
+      ? parquetExporter
+      : ((await packagedPlugin("cost-export")) as { default: () => Exporter }).default();
   const home = await mkdtemp(join(tmpdir(), "cost-export-test-"));
   const { db, close } = await tempStore();
   const files = new Map<string, ArrayBuffer>();
@@ -75,6 +82,7 @@ test("admin export writes typed daily Parquet and records redacted failures", as
       "test",
       undefined,
       target,
+      exporter,
     );
   const parquet = (table: string, day = from) =>
     files.get(`/shared-bucket/paws/costs/workspace/${table}/dt=${day}/part-0.parquet`)!;
@@ -123,7 +131,7 @@ test("admin export writes typed daily Parquet and records redacted failures", as
       enabled: false,
     };
     await saveSecret(secretPath, JSON.stringify(legacy));
-    expect(await (await request("")).json()).toEqual({ enabled: false });
+    expect(await (await request("")).json()).toEqual({ enabled: false, available: true });
     const refused = await request("", "PUT", { enabled: true }, null);
     expect(refused.status).toBe(400);
     expect(await refused.json()).toEqual({
@@ -134,7 +142,9 @@ test("admin export writes typed daily Parquet and records redacted failures", as
     const loop = { register: (_: string, run: JobHandler) => void (daily = run) };
     const lines: string[] = [];
     const restoreJournal = setJournalSink((line) => lines.push(line));
-    await registerCostExport(db, loop, home, storage, () => clock++).finally(restoreJournal);
+    await registerCostExport(db, loop, home, storage, () => clock++, exporter).finally(
+      restoreJournal,
+    );
     expect(lines.filter((line) => line.includes("export-bucket"))).toHaveLength(1);
     expect(lines.join("\n")).not.toContain(legacy.secretAccessKey);
     const saved = await request("", "PUT", { ...legacy, enabled: true });
@@ -148,7 +158,9 @@ test("admin export writes typed daily Parquet and records redacted failures", as
     const manual = await (await request("/run", "POST", { from, to })).json();
     expect(manual).toMatchObject({ status: "ok", files: 6, rows: 5 });
     expect(files.size).toBe(6);
-    expect(await (await request("/runs")).json()).toMatchObject({ runs: [{ trigger: "manual" }] });
+    expect(await (await request("/runs")).json()).toMatchObject({
+      runs: [{ trigger: "manual" }],
+    });
     for (const [table, count] of [
       ["agent_usage", 3],
       ["infra_cost", 2],
