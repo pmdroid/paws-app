@@ -17,7 +17,7 @@ import {
   beginMergeCall,
 } from "../db";
 import { eq } from "drizzle-orm";
-import { mergeHarnessPg, pendingCi, type MergeHarnessPg } from "./advance-harness";
+import { mergeHarnessPg, pendingCi, type MergeHarnessPg } from "../../test/merge/advance-harness";
 import { tempStore } from "../../test/pglite";
 
 let harness: MergeHarnessPg | undefined;
@@ -76,7 +76,7 @@ describe("a Paws restart and the merge queue", () => {
         if (
           args.includes("fetch") &&
           args.includes(h.bare) &&
-          ++fetches === 2 &&
+          ++fetches === 1 &&
           failure === "fetch"
         )
           throw error;
@@ -103,7 +103,7 @@ describe("a Paws restart and the merge queue", () => {
     };
     expect(await h.pass(item.id)).toMatchObject({
       kind: "failed",
-      message: "merge failed with status 403",
+      message: "merge failed: GitHub answered 403.",
     });
     expect(await mergeCallInFlight(h.db, item.id)).toBe(false);
     expect(h.github.merged).toEqual([]);

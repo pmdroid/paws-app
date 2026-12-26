@@ -1,6 +1,7 @@
 import type { Db } from "../db";
-import { branchHasMergeQueue, type GitHubQueueMergeInput, type SerialMergeResult } from "../github";
+import type { QueueCache } from "./host-queue";
 import type { MergePull } from "./orders";
+import type { SerialMergeResult } from "./result";
 
 const BASE_QUEUE_TTL_MS = 10 * 60_000;
 
@@ -39,27 +40,18 @@ function fresh(cache: Map<string, Answer>, key: string, now: number): boolean | 
 
 export async function baseHasMergeQueue(
   store: Db,
-  published: Pick<MergePull, "github" | "repository" | "pull" | "signal">,
+  published: Pick<MergePull, "host" | "change" | "head" | "repository" | "pull" | "signal">,
   now: number,
 ): Promise<boolean> {
-  const { github, repository } = published;
+  const { host, change, head, signal } = published;
   const cache = cacheFor(store);
   if (cache.has(pullKey(published))) return true;
   const key = branchKey(published, PAWS_BASE_BRANCH);
   const cached = fresh(cache, key, now);
   if (cached !== undefined) return cached;
-  const found = await branchHasMergeQueue({
-    owner: repository.owner,
-    repo: repository.repo,
-    branch: PAWS_BASE_BRANCH,
-    client: github.client,
-    appId: github.appId,
-    installationId: github.installationId,
-    privateKeyPem: github.privateKeyPem,
-    ...(github.tokenProvider ? { tokenProvider: github.tokenProvider } : {}),
-    signal: published.signal,
-  });
-  if (found === null) return false;
+  const read = await host.state(change, head, { signal });
+  if (read.outcome !== "ready" || !read.state.rules.known) return false;
+  const found = read.state.rules.value.queue;
   cache.set(key, { found, at: now });
   return found;
 }
@@ -68,7 +60,7 @@ export function baseQueueCache(
   store: Db,
   published: Pick<MergePull, "repository">,
   now: () => number,
-): NonNullable<GitHubQueueMergeInput["queueCache"]> {
+): QueueCache {
   const cache = cacheFor(store);
   return {
     get: (branch) => fresh(cache, branchKey(published, branch), now()),
@@ -89,8 +81,9 @@ export function forgetRequiredQueue(store: Db, published: Target): void {
 export function refusedForMergeQueue(result: SerialMergeResult | null): boolean {
   return (
     result?.outcome === "merge_denied" &&
-    /must be made through (?:a|the) merge queue/i.test(
-      `${result.reason ?? ""} ${result.message ?? ""}`,
-    )
+    (result.why === "queue_required" ||
+      /must be made through (?:a|the) merge queue/i.test(
+        `${result.reason ?? ""} ${result.message ?? ""}`,
+      ))
   );
 }

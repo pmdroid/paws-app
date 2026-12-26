@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { runGitHubGit, defaultGitExec, type GitExec } from "../git";
-import { rebaseOntoMain, squashPull } from "./merge";
+import { squashPull } from "../../test/merge/merge-lane";
+import { rebaseOntoMain } from "./merge";
 import { publishAccepted, pushBranch } from "./pulls";
 import { fakeMergeReadiness, fakeRequiredChecks } from "./fake";
 import type { GitHubClient } from "./types";
@@ -175,13 +176,14 @@ test("clone, refresh, push, PR and serial rebase merge retain ordinary behavior"
     async request(input) {
       expect(input.token).toBe(token);
       if (input.path === "/graphql") {
-        const { head } = (input.body as { variables: { head: string } }).variables;
-        return { status: 200, body: fakeMergeReadiness(head) };
+        const { head } = (input.body as { variables: { head?: string } }).variables;
+        return { status: 200, body: fakeMergeReadiness(head ?? "") };
       }
       const required = fakeRequiredChecks(input);
       if (required) return required;
       if (input.method === "POST") return { status: 201, body: { number: 38 } };
       if (input.method === "PUT") return { status: 200, body: { merged: true, sha: "merged" } };
+      if (input.method === "GET") return { status: 404, body: {} };
       throw new Error("unexpected request");
     },
   };

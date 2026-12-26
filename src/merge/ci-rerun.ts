@@ -5,14 +5,14 @@ import {
   type CiRerun,
   type Db,
 } from "../db";
-import { rerunFailedCi, type CiRerunRequest } from "../github";
+import type { CiRerunClaims, CiRerunResult } from "./result";
 
 export async function rerunItemCi(options: {
   store: Db;
   itemId: string;
   label: string;
   reason: string;
-  github: CiRerunRequest;
+  rerun: (claims: CiRerunClaims) => Promise<CiRerunResult>;
   now: () => number;
   journal?: ((line: string) => void) | undefined;
   agentTurnVersion?: number;
@@ -26,8 +26,7 @@ export async function rerunItemCi(options: {
       ? "automatic"
       : "agent";
   const claimed = { head: "" };
-  const result = await rerunFailedCi({
-    ...options.github,
+  const claims: CiRerunClaims = {
     alreadyRerun: (head) =>
       store.run((q) => ciRerunLimitReachedSteps(q, itemId, head, source, options.limit)),
     claimRerun: async (head) => {
@@ -44,7 +43,8 @@ export async function rerunItemCi(options: {
       claimed.head = head;
       return true;
     },
-  }).catch(async (error: unknown) => {
+  };
+  const result = await options.rerun(claims).catch(async (error: unknown) => {
     if (claimed.head)
       await store.transaction((q) =>
         finishCiRerunSteps(q, { itemId, head: claimed.head, source }, []),

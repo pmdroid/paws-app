@@ -1,0 +1,386 @@
+import { logTail } from "../core";
+import { journalCaught } from "../journal";
+import type { ChangeState, ChangeStateResult, ReadyToMerge } from "../plugins";
+import { decideMerge, type MergeDecision } from "./decide";
+import {
+  readinessOf,
+  shownCheck,
+  UNREADABLE,
+  withoutOwnThreads,
+  type PullReview,
+  type Readiness,
+} from "./readiness";
+import {
+  MergeCallError,
+  type MergeLane,
+  type PullFacts,
+  type PullFactsRead,
+  type StateLane,
+  type SerialMergeResult,
+} from "./result";
+
+const STATE_READS = 3;
+const STATE_RETRY_MS = 10_000;
+const LOG_READ_MS = 30_000;
+const MERGES_UNKNOWN_RECHECK_MS = 60_000;
+const UNKNOWN_RETRY_MS = [30_000, 120_000];
+const BASE_MODIFIED_RETRIES = 3;
+const BASE_MODIFIED_RETRY_MS = 30_000;
+const PAWS_BASE_BRANCH = "main";
+const HEAD_MOVED: Readiness = {
+  outcome: "sha_moved",
+  message: "pull request head changed before merge",
+};
+const LINEAR_WAIT = /Linear GraphQL: RATELIMITED|Linear publication freshness is pending/;
+
+const publishedAt = async (lane: StateLane, head: string) =>
+  (await lane.publishedAt?.(head)) ?? null;
+
+export type LaneRead = { state: ChangeState | null; readiness: Readiness };
+
+export function reviewOf({ review }: Pick<ChangeState, "review">): PullReview {
+  return review.known ? review.value : "unreadable";
+}
+
+export async function readReview(
+  { host, change, signal }: Pick<StateLane, "host" | "change" | "signal">,
+  head: string,
+): Promise<PullReview> {
+  let read = await host.state(change, head, { signal });
+  if (read.outcome === "head_moved") read = await host.state(change, read.head, { signal });
+  if (read.outcome !== "ready") return "unreadable";
+  return read.state.change.state === "open" ? reviewOf(read.state) : "none";
+}
+
+function unreadReason(read: ChangeStateResult): string {
+  if (read.outcome === "unknown") return read.message;
+  if (read.outcome !== "ready") return "";
+  const { checks, missingRuns, baseChecks, openThreads, rules } = read.state;
+  return [checks, missingRuns, baseChecks, openThreads, rules]
+    .map((part) => (part.known ? "" : part.reason))
+    .join("\n");
+}
+
+async function readOnce(lane: StateLane, head: string): Promise<LaneRead> {
+  const { host, change, signal, countRead = (_, run) => run() } = lane;
+  const read = await countRead(head, () => host.state(change, head, { signal }));
+  if (read.outcome === "head_moved") return { state: null, readiness: HEAD_MOVED };
+  const state = read.outcome === "ready" ? withoutOwnThreads(read.state, lane.ownComment) : null;
+  const readiness = state
+    ? readinessOf({ state, publishedAt: await publishedAt(lane, head), now: lane.now() })
+    : UNREADABLE;
+  if (readiness === UNREADABLE && LINEAR_WAIT.test(unreadReason(read)))
+    return {
+      state: null,
+      readiness: {
+        outcome: "pending",
+        message: "Waiting for Linear's rate limit to reset before reading GitHub.",
+      },
+    };
+  return { state, readiness };
+}
+
+/* Invariant: Every call reads the host again. A state is never kept for a later decision. */
+export async function readState(lane: StateLane, head: string): Promise<LaneRead> {
+  for (let read = 1; ; read++) {
+    if (await lane.isCancelled())
+      return { state: null, readiness: { outcome: "blocked", message: "merge cancelled" } };
+    const now = await readOnce(lane, head);
+    if (now.readiness !== UNREADABLE || read === STATE_READS) return now;
+    await lane.sleep(STATE_RETRY_MS);
+  }
+}
+
+export async function withLogs(
+  lane: StateLane,
+  { state, readiness }: LaneRead,
+): Promise<Readiness> {
+  if (readiness.outcome !== "ci_failed" || !state?.checks.known) return readiness;
+  const tails = new Map<string, string>();
+  for (const check of state.checks.value) {
+    if (check.state !== "failed" || !check.run?.jobId || !lane.host.checkLogs) continue;
+    const signal = AbortSignal.any([lane.signal, AbortSignal.timeout(LOG_READ_MS)]);
+    const log = await lane.host
+      .checkLogs(lane.change.repository, check.run, { signal })
+      .catch((error: unknown) => {
+        lane.signal.throwIfAborted();
+        journalCaught(error, "merge.host.checkLogs", null);
+        return null;
+      });
+    const tail = log?.state === "ready" ? logTail(log.value) : "";
+    if (tail !== "") tails.set(check.name, tail);
+  }
+  return {
+    ...readiness,
+    failedChecks: readiness.failedChecks?.map((check) => ({
+      ...check,
+      logTail: tails.get(check.name) ?? null,
+    })),
+    checks: state.checks.value.map((check) => shownCheck(check, tails.get(check.name))),
+  };
+}
+
+export async function readLaneFacts(lane: MergeLane): Promise<PullFactsRead> {
+  const { branch, git } = lane;
+  const stopped = (outcome: "dirty" | "blocked", message: string): PullFactsRead => ({
+    kind: "stopped",
+    result: { merged: false, outcome, branch, message },
+  });
+  if (await git.dirty()) return stopped("dirty", "worktree has uncommitted changes");
+  if (await lane.isCancelled()) return stopped("blocked", "merge cancelled");
+  const { base, head, containsMain } = await git.heads();
+  const read = await readState(lane, head);
+  const overlap =
+    lane.overlap && !containsMain ? await readOverlap(lane, read.state, { main: base, head }) : {};
+  return {
+    kind: "facts",
+    branch,
+    head,
+    base,
+    containsMain,
+    ...overlap,
+    readiness: await withLogs(lane, read),
+    review: read.state ? reviewOf(read.state) : "unreadable",
+  };
+}
+
+async function readOverlap(
+  lane: MergeLane,
+  state: ChangeState | null,
+  heads: { main: string; head: string },
+): Promise<Pick<PullFacts, "apart" | "shared" | "upToDateRule">> {
+  const { anyFiles = false, packages = [] } = lane.overlap ?? {};
+  const shared = anyFiles ? [] : await lane.git.shared(heads, packages);
+  if (shared.length > 0) return { apart: false, shared };
+  const rules = state?.rules;
+  if (!rules?.known) return { apart: false, shared };
+  return rules.value.upToDate
+    ? { apart: false, shared, upToDateRule: true }
+    : { apart: true, shared };
+}
+
+type Expected = { head: string; base: string };
+type Checked = { stopped: SerialMergeResult } | { ready: ReadyToMerge<"merge"> };
+
+/* Why: Main or CI can change while Paws reads, and an approval counts only for the commits that Paws checked. */
+async function checkAgain(lane: MergeLane, expected: Expected): Promise<Checked> {
+  const { branch } = lane;
+  const { head } = expected;
+  const stop = (result: Omit<SerialMergeResult, "merged" | "branch">) => ({
+    stopped: { merged: false, branch, head, ...result },
+  });
+  const read = await readState(lane, head);
+  const { state, readiness } = read;
+  if (state) {
+    const target = state.change.base;
+    const base = target.branch === PAWS_BASE_BRANCH ? target.commit : (await lane.git.heads()).base;
+    if (base !== expected.base)
+      return stop({ outcome: "sha_moved", base, message: "main moved before merge" });
+  }
+  if (readiness.outcome !== "ready" || !state)
+    return stop({
+      outcome: readiness.outcome === "sha_moved" ? "sha_moved" : "blocked",
+      message: readiness.message,
+      readiness: await withLogs(lane, read),
+    });
+  if (await lane.isCancelled()) return { stopped: cancelled(branch) };
+  const decision = decideMerge({
+    way: "merge",
+    state,
+    publishedAt: await publishedAt(lane, head),
+    now: lane.now(),
+  });
+  return decision.outcome === "ready"
+    ? { ready: decision.ready }
+    : stop(refusal(decision, state, lane.now()));
+}
+
+function refusal(
+  decision: Exclude<MergeDecision<"merge">, { outcome: "ready" }>,
+  state: ChangeState,
+  now: number,
+): Omit<SerialMergeResult, "merged" | "branch"> {
+  const { message } = decision;
+  const base = state.change.base.commit;
+  if (decision.outcome !== "blocked")
+    return {
+      outcome: "blocked",
+      message,
+      readiness: {
+        outcome: "pending",
+        message,
+        recheckAt: now + MERGES_UNKNOWN_RECHECK_MS,
+      },
+    };
+  switch (decision.why) {
+    case "conflict":
+      return { outcome: "conflict", base, message };
+    case "queue_required":
+      return { outcome: "merge_denied", why: "queue_required", reason: message, message };
+    case "behind":
+      return behind(state);
+    case "review":
+      return { outcome: "blocked", message, review: reviewOf(state) };
+    case "unreadable":
+      return {
+        outcome: "blocked",
+        message,
+        ...(state.review.known ? {} : { review: "unreadable" as const }),
+      };
+    case "closed":
+      return { outcome: "blocked", message };
+  }
+}
+
+/* Why: Paws brings a branch onto main only, so a branch behind another base needs a person. */
+function behind({ change }: ChangeState): Omit<SerialMergeResult, "merged" | "branch"> {
+  const message = `GitHub refused the merge: the branch is behind ${change.base.branch}`;
+  return change.base.branch === PAWS_BASE_BRANCH
+    ? { outcome: "sha_moved", base: change.base.commit, message }
+    : { outcome: "merge_denied", why: "behind", reason: message, message };
+}
+
+export function cancelled(branch: string): SerialMergeResult {
+  return { merged: false, outcome: "blocked", branch, message: "merge cancelled" };
+}
+
+type Sent = Awaited<ReturnType<MergeLane["host"]["merge"]>>;
+type Unconfirmed = { stopped: SerialMergeResult };
+
+async function sendMerge(
+  lane: MergeLane,
+  first: ReadyToMerge<"merge">,
+  commit: { title: string; message: string },
+  check: () => Promise<Checked>,
+): Promise<Sent | Unconfirmed> {
+  const { head } = first;
+  const unconfirmed: Unconfirmed = {
+    stopped: {
+      merged: false,
+      outcome: "unknown",
+      branch: lane.branch,
+      head,
+      message: "Waiting for GitHub to confirm the squash outcome.",
+    },
+  };
+  let ready = first;
+  for (const [attempt, delay] of [...UNKNOWN_RETRY_MS, null].entries()) {
+    const sent = await lane.host.merge({ ready, ...commit });
+    if (sent.outcome !== "unknown")
+      return attempt === 0 || sent.outcome === "merged" ? sent : unconfirmed;
+    if (await lane.isCancelled()) return unconfirmed;
+    /* Why: GitHub refuses a request over its rate limit, so this one didn't merge. */
+    if (attempt === 0 && /rate limit/i.test(sent.message))
+      throw new MergeCallError(sent.message, await untilRateLimitReset(lane));
+    if (delay === null) {
+      if (await notMerged(lane)) throw new MergeCallError(sent.message);
+      return unconfirmed;
+    }
+    await lane.sleep(delay);
+    const again = await check();
+    if ("stopped" in again) return (await notMerged(lane)) ? again : unconfirmed;
+    ready = again.ready;
+  }
+  return unconfirmed;
+}
+
+async function untilRateLimitReset(lane: MergeLane): Promise<number | undefined> {
+  const read = await lane.host.changes.read(lane.change);
+  return read.state === "unavailable" && read.retryAt !== undefined
+    ? Math.max(0, read.retryAt - lane.now())
+    : undefined;
+}
+
+async function notMerged(lane: MergeLane): Promise<boolean> {
+  const read = await lane.host.changes.read(lane.change);
+  return read.state === "ready" && read.value !== null && read.value.state !== "merged";
+}
+
+export type MergeCalls = {
+  /* Invariant: It runs right before the merge call and stores that one may be in flight. */
+  beforeMergeCall(head: string): Promise<void>;
+  beforeSquash?(): Promise<boolean>;
+};
+
+export async function mergeOnHost(
+  lane: MergeLane,
+  expected: Expected,
+  commit: { title: string; message: string; summary: string },
+  calls: MergeCalls,
+): Promise<SerialMergeResult> {
+  const { branch } = lane;
+  const { head } = expected;
+  const result = (rest: Omit<SerialMergeResult, "merged" | "branch">): SerialMergeResult => ({
+    merged: false,
+    branch,
+    head,
+    ...rest,
+  });
+  if (await lane.isCancelled()) return cancelled(branch);
+  await lane.authorize?.();
+  const check = () => checkAgain(lane, expected);
+  let checked = await check();
+  if ("stopped" in checked) return checked.stopped;
+  if (calls.beforeSquash && ((await calls.beforeSquash()) || (await lane.isCancelled())))
+    return cancelled(branch);
+  const { title, message } = commit;
+  for (let retry = 0; ; retry++) {
+    await calls.beforeMergeCall(head);
+    const sent = await sendMerge(lane, checked.ready, { title, message }, check);
+    if ("stopped" in sent) return sent.stopped;
+    switch (sent.outcome) {
+      case "merged":
+        return {
+          merged: true,
+          outcome: "merged",
+          branch,
+          head,
+          sha: sent.commit,
+          summary: commit.summary,
+        };
+      case "head_moved":
+        return result({ outcome: "sha_moved", message: "pull request head changed before merge" });
+      case "conflict":
+        return result({
+          outcome: "conflict",
+          base: expected.base,
+          message: "GitHub reports the pull request conflicts",
+        });
+      case "refused":
+        return result(await refused(lane, head, sent, commit.summary));
+      case "unknown":
+        throw new MergeCallError(sent.message);
+      case "base_moved":
+        break;
+    }
+    if (retry === BASE_MODIFIED_RETRIES)
+      return result({
+        outcome: "conflict",
+        base: expected.base,
+        message: "GitHub kept refusing: main moved",
+      });
+    if (sent.base === checked.ready.base) await lane.sleep(BASE_MODIFIED_RETRY_MS);
+    checked = await check();
+    if ("stopped" in checked) return checked.stopped;
+  }
+}
+
+async function refused(
+  lane: MergeLane,
+  head: string,
+  { why, message: reason }: Extract<Sent, { outcome: "refused" }>,
+  summary: string,
+): Promise<Omit<SerialMergeResult, "merged" | "branch">> {
+  if (why === "checks" || why === "behind") {
+    const read = await readState(lane, head);
+    const { state, readiness } = read;
+    if (readiness.outcome === "ci_failed" || readiness.outcome === "pending")
+      return {
+        outcome: "blocked",
+        message: readiness.message,
+        readiness: await withLogs(lane, read),
+      };
+    if (why === "behind" && state?.behindBase.known && state.behindBase.value) return behind(state);
+  }
+  return { outcome: "merge_denied", why, summary, reason, message: `merge failed: ${reason}` };
+}

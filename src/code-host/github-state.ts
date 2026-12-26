@@ -1,7 +1,9 @@
+import { journal } from "../journal";
 import {
   capCommitMessage,
   compareOnGitHub,
   denialReason,
+  GitHubHttpError,
   hasMergeQueue,
   latestPerName,
   readBranchTip,
@@ -242,10 +244,22 @@ export function gitHubState(
         return await merge(await account.signIn(input.ready.change.repository, call), input);
       } catch (error) {
         call?.signal?.throwIfAborted();
+        if (error instanceof GitHubHttpError) journalServerError(input, error);
         return { outcome: "unknown", message: gitHubFailure(error, now()).message };
       }
     },
   };
+}
+
+function journalServerError(
+  { ready: { change }, title, message }: MergeChange,
+  { status, requestId, body }: GitHubResponse,
+): void {
+  if (status < 500) return;
+  const said = typeof body === "string" ? body : (JSON.stringify(body) ?? "");
+  journal(
+    `merge.squash ${change.repository}#${change.number}: GitHub HTTP ${status}, request id ${requestId ?? "none"}, commit_title ${title.length} chars, commit_message ${message.length} chars, body ${said.slice(0, 500)}`,
+  );
 }
 
 async function merge(
@@ -267,6 +281,7 @@ async function merge(
   const body = response.body as { merged?: unknown; sha?: unknown } | null;
   if (response.status === 200 && body?.merged === true && typeof body.sha === "string")
     return { outcome: "merged", commit: body.sha };
+  journalServerError({ ready, title, message }, response);
   return refusal(repo, response, { ready, title, message }, base.branch);
 }
 

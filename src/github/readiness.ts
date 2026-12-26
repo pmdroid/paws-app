@@ -8,6 +8,7 @@ import {
   type GitHubCredentialInput,
   type GitHubTokenProvider,
 } from "./auth";
+import { logTail } from "../core";
 import { githubCaller } from "./call-metrics";
 import { githubRateLimitResetAt, repoApiPath } from "./client";
 import { GitHubHttpError, type CiCheck, type CiCheckState, type GitHubClient } from "./types";
@@ -227,9 +228,6 @@ export type GitHubCheck = {
   workflow: { event: string; path: string; url: string } | null;
 };
 
-export const LOG_TAIL_LINES = 60;
-export const LOG_TAIL_CHARS = 6000;
-
 export type OwnComment = (comment: { author: string | null; body: string }) => boolean;
 type ReadinessRead = (head: string) => "wake" | "backstop" | "reread";
 const readinessReads = new AsyncLocalStorage<ReadinessRead>();
@@ -257,10 +255,6 @@ type ReadinessInput = {
   prNumber: number;
   head: string;
   publishedAt?: (head: string) => number | null | Promise<number | null>;
-  sleep?: (ms: number) => Promise<void>;
-  isCancelled?: () => Promise<boolean>;
-  onWait?: (message: string) => Promise<void>;
-  releaseWhilePending?: boolean;
   propagateError?: (error: unknown) => boolean;
 };
 
@@ -282,37 +276,14 @@ function onlyOwnComments(
   );
 }
 
-export async function waitForMergeReadiness(input: ReadinessInput): Promise<Readiness> {
-  const sleep =
-    input.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
-  let previous = "";
-  let failedReads = 0;
-  for (let attempt = 0; attempt < 270; attempt++) {
-    if (await input.isCancelled?.()) return { outcome: "blocked", message: "merge cancelled" };
-    const result = await readMergeReadiness(input);
-    if (
-      result.outcome === "blocked" &&
-      result.message.startsWith("could not read") &&
-      ++failedReads < 3
-    ) {
-      await sleep(10_000);
-      continue;
-    }
-    if (result.outcome !== "pending") return result;
-    if (result.message !== previous) {
-      await input.onWait?.(result.message);
-      previous = result.message;
-    }
-    if (input.releaseWhilePending) return result;
-    if (attempt < 269) await sleep(10_000);
-  }
-  return { outcome: "blocked", message: `merge timed out waiting for GitHub: ${previous}` };
+export function countReadinessRead<T>(head: string, read: () => T): T {
+  const reason = readinessReads.getStore()?.(head) ?? "reread";
+  incrementCounter("github.readiness_read", { reason });
+  return githubCaller("checks", read);
 }
 
 export function readMergeReadiness(input: ReadinessInput): Promise<Readiness> {
-  const reason = readinessReads.getStore()?.(input.head) ?? "reread";
-  incrementCounter("github.readiness_read", { reason });
-  return githubCaller("checks", () => readReadiness(input));
+  return countReadinessRead(input.head, () => readReadiness(input));
 }
 
 type PullThread = NonNullable<
@@ -1012,27 +983,6 @@ async function readLogTail(
   }
   const summary = logTail(check.summary ?? "");
   return summary === "" ? null : { tail: summary, source: "summary" };
-}
-
-export function logTail(log: string): string {
-  const lines = cleanLogLines(log);
-  const lastError = lines.findLastIndex((line) => line.startsWith("##[error]"));
-  const kept = (lastError === -1 ? lines : lines.slice(0, lastError + 1)).slice(-LOG_TAIL_LINES);
-  const tail = kept
-    .join("\n")
-    .replace(/^(?:[ \t]*\n)+/, "")
-    .trimEnd();
-  return tail.length > LOG_TAIL_CHARS ? tail.slice(tail.length - LOG_TAIL_CHARS) : tail;
-}
-
-const ANSI_COLOUR = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*[A-Za-z]`, "g");
-
-export function cleanLogLines(log: string): string[] {
-  return log
-    .replace(ANSI_COLOUR, "")
-    .split(/\r?\n/)
-    .map((line) => line.replace(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z ?/, ""))
-    .filter((line) => !/^##\[(?:end)?group\]/.test(line));
 }
 
 const protectionSchema = z.object({

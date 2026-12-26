@@ -40,3 +40,5 @@ export {
 } from "./wait";
 
 export { rerunItemCi } from "./ci-rerun";
+export { PULL_RUN_MISSING } from "./readiness";
+export { MergeCallError } from "./result";

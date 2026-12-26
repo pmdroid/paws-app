@@ -22,19 +22,12 @@ export type {
   FakeWorkflows,
 } from "./fake";
 export {
-  branchHasMergeQueue,
   enqueuePullRequest,
-  githubQueueLine,
-  githubQueueMerge,
   hasMergeQueue,
   leaveGitHubMergeQueue,
   readMergeQueueEntry,
 } from "./merge-queue";
-export type {
-  GitHubQueueMergeInput,
-  LeaveMergeQueueResult,
-  MergeQueueEntryState,
-} from "./merge-queue";
+export type { LeaveMergeQueueResult } from "./merge-queue";
 export {
   checkGitHubSignature,
   deliveryBody,
@@ -58,7 +51,7 @@ export { compareOnGitHub } from "./merge-reads";
 export { githubCaller } from "./call-metrics";
 export { checkRepositoryWriteAccess, checkRepositoryReadAccess } from "./repository-access";
 export type { FetchLike } from "./client";
-export { ciBranchForIssue, githubHttpsUrl } from "./branch";
+export { branchForIssue, ciBranchForIssue, githubHttpsUrl, squashCommitMessage } from "./branch";
 export {
   openPullRequest,
   publishAccepted,
@@ -83,10 +76,11 @@ export {
   capCommitMessage,
   denialReason,
   fetchUpstreamMain,
-  readPullFacts,
+  mergeCheckoutDirty,
+  readMergeHeads,
+  readSharedFiles,
   rebaseOntoMain,
   updateBranchOnGitHub,
-  squashPull,
 } from "./merge";
 export { readUpToDateRule, repositoriesRequiringUpToDate } from "./overlap";
 export { readPullMergeable, type PullMergeable } from "./pull-mergeable";
@@ -117,17 +111,16 @@ export {
 } from "./pull-comments";
 export { readRecentPullFeedback } from "./pull-comments";
 export type { MergedPull } from "./pull-comments";
-export type { PullFacts, PullFactsRead, RebaseResult, SerialMergeInput } from "./merge";
+export type { SerialMergeInput } from "./merge";
 export {
   GITHUB_WORKSPACE_RETRY_MS,
   GitHubWorkspaceFault,
   gitHubReadFault,
   isGitHubWorkspaceFault,
 } from "./workspace-fault";
+export { cleanLogLines } from "../core";
 export {
-  cleanLogLines,
   latestPerName,
-  PULL_RUN_MISSING,
   readCommitChecks,
   readHeadCheckRuns,
   readPullCi,
@@ -135,22 +128,12 @@ export {
   workflowRun,
 } from "./readiness";
 export { rerunFailedCi, CI_ALREADY_RERUN, CI_RERUN_PERMISSION_MISSING } from "./ci-rerun";
-export type { CiRerunRequest, CiRerunTarget } from "./ci-rerun";
+export type { CiRerunTarget } from "./ci-rerun";
 export { candidateCiResult, classifyCiFailure, failedRunJobs, CI_TEST_SHARDS } from "./ci-result";
 export type { CandidateCiResult } from "./ci-result";
 export { cancelSupersededCiRuns } from "./ci-cancel";
-export { readinessClient, trackReadinessReads } from "./readiness";
-export type {
-  GitHubCheck,
-  HeadChecks,
-  MainCi,
-  OwnComment,
-  PassedCheck,
-  PullCi,
-  PullReads,
-  Readiness,
-  WaitingCiCheck,
-} from "./readiness";
+export { countReadinessRead, readinessClient, trackReadinessReads } from "./readiness";
+export type { GitHubCheck, HeadChecks, PassedCheck, PullCi, PullReads } from "./readiness";
 export {
   acquireOperationToken,
   createAppTokenProvider,
@@ -169,19 +152,12 @@ export {
   ForeignPullError,
   MergedPullAtHeadError,
   PullRequestWithheldError,
-  SquashServerError,
   INSTALLATION_PERMISSIONS,
   MAX_TOKEN_TTL_MS,
   TOKEN_TTL_SKEW_MS,
   UPSTREAM_MAIN_REF,
 } from "./types";
-export type {
-  GitHubClient,
-  GitHubResponse,
-  PullRequestMember,
-  SerialMergeResult,
-  CiCheckState,
-} from "./types";
+export type { GitHubClient, GitHubResponse, PullRequestMember, CiCheckState } from "./types";
 export type { GitHubDelivery, GitHubWebhook } from "./webhook";
 export type { GitHubBinding } from "./binding";
 
