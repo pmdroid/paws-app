@@ -35,6 +35,8 @@ const TTL_SECONDS = 3_600;
 const KEEP = 2;
 const SIZE = { cpu: 2, memoryGb: 4 };
 
+type ImageOptions = Readonly<Record<string, string | boolean>>;
+
 type SnapshotOptions = {
   store: Db;
   startupVmOptions?: unknown;
@@ -77,17 +79,24 @@ export function createVmSnapshots(options: SnapshotOptions) {
 
   const idKey = (vm: string) =>
     `${provider}-snapshot-vm:${prefix}${vm.endsWith("-check") ? "trial" : "source"}`;
-  const name = async () => {
+  const name = async (values: ImageOptions = {}) => {
     const { runnerVersion, installKey } = await options.bootstrap();
     const version = (runnerVersion ?? "0").replaceAll(".", "-");
-    return `${prefix}${version}-${installKey.slice(0, 8)}`;
+    // Invariant: Keep existing Boat names. A different provider configuration must never reuse this image.
+    const fields = Object.keys(values)
+      .filter((key) => key !== "snapshot" && key !== "prepareSnapshot")
+      .sort()
+      .map((key) => [key, values[key]]);
+    const key = fields.length ? digest(JSON.stringify([installKey, fields])) : installKey;
+    return `${prefix}${version}-${key.slice(0, 8)}`;
   };
 
-  const vms = async () => {
+  const vms = async (values: ImageOptions) => {
     const bootstrap = await options.bootstrap();
     return createRemoteVmLifecycle({
       provider,
       strategy: runnerBootstrap,
+      ...(Object.keys(values).length ? { imageOptions: values } : {}),
       sleep: plugin.capabilities.sleep,
       adapter,
       bootstrap,
@@ -133,9 +142,14 @@ export function createVmSnapshots(options: SnapshotOptions) {
     }
   }
 
-  async function build(snapshot: string, source: string, signal: AbortSignal): Promise<void> {
+  async function build(
+    snapshot: string,
+    source: string,
+    values: ImageOptions,
+    signal: AbortSignal,
+  ): Promise<void> {
     const trial = `${source}-check`;
-    const machines = await vms();
+    const machines = await vms(values);
     const vm = { size: SIZE, ttlSeconds: TTL_SECONDS, signal };
     // Why: Failures delete the snapshot, so a finished one here is from a build Paws was stopped in.
     try {
@@ -185,8 +199,8 @@ export function createVmSnapshots(options: SnapshotOptions) {
     }
   }
 
-  async function wanted(): Promise<boolean> {
-    if (!options.enabled() || !(await options.readToken())) return false;
+  async function wanted(): Promise<ImageOptions | null> {
+    if (!options.enabled() || !(await options.readToken())) return null;
     return store.run(function* (q) {
       const since = clock.now() - USED_WITHIN_MS;
       const workspaces = yield* recentIssueVmWorkspacesSteps(q, { provider, since });
@@ -197,14 +211,17 @@ export function createVmSnapshots(options: SnapshotOptions) {
           ? yield* readSettingSectionsSteps(q, ["vm_options"])
           : {};
       for (const id of workspaces) {
-        if (spec) {
-          const values = readVmPluginOptions(sections, provider, spec, id);
-          if (values.snapshot || values.prepareSnapshot === false) continue;
-        }
+        const values = spec ? readVmPluginOptions(sections, provider, spec, id) : {};
+        if (
+          values.snapshot ||
+          values.prepareSnapshot === false ||
+          spec?.fields.some((field) => field.required && !Object.hasOwn(values, field.id))
+        )
+          continue;
         const settings = yield* issueVmSpendSettingsSteps(q, id);
-        if (!settings?.snapshots[provider]) return true;
+        if (!settings?.snapshots[provider]) return values;
       }
-      return false;
+      return null;
     });
   }
 
@@ -226,11 +243,12 @@ export function createVmSnapshots(options: SnapshotOptions) {
   }
 
   async function run(signal: AbortSignal): Promise<void> {
-    if (!(await wanted())) {
+    const values = await wanted();
+    if (!values) {
       if (await options.readToken()) await restore("unused", false);
       return;
     }
-    const snapshot = await name();
+    const snapshot = await name(values);
     const state = await store.run(function* (q) {
       return {
         ready: yield* syncCursorSteps(q, readyCursor(snapshot)),
@@ -242,7 +260,7 @@ export function createVmSnapshots(options: SnapshotOptions) {
     if (state.ready !== null || (state.hold ?? 0) > clock.now()) return;
     const began = clock.now();
     try {
-      await build(snapshot, source, signal);
+      await build(snapshot, source, values, signal);
     } catch (error) {
       const wait = signal.aborted ? 0 : api.isPlanRefusal(error) ? PLAN_RETRY_MS : RETRY_MS;
       await hold(snapshot, wait);
@@ -255,10 +273,10 @@ export function createVmSnapshots(options: SnapshotOptions) {
   }
 
   const prepared: PreparedSnapshots = {
-    async find() {
+    async find(values) {
       if (!options.enabled()) return null;
       try {
-        const snapshot = await name();
+        const snapshot = await name(values);
         const ready = await store.run((q) => syncCursorSteps(q, readyCursor(snapshot)));
         return ready === null ? null : snapshot;
       } catch {
