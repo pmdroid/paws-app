@@ -3,6 +3,7 @@ import { chromium, expect } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { handleStatusRequest } from "../src/dashboard";
+import { localSessionResponse } from "../test/local-session";
 
 const directory = process.argv[2];
 if (!directory) throw new Error("Provide a directory for the screenshots");
@@ -89,7 +90,7 @@ const server = Bun.serve({
   port: 0,
   async fetch(request) {
     const path = new URL(request.url).pathname;
-    if (path === "/api/auth/session") return new Response(null, { status: 404 });
+    if (path === "/api/auth/session") return localSessionResponse("ui-fixture");
     if (path === "/api/runners")
       return Response.json({ setupRequired: false, workspaceReady: true, runners: [] });
     return (

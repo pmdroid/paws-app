@@ -1,6 +1,6 @@
 # Paws agent guide
 
-Paws runs as a single Bun process by default. Web and worker processes can share a Postgres server. It takes work started from the dashboard's New work form (`POST /api/work`) and, when Linear is connected, delegated Linear issues. It places that work on a paired remote runner, verifies with Closeout, asks questions in the item's Paws session and, for Linear issues, through Linear elicitations, and opens or merges pull requests with a GitHub App token. People sign in with Linear, or with GitHub when `PAWS_SIGN_IN=github` ([Set up Paws with no issue source](docs/setup-without-an-issue-source.md)).
+Paws runs as a single Bun process by default. Web and worker processes can share a Postgres server. It takes work started from the dashboard's New work form (`POST /api/work`) and, when Linear is connected, delegated Linear issues. It places that work on a paired remote runner, verifies with Closeout, asks questions in the item's Paws session and, for Linear issues, through Linear elicitations, and opens or merges pull requests with a GitHub App token. People sign in with Linear, or with GitHub when `PAWS_SIGN_IN=github` ([Set up Paws with no issue source](docs/setup-without-an-issue-source.md)). `PAWS_SIGN_IN=local` opens a new Paws for one owner on this computer, without sign-in.
 
 The product is Paws. Do not rename it, and do not describe it as a factory.
 
@@ -10,7 +10,7 @@ The loop lives in `src/loop` and is wired from `src/index.ts`. Workspace › Int
 
 ```sh
 bun install
-bun run paws          # 127.0.0.1:8787, data in ~/.paws
+PAWS_SIGN_IN=local bun run paws   # 127.0.0.1:8787, data in ~/.paws
 bun run check         # lint, fmt:check, typecheck, test, build:dashboard, links, raw-sql, graphql, knip, knip:production
 ```
 

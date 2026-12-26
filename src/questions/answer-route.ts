@@ -6,6 +6,7 @@ import {
   enqueueCommandJob,
   getWorkItem,
   linearSessionClientIdSteps,
+  followUpClientIdSteps,
   sourcelessItemDeciderSteps,
   workspaceMember,
   workspaceReachesItemSteps,
@@ -133,8 +134,10 @@ export async function applyQueuedAnswer(
   const question = await store.run((q) => getQuestionSteps(q, questionId));
   const sessionIds = question
     ? await store.run(function* (q) {
-        const clientId = yield* linearSessionClientIdSteps(q, question.sessionId);
-        return clientId ? yield* workspaceSessionIdsSteps(q, workspaceId, userId, clientId) : [];
+        const clientId =
+          (yield* linearSessionClientIdSteps(q, question.sessionId)) ??
+          (yield* followUpClientIdSteps(q, question.itemId));
+        return yield* workspaceSessionIdsSteps(q, workspaceId, userId, clientId ?? "");
       })
     : [];
   const permission = await answerPermission(store, questionId, { workspaceId, userId }, sessionIds);

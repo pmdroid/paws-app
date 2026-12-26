@@ -4,6 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { handleStatusRequest } from "../src/dashboard";
+import { localSessionResponse } from "../test/local-session";
 
 const directory = await mkdtemp(join(tmpdir(), "paws-dashboard-links-"));
 const evidence = process.env.PAWS_UI_EVIDENCE_DIR ?? directory;
@@ -14,7 +15,7 @@ const server = Bun.serve({
   port: 0,
   async fetch(request) {
     const url = new URL(request.url);
-    if (url.pathname === "/api/auth/session") return new Response(null, { status: 404 });
+    if (url.pathname === "/api/auth/session") return localSessionResponse("ui-fixture");
     if (url.pathname === "/api/settings/agents")
       return Response.json({
         defaults: {
@@ -62,12 +63,12 @@ try {
     await page.goto(`${origin}/dashboard/settings/integrations`);
     await expect(page).toHaveURL(`${origin}/dashboard/workspace/integrations`);
     await expect(page.getByRole("region", { name: "Workspace settings" })).toContainText(
-      "Configure workspace sign-in",
+      "This Paws runs on this computer for one owner",
     );
     await page.reload();
     await expect(page).toHaveURL(`${origin}/dashboard/workspace/integrations`);
     await expect(page.getByRole("region", { name: "Workspace settings" })).toContainText(
-      "Configure workspace sign-in",
+      "This Paws runs on this computer for one owner",
     );
 
     await page.goto(`${origin}/dashboard/findings?status=all&severity=high#finding-1`);

@@ -65,6 +65,7 @@ export type WorkFilesRequestOptions = {
   store: Db;
   storage: WorkFileStorage | undefined;
   principal: WorkspacePrincipal | undefined;
+  sessionIds?: readonly string[];
   now?: () => number;
   /* Invariant: The shared upload limits unless a test passes its own. */
   uploads?: UploadLimits;
@@ -112,7 +113,7 @@ async function listOrAdd(
   if (request.method !== "GET" && request.method !== "POST")
     return new Response(null, { status: 405, headers: { ...PRIVATE, allow: "GET, POST" } });
   const itemId = url.searchParams.get("item") ?? "";
-  const seen = await seeWorkFiles(options.store, principal, itemId);
+  const seen = await seeWorkFiles(options.store, principal, itemId, options.sessionIds);
   if (seen === null) return Response.json({ error: NOT_FOUND }, { status: 404, headers: PRIVATE });
   if (request.method === "GET")
     return Response.json(await filesResponse(options, principal, seen), { headers: PRIVATE });
@@ -288,7 +289,8 @@ async function download(
   if (!ULID_PATTERN.test(id) || !options.storage) return fileNotFound();
   const file = await options.store.run((q) => getWorkItemFileSteps(q, id));
   if (file === null) return fileNotFound();
-  if ((await seeWorkFiles(options.store, principal, file.itemId)) === null) return fileNotFound();
+  if ((await seeWorkFiles(options.store, principal, file.itemId, options.sessionIds)) === null)
+    return fileNotFound();
   const size = file.sizeBytes;
   const headers: Record<string, string> = {
     ...PRIVATE,
@@ -334,7 +336,7 @@ async function remove(
   options: WorkFilesRequestOptions,
   principal: WorkspacePrincipal,
 ): Promise<Response> {
-  const access = await deleteWorkFileAccess(options.store, principal, id);
+  const access = await deleteWorkFileAccess(options.store, principal, id, options.sessionIds);
   if (access.status === "forbidden")
     return Response.json({ error: WORK_FILE_DELETE_FORBIDDEN }, { status: 403, headers: PRIVATE });
   if (access.status === "hidden" || access.file === undefined) return fileNotFound();

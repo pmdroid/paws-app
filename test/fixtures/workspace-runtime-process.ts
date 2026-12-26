@@ -247,13 +247,13 @@ try {
   const status = await read("/api/issues");
   observe(
     mode === "legacy"
-      ? "public URL alone retains local dashboard behavior"
+      ? "public URL alone opens nothing without a way to sign in"
       : "public opt-in protects production API over verified HTTPS",
     health.status === (mode === "legacy" ? 200 : 503) &&
       JSON.stringify(healthReport.failedChecks) ===
         JSON.stringify(mode === "legacy" ? [] : ["linearWebhook"]) &&
       paws.server.hostname === "127.0.0.1" &&
-      status.status === (mode === "legacy" ? 200 : mode === "failed" ? 503 : 401),
+      status.status === (mode === "legacy" || mode === "failed" ? 503 : 401),
     {
       health: health.status,
       healthReport,
