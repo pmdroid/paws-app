@@ -2401,7 +2401,6 @@ async function verifyDashboard() {
       route.fulfill({
         json: {
           skills: [],
-          agents: ["claude", "codex"],
           limitBytes: 20000000,
           projectRoots: { projects: { "acme/app": { root: "/srv/app/skills" } } },
         },
@@ -2449,7 +2448,6 @@ async function verifyDashboard() {
       route.fulfill({
         json: {
           skills: [],
-          agents: ["claude", "codex"],
           limitBytes: 20000000,
           projectRoots,
           notice: "Saved project skill roots.",

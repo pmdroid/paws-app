@@ -2,6 +2,7 @@ import { AGENTS_API_PATH, type InstalledAgent, type InstalledAgentsResponse } fr
 import { journalCaught } from "../journal";
 import { esc } from "./format";
 import { routeHref } from "./route";
+import { settingsChoice } from "./ui/design-markup";
 
 /* Why: Accounts, costs and old runs still name agents that are no longer installed. */
 const PAST_NAMES: ReadonlyMap<string, string> = new Map([
@@ -21,6 +22,43 @@ export function addAgentNotice(admin: boolean): string {
       ? `<a href="${routeHref({ view: "workspace", page: "plugins" })}">Add a coding agent</a>.`
       : "An admin has to add one."
   }</p>`;
+}
+
+export const agentsWith = (
+  agents: readonly InstalledAgent[] | null | undefined,
+  feature: keyof InstalledAgent["supports"],
+): string[] => (agents ?? []).filter((agent) => agent.supports[feature]).map(({ id }) => id);
+
+export function agentChoices(
+  agents: readonly InstalledAgent[] | null | undefined,
+  feature: "skills" | "hooks",
+  chosen: readonly string[],
+): string {
+  const name = feature === "skills" ? "skill" : "hook";
+  return `<div role="group" aria-label="Agents">${agentsWith(agents, feature)
+    .map((id) =>
+      settingsChoice({
+        kind: "checkbox",
+        name: `${name}-agent`,
+        value: id,
+        defaultChecked: chosen.includes(id),
+        label: agentName(agents ?? [], id),
+      }),
+    )
+    .join("")}</div>`;
+}
+
+/* Why: Empty when an installed agent can take the skill or hook, and otherwise says why none can be added. */
+export function noAgentFor(
+  agents: readonly InstalledAgent[] | null | undefined,
+  feature: "skills" | "hooks",
+): string {
+  if (!agents)
+    return `<p class="settings-empty" role="status">The installed agents could not be loaded. Reload to add ${feature}.</p>`;
+  if (!agents.length) return addAgentNotice(true);
+  return agentsWith(agents, feature).length
+    ? ""
+    : `<p class="settings-empty" data-no-agent>No installed agent can use ${feature}.</p>`;
 }
 
 /* Why: Null when the list cannot be read. A page then keeps its saved choices and never calls them removed. */
@@ -66,7 +104,7 @@ export function agentOptions(
   selected: string,
   feature: keyof InstalledAgent["supports"],
 ): string {
-  const offered = (agents ?? []).filter((agent) => agent.supports[feature]).map(({ id }) => id);
+  const offered = agentsWith(agents, feature);
   const ids = !selected || offered.includes(selected) ? offered : [selected, ...offered];
   return ids
     .map(

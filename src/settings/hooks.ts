@@ -37,7 +37,7 @@ export type HookSettingsOptions = {
   now?: () => number;
 };
 
-const AGENT_NAMES: Record<HookAgent, string> = { claude: "Claude", codex: "Codex" };
+const AGENT_NAMES: Record<string, string> = { claude: "Claude", codex: "Codex", grok: "Grok" };
 
 type UploadedHook = { skill: string; path: string; command: string };
 
@@ -127,7 +127,7 @@ export async function handleHookSettingsRequest(
     const missing = hook.agents.filter((agent) => !(skill.agents as string[]).includes(agent));
     if (missing.length)
       return json(
-        { error: `${hook.skill} is not installed for ${names(missing)}. Pick its agents.` },
+        { error: `${hook.skill} is not installed for ${agentNames(missing)}. Pick its agents.` },
         400,
       );
   }
@@ -187,9 +187,9 @@ async function uploadHook(request: Request, options: HookSettingsOptions): Promi
 export function describeHook(hook: WorkspaceHook): string {
   const matcher = hook.matcher ? ` matching ${hook.matcher}` : "";
   const skill = hook.skill ? ` from skill ${hook.skill}` : "";
-  return `${HOOK_EVENT_LABELS[hook.event].toLowerCase()}${matcher}: ${hook.command}${skill} for ${names(hook.agents)}`;
+  return `${HOOK_EVENT_LABELS[hook.event].toLowerCase()}${matcher}: ${hook.command}${skill} for ${agentNames(hook.agents)}`;
 }
 
-function names(agents: readonly HookAgent[]): string {
+export function agentNames(agents: readonly string[]): string {
   return agents.map((agent) => AGENT_NAMES[agent] ?? agent).join(", ");
 }
