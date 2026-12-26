@@ -437,6 +437,47 @@ test("no candidate checks still waits when the base head has a check", async () 
   });
 });
 
+const unreadableLists: [string, FakeCheckContext[]][] = [
+  ["an empty entry beside a passed check", [run("build", "SUCCESS"), null]],
+  [
+    "a failed check without a name beside a passed one",
+    [run("build", "SUCCESS"), { conclusion: "FAILURE", detailsUrl: null }],
+  ],
+  ["only an empty entry", [null]],
+];
+
+for (const [list, nodes] of unreadableLists)
+  for (const side of ["candidate", "base branch"] as const)
+    test(`${list} on the ${side} blocks the merge, even six minutes after publishing`, async () => {
+      const result = await readOnce(() => ({
+        ...(side === "candidate" ? withChecks(nodes) : withChecks([], nodes)),
+        publishedAt: Date.now() - 6 * 60_000,
+      }));
+      expect(result).toEqual({
+        outcome: "blocked",
+        message: "could not read GitHub CI and review threads",
+      });
+    });
+
+for (const side of ["candidate", "base branch"] as const)
+  test(`an empty entry on the second page of the ${side}'s checks blocks the merge`, async () => {
+    const result = await readOnce((variables) => {
+      const second = variables[side === "candidate" ? "checksCursor" : "baseChecksCursor"];
+      const nodes = second === "page-2" ? [null] : [run("build", "SUCCESS")];
+      const response =
+        side === "candidate" ? withChecks(nodes) : withChecks([run("build", "SUCCESS")], nodes);
+      const { object, pullRequest } = response.body.data.repository;
+      const { contexts } = (side === "candidate" ? object : pullRequest.baseRef.target)
+        .statusCheckRollup;
+      if (second !== "page-2") contexts.pageInfo = { hasNextPage: true, endCursor: "page-2" };
+      return response;
+    });
+    expect(result).toEqual({
+      outcome: "blocked",
+      message: "could not read GitHub CI and review threads",
+    });
+  });
+
 test("no checks still waits for a required check", async () => {
   const result = await readOnce(() => noCi(new Date(Date.now() - 6 * 60_000).toISOString()), {
     protection: ["acme / test"],
