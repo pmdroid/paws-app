@@ -2,7 +2,7 @@ import type { TaskMergeSettings } from "../db";
 import type { PullFacts, PullFactsRead, RebaseResult, SerialMergeResult } from "../github";
 import type { RebaseBudget } from "./budget";
 import { closeoutAccepted, mergeable, type MergeBlock, type MergeFacts } from "./mergeable";
-import type { MergeWait } from "./wait";
+import { UNREADABLE_REVIEW, type MergeWait } from "./wait";
 
 export type LaneActions = {
   read(): Promise<PullFactsRead>;
@@ -109,7 +109,8 @@ export function serialMergeStep(facts: SerialMergeFacts): {
     next.kind === "hold_policy" ||
     next.kind === "reverify" ||
     next.kind === "carry" ||
-    (next.kind === "wait" && next.reason === "ci");
+    (next.kind === "wait" && next.reason === "ci") ||
+    (facts.turn.kind === "blocked" && facts.turn.block === "review_unreadable");
   return { step: next, leaveQueue: facts.queued && !keepsPlace };
 }
 
@@ -207,6 +208,14 @@ function blocked(facts: SerialMergeFacts, block: LaneBlock, pull: PullFacts): Se
         reason: "review",
         queued: true,
         message: pull.readiness.message,
+        ...candidate,
+      };
+    case "review_unreadable":
+      return {
+        kind: "wait",
+        reason: "review",
+        queued: true,
+        message: UNREADABLE_REVIEW,
         ...candidate,
       };
     case "protection":

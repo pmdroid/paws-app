@@ -387,7 +387,9 @@ async function readReadiness(input: ReadinessInput): Promise<Readiness> {
           continue;
         }
         if (!rollup.contexts) return unreadable();
-        (key === "checks" ? allChecks : baseChecks).push(...toChecks(rollup.contexts.nodes));
+        const checks = toChecks(rollup.contexts.nodes);
+        if (checks === null) return unreadable();
+        (key === "checks" ? allChecks : baseChecks).push(...checks);
         if (!advance(key, rollup.contexts.pageInfo)) return unreadable();
       }
       if (more.threads) {
@@ -495,37 +497,37 @@ function appHiddenByAllowList(error: unknown): boolean {
   return parsed.success && parsed.data.path.slice(-2).join(".") === "checkSuite.app";
 }
 
-function toChecks(nodes: z.infer<typeof contextsSchema>["nodes"]): Check[] {
-  return nodes.flatMap((node) => {
+function toChecks(nodes: z.infer<typeof contextsSchema>["nodes"]): Check[] | null {
+  const checks: Check[] = [];
+  for (const node of nodes) {
     const name = node?.name ?? node?.context;
-    if (!node || !name) return [];
-    return [
-      {
-        name,
-        result: node.conclusion ?? node.state ?? null,
-        status: node.status ?? node.state ?? null,
-        url: node.detailsUrl ?? node.targetUrl ?? null,
-        startedAt: node.startedAt ?? node.createdAt ?? null,
-        completedAt: node.completedAt ?? null,
-        actionsJob:
-          node.checkSuite?.app?.slug === "github-actions" && typeof node.databaseId === "number"
-            ? node.databaseId
-            : null,
-        summary: node.summary ?? node.description ?? null,
-        workflow: node.checkSuite?.workflowRun?.file
-          ? {
-              event: node.checkSuite.workflowRun.event,
-              url: node.checkSuite.workflowRun.url,
-              path: node.checkSuite.workflowRun.file.path,
-            }
+    if (!node || !name) return null;
+    checks.push({
+      name,
+      result: node.conclusion ?? node.state ?? null,
+      status: node.status ?? node.state ?? null,
+      url: node.detailsUrl ?? node.targetUrl ?? null,
+      startedAt: node.startedAt ?? node.createdAt ?? null,
+      completedAt: node.completedAt ?? null,
+      actionsJob:
+        node.checkSuite?.app?.slug === "github-actions" && typeof node.databaseId === "number"
+          ? node.databaseId
           : null,
-        thirdParty:
-          node.context !== undefined ||
-          (typeof node.checkSuite?.app?.slug === "string" &&
-            node.checkSuite.app.slug !== "github-actions"),
-      },
-    ];
-  });
+      summary: node.summary ?? node.description ?? null,
+      workflow: node.checkSuite?.workflowRun?.file
+        ? {
+            event: node.checkSuite.workflowRun.event,
+            url: node.checkSuite.workflowRun.url,
+            path: node.checkSuite.workflowRun.file.path,
+          }
+        : null,
+      thirdParty:
+        node.context !== undefined ||
+        (typeof node.checkSuite?.app?.slug === "string" &&
+          node.checkSuite.app.slug !== "github-actions"),
+    });
+  }
+  return checks;
 }
 
 export function latestPerName<T extends { name: string }>(
