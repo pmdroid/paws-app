@@ -550,7 +550,7 @@ export function createRunnerWork(options: {
     });
     if (command.type !== "run" || !command.provider)
       yield* q.transaction((savepoint) => recordCommandAccountSteps(savepoint, command, now()));
-    const admission = yield* workAdmissionSteps(q, command);
+    const admission = yield* workAdmissionSteps(q, command, now());
     if (admission === null)
       throw new RunnerWorkFencedError("The selected coding agent or sign-in changed.");
     yield* insertRunnerCommandSteps(q, {
@@ -988,6 +988,7 @@ export function createRunnerWork(options: {
       const { secretsDir } = options;
       if (!secretsDir || envelopes.length === 0) return Promise.resolve(envelopes);
       const delivery = new Map<string, { version: number; sealed: string }>();
+      const waiting = new Set<string>();
       for (const { payload } of envelopes) {
         const command = JSON.parse(Buffer.from(payload, "base64url").toString()) as RunnerCommand;
         if (command.type !== "run" || !command.provider || !command.account) continue;
@@ -1000,6 +1001,9 @@ export function createRunnerWork(options: {
         ).catch(() => null);
         if (result?.state === "ready")
           delivery.set(payload, { version: result.version, sealed: result.sealed });
+        // Why: A bound integration renews expiring access during command preparation. Plugin programs require sealed access up front.
+        if (result?.state === "wait" && command.provider.runnerIntegrationId !== "plugin")
+          waiting.add(payload);
       }
       return store.transaction(function* (q) {
         const pem = yield* currentRunnerCertificatePemSteps(q, runnerId, now());
@@ -1017,7 +1021,7 @@ export function createRunnerWork(options: {
           if (command.type === "run" && command.provider) {
             const credential = delivery.get(envelope.payload);
             if (q.workspaceAgents) {
-              if (!credential) continue;
+              if (!credential && !waiting.has(envelope.payload)) continue;
               try {
                 yield* providerSteps(q, command);
               } catch (error) {

@@ -1,6 +1,7 @@
 import {
   activeAccountRunnerWorkSteps,
   agentAccountSignInMethodSteps,
+  agentAuthFailureSteps,
   agentCredentialCiphertextSteps,
   lockAgentAccountSteps,
   getRunProfileSteps,
@@ -23,7 +24,7 @@ function isAgentWork(
   return command.type === "run" || command.type === "task" || command.type === "review";
 }
 
-export function* workAdmissionSteps(q: Q, command: RunnerCommand) {
+export function* workAdmissionSteps(q: Q, command: RunnerCommand, now: number) {
   if (!q.workspaceAgents || !isAgentWork(command)) return undefined;
   const {
     workspaceId,
@@ -64,6 +65,7 @@ export function* workAdmissionSteps(q: Q, command: RunnerCommand) {
     (!credential.ciphertext || credential.agent !== agent || credential.refreshLease)
   )
     return null;
+  if (yield* agentAuthFailureSteps(q, account.accountId, now)) return null;
   const method = yield* agentAccountSignInMethodSteps(q, account.accountId);
   return JSON.stringify([pin, account.accountId, account.bindingId, method, credential?.version]);
 }
@@ -81,7 +83,7 @@ export function* currentWorkAdmissionSteps(
   const { admission } = JSON.parse(raw) as { admission?: string };
   // Invariant: A pending assignment from a previous version has no proof of which program was checked.
   if (!q.workspaceAgents) return admission === undefined;
-  if (!admission || !command.account || admission !== (yield* workAdmissionSteps(q, command)))
+  if (!admission || !command.account || admission !== (yield* workAdmissionSteps(q, command, now)))
     return false;
   return yield* activeAccountRunnerWorkSteps(
     q,

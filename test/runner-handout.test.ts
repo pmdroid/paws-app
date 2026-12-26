@@ -8,6 +8,7 @@ import {
   postgresDb,
   recordRunnerAgentsSteps,
   saveRunProfileSteps,
+  writeAgentAuthSteps,
 } from "../src/db";
 import { createRunnerWork } from "../src/runner-work";
 import { SignedRunnerCommandSchema } from "../src/runner-protocol";
@@ -39,7 +40,9 @@ test("assignment and redelivery recheck the admitted program, workspace and acco
           blob: JSON.stringify([
             {
               path: ".codex/auth.json",
-              data: Buffer.from(JSON.stringify({ placeholder: version })).toString("base64"),
+              data: Buffer.from(
+                JSON.stringify({ tokens: { access_token: String(version) } }),
+              ).toString("base64"),
             },
           ]),
         }),
@@ -125,6 +128,18 @@ test("assignment and redelivery recheck the admitted program, workspace and acco
     await remove(now());
     expect(await receive()).toEqual([]);
     await remove(null);
+    expect((await receive())[0]?.credential?.version).toBe(2);
+    const mark = (health: string) =>
+      db.transaction((q) =>
+        writeAgentAuthSteps(
+          q,
+          accountId,
+          JSON.stringify({ state: "signed-in", version: 2, health, failures: 1 }),
+        ),
+      );
+    await mark("auth-expired");
+    expect((await receive()).length).toBe(0);
+    await mark("ok");
     expect((await receive())[0]?.credential?.version).toBe(2);
     await rotate(3);
     expect(await receive()).toEqual([]);
