@@ -76,6 +76,7 @@ async function withRunner(
     uploads: unknown[];
     plane: {
       beforeUpload: () => Promise<void>;
+      beforeCurrent: () => Promise<void>;
       failUploads: boolean;
       receipt: string;
       commands: () => RunnerCommand[];
@@ -122,6 +123,7 @@ async function withRunner(
     revoke: () => active.clear(),
     version: 3,
     beforeUpload: () => Promise.resolve(),
+    beforeCurrent: () => Promise.resolve(),
     sealed: true,
   };
   const enrollment = createServer(server, async (request, response) => {
@@ -180,7 +182,7 @@ async function withRunner(
         return refresh.request(request, certificate);
       if (path === "/v1/agent-credentials/current") {
         plane.pulls++;
-        return Response.json({
+        const response = Response.json({
           version: plane.version,
           sealed: sealForRunner(
             certificate,
@@ -188,6 +190,8 @@ async function withRunner(
             agentCredentialContext("current", account.accountId, plane.version),
           ),
         });
+        await plane.beforeCurrent();
+        return response;
       }
       if (path === "/v1/agent-credentials") {
         if (plane.failUploads) return Response.json({ error: "busy" }, { status: 503 });
@@ -426,6 +430,55 @@ test("a late renewal from the same delivery cannot restore an older sign-in", as
     expect(readFileSync(file).toString("base64") === files(300)[0]!.data).toBe(true);
   });
 });
+test("a delayed access-only renewal cannot replace a newer sign-in on disk or after restart", async () => {
+  await withRunner(async ({ daemon, home, plane, restart }) => {
+    const path = ".claude/.credentials.json";
+    const grant = (duration: number) => [
+      {
+        path,
+        data: Buffer.from(
+          JSON.stringify({
+            claudeAiOauth: {
+              accessToken: crypto.randomUUID(),
+              refreshToken: null,
+              expiresAt: plane.now + duration,
+            },
+          }),
+        ).toString("base64"),
+      },
+    ];
+    plane.files = grant(60_000);
+    plane.commands = () => [command("expiring", "login_check")];
+    expect((await daemon.pollCommands()).rejected).toEqual([]);
+    const file = join(openRunnerAccountHome(home, account, "claude"), path);
+    const asked = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    plane.beforeCurrent = () => {
+      asked.resolve();
+      return release.promise;
+    };
+    plane.files = grant(3_600_000);
+    plane.version++;
+    const inflight = sync(daemon);
+    try {
+      await asked.promise;
+      plane.files = grant(7_200_000);
+      plane.version++;
+      plane.commands = () => [command("replacement", "login_check")];
+      expect((await daemon.pollCommands()).rejected).toEqual([]);
+    } finally {
+      release.resolve();
+      await inflight;
+    }
+    const current = () => readFileSync(file).toString("base64") === plane.files[0]!.data;
+    expect(current()).toBe(true);
+    rmSync(file);
+    daemon = restart();
+    daemon.restoreCredentials("replacement");
+    expect(current()).toBe(true);
+  });
+});
+
 test("a delayed upload acknowledgement cannot reset the version of a new sign-in", async () => {
   await withRunner(async ({ daemon, home, plane, uploads }) => {
     const first = command("before", "login_check");
@@ -729,6 +782,25 @@ test("re-enrolling forgets the sign-ins sealed for the retired identity", async 
     expect(readFileSync(credentials, "utf8")).toBe('{"claudeAiOauth":{"refreshToken":"r1"}}');
   });
 }, 30_000);
+
+test("a returned sign-in for a different profile never reaches the account", async () => {
+  await withRunner(async ({ daemon, home, uploads, plane }) => {
+    plane.commands = () => [command("other-profile", "login_check")];
+    expect((await daemon.pollCommands()).rejected).toEqual([]);
+    const dir = openRunnerAccountHome(home, account, "claude");
+    const files = [{ path: ".codex/auth.json", data: Buffer.from("{}").toString("base64") }];
+    const sealed = sealForRunner(
+      daemon.credentialRecipient(),
+      JSON.stringify(files),
+      agentCredentialReturnContext(EXECUTION),
+    );
+    writeReturnedCredentials(dir, EXECUTION, sealed);
+    daemon.returnCredentials("other-profile", EXECUTION, null);
+    await daemon.acknowledgeCommand("other-profile");
+    await sync(daemon);
+    expect(uploads).toHaveLength(0);
+  });
+});
 
 test("a missing credentials result keeps the stored version and the runner's copy still leaves", async () => {
   await withRunner(async ({ daemon, home, uploads, plane }) => {

@@ -747,6 +747,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
           agentCredentialReturnContext(executionId),
         ),
       );
+      if (files.length) options.agentCredentials?.validate?.(row.agent as RunnerCodingAgent, files);
     } catch {
       journal(
         `runner.agent_credential.not_returned binding=${row.bindingId} command=${commandId} reason=unreadable`,
@@ -827,6 +828,18 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
                 }),
               );
               if (!fresh.sealed || fresh.version < row.version) break;
+              // Invariant: A delivery can replace the binding while the current grant is in flight.
+              const current = q.select().from(agentCredential).where(where).get();
+              if (
+                !current ||
+                current.accountId !== row.accountId ||
+                current.agent !== row.agent ||
+                current.version !== row.version ||
+                current.files !== row.files ||
+                current.upload !== row.upload ||
+                current.latest !== row.latest
+              )
+                break;
               const updated = credentialFiles(
                 openForRunner(
                   localKey(options.root),
