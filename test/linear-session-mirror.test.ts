@@ -316,6 +316,29 @@ describe("the Linear session mirror contract", () => {
 });
 
 describe("the Linear session mirror", () => {
+  test("remaining work links lead back to Paws from Linear", async () => {
+    const { tracker, mirror } = mirrorFixture();
+    await mirror.delegated({
+      linearSessionId: "agent-1",
+      issueId: ISSUE.externalId,
+      createdAtMs: NOW,
+    });
+    await mirror.deliver(event({ kind: "session_started" }, 1));
+    await mirror.deliver(
+      event(
+        {
+          kind: "response",
+          eventId: "activity:reply:remaining:item-1",
+          body: "[P-1](</dashboard/issues/P-1>)",
+        },
+        2,
+      ),
+    );
+    expect(tracker.progress.at(-1)?.body).toBe(
+      "[P-1](<https://paws.example/dashboard/issues/P-1>)",
+    );
+  });
+
   test("a delegation is acknowledged at once and shows the Paws session that starts on it", async () => {
     const { tracker, mirror } = mirrorFixture();
     await mirror.delegated({

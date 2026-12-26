@@ -28,6 +28,7 @@ import {
   recordPlanProjectProgress,
   setEvidenceAssetUrlSteps,
   listOutboxSteps,
+  outboxKeyExistsSteps,
   OutboxQuestionHold,
   questionEventConsumedSteps,
   sentOpenElicitationSteps,
@@ -200,10 +201,7 @@ export async function deliverLinearOutbox(
       const item = yield* getWorkItemSteps(q, itemId);
       if (!item || item.linearIssueId !== request.parentIssueId || item.state !== "merged")
         throw new Error("Missing merged origin for remaining work");
-      if (item.sessionKey) {
-        const rows = yield* listOutboxSteps(q, item.sessionKey);
-        if (rows.some((row) => row.idempotencyKey === `reply:remaining:${item.id}`)) return;
-      }
+      if (yield* outboxKeyExistsSteps(q, `reply:remaining:${item.id}`)) return;
       yield* keepLeftForLaterSteps(() => now)(q, item, drafts);
     });
   }
