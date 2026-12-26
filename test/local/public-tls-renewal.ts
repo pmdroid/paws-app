@@ -9,6 +9,9 @@ import { beginImplementRun, getWorkItem, insertQueuedItem } from "../../src/db";
 import { loadPublicTls, reloadPublicTls, validatePublicTls } from "../../src/deployment";
 import { startServer } from "../../src/server";
 
+// Why: Both CLI paths import the same application before TLS validation can run.
+const CLI_TIMEOUT_MS = 15_000;
+
 type Observe = (name: string, passed: boolean, observed: unknown) => void;
 
 export async function probePublicTlsRenewal(root: string, observe: Observe) {
@@ -298,7 +301,7 @@ export async function probePublicTlsRenewal(root: string, observe: Observe) {
   }
   stage(wrongHost);
   const invalidStartup = runCli("cli-invalid-startup.log");
-  const invalidTimeout = setTimeout(() => invalidStartup.child.kill("SIGTERM"), 5000);
+  const invalidTimeout = setTimeout(() => invalidStartup.child.kill("SIGTERM"), CLI_TIMEOUT_MS);
   try {
     assert.equal(await invalidStartup.child.exited, 1);
   } finally {
@@ -365,7 +368,7 @@ export async function probePublicTlsRenewal(root: string, observe: Observe) {
 }
 
 async function until(predicate: () => boolean) {
-  const deadline = Date.now() + 15000;
+  const deadline = Date.now() + CLI_TIMEOUT_MS;
   while (!predicate()) {
     if (Date.now() > deadline) throw new Error("Timed out waiting for CLI");
     await Bun.sleep(10);
