@@ -79,7 +79,12 @@ export {
 } from "./dispatch";
 export type { IssueVmDrivers } from "./dispatch";
 export { ISSUE_VM_DELETE_RETRY_MS } from "./delete";
-export { ISSUE_VM_CATALOG, issueVmAwakeRate, issueVmHourlyUsd } from "./resources";
+export {
+  buildIssueVmProviders,
+  ISSUE_VM_CATALOG,
+  issueVmAwakeRate,
+  issueVmHourlyUsd,
+} from "./resources";
 export { issueVmPhaseSteps, itemIssueVmStatusSteps, type IssueVmPhase } from "./phase";
 export { itemIssueVmAttemptsSteps, type IssueVmAttempt } from "./attempts";
 export {

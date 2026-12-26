@@ -22,7 +22,7 @@ import {
 import { journalCaught } from "../journal";
 import { json, localRequest, readJson, sameToken } from "../settings";
 import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
-import { ISSUE_VM_CATALOG } from "./resources";
+import { issueVmCatalog } from "./resources";
 import { DEFAULT_MONTHLY_LIMIT_USD, issueVmSpendSteps } from "./spend";
 
 export const ISSUE_VMS_PATH = "/api/runners/issue-vms";
@@ -48,7 +48,6 @@ export type IssueVmMemberView = {
 
 type Providers = readonly { id: string; label: string }[];
 export type IssueVmHttpOptions = {
-  providers?: Providers;
   db: Db;
   principal: WorkspacePrincipal;
   csrfToken: string;
@@ -61,7 +60,7 @@ export async function handleIssueVmListRequest(
   db: Db,
   principal: WorkspacePrincipal,
   sessionIds: readonly string[],
-  providers: Providers = vmProviders,
+  providers: Providers = vmProviders(),
 ): Promise<Response> {
   if (request.method !== "GET") return json({ error: "Method not allowed" }, 405);
   const scope = isWorkspaceAdmin(principal.role) ? undefined : sessionIds;
@@ -184,15 +183,15 @@ function parseSpend(body: unknown): SpendChanges | string {
 async function handleSpend(request: Request, options: IssueVmHttpOptions, now: number) {
   const { db, principal } = options;
   const workspaceId = principal.workspaceId;
-  const read = () => db.run((q) => issueVmSpendSteps(q, { workspaceId, at: now }));
+  function* current(q: Q) {
+    return {
+      ...(yield* issueVmSpendSteps(q, { workspaceId, at: now })),
+      catalog: issueVmCatalog(q.vmProviders ?? vmProviders()),
+    };
+  }
+  const read = () => db.run(current);
   const response = ({ snapshots: _snapshots, ...spend }: Awaited<ReturnType<typeof read>>) =>
-    json({
-      ...spend,
-      catalog: {
-        ...ISSUE_VM_CATALOG,
-        labels: Object.fromEntries((options.providers ?? vmProviders).map((p) => [p.id, p.label])),
-      },
-    });
+    json(spend);
   if (request.method === "GET") return response(await read());
   if (request.method !== "PUT") return json({ error: "Method not allowed" }, 405);
   if (!sameToken(request.headers.get("x-paws-csrf"), options.csrfToken))
@@ -222,7 +221,7 @@ async function handleSpend(request: Request, options: IssueVmHttpOptions, now: n
       subject: `Set issue VM spend: ${JSON.stringify(update)}`,
       now,
     });
-    return yield* issueVmSpendSteps(q, { workspaceId, at: now });
+    return yield* current(q);
   });
   return response(saved);
 }
@@ -263,8 +262,12 @@ export async function handleIssueVmGrantRequest(
     if (!sameToken(request.headers.get("x-paws-csrf"), options.csrfToken))
       return json({ error: "CSRF token missing" }, 403);
     const order = await readJson(request).catch(() => null);
-    if (!isProviderOrder(order)) return json({ error: "List each cloud VM provider once." }, 400);
-    await db.transaction((q) => saveProviderOrderSteps(q, workspaceId, userId, order, now));
+    const saved = await db.transaction(function* (q) {
+      if (!isProviderOrder(q, order)) return false;
+      yield* saveProviderOrderSteps(q, workspaceId, userId, order, now);
+      return true;
+    });
+    if (!saved) return json({ error: "List each cloud VM provider once." }, 400);
     return json(order);
   }
   if (path === ISSUE_VM_SPEND_PATH && request.method === "GET")
