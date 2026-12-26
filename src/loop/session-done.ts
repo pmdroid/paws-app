@@ -19,7 +19,10 @@ import {
   type Steps,
   type WorkItemRecord,
 } from "../db";
-import type { PullCi } from "../github";
+
+type PullCi =
+  | { state: "green"; checks: readonly { conclusion: string }[] }
+  | { state: "pending" | "failed" | "unknown" };
 
 export const SESSION_DONE_CAP_MS = 4 * 60 * 60_000;
 

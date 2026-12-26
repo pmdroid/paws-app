@@ -1,8 +1,27 @@
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
+import { agentIdProblem } from "./agent-id";
+import { runnerAgentCurrentVersionSteps } from "./runner-agents";
 import type { Q } from "./db";
 import { claimSettingSteps, readSettingSteps, updateSettingSteps } from "./settings";
 import { auditWorkspaceAccessSteps, workspaceMemberUsable } from "./workspace";
+
+export function workspaceAgent(q: Q, workspaceId: string, agent: string) {
+  if (q.workspaceAgents)
+    return q.workspaceAgents(workspaceId).find((a) => a.id === agent && a.program !== null);
+  return agentIdProblem(q, agent, "dispatch")
+    ? undefined
+    : { id: agent, version: null, program: undefined };
+}
+
+export function* runnerAgentPinSteps(q: Q, workspaceId: string, runnerId: string, agent: string) {
+  const provider = workspaceAgent(q, workspaceId, agent);
+  if (!provider) return null;
+  const { version, program } = provider;
+  const installed = yield* runnerAgentCurrentVersionSteps(q, runnerId, agent, program?.id);
+  if (program && installed !== program.version) return null;
+  return JSON.stringify([agent, version, program?.id, installed]);
+}
 
 const key = (id: string) => "workspace-implementer:" + id;
 const profile = z.strictObject({
@@ -22,7 +41,7 @@ export function* preserveAgentChoicesSteps(q: Q, current: z.infer<typeof profile
 }
 
 export function* workspaceAgentChoiceSteps(q: Q, workspaceId: string) {
-  const agents = q.workspaceAgents?.(workspaceId) ?? [];
+  const agents = q.workspaceAgents?.(workspaceId).filter((a) => a.program !== null) ?? [];
   const raw = yield* readSettingSteps(q, key(workspaceId));
   const stored = raw === null ? null : choice.parse(JSON.parse(raw));
   const saved = stored?.profile;
@@ -37,7 +56,7 @@ export function* workspaceAgentChoiceSteps(q: Q, workspaceId: string) {
         : "Add a coding agent";
   const revision = JSON.stringify([
     stored?.version ?? 0,
-    agents.map(({ id, version }) => [id, version]),
+    agents.map(({ id, version, program }) => [id, version, program?.id]),
   ]);
   return { agents, selected, reason, revision, version: stored?.version ?? 0 };
 }

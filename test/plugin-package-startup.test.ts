@@ -1,3 +1,4 @@
+import { seedSettings } from "./saved-settings";
 import { afterEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
@@ -257,4 +258,48 @@ test("a connected app starts under its installed identity and requires a handler
   const checked = await start();
   expect(checked.connectedApps).toHaveLength(1);
   expect(pluginState(checked, "other", "1.0.0").problem).toContain("handle");
+});
+
+test("installed VM cards explain unsupported billing and missing inbound checks", async () => {
+  const home = await migratedHome();
+  cleanups.push(() => rmSync(home, { recursive: true, force: true }));
+  await withHomeStore(home, async (db) => {
+    await seedSettings(db, "[experimental]\nplugin_system = true\n");
+    for (const id of ["safe", "unverified", "metered"]) {
+      const code = `
+        import { fakeVmProvider } from "${import.meta.resolve("./fake-vm-provider")}";
+        import { boatCatalogue } from "${import.meta.resolve("../src/plugins")}";
+        export default () => {
+          const { plugin } = fakeVmProvider();
+          return { ...plugin, catalogue: { ...boatCatalogue, billedWhile: "${id === "metered" ? "exists" : "awake"}" },
+            definition: { ...plugin.definition, name: "${id}" },
+            secret: { name: "${id}", label: "Key" },
+            adapter: { ...plugin.adapter, ${id !== "unverified" ? "async verifyInbound() {}" : ""} },
+          };
+        };`;
+      await store(db, code, { package: "@acme/paws-" + id, kind: "vm-provider", id });
+    }
+  });
+  const paws = await startPaws(localEnv(home));
+  try {
+    const { request } = await openLocalPaws(paws.server);
+    const response = await request("/api/settings/vm-providers");
+    expect(await response.json()).toMatchObject({
+      plugins: expect.arrayContaining([
+        expect.objectContaining({ id: "safe", canPlace: true }),
+        expect.objectContaining({
+          id: "metered",
+          canPlace: false,
+          note: expect.stringContaining("billing"),
+        }),
+        expect.objectContaining({
+          id: "unverified",
+          canPlace: false,
+          note: expect.stringContaining("inbound"),
+        }),
+      ]),
+    });
+  } finally {
+    await paws.stop();
+  }
 });

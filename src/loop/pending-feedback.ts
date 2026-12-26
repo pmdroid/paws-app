@@ -21,7 +21,6 @@ import {
   type WorkItemRecord,
   type Db,
 } from "../db";
-import type { ReviewThread } from "../github";
 import { REBASE_CONFLICT_INSTRUCTION } from "../merge";
 import { restartSteps } from "./operations";
 import { COMMENT_FIX_INSTRUCTION, commentDigest } from "./pull-comments";
@@ -32,13 +31,14 @@ import {
   type PullReviewCapabilities,
 } from "./pull-reviews";
 import { replyListSection, replyTargets } from "./review-replies";
+import { knownThreads, type OpenThreads } from "./review-threads";
 
 export const REBASED_LINES_NOTE =
   "The comments below were made before this rebase. Their line numbers refer to the commit each comment was made on and may have moved after the rebase: find the code they mean on the rebased branch.";
 
 export type FeedbackReads = {
   pullNumber: number;
-  threads: readonly ReviewThread[];
+  threads: OpenThreads;
   findings: readonly StoredReviewFinding[];
   head: string | null;
   started: number;
@@ -75,7 +75,7 @@ export async function readPendingFeedback(
     open.at(-1)?.pullNumber;
   if (pullNumber === undefined) return null;
   const threads =
-    open.length > 0 ? await caps.threads(item, pullNumber).catch((): ReviewThread[] => []) : [];
+    open.length > 0 ? await caps.threads(item, pullNumber).catch((): OpenThreads => []) : [];
   const findings = open.length > 0 ? await caps.closeoutFindings(item) : [];
   const head = await pullCiHead(store, item, pullNumber, caps.pullHead).catch(() => null);
   return {
@@ -124,7 +124,12 @@ export function* pendingFeedbackSteps(
           head: reads.head,
           observedBy: reads.started,
         });
-  const targets = replyTargets({ pullNumber, threads, reviews: [], comments });
+  const targets = replyTargets({
+    pullNumber,
+    threads: knownThreads(threads),
+    reviews: [],
+    comments,
+  });
   return { pullNumber, comments, digest, failure, targets, findings };
 }
 
