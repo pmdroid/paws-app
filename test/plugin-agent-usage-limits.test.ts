@@ -5,27 +5,36 @@ import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import { createAccountUsage } from "../src/agent-auth";
 import { readAlerts } from "../src/alerts";
+import { loadSettings, useMemorySettings, type ImplementerName } from "../src/config";
 import { JOB_KIND } from "../src/core";
 import { createCostsHandler } from "../src/costs";
 import { writeAgentCredentialSteps } from "../src/credentials";
 import {
   bindAgentAccountSteps,
+  listOutbox,
+  quotaCooldownLine,
+  runnerVerdictsOnly,
+  saveQueuePositions,
   createAgentAccountSteps,
   enqueueJobSteps,
   agentAccountOverviewSteps,
   postgresDb,
+  type Db,
   providerUsageSteps,
   recordAgentUsageSteps,
   recordRunnerAgentsSteps,
   usageLimitLine,
   type RunnerAgentLimit,
 } from "../src/db";
+import { itemRunnersSteps } from "../src/loop/issue-vm-placement";
 import { queueWaitingFor } from "../src/loop/queue-waiting-for";
+import { noteQueued, type WaitNoteState } from "../src/loop/wait-notes";
 import { createMetricsRecorder, recordQueueDepths } from "../src/metrics";
 import { createFakeAgentProvider, type AgentUsageResult } from "../src/plugins";
 import { bindingReadinessSteps, itemRunnerVerdictsSteps } from "../src/runner-placement";
 import { RunnerResultSchema } from "../src/runner-protocol";
 import { providerProgramPin } from "../src/runner-work";
+import { tempHome } from "./helpers";
 import { tempStore } from "./pglite";
 import { seed } from "./pglite-fixtures";
 import { NOW, workspaceWithRunners } from "./runner-slot-fixture";
@@ -213,16 +222,56 @@ test("a plugin agent's own reader feeds meters, metrics, alerts and placement, a
     until: resetsAt + MINUTE,
   });
   await s.queue("item");
-  const verdicts = await s.db.run((q) =>
-    itemRunnerVerdictsSteps(q, s.db, { itemId: "item", agent: AGENT, now: NOW + 1 }),
+  const home = tempHome();
+  const settings = useMemorySettings(home);
+  cleanup.push(() => settings.release());
+  const now = () => NOW + 1;
+  const outcome = await s.db.run((q) =>
+    itemRunnersSteps(
+      {
+        now,
+        repositoryAdmissions: new Map(),
+        *admissionProfilesSteps() {
+          yield* [];
+          return {
+            implementer: { agent: AGENT as ImplementerName, model: null },
+            reviewer: { agent: "claude", model: null },
+          };
+        },
+      },
+      q,
+      "item",
+      (tx, itemId, { agent }, at) => itemRunnerVerdictsSteps(tx, s.db, { itemId, agent, now: at }),
+      loadSettings(home),
+      new Map(),
+    ),
   );
-  expect(verdicts?.runners.map(({ id }) => id)).toEqual([runnerId]);
-  expect(queueWaitingFor(verdicts, false, "slots")).toMatchObject({
+  const verdicts = runnerVerdictsOnly(outcome)!;
+  expect(verdicts.runners.map(({ id }) => id)).toEqual([runnerId]);
+  expect(quotaCooldownLine(verdicts)).toStartWith(`${LABEL} usage limit reached until`);
+  const wait = queueWaitingFor(verdicts, false, "slots");
+  expect(wait).toMatchObject({
     kind: "quota",
     agent: AGENT,
     agentLabel: LABEL,
     text: `${LABEL} usage limit reached`,
   });
+  await seed(s.db, (q) => q.orm.update(q.t.workItem).set({ sessionKey: "session" }));
+  await saveQueuePositions(
+    s.db,
+    ["item"],
+    { busy: 1, total: 1 },
+    NOW,
+    undefined,
+    new Map([["item", wait]]),
+  );
+  await noteQueued({ store: s.db, now, queueStartTimeoutHours: () => 24 } as WaitNoteState, [
+    "item",
+  ]);
+  const notes = (await listOutbox(s.db)).map(({ payload }) => (payload as { body?: string }).body);
+  expect(notes).toContainEqual(
+    expect.stringContaining(`Queued. ${LABEL} usage limit reached until`),
+  );
 
   const runAt = async () =>
     (
@@ -337,6 +386,34 @@ test("a spent window of one model holds the account for every model unless extra
   await s.poll(extra.accountId, NOW + 2, limits);
   for (const model of ["sonnet", "opus"])
     expect(await s.ready(extra.bindingId, NOW + 3, model)).toMatchObject({ ready: true });
+});
+
+test("the alert about repeated limits names a plugin agent, also after its plugin is gone", async () => {
+  const s = await fixture();
+  const { runnerId } = await s.add("Plan");
+  await s.queue("item");
+  await seed(s.db, (q) =>
+    q.orm.insert(q.t.runnerExecutionUsage).values(
+      ["first", "second"].map((commandId) => ({
+        commandId,
+        runnerId,
+        ownerUserId: s.userId,
+        itemId: "item",
+        agent: AGENT,
+        role: "implementer" as const,
+        purpose: "work" as const,
+        startedAt: NOW - 1_000,
+        endedAt: NOW,
+        outcome: "quota_exhausted",
+      })),
+    ),
+  );
+  const title = async (db: Db) =>
+    (await readAlerts(db, NOW + 1, undefined, undefined, s.workspaceId)).find(
+      ({ id }) => id === `agent_quota_stops:${AGENT}`,
+    )?.title;
+  expect(await title(s.db)).toStartWith(LABEL);
+  expect(await title(postgresDb(s.db.orm, () => new Map()))).toStartWith(AGENT);
 });
 
 test("a plugin agent's turns are billed by its readings and shown on the Costs page by name", async () => {

@@ -367,7 +367,9 @@ export function agentQuotaExhausted(
           .map((item) => item.identifier),
       ]),
     ].sort();
-    const name = account.agentLabel ?? runnerAgentName(account.agent);
+    const name =
+      account.agentLabel ??
+      runnerAgentName(account.agent).replace(/^./, (letter) => letter.toUpperCase());
     const until =
       account.resetsAt === null ? ", reset time unknown" : ` until ${utcWhen(account.resetsAt)}`;
     const more = waiting.length - 5;

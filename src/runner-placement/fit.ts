@@ -12,7 +12,6 @@ import {
   getAgentAccountSteps,
   getRunnerSteps,
   pendingRunnerAgentUpdatesSteps,
-  pluginAgentLabel,
   runnerAgentCurrentVersionSteps,
   getWorkItemRepositorySteps,
   itemAllowsGoogleAiPlanSteps,
@@ -551,13 +550,11 @@ export function* itemRunnerVerdictsOutcomeSteps(
       runner.code = reason?.code ?? "other";
     }
   runners.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
-  const agentLabel = pluginAgentLabel(q, input.agent);
   return {
     repository:
       repository &&
       ((yield* localRepositoryNamesSteps(q, [repository])).get(repository) ?? repository),
     agent: input.agent,
-    ...(agentLabel === undefined ? {} : { agentLabel }),
     model: input.model ?? null,
     runners,
     ...(sessionWaitRunnerId ? { sessionWaitRunnerId } : {}),

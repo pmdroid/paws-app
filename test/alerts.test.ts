@@ -563,6 +563,10 @@ test("agent_quota_exhausted counts the paused items and turns critical a day bef
     "Codex usage limit reached until Tue 1 Dec 20:20 UTC, 7 issues waiting: A, B, C, D, E and 2 more",
   ]);
   expect(agentQuotaExhausted({ ...quota(RESET, []), accounts: [] }, NOW)).toEqual([]);
+  const accounts = quota(RESET, []).accounts.map((account) => ({ ...account, agent: "opencode" }));
+  expect(agentQuotaExhausted({ ...quota(RESET, []), accounts }, NOW)[0]?.title).toStartWith(
+    "OpenCode usage limit reached",
+  );
 });
 
 test("agent_quota_exhausted asks for a reviewer fallback only when the reviewer has none", () => {

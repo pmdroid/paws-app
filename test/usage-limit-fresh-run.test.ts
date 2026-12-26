@@ -15,6 +15,7 @@ import {
   listJobs,
   listOutbox,
   listRuns,
+  postgresDb,
   type Job,
   saveRunProfileSteps,
   type Db,
@@ -58,8 +59,9 @@ type Internals = {
   leasedJobs: Map<string, Job>;
 };
 
-async function fixture(frozen: object = codex) {
-  const { db, close } = await tempStore();
+async function fixture(frozen: object = codex, agent = "codex", labels?: Map<string, string>) {
+  const { db: plain, close } = await tempStore();
+  const db = labels ? postgresDb(plain.orm, () => labels) : plain;
   const root = tempHome();
   const clock = new FakeClock(Date.UTC(2026, 11, 10, 4));
   const settings = useMemorySettings(root);
@@ -98,7 +100,7 @@ async function fixture(frozen: object = codex) {
   );
   const item = async () => (await getWorkItem(db, queued.id))!;
   const pause = (ms: number, quotaOnly = true) =>
-    new UsageLimitPause("codex", clock.now() + ms, clock.now() + ms, null, undefined, quotaOnly);
+    new UsageLimitPause(agent, clock.now() + ms, clock.now() + ms, null, undefined, quotaOnly);
   const job = { id: 1, queue: JOB_KIND.resume, payload: { itemId: queued.id, runId: run.id } };
   return {
     db,
@@ -112,14 +114,14 @@ async function fixture(frozen: object = codex) {
   };
 }
 
-async function usageHold(f: Awaited<ReturnType<typeof fixture>>, until: number) {
+async function usageHold(f: Awaited<ReturnType<typeof fixture>>, until: number, agent = "codex") {
   await deferWorkItem(f.db, await f.item(), {
     retry: 0,
     delayMs: 15 * 60_000,
     handoff: null,
     message: null,
     now: f.clock.now(),
-    usageLimitAgent: "codex",
+    usageLimitAgent: agent,
     usageLimitUntil: until,
   });
   await dispatch(f.db, { now: f.clock.now(), admission: workspaceAdmission(f.db) });
@@ -152,6 +154,28 @@ test("a frozen Codex run in a 3-day cooldown starts a fresh Claude run, ends the
     "Codex usage limit reached until Sun 13 Dec 04:00 UTC; continuing with Claude opus.",
   ]);
   expect(await listItemHolds(f.db)).toEqual([]);
+});
+
+test("a plugin agent's cooldown is named by its label in the hold and in the switch", async () => {
+  const agent = "sample-agent";
+  const frozen = { implementer: { agent, model: "sample" }, reviewer: claude.reviewer };
+  const labels = new Map([[agent, "Sample agent"]]);
+  const held = await fixture(frozen, agent, labels);
+  expect(await usageHold(held, held.clock.now() + 72 * HOUR, agent)).toMatchObject([
+    { blockers: ["Sample agent usage limit reached until Sun 13 Dec 04:00 UTC"] },
+  ]);
+  const f = await fixture(frozen, agent, labels);
+  await writeAgentSettings(f.root, { defaults: claude });
+  expect(await f.internals.leaveCoolingAgent(await f.item(), f.job, f.pause(72 * HOUR))).toBe(true);
+  const resume = (await listJobs(f.db)).find(
+    ({ queue, payload }) =>
+      queue === JOB_KIND.resume && (payload as { freshRun?: boolean }).freshRun === true,
+  )!;
+  f.internals.leasedJobs.set("item-1", resume);
+  await f.internals.ensureRun(await f.item(), true);
+  expect(await thoughts(f.db)).toEqual([
+    "Sample agent usage limit reached until Sun 13 Dec 04:00 UTC; continuing with Claude opus.",
+  ]);
 });
 
 test("a cooldown that ends within the hour keeps the run and holds the item with the reset time", async () => {
