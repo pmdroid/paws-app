@@ -224,6 +224,16 @@ test("only an exact version is accepted, and a version never changes its content
   );
 });
 
+test("an upgrade is newer than its predecessor even when the clock stands still", async () => {
+  const { actor, packages, publish } = await fixture();
+  for (const version of ["1.0.0", "2.0.0"]) {
+    publish(packageFiles({ manifest: { version } }), NAME, version);
+    await packages.install(actor, { package: NAME, version });
+  }
+  const [first, second] = await packages.list();
+  expect(second!.installedAt).toBeGreaterThan(first!.installedAt);
+});
+
 test("a plugin in use can't be removed", async () => {
   const { db, actor, packages, publish } = await fixture();
   publish(packageFiles());
@@ -240,6 +250,14 @@ test("a plugin in use can't be removed", async () => {
   });
   await seed(db, (q) => q.orm.insert(q.t.issueSourceInstall).values(source("connected")));
   await expect(packages.remove(actor, NAME)).rejects.toThrow("still connected");
+  for (const change of [{ id: "different" }, { kind: "vm-provider" }]) {
+    const version = "2.0.0";
+    publish(packageFiles({ manifest: { version, ...change } }), NAME, version);
+    await expect(packages.install(actor, { package: NAME, version })).rejects.toThrow(
+      "same plugin",
+    );
+    expect(await stored(db, version)).toBeNull();
+  }
   await seed(db, (q) =>
     q.orm
       .update(q.t.issueSourceInstall)
