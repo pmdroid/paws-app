@@ -15,7 +15,7 @@ export type MergeFacts = {
   apart?: boolean;
   ci: "green" | "pending" | "failed";
   unresolvedThreads: number;
-  protection: "satisfied" | "review_required" | "changes_requested";
+  protection: "satisfied" | "review_required" | "changes_requested" | "unreadable";
   riskApproval: RiskApproval;
 };
 
@@ -30,6 +30,7 @@ export type MergeBlock =
   | "ci_pending"
   | "risk_approval"
   | "review_threads"
+  | "review_unreadable"
   | "protection";
 
 export type Mergeable = { ok: true } | { ok: false; block: MergeBlock };
@@ -43,6 +44,7 @@ export function mergeable(facts: MergeFacts): Mergeable {
   if (facts.ci === "pending") return { ok: false, block: "ci_pending" };
   if (facts.riskApproval === "missing") return { ok: false, block: "risk_approval" };
   if (facts.unresolvedThreads > 0) return { ok: false, block: "review_threads" };
+  if (facts.protection === "unreadable") return { ok: false, block: "review_unreadable" };
   if (facts.protection !== "satisfied") return { ok: false, block: "protection" };
   return { ok: true };
 }
