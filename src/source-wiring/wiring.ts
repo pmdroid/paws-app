@@ -413,7 +413,6 @@ export async function createSourceWiring(options: SourceWiringOptions) {
         : issueIntake.handleWebhook(target, request),
   };
   const deliverIssueUpdate = issueUpdateDeliverer({
-    store,
     provider: (instance) => issueIntake?.provider(instance),
     publicUrl: options.publicUrl,
   });
