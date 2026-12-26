@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { spawn } from "node:child_process";
+import { once } from "node:events";
 import {
   chmodSync,
   chownSync,
@@ -199,19 +200,21 @@ test("a hold stays while the execution's processes outlive its worker", async ()
   const root = agentHome();
   const home = openRunnerAccountHome(root, a, "claude", { signIn: true });
   const scope = executionScope(root);
-  const survivor = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], {
+  const survivor = spawn(process.execPath, ["-e", "process.stdin.resume(); console.log('ready')"], {
     env: { ...process.env, ...executionTag(scope, other) },
-    stdio: "ignore",
+    stdio: "pipe",
   });
+  const exited = once(survivor, "exit");
   try {
-    while (startTime(survivor.pid!) === undefined) await Bun.sleep(10);
+    // Why: A PID can exist before the child has loaded its execution tag.
+    await Promise.race([once(survivor.stdout, "data"), exited]);
     holdRunnerAccountHome(home, other, { scope });
     confirmRunnerAccountHold(home, other, { scope, ...dead });
     expect(activeExecutions(home)).toEqual([other]);
     expect(() => publishRunnerAccountHome(home, execution, () => {})).toThrow(/still running/);
   } finally {
     survivor.kill("SIGKILL");
-    await new Promise((resolve) => survivor.once("exit", resolve));
+    await exited;
   }
   expect(activeExecutions(home)).toEqual([]);
 });
