@@ -17,6 +17,8 @@ import {
   getWorkItemSteps,
   getPlanProposalSteps,
   getIssueSplitSteps,
+  itemOwnerScopeRowSteps,
+  reconcileLinearPartsSteps,
   inheritPersonMergeSteps,
   prepareLinearActivitySteps,
   setEvidenceAssetUrlSteps,
@@ -175,9 +177,9 @@ export async function deliverLinearOutbox(
     const plan = await store.run((q) => getPlanProposalSteps(q, id));
     if (!plan) throw new Error("Missing plan");
     const issueId = plan.project ? planProjectIssueId : subIssueId;
-    const ids = plan.drafts.map((_, index) => issueId(id, index));
+    const recorded = plan.filed ?? plan.projectFiled?.issues;
+    const ids = plan.drafts.map((_, index) => recorded?.[index]?.id ?? issueId(id, index));
     const existing = await tracker.existingIssueIds(ids, options);
-    const filed = ids.map((key) => (existing.has(key) ? key : null));
     return store.transaction(function* (q) {
       if (fence && !(yield* fence(q))) throw new Error("Plan superseded");
       if (yield* outboxKeyExistsSteps(q, `plan-filed:${id}`)) return;
@@ -194,7 +196,7 @@ export async function deliverLinearOutbox(
       const answer = question.answer ?? "";
       const decision = planDecision(answer, proposal.drafts.length, !!proposal.project);
       if (decision === "create" || decision === "create-delegate")
-        yield* savePlanStepsInPaws(q, question, proposal, now, filed);
+        yield* savePlanStepsInPaws(q, question, proposal, now, { ids, existing });
     });
   }
   if (message.op === "linear.split") {
@@ -349,7 +351,26 @@ async function fileSplit(
   const split = splitId ? await store.run((q) => getIssueSplitSteps(q, splitId)) : null;
   if (!split || split.itemId !== readString(payload, "itemId"))
     throw new Error("Missing split proposal");
-  if (split.filedAt !== null) return;
+  const current = function* (q: Q) {
+    const item = yield* getWorkItemSteps(q, split.itemId, true);
+    if (fence && !(yield* fence(q))) throw new Error("Split was superseded");
+    if (
+      !item ||
+      item.sessionKey !== readString(payload, "sessionId") ||
+      item.linearIssueId !== split.parentIssueId ||
+      item.state !== "completed" ||
+      item.cancelRequested ||
+      (split.workspaceId !== null &&
+        (yield* itemOwnerScopeRowSteps(q, item.id))?.workspaceId !== split.workspaceId)
+    )
+      throw new Error("Split parent changed");
+    return item;
+  };
+  if (split.filedAt !== null)
+    return store.transaction(function* (q) {
+      yield* current(q);
+      yield* reconcileLinearPartsSteps(q, split.id, Date.now());
+    });
   const parent = await tracker.loadEpic(split.parentIssueId);
   const ids = split.drafts.map((_, i) => subIssueId("split:" + split.id, i));
   if (!tracker.existingIssueIds) throw new Error("Cannot verify previously filed split parts");
@@ -361,17 +382,8 @@ async function fileSplit(
   });
   if (options?.isCurrent && !(await options.isCurrent())) throw new Error("Split was superseded");
   await store.transaction(function* (q) {
-    const item = yield* getWorkItemSteps(q, split.itemId, true);
-    if (fence && !(yield* fence(q))) throw new Error("Split was superseded");
+    const item = yield* current(q);
     if (yield* outboxKeyExistsSteps(q, `split-filed:${split.id}`)) return;
-    if (
-      !item ||
-      item.sessionKey !== readString(payload, "sessionId") ||
-      item.linearIssueId !== split.parentIssueId ||
-      item.state !== "completed" ||
-      item.cancelRequested
-    )
-      throw new Error("Split parent changed");
     if (earlier.some(Boolean))
       yield* inheritPersonMergeSteps(
         q,
@@ -380,6 +392,7 @@ async function fileSplit(
         Date.now(),
       );
     yield* startSplitSteps(q, split, item, Date.now(), earlier);
+    if (earlier.some(Boolean)) yield* reconcileLinearPartsSteps(q, split.id, Date.now());
   });
 }
 

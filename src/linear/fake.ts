@@ -281,8 +281,10 @@ export function createFakeTracker(epics: readonly EpicSnapshot[] = []): FakeTrac
     async existingIssueIds(ids, options) {
       options?.signal?.throwIfAborted();
       const children = [...subIssues.values()].flat().map((issue) => issue.id);
-      return new Set(
-        ids.filter((id) => byId.has(id) || children.includes(id) || issueClosures.has(id)),
+      return new Map(
+        ids
+          .filter((id) => byId.has(id) || children.includes(id) || issueClosures.has(id))
+          .map((id) => [id, { completed: issueClosures.get(id)?.stateType === "completed" }]),
       );
     },
     async readIssueClosures(ids, options) {
