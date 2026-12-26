@@ -10,6 +10,7 @@ import {
   mkdirSync,
   openSync,
   realpathSync,
+  statfsSync,
   writeSync,
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
@@ -61,6 +62,7 @@ export function sandboxedLaunch(input: {
     "ProtectSystem=strict",
     "ProtectHome=read-only",
     "PrivateTmp=yes",
+    "TemporaryFileSystem=/dev/shm:mode=1777",
     "NoNewPrivileges=yes",
     "PrivateUsers=yes",
     "RestrictAddressFamilies=AF_INET AF_INET6",
@@ -114,6 +116,7 @@ export function sandboxedLaunch(input: {
       input.agent !== "codex" ||
       data !== input.codexTurnHome ||
       data !== env.CODEX_HOME ||
+      Number(statfsSync(data).type) !== 0x01021994 ||
       basename(data) !== ".codex" ||
       (parent !== input.home && parent !== "/dev/shm") ||
       !basename(root).startsWith(prefix) ||
@@ -125,6 +128,7 @@ export function sandboxedLaunch(input: {
       if (info.uid !== process.getuid!() || (info.mode & 0o077) !== 0)
         throw new Error("Unsafe Codex turn directory");
     }
+    if (parent === "/dev/shm") properties.push("BindPaths=" + data);
     properties.push("ReadWritePaths=" + data);
   }
   const launchEnv: Record<string, string> = { ...env, XDG_RUNTIME_DIR: runtimeDirectory() };

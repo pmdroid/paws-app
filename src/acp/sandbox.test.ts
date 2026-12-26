@@ -10,6 +10,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  statfsSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -348,14 +349,18 @@ test("a Codex helper writes only its verified turn directory, never the account 
   const home = join(root, "home");
   const scratch = join(root, "run");
   const account = join(home, ".codex");
-  const turn = join(
+  const local = join(
     home,
     ".paws-codex-" +
       createHash("sha256").update(home).digest("hex") +
       "-01J00000000000000000000001",
     ".codex",
   );
-  for (const folder of [account, turn, scratch])
+  const turnRoot = join("/dev/shm", local.split("/").at(-2)!);
+  mkdirSync(turnRoot, { mode: 0o700 });
+  roots.push(turnRoot);
+  const turn = join(turnRoot, ".codex");
+  for (const folder of [account, local, turn, scratch])
     mkdirSync(folder, { recursive: true, mode: 0o700 });
   const launch = (codexTurnHome: string, agent: "claude" | "codex" = "codex") =>
     sandboxedLaunch({
@@ -369,6 +374,11 @@ test("a Codex helper writes only its verified turn directory, never the account 
       codexTurnHome,
     });
   const args = launch(turn).args;
+  if (Number(statfsSync(local).type) === 0x01021994)
+    expect(launch(local).args).toContain("ReadWritePaths=" + local);
+  else expect(() => launch(local)).toThrow();
+  expect(args).toContain("TemporaryFileSystem=/dev/shm:mode=1777");
+  expect(args).toContain("BindPaths=" + turn);
   expect(args).toContain("ProtectSystem=strict");
   expect(args).toContain("ReadWritePaths=" + turn);
   expect(args).not.toContain("ReadWritePaths=" + account);
@@ -378,3 +388,22 @@ test("a Codex helper writes only its verified turn directory, never the account 
   symlinkSync(turn, link);
   expect(() => launch(link)).toThrow();
 });
+
+test.each(["claude", "codex", "opencode"] as const)(
+  "%s helpers have private shared memory",
+  (agent) => {
+    const root = mkdtempSync(join(homedir(), ".paws-sandbox-"));
+    roots.push(root);
+    const launch = sandboxedLaunch({
+      agent,
+      command: "adapter",
+      args: [],
+      home: root,
+      cwd: root,
+      scratch: root,
+      env: {},
+    });
+    expect(launch.args).toContain("TemporaryFileSystem=/dev/shm:mode=1777");
+    expect(launch.args.some((arg) => arg.startsWith("BindPaths=/dev/shm/"))).toBe(false);
+  },
+);
