@@ -174,15 +174,15 @@ describe("review findings on the issue page", () => {
     expect(html).not.toMatch(/class="[^"]*review-finding[^"]*whitespace-nowrap/);
   });
 
-  test("a pre-existing finding has File an issue; blocking and fixed findings do not", () => {
+  test("only a pre-existing finding offers to save a follow-up", () => {
     const html = page(withReviews());
     const old = findingHtml(html, "src/retention/legacy.ts:7");
     expect(old).toContain('data-action="file-finding-issue"');
-    expect(old).toContain(">File an issue</button>");
+    expect(old).toContain(">Save as follow-up</button>");
     expect(old).toContain('data-check="independent-review"');
     expect(old).toContain('data-location="src/retention/legacy.ts:7"');
-    expect(findingHtml(html, "src/retention/job.ts:44")).not.toContain("File an issue");
-    expect(findingHtml(html, "src/retention/policy.ts:12")).not.toContain("File an issue");
+    expect(findingHtml(html, "src/retention/job.ts:44")).not.toContain("Save as follow-up");
+    expect(findingHtml(html, "src/retention/policy.ts:12")).not.toContain("Save as follow-up");
   });
 
   test("the finding text in the button is escaped", () => {
@@ -203,12 +203,12 @@ describe("review findings on the issue page", () => {
     const parsed = parseIssueDetailResponse(JSON.parse(JSON.stringify(detail)));
     if (!parsed.ok) throw new Error(parsed.error);
     const old = findingHtml(page(parsed.response), "src/retention/legacy.ts:7");
-    expect(old).toContain(">PAS-123 filed</a>");
+    expect(old).toContain(">Open PAS-123</a>");
     expect(old).toContain('href="https://linear.app/kyku/issue/PAS-123"');
-    expect(old).not.toContain("File an issue");
+    expect(old).not.toContain("Save as follow-up");
   });
 
-  test("the issue a click filed shows at once, and Linear's error shows beside the button", () => {
+  test("a saved follow-up appears at once and a failure offers a retry", () => {
     const detail = withReviews();
     const legacy = {
       location: "src/retention/legacy.ts:7",
@@ -216,20 +216,29 @@ describe("review findings on the issue page", () => {
     };
     const key = findingIssueKey("ENG-100", "independent-review", legacy);
     const view = openedView();
-    view.filing = { [key]: { state: "filed", identifier: "PAS-123", url: null } };
-    expect(findingHtml(page(detail, view), legacy.location)).toContain("PAS-123 filed");
+    view.filing = { [key]: { state: "filed", identifier: "PAWS-123", url: null } };
+    expect(findingHtml(page(detail, view), legacy.location)).toContain("Saved as PAWS-123");
+    view.filing[key] = {
+      state: "filed",
+      identifier: "PAWS-123",
+      url: "https://paws.example/dashboard/issues/PAWS-123",
+    };
+    const saved = findingHtml(page(detail, view), legacy.location);
+    expect(saved).toContain(">Open PAWS-123</a>");
+    expect(saved).toContain('href="https://paws.example/dashboard/issues/PAWS-123"');
+    expect(saved).not.toContain("Save as follow-up");
 
     view.filing[key] = { state: "sending" };
-    expect(findingHtml(page(detail, view), legacy.location)).toContain("disabled>Filing…</button>");
+    expect(findingHtml(page(detail, view), legacy.location)).toContain("disabled>Saving…</button>");
 
     view.filing[key] = {
       state: "failed",
-      error: "Linear did not file the issue: <b>rate limited</b>",
+      error: "Paws could not save <b>this follow-up</b>",
     };
     const failed = findingHtml(page(detail, view), legacy.location);
-    expect(failed).toContain(">File an issue</button>");
+    expect(failed).toContain(">Save as follow-up</button>");
     expect(failed).toContain(
-      'role="alert">Linear did not file the issue: &lt;b&gt;rate limited&lt;/b&gt;</span>',
+      'role="alert">Paws could not save &lt;b&gt;this follow-up&lt;/b&gt;</span>',
     );
   });
 });

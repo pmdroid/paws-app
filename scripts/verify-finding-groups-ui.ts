@@ -17,7 +17,7 @@ const findings: FindingsResponse = {
   findings: [
     {
       id: 1,
-      repository: "pmdroid/paws-app",
+      repository: "acme/platform",
       path: "src/auth/token.ts",
       lines: "12-14",
       severity: "P1",
@@ -28,7 +28,7 @@ const findings: FindingsResponse = {
       firstSeenAt: "2026-10-27T06:00:00Z",
       lastSeenAt: "2026-10-28T06:00:00Z",
       itemCount: 3,
-      items: [{ id: "PAS-891", title: "Store review findings" }],
+      items: [{ id: "ENG-118", title: "Store review findings" }],
       status: "open",
       statusBy: null,
       statusAt: null,
@@ -37,7 +37,7 @@ const findings: FindingsResponse = {
     },
     {
       id: 2,
-      repository: "pmdroid/paws-app",
+      repository: "acme/platform",
       path: "src/linear/webhook.ts",
       lines: "23",
       severity: "P2",
@@ -48,7 +48,7 @@ const findings: FindingsResponse = {
       firstSeenAt: "2026-10-27T06:00:00Z",
       lastSeenAt: "2026-10-28T06:00:00Z",
       itemCount: 2,
-      items: [{ id: "PAS-891", title: "Store review findings" }],
+      items: [{ id: "ENG-118", title: "Store review findings" }],
       status: "open",
       statusBy: null,
       statusAt: null,
@@ -58,7 +58,7 @@ const findings: FindingsResponse = {
   ],
   total: 2,
   counts: { P0: 0, P1: 1, P2: 1, P3: 0 },
-  repositories: ["pmdroid/paws-app"],
+  repositories: ["acme/platform"],
   reviews: ["security-review"],
 };
 const groups: FindingGroupsResponse = {
@@ -78,13 +78,13 @@ const groups: FindingGroupsResponse = {
     {
       id: "test-group",
       workspaceId: "ws",
-      repository: "pmdroid/paws-app",
+      repository: "acme/platform",
       teamId: "team",
       title: "Use constant-time comparisons for secrets",
       summary:
         "Replace the secret and webhook signature comparisons with a constant-time comparison, preserving the checks for missing values and different lengths.",
       scope: "src/auth/token.ts and src/linear/webhook.ts",
-      suggestedIssue: "PAS-892",
+      suggestedIssue: "PAWS-42",
       memberIds: [1, 2],
       createdAt: 1,
       runId: "run",
@@ -167,10 +167,10 @@ try {
   await page.locator("[data-findings-mode=groups]").click();
   await expect(page.locator("[data-finding-preview=group-test-group]")).toBeVisible();
   await page.getByRole("button", { name: "Use constant-time comparisons for secrets" }).click();
-  await page.getByRole("button", { name: "File as one issue", exact: true }).click();
+  await page.getByRole("button", { name: "Save as follow-up", exact: true }).click();
   await expect.poll(() => actions.length).toBe(1);
   await expect(page.getByRole("status").filter({ hasText: "Group updated." })).toBeVisible();
-  await page.getByRole("button", { name: "Add to PAS-892", exact: true }).click();
+  await page.getByRole("button", { name: "Add to PAWS-42", exact: true }).click();
   await expect.poll(() => actions.length).toBe(2);
   await expect(page.getByRole("status").filter({ hasText: "Group updated." })).toBeVisible();
   await page.getByLabel("Why dismiss this group?").fill("Already tracked in the security work.");

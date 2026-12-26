@@ -7,6 +7,7 @@ import { expect, test } from "bun:test";
 import { eq, ne, sql } from "drizzle-orm";
 import {
   findingGroupSourcesSteps,
+  findingWorkSteps,
   claimFindingGroupAction,
   workspaceSessionIds,
   nativeItemVisibilityKey,
@@ -116,7 +117,7 @@ async function seed(withWork = false) {
       idempotencyKey: "suggestion",
     });
     if (!saved.ok) throw new Error(saved.refusal.message);
-    suggestedIssue = nativeItemVisibilityKey(saved.item.id);
+    suggestedIssue = saved.item.key;
     sessions.push(nativeItemVisibilityKey(saved.item.id));
   }
   const sources = async (): Promise<GroupingInput[]> =>
@@ -153,7 +154,6 @@ async function seed(withWork = false) {
     store: db,
     sources: () => sources(),
     helper: helper.run,
-    issues,
     now: () => now,
   });
   return {
@@ -177,7 +177,6 @@ test("grouping skips a missing key without claiming the day and needs no runner"
     const { host, answers, prompts, enable } = mockHelperModel(f.db, "ws");
     const grouping = await createFindingGrouping({
       ...host,
-      issues: f.issues,
       sources: () => f.sources(),
     });
     const run = () => grouping.run("ws", new AbortController().signal);
@@ -207,8 +206,8 @@ test("grouping skips a missing key without claiming the day and needs no runner"
   }
 });
 
-test("daily grouping validates ids, deduplicates membership and limits suggestions to supplied titles", async () => {
-  const f = await seed();
+test("daily grouping validates ids, deduplicates membership and limits suggestions to supplied Paws titles", async () => {
+  const f = await seed(true);
   try {
     await Promise.all([
       f.grouping.run("ws", new AbortController().signal),
@@ -217,13 +216,26 @@ test("daily grouping validates ids, deduplicates membership and limits suggestio
     const groups = await listFindingGroups(f.db, "ws");
     expect(groups).toHaveLength(2);
     expect(groups.find((g) => g.title === "Use constant-time comparisons")!.suggestedIssue).toBe(
-      "PAS-20",
+      f.sessions[1]!,
     );
     expect(groups.find((g) => g.title === "Another group")!.suggestedIssue).toBeNull();
     expect(groups.flatMap((g) => g.memberIds).sort()).toEqual([...f.ids].sort());
     expect(f.helper.calls).toHaveLength(1);
-    expect(f.issues.reads).toEqual([["team"]]);
+    expect(f.issues.reads).toHaveLength(0);
     const input = f.helper.calls[0]!.prompt;
+    expect(input).toContain("PAWS-1");
+    expect(input).not.toContain(f.sessions[1]!);
+    const get = await handleFindingGroupsRequest(
+      new Request("http://localhost/api/finding-groups"),
+      {
+        store: f.db,
+        principal: { workspaceId: "ws", userId: "ada" },
+        sessionIds: f.sessions,
+      },
+    );
+    expect(((await get!.json()) as FindingGroupsResponse).groups).toContainEqual(
+      expect.objectContaining({ suggestedIssue: "PAWS-1" }),
+    );
     for (const key of [
       "repository",
       "path",
@@ -246,7 +258,7 @@ test("daily grouping validates ids, deduplicates membership and limits suggestio
     f.nextDay();
     await f.grouping.run("ws", new AbortController().signal);
     expect(f.helper.calls).toHaveLength(1);
-    expect(f.issues.reads).toHaveLength(1);
+    expect(f.issues.reads).toHaveLength(0);
   } finally {
     await f.close();
   }
@@ -292,7 +304,6 @@ test("empty findings and failed helpers never spend extra turns on the same UTC 
     const empty = await createFindingGrouping({
       store: f.db,
       sources: () => [],
-      issues: f.issues,
       helper: f.helper.run,
       now: () => epoch,
     });
@@ -302,7 +313,6 @@ test("empty findings and failed helpers never spend extra turns on the same UTC 
     const failed = await createFindingGrouping({
       store: f.db,
       sources: f.sources,
-      issues: f.issues,
       helper: async () => {
         throw new Error("offline");
       },
@@ -310,14 +320,14 @@ test("empty findings and failed helpers never spend extra turns on the same UTC 
     });
     await expect(failed.run("ws", new AbortController().signal)).rejects.toThrow("offline");
     await failed.run("ws", new AbortController().signal);
-    expect(f.issues.reads).toHaveLength(1);
+    expect(f.issues.reads).toHaveLength(0);
     expect((await lastFindingGroupRun(f.db, "ws"))?.status).toBe("failed");
   } finally {
     await f.close();
   }
 });
 
-test("output schema rejects malformed groups and suggestions from another team", async () => {
+test("output schema rejects malformed groups and suggestions from another repository", async () => {
   const f = await seed();
   try {
     expect(validateGroups('{"groups":[{"title":42}]}', await f.sources(), [])).toEqual([]);
@@ -334,7 +344,7 @@ test("output schema rejects malformed groups and suggestions from another team",
         ],
       }),
       await f.sources(),
-      [{ identifier: "OTHER-1", title: "Secrets", teamId: "other" }],
+      [{ identifier: "OTHER-1", title: "Secrets", repository: "acme/other" }],
     );
     expect(groups[0]!.suggestedIssue).toBeNull();
     const split = (await f.sources()).map((row) => ({ ...row, sessionId: String(row.id) }));
@@ -412,6 +422,9 @@ for (const action of ["file", "add"] as const)
       expect((await workspaceSessionIds(f.db, "ws", "ada", "client")).length).toBe(
         action === "file" ? 3 : 2,
       );
+      expect((await f.db.run((q) => findingWorkSteps(q, "ws"))).map((w) => w.identifier)).toEqual([
+        "PAWS-1",
+      ]);
       for (const finding of (await f.sources()).filter((r) => group.memberIds.includes(r.id)))
         expect(finding).toMatchObject({
           status: "filed",
@@ -569,8 +582,8 @@ test("large inputs fit the helper schema and rotate overflow without another fin
       text: "x".repeat(5000),
     }));
     const issues = Array.from({ length: 500 }, (_, i) => ({
-      teamId: "team",
-      identifier: `PAS-${i + 1}`,
+      repository: "acme/app",
+      identifier: `PAWS-${i + 1}`,
       title: "Title ".repeat(100),
     }));
     const first = groupingBatch(findings, issues, 100);
@@ -584,7 +597,6 @@ test("large inputs fit the helper schema and rotate overflow without another fin
     const grouping = await createFindingGrouping({
       store: f.db,
       sources: () => findings,
-      issues: f.issues,
       helper: helper.run,
       now: () => now,
     });
@@ -761,7 +773,6 @@ test("overflow advances by a full batch and keeps groups outside the current bat
     const grouping = await createFindingGrouping({
       store: f.db,
       sources: () => rows,
-      issues: f.issues,
       now: () => now,
       helper: async (input) => {
         const json = JSON.parse(input.prompt.split("\n\n").at(-1)!) as {
@@ -800,7 +811,84 @@ test("unchanged runs record why they skipped without reading Linear or spending 
     await f.grouping.run("ws", new AbortController().signal);
     expect((await lastFindingGroupRun(f.db, "ws"))?.skipReason).toContain("No findings changed");
     expect(f.helper.calls).toHaveLength(1);
-    expect(f.issues.reads).toHaveLength(1);
+    expect(f.issues.reads).toHaveLength(0);
+  } finally {
+    await f.close();
+  }
+});
+
+test("legacy helper text stays private before regrouping, including claimed and filed groups", async () => {
+  const f = await seed(true);
+  try {
+    await f.grouping.run("ws", new AbortController().signal);
+    const [claimed, filed] = await listFindingGroups(f.db, "ws");
+    await write(
+      f.db,
+      (q) => q.orm.update(q.t.findingGroupRun).set({ fingerprint: "id:legacy" }),
+      (q) =>
+        q.orm.update(q.t.findingGroup).set({
+          title: "Restricted title",
+          summary: "Restricted summary",
+          scope: "Restricted path",
+          suggestedIssue: "PAS-20",
+        }),
+      (q) =>
+        q.orm
+          .update(q.t.findingGroup)
+          .set({ action: "add" })
+          .where(eq(q.t.findingGroup.id, claimed!.id)),
+      (q) =>
+        q.orm
+          .update(q.t.findingGroup)
+          .set({ status: "filed", filedIssue: "PAS-21" })
+          .where(eq(q.t.findingGroup.id, filed!.id)),
+    );
+    const response = await handleFindingGroupsRequest(
+      new Request("http://localhost/api/finding-groups"),
+      {
+        store: f.db,
+        principal: { workspaceId: "ws", userId: "ada" },
+        sessionIds: f.sessions,
+      },
+    );
+    const data = await response!.json();
+    expect(JSON.stringify(data)).not.toContain("Restricted");
+    expect(data).toMatchObject({
+      groups: [
+        { id: claimed!.id, action: "file", suggestedIssue: null },
+        { id: filed!.id, filedIssue: "PAS-21" },
+      ],
+    });
+    expect((await post(f, { action: "file", id: claimed!.id }, f.sessions)).status).toBe(200);
+  } finally {
+    await f.close();
+  }
+});
+
+test("grouping refreshes earlier suggestions once and refreshes when access sources change", async () => {
+  const f = await seed();
+  try {
+    const rows = await f.sources();
+    let now = epoch;
+    const grouping = await createFindingGrouping({
+      store: f.db,
+      sources: () => rows,
+      helper: f.helper.run,
+      now: () => now,
+    });
+    const run = () => grouping.run("ws", new AbortController().signal);
+    await run();
+    await write(f.db, (q) => q.orm.update(q.t.findingGroupRun).set({ fingerprint: "id:legacy" }));
+    now += 86400000;
+    await run();
+    expect(f.helper.calls).toHaveLength(2);
+    now += 86400000;
+    await run();
+    expect(f.helper.calls).toHaveLength(2);
+    rows[0]!.sessionId = "another-source";
+    now += 86400000;
+    await run();
+    expect(f.helper.calls).toHaveLength(3);
   } finally {
     await f.close();
   }
@@ -919,7 +1007,6 @@ test("a partial grouping cycle processes each finding and then skips unchanged s
     const grouping = await createFindingGrouping({
       store: f.db,
       sources: () => rows,
-      issues: f.issues,
       now: () => now,
       helper: async (input) => {
         const json = JSON.parse(input.prompt.split("\n\n").at(-1)!) as {
@@ -958,7 +1045,6 @@ test("daily finding updates do not reset the overflow cursor", async () => {
     const grouping = await createFindingGrouping({
       store: f.db,
       sources: () => rows,
-      issues: f.issues,
       now: () => now,
       helper: async (input) => {
         const json = JSON.parse(input.prompt.split("\n\n").at(-1)!) as {
@@ -1066,7 +1152,6 @@ test("persisted overflow IDs survive closures between daily runs", async () => {
     const batches: number[][] = [];
     const grouping = await createFindingGrouping({
       store: f.db,
-      issues: f.issues,
       sources: () => rows,
       now: () => now,
       helper: async (input) => {
@@ -1096,7 +1181,6 @@ test("recovered runs cannot publish groups or overwrite interrupted history", as
     let now = epoch + 86400000;
     const grouping = await createFindingGrouping({
       store: f.db,
-      issues: f.issues,
       sources: async () =>
         (await f.sources()).map((row) => ({ ...row, text: row.text + " changed" })),
       now: () => now,
@@ -1131,7 +1215,6 @@ test("a preempted turn consumes the daily allowance and retries on the next UTC 
     let attempts = 0;
     const grouping = await createFindingGrouping({
       store: f.db,
-      issues: f.issues,
       sources: f.sources,
       now: () => now,
       helper: async () => {
@@ -1370,7 +1453,13 @@ test("a Linear suggestion and a hidden Paws suggestion cannot receive a group", 
     const f = await seed(withWork);
     try {
       await f.grouping.run("ws", new AbortController().signal);
-      const group = (await listFindingGroups(f.db, "ws")).find((g) => g.suggestedIssue)!;
+      const group = (await listFindingGroups(f.db, "ws")).find(
+        (g) => g.title === "Use constant-time comparisons",
+      )!;
+      if (!withWork) {
+        expect(group.suggestedIssue).toBeNull();
+        await write(f.db, (q) => q.orm.update(q.t.findingGroup).set({ suggestedIssue: "PAS-20" }));
+      }
       const req = new Request("http://localhost/api/finding-groups");
       const principal = { workspaceId: "ws", userId: "ada" };
       const options = { store: f.db, principal, sessionIds: ["session"] };
@@ -1386,5 +1475,27 @@ test("a Linear suggestion and a hidden Paws suggestion cannot receive a group", 
     } finally {
       await f.close();
     }
+  }
+});
+
+test("a target closed after grouping cannot be added to, and the group stays open", async () => {
+  const f = await seed(true);
+  try {
+    await f.grouping.run("ws", new AbortController().signal);
+    const group = (await listFindingGroups(f.db, "ws")).find((g) => g.suggestedIssue)!;
+    await write(f.db, (q) =>
+      q.orm
+        .update(q.t.workItem)
+        .set({ state: "cancelled" })
+        .where(eq(q.t.workItem.pawsKey, "PAWS-1")),
+    );
+    expect((await post(f, { action: "add", id: group.id }, f.sessions)).status).toBe(409);
+    expect((await listFindingGroups(f.db, "ws")).find((g) => g.id === group.id)).toMatchObject({
+      status: "open",
+      action: null,
+    });
+    expect(f.issues.comments).toHaveLength(0);
+  } finally {
+    await f.close();
   }
 });
