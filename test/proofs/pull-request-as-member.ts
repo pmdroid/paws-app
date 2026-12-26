@@ -1,7 +1,12 @@
 import { join } from "node:path";
 import type { Proof, ProofContext } from "./harness";
 
-export const covers = ["src/github/pulls.ts", "src/loop/orchestrator.ts", "src/workspace/**"];
+export const covers = [
+  "src/github/pulls.ts",
+  "src/loop/publish-change.ts",
+  "src/loop/orchestrator.ts",
+  "src/workspace/**",
+];
 
 export const implement: Proof["agent"] = (input) =>
   input.purpose === "implement"

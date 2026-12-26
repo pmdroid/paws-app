@@ -15,7 +15,7 @@ import {
   listWorkItems,
   type Db,
 } from "../src/db";
-import { createFakeGitHub, fakeMergeReadiness, type GitHubClient } from "../src/github";
+import { createFakeGitHub, fakeMergeReadiness, fakePull, type GitHubClient } from "../src/github";
 import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
 import { attachOrchestrator } from "../src/loop";
 import {
@@ -71,11 +71,8 @@ test("an item adopts its own pull request again when the merge job runs again", 
     expect(run.writes()).toEqual(["POST /pulls"]);
     await wakeMerge(run.db);
     await run.until(async () => run.writes().includes("PATCH /pulls/1"));
-    const writes = run.writes();
-    expect(writes.filter((write) => write === "POST /pulls").length).toBeGreaterThanOrEqual(2);
-    expect(new Set(writes.filter((write) => write.startsWith("PATCH")))).toEqual(
-      new Set(["PATCH /pulls/1"]),
-    );
+    expect([...new Set(run.writes())]).toEqual(["POST /pulls", "PATCH /pulls/1"]);
+    expect(run.writes().filter((write) => write === "POST /pulls")).toHaveLength(1);
     run.ciReady = true;
     await wakeMerge(run.db);
     await run.until(async () => (await stateOfPg(run.db, "ENG-11")) === "merged");
@@ -148,14 +145,9 @@ async function delegate(options: { older?: boolean; ciPending?: boolean }) {
   const base = githubClient(layout.bare, github);
   const requests: GitHubRequest[] = [];
   let ciReady = options.ciPending !== true;
-  const pullJson = (pull: OpenPull) => ({
-    number: pull.number,
-    state: "open",
-    title: pull.title,
-    body: pull.body,
-    html_url: `https://github.com/pmdroid/paws-demo/pull/${pull.number}`,
-    head: { ref: branch, sha: pull.head, repo: { full_name: "pmdroid/paws-demo" } },
-    base: { ref: "main", repo: { full_name: "pmdroid/paws-demo" } },
+  const pullJson = ({ head, ...pull }: OpenPull) => ({
+    ...fakePull({ ...pull, repository: "pmdroid/paws-demo", branch: branch!, sha: head }),
+    mergeable: true,
   });
   const client: GitHubClient = {
     async request(req) {
@@ -174,7 +166,7 @@ async function delegate(options: { older?: boolean; ciPending?: boolean }) {
         }
       }
       const listing = /\/pulls\?/.test(req.path) && req.method === "GET";
-      if (listing && req.path.includes("state=open"))
+      if (listing && /state=(open|all)/.test(req.path))
         return {
           status: 200,
           body:

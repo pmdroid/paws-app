@@ -311,6 +311,7 @@ import {
 } from "./auth";
 import {
   activeCodeHost,
+  boundGitHubHost,
   createGitHubAccess,
   createGitHubCodeHost,
   createGitHubInstallationCheck,
@@ -335,7 +336,7 @@ import {
   readCollaboratorPermission,
 } from "./github";
 import { startHost, createLagWatchdog, createProcessMetrics } from "./host";
-import { recoverRunnerWorkStall } from "./runner-work";
+import { providerProgramPin, recoverRunnerWorkStall } from "./runner-work";
 import {
   checkRedelegation,
   createInboxStore,
@@ -904,10 +905,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     () => {
       const enabled = experimentalSettings(paths.home).pluginSystem ? agentPlugins : undefined;
       return [...bundledAgents, ...(enabled?.list().map(({ name }) => enabled.resolve(name)) ?? [])]
-        .map(({ definition, label }) => ({
-          id: definition.name,
-          label,
-          version: definition.implementationVersion,
+        .map((provider) => ({
+          id: provider.definition.name,
+          label: provider.label,
+          version: provider.definition.implementationVersion,
+          ...providerProgramPin(provider),
         }))
         .sort((a, b) => a.id.localeCompare(b.id));
     },
@@ -1327,6 +1329,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const gitHubAccess = createGitHubRepositoryAccess({
     account: (repository, access) => gitHub.provider(repository, access),
   });
+  const hostFor = (repository: RepositoryBinding) =>
+    boundGitHubHost(gitHub.binding(repository, "write"), gitHubAccess);
   repositoryAccess ??= cacheRepositoryCredentials(gitHub.runners);
   repositoryAccess &&= {
     ...repositoryAccess,
@@ -3652,6 +3656,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           return token;
         },
         githubForRepository: (selected) => gitHub.binding(selected, "write"),
+        codeHostForRepository: hostFor,
         githubMirrors: false,
         caps: {
           maxAwakeMs: runtime.maxAwakeMs,

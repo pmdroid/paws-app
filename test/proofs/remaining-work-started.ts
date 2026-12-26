@@ -1,8 +1,8 @@
-import { eq } from "drizzle-orm";
+import { followUpMember } from "../follow-up-member";
 import { followUpSessionOwner } from "../../src/linear";
-import { getLinearSession, listWorkItems } from "../../src/db";
+import { listWorkItems, workStartSteps } from "../../src/db";
 import { join } from "node:path";
-import { ACME, type Proof } from "./harness";
+import { ACME, ACME_B, type Proof } from "./harness";
 
 const commit = (cwd: string, args: string[]) => ({
   type: "terminal" as const,
@@ -37,11 +37,15 @@ export default {
     "src/acp/ask-team*.ts",
     "src/core/remaining.ts",
     "src/loop/dispatch.ts",
+    "src/loop/left-for-later.ts",
+    "src/follow-ups/save.ts",
     "src/linear/**",
     "src/db/items.ts",
   ],
   summary:
-    "A merged pull request that leaves two parts for later files both as sub-issues and starts a Linear session on each, once.",
+    "A merge saves both remaining parts for the delegator in Paws and links them in the original Linear session.",
+  secondIssue: true,
+  delegatePayload: { organizationId: "org", agentSession: { creatorId: "acme-user" } },
   agent: (input) =>
     input.purpose === "implement"
       ? [
@@ -53,6 +57,17 @@ export default {
         ]
       : [],
   async run(proof) {
+    await proof.store.run((q) =>
+      q.exec(
+        q.orm.insert(q.t.workspace).values({
+          id: "workspace",
+          name: "Acme",
+          linearOrganizationId: "org",
+          createdAt: 1,
+        }),
+      ),
+    );
+    await followUpMember(proof.store, "acme-user", proof.origin, "widgets");
     await proof.delegate();
     await proof.waitFor(
       "both tool calls return",
@@ -67,65 +82,80 @@ export default {
       { invalid, corrected },
     );
     if (!corrected?.ok) return;
-    const sessions = proof.linear.issueSessions;
-    await proof.waitFor("both sub-issues are started", async () => sessions.length >= 2, 150_000);
-    await proof.waitFor("queued Linear activity is delivered", () => false, 1_000);
-    const filed = proof.linear.subIssues.get(ACME.issueId) ?? [];
-    const [parent] = await listWorkItems(proof.store);
-    await proof.store.run((q) =>
-      q.exec(
-        q.orm
-          .update(q.t.workItem)
-          .set({ delegatedBy: "acme-user" })
-          .where(eq(q.t.workItem.id, parent!.id)),
-      ),
-    );
-    const session = await getLinearSession(proof.store, parent!.sessionKey!);
-    for (const child of filed) {
-      proof.linear.briefParents.set(child.id, ACME.issueId);
-      proof.linear.briefCreators.set(child.id, "app");
-      const actor = await followUpSessionOwner(
-        proof.store,
-        proof.linear,
-        child.id,
-        session!.organizationId!,
-        "app",
+    const replies = () =>
+      proof.linear.progress.filter(
+        ({ kind, body, sessionId }) =>
+          kind === "response" && sessionId === ACME.sessionId && body.includes("Left for later"),
       );
-      proof.expect(
-        "the Paws-created follow-up inherits its parent's delegator",
-        actor === "acme-user",
-        { actor },
-      );
-    }
-    const state = await proof.itemState();
-    proof.expect("the item merged", state === "merged", { state });
-    proof.expect(
-      "both parts were filed as sub-issues, and each got exactly one Linear session",
-      filed.length === 2 &&
-        sessions.length === 2 &&
-        filed.every((issue) => sessions.filter((s) => s.issueId === issue.id).length === 1),
-      { sessions, filed },
+    await proof.waitFor(
+      "the original session receives the remaining parts",
+      () => !!replies().length,
+      150_000,
     );
-    const descriptions = proof.linear.subIssueRequests[0]?.drafts.map((draft) => draft.description);
+    const items = await listWorkItems(proof.store);
+    const parent = items.find((item) => item.linearIssueId === ACME.issueId);
+    proof.expect("the item merged", parent?.state === "merged", parent?.state);
+    const children = items.filter((item) => !item.linearIssueId);
+    const starts = await Promise.all(
+      children.map((child) => proof.store.run((q) => workStartSteps(q, child.id))),
+    );
+    const body = replies()[0]?.body;
     proof.expect(
-      "each filed description contains all six headings and the corresponding acceptance list",
-      descriptions?.length === 2 &&
-        descriptions.every((description, index) => {
-          const unit = index === 0 ? "aisle" : "store";
-          return (
-            JSON.stringify(description.match(/^## .+$/gm)) ===
-              JSON.stringify([
-                "## Problem",
-                "## Evidence",
-                "## Change",
-                "## Hard cases",
-                "## Leave alone",
-                "## Acceptance",
-              ]) &&
-            description.includes("- Size budget: under 100 changed lines.") &&
-            description.includes(`## Acceptance\n\n- [ ] An empty ${unit} has a count of zero.`)
-          );
-        }),
+      "both parts are proposed for the delegator and linked once in the original session",
+      children.length === 2 &&
+        replies().length === 1 &&
+        children.every(
+          (item) =>
+            item.state === "proposed" &&
+            body?.includes("/dashboard/issues/" + item.key) &&
+            body.includes(item.title),
+        ) &&
+        starts.every((start) => start?.proposedBy === "ada" && !start.startedAt),
+      { body, items: children.map((item) => item.key) },
+    );
+    proof.expect(
+      "no issue, project or child session was created in Linear",
+      !proof.linear.subIssueRequests.length &&
+        !proof.linear.planProjectRequests.length &&
+        !proof.linear.issueSessions.length,
+      proof.linear.subIssueRequests.length,
+    );
+    proof.linear.briefParents.set(ACME_B.issueId, ACME.issueId);
+    proof.linear.briefCreators.set(ACME_B.issueId, "app");
+    const actor = await followUpSessionOwner(
+      proof.store,
+      proof.linear,
+      ACME_B.issueId,
+      "org",
+      "app",
+    );
+    proof.expect(
+      "a follow-up filed before the update still inherits its parent's delegator",
+      actor === "acme-user",
+      { actor },
+    );
+    const descriptions = ["aisle", "store"].map(
+      (unit) =>
+        children.find((item) => item.title === part(unit).title)?.brief?.issue.description ?? "",
+    );
+    proof.expect(
+      "each saved description contains all six headings and the corresponding acceptance list",
+      descriptions.every((description, index) => {
+        const unit = index === 0 ? "aisle" : "store";
+        return (
+          JSON.stringify(description.match(/^## .+$/gm)) ===
+            JSON.stringify([
+              "## Problem",
+              "## Evidence",
+              "## Change",
+              "## Hard cases",
+              "## Leave alone",
+              "## Acceptance",
+            ]) &&
+          description.includes("- Size budget: under 100 changed lines.") &&
+          description.includes(`## Acceptance\n\n- [ ] An empty ${unit} has a count of zero.`)
+        );
+      }),
       descriptions,
     );
   },

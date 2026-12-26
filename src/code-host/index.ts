@@ -1,4 +1,4 @@
-export { createGitHubCodeHost } from "./github";
+export { boundGitHubHost, createGitHubCodeHost } from "./github";
 export { createGitHubAccess } from "./github-access";
 export { createGitHubInstallationCheck } from "./github-installation-check";
 export { createGitHubSetupCalls } from "./github-setup";

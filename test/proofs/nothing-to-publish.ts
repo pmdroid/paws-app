@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { ACME, type Proof } from "./harness";
 
 export default {
-  covers: ["src/github/pulls.ts", "src/loop/nothing-to-publish.ts"],
+  covers: ["src/github/pulls.ts", "src/loop/publish-change.ts", "src/loop/nothing-to-publish.ts"],
   summary:
     "GitHub refuses the pull request because the branch has no commits ahead of main; Paws asks once instead of retrying, and the answer completes the item without a pull request.",
   noCi: true,

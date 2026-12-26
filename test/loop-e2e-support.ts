@@ -417,6 +417,7 @@ export async function runCiFix(options: {
   const outbox = new OutboxDispatcher(db, systemClock);
   const github = createFakeGitHub();
   const client = githubClient(layout.bare, github);
+  const pullBodies: string[] = [];
   const heads: string[] = [];
   const prompts: string[] = [];
   const implementResults: string[] = [];
@@ -448,6 +449,9 @@ export async function runCiFix(options: {
         async request(req) {
           if (req.path.endsWith("/actions/jobs/77/logs"))
             return { status: 200, body: "bun test v1.4.2\n✗ formats an empty list\n 1 fail\n" };
+          const written =
+            /\/pulls(\/\d+)?$/.test(req.path) && (req.body as { body?: string })?.body;
+          if (written) pullBodies.push(written);
           if (!isMergeReadiness(req)) return client.request(req);
           if (options.rebaseAfterPr && implementRuns > 1 && !movedMain) {
             movedMain = true;
@@ -578,7 +582,7 @@ export async function runCiFix(options: {
       ),
       questions: tracker.questions.map((question) => question.body),
       prompts,
-      pullBodies: github.opened.map((pull) => pull.body),
+      pullBodies,
       closeouts: implementResults.map((file) => {
         try {
           return (

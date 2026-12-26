@@ -4,7 +4,7 @@ import { ACME, type Proof } from "./harness";
 const turns = new Map<string, number>();
 
 export default {
-  covers: ["src/github/pulls.ts", "src/loop/nothing-to-publish.ts"],
+  covers: ["src/github/pulls.ts", "src/loop/publish-change.ts", "src/loop/nothing-to-publish.ts"],
   summary:
     "A person closes the Paws pull request unmerged while it waits in the merge queue; Paws does not open a new pull request for the same head, asks instead, and the answer completes the item.",
   ciPending: true,
@@ -39,9 +39,7 @@ export default {
     proof.expect("no second pull request is opened for the head", posts.length === 1, posts);
     proof.expect(
       "the closed pull request was looked up at the head",
-      proof.github.calls.some(
-        (call) => call.path.includes("state=closed") && call.outcome === "200",
-      ),
+      proof.github.calls.some((call) => call.path.includes("state=all") && call.outcome === "200"),
     );
     await proof.answerInLinear("Complete without a pull request");
     const done = await proof.waitFor(
