@@ -1,3 +1,4 @@
+import { SUPPORTED_AGENTS } from "../core";
 import type { AgentProvider, AgentSignIn } from "./api";
 
 export function validateAgentProvider(
@@ -54,6 +55,13 @@ export function agentSignIn(
   billing: AgentSignIn["billing"],
   storedId?: string | null,
 ) {
+  // Security: An older plugin account cannot send stored credentials to a new default.
+  if (
+    storedId === null &&
+    !SUPPORTED_AGENTS.some((agent) => agent === provider.definition.name) &&
+    provider.signIns.filter((method) => method.billing === billing).length !== 1
+  )
+    throw new Error("Unknown agent sign-in method.");
   const id = storedId ?? provider.defaultSignIn[billing];
   const method = provider.signIns.find(
     (candidate) => candidate.billing === billing && candidate.id === id,

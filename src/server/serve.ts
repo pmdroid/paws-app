@@ -2,6 +2,7 @@ import { manageHelpers, hasHelperKeySteps } from "../helper-models";
 import { issueWebhookInstance, type IssueIntake } from "../issue-intake";
 import { handleIssueSourceRequest, ISSUE_SOURCES_PATH, type IssueSources } from "../issue-sources";
 import { ISSUE_VM_DEBUG_PATH, type IssueVmDebug } from "./issue-vm-debug";
+import { routeApp } from "./connected-app";
 import { routeHootIntegration } from "./hoot-integration";
 import {
   manageWebhookSetup,
@@ -182,6 +183,7 @@ import {
   listItemHoldsSteps,
   listWorkspaceRepositoryNamesSteps,
   workspaceSessionIdsSteps,
+  storedWorkspaceModeSteps,
   viewerSetupFactsSteps,
   viewerAccountNeedsSteps,
   workspacePayerSteps,
@@ -358,6 +360,7 @@ export type ServerOptions = {
     workspaceId: string,
     builtin?: StartLinearSession,
   ) => Promise<StartLinearSession | undefined>;
+  connectedApp?: (request: Request) => Promise<Response> | undefined;
   hootIntegration?: (request: Request) => Promise<Response>;
   agentSettings?: Omit<AgentSettingsOptions, "csrfToken"> & {
     readIssue?: BriefSettingsOptions["readIssue"];
@@ -549,6 +552,7 @@ export function startServer(options: ServerOptions = {}): TlsServer {
         (isMcpOAuthPath(new URL(request.url).pathname)
           ? await mcp()?.handle(request, { ip })
           : null) ??
+        (await (options.connectedApp ?? routeApp)(request)) ??
         (await routeHootIntegration(request, options.hootIntegration)) ??
         (await options.onboarding?.(request, { ip })) ??
         route(request, {
@@ -983,6 +987,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
           return {
             role: admin ? "admin" : "member",
             ...facts,
+            ...((yield* storedWorkspaceModeSteps(q)) === "local" ? { local: true } : {}),
             // Why: A Paws that has already run work keeps its plugins through the Plugins page, not the first steps.
             ...(plugins && !facts.delegated ? { plugins } : {}),
             ...((yield* workspacePayerSteps(q, workspaceId)) === "workspace"
@@ -1082,6 +1087,13 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
           session: access.session,
           sessionIds,
           ...(secrets.workFiles ? { files: workFormFiles(store, secrets.workFiles) } : {}),
+          machineReady: (q, member) =>
+            canCreateIssueVmSteps(q, {
+              workspaceId: member.workspaceId,
+              memberUserId: member.userId,
+              providers: secrets.issueVmProviders?.() ?? [],
+              at: (secrets.dashboardNow?.() ?? new Date()).getTime(),
+            }),
         }))!;
       if (path === WORK_RELATIONS_API_PATH)
         return (await createWorkRelationsRoute({ db: store })(request, {

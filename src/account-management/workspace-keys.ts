@@ -3,6 +3,7 @@ import { SUPPORTED_AGENTS } from "../core";
 import { API_KEY_FILE, readAgentCredentialSteps, writeAgentCredentialSteps } from "../credentials";
 import {
   AGENT_ACCOUNT_NAMES,
+  agentAccountSignInMethodSteps,
   agentCredentialCiphertextSteps,
   bindToOwnerRunnersSteps,
   claimWorkspaceKeyCheckSteps,
@@ -67,11 +68,17 @@ const json = (body: unknown, status = 200) =>
   Response.json(body, { status, headers: { "cache-control": "no-store" } });
 const forbidden = () => json({ error: "Only workspace admins can manage workspace keys." }, 403);
 
-async function check(provider: Host["provider"], agent: Agent, key: string) {
+async function check(
+  provider: Host["provider"],
+  agent: Agent,
+  key: string,
+  storedId?: string | null,
+) {
   const name = AGENT_ACCOUNT_NAMES[agent];
   try {
-    const method = provider && agentSignIn(provider(agent), "api_key");
-    if (method?.kind === "api-key") {
+    const current = provider?.(agent);
+    const method = current?.definition.name === agent && agentSignIn(current, "api_key", storedId);
+    if (method && method.kind === "api-key") {
       if (await method.check(key)) return method.id;
       return json({ error: `${name} API key is invalid.` }, 400);
     }
@@ -83,13 +90,14 @@ async function check(provider: Host["provider"], agent: Agent, key: string) {
 }
 
 function* savedKeySteps(q: Q, secretsDir: string, accountId: string, agent: Agent) {
-  const saved = yield* readAgentCredentialSteps(q, secretsDir, accountId);
+  const saved = yield* readAgentCredentialSteps(q, secretsDir, accountId, true);
   const files: { path: string; data: string }[] = saved?.blob ? JSON.parse(saved.blob) : [];
   const file = files.find((f) => f.path === API_KEY_FILE);
   if (!file) return null;
-  return PastedKey.extend({ kind: z.literal("api_key"), agent: z.literal(agent) }).parse(
+  const key = PastedKey.extend({ kind: z.literal("api_key"), agent: z.literal(agent) }).parse(
     JSON.parse(Buffer.from(file.data, "base64").toString("utf8")),
   ).key;
+  return { key, method: yield* agentAccountSignInMethodSteps(q, accountId) };
 }
 
 export async function recheckWorkspaceKeys(host: Host & { secretsDir: string }) {
@@ -100,8 +108,14 @@ export async function recheckWorkspaceKeys(host: Host & { secretsDir: string }) 
       claimWorkspaceKeyCheckSteps(q, failed, startedAt),
     );
     if (!claimed) continue;
-    const key = await store.run((q) => savedKeySteps(q, secretsDir, failed.id, failed.agent));
-    if (!key || typeof (await check(provider, failed.agent, key)) !== "string") continue;
+    const saved = await store.transaction((q) =>
+      savedKeySteps(q, secretsDir, failed.id, failed.agent),
+    );
+    if (
+      !saved ||
+      typeof (await check(provider, failed.agent, saved.key, saved.method)) !== "string"
+    )
+      continue;
     await store.transaction((q) => workspaceKeyPassedSteps(q, failed.id, claimed, startedAt));
     emitJobReady(store);
   }
@@ -141,10 +155,10 @@ export async function workspaceKeys(
       );
     for (const agent of required) {
       const row = accounts.find((a) => a.agent === agent)!;
-      const key = await store.run((q) => savedKeySteps(q, secretsDir, row.id, agent));
-      if (!key)
+      const saved = await store.transaction((q) => savedKeySteps(q, secretsDir, row.id, agent));
+      if (!saved)
         return json({ error: `Missing workspace API key for ${AGENT_ACCOUNT_NAMES[agent]}.` }, 409);
-      const checked = await check(provider, agent, key);
+      const checked = await check(provider, agent, saved.key, saved.method);
       if (typeof checked !== "string") return checked;
     }
     return json({ ready: true });

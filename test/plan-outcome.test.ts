@@ -1,6 +1,5 @@
 import { attachWithScriptedIntake as attachOrchestrator } from "./scripted-intake";
 import { expect, test } from "bun:test";
-import { eq } from "drizzle-orm";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { git } from "../src/acp";
@@ -229,7 +228,7 @@ async function setupPlan() {
   };
 }
 
-test("a planning request proposes sub-issues, takes an edit, and files them once on Create", async () => {
+test("a planning request accepts an edit and replies with the steps when nobody is a member", async () => {
   const {
     db,
     close,
@@ -254,7 +253,7 @@ test("a planning request proposes sub-issues, takes an edit, and files them once
     const first = (await findOpenQuestion(db, "session"))!;
     expect(first).toMatchObject({
       kind: "plan-approval",
-      options: ["Create 3 sub-issues", "Edit", "Discard"],
+      options: ["Create 3 steps in Paws", "Edit", "Discard"],
     });
     expect(first.body).toContain("**2. File approved sub-issues**");
     expect(first.body).toContain("Blocked by 1.");
@@ -287,54 +286,33 @@ test("a planning request proposes sub-issues, takes an edit, and files them once
       "Requested change: Create smaller sub-issues: drop the smoke-run one.",
     );
     const second = (await findOpenQuestion(db, "session"))!;
-    expect(second.options).toEqual(["Create 2 sub-issues", "Edit", "Discard"]);
+    expect(second.options).toEqual(["Create 2 steps in Paws", "Edit", "Discard"]);
     expect(tracker.subIssueRequests).toEqual([]);
 
     await reply(
       "create",
-      "create 2 SUB-ISSUES\n\n🐕 Written by Kyoto, an AI agent, on Pascal's behalf —",
+      "create 2 STEPS IN PAWS\n\n🐕 Written by Kyoto, an AI agent, on Pascal's behalf —",
     );
     expect((await getWorkItem(db, itemId))?.state).toBe("completed");
-    expect((await getQuestion(db, second.id))?.answer).toBe("Create 2 sub-issues");
+    expect((await getQuestion(db, second.id))?.answer).toBe("Create 2 steps in Paws");
     expect(purposes).toEqual(["classify", "plan", "plan"]);
     await outbox.idle();
     await outbox.idle();
-    expect(tracker.subIssueRequests).toHaveLength(1);
-    expect(tracker.subIssueRequests[0]).toMatchObject({
-      key: second.id,
-      parentIssueId: "parent",
-      repository: "acme/app",
-      drafts: drafts.slice(0, 2),
-    });
-    const filed = tracker.subIssues.get("parent")!;
-    expect(filed.map((issue) => issue.identifier)).toEqual(["ENG-1-1", "ENG-1-2"]);
-    expect(filed[1]!.blockedBy).toEqual([filed[0]!.id]);
-    expect(tracker.repositoryLabels.map((label) => label.issueId)).toEqual(
-      filed.map((issue) => issue.id),
-    );
+    expect(tracker.subIssueRequests).toEqual([]);
+    expect(tracker.repositoryLabels).toEqual([]);
     expect(tracker.statuses).toEqual([]);
     const responses = () =>
       tracker.progress.filter((update) => update.kind === "response").map((update) => update.body);
     expect(responses()).toHaveLength(1);
-    expect(responses()[0]).toContain("Created 2 sub-issues under ENG-1");
-    expect(responses()[0]).toContain("[ENG-1-2](<https://linear.app/fake/issue/ENG-1-2>)");
-
-    await reply("create", "Create 2 sub-issues");
-    await db.run((q) =>
-      q.exec(
-        q.orm
-          .update(q.t.outbox)
-          .set({ status: "pending", attempts: 0 })
-          .where(eq(q.t.outbox.op, "linear.sub_issues")),
-      ),
-    );
+    expect(responses()[0]).toContain("No workspace member");
+    for (const draft of drafts.slice(0, 2)) expect(responses()[0]).toContain(draft.title);
+    await reply("create", "Create 2 steps in Paws");
     await outbox.idle();
-    expect(tracker.subIssueRequests).toHaveLength(1);
-    expect(tracker.subIssues.get("parent")).toHaveLength(2);
+    expect(tracker.subIssueRequests).toEqual([]);
     expect(responses()).toHaveLength(1);
     expect(
       (await listOutbox(db)).filter((row) => row.idempotencyKey.startsWith("plan-create:")),
-    ).toHaveLength(1);
+    ).toHaveLength(0);
   } finally {
     await orchestrator.shutdown();
     await outbox.idle();

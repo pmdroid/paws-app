@@ -9,13 +9,19 @@ import {
   JobLoop,
   OutboxDispatcher,
   getPlanProposal,
+  itemFiledIssuesSteps,
+  listWorkGroupChildrenSteps,
+  listItemBlockerNodesSteps,
+  recordPlanProjectProgress,
+  enqueueOutbox,
   getWorkItem,
   listOutbox,
   type Db,
 } from "../src/db";
-import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
+import { createFakeTracker, planProjectIssueId, type AcceptedLinearEvent } from "../src/linear";
 import { type AgentLaunch } from "../src/loop";
 import { findOpenQuestion } from "../src/questions";
+import { followUpMember } from "./follow-up-member";
 import { workspaceAdmission } from "./fake-workspace";
 import { policyFixtureRepo, tempHome } from "./helpers";
 import { tempStore } from "./pglite";
@@ -134,6 +140,7 @@ async function setup(plans: string[]) {
   await orchestrator.onLinearEvent(created);
   await jobs.tick();
   const itemId = await onlyItem(db);
+  await followUpMember(db, "human", source);
   const open = await findOpenQuestion(db, "session");
   if (open?.kind === "plan-approval")
     await db.run((q) =>
@@ -176,7 +183,7 @@ async function onlyItem(db: Db): Promise<string> {
   return item!.id;
 }
 
-test("Create on a saved project proposal files the project with its issues in blocks order", async () => {
+test("Create on a saved project proposal saves a group in Paws in blocks order", async () => {
   const { db, tracker, outbox, itemId, reply, responses } = await setup([block(issues)]);
   const question = (await findOpenQuestion(db, "session"))!;
   expect(question.kind).toBe("plan-approval");
@@ -186,94 +193,73 @@ test("Create on a saved project proposal files the project with its issues in bl
   await drain(outbox);
   expect((await getWorkItem(db, itemId))?.state).toBe("completed");
   expect((await listOutbox(db)).filter((row) => row.target !== "linear")).toEqual([]);
-  expect(tracker.planProjects).toHaveLength(1);
-  const [project] = tracker.planProjects;
-  expect(project).toMatchObject({ name: "Team board", key: question.id });
-  expect(project!.content).toBe(`A board for the team.\n\n![Mock 1](${MOCK})`);
-  expect(tracker.planProjectIssues.map((entry) => [entry.title, entry.projectId])).toEqual(
-    issues.map((entry) => [entry.title, project!.id]),
-  );
-  const ids = tracker.planProjectIssues.map((entry) => entry.id);
-  expect(tracker.repositoryLabels).toEqual(
-    ids.map((id) => ({ issueId: id, repository: "acme/app" })),
-  );
-  expect(tracker.planProjectRelations).toEqual([
-    { issueId: ids[0]!, relatedIssueId: ids[1]! },
-    { issueId: ids[1]!, relatedIssueId: ids[2]! },
-  ]);
-  expect(tracker.completedPlaceholders).toEqual([{ issueId: "parent", projectId: project!.id }]);
+  expect(tracker.planProjects).toEqual([]);
+  expect(tracker.planProjectIssues).toEqual([]);
+  expect(tracker.completedPlaceholders).toEqual([]);
   expect(tracker.subIssueRequests).toEqual([]);
   expect(tracker.planProjectDelegations).toEqual([]);
-  expect(responses()).toEqual([
-    [
-      `Created the project [Team board](<${project!.url}>) with 3 issues in blocks order:`,
-      ...tracker.planProjectIssues.map(
-        (entry, index) => `${index + 1}. [${entry.identifier}](<${entry.url}>)`,
-      ),
-      "Nothing was delegated; delegate the first one to start.",
-    ].join("\n"),
-  ]);
+  const children = await db.run((q) => listWorkGroupChildrenSteps(q, itemId));
+  expect((await db.run((q) => itemFiledIssuesSteps(q, itemId))).map((c) => c.title)).toEqual(
+    issues.map((i) => i.title),
+  );
+  for (const [index, child] of children.entries()) {
+    const blockers = await db.run((q) => listItemBlockerNodesSteps(q, child));
+    expect(blockers.map((b) => b.ref)).toEqual(index ? [children[index - 1]!.id] : []);
+  }
+  expect(responses()).toHaveLength(1);
+  expect(responses()[0]).toContain("/dashboard/issues/");
 }, 30_000);
 
-test("Create and delegate the first issue delegates only the first issue, after the relations, once", async () => {
+test("an old delegate answer saves the plan once without delegating or filing", async () => {
   const { db, tracker, outbox, itemId, reply, responses } = await setup([block(issues)]);
   await reply("create", "Create and delegate the first issue");
   await drain(outbox);
   expect((await getWorkItem(db, itemId))?.state).toBe("completed");
-  expect(tracker.planProjects).toHaveLength(1);
-  expect(tracker.planProjectIssues).toHaveLength(3);
-  expect(tracker.completedPlaceholders).toHaveLength(1);
-  const [first] = tracker.planProjectIssues;
-  expect(tracker.planProjectDelegations).toEqual([{ issueId: first!.id, relations: 2 }]);
-  expect(responses()).toHaveLength(1);
-  expect(responses()[0]!.split("\n").at(-1)).toBe(`Delegated ${first!.identifier} to Paws.`);
-
-  await db.run((q) =>
-    q.exec(
-      q.orm
-        .update(q.t.outbox)
-        .set({ status: "pending", notBefore: 0, lockedBy: null, lockedUntil: null })
-        .where(eq(q.t.outbox.op, "linear.plan_project")),
-    ),
-  );
+  expect(tracker.planProjects).toEqual([]);
+  expect(tracker.planProjectDelegations).toEqual([]);
+  await reply("create", "Create and delegate the first issue");
   await drain(outbox);
-  expect(tracker.planProjectDelegations).toHaveLength(1);
-  expect(tracker.planProjectIssues).toHaveLength(3);
+  expect((await db.run((q) => listWorkGroupChildrenSteps(q, itemId))).map((c) => c.state)).toEqual([
+    "proposed",
+    "proposed",
+    "proposed",
+  ]);
   expect(responses()).toHaveLength(1);
 }, 30_000);
 
-test("a filing that fails after the project and one issue reuses both on retry", async () => {
-  const { db, tracker, outbox, reply, responses } = await setup([block(issues)]);
+test("replaying a queued project keeps the filed issue and saves only the remaining steps", async () => {
+  const { db, tracker, outbox, itemId } = await setup([block(issues)]);
   const question = (await findOpenQuestion(db, "session"))!;
-  tracker.planProjectFailures.set(1, new Error("Linear is down"));
-  await reply("create", "Create");
-  await drain(outbox);
-  expect(tracker.planProjects).toHaveLength(1);
-  expect(tracker.planProjectIssues).toHaveLength(1);
-  const saved = (await getPlanProposal(db, question.id))!;
-  expect(saved.projectFiled).toMatchObject({ id: tracker.planProjects[0]!.id });
-  expect(saved.projectFiled?.issues.map((entry) => entry.id)).toEqual([
-    tracker.planProjectIssues[0]!.id,
-  ]);
-  expect(saved.filed).toBeNull();
-
+  const filed = { id: "old", url: null, issues: [{ id: "filed", identifier: "ENG-2", url: null }] };
   await db.run((q) =>
     q.exec(
       q.orm
-        .update(q.t.outbox)
-        .set({ status: "pending", notBefore: 0, lockedBy: null, lockedUntil: null })
-        .where(eq(q.t.outbox.op, "linear.plan_project")),
+        .update(q.t.question)
+        .set({ status: "answered", answer: "Create", answeredBy: "human", answeredAt: 1 })
+        .where(eq(q.t.question.id, question.id)),
     ),
   );
-  await drain(outbox);
-  expect(tracker.planProjectRequests.at(-1)?.filed?.issues).toHaveLength(1);
-  expect(tracker.planProjects).toHaveLength(1);
-  expect(tracker.planProjectIssues.map((entry) => entry.title)).toEqual(
-    issues.map((entry) => entry.title),
-  );
-  expect(tracker.planProjectRelations).toHaveLength(2);
-  expect((await getPlanProposal(db, question.id))?.filed).toHaveLength(3);
-  expect(responses()).toHaveLength(1);
+  await recordPlanProjectProgress(db, question.id, filed);
+  const ref = planProjectIssueId(question.id, 1);
+  tracker.existingIssueIds = async (ids) => new Set(ids.filter((id) => id === ref));
+  for (const attempt of [1, 2]) {
+    await enqueueOutbox(db, {
+      target: "linear",
+      op: "linear.plan_project",
+      orderingKey: "session",
+      idempotencyKey: "legacy:" + attempt,
+      payload: { questionId: question.id, itemId, sessionId: "session", issueId: "parent" },
+      now: 1,
+    });
+    await drain(outbox);
+  }
+  expect((await getPlanProposal(db, question.id))?.projectFiled).toEqual(filed);
+  expect(tracker.planProjectRequests).toEqual([]);
+  const steps = await db.run((q) => itemFiledIssuesSteps(q, itemId));
+  expect(steps.map((c) => c.title)).toEqual(issues.slice(2).map((i) => i.title));
+  expect(await db.run((q) => listItemBlockerNodesSteps(q, { id: steps[0]!.sourceRef }))).toEqual([
+    { kind: "linear", ref },
+  ]);
 }, 30_000);
 
 test("Discard files no project and completes the item", async () => {
