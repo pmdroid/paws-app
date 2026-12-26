@@ -1,0 +1,11 @@
+{
+  "name": "@pmdroid/paws-plugin-cost-export",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Daily Parquet files with the costs of Paws",
+  "type": "module",
+  "paws": {
+    "label": "Cost export",
+    "entry": "src/index.ts"
+  }
+}

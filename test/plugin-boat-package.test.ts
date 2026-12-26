@@ -2,7 +2,7 @@ import { afterEach, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { insertPluginPackageSteps, setIssueVmProviderIdSteps, type Db } from "../src/db";
+import { setIssueVmProviderIdSteps, type Db } from "../src/db";
 import {
   createIssueVmDrivers,
   issueVmName,
@@ -28,7 +28,7 @@ import {
   ProvisioningError,
 } from "../src/provisioning";
 import { fakeBoatPlugin } from "./fake-boat-plugin";
-import { packagedPlugin } from "./packaged-plugin";
+import { installPackagedPlugin } from "./packaged-plugin";
 import { insertWorkItem, withoutForeignKeys } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 
@@ -63,24 +63,7 @@ function boatApi() {
 }
 
 async function installedBoat(db: Db) {
-  await packagedPlugin("boat");
-  const dist = join(import.meta.dir, "../packages/plugin-boat/dist");
-  const manifest = await Bun.file(join(dist, "paws-plugin.json")).json();
-  const code = await Bun.file(join(dist, "plugin.js")).bytes();
-  await db.run((q) =>
-    insertPluginPackageSteps(q, {
-      package: manifest.package,
-      version: manifest.version,
-      kind: manifest.kind,
-      pluginId: manifest.id,
-      manifest,
-      integrity: "sha512-test",
-      sha256: manifest.sha256,
-      code,
-      installedBy: "owner",
-      installedAt: 0,
-    }),
-  );
+  await installPackagedPlugin(db, "boat");
   const folder = mkdtempSync(join(tmpdir(), "paws-plugin-boat-"));
   closers.push(() => rmSync(folder, { recursive: true, force: true }));
   return takeInstalledBoat(
