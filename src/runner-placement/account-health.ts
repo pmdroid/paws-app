@@ -134,6 +134,10 @@ export function* bindingReadinessSteps(
   if (!SUPPORTED_AGENTS.some((agent) => agent === binding.agent) || binding.enabled !== 1)
     return unavailable("disabled");
   if ((binding.lastSeenAt ?? 0) <= input.now - RUNNER_ONLINE_MS) return unavailable("offline");
+  if (binding.refreshLease)
+    return binding.refreshLease.expiresAt > input.now
+      ? unavailable("busy", binding.refreshLease.expiresAt)
+      : unavailable("auth-required");
   if (CENTRAL_CREDENTIAL_AGENTS.includes(binding.agent) && !binding.credential)
     return unavailable("auth-required");
   if (
@@ -141,7 +145,7 @@ export function* bindingReadinessSteps(
     (binding.accountProtocol ?? 0) < RUNNER_MEMORY_ACCOUNT_PROTOCOL
   )
     return unavailable("sign-ins-on-disk");
-  const rows = yield* bindingAccountHealthSteps(q, input.bindingId, input.model);
+  const rows = yield* bindingAccountHealthSteps(q, input.bindingId, input.model, input.now);
   const blocked = yield* accountHealthBlockSteps(
     q,
     input.bindingId,

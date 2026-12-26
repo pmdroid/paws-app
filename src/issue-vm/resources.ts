@@ -17,7 +17,13 @@ export function buildIssueVmProviders(
   const providers = new Map<string, VmProviderCatalogue>(vmProviders().map((p) => [p.id, p]));
   for (const { definition, catalogue } of installed) {
     const id = definition.name;
-    if (!providers.has(id)) providers.set(id, { id, label: definition.vm?.label ?? id, catalogue });
+    if (!providers.has(id))
+      providers.set(id, {
+        id,
+        label: definition.vm?.label ?? id,
+        catalogue,
+        namePrefix: definition.vm?.namePrefix,
+      });
   }
   return [...providers.values()];
 }
