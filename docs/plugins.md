@@ -13,7 +13,7 @@ You need to be an admin, and this Paws must have exactly one workspace.
 3. Read what the plugin is and what it needs, then select **Install plugin**.
 4. Restart Paws. Until then the plugin shows **Waiting for restart**.
 
-A tracker then appears under **Workspace › Integrations**, where you connect it. A coding agent appears under **Workspace › Agents**, where an admin chooses it. The agent chosen before stays until then. If an agent has settings of its own, turn on **Workspace › Experimental › Plugin system**, restart Paws and set them under **Workspace › Plugins**. Paws keeps using them when you turn that off again. A cloud VM provider can be installed, but not chosen for work yet. A cost export runs on its own after the restart, in place of the one that ships with Paws. If you install more than one, the last one installed runs. Its settings stay on the **Costs** page.
+A tracker then appears under **Workspace › Integrations**, where you connect it. A coding agent appears under **Workspace › Agents**, where an admin chooses it. The agent chosen before stays until then. If an agent has settings of its own, turn on **Workspace › Experimental › Plugin system**, restart Paws and set them under **Workspace › Plugins**. Paws keeps using them when you turn that off again. A cloud VM provider can be installed, but not chosen for work yet. A cost or monitoring export runs on its own after the restart, in place of the one that ships with Paws. If you install more than one of a kind, the last one installed runs. Its settings stay on the **Costs** or **Telemetry** page.
 
 ## Update a plugin
 

@@ -4,6 +4,7 @@ export { createPluginPackages } from "./install";
 export {
   installedPluginChecks,
   costExporter,
+  monitoringExporter,
   movedPluginChecks,
   pluginSetup,
   pluginState,

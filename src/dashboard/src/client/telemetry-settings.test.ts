@@ -295,3 +295,14 @@ test("export off still sets, tests and saves a destination", async () => {
     1,
   );
 });
+
+test("a missing plugin shows why the export stopped and lets an admin turn it off", async () => {
+  await withPage({ available: false }, async (root, bodies, _set, { click }) => {
+    expect(root.textContent).toContain("It has stopped because its plugin isn't running.");
+    expect(root.querySelector("form")).toBeNull();
+    await click('[data-telemetry="off"]');
+    expect(bodies).toMatchObject([{ enabled: false, endpoint: view.endpoint }]);
+    expect(root.querySelector('[data-telemetry="off"]')).toBeNull();
+    expect(root.textContent).toContain("Install the OpenTelemetry plugin");
+  });
+});

@@ -30,6 +30,13 @@ export const MOVED_PLUGINS: readonly MovedPlugin[] = [
     release: null,
   },
   {
+    kind: "exporter",
+    id: "opentelemetry",
+    label: "OpenTelemetry",
+    package: "@pmdroid/paws-plugin-opentelemetry",
+    release: null,
+  },
+  {
     kind: "code-host",
     id: "github",
     label: "GitHub",
@@ -77,4 +84,5 @@ export const BUNDLED_PLUGINS: readonly {
   { id: "boat", kind: "vm-provider", label: "Boat" },
   { id: "hetzner", kind: "vm-provider", label: "Hetzner" },
   { id: "parquet", kind: "exporter", label: "Cost export" },
+  { id: "opentelemetry", kind: "exporter", label: "OpenTelemetry" },
 ];
