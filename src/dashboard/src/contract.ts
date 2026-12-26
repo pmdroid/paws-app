@@ -1305,12 +1305,17 @@ export function parseIssueCheckLogResponse(input: unknown): IssueCheckLogParseRe
 
 export const SETUP_API_PATH = "/api/setup";
 
+const PLUGIN_SETUP_STATES = ["ready", "restart", "missing"] as const;
+type PluginSetupState = (typeof PLUGIN_SETUP_STATES)[number];
+
 export interface SetupResponse {
   accountNeeds?: {
     agent: string;
     type: "subscription" | "api_key" | "either";
     state: "wrong_type" | "missing" | "expired";
   }[];
+  /* Why: Whether a coding agent and a place to run work are installed. "restart" is installed but not running yet. */
+  plugins?: { agent: PluginSetupState; place: PluginSetupState };
   helperKey?: boolean;
   workspacePays?: boolean;
   role: "admin" | "member";
@@ -1321,6 +1326,14 @@ export interface SetupResponse {
   issueVmAllowance: boolean;
   agent: boolean;
   delegated: boolean;
+}
+
+function pluginSetup(value: unknown, path: string): NonNullable<SetupResponse["plugins"]> {
+  const plugins = object(value, path);
+  return {
+    agent: oneOf(string(plugins, "agent", path), PLUGIN_SETUP_STATES, path),
+    place: oneOf(string(plugins, "place", path), PLUGIN_SETUP_STATES, path),
+  };
 }
 
 export function parseSetupResponse(input: unknown) {
@@ -1356,6 +1369,7 @@ export function parseSetupResponse(input: unknown) {
         ...(body["workspacePays"] === undefined
           ? {}
           : { workspacePays: boolean(body, "workspacePays", path) }),
+        ...(body.plugins === undefined ? {} : { plugins: pluginSetup(body.plugins, path) }),
         ...(body["helperKey"] === undefined ? {} : { helperKey: boolean(body, "helperKey", path) }),
         issueVms: boolean(body, "issueVms", path),
         issueVmAllowance: boolean(body, "issueVmAllowance", path),

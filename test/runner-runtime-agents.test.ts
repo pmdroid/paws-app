@@ -203,6 +203,36 @@ const plugin: RunnerPluginAgentTarget = {
   },
 };
 
+test("an approved agent forwards only pinned review tools and platform files", () => {
+  const runner = host();
+  const agents = runner.open();
+  const { version, integrity, packages } = plugin;
+  const files = { "linux-arm64": "arm/acp.js", "linux-x64": "x64/acp.js" };
+  const tool = {
+    version,
+    integrity,
+    packages,
+    program: { package: plugin.program.package, command: "dist/review.js" },
+  };
+  const target = {
+    ...plugin,
+    agent: "claude",
+    program: { ...plugin.program, command: files },
+    implementation,
+    review: { "linux-x64": tool },
+  };
+  agents.apply([target]);
+  expect(runner.requests().requests).toEqual([
+    { ...target, program: { package: plugin.program.package, command: files } },
+  ]);
+  for (const review of [
+    { shell: tool },
+    { "linux-x64": { ...tool, integrity: "bad" } },
+    { "linux-x64": { ...tool, program: { ...tool.program, command: "../escape" } } },
+  ])
+    expect(() => agents.apply([{ ...target, review }])).toThrow();
+});
+
 test("a plugin agent's package and command reach the installer, and its first install is reported", () => {
   const runner = host();
   runner.install("claude", "2.0.0");

@@ -7,6 +7,13 @@ export type AgentCredential = Readonly<{
   expiresAt: number;
 }>;
 
+type ReviewProgram = {
+  version: string;
+  integrity: string;
+  packages: { name: string; version: string; integrity: string }[];
+  program: { package: string; command: string };
+};
+
 export interface AgentProvider {
   definition: Omit<PluginDefinition, "kind"> & Readonly<{ kind: "agent-provider" }>;
   label: string;
@@ -17,10 +24,11 @@ export interface AgentProvider {
     version: string;
     integrity: string;
     nativeVersion: null;
+    review?: Partial<Record<"linux-x64" | "linux-arm64", ReviewProgram>>;
     packages: { name: string; version: string; integrity: string }[];
     program: {
       package: string;
-      command: string;
+      command: string | Record<"linux-x64" | "linux-arm64", string>;
       args: string[];
       limitPhrases: string[];
       restoresSessions: boolean;
