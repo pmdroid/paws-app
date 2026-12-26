@@ -14,6 +14,11 @@ type Body<T> = (q: Q) => Steps<T>;
 type AgentProviders = () => ReadonlyMap<string, string> | undefined;
 export type Q = {
   readonly agentProviders?: AgentProviders;
+  readonly signInPolicy?: (
+    agent: string,
+    id: string | null,
+    billing: "api_key" | "subscription",
+  ) => { renewable: boolean; quotaRecheckMs?: number } | undefined;
   readonly orm: PgOrm;
   readonly t: typeof pgSchema;
   all<R>(query: PromiseLike<R[]>): Steps<R[]>;
@@ -39,9 +44,10 @@ export function afterCommit(q: Q, hook: () => void): void {
   else hooks.push(hook);
 }
 
-function queries(handle: unknown, hooks: (() => void)[], agentProviders?: AgentProviders): Q {
+type AgentContext = Pick<Q, "agentProviders" | "signInPolicy">;
+function queries(handle: unknown, hooks: (() => void)[], agents: AgentContext): Q {
   const q: Q = {
-    agentProviders,
+    ...agents,
     orm: handle as PgOrm,
     t: pgSchema,
     *all<R>(query: PromiseLike<R[]>) {
@@ -65,13 +71,13 @@ async function drivePg<T>(
   pg: PgOrm,
   body: Body<T>,
   hooks: (() => void)[],
-  agentProviders?: AgentProviders,
+  agents: AgentContext,
 ): Promise<T> {
-  const steps = body(queries(pg, hooks, agentProviders));
+  const steps = body(queries(pg, hooks, agents));
   const perform = async (step: Step): Promise<unknown> => {
     if (step.kind === "transaction") {
       const inner: (() => void)[] = [];
-      const value = await pg.transaction((tx) => drivePg(tx, step.body, inner, agentProviders));
+      const value = await pg.transaction((tx) => drivePg(tx, step.body, inner, agents));
       hooks.push(...inner);
       return value;
     }
@@ -107,12 +113,17 @@ async function committed<T>(
   }
 }
 
-export function postgresDb(pg: PgOrm, agentProviders?: AgentProviders): Db {
+export function postgresDb(
+  pg: PgOrm,
+  agentProviders?: AgentProviders,
+  signInPolicy?: Q["signInPolicy"],
+): Db {
+  const agents = { agentProviders, signInPolicy };
   return {
     orm: pg,
-    run: (body) => committed((hooks) => drivePg(pg, body, hooks, agentProviders), true),
+    run: (body) => committed((hooks) => drivePg(pg, body, hooks, agents), true),
     transaction: (body) =>
-      committed((hooks) => pg.transaction((tx) => drivePg(tx, body, hooks, agentProviders))),
+      committed((hooks) => pg.transaction((tx) => drivePg(tx, body, hooks, agents))),
   };
 }
 

@@ -12,7 +12,12 @@ import { registerCostExport } from "./cost-export";
 import { registerInfraCosts } from "./infra-costs";
 import { revokeTokensInText } from "./mcp-oauth";
 import { assetPath, buildVersion, compiled } from "./assets";
-import { accountProvider, createAccountUsage, createAgentAuth } from "./agent-auth";
+import {
+  accountProvider,
+  createAccountUsage,
+  createAgentAuth,
+  createSignInPolicy,
+} from "./agent-auth";
 import {
   browserSetupRuntime,
   forgetSetupToken,
@@ -823,11 +828,15 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     : options?.agentProviders;
   let agentLabels: ReadonlyMap<string, string> | undefined;
   let agentPlugins: ReturnType<typeof import("./plugins").createAgentProviderRegistry> | undefined;
-  const agentStore = agentProviders
-    ? postgresDb(database.store.orm, () =>
-        experimentalSettings(paths.home).pluginSystem ? agentLabels : undefined,
-      )
-    : database.store;
+  const pluginAgent = (agent: string) =>
+    experimentalSettings(paths.home).pluginSystem ? agentPlugins?.find(agent) : undefined;
+  const agentStore = postgresDb(
+    database.store.orm,
+    agentProviders
+      ? () => (experimentalSettings(paths.home).pluginSystem ? agentLabels : undefined)
+      : undefined,
+    createSignInPolicy(pluginAgent),
+  );
   const store = observeDb(agentStore, (ms, site) => {
     recordDuration("db.transaction", {}, ms);
     recordDbCall(ms, site);
@@ -2131,8 +2140,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     ...(parents ? { sessionActorSteps: parents.actorSteps } : {}),
   });
   const placementBrowser = createRunnerPlacementBrowser({ store });
-  const pluginAgent = (agent: string) =>
-    experimentalSettings(paths.home).pluginSystem ? agentPlugins?.find(agent) : undefined;
   const agentAuth = createAgentAuth({
     store,
     secretsDir: paths.secretsDir,

@@ -95,6 +95,52 @@ async function setup(signedIn = false, agent: "codex" | "claude" = "codex") {
     },
   };
 }
+test("usage ignores an unavailable saved method and one removed mid-read", async () => {
+  const s = await setup(true);
+  const raw = () => s.db.run((q) => readAgentAuthSteps(q, s.id));
+  const before = await raw();
+  let calls = 0;
+  const base = createCodexProvider(s.fake.issuer, s.now);
+  const provider: AgentProvider = {
+    ...base,
+    signIns: [base.signIns[1]],
+    async usage() {
+      calls++;
+      provider.signIns = [base.signIns[1]];
+      return { state: "sign-in-refused", retryAfterMs: 0 };
+    },
+  };
+  const usage = createAccountUsage({
+    store: s.db,
+    secretsDir: s.dir,
+    provider: () => provider,
+    now: s.now,
+  });
+  await usage.tick();
+  expect(calls).toBe(0);
+  provider.signIns = base.signIns;
+  await usage.tick();
+  expect(calls).toBe(1);
+  expect(await raw()).toBe(before);
+  expect(await s.db.run((q) => providerUsageSteps(q, s.id))).toBeUndefined();
+  provider.signIns = [
+    {
+      id: "device",
+      kind: "token",
+      billing: "subscription",
+      help: "Paste a token",
+      tokenHealth: () => ({ expiresAt: s.now(), health: "expiring" }),
+      check: async () => null,
+      runnerFiles: () => [],
+    },
+  ];
+  await usage.tick();
+  expect(calls).toBe(1);
+  const row = await s.db.run((q) => providerUsageSteps(q, s.id));
+  expect(JSON.parse(row!.limitsJson!).unavailable).toBe("Sign in again to see usage");
+  expect(await raw()).toBe(before);
+});
+
 test("device approval encrypts CLI credentials and refreshes once across concurrent ticks", async () => {
   const s = await setup();
   expect(await s.auth.device("workspace", s.id, true)).toMatchObject({

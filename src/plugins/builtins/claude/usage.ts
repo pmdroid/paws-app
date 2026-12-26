@@ -14,6 +14,14 @@ const setupToken = z.strictObject({
   createdAt: z.number(),
   expiresAt: z.number(),
 });
+export function tokenHealth(credential: AgentCredential, now: number) {
+  if (!credential.files.some((file) => file.path === SETUP_TOKEN_PATH)) return null;
+  const { expiresAt } = setupToken.parse(credentialJson(credential, SETUP_TOKEN_PATH));
+  return {
+    expiresAt,
+    health: expiresAt - now <= 14 * 86_400_000 ? "expiring" : "healthy",
+  } as const;
+}
 const signedIn = z.object({
   claudeAiOauth: z.object({ accessToken: z.string(), expiresAt: z.number() }),
 });

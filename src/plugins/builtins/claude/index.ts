@@ -1,5 +1,5 @@
 import { PLUGIN_API_VERSION, defineApiKeySignIn, type AgentProvider } from "../../api";
-import { claudeUsage } from "./usage";
+import { claudeUsage, tokenHealth } from "./usage";
 
 export async function checkClaudeToken(
   token: string,
@@ -44,6 +44,7 @@ export function createClaudeProvider(
       {
         kind: "token",
         id: "setup-token",
+        tokenHealth,
         billing: "subscription",
         help: "Run claude setup-token and paste it.",
         async check(token) {

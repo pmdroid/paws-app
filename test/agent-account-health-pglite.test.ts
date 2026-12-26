@@ -1,4 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
+import { createSignInPolicy } from "../src/agent-auth";
+import { createClaudeProvider, createFakeAgentProvider, agentSignIn } from "../src/plugins";
 import { eq } from "drizzle-orm";
 import { JOB_KIND, USAGE_LIMIT_RETRY_MS } from "../src/core";
 import {
@@ -7,6 +9,9 @@ import {
   bindingAccountHealthSteps,
   enqueueJob,
   listJobs,
+  postgresDb,
+  writeAgentAuthSteps,
+  putAgentCredentialSecretSteps,
   recordAccountObservationSteps,
   resumeAccountHealthNowSteps,
   saveProviderUsageSteps,
@@ -56,7 +61,73 @@ async function accounts(db: Db) {
 const observe = (db: Db, observation: AccountObservation) =>
   db.transaction((q) => recordAccountObservationSteps(q, observation));
 
+test("the token method reports the renewal window without inspecting a CLI login", async () => {
+  const method = agentSignIn(
+    createClaudeProvider(
+      () => NOW,
+      async () => true,
+    ),
+    "subscription",
+  );
+  if (method.kind !== "token") throw new Error("Expected a token method");
+  const credential = (await method.check("sk-ant-oat01-fake"))!;
+  const warning = credential.expiresAt - 14 * 86_400_000;
+  expect(method.tokenHealth!(credential, warning - 1)?.health).toBe("healthy");
+  expect(method.tokenHealth!(credential, warning)).toEqual({
+    health: "expiring",
+    expiresAt: credential.expiresAt,
+  });
+  expect(
+    method.tokenHealth!(
+      { files: [{ path: ".claude/.credentials.json", data: "e30=" }], expiresAt: 0 },
+      NOW,
+    ),
+  ).toBeNull();
+});
+
+test("an installed policy chooses the stored method and fails closed on missing methods", () => {
+  let on = true;
+  const provider = createFakeAgentProvider();
+  const policy = createSignInPolicy(() => (on ? provider : undefined));
+  expect(policy("sample-agent", "plan", "subscription")?.renewable).toBe(false);
+  expect(policy("sample-agent", "unknown", "subscription")).toBeUndefined();
+  expect(policy("sample-agent", "plan", "api_key")).toBeUndefined();
+  on = false;
+  expect(policy("sample-agent", "plan", "subscription")).toBeUndefined();
+  expect(policy("codex", null, "subscription")?.renewable).toBe(true);
+  expect(policy("opencode", "google-ai-plan", "subscription")?.quotaRecheckMs).toBe(86_400_000);
+});
+
 describePglite((connect) => {
+  test("a saved token refuses a retry date left by an older refresh", async () => {
+    const handle = await connect();
+    open.push(handle);
+    const db = postgresDb(
+      handle.db.orm,
+      undefined,
+      createSignInPolicy(() => undefined),
+    );
+    await accounts(db);
+    await db.transaction(function* (q) {
+      yield* q.exec(
+        q.orm.insert(q.t.agentAccountCredential).values({
+          accountId: "A",
+          agent: "claude",
+          version: 1,
+          ciphertext: "",
+          updatedAt: NOW,
+        }),
+      );
+      yield* putAgentCredentialSecretSteps(q, "A", "sealed", NOW);
+      yield* writeAgentAuthSteps(
+        q,
+        "A",
+        JSON.stringify({ version: 1, health: "auth-expired", failures: 1, retryAt: NOW + 100 }),
+      );
+    });
+    const [failure] = await db.run((q) => bindingAccountHealthSteps(q, "A-R1"));
+    expect(failure).toMatchObject({ state: "auth_required", nextCheckAt: null });
+  });
   test("an observation applies once, a stale one is refused, and a removed binding is not cleared", async () => {
     const handle = await connect();
     open.push(handle);

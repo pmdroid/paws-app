@@ -83,8 +83,24 @@ type Binding = {
   runnerId: string;
   quotaScope: "account" | "unknown";
   signInMethod?: string | null;
+  auth?: "api_key" | "subscription" | null;
   live: number;
 };
+
+function policy(q: Q, binding: Pick<Binding, "agent" | "signInMethod" | "auth">) {
+  if (q.signInPolicy)
+    return q.signInPolicy(
+      binding.agent,
+      binding.signInMethod ?? null,
+      binding.auth ?? "subscription",
+    );
+  // Why: Maintenance stores without a catalog still need to respect an existing plan's cooldown.
+  return {
+    renewable: true,
+    quotaRecheckMs:
+      binding.signInMethod === "google-ai-plan" ? GOOGLE_AI_PLAN_RECHECK_MS : undefined,
+  };
+}
 
 function* bindingForSteps(q: Q, bindingId: string) {
   const { agentAccount, agentAccountBinding: b, runner } = q.t;
@@ -98,6 +114,7 @@ function* bindingForSteps(q: Q, bindingId: string) {
         runnerId: b.runnerId,
         quotaScope: b.quotaScope,
         signInMethod: agentAccount.signInMethod,
+        auth: agentAccount.auth,
         live: sql<number>`CASE WHEN ${b.removedAt} IS NULL AND ${agentAccount.removedAt} IS NULL
           AND ${agentAccount.enabled}=1 AND ${runner.revokedAt} IS NULL
           AND ${runner.status}<>'revoked' THEN 1 ELSE 0 END`.mapWith(Number),
@@ -186,13 +203,14 @@ export function* recordAccountObservationSteps(q: Q, observation: AccountObserva
     const state = observation.state;
     const failures = failure ? (current?.state === state ? current.failures : 0) + 1 : 0;
     const resetsAt = state === "exhausted" ? observation.resetsAt : null;
+    const quotaDelay = state === "exhausted" ? policy(q, binding)?.quotaRecheckMs : undefined;
     const nextCheckAt =
       state === "auth_required"
         ? null
         : resetsAt !== null
           ? resetsAt + ACCOUNT_RESET_SLACK_MS
-          : state === "exhausted" && binding.signInMethod === "google-ai-plan"
-            ? observation.observedAt + GOOGLE_AI_PLAN_RECHECK_MS
+          : quotaDelay !== undefined
+            ? observation.observedAt + quotaDelay
             : failure
               ? observation.observedAt + accountRecheckDelay(scopeId, failures)
               : observation.observedAt;
@@ -296,7 +314,7 @@ export function* bindingAccountHealthSteps(
       observedAt: failure.updatedAt,
       updatedAt: failure.updatedAt,
       resetsAt: null,
-      nextCheckAt: binding.agent === "claude" ? null : (failure.retryAt ?? null),
+      nextCheckAt: policy(q, binding)?.renewable ? (failure.retryAt ?? null) : null,
       failures: failure.failures,
     });
   for (const kind of ["provider", "auth", "runner", "model", "quota"] as const) {
@@ -395,8 +413,7 @@ export function* resumeAccountCredentialSteps(q: Q, accountId: string, now: numb
   const account = yield* q.one(q.orm.select({ agent: a.agent }).from(a).where(eq(a.id, accountId)));
   if (!account) return;
 
-  if (account.agent === "opencode")
-    yield* updateSettingSteps(q, `opencode-sign-in:${accountId}`, () => String(now), now);
+  yield* updateSettingSteps(q, `agent-sign-in:${accountId}`, () => String(now), now);
   yield* resumeAccountHealthNowSteps(q, account.agent, null, now, accountId);
   yield* q.exec(
     q.orm
