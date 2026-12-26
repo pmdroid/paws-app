@@ -64,6 +64,7 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/finding-issues`                                     | Linear issues filed from pre-existing review findings                 |
 | `src/follow-ups`                                         | Follow-up work kept in Paws: plan steps and findings, start, dismiss  |
 | `src/git`                                                | Git commands, credentials, temporary repositories and push transport  |
+| `src/git-proxy`                                          | Clones and fetches of runners, streamed from the repository host      |
 | `src/github`                                             | GitHub App API, repository access, pull requests and branch updates   |
 | `src/helper-models`                                      | Workspace helper key, model calls and monthly token budget            |
 | `src/host`                                               | Sleep, wake and process supervision                                   |

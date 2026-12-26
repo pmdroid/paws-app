@@ -9,12 +9,23 @@ import {
 } from "../github";
 import { authorizeRepositoryCommand } from "../runner-repository-commands";
 import { RunnerWorkFencedError, type RunnerWork } from "../runner-work";
-import { RUNNER_HELPER_REPOSITORIES, RunnerRepositoryNameSchema } from "../runner-protocol";
+import {
+  RUNNER_HELPER_REPOSITORIES,
+  RunnerRepositoryIdSchema,
+  RunnerRepositoryNameSchema,
+} from "../runner-protocol";
 
 const inputSchema = z.strictObject({
   generation: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
   access: z.enum(["read", "write"]),
   repository: RunnerRepositoryNameSchema.optional(),
+});
+export const RunnerAddedRepositoryRequestSchema = z.strictObject({
+  generation: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+  repository: RunnerRepositoryIdSchema,
+});
+export const RunnerAddedRepositorySchema = z.strictObject({
+  commit: z.string().regex(/^[0-9a-f]{40}$/),
 });
 const idSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/);
 
@@ -44,15 +55,22 @@ function unavailable() {
   );
 }
 
+export function runnerGrantToken(request: Request): string | null {
+  const authorization = request.headers.get("authorization");
+  return authorization && /^Bearer [A-Za-z0-9_-]{43}$/.test(authorization)
+    ? authorization.slice(7)
+    : null;
+}
+
 async function credentialRequest(request: Request) {
   if (
     request.method !== "POST" ||
     request.headers.get("content-type")?.split(";", 1)[0]?.trim() !== "application/json"
   )
     return null;
-  const authorization = request.headers.get("authorization");
-  if (!authorization || !/^Bearer [A-Za-z0-9_-]{43}$/.test(authorization)) return null;
-  return { token: authorization.slice(7), body: await readBoundedJson(request, 4096) };
+  const token = runnerGrantToken(request);
+  if (token === null) return null;
+  return { token, body: await readBoundedJson(request, 4096) };
 }
 
 function usableCredential(credential: InstallationToken, repository: string, checkedAt: number) {
@@ -149,18 +167,18 @@ export function createRunnerRepositoryAccess(options: {
       }
     }
   }
-  async function addedCredential(
+  async function addedCommit(
     access: Parameters<RunnerWork["authorizeAsync"]>[0],
     repository: string,
-  ) {
+  ): Promise<string | null> {
     const granted = options.granted;
-    if (!granted) return denied();
+    if (!granted) return null;
     const known = added.get(access.runId);
     const entry = known ?? { generation: access.generation, repositories: new Set<string>() };
     entry.generation = Math.max(entry.generation, access.generation);
     const runRepositories = entry.repositories;
     const repeated = runRepositories.has(repository);
-    if (!repeated && runRepositories.size >= RUNNER_HELPER_REPOSITORIES) return denied();
+    if (!repeated && runRepositories.size >= RUNNER_HELPER_REPOSITORIES) return null;
     runRepositories.add(repository);
     added.set(access.runId, entry);
     if (!known) await forgetEndedRuns();
@@ -171,8 +189,27 @@ export function createRunnerRepositoryAccess(options: {
     const commit = grant?.commit;
     if (typeof commit !== "string" || !/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(commit)) {
       if (!repeated) runRepositories.delete(repository);
-      return denied();
+      return null;
     }
+    return commit;
+  }
+  async function addedRepository(
+    access: Parameters<RunnerWork["authorizeAsync"]>[0],
+    repository: string,
+  ) {
+    const parsed = RunnerAddedRepositorySchema.safeParse({
+      commit: await addedCommit(access, repository),
+    });
+    const { command } = await options.work.authorizeAsync(access);
+    if (!parsed.success || command.type !== "run") return denied();
+    return Response.json(parsed.data, { headers: { "cache-control": "no-store" } });
+  }
+  async function addedCredential(
+    access: Parameters<RunnerWork["authorizeAsync"]>[0],
+    repository: string,
+  ) {
+    const commit = await addedCommit(access, repository);
+    if (commit === null) return denied();
     const installationId = await options.installationForRepository(repository);
     if (!installationId) return denied();
     await options.work.authorizeAsync(access);
@@ -196,12 +233,17 @@ export function createRunnerRepositoryAccess(options: {
     );
   }
   return async (request: Request, runnerId: string): Promise<Response | null> => {
-    const path = /^\/v1\/runs\/([^/]+)\/repository-credential$/.exec(new URL(request.url).pathname);
+    const path = /^\/v1\/runs\/([^/]+)\/(repository|repository-credential)$/.exec(
+      new URL(request.url).pathname,
+    );
     if (!path) return null;
     try {
       const received = await credentialRequest(request);
       if (!received) return denied();
-      const input = inputSchema.parse(received.body);
+      const adds = path[2] === "repository";
+      const input = adds
+        ? { access: "read" as const, ...RunnerAddedRepositoryRequestSchema.parse(received.body) }
+        : inputSchema.parse(received.body);
       const access = {
         runnerId,
         runId: idSchema.parse(decodeURIComponent(path[1]!)),
@@ -215,8 +257,9 @@ export function createRunnerRepositoryAccess(options: {
       const repository = `${initial.command.repository.owner}/${initial.command.repository.repo}`;
       if (input.repository !== undefined && input.repository !== repository) {
         if (input.access !== "read" || initial.command.type !== "run") return denied();
-        return await addedCredential(access, input.repository);
+        return await (adds ? addedRepository : addedCredential)(access, input.repository);
       }
+      if (adds) return denied();
       const installationId = await options.installationForRepository(repository);
       if (!installationId) return denied();
       const expectedBot =
