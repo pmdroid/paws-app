@@ -1,3 +1,10 @@
+import {
+  contextFacts,
+  contextLink,
+  contextSection,
+  contextTotal,
+  workspaceContext,
+} from "./workspace-context";
 import { journalCaught } from "../journal";
 import { readCsrfToken } from "./csrf";
 import { ago, clock, esc } from "./format";
@@ -308,9 +315,31 @@ export function createRunnerVmKeys(providersOnly = false) {
 
   const paintBar = () => {
     if (!root?.isConnected) return;
+    if (!providersOnly) {
+      const assigned = prices?.filter(
+        (price) => (priceDrafts.get(price.runnerId) ?? price.monthlyUsd ?? "") !== "",
+      );
+      const total = assigned?.reduce(
+        (sum, price) => sum + Number(priceDrafts.get(price.runnerId) ?? price.monthlyUsd ?? 0),
+        0,
+      );
+      workspaceContext(
+        root,
+        contextSection(
+          "Monthly base cost",
+          (assigned && total !== undefined
+            ? contextTotal("$" + total.toFixed(2), "per month") +
+              contextFacts([
+                ["Priced runners", assigned.length],
+                ["All runners", prices?.length ?? 0],
+              ])
+            : "") + contextLink("View costs", { view: "costs" }),
+        ),
+      );
+    }
     paintSaveBar(
       SAVE,
-      (providersOnly ? offDrafts.size || saving || saveError || saved : status || prices)
+      (providersOnly ? plugins().length && status : status || prices)
         ? { busy: saving ? "Saving…" : null, error: saveError, saved }
         : null,
     );
@@ -502,10 +531,8 @@ export function createRunnerVmKeys(providersOnly = false) {
       if (!input.validity?.badInput && priceValue(input.value) === (runner.monthlyUsd || null))
         priceDrafts.delete(runnerPrice);
       else priceDrafts.set(runnerPrice, input.value);
-      if (saved || saveError) {
-        saved = saveError = null;
-        paintBar();
-      }
+      saved = saveError = null;
+      paintBar();
     }
   };
 

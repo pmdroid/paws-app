@@ -130,6 +130,8 @@ export function createRequiredAccounts() {
           `<form id="${prefix}-settings-form">${settingsSection("Sign-in requirements")}${rows.join("")}</form>${saved ? '<p role="status">Requirements saved.</p>' : ""}<div data-readiness>${readiness(view, page)}</div>`,
           { preserveEdits: false },
         );
+        if (root.closest(".ws-layout"))
+          paintSaveBar(prefix, { busy: null, saved: saved ? "Requirements saved." : null });
         const form = root.querySelector("form")!;
         form.onchange = () => paintSaveBar(prefix, { busy: null });
         form.onsubmit = (e) => {
@@ -139,7 +141,8 @@ export function createRequiredAccounts() {
             .map((s) => [s.name, s.value]);
           void load(Object.fromEntries(entries));
         };
-        form.onreset = () => paintSaveBar(prefix, null);
+        form.onreset = () =>
+          paintSaveBar(prefix, root.closest(".ws-layout") ? { busy: null } : null);
         const table = root.querySelector<HTMLElement>("[data-readiness]")!;
         table.onclick = (e) => {
           const delta = (e.target as HTMLElement).closest("button")?.dataset.delta;

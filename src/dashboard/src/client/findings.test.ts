@@ -109,7 +109,7 @@ describe("Findings page", () => {
     expect(chips(text)).toEqual(["Open", "acme/platform", "Review", "src/auth/"]);
     expect(chips(parsed(renderFindings(view())))).toEqual([
       "Open",
-      "Repository",
+      "All repositories",
       "Review",
       "Path starts with…",
     ]);
@@ -122,34 +122,28 @@ describe("Findings page", () => {
     expect(html).not.toContain("<select");
   });
 
-  test("lists one row per finding and opens it in place", () => {
-    const closed = parsed(renderFindings(view()));
-    const cells = [...closed.querySelectorAll("#finding-1 [role=cell]")].map((cell) =>
-      cell.textContent?.trim(),
-    );
-    expect(cells).toEqual([
-      "P1",
-      "src/auth/token.ts:12-14",
-      "unchecked null: the handler reads the user before the check.",
-      "acme/platform",
-      "2",
-      "8d",
-    ]);
-    expect(closed.querySelector(".findings-detail")).toBeNull();
-
-    const html = renderFindings(view({ open: "finding-1", selected: "finding-1" }));
-    const row = parsed(html).querySelector("#finding-1")!;
-    expect(row.querySelector("[data-findings-open]")?.getAttribute("aria-expanded")).toBe("true");
-    expect(row.querySelector(".ds-row")?.getAttribute("data-selected")).toBe("true");
-    const detail = row.querySelector(".findings-detail")!.textContent;
+  test("lists a row per finding and previews the first match next to the list", () => {
+    const html = renderFindings(view());
+    const doc = parsed(html);
+    const row = doc.querySelector("#finding-1")!;
+    expect(row.getAttribute("aria-pressed")).toBe("true");
+    expect(row.getAttribute("data-selected")).toBe("true");
+    expect(row.querySelector(".wp-level")?.textContent).toBe("P1");
+    expect(row.querySelector("small")?.textContent).toBe("src/auth/token.ts:12-14");
+    expect(row.querySelector("b")?.textContent).toBe("unchecked null");
+    expect(row.querySelector("time")?.textContent).toBe("2h");
+    expect(row.querySelector("code")?.textContent).toBe("PAS-12 +1");
+    const detail = doc.querySelector('[data-finding-preview="finding-1"]')!.textContent;
+    expect(detail).toContain("acme/platform");
     for (const fact of [
       "In code the change did not touch",
       "independent-review",
       "PAS-12 Rotate tokens",
-      "2026-10-20 08:00 UTC",
-      "2026-10-28 09:30 UTC",
+      "2h ago",
+      "the handler reads the user before the check.",
     ])
       expect(detail).toContain(fact);
+    expect(html).toContain("First seen 2026-10-20 08:00 UTC · Last seen 2026-10-28 09:30 UTC");
     expect(html).toContain('href="/issues/PAS-12"');
     expect(html).toContain('href="/issues/PAS-9"');
     expect(html).toContain('data-finding-dismiss="1"');
@@ -157,6 +151,23 @@ describe("Findings page", () => {
     expect(() => renderToStaticMarkup(themedMarkup(html))).not.toThrow();
   });
 
+  test("searching by issue key selects a matching finding and offers a new work draft locally", () => {
+    const doc = parsed(
+      renderFindings(
+        view({
+          data: data([finding(), finding({ id: 2, items: [{ id: "PAS-899", title: "Timeout" }] })]),
+          query: "pas-899",
+          canCreate: true,
+        }),
+      ),
+    );
+    expect(doc.querySelector("#finding-1")).toBeNull();
+    expect(doc.querySelector("[data-finding-preview]")?.getAttribute("data-finding-preview")).toBe(
+      "finding-2",
+    );
+    expect(doc.querySelector("[data-finding-work]:not([hidden])")).not.toBeNull();
+    expect(renderFindings(view({ local: false }))).not.toContain("data-finding-work");
+  });
   test("dismissed findings offer Reopen and show who dismissed them and why; filed ones name the issue", () => {
     const dismissed = finding({
       status: "dismissed",

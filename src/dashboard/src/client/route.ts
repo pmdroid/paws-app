@@ -12,12 +12,11 @@ export type Route =
   | { view: "overview" }
   | { view: "runners"; id: string | null }
   | { view: "issues"; id: string | null }
-  | { view: "alias"; kind: AliasKind; id: string }
+  | { view: "alias"; kind: AliasKind | "questions"; id: string }
   | { view: "mergeQueue" }
   | { view: "costs" }
   | { view: "findings" }
   | { view: "evidence"; id: string | null }
-  | { view: "questions"; id: string | null }
   | { view: "notebooks" }
   | { view: "settings"; page?: UserSettingsPage }
   | { view: "workspace"; page?: WorkspacePage };
@@ -51,6 +50,9 @@ export function matchRoute(path: string): Route | null {
       return { view: "runners", id };
     case "issues":
       return { view: "issues", id };
+    case "questions":
+      if (id === null) return { view: "issues", id: null };
+      return parts.length === 2 ? { view: "alias", kind: head, id } : null;
     case "epics":
       return { view: "issues", id: null };
     case "merge-queue":
@@ -61,8 +63,6 @@ export function matchRoute(path: string): Route | null {
       return { view: "findings" };
     case "evidence":
       return { view: "evidence", id };
-    case "questions":
-      return { view: "questions", id };
     case "notebooks":
       return { view: "notebooks" };
     case "settings":
@@ -97,8 +97,6 @@ export type RouteResource =
   | "issue"
   | "issues"
   | "mergeQueue"
-  | "questions"
-  | "question"
   | "evidenceGallery"
   | "evidence"
   | null;
@@ -107,7 +105,6 @@ export function routeResource(route: Route): RouteResource {
   if (route.view === "overview") return "overview";
   if (route.view === "issues") return route.id === null ? "issues" : "issue";
   if (route.view === "mergeQueue") return "mergeQueue";
-  if (route.view === "questions") return route.id === null ? "questions" : "question";
   if (route.view === "evidence") return route.id === null ? "evidenceGallery" : "evidence";
   return null;
 }
@@ -117,7 +114,9 @@ export function issueListRedirect(path: string): string | null {
     .replace(/^#/, "")
     .split("/")
     .filter((part) => part.length > 0);
-  return parts.length === 1 && isAliasKind(parts[0]) ? "/issues" : null;
+  return parts.length === 1 && (isAliasKind(parts[0]) || parts[0] === "questions")
+    ? "/issues"
+    : null;
 }
 
 function decodePart(part: string): string {

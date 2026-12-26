@@ -36,7 +36,7 @@ export default [
     path: "/workspace/integrations",
     api,
     act: async (page) => {
-      await page.locator('a[href="/dashboard/workspace/overview"]').first().click();
+      await page.locator('a[href="/dashboard/workspace/overview"]:visible').first().click();
       await page.locator('[data-overview-link="integrations"]').waitFor();
       await page.keyboard.press("j");
       await page.keyboard.press("j");

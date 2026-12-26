@@ -81,7 +81,7 @@ test("the save bar saves the template and names the result", async () => {
   ]);
   expect(find("#brief-settings")!.textContent).toContain("Customized for this workspace");
   type("#brief-template", "Ours again");
-  expect(feedback().textContent).toBe("");
+  expect(feedback().textContent).toBe("1 unsaved change");
 });
 
 test("a refused save keeps the text and reports the error in the save bar", async () => {
@@ -140,7 +140,7 @@ test("Preview renders the unsaved text for an issue and never saves it", async (
   fire("#brief-preview-form", "submit");
   await until(() => find('#brief-preview-form [role="alert"]') !== null);
   expect(find('#brief-preview-form [role="alert"]')!.textContent).toBe("No issue ACME-12");
-  expect(feedback().textContent).toBe("");
+  expect(feedback().textContent).toBe("1 unsaved change");
 });
 
 test("a failed load offers Try again and shows no save bar", async () => {
@@ -153,4 +153,15 @@ test("a failed load offers Try again and shows no save bar", async () => {
   fire('[data-brief="reload"]', "click");
   await until(() => find("#brief-template") !== null);
   expect(find("#brief-save")).not.toBeNull();
+});
+
+test("a placeholder replaces the template selection without sending a request", async () => {
+  await open();
+  const field = find<HTMLTextAreaElement>("#brief-template")!;
+  field.setSelectionRange(9, field.value.length);
+  fire('[data-brief-placeholder="plan"]', "click");
+  await Promise.resolve();
+  expect(template()).toBe("Built-in {{plan}}");
+  expect(feedback().textContent).toBe("1 unsaved change");
+  expect(calls).toEqual([]);
 });

@@ -1,3 +1,4 @@
+import { contextSection, workspaceContext } from "./workspace-context";
 import { SUPPORTED_AGENTS } from "../../../core";
 import { journalCaught } from "../journal";
 import { renderMarkup } from "./theme";
@@ -185,9 +186,19 @@ function defaultRow(view: SettingsView, role: DefaultRole): string {
   const id = `default-${role}`;
   const problems = role === "reviewer" ? settingsProblems(view.data!) : [];
   const warnings = role === "reviewer" && view.saved ? (view.warnings ?? []) : [];
+  const fields =
+    profile && role !== "reviewerFallback"
+      ? `<div data-design-primitive><div class="ws-profile">${profileParts(profile, view.catalogs)
+          .map((value, index) => {
+            const fieldLabel = ["Agent", "Model", "Effort"][index]!;
+            const field = index === 0 ? id : id + "-" + fieldLabel.toLowerCase();
+            return `<div><label for="${field}">${fieldLabel}</label><input id="${field}" type="text" readonly value="${esc(value)}" aria-describedby="${id}-hint ${id}-source"></div>`;
+          })
+          .join("")}</div></div>`
+      : `<input id="${id}" type="text" readonly value="${esc(profile ? profileSummary(profile, view.catalogs) : empty)}" aria-describedby="${id}-hint ${id}-source">`;
   return `<div data-default="${role}">${settingsRow(
     { label, controlId: id, hint },
-    `<input id="${id}" type="text" readonly value="${esc(profile ? profileSummary(profile, view.catalogs) : empty)}" aria-describedby="${id}-hint ${id}-source"><p class="ds-hint" id="${id}-source">${defaultSource(view, role)}</p>${problems.map((problem) => `<p class="settings-agents-error" role="alert">${esc(problem)}</p>`).join("")}${
+    `${fields}<p class="ds-hint" id="${id}-source">${defaultSource(view, role)}</p>${problems.map((problem) => `<p class="settings-agents-error" role="alert">${esc(problem)}</p>`).join("")}${
       warnings.length
         ? `<div class="settings-agents-warning" role="alert">${settingsStatus("attention", `${warnings.join(" ")} Closeout's review waits until a runner signs in to this agent.`)}</div>`
         : ""
@@ -234,6 +245,9 @@ function presetFold(view: SettingsView, row: PresetRow, index: number): string {
 }
 
 function profileSummary(profile: AgentProfile, catalogs: AgentModelCatalog[] = []): string {
+  return profileParts(profile, catalogs).join(" · ");
+}
+function profileParts(profile: AgentProfile, catalogs: AgentModelCatalog[] = []) {
   const catalog = catalogs.find((value) => value.agent === profile.agent);
   const selected = catalog?.models.find((model) => model.id === profile.model);
   const efforts = (profile.model === null ? catalog?.efforts : selected?.efforts) ?? [];
@@ -242,7 +256,7 @@ function profileSummary(profile: AgentProfile, catalogs: AgentModelCatalog[] = [
     AGENTS[profile.agent] ?? profile.agent,
     selected?.name ?? profile.model ?? "Agent default model",
     `${effort ?? "Agent default"} effort`,
-  ].join(" · ");
+  ] as const;
 }
 
 function profileFields(
@@ -352,6 +366,19 @@ export function createAgentSettings(
   const paint = (preserveEdits = true) => {
     if (!root) return;
     renderMarkup(root, renderAgentSettings(view), { preserveEdits });
+    const defaults = view.data?.defaults;
+    workspaceContext(
+      root,
+      defaults
+        ? contextSection(
+            "Next run",
+            `<div class="ws-path">${ROLES.map((role, index) => {
+              const [agent, ...detail] = profileParts(defaults[role], view.catalogs);
+              return `<div><i>${index + 1}</i><div><small>${LABELS[role]}</small><b>${esc(agent)}</b><span>${esc(detail.join(" · "))}</span></div></div>`;
+            }).join("")}</div>`,
+          )
+        : "",
+    );
     paintBar();
   };
   const revealError = () => {

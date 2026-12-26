@@ -4,12 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { useMemorySettings } from "../src/config";
 import { readConfigText } from "../test/saved-settings";
-import { openDatabase, migrate, sqliteDb } from "../src/db";
-import {
-  handleAgentSettingsRequest,
-  handleHookSettingsRequest,
-  handleTimeLimitSettingsRequest,
-} from "../src/settings";
+import { handleAgentSettingsRequest, handleTimeLimitSettingsRequest } from "../src/settings";
 import { handleStatusRequest } from "../src/dashboard";
 import { fixtureProvider, fullStatusFixture } from "../src/dashboard/test/fixtures";
 
@@ -18,8 +13,6 @@ if (!directory) throw new Error("Provide a directory for the screenshots");
 mkdirSync(directory, { recursive: true });
 const root = mkdtempSync(join(tmpdir(), "paws-queue-limits-"));
 const configPath = root;
-const db = openDatabase(join(root, "paws.sqlite"));
-migrate(db);
 const snapshot = fullStatusFixture();
 snapshot.source = "live";
 const server = Bun.serve({
@@ -44,18 +37,12 @@ const server = Bun.serve({
         agents: ["claude", "codex"],
         limitBytes: 1,
       });
-    if (path === "/api/settings/hooks")
-      return handleHookSettingsRequest(request, {
-        store: sqliteDb(db),
-        csrfToken: "fixture",
-        audit: () => {},
-      });
     return (
       (await handleAgentSettingsRequest(request, { home: configPath, csrfToken: "fixture" })) ??
       (await handleTimeLimitSettingsRequest(request, {
-        configPath,
+        home: configPath,
         csrfToken: "fixture",
-        audit: () => {},
+        audit: async () => {},
       })) ??
       (await handleStatusRequest(request, {
         provider: fixtureProvider(snapshot),
@@ -72,7 +59,7 @@ const browser = await chromium.launch({
     : {}),
 });
 const errors: string[] = [];
-const base = `http://127.0.0.1:${server.port}/dashboard/settings`;
+const base = `http://127.0.0.1:${server.port}/dashboard/workspace`;
 try {
   for (const width of [1440, 390])
     for (const scheme of ["light", "dark"] as const) {
@@ -123,6 +110,5 @@ try {
 } finally {
   await browser.close();
   server.stop(true);
-  db.close();
   rmSync(root, { recursive: true, force: true });
 }

@@ -193,7 +193,13 @@ test("no settings page repeats its title in a visible section heading", async ()
     settingsPageShown(page.id);
     showWorkspaceSettingsPage(page.id);
     await settleReactWork();
-    expect(document.querySelector("h1")?.textContent).toBe(page.name);
+    expect(document.querySelector("h1")?.textContent).toBe(
+      page.id === "overview"
+        ? "Workspace"
+        : page.id === "agent-accounts" || page.id === "account"
+          ? "Settings"
+          : page.name,
+    );
     repeats.push(...repeatedHeadings(document));
     await unmountReactRoots();
     settingsPageShown(null);

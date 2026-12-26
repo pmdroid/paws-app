@@ -234,3 +234,23 @@ test("readiness pages show all states, preserve failed edits and save a retry", 
   expect(bodies.at(-1)).toEqual(["test", { requirements: { claude: "api_key" } }]);
   expect(root.querySelector<HTMLSelectElement>("#require-claude")?.value).toBe("api_key");
 });
+
+test("the workspace directory filters by section and restores all settings after clearing", () => {
+  setSettingsAdmin(true);
+  const doc = window.document as unknown as Document;
+  doc.body.innerHTML = '<input id="workspace-query"><div id="settings-overview"></div>';
+  const root = doc.getElementById("settings-overview")!;
+  createSettingsOverview().mount(root, null);
+  const query = doc.querySelector<HTMLInputElement>("#workspace-query")!;
+  const search = (value: string) => {
+    query.value = value;
+    query.dispatchEvent(new Event("input"));
+    return [...root.querySelectorAll<HTMLElement>("[data-overview-page]:not([hidden])")].map(
+      (entry) => entry.dataset.overviewPage,
+    );
+  };
+  expect(search("routing presets")).toEqual(["agents"]);
+  expect(search("missing-service-123")).toEqual([]);
+  expect(root.querySelector<HTMLElement>('p[role="status"]')?.hidden).toBe(false);
+  expect(search("")).toHaveLength(workspacePages().length - 1);
+});

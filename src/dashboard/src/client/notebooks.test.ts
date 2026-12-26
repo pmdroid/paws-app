@@ -102,7 +102,7 @@ afterEach(async () => {
 });
 
 const page = () => window.document.querySelector("#page") as unknown as HTMLElement;
-const chrome = () => window.document.querySelector("#page-chrome") as unknown as HTMLElement;
+
 const button = (name: string, within: Element = page()) =>
   [...within.querySelectorAll<HTMLButtonElement>("button")].find((candidate) =>
     candidate.textContent?.trim().startsWith(name),
@@ -140,10 +140,8 @@ async function mounted() {
 
 async function open(tab: string, id: string) {
   await click(button(tab));
-  const details = page().querySelector<HTMLDetailsElement>(`details[id="notebook-${id}"]`)!;
-  details.open = true;
-  details.dispatchEvent(new window.Event("toggle") as never);
   await settle();
+  expect(notes(id)).not.toBeNull();
 }
 
 async function opened() {
@@ -163,9 +161,7 @@ test("Notebooks is in the main navigation after Issues for every member", () => 
   } as never);
   expect(rendered.title).toBe("Paws status · Notebooks");
   expect(rendered.content).toContain('id="notebooks-page"');
-  expect(rendered.content).toContain(
-    "What agents wrote down for your projects and repositories, and your own notebook. Correct an entry or undo a change.",
-  );
+  expect(rendered.content).not.toContain("notebooks-lede");
 });
 
 test("the old settings page redirects to Notebooks", () => {
@@ -180,7 +176,8 @@ test("the page opens on your notebook, with counts on the tabs that hold noteboo
   const tabs = [...page().querySelectorAll("[data-notebook-tab]")];
   expect(tabs.map((tab) => tab.textContent)).toEqual(["Yours", "Projects 1", "Repositories 2"]);
   expect(tabs.map((tab) => tab.getAttribute("aria-pressed"))).toEqual(["true", "false", "false"]);
-  expect(page().querySelector("h2")!.textContent).toBe("Your notebook");
+  expect(page().querySelector("h2")!.textContent).toContain("Your notebook");
+  expect(page().querySelector("h2 small")!.textContent).toBe("1 note");
   expect(notes("user:u1").value).toBe("Ship on Friday");
   expect(page().textContent).toContain("13 of 4,000 characters");
   expect(page().textContent).toContain("No changes yet.");
@@ -190,11 +187,18 @@ test("the page opens on your notebook, with counts on the tabs that hold noteboo
   ]);
 });
 
-test("a tab lists its notebooks by name with their size", async () => {
+test("a tab lists its notebooks by name and loads the selected one", async () => {
   await mounted();
   await click(button("Repositories"));
-  const rows = [...page().querySelectorAll("details > summary")].map((row) => row.textContent);
-  expect(rows).toEqual(["acme/app812 of 12,000 characters", "acme/web5 of 12,000 characters"]);
+  const rows = [...page().querySelectorAll("[data-notebook-select] option")].map(
+    (row) => row.textContent,
+  );
+  expect(rows).toEqual(["acme/app", "acme/web"]);
+  const select = page().querySelector<HTMLSelectElement>("[data-notebook-select]")!;
+  select.value = "repository:acme/web";
+  select.dispatchEvent(new window.Event("change", { bubbles: true }) as never);
+  await settle();
+  expect(requests.at(-1)!.url).toBe(ENGINE + "/api/notebooks/repository/acme%2Fweb");
 });
 
 test("an empty notebook and a tab without notebooks say so", async () => {
@@ -222,7 +226,7 @@ test("opening a notebook shows its notes and its changes newest first", async ()
   );
   expect(changes[0]).toStartWith("Ann changed a note");
   expect(changes[0]).toContain(`Now: ${CHECK}Before: Run bun run check.`);
-  expect(changes[0]).toEndWith("Undo");
+  expect(changes[0]).toContain("Undo");
   expect(changes[1]).toStartWith("An agent added a note for PAS-12");
   expect(changes[1]).not.toContain("Undo");
 });
@@ -243,7 +247,7 @@ test("a long history shows five changes until the rest is asked for", async () =
 test("Save sends only what changed in the text", async () => {
   await opened();
   write("repository:acme/app", `${CHECK}\n\nThe dashboard ships as static files.\n\nNew fact.`);
-  expect(chrome().textContent).toContain("Unsaved changes in acme/app");
+  expect(page().textContent).toContain("Unsaved changes in acme/app");
   await save();
   expect(posts()).toEqual([
     {
@@ -261,7 +265,7 @@ test("Save sends only what changed in the text", async () => {
       },
     },
   ]);
-  expect(chrome().textContent).toContain("Saved");
+  expect(page().textContent).toContain("Saved");
   expect(notes("repository:acme/app").value).toBe(`${CHECK}\n\n${STATIC}`);
 });
 
@@ -279,11 +283,11 @@ test("Command S saves edits in several notebooks, and nothing without an edit", 
   await mounted();
   await press("s", { metaKey: true });
   expect(posts()).toEqual([]);
-  expect(chrome().textContent).toContain("No unsaved changes");
+  expect(page().textContent).toContain("No unsaved changes");
   write("user:u1", "Ship on Friday\n\nCall Jonas.");
   await open("Repositories", "repository:acme/app");
   write("repository:acme/app", CHECK);
-  expect(chrome().textContent).toContain("Unsaved changes in your notebook and acme/app");
+  expect(page().textContent).toContain("Unsaved changes in your notebook and acme/app");
   await press("s", { ctrlKey: true });
   expect(posts().map((request) => request.body)).toEqual([
     { operations: [{ action: "add", content: "Call Jonas." }] },
@@ -302,7 +306,7 @@ test("Escape and Discard changes bring the saved text back", async () => {
     .dispatchEvent(new window.Event("reset", { bubbles: true, cancelable: true }) as never);
   await settle();
   expect(notes("user:u1").value).toBe("Ship on Friday");
-  expect(chrome().textContent).not.toContain("Unsaved");
+  expect(page().textContent).not.toContain("Unsaved");
   expect(posts()).toEqual([]);
 });
 
@@ -310,11 +314,11 @@ test("the save bar goes away with the page and an unsaved edit survives it", asy
   const notebooks = await mounted();
   write("user:u1", "Half a thought");
   notebooks.mount(null, ENGINE);
-  expect(chrome().textContent).toBe("");
+  expect(window.document.querySelector("#page-chrome")!.textContent).toBe("");
   notebooks.mount(page(), ENGINE);
   await settle();
   expect(notes("user:u1").value).toBe("Half a thought");
-  expect(chrome().textContent).toContain("Unsaved changes in your notebook");
+  expect(page().textContent).toContain("Unsaved changes in your notebook");
 });
 
 test("Undo sends the change id", async () => {
@@ -342,7 +346,7 @@ test("a full notebook shows the refusal in the save bar and keeps the text", asy
   const typed = `${CHECK}\n\n${STATIC}\n\nOne more thing.`;
   write("repository:acme/app", typed);
   await save();
-  expect(chrome().querySelector('[role="alert"]')!.textContent).toBe(NOTEBOOK_FULL);
+  expect(page().querySelector('[role="alert"]')!.textContent).toBe(NOTEBOOK_FULL);
   expect(notes("repository:acme/app").value).toBe(typed);
   expect(window.document.querySelectorAll('[role="alert"]')).toHaveLength(1);
 });

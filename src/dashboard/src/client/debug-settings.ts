@@ -1,3 +1,4 @@
+import { contextFacts, contextLink, contextSection, workspaceContext } from "./workspace-context";
 import { isIssueKey } from "../../../core";
 import { dashboardIssuePath } from "../../../dashboard-links";
 import { journalCaught } from "../journal";
@@ -214,6 +215,16 @@ export function createDebugSettings() {
   };
   function paint() {
     if (!root) return;
+    workspaceContext(
+      root,
+      contextSection(
+        "Environment",
+        contextFacts([
+          ["Test issues", availability],
+          ["Last check", debugResult?.identifier ?? "—"],
+        ]) + contextLink("Issue VMs", { view: "workspace", page: "issue-vms" }),
+      ),
+    );
     renderMarkup(root, debugSection());
   }
   const submit = (event: Event) => {

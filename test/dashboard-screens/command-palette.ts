@@ -81,7 +81,7 @@ export default [
   },
   {
     name: "command-palette-new-work",
-    path: "/questions",
+    path: "/issues",
     api,
     act: async (page) => {
       await openPalette(page, "new work");

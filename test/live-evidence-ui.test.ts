@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { Window } from "happy-dom";
 import { finishCloseoutProgress, insertQueuedItem, insertRun, saveEvidence } from "../src/db";
 import type { EvidenceMediaType } from "../src/db";
 import { handleStatusRequest } from "../src/dashboard";
@@ -163,26 +164,28 @@ describe("live evidence", () => {
     const { db } = await seeded();
     const html = await evidencePage(db, VIDEO);
     const item = (await galleryFor(db)).evidence[0]!.itemId;
+    const content = new Window().document.createRange().createContextualFragment(html);
+    const download = content.querySelector("a[download]");
+    expect(download?.getAttribute("href")).toBe(`/api/evidence/${VIDEO}`);
+    expect(download?.getAttribute("download")).toBe("checkout.webm");
+    expect(download?.textContent.trim()).toBe("Download");
+    const related = content.querySelector(`a[href="/evidence/${IMAGE}"]`);
+    expect(related?.textContent).toContain("Cart <total>.png");
+    expect(related?.querySelector("total")).toBeNull();
     for (const text of [
       item,
-
       "checkout.webm",
       "Attempt 2",
       ">e2e</a>",
       "No verdict",
-
       "Claude",
       "3.0 MB",
       "1:23",
-
       HEAD.slice(0, 7),
       'data-action="evidence-copy"',
-      `href="/api/evidence/${VIDEO}" download="checkout.webm">Download</a>`,
       `<div id="evidence-player" data-evidence="${VIDEO}"`,
       'aria-label="More from this issue"',
       `href="/issues/${item}#check=2/e2e">Closeout output</a>`,
-      `href="/evidence/${IMAGE}"`,
-      ">Cart &lt;total&gt;.png</span>",
     ])
       expect(html).toContain(text);
     expect(html).toContain(OTHER_RUN);

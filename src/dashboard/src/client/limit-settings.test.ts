@@ -166,7 +166,7 @@ test("Save sends only the part that changed", async () => {
   expect(calls()).toEqual([]);
   expect(text("#limits-feedback")).toBe("Nothing to save.");
   enter("time-default-implementation", "90");
-  expect(text("#limits-feedback")).toBe("");
+  expect(text("#limits-feedback")).toBe("1 unsaved change");
   await send("submit");
   expect(calls()).toEqual([`PUT ${TIME}`]);
   requests.length = 0;

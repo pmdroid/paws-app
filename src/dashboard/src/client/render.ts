@@ -129,7 +129,6 @@ import {
 } from "./issue-detail";
 import { riskCard } from "./risk";
 import { runRouteValue } from "./run-route";
-import { renderQuestions } from "./questions";
 import { sessionSection } from "./session-section";
 import { SPLIT_ANCHOR, splitCard } from "./issue-split";
 import {
@@ -154,7 +153,7 @@ import {
 
 const FINDINGS_ROOT = '<div id="findings-page"></div>';
 const PAGE_ROOTS: Partial<Record<Route["view"], string>> = {
-  notebooks: `<div class="notebooks-page"><h1>${PAGES.notebooks.title}</h1><p class="notebooks-lede">${PAGES.notebooks.description}</p><div id="notebooks-page"></div></div>`,
+  notebooks: '<div id="notebooks-page"></div>',
 };
 
 export function render(model: RenderModel): Rendered {
@@ -178,44 +177,28 @@ export function render(model: RenderModel): Rendered {
               ? PAGE_ROOTS[model.route.view]!
               : settingsPage
                 ? renderSettingsPage(settingsPage)
-                : model.route.view === "questions"
-                  ? renderQuestions({
-                      selected: model.route.id,
-                      cursor: model.questionCursor ?? null,
-                      list: model.questions ?? null,
-                      needsInput: model.needsInput ?? null,
-                      detail:
-                        model.question?.question.id === model.route.id ? model.question : null,
-                      missing: model.route.id !== null && model.missingQuestion === model.route.id,
-                      error: model.phase === "error" ? model.error : null,
-                    })
-                  : model.route.view === "evidence"
-                    ? renderEvidence(model)
-                    : model.route.view === "overview"
-                      ? model.overview
-                        ? renderToStaticMarkup(
-                            viewOverview(
-                              model.overview,
-                              model.setup,
-                              parse,
-                              model.overviewSelection,
-                            ),
+                : model.route.view === "evidence"
+                  ? renderEvidence(model)
+                  : model.route.view === "overview"
+                    ? model.overview
+                      ? renderToStaticMarkup(
+                          viewOverview(model.overview, model.setup, parse, model.overviewSelection),
+                        )
+                      : renderPending(model)
+                    : model.route.view === "mergeQueue"
+                      ? viewMergeQueue(model)
+                      : model.phase !== "loading" && openDetail(model)
+                        ? issuePage(
+                            model.issue!,
+                            model.closeout ?? emptyCloseoutView(),
+                            model.engineUrl,
+                            model.issueViewMode,
+                            model.issueFullTranscript,
+                            model.issueRailDefault,
                           )
-                        : renderPending(model)
-                      : model.route.view === "mergeQueue"
-                        ? viewMergeQueue(model)
-                        : model.phase !== "loading" && openDetail(model)
-                          ? issuePage(
-                              model.issue!,
-                              model.closeout ?? emptyCloseoutView(),
-                              model.engineUrl,
-                              model.issueViewMode,
-                              model.issueFullTranscript,
-                              model.issueRailDefault,
-                            )
-                          : model.phase !== "loading" && model.issues && route.view === "issues"
-                            ? viewIssues(model.issues, route.id, model.mergeQueue)
-                            : renderPending(model),
+                        : model.phase !== "loading" && model.issues && route.view === "issues"
+                          ? viewIssues(model.issues, route.id, model.mergeQueue)
+                          : renderPending(model),
     title,
   };
 }

@@ -1,4 +1,7 @@
-import { routePath, type Route } from "./route";
+import { workspaceSettingsBody } from "./workspace-settings";
+import { ArrowRight, Search, Users } from "lucide-react";
+import { actionStyle, heading, icon } from "./work-pages";
+import { routeHref, routePath, type Route } from "./route";
 
 export const USER_SETTINGS_PAGES = [
   {
@@ -371,9 +374,28 @@ export function settingsRedirect(path: string): string | null {
   return head === "workspace" && !settingsAdmin && !memberPage(page) ? "/settings/account" : null;
 }
 
+function directoryHeader(page: UserSettingsPage | "overview", add = "") {
+  const personal = page !== "overview";
+  const tabs = personal
+    ? USER_SETTINGS_PAGES
+    : ["overview", "integrations", "members", "audit"].map((id) =>
+        WORKSPACE_PAGES.find((entry) => entry.id === id)!,
+      );
+  const href = (id: SettingsPage) => routeHref(settingsPageRoute(id));
+  const actions = personal
+    ? page === "agent-accounts"
+      ? add && `<div class="ds-markup-slot">${add}</div>`
+      : settingsAdmin
+        ? `<a ${actionStyle("outline")} href="${href("overview")}">Workspace settings${icon(ArrowRight)}</a>`
+        : ""
+    : `<a ${actionStyle()} href="${href("members")}">${icon(Users)}Manage members</a>`;
+  return `<div data-design-primitive><div class="adm-header">${heading(personal ? "Settings" : "Workspace", personal ? "Personal preferences and accounts." : "Manage access, infrastructure and how agents work in Paws.", actions)}
+ <div class="ov-top"><nav class="ov-tabs" aria-label="${personal ? "Personal settings" : "Workspace shortcuts"}">${tabs.map((tab) => `<a href="${href(tab.id)}"${tab.id === page ? ' aria-current="page"' : ""}>${tab.name}</a>`).join("")}</nav>
+ ${personal ? "" : `<label class="ws-search">${icon(Search)}<input aria-label="Search workspace settings" type="search" placeholder="Search settings…" id="workspace-query"></label>`}</div></div></div>`;
+}
+
 export function agentAccountsHeader(add = ""): string {
-  const page = USER_SETTINGS_PAGES.find((entry) => entry.id === "agent-accounts")!;
-  return `<header class="acct-header"><div><h1 class="acct-heading">${page.name}</h1><p class="acct-lede">${page.description}</p></div>${add}</header>`;
+  return directoryHeader("agent-accounts", add);
 }
 
 const mountPoint = (id: string, className = "") =>
@@ -414,8 +436,14 @@ const SETTINGS_BODIES: Record<Exclude<SettingsPage, "agent-accounts">, () => str
 
 export function renderSettingsPage(requested: SettingsPage = "account"): string {
   const page = settingsAdmin || memberCanOpen(requested) ? requested : "account";
+  if (page === "account") return directoryHeader(page);
+  if (page === "overview")
+    return (
+      directoryHeader(page) +
+      '<div data-design-primitive><div class="adm-columns"><div id="settings-overview"></div><aside id="workspace-summary"></aside></div></div>'
+    );
   const current = SETTINGS_PAGES.find((entry) => entry.id === page)!;
   if (page === "agent-accounts")
     return `<div id="agent-account-settings">${agentAccountsHeader()}</div>`;
-  return `<header class="settings-head"><div><h1>${current.name}</h1><p class="settings-lede">${current.description}</p></div><div id="settings-head-actions"></div></header><div class="settings-body">${SETTINGS_BODIES[page]()}</div>`;
+  return `<header class="settings-head"><div><h1>${current.name}</h1><p class="settings-lede">${current.description}</p></div><div id="settings-head-actions"></div></header>${workspaceSettingsBody(page, SETTINGS_BODIES[page]())}`;
 }

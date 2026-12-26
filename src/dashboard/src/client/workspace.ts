@@ -249,7 +249,12 @@ export function showWorkspaceSettingsPage(page: SettingsPage | null): void {
   for (const section of document.querySelectorAll<HTMLElement>(
     "#workspace-access [data-settings-page]",
   ))
-    section.hidden = section.dataset.settingsPage !== page;
+    section.hidden =
+      section.dataset.settingsPage !== page &&
+      !(page === "agent-accounts" && section.id === "account-settings");
+  document
+    .querySelector("#account-settings")
+    ?.classList.toggle("profile-only", page === "agent-accounts");
   settingsPageShown(page);
 }
 

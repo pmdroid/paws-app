@@ -1,3 +1,4 @@
+import { workspaceGroups } from "./workspace-groups";
 import { journalCaught } from "../journal";
 import { latestDoctorChecks } from "./doctor-checks";
 import { esc } from "./format";
@@ -8,12 +9,17 @@ import {
   settingsAreEditable,
   settingsPageRoute,
   type SettingsPage,
-  type WorkspacePage,
 } from "./settings-pages";
 import { settingsStatus } from "./settings-markup";
 import { typing } from "./shortcuts";
 import { renderMarkup } from "./theme";
-import { settingsSection } from "./ui/design-markup";
+import { BookMarked, ChevronRight, Clock3, Monitor, ShieldCheck, ArrowRight } from "lucide-react";
+import { workspaceIcons } from "./workspace-navigation";
+import { icon } from "./work-pages";
+import type { AuditEntry } from "./workspace-audit";
+import { settingsTime } from "./settings-time";
+import { standaloneWorkspace, workspaceUserId } from "./workspace-identity";
+import { searchSettings } from "./settings-pages";
 import { workspaceReader } from "./workspace";
 
 type Flags = Record<string, boolean | undefined>;
@@ -21,15 +27,6 @@ type Summaries = {
   flags: Flags | null;
   doctor: { missing: number; checks: number } | null;
 };
-
-type Destination = Exclude<WorkspacePage, "overview">;
-
-const GROUPS: readonly (readonly [string, readonly Destination[]])[] = [
-  ["Services and access", ["integrations", "webhooks", "members", "required-accounts", "audit"]],
-  ["Agents and work", ["agents", "brief", "merging", "limits", "item-limits"]],
-  ["Virtual machines", ["issue-vms", "runner-vms"]],
-  ["System", ["storage", "telemetry", "alerts", "performance", "plugins", "experimental", "debug"]],
-];
 
 const SWITCH_NAMES: Record<string, string> = {
   prLabelTool: "Pull request label tool",
@@ -58,18 +55,24 @@ type Page = ReturnType<typeof openableSettingsPages>[number];
 
 const firstSentence = (text: string) => text.split(/(?<=\.) (?=[A-Z])/, 1)[0]!;
 
-function row(page: Page, summaries: Summaries): string {
+function overviewRow(page: Page, summaries: Summaries): string {
   const state = pageState(page.id, summaries);
-  return `<li class="settings-overview-row" data-overview-page="${page.id}"><a href="${esc(routeHref(settingsPageRoute(page.id)))}" data-overview-link="${page.id}">${esc(page.name)}</a><p>${esc(firstSentence(page.description))}</p>${state && `<div class="settings-overview-state">${state}</div>`}</li>`;
+  if (!(page.id in workspaceIcons)) return "";
+  const glyph = workspaceIcons[page.id as keyof typeof workspaceIcons];
+  return `<li class="settings-overview-row" data-overview-page="${page.id}"><a class="adm-row" href="${esc(routeHref(settingsPageRoute(page.id)))}" data-overview-link="${page.id}">${icon(glyph)}<div class="adm-copy"><b>${esc(page.name)}</b><p>${esc(firstSentence(page.description))}</p></div>${state && `<div class="settings-overview-state">${state}</div>`}${icon(ChevronRight)}</a></li>`;
 }
 
 export function renderOverview(summaries: Summaries): string {
   if (!settingsAreEditable()) return "";
   const pages = new Map(openableSettingsPages().map((page) => [page.id, page]));
-  return `<div data-design-primitive><div>${GROUPS.map(([title, ids]) => {
-    const rows = ids.flatMap((id) => pages.get(id) ?? []).map((page) => row(page, summaries));
-    return `<section data-overview-group="${esc(title)}">${settingsSection(title)}<ul role="list">${rows.join("")}</ul></section>`;
-  }).join("")}</div></div>`;
+  return `<div data-design-primitive><div>${workspaceGroups
+    .map(([title, ids]) => {
+      const rows = ids
+        .flatMap((id) => pages.get(id) ?? [])
+        .map((page) => overviewRow(page, summaries));
+      return `<section data-overview-group="${esc(title)}"><h2>${esc(title)}</h2><ul role="list">${rows.join("")}</ul></section>`;
+    })
+    .join("")}<p role="status" hidden>No matching settings</p></div></div>`;
 }
 
 async function read<T>(engine: string, path: string): Promise<T> {
@@ -90,6 +93,40 @@ export function createSettingsOverview(currentReader: () => string = workspaceRe
   let roleWatch: AbortController | null = null;
   let doctor: { reader: string; missing: number; checks: number } | null = null;
 
+  let changes: AuditEntry[] | null = null;
+  let repos: string[] | null = null;
+  const field = () => root?.ownerDocument.querySelector<HTMLInputElement>("#workspace-query");
+  const filter = () => {
+    if (!root) return;
+    const matches = new Set<string>(searchSettings(field()?.value ?? "").map((p) => p.id));
+    for (const row of root.querySelectorAll<HTMLElement>("[data-overview-page]"))
+      row.hidden = !matches.has(row.dataset.overviewPage!);
+    for (const group of root.querySelectorAll<HTMLElement>("[data-overview-group]"))
+      group.hidden = !group.querySelector("[data-overview-page]:not([hidden])");
+    const notice = root.querySelector<HTMLElement>('p[role="status"]');
+    if (notice) notice.hidden = !!root.querySelector("[data-overview-group]:not([hidden])");
+  };
+  const paintSummary = () => {
+    const aside = root?.ownerDocument.getElementById("workspace-summary");
+    if (!aside) return;
+    if (!settingsAreEditable()) {
+      renderMarkup(aside, "");
+      return;
+    }
+    const checks = doctor?.reader === reader ? doctor : null;
+    const count = aside.querySelector("[data-online]")?.textContent;
+    const row = (path: string, glyph: typeof Monitor, title: string, detail: string) =>
+      `<a class="adm-row" href="${esc(path)}">${icon(glyph)}<div class="adm-copy"><b>${esc(title)}</b>${detail}</div>${icon(ChevronRight)}</a>`;
+    renderMarkup(
+      aside,
+      `<div data-design-primitive><div><section><h2>Workspace health</h2>
+   ${row(routeHref({ view: "workspace", page: "integrations" }), ShieldCheck, checks ? (checks.missing ? "Needs attention" : "All checks passed") : "Prerequisites", `<small>${checks ? `${checks.checks - checks.missing} of ${checks.checks} prerequisites met` : "Check service connections"}</small>`)}
+   ${row(routeHref({ view: "runners", id: null }), Monitor, "Runners", `<small data-online>${esc(count || "View runner status")}</small>`)}</section>
+   ${repos ? `<section><h2>Repositories <small>${repos.length}</small></h2>${repos.map((name) => `<div class="adm-row">${icon(BookMarked)}<span class="adm-copy">${esc(name)}</span></div>`).join("") || "<p>No repositories connected.</p>"}</section>` : ""}
+   <section><h2>Recent changes</h2>${changes?.map((entry) => `<div class="adm-event">${icon(Clock3)}<div class="adm-copy">${esc(entry.action.replaceAll(/[._]/g, " "))} · ${esc(entry.subject)}<small>${esc(entry.actorName ?? entry.actorId ?? "Paws")} · ${settingsTime(entry.createdAt)}</small></div></div>`).join("") ?? ""}
+   <a class="adm-link" href="${routeHref({ view: "workspace", page: "audit" })}">View audit history ${icon(ArrowRight)}</a></section></div></div>`,
+    );
+  };
   const paint = () => {
     if (!root?.isConnected) return;
     const selected = (root.ownerDocument.activeElement as HTMLElement | null)?.dataset
@@ -101,6 +138,8 @@ export function createSettingsOverview(currentReader: () => string = workspaceRe
         doctor: doctor && doctor.reader === reader ? doctor : null,
       }),
     );
+    filter();
+    paintSummary();
     if (selected) root.querySelector<HTMLElement>(`[data-overview-link="${selected}"]`)?.focus();
   };
   const load = () => {
@@ -108,6 +147,23 @@ export function createSettingsOverview(currentReader: () => string = workspaceRe
     const target = engine!;
     const fresh = () => current === generation && engine === target;
     if (!settingsAreEditable()) return;
+    if (root?.ownerDocument.getElementById("workspace-summary") && workspaceUserId()) {
+      void read<{ entries: AuditEntry[] }>(target, "/api/workspaces/audit")
+        .then((data) => {
+          if (!fresh() || !data.entries) return;
+          changes = data.entries.slice(0, 3);
+          paintSummary();
+        })
+        .catch((error: unknown) => journalCaught(error, "settings-overview.audit", null));
+      if (standaloneWorkspace())
+        void read<{ canStart: boolean; repositories: string[] }>(target, "/api/work")
+          .then((data) => {
+            if (!fresh() || !data.canStart) return;
+            repos = data.repositories;
+            paintSummary();
+          })
+          .catch((error: unknown) => journalCaught(error, "settings-overview.repositories", null));
+    }
     void read<Flags>(target, "/api/settings/experimental")
       .then((flags) => {
         if (!fresh()) return;
@@ -118,6 +174,8 @@ export function createSettingsOverview(currentReader: () => string = workspaceRe
   };
   const reset = () => {
     generation++;
+    changes = null;
+    repos = null;
     summaries = empty();
   };
   const changed = () => {
@@ -136,10 +194,29 @@ export function createSettingsOverview(currentReader: () => string = workspaceRe
     paint();
   });
   document.addEventListener("keydown", (event) => {
+    if (
+      event.key === "/" &&
+      !event.defaultPrevented &&
+      root?.isConnected &&
+      field() &&
+      !event.metaKey &&
+      !event.ctrlKey &&
+      !event.altKey &&
+      !typing(event.target) &&
+      !document.querySelector('[role="dialog"]')
+    ) {
+      event.preventDefault();
+      field()?.focus();
+      return;
+    }
     if (!["j", "k"].includes(event.key) || event.metaKey || event.ctrlKey || event.altKey) return;
     if (!root?.isConnected || !root.getClientRects().length || typing(event.target)) return;
     if (root.ownerDocument.querySelector('[role="dialog"]')) return;
-    const links = [...root.querySelectorAll<HTMLElement>("[data-overview-link]")];
+    const links = [
+      ...root.querySelectorAll<HTMLElement>(
+        "[data-overview-page]:not([hidden]) [data-overview-link]",
+      ),
+    ];
     if (links.length === 0) return;
     const index = links.indexOf(root.ownerDocument.activeElement as HTMLElement);
     const next =
@@ -161,6 +238,7 @@ export function createSettingsOverview(currentReader: () => string = workspaceRe
       reader = nextReader;
       roleWatch?.abort();
       roleWatch = new AbortController();
+      field()?.addEventListener("input", filter, { signal: roleWatch.signal });
       onSettingsRoleChange(changed, roleWatch.signal);
       if (moved) reset();
       paint();

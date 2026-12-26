@@ -122,3 +122,17 @@ test("a refused reader sees no changes, and Refresh history tries again", async 
   await settleReactWork();
   expect(rows()).toHaveLength(2);
 });
+
+test("searching loaded audit history filters the export and preserves pagination", async () => {
+  await open();
+  const field = window.document.querySelector("input")!;
+  field.value = "PERSON";
+  field.dispatchEvent(new window.Event("input", { bubbles: true }));
+  expect(rows().map((row) => row[3])).toEqual(["Person"]);
+  field.value = "unknown";
+  field.dispatchEvent(new window.Event("input", { bubbles: true }));
+  expect(rows()).toEqual([]);
+  expect(window.document.querySelector<HTMLButtonElement>("#audit-export")!.disabled).toBe(true);
+  expect(window.document.querySelector("#audit-older")).not.toBeNull();
+  expect(requests).toEqual(["/api/workspaces/audit"]);
+});

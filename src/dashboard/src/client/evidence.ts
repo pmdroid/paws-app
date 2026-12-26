@@ -1,3 +1,5 @@
+import { ArrowLeft, ArrowRight, Check, Download, Image, Play } from "lucide-react";
+import { actionStyle, heading, icon } from "./work-pages";
 import type {
   EvidenceKind,
   EvidenceListResponse,
@@ -17,7 +19,7 @@ import { checkHash } from "./closeout";
 import { esc } from "./format";
 import { routeHref } from "./route";
 import { compactAge } from "./state-times";
-import { filterField, filterTab, gridRow, statusGlyph, toolbar } from "./ui/design-markup";
+import { filterField, filterTab, gridRow, statusGlyph } from "./ui/design-markup";
 
 export interface MediaInfo {
   durationMs?: number;
@@ -214,7 +216,7 @@ export function renderEvidenceGallery(list: EvidenceListResponse): string {
   const table = entries.length
     ? `<div class="evidence-table" role="table" aria-label="Evidence">${gridRow({ className: "evidence-row", columnHead: true, role: "row" }, columns)}${entries.map((entry) => evidenceRow(entry, list.generatedAt)).join("")}</div>`
     : "";
-  return `<div class="evidence-list">${toolbar("Evidence", tabs, search)}${table}<p class="evidence-note" data-evidence-empty${entries.length ? " hidden" : ""}>${entries.length ? "No evidence matches this filter." : "No evidence yet. Screenshots and videos appear here when Closeout publishes them."}</p></div>`;
+  return `<div data-design-primitive><div class="proof-list">${heading("Evidence", "Screenshots and videos published by Closeout.", "")}</div></div><div class="evidence-list"><div data-design-primitive><div class="ov-top"><div class="line ov-tabs"><div class="ds-markup-slot">${tabs}</div></div><div class="ds-markup-slot">${search}</div></div></div>${table}<p class="evidence-note" data-evidence-empty${entries.length ? " hidden" : ""}>${entries.length ? "No evidence matches this filter." : "No evidence yet. Screenshots and videos appear here when Closeout publishes them."}</p></div>`;
 }
 
 export function renderEvidencePage(
@@ -224,10 +226,23 @@ export function renderEvidencePage(
 ): string {
   if (page === null) return noEvidenceAccess();
   const evidence = page.evidence;
-  const others = page.related.filter((entry) => entry.id !== evidence.id).reverse();
-  const more = others.length
-    ? `<ul class="evidence-more">${others.map((entry) => relatedFile(entry, info, engineUrl)).join("")}</ul>`
-    : '<p class="evidence-note">No other evidence from this issue.</p>';
+  const files = page.related.toReversed();
+  if (!files.some((entry) => entry.id === evidence.id)) files.unshift(evidence);
+  const tabs = (["all", "image", "video"] as const)
+    .map((filter) => {
+      const count = filterEvidence(files, filter).length;
+      return `<button type="button" data-proof-filter="${filter}" aria-pressed="${filter === "all"}"${count ? "" : " disabled"}>${filter === "all" ? "All" : filter === "image" ? "Images" : "Videos"}<span>${count}</span></button>`;
+    })
+    .join("");
+  const issue = esc(routeHref({ view: "issues", id: evidence.itemId }));
+  const title = (file: StatusEvidence) => esc(file.displayName.replace(/\.\w+$/, ""));
+  const related = files
+    .map((file) => {
+      const current = file.id === evidence.id;
+      const tag = current ? "div" : "a";
+      return `<${tag} class="line proof-thumb" data-proof-file="${esc(file.id)}" data-kind="${file.kind}" ${current ? 'aria-current="page"' : `data-issue-link href="${esc(evidencePageHref(file.id))}"`}>${icon(file.kind === "image" ? Image : Play)}<span>${title(file)}<small>${esc(file.displayName)}</small></span><span class="ml-auto good" hidden data-mark>${icon(Check)}</span></${tag}>`;
+    })
+    .join("");
   const facts = [
     verdictGlyph(evidence),
     issueLink(evidence),
@@ -238,18 +253,21 @@ export function renderEvidencePage(
     `<span title="${esc(evidence.mediaType)}">${esc(sizeLabel(evidence.sizeBytes))}</span>`,
     publishedAge(evidence, page.generatedAt),
   ];
-  return `<article class="evidence-page"><header class="evidence-head"><h1>${esc(evidence.displayName)}</h1><div class="evidence-actions"><button class="btn" type="button" data-action="evidence-copy" data-evidence="${esc(evidence.id)}">Copy link</button><a class="btn" href="${esc(evidenceFileUrl(evidence.id, engineUrl))}" download="${esc(evidence.displayName)}">Download</a><a class="btn" href="${esc(closeoutOutputHref(evidence))}">Closeout output</a></div></header>
-    <div class="evidence-status">${facts.map((fact) => `<span>${fact}</span>`).join("")}</div>
-    <figure class="evidence-figure"><div class="evidence-frame"><div id="evidence-player" data-evidence="${esc(evidence.id)}"></div></div><figcaption>Published by ${esc(evidence.publisher)} from ${esc(page.project.repo)}. Anyone signed in to Paws with access to that repository can see it.</figcaption></figure>
-    <section aria-label="More from this issue"><h2>More from this issue</h2>${more}</section></article>`;
-}
-
-function relatedFile(
-  entry: StatusEvidence,
-  info: ReadonlyMap<string, MediaInfo>,
-  engineUrl: string | null,
-): string {
-  return `<li><a class="evidence-thumb" data-issue-link href="${esc(evidencePageHref(entry.id))}" aria-label="${esc(`${kindLabel(entry.kind)} ${entry.displayName}`)}">${thumbnailMedia(entry, engineUrl)}</a><span class="evidence-caption" title="${esc(entry.displayName)}">${esc(entry.displayName)}</span><span class="evidence-meta" data-evidence-measure="${esc(entry.id)}" data-evidence-kind="${entry.kind}">${esc(mediaSummary(entry.kind, info.get(entry.id)))}</span></li>`;
+  return `<div data-design-primitive><article class="proof-page" data-proof-item="${esc(evidence.itemId)}">
+  ${heading("Evidence", evidence.itemId + " · " + page.project.repo, `<a ${actionStyle("outline")} data-issue-link href="${issue}">${icon(ArrowLeft)}Back to issue</a>`)}
+  <div class="ov-top"><div class="line ov-tabs">${tabs}</div><small data-review-count role="status"></small></div>
+  <div class="proof-body"><div>
+   <div class="line proof-head"><h2>${title(evidence)}</h2><a class="line ml-auto" href="${esc(evidenceFileUrl(evidence.id, engineUrl))}" download="${esc(evidence.displayName)}">${icon(Download)}Download</a></div>
+   <details id="proof-details" class="proof-details"><summary>File details</summary><div class="evidence-status">${facts.map((fact) => `<span>${fact}</span>`).join("")}</div><p>Published by ${esc(evidence.publisher)} from ${esc(page.project.repo)}. Anyone signed in to Paws with access to that repository can see it.</p>
+   <div class="line"><button ${actionStyle("outline")} type="button" data-action="evidence-copy" data-evidence="${esc(evidence.id)}">Copy link</button><a ${actionStyle("outline")} href="${esc(closeoutOutputHref(evidence))}">Closeout output</a></div></details>
+   <figure class="proof-media"><div id="evidence-player" data-evidence="${esc(evidence.id)}"></div></figure>
+   <div class="line proof-foot"><small>${esc(evidence.displayName)} · <span data-evidence-measure="${esc(evidence.id)}" data-evidence-kind="${evidence.kind}">${esc(mediaSummary(evidence.kind, info.get(evidence.id)))}</span></small>
+    <button ${actionStyle()} type="button" data-proof-review title="Personal checklist for this session. Does not approve a change.">${icon(Check)}<span>Mark reviewed</span></button>
+   </div>
+  </div><aside aria-label="More from this issue"><h2>${checkLink(evidence)}</h2><p>Attempt ${evidence.attempt} · ${commitLabel(evidence)}</p>
+    ${related}
+    <a class="adm-link" href="${esc(routeHref({ view: "notebooks" }))}">Open Notebooks ${icon(ArrowRight)}</a>
+  </aside></div></article></div>`;
 }
 
 // Why: Missing and forbidden look the same, so the page names no issue, repository or file.

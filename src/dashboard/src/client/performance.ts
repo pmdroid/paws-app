@@ -1,3 +1,10 @@
+import {
+  contextFacts,
+  contextMeter,
+  contextSection,
+  contextTotal,
+  workspaceContext,
+} from "./workspace-context";
 import { OVERVIEW_API_PATH, parseOverviewResponse, type StatusLinearBudget } from "../contract";
 import { esc, utcClock } from "./format";
 import { linearBudgetAlerts } from "./intake";
@@ -825,6 +832,29 @@ export function createPerformance() {
 
   const paint = () => {
     if (!root?.isConnected) return;
+    if (data && !error) {
+      const step = PERFORMANCE_RANGES[range].step === "minute" ? 60_000 : HOUR_MS;
+      const cpu = timeline(named(data, "process.cpu_percent"), (p) => p.gauge).at(-1)?.v;
+      const lag = timeline(named(data, "process.event_loop_lag"), (p) => p.p95).at(-1)?.v;
+      const queue = latestGauge(named(data, "job.depth"), data, step);
+      const budget = tightestBudget(data, "github", step);
+      const system = contextFacts([
+        ["Process CPU", cpu == null ? "—" : percent(cpu)],
+        ["Event loop p95", lag == null ? "—" : formatMs(lag)],
+        ["Jobs queued", queue],
+      ]);
+      workspaceContext(
+        root,
+        contextSection("System now", system) +
+          (budget && budget.limit !== null
+            ? contextSection(
+                "GitHub API",
+                contextTotal(budget.left, "of " + budget.limit + " remaining") +
+                  contextMeter("GitHub API remaining", budget.left, budget.limit),
+              )
+            : ""),
+      );
+    } else workspaceContext(root, "");
     paintSettingsActions(rangeTabs({ range, loading: loading && data !== null }));
     renderMarkup(
       root,
