@@ -674,7 +674,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
     const exitCode = child.exitCode;
     const exitSignal = child.signalCode;
     result.agentExited = await stopChild(child, graceMs);
-    await sandboxed?.cleanup();
+    if (sandboxed) result.agentExited = await sandboxed.cleanup(undefined, result.agentExited);
     stopWatchingHooks?.();
     result.pid = child.pid;
     result.transcriptPath = transcript;
