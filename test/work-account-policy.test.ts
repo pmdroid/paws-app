@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { eq } from "drizzle-orm";
+import { eq, notInArray } from "drizzle-orm";
+import type { TaskMode } from "../src/core";
 import {
   bindToOwnerRunnersSteps,
   listAgentBindings,
@@ -264,6 +265,52 @@ for (const agent of AGENTS)
         const need = { reason: "no-agent-account" as const, agent, type: required };
         expect(await placed(agent)).toEqual({ offered: false, need, missing: need });
       });
+
+const RESPONSE_MODES = ["answer", "plan", "artifact"] as const;
+
+async function missingFor(mode: TaskMode, signedIn: readonly string[]) {
+  await onlyRequesterVm("subscription");
+  await requireTypes({});
+  await seed(
+    db,
+    (q) =>
+      q.orm
+        .update(q.t.agentAccount)
+        .set({ enabled: 0 })
+        .where(notInArray(q.t.agentAccount.agent, [...signedIn, "none"])),
+    (q) => q.orm.update(q.t.workItemTask).set({ mode }).where(eq(q.t.workItemTask.itemId, itemId)),
+  );
+  return db.run((q) =>
+    missingAgentAccountSteps(q, itemId, {
+      implementer: { agent: "claude", model: null },
+      reviewer: { agent: "codex", model: null },
+    }),
+  );
+}
+
+for (const mode of RESPONSE_MODES) {
+  test(`${mode} work starts with only its implementer signed in`, async () => {
+    expect(await missingFor(mode, ["claude"])).toBeNull();
+    expect(await missingFor(mode, ["claude", "codex"])).toBeNull();
+  });
+
+  test(`${mode} work without a signed-in implementer names the implementer`, async () => {
+    expect(await missingFor(mode, ["codex"])).toEqual({
+      reason: "no-agent-account",
+      agent: "claude",
+    });
+  });
+
+  test(`${mode} work that becomes code needs its reviewer too`, async () => {
+    expect(await missingFor(mode, ["claude"])).toBeNull();
+    expect(await missingFor("code", ["claude"])).toEqual({
+      reason: "no-agent-account",
+      agent: "codex",
+      forReviews: true,
+    });
+    expect(await missingFor("code", ["claude", "codex"])).toBeNull();
+  });
+}
 
 test("a rule for one agent leaves the others alone", async () => {
   await onlyRequesterVm("subscription");

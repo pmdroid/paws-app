@@ -2,6 +2,7 @@ import { itemOwnerScopeSteps } from "../runner-placement";
 import {
   activateLinearItemSteps,
   getLinearSessionGenerationSteps,
+  getTaskModeSteps,
   getWorkItemSteps,
   listItemIdsSteps,
   listWorkItemsSteps,
@@ -13,7 +14,7 @@ import {
   workAccountPolicySteps,
 } from "../db";
 import type { AgentProfiles } from "../config";
-import { IN_FLIGHT_ITEM_STATES, type RunnerSetupNeed } from "../core";
+import { IN_FLIGHT_ITEM_STATES, isResponseTaskMode, type RunnerSetupNeed } from "../core";
 import { hasPublishedPullRequestSteps as hasPublishedPullRequestPolicySteps } from "./activity-policy";
 
 export type ProfileRole = "implementer" | "reviewer";
@@ -70,6 +71,7 @@ export function* missingAgentAccountSteps(
     };
   if (
     reviewer.agent !== implementer.agent &&
+    !isResponseTaskMode(yield* getTaskModeSteps(q, itemId)) &&
     !(yield* ownerHasSignedInAgentAccountSteps(q, payer, reviewer.agent))
   )
     return { ...missing(reviewer.agent), forReviews: true };
