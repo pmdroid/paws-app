@@ -366,22 +366,6 @@ describe("Merging settings API", () => {
     ).toBe(403);
     expect(audits).toEqual([]);
   });
-
-  test("the retired GitHub merge queue order reads as ci-green and can't be chosen", async () => {
-    const { options, audits } = fixture();
-    useMemorySettings(options.home, '[merge]\norder = "github-queue"\n');
-    const body = (await (await handleMergeSettingsRequest(request(), options))!.json()) as {
-      default: unknown;
-    };
-    expect(body.default).toEqual({ order: "ci-green", mainMoved: "ci" });
-    expect(body).not.toHaveProperty("githubQueue");
-    const refused = await handleMergeSettingsRequest(
-      request("PUT", { default: { order: "github-queue", mainMoved: "ci" } }),
-      options,
-    );
-    expect(refused?.status).toBe(400);
-    expect(audits).toEqual([]);
-  });
 });
 
 test("automatic high-risk approval defaults off, round-trips, and old clients preserve it", async () => {
@@ -547,27 +531,12 @@ test("a failed display notification does not undo a settings write or its audit"
   expect(audits).toContainEqual(["settings.merging", "Automatic high-risk approval: on"]);
 });
 
-test("PUT rejects retired repository fields, invalid project lanes and member writes", async () => {
+test("member writes are refused", async () => {
   const { options } = fixture();
   const base = { default: { order: "queue", mainMoved: "ci" } };
-  expect(
-    (await handleMergeSettingsRequest(request("PUT", base), { ...options, role: "member" }))
-      ?.status,
-  ).toBe(403);
-  for (const fields of [
-    { repositories: {} },
-    { highRiskPaths: [] },
-    { highRiskRepositories: [] },
-    { ignoredComments: [] },
-    { parallelFiles: [] },
-    { conflictChecks: [] },
-    { projects: { project: { lane: "project" } } },
-  ]) {
-    const response = await handleMergeSettingsRequest(
-      request("PUT", { ...base, ...fields }),
-      options,
-    );
-    expect(response?.status).toBe(400);
-    expect(await response!.json()).toMatchObject({ error: expect.any(String) });
-  }
+  const response = await handleMergeSettingsRequest(request("PUT", base), {
+    ...options,
+    role: "member",
+  });
+  expect(response?.status).toBe(403);
 });

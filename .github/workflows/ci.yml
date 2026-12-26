@@ -30,7 +30,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if bun scripts/test-timings.ts && timings=$(jq -c . scripts/test-timings/main.json); then
+          if bun scripts/test-timings.ts 5 && timings=$(jq -c . scripts/test-timings/main.json); then
             echo "timings=$timings" >> "$GITHUB_OUTPUT"
           else
             echo "::warning::Could not collect main test timings"
