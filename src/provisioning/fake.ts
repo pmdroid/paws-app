@@ -123,10 +123,6 @@ export function createFakeExeDev(): FakeExeDev {
 
   return {
     id: "exe-dev",
-    async verifyInbound(name) {
-      existing("closeInbound", name);
-      failIfScripted("closeInbound", name);
-    },
     calls,
     vms,
     pools,

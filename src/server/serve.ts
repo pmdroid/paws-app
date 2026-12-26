@@ -1584,6 +1584,14 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
     const settings =
       (await handleAgentSettingsRequest(request, {
         ...shared,
+        ...(principal &&
+          secrets.store && {
+            workspaceChoice: {
+              store: secrets.store,
+              workspaceId: principal.workspaceId,
+              userId: principal.userId,
+            },
+          }),
         ...(principal === undefined ? {} : { role: principal.role }),
       })) ??
       (await handleBriefSettingsRequest(request, {
