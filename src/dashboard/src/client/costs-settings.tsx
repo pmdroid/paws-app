@@ -268,38 +268,99 @@ function MonthlyBudget() {
 const chatServices = { slack: "Slack", discord: "Discord", teams: "Microsoft Teams" };
 type ChatService = keyof typeof chatServices;
 type LastAlert = { status: string; error: string | null; at: number } | null;
-type Destinations = { chat: { service: ChatService; enabled: boolean; last: LastAlert } | null };
+type AlertState = { enabled: boolean; last: LastAlert };
+type MailServer = {
+  host: string;
+  port: number;
+  user: string;
+  sender: string;
+  recipients: string[];
+};
+type Destinations = {
+  chat: (AlertState & { service: ChatService }) | null;
+  email: (AlertState & MailServer) | null;
+};
 const loadDestinations = (signal: AbortSignal) => request<Destinations>(DESTINATIONS, { signal });
 
-function ChatAlertsForm({ initial }: { initial: Destinations }) {
-  const [{ chat }, setSaved] = useState(initial);
-  const [service, setService] = useState<ChatService>(chat?.service ?? "slack");
-  const [enabled, setEnabled] = useState(chat?.enabled ?? false);
-  const [url, setUrl] = useState("");
+function useDestination<K extends keyof Destinations>(kind: K, initial: Destinations) {
+  const [saved, setSaved] = useState(initial[kind]);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<Message | null>(null);
-  const stored = chat?.service === service;
-  const secondary = { type: "button", variant: "neutral", size: "sm" } as const;
-
-  function act(done: string, init: RequestInit) {
+  function act(done: string, init: RequestInit, onSaved?: (saved: Destinations[K]) => void) {
     setBusy(true);
     setMessage(null);
     void request<Destinations | { sent: true }>(DESTINATIONS, init)
       .then((result) => {
         if (!("sent" in result)) {
-          setSaved(result);
-          setEnabled(result.chat?.enabled ?? false);
-          setUrl("");
+          setSaved(result[kind]);
+          onSaved?.(result[kind]);
         }
         setMessage({ text: done });
       })
       .catch((cause) => setMessage(failure(cause)))
       .finally(() => setBusy(false));
   }
+  return { saved, busy, message, act };
+}
+
+function AlertActions({
+  kind,
+  saved,
+  changed,
+  onTest,
+  onRemove,
+}: {
+  kind: keyof Destinations;
+  saved: AlertState | null;
+  changed: boolean;
+  onTest: () => void;
+  onRemove: () => void;
+}) {
+  const secondary = { type: "button", variant: "neutral", size: "sm" } as const;
+  return (
+    <div className="flex flex-wrap gap-2 border-t border-border pt-3">
+      <Button type="submit" size="sm">
+        Save {kind} alerts
+      </Button>
+      {saved && (
+        <>
+          <Button {...secondary} disabled={changed} onClick={onTest}>
+            Send test
+          </Button>
+          <Button {...secondary} onClick={onRemove}>
+            Remove
+          </Button>
+        </>
+      )}
+    </div>
+  );
+}
+
+function LastDelivery({ saved }: { saved: AlertState | null }) {
+  if (!saved?.last) return null;
+  const { at, status, error } = saved.last;
+  return (
+    <p className="ds-hint">
+      Last alert ({new Date(at).toISOString().slice(0, 10)}): {status}. {error}
+    </p>
+  );
+}
+
+function ChatAlertsForm({ initial }: { initial: Destinations }) {
+  const { saved: chat, busy, message, act } = useDestination("chat", initial);
+  const [service, setService] = useState<ChatService>(chat?.service ?? "slack");
+  const [enabled, setEnabled] = useState(chat?.enabled ?? false);
+  const [url, setUrl] = useState("");
+  const stored = chat?.service === service;
+
+  const put = (done: string, next: object | null) =>
+    act(done, write("PUT", { chat: next }), (saved) => {
+      setEnabled(saved?.enabled ?? false);
+      setUrl("");
+    });
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const next = { service, enabled, ...(url ? { url } : {}) };
-    act("Chat alerts saved.", write("PUT", { chat: next }));
+    put("Chat alerts saved.", { service, enabled, ...(url ? { url } : {}) });
   }
 
   return (
@@ -337,43 +398,106 @@ function ChatAlertsForm({ initial }: { initial: Destinations }) {
           <Input
             id="alert-chat-url"
             type="password"
-            autoComplete="off"
+            autoComplete="new-password"
             placeholder={stored ? "Saved" : "https://"}
             required={!stored}
             value={url}
             onInput={(event) => setUrl(event.currentTarget.value)}
           />
         </SettingsRow>
-        <div className="flex flex-wrap gap-2 border-t border-border pt-3">
-          <Button type="submit" size="sm">
-            Save chat alerts
-          </Button>
-          {chat && (
-            <>
-              <Button
-                {...secondary}
-                disabled={!stored || url !== ""}
-                onClick={() => act("Test message sent.", write("POST", { test: "chat" }))}
-              >
-                Send test
-              </Button>
-              <Button
-                {...secondary}
-                onClick={() => act("Chat address removed.", write("PUT", { chat: null }))}
-              >
-                Remove
-              </Button>
-            </>
-          )}
-        </div>
+        <AlertActions
+          kind="chat"
+          saved={chat}
+          changed={!stored || url !== ""}
+          onTest={() => act("Test message sent.", write("POST", { test: "chat" }))}
+          onRemove={() => put("Chat address removed.", null)}
+        />
       </fieldset>
       <Feedback message={message} />
-      {chat?.last && (
-        <p className="ds-hint">
-          Last alert ({new Date(chat.last.at).toISOString().slice(0, 10)}): {chat.last.status}.{" "}
-          {chat.last.error}
-        </p>
-      )}
+      <LastDelivery saved={chat} />
+    </form>
+  );
+}
+
+const mailFields = [
+  { name: "host", label: "Mail server", hint: "Paws only sends over TLS.", type: "text" },
+  { name: "port", label: "Port", hint: "Usually 587 or 465.", type: "number" },
+  { name: "user", label: "User name", type: "text" },
+  { name: "password", label: "Password", hint: "Paws never shows it again.", type: "password" },
+  { name: "sender", label: "Sender address", type: "email" },
+  { name: "recipients", label: "Send to", hint: "Separate addresses with commas.", type: "text" },
+] as const;
+
+function EmailAlertsForm({ initial }: { initial: Destinations }) {
+  const { saved: email, busy, message, act } = useDestination("email", initial);
+  const [changed, setChanged] = useState(false);
+  const [version, setVersion] = useState(0);
+  const put = (done: string, next: object | null) =>
+    act(done, write("PUT", { email: next }), () => {
+      setChanged(false);
+      setVersion(version + 1);
+    });
+  function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const values = new FormData(event.currentTarget);
+    const text = (name: string) => String(values.get(name) ?? "").trim();
+    const password = String(values.get("password") ?? "");
+    put("Email alerts saved.", {
+      enabled: values.has("enabled"),
+      host: text("host"),
+      port: Number(text("port")),
+      user: text("user"),
+      ...(password ? { password } : {}),
+      sender: text("sender"),
+      recipients: text("recipients")
+        .split(/[\s,;]+/)
+        .filter(Boolean),
+    });
+  }
+  const shown = (name: (typeof mailFields)[number]["name"]) => {
+    if (name === "password") return "";
+    return name === "recipients" ? email?.recipients.join(", ") : email?.[name];
+  };
+
+  return (
+    <form
+      aria-label="Email alerts"
+      className="mt-4"
+      onSubmit={save}
+      onInput={() => setChanged(true)}
+    >
+      <fieldset key={version} disabled={busy}>
+        <SettingsRow label="Send by email" hint="Uses your own mail server.">
+          <SettingsChoice
+            kind="toggle"
+            label="Enabled"
+            name="enabled"
+            defaultChecked={email?.enabled}
+          />
+        </SettingsRow>
+        {mailFields.map(({ name, label, type, ...field }) => (
+          <SettingsRow key={name} label={label} controlId={`alert-email-${name}`} {...field}>
+            <Input
+              id={`alert-email-${name}`}
+              name={name}
+              type={type}
+              autoComplete={name === "password" ? "new-password" : "off"}
+              placeholder={name === "password" && email ? "Saved" : undefined}
+              required={name !== "password" || !email}
+              defaultValue={shown(name)}
+            />
+          </SettingsRow>
+        ))}
+        <AlertActions
+          kind="email"
+          saved={email}
+          changed={changed}
+          onTest={() => act("Test email sent.", write("POST", { test: "email" }))}
+          onRemove={() => put("Mail server removed.", null)}
+        />
+      </fieldset>
+      <Feedback message={message} />
+      <LastDelivery saved={email} />
     </form>
   );
 }
@@ -384,11 +508,14 @@ function BudgetAlerts() {
     <section aria-label="Budget alerts" className="mb-4">
       <SettingsSection>Budget alerts</SettingsSection>
       <p className="ds-hint mb-3">
-        Budget warnings always show on the Alerts page. Paws can also post them to a chat channel,
-        with the workspace name, the amount and the budget.
+        Budget warnings always show on the Alerts page. Paws can also send them to a chat channel
+        and by email, with the workspace name, the amount and the budget.
       </p>
       {data ? (
-        <ChatAlertsForm initial={data} />
+        <>
+          <ChatAlertsForm initial={data} />
+          <EmailAlertsForm initial={data} />
+        </>
       ) : (
         <ResourceFeedback message={message} retry={retry} />
       )}
