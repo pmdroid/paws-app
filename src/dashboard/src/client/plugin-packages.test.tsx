@@ -45,6 +45,7 @@ beforeEach(() => {
     bundled: [{ id: "linear", kind: "issue-provider", label: "Linear" }],
     plugins: [],
     moved: [],
+    available: [],
   };
   calls = [];
   answers = [];
@@ -200,6 +201,29 @@ test("an admin installs a plugin that leaves Paws with one button", async () => 
     { method: "POST", body: { package: "@acme/paws-orbit", version: "1.0.0" } },
   ]);
   expect(text()).not.toContain("Needs its own package");
+});
+
+test("a new Paws offers its known plugins, and all of them need one restart", async () => {
+  const agent = {
+    ...orbit,
+    package: "@acme/paws-quill",
+    id: "quill",
+    kind: "agent-provider" as const,
+    label: "Quill",
+    bundled: false,
+  };
+  listing.available = [agent, { ...orbit, bundled: false }];
+  await open();
+  for (const label of ["Quill", "Orbit"]) {
+    answers.push(() => Response.json({ installed: {} }));
+    button(`Install ${label}`).click();
+    await shows(`${label} 1.0.0 is installed.`);
+  }
+  expect(text()).toContain("You can install more before you restart.");
+  expect(calls.map(({ body }) => body)).toEqual([
+    { package: "@acme/paws-quill", version: "1.0.0" },
+    { package: "@acme/paws-orbit", version: "1.0.0" },
+  ]);
 });
 
 test("a member sees that work waits and that an admin has to act", async () => {

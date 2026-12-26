@@ -296,7 +296,12 @@ test("the API is for admins, and with two workspaces for nobody", async () => {
   );
   const list = async (userId?: string) =>
     (await call("GET", undefined, userId ? { userId } : {})).json();
-  expect(await list(member)).toMatchObject({ canInstall: false, plugins: [], moved: [] });
+  expect(await list(member)).toMatchObject({
+    canInstall: false,
+    plugins: [],
+    moved: [],
+    available: [],
+  });
   expect(await list()).toMatchObject({ canInstall: true });
   expect((await call("POST", wanted, { userId: member })).status).toBe(403);
   await expect(packages.install({ ...actor, userId: member }, wanted)).rejects.toThrow(
@@ -374,9 +379,11 @@ test("a moved plugin is offered only while it is used and its package isn't inst
       bundled: ships ? [{ kind: "issue-provider", id: "acme-tracker" }] : [],
     });
     publish(packageFiles());
-    expect(await packages.movedInUse()).toEqual([]);
+    const before = await packages.moved();
+    expect(before.inUse).toEqual([]);
+    expect(before.available.map(({ package: name }) => name)).toEqual(ships ? [] : [NAME]);
     await connect(db, actor.workspaceId);
-    const offered = await packages.movedInUse();
+    const offered = (await packages.moved()).inUse;
     expect(offered).toEqual([
       {
         kind: "issue-provider",
@@ -389,7 +396,7 @@ test("a moved plugin is offered only while it is used and its package isn't inst
     ]);
     expect(movedPluginChecks(offered).map(({ ok }) => ok)).toEqual(ships ? [] : [false]);
     await packages.install(actor, wanted);
-    expect(await packages.movedInUse()).toEqual([]);
+    expect(await packages.moved()).toEqual({ inUse: [], available: [] });
     const kept = await db.run((q) => q.all(q.orm.select().from(q.t.issueSourceInstall)));
     expect(kept.map(({ state }) => state)).toEqual(["connected"]);
   }
@@ -402,7 +409,7 @@ test("a moved plugin without a release is named only once Paws no longer ships i
       bundled: ships ? [{ kind: "issue-provider", id: "acme-tracker" }] : [],
     });
     await connect(db, actor.workspaceId);
-    expect((await packages.movedInUse()).map(({ version }) => version)).toEqual(
+    expect((await packages.moved()).inUse.map(({ version }) => version)).toEqual(
       ships ? [] : [null],
     );
   }
@@ -414,9 +421,9 @@ test("a saved key counts as use of a VM provider", async () => {
     moved: [{ ...movedTracker({ version: "1.0.0", integrity }), kind: "vm-provider", id: "acme" }],
     savedVmKeys: () => keys,
   });
-  expect(await packages.movedInUse()).toEqual([]);
+  expect((await packages.moved()).inUse).toEqual([]);
   keys.push("acme");
-  expect((await packages.movedInUse()).map(({ id }) => id)).toEqual(["acme"]);
+  expect((await packages.moved()).inUse.map(({ id }) => id)).toEqual(["acme"]);
 });
 
 test("a moved plugin whose checksum on npm changed is refused", async () => {

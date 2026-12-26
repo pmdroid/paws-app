@@ -8,6 +8,7 @@ import {
 } from "../db";
 import { journal, journalCaught } from "../journal";
 import {
+  BUNDLED_PLUGINS,
   createAgentProviderRegistry,
   type AgentProvider,
   type IssueSource,
@@ -125,6 +126,26 @@ export function pluginState(
   const start = installed.starts.get(name)?.find((entry) => entry.version === version);
   if (!start) return { state: "waiting_for_restart", problem: null };
   return { state: start.problem === null ? "running" : "failed", problem: start.problem };
+}
+
+export type PluginSetup = "ready" | "restart" | "missing";
+
+/* Why: A new Paws needs a coding agent and a place to run work. Says for one kind whether a plugin runs, waits for a restart or is missing. */
+export function pluginSetup(
+  installed: InstalledPlugins,
+  stored: readonly Readonly<{ manifest: { kind: string; package: string; version: string } }>[],
+  kind: "agent-provider" | "vm-provider",
+  bundled: readonly Readonly<{ kind: string }>[] = BUNDLED_PLUGINS,
+): PluginSetup {
+  const running = kind === "agent-provider" ? installed.agentProviders : installed.vmProviders;
+  if (running.length > 0 || bundled.some((plugin) => plugin.kind === kind)) return "ready";
+  return stored.some(
+    ({ manifest }) =>
+      manifest.kind === kind &&
+      pluginState(installed, manifest.package, manifest.version).state === "waiting_for_restart",
+  )
+    ? "restart"
+    : "missing";
 }
 
 export function movedPluginChecks(moved: readonly MovedPluginInUse[]) {
