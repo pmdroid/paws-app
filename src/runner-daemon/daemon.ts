@@ -54,7 +54,7 @@ import {
   RunBundleFinishSchema,
   RunBundleReceiptSchema,
   type RunBundleChunk,
-  type RunBundleFinish,
+  type RunBundleRunFinish,
   RunnerHealthResultSchema,
   RunnerHelperResultSchema,
   RunnerHostMetricsSchema,
@@ -1261,7 +1261,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
         throw new Error("Run bundle receipt offset is invalid.");
       return receipt;
     },
-    async finishBundle(runId: string, finish: RunBundleFinish, grantToken: string) {
+    async finishBundle(runId: string, finish: RunBundleRunFinish, grantToken: string) {
       identifier.parse(runId);
       const body = RunBundleFinishSchema.parse(finish);
       RunnerGrantTokenSchema.parse(grantToken);
@@ -1275,7 +1275,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
         ),
       );
       const { id: _, ...sealed } = receipt;
-      const { generation, kind, sequence, sizeBytes, sha256, candidateSha } = body;
+      const { generation, kind, sequence, sizeBytes, sha256, candidateSha } = finish;
       if (!Bun.deepEquals(sealed, { generation, kind, sequence, sizeBytes, sha256, candidateSha }))
         throw new Error("Run bundle receipt is invalid.");
       return receipt;

@@ -28,7 +28,7 @@ import { probeBoundaries } from "./probes";
 import { probeRunnerProtocol } from "./runner-protocol";
 import { probeRunnerDaemon } from "./runner-daemon";
 import { probeRunnerRepositoryAccess } from "./runner-repository-access";
-import { localEnv, openLocalPaws } from "../local-paws";
+import { localEnv, openLocalPaws, ownPage } from "../local-paws";
 import { tempStore } from "../pglite";
 
 const root = process.env.PAWS_VERIFY_ROOT;
@@ -438,7 +438,11 @@ try {
     const pageText = await page.text();
     const agentSettingsResponse = await local.request("/api/settings/agents");
     const { defaults, merge } = (await agentSettingsResponse.json()) as Record<string, unknown>;
-    const webhook = await fetch(`${origin}/webhooks/linear`, { method: "POST", body: "{}" });
+    const webhook = await fetch(`${origin}/webhooks/linear`, {
+      method: "POST",
+      headers: ownPage(origin),
+      body: "{}",
+    });
     save("fresh.json", {
       rootStatus: rootResponse.status,
       health,

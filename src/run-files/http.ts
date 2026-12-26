@@ -5,7 +5,13 @@ import { RunFileStorageError } from "./store";
 
 export type RunFileAccess = { runnerId: string; runId: string; token: string };
 
+export function runFileToken(request: Request): string | null {
+  const authorization = request.headers.get("authorization") ?? "";
+  return /^Bearer ([A-Za-z0-9_-]{43})$/.exec(authorization)?.[1] ?? null;
+}
+
 export function createRunFileHttp(options: {
+  owner?: string;
   kind: RunFileKind;
   segment: string;
   actions: readonly string[];
@@ -16,26 +22,21 @@ export function createRunFileHttp(options: {
   const { noun } = RUN_FILE_KINDS[options.kind];
   const Noun = noun[0]!.toUpperCase() + noun.slice(1);
   const pattern = new RegExp(
-    `^\\/v1\\/runs\\/([^/]+)\\/${options.segment}\\/(${options.actions.join("|")})$`,
+    `^\\/v1\\/${options.owner ?? "runs"}\\/([^/]+)\\/${options.segment}\\/(${options.actions.join("|")})$`,
   );
   return async (request: Request, runnerId: string): Promise<Response | null> => {
     const match = pattern.exec(new URL(request.url).pathname);
     if (!match) return null;
     try {
-      const authorization = request.headers.get("authorization");
+      const token = runFileToken(request);
       if (
         request.method !== "POST" ||
-        !authorization ||
-        !/^Bearer [A-Za-z0-9_-]{43}$/.test(authorization) ||
+        !token ||
         request.headers.get("content-type")?.split(";", 1)[0]?.trim() !== "application/json"
       )
         throw new Error(`${Noun} grant and JSON are required`);
       const raw = await boundedJson(request, Noun);
-      const access = {
-        runnerId,
-        runId: decodeURIComponent(match[1]!),
-        token: authorization.slice(7),
-      };
+      const access = { runnerId, runId: decodeURIComponent(match[1]!), token };
       return await options.handle(match[2]!, raw, access);
     } catch (error) {
       if (options.journal) journalCaught(error, options.journal, null);

@@ -48,17 +48,21 @@ const WAITING: ReadonlyMap<string, HostCheck["state"]> = new Map([
   ["EXPECTED", "queued"],
 ]);
 
-const time = (value: string | null) => {
+export const time = (value: string | null) => {
   const at = Date.parse(value ?? "");
   return Number.isFinite(at) ? at : null;
 };
+
+/* Invariant: A result or status that Paws doesn't know is `unknown`. */
+export const checkState = (result: string | null, status: string | null): HostCheck["state"] =>
+  RESULTS.get(result ?? "") ?? WAITING.get(result ?? status ?? "") ?? "unknown";
 
 function toHostCheck(check: GitHubCheck): HostCheck {
   const { name, result, status, app, thirdParty, url } = check;
   const runId = app === "github-actions" ? workflowRun(check.workflow?.url ?? url) : null;
   return {
     name,
-    state: RESULTS.get(result ?? "") ?? WAITING.get(result ?? status ?? "") ?? "unknown",
+    state: checkState(result, status),
     app,
     thirdParty,
     ...(result === "CANCELLED" || result === "TIMED_OUT" ? { cancelled: true as const } : {}),

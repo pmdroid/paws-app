@@ -10,7 +10,7 @@ const BUILT_IN_ROLES = new Set([...PUSH_ROLES, "triage", "read", "none"]);
 const PERMISSION_TIMEOUT_MS = 3_000;
 const PERMISSION_CACHE_MS = 10 * 60_000;
 
-export async function readCollaboratorPermission(input: {
+type PermissionInput = {
   client: GitHubClient;
   owner: string;
   repo: string;
@@ -19,18 +19,29 @@ export async function readCollaboratorPermission(input: {
   appId?: string;
   installationId?: string;
   privateKeyPem?: string;
-}): Promise<RepositoryPermission> {
+};
+
+export async function readCollaboratorPermission(
+  input: PermissionInput,
+): Promise<RepositoryPermission> {
+  const access = await readCollaboratorAccess(input);
+  return access === "none" ? "read" : access;
+}
+
+export async function readCollaboratorAccess(
+  input: PermissionInput,
+): Promise<RepositoryPermission | "none"> {
   const signal = AbortSignal.timeout(PERMISSION_TIMEOUT_MS);
-  const deadline = new Promise<RepositoryPermission>((resolve) =>
+  const deadline = new Promise<"unknown">((resolve) =>
     signal.addEventListener("abort", () => resolve("unknown"), { once: true }),
   );
   return Promise.race([deadline, readPermission(input, signal)]);
 }
 
 async function readPermission(
-  input: Parameters<typeof readCollaboratorPermission>[0],
+  input: PermissionInput,
   signal: AbortSignal,
-): Promise<RepositoryPermission> {
+): Promise<RepositoryPermission | "none"> {
   try {
     const token = await acquireOperationToken(input, "merge");
     const response = await input.client.request({
@@ -39,12 +50,12 @@ async function readPermission(
       token,
       signal,
     });
-    if (response.status === 404) return "read";
+    if (response.status === 404) return "none";
     if (response.status !== 200) return "unknown";
     const body = (response.body ?? {}) as { permission?: unknown; role_name?: unknown };
     const named = typeof body.role_name === "string" ? body.role_name.toLowerCase() : "";
     const role = BUILT_IN_ROLES.has(named) ? named : String(body.permission ?? "").toLowerCase();
-    return PUSH_ROLES.has(role) ? "write" : "read";
+    return PUSH_ROLES.has(role) ? "write" : role === "none" ? "none" : "read";
   } catch (error) {
     journalCaught(error, "github.readCollaboratorPermission", null);
     return "unknown";

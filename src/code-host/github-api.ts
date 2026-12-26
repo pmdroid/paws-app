@@ -123,12 +123,16 @@ export type GitHubAccount = ReturnType<typeof gitHubAccount>;
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
+/* Why: GitHub would never take it, so nobody should try it again. */
+export class Refusal extends Error {}
+
 type Failed = Exclude<HostAnswer<never>, { state: "ready" }>;
 
 export function gitHubFailure(error: unknown, now: number): Failed {
   const failed = failedAnswer(error, now);
   if (failed) return failed;
-  if (error instanceof TreeTooLargeError) return { state: "refused", message: error.message };
+  if (error instanceof TreeTooLargeError || error instanceof Refusal)
+    return { state: "refused", message: error.message };
   journalCaught(error, "code-host.github", null);
   return { state: "unavailable", message: errorText(error) };
 }

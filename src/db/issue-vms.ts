@@ -255,7 +255,12 @@ export function* reusableIssueVmSteps(
 ) {
   const { issueVm: v, workItem: i, runner: r } = q.t;
   const query = q.orm
-    .select({ id: v.id, itemId: v.itemId, generation: v.generation })
+    .select({
+      id: v.id,
+      itemId: v.itemId,
+      generation: v.generation,
+      provisionedSize: v.provisionedSize,
+    })
     .from(v)
     .innerJoin(i, eq(i.id, v.itemId))
     .innerJoin(r, eq(r.id, v.runnerId))
