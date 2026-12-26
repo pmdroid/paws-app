@@ -391,8 +391,6 @@ export function* applyWorkItemEventSteps(
     yield* enqueueIssueStateUpdateSteps(q, { ...change, title: next.title });
     yield* emitSessionMirrorTransitionSteps(q, { ...change, event });
   }
-  if (next.state !== current.state && ["completed", "cancelled", "merged"].includes(next.state))
-    yield* finishSourceSplitSteps(q, id, record.now ?? Date.now());
   const listener = transitionListener;
   if (listener !== null) {
     const { workItemRepository: repo, runnerWork } = q.t;
@@ -1498,6 +1496,8 @@ function* closeSplitParentSteps(q: Q, partId: string, now: number): Steps<void> 
   const closed = yield* closeMergedSplitSteps(q, partId, now);
   const parent = closed && (yield* getWorkItemSteps(q, closed.split.itemId));
   if (!closed || !parent) return;
+  if (parent.issueInstance && !parent.linearIssueId)
+    yield* finishSourceSplitSteps(q, parent.id, closed.split.id, now);
   yield* enqueueIssueStatusSteps(q, parent, "completed", now);
   const identifier = parent.linearIdentifier ?? parent.key;
   const links = closed.parts.map((part) =>

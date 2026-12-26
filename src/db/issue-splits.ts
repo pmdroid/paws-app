@@ -1,5 +1,11 @@
 import { and, asc, count, desc, eq, isNull } from "drizzle-orm";
-import { validateSubIssueDrafts, type FiledSubIssue, type SubIssueDraft } from "../core";
+import type { WorkItemRecord } from "./items";
+import {
+  LINEAR_PROVIDER,
+  validateSubIssueDrafts,
+  type FiledSubIssue,
+  type SubIssueDraft,
+} from "../core";
 import type { Q, Steps } from "./db";
 import { outboxKeyExistsSteps } from "./outbox";
 import { jsonText } from "./json-text";
@@ -131,10 +137,11 @@ export function* approvedSplitCountSteps(q: Q, workspaceId: string | null): Step
 export function* recordSplitFiledSteps(
   q: Q,
   id: string,
-  filed: readonly FiledSubIssue[],
+  filed: readonly (FiledSubIssue | null)[],
   now: number,
 ): Steps<void> {
-  for (const [position, issue] of filed.entries())
+  for (const [position, issue] of filed.entries()) {
+    if (issue === null) continue;
     yield* q.exec(
       q.orm
         .insert(q.t.issueSplitPart)
@@ -147,6 +154,9 @@ export function* recordSplitFiledSteps(
         })
         .onConflictDoNothing(),
     );
+  }
+  // Invariant: A refused legacy split retains previously filed positions without filing the missing ones.
+  if (filed.includes(null)) return;
   const table = q.t.issueSplit;
   yield* q.exec(
     q.orm
@@ -156,7 +166,32 @@ export function* recordSplitFiledSteps(
   );
 }
 
-export function* splitPartOfIssueSteps(q: Q, issueId: string): Steps<boolean> {
+export function* splitPartIdForWorkSteps(q: Q, item: WorkItemRecord): Steps<string | null> {
+  if (yield* splitPartOfIssueSteps(q, item.id)) return item.id;
+  if (item.linearIssueId)
+    return (yield* splitPartOfIssueSteps(q, item.linearIssueId)) ? item.linearIssueId : null;
+  if (item.issue?.provider !== LINEAR_PROVIDER) return null;
+  const { workStart, issueSplit, issueSplitPart, workItem } = q.t;
+  // Security: An imported issue can satisfy only an earlier Linear split in the same workspace.
+  const part = yield* q.one(
+    q.orm
+      .select({ id: issueSplitPart.issueId })
+      .from(issueSplitPart)
+      .innerJoin(issueSplit, eq(issueSplit.id, issueSplitPart.splitId))
+      .innerJoin(workItem, eq(workItem.id, issueSplit.itemId))
+      .innerJoin(workStart, eq(workStart.workspaceId, issueSplit.workspaceId))
+      .where(
+        and(
+          eq(workStart.itemId, item.id),
+          eq(issueSplitPart.issueId, item.issue.externalId),
+          eq(workItem.linearIssueId, issueSplit.parentIssueId),
+        ),
+      ),
+  );
+  return part?.id ?? null;
+}
+
+function* splitPartOfIssueSteps(q: Q, issueId: string): Steps<boolean> {
   const table = q.t.issueSplitPart;
   return (
     (yield* q.one(
@@ -221,7 +256,12 @@ export function* closeMergedSplitSteps(
   );
   const split = yield* getIssueSplitSteps(q, found.splitId);
   const parts = yield* splitPartsSteps(q, found.splitId);
-  if (split === null || split.closedAt !== null || parts.some((entry) => entry.mergedAt === null))
+  if (
+    split === null ||
+    split.closedAt !== null ||
+    parts.length !== split.drafts.length ||
+    parts.some((entry) => entry.mergedAt === null)
+  )
     return null;
   const table = q.t.issueSplit;
   yield* q.exec(q.orm.update(table).set({ closedAt: now }).where(eq(table.id, split.id)));

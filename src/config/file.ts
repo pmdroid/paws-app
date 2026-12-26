@@ -28,6 +28,7 @@ import { parseTimeLimitTables, type StoredTimeLimits } from "./time-limits";
 import { assignMemberVmKey, memberVmSection, type VmSizes } from "./member-vm";
 import { assignIssueVmKey, type StoredIssueVmSettings } from "./issue-vm";
 import { parseProjectSkills, type ProjectSkills } from "./skills";
+import { movedVmValues } from "./vm-options-migration";
 import { upgradeStoredSettings } from "./retired-settings";
 
 export const IMPLEMENTERS = SUPPORTED_AGENTS;
@@ -89,6 +90,8 @@ export function configFromSections(
   const config = emptyConfigFile(defaults);
   for (const [name, value] of Object.entries(sections))
     if (isTable(value)) assignTable(config, name.toLowerCase(), value);
+  const moved = movedVmValues(sections);
+  if (Object.keys(moved).length) config.issueVm = { ...config.issueVm, ...moved };
   const skills = parseProjectSkills(sections["skills"]);
   if (skills.length > 0) config.projectSkills = skills;
   const settings = parseAgentSettingsSection(sections["agents"], defaults.profiles);
@@ -105,6 +108,7 @@ function isTable(value: unknown): value is Record<string, unknown> {
 }
 
 function assignTable(config: PawsConfigFile, section: string, table: Record<string, unknown>) {
+  if (section === "vm_options") return;
   const values = Object.values(table);
   if (!knownConfigSection(section) && !(values.length > 0 && values.every(isTable)))
     throw new Error(`Saved settings have an unknown section: ${section}`);

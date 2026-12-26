@@ -1,3 +1,5 @@
+import { checkSourceFollowUps, sourceCases } from "./source-follow-ups";
+import { followUpMember } from "./follow-up-member";
 import { test, expect } from "bun:test";
 import { generateKeyPairSync, createHmac } from "node:crypto";
 import { checkGitHubSignature } from "../src/github";
@@ -65,6 +67,7 @@ function delivery(data: unknown = event, key = secret) {
   };
 }
 function fake() {
+  const creates: string[] = [];
   const row = structuredClone(issue);
   const comments: { body: string; performed_via_github_app: { id: number } }[] = [];
   const access = { enabled: true, issuesEvents: true, issuesWrite: true };
@@ -80,6 +83,7 @@ function fake() {
     binding: async () => access,
     async request(input) {
       const { method, path: url, body } = input;
+      if (method === "POST" && url === root + "/issues") creates.push(url);
       const ok = (value: unknown) => ({ body: value, status: 200 });
       if (method === "GET") {
         if (url === root) return ok(currentRepo);
@@ -107,6 +111,7 @@ function fake() {
   };
   return {
     options,
+    creates,
     row,
     comments,
     access,
@@ -572,3 +577,41 @@ test("routing pins the signing App, rejects changed installations and rechecks q
     await close();
   }
 }, 30000);
+
+test.each([...sourceCases])("GitHub Issues keeps work in Paws for a %s", async (scenario) => {
+  const { db, close } = await tempStore();
+  const github = fake();
+  const { intake, deliverIssueUpdate } = await wireSources(db, { issueProviders: [github] });
+  try {
+    const owner = { workspaceId: "workspace", userId: "ada" };
+    await seed(
+      db,
+      (q) =>
+        q.orm.insert(q.t.workspace).values({ id: owner.workspaceId, name: "Demo", createdAt: now }),
+      (q) =>
+        q.orm
+          .insert(q.t.workspaceRepository)
+          .values({ workspaceId: owner.workspaceId, repository, teamId: "team" }),
+    );
+    await followUpMember(db, "linear-ada");
+    const brief = (await github.provider.load(externalId))!;
+    const reference = { provider: github.definition.name, key: brief.key, externalId };
+    expect(
+      await startWorkFromIssue(db, {
+        instance: github.instance,
+        issue: reference,
+        brief,
+        owner,
+        repository,
+        eventKey: "label",
+      }),
+    ).toEqual({ kind: "started" });
+    await checkSourceFollowUps(db, scenario, deliverIssueUpdate);
+    expect(github.creates).toEqual([]);
+    expect(github.comments).toHaveLength(1);
+    if (scenario.startsWith("split")) expect(github.row.state).toBe("open");
+  } finally {
+    await intake.stop();
+    await close();
+  }
+});

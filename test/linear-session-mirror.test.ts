@@ -316,19 +316,22 @@ describe("the Linear session mirror contract", () => {
 });
 
 describe("the Linear session mirror", () => {
-  test("remaining work links lead back to Paws from Linear", async () => {
+  test.each([
+    "reply:remaining",
+    "outbox:reply:remaining",
+    "outbox:plan-filed",
+    "outbox:split-filed",
+    "merged:split",
+  ])("%s links lead back to Paws from Linear", async (source) => {
     const { tracker, mirror } = mirrorFixture();
     await mirror.delegated({ linearSessionId: "s", issueId: ISSUE.externalId, createdAtMs: NOW });
     await mirror.deliver(event({ kind: "session_started" }, 1));
     const body = "[P-1](</dashboard/issues/P-1>)";
-    const eventId = "activity:reply:remaining:item-1";
+    const eventId = `activity:${source}:item-1`;
     await mirror.deliver(event({ kind: "response", eventId, body }, 2));
     expect(tracker.progress.at(-1)?.body).toBe(
       "[P-1](<https://paws.example/dashboard/issues/P-1>)",
     );
-    const queued = "activity:outbox:reply:remaining:item-1";
-    await mirror.deliver(event({ kind: "response", eventId: queued, body }, 3));
-    expect(tracker.progress.at(-1)?.body).toContain("https://paws.example/dashboard/issues/P-1");
   });
 
   test("a delegation is acknowledged at once and shows the Paws session that starts on it", async () => {
