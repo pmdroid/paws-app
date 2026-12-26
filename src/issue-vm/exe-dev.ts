@@ -41,11 +41,7 @@ export type IssueExeDevVmAdapter = {
       beforeFallback(): void;
     },
     reporter?: VmLifecycleReporter,
-  ): Promise<{
-    vm: CreatedVm;
-    image: "yes" | "no";
-    checkImage?(bootstrap: ExeDevBootstrap): Promise<void>;
-  }>;
+  ): Promise<{ vm: CreatedVm; image: "yes" | "no" }>;
   verifyInbound?(name: string): Promise<void>;
   status(name: string): Promise<ProviderVm["state"] | "missing">;
   inspect(name: string): Promise<Pick<ProviderVm, "state" | "status"> | null>;
@@ -109,11 +105,7 @@ export function createExeDevIssueVms({
       const started = clock.now();
       const budget = createBudget(clock, input.name, input);
       budget.check("creating the VM");
-      const {
-        vm: created,
-        image,
-        checkImage,
-      } = await adapter.createIssueVm(
+      const { vm: created, image } = await adapter.createIssueVm(
         input.name,
         size,
         input.key,
@@ -134,10 +126,6 @@ export function createExeDevIssueVms({
         await input.owned?.();
         budget.check("preparing the VM");
         await adapter.bootstrap.prepare(input.name, budget.within(60_000));
-      }
-      if (checkImage) {
-        budget.check("checking the prepared snapshot");
-        await checkImage(bootstrap);
       }
       if (input.packages?.length) {
         budget.check("installing packages");

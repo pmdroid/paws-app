@@ -37,6 +37,7 @@ const SIZE = { cpu: 2, memoryGb: 4 };
 
 type SnapshotOptions = {
   store: Db;
+  startupVmOptions?: unknown;
   plugin: VmProviderPlugin;
   bootstrap: () => Promise<ExeDevBootstrap>;
   readToken: ExeDevTokenReader;
@@ -190,7 +191,11 @@ export function createVmSnapshots(options: SnapshotOptions) {
       const since = clock.now() - USED_WITHIN_MS;
       const workspaces = yield* recentIssueVmWorkspacesSteps(q, { provider, since });
       const spec = plugin.definition.vm?.settings;
-      const sections = spec ? yield* readSettingSectionsSteps(q, ["vm_options"]) : {};
+      const sections = spec?.restartRequired
+        ? { vm_options: options.startupVmOptions }
+        : spec
+          ? yield* readSettingSectionsSteps(q, ["vm_options"])
+          : {};
       for (const id of workspaces) {
         if (spec) {
           const values = readVmPluginOptions(sections, provider, spec, id);
@@ -203,8 +208,28 @@ export function createVmSnapshots(options: SnapshotOptions) {
     });
   }
 
+  async function restore(source: string, reuse: boolean) {
+    let clean = true;
+    // Invariant: Restore only this installation's allocated IDs. Finish cleanup before reusing a slot.
+    for (const vm of [source, `${source}-check`]) {
+      const recorded = await readSetting(store, idKey(vm));
+      const [, previous, id] =
+        /^(paws-image-[a-f0-9]{16}(?:-check)?):(.+)$/.exec(recorded ?? "") ?? [];
+      if (!previous || !id) continue;
+      ids.set(previous, id);
+      if (previous !== vm || !reuse) {
+        await discard(previous);
+        if (ids.has(previous)) clean = false;
+      }
+    }
+    return clean;
+  }
+
   async function run(signal: AbortSignal): Promise<void> {
-    if (!(await wanted())) return;
+    if (!(await wanted())) {
+      if (await options.readToken()) await restore("unused", false);
+      return;
+    }
     const snapshot = await name();
     const state = await store.run(function* (q) {
       return {
@@ -213,18 +238,7 @@ export function createVmSnapshots(options: SnapshotOptions) {
       };
     });
     const source = `paws-image-${digest(`${snapshot}:${state.hold ?? 0}`).slice(0, 16)}`;
-    // Invariant: Restore only this installation's allocated IDs. Finish cleanup before reusing a slot.
-    for (const vm of [source, `${source}-check`]) {
-      const recorded = await readSetting(store, idKey(vm));
-      const [, previous, id] =
-        /^(paws-image-[a-f0-9]{16}(?:-check)?):(.+)$/.exec(recorded ?? "") ?? [];
-      if (!previous || !id) continue;
-      ids.set(previous, id);
-      if (previous !== vm || state.ready !== null) {
-        await discard(previous);
-        if (ids.has(previous)) return;
-      }
-    }
+    if (!(await restore(source, state.ready === null))) return;
     if (state.ready !== null || (state.hold ?? 0) > clock.now()) return;
     const began = clock.now();
     try {

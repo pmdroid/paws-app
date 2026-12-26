@@ -1,11 +1,9 @@
 import { readVmPluginOptions } from "../config";
-import { issueVmByIdSteps, issueVmSpendSettingsSteps, readSettingSectionsSteps } from "../db";
+import { issueVmByIdSteps, readSettingSectionsSteps } from "../db";
 import type { VmProviderPlugin } from "../plugins";
 import {
   ACCOUNT_HOMES_TMPFS_COMMAND,
   ProvisioningError,
-  isBootstrapError,
-  isProvisioningError,
   type BootstrapClock,
   type ExeDevBootstrap,
 } from "../provisioning";
@@ -13,7 +11,6 @@ import { createProviderIssueVmDriver, type IssueVmDriverOptions } from "./driver
 import { createExeDevIssueVms, type IssueExeDevVmAdapter } from "./exe-dev";
 import { createFirstBootIssueVmDriver } from "./first-boot";
 import { ISSUE_VM_REFUSED_STATUSES, PluginVmRefusal } from "./admission";
-import type { PreparedSnapshots } from "./boat";
 import { WakeCheckError } from "./wake-error";
 
 export type InstalledVmDrivers = {
@@ -89,7 +86,6 @@ export function installedVmDriver(
   options: Omit<IssueVmDriverOptions, "getVm" | "snapshot"> & {
     runnerVersion?: string;
     clock?: BootstrapClock;
-    prepared?: PreparedSnapshots;
     loadBootstrap(): Promise<ExeDevBootstrap>;
     remember(name: string, id: string): Promise<void>;
     startupVmOptions?: unknown;
@@ -99,24 +95,19 @@ export function installedVmDriver(
   if (!boot || issueVmDriverProblem(plugin)) return null;
   async function createOptions(name: string) {
     const spec = definition.vm?.settings;
-    if (!spec && !plugin.capabilities.snapshot) return {};
+    if (!spec) return {};
     const id = name.slice((definition.vm?.namePrefix ?? "paws-").length).toUpperCase();
     // Security: Select the workspace from the VM claim and pass only the declared, non-secret fields.
     return options.store.run(function* (q) {
       const vm = yield* issueVmByIdSteps(q, id);
       if (!vm || vm.provider !== definition.name) throw new Error("Missing VM provider claim.");
-      const sections = spec?.restartRequired
+      const sections = spec.restartRequired
         ? { vm_options: options.startupVmOptions }
         : yield* readSettingSectionsSteps(q, ["vm_options"]);
-      const values = spec
-        ? readVmPluginOptions(sections, definition.name, spec, vm.workspaceId)
-        : {};
-      const admin = plugin.capabilities.snapshot
-        ? (yield* issueVmSpendSettingsSteps(q, vm.workspaceId))?.snapshots[definition.name]
-        : null;
-      if (spec?.fields.some((f) => f.required && !Object.hasOwn(values, f.id)))
+      const values = readVmPluginOptions(sections, definition.name, spec, vm.workspaceId);
+      if (spec.fields.some((f) => f.required && !Object.hasOwn(values, f.id)))
         throw new Error("VM provider settings are incomplete.");
-      return { ...(spec ? { options: values } : {}), ...(admin ? { snapshot: admin } : {}) };
+      return { options: values };
     });
   }
   if (boot.kind === "first-boot") {
@@ -146,43 +137,11 @@ export function installedVmDriver(
   const remote: IssueExeDevVmAdapter = {
     async createIssueVm(name, size, key, _image, reporter) {
       const configured = { ...size, ...(await createOptions(name)) };
-      const chosen = plugin.capabilities.snapshot
-        ? (configured.snapshot ?? configured.options?.snapshot)
-        : null;
-      let prepared =
-        plugin.capabilities.snapshot && !chosen && configured.options?.prepareSnapshot !== false
-          ? await options.prepared?.find()
-          : null;
-      const snapshot = chosen || prepared;
-      const spec = typeof snapshot === "string" ? { ...configured, snapshot } : configured;
-      const vm = await allocating(async () => {
-        try {
-          return await adapter.create(name, spec, key, reporter);
-        } catch (error) {
-          if (!prepared || !isProvisioningError(error) || error.code !== "missing") throw error;
-          await options.prepared?.reject(prepared, "missing");
-          prepared = null;
-          return adapter.create(name, configured, `${key}-base`, reporter);
-        }
-      });
+      const vm = await allocating(() => adapter.create(name, configured, key, reporter));
       if (vm.name !== name || !vm.id) throw new Error("The provider returned the wrong VM.");
       await adapter.closeInbound?.(name);
       await adapter.verifyInbound!(name);
-      const from = prepared;
-      if (!from) return { vm, image: "no" };
-      return {
-        vm,
-        image: "yes",
-        async checkImage(bootstrap) {
-          try {
-            await bootstrap.checkImage(name);
-          } catch (error) {
-            if (isBootstrapError(error) && !isProvisioningError(error.cause))
-              await options.prepared?.reject(from, "invalid");
-            throw error;
-          }
-        },
-      };
+      return { vm, image: "no" };
     },
     inspect,
     status: (name) => adapter.status(name),

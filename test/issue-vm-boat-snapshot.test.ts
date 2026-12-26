@@ -323,3 +323,20 @@ test("a failed seal blocks saving and holds the build for six hours", async () =
   await w.run();
   expect(await w.snapshots.prepared.find()).not.toBeNull();
 });
+
+test("turning off preparation during a restart still removes the recorded build VM", async () => {
+  const w = setup();
+  const remove = w.adapter.delete;
+  w.adapter.delete = async () => {
+    throw new Error("interrupted");
+  };
+  await w.run();
+  const before = w.creates().length;
+  expect(before).toBeGreaterThan(0);
+  expect(w.boat.sandboxes.size).toBeGreaterThan(0);
+  w.state.enabled = false;
+  w.adapter.delete = remove;
+  await w.open().run(new AbortController().signal);
+  expect(w.boat.sandboxes.size).toBe(0);
+  expect(w.creates()).toHaveLength(before);
+});
