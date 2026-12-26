@@ -8,6 +8,8 @@ import { FakeClock } from "../core";
 import { bindingReadinessSteps } from "../runner-placement";
 import { seed } from "../../test/pglite-fixtures";
 import {
+  agentAccountSignInMethodSteps,
+  setAgentAccountSignInMethodSteps,
   readAgentAuthSteps,
   writeAgentAuthSteps,
   providerUsageSteps,
@@ -707,4 +709,114 @@ test("a stored grant with its device code in settings is moved to the secret sto
   expect(grant.setting).not.toContain("legacy-device-marker");
   expect(await s.auth.device("workspace", s.id, false)).toEqual({ state: "pending" });
   expect(s.fake.calls.at(-1)).toContain("/deviceauth/token");
+});
+
+test("backfill records old member and workspace methods once without replacing credentials", async () => {
+  const s = await setup(true);
+  const cases = [
+    ["workspace-key", "claude", ".paws/api-key.json", "api-key", null],
+    ["oauth", "claude", ".claude/.credentials.json", null, "user"],
+    ["settings", "claude", ".claude/.claude.json", null, "user"],
+    ["setup", "claude", ".claude/paws-oauth.json", "setup-token", "user"],
+    ["plan", "opencode", ".paws/opencode-google-ai-plan.json", "google-ai-plan", "user"],
+    ["device", "opencode", ".paws/opencode-credential.json", "device", "user"],
+    ["unknown", "codex", "unknown.json", null, "user"],
+  ] as const;
+  for (const [id, agent, path, , ownerUserId] of cases) {
+    await seed(s.db, (q) =>
+      q.orm.insert(q.t.agentAccount).values({
+        id,
+        agent,
+        ownerUserId,
+        workspaceId: "workspace",
+        label: id,
+        createdAt: s.now(),
+        updatedAt: s.now(),
+      }),
+    );
+    await s.db.transaction((q) =>
+      writeAgentCredentialSteps(q, s.dir, {
+        accountId: id,
+        runnerId: null,
+        version: 1,
+        blob: JSON.stringify([{ path, data: "e30=" }]),
+        now: s.now(),
+      }),
+    );
+  }
+  const ids = [s.id, ...cases.map(([id]) => id)];
+  const saved = () =>
+    Promise.all(ids.map((id) => s.db.run((q) => agentCredentialCiphertextSteps(q, id))));
+  const method = (id: string) => s.db.run((q) => agentAccountSignInMethodSteps(q, id));
+  const before = await saved();
+  for (const id of ids)
+    await s.db.transaction((q) => setAgentAccountSignInMethodSteps(q, id, null));
+  const auth = createAgentAuth({ store: s.db, secretsDir: s.dir });
+  await auth.backfillMethods();
+  expect(await method(s.id)).toBe("device");
+  for (const [id, , , expected] of cases) expect(await method(id)).toBe(expected);
+  await s.db.transaction((q) => setAgentAccountSignInMethodSteps(q, s.id, "new-method"));
+  await auth.backfillMethods();
+  expect(await method(s.id)).toBe("new-method");
+  expect(await saved()).toEqual(before);
+  expect(await s.auth.refresh(s.id)).toBe(false);
+  const accounts = await s.db.run((q) =>
+    agentAccountOverviewSteps(q, "workspace", s.now(), "user"),
+  );
+  expect(accounts.some((a) => a.id === "workspace-key")).toBe(false);
+  expect(accounts.find((a) => a.id === s.id)?.credential).toBeTruthy();
+});
+
+test("a missing provider leaves a signed-in account intact until it returns", async () => {
+  const s = await setup(true);
+  const auth = createAgentAuth({ store: s.db, secretsDir: s.dir, providers: [], now: s.now });
+  const raw = () => s.db.run((q) => readAgentAuthSteps(q, s.id));
+  const before = await raw();
+  s.advance(3_000_000);
+  await auth.tick();
+  expect(await auth.refresh(s.id)).toBe(false);
+  expect(await raw()).toBe(before);
+  expect(await s.auth.refresh(s.id)).toBe(true);
+});
+
+test("a late device refresh cannot expire a replacement API key", async () => {
+  const s = await setup(true);
+  const base = createCodexProvider(s.fake.issuer, s.now);
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const [device, key] = base.signIns;
+  const delayed: typeof device = {
+    ...device,
+    async refresh(c) {
+      entered.resolve();
+      await release.promise;
+      return device.refresh(c);
+    },
+  };
+  const auth = createAgentAuth({
+    store: s.db,
+    secretsDir: s.dir,
+    now: s.now,
+    providers: [{ ...base, signIns: [delayed, key] }],
+  });
+  const refreshed = auth.refresh(s.id);
+  await entered.promise;
+  await s.db.transaction((q) =>
+    writeAgentCredentialSteps(q, s.dir, {
+      accountId: s.id,
+      runnerId: null,
+      version: 2,
+      now: s.now(),
+      blob: JSON.stringify([{ path: ".paws/api-key.json", data: "e30=" }]),
+      signInMethod: "api-key",
+      auth: "api_key",
+      replaced: true,
+    }),
+  );
+  release.resolve();
+  expect(await refreshed).toBe(false);
+  expect(await s.db.run((q) => agentAccountSignInMethodSteps(q, s.id))).toBe("api-key");
+  expect(
+    (await s.db.run((q) => agentAccountOverviewSteps(q, "workspace", s.now())))[0]!.credential,
+  ).not.toBeNull();
 });

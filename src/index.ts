@@ -2138,6 +2138,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     secretsDir: paths.secretsDir,
     plugins: pluginAgent,
   });
+  await agentAuth.backfillMethods();
   periodic.push({
     queue: "agent.auth.refresh",
     everyMs: 60_000,
