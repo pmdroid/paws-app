@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { accountAgentEnv, agentAccessProfile, minimalAgentEnv } from "../src/acp";
 import { publishRunnerJob } from "../src/runner-execution";
 import { RunnerCommandSchema, RunnerPluginAgentTargetSchema } from "../src/runner-protocol";
+import type { RunnerCommand } from "../src/runner-protocol";
 import { runRunnerWorker } from "../src/runner-worker";
 
 const roots: string[] = [];
@@ -125,8 +126,8 @@ test.skipIf(process.platform !== "linux" || process.getuid?.() === 0).each(agent
       const target = packaged(agent, asked);
       install(root, target);
       const now = Date.now();
-      const executionId = "01J0000000000000000000TURN";
-      const command = RunnerCommandSchema.parse({
+      const executionId = "01J0000000000000000000TRN0";
+      const command: RunnerCommand = RunnerCommandSchema.parse({
         id: "work-1",
         type: "run",
         runnerId: "box",
