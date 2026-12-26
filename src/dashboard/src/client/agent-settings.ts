@@ -597,8 +597,19 @@ export function createAgentSettings(
         return null;
       });
       if (!fresh || !data || root !== shown || view.data !== data || view.busy) return;
+      const shownChoice = data.workspaceChoice;
+      const saved = shownChoice?.selected?.agent;
+      if (view.pendingAgent === saved) view.pendingAgent = undefined;
       view.agents = agents;
       data.workspaceChoice = fresh.workspaceChoice;
+      // Invariant: An unsaved choice never overwrites a newer saved one. The old revision makes the server refuse it.
+      if (
+        view.pendingAgent &&
+        shownChoice &&
+        fresh.workspaceChoice &&
+        fresh.workspaceChoice.selected?.agent !== saved
+      )
+        data.workspaceChoice = { ...fresh.workspaceChoice, revision: shownChoice.revision };
       paintDraft();
     });
   };

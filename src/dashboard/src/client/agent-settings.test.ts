@@ -848,6 +848,71 @@ test("a later visit offers an added agent as implementer and keeps unsaved chang
   });
 });
 
+test("a later visit never lets an older choice overwrite a newer saved implementer", async () => {
+  for (const [picks, sent] of [
+    [["codex", "claude"], []],
+    [["codex"], [{ agent: "codex", revision: "one" }]],
+  ] as const) {
+    await withSettingsDom(async (win) => {
+      const { createAgentSettings } = await import("./agent-settings");
+      const data = withPreset({ agent: "claude", model: null }, { agent: "codex", model: null });
+      const agents = ["claude", "codex", "sample-agent"].map((id) => ({
+        id,
+        label: id,
+        version: "1.0.0",
+      }));
+      const selected = (agent: string) => ({ agent, model: null });
+      let choice = { agents: agents.slice(0, 2), selected: selected("claude"), revision: "one" };
+      const saves: unknown[] = [];
+      let saved = false;
+      globalThis.fetch = (async (url, init) => {
+        if (String(url).endsWith("/api/agents"))
+          return choice.revision === "one"
+            ? Response.json({ admin: true, agents: [] })
+            : installedAgents();
+        if (String(url).endsWith("/models")) return Response.json({ catalogs: [] });
+        const body = init?.body ? JSON.parse(String(init.body)) : {};
+        if (body.workspaceChoice) {
+          saves.push(body.workspaceChoice);
+          if (body.workspaceChoice.revision !== choice.revision)
+            return new Response(null, { status: 409 });
+        }
+        return Response.json({ ...data, workspaceChoice: { ...choice, reason: null } });
+      }) as typeof fetch;
+      const controller = createAgentSettings(() => (saved = true));
+      const visit = () => {
+        win.document.body.innerHTML = '<div id="settings"></div>';
+        const root = document.querySelector<HTMLElement>("#settings")!;
+        controller.mount(root, "http://localhost:8787");
+        return root;
+      };
+      const select = (root: HTMLElement) =>
+        root.querySelector<HTMLSelectElement>("#workspace-implementer");
+      const first = visit();
+      await waitFor(() => select(first));
+      for (const pick of picks) {
+        select(first)!.value = pick;
+        select(first)!.dispatchEvent(
+          new win.Event("change", { bubbles: true }) as unknown as Event,
+        );
+      }
+      choice = { agents, selected: selected("sample-agent"), revision: "two" };
+      const second = visit();
+      await waitFor(() => select(second)?.options.length === 3);
+      expect(select(second)?.value).toBe(picks.length === 1 ? "codex" : "sample-agent");
+      second
+        .querySelector("form")!
+        .dispatchEvent(
+          new win.Event("submit", { bubbles: true, cancelable: true }) as unknown as Event,
+        );
+      await waitFor(() => saved || second.textContent?.includes("Check the current choice"));
+      await waitFor(() => select(second)?.value === "sample-agent");
+      expect(saves).toEqual([...sent]);
+      controller.mount(document.querySelector<HTMLElement>("#settings")!, null);
+    });
+  }
+});
+
 test("an unreadable agent list is named, and a later visit reads it again", async () => {
   await withSettingsDom(async (win) => {
     const { createAgentSettings } = await import("./agent-settings");
