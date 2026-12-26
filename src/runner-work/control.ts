@@ -1384,9 +1384,9 @@ export function createRunnerWork(options: {
         let held: RunnerInstalledAgent | null = null;
         let known: Parameters<typeof recordRunnerAgentsSteps>[2] | undefined;
         // Invariant: A runner below the minimum may refuse a whole list that names an agent package.
-        const packaged = q.workspaceAgents?.(runner.workspaceId).some((a) => a.packageTarget);
+        const hasPackages = q.workspaceAgents?.(runner.workspaceId).some((a) => a.packageTarget);
         const supported =
-          (packaged || agentImplementations) &&
+          (hasPackages || agentImplementations) &&
           runnerReleaseAtLeast(yield* runnerHostVersionSteps(q, runnerId), MINIMUM_RUNNER_VERSION);
         const takesPackages = agentImplementations && supported;
         if (agents) {
@@ -1417,7 +1417,7 @@ export function createRunnerWork(options: {
           held = pluginPrograms ? yield* heldIssueVmAgentSteps(q, runnerId, at) : null;
           known = held ? [...rows, held] : rows;
         }
-        if (packaged && supported) {
+        if (hasPackages && supported) {
           // Why: Some heartbeats name no agents, and a runner without an installer never does. What is stored stays.
           known ??= yield* storedRunnerAgentReportsSteps(q, runnerId);
           const { workspaceId } = runner;
