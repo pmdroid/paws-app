@@ -44,7 +44,7 @@ import { installedRunnerVersion } from "./runner-control";
 import { createAccountManagement, recheckWorkspaceKeys } from "./account-management";
 import { X509Certificate } from "node:crypto";
 import { join } from "node:path";
-import { readFileSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import {
   createVmProviderChecks,
@@ -3951,22 +3951,25 @@ export async function adminLinkMain(
   source: EnvSource,
   print: (text: string) => void = console.log,
 ): Promise<number> {
-  if (argv.length > 1) {
+  if (argv.length > 1 || argv[0]?.startsWith("-")) {
     console.error("usage: paws admin-link [email]");
     return 1;
   }
-  const env = loadEnv(source);
-  if (env.publicUrl === null) {
-    console.error("Set PAWS_PUBLIC_URL to the address people open Paws at.");
-    return 1;
-  }
-  const paths = pawsPaths(env.home);
   try {
-    ensureLayout(paths);
-    const { store, close } = await openPawsStore({
-      url: databaseUrlOf(source),
-      pgliteDir: paths.pgliteDir,
-    });
+    const env = loadEnv(source);
+    if (env.publicUrl === null) {
+      console.error("Set PAWS_PUBLIC_URL to the address people open Paws at.");
+      return 1;
+    }
+    const url = databaseUrlOf(source);
+    const { pgliteDir } = pawsPaths(env.home);
+    if (url === null && !existsSync(pgliteDir)) {
+      console.error(
+        `There is no Paws database at ${pgliteDir}. Set PAWS_HOME, or PAWS_DATABASE_URL, as Paws has it.`,
+      );
+      return 1;
+    }
+    const { store, close } = await openPawsStore({ url, pgliteDir });
     let made;
     try {
       made = await createAdminLink(store, { publicUrl: env.publicUrl, person: argv[0] ?? null });

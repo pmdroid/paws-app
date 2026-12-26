@@ -1,8 +1,10 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
-import { rmSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
+import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import { MEMBERSHIP_BACKSTOP_MS, workspaceMember, type Db } from "../src/db";
 import { adminLinkMain } from "../src/index";
+import { LinearEntityNotFoundError } from "../src/linear";
 import type { IssueSourceMember } from "../src/plugins";
 import { createAdminLink, createWorkspaceAccess, WORKSPACE_COOKIE } from "../src/workspace";
 import { migratedHome, withHomeStore } from "./helpers";
@@ -113,6 +115,13 @@ test("Linear is asked first: a person removed there, or a guest, stays out", asy
   }
 });
 
+test("a person Linear no longer knows stays out", async () => {
+  const f = await fixture(async () => {
+    throw new LinearEntityNotFoundError("Entity not found: User");
+  });
+  expect((await f.open(await f.link())).status).toBe(403);
+});
+
 test("an expired, replaced or made-up link, and one of a person who is no longer an admin, open nothing", async () => {
   const f = await fixture(unavailable);
   const replaced = await f.link();
@@ -162,6 +171,12 @@ test("paws admin-link prints the link, and says to stop a running Paws on its bu
   expect(await run("ada@example.com")).toBe(0);
   expect(await withHomeStore(home, () => run("ada@example.com"))).toBe(1);
   expect(errors.mock.calls.at(-1)?.[0]).toContain("Stop Paws, run this again");
+  expect(await run("--help")).toBe(1);
+  expect(errors.mock.calls.at(-1)?.[0]).toBe("usage: paws admin-link [email]");
+  const missing = join(home, "missing");
+  expect(await adminLinkMain([], { PAWS_HOME: missing, PAWS_PUBLIC_URL: ORIGIN })).toBe(1);
+  expect(errors.mock.calls.at(-1)?.[0]).toContain("There is no Paws database at");
+  expect(existsSync(missing)).toBe(false);
   expect(printed).toHaveLength(1);
   await withHomeStore(home, async (store) => {
     const access = createWorkspaceAccess({

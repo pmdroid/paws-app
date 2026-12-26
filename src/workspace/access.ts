@@ -27,7 +27,7 @@ import { ADMIN_LINK_PATH } from "./admin-link";
 import { handleDecisions } from "./decisions";
 import { createGitHubAttributionLink } from "./github-attribution";
 import { LINEAR_GUEST_REFUSAL } from "./eligibility";
-import type { AcceptedLinearEvent } from "../linear";
+import { LinearEntityNotFoundError, type AcceptedLinearEvent } from "../linear";
 import type { IssueSourceMembers, IssueSourceSignIn } from "../plugins";
 import { beginGitHubSignIn, completeGitHubSignIn, GITHUB_SIGN_IN_CALLBACK } from "./github-sign-in";
 import { handleWorkspaceInvites } from "./invites";
@@ -384,14 +384,17 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
     const { workspaceId: workspaceKey, userId } = link;
     const workspace = await store.run((q) => getWorkspaceSteps(q, workspaceKey));
     if (workspace?.organizationId !== (installed?.id ?? null)) return null;
-    await refresh(workspaceKey, userId, true).catch(async (error: unknown) => {
+    try {
+      await refresh(workspaceKey, userId, true);
+    } catch (error) {
+      if (error instanceof LinearEntityNotFoundError) return null;
       journalCaught(error, "access.adminLink.refresh", null, "Linear could not be asked");
       await store.transaction(function* (q) {
         const member = yield* workspaceMemberSteps(q, workspaceKey, userId);
         if (workspaceMemberUsable(member))
           yield* syncWorkspaceMemberSteps(q, { ...member, now: now() });
       });
-    });
+    }
     const member = await memberOf(workspaceKey, userId);
     return workspaceMemberUsable(member) && member.role === "admin"
       ? { userId, workspaceId: workspaceKey }

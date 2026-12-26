@@ -46,7 +46,7 @@ An admin gets in without Linear or GitHub from the server Paws runs on:
 paws admin-link ada@example.com
 ```
 
-It prints a link that signs that person in once, within 15 minutes. It needs the same `PAWS_HOME`, `PAWS_DATABASE_URL` and `PAWS_PUBLIC_URL` as Paws. Leave out the email when there is one admin. On the built-in database, stop Paws first, run the command, then start Paws and open the link. The link works only for someone who is already an active admin, and Workspace > Audit history records it.
+It prints a link that signs that person in once, within 15 minutes. Run it as the user Paws runs as, with the same `PAWS_HOME`, `PAWS_DATABASE_URL` and `PAWS_PUBLIC_URL`. Leave out the email when there is one admin. On the built-in database, stop Paws first, run the command, then start Paws and open the link. The link works only for someone who is already an active admin, and Workspace > Audit history records it.
 
 Paws still asks Linear first, so someone removed there stays out. Only when Linear doesn't answer does the link stand in for that membership check. Without Linear, a sign-in lasts until the next check, at most 6 hours after the last one. After that, make another link.
 
