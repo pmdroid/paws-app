@@ -526,8 +526,7 @@ export function migratedServerTemplate(base: string): Promise<string> {
     await removeAbandonedDatabases(admin);
     const name = `paws_template_${SERVER_FINGERPRINT}`;
     if (await exists(admin, name)) return name;
-    // Why: Standalone Bun workers can also start together. The dedicated admin
-    // connection holds this lock until onServer closes it, including on failure.
+    // Why: Concurrent migrations force checkpoints when losing workers discard their databases.
     await admin`SELECT pg_advisory_lock(hashtextextended(${name}, 0))`;
     if (await exists(admin, name)) return name;
     const build = uniqueName("paws_build");
