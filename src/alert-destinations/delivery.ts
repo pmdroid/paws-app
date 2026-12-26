@@ -1,6 +1,6 @@
 import { dashboardUrl } from "../dashboard-links";
 import {
-  alertDestinationsSteps,
+  alertsEnabledSteps,
   OutboxFinalDisposition,
   workspaceNameSteps,
   type AlertDelivery,
@@ -36,8 +36,8 @@ export function alertDeliverer(options: AlertDestinationOptions) {
   return async (row: OutboxRow, context: OutboxDeliveryContext) => {
     const alert = row.payload as AlertDelivery;
     const destination = async () => {
-      const on = await store.run((q) => alertDestinationsSteps(q, alert.workspaceId));
-      if (!on.chat) throw new OutboxFinalDisposition("dropped", "Chat alerts are off.");
+      if (!(await store.run((q) => alertsEnabledSteps(q, alert.workspaceId, "chat"))))
+        throw new OutboxFinalDisposition("dropped", "Chat alerts are off.");
       const saved = await readChatDestination(secretsDir, alert.workspaceId);
       if (!saved) throw new Error("No chat address is saved.");
       return saved;

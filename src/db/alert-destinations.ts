@@ -3,30 +3,35 @@ import type { Q } from "./db";
 import { enqueueOutboxOnceSteps } from "./outbox";
 import { readSettingSteps, updateSettingSteps } from "./settings";
 
-const settingKey = (workspaceId: string) => `alert.destinations:${workspaceId}`;
+export type AlertDestinationKind = "chat";
+// Why: Each kind has its own setting, so two admins who save at once don't undo each other.
+const settingKey = (workspaceId: string, kind: AlertDestinationKind) =>
+  `alert.destination.${kind}:${workspaceId}`;
 const deliveryKey = (workspaceId: string) => `alert:chat:${workspaceId}:`;
 
 // Why: Each level is sent once a month, so the tries last through an outage of about 20 minutes.
 const MAX_ATTEMPTS = 25;
 
-type AlertDestinations = { chat: boolean };
 export type AlertDelivery = { workspaceId: string; title: string; text: string };
 
-export function* alertDestinationsSteps(q: Q, workspaceId: string) {
-  const stored = yield* readSettingSteps(q, settingKey(workspaceId));
-  return stored === null ? { chat: false } : (JSON.parse(stored) as AlertDestinations);
+export function* alertsEnabledSteps(q: Q, workspaceId: string, kind: AlertDestinationKind) {
+  return (yield* readSettingSteps(q, settingKey(workspaceId, kind))) === "true";
 }
 
-export function* saveAlertDestinationsSteps(q: Q, workspaceId: string, value: AlertDestinations) {
-  yield* updateSettingSteps(q, settingKey(workspaceId), () => JSON.stringify(value));
+export function* setAlertsEnabledSteps(
+  q: Q,
+  workspaceId: string,
+  kind: AlertDestinationKind,
+  enabled: boolean,
+) {
+  yield* updateSettingSteps(q, settingKey(workspaceId, kind), () => String(enabled));
 }
 
 /* Invariant: The caller runs this in the transaction that raises the alert, so a restart can send
  * a message twice but can't lose it.
  */
 export function* enqueueAlertSteps(q: Q, key: string, alert: AlertDelivery, now: number) {
-  const { chat } = yield* alertDestinationsSteps(q, alert.workspaceId);
-  if (!chat) return;
+  if (!(yield* alertsEnabledSteps(q, alert.workspaceId, "chat"))) return;
   yield* enqueueOutboxOnceSteps(q, {
     target: "alert",
     op: "chat",

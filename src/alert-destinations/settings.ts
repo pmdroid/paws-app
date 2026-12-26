@@ -1,9 +1,9 @@
 import { z } from "zod";
 import {
-  alertDestinationsSteps,
+  alertsEnabledSteps,
   firstWorkspaceIdSteps,
   lastAlertDeliverySteps,
-  saveAlertDestinationsSteps,
+  setAlertsEnabledSteps,
 } from "../db";
 import { localRequest, sameToken } from "../settings";
 import { jsonResponse, readBoundedJson } from "../webhook-body";
@@ -39,10 +39,10 @@ type Options = AlertDestinationOptions & {
 
 async function view({ store, secretsDir }: Options, workspaceId: string) {
   const chat = await readChatDestination(secretsDir, workspaceId);
-  const saved = await store.run((q) => alertDestinationsSteps(q, workspaceId));
+  const enabled = await store.run((q) => alertsEnabledSteps(q, workspaceId, "chat"));
   const last = await store.run((q) => lastAlertDeliverySteps(q, workspaceId));
   // Security: The address stays out of every answer, because whoever has it can post to the channel.
-  return jsonResponse({ chat: chat && { service: chat.service, enabled: saved.chat, last } });
+  return jsonResponse({ chat: chat && { service: chat.service, enabled, last } });
 }
 
 async function sendTest(request: Request, options: Options, workspaceId: string) {
@@ -86,8 +86,8 @@ export async function handleAlertDestinationsRequest(request: Request, options: 
   if (chat && !url) return error("Give the webhook address of this chat service.", 400);
   const next = chat && url ? { service: chat.service, url } : null;
   if (next) await saveChatDestination(secretsDir, workspaceId, next);
-  const on = { chat: chat?.enabled ?? false };
-  await store.transaction((q) => saveAlertDestinationsSteps(q, workspaceId, on));
+  const enabled = chat?.enabled ?? false;
+  await store.transaction((q) => setAlertsEnabledSteps(q, workspaceId, "chat", enabled));
   // Why: A message that waits finds the alerts off, and not an address that is gone.
   if (!next) await saveChatDestination(secretsDir, workspaceId, null);
   return view(options, workspaceId);
