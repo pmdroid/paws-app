@@ -639,6 +639,21 @@ export async function openRunnerRuntime(options: {
     };
   }
   const rebasedBundle = (id: string) => join(options.root, `rebased-${id}.bundle`);
+  const flushToDisk = (path: string) => {
+    const fd = openSync(path, "r");
+    try {
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+  };
+  // Why: The journal names this file next, so after a power cut it has to be there in full.
+  function saveBundle(path: string, bundle: Buffer) {
+    writeFileSync(`${path}.new`, bundle, { mode: 0o600 });
+    flushToDisk(`${path}.new`);
+    renameSync(`${path}.new`, path);
+    flushToDisk(options.root);
+  }
   /* Invariant: The journal holds every step before the next one starts, so a restarted runner asks
    * for the same receipt again instead of handing the commits over twice.
    */
@@ -694,9 +709,7 @@ export async function openRunnerRuntime(options: {
         };
       }
       check(entry);
-      const path = rebasedBundle(id);
-      writeFileSync(`${path}.new`, rebased.bundle, { mode: 0o600 });
-      renameSync(`${path}.new`, path);
+      saveBundle(rebasedBundle(id), rebased.bundle);
       next = { sequence: sequence + 1, sha: rebased.sha };
       journal.handedOver(id, next);
     }
