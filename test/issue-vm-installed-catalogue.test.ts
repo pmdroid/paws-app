@@ -6,6 +6,7 @@ import {
   recordIssueVmSteps,
   buildIssueVmProviders,
   issueVmWakeAdmissionSteps,
+  issueVmAdmissionSteps,
 } from "../src/issue-vm";
 import { fakeVmProvider } from "./fake-vm-provider";
 import { tempStore } from "./pglite";
@@ -133,4 +134,34 @@ test("provider order survives a missing plugin and puts newcomers last", async (
   const changed = ["new", "second", "fake"];
   expect(await order(current, changed)).toEqual(changed);
   expect(await order(restored)).toEqual(["new", "missing", "second", "fake"]);
+});
+
+test("admission prices requested capacity on create and actual capacity on wake", async () => {
+  const tiny: VmProviderCatalogue = {
+    ...fake,
+    catalogue: {
+      ...fake.catalogue,
+      smallest: ({ cpu = 0 }) => (cpu <= 2 ? size : null),
+      price: ({ cpu }) => (cpu === 5 ? size : null),
+    },
+  };
+  const store = postgresDb(db.orm, undefined, [tiny]);
+  const input = { workspaceId: "w", provider: "fake", memberUserId: "ada", at: now };
+  const spec = { vcpus: 2, memoryGb: 4, diskGb: null, packages: [] };
+  const provisionedSize = { vcpus: 5, memoryGb: 9, diskGb: 60 };
+  expect(await store.run((q) => issueVmAdmissionSteps(q, { ...input, spec }))).toEqual({
+    ok: true,
+  });
+  expect(
+    await store.run((q) => issueVmWakeAdmissionSteps(q, { ...input, provisionedSize })),
+  ).toEqual({ ok: true });
+  expect(
+    await store.run((q) =>
+      issueVmWakeAdmissionSteps(q, {
+        ...input,
+        spec,
+        provisionedSize: { ...provisionedSize, vcpus: 6 },
+      }),
+    ),
+  ).toMatchObject({ ok: false, reason: "spend_limit" });
 });

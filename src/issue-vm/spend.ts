@@ -2,7 +2,7 @@ import {
   hetznerAllocationIntervalsSteps,
   issueVmAwakeIntervalsSteps,
   issueVmSpendSettingsSteps,
-  type IssueVmProvider,
+  type IssueVm,
   type Q,
 } from "../db";
 
@@ -92,10 +92,12 @@ export function* issueVmSpendSteps(q: Q, { workspaceId, at }: { workspaceId: str
 
 const dollars = (value: number) => `$${value.toFixed(2)}`;
 
-export function* issueVmSpendCheckSteps(
-  q: Q,
-  input: { workspaceId: string; provider: IssueVmProvider; at: number },
-) {
+export type IssueVmSpendRequest = Pick<
+  IssueVm,
+  "workspaceId" | "provider" | "spec" | "provisionedSize"
+> & { at: number };
+
+export function* issueVmSpendCheckSteps(q: Q, input: IssueVmSpendRequest) {
   if (input.provider === "host") return { ok: true } satisfies IssueVmSpendCheck;
   const spend = yield* issueVmSpendSteps(q, input);
   if (spend.spentUsd === null)
@@ -107,7 +109,7 @@ export function* issueVmSpendCheckSteps(
       message:
         "Monthly issue VM spend is unknown. Use a VM host or ask the Paws operator to restore the missing provider price.",
     } satisfies IssueVmSpendCheck;
-  if (issueVmAwakeRate({ provider: input.provider, hourlyUsd: null }, q.vmProviders) === null)
+  if (issueVmAwakeRate({ ...input, hourlyUsd: null }, q.vmProviders) === null)
     return {
       ok: false,
       reason: "spend_limit",

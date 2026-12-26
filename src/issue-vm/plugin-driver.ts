@@ -8,6 +8,7 @@ import {
 import { createProviderIssueVmDriver, type IssueVmDriverOptions } from "./driver";
 import { createExeDevIssueVms, type IssueExeDevVmAdapter } from "./exe-dev";
 import { createFirstBootIssueVmDriver } from "./first-boot";
+import { ISSUE_VM_REFUSED_STATUSES, PluginVmRefusal } from "./admission";
 import { WakeCheckError } from "./wake-error";
 
 export type InstalledVmDrivers = {
@@ -20,18 +21,29 @@ export function issueVmDriverProblem(plugin: VmProviderPlugin): string | null {
   const { adapter, runnerBootstrap: boot, definition } = plugin;
   if (typeof adapter.verifyInbound !== "function")
     return "The plugin cannot verify inbound access.";
+  if (typeof adapter.status !== "function" || typeof adapter.delete !== "function")
+    return "The plugin cannot inspect and remove VMs.";
   if (!/^[a-z][a-z0-9-]{0,35}-$/.test(definition.vm?.namePrefix ?? "paws-"))
     return "The plugin has an invalid VM name prefix.";
   if (boot?.kind === "first-boot") {
     try {
-      if (typeof adapter.createFirstBoot !== "function" || boot.plan().startPoweredOff !== true)
+      if (
+        typeof adapter.createFirstBoot !== "function" ||
+        typeof boot.render !== "function" ||
+        boot.plan().startPoweredOff !== true
+      )
         return "The plugin cannot confirm a protected first boot.";
       return plugin.catalogue.sizes().length ? null : "The plugin offers no VM sizes.";
     } catch {
       return "The plugin could not report its first-boot configuration.";
     }
   }
-  if (boot?.kind !== "remote-exec" || typeof adapter.exec !== "function")
+  if (
+    boot?.kind !== "remote-exec" ||
+    typeof boot.install !== "function" ||
+    typeof adapter.create !== "function" ||
+    typeof adapter.exec !== "function"
+  )
     return "The plugin cannot install a runner.";
   if (plugin.capabilities.sleep && (!adapter.sleep || !adapter.wake))
     return "The plugin cannot suspend and resume a VM.";
@@ -54,6 +66,18 @@ export function verifyRemoteWake(adapter: Pick<IssueExeDevVmAdapter, "verifyInbo
   };
 }
 
+// Why: A package reports HTTP status without a Paws error class. Keep the VM until cleanup confirms deletion.
+async function allocating<T>(create: () => Promise<T>) {
+  try {
+    return await create();
+  } catch (error) {
+    const status = (error as { status?: unknown } | null)?.status;
+    if (typeof status === "number" && ISSUE_VM_REFUSED_STATUSES.includes(status))
+      throw new PluginVmRefusal(status);
+    throw error;
+  }
+}
+
 export function installedVmDriver(
   plugin: VmProviderPlugin,
   options: Omit<IssueVmDriverOptions, "getVm" | "snapshot"> & {
@@ -74,7 +98,7 @@ export function installedVmDriver(
       adapter: {
         status: (name) => adapter.status(name),
         delete: (name) => adapter.delete(name),
-        createFirstBoot: adapter.createFirstBoot.bind(adapter),
+        createFirstBoot: (...args) => allocating(() => adapter.createFirstBoot!(...args)),
       },
       verifyInbound: (name) => adapter.verifyInbound!(name),
       size: catalogue
@@ -90,7 +114,7 @@ export function installedVmDriver(
   }
   const remote: IssueExeDevVmAdapter = {
     async createIssueVm(name, size, key, _image, reporter) {
-      const vm = await adapter.create(name, size, key, reporter);
+      const vm = await allocating(() => adapter.create(name, size, key, reporter));
       if (vm.name !== name || !vm.id) throw new Error("The provider returned the wrong VM.");
       await adapter.closeInbound?.(name);
       await adapter.verifyInbound!(name);

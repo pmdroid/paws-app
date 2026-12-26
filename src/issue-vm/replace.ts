@@ -94,7 +94,11 @@ export function createIssueVmReplacer(
           !(yield* issueVmWasAwakeSteps(q, failed.id)))
       )
         return { failed: failed.id, outcome: "not_needed" };
-      const admission = yield* issueVmAdmissionSteps(q, { ...failed, at });
+      const admission = yield* issueVmAdmissionSteps(q, {
+        ...failed,
+        provisionedSize: undefined,
+        at,
+      });
       if (!admission.ok) return { failed: failed.id, outcome: "waiting", refusal: admission };
       const { workspaceId, itemId, memberUserId, provider, hostRunnerId, spec } = failed;
       const fields = { workspaceId, itemId, memberUserId, provider, hostRunnerId, spec, now: at };
@@ -127,9 +131,11 @@ export function createIssueVmReplacer(
   }
 
   async function handle(failed: IssueVm): Promise<IssueVmReplacementResult | null> {
-    const driver = options.drivers[failed.provider];
-    if (driver === undefined) return null;
-    if (driver.retireInsteadOfSleep) {
+    const driver = Object.hasOwn(options.drivers, failed.provider)
+      ? options.drivers[failed.provider]
+      : undefined;
+    if (!driver) return null;
+    if (driver.retireInsteadOfSleep || driver.placementProblem) {
       const at = now();
       const retiring = await store.transaction((q) => retireForReplacementSteps(q, failed, at));
       if (retiring) journal(`issue_vm_deleting vm=${failed.id} item=${failed.itemId} from=failed`);
