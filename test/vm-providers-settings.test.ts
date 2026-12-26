@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+import { eq } from "drizzle-orm";
 import { rmSync } from "node:fs";
 import { readVmProviderToken, loadSettings, useSettingsStore } from "../src/config";
 import {
@@ -10,6 +11,7 @@ import {
 import { savedSettingsText, sectionSettings, seedSettings } from "./saved-settings";
 import { createFakeExeDev } from "../src/provisioning";
 import {
+  vmProviderSettings,
   handleRunnerVmKeysSettingsRequest,
   handleVmProvidersSettingsRequest,
   type VmProviderCheckService,
@@ -19,6 +21,7 @@ import { fakeVmProvider } from "./fake-vm-provider";
 import { createVmProviderChecks, vmPluginKeyChecks } from "../src/vm-provider-checks";
 import { tempHome } from "./helpers";
 import { seed } from "./pglite-fixtures";
+import { workspaceWithRunners } from "./runner-slot-fixture";
 import { tempStore } from "./pglite";
 import {
   createExeDevVmPlugin,
@@ -456,4 +459,41 @@ test("an installed VM check runs after save, on schedule and on demand without e
   expect(await (await view(new Request(base + "/vm-providers"))).json()).toMatchObject({
     plugins: [{ status: { set: false, check: null } }],
   });
+});
+
+test("a VM form rechecks the current admin and audits the provider without saved values", async () => {
+  const { db, providers, configPath, audits } = await instance();
+  const { workspace, userId } = await workspaceWithRunners(db);
+  const { settings } = fakeVmProvider();
+  const configuration = vmProviderSettings(db, configPath, "fake", settings, 50);
+  const catalogue = () => [{ id: "fake", label: "Fake", canPlace: false, configuration }];
+  const save = (values: unknown) =>
+    providers(
+      new Request(base + "/vm-providers", {
+        method: "PUT",
+        headers: { ...headers, origin: new URL(base).origin },
+        body: JSON.stringify({ provider: "fake", configuration: values }),
+      }),
+      "admin",
+      workspace.id,
+      catalogue,
+      userId,
+    );
+  expect((await save({ test: "true" })).status).toBe(400);
+  expect((await save({ test: true, extra: true })).status).toBe(400);
+  const result = await save({ test: true });
+  expect(result.status).toBe(200);
+  expect(await result.json()).toMatchObject({
+    plugins: [{ id: "fake", configuration: { values: { test: true } } }],
+  });
+  await db.run((q) =>
+    q.exec(
+      q.orm
+        .update(q.t.workspaceMember)
+        .set({ role: "member" })
+        .where(eq(q.t.workspaceMember.userId, userId)),
+    ),
+  );
+  expect((await save({ test: false })).status).toBe(403);
+  expect(audits).toEqual(["Updated configuration for fake"]);
 });

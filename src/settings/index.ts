@@ -53,7 +53,11 @@ export type { LinearSessionSettingsOptions } from "./linear-session";
 export { LINEAR_WEBHOOK_SECRET_SETTINGS_PATH, linearWebhookSecret } from "./linear-client";
 export { handleLinearWebhookSecretSettingsRequest } from "./linear-client";
 export { LINEAR_CLIENT_SETTINGS_PATH, handleLinearClientSettingsRequest } from "./linear-client";
-export { RUNNER_VM_KEYS_SETTINGS_PATH, handleRunnerVmKeysSettingsRequest } from "./runner-vm-keys";
+export {
+  keyName as vmProviderKeyName,
+  RUNNER_VM_KEYS_SETTINGS_PATH,
+  handleRunnerVmKeysSettingsRequest,
+} from "./runner-vm-keys";
 export type { RunnerVmKeysSettingsOptions, VmProviderCheckService } from "./runner-vm-keys";
 export {
   VM_PROVIDERS_CHECK_PATH,
@@ -63,6 +67,7 @@ export {
 export type { VmPluginCatalogue } from "./vm-providers";
 export { METRICS_PATH, METRICS_STAGES_PATH, handleMetricsRequest } from "./metrics";
 export {
+  vmProviderSettings,
   verifyVmWorkspaceAdmin,
   VmConfigurationRefused,
   type VmPluginSettings,
