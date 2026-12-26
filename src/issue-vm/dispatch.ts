@@ -32,15 +32,14 @@ import {
   type VmHostMachine,
   type VmHostRow,
 } from "../db";
-import type { RepositoryBinding } from "../core";
-import { readVmProviderToken, type VmSizes } from "../config";
+import type { RepositoryBinding, VmProviderCatalogue } from "../core";
+import { readVmProviderToken, vmProviders, type VmSizes } from "../config";
 import { journal, journalCaught } from "../journal";
 import { MICROVM_SIZES, vmHostFits } from "../vm-hosts";
 import type { RepositoryVm } from "../repository-config";
 import {
-  ISSUE_VM_CATALOG,
   DEFAULT_ISSUE_VM,
-  EXE_DEV_ISSUE_VM_LIMITS,
+  confirmedIssueVmQuote,
   IssueVmTooLargeError,
   largestIssueVmSize,
   smallestIssueVmSize,
@@ -173,8 +172,12 @@ function* configuredProvidersSteps(
   const configuredHosts = providers.includes("host")
     ? yield* workspaceVmHostsSteps(q, workspaceId)
     : [];
-  const cloudProviders = providers.filter(
-    (provider) => provider === "hetzner" || Object.hasOwn(ISSUE_VM_CATALOG.sizes, provider),
+  const catalogues: readonly VmProviderCatalogue[] = q.vmProviders ?? vmProviders();
+  const cloudProviders = catalogues.filter(
+    ({ id, verifiesInbound, catalogue, allocationLedger }) =>
+      verifiesInbound !== false &&
+      (catalogue.billedWhile === "awake" || allocationLedger) &&
+      providers.includes(id),
   );
   return { configuredHosts, cloudProviders };
 }
@@ -211,6 +214,38 @@ export function* canCreateIssueVmSteps(
   );
 }
 
+function cloudChoices(
+  providers: readonly VmProviderCatalogue[],
+  input: IssueVmDispatchInput,
+  spec: IssueVmSpec,
+) {
+  return providers.flatMap(({ id, catalogue, firstBoot }) => {
+    // Invariant: Hetzner uses only the separately admitted operator-owned allocation.
+    if (id === "hetzner") {
+      const size = input.hetznerSize;
+      return size && !spec.packages.length
+        ? [{ id, sizes: [size], fits: !!smallestIssueVmSize([size], spec) }]
+        : [];
+    }
+    if (firstBoot && spec.packages.length) return [];
+    const sizes = (catalogue.limits ?? catalogue.sizes()).map(
+      ({ cpu: vcpus, memoryGb, diskGb }) => ({ vcpus, memoryGb, diskGb }),
+    );
+    const choice = catalogue.smallest({
+      cpu: spec.vcpus,
+      memoryGb: spec.memoryGb,
+      diskGb: spec.diskGb ?? 0,
+    });
+    if (choice && confirmedIssueVmQuote(catalogue, choice) === null) return [];
+    const fits =
+      !!choice &&
+      choice.cpu >= spec.vcpus &&
+      choice.memoryGb >= spec.memoryGb &&
+      choice.diskGb >= (spec.diskGb ?? 0);
+    return [{ id, sizes, fits }];
+  });
+}
+
 function* chosenProviderSteps(
   q: Q,
   input: IssueVmDispatchInput & { held?: boolean },
@@ -232,44 +267,26 @@ function* chosenProviderSteps(
   const fittingHosts = configuredHosts.filter((machine) =>
     vmHostFits(machine, machine.host, spec, []),
   );
-  const exeDev = cloudProviders.includes("exe-dev");
-  const boatSizes = ISSUE_VM_CATALOG.sizes.boat;
-  const exeDevFits = exeDev && smallestIssueVmSize(EXE_DEV_ISSUE_VM_LIMITS, spec) !== undefined;
-  const boat = cloudProviders.includes("boat");
-  const boatFits = boat && smallestIssueVmSize(boatSizes, spec) !== undefined;
-  const hetzner = cloudProviders.includes("hetzner") && input.hetznerSize !== undefined;
-  const hetznerSizes = hetzner ? [input.hetznerSize!] : [];
-  const hetznerFits =
-    spec.packages.length === 0 && smallestIssueVmSize(hetznerSizes, spec) !== undefined;
+  const choices = cloudChoices(cloudProviders, input, spec);
+  const fits = new Set(choices.filter((p) => p.fits).map((p) => p.id));
   const { workspaceId, now } = input;
   const write = input.create !== false;
-  if (
-    write &&
-    typeof repository === "string" &&
-    (exeDevFits || boatFits || hetznerFits || fittingHosts.length > 0)
-  )
+  if (write && typeof repository === "string" && (fits.size || fittingHosts.length > 0))
     yield* deleteIssueVmOversizeSteps(q, workspaceId, repository);
   if (
     typeof repository === "string" &&
     !input.held &&
-    !exeDevFits &&
-    !boatFits &&
-    !hetznerFits &&
+    !fits.size &&
     fittingHosts.length === 0 &&
     configuredHosts.every((host) => host.cpuCount !== null && host.memoryTotalBytes !== null) &&
-    (exeDev || boat || hetzner || configuredHosts.length > 0)
+    (choices.length || configuredHosts.length > 0)
   ) {
     const sizes = configuredHosts.map(({ cpuCount, memoryTotalBytes, host }) => {
       const cpu = Math.min(32, Math.max(0, cpuCount! - host.reserveVcpus));
       const memory = Math.floor(memoryTotalBytes! / 1024 ** 3 - host.reserveMemoryGb);
       return { vcpus: cpu, memoryGb: Math.min(128, Math.max(0, memory)), diskGb: 500 };
     });
-    const largest = largestIssueVmSize([
-      ...sizes,
-      ...(exeDev ? EXE_DEV_ISSUE_VM_LIMITS : []),
-      ...(boat ? boatSizes : []),
-      ...hetznerSizes,
-    ]);
+    const largest = largestIssueVmSize([...sizes, ...choices.flatMap((p) => p.sizes)]);
     const row = { ...spec, workspaceId, repository, largest, since: now };
     if (write) yield* upsertIssueVmOversizeSteps(q, row);
     return { wait: new IssueVmTooLargeError(spec, largest).message };
@@ -288,15 +305,8 @@ function* chosenProviderSteps(
         ? "Waiting for a VM host to come online"
         : "Waiting for a free slot on a VM host";
   }
-  const fits: Record<string, boolean> = {
-    "exe-dev": exeDev && (repository === undefined || exeDevFits),
-    boat: boat && (repository === undefined || boatFits),
-    hetzner: hetznerFits,
-  };
-  const order =
-    cloudProviders.length > 1 ? yield* providerOrderSteps(q, workspaceId) : cloudProviders;
-  for (const provider of order)
-    if (fits[provider] === true) return { provider, hostRunnerId: null };
+  for (const provider of yield* providerOrderSteps(q, workspaceId))
+    if (fits.has(provider)) return { provider, hostRunnerId: null };
   return hostWait === null
     ? null
     : { wait: hostWait, ...(fittingHosts.length > 0 ? { provider: "host" as const } : {}) };
@@ -321,21 +331,31 @@ function* testSizedSteps(
       for (const memoryGb of MICROVM_SIZES.memoryGb)
         if (vmHostFits(machine, machine.host, { ...base, vcpus, memoryGb }, []))
           sizes.push({ vcpus, memoryGb, diskGb: base.diskGb ?? machine.host.vmDiskGb });
-  if (cloudProviders.includes("boat")) sizes.push(...ISSUE_VM_CATALOG.sizes.boat);
-  if (cloudProviders.includes("exe-dev")) sizes.push(...EXE_DEV_ISSUE_VM_LIMITS);
-  if (cloudProviders.includes("hetzner") && input.hetznerSize && !base.packages.length)
-    sizes.push(input.hetznerSize);
+  for (const p of cloudChoices(cloudProviders, input, base)) sizes.push(...p.sizes);
   return limitTestGrowth(base, desired, sizes);
 }
 
 export function* issueVmPlacementSteps(q: Q, given: IssueVmDispatchInput): Steps<IssueVmPlacement> {
   let latest = yield* latestItemIssueVmSteps(q, given.itemId);
+  if (given.create !== false && !hasLiveIssueVm(latest)) {
+    yield* getWorkItemSteps(q, given.itemId, true);
+    latest = yield* latestItemIssueVmSteps(q, given.itemId);
+  }
+  if (
+    latest &&
+    latest.deletedAt === null &&
+    latest.provider !== "host" &&
+    !(q.vmProviders ?? vmProviders()).some((p) => p.id === latest?.provider)
+  )
+    return { wait: "The plugin for this VM is missing" };
   if (
     latest?.provider === "hetzner" &&
     latest.deletedAt === null &&
     !given.providers.includes("hetzner")
   )
     return { wait: "Waiting for its Hetzner VM to drain" };
+  if (latest && latest.deletedAt === null && !given.providers.includes(latest.provider))
+    return { wait: "Waiting for its issue VM provider to be enabled" };
   const providers = hasLiveIssueVm(latest)
     ? given.providers
     : yield* availableProvidersSteps(q, given.workspaceId, given.providers, given.now);
@@ -347,13 +367,14 @@ export function* issueVmPlacementSteps(q: Q, given: IssueVmDispatchInput): Steps
     return {
       wait: "Waiting for an issue VM: its owner may not use any. An admin can raise the limit under Workspace › Issue VMs",
     };
-  if (write && !hasLiveIssueVm(latest)) {
-    yield* getWorkItemSteps(q, itemId, true);
-    latest = yield* latestItemIssueVmSteps(q, itemId);
-  }
   let spec = issueVmBuild(latest?.spec ?? DEFAULT_ISSUE_VM);
   let chosen = yield* chosenProviderSteps(q, input, spec, latest);
-  if (chosen && (!latest || latest.deletedAt !== null)) {
+  if (
+    (!latest || latest.deletedAt !== null) &&
+    (chosen ||
+      input.repository.kind === "repository" ||
+      (input.repository.kind === "choosing" && input.repository.candidates.length > 0))
+  ) {
     const { repository } = input;
     if (repository.kind === "choosing" && repository.candidates.length === 0)
       return { prepare: true };
@@ -394,7 +415,8 @@ export function* issueVmPlacementSteps(q: Q, given: IssueVmDispatchInput): Steps
       ? yield* fixWorkPayerSteps(q, workspaceId, itemId)
       : yield* workPayerSteps(q, workspaceId, itemId);
     const candidate =
-      chosen.provider === "hetzner"
+      (q.vmProviders ?? vmProviders()).find((p) => p.id === chosen.provider)?.reuseSleeping ===
+      false
         ? null
         : yield* reusableIssueVmSteps(q, {
             ...request,
@@ -403,7 +425,11 @@ export function* issueVmPlacementSteps(q: Q, given: IssueVmDispatchInput): Steps
             paidBy,
           });
     if (candidate) {
-      const admission = yield* issueVmWakeAdmissionSteps(q, { ...request, at: now });
+      const admission = yield* issueVmWakeAdmissionSteps(q, {
+        ...request,
+        provisionedSize: candidate.provisionedSize,
+        at: now,
+      });
       if (!admission.ok) return { wait: refusalLine(admission) };
       if (!write) return { prepare: true };
       if (yield* reuseIssueVmSteps(q, { ...request, probeAgent: input.probeAgent }, candidate)) {
@@ -435,6 +461,7 @@ export function* issueVmPlacementSteps(q: Q, given: IssueVmDispatchInput): Steps
       workspaceId,
       memberUserId,
       provider,
+      spec,
       at: now,
     });
     return admission.ok ? { prepare: true } : { wait: refusalLine(admission) };
@@ -498,7 +525,8 @@ export function enabledIssueVmProviders(drivers: IssueVmDrivers, home: string, s
   return (Object.keys(drivers) as IssueVmProvider[]).filter((provider) => {
     if (provider === "host") return true;
     if (provider === "hetzner") return false; // Invariant: Requires separate operator-owned, metered admission.
-    if (sizes?.offProviders?.includes(provider)) return false;
+    if (drivers[provider]?.placementProblem || sizes?.offProviders?.includes(provider))
+      return false;
     try {
       return readVmProviderToken(home, provider) !== null;
     } catch (error) {
