@@ -1540,3 +1540,90 @@ test("a refused newer sign-in leaves the live binding and pending renewal intact
     expect(readFileSync(join(dir, ".paws-returned", EXECUTION), "utf8")).toBe("pending");
   });
 });
+
+const encoded = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64");
+const openCodeSignIns = {
+  device: (access: string, expires: number) => ({
+    path: ".paws/opencode-credential.json",
+    data: encoded({ type: "oauth", access, refresh: "", expires }),
+  }),
+  "Google AI plan": (access: string, expires: number) => ({
+    path: ".paws/opencode-google-ai-plan.json",
+    data: encoded({ type: "oauth", access, refresh: "", expires }),
+  }),
+};
+
+test.each(["device", "Google AI plan"] as const)(
+  "an OpenCode %s sign-in is renewed in place, survives a restart and leaves nothing behind",
+  async (kind) => {
+    await withRunner(async ({ daemon, home, uploads, plane, restart }) => {
+      const signIn = openCodeSignIns[kind];
+      const expiry = plane.now + 3_600_000;
+      plane.files = [signIn("first", expiry)];
+      const check = {
+        ...command("opencode-run", "login_check"),
+        agent: "opencode" as const,
+        expiresAt: expiry + 3_600_000,
+      };
+      plane.commands = () => [check];
+      expect((await daemon.pollCommands()).rejected).toEqual([]);
+      const dir = openRunnerAccountHome(home, account, "opencode");
+      const path = join(dir, plane.files[0]!.path);
+      expect(readFileSync(path, "utf8")).toContain("first");
+
+      plane.files = [signIn("second", expiry + 3_600_000)];
+      plane.version++;
+      plane.now = expiry - 600_000;
+      daemon = restart();
+      await sync(daemon);
+      expect(readFileSync(path, "utf8")).toContain("second");
+
+      daemon.returnCredentials(check.id, EXECUTION, null);
+      plane.commands = () => [];
+      plane.now = check.expiresAt + 1;
+      await sync(daemon);
+      expect(uploads).toEqual([]);
+      expect(existsSync(path)).toBe(false);
+    });
+  },
+);
+
+test("an OpenCode account holds one kind of sign-in, apart from every other account", () => {
+  const home = mkdtempSync(join(tmpdir(), "paws-opencode-profile-"));
+  try {
+    const files = runnerAgentCredentials(home);
+    const device = openCodeSignIns.device("device-access", 1);
+    const plan = openCodeSignIns["Google AI plan"]("plan-access", 1);
+    const key = {
+      path: ".paws/api-key.json",
+      data: encoded({ kind: "api_key", agent: "opencode", key: "router-key" }),
+    };
+    for (const mixed of [
+      [device, plan],
+      [plan, key],
+      [device, key],
+      [device, device],
+      [device, stored[0]!],
+      [{ path: "../outside.json", data: "e30=" }],
+    ])
+      expect(() => files.write(account, "opencode", mixed)).toThrow("Agent sign-in is unsafe");
+    expect(existsSync(join(home, ".paws-accounts"))).toBe(false);
+
+    const other = { accountId: "account-2", bindingId: "binding-2" };
+    files.write(account, "opencode", [device]);
+    files.write(other, "opencode", [key]);
+    expect(() => files.write(account, "opencode", [plan])).toThrow("Agent sign-in is unsafe");
+    const held = (binding: string, path: string) =>
+      existsSync(join(home, ".paws-accounts", binding, path));
+    expect(held("binding-1", device.path)).toBe(true);
+    expect(held("binding-1", key.path)).toBe(false);
+    expect(held("binding-2", device.path)).toBe(false);
+    files.remove(account, "opencode");
+    expect(held("binding-1", device.path)).toBe(false);
+    expect(held("binding-2", key.path)).toBe(true);
+    files.write(account, "opencode", [plan]);
+    expect(held("binding-1", plan.path)).toBe(true);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});

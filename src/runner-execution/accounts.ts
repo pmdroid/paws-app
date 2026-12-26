@@ -412,8 +412,8 @@ export function runnerAgentCredentials(
     },
     write(account, agent, written, replace = false) {
       const selected = runnerCredentialProfile(agent);
-      const { profile } = selected;
-      if (tmpfs && agent === "opencode") {
+      const { profile, modes } = selected;
+      if (tmpfs && profile.id === "opencode") {
         if (owners.agentUid === owners.runnerUid)
           throw new RunnerAccountHomeError("Issue VM OpenCode requires paws-agent");
         const root = join(agentHome, RUNNER_ACCOUNT_HOMES);
@@ -426,17 +426,14 @@ export function runnerAgentCredentials(
         throw new RunnerAccountHomeError("Agent sign-ins on an issue VM need a tmpfs account root");
       markRunnerAccountSignedIn(home, account, agent, owners);
       const busy = activeExecutions(home).length > 0;
-      const claude = profile?.id === claudeCredentials.id ? profile : undefined;
+      const claude = profile.id === claudeCredentials.id ? profile : undefined;
       const oauth = claude && paths.has(claude.oauth);
-      if (profile) {
-        const modes = [...(claude ? [claude.oauth] : []), profile.key, profile.stored];
-        const incoming = modes.find((path) => paths.has(path));
-        if (
-          incoming &&
-          modes.some((path) => path !== incoming && withCredentialPath(join(home, path), present))
-        )
-          throw new RunnerAccountHomeError("Agent sign-in is unsafe");
-      }
+      const incoming = modes.find((path) => paths.has(path));
+      if (
+        incoming &&
+        modes.some((path) => path !== incoming && withCredentialPath(join(home, path), present))
+      )
+        throw new RunnerAccountHomeError("Agent sign-in is unsafe");
       for (const file of written) {
         if (oauth && (file.path === claude.stored || file.path === claude.key)) continue;
         const target = join(home, file.path);
@@ -464,8 +461,7 @@ export function runnerAgentCredentials(
       withCredentialPath(returnedPath(account, executionId), unlinkSync);
     },
     leased(account, agent) {
-      const path = runnerCredentialProfile(agent).profile?.stored;
-      if (!path) return false;
+      const path = runnerCredentialProfile(agent).profile.stored;
       const data = readCredentialFile(join(runnerAccountHome(agentHome, account), path))?.toString(
         "base64",
       );
@@ -491,7 +487,7 @@ export function returnRunnerAgentCredentials(
   signingIn = false,
 ): void {
   const { files, profile, validate } = runnerCredentialProfile(agent);
-  const claude = profile?.id === claudeCredentials.id ? profile : undefined;
+  const claude = profile.id === claudeCredentials.id ? profile : undefined;
   const oauth = claude && withCredentialPath(join(home, claude.oauth), present);
   if (!signingIn && oauth) return;
   const read: RunnerAgentCredentialFiles = [];
