@@ -326,6 +326,9 @@ describe("the Linear session mirror", () => {
     expect(tracker.progress.at(-1)?.body).toBe(
       "[P-1](<https://paws.example/dashboard/issues/P-1>)",
     );
+    const queued = "activity:outbox:reply:remaining:item-1";
+    await mirror.deliver(event({ kind: "response", eventId: queued, body }, 3));
+    expect(tracker.progress.at(-1)?.body).toContain("https://paws.example/dashboard/issues/P-1");
   });
 
   test("a delegation is acknowledged at once and shows the Paws session that starts on it", async () => {
