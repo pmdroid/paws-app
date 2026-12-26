@@ -146,6 +146,7 @@ async function turn(
       steps: [
         {
           type: "spawn",
+          wait: true,
           command: "/bin/sh",
           args: [
             "-c",

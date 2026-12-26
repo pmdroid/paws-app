@@ -651,11 +651,13 @@ async function runSteps(steps: FakeStep[], prompt: number | string | null): Prom
       continue;
     }
     if (step.type === "spawn") {
-      spawn(step.command, step.args ?? [], {
+      const child = spawn(step.command, step.args ?? [], {
         detached: step.detached === true,
         stdio: "ignore",
         env: step.env ?? process.env,
-      }).unref();
+      });
+      if (step.wait) await new Promise((resolve) => child.once("close", resolve));
+      else child.unref();
       continue;
     }
     if (step.type === "crash") process.exit(23);

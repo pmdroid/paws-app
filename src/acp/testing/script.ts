@@ -34,6 +34,7 @@ export type FakeStep =
       command: string;
       args?: string[];
       detached?: boolean;
+      wait?: boolean;
       env?: Record<string, string>;
     }
   | { type: "ask_team"; question: string; options?: readonly AskTeamOption[]; context?: string }
