@@ -14,6 +14,7 @@ import {
   getLinearSessionGeneration,
   getWorkItem,
   insertQueuedItem,
+  itemFiledIssuesSteps,
   JobLoop,
   listOutbox,
   OutboxDispatcher,
@@ -33,7 +34,9 @@ import {
   createLinearClient,
   createLinearTracker,
 } from "../src/linear";
-import { attachOrchestrator, LinearTaskAccess } from "../src/loop";
+import { followUpMember } from "./follow-up-member";
+import { seed } from "./pglite-fixtures";
+import { attachOrchestrator, deliverLinearOutbox, LinearTaskAccess } from "../src/loop";
 import { tempHome } from "./helpers";
 import { tempStore } from "./pglite";
 
@@ -373,23 +376,32 @@ test("a remaining row skips the part already filed before the update", async () 
   const f = await fixture();
   try {
     await mergeWithRemaining(f);
-    const parent = await f.tracker.loadEpic(f.item.linearIssueId!);
-    f.tracker.loadEpic = async () => ({
-      ...parent,
-      subIssues: [
-        {
-          linearIssueId: subIssueId("remaining:" + f.item.id, 0),
-          identifier: "OLD-1",
-          title: "Part 2",
-        },
-      ],
-    });
+    await seed(f.db, (q) =>
+      q.orm
+        .insert(q.t.workspace)
+        .values({ id: "workspace", linearOrganizationId: "org", name: "Acme", createdAt: 1 }),
+    );
+    await followUpMember(f.db, "human");
+    const row = (await listOutbox(f.db)).find((m) => m.op === "linear.remaining_issues")!;
+    f.tracker.subIssues.set("different-parent", [
+      {
+        id: subIssueId("remaining:" + f.item.id, 0),
+        identifier: "OLD-1",
+        key: "old",
+        blockedBy: [],
+        url: "https://linear.app/test/issue/OLD-1",
+      },
+    ]);
     for (let i = 0; i < 3; i++) {
       await f.outbox.tick();
       await f.outbox.idle();
     }
     expect(f.tracker.progress.at(-1)?.body).toContain("Part 3");
     expect(f.tracker.progress.at(-1)?.body).not.toContain("Part 2");
+    f.tracker.subIssues.clear();
+    await deliverLinearOutbox(row, f.tracker, async () => {}, undefined, f.db);
+    const links = await f.db.run((q) => itemFiledIssuesSteps(q, f.item.id));
+    expect(links.map((link) => link.title)).toEqual(["Part 3"]);
     expect(f.tracker.subIssueRequests).toEqual([]);
   } finally {
     await f.close();

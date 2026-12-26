@@ -190,8 +190,9 @@ export async function deliverLinearOutbox(
     const itemId = readString(payload, "itemId");
     if (!store || !itemId) throw new Error("Missing origin for remaining work");
     const request = remainingIssuesRequest(message, payload);
-    const parent = await tracker.loadEpic(request.parentIssueId);
-    const alreadyFiled = new Set(parent.subIssues.map((s) => s.linearIssueId));
+    if (!tracker.existingIssueIds) throw new Error("Cannot check previously filed issues.");
+    const ids = request.drafts.map((_, i) => subIssueId(request.key, i));
+    const alreadyFiled = await tracker.existingIssueIds(ids, options);
     const drafts = request.drafts.filter((_, i) => !alreadyFiled.has(subIssueId(request.key, i)));
     if (!drafts.length) return;
     return store.transaction(function* (q) {
@@ -199,6 +200,10 @@ export async function deliverLinearOutbox(
       const item = yield* getWorkItemSteps(q, itemId);
       if (!item || item.linearIssueId !== request.parentIssueId || item.state !== "merged")
         throw new Error("Missing merged origin for remaining work");
+      if (item.sessionKey) {
+        const rows = yield* listOutboxSteps(q, item.sessionKey);
+        if (rows.some((row) => row.idempotencyKey === `reply:remaining:${item.id}`)) return;
+      }
       yield* keepLeftForLaterSteps(() => now)(q, item, drafts);
     });
   }

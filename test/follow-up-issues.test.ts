@@ -3,6 +3,7 @@ import { asc, eq } from "drizzle-orm";
 import { FakeClock } from "../src/core";
 import {
   getWorkItem,
+  sessionActivitySteps,
   ISSUE_SOURCE_TARGET,
   OutboxDispatcher,
   workStartSteps,
@@ -13,8 +14,11 @@ import { createFakeTracker, createLinearIssueProvider } from "../src/linear";
 import {
   createFakeIssueProvider,
   fakeIssueProviderDefinition,
+  githubIssuesDefinition,
+  jiraIssueSourceDefinition,
   type FakeIssueProvider,
 } from "../src/plugins";
+import { keepLeftForLaterSteps } from "../src/loop";
 import { dismissWork, startWork } from "../src/work-start";
 import { tempStore } from "./pglite";
 import { seed } from "./pglite-fixtures";
@@ -108,6 +112,38 @@ async function followUps(kind: FollowUpKind = "plan") {
     keys: saved.items.map((i) => i.identifier),
     save,
   };
+}
+
+for (const definition of [jiraIssueSourceDefinition, githubIssuesDefinition]) {
+  for (const active of [true, false]) {
+    test(`${definition.name} keeps remaining work in the session with active member ${active}`, async () => {
+      await wired.intake.stop();
+      const instance = definition.name;
+      provider = createFakeIssueProvider({ instance });
+      provider.users.set("actor", { id: "actor", name: "Ada", email: "ada@example.test" });
+      wired = await wireSources(store.db, { issueProviders: [{ instance, definition, provider }] });
+      outbox.setTargetHandler(ISSUE_SOURCE_TARGET, wired.deliverIssueUpdate);
+      provider.addIssue({ externalId: "iss", key: "X-1", title: "Work" });
+      provider.record({ externalId: "iss", event: "start_requested", actorId: "actor" });
+      await wired.intake.pollOnce(instance);
+      await wired.intake.drain();
+      const origin = (await getWorkItem(store.db, (await items())[0]!.id))!;
+      expect(origin.sessionKey).toBeNull();
+      if (!active)
+        await seed(store.db, (q) => q.orm.update(q.t.workspaceMember).set({ active: 0 }));
+      for (let i = 0; i < 2; i++)
+        await store.db.transaction((q) => keepLeftForLaterSteps(Date.now)(q, origin, DRAFTS));
+      await deliver();
+      const responses = await store.db.run((q) =>
+        sessionActivitySteps(q, { itemId: origin.id, sessionIds: [] }),
+      );
+      const replies = responses.filter((r) => r.sourceKey.startsWith("reply:remaining:"));
+      expect(replies).toHaveLength(1);
+      expect(replies[0]!.body).toContain(active ? "/dashboard/issues/" : "Store it.");
+      expect(await items()).toHaveLength(active ? 3 : 1);
+      expect(provider.filed.size).toBe(0);
+    });
+  }
 }
 
 test("a plan keeps its steps and keys in Paws, once", async () => {
