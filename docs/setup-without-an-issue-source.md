@@ -16,7 +16,7 @@ An App you already use with Paws needs only the sign-in callback added.
 
 Set the App on the server before you start Paws: `GITHUB_APP_ID`, `PAWS_GITHUB_CLIENT_ID`, `PAWS_GITHUB_CLIENT_SECRET` and `GITHUB_APP_PRIVATE_KEY_PATH` ([Configure Paws](github-app.md#configure-paws)). Sign-in uses the App's client ID and secret, and Paws reads them when it starts, so the first person can't sign in before they are set. Saving the App in Workspace › Integrations needs a signed-in admin, so it can't replace these values for the first sign-in.
 
-Then start Paws with the public dashboard. GitHub is the default sign-in of a new Paws, and `PAWS_SIGN_IN=github` sets it for a Paws that signed in with Linear:
+Then start Paws with the public dashboard. GitHub is the default sign-in of a new Paws, and `PAWS_SIGN_IN=github` sets it for a Paws that signed in with Linear. Keep it set there, because without it such a Paws goes back to Linear sign-in:
 
 ```sh
 PAWS_PUBLIC_DASHBOARD=1 \

@@ -1,6 +1,6 @@
 # Paws
 
-Paws picks up issues you delegate in Linear, runs coding agents in issue VMs, checks their work with Closeout, and opens or merges pull requests on GitHub.
+Paws picks up issues you delegate in Linear or start from its dashboard, runs coding agents in issue VMs, checks their work with Closeout, and opens or merges pull requests on GitHub.
 
 ## Set up Paws
 
@@ -15,15 +15,15 @@ To use Paws alone on one Linux computer, without GitHub or Linear, follow [Run P
 
 To send work events to another service, configure [workspace webhooks](docs/workspace-webhooks.md).
 
-Configure [workspace access](docs/workspace-access.md) and a [GitHub App](docs/github-app.md), then start Paws:
+A new Paws signs people in with GitHub. Create a [GitHub App](docs/github-app.md) and [set up Paws with no issue source](docs/setup-without-an-issue-source.md). To sign in with Linear instead, configure [workspace access](docs/workspace-access.md) with `PAWS_SIGN_IN=linear` and a GitHub App. Then start Paws:
 
 ```sh
 bun run paws
 ```
 
-Open your configured HTTPS address. A Linear workspace administrator signs in and authorizes Paws. In Integrations, connect GitHub and choose repositories and their Linear teams. [Add a Linux VM host](docs/runner-enrollment.md) or set up a [cloud provider for issue VMs](docs/create-vm.md#issue-vms), then sign in to coding agents in Settings › Agent accounts.
+Run `bun run paws setup-link` and open the link it prints. The first person to sign in there is the admin; with Linear sign-in, that is a Linear workspace administrator who also authorizes Paws. In Integrations, connect GitHub and choose repositories. [Add a Linux VM host](docs/runner-enrollment.md) or set up a [cloud provider for issue VMs](docs/create-vm.md#issue-vms), then sign in to coding agents in Settings › Agent accounts.
 
-Workspace › Integrations lists the prerequisite checks under Prerequisites. Paws starts work after the Linear workspace is configured.
+Workspace › Integrations lists the prerequisite checks under Prerequisites. Paws starts work once they pass.
 
 ## Install the control plane from the package
 
