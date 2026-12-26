@@ -1,14 +1,17 @@
 import { describe, expect, test } from "bun:test";
+import { Window } from "happy-dom";
 import {
   acceptAnswer,
   acceptChange,
   askForMoreWork,
+  createLocalChange,
   type LocalChange,
   parseLocalChange,
   renderLocalChange,
   type Send,
   SOURCE_MOVED_REQUEST,
 } from "./local-change";
+import { settleReactWork } from "./settle-react";
 
 const BASE = "a".repeat(40);
 const HEAD = "b".repeat(40);
@@ -154,5 +157,36 @@ describe("the change to a local folder", () => {
     expect(body).toMatchObject({
       ...{ itemId: "01J", message: "Bigger", startFresh: true, continueChange: true },
     });
+  });
+
+  test("the answer to a press is brought onto the screen, and asks for the new commits", async () => {
+    const before = { window: globalThis.window, document: globalThis.document, fetch };
+    const window = new Window({ url: "https://paws.example.test" });
+    globalThis.window = window as unknown as typeof globalThis.window;
+    globalThis.document = window.document as unknown as Document;
+    globalThis.fetch = (async (_url: string, init?: RequestInit) =>
+      init?.method === "POST"
+        ? Response.json({ outcome: "refused", reason: "source_moved" }, { status: 409 })
+        : Response.json(answer)) as typeof fetch;
+    const root = document.createElement("div");
+    const seen = Promise.withResolvers<string>();
+    Reflect.set(window.HTMLElement.prototype, "scrollIntoView", function (this: HTMLElement) {
+      seen.resolve(this.textContent ?? "");
+    });
+    try {
+      createLocalChange().mount(root, "01J");
+      while (!root.querySelector("form")) await Bun.sleep(1);
+      root
+        .querySelector("[data-local-change-accept]")!
+        .dispatchEvent(new window.Event("submit", { cancelable: true }) as unknown as Event);
+      expect(await seen.promise).toStartWith("Nothing was written.");
+      expect(root.querySelector<HTMLTextAreaElement>("[name=message]")!.value).toBe(
+        SOURCE_MOVED_REQUEST,
+      );
+    } finally {
+      await settleReactWork();
+      Object.assign(globalThis, before);
+      await window.happyDOM.close();
+    }
   });
 });

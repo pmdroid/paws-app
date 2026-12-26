@@ -86,7 +86,7 @@ export default [
           : route.fallback(),
       );
       await page.getByRole("button", { name: "Accept as a new branch" }).click();
-      await page.getByText("Nothing was written.").scrollIntoViewIfNeeded();
+      await page.getByText("Nothing was written.").waitFor();
     },
   },
   {

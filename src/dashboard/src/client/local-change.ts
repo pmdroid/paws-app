@@ -379,6 +379,11 @@ export function createLocalChange() {
     drawn = null;
     paint();
     await load(itemId);
+    // Why: On a phone the answer is below the screen when the owner presses the first button.
+    if (item === itemId)
+      root
+        ?.querySelector<HTMLElement>("[data-local-change-status]")
+        ?.scrollIntoView({ block: "nearest" });
   }
 
   return {
