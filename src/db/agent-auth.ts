@@ -5,7 +5,7 @@ import {
 import { and, eq, isNull, like, ne, sql } from "drizzle-orm";
 import { agentIdProblem } from "./agent-id";
 import { AgentAccountError } from "./agent-accounts";
-import { readSettingSteps, updateSettingSteps } from "./settings";
+import { readSettingForUpdateSteps, readSettingSteps, updateSettingSteps } from "./settings";
 import type { Q, Steps } from "./db";
 const key = (id: string) => `agent-auth:${id}`;
 export function* deviceAccountSteps(q: Q, workspaceId: string, id: string): Steps<string> {
@@ -20,8 +20,8 @@ export function* deviceAccountSteps(q: Q, workspaceId: string, id: string): Step
     throw new AgentAccountError("not_found", "Device sign-in account is unavailable");
   return row.agent;
 }
-export function* readAgentAuthSteps(q: Q, id: string) {
-  return yield* readSettingSteps(q, key(id));
+export function* readAgentAuthSteps(q: Q, id: string, lock = false) {
+  return yield* (lock ? readSettingForUpdateSteps : readSettingSteps)(q, key(id));
 }
 export function* writeAgentAuthSteps(q: Q, id: string, value: string) {
   yield* updateSettingSteps(q, key(id), () => value);
