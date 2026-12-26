@@ -486,7 +486,7 @@ test("the Settings link returns to Settings, and a forged return_path never leav
         }),
       ).rejects.toThrow();
     }
-    expect(attributionReturnPath(onboarding)).toBe(onboarding);
+    expect(attributionReturnPath(onboarding)).toBe("/dashboard/settings/account");
     expect(attributionReturnPath("/dashboard/settings/account")).toBe(
       "/dashboard/settings/account",
     );

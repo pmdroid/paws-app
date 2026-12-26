@@ -12,15 +12,10 @@ export type VerifiedGitHubAttribution = { id: number; login: string; name: strin
 export type AttributionBinding = { workspaceId: string; userId: string; sessionHash: string };
 
 export const ATTRIBUTION_SETTINGS_PATH = dashboardPath("/settings/account");
-const ONBOARDING_RETURN = /^\/onboard\/[A-Za-z0-9]{26}$/;
 
-/* Security: The page a GitHub credit callback may return to: Settings → Account or one onboarding
- * page. Anything else, including a forged or damaged stored value, becomes Settings → Account.
- */
-export function attributionReturnPath(value: string | null | undefined): string {
-  return typeof value === "string" && ONBOARDING_RETURN.test(value)
-    ? value
-    : ATTRIBUTION_SETTINGS_PATH;
+/* Security: A GitHub credit callback returns only to Settings → Account. A forged, damaged or old stored value becomes that page too. */
+export function attributionReturnPath(_value?: string | null): string {
+  return ATTRIBUTION_SETTINGS_PATH;
 }
 
 export function* requireAttributionSessionSteps(q: Q, binding: AttributionBinding, now: number) {
@@ -69,7 +64,7 @@ type BeginInput = {
 export function* beginGitHubAttributionSteps(q: Q, binding: AttributionBinding, input: BeginInput) {
   const returnPath = input.returnPath ?? ATTRIBUTION_SETTINGS_PATH;
   if (attributionReturnPath(returnPath) !== returnPath)
-    throw new Error("GitHub credit can only return to Settings or an onboarding page.");
+    throw new Error("GitHub credit can only return to Settings.");
   const { verifiedGithubAttribution: v, githubAttributionRequest: r } = q.t;
   yield* requireAttributionSessionSteps(q, binding, input.now);
   const [verified] = yield* q.all(
