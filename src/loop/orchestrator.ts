@@ -173,7 +173,6 @@ import {
   activityKey,
   announceFixRound,
   finishFixRound,
-  itemEntries,
   noteCloseoutWait,
   noteMergeWait,
   probeStarted,
@@ -1347,7 +1346,6 @@ export class Orchestrator {
   private catchUpFn: () => Promise<void>;
   private readonly askedRuns = new Set<string>();
   private readonly collaboratorPermission = cachedRepositoryPermission();
-  private readonly linearFiled = new Map<string, Map<string, number>>();
   private readonly preparationFailures = new WeakSet<object>();
   private readonly pullRequestReads = new Set<string>();
   private readonly itemIdentifiers = new Map<string, string>();
@@ -11799,7 +11797,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
 
   private async forgetEndedItems(): Promise<void> {
     const remembered = new Set([
-      ...this.linearFiled.keys(),
       ...this.pullRequestReads,
       ...this.notedRunnerTests,
       ...this.runStartHeads.keys(),
@@ -11813,7 +11810,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       const state = states.get(itemId) as WorkItemState | undefined;
       if (state !== undefined && state !== "failed" && !isTerminalWorkItemState(state)) continue;
       if (this.jobContexts.has(itemId) || this.liveItem(itemId)) continue;
-      this.linearFiled.delete(itemId);
       this.pullRequestReads.delete(itemId);
       this.notedRunnerTests.delete(itemId);
       this.runStartHeads.delete(itemId);
@@ -15893,8 +15889,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
             store: this.store,
             tracker: this.tracker,
             item,
-            runId: input.runId,
-            filed: itemEntries(this.linearFiled, item.id),
           })
         : undefined,
       repositories,

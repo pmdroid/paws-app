@@ -13,7 +13,7 @@ import {
 import { journal, journalCaught } from "../journal";
 import type { CodeHost } from "../plugins";
 import { repositoryDescriptionLine, type RepositoryConfigReader } from "../repository-config";
-import { delegatorSteps, type HostTools } from "./linear-tools";
+import { delegatorSteps, unavailableHostTool, type HostTools } from "./linear-tools";
 
 export const REPOSITORY_PAGE = 100;
 
@@ -123,12 +123,12 @@ export async function repositoryTools(
 
 export function joinHostTools(...sets: (HostTools | undefined)[]): HostTools | undefined {
   const present = sets.filter((set): set is HostTools => !!set?.definitions.length);
-  if (present.length < 2) return present[0];
+  if (!present.length) return undefined;
   return {
     definitions: present.flatMap((set) => [...set.definitions]),
     async call(name, args) {
       const owner = present.find((set) => set.definitions.some((tool) => tool.name === name));
-      return owner ? owner.call(name, args) : { text: `Unknown tool ${name}.`, isError: true };
+      return owner ? owner.call(name, args) : unavailableHostTool(name);
     },
   };
 }
