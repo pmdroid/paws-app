@@ -20,7 +20,12 @@ import {
   issueVmPlacementSteps,
   issueVmSpendSteps,
 } from "../../src/issue-vm";
-import { createFakeBoat, createFakeBootstrap, createFakeExeDev } from "../../src/provisioning";
+import {
+  ACCOUNT_HOMES_TMPFS_COMMAND,
+  createFakeBoat,
+  createFakeBootstrap,
+  createFakeExeDev,
+} from "../../src/provisioning";
 import { setJournalSink } from "../../src/journal";
 import { reportIssueVmPhaseSteps } from "../../src/loop";
 import { dispatch } from "../../src/scheduler";
@@ -129,6 +134,7 @@ export default {
     await place();
     const row = (await vm())!;
     const name = issueVmName(row.id, "exe-dev");
+    exeDev.scriptExec(name, ACCOUNT_HOMES_TMPFS_COMMAND, {});
     exeDev.scriptExec(name, /apt-get install .* -- binutils|runner sleep-check/, {});
     exeDev.scriptExec(name, /^if \[ -s \/tmp\/paws-iv-packages/, [
       { stdout: "running\n" },

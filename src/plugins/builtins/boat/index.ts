@@ -73,7 +73,14 @@ export const boatVmSettings = {
 
 export const boatVmDefinition = definePlugin({
   kind: "vm-provider",
-  vm: { label: "Boat", secret: { name: "boat", label: "boat API key" }, member: true },
+  vm: {
+    namePrefix: "paws-",
+    recheckWake: true,
+    reuseSleeping: true,
+    label: "Boat",
+    secret: { name: "boat", label: "boat API key" },
+    member: true,
+  },
   name: "boat",
   apiVersion: PLUGIN_API_VERSION,
   implementationVersion: "0.1.0",

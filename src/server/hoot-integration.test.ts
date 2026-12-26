@@ -14,7 +14,7 @@ import {
 } from "../db";
 import { tempStore } from "../../test/pglite";
 import { seed } from "../../test/pglite-fixtures";
-import { createLinearProjectIssues, type HootIssueActor } from "../linear";
+import { createLinearProjectIssues } from "../linear";
 import { HOOT_WORK_PATH } from "./hoot-work";
 import { issueWorkspaceSession, workspaceSessionCookie } from "../workspace";
 import {
@@ -27,7 +27,14 @@ import {
   loadHootIntegration,
   routeHootIntegration,
 } from "./hoot-integration";
-import { LINK_APPROVE, LINK_EXCHANGE, LINK_REVOKE, LINK_START, USER_GRANT } from "./hoot-links";
+import {
+  LINK_APPROVE,
+  LINK_EXCHANGE,
+  LINK_REVOKE,
+  LINK_START,
+  USER_GRANT,
+  type HootIssueActor,
+} from "./hoot-links";
 
 const token = "a".repeat(64);
 const organizationId = "10000000-0000-4000-8000-000000000001";
