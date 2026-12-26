@@ -164,6 +164,7 @@ export function* bindingReadinessRowSteps(q: Q, bindingId: string) {
         accountId: b.accountId,
         agent: a.agent,
         credential: s.ciphertext,
+        refreshLease: c.refreshLease,
         bindingRemoved: b.removedAt,
         accountRemoved: a.removedAt,
         enabled: a.enabled,

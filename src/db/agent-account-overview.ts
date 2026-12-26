@@ -125,7 +125,7 @@ export function* agentAccountOverviewSteps(
         recheckAt: row.recheckAt,
       });
   const expired = new Set<string>();
-  for (const row of accounts) if (yield* agentAuthFailureSteps(q, row.id)) expired.add(row.id);
+  for (const row of accounts) if (yield* agentAuthFailureSteps(q, row.id, now)) expired.add(row.id);
   return accounts.map((row) => ({
     id: row.id,
     agent: row.agent,
