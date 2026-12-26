@@ -1,5 +1,5 @@
 import { pinFixtureModel } from "../choose-fixture-agent";
-import { acceptedBundles, directGitRelay } from "../run-bundle-fake";
+import { acceptedBundles, directGitRelay, publishingTo } from "../run-bundle-fake";
 import { bindFixtureAccounts } from "../pglite-fixtures";
 import { boundHeartbeat, boundResultSubmissions } from "../bound-runner-account";
 import { migratedHome } from "../helpers";
@@ -342,9 +342,7 @@ const runtimeOptions: Parameters<typeof openRunnerRuntime>[0] = {
   onError: (e) => errors.push(e.message),
   networkGit: async (input) => {
     if (input.operation === "clone") await git(["clone", "--bare", origin, input.dest!]);
-    else if (input.operation === "fetch")
-      await git(["-C", input.dest!, "fetch", origin, "+refs/heads/*:refs/heads/*"]);
-    else await git(["-C", input.cwd, "push", origin, input.refspec!]);
+    else await git(["-C", input.dest!, "fetch", origin, "+refs/heads/*:refs/heads/*"]);
   },
   broker: {
     async start(id) {
@@ -367,7 +365,12 @@ const runtimeOptions: Parameters<typeof openRunnerRuntime>[0] = {
     alive: (id) => !finished.has(id) && !stopped.has(id),
   },
   daemon: {
-    ...acceptedBundles(),
+    ...acceptedBundles(async (handedOver, bundle, owner) => {
+      reachable();
+      const items = await listWorkItems(paws.store);
+      const item = items.find((i) => "runId" in owner && i.currentRunId === owner.runId)!;
+      return publishingTo(origin, `refs/heads/${item.branchName}`)(handedOver, bundle, owner);
+    }),
     gitRelay: {
       async open(target) {
         if (preparationGate) {

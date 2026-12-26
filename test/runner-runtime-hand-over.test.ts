@@ -106,7 +106,7 @@ async function fixture({
   let answers = 0;
   const publish = publishingTo(join(root, "origin.git"), BRANCH);
   const bundles = acceptedBundles(
-    (finish, bundle) => settle?.(++answers) ?? publish(finish, bundle),
+    (finish, bundle, owner) => settle?.(++answers) ?? publish(finish, bundle, owner),
   );
   const reach = (step: Step) => {
     const refused = refuse?.(step);

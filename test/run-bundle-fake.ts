@@ -5,7 +5,7 @@ import { git } from "../src/acp";
 import type { GitCommitPolicy } from "../src/core";
 import { createFakeRepositoryAccess } from "../src/git";
 import { checkRunHistory, publishStoredBundle } from "../src/runner-bundles";
-import type { GitRelay } from "../src/runner-daemon";
+import type { GitRelay, RunnerDaemon } from "../src/runner-daemon";
 import type {
   RunBundleChunk,
   RunBundleFinish,
@@ -25,9 +25,11 @@ export function directGitRelay(onClose?: (url: string) => void): GitRelay {
 }
 
 type RunBundleReceipt = ReturnType<typeof RunBundleReceiptSchema.parse>;
+type RunBundleOwner = Parameters<RunnerDaemon["bundlePublication"]>[0];
 export type Settle = (
   finish: RunBundleFinish,
   bundle: Buffer,
+  owner: RunBundleOwner,
 ) => RunPublication | Promise<RunPublication>;
 
 // Why: Paws stores a bundle's chunks, seals it, and answers what came of its commits.
@@ -57,9 +59,9 @@ export function acceptedBundles(
       if (finish.kind === "rebase") return { ...receipt, kind: finish.kind };
       return { ...receipt, kind: finish.kind, generation: finish.generation };
     },
-    async bundlePublication(_owner: object, id: string): Promise<RunPublication> {
+    async bundlePublication(owner: RunBundleOwner, id: string): Promise<RunPublication> {
       const { finish, bundle } = sealed.get(id)!;
-      return settle(finish, bundle);
+      return settle(finish, bundle, owner);
     },
   };
 }
