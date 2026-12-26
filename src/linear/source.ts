@@ -12,6 +12,7 @@ import {
   type IssueSource,
   type IssueSourceConnected,
   type IssueSourceContext,
+  type IssueSourceSignIn,
   type IssueSourceState,
   type JsonValue,
 } from "../plugins";
@@ -214,6 +215,7 @@ export type LinearSourceInstall = {
 };
 
 export type LinearSourceOptions = {
+  signIn?: IssueSourceSignIn;
   issueHistory?: IssueHistory;
   handledStart?: (instance: string, issueId: string, eventId: string) => Promise<boolean>;
   env?: EnvSource;
@@ -966,6 +968,7 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
   const source: LinearSource = {
     definition: linearSourceDefinition,
     label: "Linear",
+    ...(options.signIn ? { signIn: options.signIn } : {}),
     identify: {
       async start(context, { state, callbackUrl }) {
         const { clientId, codeVerifier } = await memberGrant(context, state);

@@ -15,7 +15,7 @@ import {
   type WorkspaceSession,
   type Db,
 } from "../db";
-import type { LinearMembershipReads } from "../linear";
+import type { IssueSourceMembers } from "../plugins";
 import { validWorkspaceCsrf, type WorkspacePrincipal } from "./session";
 
 export async function handleWorkspaceAdministration(
@@ -27,7 +27,7 @@ export async function handleWorkspaceAdministration(
     origin: string;
     now: number;
     /* Invariant: Absent when Paws runs without Linear and people sign in with GitHub. */
-    memberships?: LinearMembershipReads;
+    memberships?: IssueSourceMembers;
     interruptItem?: (itemId: string) => Promise<void>;
     onMemberRevoked?: () => Promise<void>;
     verifyTeam?: (id: string, signal: AbortSignal) => Promise<boolean>;

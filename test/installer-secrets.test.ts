@@ -117,7 +117,7 @@ async function cli(envFile: string): Promise<string> {
 
 test("install secrets with stdin closed reads --env-file and leaves its bytes unchanged", async () => {
   const envFile = join(home, "..", "https.env");
-  const text = `PAWS_HOME=${home}\nPAWS_PUBLIC_URL="https://paws.example.ts.net/"\n# kept`;
+  const text = `PAWS_HOME=${home}\nPAWS_SIGN_IN=linear\nPAWS_PUBLIC_URL="https://paws.example.ts.net/"\n# kept`;
   writeFileSync(envFile, text);
   const missing = await cli(envFile);
   expect(missing).toBe(
@@ -129,12 +129,9 @@ test("install secrets with stdin closed reads --env-file and leaves its bytes un
   expect(readFileSync(envFile, "utf8")).toBe(text);
 });
 
-test("install secrets reads PAWS_SIGN_IN=github from --env-file", async () => {
+test("install secrets prints GitHub sign-in when --env-file names none", async () => {
   const envFile = join(home, "..", "https.env");
-  writeFileSync(
-    envFile,
-    `PAWS_HOME=${home}\nPAWS_PUBLIC_URL=https://paws.example.ts.net\nPAWS_SIGN_IN=github\n`,
-  );
+  writeFileSync(envFile, `PAWS_HOME=${home}\nPAWS_PUBLIC_URL=https://paws.example.ts.net\n`);
   await saveSecret(join(pawsPaths(home).secretsDir, "setup-token"), "token-4711");
   expect(await cli(envFile)).toBe(
     [

@@ -9,7 +9,7 @@ import { checkDatabaseUrl } from "./database";
 import { parseRepositoryList } from "./repositories";
 
 export const LINEAR_WORKSPACE_REQUIRED =
-  "Paws needs a Linear workspace. Set PAWS_PUBLIC_DASHBOARD=1 with PAWS_PUBLIC_URL and the Linear app OAuth client, restart Paws, then sign in to the dashboard as a Linear workspace admin (docs/workspace-access.md).";
+  "Paws needs a Linear workspace. Set PAWS_PUBLIC_DASHBOARD=1 and PAWS_SIGN_IN=linear with PAWS_PUBLIC_URL and the Linear app OAuth client, restart Paws, then sign in to the dashboard as a Linear workspace admin (docs/workspace-access.md).";
 
 export type PawsRole = "all" | "web" | "worker";
 
@@ -121,9 +121,11 @@ export function maxAwakeMsFrom(source: EnvSource = process.env): number {
 
 export type SignInSetting = "linear" | "github" | "local";
 
+/* Invariant: Null when it is not set. What Paws stored then decides, and GitHub is the default. */
 export function signInModeOf(source: EnvSource): SignInSetting | null {
-  const value = optional(source, "PAWS_SIGN_IN") ?? "linear";
-  return value === "linear" || value === "github" || value === "local" ? value : null;
+  const value = optional(source, "PAWS_SIGN_IN");
+  if (value === null || value === "linear" || value === "github" || value === "local") return value;
+  throw new Error('PAWS_SIGN_IN must be "linear", "github" or "local".');
 }
 
 export function roleOf(source: EnvSource): PawsRole {

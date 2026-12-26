@@ -1,1 +1,10 @@
-export default ["journal", "credentials", "db", "linear", "decisions", "dashboard-links", "core"];
+export default [
+  "journal",
+  "credentials",
+  "db",
+  "linear",
+  "decisions",
+  "dashboard-links",
+  "core",
+  "plugins",
+];
