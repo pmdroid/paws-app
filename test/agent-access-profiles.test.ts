@@ -6,7 +6,6 @@ import { join } from "node:path";
 import { accountAgentEnv, agentAccessProfile, minimalAgentEnv } from "../src/acp";
 import { publishRunnerJob } from "../src/runner-execution";
 import { RunnerCommandSchema, RunnerPluginAgentTargetSchema } from "../src/runner-protocol";
-import type { RunnerCommand } from "../src/runner-protocol";
 import { runRunnerWorker } from "../src/runner-worker";
 
 const roots: string[] = [];
@@ -127,7 +126,7 @@ test.skipIf(process.platform !== "linux" || process.getuid?.() === 0).each(agent
       install(root, target);
       const now = Date.now();
       const executionId = "01J0000000000000000000TRN0";
-      const command: RunnerCommand = RunnerCommandSchema.parse({
+      const command = RunnerCommandSchema.parse({
         id: "work-1",
         type: "run",
         runnerId: "box",
@@ -150,8 +149,9 @@ test.skipIf(process.platform !== "linux" || process.getuid?.() === 0).each(agent
         },
         prompt: "Implement the issue",
       });
+      if (command.type !== "run") throw new Error("Expected a run");
       const repositoryBundle = join(root, "source.bundle");
-      writeFileSync(repositoryBundle, "bundle");
+      writeFileSync(repositoryBundle, "bundle", { mode: 0o600 });
       publishRunnerJob(spool, { executionId, command }, { repositoryBundle });
       const home = join(root, "home");
       mkdirSync(home, { mode: 0o700 });
