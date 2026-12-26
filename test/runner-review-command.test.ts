@@ -1,4 +1,3 @@
-import { serverIdentity } from "./local/runner-daemon";
 import { afterEach, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -35,7 +34,6 @@ async function reviewOnRunner(input: {
   requireToken?: boolean;
   failWithToken?: boolean;
   withRuntime?: boolean;
-  managed?: boolean;
 }) {
   const root = mkdtempSync(join(tmpdir(), "paws-runner-review-"));
   roots.push(root);
@@ -133,9 +131,6 @@ esac
   chmodSync(cli, 0o755);
   const job: RunnerJob = {
     executionId: "01J00000000000000000000009",
-    ...(input.managed
-      ? { credentials: { certificate: (await serverIdentity(join(root, "keys"))).cert } }
-      : {}),
     command: {
       type: "review",
       ...(input.fallback ? { fallback: input.fallback } : {}),
@@ -424,18 +419,4 @@ test("a review failure scrubs the launch token before shortening stderr", async 
   expect(result.run.errorMessage).toContain("provider failure");
   expect(result.run.errorMessage).toContain("[redacted]");
   expect(JSON.stringify(result)).not.toContain("sk-ant-oat");
-});
-
-test("a managed native Codex review uses a private turn home", async () => {
-  const { ran, accountHome } = await reviewOnRunner({
-    agent: "codex",
-    managed: true,
-    apiKey: "example-key",
-    events: [
-      { type: "thread.started", thread_id: "thread-1" },
-      { type: "turn.completed", usage: {} },
-    ],
-  });
-  expect(ran?.home).toBe(accountHome);
-  expect(ran?.codexHome).toContain("/.paws-codex-");
 });

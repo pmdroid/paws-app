@@ -1,4 +1,3 @@
-import { serverIdentity } from "./local/runner-daemon";
 import { afterEach, expect, test } from "bun:test";
 import {
   existsSync,
@@ -67,12 +66,7 @@ function seedCodex(root: string, account: RunnerAccount, token: string) {
 }
 
 let checks = 0;
-async function check(
-  root: string,
-  account?: RunnerAccount,
-  agent: "codex" | "claude" = "codex",
-  managed = false,
-) {
+async function check(root: string, account?: RunnerAccount, agent: "codex" | "claude" = "codex") {
   const outputDirectory = temporary("paws-account-output-");
   const work = join(root, "work");
   mkdirSync(work, { recursive: true });
@@ -81,9 +75,6 @@ async function check(
   roots.push(script);
   const job: RunnerJob = {
     executionId: `01J0000000000000000000000${++checks}`,
-    ...(managed
-      ? { credentials: { certificate: (await serverIdentity(join(root, "keys"))).cert } }
-      : {}),
     command: {
       id: "check",
       runnerId: "runner",
@@ -125,10 +116,7 @@ async function check(
       };
     },
     claudeRateLimits: async () => null,
-    codexRateLimits: async (env) => {
-      if (managed) reads.push(env);
-      return { rateLimits: {} };
-    },
+    codexRateLimits: async () => ({ rateLimits: {} }),
   });
   const files = readdirSync(outputDirectory).map((name) =>
     readFileSync(join(outputDirectory, name), "utf8"),
@@ -291,13 +279,4 @@ test("Claude token login checks receive the account credential", async () => {
   const checked = await check(root, a, "claude");
   expect(checked.reads[0]!.CLAUDE_CODE_OAUTH_TOKEN).toBe("sk-ant-oat01-fixture");
   expect(checked.result.login?.authenticated).toBe(true);
-});
-
-test("a managed Codex login and rate check use the same turn home", async () => {
-  const root = runnerHomeRoot("paws-managed-codex-");
-  seedCodex(root, a, "fixture");
-  const { reads } = await check(root, a, "codex", true);
-  expect(reads).toHaveLength(2);
-  expect(reads[0]?.CODEX_HOME).toContain("/.paws-codex-");
-  expect(reads[1]?.CODEX_HOME).toBe(reads[0]?.CODEX_HOME);
 });

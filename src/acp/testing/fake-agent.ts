@@ -440,12 +440,6 @@ async function runSteps(steps: FakeStep[], prompt: number | string | null): Prom
       persist();
       continue;
     }
-    if (step.type === "codex_rotation") {
-      const path = join(process.env.CODEX_HOME!, "auth.json");
-      writeFileSync(path + ".new", step.content, { mode: 0o600, flag: "wx" });
-      renameSync(path + ".new", path);
-      continue;
-    }
     if (step.type === "provider_rotation") {
       const path = join(process.env.HOME!, ".paws/agent-credential.json");
       const digest = () => createHash("sha256").update(readFileSync(path)).digest("hex");
