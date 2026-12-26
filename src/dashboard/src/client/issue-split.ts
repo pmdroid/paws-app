@@ -102,7 +102,7 @@ export function splitCard(input: SplitCardInput): string {
   const body =
     split.status === "edited"
       ? ""
-      : `${draftList(split)}${draftDetail(split, selectedSplitDraft(split))}`;
+      : `${draftList(split)}${draftDetail(split, selectedSplitDraft(split))}${splitChildren(split, identifier, input.linear)}`;
   const form = pending ? decisionForm(input) : "";
   return `<section id="${SPLIT_ANCHOR}" class="issue-line-section issue-split" aria-labelledby="${SPLIT_ANCHOR}-heading" data-split="${esc(split.id)}" data-split-status="${split.status}${split.stale ? "-stale" : ""}"><h2 id="${SPLIT_ANCHOR}-heading">${esc(heading)}</h2><p class="issue-split-lede">${esc(lede(input))}</p>${body}${form}</section>`;
 }
@@ -231,12 +231,13 @@ function draftDetail(split: StatusSplit, index: number): string {
   return `<div id="${SPLIT_ANCHOR}-draft" class="issue-split-draft" aria-live="polite" aria-label="Sub-issue ${index + 1}"><small>${esc(draftHeader(split, draft, index))}</small><h3>${esc(draft.title)}</h3>${para(draft.problem)}${para(draft.evidence)}${steps("Proposed change", draft.change)}${text("Hard cases", draft.hardCases)}${list("Acceptance criteria", draft.acceptance)}${text("Out of scope", draft.leaveAlone)}${text("Other notes", draft.other)}</div>`;
 }
 
-function approveLine(count: number, identifier: string): string {
+function approveLine(count: number, identifier: string, linear: boolean): string {
+  const where = linear ? " in Linear" : "";
   if (count === 1)
-    return `Approving creates the sub-issue in Paws and assigns it to an agent. ${identifier} waits for it to merge.`;
+    return `Approving creates the sub-issue${where} and assigns it to an agent. ${identifier} waits for it to merge.`;
   if (count === 2)
-    return `Approving creates both sub-issues in Paws and assigns them to agents. ${identifier} waits for both to merge.`;
-  return `Approving creates all ${counted(count, "sub-issue")} in Paws and assigns them to agents. ${identifier} waits for all of them to merge.`;
+    return `Approving creates both sub-issues${where} and assigns them to agents. ${identifier} waits for both to merge.`;
+  return `Approving creates all ${counted(count, "sub-issue")}${where} and assigns them to agents. ${identifier} waits for all of them to merge.`;
 }
 
 function decisionForm(input: SplitCardInput): string {
@@ -262,7 +263,7 @@ function decisionForm(input: SplitCardInput): string {
   const native = input.native === true;
   const canApprove = approve !== undefined && (linear || native);
   const explain = canApprove
-    ? approveLine(count, identifier)
+    ? approveLine(count, identifier, linear)
     : "This split cannot be approved here.";
   const open = feedbackShown(id);
   const draft = questionAnswerDraft(id);

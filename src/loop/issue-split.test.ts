@@ -340,6 +340,25 @@ test("a Linear split with an unresolved delegator does not inherit the sole work
   ).toBe(true);
 });
 
+for (const key of ["split", "split-filed"]) {
+  test(`a restarted parent leaves its automatic split with the earlier ${key} operation`, async () => {
+    const { db, item } = await workspace({ approvalsBeforeAuto: 0 });
+    const parent = await item("restarted");
+    await parent.propose(["One"]);
+    const [split] = await splitOf(db, "restarted");
+    await enqueueOutboxOnce(db, {
+      target: "linear",
+      op: key === "split" ? "linear.split" : "activity",
+      orderingKey: "session-restarted",
+      idempotencyKey: `${key}:${split!.id}`,
+      payload: { splitId: split!.id, itemId: "restarted", sessionId: "session-restarted" },
+      now: 20,
+    });
+    expect(await db.transaction((q) => fileAutoSplitSteps(q, "restarted", 30))).toBe(false);
+    expect(await db.run((q) => listWorkGroupChildrenSteps(q, "restarted"))).toEqual([]);
+  });
+}
+
 test("the parent is Done with links once every sub-issue merged", async () => {
   const { db, item } = await workspace({ approvalsBeforeAuto: 0 });
   const parent = await item("parent");

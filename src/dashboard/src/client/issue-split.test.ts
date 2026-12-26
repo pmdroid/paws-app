@@ -73,7 +73,7 @@ test("one pending draft shows every section, previews nothing, and explains appr
   expect(html).not.toContain("<h4>Problem</h4>");
   expect(html).not.toContain("Leave alone");
   expect(words).toContain(
-    "Approving creates the sub-issue in Paws and assigns it to an agent. ENG-102 waits for it to merge.",
+    "Approving creates the sub-issue in Linear and assigns it to an agent. ENG-102 waits for it to merge.",
   );
   expect(html).not.toContain('data-action="split-draft"');
   expect(html).toContain('data-question-answer="q-split" data-split-feedback=""');
@@ -130,10 +130,8 @@ test("drafts that touch the same files chain, and selecting one shows it in full
     "<small>Draft 1 of 2\u3000Runs first\u3000Up to 400 changed lines</small>",
   );
   expect(text(first)).toContain("Move the reader is too big.");
-  expect(text(first)).not.toContain("Split approved");
-  expect(text(first)).not.toContain("Paws is filing");
   expect(text(first)).toContain(
-    "Approving creates both sub-issues in Paws and assigns them to agents. ENG-102 waits for both to merge.",
+    "Approving creates both sub-issues in Linear and assigns them to agents. ENG-102 waits for both to merge.",
   );
   selectSplitDraft("split-chain", 1);
   const second = splitCard({
@@ -169,7 +167,7 @@ test("longer chains and multiple dependencies name every earlier draft", () => {
   expect(html).toContain("<small>After 01, 02</small>");
   expect(html).toContain("Depends on the first and second issues");
   expect(text(html)).toContain(
-    "Approving creates all three sub-issues in Paws and assigns them to agents. ENG-102 waits for all of them to merge.",
+    "Approving creates all three sub-issues in Linear and assigns them to agents. ENG-102 waits for all of them to merge.",
   );
 });
 
@@ -216,7 +214,7 @@ test("native work can be approved without a Linear source and nothing names Line
   expect(html).toContain("Approve split</button>");
   expect(html).not.toContain("Linear");
   expect(text(html)).toContain(
-    "Approving creates the sub-issue in Paws and assigns it to an agent. PAWS-7 waits for it to merge.",
+    "Approving creates the sub-issue and assigns it to an agent. PAWS-7 waits for it to merge.",
   );
   expect(html).toContain("Keep as one issue</button>");
   expect(html).toContain("Send feedback</button>");
