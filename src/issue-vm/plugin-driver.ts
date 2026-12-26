@@ -1,3 +1,5 @@
+import { readVmPluginOptions } from "../config";
+import { issueVmByIdSteps, readSettingSectionsSteps } from "../db";
 import type { VmProviderPlugin } from "../plugins";
 import {
   ACCOUNT_HOMES_TMPFS_COMMAND,
@@ -89,6 +91,21 @@ export function installedVmDriver(
 ) {
   const { adapter, runnerBootstrap: boot, definition, catalogue } = plugin;
   if (!boot || issueVmDriverProblem(plugin)) return null;
+  async function createOptions(name: string) {
+    const spec = definition.vm?.settings;
+    if (!spec) return {};
+    const id = name.slice((definition.vm?.namePrefix ?? "paws-").length).toUpperCase();
+    // Security: Select the workspace from the VM claim and pass only the declared, non-secret fields.
+    return options.store.run(function* (q) {
+      const vm = yield* issueVmByIdSteps(q, id);
+      if (!vm || vm.provider !== definition.name) throw new Error("Missing VM provider claim.");
+      const sections = yield* readSettingSectionsSteps(q, ["vm_options"]);
+      const values = readVmPluginOptions(sections, definition.name, spec, vm.workspaceId);
+      if (spec.fields.some((f) => f.required && !Object.hasOwn(values, f.id)))
+        throw new Error("VM provider settings are incomplete.");
+      return { options: values };
+    });
+  }
   if (boot.kind === "first-boot") {
     if (!options.runnerVersion || !adapter.createFirstBoot) return null;
     return createFirstBootIssueVmDriver({
@@ -98,7 +115,10 @@ export function installedVmDriver(
       adapter: {
         status: (name) => adapter.status(name),
         delete: (name) => adapter.delete(name),
-        createFirstBoot: (...args) => allocating(() => adapter.createFirstBoot!(...args)),
+        async createFirstBoot(name, spec, ...rest) {
+          const configured = { ...spec, ...(await createOptions(name)) };
+          return allocating(() => adapter.createFirstBoot!(name, configured, ...rest));
+        },
       },
       verifyInbound: (name) => adapter.verifyInbound!(name),
       size: catalogue,
@@ -112,7 +132,8 @@ export function installedVmDriver(
   }
   const remote: IssueExeDevVmAdapter = {
     async createIssueVm(name, size, key, _image, reporter) {
-      const vm = await allocating(() => adapter.create(name, size, key, reporter));
+      const configured = { ...size, ...(await createOptions(name)) };
+      const vm = await allocating(() => adapter.create(name, configured, key, reporter));
       if (vm.name !== name || !vm.id) throw new Error("The provider returned the wrong VM.");
       await adapter.closeInbound?.(name);
       await adapter.verifyInbound!(name);
