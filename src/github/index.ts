@@ -25,6 +25,7 @@ export {
   branchHasMergeQueue,
   githubQueueLine,
   githubQueueMerge,
+  hasMergeQueue,
   leaveGitHubMergeQueue,
 } from "./merge-queue";
 export type {
@@ -45,10 +46,13 @@ export {
   createGitHubApp,
   mintInstallationToken,
   revokeInstallationToken,
+  splitRepository,
 } from "./token";
 export { listAppRepositories } from "./repository-catalog";
 export type { CatalogRepository } from "./repository-catalog";
-export { createFetchGitHubClient, githubRateLimitResetAt } from "./client";
+export { createFetchGitHubClient, githubRateLimitResetAt, repoApiPath } from "./client";
+export { readTree, repositoryGet, TreeTooLargeError } from "./compare";
+export { compareOnGitHub } from "./merge-reads";
 export { githubCaller } from "./call-metrics";
 export { checkRepositoryWriteAccess, checkRepositoryReadAccess } from "./repository-access";
 export type { FetchLike } from "./client";
@@ -72,13 +76,15 @@ export { storeEvidenceFiles } from "./evidence-ref";
 export type { StoredEvidenceFiles } from "./evidence-ref";
 export {
   adoptRunnerRebase,
+  capCommitMessage,
+  denialReason,
   fetchUpstreamMain,
   readPullFacts,
   rebaseOntoMain,
   updateBranchOnGitHub,
   squashPull,
 } from "./merge";
-export { repositoriesRequiringUpToDate } from "./overlap";
+export { readUpToDateRule, repositoriesRequiringUpToDate } from "./overlap";
 export { readPullMergeable, type PullMergeable } from "./pull-mergeable";
 export { readPullReview } from "./review";
 export type { PullReview } from "./review";
@@ -108,7 +114,16 @@ export {
   gitHubReadFault,
   isGitHubWorkspaceFault,
 } from "./workspace-fault";
-export { cleanLogLines, PULL_RUN_MISSING, readHeadCheckRuns, readPullCi } from "./readiness";
+export {
+  cleanLogLines,
+  latestPerName,
+  PULL_RUN_MISSING,
+  readCommitChecks,
+  readHeadCheckRuns,
+  readPullCi,
+  readPullReads,
+  workflowRun,
+} from "./readiness";
 export { rerunFailedCi, CI_ALREADY_RERUN, CI_RERUN_PERMISSION_MISSING } from "./ci-rerun";
 export type { CiRerunRequest, CiRerunTarget } from "./ci-rerun";
 export { candidateCiResult, classifyCiFailure, failedRunJobs, CI_TEST_SHARDS } from "./ci-result";
@@ -116,11 +131,13 @@ export type { CandidateCiResult } from "./ci-result";
 export { cancelSupersededCiRuns } from "./ci-cancel";
 export { readinessClient, trackReadinessReads } from "./readiness";
 export type {
+  GitHubCheck,
   HeadChecks,
   MainCi,
   OwnComment,
   PassedCheck,
   PullCi,
+  PullReads,
   Readiness,
   WaitingCiCheck,
 } from "./readiness";
@@ -128,6 +145,8 @@ export {
   acquireOperationToken,
   createAppTokenProvider,
   createGitHubRepositoryAccess,
+  failedAnswer,
+  gitHubAppBot,
   parseGitHubRemote,
 } from "./auth";
 export type { GitHubTokenProvider, TokenPurpose, TokenSignIn } from "./auth";

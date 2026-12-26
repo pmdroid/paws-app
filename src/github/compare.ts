@@ -33,10 +33,13 @@ export function repositoryGet(input: {
 type TreeEntry = { mode: string; object: string; path: string; size?: number };
 type CompareFile = { filename?: unknown; previous_filename?: unknown; status?: unknown };
 
+/* Why: Reading it again gives the same answer, so nobody should retry. */
+export class TreeTooLargeError extends Error {}
+
 export async function readTree(get: RepositoryGet, commit: string): Promise<TreeEntry[]> {
   const body = await get(`/git/trees/${commit}?recursive=1`);
   if (body.truncated === true || !Array.isArray(body.tree))
-    throw new Error(`the tree at ${commit.slice(0, 7)} is too large to read`);
+    throw new TreeTooLargeError(`the tree at ${commit.slice(0, 7)} is too large to read`);
   return (body.tree as Record<string, unknown>[])
     .filter((item) => item.type !== "tree")
     .map((item) => ({
