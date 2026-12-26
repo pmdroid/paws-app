@@ -15,7 +15,8 @@ import {
 } from "../src/plugin-packages";
 
 const ROOT = resolve(import.meta.dir, "..");
-const USAGE = "usage: bun run plugin:release <pack|prepare|verify> [plugin…]";
+const USAGE =
+  "usage: bun run plugin:release <pack|verify> [plugin…]\n       bun run plugin:prepare [plugin…]";
 
 /* Why: Paws can't install a code host from npm yet, so the GitHub package isn't published. */
 const UNPUBLISHED = ["github"];
@@ -158,13 +159,12 @@ function run(...command: string[]) {
   return done.stdout.toString().trim();
 }
 
-/* Why: A published version can't be replaced, so it comes from main and the locked libraries only. */
+/* Why: A published version can't be replaced, so it comes from main only. The package script installs the locked libraries first, in a process of its own, because Bun remembers the folders it has read. */
 function requireMain() {
   if (run("git", "status", "--porcelain")) throw new Error("This checkout has changes.");
   run("git", "fetch", "--quiet", "origin", "main");
   if (run("git", "rev-parse", "HEAD") !== run("git", "rev-parse", "FETCH_HEAD"))
     throw new Error('This checkout isn\'t the newest main. Run "git pull" on main first.');
-  run(process.execPath, "install", "--frozen-lockfile");
 }
 
 if (import.meta.main) {
@@ -176,8 +176,8 @@ if (import.meta.main) {
       const archives = await preparePlugins(names);
       if (archives.length)
         console.log(
-          `\nNothing is published yet. Try each command with --dry-run first:\n\n${archives
-            .map((archive) => `npm publish ${archive} --access public`)
+          `\nThese aren't on npm yet. Try each command with --dry-run first:\n\n${archives
+            .map((archive) => `npm publish "${archive}" --access public`)
             .join("\n")}`,
         );
     } else if (command === "verify") process.exitCode = (await verifyPlugins(names)) ? 0 : 1;
