@@ -51,10 +51,38 @@ export const MOVED_PLUGINS: readonly MovedPlugin[] = [
     release: null,
   },
   {
+    kind: "vm-provider",
+    id: "hetzner",
+    label: "Hetzner",
+    package: "@pmdroid/paws-plugin-hetzner",
+    release: null,
+  },
+  {
     kind: "issue-provider",
     id: "jira",
     label: "Jira",
     package: "@pmdroid/paws-plugin-jira",
+    release: null,
+  },
+  {
+    kind: "agent-provider",
+    id: "claude",
+    label: "Claude",
+    package: "@pmdroid/paws-plugin-claude",
+    release: null,
+  },
+  {
+    kind: "agent-provider",
+    id: "codex",
+    label: "Codex",
+    package: "@pmdroid/paws-plugin-codex",
+    release: null,
+  },
+  {
+    kind: "agent-provider",
+    id: "opencode",
+    label: "OpenCode",
+    package: "@pmdroid/paws-plugin-opencode",
     release: null,
   },
 ];

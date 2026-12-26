@@ -1,6 +1,6 @@
 import { readExeDevToken, readTailscaleAuthKey } from "../config";
 export { isTailnetUrl } from "../config";
-import type { ExeDevTokenReader } from "./client";
+import type { VmTokenReader } from "./client";
 
 export {
   ACCOUNT_HOMES_TMPFS_COMMAND,
@@ -17,7 +17,7 @@ export {
   BOOTSTRAP_TOKEN_KEY,
   BOOTSTRAP_UNIT,
   BootstrapError,
-  createExeDevBootstrap,
+  createRunnerBootstrap,
   isBootstrapError,
   RUNNER_CONFIG_PATH,
   RUNNER_STATE_DIR,
@@ -26,9 +26,9 @@ export type {
   BootstrapClock,
   BootstrapStep,
   EnrolledRunner,
-  ExeDevBootstrap,
-  ExeDevBootstrapOptions,
-  ExeDevBootstrapTailnet,
+  RunnerBootstrap,
+  RunnerBootstrapOptions,
+  RunnerBootstrapTailnet,
   InstallStatus,
   JoinTailnetResult,
   MisePlatform,
@@ -46,7 +46,7 @@ export {
   EXE_DEV_ENDPOINT,
   EXE_DEV_EXEC_LIMIT_MS,
 } from "./client";
-export type { ExeDevFetch, ExeDevOptions, ExeDevTokenReader } from "./client";
+export type { ExeDevFetch, ExeDevOptions, VmTokenReader } from "./client";
 export { createFakeExeDev, FAKE_UNSCRIPTED_EXIT } from "./fake";
 export { createFakeBootstrap } from "./fake-bootstrap";
 export { createFakeBoat } from "./fake-boat";
@@ -56,19 +56,19 @@ export { PINNED_TAILSCALE, PINNED_TAILSCALE_VERSION } from "./tailscale";
 export { LATEST_RUNNER_RELEASE_URL, latestRunnerRelease, runnerPackageSha256 } from "./release";
 export type { FakeBootstrap, FakeBootstrapCall, FakeBootstrapOptions } from "./fake-bootstrap";
 export type { FakeExecScript, FakeExeDev, FakeExeDevCall, FakeFailure } from "./fake";
-export { isExeDevPoolName, isExeDevVmName, MAX_EXEC_COMMAND_BYTES } from "./names";
+export { isExeDevPoolName, isVmName, MAX_EXEC_COMMAND_BYTES } from "./names";
 export { exeDevVmState, isProvisioningError, ProvisioningError } from "./types";
 export type {
   BoatProvider,
   CreatedVm,
   ExeDev,
   ExeDevCreatedVm,
-  ExeDevDeleteResult,
-  ExeDevExecOptions,
-  ExeDevExecResult,
+  VmDeleteResult,
+  VmExecOptions,
+  VmExecResult,
   ExeDevPool,
   ExeDevVm,
-  ExeDevVmSize,
+  RequestedVmSize,
   ProvisioningErrorCode,
   ProviderVm,
   ProvisioningOperation,
@@ -77,7 +77,7 @@ export type {
   VmState,
 } from "./types";
 
-export function exeDevTokenReader(home: string): ExeDevTokenReader {
+export function exeDevTokenReader(home: string): VmTokenReader {
   return () => readExeDevToken(home);
 }
 

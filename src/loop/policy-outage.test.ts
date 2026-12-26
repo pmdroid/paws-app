@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { asc, eq } from "drizzle-orm";
-import { createFakeGitReader } from "../closeout-spec";
+import { createFakeGitReader, readMainPolicy } from "../closeout-spec";
 import { useSettingsStore } from "../config";
 import { systemClock } from "../core";
 import {
@@ -145,6 +145,79 @@ describe("an unreadable Closeout policy on main", () => {
         items: [],
       } as never),
     ).toBe(false);
+  });
+});
+
+describe("settings that break just as work starts", () => {
+  const main = "b".repeat(40);
+
+  async function waiting(files: Record<string, string>) {
+    const { db, close } = await tempStore();
+    open.push(close);
+    for (const id of ["ENG-1", "ENG-2"])
+      await insertQueuedItem(db, { id, sessionKey: `ses-${id}`, now: 0 });
+    const git = createFakeGitReader(files);
+    const policy = await readMainPolicy("/mirror", main, git);
+    if (!("ok" in policy)) throw new Error("The Closeout policy loads");
+    const settings = await readMirrorRepositoryConfig("/mirror", git);
+    return {
+      db,
+      startCheck: () =>
+        holdForPolicyOutage(db, { repository: REPOSITORY, unreadable: policy, now: 5 }),
+      settingsCheck: (id: string, message = settings.error!) =>
+        hold(db, id, 10, { path: ".agents/paws.yaml", message, main, commit: null }),
+    };
+  }
+
+  test("one question asks for the settings, and their repair settles it", async () => {
+    const { db, startCheck, settingsCheck } = await waiting({
+      ".agents/paws.yaml": "version: [",
+      ".agents/closeout.yaml": 'specVersion: "0.1"\nitems: []\n',
+    });
+    await startCheck();
+    expect(await questions(db)).toEqual([]);
+    await settingsCheck("ENG-1");
+    await startCheck();
+    await settingsCheck("ENG-2");
+
+    const asked = await questions(db);
+    expect(asked).toHaveLength(1);
+    expect(asked[0]!.itemId).toBe("ENG-1");
+    expect(asked[0]!.body).toContain("Please fix `.agents/paws.yaml` on main");
+    expect((await getQuestion(db, asked[0]!.id))?.status).toBe("open");
+    expect(await getPolicyOutage(db, REPOSITORY)).toMatchObject({
+      path: ".agents/paws.yaml",
+      questionId: asked[0]!.id,
+    });
+
+    await policyLoads(db, REPOSITORY, 30, ".agents/paws.yaml");
+    expect((await getQuestion(db, asked[0]!.id))?.status).toBe("cancelled");
+    expect(await getPolicyOutage(db, REPOSITORY)).toBeNull();
+  });
+
+  test("a Closeout policy with a fault of its own keeps its outage", async () => {
+    const { db, startCheck, settingsCheck } = await waiting({
+      ".agents/paws.yaml": "version: 1\n",
+      ".agents/closeout.yaml": "items: [",
+    });
+    await startCheck();
+    const outage = await getPolicyOutage(db, REPOSITORY);
+    expect(outage).toMatchObject({ path: ".agents/closeout.yaml", questionId: null });
+    await settingsCheck("ENG-1", "Unknown plugin namespace");
+    expect(await getPolicyOutage(db, REPOSITORY)).toEqual(outage);
+    expect(await questions(db)).toEqual([]);
+  });
+
+  test("a question that is already open stays the only one", async () => {
+    const db = await queue("ENG-1");
+    await insertQueuedItem(db, { id: "ENG-2", sessionKey: "ses-ENG-2", now: 0 });
+    await hold(db, "ENG-1");
+    const outage = await getPolicyOutage(db, REPOSITORY);
+    await hold(db, "ENG-2", 20, { ...BROKEN, path: ".agents/paws.yaml" });
+    const asked = await questions(db);
+    expect(asked).toHaveLength(1);
+    expect((await getQuestion(db, asked[0]!.id))?.status).toBe("open");
+    expect(await getPolicyOutage(db, REPOSITORY)).toEqual(outage);
   });
 });
 

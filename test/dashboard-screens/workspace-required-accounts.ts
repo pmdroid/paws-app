@@ -1,3 +1,4 @@
+import { bundledAgents } from "../installed-agents-fixture";
 import { statusApi, type Screen } from "./screen";
 
 const payer = {
@@ -46,6 +47,31 @@ export default [
           { agent: "claude", required: true, state: "ready" },
           { agent: "codex", required: true, state: "refused" },
         ],
+      },
+    },
+  },
+  {
+    ...screens[0]!,
+    name: "workspace-required-accounts-plugin-missing",
+    api: {
+      ...screens[0]!.api,
+      "/api/agents": {
+        admin: true,
+        agents: bundledAgents.filter((agent) => agent.id !== "codex"),
+      },
+    },
+  },
+  {
+    ...screens[0]!,
+    name: "workspace-required-accounts-none",
+    ready: "#work-payer-settings [data-no-agent]",
+    api: {
+      ...screens[0]!.api,
+      "/api/agents": { admin: true, agents: [] },
+      "/api/runners/agent-accounts/payer": { ...payer, keys: [] },
+      "/api/settings/required-accounts": {
+        ...screens[0]!.api["/api/settings/required-accounts"],
+        requirements: {},
       },
     },
   },

@@ -1,6 +1,4 @@
 import { z } from "zod";
-import type { EnvSource } from "../config";
-import { MINIMUM_RUNNER_VERSION, runnerReleaseAtLeast } from "../runner-protocol";
 
 const cloudKey = z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/);
 const positive = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
@@ -33,8 +31,9 @@ const installation = z.strictObject({
 });
 
 export function loadHetznerIssueVmConfig(
-  source: EnvSource,
-  purpose: "create" | "cleanup" = "create",
+  source: Readonly<{ PAWS_HETZNER_ISSUE_VM?: string | undefined }>,
+  // Why: Without it, any runner release passes, because cleanup installs none.
+  accepts: (runnerVersion: string) => boolean = () => true,
 ) {
   const raw = source.PAWS_HETZNER_ISSUE_VM;
   if (raw === undefined || raw.trim() === "") return null;
@@ -50,7 +49,7 @@ export function loadHetznerIssueVmConfig(
       "PAWS_HETZNER_ISSUE_VM requires an approved stock Ubuntu profile, runner release, and USD quote.",
     );
   const config = parsed.data;
-  if (purpose === "create" && !runnerReleaseAtLeast(config.runnerVersion, MINIMUM_RUNNER_VERSION))
+  if (!accepts(config.runnerVersion))
     throw new Error("The Hetzner issue VM runner package is below the minimum supported version.");
   return config;
 }

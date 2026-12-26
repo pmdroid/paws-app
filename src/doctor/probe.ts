@@ -12,7 +12,7 @@ import {
   pawsPaths,
   type AgentProfiles,
   type EnvSource,
-  type ExeDevTokenStatus,
+  type VmProviderTokenStatus,
   vmProviders,
   type RuntimeConfig,
   type TailscaleAuthKeyStatus,
@@ -52,7 +52,7 @@ export type ProbeFacts = {
   webhooks: boolean;
   workspace?: string | null;
   githubDelivery?: { event: string; receivedAt: number } | null;
-  vmKeys?: { id: string; label: string; status: ExeDevTokenStatus }[];
+  vmKeys?: { id: string; label: string; status: VmProviderTokenStatus }[];
   tailscaleAuthKey?: TailscaleAuthKeyStatus;
   publicUrl: string | null;
   repos: string[];

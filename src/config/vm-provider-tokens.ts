@@ -1,6 +1,6 @@
 import { readdirSync, existsSync } from "node:fs";
 import { join } from "node:path";
-import { storedSecrets, readSecretFile, secretFileExists } from "../credentials";
+import { storedSecrets, readSecretFile, saveSecret, secretFileExists } from "../credentials";
 import { journalCaught } from "../journal";
 import {
   boatVmDefinition,
@@ -10,7 +10,6 @@ import {
   boatCatalogue,
   hetznerCatalogue,
 } from "../plugins";
-import type { ExeDevTokenStatus } from "./exe-dev";
 import { pawsPaths } from "./paths";
 
 export function vmProviders() {
@@ -63,7 +62,12 @@ export function readVmProviderToken(home: string, id: string, migrate = true): s
   return readSecretFile(vmProviderTokenPath(home, id), migrate)?.trim() || null;
 }
 
-export function vmProviderTokenStatus(home: string, id: string): ExeDevTokenStatus {
+export async function saveVmProviderToken(home: string, id: string, token: string, first = false) {
+  await saveSecret(vmProviderTokenPath(home, id), token, first);
+}
+
+export type VmProviderTokenStatus = "absent" | "empty" | "readable" | "unreadable";
+export function vmProviderTokenStatus(home: string, id: string): VmProviderTokenStatus {
   if (!secretFileExists(vmProviderTokenPath(home, id))) return "absent";
   try {
     return readVmProviderToken(home, id, false) === null ? "empty" : "readable";

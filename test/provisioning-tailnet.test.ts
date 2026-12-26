@@ -4,10 +4,10 @@ import {
   BOOTSTRAP_AUTHKEY_FILE,
   BOOTSTRAP_TAILNET_KEY,
   BootstrapError,
-  createExeDevBootstrap,
+  createRunnerBootstrap,
   createFakeExeDev,
   PINNED_TAILSCALE,
-  type ExeDevBootstrapOptions,
+  type RunnerBootstrapOptions,
   type FakeExeDev,
 } from "../src/provisioning";
 import { detaching, fakeClock } from "./provisioning-detached";
@@ -122,9 +122,9 @@ function decrypt(command: string): string {
 function options(
   exeDev: FakeExeDev,
   authKey: () => string | null = () => AUTHKEY,
-): ExeDevBootstrapOptions {
+): RunnerBootstrapOptions {
   return {
-    exeDev: detaching(exeDev),
+    provider: detaching(exeDev),
     clock: fakeClock(),
     runnerVersion: "1.4.0",
     installer: "#!/bin/sh\n",
@@ -151,7 +151,7 @@ async function bootstrapError(promise: Promise<unknown>): Promise<BootstrapError
 
 test("a fresh VM installs the pinned Tailscale, sets up systemd-resolved, joins, then checks it reaches Paws", async () => {
   const { exe, vm } = simulate();
-  expect(await createExeDevBootstrap(options(exe)).joinTailnet(VM)).toBe("joined");
+  expect(await createRunnerBootstrap(options(exe)).joinTailnet(VM)).toBe("joined");
   const sent = commands(exe);
   expect(sent).toHaveLength(8);
   expect(sent[0]).toContain("tailscale version");
@@ -195,7 +195,7 @@ test("a fresh VM installs the pinned Tailscale, sets up systemd-resolved, joins,
 test("a boat VM keeps its own systemd-resolved: the join skips the exe.dev resolver setup", async () => {
   const { exe, vm } = simulate();
   const boat = options(exe);
-  const bootstrap = createExeDevBootstrap({ ...boat, exeDev: { ...boat.exeDev, id: "boat" } });
+  const bootstrap = createRunnerBootstrap({ ...boat, provider: { ...boat.provider, id: "boat" } });
   expect(await bootstrap.joinTailnet(VM)).toBe("joined");
   const sent = commands(exe);
   expect(sent).toHaveLength(7);
@@ -206,7 +206,7 @@ test("a boat VM keeps its own systemd-resolved: the join skips the exe.dev resol
 
 test("a VM that cannot resolve probe.localhost fails the tailnet step with the check's output", async () => {
   const { exe } = simulate({ resolveExit: 3 });
-  const error = await bootstrapError(createExeDevBootstrap(options(exe)).joinTailnet(VM));
+  const error = await bootstrapError(createRunnerBootstrap(options(exe)).joinTailnet(VM));
   expect(error.step).toBe("tailnet");
   expect(error.message).toBe(
     "ada-paws: tailnet: the VM cannot resolve *.localhost names (exit 3): probe.localhost resolved to nothing, not loopback",
@@ -215,7 +215,7 @@ test("a VM that cannot resolve probe.localhost fails the tailnet step with the c
 
 test("the auth key crosses no command line, only its ciphertext for the VM's key", async () => {
   const { exe, vm } = simulate();
-  await createExeDevBootstrap(options(exe)).joinTailnet(VM);
+  await createRunnerBootstrap(options(exe)).joinTailnet(VM);
   const sent = commands(exe);
   expect(sent.filter((command) => command.includes(AUTHKEY))).toEqual([]);
   expect(sent.filter((command) => command.includes("tskey-"))).toEqual([]);
@@ -226,12 +226,12 @@ test("the auth key crosses no command line, only its ciphertext for the VM's key
 
 test("the auth key file is removed after the join, whether it succeeded or failed", async () => {
   const ok = simulate();
-  await createExeDevBootstrap(options(ok.exe)).joinTailnet(VM);
+  await createRunnerBootstrap(options(ok.exe)).joinTailnet(VM);
   expect(ok.vm.joins).toHaveLength(1);
   expect(ok.vm.authFile).toBe(false);
 
   const failed = simulate({ upExit: 1 });
-  const error = await bootstrapError(createExeDevBootstrap(options(failed.exe)).joinTailnet(VM));
+  const error = await bootstrapError(createRunnerBootstrap(options(failed.exe)).joinTailnet(VM));
   expect(failed.vm.joins).toHaveLength(1);
   expect(failed.vm.authFile).toBe(false);
   expect(error.step).toBe("tailnet");
@@ -246,7 +246,7 @@ test("an expired or revoked auth key fails the tailnet step with how to replace 
     upExit: 1,
     upOutput: `backend error: invalid key: API key does not exist ${AUTHKEY}\n`,
   });
-  const error = await bootstrapError(createExeDevBootstrap(options(exe)).joinTailnet(VM));
+  const error = await bootstrapError(createRunnerBootstrap(options(exe)).joinTailnet(VM));
   expect(error.step).toBe("tailnet");
   expect(error.message).toBe(
     "ada-paws: tailnet: the Tailscale auth key saved on Workspace › Runner VMs is expired or revoked. Create a new one (reusable, pre-approved, tagged tag:paws-runner) and save it there, then retry.",
@@ -260,7 +260,7 @@ test("a key that is not pre-approved fails the tailnet step with how to approve 
     upOutput:
       "To approve your machine, visit (as admin):\n\n\thttps://login.tailscale.com/admin\n\nbackend error: Machine is not yet approved by tailnet admin\n",
   });
-  const error = await bootstrapError(createExeDevBootstrap(options(exe)).joinTailnet(VM));
+  const error = await bootstrapError(createRunnerBootstrap(options(exe)).joinTailnet(VM));
   expect(error.step).toBe("tailnet");
   expect(error.message).toBe(
     "ada-paws: tailnet: the VM is waiting for approval in the Tailscale admin console. Approve it there, or save a pre-approved key on Workspace › Runner VMs, then retry.",
@@ -270,15 +270,15 @@ test("a key that is not pre-approved fails the tailnet step with how to approve 
 
 test("without an auth key the step is skipped and nothing runs on the VM", async () => {
   const { exe } = simulate();
-  expect(await createExeDevBootstrap(options(exe, () => null)).joinTailnet(VM)).toBe("skipped");
+  expect(await createRunnerBootstrap(options(exe, () => null)).joinTailnet(VM)).toBe("skipped");
   const { tailnet: _, ...publicPaws } = options(exe);
-  expect(await createExeDevBootstrap(publicPaws).joinTailnet(VM)).toBe("skipped");
+  expect(await createRunnerBootstrap(publicPaws).joinTailnet(VM)).toBe("skipped");
   expect(exe.calls).toEqual([]);
 });
 
 test("a re-run on a joined VM only checks that it still reaches Paws", async () => {
   const { exe, vm } = simulate();
-  const bootstrap = createExeDevBootstrap(options(exe));
+  const bootstrap = createRunnerBootstrap(options(exe));
   expect(await bootstrap.joinTailnet(VM)).toBe("joined");
   const before = commands(exe).length;
   expect(await bootstrap.joinTailnet(VM)).toBe("member");
@@ -293,7 +293,7 @@ test("a re-run on a joined VM only checks that it still reaches Paws", async () 
 
 test("a pinned Tailscale with a stopped daemon starts tailscaled, then joins, without reinstalling", async () => {
   const { exe, vm } = simulate({ version: PINNED_TAILSCALE.amd64.version, backend: "NeedsLogin" });
-  expect(await createExeDevBootstrap(options(exe)).joinTailnet(VM)).toBe("joined");
+  expect(await createRunnerBootstrap(options(exe)).joinTailnet(VM)).toBe("joined");
   const sent = commands(exe);
   expect(sent.filter((command) => command.includes("pkgs.tailscale.com"))).toEqual([]);
   expect(sent).toHaveLength(7);
@@ -312,7 +312,7 @@ test("a pinned Tailscale with a stopped daemon starts tailscaled, then joins, wi
 
 test("a daemon that comes back logged in after a reboot is a member and gets no join", async () => {
   const { exe, vm } = simulate({ version: PINNED_TAILSCALE.amd64.version, backend: "Running" });
-  expect(await createExeDevBootstrap(options(exe)).joinTailnet(VM)).toBe("member");
+  expect(await createRunnerBootstrap(options(exe)).joinTailnet(VM)).toBe("member");
   expect(vm.starts).toBe(1);
   expect(vm.joins).toEqual([]);
   expect(commands(exe).at(-2)).toContain("/health'");
@@ -320,7 +320,7 @@ test("a daemon that comes back logged in after a reboot is a member and gets no 
 
 test("a tailscaled that never answers fails clearly and the auth key is never staged", async () => {
   const { exe, vm } = simulate({ version: PINNED_TAILSCALE.amd64.version, startable: false });
-  const error = await bootstrapError(createExeDevBootstrap(options(exe)).joinTailnet(VM));
+  const error = await bootstrapError(createRunnerBootstrap(options(exe)).joinTailnet(VM));
   expect(error.step).toBe("tailnet");
   const prefix = "ada-paws: tailnet: tailscaled did not start (exit 4): ";
   expect(error.message.startsWith(prefix)).toBe(true);
@@ -337,7 +337,7 @@ test("a tailscaled that never answers fails clearly and the auth key is never st
 
 test("a VM that cannot reach Paws after the join is a clear tailnet failure", async () => {
   const { exe } = simulate({ reachExit: 2 });
-  const error = await bootstrapError(createExeDevBootstrap(options(exe)).joinTailnet(VM));
+  const error = await bootstrapError(createRunnerBootstrap(options(exe)).joinTailnet(VM));
   expect(error.step).toBe("tailnet");
   expect(error.message).toBe(
     "ada-paws: tailnet: the VM cannot reach this Paws (exit 2): cannot resolve agentbox.taile07e4.ts.net",
@@ -348,7 +348,7 @@ test("an auth key that is not a Tailscale key is refused before any command", as
   for (const key of ["not-a-key", `${AUTHKEY}'; reboot`, `${AUTHKEY}\n`]) {
     const { exe } = simulate();
     const error = await bootstrapError(
-      createExeDevBootstrap(options(exe, () => key)).joinTailnet(VM),
+      createRunnerBootstrap(options(exe, () => key)).joinTailnet(VM),
     );
     expect(error.step).toBe("tailnet");
     expect(error.message).toContain("Workspace › Runner VMs");
@@ -360,7 +360,7 @@ test("an auth key that is not a Tailscale key is refused before any command", as
 test("a private Paws CA is trusted by the reach check rather than skipped", async () => {
   const { exe } = simulate();
   const ca = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----";
-  await createExeDevBootstrap({ ...options(exe), serverCa: ca }).joinTailnet(VM);
+  await createRunnerBootstrap({ ...options(exe), serverCa: ca }).joinTailnet(VM);
   const reach = commands(exe).find((command) => command.includes("/health'"))!;
   expect(reach).toContain('--cacert "$ca"');
   expect(reach).not.toContain("--insecure");

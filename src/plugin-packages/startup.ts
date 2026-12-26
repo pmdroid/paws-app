@@ -11,6 +11,8 @@ import {
   BUNDLED_PLUGINS,
   createAgentProviderRegistry,
   isBoatVmPlugin,
+  MOVED_PLUGINS,
+  SHIPPED_PLUGIN_IDS,
   parquetExporter,
   type AgentProvider,
   type BoatVmPlugin,
@@ -22,7 +24,7 @@ import {
 } from "../plugins";
 import type { MovedPluginInUse } from "./install";
 import { loadPluginPackage, type LoadedPlugin } from "./load";
-import { PluginPackageError, verifyPluginPackage } from "./manifest";
+import { PluginPackageError, replacesBundled, verifyPluginPackage } from "./manifest";
 
 const LOAD_TIMEOUT_MS = 10_000;
 
@@ -37,6 +39,8 @@ export type InstalledPlugins = Readonly<{
   }[];
   issueSources: readonly IssueSource[];
   agentProviders: readonly AgentProvider[];
+  /* Why: The version of each agent that Paws brings itself. Work uses it, also when a package of the same agent is installed. */
+  bundledAgents?: ReadonlyMap<string, string>;
   vmProviders: readonly VmProviderPlugin[];
   exporters: readonly Exporter[];
   starts: ReadonlyMap<string, readonly PluginStart[]>;
@@ -99,12 +103,15 @@ export async function startInstalledPlugins(options: {
       );
       if (plugin.definition.kind === "agent-provider") {
         const provider = plugin as AgentProvider;
+        const { name: id } = provider.definition;
+        // Security: Only our own package may carry the ID of an agent that ships with Paws.
+        const replacement = replacesBundled("agent-provider", id, name);
         createAgentProviderRegistry({
           integrations,
-          builtins: [],
+          builtins: replacement ? [provider] : [],
           pluginSystem: true,
-          experimental: () => [provider],
-          allowed: new Set([provider.definition.name]),
+          experimental: () => (replacement ? [] : [provider]),
+          allowed: new Set([id]),
         });
       }
       return plugin;
@@ -177,6 +184,29 @@ export function takeInstalledBoat<T extends Pick<InstalledPlugins, "vmProviders"
   };
 }
 
+/* Invariant: Each agent has one provider. A package for an agent that ships with Paws is checked and shown, but it never joins the others, so it can't bring back an agent that this Paws doesn't have. Work stays on the bundled copy until every kind of run can name its package. */
+export function keepBundledAgents<T extends Pick<InstalledPlugins, "agentProviders">>(
+  installed: T,
+  bundled: readonly AgentProvider[],
+) {
+  const shipped = SHIPPED_PLUGIN_IDS["agent-provider"];
+  return {
+    ...installed,
+    agentProviders: installed.agentProviders.filter(
+      ({ definition }) => !shipped.includes(definition.name),
+    ),
+    bundledAgents: new Map(
+      bundled.map(({ definition }) => [definition.name, definition.implementationVersion]),
+    ),
+  };
+}
+
+/* Why: The version of Paws' own copy that work uses instead of this package, or null for every other plugin. */
+export function bundledCopy(installed: InstalledPlugins, name: string): string | null {
+  const agent = MOVED_PLUGINS.find((p) => p.kind === "agent-provider" && p.package === name);
+  return (agent && installed.bundledAgents?.get(agent.id)) ?? null;
+}
+
 /* Invariant: An installed cost export takes the bundled copy's place, the last one installed first. Null once Paws ships none and none runs. */
 export function costExporter(
   { exporters }: Pick<InstalledPlugins, "exporters">,
@@ -233,12 +263,16 @@ export function movedPluginChecks(moved: readonly MovedPluginInUse[]) {
 }
 
 export function installedPluginChecks(installed: InstalledPlugins) {
-  return [...installed.starts].flatMap(([name, tried]) =>
-    tried.map(({ version, problem }) => ({
+  return [...installed.starts].flatMap(([name, tried]) => {
+    const copy = bundledCopy(installed, name);
+    const used = copy === null ? "" : ` Paws uses its own copy, version ${copy}.`;
+    return tried.map(({ version, problem }) => ({
       name: `Plugin ${name}`,
       ok: problem === null,
       detail:
-        problem === null ? `Version ${version} is running.` : `Version ${version}: ${problem}`,
-    })),
-  );
+        problem === null
+          ? `Version ${version} ${used ? "can start." : "is running."}${used}`
+          : `Version ${version}: ${problem}${used}`,
+    }));
+  });
 }

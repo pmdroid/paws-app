@@ -13,7 +13,7 @@ import {
 } from "../db";
 import { readVmPluginOptions } from "../config";
 import { journal } from "../journal";
-import { type BootstrapClock, type ExeDevBootstrap, type ExeDevTokenReader } from "../provisioning";
+import { type BootstrapClock, type RunnerBootstrap, type VmTokenReader } from "../provisioning";
 import { workspaceSecret } from "../workspace";
 import type { VmProviderPlugin } from "../plugins";
 import { createRemoteVmLifecycle, type PreparedSnapshots } from "./boat";
@@ -41,8 +41,8 @@ type SnapshotOptions = {
   store: Db;
   startupVmOptions?: unknown;
   plugin: VmProviderPlugin;
-  bootstrap: () => Promise<ExeDevBootstrap>;
-  readToken: ExeDevTokenReader;
+  bootstrap: () => Promise<RunnerBootstrap>;
+  readToken: VmTokenReader;
   enabled: () => boolean;
   controlPlaneUrl: string | null;
   clock?: BootstrapClock;

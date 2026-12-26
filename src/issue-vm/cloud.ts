@@ -15,7 +15,7 @@ import {
   isBootstrapError,
   ProvisioningError,
   type BootstrapClock,
-  type ExeDevBootstrap,
+  type RunnerBootstrap,
   type ProviderVm,
 } from "../provisioning";
 import { journal } from "../journal";
@@ -27,13 +27,13 @@ import {
   type IssueBoatVmAdapter,
   type PreparedSnapshots,
 } from "./boat";
-import { createExeDevIssueVms, type IssueExeDevVmAdapter } from "./exe-dev";
+import { createRemoteIssueVms, type RemoteVmAdapter } from "./remote-vms";
 import { createProviderIssueVmDriver, IssueVmCreateAbandonedError } from "./driver";
 import type { IssueVmDriver, IssueVmPhaseObserver } from "./lifecycle";
 import { issueVmSpendLimitSteps, type PricedIssueVmProvider } from "./spend";
-import { exeDevCatalogue, exeDevVmDefinition } from "../plugins";
+import { exeDevCatalogue, exeDevVmDefinition, type SetupVmPlugin } from "../plugins";
 import { installedVmDriver, verifyRemoteWake, type InstalledVmDrivers } from "./plugin-driver";
-import { pluginBilling, type BundledVmPlugin } from "./plugin-billing";
+import { pluginBilling } from "./plugin-billing";
 import { createStartQueue } from "./start-queue";
 
 const ENROLLMENT_MS = 10 * 60_000;
@@ -42,12 +42,12 @@ const NAME = /^paws-(?:iv-)?([0-9a-z]{26})$/;
 
 export type CloudIssueVmDriverOptions = {
   installed?: InstalledVmDrivers;
-  bundled?: BundledVmPlugin | null;
+  setupVms?: readonly SetupVmPlugin[];
   store: Db;
-  exeDevVmAdapter: IssueExeDevVmAdapter;
+  exeDevVmAdapter: RemoteVmAdapter;
   boatVmAdapter: IssueBoatVmAdapter;
   readToken: (provider: PricedIssueVmProvider) => string | null | Promise<string | null>;
-  bootstrap: (provider: PricedIssueVmProvider) => Promise<ExeDevBootstrap>;
+  bootstrap: (provider: PricedIssueVmProvider) => Promise<RunnerBootstrap>;
   preparedSnapshots?(provider: string): PreparedSnapshots | undefined;
   now?: () => number;
   onPhase?: IssueVmPhaseObserver;
@@ -71,8 +71,8 @@ export async function pluginVmId(store: Db, provider: string, name: string) {
 }
 
 export function lazyBootstrap(
-  load: () => Promise<ExeDevBootstrap>,
-): Omit<ExeDevBootstrap, "installKey"> {
+  load: () => Promise<RunnerBootstrap>,
+): Omit<RunnerBootstrap, "installKey"> {
   return {
     startInstall: async (vm, token) => (await load()).startInstall(vm, token),
     installStatus: async (vm, mode) => (await load()).installStatus(vm, mode),
@@ -87,7 +87,7 @@ export function lazyBootstrap(
   };
 }
 
-function recordingJoins(store: Db, now: () => number, bootstrap: ExeDevBootstrap): ExeDevBootstrap {
+function recordingJoins(store: Db, now: () => number, bootstrap: RunnerBootstrap): RunnerBootstrap {
   return {
     ...bootstrap,
     async joinTailnet(vm) {
@@ -204,7 +204,7 @@ export function createCloudIssueVmDrivers(
   const drivers: Record<string, IssueVmDriver> = {
     "exe-dev": createProviderIssueVmDriver(
       { id: exeDevVmDefinition.name, ...exeDevVmDefinition.vm, catalogue: exeDevCatalogue },
-      createExeDevIssueVms({
+      createRemoteIssueVms({
         ...vms("exe-dev"),
         adapter: options.exeDevVmAdapter,
         loadBootstrap: () => options.bootstrap("exe-dev"),
@@ -241,16 +241,17 @@ export function createCloudIssueVmDrivers(
       ),
     ),
   };
-  const { installed, bundled } = given;
+  const { installed, setupVms = [] } = given;
   const plugins = [
-    ...(bundled ? [{ plugin: bundled.plugin, shipped: bundled }] : []),
-    ...(installed?.providers ?? []).map((plugin) => ({ plugin, shipped: undefined })),
+    // Invariant: Without settings a plugin gets no driver. One that knew no account could take a server for deleted.
+    ...setupVms.filter(({ setup }) => setup.ready).map((plugin) => ({ plugin, own: true })),
+    ...(installed?.providers ?? []).map((plugin) => ({ plugin, own: false })),
   ];
-  for (const { plugin, shipped } of plugins) {
+  for (const { plugin, own } of plugins) {
     const id = plugin.definition.name;
-    if (id === "host" || (id === "hetzner" && !shipped) || id in drivers) continue;
+    if (id === "host" || (id === "hetzner" && !own) || id in drivers) continue;
     try {
-      const billing = pluginBilling(plugin, store, now, shipped);
+      const billing = pluginBilling(plugin, store, now, own);
       const driver = installedVmDriver(plugin, {
         startupVmOptions: installed?.startupVmOptions,
         billing,

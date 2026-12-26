@@ -1,8 +1,8 @@
 import { journalCaught } from "../journal";
 import { constants, createHash, createPublicKey, publicEncrypt } from "node:crypto";
 import { z } from "zod";
-import { isExeDevVmName, shellQuote } from "./names";
-import { isProvisioningError, type ExeDevExecResult, type VmProvider } from "./types";
+import { isVmName, shellQuote } from "./names";
+import { isProvisioningError, type VmExecResult, type VmProvider } from "./types";
 
 export type BootstrapStep =
   | "config"
@@ -55,7 +55,7 @@ export type TailscaleRelease = {
   platform?: TailscalePlatform;
 };
 
-export type ExeDevBootstrapTailnet = {
+export type RunnerBootstrapTailnet = {
   /* Why: Reads the `tailscale-authkey` key at join time. Null skips the `tailnet` step, so a Paws
    * on a public URL provisions as before.
    */
@@ -63,8 +63,8 @@ export type ExeDevBootstrapTailnet = {
   release: TailscaleRelease;
 };
 
-export type ExeDevBootstrapOptions = {
-  exeDev:
+export type RunnerBootstrapOptions = {
+  provider:
     | VmProvider
     | {
         id: string;
@@ -72,7 +72,7 @@ export type ExeDevBootstrapOptions = {
           name: string,
           command: string,
           options: { timeoutMs: number },
-        ): Promise<ExeDevExecResult>;
+        ): Promise<VmExecResult>;
       };
   runnerVersion: string;
   installer: string;
@@ -80,7 +80,7 @@ export type ExeDevBootstrapOptions = {
   runnerApiUrl: string;
   controlPlaneUrl: string;
   serverCa: string | null;
-  tailnet?: ExeDevBootstrapTailnet;
+  tailnet?: RunnerBootstrapTailnet;
   pollIntervalMs?: number;
   clock?: BootstrapClock;
 };
@@ -104,7 +104,7 @@ export type TailnetJoinFailure = "rejected" | "unapproved" | "failed";
 
 export type TailnetJoinOutcome = "joined" | TailnetJoinFailure;
 
-export type ExeDevBootstrap = {
+export type RunnerBootstrap = {
   readonly runnerVersion?: string;
   /* Why: Names everything an install puts on a VM, so an image made from one is reused only while
    * a new install would give the same result.
@@ -172,15 +172,15 @@ const Enrolled = z.strictObject({
   workspaceId: z.string().min(1).max(200),
 });
 
-export function createExeDevBootstrap(options: ExeDevBootstrapOptions): ExeDevBootstrap {
+export function createRunnerBootstrap(options: RunnerBootstrapOptions): RunnerBootstrap {
   const pinned = validate(options);
-  const { exeDev } = options;
+  const { provider } = options;
   const clock = options.clock ?? SYSTEM_CLOCK;
   const interval = options.pollIntervalMs ?? POLL_INTERVAL_MS;
 
-  async function exec(step: BootstrapStep, vm: string, command: string): Promise<ExeDevExecResult> {
+  async function exec(step: BootstrapStep, vm: string, command: string): Promise<VmExecResult> {
     try {
-      return await exeDev.execVm(vm, command, { timeoutMs: BOOTSTRAP_EXEC_TIMEOUT_MS });
+      return await provider.execVm(vm, command, { timeoutMs: BOOTSTRAP_EXEC_TIMEOUT_MS });
     } catch (error) {
       if (isProvisioningError(error))
         throw new BootstrapError(step, `${vm}: ${error.message}`, { cause: error });
@@ -195,7 +195,7 @@ export function createExeDevBootstrap(options: ExeDevBootstrapOptions): ExeDevBo
     script: string,
     budgetMs: number,
     secret?: string,
-  ): Promise<ExeDevExecResult> {
+  ): Promise<VmExecResult> {
     const ended = (what: string, log: string) => {
       const detail = logTail(log, secret);
       return new BootstrapError(step, `${vm}: ${name} ${what}${detail ? `: ${detail}` : "."}`);
@@ -276,7 +276,7 @@ export function createExeDevBootstrap(options: ExeDevBootstrapOptions): ExeDevBo
       throw new BootstrapError(step, "The enrollment token is not a minted token.");
   }
 
-  async function readAuthKey(tailnet: ExeDevBootstrapTailnet): Promise<string | null> {
+  async function readAuthKey(tailnet: RunnerBootstrapTailnet): Promise<string | null> {
     let key: unknown;
     try {
       key = await tailnet.authKey();
@@ -375,7 +375,7 @@ export function createExeDevBootstrap(options: ExeDevBootstrapOptions): ExeDevBo
       const state = parseTailnetProbe(probed.stdout);
       if (state.version !== pinned.tailscale.version)
         await installTailscale("tailnet", vm, pinned.tailscale);
-      if (options.exeDev.id === "exe-dev") {
+      if (options.provider.id === "exe-dev") {
         const resolver = await detached(
           "tailnet",
           "resolved-setup",
@@ -522,7 +522,7 @@ type Pinned = {
   configSha256: string;
 };
 
-function validate(options: ExeDevBootstrapOptions): Pinned {
+function validate(options: RunnerBootstrapOptions): Pinned {
   const refuse = (message: string): never => {
     throw new BootstrapError("config", message);
   };
@@ -613,7 +613,7 @@ function origin(value: unknown): string | null {
 }
 
 function checkVm(step: BootstrapStep, vm: unknown): asserts vm is string {
-  if (!isExeDevVmName(vm)) throw new BootstrapError(step, "The VM name is not an exe.dev name.");
+  if (!isVmName(vm)) throw new BootstrapError(step, "The VM name is not valid.");
 }
 
 const JOIN_FAILURE = {
@@ -633,7 +633,7 @@ function failure(
   step: BootstrapStep,
   vm: string,
   what: string,
-  result: ExeDevExecResult,
+  result: VmExecResult,
   secret?: string,
 ): BootstrapError {
   const detail = logTail(result.stderr, secret);

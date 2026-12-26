@@ -143,7 +143,7 @@ const SAMPLE_AGENT = `
     definition: { ...agent.definition, configuration: { schemaVersion: 1, repoOverrideKeys: [] } },
   });`;
 
-async function installSampleAgent(store: Db) {
+async function installSampleAgent(store: Db, change: object = {}, code = SAMPLE_AGENT) {
   const manifest = {
     format: 1,
     package: "@acme/paws-sample-agent",
@@ -154,7 +154,8 @@ async function installSampleAgent(store: Db) {
     apiVersion: 1,
     needs: [],
     entry: "plugin.js",
-    sha256: createHash("sha256").update(SAMPLE_AGENT).digest("hex"),
+    sha256: createHash("sha256").update(code).digest("hex"),
+    ...change,
   };
   await store.run((q) =>
     insertPluginPackageSteps(q, {
@@ -165,7 +166,7 @@ async function installSampleAgent(store: Db) {
       manifest,
       integrity: "sha512-test",
       sha256: manifest.sha256,
-      code: new TextEncoder().encode(SAMPLE_AGENT),
+      code: new TextEncoder().encode(code),
       installedBy: "owner",
       installedAt: 1,
     }),
@@ -246,6 +247,44 @@ test("a workspace on Claude keeps it next to an installed agent until an admin c
   const choice = await off.store.run((q) => workspaceAgentChoiceSteps(q, workspaceId));
   expect(choice.agents.map(({ id }) => id)).toEqual(["claude", "codex", "opencode"]);
   expect(choice.reason).toBeString();
+}, 90_000);
+
+test("our package for Claude or Codex leaves one agent per ID, the admin's choice and no agent that was gone", async () => {
+  const env = localEnv(await migratedHome());
+  const first = await started(env);
+  const { workspaceId, userId } = first.session;
+  await first.store.transaction(function* (q) {
+    const { revision } = yield* workspaceAgentChoiceSteps(q, workspaceId);
+    const chosen = { agent: "opencode", revision };
+    return yield* chooseWorkspaceAgentSteps(q, { workspaceId, userId }, chosen, 1);
+  });
+  const claude = SAMPLE_AGENT.replace("Provider()", 'Provider("claude")');
+  for (const [id, code] of [
+    ["claude", claude],
+    ["codex", 'throw new Error("no");'],
+  ] as const)
+    await installSampleAgent(first.store, { package: `@pmdroid/paws-plugin-${id}`, id }, code);
+  await first.stop();
+
+  const again = await started(env);
+  const choice = await again.store.run((q) => workspaceAgentChoiceSteps(q, workspaceId));
+  expect(choice.agents.map(({ id }) => id)).toEqual(["claude", "codex", "opencode"]);
+  expect(choice.selected?.agent).toBe("opencode");
+  const { plugins, bundled } = (await again.read("/api/settings/plugin-packages")).body as {
+    plugins: { id: string }[];
+    bundled: { id: string }[];
+  };
+  expect(plugins.toSorted((a, b) => a.id.localeCompare(b.id))).toMatchObject([
+    { id: "claude", state: "running", bundledCopy: "1.0.0" },
+    { id: "codex", state: "failed", bundledCopy: "1.0.0" },
+  ]);
+  expect(bundled.filter(({ id }) => ["claude", "codex", "opencode"].includes(id))).toMatchObject([
+    { id: "opencode", version: "1.0.0" },
+  ]);
+  await again.stop();
+
+  const without = await started(env, { bundledAgents: [] });
+  expect((await without.read("/api/agents")).body.agents).toEqual([]);
 }, 90_000);
 
 test("code work without a repository is refused with the sentence New work shows", async () => {

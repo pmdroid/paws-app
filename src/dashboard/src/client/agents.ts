@@ -1,4 +1,6 @@
-import type { InstalledAgent } from "../agents";
+import { AGENTS_API_PATH, type InstalledAgent, type InstalledAgentsResponse } from "../agents";
+import { journalCaught } from "../journal";
+import { esc } from "./format";
 import { routeHref } from "./route";
 
 /* Why: Accounts, costs and old runs still name agents that are no longer installed. */
@@ -19,4 +21,57 @@ export function addAgentNotice(admin: boolean): string {
       ? `<a href="${routeHref({ view: "workspace", page: "plugins" })}">Add a coding agent</a>.`
       : "An admin has to add one."
   }</p>`;
+}
+
+/* Why: Null when the list cannot be read. A page then keeps its saved choices and never calls them removed. */
+export async function loadAgents(engine: string): Promise<InstalledAgentsResponse | null> {
+  try {
+    const response = await fetch(new URL(AGENTS_API_PATH, engine), { cache: "no-store" });
+    if (!response.ok) throw new Error(`The installed agents answered ${response.status}.`);
+    const listed = (await response.json()) as InstalledAgentsResponse;
+    return Array.isArray(listed?.agents) ? listed : null;
+  } catch (error) {
+    journalCaught(error, "agents.loadAgents", null);
+    return null;
+  }
+}
+
+/* Why: A settings page keeps its data between visits, and an agent may have been added or removed
+   since. A form changed while the list loads is not repainted, because that would undo the change. */
+export async function refreshAgents(
+  engine: string,
+  root: EventTarget,
+  known: readonly InstalledAgent[] | null | undefined,
+  apply: (agents: InstalledAgent[], repaint: boolean) => void | Promise<void>,
+): Promise<void> {
+  let changed = false;
+  const change = () => {
+    changed = true;
+  };
+  for (const name of ["input", "change"]) root.addEventListener(name, change);
+  const listed = await loadAgents(engine);
+  for (const name of ["input", "change"]) root.removeEventListener(name, change);
+  if (listed && JSON.stringify(listed.agents) !== JSON.stringify(known))
+    await apply(listed.agents, !changed);
+}
+
+export function installedName(agents: readonly InstalledAgent[] | null, id: string): string {
+  const missing = agents && !agents.some((agent) => agent.id === id) ? " (not installed)" : "";
+  return agentName(agents ?? [], id) + missing;
+}
+
+/* Invariant: A saved agent stays selected when it was removed, so saving a form never changes it. */
+export function agentOptions(
+  agents: readonly InstalledAgent[] | null,
+  selected: string,
+  feature: keyof InstalledAgent["supports"],
+): string {
+  const offered = (agents ?? []).filter((agent) => agent.supports[feature]).map(({ id }) => id);
+  const ids = !selected || offered.includes(selected) ? offered : [selected, ...offered];
+  return ids
+    .map(
+      (id) =>
+        `<option value="${esc(id)}"${id === selected ? " selected" : ""}>${esc(installedName(agents, id))}</option>`,
+    )
+    .join("");
 }

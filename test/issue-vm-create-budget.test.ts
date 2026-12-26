@@ -16,7 +16,7 @@ import {
   createFakeBoat,
   createFakeBootstrap,
   createFakeExeDev,
-  type ExeDevBootstrap,
+  type RunnerBootstrap,
   type FakeBootstrap,
 } from "../src/provisioning";
 import { seed, withoutForeignKeys } from "./pglite-fixtures";
@@ -30,7 +30,7 @@ afterEach(async () => {
   for (const close of closers.splice(0)) await close();
 });
 
-type Step = Exclude<keyof ExeDevBootstrap, "runnerVersion">;
+type Step = Exclude<keyof RunnerBootstrap, "runnerVersion">;
 type Hook = (step: Step) => void | Promise<void>;
 
 type Provider = "exe-dev" | "boat";
@@ -82,7 +82,7 @@ async function world(
         },
       ];
     }),
-  ) as unknown as ExeDevBootstrap;
+  ) as unknown as RunnerBootstrap;
   const exeDev = createFakeExeDev();
   const drivers = createIssueVmDrivers(db, undefined, {
     exeDevVmAdapter: createExeDevVmPlugin(exeDev, () => false).adapter,
