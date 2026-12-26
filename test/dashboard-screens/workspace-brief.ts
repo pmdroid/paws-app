@@ -58,7 +58,6 @@ const api = {
     ],
   },
   "/api/settings/hooks": {
-    agents,
     limit: 20,
     limitBytes: 50 * 1024 * 1024,
     skills: [{ name: "review-guide", agents: ["claude", "codex"] }],
@@ -152,9 +151,10 @@ export default [
     name: "workspace-brief-agent-missing",
     path,
     api: { ...api, "/api/agents": { admin: true, agents: bundledAgents.slice(0, 1) } },
-    ready: "#skill-add",
+    ready: "#hook-add",
     act: async (page) => {
-      await page.locator("#skill-add > summary").click();
+      await page.locator("#hook-add > summary").click();
+      await bottom(page);
     },
   },
   {

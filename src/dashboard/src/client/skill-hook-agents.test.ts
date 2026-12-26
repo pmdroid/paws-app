@@ -3,6 +3,7 @@ import { Window } from "happy-dom";
 import { bundledAgents, sampleAgent } from "../../../../test/installed-agents-fixture";
 import { waitFor } from "../../../../test/wait-for";
 import type { InstalledAgent } from "../agents";
+import { createHookSettings } from "./hooks";
 import { unmountReactRoots } from "./react-roots";
 import { settleReactWork } from "./settle-react";
 import { createSkillSettings } from "./skills";
@@ -51,7 +52,10 @@ const visit = (settings: ReturnType<typeof createSkillSettings>) => {
   return root;
 };
 
-test.each([["skills", createSkillSettings, "#skill-add"]] as const)(
+test.each([
+  ["skills", createSkillSettings, "#skill-add"],
+  ["hooks", createHookSettings, "#hook-add"],
+] as const)(
   "the next visit to %s offers an agent added since and keeps an unsaved choice",
   async (name, create, form) => {
     for (const before of [[], null]) {

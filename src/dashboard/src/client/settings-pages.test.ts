@@ -223,7 +223,6 @@ const SKILLS: SkillListing = {
 };
 const HOOKS: HookListing = {
   events: [{ id: "after_edit", label: "After a file edit" }],
-  agents: ["claude"],
   skills: [],
   limit: 20,
   hooks: [
@@ -322,6 +321,7 @@ test("the brief, skills and hooks load and save from Agent instructions", async 
     { method: "GET", path: "/api/settings/skills" },
     { method: "GET", path: "/api/agents" },
     { method: "GET", path: "/api/settings/hooks" },
+    { method: "GET", path: "/api/agents" },
   ]);
   expect(root("brief-settings").textContent).toContain("Customized for this workspace");
   expect(root("brief-settings").querySelector("[data-brief='reset']")).not.toBeNull();
