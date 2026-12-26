@@ -25,6 +25,14 @@ export type ActorEligibility =
   | { allowed: true }
   | { allowed: false; reason: string; signIn?: true; response?: true };
 
+export function canStartWork(member: WorkspaceMember | null): ActorEligibility {
+  if (!member)
+    return { allowed: false, reason: "Only members of this Paws workspace can start work." };
+  if (member.role !== "admin" && member.role !== "member")
+    return { allowed: false, reason: "Only admins and members can add or start work." };
+  return canAct({ id: member.linearUserId ?? member.userId, member }, "delegate");
+}
+
 export function canAct(actor: ActionActor, action: ActorAction): ActorEligibility {
   if (!actor.id.trim() || actor.id === "unknown" || actor.id === "linear")
     return { allowed: false, reason: "Paws could not tell who is acting in this session." };

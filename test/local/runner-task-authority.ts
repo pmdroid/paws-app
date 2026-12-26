@@ -9,12 +9,12 @@ import {
   bindWorkItemRepository,
   consumeWorkspaceBootstrap,
   insertQueuedItem,
-  putWorkspaceUser,
   recordLinearInstallation,
   saveTaskMode,
   saveTaskModeSteps,
   type Q,
 } from "../../src/db";
+import { RUNNER_ARTIFACT_CHUNK_BYTES } from "../../src/runner-artifacts";
 import { initializeRunnerCoordinator, openRunnerCoordinator } from "../../src/runner-coordinator";
 import { openRunnerDaemon, RunnerRequestError } from "../../src/runner-daemon";
 import {
@@ -23,6 +23,7 @@ import {
   type RunnerResult,
 } from "../../src/runner-protocol";
 import { createFakeRunnerTranscriptObjects } from "../../src/runner-transcripts";
+import { saveAndStartWork } from "../../src/work-start";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../../src/workspace";
 import { tempStore } from "../pglite";
 
@@ -31,18 +32,22 @@ const fakeTool = { name: "fake_consult", description: "Ask a fake agent.", input
 export async function probeRunnerTaskAuthority(
   root: string,
   observe: (name: string, passed: boolean, observed: unknown) => void,
-  downloadInputs = false,
+  scenario: "linear" | "paws" | "inputs" = "linear",
 ) {
+  const downloadInputs = scenario === "inputs";
   mkdirSync(root, { recursive: true, mode: 0o700 });
   const { db, close } = await tempStore();
   const write = (query: (q: Q) => PromiseLike<unknown>) => db.run((q) => q.exec(query(q)));
   let now = Date.now();
-  const userId = await putWorkspaceUser(db, {
-    id: workspaceId(),
-    linearUserId: "task-owner",
-    name: "Owner",
-    email: "owner@example.invalid",
-  });
+  const userId = workspaceId();
+  await write((q) =>
+    q.orm.insert(q.t.workspaceUser).values({
+      id: userId,
+      ...(scenario === "paws" ? { githubId: 1 } : { linearUserId: "task-owner" }),
+      name: "Owner",
+      email: "owner@example.invalid",
+    }),
+  );
   const workspace = await consumeWorkspaceBootstrap(db, {
     id: workspaceId(),
     organizationId: "task-org",
@@ -118,17 +123,241 @@ export async function probeRunnerTaskAuthority(
     tls,
     fetch: (request) => coordinator.hostEnrollment(request),
   });
-  const daemon = openRunnerDaemon({
-    root: join(root, "daemon"),
-    controlPlaneUrl: `https://localhost:${enrollment.port}`,
-    runnerApiUrl: `https://localhost:${coordinator.port}`,
-    serverCa: tls.cert,
-    allowedRepositories: ["fixture/repository"],
-    now: () => now,
-  });
+  const openDaemon = (name: string) =>
+    openRunnerDaemon({
+      root: join(root, name),
+      controlPlaneUrl: `https://localhost:${enrollment.port}`,
+      runnerApiUrl: `https://localhost:${coordinator.port}`,
+      serverCa: tls.cert,
+      allowedRepositories: ["fixture/repository"],
+      now: () => now,
+    });
+  const daemon = openDaemon("daemon");
   const status = (code: number) => (error: unknown) =>
     error instanceof RunnerRequestError && error.status === code;
   const hash = (value: Uint8Array) => createHash("sha256").update(value).digest("hex");
+  async function probeStandalone(runnerId: string) {
+    const standalone = await consumeWorkspaceBootstrap(db, {
+      id: workspaceId(),
+      organizationId: null,
+      name: "Standalone",
+      userId,
+      tokenHash: workspaceTokenHash(await issueWorkspaceBootstrap(db, null, now)),
+      now,
+    });
+    const actor = { workspaceId: standalone.id, userId };
+    const pairing = await coordinator.control.createEnrollment(
+      { ...actor, role: "admin", authenticatedAt: now, teamIds: [] },
+      { name: "Standalone runner" },
+    );
+    let local = openDaemon("standalone");
+    try {
+      const paired = await local.enroll("Standalone runner", pairing.token);
+      assert(paired.phase === "paired");
+      await write((q) =>
+        q.orm
+          .update(q.t.runner)
+          .set({ status: "active" })
+          .where(eq(q.t.runner.id, paired.runnerId)),
+      );
+      const member = (active: number, role = "admin") =>
+        write((q) =>
+          q.orm
+            .update(q.t.workspaceMember)
+            .set({ active, role })
+            .where(
+              and(
+                eq(q.t.workspaceMember.workspaceId, standalone.id),
+                eq(q.t.workspaceMember.userId, userId),
+              ),
+            ),
+        );
+      for (const purpose of ["answer", "plan", "artifact"] as const) {
+        const started = await saveAndStartWork(db, {
+          actor,
+          title: purpose,
+          brief: "Respond in Paws",
+          mode: purpose,
+          idempotencyKey: purpose,
+          now,
+        });
+        assert(started.ok);
+        const { item } = started;
+        const { run } = await beginImplementRun(db, item.id, now);
+        const scope = () => coordinator.work.scopeTask(run.id, standalone.id, userId);
+        const task = await scope();
+        assert.equal(task.sessionId, item.sessionId);
+        assert.equal(task.sessionGeneration, 0);
+        assert.equal(task.repository, undefined);
+        assert.equal(task.purpose, purpose);
+        assert.equal(task.publishArtifacts, purpose === "artifact");
+        const command: Extract<RunnerCommand, { type: "task" }> = {
+          type: "task",
+          id: workspaceId(),
+          runnerId: paired.runnerId,
+          workspaceId: standalone.id,
+          issuedAt: now,
+          expiresAt: now + 300_000,
+          runId: run.id,
+          itemId: item.id,
+          generation: 1,
+          sessionId: task.sessionId,
+          sessionGeneration: task.sessionGeneration,
+          taskModeGeneration: task.taskModeGeneration,
+          purpose,
+          profile: { agent: "codex", model: "scripted" },
+          prompt: "Respond in Paws",
+        };
+        await assert.rejects(
+          coordinator.work.assign({ ...command, workspaceId: workspace.id, runnerId }),
+          /Paws response task authority changed/,
+        );
+        await assert.rejects(
+          coordinator.work.scopeTask(run.id, standalone.id, "other-user"),
+          /Paws response task authority changed/,
+        );
+        await assert.rejects(coordinator.work.assign({ ...command, sessionGeneration: 1 }));
+        const assigned = await coordinator.work.assign(command);
+        assert((await local.pollCommands()).commands.some((c) => c.id === command.id));
+        local.close();
+        local = openDaemon("standalone");
+        now += 1000;
+        const live = { runId: run.id, generation: 1 };
+        const renewed = await local.heartbeat(undefined, undefined, undefined, [live]);
+        assert(
+          renewed.leases.some(
+            (lease) => lease.runId === run.id && lease.expiresAt > assigned.leaseUntil,
+          ),
+        );
+        const grant = await local.issueRunGrant(run.id, { commandId: command.id, generation: 1 });
+        const result: RunnerResult = {
+          executionId: workspaceId(),
+          commandId: command.id,
+          role: "implementer",
+          stopReason: "end_turn",
+          timedOut: false,
+          cancelled: false,
+          authRequired: false,
+          agentExited: true,
+        };
+        const submit = () => local.postResult(run.id, 1, result, grant.token);
+        await member(0);
+        await assert.rejects(scope(), /Paws response task authority changed/);
+        await assert.rejects(
+          coordinator.results.submit({
+            ...live,
+            runnerId: paired.runnerId,
+            token: grant.token,
+            result,
+          }),
+          /Runner identity is unavailable/,
+        );
+        await member(1, "observer");
+        await assert.rejects(submit(), status(409));
+        await member(1, "member");
+        const updateTask = (generation: number, mode: string = purpose) =>
+          write((q) =>
+            q.orm
+              .update(q.t.workItemTask)
+              .set({ generation, mode })
+              .where(eq(q.t.workItemTask.itemId, item.id)),
+          );
+        await updateTask(task.taskModeGeneration + 1);
+        await assert.rejects(submit(), status(409));
+        await updateTask(task.taskModeGeneration, purpose === "answer" ? "plan" : "answer");
+        await assert.rejects(submit(), status(409));
+        await updateTask(task.taskModeGeneration);
+        const bytes = Buffer.from("a,b\n".repeat(RUNNER_ARTIFACT_CHUNK_BYTES / 4 + 1));
+        const artifact = {
+          id: randomUUID(),
+          path: "report.csv",
+          displayName: "report.csv",
+          mimeType: "text/csv",
+          sizeBytes: bytes.length,
+          sha256: hash(bytes),
+          attachToIssue: false,
+        };
+        const upload = (index: number) => {
+          const start = index * RUNNER_ARTIFACT_CHUNK_BYTES;
+          return local.uploadArtifact(
+            run.id,
+            {
+              generation: 1,
+              artifact,
+              index,
+              data: bytes.subarray(start, start + RUNNER_ARTIFACT_CHUNK_BYTES).toString("base64"),
+            },
+            grant.token,
+          );
+        };
+        if (purpose === "artifact") await upload(0);
+        else await assert.rejects(upload(0), status(403));
+        const updateItem = (currentRunId: string, cancelRequested = 0) =>
+          write((q) =>
+            q.orm
+              .update(q.t.workItem)
+              .set({ currentRunId, cancelRequested })
+              .where(eq(q.t.workItem.id, item.id)),
+          );
+        await updateItem(workspaceId());
+        await assert.rejects(submit(), status(403));
+        await updateItem(run.id, 1);
+        if (purpose === "artifact") await assert.rejects(upload(1), status(403));
+        await assert.rejects(submit(), status(403));
+        await updateItem(run.id);
+        if (purpose === "artifact") {
+          await upload(1);
+          await local.sendEvent(
+            { ...live, sequence: 1, event: { type: "artifact", artifact } },
+            grant.token,
+          );
+          assert.deepEqual(
+            Buffer.from(
+              await (await coordinator.artifacts.snapshot(run.id, 1, artifact)).bytes.arrayBuffer(),
+            ),
+            bytes,
+          );
+        }
+        assert.deepEqual(await submit(), { duplicate: false });
+        assert.deepEqual(await coordinator.results.read(run.id, 1, command.id), result);
+        await coordinator.work.finish(run.id, 1);
+        await assert.rejects(submit(), status(409));
+        await local.acknowledgeCommand(command.id);
+        await member(1);
+        assert.equal(mints.length, 0);
+        observe(`standalone ${purpose} keeps its Paws session and checks live access`, true, {
+          purpose,
+        });
+      }
+      const sourced = await saveAndStartWork(db, {
+        actor,
+        title: "From Linear",
+        brief: "Missing session",
+        mode: "answer",
+        idempotencyKey: "missing",
+        source: { provider: "linear", externalId: "issue-1", key: "EX-1" },
+        now,
+      });
+      assert(sourced.ok);
+      const missing = await beginImplementRun(db, sourced.item.id, now);
+      await assert.rejects(
+        coordinator.work.scopeTask(missing.run.id, standalone.id, userId),
+        /Linear task access is unavailable/,
+      );
+      await write((q) =>
+        q.orm
+          .update(q.t.workItem)
+          .set({ sessionKey: "gone" })
+          .where(eq(q.t.workItem.id, sourced.item.id)),
+      );
+      await assert.rejects(
+        coordinator.work.scopeTask(missing.run.id, standalone.id, userId),
+        /Linear task access is unavailable/,
+      );
+    } finally {
+      local.close();
+    }
+  }
   try {
     const enrollmentGrant = await coordinator.control.createEnrollment(
       { workspaceId: workspace.id, userId, role: "admin", authenticatedAt: now, teamIds: [] },
@@ -140,6 +369,7 @@ export async function probeRunnerTaskAuthority(
     await write((q) =>
       q.orm.update(q.t.runner).set({ status: "active" }).where(eq(q.t.runner.id, runnerId)),
     );
+    if (scenario === "paws") return await probeStandalone(runnerId);
     const repository = {
       owner: "fixture",
       repo: "repository",
