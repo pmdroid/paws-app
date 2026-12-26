@@ -142,6 +142,21 @@ test("a stored tool is used again, and a changed copy is downloaded again", asyn
   expect(env.requests).toHaveLength(2);
 });
 
+test("a valid tool name cannot collide with the isolated home", async () => {
+  const env = await scene("#!/bin/sh\necho ok\n");
+  const { run } = await env.run({ name: "home" }).result;
+  expect(run.toolReport).toMatchObject({ name: "home", exitCode: 0 });
+});
+
+test("a cached tool must still fit the current size limit", async () => {
+  const env = await scene("#!/bin/sh\necho ok\n");
+  expect((await env.run().result).run.toolReport?.exitCode).toBe(0);
+  env.transport.limits.toolBytes = 8;
+  const { run } = await env.run().result;
+  expect(run.toolReport).toBeUndefined();
+  expect(run.errorMessage).toContain("larger than 8 bytes");
+});
+
 test("two commands that need the same tool at once both get a complete file", async () => {
   const env = await scene("#!/bin/sh\necho ok\n");
   const results = await Promise.all([env.run().result, env.run().result]);

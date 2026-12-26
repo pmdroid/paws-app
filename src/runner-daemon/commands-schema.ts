@@ -5,6 +5,12 @@ export const commandReceipt = sqliteTable("command_receipt", {
   expiresAt: integer("expires_at").notNull(),
 });
 
+export const supersededReturn = sqliteTable("superseded_return", {
+  id: text("id")
+    .primaryKey()
+    .references(() => commandReceipt.id, { onDelete: "cascade" }),
+});
+
 export const pendingCommand = sqliteTable("pending_command", {
   id: text("id")
     .primaryKey()

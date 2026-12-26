@@ -1,3 +1,4 @@
+import { workspaceReader } from "./workspace-identity";
 import { PROPOSED_PRIORITIES, type ProposedPriority } from "../../../core";
 import { clearAllTextDrafts, readTextDraft, writeTextDraft, type DraftTarget } from "./draft-store";
 import { journalCaught } from "../journal";
@@ -582,6 +583,34 @@ export function createNewWork(
   open: (key: string) => Promise<void>,
   onProposalsChanged?: () => void,
 ) {
+  // Security: A session refresh can change readers without unloading the page. Keep fetched data and pending replies with their original panel.
+  let reader = workspaceReader();
+  let panel = readerPanel(open, onProposalsChanged);
+  function resetReader() {
+    if (reader === workspaceReader()) return;
+    panel.detach();
+    reader = workspaceReader();
+    panel = readerPanel(open, onProposalsChanged);
+  }
+  return {
+    resetReader,
+    get saved() {
+      return reader === workspaceReader() ? panel.saved : null;
+    },
+    reuse(fields: NewWorkFields) {
+      if (reader === workspaceReader()) panel.reuse(fields);
+    },
+    openProposal(itemId: string, action: "edit" | "start") {
+      if (reader === workspaceReader()) panel.openProposal(itemId, action);
+    },
+    mount(...args: Parameters<typeof panel.mount>) {
+      resetReader();
+      panel.mount(...args);
+    },
+  };
+}
+
+function readerPanel(open: (key: string) => Promise<void>, onProposalsChanged?: () => void) {
   let root: HTMLElement | null = null;
   let checked = false;
   let options: NewWorkOptions | null = null;
@@ -603,6 +632,15 @@ export function createNewWork(
     () => crypto.randomUUID(),
   );
   return {
+    detach() {
+      if (root) {
+        root.removeEventListener("click", handleClick);
+        root.hidden = true;
+        renderMarkup(root, "", { preserveEdits: false });
+      }
+      root = null;
+      local = false;
+    },
     get saved() {
       return local && options !== null ? proposals : null;
     },
@@ -639,6 +677,7 @@ export function createNewWork(
     },
     mount(element: HTMLElement, engineUrl: string | null, source: string | undefined, show = true) {
       const fresh = root !== element;
+      if (fresh) root?.removeEventListener("click", handleClick);
       root = element;
       if (fresh) {
         editing = null;
@@ -774,46 +813,47 @@ export function createNewWork(
         showStatus("");
       }
     });
-    element.addEventListener("click", (event) => {
-      const target = event.target;
-      if (target === null || typeof target !== "object" || !("closest" in target)) return;
-      const button = (target as Element).closest<HTMLButtonElement>("button");
-      if (!button || !element.contains(button)) return;
-      if (button.hasAttribute("data-new-work-save")) {
-        event.preventDefault();
-        void sendFields("save");
-        return;
-      }
-      if (button.hasAttribute("data-new-work-template")) {
-        event.preventDefault();
-        void saveTemplate();
-        return;
-      }
-      const scheduleAction = button.dataset["scheduleAction"];
-      if (scheduleAction) {
-        void changeSchedule(
-          scheduleAction,
-          button.closest<HTMLElement>("[data-schedule-id]")?.dataset["scheduleId"],
-        );
-        return;
-      }
-      const action = button.dataset["proposalAction"];
-      const itemId = button.closest<HTMLElement>("[data-proposal-item]")?.dataset["proposalItem"];
-      if (action && itemId) {
-        event.preventDefault();
-        if (action === "edit") editProposal(itemId);
-        else void decideProposal(itemId, action);
-        return;
-      }
-      const templateAction = button.dataset["templateAction"];
-      const templateId =
-        button.closest<HTMLElement>("[data-template-item]")?.dataset["templateItem"];
-      if (!templateAction || !templateId) return;
+    element.addEventListener("click", handleClick);
+  }
+
+  function handleClick(event: Event): void {
+    const target = event.target;
+    if (target === null || typeof target !== "object" || !("closest" in target)) return;
+    const button = (target as Element).closest<HTMLButtonElement>("button");
+    if (!button || !root?.contains(button)) return;
+    if (button.hasAttribute("data-new-work-save")) {
       event.preventDefault();
-      if (templateAction === "edit" || templateAction === "reuse")
-        void loadTemplate(templateId, templateAction === "edit");
-      else if (templateAction === "remove") void removeTemplate(templateId);
-    });
+      void sendFields("save");
+      return;
+    }
+    if (button.hasAttribute("data-new-work-template")) {
+      event.preventDefault();
+      void saveTemplate();
+      return;
+    }
+    const scheduleAction = button.dataset["scheduleAction"];
+    if (scheduleAction) {
+      void changeSchedule(
+        scheduleAction,
+        button.closest<HTMLElement>("[data-schedule-id]")?.dataset["scheduleId"],
+      );
+      return;
+    }
+    const action = button.dataset["proposalAction"];
+    const itemId = button.closest<HTMLElement>("[data-proposal-item]")?.dataset["proposalItem"];
+    if (action && itemId) {
+      event.preventDefault();
+      if (action === "edit") editProposal(itemId);
+      else void decideProposal(itemId, action);
+      return;
+    }
+    const templateAction = button.dataset["templateAction"];
+    const templateId = button.closest<HTMLElement>("[data-template-item]")?.dataset["templateItem"];
+    if (!templateAction || !templateId) return;
+    event.preventDefault();
+    if (templateAction === "edit" || templateAction === "reuse")
+      void loadTemplate(templateId, templateAction === "edit");
+    else if (templateAction === "remove") void removeTemplate(templateId);
   }
 
   function restoreDraft(form: HTMLFormElement | null, shown: NewWorkOptions): void {
@@ -863,7 +903,7 @@ export function createNewWork(
     const list = root?.querySelector<HTMLElement>("[data-new-work-proposals]");
     if (list) renderMarkup(list, renderProposalList(proposals));
     paintSchedules();
-    onProposalsChanged?.();
+    if (root) onProposalsChanged?.();
   }
 
   function paintSchedules(): void {
@@ -1207,6 +1247,7 @@ export function createNewWork(
       if (kind === "save" && target === null) {
         saveToken ??= crypto.randomUUID();
         const result = await postProposal(newWorkBody(fields, saveToken));
+        if (!root) return;
         if (!result.ok) return showError(result.error);
         saveToken = null;
         clearNewDraft();
@@ -1235,6 +1276,7 @@ export function createNewWork(
             action: "revise",
             fields: body,
           });
+          if (!root) return;
           if (!revised.ok) return showError(revised.error);
           updateProposal(revised.proposal);
           current = revised.proposal;
@@ -1250,6 +1292,7 @@ export function createNewWork(
           version: current.version,
           action: "start",
         });
+        if (!root) return;
         if (!started.ok) return showError(started.error);
         updateProposal(started.proposal, true);
         if (editing?.itemId === target.itemId) clearEditing();
@@ -1259,6 +1302,7 @@ export function createNewWork(
         return;
       }
       const result = await submit(fields);
+      if (!root) return;
       if (!result.ok) return showError(result.error);
       clearNewDraft();
       form.reset();
@@ -1287,6 +1331,7 @@ export function createNewWork(
         version: proposal.version,
         action,
       });
+      if (!root) return;
       if (!result.ok) return showError(result.error);
       updateProposal(result.proposal, true);
       if (editing?.itemId === itemId) clearEditing();
