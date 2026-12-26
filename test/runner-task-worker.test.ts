@@ -409,6 +409,7 @@ test("an aborted adapter turn persists its agent failure reason", async () => {
 async function failedTurn(
   ended: Record<string, unknown>,
   setup: (home: string) => void = () => {},
+  duringTurn?: () => void,
 ): Promise<string | undefined> {
   const root = mkdtempSync(join(tmpdir(), "paws-worker-failed-"));
   const lines: string[] = [];
@@ -428,7 +429,9 @@ async function failedTurn(
       workRoot,
       home,
       resultsGid: process.getgid!(),
-      async runAgent() {
+      async runAgent(input) {
+        await input.onEvent?.({ type: "progress", text: "worker progress" });
+        duringTurn?.();
         return {
           role: "implementer",
           stopReason: "error",
@@ -443,6 +446,26 @@ async function failedTurn(
     expect(lines.filter((line) => line.includes("agent turn failed"))).toEqual([
       expect.stringContaining(result.run.errorMessage!),
     ]);
+    const written = JSON.parse(readFileSync(join(outputDirectory, "result.json"), "utf8"));
+    expect(written).toMatchObject({
+      executionId,
+      commandId: result.commandId,
+      run: {
+        role: result.run.role,
+        stopReason: result.run.stopReason,
+        errorMessage: result.run.errorMessage,
+      },
+    });
+    const events = readFileSync(join(outputDirectory, "events.jsonl"), "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        type: "acp",
+        event: expect.objectContaining({ type: "progress" }),
+      }),
+    );
     return result.run.errorMessage;
   } finally {
     restore();
@@ -495,7 +518,7 @@ test("an agent error keeps provider credentials out of the failure reason", asyn
       mkdirSync(join(home, ".paws"), { recursive: true });
       writeFileSync(
         join(home, ".paws", "api-key.json"),
-        JSON.stringify({ kind: "api_key", agent: "codex", key }),
+        damaged ? "broken-file-contents" : JSON.stringify({ kind: "api_key", agent: "codex", key }),
       );
     },
   );
@@ -505,7 +528,7 @@ test("an agent error keeps provider credentials out of the failure reason", asyn
   expect(reason).not.toContain("abc.def");
 });
 
-async function thrownTurn(fail: (outputDirectory: string) => Error) {
+async function thrownTurn(fail: (outputDirectory: string) => Error, damaged = false) {
   const root = mkdtempSync(join(tmpdir(), "paws-worker-thrown-"));
   const key = "account-key-0123456789";
   const workRoot = join(root, "work");
@@ -518,7 +541,7 @@ async function thrownTurn(fail: (outputDirectory: string) => Error) {
   mkdirSync(join(accountHome, ".paws"), { recursive: true });
   writeFileSync(
     join(accountHome, ".paws", "api-key.json"),
-    JSON.stringify({ kind: "api_key", agent: "codex", key }),
+    damaged ? "broken-file-contents" : JSON.stringify({ kind: "api_key", agent: "codex", key }),
   );
   const outcome = executeRunnerCommand({
     job: { executionId, command: command("answer") },
@@ -774,5 +797,50 @@ test("a direct worker job with a plugin ID cannot use a built-in account or laun
     expect(existsSync(join(outputDirectory, "not-created"))).toBe(false);
   } finally {
     rmSync(outputDirectory, { recursive: true, force: true });
+  }
+});
+
+test("the worker redacts both the launch key and its replacement from agent failures", async () => {
+  const first = "synthetic-first-key";
+  const next = "synthetic-next-key";
+  let path = "";
+  const deliver = (key: string) =>
+    writeFileSync(path, JSON.stringify({ kind: "api_key", agent: "claude", key }));
+  const reason = await failedTurn(
+    { errorMessage: `provider failed with ${first} then ${next}`, exitCode: 1 },
+    (home) => {
+      mkdirSync(join(home, ".paws"), { recursive: true });
+      path = join(home, ".paws/api-key.json");
+      deliver(first);
+    },
+    () => deliver(next),
+  );
+  expect(reason).toContain("provider failed with [redacted] then [redacted]");
+});
+
+test("short account values cannot rename event types or change the persisted stop reason", async () => {
+  let path = "";
+  const put = (key: string) =>
+    writeFileSync(path, JSON.stringify({ kind: "api_key", agent: "claude", key }));
+  await failedTurn(
+    { errorMessage: "provider refused", exitCode: 1 },
+    (home) => {
+      mkdirSync(join(home, ".paws"), { recursive: true });
+      path = join(home, ".paws/api-key.json");
+      put("progress");
+    },
+    () => put("error"),
+  );
+});
+
+test("damaged sign-ins cannot hide the worker failure or leak its contents", async () => {
+  const turn = await thrownTurn(() => new Error("broken-file-contents"), true);
+  try {
+    const saved = JSON.parse(readFileSync(join(turn.outputDirectory, "result.json"), "utf8"));
+    expect(saved.run.errorMessage).toContain("sign-in is unreadable");
+    expect(turn.outcome).toMatchObject({ result: saved });
+    expect(JSON.stringify(saved)).not.toContain("broken-file-contents");
+  } finally {
+    rmSync(turn.root, { recursive: true, force: true });
   }
 });
