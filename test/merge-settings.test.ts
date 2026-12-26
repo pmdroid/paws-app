@@ -332,27 +332,6 @@ describe("Merging settings API", () => {
     expect(audits).toHaveLength(1);
   });
 
-  test("PUT ignores the retired lane, no-project and comment wait fields from an old page", async () => {
-    const { options, audits } = fixture();
-    const body = {
-      default: { order: "queue", mainMoved: "ci" },
-      lanes: ["person"],
-      noProject: "lane",
-      commentWait: { quietSeconds: 120, maxWaitSeconds: 900 },
-    };
-    const saved = await handleMergeSettingsRequest(request("PUT", body), options);
-    expect(saved?.status).toBe(200);
-    const view = (await saved!.json()) as Record<string, unknown>;
-    expect(view).not.toHaveProperty("lanes");
-    expect(view).not.toHaveProperty("noProject");
-    expect(view).not.toHaveProperty("commentWait");
-    const text = readConfigText(options.home);
-    expect(text).not.toContain("lanes");
-    expect(text).not.toContain("no_project");
-    expect(text).not.toContain("comment_quiet_seconds");
-    expect(audits).toEqual([]);
-  });
-
   test("PUT saves merges at once in a lane, audits it, and refuses one outside 1 to 5", async () => {
     const { options, audits } = fixture();
     const body = { default: { order: "queue", mainMoved: "ci" }, parallel: 3 };

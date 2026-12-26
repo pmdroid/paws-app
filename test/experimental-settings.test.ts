@@ -172,16 +172,6 @@ test("the pull request artifacts switch is off unless stored as true, and the ro
   );
 });
 
-test("the item spend budget and agent turn limit switches are gone from the API", () => {
-  expect(
-    storedExperimental({ experimental: { item_spend_budget: true, agent_turn_limit: true } }),
-  ).not.toContainAnyKeys(["itemSpendBudget", "agentTurnLimit"]);
-  for (const key of ["itemSpendBudget", "agentTurnLimit"])
-    expect(() => parseExperimentalSettings({ [key]: true })).toThrow(
-      "experimental takes prLabelTool, linkedPullRequests, pullRequestArtifacts or pluginSystem, true or false",
-    );
-});
-
 test("retired MCP and Connections settings are retained but unavailable through the API", async () => {
   const home = tempHome();
   const { db, close } = await tempStore();

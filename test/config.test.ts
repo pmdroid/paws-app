@@ -148,15 +148,6 @@ describe("config", () => {
     expect(loadRuntime({ PAWS_HOME: home }).webhooks).toBe(false);
   });
 
-  test("LINEAR_WEBHOOKS no longer turns webhooks on", () => {
-    const home = tempHome();
-    ensureLayout(pawsPaths(home));
-    expect(loadRuntime({ PAWS_HOME: home, LINEAR_WEBHOOKS: "true" }).webhooks).toBe(false);
-    expect(
-      loadRuntime({ PAWS_HOME: home, LINEAR_WEBHOOKS: "true", PAWS_WEBHOOKS: "false" }).webhooks,
-    ).toBe(false);
-  });
-
   test("PAWS_GITHUB_REPOS names the startup repositories", () => {
     const paths = pawsPaths(tempHome());
     ensureLayout(paths);

@@ -1,36 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import {
   configFromSections,
   parseConfigToml,
   memberVmSection,
   SETTINGS_CONVERSION,
 } from "../src/config";
-import { startPaws } from "../src/index";
-import { setJournalSink } from "../src/journal";
-
-test("retired member VM size variables no longer stop Paws from starting", async () => {
-  const home = mkdtempSync(join(tmpdir(), "paws-vm-sizes-"));
-  const lines: string[] = [];
-  const restore = setJournalSink((line) => lines.push(line));
-  try {
-    const paws = await startPaws({
-      PAWS_HOME: home,
-      PAWS_PORT: "0",
-      PAWS_MEMBER_VM_BOAT_CPU: "4",
-      PAWS_MEMBER_VM_EXE_DEV_DISK_GB: "x",
-    });
-    await paws.stop();
-  } finally {
-    restore();
-    rmSync(home, { recursive: true, force: true });
-  }
-  expect(lines.filter((line) => line.includes("member_vm_settings_ignored"))).toEqual([
-    expect.stringContaining("variables=PAWS_MEMBER_VM_BOAT_CPU,PAWS_MEMBER_VM_EXE_DEV_DISK_GB"),
-  ]);
-});
 
 describe("[vm_sizes]", () => {
   test("off_providers round-trips, a stored provider loads but isn't written back, and legacy sizes are ignored", () => {

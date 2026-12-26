@@ -374,7 +374,7 @@ test("Closeout takes the test result from CI when the Postgres shards are skippe
   ) as { items: { id: string; ci?: string }[] };
   const pattern = ciPattern(policy.items.find((item) => item.id === "test")!.ci!);
   const skipped = workflow.jobs["test-postgres"]!.name;
-  expect(skipped).toBe("${{ format('test (postgres {0}/6)', matrix.shard) }}");
+  expect(skipped).toBe("${{ format('test (postgres {0}/4)', matrix.shard) }}");
   expect(pattern.test(skipped)).toBe(false);
   for (const name of CI_TEST_SHARDS) expect(pattern.test(name)).toBe(true);
 });

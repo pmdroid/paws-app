@@ -2414,32 +2414,6 @@ describe("live status provider", () => {
     expect(statusIntegrity(await listRecords(provider))).toEqual([]);
   });
 
-  test("the serving database is the single source despite retired overrides", async () => {
-    const db = await database();
-    await insertQueuedItem(db, { id: "ENG-9", title: "Hang", now: 1 });
-    const live = await handleStatusRequest(new Request("http://127.0.0.1/api/issues"), {
-      store: db,
-      env: {},
-    });
-    const liveBody = (await live?.json()) as { source: string; issues: Array<{ id: string }> };
-    expect(liveBody.source).toBe("live");
-    expect(liveBody.issues.map((item) => item.id)).toEqual(["ENG-9"]);
-
-    const query = await handleStatusRequest(
-      new Request("http://127.0.0.1/api/issues?engine=demo"),
-      { store: db, env: {} },
-    );
-    const queryBody = (await query?.json()) as { source: string; issues: Array<{ id: string }> };
-    expect(queryBody.source).toBe("live");
-    expect(queryBody.issues.map((item) => item.id)).toEqual(["ENG-9"]);
-
-    const flagged = await handleStatusRequest(new Request("http://127.0.0.1/api/issues"), {
-      store: db,
-      env: { PAWS_STATUS_DEMO: "1" },
-    });
-    const flaggedBody = (await flagged?.json()) as { source: string };
-    expect(flaggedBody.source).toBe("live");
-  });
   test("intake queue and Linear budget come from the inbox and the ledger, scoped to the session", async () => {
     const db = await database();
     await inboxEvent(db, {

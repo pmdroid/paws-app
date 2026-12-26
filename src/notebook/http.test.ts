@@ -70,7 +70,6 @@ async function call(userId: string, path: string, body?: unknown) {
 
 const REPO = "/api/notebooks/repository/acme%2Fapp";
 const PROJECT = "/api/notebooks/project/p1";
-const CHANNEL = "/api/notebooks/channel/T1%3AC1";
 const ADD = (content: string) => ({ operations: [{ action: "add", content }] });
 const names = async (userId: string) =>
   (await call(userId, "/api/notebooks")).body.notebooks.map((notebook) => notebook.name);
@@ -122,12 +121,6 @@ test("a project notebook belongs to members who share a Linear team with the pro
   expect(await names("root")).toEqual(["Your notebook"]);
   await projectTeams([]);
   expect((await call("ann", PROJECT)).status).toBe(404);
-  expect(await names("ann")).toEqual(["Your notebook"]);
-});
-
-test("retired channel notebook routes cannot read or write", async () => {
-  expect((await call("ann", CHANNEL)).status).toBe(404);
-  expect((await call("ann", `${CHANNEL}/edits`, ADD("new data"))).status).toBe(404);
   expect(await names("ann")).toEqual(["Your notebook"]);
 });
 

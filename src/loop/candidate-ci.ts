@@ -3,8 +3,8 @@ import type { CodeHost, HostCall, HostRun, Known } from "../plugins";
 
 export const CI_WORKFLOW = ".github/workflows/ci.yml";
 export const CI_TEST_SHARDS: readonly string[] = [
-  ...Array.from({ length: 6 }, (_, i) => `test (${i + 1}/6)`),
-  ...Array.from({ length: 6 }, (_, i) => `test (postgres ${i + 1}/6)`),
+  ...Array.from({ length: 10 }, (_, i) => `test (${i + 1}/10)`),
+  ...Array.from({ length: 4 }, (_, i) => `test (postgres ${i + 1}/4)`),
 ];
 
 export type CandidateCiResult =

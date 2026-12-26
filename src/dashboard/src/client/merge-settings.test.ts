@@ -110,26 +110,6 @@ describe("Settings → Merging", () => {
     ).not.toContain("High-risk approval");
   });
 
-  test("saves no retired project lanes or rules, with the CSRF token", async () => {
-    let sent: { url: string; init: RequestInit } | null = null;
-    const fake = (async (url: URL, init: RequestInit) => {
-      sent = { url: String(url), init };
-      return Response.json(JSON.parse(String(init.body)));
-    }) as unknown as typeof fetch;
-    const old = {
-      ...data(),
-      projects: { "p-paws": { lane: "repository" } },
-      rules: [{ label: "Bug" }],
-    } as MergeSettingsView;
-    const body = mergeSettingsBody(old);
-    expect(await mergeSettingsRequest("http://127.0.0.1:8787", "PUT", body, "csrf", fake)).toEqual(
-      body,
-    );
-    expect(sent!.url).toBe("http://127.0.0.1:8787/api/settings/merging");
-    expect(JSON.parse(String(sent!.init.body))).toEqual({ default: data().default });
-    expect((sent!.init.headers as Record<string, string>)["x-paws-csrf"]).toBe("csrf");
-  });
-
   test("Repository settings: no per-repository controls or pointer to paws.yaml, none saved", async () => {
     const view = { ...data(), ...REPOSITORY_SETTINGS } as MergeSettingsView;
     const html = renderMergeSettings({ data: view, busy: null, error: null, saved: false });

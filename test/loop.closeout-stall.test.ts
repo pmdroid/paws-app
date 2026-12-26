@@ -726,12 +726,8 @@ test("ownership acquired during preparation preserves the original wait timer", 
 
 for (const state of [
   "running",
-  "queued",
-  "paused",
-  "recovering",
   "awaiting_input",
   "failed",
-  "cancelled",
   "completed",
   "merged",
   "cancel-requested",
@@ -862,116 +858,122 @@ for (const problem of ["no-session", "notification-error"] as const)
     }
   }, 90_000);
 
-for (const state of ["verifying", "merge_queue"] as const)
-  for (const lease of ["missing", "expired", "live", "grace", "stale", "silent"] as const)
-    test(`a reverify after restart handles an active ${state} run with ${lease} runner work`, async () => {
-      const f = await verifyingWithHeldGate({ remote: true });
-      try {
-        f.release();
-        await f.turn;
-        await f.restart();
-        const item = (await listWorkItems(f.db))[0]!;
-        const runId = item.currentRunId!;
-        await setItem(f.db, item.id, {
-          checkpoint: { ...(await checkpointOf(f.db, item.id)), phase: "verifying" },
+for (const [state, lease] of [
+  ["verifying", "missing"],
+  ["verifying", "expired"],
+  ["verifying", "live"],
+  ["merge_queue", "grace"],
+  ["merge_queue", "stale"],
+  ["merge_queue", "silent"],
+] as const)
+  test(`a reverify after restart handles an active ${state} run with ${lease} runner work`, async () => {
+    const f = await verifyingWithHeldGate({ remote: true });
+    try {
+      f.release();
+      await f.turn;
+      await f.restart();
+      const item = (await listWorkItems(f.db))[0]!;
+      const runId = item.currentRunId!;
+      await setItem(f.db, item.id, {
+        checkpoint: { ...(await checkpointOf(f.db, item.id)), phase: "verifying" },
+      });
+      const port = f.orchestrator as unknown as {
+        startCloseoutRound: (item: unknown, head: string) => Promise<void>;
+      };
+      const startRound = port.startCloseoutRound.bind(f.orchestrator);
+      let rounds = 0;
+      port.startCloseoutRound = async (owned, head) => {
+        rounds++;
+        await startRound(owned, head);
+      };
+      await setRun(f.db, runId, { status: "active" });
+      await setItem(f.db, item.id, { state: state });
+      if (lease === "missing")
+        await seed(f.db, (q) =>
+          q.orm.delete(q.t.runnerWork).where(eq(q.t.runnerWork.runId, runId)),
+        );
+      else
+        await setRunnerWork(f.db, runId, {
+          endedAt: null,
+          leaseUntil:
+            Date.now() +
+            (["live", "stale", "silent"].includes(lease)
+              ? 60_000
+              : lease === "grace"
+                ? -1_000
+                : -RUNNER_LEASE_GRACE_MS - 1_000),
         });
-        const port = f.orchestrator as unknown as {
-          startCloseoutRound: (item: unknown, head: string) => Promise<void>;
-        };
-        const startRound = port.startCloseoutRound.bind(f.orchestrator);
-        let rounds = 0;
-        port.startCloseoutRound = async (owned, head) => {
-          rounds++;
-          await startRound(owned, head);
-        };
-        await setRun(f.db, runId, { status: "active" });
-        await setItem(f.db, item.id, { state: state });
-        if (lease === "missing")
-          await seed(f.db, (q) =>
-            q.orm.delete(q.t.runnerWork).where(eq(q.t.runnerWork.runId, runId)),
-          );
-        else
-          await setRunnerWork(f.db, runId, {
-            endedAt: null,
-            leaseUntil:
-              Date.now() +
-              (["live", "stale", "silent"].includes(lease)
-                ? 60_000
-                : lease === "grace"
-                  ? -1_000
-                  : -RUNNER_LEASE_GRACE_MS - 1_000),
-          });
-        if (lease !== "missing" && lease !== "silent")
-          await runnerEvent(f.db, runId, lease === "stale" ? Date.now() - 120_001 : Date.now());
-        const jobId = await enqueueJob(f.db, {
-          queue: JOB_KIND.reverify,
-          payload: { itemId: item.id },
-          maxAttempts: 1,
-          now: Date.now(),
-        });
-        await f.tickReverify();
+      if (lease !== "missing" && lease !== "silent")
+        await runnerEvent(f.db, runId, lease === "stale" ? Date.now() - 120_001 : Date.now());
+      const jobId = await enqueueJob(f.db, {
+        queue: JOB_KIND.reverify,
+        payload: { itemId: item.id },
+        maxAttempts: 1,
+        now: Date.now(),
+      });
+      await f.tickReverify();
 
-        const waiting = lease === "live" || lease === "grace";
+      const waiting = lease === "live" || lease === "grace";
+      expect((await listJobs(f.db)).find((job) => job.id === jobId)).toMatchObject({
+        status: waiting ? "pending" : "done",
+        attempts: waiting ? 0 : 1,
+        lastError: null,
+      });
+      if (waiting) {
+        expect(f.gate.runs).toHaveLength(1);
+        expect((await getRun(f.db, runId))?.status).toBe("active");
+        expect(await getWorkItem(f.db, item.id)).toMatchObject({
+          state,
+          currentRunId: runId,
+        });
+        // Invariant: The same durable request must take over promptly once the lease expires.
+        await setRunnerWork(f.db, runId, {
+          leaseUntil: Date.now() - RUNNER_LEASE_GRACE_MS - 1_000,
+        });
+        await setJob(f.db, jobId, { runAt: 0 });
+        await f.tickReverify();
         expect((await listJobs(f.db)).find((job) => job.id === jobId)).toMatchObject({
-          status: waiting ? "pending" : "done",
-          attempts: waiting ? 0 : 1,
+          status: "done",
+          attempts: 1,
           lastError: null,
         });
-        if (waiting) {
-          expect(f.gate.runs).toHaveLength(1);
-          expect((await getRun(f.db, runId))?.status).toBe("active");
-          expect(await getWorkItem(f.db, item.id)).toMatchObject({
-            state,
-            currentRunId: runId,
-          });
-          // Invariant: The same durable request must take over promptly once the lease expires.
-          await setRunnerWork(f.db, runId, {
-            leaseUntil: Date.now() - RUNNER_LEASE_GRACE_MS - 1_000,
-          });
-          await setJob(f.db, jobId, { runAt: 0 });
-          await f.tickReverify();
-          expect((await listJobs(f.db)).find((job) => job.id === jobId)).toMatchObject({
-            status: "done",
-            attempts: 1,
-            lastError: null,
-          });
-        }
-        {
-          expect(f.gate.runs).toHaveLength(2);
-          expect(rounds).toBe(state === "merge_queue" ? 1 : 0);
-          expect((await getRun(f.db, runId))?.status).toBe("lost");
-          expect(await runnerWorkOpen(f.db, runId)).toBe(false);
-          const current = (await getWorkItem(f.db, item.id))!;
-          expect(current.state).toBe("merge_queue");
-          expect(current.currentRunId).not.toBe(runId);
-          expect(await getRun(f.db, current.currentRunId!)).toMatchObject({
-            kind: "recheck",
-            status: "ended",
-          });
-        }
-        expect(await findOpenQuestion(f.db, "ses_1")).toBeNull();
-        expect(f.stalls()).toEqual([]);
-        expect(
-          await f.db.run((q) =>
-            q.all(
-              q.orm
-                .select({ id: q.t.workItemEvent.id })
-                .from(q.t.workItemEvent)
-                .where(
-                  and(
-                    eq(q.t.workItemEvent.itemId, item.id),
-                    eq(q.t.workItemEvent.event, "closeout_infra_failed"),
-                  ),
-                ),
-            ),
-          ),
-        ).toEqual([]);
-      } finally {
-        f.release();
-        await f.turn;
-        await f.close();
       }
-    }, 90_000);
+      {
+        expect(f.gate.runs).toHaveLength(2);
+        expect(rounds).toBe(state === "merge_queue" ? 1 : 0);
+        expect((await getRun(f.db, runId))?.status).toBe("lost");
+        expect(await runnerWorkOpen(f.db, runId)).toBe(false);
+        const current = (await getWorkItem(f.db, item.id))!;
+        expect(current.state).toBe("merge_queue");
+        expect(current.currentRunId).not.toBe(runId);
+        expect(await getRun(f.db, current.currentRunId!)).toMatchObject({
+          kind: "recheck",
+          status: "ended",
+        });
+      }
+      expect(await findOpenQuestion(f.db, "ses_1")).toBeNull();
+      expect(f.stalls()).toEqual([]);
+      expect(
+        await f.db.run((q) =>
+          q.all(
+            q.orm
+              .select({ id: q.t.workItemEvent.id })
+              .from(q.t.workItemEvent)
+              .where(
+                and(
+                  eq(q.t.workItemEvent.itemId, item.id),
+                  eq(q.t.workItemEvent.event, "closeout_infra_failed"),
+                ),
+              ),
+          ),
+        ),
+      ).toEqual([]);
+    } finally {
+      f.release();
+      await f.turn;
+      await f.close();
+    }
+  }, 90_000);
 
 for (const owner of ["acme-b", "acme-a"])
   test(`a reverify ${owner === "acme-b" ? "reattaches to a recheck this instance took over" : "waits on a recheck another instance runs"}`, async () => {

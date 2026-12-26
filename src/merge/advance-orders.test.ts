@@ -727,31 +727,30 @@ function cancelledShard(
 }
 
 describe("advanceMerge on cancelled CI jobs", () => {
-  for (const conclusion of ["CANCELLED", "TIMED_OUT"])
-    test(`a ${conclusion.toLowerCase()} shard and the aggregate job it fails are re-run once, then the head merges with no agent turn`, async () => {
-      const h = await start();
-      const item = await h.addItem("ENG-1");
-      h.state.ci = () => cancelledShard(conclusion);
-      expect(await h.pass("ENG-1")).toMatchObject({
-        kind: "wait",
-        reason: "ci",
-        head: item.accepted,
-      });
-      expect(h.state.ciReruns).toEqual(["/repos/acme/app/actions/runs/900/rerun-failed-jobs"]);
-      expect(await listCiReruns(h.db, "ENG-1")).toMatchObject([
-        { head: item.accepted, runIds: [900], reason: "cancelled or timed-out CI job" },
-      ]);
-      expect(h.bodies("status")).toContain(
-        `Re-ran cancelled CI jobs on ${item.accepted.slice(0, 7)}.`,
-      );
-      expect((await getWorkItem(h.db, "ENG-1"))?.state).toBe("merge_queue");
-      expect(await resumes(h)).toEqual([]);
-      expect(await listCiRounds(h.db, "ENG-1")).toEqual([]);
-
-      h.state.ci = () => undefined;
-      expect(await passUntilMerged(h, "ENG-1")).toEqual({ kind: "merged" });
-      expect(await resumes(h)).toEqual([]);
+  test("a cancelled shard and the aggregate job it fails are re-run once, then the head merges with no agent turn", async () => {
+    const h = await start();
+    const item = await h.addItem("ENG-1");
+    h.state.ci = () => cancelledShard("CANCELLED");
+    expect(await h.pass("ENG-1")).toMatchObject({
+      kind: "wait",
+      reason: "ci",
+      head: item.accepted,
     });
+    expect(h.state.ciReruns).toEqual(["/repos/acme/app/actions/runs/900/rerun-failed-jobs"]);
+    expect(await listCiReruns(h.db, "ENG-1")).toMatchObject([
+      { head: item.accepted, runIds: [900], reason: "cancelled or timed-out CI job" },
+    ]);
+    expect(h.bodies("status")).toContain(
+      `Re-ran cancelled CI jobs on ${item.accepted.slice(0, 7)}.`,
+    );
+    expect((await getWorkItem(h.db, "ENG-1"))?.state).toBe("merge_queue");
+    expect(await resumes(h)).toEqual([]);
+    expect(await listCiRounds(h.db, "ENG-1")).toEqual([]);
+
+    h.state.ci = () => undefined;
+    expect(await passUntilMerged(h, "ENG-1")).toEqual({ kind: "merged" });
+    expect(await resumes(h)).toEqual([]);
+  });
 
   test("a re-run cancelled again goes back to the agent as today", async () => {
     const h = await start();

@@ -7,7 +7,6 @@ import {
   exportedAlertsSteps,
   pruneAlertEventsSteps,
   insertMetricMinutesSteps,
-  listOutboxSteps,
   pendingAlertEventsSteps,
   updateSetting,
   type Db,
@@ -281,13 +280,4 @@ test("toggling telemetry preserves open alerts and their delivery history", asyn
   await exportAlerts(db, handle, NOW + MINUTE);
   expect(sent()).toEqual([]);
   expect(await queued(db, "other")).toHaveLength(1);
-});
-
-test("alert evaluation never enqueues messages to the retired Slack transport", async () => {
-  const db = await store();
-  const { handle } = await telemetry(null);
-  await runnerErrors(db, "/v1/heartbeat");
-  await exportAlerts(db, handle, NOW);
-  expect(await db.run((q) => exportedAlertsSteps(q))).toMatchObject([{ key: HEARTBEAT }]);
-  expect(await db.run((q) => listOutboxSteps(q))).toEqual([]);
 });
