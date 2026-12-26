@@ -50,16 +50,19 @@ export type RepositorySource =
 
 const commit = z.string().regex(/^[0-9a-f]{40}$/);
 
-// Security: Only a name that Git, a shell and a file system all read the same way.
+/* Security: Only a name that people, Git and a file system read the same way. No character in it is
+ * invisible, and it doesn't look like a commit or like one of Git's own names.
+ */
 export const NewBranchSchema = z
   .string()
+  .normalize("NFC")
   .min(1)
   .max(255)
   .refine(
     (name) =>
-      !/^(-|\/|\.|refs\/)|\.\.|@\{|\/\/|\/\.|\.lock(\/|$)|[/.]$|[\s~^:?*[\\\p{Cc}]/u.test(name) &&
-      name !== "HEAD" &&
-      name !== "@",
+      !/^(-|\/|\.|refs\/)|\.\.|@\{|\/\/|\/\.|\.lock(\/|$)|[/.]$|[\s~^:?*[\\\p{Cc}\p{Cf}]/u.test(
+        name,
+      ) && !/^(?:[A-Z_]*HEAD|@|[0-9a-f]{40})$/i.test(name),
   );
 
 // Invariant: What the owner accepts: exactly this commit, on top of exactly that base.
@@ -73,12 +76,14 @@ export type AcceptLocalChange = z.infer<typeof AcceptLocalChangeSchema>;
 
 // Invariant: `refused` means that no branch, file or setting in the owner's folder changed.
 export type AcceptLocalChangeResult =
-  | Readonly<{ outcome: "accepted"; branch: string; head: string }>
+  /* Security: `lockFile` starts at `.git`, so it doesn't say where the folder is. Here it is one
+   * that a stopped Git left behind, and the owner's own Git waits for it.
+   */
+  | Readonly<{ outcome: "accepted"; branch: string; head: string; lockFile?: string }>
   | Readonly<{
       outcome: "refused";
-      reason: "bad_name" | "branch_exists" | "source_moved" | "outdated_review";
+      reason: "bad_name" | "branch_exists" | "source_moved" | "outdated_review" | "not_writable";
     }>
-  // Security: `lockFile` starts at `.git`, so it doesn't say where the folder is.
   | Readonly<{ outcome: "refused"; reason: "locked"; lockFile: string }>
   | Readonly<{
       outcome: "refused";
@@ -105,6 +110,7 @@ export type LocalChangeView = LocalChangeContent &
     headSha: string;
     folder: Readonly<{ name: string; branch: string; removed: boolean }>;
     suggestedBranch: string;
-    // Invariant: `at` is null while Paws can't find out whether the branch was written.
+    // Invariant: `at` is null while Paws can't tell whether the branch has this change.
     accepted: Readonly<{ branch: string; at: number | null }> | null;
+    lockFile: string | null;
   }>;

@@ -5,6 +5,7 @@ import {
   finishedLocalChangeSteps,
   finishLocalAcceptanceSteps,
   localAcceptanceSteps,
+  localFolderInUseSteps,
   localRepositorySteps,
   openLocalAcceptancesSteps,
   storedWorkspaceModeSteps,
@@ -32,9 +33,12 @@ const REMOVED = {
   reason: "folder",
   check: {
     ...refused("not_a_repository"),
-    message: "This folder was removed from Paws, and Paws no longer opens it.",
+    message:
+      "This folder was removed from Paws, and Paws no longer opens it. Add the same folder again first.",
   },
 } as const;
+
+const TAKEN = { outcome: "refused", reason: "branch_exists" } as const;
 
 const suggestedName = (branchName: string, key: string) =>
   branchName || `paws/${key.toLowerCase()}`;
@@ -52,9 +56,17 @@ export function createLocalAcceptance(options: {
 
   const folderOf = (id: RepositoryId) => store.run((q) => localRepositorySteps(q, id));
 
-  const accepted = ({ branch, headSha }: LocalAcceptanceRow): AcceptLocalChangeResult => ({
-    ...{ outcome: "accepted", branch, head: headSha },
-  });
+  // Security: After its owner removed the folder, Paws no longer opens it, until it is added again.
+  const mayOpen = ({ workspaceId, path }: LocalRepository) =>
+    store.run((q) => localFolderInUseSteps(q, workspaceId, path));
+
+  async function accepted(
+    folder: LocalRepository,
+    { branch, headSha }: Pick<LocalAcceptanceRow, "branch" | "headSha">,
+  ): Promise<AcceptLocalChangeResult> {
+    const lockFile = (await mayOpen(folder)) ? await writer.leftLock(folder, branch) : null;
+    return { outcome: "accepted", branch, head: headSha, ...(lockFile ? { lockFile } : {}) };
+  }
 
   const finish = (workspaceId: string, row: Omit<LocalAcceptanceRow, "acceptedAt">) =>
     store.transaction((q) => finishLocalAcceptanceSteps(q, workspaceId, row, now()));
@@ -64,20 +76,19 @@ export function createLocalAcceptance(options: {
   const drop = (itemId: string) => store.run((q) => dropLocalAcceptanceSteps(q, itemId));
 
   /* Invariant: Finds out what became of a decision that Paws saved and then stopped. It writes
-   * nothing to the folder. While the folder can't be read, the decision stays open.
+   * nothing to the folder. While Paws can't tell, the decision stays open.
    */
   async function settle(
     row: LocalAcceptanceRow | null,
     folder: LocalRepository,
   ): Promise<{ row: LocalAcceptanceRow | null; refusal?: AcceptLocalChangeResult }> {
     if (!row || row.acceptedAt !== null) return { row };
-    // Security: After its owner removed the folder, Paws no longer opens it.
-    if (folder.removedAt !== null) return { row, refusal: REMOVED };
+    if (!(await mayOpen(folder))) return { row, refusal: REMOVED };
     const { itemId, baseSha, headSha, branch: newBranch } = row;
     const found = await writer.find(folder, { baseSha, headSha, newBranch });
-    if (typeof found !== "boolean")
-      return { row, refusal: { outcome: "refused", reason: "folder", check: found } };
-    if (found) await finish(folder.workspaceId, row);
+    if (typeof found !== "string") return { row, refusal: found };
+    if (found === "unclear") return { row };
+    if (found === "written") await finish(folder.workspaceId, row);
     else await drop(itemId);
     return { row: await receipt(itemId) };
   }
@@ -94,7 +105,15 @@ export function createLocalAcceptance(options: {
   ): Promise<LocalAcceptanceRow | null> {
     const row = await receipt(itemId);
     if (!row || row.acceptedAt !== null || writing.has(itemId)) return row;
-    return inTurn(row.repositoryId, async () => (await settle(await receipt(itemId), folder)).row);
+    try {
+      return await inTurn(
+        row.repositoryId,
+        async () => (await settle(await receipt(itemId), folder)).row,
+      );
+    } catch (error) {
+      journalCaught(error, "local-repositories.settle", itemId);
+      return row;
+    }
   }
 
   async function acceptInTurn(
@@ -109,26 +128,47 @@ export function createLocalAcceptance(options: {
     if (folder?.workspaceId !== actor.workspaceId) return OUTDATED;
     const { row: earlier, refusal } = await settle(await receipt(itemId), folder);
     if (refusal) return refusal;
-    if (earlier) return earlier.branch === newBranch ? accepted(earlier) : OUTDATED;
-    if (folder.removedAt !== null) return REMOVED;
+    if (earlier && earlier.acceptedAt !== null)
+      return earlier.branch === newBranch &&
+        earlier.baseSha === baseSha &&
+        earlier.headSha === headSha
+        ? accepted(folder, earlier)
+        : OUTDATED;
+    // Why: The owner changed the earlier branch, or it is another one. A new name settles it.
+    if (earlier?.branch === newBranch) return TAKEN;
+    if (!(await mayOpen(folder))) return REMOVED;
+    if (earlier) await drop(itemId);
     const row = {
       ...{ itemId, repositoryId, branch: newBranch, baseSha, headSha },
       ...{ acceptedBy: actor.userId, requestedAt: now() },
     };
     if (!(await store.transaction((q) => beginLocalAcceptanceSteps(q, actor.workspaceId, row))))
       return OUTDATED;
+    let tried = false;
+    // Why: The branch can be there all the same. If it isn't, the owner may choose again.
+    const afterwards = async () => {
+      if (!tried) return void (await drop(itemId));
+      const { row: after } = await settle({ ...row, acceptedAt: null }, folder);
+      return after && after.acceptedAt !== null ? accepted(folder, after) : undefined;
+    };
     let result: AcceptLocalChangeResult;
     try {
-      result = await writer.write(folder, { baseSha, headSha, newBranch });
+      result = await writer.write(
+        folder,
+        { baseSha, headSha, newBranch },
+        {
+          mayWrite: async () => ((await mayOpen(folder)) ? null : REMOVED),
+          tried: () => void (tried = true),
+        },
+      );
     } catch (error) {
-      // Why: The branch can be there all the same. If it isn't, the owner may choose again.
-      const { row: after } = await settle({ ...row, acceptedAt: null }, folder);
-      if (after && after.acceptedAt !== null) return accepted(after);
+      const found = await afterwards();
+      if (found) return found;
       throw error;
     }
-    if (result.outcome === "accepted") await finish(actor.workspaceId, row);
-    else await drop(itemId);
-    return result;
+    if (result.outcome === "refused") return (await afterwards()) ?? result;
+    await finish(actor.workspaceId, row);
+    return accepted(folder, row);
   }
 
   return {
@@ -137,15 +177,16 @@ export function createLocalAcceptance(options: {
      */
     async accept(actor: Actor, input: AcceptLocalChange): Promise<AcceptLocalChangeResult> {
       // Security: The name goes into the database before Git sees it.
-      if (!NewBranchSchema.safeParse(input.newBranch).success)
-        return { outcome: "refused", reason: "bad_name" };
+      const name = NewBranchSchema.safeParse(input.newBranch);
+      if (!name.success) return { outcome: "refused", reason: "bad_name" };
+      const wanted = { ...input, newBranch: name.data };
       if ((await store.run(storedWorkspaceModeSteps)) !== "local") return OUTDATED;
       const change = await store.run((q) => finishedLocalChangeSteps(q, input.itemId));
       if (!change) return OUTDATED;
       return inTurn(change.repositoryId, async () => {
         writing.add(input.itemId);
         try {
-          return await acceptInTurn(actor, input);
+          return await acceptInTurn(actor, wanted);
         } finally {
           writing.delete(input.itemId);
         }
@@ -163,11 +204,13 @@ export function createLocalAcceptance(options: {
       if (folder?.workspaceId !== workspaceId || !change) return null;
       const row = await settled(itemId, folder);
       const { baseSha, headSha, item } = change;
+      const open = await mayOpen(folder);
       return {
         ...{ itemId, baseSha, headSha },
-        folder: { name: folder.name, branch: folder.branch, removed: folder.removedAt !== null },
+        folder: { name: folder.name, branch: folder.branch, removed: !open },
         suggestedBranch: suggestedName(item.branchName, item.key),
         accepted: row && { branch: row.branch, at: row.acceptedAt },
+        lockFile: row && open ? await writer.leftLock(folder, row.branch) : null,
         ...(await content(change.repositoryId, { baseSha, headSha }, signal)),
       };
     },

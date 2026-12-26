@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { commitIdentityEnv } from "../core";
@@ -33,7 +33,7 @@ const OVERRIDES: readonly (readonly [string, string])[] = [
 const LIMIT_MS = {
   "rev-parse": 30_000,
   "for-each-ref": 30_000,
-  "merge-base": 60_000,
+  "rev-list": 60_000,
   bundle: 10 * 60_000,
 } as const;
 const IMPORT_MS = 10 * 60_000;
@@ -50,21 +50,21 @@ export const BASE_GIT_ENV = {
   GIT_NO_REPLACE_OBJECTS: "1",
 } as const;
 
-// Security: Every user of the computer can read the arguments of a program, not its environment.
-function safeGitEnv(
-  places: Record<string, string>,
-  more: readonly (readonly [string, string])[] = [],
-): Record<string, string> {
-  const settings = [...OVERRIDES, ...more];
+const SAFE_GIT_ENV: Readonly<Record<string, string>> = {
+  ...BASE_GIT_ENV,
+  GIT_OPTIONAL_LOCKS: "0",
+  // Security: Wins over every `protocol.*.allow` in the folder. No protocol has this name.
+  GIT_ALLOW_PROTOCOL: "none",
+};
+
+function folderGitEnv(path: string): Record<string, string> {
   return {
-    ...BASE_GIT_ENV,
-    GIT_OPTIONAL_LOCKS: "0",
-    // Security: Wins over every `protocol.*.allow` in the folder. No protocol has this name.
-    GIT_ALLOW_PROTOCOL: "none",
-    ...places,
-    GIT_CONFIG_COUNT: String(settings.length),
+    ...SAFE_GIT_ENV,
+    // Security: Every user of the computer can read the arguments of a program, not its environment.
+    GIT_DIR: `${path}/.git`,
+    GIT_CONFIG_COUNT: String(OVERRIDES.length),
     ...Object.fromEntries(
-      settings.flatMap(([key, value], index) => [
+      OVERRIDES.flatMap(([key, value], index) => [
         [`GIT_CONFIG_KEY_${index}`, key],
         [`GIT_CONFIG_VALUE_${index}`, value],
       ]),
@@ -83,7 +83,7 @@ export class FolderGitError extends Error {
 type FolderCommand =
   | readonly ["rev-parse", ...string[]]
   | readonly ["for-each-ref", ...string[]]
-  | readonly ["merge-base", "--is-ancestor", string, string]
+  | readonly ["rev-list", "--count", "-1", string, string]
   | readonly ["bundle", "create", ...string[]];
 
 /* Security: Git runs on the owner's folder only in this module. These commands read commits and
@@ -97,7 +97,7 @@ export async function folderGit(
   try {
     const { stdout } = await defaultGitExec()([...command], {
       cwd: folder.cwd,
-      env: safeGitEnv({ GIT_DIR: `${folder.path}/.git` }),
+      env: folderGitEnv(folder.path),
       signal: folder.signal ? AbortSignal.any([folder.signal, late]) : late,
     });
     // Security: A name can end in a kind of space, and without it is another branch.
@@ -109,17 +109,31 @@ export async function folderGit(
   }
 }
 
+/* Security: A version of Git before 2.31 doesn't know settings from the environment and would run
+ * the owner's hooks. It knows these.
+ */
 async function writingGit(
-  args: readonly string[],
-  options: { cwd: string; env: Record<string, string>; timeout: number; input?: string },
+  command: readonly [string, ...string[]],
+  options: {
+    cwd: string;
+    places: Record<string, string>;
+    timeout?: number;
+    settings?: readonly (readonly [string, string])[];
+    input?: string;
+  },
 ): Promise<void> {
+  const { cwd, places, input, settings = [] } = options;
+  const safe = [...OVERRIDES, ...settings].flatMap(([key, value]) => ["-c", `${key}=${value}`]);
   try {
-    const { input, ...rest } = options;
-    const running = exec("/usr/bin/git", [...args], rest);
+    const running = exec("/usr/bin/git", [...safe, ...command], {
+      cwd,
+      env: { ...SAFE_GIT_ENV, ...places },
+      timeout: options.timeout ?? WRITE_MS,
+    });
     running.child.stdin?.on("error", () => {}).end(input);
     await running;
   } catch {
-    throw new FolderGitError(String(args[0]));
+    throw new FolderGitError(command[0]);
   }
 }
 
@@ -131,27 +145,29 @@ export async function importToFolder(
   folder: { path: string; cwd: string },
   commits: { bundle: string; ref: string; base: string },
 ): Promise<void> {
-  const own = join(folder.cwd, "import.git");
-  const cwd = folder.cwd;
-  await writingGit(["init", "--quiet", "--bare", "--template=", own], {
-    ...{ cwd, timeout: WRITE_MS, env: BASE_GIT_ENV },
+  const { cwd } = folder;
+  const own = join(cwd, "import.git");
+  const objects = join(folder.path, ".git/objects");
+  // Why: Who may read the new files follows from the folder, not from how Paws was started.
+  const mode = (0o600 | ((await stat(objects)).mode & 0o666)).toString(8);
+  await writingGit(["init", "--quiet", "--bare", "--template=", `--shared=0${mode}`, own], {
+    cwd,
+    places: {},
   });
-  const env = safeGitEnv({
+  const places = {
     GIT_DIR: own,
-    GIT_OBJECT_DIRECTORY: `${folder.path}/.git/objects`,
+    GIT_OBJECT_DIRECTORY: objects,
     // Security: A bundle is a file, and no other kind of source is open.
     GIT_ALLOW_PROTOCOL: "file",
-  });
+  };
   // Why: The bundle builds on this commit, and Git asks whether a branch here has it.
-  await writingGit(["update-ref", "refs/heads/base", commits.base], {
-    ...{ cwd, env, timeout: WRITE_MS },
-  });
+  await writingGit(["update-ref", "refs/heads/base", commits.base], { cwd, places });
   await writingGit(
     [
-      ...["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--recurse-submodules=no"],
-      ...["--no-auto-maintenance", commits.bundle, commits.ref],
+      ...(["fetch", "--quiet", "--no-tags", "--no-write-fetch-head"] as const),
+      ...["--recurse-submodules=no", "--no-auto-maintenance", commits.bundle, commits.ref],
     ],
-    { cwd, env, timeout: IMPORT_MS },
+    { cwd, places, timeout: IMPORT_MS },
   );
 }
 
@@ -171,11 +187,11 @@ export async function createFolderBranch(
   await writeFile(join(own, "commondir"), `${folder.path}/.git\n`);
   await writingGit(["update-ref", "--no-deref", "--stdin"], {
     cwd: folder.cwd,
-    timeout: WRITE_MS,
-    env: safeGitEnv({ GIT_DIR: own, ...commitIdentityEnv(PAWS_COMMIT_BOT) }, [
+    places: { GIT_DIR: own, ...commitIdentityEnv(PAWS_COMMIT_BOT) },
+    settings: [
       ["core.logAllRefUpdates", "false"],
       ["core.filesRefLockTimeout", "1000"],
-    ]),
+    ],
     input: [
       "start",
       `verify refs/heads/${branch.source} ${branch.base}`,

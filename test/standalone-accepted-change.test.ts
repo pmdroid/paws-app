@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -9,6 +10,7 @@ import {
   realpathSync,
   renameSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -224,6 +226,14 @@ const REFUSALS: Record<string, Refusal> = {
     does: ({ git }) => git("symbolic-ref", "HEAD", `refs/heads/${NEW}`),
     answer: { reason: "branch_exists" },
   },
+  "a tag has the name": {
+    does: ({ git }) => git("tag", NEW),
+    answer: { reason: "branch_exists" },
+  },
+  "a branch of a remote has the name": {
+    does: ({ git, base }) => git("update-ref", `refs/remotes/${NEW}`, base),
+    answer: { reason: "branch_exists" },
+  },
   "the name points to another branch": {
     does: ({ git }) => git("symbolic-ref", `refs/heads/${NEW}`, "refs/heads/master"),
     answer: { reason: "branch_exists" },
@@ -263,6 +273,13 @@ const REFUSALS: Record<string, Refusal> = {
       writeFileSync(inGit(`refs/heads/${NEW}.lock`), "");
     },
     answer: { reason: "locked", lockFile: `.git/refs/heads/${NEW}.lock` },
+  },
+  "the HEAD of a worktree is a link": {
+    does({ at, inGit }) {
+      mkdirSync(inGit("worktrees/own"), { recursive: true });
+      symlinkSync(join(at, "elsewhere"), inGit("worktrees/own/HEAD"));
+    },
+    answer: folderSays("git_is_a_link"),
   },
   "a replaced object hides a part of the change": {
     does: async ({ git, base }) =>
@@ -319,6 +336,7 @@ describe("nothing is written when", () => {
     for (const newBranch of [
       ...["", "-f", "--force", "refs/heads/x", "HEAD", "@", "/x", "x/", "x//y", ".x", "x/.y"],
       ...["x.lock", "x.lock/y", "x..y", "x y", "x~1", "x^", "x:y", "x?", "x*", "x[", "x\\y"],
+      ...["FETCH_HEAD", "a".repeat(40), "x\u200bend", "x\u202eend"],
       ...["x@{1}", "x.", "x\ny", "x\u0000", "x\u007f", `x/${"y".repeat(252)}`, "ä".repeat(128)],
     ])
       expect(await work.accept({ newBranch })).toEqual({ outcome: "refused", reason: "bad_name" });
@@ -345,6 +363,52 @@ test("a lock that Git holds for a moment is waited for", async () => {
   expect(await accepting).toMatchObject({ outcome: "accepted" });
 });
 
+test("a name is written the same way whoever typed it", async () => {
+  const work = await finished();
+  const newBranch = "paws/cafe\u0301";
+  expect(await work.accept({ newBranch })).toMatchObject({ branch: "paws/caf\u00e9" });
+  expect(await work.accept({ newBranch })).toMatchObject({ outcome: "accepted" });
+});
+
+test("whoever may read the folder's commits may read the new ones", async () => {
+  const work = await finished((path) => {
+    chmodSync(join(path, ".git/objects"), 0o755);
+    return Promise.resolve();
+  });
+  const old = new Set(readdirSync(work.inGit("objects/pack")));
+  const mask = process.umask(0o077);
+  try {
+    expect(await work.accept()).toMatchObject({ outcome: "accepted" });
+  } finally {
+    process.umask(mask);
+  }
+  const packs = readdirSync(work.inGit("objects/pack")).filter((name) => !old.has(name));
+  expect(packs.length).toBeGreaterThan(0);
+  for (const name of packs)
+    expect(statSync(work.inGit("objects/pack", name)).mode & 0o777).toBe(0o444);
+});
+
+test("a write that Git refuses each time leaves no branch", async () => {
+  const work = await finished();
+  const settings = readFileSync(work.inGit("config"), "utf8");
+  writeFileSync(work.inGit("config"), `${settings}[core]\n\tsharedRepository = 0100\n`);
+  expect(await work.accept()).toEqual({ outcome: "refused", reason: "not_writable" });
+  writeFileSync(work.inGit("config"), settings);
+  expect(await work.refs()).toBe(`master ${work.base}`);
+  expect(await work.accept()).toMatchObject({ outcome: "accepted" });
+});
+
+// Why: A file's rights don't stop the superuser.
+test.skipIf(process.getuid?.() === 0)("a folder that is read-only says so", async () => {
+  const work = await finished();
+  for (const place of ["objects", "refs/heads"]) {
+    chmodSync(work.inGit(place), 0o555);
+    expect(await work.accept()).toEqual({ outcome: "refused", reason: "not_writable" });
+    chmodSync(work.inGit(place), 0o755);
+    expect(await work.refs()).toBe(`master ${work.base}`);
+  }
+});
+
 test("the owner's settings, hooks and rewrites of addresses take no part", async () => {
   const work = await finished(async (path) => {
     const ran = join(path, "..", "ran");
@@ -369,19 +433,36 @@ test("the owner's settings, hooks and rewrites of addresses take no part", async
 /* Why: Paws stops after a step, as when the computer turns off. `failing` counts the transactions
  * until then: the first saves the decision, the second stores the receipt.
  */
-function stopping(at: number): Db {
+const stopping = (at: number) =>
+  transactions(async (run, seen) => {
+    if (seen >= at) throw new Error("Paws stopped");
+    return run();
+  });
+
+function transactions(each: (run: () => Promise<unknown>, seen: number) => Promise<unknown>): Db {
   let seen = 0;
   return new Proxy(store, {
     get(target, key) {
       const value = Reflect.get(target, key, target) as unknown;
       if (key !== "transaction") return typeof value === "function" ? value.bind(target) : value;
       return (...args: Parameters<Db["transaction"]>) =>
-        ++seen >= at
-          ? Promise.reject(new Error("Paws stopped"))
-          : (value as Db["transaction"]).apply(target, args);
+        each(() => (value as Db["transaction"]).apply(target, args), ++seen);
     },
   });
 }
+
+test("a folder that is removed while Paws accepts gets nothing", async () => {
+  const work = await finished();
+  const removing = transactions(async (run) => {
+    const saved = await run();
+    await folders.remove(actor, work.id);
+    return saved;
+  });
+  const answer = { ...folderSays("not_a_repository"), outcome: "refused" };
+  expect(await work.accept({}, opened(removing))).toMatchObject(answer);
+  work.unchanged();
+  expect(await folders.change(actor.workspaceId, work.itemId)).toMatchObject({ accepted: null });
+});
 
 describe("after Paws stopped", () => {
   test("between writing and storing, a restart finds the branch", async () => {
@@ -407,6 +488,46 @@ describe("after Paws stopped", () => {
       accepted: { branch: NEW, at: expect.any(Number) },
     });
     expect(await work.git("rev-parse", NEW)).toBe(next);
+  });
+
+  test("a lock file that Git left behind is named, and stays", async () => {
+    const work = await finished();
+    await expect(work.accept({}, opened(stopping(2)))).rejects.toThrow("Paws stopped");
+    const lockFile = ".git/refs/heads/master.lock";
+    writeFileSync(join(work.path, lockFile), "");
+    await folders.recover();
+    const view = { accepted: { branch: NEW, at: expect.any(Number) }, lockFile };
+    expect(await folders.change(actor.workspaceId, work.itemId)).toMatchObject(view);
+    expect(await work.accept()).toMatchObject({ outcome: "accepted", lockFile });
+    expect(existsSync(join(work.path, lockFile))).toBe(true);
+  });
+
+  test("a new branch that its owner rewrote stays open until they choose", async () => {
+    const work = await finished();
+    await expect(work.accept({}, opened(stopping(2)))).rejects.toThrow("Paws stopped");
+    const own = await work.git("commit-tree", `${NEW}^{tree}`, "-p", "master", "-m", "Own");
+    await work.git("update-ref", `refs/heads/${NEW}`, own);
+    await folders.recover();
+    expect(await folders.change(actor.workspaceId, work.itemId)).toMatchObject({
+      accepted: { branch: NEW, at: null },
+    });
+    expect(await work.accept()).toEqual({ outcome: "refused", reason: "branch_exists" });
+    expect(await work.accept({ newBranch: "own-name" })).toMatchObject({ outcome: "accepted" });
+    expect(await work.git("rev-parse", NEW)).toBe(own);
+  });
+
+  test("a folder that was removed can be added again to find out", async () => {
+    const work = await finished();
+    await expect(work.accept({}, opened(stopping(2)))).rejects.toThrow("Paws stopped");
+    await folders.remove(actor, work.id);
+    expect(await work.accept()).toMatchObject(folderSays("not_a_repository"));
+    expect(await folders.change(actor.workspaceId, work.itemId)).toMatchObject({
+      ...{ accepted: { at: null }, folder: { removed: true }, lockFile: null },
+    });
+    await folders.register({ actor, path: work.path, branch: "master", name: null });
+    expect(await folders.change(actor.workspaceId, work.itemId)).toMatchObject({
+      ...{ accepted: { at: expect.any(Number) }, folder: { removed: false } },
+    });
   });
 
   test("before writing, the owner may choose again", async () => {

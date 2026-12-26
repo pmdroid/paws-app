@@ -75,6 +75,16 @@ class Refused extends Error {
   }
 }
 
+/* Security: The system's own error names the folder, so what goes on from here is only its code. */
+export function refusalOf(error: unknown): FolderRefusal {
+  if (error instanceof Refused) return error.reason;
+  const { code } = error as NodeJS.ErrnoException;
+  if (code === "ELOOP") return "git_is_a_link";
+  if (code === "EACCES" || code === "EPERM") return "other_owner";
+  if (code) throw new Error(`Paws couldn't read the registered folder (${code}).`);
+  throw error;
+}
+
 /* Security: The kind and size are those of the file that is open. Another file can stand there by
  * now, and one that is no plain file could keep Paws waiting.
  */
@@ -308,15 +318,7 @@ export async function checkFolder(input: FolderInput): Promise<FolderCheck> {
     if (reason) return refused(reason);
   } catch (error) {
     input.signal?.throwIfAborted();
-    if (error instanceof Refused) return refused(error.reason);
-    const { code } = error as NodeJS.ErrnoException;
-    if (code === "ELOOP") return refused("git_is_a_link");
-    if (code === "EACCES" || code === "EPERM") return refused("other_owner");
-    // Security: The system's own error names the folder.
-    if (code)
-      // oxlint-disable-next-line preserve-caught-error
-      throw new Error(`Paws couldn't read the registered folder (${code}).`);
-    throw error;
+    return refused(refusalOf(error));
   }
   const found = await branchHead(input);
   return found ? { usable: true, ...found } : refused("no_branch");
