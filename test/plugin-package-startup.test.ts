@@ -221,3 +221,20 @@ test("a Paws without bundled agents asks for one, then for a restart, and then i
   expect(setup(running, [row])).toBe("ready");
   expect(pluginSetup(empty, [], "agent-provider")).toBe("ready");
 });
+
+test("a connected app starts under its installed identity and requires a handler", async () => {
+  const { db, start } = await fixture();
+  const code = tracker("1.0.0")
+    .replace("issue-provider", "connected-app")
+    .replace("provider()", "handle()");
+  await store(db, code, { kind: "connected-app" });
+  const started = await start();
+  expect(started.connectedApps?.[0]?.id).toBe("acme-tracker");
+  expect(await started.connectedApps?.[0]?.current()).toBe(true);
+  expect((await start({ off: true })).connectedApps).toEqual([]);
+  const bad = tracker("1.0.0", "", "other").replace("issue-provider", "connected-app");
+  await store(db, bad, { package: "other", kind: "connected-app", id: "other" });
+  const checked = await start();
+  expect(checked.connectedApps).toHaveLength(1);
+  expect(pluginState(checked, "other", "1.0.0").problem).toContain("handle");
+});

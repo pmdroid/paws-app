@@ -11,6 +11,7 @@ import {
   BUNDLED_PLUGINS,
   createAgentProviderRegistry,
   type AgentProvider,
+  type ConnectedApp,
   type IssueSource,
   type VmProviderPlugin,
 } from "../plugins";
@@ -23,6 +24,12 @@ const LOAD_TIMEOUT_MS = 10_000;
 export type PluginStart = Readonly<{ version: string; problem: string | null }>;
 export type InstalledPlugins = Readonly<{
   off: boolean;
+  connectedApps?: readonly {
+    app: ConnectedApp;
+    id: string;
+    package: string;
+    current(): Promise<boolean>;
+  }[];
   issueSources: readonly IssueSource[];
   agentProviders: readonly AgentProvider[];
   vmProviders: readonly VmProviderPlugin[];
@@ -53,7 +60,8 @@ export async function startInstalledPlugins(options: {
   const agentProviders: AgentProvider[] = [];
   const vmProviders: VmProviderPlugin[] = [];
   const starts = new Map<string, PluginStart[]>();
-  const result = { off, issueSources, agentProviders, vmProviders, starts };
+  const connectedApps: NonNullable<InstalledPlugins["connectedApps"]>[number][] = [];
+  const result = { off, connectedApps, issueSources, agentProviders, vmProviders, starts };
   if (off) {
     journal("installed plugins are off: PAWS_PLUGINS=off");
     return result;
@@ -89,7 +97,7 @@ export async function startInstalledPlugins(options: {
   const rows = (await store.run(pluginPackagesSteps)).toSorted(
     (a, b) => b.installedAt - a.installedAt,
   );
-  for (const { package: name, version, installedAt } of rows) {
+  for (const { package: name, version, installedAt, pluginId, sha256 } of rows) {
     const tried = starts.get(name) ?? [];
     if (tried.some(({ problem }) => problem === null)) continue;
     starts.set(name, tried);
@@ -97,6 +105,23 @@ export async function startInstalledPlugins(options: {
       const plugin = await start(name, version);
       const { kind } = plugin.definition;
       if (kind === "issue-provider") issueSources.push(plugin as IssueSource);
+      else if (kind === "connected-app")
+        connectedApps.push({
+          app: plugin as ConnectedApp,
+          id: pluginId,
+          async current() {
+            const installed = await store.run(pluginPackagesSteps);
+            return installed.some(
+              (p) =>
+                p.package === name &&
+                p.version === version &&
+                p.sha256 === sha256 &&
+                p.pluginId === pluginId &&
+                p.kind === "connected-app",
+            );
+          },
+          package: name,
+        });
       else if (kind === "agent-provider") agentProviders.push(plugin as AgentProvider);
       else if (kind === "vm-provider") vmProviders.push(plugin as VmProviderPlugin);
       else throw new PluginPackageError("Paws can't run plugins of this kind yet.");
