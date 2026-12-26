@@ -3,7 +3,6 @@ import {
   checkRepositoryReadAccess,
   checkRepositoryWriteAccess,
   createFetchGitHubClient,
-  createGitHubApp,
   createGitHubRepositoryAccess,
   createRunnerReleaseLookup,
   githubSourceRepository,
@@ -119,32 +118,14 @@ export function createGitHubAccess(resolve: (repository: string) => Promise<Inst
         signal,
         token: (repository) => provider(repository, "read").token(),
       }),
-    runners: {
-      github: {
-        async mintInstallationToken(input: {
-          repository: string;
-          installationId: string;
-          access: "read" | "write";
-        }) {
-          const before = await resolve(input.repository);
-          if (before.installationId !== input.installationId)
-            throw new Error("GitHub integration unavailable.");
-          const { appId, privateKeyPem } = before;
-          const app = createGitHubApp({ client: client(), appId, privateKeyPem });
-          const token = await app.mintInstallationToken(input);
-          await unchanged(input.repository, before);
-          return token;
-        },
-      },
-      async installationForRepository(repository: string) {
-        try {
-          return (await resolve(repository)).installationId ?? null;
-        } catch (error) {
-          journalCaught(error, "github-access.installationForRepository", null);
-          return null;
-        }
-      },
-      revokeToken: (token: string) => revokeInstallationToken(client(), token),
+    async installationForRepository(repository: string) {
+      try {
+        return (await resolve(repository)).installationId ?? null;
+      } catch (error) {
+        journalCaught(error, "github-access.installationForRepository", null);
+        return null;
+      }
     },
+    revokeToken: (token: string) => revokeInstallationToken(client(), token),
   };
 }

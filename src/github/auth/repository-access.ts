@@ -10,10 +10,18 @@ import {
   type AppBotIdentity,
   type HostAnswer,
   type RepositoryAccess,
+  type RepositoryId,
   githubHttpsUrl,
 } from "../../core";
 import { splitRepository } from "../token";
 import type { TokenPurpose, TokenSignIn } from "./types";
+
+export type GitHubRepositoryAccess = RepositoryAccess & {
+  agentReadToken(
+    repository: RepositoryId,
+    call?: { signal?: AbortSignal },
+  ): Promise<HostAnswer<Readonly<{ hostname: string; token: string; expiresAt: number }>>>;
+};
 
 export type GitHubAccount = {
   signIn(purpose: TokenPurpose): Promise<TokenSignIn>;
@@ -26,7 +34,7 @@ export function createGitHubRepositoryAccess(options: {
     access: "read" | "write",
   ): GitHubAccount | null;
   now?: () => number;
-}): RepositoryAccess {
+}): GitHubRepositoryAccess {
   const now = options.now ?? Date.now;
   const answer = async <T>(
     repository: string,
@@ -64,6 +72,12 @@ export function createGitHubRepositoryAccess(options: {
       answer(repository, "read", signal, async (account) => {
         if (!account.botIdentity) throw new Error("GitHub App bot authority is unavailable.");
         return appCommitBot(await account.botIdentity());
+      }),
+    // Security: The token names one repository and GitHub refuses every write with it.
+    agentReadToken: (repository, { signal } = {}) =>
+      answer(repository, "read", signal, async (account) => {
+        const { token, expiresAt } = await account.signIn("agent_read");
+        return { hostname: "github.com", token, expiresAt };
       }),
   };
 }

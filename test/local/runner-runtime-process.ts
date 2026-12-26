@@ -85,14 +85,6 @@ const transcripts = {
   objects: createLocalRunnerTranscriptObjects(join(server, "objects")),
   key: Buffer.alloc(32, 7),
 };
-const noTokens = {
-  github: {
-    async mintInstallationToken(): Promise<never> {
-      throw new Error("A runner gets no repository token");
-    },
-  },
-  installationForRepository: async () => null,
-};
 if (mode === "prepare") {
   mkdirSync(server, { recursive: true, mode: 0o700 });
   mkdirSync(join(root, "origin"), { mode: 0o700 });
@@ -176,7 +168,7 @@ if (mode === "prepare") {
     tls: tls(),
     hostname: "127.0.0.1",
     port: 0,
-    repositoryAccess: noTokens,
+    repositoryAccess: {},
     transcripts,
     onError: () => {},
   });
@@ -275,7 +267,7 @@ if (mode === "prepare") {
     tls: tls(),
     hostname: "127.0.0.1",
     port: config.runnerPort,
-    repositoryAccess: { ...noTokens, host: host.access },
+    repositoryAccess: { host: host.access },
     runBundles: localRunBundles(join(server, "bundles")),
     transcripts,
     onError: () => process.exit(2),

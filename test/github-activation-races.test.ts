@@ -27,7 +27,7 @@ for (const operation of ["token", "botIdentity", "runner", "installation"] as co
     const entered = Promise.withResolvers<void>();
     let pause = true;
     const native = globalThis.fetch;
-    const http = (async (input: Request | string | URL) => {
+    const http = (async (input: Request | string | URL, init?: RequestInit) => {
       const url = new URL(String(input));
       if (url.pathname.endsWith("/access_tokens")) {
         if (pause) {
@@ -40,12 +40,7 @@ for (const operation of ["token", "botIdentity", "runner", "installation"] as co
             expires_at: new Date(Date.now() + 3600000).toISOString(),
             repository_selection: "selected",
             repositories: [{ name: "widgets", full_name: "acme/widgets" }],
-            permissions: {
-              contents: "write",
-              pull_requests: "write",
-              checks: "write",
-              issues: "write",
-            },
+            permissions: (JSON.parse(String(init?.body)) as { permissions: unknown }).permissions,
           },
           { status: 201 },
         );
@@ -62,18 +57,13 @@ for (const operation of ["token", "botIdentity", "runner", "installation"] as co
     try {
       const access = createGitHubAccess(resolve);
       const provider = access.provider(repository);
-      const runner = access.runners;
       const check = createGitHubInstallationCheck({
         resolve,
         fetch: http,
       });
       const invoke = () =>
         operation === "runner"
-          ? runner.github.mintInstallationToken({
-              repository: "acme/widgets",
-              installationId: active.installationId!,
-              access: "write",
-            })
+          ? access.access.agentReadToken("acme/widgets")
           : operation === "installation"
             ? check("acme/widgets", "write", new AbortController().signal)
             : provider[operation]!();

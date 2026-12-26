@@ -1,6 +1,6 @@
 import type { GitHubClient } from "../types";
 
-export type TokenPurpose = "push" | "pr" | "merge" | "ci_rerun" | "ci_read";
+export type TokenPurpose = "push" | "pr" | "merge" | "ci_rerun" | "ci_read" | "agent_read";
 
 export type TokenSignIn = Readonly<{ token: string; expiresAt: number }>;
 

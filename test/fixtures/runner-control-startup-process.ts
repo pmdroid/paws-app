@@ -25,7 +25,6 @@ import { startPaws } from "../../src/index";
 import { createRunnerKey } from "../../src/runner-identity";
 import { initializeRunnerCoordinator } from "../../src/runner-coordinator";
 import { readSecretFile, secretFileExists } from "../../src/credentials";
-import { createFakeGitHub } from "../../src/github";
 import { createFakeRunnerTranscriptObjects } from "../../src/runner-transcripts";
 import {
   issueWorkspaceBootstrap,
@@ -139,10 +138,7 @@ if (mode === "proxy") {
   await initializeRunnerCoordinator(join(root, "secrets", "runner-identity"));
   await migratedHome(root);
   const paws = await startPaws(source, {
-    runnerRepositoryAccess: {
-      github: createFakeGitHub(),
-      installationForRepository: async () => "fixture-installation",
-    },
+    runnerRepositoryAccess: {},
     runnerTranscriptObjects: createFakeRunnerTranscriptObjects(),
   });
   try {
@@ -207,10 +203,7 @@ if (mode === "remote") {
   await assert.rejects(
     () =>
       startPaws(source, {
-        runnerRepositoryAccess: {
-          github: createFakeGitHub(),
-          installationForRepository: async () => "fixture-installation",
-        },
+        runnerRepositoryAccess: {},
       }),
     /configuration is missing or invalid/,
   );
@@ -226,10 +219,7 @@ const paws = await startPaws(source, {
   server: browserServer,
   ...(enabled
     ? {
-        runnerRepositoryAccess: {
-          github: createFakeGitHub(),
-          installationForRepository: async () => "fixture-installation",
-        },
+        runnerRepositoryAccess: {},
         ...(mode === "remote"
           ? {}
           : { runnerTranscriptObjects: createFakeRunnerTranscriptObjects() }),
