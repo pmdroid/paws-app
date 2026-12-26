@@ -1,5 +1,5 @@
 import { eq, inArray } from "drizzle-orm";
-import type { TaskMode } from "../core";
+import { isResponseTaskMode, type TaskMode } from "../core";
 import { type Q, type Db, type Steps } from "./db";
 import { workItemTask } from "./schema-pg";
 import { applyWorkItemEventSteps, cancelAdvancingJobsSteps, getWorkItemSteps } from "./items";
@@ -9,6 +9,7 @@ import { artifactPublicationReadySteps, listArtifactsSteps } from "./artifacts";
 import { getLinearSessionGenerationSteps } from "./linear-sessions";
 import { enqueueIssueStatusSteps } from "./linear-delegation";
 import { recordSessionActivitySteps } from "./session-activity";
+import { workItemFilesSteps } from "./work-item-files";
 
 type TaskRow = typeof workItemTask.$inferSelect;
 
@@ -83,6 +84,13 @@ export async function saveTaskMode(
 
 export function* taskRequiresRepositorySteps(q: Q, itemId: string) {
   return (yield* taskColumnSteps(q, itemId, "repositoryContext")) === 1;
+}
+
+export function* taskNeedsNoRepositorySteps(q: Q, itemId: string) {
+  return (
+    isResponseTaskMode(yield* getTaskModeSteps(q, itemId)) &&
+    !(yield* taskRequiresRepositorySteps(q, itemId))
+  );
 }
 
 export function* getTaskModeGenerationSteps(q: Q, itemId: string) {
@@ -160,10 +168,12 @@ export function* completeArtifactTaskSteps(
   finish: ResultFinish = {},
 ) {
   const item = yield* getWorkItemSteps(q, itemId);
-  if (
-    !(item && pawsOnlyItem(item)) &&
-    (!(yield* artifactPublicationReadySteps(q, itemId)) ||
-      !(yield* listArtifactsSteps(q, itemId)).some((artifact) => artifact.state === "uploaded"))
+  if (item && pawsOnlyItem(item)) {
+    if ((yield* workItemFilesSteps(q, itemId, "output")).length === 0)
+      throw new Error("File work is finished only once the agent has published a file");
+  } else if (
+    !(yield* artifactPublicationReadySteps(q, itemId)) ||
+    !(yield* listArtifactsSteps(q, itemId)).some((artifact) => artifact.state === "uploaded")
   )
     throw new Error("Artifact completion requires a successfully uploaded deliverable");
   yield* completeResultTaskSteps(q, itemId, response, "artifact", now, finish);

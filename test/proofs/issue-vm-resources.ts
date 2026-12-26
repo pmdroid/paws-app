@@ -86,7 +86,10 @@ export default {
             itemId,
             providers: ["host"],
             now: NOW,
-            repository: { name: REPOSITORY, read: read ?? (() => file) },
+            repository: {
+              kind: "repository",
+              source: { name: REPOSITORY, read: read ?? (() => file) },
+            },
           }),
       };
       return readOnly ? db.run((q) => options.issueVm(q, readOnly)) : dispatch(db, options);

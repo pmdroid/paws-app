@@ -32,6 +32,7 @@ import {
   shareRunnerAgentState,
 } from "./accounts";
 import {
+  agentEnvPath,
   agentUnit,
   agentUnitFailure,
   removeAgentEnv,
@@ -325,9 +326,24 @@ export function createDirectWorkerSupervisor(options: {
     },
     async unitResult(executionId) {
       if (!asAgentFor(executionId)) return undefined;
-      const shown = await systemctl(["show", "--property=Result", agentUnit(executionId)]);
+      const shown = await systemctl([
+        "show",
+        "--property=Result",
+        "--property=ExecMainCode",
+        "--property=ExecMainStatus",
+        agentUnit(executionId),
+      ]);
       if (shown.code !== 0) return undefined;
-      return /^Result=([a-z-]{1,64})$/m.exec(shown.output)?.[1];
+      const result = /^Result=([a-z-]{1,64})$/m.exec(shown.output)?.[1];
+      // Why: A requested stop removes the env file, but an OOM kill can leave it and report SIGKILL.
+      if (
+        result === "signal" &&
+        /^ExecMainCode=2$/m.test(shown.output) &&
+        /^ExecMainStatus=9$/m.test(shown.output) &&
+        existsSync(agentEnvPath(agentEnvRoot, executionId))
+      )
+        return "oom-kill";
+      return result;
     },
     log(executionId) {
       try {

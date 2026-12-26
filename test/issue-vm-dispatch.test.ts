@@ -96,9 +96,14 @@ function vmHost(db: Db, cpuCount = 16) {
   );
 }
 
+const none = { kind: "none" as const };
+
 const repository = (cpus: number, memory_gb: number, disk_gb?: number) => ({
-  name: "acme/web",
-  read: () => ({ resources: { cpus, memory_gb, disk_gb }, packages: [] }),
+  kind: "repository" as const,
+  source: {
+    name: "acme/web",
+    read: () => ({ resources: { cpus, memory_gb, disk_gb }, packages: [] }),
+  },
 });
 
 const tick = (db: Db, drivers: IssueVmDrivers, request?: ReturnType<typeof repository>) =>
@@ -109,7 +114,7 @@ const tick = (db: Db, drivers: IssueVmDrivers, request?: ReturnType<typeof repos
         workspaceId: "ws",
         memberUserId: "owner",
         itemId,
-        repository: request,
+        repository: request ?? none,
         providers: Object.keys(drivers) as (keyof IssueVmDrivers)[],
         now: Date.now(),
       }),
@@ -725,6 +730,7 @@ test.each([402, 500])(
           workspaceId: "ws",
           memberUserId: "owner",
           itemId: "PAS-1",
+          repository: none,
           providers: ["boat"],
           now: clock,
         }),
@@ -804,6 +810,7 @@ test("a refused create leaves no live VM, and its item says why it waits", async
     workspaceId: "ws",
     memberUserId: "owner",
     itemId: "PAS-1",
+    repository: none,
     providers: ["boat" as const],
     now: clock,
   };
@@ -863,8 +870,7 @@ const tickCandidates = (
         workspaceId: "ws",
         memberUserId: "owner",
         itemId,
-        repository: request,
-        candidates,
+        repository: request ?? { kind: "choosing", candidates },
         providers: Object.keys(drivers) as (keyof IssueVmDrivers)[],
         now: Date.now(),
       }),
@@ -1038,6 +1044,7 @@ test.each([
         workspaceId: "ws",
         memberUserId: "owner",
         itemId: "PAS-1",
+        repository: none,
         providers: enabled,
         now: Date.now(),
       }),
