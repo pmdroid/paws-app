@@ -12,7 +12,12 @@ import { registerCostExport } from "./cost-export";
 import { registerInfraCosts } from "./infra-costs";
 import { revokeTokensInText } from "./mcp-oauth";
 import { assetPath, buildVersion, compiled } from "./assets";
-import { accountProvider, createAccountUsage, createAgentAuth } from "./agent-auth";
+import {
+  accountProvider,
+  createAccountUsage,
+  createAgentAuth,
+  createSignInPolicy,
+} from "./agent-auth";
 import {
   browserSetupRuntime,
   forgetSetupToken,
@@ -352,6 +357,7 @@ import {
   parseLinearUserChange,
   cacheLinearMemberships,
   type LinearSource,
+  type LinearSourceInstall,
   sessionCreatedKey,
   type AcceptedLinearEvent,
   type TrackerAdapter,
@@ -577,6 +583,7 @@ import {
   createLocalRunBundleObjects,
   createS3RunBundleObjects,
   loadRunBundleKey,
+  PUBLISH_BUNDLE_JOB,
   publishStoredBundle,
   type AllowedPositions,
   RUN_BUNDLE_KEY_FILE,
@@ -607,8 +614,7 @@ import {
   createConversationTurns,
   fetchRunnerCandidate,
   type GitHubCommits,
-  PUBLICATION_RECOVERY_JOB,
-  publicationRecoveryHandler,
+  publishBundleHandler,
   type PublishReceipt,
   remoteCommandsGoneSteps,
   type StoredCheckpoint,
@@ -866,6 +872,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     : options?.agentProviders;
   let agentLabels: ReadonlyMap<string, string> | undefined;
   let agentPlugins: ReturnType<typeof import("./plugins").createAgentProviderRegistry> | undefined;
+  const pluginAgent = (agent: string) =>
+    experimentalSettings(paths.home).pluginSystem ? agentPlugins?.find(agent) : undefined;
   const vmCatalogues = buildIssueVmProviders(installedPlugins.vmProviders);
   const providersStore = postgresDb(
     database.store.orm,
@@ -873,6 +881,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       ? () => (experimentalSettings(paths.home).pluginSystem ? agentLabels : undefined)
       : undefined,
     vmCatalogues,
+    createSignInPolicy(pluginAgent),
   );
   const store = observeDb(providersStore, (ms, site) => {
     recordDuration("db.transaction", {}, ms);
@@ -2191,8 +2200,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     ...(parents ? { sessionActorSteps: parents.actorSteps } : {}),
   });
   const placementBrowser = createRunnerPlacementBrowser({ store });
-  const pluginAgent = (agent: string) =>
-    experimentalSettings(paths.home).pluginSystem ? agentPlugins?.find(agent) : undefined;
   const agentAuth = createAgentAuth({
     store,
     secretsDir: paths.secretsDir,
@@ -2423,8 +2430,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     scope: LinearProjectScope,
     principal: Pick<WorkspacePrincipal, "workspaceId" | "userId">,
     signal: AbortSignal,
+    install?: Pick<LinearSourceInstall, "member">,
   ) => {
-    if (!workspace || !linearConnection || linearReconnect || (await linearRevoked())) return null;
+    if (!workspace || linearReconnect || (await linearRevoked())) return null;
     const current = await workspace.access;
     if (current.organizationId !== scope.organizationId) return null;
     const load = () =>
@@ -2443,11 +2451,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       !canAct({ id: linearUserId, teamId: scope.teamId, member }, "delegate").allowed
     )
       return null;
-    const identity = await linearConnection.memberships.member(
-      scope.organizationId,
-      linearUserId,
-      signal,
-    );
+    const identity = install
+      ? await install.member(linearUserId, signal, { fresh: true })
+      : await linearConnection?.memberships.member(scope.organizationId, linearUserId, signal);
+    if (identity?.organizationId !== scope.organizationId) return null;
     const latest = await load();
     return latest?.linearUserId === linearUserId &&
       canAct({ id: linearUserId, teamId: scope.teamId, member: latest, identity }, "delegate")
@@ -2528,17 +2535,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       ...(intakeWebhooks ? { issueIntake: intakeWebhooks } : {}),
       ...(issueSources ? { issueSources } : {}),
       healthOnly: !components.web,
-      ...(issueVmDebugScope && linearConnection && linearSource
+      ...(issueVmDebugScope && linearSource
         ? {
             issueVmDebug: createIssueVmDebug({
               scope: issueVmDebugScope,
-              tracker: {
-                async status(scope, identifier, signal) {
-                  const install = linearSource?.install(issueVmDebugScope.workspaceId);
-                  if (!install || !(await install.connection()).connected) return null;
-                  return install.projectIssues.status(scope, identifier, signal);
-                },
-              },
+              install: (workspaceId) => linearSource.install(workspaceId),
               store,
               member: verifyDelegatingMember,
             }),
@@ -3046,23 +3047,16 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             takeOverGoneRuns(store, instance.id, Date.now(), { role: runtime.role, only }),
         }),
       );
-      created.jobs.register(PUBLICATION_RECOVERY_JOB, async (job, context) => {
+      created.jobs.register(PUBLISH_BUNDLE_JOB, async (job, context) => {
         const authority = await runnerReady;
         const bundles = authority?.runBundles;
-        if (!authority || !bundles) throw new Error("The stored candidate bundle is unavailable.");
-        const publish: PublishReceipt = async (stored, { ref, expected, beforePush }) => {
+        if (!authority || !bundles) throw new Error("The stored bundles are unavailable.");
+        const publish: PublishReceipt = async (stored, target) => {
           const receipt = await bundles.receipt(stored.id, stored.workspaceId);
-          if (!receipt) throw new Error("The stored candidate bundle is unavailable.");
-          await publishStoredBundle(receipt, {
-            bundles,
-            access: gitHubAccess,
-            repository: receipt.repository,
-            ref,
-            allowed: onlyAt(expected),
-            beforePush,
-          });
+          if (!receipt) throw new RunBundleCorruptError("The stored bundle is unavailable.");
+          await publishStoredBundle(receipt, { bundles, access: gitHubAccess, ...target });
         };
-        await publicationRecoveryHandler(store, publish, (q, runId, workspaceId) =>
+        await publishBundleHandler(store, publish, (q, runId, workspaceId) =>
           authority.work.scopeSteps(q, runId, workspaceId),
         )(job, context);
       });

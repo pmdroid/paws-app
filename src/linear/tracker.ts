@@ -1,6 +1,6 @@
 import { readLinearBriefIssue } from "./brief-issue";
 import { createIssuePullRequestReads } from "./issue-pulls";
-import { createIssueClosureReads } from "./issue-closures";
+import { createIssueClosureReads, existingIssueIds } from "./issue-closures";
 import { createLinearProjectScopeReads } from "./project-scope";
 import { createLinearAttachmentMethods } from "./attachments";
 import { createLinearSubIssueMethods } from "./sub-issues";
@@ -95,7 +95,12 @@ type LinearTracker = LinearSessionAdapter &
   ReturnType<typeof createLinearFindingIssueMethods> &
   ReturnType<typeof createLinearAgentIssueMethods> &
   ReturnType<typeof createLinearMergeReads> &
-  Required<Pick<import("./adapter").TrackerAdapter, "readIssueClosures" | "listBlockers">>;
+  Required<
+    Pick<
+      import("./adapter").TrackerAdapter,
+      "readIssueClosures" | "listBlockers" | "existingIssueIds"
+    >
+  >;
 
 type TrackerMethod = {
   [K in keyof LinearTracker]-?: NonNullable<LinearTracker[K]> extends (...args: never[]) => unknown
@@ -134,6 +139,7 @@ const TRACKER_CALLERS: Record<TrackerMethod, string> = {
   updateAgentIssue: "agent-issue-write",
   assignAgentIssue: "agent-issue-write",
   listIssuePullRequests: "issue-pull-requests",
+  existingIssueIds: "issue-closures",
   readIssueClosures: "issue-closures",
   loadEpic: "issue-snapshot",
   readBriefIssue: "brief-preview",
@@ -180,6 +186,7 @@ function createUnlabelledTracker(client: LinearClient, starts?: IssueStartReads)
     ...createLinearMergeReads(client, starts),
     ...createLinearAttachmentMethods(client),
     listIssuePullRequests: createIssuePullRequestReads(client),
+    existingIssueIds: existingIssueIds(client),
     readIssueClosures: createIssueClosureReads(client),
     readBriefIssue: (identifier, options) => readLinearBriefIssue(client, identifier, options),
     async loadEpic(linearIssueId) {

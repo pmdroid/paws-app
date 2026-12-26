@@ -18,14 +18,13 @@ import {
 import type { IssueVmCall, IssueVmDriver, IssueVmFound, IssueVmPhaseObserver } from "./lifecycle";
 import { createIssueVmProgressReporter } from "./provider-progress";
 
+import type { VmProviderCatalogue } from "../core";
+import { vmProviders } from "../config";
 import {
+  confirmedIssueVmQuote,
   DEFAULT_ISSUE_VM,
-  EXE_DEV_ISSUE_VM_LIMITS,
-  exeDevIssueVmSize,
-  ISSUE_VM_CATALOG,
   IssueVmTooLargeError,
   largestIssueVmSize,
-  requireIssueVmSize,
 } from "./resources";
 
 export type ProviderIssueVmCreate = {
@@ -55,6 +54,7 @@ export type IssueVmDriverOptions = {
   now?: () => number;
   onPhase?: IssueVmPhaseObserver;
   reportProviderProgress?: boolean;
+  verifyWake?: (name: string) => Promise<void>;
   getVm(name: string): Promise<ProviderVm>;
   snapshot: (id: string) => string | null | Promise<string | null>;
   mintToken: (id: string, generation: number) => Promise<string>;
@@ -67,8 +67,11 @@ export class IssueVmCreateAbandonedError extends Error {
   }
 }
 
-export const issueVmName = (id: string, provider?: string) =>
-  `paws-${provider === "exe-dev" ? "iv-" : ""}${id.toLowerCase()}`;
+export const issueVmName = (
+  id: string,
+  provider?: string,
+  providers: readonly VmProviderCatalogue[] = vmProviders(),
+) => (providers.find((p) => p.id === provider)?.namePrefix ?? "paws-") + id.toLowerCase();
 
 export async function installFailureMessage(
   bootstrap: Pick<ExeDevBootstrap, "installFailure">,
@@ -83,11 +86,12 @@ export async function installFailureMessage(
 }
 
 export function createProviderIssueVmDriver(
-  provider: "exe-dev" | "boat",
+  provider: VmProviderCatalogue,
   vms: ProviderIssueVms,
   options: IssueVmDriverOptions,
 ): IssueVmDriver {
-  const nameFor = (id: string) => issueVmName(id, provider);
+  const nameFor = (id: string) => (provider.namePrefix ?? "paws-") + id.toLowerCase();
+  const checkWake = options.verifyWake ?? ((name: string) => vms.wake(name));
   const clock = options.now ?? Date.now;
   const reporter = (
     id: string,
@@ -109,19 +113,27 @@ export function createProviderIssueVmDriver(
           setIssueVmProvisionedSizeSteps(q, { id, generation: call.generation, size }),
         );
       };
-      const selected =
-        provider === "exe-dev"
-          ? exeDevIssueVmSize(spec)
-          : requireIssueVmSize(ISSUE_VM_CATALOG.sizes.boat, spec);
-      if (selected === undefined)
-        throw new IssueVmTooLargeError(spec, largestIssueVmSize(EXE_DEV_ISSUE_VM_LIMITS));
-      if (selected)
-        await recordSize({
-          vcpus: selected.vcpus,
-          memoryGb: selected.memoryGb,
-          diskGb: selected.diskGb,
-        });
-      const { vcpus, memoryGb, diskGb } = selected ?? spec;
+      const { catalogue } = provider;
+      const selected = catalogue.smallest({
+        cpu: spec.vcpus,
+        memoryGb: spec.memoryGb,
+        diskGb: spec.diskGb ?? 0,
+      });
+      if (!selected)
+        throw new IssueVmTooLargeError(
+          spec,
+          largestIssueVmSize(
+            (catalogue.limits ?? catalogue.sizes()).map(({ cpu: vcpus, memoryGb, diskGb }) => ({
+              vcpus,
+              memoryGb,
+              diskGb,
+            })),
+          ),
+        );
+      if (confirmedIssueVmQuote(catalogue, selected) === null)
+        throw new Error("Cannot confirm the price of this VM.");
+      const { cpu, memoryGb, diskGb } = selected;
+      await recordSize({ vcpus: cpu, memoryGb, diskGb });
       const owned = async () => {
         call.signal.throwIfAborted();
         const vm = await options.store.run((q) => issueVmByIdSteps(q, id));
@@ -129,15 +141,12 @@ export function createProviderIssueVmDriver(
         if (vm?.generation !== call.generation || vm.operation !== "create")
           throw new IssueVmCreateAbandonedError(id, call.generation);
       };
+      await owned();
       const runner = await vms.create({
         name: nameFor(id),
         key: `paws-issue-vm-${id}`,
         snapshot: await options.snapshot(id),
-        size: {
-          cpu: vcpus,
-          memoryGb,
-          ...(diskGb === null ? {} : { diskGb: Math.ceil(diskGb) }),
-        },
+        size: { cpu, memoryGb, diskGb },
         recordSize,
         recordPackages: async () => {
           call.signal.throwIfAborted();
@@ -167,8 +176,13 @@ export function createProviderIssueVmDriver(
       );
       if (!recorded) throw new IssueVmCreateAbandonedError(id, call.generation);
     },
-    recheckWake: provider === "boat" ? (id) => vms.wake(nameFor(id)) : undefined,
-    wake: (id, call) => vms.wake(nameFor(id), reporter(id, "wake", call)),
+    retireInsteadOfSleep: provider.reuseSleeping === false,
+    recheckWake:
+      provider.recheckWake || options.verifyWake ? (id) => checkWake(nameFor(id)) : undefined,
+    async wake(id, call) {
+      await vms.wake(nameFor(id), reporter(id, "wake", call));
+      await options.verifyWake?.(nameFor(id));
+    },
     sleep: (id, call) => vms.sleep(nameFor(id), reporter(id, "sleep", call)),
     async delete(id, call) {
       await vms.remove(nameFor(id), reporter(id, "delete", call));
@@ -191,7 +205,7 @@ export function createProviderIssueVmDriver(
       if (vm === null || vm.state === "error") return "missing";
       if (vm.state === "running") return "awake";
       if (vm.state === "stopped" || vm.state === "paused") return "asleep";
-      throw new Error(`${provider} reports ${name} as ${vm.status}, which has not settled`);
+      throw new Error(`${provider.id} reports ${name} as ${vm.status}, which has not settled`);
     },
   };
 }

@@ -26,7 +26,7 @@ import {
   type CloseoutStepWrite,
   recordRebaseReturn,
   saveWorkItemProject,
-  reserveHootWrite,
+  markPersonMergeSteps,
 } from "../db";
 import { createFakeMergeQueue } from "../github";
 import { findOpenQuestion } from "../questions";
@@ -1058,10 +1058,10 @@ describe("advanceMerge when main has a GitHub merge queue", () => {
     return { h, queue };
   }
 
-  test("Hoot review-only work is never handed to GitHub's merge queue", async () => {
+  test("Review-only work is never handed to GitHub's merge queue", async () => {
     const { h, queue } = await githubQueue();
     const issue = (await getWorkItem(h.db, "ENG-1"))!.linearIssueId!;
-    await reserveHootWrite(h.db, issue, "synthetic-payload-digest");
+    await h.db.transaction((q) => markPersonMergeSteps(q, issue, "example", h.clock.now()));
     expect(await h.pass("ENG-1")).toMatchObject({ kind: "wait", reason: "review" });
     expect(queue.enqueued).toEqual([]);
     expect(h.github.merged).toEqual([]);

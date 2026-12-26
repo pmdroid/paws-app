@@ -184,7 +184,7 @@ export function* setRunnerWorkCursorSteps(q: Q, runId: string, generation: numbe
   );
 }
 
-export const PUBLICATION_RECOVERY_JOB = "recover_publication";
+export const PUBLISH_BUNDLE_JOB = "publish_bundle";
 
 export function* scheduleLostPublicationSteps(q: Q, runId: string, generation: number, at: number) {
   const { runnerWork: w } = q.t;
@@ -198,9 +198,9 @@ export function* scheduleLostPublicationSteps(q: Q, runId: string, generation: n
   const receipt = work && (yield* runBundleSteps(q, address));
   if (receipt?.status !== "ready" || receipt.commandId !== work?.commandId || !receipt.outcome)
     return false;
-  const jobKey = `${PUBLICATION_RECOVERY_JOB}:${runId}:${generation}`;
+  const jobKey = `${PUBLISH_BUNDLE_JOB}:${runId}:${generation}`;
   const payload = { receiptId: receipt.id };
-  yield* enqueueJobOnceSteps(q, { queue: PUBLICATION_RECOVERY_JOB, jobKey, payload, now: at });
+  yield* enqueueJobOnceSteps(q, { queue: PUBLISH_BUNDLE_JOB, jobKey, payload, now: at });
   const status = yield* jobStatusByKeySteps(q, jobKey);
   if (status === "pending" || status === "running") return true;
   return (yield* runnerResultForCommandSteps(q, { runId, generation }, work.commandId)) !== null;
@@ -275,10 +275,7 @@ export function* publicationHeldWorkSteps(q: Q, runId: string, now: number) {
   const recorded = (yield* runnerResultForCommandSteps(q, key, work.commandId)) !== null;
   if (work.endedAt !== null) return work.lostAt !== null && recorded ? work : null;
   if (work.lostAt === null && work.leaseUntil > runnerLeaseCutoff(now)) return null;
-  const status = yield* jobStatusByKeySteps(
-    q,
-    `${PUBLICATION_RECOVERY_JOB}:${runId}:${work.generation}`,
-  );
+  const status = yield* jobStatusByKeySteps(q, `${PUBLISH_BUNDLE_JOB}:${runId}:${work.generation}`);
   return status === null || status === "pending" || status === "running" || recorded ? work : null;
 }
 

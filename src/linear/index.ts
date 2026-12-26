@@ -250,13 +250,9 @@ export { createFindingIssueAdapter, createFakeFindingIssueAdapter } from "./find
 export type { FindingIssueAdapter, FindingIssueTitle } from "./finding-group-issues";
 export { followUpSessionOwner } from "./session-owner";
 
-export {
-  createLinearProjectIssues,
-  type LinearProjectScope,
-  type HootIssueActor,
-} from "./hoot-issues";
+export { createLinearProjectIssues, type LinearProjectScope } from "./project-issues";
 export type LinearProjectIssues = ReturnType<
-  typeof import("./hoot-issues").createLinearProjectIssues
+  typeof import("./project-issues").createLinearProjectIssues
 >;
 export {
   createLinearInstallAuth,

@@ -1,4 +1,4 @@
-import type { VmProviderCatalogue, VmCapacity } from "../core";
+import type { VmProviderCatalogue, VmCapacity, VmSize, VmCatalogue } from "../core";
 import { vmProviders } from "../config";
 import { boatCatalogue, exeDevCatalogue, type VmProviderPlugin } from "../plugins";
 import { RUNNER_TEST_RESERVE, type TestCapacity, type IssueVm, type IssueVmSpec } from "../db";
@@ -11,13 +11,35 @@ type Size = { vcpus: number; memoryGb: number; diskGb: number };
 function displaySize<T extends { cpu: number }>({ cpu, ...rest }: T) {
   return { vcpus: cpu, ...rest };
 }
+// Why: A provider that cannot report its price or sizes must not stop all placement.
+function readCatalogue<T>(read: () => T) {
+  try {
+    return read();
+  } catch {
+    return null;
+  }
+}
+
 export function buildIssueVmProviders(
   installed: readonly VmProviderPlugin[],
 ): readonly VmProviderCatalogue[] {
   const providers = new Map<string, VmProviderCatalogue>(vmProviders().map((p) => [p.id, p]));
   for (const { definition, catalogue } of installed) {
     const id = definition.name;
-    if (!providers.has(id)) providers.set(id, { id, label: definition.vm?.label ?? id, catalogue });
+    if (!providers.has(id))
+      providers.set(id, {
+        id,
+        label: definition.vm?.label ?? id,
+        catalogue: {
+          billedWhile: catalogue.billedWhile,
+          pricesCheckedOn: catalogue.pricesCheckedOn,
+          limits: catalogue.limits,
+          sizes: () => readCatalogue(() => catalogue.sizes()) ?? [],
+          price: (size) => readCatalogue(() => catalogue.price(size)),
+          smallest: (spec) => readCatalogue(() => catalogue.smallest(spec)),
+        },
+        namePrefix: definition.vm?.namePrefix,
+      });
   }
   return [...providers.values()];
 }
@@ -103,15 +125,28 @@ export function exeDevIssueVmSize(spec: IssueVmSpec) {
   const size = exeDevCatalogue.smallest(wanted(spec));
   return size ? displaySize(size) : undefined;
 }
+export function confirmedIssueVmQuote(catalogue: VmCatalogue, selected: VmSize) {
+  const { cpu, memoryGb, diskGb, hourlyUsd } = selected;
+  if (
+    catalogue.billedWhile !== "awake" ||
+    hourlyUsd === null ||
+    !Number.isFinite(hourlyUsd) ||
+    hourlyUsd < 0
+  )
+    return null;
+  return catalogue.price({ cpu, memoryGb, diskGb })?.hourlyUsd === hourlyUsd ? hourlyUsd : null;
+}
 export function issueVmHourlyUsd(
   { provider, spec, provisionedSize }: Pick<IssueVm, "provider" | "spec" | "provisionedSize">,
   providers: readonly VmProviderCatalogue[] = vmProviders(),
 ) {
   const catalogue = providers.find((p) => p.id === provider)?.catalogue;
   if (catalogue?.billedWhile !== "awake") return null;
-  const price = provisionedSize
-    ? catalogue.price(wanted(provisionedSize))?.hourlyUsd
-    : catalogue.smallest(wanted(spec ?? DEFAULT_ISSUE_VM))?.hourlyUsd;
+  if (!provisionedSize) {
+    const selected = catalogue.smallest(wanted(spec ?? DEFAULT_ISSUE_VM));
+    return selected && confirmedIssueVmQuote(catalogue, selected);
+  }
+  const price = catalogue.price(wanted(provisionedSize))?.hourlyUsd;
   return price != null && Number.isFinite(price) && price >= 0 ? price : null;
 }
 
