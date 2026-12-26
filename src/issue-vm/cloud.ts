@@ -244,6 +244,7 @@ export function createCloudIssueVmDrivers(
           clock: given.clock,
           onPhase: given.onPhase,
           reportProviderProgress: true,
+          prepared: options.preparedSnapshots?.(id),
           runnerVersion: installed.runnerVersion,
           loadBootstrap: async () => recordingJoins(store, now, await installed.bootstrap(plugin)),
         });
