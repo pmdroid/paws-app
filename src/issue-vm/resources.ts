@@ -25,7 +25,15 @@ export function buildIssueVmProviders(
 export function issueVmCatalog(providers: readonly VmProviderCatalogue[]) {
   const dates = providers.flatMap(({ catalogue }) => catalogue.pricesCheckedOn ?? []);
   const sizes = providers.flatMap(({ id, catalogue }) => {
-    const listed = catalogue.sizes().map(displaySize);
+    const listed = catalogue
+      .sizes()
+      .map(({ cpu: vcpus, memoryGb, diskGb, hourlyUsd, stoppedHourlyUsd }) => ({
+        vcpus,
+        memoryGb,
+        diskGb,
+        hourlyUsd,
+        stoppedHourlyUsd,
+      }));
     return listed.length ? [[id, listed] as const] : [];
   });
   return {
@@ -34,7 +42,18 @@ export function issueVmCatalog(providers: readonly VmProviderCatalogue[]) {
     sizes: Object.fromEntries(sizes),
     limits: Object.fromEntries(
       providers.flatMap(({ id, catalogue }) =>
-        catalogue.limits ? [[id, catalogue.limits.map(displaySize)]] : [],
+        catalogue.limits
+          ? [
+              [
+                id,
+                catalogue.limits.map(({ cpu: vcpus, memoryGb, diskGb }) => ({
+                  vcpus,
+                  memoryGb,
+                  diskGb,
+                })),
+              ],
+            ]
+          : [],
       ),
     ),
   };
@@ -108,7 +127,8 @@ export function issueVmAwakeRate(
   interval: Parameters<typeof issueVmHourlyUsd>[0] & { hourlyUsd: number | null },
   providers: readonly VmProviderCatalogue[] = vmProviders(),
 ) {
-  if (interval.provider === "hetzner") return "allocation";
+  if (providers.find(({ id }) => id === interval.provider)?.catalogue.billedWhile === "exists")
+    return "allocation";
   const price = interval.hourlyUsd ?? issueVmHourlyUsd(interval, providers);
   return price !== null && Number.isFinite(price) && price >= 0 ? price : null;
 }

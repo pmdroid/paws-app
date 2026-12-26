@@ -2,7 +2,7 @@ import type { VmCatalogue, VmCapacity } from "../../api";
 
 const cores = [1, 2, 4, 8, 16, 32];
 const included = 25;
-export const exeDevLimits = cores.map((cpu) => ({ cpu, memoryGb: cpu * 2, diskGb: 1000 }));
+const exeDevLimits = cores.map((cpu) => ({ cpu, memoryGb: cpu * 2, diskGb: 1000 }));
 function price({ cpu, diskGb, memoryGb }: VmCapacity) {
   if (
     !cores.includes(cpu) ||
