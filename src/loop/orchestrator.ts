@@ -4542,6 +4542,15 @@ export class Orchestrator {
     )
       return;
     if ((await this.store.run((q) => restartHoldSteps(q, loaded))) !== null) return;
+    if (loaded.state === "recovering" && loaded.currentRunId) {
+      const choice = await this.store.run((q) => itemAgentSteps(q, loaded.id));
+      if (choice?.profile === null) {
+        const held = choice.retired
+          ? await this.askRetiredAgent(loaded)
+          : await this.askUnchangingError(loaded, choice.reason);
+        if (held) return;
+      }
+    }
     const sessionId = loaded.sessionKey;
     if (sessionId && (await this.store.run((q) => getLinearSessionSteps(q, sessionId))))
       await this.store.transaction((q) => activateLinearItemSteps(q, sessionId, loaded.id));
