@@ -783,6 +783,7 @@ export function createRunnerWork(options: {
         const pem = yield* currentRunnerCertificatePemSteps(q, runnerId, now());
         if (
           !stored?.blob ||
+          stored.refreshLease ||
           stored.agent !== command.provider.providerId ||
           !pem ||
           (afterVersion !== undefined && afterVersion > stored.version)
@@ -1014,6 +1015,7 @@ export function createRunnerWork(options: {
           const stored = named
             ? yield* readAgentCredentialSteps(q, secretsDir, named.account.accountId)
             : null;
+          if (stored?.refreshLease) continue;
           const central =
             named &&
             named.agent !== "claude" &&
@@ -1081,7 +1083,7 @@ export function createRunnerWork(options: {
         if (yield* runnerSignInsOnDiskSteps(q, runnerId)) throw new RunnerWorkFencedError();
         const stored = yield* readAgentCredentialSteps(q, secretsDir, accountId);
         const pem = yield* currentRunnerCertificatePemSteps(q, runnerId, now());
-        if (!stored?.blob || !pem) throw new RunnerWorkFencedError();
+        if (!stored?.blob || stored.refreshLease || !pem) throw new RunnerWorkFencedError();
         return {
           version: stored.version,
           sealed: sealForRunner(
@@ -1135,12 +1137,16 @@ export function createRunnerWork(options: {
             agentCredentialContext(commandId, accountId, stored.version),
           ),
         });
+        // Security: An expired lease cannot prove that the provider left the refresh token unused.
+        if (stored.refreshLease) {
+          if (stored.refreshLease.expiresAt > at) return { state: "wait" as const };
+          throw new RunnerWorkFencedError("Sign-in renewal was not confirmed. Sign in again.");
+        }
         if (afterVersion !== undefined && stored.version <= afterVersion)
           return { state: "wait" as const };
         if (!oauth || (oauth.access && (oauth.expiresAt ?? 0) > at + 60_000))
           return { state: "ready" as const, ...reply(oauth?.accessFiles() ?? files) };
-        if (afterVersion !== undefined || (stored.refreshLease?.expiresAt ?? 0) > at)
-          return { state: "wait" as const };
+        if (afterVersion !== undefined) return { state: "wait" as const };
         const leaseId = randomUUID();
         yield* setAgentCredentialRefreshLeaseSteps(q, accountId, {
           id: leaseId,
@@ -1216,7 +1222,7 @@ export function createRunnerWork(options: {
         )
           throw new RunnerWorkFencedError();
         const current = yield* readAgentCredentialSteps(q, secretsDir, input.accountId, true);
-        if ((current?.refreshLease?.expiresAt ?? 0) > now()) return "stale_version";
+        if (current?.refreshLease) return "stale_version";
         if (current?.blob && (account.agent === "claude" || account.agent === "codex")) {
           const saved = rotatingRunnerCredential(
             RunnerAgentCredentialFilesSchema.parse(JSON.parse(current.blob)),

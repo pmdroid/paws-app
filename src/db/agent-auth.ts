@@ -76,7 +76,18 @@ export function* listDeviceAgentAuthSteps(q: Q) {
   );
   return rows.map((row) => ({ id: row.key.slice(key("device:").length), value: row.value }));
 }
-export function* agentAuthFailureSteps(q: Q, id: string) {
+export function* agentAuthFailureSteps(q: Q, id: string, now = Date.now()) {
+  const credential = yield* agentCredentialCiphertextSteps(q, id);
+  const lease = credential?.refreshLease;
+  // Invariant: Only a confirmed refresh or a new sign-in clears this lease when saving the next credential version.
+  if (lease && lease.expiresAt <= now)
+    return {
+      health: "auth-expired",
+      version: lease.version,
+      failures: 1,
+      updatedAt: lease.expiresAt,
+      retryAt: undefined,
+    };
   const raw = yield* readAgentAuthSteps(q, id);
   if (!raw) return null;
   const state = JSON.parse(raw) as {
@@ -85,7 +96,6 @@ export function* agentAuthFailureSteps(q: Q, id: string) {
     retryAt?: number;
     failures: number;
   };
-  const credential = yield* agentCredentialCiphertextSteps(q, id);
   return state.health === "auth-expired" &&
     credential?.ciphertext &&
     credential.version === state.version

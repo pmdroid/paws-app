@@ -336,14 +336,23 @@ export function* runnerAgentCheckStatesSteps(q: Q, runnerId: string) {
 }
 
 export function* nextRoutineHealthCommandSteps(q: Q, runnerId: string, now: number) {
-  const { runnerCommand, runnerHealthResult } = q.t;
+  const { runnerCommand, runnerHealthResult, runnerCommandAccount, agentAccountCredential } = q.t;
   if (yield* runnerLaneHelperWaitingSteps(q, runnerId, now)) return null;
   if (yield* runnerSignInWaitingSteps(q, runnerId, now)) return null;
   const routine = yield* q.all(
     q.orm
-      .select({ ordinal: runnerCommand.ordinal, acknowledgedAt: runnerCommand.acknowledgedAt })
+      .select({
+        ordinal: runnerCommand.ordinal,
+        acknowledgedAt: runnerCommand.acknowledgedAt,
+        lease: agentAccountCredential.refreshLease,
+      })
       .from(runnerCommand)
       .leftJoin(runnerHealthResult, eq(runnerHealthResult.commandId, runnerCommand.id))
+      .leftJoin(runnerCommandAccount, eq(runnerCommandAccount.commandId, runnerCommand.id))
+      .leftJoin(
+        agentAccountCredential,
+        eq(agentAccountCredential.accountId, runnerCommandAccount.accountId),
+      )
       .where(
         and(
           eq(runnerCommand.runnerId, runnerId),
@@ -355,7 +364,7 @@ export function* nextRoutineHealthCommandSteps(q: Q, runnerId: string, now: numb
       .orderBy(runnerCommand.ordinal),
   );
   if (routine.some((row) => row.acknowledgedAt !== null)) return null;
-  return routine[0]?.ordinal ?? null;
+  return routine.find((row) => row.lease === null)?.ordinal ?? null;
 }
 
 export function* runnerAgentOpenWorkCountSteps(q: Q, runnerId: string, agent: string, at: number) {
