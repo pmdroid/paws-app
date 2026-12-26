@@ -15,6 +15,7 @@ import { WakeCheckError } from "./wake-error";
 
 export type InstalledVmDrivers = {
   providers: readonly VmProviderPlugin[];
+  startupVmOptions?: unknown;
   bootstrap(provider: VmProviderPlugin): Promise<ExeDevBootstrap>;
   runnerVersion?: string;
 };
@@ -87,6 +88,7 @@ export function installedVmDriver(
     clock?: BootstrapClock;
     loadBootstrap(): Promise<ExeDevBootstrap>;
     remember(name: string, id: string): Promise<void>;
+    startupVmOptions?: unknown;
   },
 ) {
   const { adapter, runnerBootstrap: boot, definition, catalogue } = plugin;
@@ -99,7 +101,9 @@ export function installedVmDriver(
     return options.store.run(function* (q) {
       const vm = yield* issueVmByIdSteps(q, id);
       if (!vm || vm.provider !== definition.name) throw new Error("Missing VM provider claim.");
-      const sections = yield* readSettingSectionsSteps(q, ["vm_options"]);
+      const sections = spec.restartRequired
+        ? { vm_options: options.startupVmOptions }
+        : yield* readSettingSectionsSteps(q, ["vm_options"]);
       const values = readVmPluginOptions(sections, definition.name, spec, vm.workspaceId);
       if (spec.fields.some((f) => f.required && !Object.hasOwn(values, f.id)))
         throw new Error("VM provider settings are incomplete.");

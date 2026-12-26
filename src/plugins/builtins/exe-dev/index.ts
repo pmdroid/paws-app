@@ -43,7 +43,12 @@ export const exeDevVmDefinition = definePlugin({
     recheckWake: true,
     reuseSleeping: true,
     label: "exe.dev",
-    secret: { name: "exe-dev", label: "exe.dev API token" },
+    secret: {
+      name: "exe-dev",
+      label: "exe.dev API token",
+      help: "Connect an exe.dev account for runner VMs.",
+    },
+    settings: exeDevVmSettings,
     member: true,
   },
   name: "exe-dev",
