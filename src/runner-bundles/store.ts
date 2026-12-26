@@ -67,7 +67,7 @@ type Addressed =
   | { kind: "candidate" | "checkpoint" | "failed_run"; generation: number; sequence: number }
   | { kind: "rebase"; sequence: number };
 function addressOf(access: RunBundleAccess, at: Addressed): RunBundleAddress {
-  const { kind, sequence } = at;
+  const { sequence } = at;
   if (at.kind === "rebase")
     return "commandId" in access
       ? { kind: at.kind, commandId: access.commandId, sequence }

@@ -2964,10 +2964,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         const authority = await runnerReady;
         const bundles = authority?.runBundles;
         if (!authority || !bundles) throw new Error("The stored bundles are unavailable.");
-        const publish: PublishReceipt = async (stored, publication) => {
+        const publish: PublishReceipt = async (stored, target) => {
           const receipt = await bundles.receipt(stored.id, stored.workspaceId);
           if (!receipt) throw new RunBundleCorruptError("The stored bundle is unavailable.");
-          await publishStoredBundle(receipt, { bundles, access: gitHubAccess, ...publication });
+          await publishStoredBundle(receipt, { bundles, access: gitHubAccess, ...target });
         };
         await publishBundleHandler(store, publish, (q, runId, workspaceId) =>
           authority.work.scopeSteps(q, runId, workspaceId),

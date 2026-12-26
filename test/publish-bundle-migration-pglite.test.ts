@@ -5,8 +5,13 @@ import { PGlite } from "@electric-sql/pglite";
 import { citext } from "@electric-sql/pglite/contrib/citext";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
-import { openPawsStore, PG_MIGRATIONS_FOLDER, pgSchema, postgresDb } from "../src/db";
-import * as store from "../src/db";
+import {
+  openPawsStore,
+  PG_MIGRATIONS_FOLDER,
+  pgSchema,
+  postgresDb,
+  runBundleSteps,
+} from "../src/db";
 import journal from "../src/db/drizzle-pg/meta/_journal.json";
 import { tempHome } from "./helpers";
 import { sqlRows, sqlRun } from "./pglite";
@@ -48,7 +53,7 @@ test("bundles and waiting jobs stored before the publish job stay readable", asy
   try {
     const db = migrated.store;
     for (const id of ["b1", "b2"])
-      expect(await db.run((q) => store.runBundleSteps(q, { id }))).toMatchObject({
+      expect(await db.run((q) => runBundleSteps(q, { id }))).toMatchObject({
         ...{ id, runId: "run", generation: 1, publication: null, candidateSha: "head" },
       });
     expect(await sqlRows(db, "SELECT queue, job_key, status FROM job ORDER BY id")).toEqual([
