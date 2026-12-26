@@ -34,7 +34,6 @@ import {
   registerFindingGrouping,
   type GroupingInput,
 } from "../src/finding-groups";
-import { createFakeFindingIssueAdapter } from "../src/linear";
 import {
   handleFindingsRequest,
   handleFindingGroupsRequest,
@@ -146,11 +145,24 @@ async function seed(withWork = false) {
     ],
   });
   const helper = createFakeGroupingHelper(text);
-  const issues = createFakeFindingIssueAdapter([
-    { identifier: suggestedIssue, title: "Fix timing comparisons", teamId: "team" },
-  ]);
+  const issues = { reads: [] as number[], files: [] as number[], comments: [] as number[] };
+  const legacy = {
+    issues: {
+      async openTitles() {
+        issues.reads.push(1);
+        return [];
+      },
+      async file() {
+        issues.files.push(1);
+      },
+      async add() {
+        issues.comments.push(1);
+      },
+    },
+  };
   let now = epoch;
   const grouping = await createFindingGrouping({
+    ...legacy,
     store: db,
     sources: () => sources(),
     helper: helper.run,
@@ -163,6 +175,7 @@ async function seed(withWork = false) {
     ids,
     sessions,
     helper,
+    legacy,
     issues,
     grouping,
     nextDay: () => {
@@ -395,6 +408,7 @@ async function post(f: Awaited<ReturnType<typeof seed>>, body: unknown, sessionI
     {
       store: f.db,
       principal: { workspaceId: "ws", userId: "ada" },
+      ...f.legacy,
       saveGroup: saveFindingGroupSteps,
       now: () => epoch,
       ...(sessionIds ? { sessionIds } : {}),

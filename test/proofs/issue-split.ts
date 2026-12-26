@@ -90,7 +90,7 @@ export default {
       "Paws starts the chain without filing or delegating issues",
       started.every((start) => !!start?.startedAt) &&
         blockers.some((b) => b.ref === one.id) &&
-        !proof.linear.subIssueRequests.length &&
+        !("createSubIssues" in proof.linear) &&
         !proof.linear.issueSessions.length,
       { blockers },
     );

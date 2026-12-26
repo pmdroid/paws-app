@@ -193,11 +193,11 @@ test("Create on a saved project proposal saves a group in Paws in blocks order",
   await drain(outbox);
   expect((await getWorkItem(db, itemId))?.state).toBe("completed");
   expect((await listOutbox(db)).filter((row) => row.target !== "linear")).toEqual([]);
-  expect(tracker.planProjects).toEqual([]);
-  expect(tracker.planProjectIssues).toEqual([]);
-  expect(tracker.completedPlaceholders).toEqual([]);
-  expect(tracker.subIssueRequests).toEqual([]);
-  expect(tracker.planProjectDelegations).toEqual([]);
+  expect(tracker).not.toHaveProperty("createPlanProject");
+  expect([...tracker.epics.keys()]).toEqual(["parent"]);
+  expect(tracker.epics.get("parent")?.subIssues).toEqual([]);
+  expect(tracker).not.toHaveProperty("createSubIssues");
+  expect(tracker).not.toHaveProperty("delegatePlanIssue");
   const children = await db.run((q) => listWorkGroupChildrenSteps(q, itemId));
   expect((await db.run((q) => itemFiledIssuesSteps(q, itemId))).map((c) => c.title)).toEqual(
     issues.map((i) => i.title),
@@ -215,8 +215,8 @@ test("an old delegate answer saves the plan once without delegating or filing", 
   await reply("create", "Create and delegate the first issue");
   await drain(outbox);
   expect((await getWorkItem(db, itemId))?.state).toBe("completed");
-  expect(tracker.planProjects).toEqual([]);
-  expect(tracker.planProjectDelegations).toEqual([]);
+  expect(tracker).not.toHaveProperty("createPlanProject");
+  expect(tracker).not.toHaveProperty("delegatePlanIssue");
   await reply("create", "Create and delegate the first issue");
   await drain(outbox);
   expect((await db.run((q) => listWorkGroupChildrenSteps(q, itemId))).map((c) => c.state)).toEqual([
@@ -269,7 +269,7 @@ test.each(["open", "completed", "canceled"] as const)(
       await drain(outbox);
     }
     expect((await getPlanProposal(db, question.id))?.projectFiled).toEqual(filed);
-    expect(tracker.planProjectRequests).toEqual([]);
+    expect(tracker).not.toHaveProperty("createPlanProject");
     const steps = await db.run((q) => itemFiledIssuesSteps(q, itemId));
     expect(steps.map((c) => c.title)).toEqual(issues.slice(2).map((i) => i.title));
     expect(await db.run((q) => listItemBlockerNodesSteps(q, { id: steps[0]!.sourceRef }))).toEqual(
@@ -284,8 +284,8 @@ test("Discard files no project and completes the item", async () => {
   await reply("discard", "Discard");
   await outbox.idle();
   expect((await getWorkItem(db, itemId))?.state).toBe("completed");
-  expect(tracker.planProjectRequests).toEqual([]);
-  expect(tracker.planProjects).toEqual([]);
-  expect(tracker.completedPlaceholders).toEqual([]);
+  expect(tracker).not.toHaveProperty("createPlanProject");
+  expect(tracker).not.toHaveProperty("delegatePlanIssue");
+  expect(tracker.epics.get("parent")?.subIssues).toEqual([]);
   expect(responses()).toEqual(["Discarded the proposal. Nothing was filed."]);
 }, 30_000);

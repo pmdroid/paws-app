@@ -115,10 +115,10 @@ export default {
     );
     proof.expect(
       "no issue, project or child session was created in Linear",
-      !proof.linear.subIssueRequests.length &&
-        !proof.linear.planProjectRequests.length &&
+      !("createSubIssues" in proof.linear) &&
+        !("createPlanProject" in proof.linear) &&
         !proof.linear.issueSessions.length,
-      proof.linear.subIssueRequests.length,
+      "createSubIssues" in proof.linear,
     );
     proof.linear.briefParents.set(ACME_B.issueId, ACME.issueId);
     proof.linear.briefCreators.set(ACME_B.issueId, "app");
