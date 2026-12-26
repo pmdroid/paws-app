@@ -28,7 +28,8 @@ export function* inheritPersonMergeSteps(
   if (!ids.length) return;
   const app = yield* markingAppSteps(q, parent);
   if (app === null) return;
-  const legacy = app === "hoot" && !parent.id ? `split:${parent.linearIssueId}` : MERGE_ONLY;
+  const legacy =
+    app === "hoot" && parent.linearIssueId ? `split:${parent.linearIssueId}` : MERGE_ONLY;
   for (const id of ids) yield* markPersonMergeSteps(q, id, app, now, legacy);
 }
 
@@ -44,10 +45,7 @@ export function* personMergeRequiredSteps(q: Q, item: Origin) {
   return (yield* markingAppSteps(q, item)) !== null;
 }
 
-function* linearProvenanceSteps(
-  q: Q,
-  item: { linearIssueId: string | null; sessionKey: string | null },
-): Steps<string[]> {
+function* linearProvenanceSteps(q: Q, item: Origin): Steps<string[]> {
   const { linearSession, parentDelegationIssue, parentDelegation } = q.t;
   const issues = item.linearIssueId === null ? [] : [item.linearIssueId];
   if (item.sessionKey) {
@@ -78,7 +76,7 @@ const MAX_ANCESTRY = 32;
 // Invariant: Missing work, cycles and ancestry beyond the limit must never authorize a merge.
 function* markingAppSteps(q: Q, item: Origin): Steps<string | null> {
   const { issueSplit, issueSplitPart, workItem } = q.t;
-  const issues = item.id === undefined ? yield* linearProvenanceSteps(q, item) : [];
+  const issues = yield* linearProvenanceSteps(q, item);
   let next = item.id ?? null;
   const ancestors = new Set<string>();
   while (next !== null) {
@@ -99,7 +97,7 @@ function* markingAppSteps(q: Q, item: Origin): Steps<string | null> {
     );
     if (!row) return "unknown";
     if (row.sourceIssueId !== null) issues.push(row.sourceIssueId);
-    issues.push(...(yield* linearProvenanceSteps(q, row)));
+    if (next !== item.id) issues.push(...(yield* linearProvenanceSteps(q, row)));
     next = row.parentItemId;
   }
   const checked = new Set<string>();

@@ -429,7 +429,7 @@ async function fileSplit(
   await store.transaction((q) =>
     inheritPersonMergeSteps(
       q,
-      { linearIssueId: split.parentIssueId, sessionKey: sessionId },
+      { id: split.itemId, linearIssueId: split.parentIssueId, sessionKey: sessionId },
       split.drafts.map((_, index) => subIssueId(key, index)),
       Date.now(),
     ),

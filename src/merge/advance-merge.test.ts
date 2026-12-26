@@ -16,6 +16,7 @@ import {
   listMergeQueues,
   listOutbox,
   listRebaseReturns,
+  inheritPersonMergeSteps,
   markPersonMergeSteps,
   personMergeRequiredSteps,
   claimSettingSteps,
@@ -358,6 +359,13 @@ describe("Manual merge policy", () => {
     const child = await h.addItem("ENG-2");
     const parent = (await getWorkItem(h.db, "ENG-1"))!;
     const part = (await getWorkItem(h.db, "ENG-2"))!;
+    await h.db.transaction(function* (q) {
+      yield* markPersonMergeSteps(q, parent.id, "example", h.clock.now());
+      yield* inheritPersonMergeSteps(q, parent, ["child"], h.clock.now());
+      expect(yield* personMergeRequiredSteps(q, { linearIssueId: "child", sessionKey: null })).toBe(
+        true,
+      );
+    });
     await h.db.run((q) =>
       claimSettingSteps(q, `person-merge:${parent.linearIssueId}`, "example", h.clock.now()),
     );

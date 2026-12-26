@@ -95,17 +95,6 @@ function* groupDraftItemsSteps(
   items: readonly WorkItemRecord[],
   input: DraftGroupingInput,
 ) {
-  // Invariant: Moving a split child to another group must not enable automatic merging.
-  if (input.group) {
-    const origin = yield* getWorkItemSteps(q, originItemId);
-    if (!origin) throw new Error("Missing follow-up parent");
-    yield* inheritPersonMergeSteps(
-      q,
-      origin,
-      items.map((item) => item.id),
-      input.now,
-    );
-  }
   for (const [index, item] of items.entries()) {
     if (input.group) yield* setWorkGroupParentSteps(q, item.id, originItemId);
     const blockers = input.drafts[index]!.blockedBy.flatMap((earlier) =>
@@ -212,6 +201,9 @@ export function* saveAndStartSplitChildrenSteps(
     now: input.now,
   });
   if (!saved.ok) return saved;
+  // Invariant: Moving a split child to another group must not enable automatic merging.
+  const ids = saved.items.map((item) => item.id);
+  yield* inheritPersonMergeSteps(q, origin, ids, input.now);
   yield* groupDraftItemsSteps(q, origin.id, saved.items, {
     drafts: input.drafts,
     group: true,
