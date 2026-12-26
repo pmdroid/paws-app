@@ -25,7 +25,6 @@ export function* inheritPersonMergeSteps(
   ids: readonly string[],
   now: number,
 ) {
-  if (!ids.length) return;
   const app = yield* markingAppSteps(q, parent);
   if (app === null) return;
   const legacy =

@@ -362,9 +362,8 @@ describe("Manual merge policy", () => {
     await h.db.transaction(function* (q) {
       yield* markPersonMergeSteps(q, parent.id, "example", h.clock.now());
       yield* inheritPersonMergeSteps(q, parent, ["child"], h.clock.now());
-      expect(yield* personMergeRequiredSteps(q, { linearIssueId: "child", sessionKey: null })).toBe(
-        true,
-      );
+      const inherited = { linearIssueId: "child", sessionKey: null };
+      expect(yield* personMergeRequiredSteps(q, inherited)).toBe(true);
     });
     await h.db.run((q) =>
       claimSettingSteps(q, `person-merge:${parent.linearIssueId}`, "example", h.clock.now()),
