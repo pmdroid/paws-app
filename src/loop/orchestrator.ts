@@ -453,6 +453,7 @@ import {
   type GitCommitPolicy,
   JOB_KIND,
   OUTBOX_ACTIVITY,
+  isLocalRepository,
   isTerminalWorkItemState,
   type WorkItemState,
   isReadOnlyTaskMode,
@@ -8372,6 +8373,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     worktree: string,
     head: string,
   ): Promise<CiRecheck | null> {
+    if (item.delivery === "local_branch") return null;
     const pull = await this.store.run((q) => getItemPullRequestSteps(q, item.id));
     if (
       pull === null ||
@@ -10331,6 +10333,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   }
 
   private async candidateCiRepository(item: WorkItemRecord, worktree?: string) {
+    if (item.delivery === "local_branch") return null;
     const itemHead = (q: Q) => this.itemHeadSteps(q, item);
     const { repository, repo } = await this.store.run(function* (q) {
       return {
@@ -16934,10 +16937,12 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   }
 
   private githubForRepository(repository: RepositoryBinding): GitHubBinding | null {
+    if (isLocalRepository(repository.owner)) return null;
     return this.options.githubForRepository?.(repository) ?? null;
   }
 
   private codeHost(repository: RepositoryBinding): CodeHost | null {
+    if (isLocalRepository(repository.owner)) return null;
     if (this.options.codeHostForRepository) return this.options.codeHostForRepository(repository);
     const github = this.githubForRepository(repository);
     return (

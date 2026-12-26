@@ -21,7 +21,8 @@ export function* managedBlockerSatisfiedSteps(
   if (!item) return linearCompleted;
   return (
     !item.cancelRequested &&
-    (isBlockerSatisfied(item) || (item.state === "completed" && linearCompleted))
+    (isBlockerSatisfied(item) ||
+      (item.delivery === "merge" && item.state === "completed" && linearCompleted))
   );
 }
 

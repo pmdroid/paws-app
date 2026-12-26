@@ -15,6 +15,7 @@ import {
   holdRestartSteps,
   restartQuestionStandsSteps,
 } from "./restart-hold";
+import { queueMergeSteps } from "./queue-merge";
 import { getRunSteps, markRunSteps, releaseRunCapacitySteps } from "./runs";
 import { pendingRestartHandoffSteps } from "./restart";
 import { getTaskModeSteps } from "./tasks";
@@ -160,6 +161,7 @@ function* applyKeepPlaceSteps(
   mergeCallInFlight: boolean,
   now: number,
 ): Steps<boolean> {
+  if (item.delivery === "local_branch") return yield* applyReverifySteps(q, item, now, false);
   const { job } = q.t;
   const matches = and(eq(job.queue, JOB_KIND.merge), sql`${job.payload}->>'itemId' = ${item.id}`);
   const open = yield* q.all(
@@ -187,12 +189,13 @@ function* applyKeepPlaceSteps(
   );
   const payload =
     last === undefined
-      ? { itemId: item.id }
+      ? {}
       : ((typeof last.payload === "string" ? JSON.parse(last.payload) : last.payload) as object);
-  return (yield* enqueueJobOnceSteps(q, {
-    queue: JOB_KIND.merge,
+  const queued = yield* queueMergeSteps(q, {
+    itemId: item.id,
     jobKey: `merge:startup:${item.id}:${now}`,
     payload: mergeCallInFlight ? { ...payload, mergeCallInFlight: true } : payload,
     now,
-  })).inserted;
+  });
+  return queued?.armed ?? false;
 }

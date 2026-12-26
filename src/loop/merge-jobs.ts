@@ -1,5 +1,5 @@
 import { journalCaught } from "../journal";
-import { JOB_KIND, TIME_LIMIT_MERGE } from "../core";
+import { TIME_LIMIT_MERGE } from "../core";
 import {
   armCiWakeSteps,
   ciWaitingJobsSteps,
@@ -9,7 +9,7 @@ import {
   applyWorkItemEventSteps,
   emitJobReady,
   jobVersionCurrentSteps,
-  reenqueueJobSteps,
+  queueMergeSteps,
   getWorkItemSteps,
   getWorkItemRepositorySteps,
   getConfirmedRemoteMergeSteps,
@@ -48,6 +48,7 @@ import { worktreeBranch } from "./sources";
 import { outsidePushDelivery, outsidePushFollowUp, outsidePushSteps } from "./outside-push";
 import { resumeToolchainWaitsSteps, toolchainMerge } from "./toolchain-merged";
 import { questionSession } from "./item-reads";
+import { completeWithoutPullSteps } from "./nothing-to-publish";
 
 export const MERGE_OWNER_POLL_MS = 5_000;
 
@@ -396,18 +397,28 @@ function* enqueueVerifiedMergeSteps(q: Q, input: VerifiedMerge) {
     head: input.head,
     ...(input.rulecheckParagraph ? { rulecheckParagraph: input.rulecheckParagraph } : {}),
   };
-  return yield* reenqueueJobSteps(q, { queue: JOB_KIND.merge, jobKey, payload, now: input.now });
+  return yield* queueMergeSteps(q, {
+    itemId: input.itemId,
+    jobKey,
+    payload,
+    now: input.now,
+    rearm: true,
+  });
 }
 
 export async function enqueueVerifiedMerge(store: Db, input: VerifiedMerge): Promise<number> {
-  const { id, armed } = await store.transaction((q) => enqueueVerifiedMergeSteps(q, input));
-  if (armed) emitJobReady(store);
-  return id;
+  const queued = await store.transaction((q) => enqueueVerifiedMergeSteps(q, input));
+  if (queued === null) throw new Error("Work on a local folder is never merged");
+  if (queued.armed) emitJobReady(store);
+  return queued.id;
 }
 
 export type VerificationOwner = { version: number; runId: string | null };
 
-function* applyCloseoutAcceptanceSteps(q: Q, itemId: string, expected: VerificationOwner) {
+function* applyCloseoutAcceptanceSteps(
+  q: Q,
+  { itemId, expected, head, now }: Omit<VerifiedMerge, "summary"> & { expected: VerificationOwner },
+) {
   const current = yield* getWorkItemSteps(q, itemId);
   if (
     !current ||
@@ -418,6 +429,12 @@ function* applyCloseoutAcceptanceSteps(q: Q, itemId: string, expected: Verificat
     (current.state !== "verifying" && current.state !== "merge_queue")
   )
     return false;
+  // Why: A local item is finished here. Its owner still has to accept the branch, so `delivered_head` stays null.
+  if (current.delivery === "local_branch") {
+    if (yield* completeWithoutPullSteps(q, itemId, now, "verifying"))
+      yield* markCloseoutAcceptedSteps(q, itemId, head);
+    return false;
+  }
   if (current.state === "verifying")
     yield* applyWorkItemEventSteps(q, current.id, "closeout_accepted");
   return true;
@@ -437,7 +454,7 @@ export async function acceptCloseout(
   },
 ): Promise<number | null> {
   const accepted = await store.transaction(function* (q) {
-    if (!(yield* applyCloseoutAcceptanceSteps(q, input.itemId, input.expected))) return null;
+    if (!(yield* applyCloseoutAcceptanceSteps(q, input))) return null;
     yield* markCloseoutAcceptedSteps(q, input.itemId, input.head);
     const item = yield* getWorkItemSteps(q, input.itemId);
     yield* saveCheckpointSteps(q, input.itemId, {
