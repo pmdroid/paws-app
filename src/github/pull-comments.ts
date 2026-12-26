@@ -69,9 +69,14 @@ export async function readRecentPullFeedback(input: ReadInput & { number: number
   );
 }
 
-export async function listMergedPullsSince(
+export const listMergedPullsSince = async (
   input: ReadInput & { since: Date },
-): Promise<MergedPull[]> {
+): Promise<MergedPull[]> => (await readMergedPullsSince(input)).pulls;
+
+/* Invariant: `complete` is false when GitHub has more pages than Paws reads. */
+export async function readMergedPullsSince(
+  input: ReadInput & { since: Date },
+): Promise<{ pulls: MergedPull[]; complete: boolean }> {
   const token = await acquireOperationToken(input, "pr");
   const since = input.since.getTime();
   const pulls: MergedPull[] = [];
@@ -99,9 +104,9 @@ export async function listMergedPullsSince(
       if (Number.isFinite(updated) && updated < since) older = true;
       if (parsed && Date.parse(parsed.mergedAt) >= since) pulls.push(parsed);
     }
-    if (older || listed.body.length < 100) return pulls;
+    if (older || listed.body.length < 100) return { pulls, complete: true };
   }
-  return pulls;
+  return { pulls, complete: false };
 }
 
 export async function readMergedPull(

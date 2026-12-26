@@ -87,6 +87,17 @@ export default [
   { ...screen, name: "settings-agent-accounts" },
   {
     ...screen,
+    name: "settings-agent-accounts-plugin-missing",
+    api: {
+      ...screen.api,
+      "/api/runners/agent-accounts": {
+        ...api([claude, codex, sample])["/api/runners/agent-accounts"],
+        plugins: [{ id: "sample-agent", label: "sample-agent", installed: false }],
+      },
+    },
+  },
+  {
+    ...screen,
     name: "settings-agent-accounts-plugin",
     widths: [1440, 390],
     act: manage("Aisha · Key"),

@@ -9,6 +9,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   readdirSync,
   writeFileSync,
 } from "node:fs";
@@ -943,3 +944,112 @@ test.skipIf(!shmTmpfs)(
     }
   },
 );
+
+test.each([true, false])(
+  "a rejected replacement preserves the pending renewal with stored binding %s",
+  async (known) => {
+    await withRunner(async ({ daemon, home, plane }) => {
+      if (known) {
+        plane.commands = () => [command("current-check", "login_check")];
+        await daemon.pollCommands();
+      } else runnerAgentCredentials(home).write(account, "claude", stored);
+      const dir = openRunnerAccountHome(home, account, "claude");
+      writeReturnedCredentials(dir, EXECUTION, "pending");
+      plane.version++;
+      plane.commands = () => [command("next-check", "login_check")];
+      const original = join(dir, ".claude/.credentials.json");
+      const before = readFileSync(original);
+      const replacement = { path: ".claude/.credentials.json", data: "e30=" };
+      for (const path of [".codex/auth.json", replacement.path, ".paws/api-key.json"]) {
+        plane.files = [replacement, { path, data: "e30=" }];
+        expect((await daemon.pollCommands()).rejected).toEqual(["account_unavailable"]);
+        expect(readFileSync(original).equals(before)).toBe(true);
+      }
+      expect(readFileSync(join(dir, ".paws-returned", EXECUTION), "utf8")).toBe("pending");
+    });
+  },
+);
+
+test("a busy binding defers a new key until the prior execution releases it", async () => {
+  await withRunner(async ({ daemon, home, plane }) => {
+    const path = ".paws/api-key.json";
+    const key = (value: string) => [{ path, data: Buffer.from(value).toString("base64") }];
+    plane.files = key("first");
+    plane.commands = () => [command("current-key", "login_check")];
+    expect((await daemon.pollCommands()).rejected).toEqual([]);
+    const dir = openRunnerAccountHome(home, account, "claude");
+    const active = join(dir, ".paws-active");
+    mkdirSync(active, { recursive: true });
+    const hold = join(active, EXECUTION);
+    writeFileSync(hold, JSON.stringify({ scope: "0123456789abcdef" }));
+    plane.version++;
+    plane.files = key("second");
+    plane.commands = () => [command("replace-key", "login_check")];
+    expect((await daemon.pollCommands()).rejected).toEqual(["account_unavailable"]);
+    expect(readFileSync(join(dir, path), "utf8")).toBe("first");
+    rmSync(hold);
+    expect((await daemon.pollCommands()).rejected).toEqual([]);
+    expect(readFileSync(join(dir, path), "utf8")).toBe("second");
+  });
+});
+
+test("a redirected home cannot abort the credential poll", async () => {
+  await withRunner(async ({ daemon, home, plane }) => {
+    runnerAgentCredentials(home).write(account, "claude", []);
+    const target = join(openRunnerAccountHome(home, account, "claude"), ".claude");
+    rmSync(target, { recursive: true });
+    symlinkSync(home, target);
+    plane.commands = () => [command("unsafe-check", "login_check")];
+    expect((await daemon.pollCommands()).rejected).toEqual(["account_unavailable"]);
+  });
+});
+
+test("a busy binding admits a concurrent command using the identical access grant", async () => {
+  await withRunner(async ({ daemon, home, plane }) => {
+    const data = Buffer.from(
+      JSON.stringify({
+        claudeAiOauth: {
+          accessToken: "synthetic",
+          refreshToken: null,
+          expiresAt: plane.now + 3600000,
+        },
+      }),
+    ).toString("base64");
+    plane.files = [{ path: ".claude/.credentials.json", data }];
+    plane.commands = () => [command("access-one", "login_check")];
+    expect((await daemon.pollCommands()).rejected).toEqual([]);
+    const active = join(openRunnerAccountHome(home, account, "claude"), ".paws-active");
+    mkdirSync(active, { recursive: true });
+    writeFileSync(join(active, EXECUTION), JSON.stringify({ scope: "0123456789abcdef" }));
+    plane.commands = () => [command("access-two", "login_check")];
+    const result = await daemon.pollCommands();
+    expect(result.rejected).toEqual([]);
+    expect(result.commands.map((c) => c.id)).toContain("access-two");
+  });
+});
+
+test("the sealed refresh path rejects duplicate and cross-profile files before accepting work", async () => {
+  const unexpected = async (): Promise<never> => {
+    throw new Error("Unexpected refresh");
+  };
+  await withRunner(
+    async ({ daemon, plane }) => {
+      const login = command("sealed-check", "login_check");
+      plane.commands = () => [login];
+      for (const payload of [
+        [],
+        [stored[1]!],
+        [stored[0]!, { path: ".codex/auth.json", data: "e30=" }],
+        [stored[0]!, stored[0]!],
+      ]) {
+        plane.files = payload;
+        const result = await daemon.pollCommands();
+        expect(result.rejected).toEqual(["account_unavailable"]);
+        expect(result.commands).toHaveLength(0);
+        expect(daemon.carriesCredential(login.id)).toBe(false);
+      }
+    },
+    false,
+    { provider: unexpected, request: unexpected },
+  );
+});

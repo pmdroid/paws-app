@@ -52,7 +52,7 @@ test("a local Paws opens for its owner and offers no sign-in or connections", as
   answerSession(() => localSessionResponse("csrf-local"));
   expect(await initializeWorkspaceAccess(() => "integrations")).toBe(true);
   const text = window.document.body.textContent;
-  expect(text).toContain("so it can't connect Linear or GitHub.");
+  expect(text).toContain("so it can't connect Linear or GitHub yet.");
   expect(text).not.toContain("Sign out");
   expect(window.document.querySelector('meta[name="paws-csrf"]')!.getAttribute("content")).toBe(
     "csrf-local",

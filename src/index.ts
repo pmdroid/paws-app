@@ -585,6 +585,7 @@ import {
   createLocalRunBundleObjects,
   createS3RunBundleObjects,
   loadRunBundleKey,
+  PUBLISH_BUNDLE_JOB,
   publishStoredBundle,
   type AllowedPositions,
   RUN_BUNDLE_KEY_FILE,
@@ -615,8 +616,7 @@ import {
   createConversationTurns,
   fetchRunnerCandidate,
   type GitHubCommits,
-  PUBLICATION_RECOVERY_JOB,
-  publicationRecoveryHandler,
+  publishBundleHandler,
   type PublishReceipt,
   remoteCommandsGoneSteps,
   type StoredCheckpoint,
@@ -696,7 +696,7 @@ function checkStartup(envSource: EnvSource, execution: string | undefined) {
     execution,
   );
   if (execution === "remote" && runnerDispatch === null)
-    throw new Error("Remote execution requires runner HTTPS and GitHub App repository access.");
+    throw new Error("Remote execution requires runner HTTPS.");
   if (runnerConfig !== null && !publicDashboard && runnerConfig.enrollment === null)
     throw new Error(
       "Runner control requires the public HTTPS dashboard or PAWS_RUNNER_ENROLLMENT_HOST.",
@@ -2115,7 +2115,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     enabled: () =>
       issueVmProviders().includes("boat") &&
       issueVmSettings(loadSettings(paths.home).issueVm).boatPrepareSnapshot,
-    controlPlaneUrl: runtime.publicUrl,
+    controlPlaneUrl: runtime.publicUrl ?? runnerAddress?.enrollment?.url ?? null,
   });
   const issueVmDrivers = createIssueVmDrivers(store, options?.issueVmDrivers, {
     exeDevVmAdapter,
@@ -3057,23 +3057,16 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             takeOverGoneRuns(store, instance.id, Date.now(), { role: runtime.role, only }),
         }),
       );
-      created.jobs.register(PUBLICATION_RECOVERY_JOB, async (job, context) => {
+      created.jobs.register(PUBLISH_BUNDLE_JOB, async (job, context) => {
         const authority = await runnerReady;
         const bundles = authority?.runBundles;
-        if (!authority || !bundles) throw new Error("The stored candidate bundle is unavailable.");
-        const publish: PublishReceipt = async (stored, { ref, expected, beforePush }) => {
+        if (!authority || !bundles) throw new Error("The stored bundles are unavailable.");
+        const publish: PublishReceipt = async (stored, target) => {
           const receipt = await bundles.receipt(stored.id, stored.workspaceId);
-          if (!receipt) throw new Error("The stored candidate bundle is unavailable.");
-          await publishStoredBundle(receipt, {
-            bundles,
-            access: gitHubAccess,
-            repository: receipt.repository,
-            ref,
-            allowed: onlyAt(expected),
-            beforePush,
-          });
+          if (!receipt) throw new RunBundleCorruptError("The stored bundle is unavailable.");
+          await publishStoredBundle(receipt, { bundles, access: gitHubAccess, ...target });
         };
-        await publicationRecoveryHandler(store, publish, (q, runId, workspaceId) =>
+        await publishBundleHandler(store, publish, (q, runId, workspaceId) =>
           authority.work.scopeSteps(q, runId, workspaceId),
         )(job, context);
       });

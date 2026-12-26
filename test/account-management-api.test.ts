@@ -20,6 +20,7 @@ import {
   providerUsageSteps,
   saveProviderUsageSteps,
   setAgentAccountEnabled,
+  setAgentAccountSignInMethodSteps,
   readAgentAuthSteps,
   updateRunnerStatusSteps,
   writeAgentCredentialCiphertextSteps,
@@ -515,6 +516,14 @@ describePglite((connect) => {
         createdAt: NOW,
         expiresAt: NOW + 365 * 86_400_000,
       });
+      const setup = expect.objectContaining({
+        id: claude.id,
+        health: "healthy",
+        credential: expect.objectContaining({ expiresAt: token.expiresAt }),
+      });
+      expect((await send("GET", "")).body.accounts).toContainEqual(setup);
+      await db.run((q) => setAgentAccountSignInMethodSteps(q, String(claude.id), null));
+      expect((await send("GET", "")).body.accounts).toContainEqual(setup);
       const bindings = await db.run((q) => listAgentBindingsSteps(q, "acme", String(claude.id)));
       expect(bindings.map((binding) => binding.runnerId)).toEqual(["R1"]);
     } finally {

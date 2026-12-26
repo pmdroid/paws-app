@@ -14,6 +14,7 @@ import {
   type IssueVm,
   type Q,
 } from "../db";
+import type { VmCatalogue } from "../core";
 import type { VmLifecycleReporter, VmRunnerBootstrap } from "../plugins";
 import { RUNNER_ONLINE_MS } from "../runner-placement";
 import { MINIMUM_RUNNER_VERSION, runnerReleaseAtLeast } from "../runner-protocol";
@@ -21,7 +22,7 @@ import { workspaceId, workspaceSecret, workspaceTokenHash } from "../workspace";
 import { IssueVmCreateAbandonedError } from "./driver";
 import type { IssueVmCall, IssueVmDriver, IssueVmPhaseObserver } from "./lifecycle";
 import { createIssueVmProgressReporter } from "./provider-progress";
-import { DEFAULT_ISSUE_VM, requireIssueVmSize } from "./resources";
+import { confirmedIssueVmQuote, DEFAULT_ISSUE_VM, requireIssueVmSize } from "./resources";
 
 type FirstBootSpec = { cpu: number; memoryGb: number; diskGb: number; startupData: string };
 type FirstBootReceipt = {
@@ -58,7 +59,8 @@ type FirstBootOptions = {
   bootstrap: Extract<VmRunnerBootstrap, { kind: "first-boot" }>;
   size:
     | NonNullable<IssueVm["provisionedSize"]>
-    | readonly NonNullable<IssueVm["provisionedSize"]>[];
+    | readonly NonNullable<IssueVm["provisionedSize"]>[]
+    | VmCatalogue;
   namePrefix?: string;
   verifyInbound?(name: string): Promise<void>;
   runnerVersion: string;
@@ -145,10 +147,21 @@ export function createFirstBootIssueVmDriver(options: FirstBootOptions): IssueVm
       } = await store.transaction(function* (q) {
         const vm = yield* current(q, id, call);
         const spec = vm.spec ?? DEFAULT_ISSUE_VM;
-        const size = requireIssueVmSize(
-          "vcpus" in options.size ? [options.size] : options.size,
-          spec,
-        );
+        const source = options.size;
+        let size;
+        if ("smallest" in source) {
+          // Invariant: Provision the same catalogue choice used for admission, including custom disk sizes.
+          const quote = source.smallest({
+            cpu: spec.vcpus,
+            memoryGb: spec.memoryGb,
+            diskGb: spec.diskGb ?? 0,
+          });
+          if (!quote) throw new Error("No matching first-boot VM size.");
+          const { cpu, memoryGb, diskGb } = quote;
+          if (confirmedIssueVmQuote(source, quote) === null)
+            throw new Error("Cannot confirm the price of this first-boot VM.");
+          size = requireIssueVmSize([{ vcpus: cpu, memoryGb, diskGb }], spec);
+        } else size = requireIssueVmSize("vcpus" in source ? [source] : source, spec);
         if (spec.packages.length > 0)
           throw new Error(
             "This first-boot provider does not install repository-specified system packages.",

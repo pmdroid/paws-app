@@ -15,7 +15,7 @@ import {
 import { secondConnection } from "./db-faults";
 import { githubSignIn } from "./github-sign-in";
 import { migratedHome, tempHome, withHomeStore } from "./helpers";
-import { localEnv, openLocalPaws } from "./local-paws";
+import { localEnv, openLocalPaws, ownPage } from "./local-paws";
 import { serverPostgres, sqlRows, sqlRun, tempStore } from "./pglite";
 
 const closers: (() => Promise<void>)[] = [];
@@ -272,13 +272,15 @@ describe("a local Paws", () => {
     const paws = await started(localEnv(await migratedHome()));
     const { origin, request, session } = await openLocalPaws(paws.server);
     for (const path of ["/api/issues", "/api/settings/doctor", "/api/settings/issue-sources"])
-      expect((await fetch(origin + path)).status).toBe(401);
+      expect((await fetch(origin + path, { headers: ownPage(origin) })).status).toBe(401);
     const elsewhere = { headers: { host: "paws.example" } };
     expect((await fetch(`${origin}/api/auth/session`, elsewhere)).status).toBe(403);
     expect((await request("/api/issues", elsewhere)).status).toBe(403);
     const token = (await issueWorkspaceSession(paws.store, { ...session, now: Date.now() })).token;
     const open = (cookie: string) =>
-      fetch(`${origin}/api/issues`, { headers: { cookie } }).then((answer) => answer.status);
+      fetch(`${origin}/api/issues`, { headers: { ...ownPage(origin), cookie } }).then(
+        (answer) => answer.status,
+      );
     expect(await open(`${LOCAL_WORKSPACE_COOKIE}=${token}`)).toBe(200);
     expect(await open(`${WORKSPACE_COOKIE}=${token}`)).toBe(401);
   }, 60_000);

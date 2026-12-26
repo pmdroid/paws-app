@@ -5,7 +5,7 @@ import {
   PINNED_TAILSCALE,
   type ExeDevBootstrap,
   type VmProvider,
-  type VmProviderId,
+  type ExeDevBootstrapOptions,
 } from "../provisioning";
 
 export type IssueVmBootstrapSource = {
@@ -18,24 +18,22 @@ export type IssueVmBootstrapSource = {
   latestRelease: () => Promise<string | null>;
   tailscaleAuthKey?: () => string | null;
   exeDev: VmProvider;
-  providers?: readonly VmProvider[];
-  guardBootstrap?: <T>(
-    provider: VmProviderId,
-    name: string,
-    action: () => Promise<T>,
-  ) => Promise<T>;
+  providers?: readonly ExeDevBootstrapOptions["exeDev"][];
+  guardBootstrap?: <T>(provider: string, name: string, action: () => Promise<T>) => Promise<T>;
   bootstrap?: ExeDevBootstrap;
 };
 
 export function createIssueVmBootstrap(
   source: IssueVmBootstrapSource,
-): (provider: VmProviderId) => Promise<ExeDevBootstrap> {
+): (provider: string) => Promise<ExeDevBootstrap> {
   return async (id) => {
     const provider = [source.exeDev, ...(source.providers ?? [])].find((entry) => entry.id === id);
     if (!provider) throw new Error(`Create VM does not support the provider "${id}" yet.`);
     const controlPlaneUrl = source.enrollmentUrl ?? source.publicUrl;
     if (controlPlaneUrl === null)
-      throw new Error("Create VM needs PAWS_PUBLIC_URL so the VM can reach this Paws.");
+      throw new Error(
+        "Create VM needs PAWS_PUBLIC_URL or PAWS_RUNNER_ENROLLMENT_URL so the VM can reach this Paws.",
+      );
     const authKey = source.tailscaleAuthKey ?? (() => null);
     const tailnetUrl = isTailnetUrl(controlPlaneUrl)
       ? source.enrollmentUrl

@@ -1,6 +1,6 @@
 import { putWorkspaceUser, syncWorkspaceMember, type Db } from "../src/db";
 
-export async function followUpMember(db: Db, linearUserId: string) {
+export async function followUpMember(db: Db, linearUserId: string, source?: string, repo = "app") {
   await putWorkspaceUser(db, { id: "ada", linearUserId, name: "Ada", email: "ada@example.test" });
   await syncWorkspaceMember(db, {
     workspaceId: "workspace",
@@ -10,4 +10,20 @@ export async function followUpMember(db: Db, linearUserId: string) {
     teamIds: ["team"],
     now: 1,
   });
+  if (source)
+    await db.run((q) =>
+      q.exec(
+        q.orm
+          .insert(q.t.repositoryCatalog)
+          .values({
+            repository: "acme/" + repo,
+            owner: "acme",
+            repo,
+            remoteUrl: source,
+            defaultBranch: "main",
+            refreshedAt: 1,
+          })
+          .onConflictDoNothing(),
+      ),
+    );
 }
