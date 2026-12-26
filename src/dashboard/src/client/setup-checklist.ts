@@ -193,7 +193,7 @@ export function renderSetupChecklist(setup: SetupResponse | null | undefined): s
     done: () => false,
   }));
   if (setup.workspacePays && !admin)
-    return setup.delegated
+    return setup.delegated && agentPlugin === "ready"
       ? ""
       : `<section class="setup" aria-label="Agent accounts" data-setup-checklist><p class="setup-lede">Your workspace pays for agent work.${agentPlugin === "ready" ? "" : " An admin has to add a coding agent."}${setup.issueVms ? "" : ` ${esc(memberVmHint(setup))}`}</p></section>`;
   const steps = (admin ? all : [own, MEMBER_ISSUE_VM_STEP]).flatMap((step) => {

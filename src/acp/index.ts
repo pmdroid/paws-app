@@ -1,3 +1,4 @@
+export { installCodexRunHome } from "./closeout-hook";
 export { AccountRedaction } from "./account-redaction";
 export {
   providerCliPath,
@@ -44,6 +45,7 @@ export {
   currentRequest,
   type AcpConversationEntry,
 } from "./lifecycle";
+export { agentAccessProfile } from "./access-profiles";
 export { nativeAccountValues, accountAgentEnv, accountHomeEnv, minimalAgentEnv } from "./env";
 export { executeItem } from "./executor";
 export {

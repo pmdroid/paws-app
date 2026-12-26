@@ -25,6 +25,7 @@ export type FakeStep =
   | { type: "permission"; toolCall: FakeToolCall; options?: FakePermissionOption[] }
   | { type: "fs_read"; path: string }
   | { type: "fs_write"; path: string; content: string }
+  | { type: "codex_rotation"; content: string }
   | { type: "provider_rotation"; marker: string; before: string; after: string }
   | { type: "write_file"; path: string; content: string }
   | { type: "terminal"; command: string; args?: string[]; cwd?: string }
@@ -33,6 +34,7 @@ export type FakeStep =
       command: string;
       args?: string[];
       detached?: boolean;
+      wait?: boolean;
       env?: Record<string, string>;
     }
   | { type: "ask_team"; question: string; options?: readonly AskTeamOption[]; context?: string }

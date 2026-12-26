@@ -33,7 +33,7 @@ export async function refreshAgentCredential(
   const selected = runnerCredentialProfile(agent);
   selected.validate(files);
   const { profile } = selected;
-  if (!profile) throw new Error("Unsupported refresh profile");
+  if (profile.id === "opencode") throw new Error("Unsupported refresh profile");
   if (profile.id === "codex") {
     const file = files.find((entry) => entry.path === profile.stored);
     const previous = rotatingRunnerCredential(files);

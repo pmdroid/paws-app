@@ -440,6 +440,12 @@ async function runSteps(steps: FakeStep[], prompt: number | string | null): Prom
       persist();
       continue;
     }
+    if (step.type === "codex_rotation") {
+      const path = join(process.env.CODEX_HOME!, "auth.json");
+      writeFileSync(path + ".new", step.content, { mode: 0o600, flag: "wx" });
+      renameSync(path + ".new", path);
+      continue;
+    }
     if (step.type === "provider_rotation") {
       const path = join(process.env.HOME!, ".paws/agent-credential.json");
       const digest = () => createHash("sha256").update(readFileSync(path)).digest("hex");
@@ -645,11 +651,13 @@ async function runSteps(steps: FakeStep[], prompt: number | string | null): Prom
       continue;
     }
     if (step.type === "spawn") {
-      spawn(step.command, step.args ?? [], {
+      const child = spawn(step.command, step.args ?? [], {
         detached: step.detached === true,
         stdio: "ignore",
         env: step.env ?? process.env,
-      }).unref();
+      });
+      if (step.wait) await new Promise((resolve) => child.once("close", resolve));
+      else child.unref();
       continue;
     }
     if (step.type === "crash") process.exit(23);

@@ -13,7 +13,7 @@ import {
   writeSync,
 } from "node:fs";
 import { basename, dirname, isAbsolute, join } from "node:path";
-import type { RunnerAgentUser } from "../runner-protocol";
+import { externalProvider, type RunnerAgentUser } from "../runner-protocol";
 import { ExecutionIdSchema } from "./jobs";
 import { executionScope, executionTag, startTime, stopExecutionProcesses } from "./processes";
 import { readRunnerJob, type RunnerSpool } from "./spool";
@@ -221,7 +221,7 @@ export function createDirectWorkerSupervisor(options: {
     const named = executionAccount(job.command);
     if (job.command.type === "task")
       ensureDirectory(join(taskRoot, executionId), options.spool.agentGid, 0o770);
-    const provider = job.command.type === "run" ? job.command.provider : undefined;
+    const provider = externalProvider(job.command);
     if (!named || (!provider && !job.credentials)) return undefined;
     return openRunnerAccountHome(agentHome, named.account, named.agent, {
       folders: !asAgent,
@@ -506,7 +506,7 @@ export function createDirectWorkerSupervisor(options: {
         );
         held.set(executionId, home);
         const { command } = readRunnerJob(options.spool, executionId);
-        if (command.type !== "run" || !command.provider) {
+        if (!externalProvider(command)) {
           options.restoreCredentials?.(command.id);
           await options.prepareCredentials?.(command.id);
         }

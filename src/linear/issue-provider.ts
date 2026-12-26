@@ -1,4 +1,4 @@
-import { LINEAR_PROVIDER, type FiledSubIssue } from "../core";
+import { LINEAR_PROVIDER } from "../core";
 import { journalCaught } from "../journal";
 import type {
   IssueDependency,
@@ -22,7 +22,7 @@ import { LinearEntityNotFoundError } from "./graphql";
 import { projectOverviewText } from "./project-scope";
 import { isRecord, readString } from "./read";
 import type { LinearSessionMirror } from "./session-mirror";
-import { stableUuid } from "./sub-issues";
+import { stableUuid } from "./legacy-ids";
 import { parseAgentEvent, verifyLinearDelivery } from "./webhook";
 
 const FIRST_POLL_LOOKBACK_MS = 60 * 60_000;
@@ -38,8 +38,6 @@ export type LinearIssueProviderOptions = {
     | "projectOverview"
     | "issueRepositoryHints"
     | "issueRepositorySuggestions"
-    | "createSubIssues"
-    | "fileFindingIssue"
   >;
   webhookSecret: () => Promise<string | null>;
   /* Invariant: The catch-up read. Without it, polling returns nothing and keeps its cursor. */
@@ -387,41 +385,6 @@ export function createLinearIssueProvider(options: LinearIssueProviderOptions): 
         repository: repositoryFullName,
         confidence,
       }));
-    },
-
-    async fileFollowUps({ key, externalId, kind, repository, drafts }, request) {
-      const { tracker } = options;
-      const filed = ({ id, identifier, url }: FiledSubIssue) => ({
-        externalId: id,
-        key: identifier,
-        url,
-      });
-      if (kind !== "finding") {
-        if (!tracker.createSubIssues) return [];
-        const issues = await tracker.createSubIssues(
-          {
-            key,
-            parentIssueId: externalId,
-            repository,
-            drafts: drafts.map((draft) => ({
-              ...draft,
-              acceptanceCriteria: [...draft.acceptanceCriteria],
-              blockedBy: [...draft.blockedBy],
-            })),
-          },
-          request,
-        );
-        return issues.map(filed);
-      }
-      const issues = [];
-      for (const [index, { title, description }] of drafts.entries()) {
-        const issue = await tracker.fileFindingIssue?.(
-          { key: `${key}:${index}`, relatedIssueId: externalId, title, description },
-          request,
-        );
-        if (issue) issues.push(filed(issue));
-      }
-      return issues;
     },
 
     async resolveActor(actor) {

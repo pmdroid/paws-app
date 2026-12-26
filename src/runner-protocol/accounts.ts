@@ -85,10 +85,16 @@ export function runnerAccountAgentUnsupported(agent: string): string | null {
     : "This agent has no isolated account support on runners";
 }
 
+/* Invariant: An approved Claude, Codex or OpenCode package runs as that agent, with its account home, sign-in and hooks. Only other plugin agents have a provider of their own. */
+export function externalProvider(command: RunnerCommand): ProviderLaunchRef | undefined {
+  if (command.type !== "run" || command.provider?.implementation) return undefined;
+  return command.provider;
+}
+
 export function runnerCommandAccount(
   command: RunnerCommand,
 ): { account: RunnerAccount; agent: RunnerCodingAgent } | null {
-  if (command.type === "run" && command.provider) return null;
+  if (externalProvider(command)) return null;
   if (!("account" in command) || !command.account) return null;
   const agent =
     "agent" in command ? command.agent : "profile" in command ? command.profile.agent : null;

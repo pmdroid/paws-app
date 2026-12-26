@@ -160,6 +160,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
       ? await installCloseoutStopHook({
           agent: profile.agent,
           runDirectory: directory,
+          ...(options.codexTurnHome ? { codexTurnHome: options.codexTurnHome } : {}),
           socketPath,
           sourceEnv,
           codexNetworkAccess,
@@ -175,6 +176,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
     !stopHook && profile.agent === "codex"
       ? await installCodexRunHome({
           runDirectory: directory,
+          ...(options.codexTurnHome ? { codexTurnHome: options.codexTurnHome } : {}),
           sourceEnv,
           codexSkills: options.agentSkills?.codex,
           codexNetworkAccess,
@@ -204,6 +206,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
     ? sandboxedLaunch({
         agent: profile.agent,
         ...(options.openCodeHome ? { openCodeHome: options.openCodeHome } : {}),
+        ...(options.codexTurnHome ? { codexTurnHome: options.codexTurnHome } : {}),
         command: adapter.command,
         args: adapter.args,
         env: agentEnv,
@@ -671,7 +674,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
     const exitCode = child.exitCode;
     const exitSignal = child.signalCode;
     result.agentExited = await stopChild(child, graceMs);
-    await sandboxed?.cleanup();
+    if (sandboxed) result.agentExited = await sandboxed.cleanup(undefined, result.agentExited);
     stopWatchingHooks?.();
     result.pid = child.pid;
     result.transcriptPath = transcript;

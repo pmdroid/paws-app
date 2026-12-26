@@ -256,6 +256,7 @@ export {
   type ProviderLaunchRef,
   RunnerAccountSchema,
   runnerAccountAgentUnsupported,
+  externalProvider,
   runnerCommandAccount,
   runnerAccountEchoed,
   type RunnerAccount,

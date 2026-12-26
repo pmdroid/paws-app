@@ -43,7 +43,45 @@ const helperWithUnknownPurpose = {
   prompt: "What would you change?",
 };
 
-test("a task key or helper purpose the runner's strict schema does not know is neither stored nor acknowledged, and Paws serves it again", async () => {
+const integrity = `sha512-${"D".repeat(86)}==`;
+const program = {
+  id: "program-1",
+  agent: "sample-agent",
+  version: "1.0.0",
+  integrity,
+  nativeVersion: null,
+  packages: [{ name: "@acme/acp-agent", version: "1.0.0", integrity }],
+  program: {
+    package: "@acme/acp-agent",
+    command: "dist/acp.js",
+    args: [],
+    limitPhrases: [],
+    restoresSessions: false,
+  },
+};
+const pluginTurn = {
+  ...identity,
+  id: "01J0000000000000000000TURN",
+  type: "run",
+  issuedAt: at,
+  expiresAt: at + 60_000,
+  runId: "run",
+  itemId: "item",
+  generation: 1,
+  repository: { id: "fixture/repository", baseSha: "a".repeat(40) },
+  account: { accountId: "account", bindingId: "binding" },
+  profile: { agent: program.agent, model: null },
+  provider: {
+    providerId: program.agent,
+    implementationVersion: "1.0.0",
+    runnerIntegrationId: "plugin",
+    program,
+    settingsSnapshotId: "a".repeat(64),
+  },
+  prompt: "Implement the issue",
+};
+
+test("a task key or helper purpose the runner's strict schema does not know is neither stored nor acknowledged, and a plugin turn waits until its program is ready", async () => {
   const root = mkdtempSync(join(tmpdir(), "paws-daemon-refused-"));
   const authority = await initializeRunnerAuthority(join(root, "issuer"));
   const server = await serverIdentity(join(root, "server"));
@@ -77,12 +115,28 @@ test("a task key or helper purpose the runner's strict schema does not know is n
   });
   await new Promise<void>((resolve) => enrollment.listen(0, "127.0.0.1", resolve));
   let mixed = false;
+  let turn = false;
+  let ready = true;
   const listener = await startRunnerListener({
     tls: { ...server, ca: authority.certificate },
     authorize: (peer) => active.has(peer.fingerprint),
     async fetch(request) {
       const path = new URL(request.url).pathname;
       requests.push(path);
+      if (path === "/v1/heartbeat") return Response.json({ leases: [], fenced: [] });
+      if (turn)
+        return Response.json({
+          commands: [
+            {
+              ...signRunnerCommand({
+                command: RunnerCommandSchema.parse(pluginTurn),
+                keyId: "coordinator",
+                privateKey: signingKey.privateKey,
+              }),
+              credential: { version: 1, sealed: "c2VhbGVk" },
+            },
+          ],
+        });
       if (mixed) {
         const { futureTools: _, ...task } = taskWithUnknownKey;
         const valid = (value: unknown) =>
@@ -116,6 +170,7 @@ test("a task key or helper purpose the runner's strict schema does not know is n
     controlPlaneUrl: `https://localhost:${address.port}`,
     runnerApiUrl: `https://localhost:${listener.port}`,
     serverCa: server.cert,
+    programReady: (row) => row.target === program.id && ready,
   });
   try {
     await daemon.enroll("refused-proof", "t".repeat(43));
@@ -143,6 +198,19 @@ test("a task key or helper purpose the runner's strict schema does not know is n
       rejected: ["grok_no_longer_supported", "unknown_agent"],
       commands: [{ id: "01J0000000000000000000NEXT", profile }],
     });
+
+    turn = true;
+    ready = false;
+    await daemon.heartbeat(undefined, undefined, [
+      { agent: program.agent, version: program.version, status: "current", target: program.id },
+    ]);
+    const refused = await daemon.pollCommands();
+    expect(refused.rejected).toEqual(["unknown_agent"]);
+    expect(refused.commands.map((command) => command.id)).not.toContain(pluginTurn.id);
+    ready = true;
+    const taken = await daemon.pollCommands();
+    expect(taken.rejected).toEqual([]);
+    expect(taken.commands.map((command) => command.id)).toContain(pluginTurn.id);
   } finally {
     daemon.close();
     await listener.stop();

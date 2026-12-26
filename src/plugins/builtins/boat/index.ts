@@ -1,6 +1,9 @@
 import { boatCatalogue } from "./catalogue";
+import { createBoat, type BoatOptions } from "./client";
 import {
   definePlugin,
+  isVmProviderError,
+  type PluginHost,
   PLUGIN_API_VERSION,
   type ProviderVmRef,
   type ProviderVmState,
@@ -15,7 +18,7 @@ import {
 } from "../../api";
 
 type BoatState = Exclude<ProviderVmState, "missing">;
-type BoatTransport = Omit<VmSnapshots, "isPlanRefusal"> & {
+export type BoatTransport = Omit<VmSnapshots, "isPlanRefusal"> & {
   createVm(
     name: string,
     size?: Pick<VmCreateSpec, "cpu" | "memoryGb" | "diskGb">,
@@ -30,6 +33,10 @@ type BoatTransport = Omit<VmSnapshots, "isPlanRefusal"> & {
   verifyInboundPolicy(name: string, requireEnforced: boolean): Promise<void>;
   execVm(name: string, command: string, options?: { timeoutMs?: number }): Promise<VmExecResult>;
 };
+
+export { BOAT_ENDPOINT, createBoat, hasBoatCode } from "./client";
+export type { BoatOptions };
+export type BoatVmPlugin = ReturnType<typeof createBoatVmPlugin>;
 
 export const BOAT_PREPARE_COMMAND = [
   "{ sudo env DEBIAN_FRONTEND=noninteractive dpkg --force-confdef --force-confold --configure -a || true; }",
@@ -262,4 +269,33 @@ export function createBoatVmPlugin(client: BoatTransport, isMissing: (error: unk
     },
   };
   return plugin satisfies VmProviderPlugin;
+}
+
+export function createBoatPackage(
+  { vm }: PluginHost,
+  options: { fetch?: BoatOptions["fetch"] } = {},
+) {
+  if (!vm) throw new Error("The Boat plugin needs access to its key and VMs.");
+  return createBoatVmPlugin(
+    createBoat({ ...options, readToken: () => vm.readKey(), lookup: (name) => vm.vmId(name) }),
+    (error) => isVmProviderError(error) && error.code === "missing",
+  );
+}
+
+/* Why: Core runs Boat through steps that need more than the general VM interface. An installed copy without them is left out. */
+export function isBoatVmPlugin(plugin: VmProviderPlugin): plugin is BoatVmPlugin {
+  const { adapter, checkKey, snapshots, definition } = plugin as Partial<BoatVmPlugin>;
+  const parts: unknown[] = [
+    checkKey,
+    snapshots?.saveSnapshot,
+    ...(
+      ["create", "status", "delete", "sleep", "wake", "exec", "inspect", "createRunnerVm"] as const
+    ).map((name) => adapter?.[name]),
+    adapter?.closeInbound,
+    adapter?.verifyInbound,
+    ...(["prepare", "install", "launch", "withBootstrapFirewall"] as const).map(
+      (name) => adapter?.bootstrap?.[name],
+    ),
+  ];
+  return definition?.name === "boat" && parts.every((part) => typeof part === "function");
 }

@@ -1,29 +1,33 @@
-import { checkMemberVmSize } from "../config";
-import { journalCaught } from "../journal";
-import { abortable, readCapped, type ExeDevFetch, type ExeDevTokenReader } from "./client";
-import { assertCommand, assertVmName } from "./names";
 import {
-  ProvisioningError,
-  type ExeDevVmSize,
-  type BoatProvider,
-  type ProvisioningErrorCode,
-  type ProvisioningOperation,
-  type VmState,
-} from "./types";
+  isVmProviderError,
+  VmProviderError,
+  type ProviderVmState,
+  type VmCreateSpec,
+  type VmErrorCode,
+  type VmOperation,
+} from "../../api";
+import { abortable, readCapped } from "./response";
+import type { BoatTransport } from ".";
+
+type VmState = Exclude<ProviderVmState, "missing">;
+type BoatFetch = (url: string, init: RequestInit) => Promise<Response>;
+type BoatTokenReader = () => string | null | Promise<string | null>;
+type Caught = (error: unknown, where: string) => void;
 
 export const BOAT_ENDPOINT = "https://boat.dev/api/v1";
 
 export type BoatOptions = {
-  readToken: ExeDevTokenReader;
+  readToken: BoatTokenReader;
   lookup: (name: string) => string | null | Promise<string | null>;
-  fetch?: ExeDevFetch;
+  fetch?: BoatFetch;
   timeoutMs?: Partial<Record<BoatOperation, number>>;
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
+  caught?: Caught;
 };
 
 type BoatOperation = Extract<
-  ProvisioningOperation,
+  VmOperation,
   | "createVm"
   | "deleteVm"
   | "execVm"
@@ -36,23 +40,6 @@ type BoatOperation = Extract<
   | "readSnapshots"
   | "deleteSnapshot"
 >;
-
-export type BoatSandbox = { id: string; state: VmState };
-
-export type BoatSnapshotState = "missing" | "saving" | "ready" | "failed";
-
-export type BoatSnapshots = {
-  saveSnapshot(vm: string, snapshot: string): Promise<void>;
-  snapshotState(snapshot: string): Promise<BoatSnapshotState>;
-  listSnapshots(prefix: string): Promise<{ name: string; createdAt: number }[]>;
-  deleteSnapshot(snapshot: string): Promise<void>;
-};
-
-export type Boat = BoatProvider &
-  BoatSnapshots & {
-    listVms(): Promise<BoatSandbox[]>;
-    verifyInboundPolicy(name: string, requireEnforced: boolean): Promise<void>;
-  };
 
 const TIMEOUT_MS: Readonly<Record<BoatOperation, number>> = {
   createVm: 120_000,
@@ -95,25 +82,57 @@ function boatVmState(state: string): VmState {
   return state === "error" || state === "cancelled" ? "error" : "unknown";
 }
 
-function boatSandboxType(size: ExeDevVmSize | undefined): string {
-  const cpu = size?.cpu;
-  const memoryGb = size?.memoryGb;
+function boatSandboxType(size: Pick<VmCreateSpec, "cpu" | "memoryGb"> | undefined): string {
+  const { cpu, memoryGb } = size ?? {};
   if (cpu === undefined && memoryGb === undefined) return "default";
   const match = SIZES.find(([c, m]) => c === cpu && m === memoryGb);
   if (match !== undefined) return match[2];
-  try {
-    checkMemberVmSize("boat", { ...size });
-  } catch (error) {
-    throw new ProvisioningError("createVm", "unknown", (error as Error).message);
-  }
-  throw new ProvisioningError("createVm", "unknown", "boat has no such size.");
+  const sizes = SIZES.map(([c, m]) => `${c}/${m}`);
+  const asked =
+    cpu === undefined
+      ? `${memoryGb} GB size without cpu`
+      : memoryGb === undefined
+        ? `${cpu} vCPU size without memory_gb`
+        : `${cpu} vCPU / ${memoryGb} GB size`;
+  throw new VmProviderError(
+    "createVm",
+    "unknown",
+    `boat has no ${asked}. Use ${sizes.slice(0, -1).join(", ")} or ${sizes.at(-1)}.`,
+  );
 }
 
-export function createBoat(options: BoatOptions): Boat {
-  const fetcher: ExeDevFetch = options.fetch ?? ((url, init) => fetch(url, init));
+const VM_NAME = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+const MAX_COMMAND_BYTES = 64 * 1024;
+
+function assertVmName(operation: VmOperation, name: string): string {
+  if (VM_NAME.test(name)) return name;
+  throw new VmProviderError(
+    operation,
+    "invalid_name",
+    `boat ${operation}: VM name must be 1 to 63 lowercase letters, digits or inner hyphens.`,
+  );
+}
+
+function assertCommand(command: string): string {
+  if (
+    command.trim().length > 0 &&
+    !command.includes("\0") &&
+    Buffer.byteLength(command) <= MAX_COMMAND_BYTES
+  )
+    return command;
+  throw new VmProviderError(
+    "execVm",
+    "invalid_command",
+    `boat execVm: command must be non-empty, at most ${MAX_COMMAND_BYTES} bytes, and free of NUL bytes.`,
+  );
+}
+
+export function createBoat(options: BoatOptions): BoatTransport & { id: "boat" } {
+  const fetcher: BoatFetch = options.fetch ?? ((url, init) => fetch(url, init));
   const timeout = { ...TIMEOUT_MS, ...options.timeoutMs };
   const sleep = options.sleep ?? ((ms) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const now = options.now ?? (() => Date.now());
+  const caught: Caught = options.caught ?? (() => {});
 
   async function call(
     operation: BoatOperation,
@@ -121,7 +140,7 @@ export function createBoat(options: BoatOptions): Boat {
     request: { method: string; path: string; body?: unknown; headers?: Record<string, string> },
     timeoutMs: number,
   ): Promise<{ status: number; body: unknown }> {
-    const token = await bearer(operation, options.readToken);
+    const token = await bearer(operation, options.readToken, caught);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
@@ -144,25 +163,25 @@ export function createBoat(options: BoatOptions): Boat {
       const limit = operation === "execVm" ? 16 * 1024 * 1024 : 64 * 1024;
       const text = await readCapped(response, limit, controller.signal);
       if (text === null)
-        throw new ProvisioningError(
+        throw new VmProviderError(
           operation,
           response.ok ? "invalid_response" : codeFor(response.status),
           `boat ${operation} for ${vm}: response is larger than ${limit} bytes.`,
           response.status,
         );
-      const body = parseJson(text);
+      const body = parseJson(text, caught);
       if (!response.ok)
         throw httpError(operation, vm, response.status, body, token, response.headers);
       return { status: response.status, body };
     } catch (error) {
-      if (error instanceof ProvisioningError) throw error;
+      if (isVmProviderError(error)) throw error;
       if (controller.signal.aborted)
-        throw new ProvisioningError(
+        throw new VmProviderError(
           operation,
           "timeout",
           `boat ${operation} for ${vm} did not finish within ${timeoutMs} ms.`,
         );
-      throw new ProvisioningError(
+      throw new VmProviderError(
         operation,
         "unknown",
         `boat ${operation} for ${vm}: the request failed before a response arrived.`,
@@ -177,21 +196,21 @@ export function createBoat(options: BoatOptions): Boat {
     try {
       id = await options.lookup(vm);
     } catch (error) {
-      journalCaught(error, "boat.lookup", null);
-      throw new ProvisioningError(
+      caught(error, "boat.lookup");
+      throw new VmProviderError(
         operation,
         "unknown",
         `boat ${operation} for ${vm}: Paws could not read the VM's boat id.`,
       );
     }
     if (id === null)
-      throw new ProvisioningError(
+      throw new VmProviderError(
         operation,
         "missing",
         `boat ${operation} for ${vm}: Paws holds no boat id for it.`,
       );
     if (!SANDBOX_ID.test(id))
-      throw new ProvisioningError(
+      throw new VmProviderError(
         operation,
         "invalid_name",
         `boat ${operation} for ${vm}: the stored boat id is not a sandbox id.`,
@@ -206,7 +225,7 @@ export function createBoat(options: BoatOptions): Boat {
       const vm = assertVmName("createVm", name);
       const from = request?.from;
       if (from !== undefined && !SNAPSHOT.test(from))
-        throw new ProvisioningError(
+        throw new VmProviderError(
           "createVm",
           "invalid_name",
           `boat createVm for ${vm}: the snapshot name is not a boat snapshot name.`,
@@ -236,9 +255,8 @@ export function createBoat(options: BoatOptions): Boat {
         if (typeof id !== "string" || !SANDBOX_ID.test(id)) throw invalid("createVm", vm, status);
         return { name: vm, id };
       } catch (error) {
-        if (!(error instanceof ProvisioningError) || !error.detail?.startsWith(AUTO_STOP_CODE))
-          throw error;
-        throw new ProvisioningError(
+        if (!isVmProviderError(error) || !error.detail?.startsWith(AUTO_STOP_CODE)) throw error;
+        throw new VmProviderError(
           "createVm",
           error.code,
           AUTO_STOP_REFUSED,
@@ -283,7 +301,7 @@ export function createBoat(options: BoatOptions): Boat {
       );
       const result = record(body);
       if (result?.["timedOut"] === true)
-        throw new ProvisioningError(
+        throw new VmProviderError(
           "execVm",
           "timeout",
           `boat execVm on ${vm}: the command did not finish within ${seconds} s.`,
@@ -295,7 +313,7 @@ export function createBoat(options: BoatOptions): Boat {
       if (typeof stdout !== "string" || typeof stderr !== "string")
         throw invalid("execVm", vm, status);
       if (exitCode === null)
-        throw new ProvisioningError(
+        throw new VmProviderError(
           "execVm",
           "unknown",
           `boat execVm on ${vm} ended without an exit status.`,
@@ -364,7 +382,7 @@ export function createBoat(options: BoatOptions): Boat {
           !Array.isArray(policy["inboundAllow"]) ||
           policy["inboundAllow"].length !== 0
         ) {
-          throw new ProvisioningError(
+          throw new VmProviderError(
             "closeInbound",
             "invalid_response",
             `boat did not confirm an empty inbound allowlist for ${vm}.`,
@@ -373,7 +391,7 @@ export function createBoat(options: BoatOptions): Boat {
         }
         if (!requireEnforced || policy["status"] === "enforced") return;
         if (now() + INBOUND_POLL_MS > deadline)
-          throw new ProvisioningError(
+          throw new VmProviderError(
             "closeInbound",
             "timeout",
             `boat did not verify inbound enforcement for ${vm} within 60 s.`,
@@ -416,7 +434,7 @@ export function createBoat(options: BoatOptions): Boat {
         let status = policy(put);
         while (status !== "enforced") {
           if (now() + INBOUND_POLL_MS > deadline)
-            throw new ProvisioningError(
+            throw new VmProviderError(
               "closeInbound",
               "timeout",
               `boat did not enforce the inbound policy for ${vm} within 60 s.`,
@@ -442,7 +460,7 @@ export function createBoat(options: BoatOptions): Boat {
         );
       } catch (error) {
         if (!hasBoatCode(error, "save_in_progress")) throw error;
-        journalCaught(error, "boat.saveSnapshot", null);
+        caught(error, "boat.saveSnapshot");
       }
     },
 
@@ -460,8 +478,8 @@ export function createBoat(options: BoatOptions): Boat {
           throw invalid("readSnapshots", saved, status);
         return state;
       } catch (error) {
-        if (!(error instanceof ProvisioningError) || error.code !== "missing") throw error;
-        journalCaught(error, "boat.snapshotState", null);
+        if (!isVmProviderError(error) || error.code !== "missing") throw error;
+        caught(error, "boat.snapshotState");
         return "missing";
       }
     },
@@ -496,8 +514,8 @@ export function createBoat(options: BoatOptions): Boat {
           timeout.deleteSnapshot,
         );
       } catch (error) {
-        if (!(error instanceof ProvisioningError) || error.code !== "missing") throw error;
-        journalCaught(error, "boat.deleteSnapshot", null);
+        if (!isVmProviderError(error) || error.code !== "missing") throw error;
+        caught(error, "boat.deleteSnapshot");
       }
     },
 
@@ -513,8 +531,8 @@ export function createBoat(options: BoatOptions): Boat {
           timeout.deleteVm,
         );
       } catch (error) {
-        if (error instanceof ProvisioningError && error.code === "missing") {
-          journalCaught(error, "boat.deleteVm", null);
+        if (isVmProviderError(error) && error.code === "missing") {
+          caught(error, "boat.deleteVm");
           return "missing";
         }
         throw error;
@@ -527,12 +545,12 @@ export function createBoat(options: BoatOptions): Boat {
 const AUTO_STOP_CODE = "trial_auto_stop_required";
 
 export function hasBoatCode(error: unknown, code: string): boolean {
-  return error instanceof ProvisioningError && error.detail?.split(":")[0] === code;
+  return isVmProviderError(error) && error.detail?.split(":")[0] === code;
 }
 
-function assertSnapshot(operation: ProvisioningOperation, name: string): string {
+function assertSnapshot(operation: VmOperation, name: string): string {
   if (SAVED_SNAPSHOT.test(name)) return name;
-  throw new ProvisioningError(
+  throw new VmProviderError(
     operation,
     "invalid_name",
     `boat ${operation}: the snapshot name is not a boat snapshot name.`,
@@ -540,7 +558,7 @@ function assertSnapshot(operation: ProvisioningOperation, name: string): string 
 }
 
 function inboundError(vm: string, error: unknown): unknown {
-  if (!(error instanceof ProvisioningError)) return error;
+  if (!isVmProviderError(error)) return error;
   const boatCode = error.detail?.split(":")[0] ?? null;
   const said = boatCode === null ? "" : ` (${boatCode})`;
   const refused =
@@ -551,7 +569,7 @@ function inboundError(vm: string, error: unknown): unknown {
         : error.status === 403
           ? `the boat key may lack network.write${said}`
           : null;
-  return new ProvisioningError(
+  return new VmProviderError(
     "closeInbound",
     error.code,
     refused === null
@@ -563,17 +581,21 @@ function inboundError(vm: string, error: unknown): unknown {
   );
 }
 
-async function bearer(operation: ProvisioningOperation, read: ExeDevTokenReader): Promise<string> {
+async function bearer(
+  operation: VmOperation,
+  read: BoatTokenReader,
+  caught: Caught,
+): Promise<string> {
   let token: string | null;
   try {
     token = await read();
   } catch (error) {
-    journalCaught(error, "boat.bearer.read", null);
+    caught(error, "boat.bearer.read");
     token = null;
   }
   const trimmed = typeof token === "string" ? token.trim() : "";
   if (trimmed.length === 0 || !TOKEN.test(trimmed))
-    throw new ProvisioningError(
+    throw new VmProviderError(
       operation,
       "no_token",
       `boat ${operation}: the boat key is missing or unreadable. Save it on Workspace › Runner VMs.`,
@@ -581,7 +603,7 @@ async function bearer(operation: ProvisioningOperation, read: ExeDevTokenReader)
   return trimmed;
 }
 
-function codeFor(status: number): ProvisioningErrorCode {
+function codeFor(status: number): VmErrorCode {
   if (status === 401 || status === 403) return "unauthorized";
   if (status === 404) return "missing";
   if (status === 409) return "conflict";
@@ -590,19 +612,19 @@ function codeFor(status: number): ProvisioningErrorCode {
 }
 
 function httpError(
-  operation: ProvisioningOperation,
+  operation: VmOperation,
   vm: string,
   status: number,
   body: unknown,
   token: string,
   headers: Headers,
-): ProvisioningError {
+): VmProviderError {
   const code = codeFor(status);
   const said = record(body);
   const boatCode = typeof said?.["code"] === "string" ? said["code"] : null;
   const message = typeof said?.["message"] === "string" ? said["message"] : null;
   const text = [boatCode, message].filter((part) => part !== null).join(": ");
-  return new ProvisioningError(
+  return new VmProviderError(
     operation,
     code,
     `boat ${operation} for ${vm} failed with HTTP ${status} (${code}).`,
@@ -637,8 +659,8 @@ function clean(text: string, token: string): string {
   return said.length > MAX_DETAIL ? `${said.slice(0, MAX_DETAIL - 1)}…` : said;
 }
 
-function invalid(operation: ProvisioningOperation, vm: string, status: number): ProvisioningError {
-  return new ProvisioningError(
+function invalid(operation: VmOperation, vm: string, status: number): VmProviderError {
+  return new VmProviderError(
     operation,
     "invalid_response",
     `boat ${operation} for ${vm}: the response did not have the expected shape.`,
@@ -646,12 +668,12 @@ function invalid(operation: ProvisioningOperation, vm: string, status: number): 
   );
 }
 
-function parseJson(text: string): unknown {
+function parseJson(text: string, caught: Caught): unknown {
   if (text.trim().length === 0) return null;
   try {
     return JSON.parse(text);
   } catch (error) {
-    journalCaught(error, "boat.parseJson", null);
+    caught(error, "boat.parseJson");
     return undefined;
   }
 }

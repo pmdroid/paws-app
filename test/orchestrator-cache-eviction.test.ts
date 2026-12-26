@@ -16,7 +16,6 @@ import { Orchestrator } from "../src/loop";
 import { tempStore } from "./pglite";
 
 type Internals = {
-  linearFiled: Map<string, unknown>;
   pullRequestReads: Set<string>;
   runStartHeads: Map<string, string>;
   authRetries: Map<string, number[]>;
@@ -68,7 +67,6 @@ async function itemIn(id: string, state: WorkItemState): Promise<void> {
 
 function remember(itemId: string): void {
   const cache = internals();
-  cache.linearFiled.set(itemId, new Map([[`run-${itemId}`, 1]]));
   cache.pullRequestReads.add(itemId);
   cache.runStartHeads.set(itemId, "abc123");
   cache.authRetries.set(itemId, [1_000]);
@@ -77,7 +75,6 @@ function remember(itemId: string): void {
 }
 
 const CACHES = [
-  "linearFiled",
   "pullRequestReads",
   "runStartHeads",
   "authRetries",

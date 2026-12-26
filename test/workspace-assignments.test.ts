@@ -805,30 +805,25 @@ test("a Paws-created follow-up inherits the merged parent's owner", async () => 
     await write(f.db, (q) =>
       q.orm.update(q.t.workItem).set({ state: "merged" }).where(eq(q.t.workItem.id, parent!.id)),
     );
-    const [child] = await f.tracker.createSubIssues({
-      key: "remaining",
-      parentIssueId: "issue",
-      repository: "acme/widgets",
-      drafts: [
-        {
-          title: "Follow-up",
-          description: "Finish remaining work",
-          acceptanceCriteria: ["Work is done"],
-          blockedBy: [],
-        },
-      ],
+    const child = { id: "historical-child", identifier: "ENG-2" };
+    f.tracker.epics.set(child.id, {
+      linearIssueId: child.id,
+      identifier: child.identifier,
+      title: "Follow-up",
+      description: "Finish remaining work",
+      subIssues: [],
     });
-    f.tracker.briefParents.set(child!.id, "issue");
-    f.tracker.briefCreators.set(child!.id, "app");
+    f.tracker.briefParents.set(child.id, "issue");
+    f.tracker.briefCreators.set(child.id, "app");
     f.session.id = "follow-session";
     f.session.creatorId = null;
     f.session.issue = {
-      id: child!.id,
-      identifier: child!.identifier,
+      id: child.id,
+      identifier: child.identifier,
       title: "Follow-up",
       description: "Finish",
     };
-    f.ownership.id = child!.id;
+    f.ownership.id = child.id;
     await recordLinearInstallation(f.db, {
       sessionId: f.session.id,
       organizationId: "org",
@@ -840,13 +835,13 @@ test("a Paws-created follow-up inherits the merged parent's owner", async () => 
     const event = {
       ...f.event,
       sessionId: f.session.id,
-      issueId: child!.id,
+      issueId: child.id,
       dedupeKey: "follow-created",
       payload: "{}",
     };
-    f.tracker.briefCreators.set(child!.id, "someone-else");
+    f.tracker.briefCreators.set(child.id, "someone-else");
     expect(await f.assignments.authorize(event)).toMatchObject({ outcome: "refused" });
-    f.tracker.briefCreators.set(child!.id, "app");
+    f.tracker.briefCreators.set(child.id, "app");
     await acknowledgeNewSession(f.tracker, event, (value) => f.orchestrator.onLinearEvent(value));
     expect(await listWorkItems(f.db)).toHaveLength(2);
     const owners = await rows(f.db, (q) =>

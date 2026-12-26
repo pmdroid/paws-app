@@ -28,6 +28,7 @@ import {
 } from "./commands-schema";
 import { describeRunnerCertificate } from "../runner-identity";
 import {
+  externalProvider,
   RUNNER_ACCOUNT_PROTOCOL,
   RUNNER_OPENCODE_MEMORY_PROTOCOL,
   RunnerAccountCapabilitySchema,
@@ -229,6 +230,7 @@ export type RunnerDaemonOptions = {
   sampleHost?: () => RunnerHostStatus;
   sampleFilesystems?: () => RunnerFilesystem[];
   accountBindings?: () => RunnerAccountCapability["bindings"];
+  programReady?: (program: RunnerInstalledAgent) => boolean;
   agentCredentials?: RunnerAgentCredentialStore;
   refreshAgentCredential?: (
     agent: "claude" | "codex",
@@ -716,7 +718,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
   async function prepareCredentials(commandId: string) {
     const stored = storedCommand(commandId);
     const command = stored && StoredRunnerCommandSchema.parse(JSON.parse(stored.payload));
-    if (command?.type === "run" && command.provider) return providers.prepare(command);
+    if (command?.type === "run" && externalProvider(command)) return providers.prepare(command);
     const row = heldCredential(commandId);
     const refresh = options.refreshAgentCredential;
     const credentials = options.agentCredentials;
@@ -1102,6 +1104,12 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
     const accountBindings = new Set(
       providerBindings.filter((b) => !b.provider).map((binding) => binding.bindingId),
     );
+    // Why: A program can go missing after the last heartbeat, so look again before taking a turn.
+    const ready = !response.commands.length
+      ? []
+      : installedPrograms.filter(
+          (row) => !row.target || row.status !== "current" || options.programReady?.(row) !== false,
+        );
     const rejected: RunnerCommandRejection[] = [];
     const deniedRepositories = new Set<string>();
     for (const envelope of response.commands) {
@@ -1115,7 +1123,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
             allowedRepositories: options.allowedRepositories,
             accountBindings,
             providerBindings,
-            installedPrograms,
+            installedPrograms: ready,
             claimCommand,
           });
           if (
@@ -1137,12 +1145,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
           if (!(error instanceof CredentialUnavailable)) throw error;
           return { ok: false, reason: "account_unavailable" };
         });
-      if (
-        result.ok &&
-        result.command.type === "run" &&
-        result.command.provider &&
-        envelope.credential
-      )
+      if (result.ok && externalProvider(result.command) && envelope.credential)
         providers.receive(result.command.id, envelope.credential);
       if (!result.ok) rejected.push(result.reason);
       if (!result.ok && result.repository) deniedRepositories.add(result.repository);

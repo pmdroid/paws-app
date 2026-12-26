@@ -59,6 +59,16 @@ export async function issueVmProviderVmId(store: Db, name: string): Promise<stri
   return store.run((q) => issueVmProviderIdSteps(q, id.toUpperCase()));
 }
 
+/* Security: Answers only for VMs that Paws created through this provider. */
+export async function pluginVmId(store: Db, provider: string, name: string) {
+  const id = /-([0-9a-z]{26})$/.exec(name)?.[1]?.toUpperCase();
+  if (id === undefined) return null;
+  return store.run(function* (q) {
+    const vm = yield* issueVmByIdSteps(q, id);
+    return vm?.provider === provider ? yield* issueVmProviderIdSteps(q, id) : null;
+  });
+}
+
 export function lazyBootstrap(
   load: () => Promise<ExeDevBootstrap>,
 ): Omit<ExeDevBootstrap, "installKey"> {

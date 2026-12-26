@@ -187,8 +187,8 @@ test("a member saves a Linear finding with evidence in Paws without contacting t
     url: ORIGIN + "/dashboard/issues/" + issue.key,
     filed: true,
   });
-  expect(tracker.findingIssues).toEqual([]);
-  expect(tracker.labels).toEqual([]);
+  expect(tracker).not.toHaveProperty("fileFindingIssue");
+  expect(tracker.repositoryLabels).toEqual([]);
   expect(issue.title).toBe(
     "unchecked null: @alice see https://evil.example and PAS-1 — the legacy reader skips the guard when the row is empty",
   );
@@ -202,7 +202,7 @@ test("a member saves a Linear finding with evidence in Paws without contacting t
   expect(body).toContain(`\`\`\`text\n${OLD.explanation}\n\`\`\``);
   expect(body).toContain(`\`\`\`text\n${OLD.evidence}\n\`\`\``);
   expect(body.replace(/```text\n[\s\S]*?\n```/g, "")).not.toMatch(/@alice|evil\.example|PAS-1\b/);
-  expect(tracker.findingIssueRequests).toEqual([]);
+  expect(tracker).not.toHaveProperty("fileFindingIssue");
   expect(await stored()).toEqual([
     expect.objectContaining({
       repository: "acme/widgets",
@@ -237,7 +237,7 @@ test("a team without Triage keeps a prior Linear issue and its link", async () =
     url,
     filed: false,
   });
-  expect(tracker.findingIssueRequests).toEqual([]);
+  expect(tracker).not.toHaveProperty("fileFindingIssue");
   expect(await stored()).toHaveLength(1);
   await db.run((q) =>
     q.exec(
@@ -277,7 +277,7 @@ test("another visible review can reuse the link, but a member outside the origin
   expect((await post(fileOld("PAS-700")))?.status).toBe(409);
   access.sessionIds = scope;
   expect((await post(fileOld()))?.status).toBe(404);
-  expect(tracker.findingIssueRequests).toEqual([]);
+  expect(tracker).not.toHaveProperty("fileFindingIssue");
   expect(await stored()).toHaveLength(1);
 });
 
@@ -294,7 +294,7 @@ test("two clicks at once save one follow-up even after a stale claim", async () 
   expect(results.map((r) => r.identifier)).toEqual([row!.identifier, row!.identifier]);
   expect(results.filter((r) => r.filed)).toHaveLength(1);
   expect(await db.run((q) => q.all(q.orm.select().from(q.t.workStart)))).toHaveLength(1);
-  expect(tracker.findingIssueRequests).toEqual([]);
+  expect(tracker).not.toHaveProperty("fileFindingIssue");
 });
 
 test("a revoked member gets 403 and nothing is filed", async () => {
@@ -308,7 +308,7 @@ test("a revoked member gets 403 and nothing is filed", async () => {
     now: NOW + 1,
   });
   expect((await revoked.post(fileOld()))?.status).toBe(403);
-  expect(revoked.tracker.findingIssueRequests).toEqual([]);
+  expect(revoked.tracker).not.toHaveProperty("fileFindingIssue");
   expect(
     await revoked.db.run((q) =>
       q.all(
@@ -328,16 +328,22 @@ test("a missing CSRF token or another origin is refused", async () => {
   const { tracker, post, stored } = await setup();
   expect((await post(fileOld(), { "x-paws-csrf": "" }))?.status).toBe(403);
   expect((await post(fileOld(), { origin: "https://evil.example" }))?.status).toBe(403);
-  expect(tracker.findingIssueRequests).toEqual([]);
+  expect(tracker).not.toHaveProperty("fileFindingIssue");
   expect(await stored()).toEqual([]);
 });
 
 test("a Linear error cannot stop a member from saving a follow-up", async () => {
   const { tracker, post, stored } = await setup();
-  tracker.findingIssueFailures.push(new Error("Linear rate limit reached"));
+  let calls = 0;
+  Object.assign(tracker, {
+    async fileFindingIssue() {
+      calls++;
+      throw new Error("Linear rate limit reached");
+    },
+  });
   expect((await post(fileOld()))?.status).toBe(200);
   expect(await stored()).toHaveLength(1);
-  expect(tracker.findingIssues).toEqual([]);
+  expect(calls).toBe(0);
 });
 
 test("only a pre-existing finding of a visible item can be filed", async () => {
@@ -352,7 +358,7 @@ test("only a pre-existing finding of a visible item can be filed", async () => {
   expect(invented?.status).toBe(409);
   expect((await post(fileOld("PAS-999")))?.status).toBe(404);
   expect((await post({ itemId: "PAS-633" }))?.status).toBe(400);
-  expect(tracker.findingIssueRequests).toEqual([]);
+  expect(tracker).not.toHaveProperty("fileFindingIssue");
 });
 
 test("signed out is 401, and other paths are not this route's", async () => {
@@ -470,6 +476,6 @@ test.each(["group", "review"])(
     expect(await proposals()).toHaveLength(1);
     const saved = (await listFindingGroups(db, "ws")).filter((g) => g.status === "filed");
     expect(saved.length + (await stored()).length).toBe(1);
-    expect(tracker.findingIssueRequests).toEqual([]);
+    expect(tracker).not.toHaveProperty("fileFindingIssue");
   },
 );

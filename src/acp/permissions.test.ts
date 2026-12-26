@@ -78,6 +78,24 @@ describe("permission guard", () => {
     }
   });
 
+  test("denies every known agent's private folder, whichever agent runs", () => {
+    for (const path of [
+      ".claude/.credentials.json",
+      ".codex/auth.json",
+      ".local/share/opencode/auth.json",
+      ".config/opencode/opencode.json",
+      ".paws/opencode-credential.json",
+    ])
+      for (const subject of [
+        { kind: "read", locations: [{ path: `/home/agent/${path}` }] },
+        { kind: "execute", rawInput: { command: `cat ~/${path}` } },
+      ])
+        expect(decidePermission(subject, { ...ctx, home: "/home/agent" })).toEqual({
+          allow: false,
+          reason: "path is an agent credential directory",
+        });
+  });
+
   test("denies a relative path that resolves outside the worktree", () => {
     const decision = decidePermission(
       { kind: "read", locations: [{ path: "../../paws.db" }] },

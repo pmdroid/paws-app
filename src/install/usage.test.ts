@@ -1,5 +1,14 @@
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { expect, test } from "bun:test";
-import { claudeLimits, claudeUsageLimits, codexLimits, codexWindow } from "./usage";
+import {
+  claudeLimits,
+  claudeUsageLimits,
+  codexLimits,
+  codexWindow,
+  readCodexRateLimits,
+} from "./usage";
 
 test("Claude rate-limit events report the 5-hour and weekly windows as percentages", () => {
   const event = {
@@ -74,3 +83,58 @@ test("Codex rate limits name their window from its duration and clamp the percen
     "30-day",
   ]);
 });
+
+test.each(["response", "malformed", "timeout"])(
+  "the Codex rate reader waits for final writes on exit (%s)",
+  async (mode) => {
+    const home = mkdtempSync(join(tmpdir(), "codex-rate-"));
+    const program = join(home, "fake");
+    try {
+      writeFileSync(
+        program,
+        `#!/bin/sh
+set -eu
+trap 'echo renewed > "$CODEX_HOME/rotation"; exit 0' TERM
+read -r first
+if [ '${mode}' != timeout ]; then echo '${mode === "response" ? '{"id":2,"result":"ok"}' : "broken"}'; fi
+while read -r input; do :; done
+`,
+        { mode: 0o700 },
+      );
+      const probe = readCodexRateLimits(
+        { CODEX_HOME: home },
+        program,
+        mode === "timeout" ? 500 : 15000,
+      );
+      if (mode === "timeout") expect(await probe).toBeNull();
+      else if (mode === "response") expect(await probe).toBe("ok");
+      else await expect(probe).rejects.toThrow();
+      expect(readFileSync(join(home, "rotation"), "utf8").trim()).toBe("renewed");
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  },
+);
+
+test("a rate reader reaps a child that ignores termination", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "codex-ignores-term-"));
+  const program = join(folder, "fake");
+  try {
+    writeFileSync(
+      program,
+      `#!/bin/sh
+trap '' TERM
+read -r first
+echo "$$" > "$CODEX_HOME/pid"
+echo '{"id":2,"result":"done"}'
+while read -r input; do :; done
+`,
+      { mode: 0o700 },
+    );
+    expect(await readCodexRateLimits({ CODEX_HOME: folder }, program)).toBe("done");
+    const pid = Number(readFileSync(join(folder, "pid"), "utf8"));
+    expect(() => process.kill(pid, 0)).toThrow(/ESRCH|no such process/i);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+}, 20000);

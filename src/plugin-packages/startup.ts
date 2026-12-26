@@ -10,9 +10,12 @@ import { journal, journalCaught } from "../journal";
 import {
   BUNDLED_PLUGINS,
   createAgentProviderRegistry,
+  isBoatVmPlugin,
   type AgentProvider,
+  type BoatVmPlugin,
   type ConnectedApp,
   type IssueSource,
+  type VmPluginHost,
   type VmProviderPlugin,
 } from "../plugins";
 import type { MovedPluginInUse } from "./install";
@@ -53,6 +56,7 @@ export async function startInstalledPlugins(options: {
   folder: string;
   off: boolean;
   integrations: Readonly<Record<string, unknown>>;
+  vmHost?: (provider: string) => VmPluginHost;
   timeoutMs?: number;
 }): Promise<InstalledPlugins> {
   const { store, folder, off, integrations, timeoutMs = LOAD_TIMEOUT_MS } = options;
@@ -77,7 +81,10 @@ export async function startInstalledPlugins(options: {
     );
     const scratch = await mkdtemp(join(folder, "plugins-"));
     try {
-      const plugin = await within(loadPluginPackage(checked, scratch), timeoutMs);
+      const plugin = await within(
+        loadPluginPackage(checked, scratch, options.vmHost?.(checked.manifest.id)),
+        timeoutMs,
+      );
       if (plugin.definition.kind === "agent-provider") {
         const provider = plugin as AgentProvider;
         createAgentProviderRegistry({
@@ -138,6 +145,20 @@ export async function startInstalledPlugins(options: {
     }
   }
   return result;
+}
+
+/* Invariant: An installed Boat takes the bundled copy's place, so it isn't also a provider of its own. */
+export function takeInstalledBoat<T extends Pick<InstalledPlugins, "vmProviders">>(
+  installed: T,
+): T & { boat: BoatVmPlugin | null } {
+  const found = installed.vmProviders.find(({ definition }) => definition.name === "boat");
+  const boat = found && isBoatVmPlugin(found) ? found : null;
+  if (found && !boat) journal("The installed Boat plugin is incomplete. Paws uses its own copy.");
+  return {
+    ...installed,
+    boat,
+    vmProviders: installed.vmProviders.filter((plugin) => plugin !== found),
+  };
 }
 
 export type PluginState = "running" | "waiting_for_restart" | "failed" | "off";

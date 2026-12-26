@@ -38,10 +38,7 @@ export type SessionActivityState = {
   readonly now: () => number;
 };
 
-export function itemEntries<V>(
-  byItem: Map<string, Map<string, V>>,
-  itemId: string,
-): Map<string, V> {
+function itemEntries<V>(byItem: Map<string, Map<string, V>>, itemId: string): Map<string, V> {
   const entries = byItem.get(itemId) ?? new Map<string, V>();
   byItem.set(itemId, entries);
   return entries;

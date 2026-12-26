@@ -27,6 +27,8 @@ test("the implement stage writes the prompt, runs one turn and hands its result 
     }),
   ).toBe(result);
   expect(prompts).toEqual([implementPrompt(task)]);
+  expect(prompts[0]).toContain("proposed follow-up in Paws");
+  expect(prompts[0]).not.toContain("files and delegates");
   expect(prompts[0]).toStartWith(
     "A teammate pushed a commit.\n\nCloseout found a problem.\n\nImplement WEB-1: Sort widgets.\nSort by size.\nWork only in this repository.\n",
   );

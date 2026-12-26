@@ -1,6 +1,7 @@
 import { legacyAgent } from "./agents";
 import { journalCaught } from "../journal";
 import {
+  externalProvider,
   sameProvider,
   type RunnerAccountCapability,
   runnerAccountAgentUnsupported,
@@ -172,10 +173,11 @@ export function verifyRunnerCommand(
       return { ok: false, reason: "unknown_agent" };
     const held = context.providerBindings.find((b) => b.bindingId === command.account?.bindingId);
     const program = command.provider.program;
+    const external = externalProvider(command);
     if (
-      (held && (held.agent !== agent || !sameProvider(held.provider, command.provider))) ||
+      (held && (held.agent !== agent || !sameProvider(held.provider, external))) ||
       (command.provider.runnerIntegrationId === "plugin"
-        ? !opened.credential?.sealed ||
+        ? (external && !opened.credential?.sealed) ||
           program?.agent !== agent ||
           !context.installedPrograms?.some(
             (a) =>
