@@ -73,6 +73,7 @@ describe("public HTTPS terminated by a proxy", () => {
     PAWS_PORT: "0",
     PAWS_PUBLIC_DASHBOARD: "1",
     PAWS_PUBLIC_TLS: "proxy",
+    PAWS_SIGN_IN: "linear",
     PAWS_PUBLIC_URL: "https://paws.example",
     LINEAR_CLIENT_ID: "fixture-client",
     LINEAR_CLIENT_SECRET: "fixture-client-secret",

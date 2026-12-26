@@ -67,6 +67,7 @@ export async function probeWorkspaceRuntime(root: string, observe: Observe) {
             ? {}
             : {
                 PAWS_PUBLIC_DASHBOARD: "1",
+                PAWS_SIGN_IN: "linear",
                 ...(mode === "no-tls" ? {} : { PAWS_TLS_KEY_PATH: key, PAWS_TLS_CERT_PATH: cert }),
                 LINEAR_MODE: "agent-session",
                 LINEAR_CLIENT_ID: "client",

@@ -1,5 +1,7 @@
 # Workspace access
 
+A new Paws signs people in with GitHub ([Set up Paws with no issue source](setup-without-an-issue-source.md)). To sign in with Linear instead, set `PAWS_SIGN_IN=linear`. A Paws where people already sign in with Linear keeps that without the setting: Paws finds its Linear workspace or saved Linear setup at the start and remembers it.
+
 Configure a Linear OAuth app with these callback URLs for your Paws HTTPS origin:
 
 - `/auth/linear/callback` for personal sign-in.
@@ -11,6 +13,7 @@ Give Paws a valid TLS certificate and its matching private key. The key must be 
 
 ```sh
 PAWS_PUBLIC_DASHBOARD=1 \
+PAWS_SIGN_IN=linear \
 PAWS_PUBLIC_URL=https://paws.example.com:8787 \
 PAWS_HOST=0.0.0.0 \
 PAWS_PORT=8787 \
@@ -37,7 +40,7 @@ You cannot revoke yourself or remove the last active administrator. Restoring a 
 
 ## Sign in with GitHub, without Linear
 
-Paws can also run with no Linear installation. With `PAWS_SIGN_IN=github`, people sign in with GitHub and only the people an admin invited get in. [Set up Paws with no issue source](setup-without-an-issue-source.md) covers the App callback, the first sign-in, invites and starting work from the dashboard. Linear is optional: a workspace that never connects Linear starts and runs, and Doctor shows no Linear rows for it. A workspace that does connect Linear later keeps the same webhook address and sign-in when its Linear deliveries move to the Linear plugin ([Move Linear to the Linear plugin](linear-agent-sessions.md#move-linear-to-the-linear-plugin)).
+Paws can also run with no Linear installation. Without `PAWS_SIGN_IN`, or with `PAWS_SIGN_IN=github`, people sign in with GitHub and only the people an admin invited get in. [Set up Paws with no issue source](setup-without-an-issue-source.md) covers the App callback, the first sign-in, invites and starting work from the dashboard. Linear is optional: a workspace that never connects Linear starts and runs, and Doctor shows no Linear rows for it. A workspace that does connect Linear later keeps the same webhook address and sign-in when its Linear deliveries move to the Linear plugin ([Move Linear to the Linear plugin](linear-agent-sessions.md#move-linear-to-the-linear-plugin)).
 
 Work started in Paws runs, pushes, opens its pull request and merges with no Linear connected. Paws holds every start when neither Linear nor GitHub sign-in is set up. With Linear connected too, work started in Paws does not wait for Linear changes to sync; work from Linear still does.
 

@@ -16,7 +16,7 @@ An App you already use with Paws needs only the sign-in callback added.
 
 Set the App on the server before you start Paws: `GITHUB_APP_ID`, `PAWS_GITHUB_CLIENT_ID`, `PAWS_GITHUB_CLIENT_SECRET` and `GITHUB_APP_PRIVATE_KEY_PATH` ([Configure Paws](github-app.md#configure-paws)). Sign-in uses the App's client ID and secret, and Paws reads them when it starts, so the first person can't sign in before they are set. Saving the App in Workspace › Integrations needs a signed-in admin, so it can't replace these values for the first sign-in.
 
-Then start Paws with the public dashboard and `PAWS_SIGN_IN=github`:
+Then start Paws with the public dashboard. GitHub is the default sign-in of a new Paws, and `PAWS_SIGN_IN=github` sets it for a Paws that signed in with Linear:
 
 ```sh
 PAWS_PUBLIC_DASHBOARD=1 \
@@ -31,7 +31,7 @@ bun run paws
 
 `PAWS_PUBLIC_URL` must be an `https:` origin with no path, or Paws refuses to start. `PAWS_SIGN_IN=github` without `PAWS_PUBLIC_DASHBOARD=1` stops startup too. With `github`, Paws starts without Linear credentials and offers no Linear sign-in. Behind a proxy that ends HTTPS, use `PAWS_PUBLIC_TLS=proxy` instead of the TLS paths ([Behind a proxy](workspace-access.md#behind-a-proxy)). To try Paws on your own computer without a GitHub App, [open it for one owner](workspace-access.md#open-paws-on-your-own-computer) instead.
 
-With `PAWS_SIGN_IN=github` in the env file, `bun run paws install secrets` leaves Linear out and prints the sign-in callback URL to add to the App ([`paws install secrets`](configuration.md#paws-install-secrets)).
+With GitHub sign-in, `bun run paws install secrets` leaves Linear out and prints the sign-in callback URL to add to the App ([`paws install secrets`](configuration.md#paws-install-secrets)).
 
 ## The address
 

@@ -21,6 +21,7 @@ export type { RateLimiter, RateLimitRule } from "./rate-limit";
 export { startWorkspaceAccess } from "./runtime";
 export { checkLocalRequest, refuseLocalRequest, startLocalWorkspaceAccess } from "./local-access";
 export type { LocalRequestFacts } from "./local-access";
+export { defaultSignIn } from "./sign-in-choice";
 export { decideWorkspaceMode } from "./mode";
 export type { WorkspaceMode, WorkspaceModeAtStart } from "./mode";
 

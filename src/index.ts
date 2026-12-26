@@ -542,6 +542,7 @@ import {
   delegatorPullRequestToken,
   createWorkspaceAssignments,
   createWorkspaceMemberSync,
+  defaultSignIn,
   WORKSPACE_MEMBER_SYNC_EVERY_MS,
   WORKSPACE_MEMBER_SYNC_JOB,
   type WorkspacePrincipal,
@@ -739,10 +740,9 @@ function checkStartup(envSource: EnvSource, execution: string | undefined) {
   };
 }
 
-/* Invariant: `PAWS_SIGN_IN` picks how people sign in to the public dashboard: `linear` (the default) or `github`, which runs Paws without a Linear installation and admits only invited people. `local` opens a new Paws for one owner on this computer. */
-function readSignIn(envSource: EnvSource, publicDashboard: boolean): SignInSetting {
+/* Invariant: `PAWS_SIGN_IN` picks how people sign in to the public dashboard: `linear`, or `github`, which runs Paws without a Linear installation and admits only invited people. Null when it is not set. `local` opens a new Paws for one owner on this computer. */
+function readSignIn(envSource: EnvSource, publicDashboard: boolean): SignInSetting | null {
   const value = signInModeOf(envSource);
-  if (value === null) throw new Error('PAWS_SIGN_IN must be "linear", "github" or "local".');
   if (value === "github" && !publicDashboard)
     throw new Error("PAWS_SIGN_IN=github requires PAWS_PUBLIC_DASHBOARD=1.");
   if (value === "local" && publicDashboard)
@@ -750,12 +750,15 @@ function readSignIn(envSource: EnvSource, publicDashboard: boolean): SignInSetti
   return value;
 }
 
+const storedOrDefaultSignIn = async (store: Db, secretsDir: string) =>
+  defaultSignIn(store, secretsDir, await linearSignInSaved(store, secretsDir));
+
 /* Security: Decided once, before anything is served. A refused setting or a database that can't be read stops the start. A Paws without its sign-in settings starts, but opens nothing. */
 async function modeAtStart(
   store: Db,
   envSource: EnvSource,
   paths: PawsPaths,
-  input: { signIn: SignInSetting; publicDashboard: boolean },
+  input: { signIn: SignInSetting | null; publicDashboard: boolean },
 ): Promise<{ local: boolean; closed: string | null }> {
   const { secretsDir } = paths;
   const start = await decideWorkspaceMode({
@@ -799,7 +802,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     throw new Error("PAWS_EXECUTION must be remote.");
   const startup = checkStartup(envSource, execution);
   const { publicDashboard, proxy, tls, runnerConfig, runnerDispatch, runnerTls } = startup;
-  const githubSignIn = startup.signIn === "github";
   const { runnerAddress, runnerCa } = startup;
   const { databaseUrl } = startup.settings;
   const components = roleComponents(startup.settings.role);
@@ -843,6 +845,15 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     throw error;
   });
   if (closedReason !== null && components.web) console.warn(closedReason);
+  const githubSignIn =
+    publicDashboard &&
+    (startup.signIn ??
+      (await storedOrDefaultSignIn(database.store, paths.secretsDir).catch(
+        async (error: unknown) => {
+          await database.close().catch(() => undefined);
+          throw error;
+        },
+      ))) === "github";
   // Invariant: Paws runs without Linear when people sign in with GitHub, and when it is local.
   const withoutLinear = githubSignIn || local;
   const browserSetup = await browserSetupRuntime(database.store, runtime, envSource);
@@ -4363,13 +4374,13 @@ async function openCommandStore(
 
 async function withSecretStore<T>(
   source: EnvSource,
-  work: () => Promise<T>,
+  work: (store: Db | null) => Promise<T>,
   settings: string | null,
 ): Promise<T> {
   if (source.PAWS_SECRET_KEY) process.env.PAWS_SECRET_KEY ??= source.PAWS_SECRET_KEY;
   const database = await openCommandStore(source, settings);
   try {
-    return await work();
+    return await work(database?.store ?? null);
   } finally {
     await database?.close();
   }
@@ -4396,7 +4407,16 @@ if (import.meta.main || compiled()) {
   if (command === "install" && argv[1] === "secrets")
     process.exit(
       await runInstallCli(argv.slice(1), process.env, (merged, work) =>
-        withSecretStore(merged, work, null),
+        withSecretStore(
+          merged,
+          async (store) =>
+            work(
+              store === null
+                ? "github"
+                : await storedOrDefaultSignIn(store, pawsPaths(loadEnv(merged).home).secretsDir),
+            ),
+          null,
+        ),
       ),
     );
   if (command === "storage" && argv[1] === "backfill")

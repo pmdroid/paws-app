@@ -74,6 +74,7 @@ async function freshInstance(
     PAWS_HOST: "127.0.0.1",
     PAWS_PORT: "0",
     PAWS_PUBLIC_DASHBOARD: "1",
+    PAWS_SIGN_IN: "linear",
     PAWS_PUBLIC_URL: "https://localhost:8787",
     PAWS_TLS_KEY_PATH: key,
     PAWS_TLS_CERT_PATH: cert,
