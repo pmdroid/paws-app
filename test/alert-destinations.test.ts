@@ -7,7 +7,7 @@ import {
   alertDeliverer,
   handleAlertDestinationsRequest,
 } from "../src/alert-destinations";
-import { FakeClock } from "../src/core";
+import { FakeClock, ulid } from "../src/core";
 import { useDatabaseSecrets } from "../src/credentials";
 import {
   alertFactsSteps,
@@ -30,7 +30,6 @@ const ORIGIN = "https://paws.example.com";
 const secretsDir = mkdtempSync(join(tmpdir(), "paws-alerts-"));
 const journal: string[] = [];
 let workspaceId = "";
-let next = 0;
 let restoreJournal = () => {};
 
 type Sent = { url: string; host: string | null; signed: boolean; body: Record<string, unknown> };
@@ -53,7 +52,8 @@ const transport = {
 };
 
 beforeEach(() => {
-  workspaceId = `workspace-${++next}`;
+  // Why: The limit on test messages outlives a repeated run of this file, so no name comes back.
+  workspaceId = ulid();
   journal.length = 0;
   Object.assign(receiver, { sent: [], status: 200, address: "8.8.8.8", onResolve: async () => {} });
   restoreJournal = setJournalSink((line) => void journal.push(line));
