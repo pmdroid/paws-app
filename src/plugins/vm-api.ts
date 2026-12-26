@@ -1,13 +1,27 @@
 import type { PluginDefinition, VmAdapter, VmRunnerBootstrap } from "./api";
 
-import type { VmCatalogue } from "../core";
-export type { VmCapacity, VmRate, VmSize, VmCatalogue } from "../core";
+import type { VmCatalogue, VmCapacity } from "../core";
+export type { VmLifecyclePolicy, VmCapacity, VmRate, VmSize, VmCatalogue } from "../core";
 
 export interface VmProviderPlugin {
   definition: PluginDefinition & { readonly kind: "vm-provider" };
   secret: Readonly<{ name: string; label: string }>;
   capabilities: Readonly<{ sleep: boolean; exec: boolean; snapshot: boolean }>;
-  adapter: VmAdapter & { verifyInbound?(name: string): Promise<void> };
+  adapter: VmAdapter & {
+    verifyInbound?(name: string): Promise<void>;
+    createFirstBoot?(
+      name: string,
+      spec: VmCapacity & { startupData: string },
+      operationId: string,
+      receipt: {
+        issuanceId: string;
+        expiresAt: number;
+        beforeAllocate(): Promise<void>;
+        beforePowerOn(vm: { id: string; name: string }): Promise<void>;
+      },
+      reporter?: import("./api").VmLifecycleReporter,
+    ): Promise<{ name: string; id: string }>;
+  };
   runnerBootstrap: VmRunnerBootstrap | null;
   catalogue: VmCatalogue;
 }

@@ -30,6 +30,8 @@ import { createExeDevIssueVms, type IssueExeDevVmAdapter } from "./exe-dev";
 import { createProviderIssueVmDriver, IssueVmCreateAbandonedError } from "./driver";
 import type { IssueVmDriver, IssueVmPhaseObserver } from "./lifecycle";
 import { issueVmSpendLimitSteps, type PricedIssueVmProvider } from "./spend";
+import { exeDevCatalogue, exeDevVmDefinition } from "../plugins";
+import { installedVmDriver, verifyRemoteWake, type InstalledVmDrivers } from "./plugin-driver";
 import { createStartQueue } from "./start-queue";
 
 const ENROLLMENT_MS = 10 * 60_000;
@@ -37,6 +39,7 @@ const STARTS_PER_MINUTE = 10;
 const NAME = /^paws-(?:iv-)?([0-9a-z]{26})$/;
 
 export type CloudIssueVmDriverOptions = {
+  installed?: InstalledVmDrivers;
   store: Db;
   exeDevVmAdapter: IssueExeDevVmAdapter;
   boatVmAdapter: IssueBoatVmAdapter;
@@ -90,7 +93,7 @@ function recordingJoins(store: Db, now: () => number, bootstrap: ExeDevBootstrap
 
 export function createCloudIssueVmDrivers(
   given: CloudIssueVmDriverOptions,
-): Record<PricedIssueVmProvider, IssueVmDriver> {
+): Record<string, IssueVmDriver> {
   const { store } = given;
   const now = given.now ?? Date.now;
   const options = {
@@ -104,7 +107,7 @@ export function createCloudIssueVmDrivers(
   });
 
   async function remember(name: string, providerVmId: string, imageFallback?: boolean) {
-    const id = NAME.exec(name)?.[1];
+    const id = /-([0-9a-z]{26})$/.exec(name)?.[1];
     if (id === undefined) throw new Error(`${name} is not an issue VM name`);
     await store.transaction(function* (q) {
       const vmId = id.toUpperCase();
@@ -185,9 +188,9 @@ export function createCloudIssueVmDrivers(
     },
   });
 
-  return {
+  const drivers: Record<string, IssueVmDriver> = {
     "exe-dev": createProviderIssueVmDriver(
-      "exe-dev",
+      { id: exeDevVmDefinition.name, ...exeDevVmDefinition.vm, catalogue: exeDevCatalogue },
       createExeDevIssueVms({
         ...vms("exe-dev"),
         adapter: options.exeDevVmAdapter,
@@ -198,11 +201,14 @@ export function createCloudIssueVmDrivers(
             return issueVmSettings(configFromSections(sections).issueVm);
           }),
       }),
-      shared("exe-dev", async (name) => {
-        const vm = await options.exeDevVmAdapter.inspect(name);
-        if (vm === null) throw new ProvisioningError("getVm", "missing", `No VM ${name}`);
-        return { name, ...vm };
-      }),
+      {
+        verifyWake: verifyRemoteWake(options.exeDevVmAdapter),
+        ...shared("exe-dev", async (name) => {
+          const vm = await options.exeDevVmAdapter.inspect(name);
+          if (vm === null) throw new ProvisioningError("getVm", "missing", `No VM ${name}`);
+          return { name, ...vm };
+        }),
+      },
     ),
     boat: checked(
       "boat",
@@ -222,4 +228,23 @@ export function createCloudIssueVmDrivers(
       ),
     ),
   };
+  const { installed } = given;
+  if (installed)
+    for (const plugin of installed.providers) {
+      const id = plugin.definition.name;
+      if (id === "host" || id === "hetzner" || id in drivers) continue;
+      const driver = installedVmDriver(plugin, {
+        store,
+        now,
+        mintToken,
+        remember,
+        clock: given.clock,
+        onPhase: given.onPhase,
+        reportProviderProgress: true,
+        runnerVersion: installed.runnerVersion,
+        loadBootstrap: async () => recordingJoins(store, now, await installed.bootstrap(plugin)),
+      });
+      if (driver) drivers[id] = driver;
+    }
+  return drivers;
 }

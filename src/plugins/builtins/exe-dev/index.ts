@@ -19,6 +19,7 @@ type ExeDevTransport = {
     request: { key: string; image?: string },
   ): Promise<ProviderVmRef>;
   getVm(name: string): Promise<{ state: Exclude<ProviderVmState, "missing">; status: string }>;
+  verifyInbound?(name: string): Promise<void>;
   listVms(): Promise<readonly { status: string }[]>;
   deleteVm(name: string): Promise<"deleted" | "missing">;
   pauseVm(name: string): Promise<void>;
@@ -37,7 +38,14 @@ export const exeDevVmSettings = {
 
 export const exeDevVmDefinition = definePlugin({
   kind: "vm-provider",
-  vm: { label: "exe.dev", secret: { name: "exe-dev", label: "exe.dev API token" }, member: true },
+  vm: {
+    namePrefix: "paws-iv-",
+    recheckWake: true,
+    reuseSleeping: true,
+    label: "exe.dev",
+    secret: { name: "exe-dev", label: "exe.dev API token" },
+    member: true,
+  },
   name: "exe-dev",
   apiVersion: PLUGIN_API_VERSION,
   implementationVersion: "0.1.0",
@@ -163,7 +171,18 @@ export function createExeDevVmPlugin(
     definition: exeDevVmDefinition,
     secret: exeDevVmDefinition.vm.secret,
     capabilities: { sleep: true, exec: true, snapshot: false } as const,
-    adapter: { ...adapter, bootstrap, createIssueVm, inspect, listVms: () => client.listVms() },
+    adapter: {
+      ...adapter,
+      bootstrap,
+      createIssueVm,
+      inspect,
+      listVms: () => client.listVms(),
+      async verifyInbound(name: string) {
+        if (!client.verifyInbound)
+          throw new Error("exe.dev did not confirm private inbound access.");
+        await client.verifyInbound(name);
+      },
+    },
   };
   return plugin satisfies VmProviderPlugin;
 }

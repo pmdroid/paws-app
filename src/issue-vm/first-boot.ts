@@ -18,7 +18,7 @@ import type { VmLifecycleReporter, VmRunnerBootstrap } from "../plugins";
 import { RUNNER_ONLINE_MS } from "../runner-placement";
 import { MINIMUM_RUNNER_VERSION, runnerReleaseAtLeast } from "../runner-protocol";
 import { workspaceId, workspaceSecret, workspaceTokenHash } from "../workspace";
-import { issueVmName, IssueVmCreateAbandonedError } from "./driver";
+import { IssueVmCreateAbandonedError } from "./driver";
 import type { IssueVmCall, IssueVmDriver, IssueVmPhaseObserver } from "./lifecycle";
 import { createIssueVmProgressReporter } from "./provider-progress";
 import { DEFAULT_ISSUE_VM, requireIssueVmSize } from "./resources";
@@ -56,7 +56,11 @@ type FirstBootOptions = {
   store: Db;
   adapter: FirstBootIssueVmAdapter;
   bootstrap: Extract<VmRunnerBootstrap, { kind: "first-boot" }>;
-  size: NonNullable<IssueVm["provisionedSize"]>;
+  size:
+    | NonNullable<IssueVm["provisionedSize"]>
+    | readonly NonNullable<IssueVm["provisionedSize"]>[];
+  namePrefix?: string;
+  verifyInbound?(name: string): Promise<void>;
   runnerVersion: string;
   // Security: A separate admission gate; changing it never removes the cleanup driver.
   canCreate(): boolean;
@@ -74,6 +78,7 @@ const TEN_MINUTES = 600_000;
 
 export function createFirstBootIssueVmDriver(options: FirstBootOptions): IssueVmDriver {
   const { store, adapter, bootstrap } = options;
+  const issueVmName = (id: string) => (options.namePrefix ?? "paws-") + id.toLowerCase();
   const now = options.now ?? Date.now;
   const wait = options.wait ?? ((ms, signal) => delay(ms, undefined, { signal }));
   const reporter = (id: string, operation: "create" | "delete", call: IssueVmCall) =>
@@ -132,10 +137,13 @@ export function createFirstBootIssueVmDriver(options: FirstBootOptions): IssueVm
       const name = issueVmName(id);
       const operationId = `paws-issue-vm-${id}-${call.generation}`;
       const token = workspaceSecret();
-      const { issuanceId, expiresAt, deadlineAt } = await store.transaction(function* (q) {
+      const { issuanceId, expiresAt, deadlineAt, size } = await store.transaction(function* (q) {
         const vm = yield* current(q, id, call);
         const spec = vm.spec ?? DEFAULT_ISSUE_VM;
-        requireIssueVmSize([options.size], spec);
+        const size = requireIssueVmSize(
+          "vcpus" in options.size ? [options.size] : options.size,
+          spec,
+        );
         if (spec.packages.length > 0)
           throw new Error(
             "This first-boot provider does not install repository-specified system packages.",
@@ -161,11 +169,12 @@ export function createFirstBootIssueVmDriver(options: FirstBootOptions): IssueVm
         yield* setIssueVmProvisionedSizeSteps(q, {
           id,
           generation: vm.generation,
-          size: options.size,
+          size,
         });
         yield* markIssueVmTokenMintedSteps(q, { id, now: at });
         if (options.onPhase) yield* options.onPhase(q, vm.itemId, at);
         return {
+          size,
           issuanceId: newIssuanceId,
           expiresAt: tokenExpiresAt,
           deadlineAt: claimDeadlineAt,
@@ -180,7 +189,7 @@ export function createFirstBootIssueVmDriver(options: FirstBootOptions): IssueVm
       });
       const progress = reporter(id, "create", call);
       call.signal.throwIfAborted();
-      const { vcpus, memoryGb, diskGb } = options.size;
+      const { vcpus, memoryGb, diskGb } = size;
       await adapter.createFirstBoot(
         name,
         { cpu: vcpus, memoryGb, diskGb, startupData },
@@ -197,6 +206,7 @@ export function createFirstBootIssueVmDriver(options: FirstBootOptions): IssueVm
             call.signal.throwIfAborted();
             if (vm.name !== name || !options.canCreate())
               throw new IssueVmCreateAbandonedError(id, call.generation);
+            await options.verifyInbound?.(name);
             await options.allocation?.confirm(id, vm, call);
             const confirmed = await store.transaction((q) =>
               confirmIssueVmStartupSteps(q, {

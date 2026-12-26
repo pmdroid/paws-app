@@ -9,7 +9,8 @@ export class BoatIssueVmError extends Error {
 }
 
 export class WakeCheckError extends BoatIssueVmError {
-  constructor(message: string) {
+  constructor(message: string, cause?: unknown) {
     super("failed", message);
+    this.cause = cause;
   }
 }

@@ -42,6 +42,7 @@ export type IssueExeDevVmAdapter = {
     },
     reporter?: VmLifecycleReporter,
   ): Promise<{ vm: CreatedVm; image: "yes" | "no" }>;
+  verifyInbound(name: string): Promise<void>;
   status(name: string): Promise<ProviderVm["state"] | "missing">;
   inspect(name: string): Promise<Pick<ProviderVm, "state" | "status"> | null>;
   exec(name: string, command: string, options: { timeoutMs: number }): ReturnType<ExeDev["execVm"]>;
@@ -118,8 +119,14 @@ export function createExeDevIssueVms({
         },
         input.reporter,
       );
+      await input.owned?.();
       budget.check("recording the created VM");
       await remember(input.name, created.id, version === undefined ? undefined : image === "no");
+      if (adapter.bootstrap.prepare) {
+        await input.owned?.();
+        budget.check("preparing the VM");
+        await adapter.bootstrap.prepare(input.name, budget.within(60_000));
+      }
       if (input.packages?.length) {
         budget.check("installing packages");
         await input.reporter?.report({ stage: "installing_packages" });
