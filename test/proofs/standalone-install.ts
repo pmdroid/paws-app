@@ -245,7 +245,8 @@ export default {
       );
       proof.expect(
         "the transcripts are stored on this computer and open from there",
-        stored.length === MODES.length &&
+        // Why: A long turn uploads its transcript in more than one chunk, each a file of its own.
+        stored.length >= MODES.length &&
           [ANSWER, PLAN, DELIVERED].every((text) => shown.some((log) => log.includes(text))),
         { stored, shown },
       );
