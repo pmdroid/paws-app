@@ -353,7 +353,7 @@ function ChatAlertsForm({ initial }: { initial: Destinations }) {
               <Button
                 {...secondary}
                 disabled={!stored || url !== ""}
-                onClick={() => act("Test message sent.", write("POST"))}
+                onClick={() => act("Test message sent.", write("POST", { test: "chat" }))}
               >
                 Send test
               </Button>

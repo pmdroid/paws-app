@@ -3,11 +3,12 @@ import type { Q } from "./db";
 import { enqueueOutboxOnceSteps } from "./outbox";
 import { readSettingSteps, updateSettingSteps } from "./settings";
 
-export type AlertDestinationKind = "chat";
+export type AlertDestinationKind = "chat" | "email";
 // Why: Each kind has its own setting, so two admins who save at once don't undo each other.
 const settingKey = (workspaceId: string, kind: AlertDestinationKind) =>
   `alert.destination.${kind}:${workspaceId}`;
-const deliveryKey = (workspaceId: string) => `alert:chat:${workspaceId}:`;
+const deliveryKey = (kind: AlertDestinationKind, workspaceId: string) =>
+  `alert:${kind}:${workspaceId}:`;
 
 // Why: Each level is sent once a month, so the tries last through an outage of about 20 minutes.
 const MAX_ATTEMPTS = 25;
@@ -31,24 +32,27 @@ export function* setAlertsEnabledSteps(
  * a message twice but can't lose it.
  */
 export function* enqueueAlertSteps(q: Q, key: string, alert: AlertDelivery, now: number) {
-  if (!(yield* alertsEnabledSteps(q, alert.workspaceId, "chat"))) return;
-  yield* enqueueOutboxOnceSteps(q, {
-    target: "alert",
-    op: "chat",
-    idempotencyKey: `${deliveryKey(alert.workspaceId)}${key}`,
-    payload: alert,
-    maxAttempts: MAX_ATTEMPTS,
-    now,
-  });
+  for (const kind of ["chat", "email"] as const)
+    if (yield* alertsEnabledSteps(q, alert.workspaceId, kind))
+      yield* enqueueOutboxOnceSteps(q, {
+        target: "alert",
+        op: kind,
+        idempotencyKey: `${deliveryKey(kind, alert.workspaceId)}${key}`,
+        payload: alert,
+        maxAttempts: MAX_ATTEMPTS,
+        now,
+      });
 }
 
-export function* lastAlertDeliverySteps(q: Q, workspaceId: string) {
+export function* lastAlertDeliverySteps(q: Q, workspaceId: string, kind: AlertDestinationKind) {
   const o = q.t.outbox;
   const row = yield* q.one(
     q.orm
       .select({ status: o.status, attempts: o.attempts, error: o.error, createdAt: o.createdAt })
       .from(o)
-      .where(and(eq(o.target, "alert"), like(o.idempotencyKey, `${deliveryKey(workspaceId)}%`)))
+      .where(
+        and(eq(o.target, "alert"), like(o.idempotencyKey, `${deliveryKey(kind, workspaceId)}%`)),
+      )
       .orderBy(desc(o.id))
       .limit(1),
   );
