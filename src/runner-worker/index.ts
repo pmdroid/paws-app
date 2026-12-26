@@ -72,6 +72,7 @@ import { missingToolchainQuestion } from "./toolchain";
 import {
   refreshOpenCodeReturn,
   collectOpenCodeCredential,
+  followOpenCodeRenewals,
   googleAiPlanAllowance,
   googleAiPlanModel,
   migrateOpenCodeDatabase,
@@ -1315,8 +1316,11 @@ export async function executeRunnerCommand(
   const handoffFailure = new Error("OpenCode sign-in return or cleanup could not be verified");
 
   let placedOpenCode: string | null = null;
+  let stopFollowing: (() => void) | undefined;
   const googlePlan = !!binding && usesGoogleAiPlan(home, binding.agent);
   const returnCredentials = () => {
+    stopFollowing?.();
+    stopFollowing = undefined;
     const recipient = job.credentials?.certificate;
     if (exitPending || credentialsReturned || !recipient || !binding) return;
     credentialsReturned = true;
@@ -2102,6 +2106,10 @@ export async function executeRunnerCommand(
         () =>
           readOpenCodeVersion(resolveOpencodeCommand().command, temporary ? agentEnv : undefined),
         temporary?.directory,
+      );
+    if (placedOpenCode !== null || (googlePlan && !options.preserveStalled))
+      stopFollowing = followOpenCodeRenewals(home, temporary?.directory ?? home, (error) =>
+        journalCaught(error, "runner-worker.followOpenCodeRenewals", null),
       );
 
     const toolCalls = new Map<string, { askTeam: boolean }>();

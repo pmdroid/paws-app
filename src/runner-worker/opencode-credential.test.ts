@@ -16,6 +16,7 @@ import {
   OPENCODE_DATABASE,
   refreshOpenCodeReturn,
   collectOpenCodeCredential,
+  followOpenCodeRenewals,
   placeOpenCodeCredential,
 } from "./opencode-credential";
 
@@ -276,4 +277,87 @@ test("the Google AI plan uses the execution database only", async () => {
   );
   expect(existsSync(join(account, OPENCODE_DATABASE))).toBe(false);
   expect(rows(directory).map((row) => row.integration_id)).toEqual(["google-ai-plan"]);
+});
+
+test.each(["opencode", "google-ai-plan"] as const)(
+  "a turn gets a renewed %s sign-in and never an older one",
+  async (integration) => {
+    const plan = integration === "google-ai-plan";
+    const path = plan ? GOOGLE_AI_PLAN_CREDENTIAL_FILE : OPENCODE_CREDENTIAL_FILE;
+    const signIn = (access: string, expires: number, refresh = "") =>
+      JSON.stringify({ type: "oauth", access, refresh, expires });
+    const account = home(null);
+    mkdirSync(dirname(join(account, path)), { recursive: true });
+    const deliver = (value: string) => writeFileSync(join(account, path), value);
+    deliver(signIn("first", 1_000));
+    const directory = home(null);
+    await placeOpenCodeCredential(
+      account,
+      "opencode",
+      migrate(directory),
+      async () => "2.6.4",
+      directory,
+    );
+    const id = rows(directory)[0]!.id;
+    const errors: unknown[] = [];
+    let check = () => {};
+    let stopped = false;
+    const stop = followOpenCodeRenewals(
+      account,
+      directory,
+      (error) => errors.push(error),
+      (run) => {
+        check = run;
+        return () => (stopped = true);
+      },
+    );
+    const held = () => rows(directory).map((row) => ({ id: row.id, ...JSON.parse(row.value) }));
+
+    check();
+    deliver(signIn("second", 2_000));
+    check();
+    expect(held()).toMatchObject([{ id, access: "second", expires: 2_000 }]);
+    deliver(signIn("late", 1_500));
+    check();
+    deliver(signIn("own-refresh", 3_000, "refresh"));
+    check();
+    expect(held()).toMatchObject([{ id, access: "second" }]);
+
+    deliver("private-half");
+    check();
+    check();
+    expect(errors).toHaveLength(1);
+    expect(String(errors[0])).not.toContain("private");
+    deliver(signIn("third", 3_000));
+    check();
+    expect(held()).toMatchObject([{ id, access: "third" }]);
+    rmSync(join(account, path));
+    check();
+    expect(errors).toHaveLength(1);
+    stop();
+    expect(stopped).toBe(true);
+  },
+);
+
+test("a renewed sign-in never brings back one OpenCode removed", async () => {
+  const account = home(credential.replace("refresh-1", ""));
+  const directory = home(null);
+  await placeOpenCodeCredential(account, "opencode", migrate(directory), undefined, directory);
+  const db = new Database(join(directory, OPENCODE_DATABASE));
+  db.run("DELETE FROM credential");
+  db.close();
+  let check = () => {};
+  followOpenCodeRenewals(
+    account,
+    directory,
+    (error) => {
+      throw error;
+    },
+    (run) => {
+      check = run;
+      return () => {};
+    },
+  );
+  check();
+  expect(rows(directory)).toEqual([]);
 });

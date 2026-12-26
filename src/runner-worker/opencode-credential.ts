@@ -8,6 +8,7 @@ import {
   writeOpenCodeCredential,
 } from "../acp";
 import {
+  accessCredentialExpiry,
   GOOGLE_AI_PLAN_CREDENTIAL_FILE,
   type RunnerCodingAgent,
   type RunnerAgentCredentialFiles,
@@ -19,7 +20,7 @@ import { openCodeCredentials } from "../runner-execution";
 export const OPENCODE_CREDENTIAL_FILE = openCodeCredentials.stored;
 export const OPENCODE_DATABASE = ".local/share/opencode/opencode.db";
 const MIGRATE_MS = 120_000;
-const CURRENT = `SELECT id, value, time_created FROM credential WHERE integration_id = 'opencode'
+const CURRENT = `SELECT id, value, time_created FROM credential WHERE integration_id = ?
   ORDER BY active DESC, time_created DESC, id DESC LIMIT 1`;
 
 type Row = { value: string };
@@ -101,6 +102,50 @@ export async function placeOpenCodeCredential(
   return value;
 }
 
+const FOLLOW_MS = 30_000;
+
+/* Why: Paws renews an access-only sign-in in the account home ten minutes before it ends. OpenCode
+ * reads its database again five minutes before, so the turn needs the new one there by then.
+ */
+export function followOpenCodeRenewals(
+  home: string,
+  databaseHome: string,
+  onError: (error: Error) => void,
+  schedule: (check: () => void) => () => void = (check) => {
+    const timer = setInterval(check, FOLLOW_MS);
+    return () => clearInterval(timer);
+  },
+): () => void {
+  let applied: string | null = null;
+  let failed = false;
+  return schedule(() => {
+    try {
+      const plan = usesGoogleAiPlan(home, "opencode");
+      const path = plan ? GOOGLE_AI_PLAN_CREDENTIAL_FILE : OPENCODE_CREDENTIAL_FILE;
+      const file = join(home, path);
+      if (!existsSync(file)) return;
+      const raw = readOpenCodeCredential(file);
+      if (raw === applied) return;
+      const expiry = accessCredentialExpiry([{ path, data: Buffer.from(raw).toString("base64") }]);
+      const integration = plan ? "google-ai-plan" : "opencode";
+      const current = currentOpenCodeCredential(databaseHome, integration);
+      // Invariant: OpenCode renews a sign-in that has its own refresh token. A removed or newer one stays as it is.
+      if (expiry !== null && current && expiry > (Number(JSON.parse(current).expires) || 0))
+        writeOpenCodeCredential(
+          join(databaseHome, OPENCODE_DATABASE),
+          plan ? readGoogleAiPlanCredential(file) : raw,
+          integration,
+        );
+      applied = raw;
+      failed = false;
+    } catch {
+      // Security: JSON errors may quote bytes of the sign-in.
+      if (!failed) onError(new Error("A renewed OpenCode sign-in could not reach the turn"));
+      failed = true;
+    }
+  });
+}
+
 export function refreshOpenCodeReturn(
   files: RunnerAgentCredentialFiles,
   directory: string,
@@ -113,11 +158,11 @@ export function refreshOpenCodeReturn(
   file.data = Buffer.from(value).toString("base64");
 }
 
-function currentOpenCodeCredential(home: string) {
+function currentOpenCodeCredential(home: string, integration = "opencode") {
   const db = open(home);
   let current: string | undefined;
   try {
-    current = db.query<Row, []>(CURRENT).get()?.value;
+    current = db.query<Row, [string]>(CURRENT).get(integration)?.value;
   } finally {
     db.close();
   }
