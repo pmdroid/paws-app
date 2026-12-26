@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { linkSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { accountAgentEnv } from "../acp";
@@ -67,7 +67,7 @@ test("a malformed API key sets nothing and the journal names the file, not the k
   const lines: string[] = [];
   const restore = setJournalSink((line) => lines.push(line));
   try {
-    for (const key of ["", `${KEY} trailing`, `${KEY}\n`, "x".repeat(513), 42]) {
+    for (const key of ["", `${KEY} trailing`, `${KEY}\0`, `${KEY}\n`, "x".repeat(513), 42]) {
       const dir = apiKeyHome("codex", key);
       expect(accountAgentEnv("codex", dir)).toEqual({});
       expect(lines.at(-1)).toContain(join(dir, ".paws/api-key.json"));
@@ -95,4 +95,51 @@ test("a review command gets the account's API key variable", () => {
     HOME: claude,
     ANTHROPIC_API_KEY: KEY,
   });
+});
+
+test("an account cannot redirect the review environment to another binding", () => {
+  const other = apiKeyHome("codex", KEY, "sk-ant-oat01-fixture");
+  const alias = join(home(), "alias");
+  symlinkSync(other, alias);
+  expect(() => reviewCommandEnv("claude", { HOME: alias })).toThrow("Invalid account home");
+  for (const [agent, folder, file] of [
+    ["claude", ".claude", "paws-oauth.json"],
+    ["codex", ".paws", "api-key.json"],
+  ] as const) {
+    const redirected = home();
+    symlinkSync(join(other, folder), join(redirected, folder));
+    expect(() => reviewCommandEnv(agent, { HOME: redirected })).toThrow("is unreadable");
+    for (const link of [symlinkSync, linkSync]) {
+      const root = home();
+      mkdirSync(join(root, folder));
+      link(join(other, folder, file), join(root, folder, file));
+      expect(() => reviewCommandEnv(agent, { HOME: root })).toThrow("is unreadable");
+    }
+  }
+});
+
+test("damaged credentials fail before launch without leaking their contents or switching payers", () => {
+  const root = apiKeyHome("claude", KEY, "sk-ant-oat01-fixture");
+  const setup = join(root, ".claude/paws-oauth.json");
+  const lines: string[] = [];
+  const restore = setJournalSink((line) => lines.push(line));
+  try {
+    for (const damaged of [
+      KEY,
+      JSON.stringify({ kind: "oauth_token", token: "wrong-format" }),
+      "x".repeat(196_609),
+    ]) {
+      writeFileSync(setup, damaged);
+      expect(() => accountAgentEnv("claude", root)).toThrow(
+        new Error("The account's .claude/paws-oauth.json is unreadable"),
+      );
+    }
+    writeFileSync(join(root, ".paws/api-key.json"), KEY);
+    expect(() => accountAgentEnv("opencode", root)).toThrow(
+      new Error("The account's .paws/api-key.json is unreadable"),
+    );
+  } finally {
+    restore();
+  }
+  expect(lines.some((line) => line.includes(KEY))).toBe(false);
 });
