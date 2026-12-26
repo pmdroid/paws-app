@@ -54,6 +54,7 @@ const agentPath = new RegExp(
 export type RunnerHostConfig = {
   controlPlaneUrl: string;
   runnerApiUrl: string;
+  serverCa?: string;
 };
 
 export function createRunnerHttp(

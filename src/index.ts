@@ -127,7 +127,6 @@ import {
   resolveTimeLimits,
   loadRunnerRoles,
   loadRunnerControl,
-  loadRunnerUrl,
   pawsPaths,
   readMergeSettings,
   readQueueSettings,
@@ -507,6 +506,7 @@ import { AGENT_PACKAGES, createAgentCatalog, createNpmRegistry } from "./agent-c
 import { AGENT_UPDATES_JOB, AGENT_UPDATES_TICK_MS, createAgentUpdates } from "./agent-updates";
 import {
   loadPublicTls,
+  loadRunnerCa,
   loadRunnerTls,
   publicTlsProxy,
   validatePublicTls,
@@ -679,9 +679,13 @@ function checkStartup(envSource: EnvSource, execution: string | undefined) {
   );
   if (execution === "remote" && runnerDispatch === null)
     throw new Error("Remote execution requires runner HTTPS and GitHub App repository access.");
-  if (runnerConfig !== null && !publicDashboard)
-    throw new Error("Runner control requires the public HTTPS dashboard.");
+  if (runnerConfig !== null && !publicDashboard && runnerConfig.enrollment === null)
+    throw new Error(
+      "Runner control requires the public HTTPS dashboard or PAWS_RUNNER_ENROLLMENT_HOST.",
+    );
   const runnerTls = runnerConfig === null ? undefined : loadRunnerTls(runnerConfig, tls, proxy);
+  const runnerAddress = loadRunnerControl(envSource, settings.env);
+  const runnerCa = loadRunnerCa(runnerAddress?.caPath ?? null, runnerTls);
   if (publicDashboard) {
     const origin = settings.publicUrl === null ? null : new URL(settings.publicUrl);
     if (
@@ -704,6 +708,8 @@ function checkStartup(envSource: EnvSource, execution: string | undefined) {
     runnerConfig,
     runnerDispatch,
     runnerTls,
+    runnerAddress,
+    runnerCa,
   };
 }
 
@@ -745,6 +751,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const startup = checkStartup(envSource, execution);
   const { publicDashboard, githubSignIn, proxy, tls, runnerConfig, runnerDispatch, runnerTls } =
     startup;
+  const { runnerAddress, runnerCa } = startup;
   const { databaseUrl } = startup.settings;
   const components = roleComponents(startup.settings.role);
   const storageMode = storageModeOf(envSource);
@@ -979,11 +986,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       });
       agentLabels = agentPlugins.labels();
     }
-    const runnerListener = loadRunnerControl(envSource, startup.settings.env);
     const hetznerUi = await openHetznerUiSetup(
       store,
       envSource,
-      hetznerEndpoints(runtime.publicUrl, runnerListener),
+      hetznerEndpoints(runnerAddress?.enrollment?.url ?? runtime.publicUrl, runnerAddress),
     );
     const hetznerConfig = hetznerUi.config;
     const hetznerTokenPath = vmProviderTokenPath(paths.home, "hetzner");
@@ -1015,7 +1021,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           runnerSha256: config.runnerSha256,
           controlPlaneUrl: config.controlPlaneUrl,
           runnerApiUrl: config.runnerApiUrl,
-          serverCa: config.serverCaFile ? readFileSync(config.serverCaFile, "utf8") : null,
+          serverCa: config.serverCaFile ? readFileSync(config.serverCaFile, "utf8") : runnerCa,
         },
       );
     let hetznerProblem = hetznerUi.problem;
@@ -1939,6 +1945,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       skillObjects: skillRegistry.objects,
       publicUrl: runtime.publicUrl,
       runnerUrl: runnerConfig.url,
+      enrollment: runnerConfig.enrollment && {
+        url: runnerConfig.enrollment.url,
+        listener: { ...runnerConfig.enrollment, tls: runnerTls! },
+      },
+      serverCa: runnerCa,
       storageReports: async (request, runnerId) =>
         (await storageUsage.fetch(request, runnerId)) ?? runnerHostMetrics.fetch(request, runnerId),
       issueVms: (request, runnerId) => handleVmHostRunnerRequest(request, runnerId, store),
@@ -2076,7 +2087,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       }
     },
     publicUrl: runtime.publicUrl,
-    runnerUrl: loadRunnerUrl(envSource, startup.settings.env),
+    enrollmentUrl: runnerAddress?.enrollment?.url ?? null,
+    runnerUrl: runnerAddress?.url ?? null,
+    serverCa: runnerCa,
     latestRelease: () => latestRunnerRelease(),
     runnerControl: async () => {
       await runnerReady;
@@ -4458,7 +4471,7 @@ if (import.meta.main || compiled()) {
     tlsReloads = operation.catch(() => undefined);
     return operation;
   };
-  if (process.env.PAWS_PUBLIC_DASHBOARD === "1")
+  if (process.env.PAWS_PUBLIC_DASHBOARD === "1" || process.env.PAWS_RUNNER_ENROLLMENT_HOST)
     process.on("SIGHUP", () => {
       if (exiting) return;
       void reloadPublicTls(process.env, {

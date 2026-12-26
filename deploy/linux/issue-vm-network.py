@@ -73,8 +73,12 @@ def paws_relay(config=None, resolve=socket.getaddrinfo):
             entries = resolve(host, port, socket.AF_INET, socket.SOCK_STREAM)
         except OSError:
             continue
-        if entries:
-            relay.append((hosts[host], entries[0][4][0], port))
+        # Why: Linux drops packets forwarded to a loopback address unless route_localnet is on, so such a relay would only time out inside the VM.
+        reachable = [entry[4][0] for entry in entries if not ipaddress.IPv4Address(entry[4][0]).is_loopback]
+        if reachable:
+            relay.append((hosts[host], reachable[0], port))
+        elif entries:
+            print(f"Issue VMs cannot reach {host}:{port}: it resolves to {entries[0][4][0]} on this host. Point it at an address other than loopback.", file=sys.stderr, flush=True)
     return relay
 
 
