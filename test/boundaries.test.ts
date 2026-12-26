@@ -307,7 +307,7 @@ describe("plugin import boundary", () => {
 
   test("the core imports the plugin packages only through src/plugins/index.ts", () => {
     const packages = pluginPackages();
-    const importers = coreSources()
+    const importers = coreSources({ tests: true })
       .filter(({ file, source }) => packages.some((root) => packageReferences(root, file, source)))
       .map(({ file }) => relative(SRC, file));
     expect(importers).toEqual(["plugins/index.ts"]);
@@ -323,9 +323,9 @@ function pluginPackages(): string[] {
     .filter((root) => root !== GITHUB && existsSync(join(root, "src")));
 }
 
-function coreSources() {
+function coreSources({ tests = false } = {}) {
   return walk(SRC)
-    .filter((file) => /\.[cm]?tsx?$/.test(file) && !/\.test\.tsx?$/.test(file))
+    .filter((file) => /\.[cm]?tsx?$/.test(file) && (tests || !/\.test\.tsx?$/.test(file)))
     .map((file) => ({ file, source: readFileSync(file, "utf8") }));
 }
 
@@ -422,9 +422,10 @@ describe("GitHub package", () => {
         {
           name: "record",
           setup(builder) {
-            builder.onLoad({ filter: /\.ts$/ }, async ({ path }) => {
+            builder.onLoad({ filter: /\.(ts|json)$/ }, async ({ path }) => {
               loaded.push(path);
-              return { loader: "ts", contents: await Bun.file(path).text() };
+              const loader = path.endsWith(".json") ? "json" : "ts";
+              return { loader, contents: await Bun.file(path).text() };
             });
           },
         },
