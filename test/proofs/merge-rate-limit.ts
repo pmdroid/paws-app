@@ -76,26 +76,28 @@ export default {
       );
     }
     let calls = 0;
+    let refused = 0;
     proof.github.client.request = (request) => {
       calls++;
-      return request.method === "GET" && /\/pulls\/\d+$/.test(request.path)
-        ? limited.request(request)
-        : fake(request);
+      if (request.method !== "GET" || !/\/pulls\/\d+$/.test(request.path)) return fake(request);
+      refused++;
+      return limited.request(request);
     };
     const held = async () =>
       (await listJobs(proof.store)).find(
         (job) =>
           job.queue === JOB_KIND.merge &&
           job.status === "pending" &&
-          (job.payload as { githubWorkspaceFaultLogged?: boolean }).githubWorkspaceFaultLogged,
+          refused > 0 &&
+          job.runAt >= resetAt + 30_000,
       );
-    await proof.waitFor("the mergeable read parks the merge", async () => !!(await held()), 5_000);
+    await proof.waitFor("the pull request read parks the merge", async () => !!(await held()));
     const hold = await held();
     let ticks = 0;
     const before = calls;
     await proof.waitFor("three scheduler ticks during the hold", async () => ++ticks === 4);
     proof.expect(
-      "the workspace hold stops GitHub calls without spending an attempt",
+      "the wait for the reset stops GitHub calls without spending an attempt",
       hold?.attempts === 0 && calls === before && proof.github.merged.size === 0,
       hold,
     );

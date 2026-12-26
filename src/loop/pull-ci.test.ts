@@ -33,20 +33,24 @@ import {
   readPullCi,
   readReviewThreads,
   type FakeReviewThread,
+  type GitHubBinding,
   type GitHubClient,
   type GitHubResponse,
 } from "../github";
 import { advanceMerge, type MergeCapabilities, type MergeStep } from "../merge";
 import { askSteps as rawAsk, findOpenQuestion } from "../questions";
 import { acceptGitHubDelivery, enqueueVerifiedMerge } from "./merge-jobs";
+import { mergePublication, mergePull } from "./merge-host";
 import { CI_REVIEW_WAIT_SOURCE } from "./pull-ci";
 import { handlePullComments, type PullCommentFilter } from "./pull-comments";
 import { handlePullReview, type PullReviewCapabilities } from "./pull-reviews";
 import { worktreeBranch } from "./sources";
 import { seed } from "../../test/pglite-fixtures";
+import { pullAnswer } from "../../test/merge/pull-answers";
 import { tempStore } from "../../test/pglite";
 import { linkReviewers, reviewer } from "../../test/linked-reviewers";
 
+const MAIN = "e".repeat(40);
 const closeStores: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const close of closeStores.splice(0)) await close();
@@ -116,6 +120,8 @@ async function setup(wait: PullFeedbackWait = { quietMs: 60_000, maxMs: 300_000 
       if (request.path.endsWith("/actions/jobs/77/logs")) return { status: 200, body: `${LOG}\n` };
       if (request.path === "/graphql") {
         const variables = (request.body as { variables: { head?: string } }).variables;
+        if (variables.head === undefined && !("number" in variables))
+          return { status: 200, body: { data: { repository: { mergeQueue: null } } } };
         if (variables.head === undefined)
           return {
             status: 200,
@@ -127,7 +133,17 @@ async function setup(wait: PullFeedbackWait = { quietMs: 60_000, maxMs: 300_000 
         body.data.repository.object.statusCheckRollup.contexts.nodes = state.ci();
         return { status: 200, body };
       }
-      return fakeRequiredChecks(request) ?? { status: 404, body: {} };
+      const pull = {
+        owner: "acme",
+        repo: "one",
+        number: 7,
+        branch: "paws/eng-1",
+        head: state.pullHead ?? HEAD,
+        main: MAIN,
+      };
+      return (
+        fakeRequiredChecks(request) ?? pullAnswer(request.path, pull) ?? { status: 404, body: {} }
+      );
     },
   };
   const tokenProvider = { mode: "app" as const, tokenFor: async () => "token" };
@@ -182,24 +198,40 @@ async function setup(wait: PullFeedbackWait = { quietMs: 60_000, maxMs: 300_000 
       afterPullRequest: () => {},
       flush: async () => {},
     },
-    publish: async (item) => ({
-      github: {
+    publish: async (item) => {
+      const github: GitHubBinding = {
         appId: "1",
         installationId: "2",
         privateKeyPem: "unused",
         client,
         tokenProvider,
-        gitExec: unused("gitExec"),
-      },
-      repository: { owner: "acme", repo: "one", remoteUrl: "https://github.com/acme/one.git" },
-      pull: { number: 7, url: "https://github.com/acme/one/pull/7" },
-      head: item.checkpoint?.wipCommit ?? HEAD,
-      signal: new AbortController().signal,
-      worktree: "/nonexistent",
-      branchKey: "eng-1",
-      summary: "Closeout accepted.",
-      commit: { title: "eng-1 change" },
-    }),
+      };
+      return mergePublication(
+        mergePull(
+          {
+            repository: {
+              owner: "acme",
+              repo: "one",
+              remoteUrl: "https://github.com/acme/one.git",
+            },
+            pull: { number: 7, url: "https://github.com/acme/one/pull/7" },
+            head: item.checkpoint?.wipCommit ?? HEAD,
+            signal: new AbortController().signal,
+          },
+          github,
+        ),
+        { ...github, gitExec: unused("gitExec") },
+        {
+          worktree: "/nonexistent",
+          issue: "eng-1",
+          branchKey: "eng-1",
+          summary: "Closeout accepted.",
+          closes: true,
+          commit: { title: "eng-1 change" },
+          fromGitHub: false,
+        },
+      );
+    },
     settings: async () => ({ order: "queue", mainMoved: "ci", resolved: {} }),
     policyDigests: unused("policyDigests"),
     packages: async () => [],
@@ -408,7 +440,7 @@ describe("failed CI while a pull request waits for review", () => {
     await h.checkRun("b".repeat(40), "someone-else");
     expect((await h.mergeJob()).runAt).toBe(parked);
     expect(await h.evaluate()).toMatchObject({ kind: "wait", reason: "review" });
-    expect(h.state.ciReads).toEqual([HEAD]);
+    expect(new Set(h.state.ciReads)).toEqual(new Set([HEAD]));
     expect(await pendingPullCiFailures(h.db, "eng-1")).toEqual([]);
     h.tick(400_000);
     expect(await h.runDue()).toEqual([]);

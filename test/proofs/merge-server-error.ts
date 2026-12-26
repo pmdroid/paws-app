@@ -53,7 +53,7 @@ export default {
       proof.expect(
         "the 500 was journaled once with its request id and body",
         journaled.length === 1 &&
-          journaled[0]!.includes("#1 GitHub HTTP 500, request id PROOF:500") &&
+          journaled[0]!.includes("acme/widgets#1: GitHub HTTP 500, request id PROOF:500") &&
           journaled[0]!.includes('body {"message":"Server Error"}'),
         journaled,
       );

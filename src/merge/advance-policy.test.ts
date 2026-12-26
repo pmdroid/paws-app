@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { JOB_KIND } from "../core";
 import { getWorkItem, listJobs } from "../db";
-import { mergeHarnessPg, type MergeHarnessPg } from "./advance-harness";
+import { mergeHarnessPg, type MergeHarnessPg } from "../../test/merge/advance-harness";
 import { tempStore } from "../../test/pglite";
 
 let harness: MergeHarnessPg | undefined;

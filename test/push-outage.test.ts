@@ -104,6 +104,7 @@ async function delegate(refusal: string) {
   let sequence = 0;
   const journaled: string[] = [];
   const restoreJournal = setJournalSink((line) => journaled.push(line));
+  const client = githubClient(layout.bare, createFakeGitHub());
   const orchestrator = attachOrchestrator({
     journal,
     store: db,
@@ -120,7 +121,7 @@ async function delegate(refusal: string) {
       appId: "1",
       installationId: "2",
       privateKeyPem: privateKey as string,
-      client: githubClient(layout.bare, createFakeGitHub()),
+      client,
     }),
     launch(input) {
       sequence += 1;

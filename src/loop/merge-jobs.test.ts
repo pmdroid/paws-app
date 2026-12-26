@@ -21,7 +21,7 @@ import {
   listWorkItemEventRows,
   markCloseoutAccepted,
 } from "../db";
-import { SquashServerError } from "../github";
+import { MergeCallError } from "../merge";
 import { answerSteps } from "../questions";
 import {
   GITHUB_QUEUE_WAIT_MS,
@@ -480,7 +480,7 @@ describe("merge job retries", () => {
         job,
         clock.now(),
         30_000,
-        new SquashServerError({ status: 500, body: {} }),
+        new MergeCallError("GitHub answered 500."),
       );
     });
     await loop.tick();
@@ -488,7 +488,7 @@ describe("merge job retries", () => {
       status: "pending",
       attempts: 0,
       runAt: clock.now() + 30_000,
-      lastError: "GitHub HTTP 500",
+      lastError: "GitHub answered 500.",
     });
   });
 });

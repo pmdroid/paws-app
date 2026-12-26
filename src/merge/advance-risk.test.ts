@@ -8,8 +8,13 @@ import {
   mergeQueuePosition,
   upsertMcpClientSteps,
 } from "../db";
-import { createFakeMergeQueue } from "../github";
-import { failingTest, mergeHarnessPg, pendingCi, type MergeHarnessPg } from "./advance-harness";
+import {
+  createFakeMergeQueue,
+  failingTest,
+  mergeHarnessPg,
+  pendingCi,
+  type MergeHarnessPg,
+} from "../../test/merge/advance-harness";
 import { tempStore } from "../../test/pglite";
 import { seed } from "../../test/pglite-fixtures";
 import { mergeable, type MergeFacts } from "./mergeable";

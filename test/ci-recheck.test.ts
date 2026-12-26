@@ -103,8 +103,9 @@ test("a merge-queue re-check waits for CI, sends red CI to a fix, a conflict to 
   const client = githubClient(layout.bare, github);
   const heads: string[] = [];
   const reads = new Map<string, number>();
-  const ci = (head: string): GitHubResponse => {
-    if (head === conflicted) return { status: 200, body: fakeMergeReadiness(head) };
+  const ci = async (head: string): Promise<GitHubResponse> => {
+    const main = (await git(layout.bare, ["rev-parse", "main"])).trim();
+    if (head === conflicted) return { status: 200, body: fakeMergeReadiness(head, main) };
     if (!heads.includes(head)) heads.push(head);
     const read = (reads.get(head) ?? 0) + 1;
     reads.set(head, read);
@@ -113,7 +114,7 @@ test("a merge-queue re-check waits for CI, sends red CI to a fix, a conflict to 
       nth < 2
         ? [shard(0, "FAILURE", nth + 1), shard(1, "SUCCESS", nth + 1)]
         : [shard(0, read === 1 ? null : "SUCCESS", 3), shard(1, "SUCCESS", 3)];
-    const body = fakeMergeReadiness(head);
+    const body = fakeMergeReadiness(head, main);
     body.data.repository.object.statusCheckRollup.contexts.nodes = checks;
     return { status: 200, body };
   };

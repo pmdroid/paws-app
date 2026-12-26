@@ -1,7 +1,10 @@
+import { journal } from "../journal";
 import {
+  headContains,
   capCommitMessage,
-  compareOnGitHub,
   denialReason,
+  GitHubHttpError,
+  githubRateLimitResetAt,
   hasMergeQueue,
   latestPerName,
   readBranchTip,
@@ -9,7 +12,6 @@ import {
   readPullMergeable,
   readPullReads,
   readPullReview,
-  readUpToDateRule,
   workflowRun,
   type GitHubCheck,
   type GitHubResponse,
@@ -27,7 +29,7 @@ import type {
   OpenThread,
 } from "../plugins";
 import { gitHubFailure, knownOr, unknown, type GitHubAccount, type SignedIn } from "./github-api";
-import { atBaseTip, readChange } from "./github-changes";
+import { atBaseTip, readChange, readPull } from "./github-changes";
 
 const RESULTS: ReadonlyMap<string, HostCheck["state"]> = new Map([
   ["SUCCESS", "passed"],
@@ -88,6 +90,18 @@ function pullChecks({ checks, gated }: PullReads): HostCheck[] | null {
   });
 }
 
+/* Why: GitHub takes a required check from any workflow. A workflow that didn't start matters only for a check that no other one reported. */
+function missingRuns({ checks, required, gated }: PullReads): string[] | null {
+  if (!gated || !required) return null;
+  const reported = new Set(gated.checks.map(({ name }) => name));
+  return gated.missing.filter((path) =>
+    checks.some(
+      ({ name, workflow }) =>
+        workflow?.path === path && required.includes(name) && !reported.has(name),
+    ),
+  );
+}
+
 function openThreads({ threads }: PullReads, change: Change): OpenThread[] | null {
   const open: OpenThread[] = [];
   for (const { id, isResolved, comments } of threads) {
@@ -120,34 +134,39 @@ export function gitHubState(
   now: () => number,
   sleep?: (ms: number) => Promise<void>,
 ) {
+  const readReview = (
+    signIn: () => Promise<SignedIn>,
+    { number }: Change["ref"],
+    call: HostCall | undefined,
+  ) =>
+    knownOr(now, call, "the review", async () => {
+      const decision = await readPullReview({ ...(await signIn()), prNumber: number });
+      return decision === "unreadable" ? null : decision;
+    });
   const readState = async (
     repo: SignedIn,
-    change: Change,
+    { change, response }: { change: Change; response: GitHubResponse },
     call: HostCall | undefined,
   ): Promise<ChangeStateResult> => {
     const head = change.head.commit;
     const known = <T>(what: string, read: () => Promise<T | null>) =>
       knownOr(now, call, what, read);
     const pull = { ...repo, prNumber: change.ref.number };
-    const [reads, review, mergeable, pushed, upToDate, queue] = await Promise.all([
+    const [reads, review, mergeable, queue] = await Promise.all([
       known("the checks and review threads", () =>
         readPullReads({ ...pull, head, token: async () => repo.token }),
       ),
-      known("the review", async () => {
-        const decision = await readPullReview(pull);
-        return decision === "unreadable" ? null : decision;
-      }),
-      known("whether it merges", () => readPullMergeable({ ...pull, ...(sleep ? { sleep } : {}) })),
-      readHeadCheckRuns({ ...repo, head }),
-      known("the rules", () => readUpToDateRule({ ...repo, branch: change.base.branch })),
+      readReview(async () => repo, change.ref, call),
+      known("whether it merges", () =>
+        readPullMergeable({ ...pull, first: response, ...(sleep ? { sleep } : {}) }),
+      ),
       known("the merge queue", () => hasMergeQueue({ ...repo, branch: change.base.branch })),
     ]);
     const seen = mergeable.known ? mergeable.value : null;
     if ((reads.known && reads.value === "moved") || (seen && seen.head !== head)) {
-      const latest = await readChange(repo, change.ref);
-      if (latest && latest.head.commit !== head)
-        return { outcome: "head_moved", head: latest.head.commit };
-      return { outcome: "unknown", message: "GitHub gave two different heads for this change." };
+      /* Why: One GitHub API can lag behind the other after a push. Asking again settles which head is true. */
+      const latest = (await readChange(repo, change.ref))?.head.commit ?? head;
+      return { outcome: "head_moved", head: latest === head && seen ? seen.head : latest };
     }
     const facts = reads.known && reads.value !== "moved" ? reads.value : null;
     const current = facts?.baseCommit
@@ -159,10 +178,15 @@ export function gitHubState(
       return value === null ? unknown(`GitHub didn't show ${what}.`) : { known: true, value };
     };
     const required = from("the required checks", (read) => read.required);
+    const upToDate = from("the rules", (read) => read.upToDate);
+    const missing = from("its workflow runs", (read) => missingRuns(read));
+    const noCiYet = facts?.checks.length === 0 || (missing.known && missing.value.length > 0);
+    // Why: Only a wait for CI that hasn't started depends on when the commit arrived.
+    const pushed = noCiYet ? await readHeadCheckRuns({ ...repo, head }) : null;
     const state: ChangeState = {
       change: current,
       checks: from("which checks count", pullChecks),
-      missingRuns: from("its workflow runs", (read) => read.gated?.missing ?? null),
+      missingRuns: missing,
       baseChecks: from("the checks of the base branch", (read) => hostChecks(read.baseChecks)),
       headPushedAt: pushed?.pushedAt ?? null,
       review,
@@ -174,8 +198,7 @@ export function gitHubState(
       behindBase: seen?.behind
         ? { known: true, value: true }
         : await known("whether the branch is behind", async () => {
-            const { contains } = await compareOnGitHub(repo, current.base.commit, head);
-            return !contains;
+            return !(await headContains(repo, current.base.commit, head));
           }),
       openThreads: from("the review threads", (read) => openThreads(read, current)),
       rules: !required.known
@@ -205,11 +228,12 @@ export function gitHubState(
     ): Promise<ChangeStateResult> {
       try {
         const repo = await account.signIn(ref.repository, call);
-        const change = await readChange(repo, ref);
-        if (!change) return { outcome: "unknown", message: "GitHub doesn't show this change." };
+        const pull = await readPull(repo, ref);
+        if (!pull) return { outcome: "unknown", message: "GitHub doesn't show this change." };
+        const { change } = pull;
         if (change.head.commit !== expectedHead)
           return { outcome: "head_moved", head: change.head.commit };
-        if (change.state === "open") return await readState(repo, change, call);
+        if (change.state === "open") return await readState(repo, pull, call);
         const closed = unknown(`The change is ${change.state}.`);
         return {
           outcome: "ready",
@@ -228,24 +252,45 @@ export function gitHubState(
         };
       } catch (error) {
         call?.signal?.throwIfAborted();
-        const failed = gitHubFailure(error, now());
-        const retry = failed.state === "unavailable" && failed.retryAt !== undefined;
-        return {
-          outcome: "unknown",
-          message: failed.message,
-          ...(retry ? { retryAt: failed.retryAt } : {}),
-        };
+        return noAnswer(error, now());
       }
     },
+    review: (ref: Change["ref"], call?: HostCall): Promise<ChangeState["review"]> =>
+      readReview(() => account.signIn(ref.repository, call), ref, call),
     async merge(input: MergeChange, call?: HostCall): Promise<MergeChangeResult> {
       try {
         return await merge(await account.signIn(input.ready.change.repository, call), input);
       } catch (error) {
         call?.signal?.throwIfAborted();
-        return { outcome: "unknown", message: gitHubFailure(error, now()).message };
+        if (error instanceof GitHubHttpError) journalServerError(input, error);
+        const { message } = gitHubFailure(error, now());
+        // Invariant: Only a rate limit proves that GitHub didn't merge. A 503 can name a time to retry too.
+        const retryAt = githubRateLimitResetAt(error, now());
+        return { outcome: "unknown", message, ...(retryAt === null ? {} : { retryAt }) };
       }
     },
   };
+}
+
+function noAnswer(error: unknown, now: number) {
+  const failed = gitHubFailure(error, now);
+  const retryAt = failed.state === "unavailable" ? failed.retryAt : undefined;
+  return {
+    outcome: "unknown",
+    message: failed.message,
+    ...(retryAt === undefined ? {} : { retryAt }),
+  } as const;
+}
+
+function journalServerError(
+  { ready: { change }, title, message }: MergeChange,
+  { status, requestId, body }: GitHubResponse,
+): void {
+  if (status < 500) return;
+  const said = typeof body === "string" ? body : (JSON.stringify(body) ?? "");
+  journal(
+    `merge.squash ${change.repository}#${change.number}: GitHub HTTP ${status}, request id ${requestId ?? "none"}, commit_title ${title.length} chars, commit_message ${message.length} chars, body ${said.slice(0, 500)}`,
+  );
 }
 
 async function merge(
@@ -256,8 +301,10 @@ async function merge(
   if (change?.state !== "open")
     return { outcome: "refused", why: "other", message: "The change isn't open." };
   if (change.head.commit !== ready.head) return { outcome: "head_moved", head: change.head.commit };
-  const { base } = await atBaseTip(repo, change);
-  if (base.commit !== ready.base) return { outcome: "base_moved", base: base.commit };
+  const { branch } = change.base;
+  const tip = await readBranchTip({ ...repo, branch });
+  if (tip === null) return { outcome: "unknown", message: `GitHub doesn't show ${branch}.` };
+  if (tip !== ready.base) return { outcome: "base_moved", base: tip };
   const response = await repo.send("PUT", `/pulls/${ready.change.number}/merge`, {
     merge_method: "squash",
     sha: ready.head,
@@ -267,7 +314,8 @@ async function merge(
   const body = response.body as { merged?: unknown; sha?: unknown } | null;
   if (response.status === 200 && body?.merged === true && typeof body.sha === "string")
     return { outcome: "merged", commit: body.sha };
-  return refusal(repo, response, { ready, title, message }, base.branch);
+  journalServerError({ ready, title, message }, response);
+  return refusal(repo, response, { ready, title, message }, branch);
 }
 
 async function refusal(

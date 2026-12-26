@@ -40,7 +40,7 @@ import {
 } from "../db";
 import { resolvePipeline, checkPipeline, type Pipeline } from "./pipeline";
 import { pluginSettings, type PluginHost } from "./plugin-inputs";
-import { boundGitHubHost, hostPart } from "../code-host";
+import { hostPart } from "../code-host";
 import {
   PluginConfigError,
   reviewStage,
@@ -710,11 +710,13 @@ import {
   cachedRepositoryPermission,
   readCollaboratorPermission,
   readPullCi,
+  countReadinessRead,
   trackReadinessReads,
   type CiRerunTarget,
   reactToComment,
   mergedPullHeads,
   readPullMerge,
+  rerunFailedCi,
   branchContains,
   remoteMemberCommit,
   hasOpenPullOnPrefix,
@@ -727,7 +729,6 @@ import {
   GitHubNetworkError,
   GitHubTokenError,
   mintInstallationToken,
-  SquashServerError,
   githubRateLimitResetAt,
   type GitHubBinding,
   type GitHubTokenProvider,
@@ -946,11 +947,14 @@ import {
   prepareIssueVm,
   type IssueVmPlacementState,
 } from "./issue-vm-placement";
+import { boundRepositoryHost, mergePublication, mergePull } from "./merge-host";
 import { PULL_REVIEW_POLL_MS, handlePullReview, type PullReviewCapabilities } from "./pull-reviews";
 import {
   rerunItemCi,
   MERGE_REVIEW_REASON,
   REBASE_CONFLICT_INSTRUCTION,
+  HostReadError,
+  MergeCallError,
   advanceMerge,
   ciFixHandoff,
   ciFixRoundLine,
@@ -1350,6 +1354,8 @@ type MergeRun = {
   publicationCandidate?: { sha: string; baseSha: string };
   signal?: AbortSignal;
   repository?: Promise<RepositoryBinding | null>;
+  /* Why: The sign-in that Paws checks before every call of this merge. */
+  github?: GitHubBinding;
 };
 
 const LINEAR_ACCESS_CHANGED: IntakeDecision = {
@@ -1358,6 +1364,11 @@ const LINEAR_ACCESS_CHANGED: IntakeDecision = {
 };
 
 type RunCheckout = { agent: string[]; checks: string[] };
+
+/* Why: A host that names a time to ask again isn't held here. The merge waits until then. */
+const hostGaveNoAnswer = (error: unknown) =>
+  (error instanceof MergeCallError || error instanceof HostReadError) &&
+  error.retryAfterMs === undefined;
 
 export class Orchestrator {
   readonly bus = new CommandBus();
@@ -2905,11 +2916,11 @@ export class Orchestrator {
           (await context.isCurrent()) &&
           ((await this.holdForMissingInstallation(job, error)) ||
             (await this.holdForPushOutage(job, error)) ||
-            (isGitHubWorkspaceFault(error) &&
+            ((isGitHubWorkspaceFault(error) || hostGaveNoAnswer(error)) &&
               (await this.parkGitHubWorkspaceFault(job, error, "merge"))))
         )
           return;
-        const resetAt = githubRateLimitResetAt(error, this.now());
+        const resetAt = this.rateLimitResetAt(error);
         if (!this.shuttingDown && resetAt !== null && (await context.isCurrent())) {
           if ((await waitForGitHubRateLimit(this.store, job, resetAt, this.now())) === "lost")
             throw error;
@@ -2923,7 +2934,7 @@ export class Orchestrator {
           return;
         }
         const transient =
-          isTransient(error) || error instanceof SquashServerError || isMissingWorkingFolder(error);
+          isTransient(error) || error instanceof MergeCallError || isMissingWorkingFolder(error);
         const streak = mergeFailureStreak(
           job,
           transient ? null : error instanceof Error ? error.message : String(error),
@@ -2937,7 +2948,7 @@ export class Orchestrator {
         await this.failLastAttempt(job, context, "merge", error);
         if (
           this.shuttingDown ||
-          (job.attempts >= job.maxAttempts && !(error instanceof SquashServerError)) ||
+          (job.attempts >= job.maxAttempts && !(error instanceof MergeCallError)) ||
           !(await context.isCurrent())
         )
           throw error;
@@ -3343,8 +3354,10 @@ export class Orchestrator {
     error: unknown,
     context: JobContext,
   ): Promise<boolean> {
-    if (!(error instanceof GitHubHttpError) || error.status < 500 || !(await context.isCurrent()))
-      return false;
+    const serverError =
+      (error instanceof MergeCallError && error.retryAfterMs === undefined) ||
+      (error instanceof GitHubHttpError && error.status >= 500);
+    if (!serverError || !(await context.isCurrent())) return false;
     const itemId = readString(payload, "itemId");
     const item = itemId ? await this.store.run((q) => getWorkItemSteps(q, itemId)) : null;
     const pull = item ? await this.store.run((q) => getItemPullRequestSteps(q, item.id)) : null;
@@ -4510,8 +4523,8 @@ export class Orchestrator {
       job.attempts >= job.maxAttempts &&
       item &&
       !pushOutageCause(error) &&
-      !(error instanceof SquashServerError) &&
-      (reason !== "merge" || githubRateLimitResetAt(error, this.now()) === null) &&
+      !(error instanceof MergeCallError) &&
+      (reason !== "merge" || this.rateLimitResetAt(error) === null) &&
       !this.shuttingDown &&
       (await context.isCurrent()) &&
       !this.jobContexts.has(item.id) &&
@@ -9444,7 +9457,9 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       { itemId, payload, jobId },
       {
         ...this.orderCapabilities(itemId),
-        syncPullComments: async (item, { repository, github, pull: { number }, signal }) => {
+        syncPullComments: async (item, { repository, pull: { number }, signal }) => {
+          const github = run.github ?? this.githubForRepository(repository);
+          if (!github) return false;
           const record = await this.pullCommentSync(item, repository, github, number, signal);
           const added = record !== null && (await this.store.transaction(record));
           if (added) emitJobReady(this.store);
@@ -9568,14 +9583,16 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       label: item.key,
       reason,
       limit: (await this.readRepositoryFile(item.id, repository)).limits?.ci_reruns,
-      github: {
-        client: github.client,
-        owner: repository.owner,
-        repo: repository.repo,
-        ...target,
-        signal,
-        ...this.gitHubCredentials(github),
-      },
+      rerun: (claims) =>
+        rerunFailedCi({
+          client: github.client,
+          owner: repository.owner,
+          repo: repository.repo,
+          ...target,
+          signal,
+          ...this.gitHubCredentials(github),
+          ...claims,
+        }),
       now: () => this.now(),
       journal: this.options.journal,
     });
@@ -9644,6 +9661,12 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     return (run.repository ??= this.repositoryForItem(item));
   }
 
+  private rateLimitResetAt(error: unknown): number | null {
+    if (error instanceof MergeCallError || error instanceof HostReadError)
+      return error.retryAfterMs === undefined ? null : this.now() + error.retryAfterMs;
+    return githubRateLimitResetAt(error, this.now());
+  }
+
   private async openPullForMerge(item: WorkItemRecord, run: MergeRun): Promise<MergePull | null> {
     const accepted = item.acceptedHead;
     const repository = await this.mergeRepository(item, run);
@@ -9658,7 +9681,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     });
     if (open === null) return null;
     const signal = (await this.signalForItem(item.id)) ?? new AbortController().signal;
-    return { github, repository, ...open, signal };
+    return mergePull({ repository, ...open, signal }, github);
   }
 
   private async publishForMerge(
@@ -10124,16 +10147,18 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     )
       return { kind: "returned" };
     run.signal = live.controller.signal;
-    return {
-      github,
-      repository,
-      pull: published.pull,
-      head: published.head,
+    run.github = github;
+    const { pull, head } = published;
+    const { signal } = live.controller;
+    return mergePublication(mergePull({ repository, pull, head, signal }, github), github, {
       worktree,
       ...(ref === "HEAD" ? {} : { ref }),
       ...(storedCandidate ? { storedCandidate: true } : {}),
+      issue: item.key,
+      closes: closesIssue(item),
       branchKey: taskBranchKey(item),
       ...linkedBranch(item),
+      fromGitHub: this.mirrorsOff(),
       summary,
       commit: {
         title: `${pullRequestTitleFor(item, draft?.title ?? item.title)} (#${published.pull.number})`,
@@ -10144,8 +10169,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
             }
           : {}),
       },
-      signal: live.controller.signal,
-    };
+    });
   }
 
   /* Why: Classifies the head about to be published and stores its tier. The settings globs are read on every publication, so a change in Workspace › Merging applies to the next head. When the paths cannot be read the head gets no stored tier and the pull request says the risk is unknown; a head without a stored tier is unclassified, never normal. */
@@ -10607,6 +10631,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       feedbackWait: (item) => this.feedbackWait(item),
       feedbackNoticed: feedbackNoticeSteps,
       readPullCi: (item, pull) => this.readItemPullCi(item, pull),
+      countRead: countReadinessRead,
       ownComment: (repository) => (comment) =>
         isPawsComment(comment, this.options.appLogin?.(repository) ?? null),
       readPull: async (item, pullNumber) =>
@@ -16045,13 +16070,15 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
                 agentTurnVersion: current.version,
                 limit: (await this.readRepositoryFile(item.id, repository)).limits?.ci_reruns,
                 reason,
-                github: {
-                  client: github.client,
-                  owner: repository.owner,
-                  repo: repository.repo,
-                  prNumber: pull.pullNumber,
-                  ...this.gitHubCredentials(github),
-                },
+                rerun: (claims) =>
+                  rerunFailedCi({
+                    client: github.client,
+                    owner: repository.owner,
+                    repo: repository.repo,
+                    prNumber: pull.pullNumber,
+                    ...this.gitHubCredentials(github),
+                    ...claims,
+                  }),
                 now: () => this.now(),
                 journal: this.options.journal,
               }).then(({ answer }) => answer);
@@ -16943,16 +16970,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   private codeHost(repository: RepositoryBinding): CodeHost | null {
     if (this.options.codeHostForRepository) return this.options.codeHostForRepository(repository);
     const github = this.githubForRepository(repository);
-    return (
-      github &&
-      boundGitHubHost(github, {
-        gitAccess: async () => ({
-          state: "ready",
-          value: { url: repository.remoteUrl, signIn: null },
-        }),
-        bot: async () => ({ state: "refused", message: "This Paws has no bot account." }),
-      })
-    );
+    return github && boundRepositoryHost(repository, github);
   }
 
   private repositorySource(repository: RepositoryBinding): RepositorySource | null {

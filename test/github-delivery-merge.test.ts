@@ -88,10 +88,9 @@ test("a green check_suite delivery for the pull request's head merges it before 
       privateKeyPem: privateKey as string,
       client: {
         async request(req): Promise<GitHubResponse> {
-          if (green || !isMergeReadiness(req)) return client.request(req);
-          const body = fakeMergeReadiness(
-            (req.body as { variables: { head: string } }).variables.head,
-          );
+          const answer = await client.request(req);
+          if (green || !isMergeReadiness(req)) return answer;
+          const body = answer.body as ReturnType<typeof fakeMergeReadiness>;
           body.data.repository.object.statusCheckRollup.contexts.nodes = [
             { name: "ci", conclusion: null },
           ];

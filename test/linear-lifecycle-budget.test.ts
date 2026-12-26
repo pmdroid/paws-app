@@ -317,6 +317,7 @@ async function runTask(input: {
   const heads = new Set<string>();
   let pull: { number: number; html_url: string } | null = null;
   let polls = 0;
+  let mainMoved = false;
   let gate: LinearTaskAccess | undefined;
   let orchestrator: ReturnType<typeof attachOrchestrator> | undefined;
   const linear = await openLinear({
@@ -415,7 +416,9 @@ async function runTask(input: {
           if (!isMergeReadiness(req)) return client.request(req);
           const head = (req.body as { variables: { head: string } }).variables.head;
           heads.add(head);
-          if (polls >= (input.ciPendingPolls ?? 0)) return client.request(req);
+          // Why: One turn can read CI more than once, so CI also waits for main to move.
+          const waitsForMain = input.mainMovesAtPoll !== undefined && !mainMoved;
+          if (polls >= (input.ciPendingPolls ?? 0) && !waitsForMain) return client.request(req);
           polls += 1;
           const body = fakeMergeReadiness(head);
           body.data.repository.object.statusCheckRollup.contexts.nodes = [
@@ -436,7 +439,6 @@ async function runTask(input: {
     await linear.webhook.intake!.idle();
   };
   const asked: string[] = [];
-  let mainMoved = false;
   try {
     await deliver(
       {

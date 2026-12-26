@@ -494,7 +494,8 @@ for (const movedHead of [false, true]) {
     const github = createFakeGitHub();
     let sequence = 0;
     let reviews = 0;
-    let rejectedHeads = 0;
+    let turn = 0;
+    const movedTurns = new Set<number>();
     const originalClient = githubClient(layout.bare, github);
     const attach = () => {
       const jobs = new JobLoop(db, systemClock);
@@ -514,8 +515,9 @@ for (const movedHead of [false, true]) {
           privateKeyPem: PRIVATE_KEY,
           client: {
             async request(request) {
-              if (movedHead && isMergeReadiness(request) && rejectedHeads < 2) {
-                rejectedHeads++;
+              // Why: One merge turn reads GitHub more than once, so the head moves for a whole turn.
+              if (movedHead && isMergeReadiness(request) && turn <= 2) {
+                movedTurns.add(turn);
                 return { status: 200, body: fakeMergeReadiness("c".repeat(40)) };
               }
               return originalClient.request(request);
@@ -555,13 +557,13 @@ for (const movedHead of [false, true]) {
       const titleWrites = await queuedSummaries(db);
       const restarted = attach();
       expect((await getWorkItem(db, item.id))?.state).toBe("merge_queue");
-      for (let tick = 0; tick < 5; tick++) {
+      for (turn = 1; turn <= 5; turn++) {
         await wakeJobs(db, JOB_KIND.merge);
         await tickWithRestarts(restarted.jobs, restarted.orchestrator, db);
       }
       expect((await getWorkItem(db, item.id))?.state, await debug(layout, db)).toBe("merged");
       expect(github.merged).toHaveLength(1);
-      expect(rejectedHeads).toBe(movedHead ? 2 : 0);
+      expect([...movedTurns]).toEqual(movedHead ? [1, 2] : []);
       expect(await titleWrites()).toEqual([
         "ENG-31: publishing",
         "ENG-31: waiting to merge",

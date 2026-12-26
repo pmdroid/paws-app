@@ -3,7 +3,7 @@ import { z } from "zod";
 import { acquireOperationToken } from "./auth/provider";
 import type { GitHubCredentialInput } from "./auth/types";
 import { repoApiPath } from "./client";
-import { GitHubHttpError, type GitHubClient } from "./types";
+import { GitHubHttpError, type GitHubClient, type GitHubResponse } from "./types";
 import { gitHubReadFault } from "./workspace-fault";
 
 export const PULL_MERGEABLE_READS = 4;
@@ -36,6 +36,8 @@ export async function readPullMergeable(
     retryMs?: number;
     sleep?: (ms: number) => Promise<void>;
     signal?: AbortSignal;
+    /* Why: The caller has just read the pull request, so it isn't read again unless GitHub hasn't worked it out. */
+    first?: GitHubResponse;
   } & GitHubCredentialInput,
 ): Promise<PullMergeable | null> {
   const reads = input.reads ?? PULL_MERGEABLE_READS;
@@ -44,7 +46,7 @@ export async function readPullMergeable(
   for (let read = 1; read <= reads; read++) {
     if (read > 1) await sleep(input.retryMs ?? PULL_MERGEABLE_RETRY_MS);
     input.signal?.throwIfAborted();
-    last = await readOnce(input);
+    last = read === 1 && input.first ? toMergeable(input.first) : await readOnce(input);
     if (last === null || !last.open || last.merges !== "unknown") return last;
   }
   return last;
@@ -61,22 +63,7 @@ async function readOnce(
       token,
       ...(input.signal ? { signal: input.signal } : {}),
     });
-    const fault = response.status === 200 ? null : gitHubReadFault(new GitHubHttpError(response));
-    if (fault) throw fault;
-    const parsed = pullSchema.safeParse(response.body);
-    if (response.status !== 200 || !parsed.success) return null;
-    const pull = parsed.data;
-    return {
-      head: pull.head.sha,
-      open: pull.state === "open",
-      merges:
-        pull.mergeable === false || pull.mergeable_state === "dirty"
-          ? "conflict"
-          : pull.mergeable === true
-            ? "clean"
-            : "unknown",
-      ...(pull.mergeable_state === "behind" ? { behind: true as const } : {}),
-    };
+    return toMergeable(response);
   } catch (error) {
     if (input.signal?.aborted) throw error;
     const fault = gitHubReadFault(error);
@@ -84,4 +71,23 @@ async function readOnce(
     journalCaught(error, "pull-mergeable.readOnce", null);
     return null;
   }
+}
+
+function toMergeable(response: GitHubResponse): PullMergeable | null {
+  const fault = response.status === 200 ? null : gitHubReadFault(new GitHubHttpError(response));
+  if (fault) throw fault;
+  const parsed = pullSchema.safeParse(response.body);
+  if (response.status !== 200 || !parsed.success) return null;
+  const pull = parsed.data;
+  return {
+    head: pull.head.sha,
+    open: pull.state === "open",
+    merges:
+      pull.mergeable === false || pull.mergeable_state === "dirty"
+        ? "conflict"
+        : pull.mergeable === true
+          ? "clean"
+          : "unknown",
+    ...(pull.mergeable_state === "behind" ? { behind: true as const } : {}),
+  };
 }

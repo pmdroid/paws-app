@@ -8,7 +8,9 @@ import {
   OutboxDispatcher,
   beginImplementRun,
   bindWorkItemRepository,
+  enqueueJob,
   enterMergeQueue,
+  getJob,
   getWorkItem,
   insertQueuedItem,
   listJobs,
@@ -18,7 +20,7 @@ import {
   syncSteps,
 } from "../db";
 import { GitHubHttpError, type GitHubClient } from "../github";
-import { REBASE_CONFLICT_INSTRUCTION } from "../merge";
+import { HostReadError, MergeCallError, REBASE_CONFLICT_INSTRUCTION } from "../merge";
 import { findOpenQuestion } from "../questions";
 import { Orchestrator } from "./orchestrator";
 import { tempStore } from "../../test/pglite";
@@ -32,10 +34,11 @@ async function fixture(mergeable: boolean | null) {
   const clock = new FakeClock(1_000);
   const reads: string[] = [];
   const lines: string[] = [];
+  const jobs = new JobLoop(db, clock);
   const orchestrator = new Orchestrator({
     store: db,
     clock,
-    jobs: new JobLoop(db, clock),
+    jobs,
     outbox: new OutboxDispatcher(db, clock),
     pawsRoot: root,
     journal: (line) => lines.push(line),
@@ -89,12 +92,24 @@ async function fixture(mergeable: boolean | null) {
     db,
     reads,
     lines,
-    failed: (status: number) =>
+    failed: (failure: number | Error) =>
       orchestrator["sendBackAfterServerError"](
         { itemId: "DEP-661" },
-        new GitHubHttpError({ status, body: {} }),
+        typeof failure === "number" ? new GitHubHttpError({ status: failure, body: {} }) : failure,
         context,
       ),
+    mergePass: async (error: Error) => {
+      orchestrator["mergeAttempt"] = async () => {
+        throw error;
+      };
+      const id = await enqueueJob(db, {
+        queue: JOB_KIND.merge,
+        payload: { itemId: "DEP-661" },
+        now: clock.now(),
+      });
+      await jobs.tick();
+      return (await getJob(db, id))!;
+    },
     resumes: async () => (await listJobs(db)).filter((job) => job.queue === JOB_KIND.resume),
     cleanup: async () => {
       await orchestrator.shutdown();
@@ -170,6 +185,44 @@ test("a 4xx does not read the pull request", async () => {
   try {
     expect(await f.failed(422)).toBe(false);
     expect(f.reads).toEqual([]);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test("a merge call the code host answered with a server error goes back to rebase on a conflict", async () => {
+  const f = await fixture(false);
+  try {
+    expect(await f.failed(new MergeCallError("GitHub answered with a server error"))).toBe(true);
+    expect((await f.resumes())[0]?.payload).toMatchObject({ reason: "conflict" });
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test("a merge call that was rate limited does not read the pull request", async () => {
+  const f = await fixture(false);
+  try {
+    expect(await f.failed(new MergeCallError("GitHub rate limited Paws", 60_000))).toBe(false);
+    expect(f.reads).toEqual([]);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test.each([
+  ["a read with no answer", new HostReadError("GitHub gave no answer"), 300_000],
+  ["a merge call with no answer", new MergeCallError("GitHub gave no answer"), 300_000],
+  ["a rate-limited read", new HostReadError("GitHub rate limited Paws", 600_000), 600_000],
+  ["a rate-limited merge call", new MergeCallError("GitHub rate limited Paws", 600_000), 600_000],
+])("%s parks the merge without spending an attempt", async (_, error, waitMs) => {
+  const f = await fixture(true);
+  try {
+    const job = await f.mergePass(error);
+    expect(job).toMatchObject({ status: "pending", attempts: 0 });
+    expect(job.runAt).toBeGreaterThanOrEqual(1_000 + waitMs);
+    expect(job.runAt).toBeLessThanOrEqual(1_000 + waitMs + 60_000);
+    expect((await getWorkItem(f.db, "DEP-661"))?.state).toBe("merge_queue");
   } finally {
     await f.cleanup();
   }

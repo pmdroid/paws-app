@@ -1,12 +1,11 @@
-import { journal, journalCaught } from "../journal";
+import { journalCaught } from "../journal";
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import path from "node:path";
 import { acquireOperationToken } from "./auth/provider";
 import type { GitHubTokenProvider } from "./auth/types";
-import { branchForIssue, githubHttpsUrl, squashCommitMessage } from "./branch";
-import { githubRateLimitResetAt, repoApiPath } from "./client";
+import { branchForIssue, githubHttpsUrl } from "./branch";
 import {
   defaultGitExec,
   git,
@@ -22,29 +21,36 @@ import {
   type GitExec,
 } from "../git";
 import { repositoryGet } from "./compare";
-import { comparedOverlap, mainOverlap, readUpToDateRule } from "./overlap";
+import { comparedOverlap, mainOverlap } from "./overlap";
 import { pushDenial, pushWithLease } from "./push";
 import { compareOnGitHub, readMainOnGitHub, sameRangePatchesOnGitHub } from "./merge-reads";
 import { readBranchTip } from "./pull-head";
-import { readPullMergeable } from "./pull-mergeable";
-import { waitForMergeReadiness, type OwnComment, type Readiness } from "./readiness";
-import { readPullReview, type PullReview } from "./review";
 import { isTransient, sleep as pause } from "../core";
-import {
-  GitHubHttpError,
-  SquashServerError,
-  UPSTREAM_MAIN_REF,
-  type GitHubClient,
-  type GitHubResponse,
-  type SerialMergeResult,
-} from "./types";
+import { UPSTREAM_MAIN_REF, type GitHubClient } from "./types";
+
+/* Why: What stopped the Git work of a merge. */
+export type StoppedMerge = {
+  merged: false;
+  outcome:
+    | "blocked"
+    | "conflict"
+    | "rebase_failed"
+    | "push_rejected"
+    | "sha_moved"
+    | "merge_denied"
+    | "unknown";
+  branch: string;
+  base?: string;
+  head?: string;
+  message: string;
+  conflictFiles?: string[];
+};
 
 export type SerialMergeInput = {
   worktree: string;
   ref?: string;
   storedCandidate?: boolean;
   expectedHead?: string;
-  publishedAt?: (head: string) => number | null | Promise<number | null>;
   issue: string;
   branchKey?: string;
   branch?: string;
@@ -57,7 +63,6 @@ export type SerialMergeInput = {
   installationId: string;
   privateKeyPem: string;
   client: GitHubClient;
-  ownComment?: OwnComment;
   /* Invariant: When set, push and merge each ask this provider. Otherwise the App mint path is
    * used.
    */
@@ -67,79 +72,59 @@ export type SerialMergeInput = {
   gitExec?: GitExec;
   // Security: Observability for the host. Do not log the token.
   onCredential?: (purpose: "push" | "merge", token: string) => void;
-  beforeMergeCall?: (head: string) => Promise<void>;
-  beforeSquash?: () => Promise<boolean>;
-  commitTitle?: string;
-
-  closes?: boolean | string;
-  commitMessage?: string;
   commitEnv?: Record<string, string>;
   sleep?: (ms: number) => Promise<void>;
   isCancelled?: () => Promise<boolean>;
-  overlap?: { packages: readonly string[]; anyFiles?: boolean; fromGitHub?: boolean };
 };
 
-export type PullFacts = {
-  branch: string;
-  head: string;
-  base: string;
-  containsMain: boolean;
-  apart?: boolean;
-  shared?: string[];
-  upToDateRule?: boolean;
-  readiness: Readiness;
-  review: PullReview;
-};
+type GitInput = Omit<SerialMergeInput, "issue" | "prNumber">;
 
-export type PullFactsRead =
-  | ({ kind: "facts" } & PullFacts)
-  | { kind: "stopped"; result: SerialMergeResult };
-
-export async function readPullFacts(input: SerialMergeInput): Promise<PullFactsRead> {
-  const branch = laneBranch(input);
-  if (typeof branch !== "string") return { kind: "stopped", result: branch };
+/* Why: A stored commit has no working copy that could hold uncommitted changes. */
+export async function mergeCheckoutDirty(input: GitInput): Promise<boolean> {
+  if (input.ref) return false;
   const gitExec = input.gitExec ?? defaultGitExec();
+  return (await git(input.worktree, ["status", "--porcelain"], gitExec)) !== "";
+}
+
+export type MergeHeads = { base: string; head: string; containsMain: boolean };
+
+export async function readMergeHeads(input: GitInput): Promise<MergeHeads> {
   const ref = input.ref ?? "HEAD";
-  const status = input.ref ? "" : await git(input.worktree, ["status", "--porcelain"], gitExec);
-  if (status !== "")
-    return {
-      kind: "stopped",
-      result: {
-        merged: false,
-        outcome: "dirty",
-        branch,
-        message: "worktree has uncommitted changes",
-      },
-    };
-  if (await input.isCancelled?.()) return { kind: "stopped", result: cancelled(branch) };
+  if (input.storedCandidate) return storedHeads(input, ref);
   const token = await operationToken(input, "merge");
   input.onCredential?.("merge", token);
   const url = input.remoteUrl ?? githubHttpsUrl(input.owner, input.repo);
-  const { base, head, containsMain } = input.storedCandidate
-    ? await storedHeads(input, ref)
-    : await mirrorHeads(input, ref, url, token, gitExec);
-  const readiness = await waitForMergeReadiness({
-    ...input,
-    head,
-    token: async () => token,
-    releaseWhilePending: true,
-  });
-  const review = await readPullReview({ ...input, tokenProvider: input.tokenProvider });
-  const overlap =
-    input.overlap && !containsMain
-      ? await readOverlap(input, token, gitExec, { main: base, head })
-      : undefined;
-  return { kind: "facts", branch, head, base, containsMain, ...overlap, readiness, review };
+  return mirrorHeads(input, ref, url, token, input.gitExec ?? defaultGitExec());
 }
 
-async function storedHeads(input: SerialMergeInput, ref: string) {
+/* Why: The files that both main and the branch changed, so they need a new check together. */
+export async function readSharedFiles(
+  input: GitInput & { fromGitHub?: boolean },
+  heads: { main: string; head: string },
+  packages: readonly string[],
+): Promise<string[]> {
+  if (!input.fromGitHub)
+    return (
+      await mainOverlap(input.worktree, packages, input.gitExec ?? defaultGitExec(), input.ref)
+    ).shared;
+  const token = await operationToken(input, "merge");
+  const get = repositoryGet({
+    client: input.client,
+    token,
+    owner: input.owner,
+    repo: input.repo,
+  });
+  return (await comparedOverlap(get, heads.main, heads.head, packages)).shared;
+}
+
+async function storedHeads(input: GitInput, ref: string) {
   if (!/^[0-9a-f]{40}$/.test(ref)) throw new Error(`${ref} is not a stored candidate commit`);
   const base = await readMainOnGitHub(input);
   return { base, head: ref, containsMain: (await compareOnGitHub(input, base, ref)).contains };
 }
 
 async function mirrorHeads(
-  input: SerialMergeInput,
+  input: GitInput,
   ref: string,
   url: string,
   token: string,
@@ -159,42 +144,9 @@ async function mirrorHeads(
   return { base, head, containsMain };
 }
 
-async function readOverlap(
-  input: SerialMergeInput,
-  token: string,
-  gitExec: GitExec,
-  heads: { main: string; head: string },
-): Promise<Pick<PullFacts, "apart" | "shared" | "upToDateRule">> {
-  const packages = input.overlap?.packages ?? [];
-  const { shared } = input.overlap?.anyFiles
-    ? { shared: [] as string[] }
-    : input.overlap?.fromGitHub
-      ? await comparedOverlap(
-          repositoryGet({ client: input.client, token, owner: input.owner, repo: input.repo }),
-          heads.main,
-          heads.head,
-          packages,
-        )
-      : await mainOverlap(input.worktree, packages, gitExec, input.ref);
-  if (shared.length > 0) return { apart: false, shared };
-  const rule = await readUpToDateRule({
-    client: input.client,
-    token,
-    owner: input.owner,
-    repo: input.repo,
-    branch: "main",
-    prNumber: input.prNumber,
-  }).catch((caughtError) => {
-    journalCaught(caughtError, "merge.readOverlap.readUpToDateRule", input.issue);
-    return null;
-  });
-  if (rule === true) return { apart: false, shared, upToDateRule: true };
-  return { apart: rule === false, shared };
-}
-
 export type RebaseResult =
   | { rebased: true; branch: string; base: string; head: string }
-  | { rebased: false; result: SerialMergeResult };
+  | { rebased: false; result: StoppedMerge };
 
 export async function rebaseOntoMain(input: SerialMergeInput): Promise<RebaseResult> {
   const branch = laneBranch(input);
@@ -442,235 +394,6 @@ async function patchId(
   return stdout.trim().split(" ")[0] ?? "";
 }
 
-/* Why: GitHub guards only the head SHA. Recheck main before merging or the approval could apply
- * to a different base.
- */
-export async function squashPull(
-  input: SerialMergeInput,
-  expected: { head: string; base: string },
-  summary: string,
-): Promise<SerialMergeResult> {
-  const expectedHead = expected.head;
-  const branch = laneBranch(input);
-  if (typeof branch !== "string") return branch;
-  if (await input.isCancelled?.()) return cancelled(branch);
-  const token = await operationToken(input, "merge");
-  input.onCredential?.("merge", token);
-  const gitExec = input.gitExec ?? defaultGitExec();
-  const url = input.remoteUrl ?? githubHttpsUrl(input.owner, input.repo);
-  const ready = async (): Promise<SerialMergeResult | null> => {
-    const baseNow = input.storedCandidate
-      ? await readMainOnGitHub(input)
-      : await fetchMain(input.worktree, url, token, gitExec, input.sleep).then(() =>
-          git(input.worktree, ["rev-parse", UPSTREAM_MAIN_REF], gitExec),
-        );
-    if (baseNow !== expected.base)
-      return {
-        merged: false,
-        outcome: "sha_moved",
-        branch,
-        base: baseNow,
-        head: expectedHead,
-        message: "main moved before merge",
-      };
-    /* Invariant: CI or review threads can change while main is fetched, and GitHub's
-     * expected-head guard only refuses a moved head. Read them once more for S; anything but
-     * ready stops the squash.
-     */
-    const recheck = await waitForMergeReadiness({
-      ...input,
-      head: expectedHead,
-      token: async () => token,
-      releaseWhilePending: true,
-    });
-    if (recheck.outcome !== "ready")
-      return {
-        merged: false,
-        outcome: recheck.outcome === "sha_moved" ? "sha_moved" : "blocked",
-        branch,
-        head: expectedHead,
-        message: recheck.message,
-        readiness: recheck,
-      };
-    // Invariant: A stop or withdrawn publication during the reads must still win.
-    return (await input.isCancelled?.()) ? cancelled(branch) : null;
-  };
-  const stopped = await ready();
-  if (stopped) return stopped;
-  const pull = await readPullMergeable({
-    ...pullCredentials(input),
-    ...(input.sleep ? { sleep: input.sleep } : {}),
-  });
-  const conflict = (message: string): SerialMergeResult => ({
-    merged: false,
-    outcome: "conflict",
-    branch,
-    base: expected.base,
-    head: expectedHead,
-    message,
-  });
-  if (pull?.merges === "conflict" && pull.head === expectedHead)
-    return conflict("GitHub reports the pull request conflicts");
-  if (input.beforeSquash && ((await input.beforeSquash()) || (await input.isCancelled?.())))
-    return cancelled(branch);
-  let attempt = await squash(input, token, expectedHead, summary, ready);
-  for (let retry = 0; baseModified(attempt); retry++) {
-    if (retry === BASE_MODIFIED_RETRIES) return conflict("GitHub kept refusing: main moved");
-    await (input.sleep ?? pause)(BASE_MODIFIED_RETRY_MS);
-    const again = await ready();
-    if (again) return again;
-    attempt = await squash(input, token, expectedHead, summary, ready);
-  }
-  const sent = attempt;
-  const failed = sent instanceof SquashServerError || (sent !== null && "stopped" in sent);
-  if (failed && (await pullUnmerged(input, token))) {
-    if ("stopped" in sent) return sent.stopped;
-    throw sent;
-  }
-  const merged = failed ? null : sent;
-  /* Invariant: A server error or an unreadable success response can arrive after GitHub committed
-   * the merge. Keep the caller's durable marker until a pull request read establishes the
-   * outcome.
-   */
-  if (
-    merged === null ||
-    merged.status >= 500 ||
-    merged.status === 408 ||
-    (merged.status === 200 && (!isRecord(merged.body) || typeof merged.body.merged !== "boolean"))
-  )
-    return {
-      merged: false,
-      outcome: "unknown",
-      branch,
-      head: expectedHead,
-      message: "Waiting for GitHub to confirm the squash outcome.",
-    };
-  if (merged.status === 409)
-    return {
-      merged: false,
-      outcome: "sha_moved",
-      branch,
-      head: expectedHead,
-      message: "pull request head changed before merge",
-    };
-  if (merged.status !== 200 || !isRecord(merged.body) || merged.body.merged !== true) {
-    const reason = denialReason(merged.body);
-    if (merged.status === 405 && /merge conflict/i.test(reason ?? ""))
-      return conflict(`GitHub refused the merge: ${reason}`);
-    /* Why: A required check can fail after the readiness read and before GitHub's merge call.
-     * Re-read it so the lane takes the CI-failed path instead of asking a person to retry the
-     * merge.
-     */
-    if (merged.status === 405 && REQUIRED_CHECK_FAILING.test(reason ?? "")) {
-      const recheck = await waitForMergeReadiness({
-        ...input,
-        head: expectedHead,
-        token: async () => token,
-        releaseWhilePending: true,
-      });
-      if (recheck.outcome === "ci_failed" || recheck.outcome === "pending")
-        return {
-          merged: false,
-          outcome: "blocked",
-          branch,
-          head: expectedHead,
-          message: recheck.message,
-          readiness: recheck,
-        };
-    }
-    if (merged.status !== 401 && merged.status !== 403 && pull?.behind === true) {
-      const base = await behindMain(input, token, gitExec, url);
-      if (base !== null)
-        return {
-          merged: false,
-          outcome: "sha_moved",
-          branch,
-          base,
-          head: expectedHead,
-          message: "GitHub refused the merge: the branch is behind main",
-        };
-    }
-    return {
-      merged: false,
-      outcome: "merge_denied",
-      branch,
-      head: expectedHead,
-      summary,
-      status: merged.status,
-      ...(reason ? { reason } : {}),
-      message: `merge failed with status ${merged.status}${reason ? `: ${reason}` : ""}`,
-    };
-  }
-  const sha = typeof merged.body.sha === "string" ? merged.body.sha : undefined;
-  return {
-    merged: true,
-    outcome: "merged",
-    branch,
-    head: expectedHead,
-    ...(sha ? { sha } : {}),
-    summary,
-  };
-}
-
-const REQUIRED_CHECK_FAILING = /required status check "[^"]*" is failing/i;
-
-const BASE_MODIFIED_RETRIES = 3;
-const BASE_MODIFIED_RETRY_MS = 30_000;
-
-function baseModified(sent: Awaited<ReturnType<typeof squash>>): boolean {
-  return (
-    sent !== null &&
-    !(sent instanceof SquashServerError) &&
-    !("stopped" in sent) &&
-    sent.status === 405 &&
-    /base branch was modified/i.test(denialReason(sent.body) ?? "")
-  );
-}
-
-function pullCredentials(input: SerialMergeInput) {
-  const { client, owner, repo, prNumber, tokenProvider } = input;
-  return {
-    client,
-    owner,
-    repo,
-    prNumber,
-    ...(tokenProvider
-      ? { tokenProvider }
-      : {
-          appId: input.appId,
-          installationId: input.installationId,
-          privateKeyPem: input.privateKeyPem,
-        }),
-  };
-}
-
-async function behindMain(
-  input: SerialMergeInput,
-  token: string,
-  gitExec: GitExec,
-  url: string,
-): Promise<string | null> {
-  try {
-    if (input.storedCandidate) {
-      const main = await readMainOnGitHub(input);
-      return (await compareOnGitHub(input, main, input.ref ?? "")).contains ? null : main;
-    }
-    await fetchMain(input.worktree, url, token, gitExec, input.sleep);
-    const contains = await git(
-      input.worktree,
-      ["merge-base", "--is-ancestor", UPSTREAM_MAIN_REF, input.ref ?? "HEAD"],
-      gitExec,
-    ).then(
-      () => true,
-      () => false,
-    );
-    return contains ? null : await git(input.worktree, ["rev-parse", UPSTREAM_MAIN_REF], gitExec);
-  } catch (error) {
-    journalCaught(error, "merge.behindMain", input.issue);
-    return null;
-  }
-}
-
 const DENIAL_REASON_LIMIT = 500;
 
 export function denialReason(body: unknown): string | undefined {
@@ -684,7 +407,7 @@ export function denialReason(body: unknown): string | undefined {
   return reason === "" ? undefined : reason.slice(0, DENIAL_REASON_LIMIT);
 }
 
-function laneBranch(input: SerialMergeInput): string | SerialMergeResult {
+function laneBranch(input: SerialMergeInput): string | StoppedMerge {
   if (!Number.isInteger(input.prNumber) || input.prNumber < 1)
     return {
       merged: false,
@@ -695,7 +418,7 @@ function laneBranch(input: SerialMergeInput): string | SerialMergeResult {
   return input.branch ?? branchForIssue(input.branchKey ?? input.issue);
 }
 
-function cancelled(branch: string): SerialMergeResult {
+function cancelled(branch: string): StoppedMerge {
   return { merged: false, outcome: "blocked", branch, message: "merge cancelled" };
 }
 
@@ -791,7 +514,7 @@ async function pushRebased(
   branch: string,
   gitExec: GitExec,
   fetched: { mainFetched?: boolean } = {},
-): Promise<{ ok: true; base: string; head: string } | { ok: false; result: SerialMergeResult }> {
+): Promise<{ ok: true; base: string; head: string } | { ok: false; result: StoppedMerge }> {
   const minted = await operationToken(input, "push");
   input.onCredential?.("push", minted);
   try {
@@ -937,7 +660,6 @@ async function rebaseOnto(
   }
 }
 
-const SQUASH_RETRY_MS = [30_000, 120_000];
 const COMMIT_MESSAGE_LIMIT = 32 * 1024;
 const TRUNCATED_LINE = "… message truncated by Paws";
 
@@ -947,70 +669,6 @@ export function capCommitMessage(message: string): string {
   const room = COMMIT_MESSAGE_LIMIT - Buffer.byteLength(`\n${TRUNCATED_LINE}`);
   const kept = new TextDecoder().decode(bytes.subarray(0, room)).replace(/\uFFFD+$/, "");
   return `${kept}\n${TRUNCATED_LINE}`;
-}
-
-async function squash(
-  input: SerialMergeInput,
-  token: string,
-  head: string,
-  summary: string,
-  ready: () => Promise<SerialMergeResult | null>,
-): Promise<GitHubResponse | SquashServerError | { stopped: SerialMergeResult } | null> {
-  const title = input.commitTitle ?? input.issue;
-  const message = capCommitMessage(
-    squashCommitMessage(input.issue, input.commitMessage ?? summary, input.closes ?? true),
-  );
-  const request: Parameters<GitHubClient["request"]>[0] = {
-    method: "PUT",
-    path: repoApiPath(input.owner, input.repo, `/pulls/${input.prNumber}/merge`),
-    token,
-    body: { merge_method: "squash", sha: head, commit_title: title, commit_message: message },
-  };
-  await input.beforeMergeCall?.(head);
-  for (const [attempt, delay] of [...SQUASH_RETRY_MS, null].entries()) {
-    let response: GitHubResponse;
-    try {
-      response = await input.client.request(request);
-    } catch (error) {
-      /* Invariant: Cancellation belongs to the owner. It must retain the marker and propagate
-       * normally.
-       */
-      if (
-        (await input.isCancelled?.()) ||
-        (error instanceof Error && error.name === "AbortError") ||
-        githubRateLimitResetAt(error, Date.now()) !== null
-      )
-        throw error;
-      if (!(error instanceof GitHubHttpError) || error.status < 500) {
-        journalCaught(error, "merge.squash.request", input.issue);
-        return null;
-      }
-      response = error;
-    }
-    if (response.status < 500 || response.status > 599)
-      return attempt === 0 || (isRecord(response.body) && response.body.merged === true)
-        ? response
-        : null;
-    const body =
-      typeof response.body === "string" ? response.body : (JSON.stringify(response.body) ?? "");
-    journal(
-      `merge.squash ${input.issue}: #${input.prNumber} GitHub HTTP ${response.status}, request id ${response.requestId ?? "none"}, commit_title ${title.length} chars, commit_message ${message.length} chars, body ${body.slice(0, 500)}`,
-    );
-    if (delay === null) return new SquashServerError(response);
-    await (input.sleep ?? pause)(delay);
-    const stopped = await ready();
-    if (stopped) return { stopped };
-  }
-  return null;
-}
-
-async function pullUnmerged(input: SerialMergeInput, token: string): Promise<boolean> {
-  const pull = repoApiPath(input.owner, input.repo, `/pulls/${input.prNumber}`);
-  const read = await input.client.request({ method: "GET", path: pull, token }).catch((error) => {
-    journalCaught(error, "merge.squash.readPull", input.issue);
-    return null;
-  });
-  return read?.status === 200 && isRecord(read.body) && read.body.merged === false;
 }
 
 function operationToken(input: FetchUpstreamMainInput, purpose: "push" | "merge"): Promise<string> {

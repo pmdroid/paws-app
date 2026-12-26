@@ -1,5 +1,5 @@
 import type { PolicyDigests } from "../closeout-spec";
-import { closesIssue, JOB_KIND, type SubIssueDraft } from "../core";
+import { JOB_KIND, sleep, type SubIssueDraft } from "../core";
 import {
   applyWorkItemEventSteps,
   beginMergeCallSteps,
@@ -35,24 +35,8 @@ import {
   recordItemCandidateSteps,
   wakeMergesBehindSteps,
 } from "../db";
-import type { GitExec } from "../git";
-import {
-  adoptRunnerRebase,
-  leaveGitHubMergeQueue,
-  readPullFacts,
-  rebaseOntoMain,
-  squashPull,
-  SquashServerError,
-  githubRateLimitResetAt,
-  updateBranchOnGitHub,
-  type GitHubBinding,
-  classifyCiFailure,
-  failedRunJobs,
-  type PullFacts,
-  type RebaseResult,
-  type SerialMergeInput,
-} from "../github";
 import { journal, journalCaught } from "../journal";
+import type { UpdateBranchResult } from "../plugins";
 import { rerunItemCi } from "./ci-rerun";
 import { proveFailedCi } from "./ci-proof";
 import { ciFixHandoff, ciFixQuestion, ciFixRoundLine } from "./ci-fix";
@@ -92,7 +76,17 @@ import {
   requireBaseQueue,
 } from "./base-queue";
 import { recordLaneMerge } from "./batch";
+import { cancelled, hostOutage, mergeOnHost, readLaneFacts } from "./host";
 import { mainMoved as checkQueueBehind } from "./queue-conflicts";
+import {
+  MergeCallError,
+  type CiRerunClaims,
+  type CiRerunResult,
+  type LaneGit,
+  type MergeLane,
+  type PullFacts,
+  type RebaseResult,
+} from "./result";
 import { rebaseBudgetForSteps } from "./returns";
 import {
   laneTurn,
@@ -104,14 +98,19 @@ import {
 import { githubQueueWatch } from "./wait";
 
 export type MergePublication = MergePull & {
-  github: GitHubBinding & { gitExec: GitExec };
   worktree: string;
-  ref?: string;
-  storedCandidate?: boolean;
-  branchKey: string;
-  branch?: string;
+  branch: string;
   summary: string;
-  commit: { title: string; message?: string; env?: Record<string, string> };
+  commit: { title: string; message: string };
+  git(run: Pick<MergeLane, "isCancelled" | "sleep">): LaneGit;
+  /* Why: Paws starts only the CI runs that it proved, or the cancelled ones. */
+  rerunCi(
+    head: string,
+    runs: readonly number[] | "cancelled",
+    claims: CiRerunClaims,
+  ): Promise<CiRerunResult>;
+  /* Invariant: True only when every one of these runs failed before it ran repository code. */
+  infrastructureFailure(head: string, runs: readonly number[]): Promise<boolean>;
 };
 
 export type RunnerRebase =
@@ -133,7 +132,6 @@ export type PolicyRead = PolicyDigests | MainPolicyUnreadable | null;
 
 export type MergeCapabilities = OrderCapabilities & {
   syncPullComments?(item: WorkItemRecord, published: MergePublication): Promise<boolean>;
-  sleep?(ms: number): Promise<void>;
   runnerRebase?(
     item: WorkItemRecord,
     heads: { head: string; main: string },
@@ -182,9 +180,10 @@ async function reviewBeforePublish(
   const open = await caps.openPull?.(merge.item);
   if (!open) return null;
   const { order } = await caps.settings(merge.item, open.signal);
+  const entered = githubQueueWatch(payload)?.queued === true;
   const githubQueue = () => baseHasMergeQueue(merge.store, open, caps.now());
-  if (order !== "queue" && !(await githubQueue())) return null;
-  const enqueues = async () => githubQueueWatch(payload)?.queued !== true && (await githubQueue());
+  if (order !== "queue" && !entered && !(await githubQueue())) return null;
+  const enqueues = async () => !entered && (await githubQueue());
   return reviewBeforeGit(merge, open, enqueues);
 }
 
@@ -200,7 +199,7 @@ async function rerunCiForMerge(
 ): Promise<MergeStep | null> {
   if (turn.kind !== "blocked" || turn.block !== "ci_failed") return null;
   const { readiness, head, base } = turn.pull;
-  const { github, pull, repository, signal } = publication;
+  const { repository } = publication;
   const infrastructure = await rerunInfrastructureFailure(
     store,
     item,
@@ -232,12 +231,7 @@ async function rerunCiForMerge(
     itemId: item.id,
     label: item.key,
     reason: proof ? proven : CANCELLED_CI_RERUN,
-    github: {
-      ...github,
-      ...repository,
-      signal,
-      ...(proof ? { candidate: { head, runs: proof.runIds } } : { prNumber: pull.number }),
-    },
+    rerun: (claims) => publication.rerunCi(head, proof ? proof.runIds : "cancelled", claims),
     now: caps.now,
     ...(limit === undefined ? {} : { limit }),
   }).catch((error: unknown) => {
@@ -261,25 +255,26 @@ async function rerunInfrastructureFailure(
   item: WorkItemRecord,
   caps: MergeCapabilities,
   { readiness, head, base }: PullFacts,
-  { github, repository, signal }: MergePublication,
+  published: MergePublication,
 ): Promise<MergeStep | "restart" | null> {
   const runs = (readiness.failedChecks ?? []).map((check) =>
-    Number(/\/actions\/runs\/(\d+)(?:\/|$)/.exec(check.url ?? "")?.[1]),
+    Number(readiness.failedRuns?.get(check.name)?.runId),
   );
   if (runs.length === 0 || runs.some((run) => !run)) return null;
   const runIds = [...new Set(runs)];
-  const request = { ...github, ...repository, signal };
-  const jobs = await failedRunJobs(request, head, runIds).catch((error: unknown) => {
-    journalCaught(error, "advance.failedRunJobs", item.id);
-    return null;
-  });
-  if (classifyCiFailure(jobs) !== "infrastructure") return null;
+  const infrastructure = await published
+    .infrastructureFailure(head, runIds)
+    .catch((error: unknown) => {
+      journalCaught(error, "advance.infrastructureFailure", item.id);
+      return false;
+    });
+  if (!infrastructure) return null;
   const result = await rerunItemCi({
     store,
     itemId: item.id,
     label: item.key,
     reason: "CI failed before running repository code",
-    github: { ...request, candidate: { head, runs: runIds } },
+    rerun: (claims) => published.rerunCi(head, runIds, claims),
     now: caps.now,
     journal,
     limit: INFRASTRUCTURE_RERUNS,
@@ -347,10 +342,12 @@ export async function advanceMerge(
   // Invariant: Work added through MCP merges only at a head a person approved: a head the lane rebased, or any other head the pull request moved to, reads its own approval and never inherits this one.
   const exactHeadOnly = (await store.run((q) => mcpWorkOriginSteps(q, item.id))) !== null;
   if (await caps.stopped()) return { kind: "obsolete" };
-  const { repository, github, pull } = published;
+  const { repository, pull } = published;
   const { voice } = caps;
   const mergeSettings = await caps.settings(item, published.signal);
-  if (!reviewOnly && (await baseHasMergeQueue(store, published, caps.now()))) {
+  // Invariant: Paws never rebases a pull request that is in GitHub's queue, also when it can't read the rules now.
+  const entered = githubQueueWatch(input.payload)?.queued === true;
+  if (!reviewOnly && (entered || (await baseHasMergeQueue(store, published, caps.now())))) {
     if (riskApproval === "missing") return holdForRisk(store, item, caps, published);
     const refused = await githubQueuePolicy(merge, caps, published, input.payload);
     if (refused) return refused;
@@ -373,11 +370,7 @@ export async function advanceMerge(
   }
   const queued = !reviewOnly && mergeSettings.order === "queue";
   if (queued) {
-    const wait = await mergeQueueTurn(merge, repository, github, {
-      number: pull.number,
-      url: pull.url,
-      head: published.head,
-    });
+    const wait = await mergeQueueTurn(merge, published);
     if (wait && "kind" in wait) return wait;
     if (wait?.reason === "ahead" && (await recheckChanged(store, item, caps, published.worktree))) {
       await reverify(
@@ -390,52 +383,37 @@ export async function advanceMerge(
     if (wait) return { kind: "wait", ...wait };
     if (await caps.stopped()) return { kind: "obsolete" };
   }
-  const lane: SerialMergeInput = {
+  const run = { isCancelled: () => mergeHeld(merge), sleep: caps.sleep ?? sleep };
+  const lane: MergeLane = {
+    ...run,
+    host: published.host,
+    change: published.change,
+    ...(published.authorize ? { authorize: published.authorize } : {}),
+    branch: published.branch,
+    git: published.git(run),
     publishedAt: async (head) => {
       const candidate = await getItemCandidate(store, item.id);
       return candidate?.sha === head ? candidate.recordedAt : null;
     },
-    worktree: published.worktree,
-    ...(published.ref ? { ref: published.ref } : {}),
-    ...(published.storedCandidate ? { storedCandidate: true } : {}),
-    issue: item.key,
-    closes: closesIssue(item),
-    branchKey: published.branchKey,
-    ...(published.branch ? { branch: published.branch } : {}),
-    owner: repository.owner,
-    repo: repository.repo,
-    prNumber: pull.number,
-    commitTitle: published.commit.title,
-    commitMessage: published.commit.message,
-    commitEnv: published.commit.env,
-    appId: github.appId,
-    installationId: github.installationId,
-    privateKeyPem: github.privateKeyPem,
-    client: github.client,
-    ...(caps.ownComment
-      ? { ownComment: caps.ownComment(`${repository.owner}/${repository.repo}`) }
-      : {}),
-    gitExec: github.gitExec,
-    ...(github.tokenProvider ? { tokenProvider: github.tokenProvider } : {}),
-    remoteUrl: repository.remoteUrl,
-    isCancelled: () => mergeHeld(merge),
-    ...(caps.sleep ? { sleep: caps.sleep } : {}),
+    ...(caps.ownComment ? { ownComment: caps.ownComment(queueName(repository)) } : {}),
     ...(mergeSettings.mainMoved === "overlap" || mergeSettings.mainMoved === "green"
       ? {
           overlap: {
-            packages: await caps.packages(`${repository.owner}/${repository.repo}`),
+            packages: await caps.packages(queueName(repository)),
             anyFiles: mergeSettings.mainMoved === "green",
-            ...(caps.mirrorsOff?.() ? { fromGitHub: true } : {}),
           },
         }
       : {}),
+    ...(caps.countRead ? { countRead: caps.countRead } : {}),
+    now: caps.now,
+    signal: published.signal,
   };
   let mainPolicy: PolicyRead | undefined;
   let mergedPolicyError: MergeResultPolicyError | undefined;
   let configError: string | undefined;
   let manualReady: { base: string; head: string } | undefined;
   const turn = await laneTurn({
-    read: () => readPullFacts(lane),
+    read: () => readLaneFacts(lane),
     facts: async (facts) => {
       facts.readiness = await collectCiFailure(merge, pull.number, facts.head, facts.readiness);
       mainPolicy = await caps.policyDigests(item, published.worktree);
@@ -451,8 +429,8 @@ export async function advanceMerge(
     rebase: async (facts) => {
       const rebased =
         mergeSettings.mainMoved === "ci" && caps.mirrorsOff?.()
-          ? await updateOnGitHub(store, item, caps, lane, facts, published.signal)
-          : await rebaseOnRunner(item, caps, lane, facts, published.signal);
+          ? await updateOnHost(store, item, caps, lane, facts)
+          : await rebaseOnRunner(item, caps, lane, facts);
       if (rebased.rebased)
         await store.run((q) =>
           recordItemCandidateSteps(q, {
@@ -496,9 +474,11 @@ export async function advanceMerge(
         if (!(await mergeHeld(merge))) manualReady = { base: facts.base, head };
         return { merged: false, outcome: "blocked", branch: facts.branch, base: facts.base, head };
       }
-      const squashed = await squashPull(
+      const squashed = await mergeOnHost(
+        lane,
+        { head, base: facts.base },
+        { ...published.commit, summary: published.summary },
         {
-          ...lane,
           ...(caps.syncPullComments
             ? { beforeSquash: () => caps.syncPullComments!(item, published) }
             : {}),
@@ -524,14 +504,8 @@ export async function advanceMerge(
               });
             }),
         },
-        { head, base: facts.base },
-        published.summary,
       ).catch(async (error: unknown) => {
-        if (
-          error instanceof SquashServerError ||
-          githubRateLimitResetAt(error, caps.now()) !== null
-        )
-          await store.run((q) => endMergeCallSteps(q, item.id));
+        if (error instanceof MergeCallError) await store.run((q) => endMergeCallSteps(q, item.id));
         throw error;
       });
       if (!squashed.merged && squashed.outcome !== "unknown")
@@ -771,15 +745,13 @@ export async function advanceMerge(
   const denials = (head: string) => store.run((q) => countMergeDenialsSteps(q, item.id, head));
   if (
     result?.outcome === "merge_denied" &&
-    result.status !== undefined &&
-    result.status !== 401 &&
-    result.status !== 403 &&
+    result.why !== undefined &&
+    result.why !== "not_allowed" &&
     result.head !== undefined &&
     (await denials(result.head)) + 1 < MERGE_DENIAL_LIMIT &&
     (await askHelp(
       merge,
       mergeDeniedQuestion({
-        status: result.status,
         reason: result.reason,
         head: result.head,
         pullUrl: pull.url,
@@ -825,7 +797,8 @@ async function githubQueuePolicy(
   const repository = queueName(published.repository);
   const mainPolicy = await caps.policyDigests(item, published.worktree);
   if (mainPolicy && "ok" in mainPolicy) {
-    if (watch?.queued && (await leaveGitHubQueue(published)) === "merged") return undefined;
+    if (watch?.queued && (await leaveGitHubQueue(published, caps.now)) === "merged")
+      return undefined;
     return {
       ...(await holdForMainPolicy(merge.store, item, caps, repository, mainPolicy, {
         head: published.head,
@@ -845,7 +818,7 @@ async function githubQueuePolicy(
         head: published.head,
       });
   if (!broken && configError === undefined) return undefined;
-  if (watch?.queued && (await leaveGitHubQueue(published)) === "merged") return undefined;
+  if (watch?.queued && (await leaveGitHubQueue(published, caps.now)) === "merged") return undefined;
   if (configError !== undefined)
     return {
       ...(await holdForRepositoryConfig(merge, configError, { head: published.head })),
@@ -855,19 +828,13 @@ async function githubQueuePolicy(
   return returnForPolicy(merge, broken, await (caps.policyFixAttempts ?? caps.ciFixAttempts)(item));
 }
 
-function leaveGitHubQueue(published: MergePublication) {
-  const { github, repository, pull } = published;
-  return leaveGitHubMergeQueue({
-    client: github.client,
-    owner: repository.owner,
-    repo: repository.repo,
-    prNumber: pull.number,
-    appId: github.appId,
-    installationId: github.installationId,
-    privateKeyPem: github.privateKeyPem,
-    ...(github.tokenProvider ? { tokenProvider: github.tokenProvider } : {}),
-    signal: published.signal,
-  });
+async function leaveGitHubQueue(published: MergePublication, now: () => number) {
+  const { host, change, signal } = published;
+  const left = await host.mergeQueue?.leave(change, { signal });
+  if (!left) return "not_queued";
+  if (left.known) return left.value.state;
+  const { reason: message, retryAt } = left;
+  throw (await hostOutage({ ...published, now }, { message, retryAt })) ?? new Error(message);
 }
 
 async function holdForMainPolicy(
@@ -939,44 +906,67 @@ async function returnForPolicy(
   return { kind: "failed", reason: "merge", message };
 }
 
-async function updateOnGitHub(
+async function updateOnHost(
   store: Db,
   item: WorkItemRecord,
   caps: MergeCapabilities,
-  lane: SerialMergeInput,
+  lane: MergeLane,
   pull: PullFacts,
-  signal: AbortSignal,
 ): Promise<RebaseResult> {
-  const updated = await updateBranchOnGitHub(
-    lane,
-    { head: pull.head, base: pull.base },
-    signal,
-  ).catch((error: unknown) => {
-    if (signal.aborted) throw error;
-    return { refused: error instanceof Error ? error.message : String(error), moved: undefined };
-  });
+  const { host, change, signal } = lane;
+  if (await lane.isCancelled()) return { rebased: false, result: cancelled(pull.branch) };
+  const updated: UpdateBranchResult = host.updateBranch
+    ? await host.updateBranch({ change, expectedHead: pull.head, base: pull.base }, { signal })
+    : { outcome: "unknown", message: "this code host can't update a branch" };
   signal.throwIfAborted();
-  if (!("refused" in updated)) return updated;
-  journal(`item ${item.key} rebases without GitHub's update-branch: ${updated.refused}`);
-  const moved = updated.moved;
-  if (moved)
+  if (updated.outcome === "conflict")
+    return {
+      rebased: false,
+      result: {
+        merged: false,
+        outcome: "conflict",
+        branch: pull.branch,
+        base: pull.base,
+        message: "rebase conflict",
+      },
+    };
+  let moved = updated.outcome === "refused" ? updated.movedTo : null;
+  let reason = "message" in updated ? updated.message : "the branch has another commit";
+  if (updated.outcome === "updated") {
+    const adopted = await lane.git
+      .adopt(
+        { head: pull.head, base: pull.base, rebased: updated.head, ontoFetchedMain: true },
+        signal,
+      )
+      .catch((error: unknown) => {
+        signal.throwIfAborted();
+        return { refused: error instanceof Error ? error.message : String(error) };
+      });
+    if (!("refused" in adopted)) return adopted;
+    moved = updated.head;
+    reason = adopted.refused;
+  }
+  journal(`item ${item.key} rebases without GitHub's update-branch: ${reason}`);
+  if (moved !== null) {
+    const sha = moved;
     await store.run((q) =>
       recordItemCandidateSteps(q, {
         itemId: item.id,
-        sha: moved,
+        sha,
         branch: pull.branch,
         recordedAt: caps.now(),
       }),
     );
-  return rebaseOnRunner(item, caps, moved ? { ...lane, expectedHead: moved } : lane, pull, signal);
+  }
+  return rebaseOnRunner(item, caps, lane, pull, moved ?? undefined);
 }
 
 async function rebaseOnRunner(
   item: WorkItemRecord,
   caps: MergeCapabilities,
-  lane: SerialMergeInput,
+  { git, signal }: MergeLane,
   pull: PullFacts,
-  signal: AbortSignal,
+  from?: string,
 ): Promise<RebaseResult> {
   const asked: RunnerRebase = caps.runnerRebase
     ? await caps
@@ -1004,23 +994,17 @@ async function rebaseOnRunner(
     };
   let reason = asked.outcome === "failed" ? asked.reason : "";
   if (asked.outcome === "rebased") {
-    const adopted = await adoptRunnerRebase(
-      lane,
-      {
-        head: pull.head,
-        base: pull.base,
-        rebased: asked.head,
-      },
-      signal,
-    ).catch((error: unknown) => {
-      if (signal.aborted) throw error;
-      return { refused: error instanceof Error ? error.message : String(error) };
-    });
+    const adopted = await git
+      .adopt({ head: pull.head, base: pull.base, rebased: asked.head }, signal)
+      .catch((error: unknown) => {
+        if (signal.aborted) throw error;
+        return { refused: error instanceof Error ? error.message : String(error) };
+      });
     if (!("refused" in adopted)) return adopted;
     reason = `refused ${asked.head.slice(0, 7)}: ${adopted.refused}`;
   }
   journal(`item ${item.key} rebases on the control plane: runner rebase ${reason}`);
-  return rebaseOntoMain(asked.outcome === "rebased" ? { ...lane, expectedHead: asked.head } : lane);
+  return git.rebase(asked.outcome === "rebased" ? asked.head : from);
 }
 
 function queueName(repository: { owner: string; repo: string }): string {
