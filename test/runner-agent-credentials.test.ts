@@ -807,6 +807,16 @@ test("a returned sign-in for a different profile never reaches the account", asy
   });
 });
 
+const accessOnly = () =>
+  JSON.stringify({
+    claudeAiOauth: { accessToken: "fixture", refreshToken: null, expiresAt: Date.now() + 60000 },
+  });
+
+function returnedFiles(daemon: ReturnType<typeof openRunnerDaemon>, files: typeof stored) {
+  const context = agentCredentialReturnContext(EXECUTION);
+  return sealForRunner(daemon.credentialRecipient(), JSON.stringify(files), context);
+}
+
 test.each(["late", "replaced"])(
   "an unverified return pauses only its binding across restart until %s",
   async (mode) => {
@@ -819,15 +829,10 @@ test.each(["late", "replaced"])(
       daemon = restart();
       plane.commands = () => [command("hold-retry", "login_check")];
       expect((await daemon.pollCommands()).rejected).toEqual(["account_unavailable"]);
-      expect(existsSync(join(home, ".paws-accounts/binding-1/.claude/.credentials.json"))).toBe(
-        false,
-      );
+      const file = join(openRunnerAccountHome(home, account, "claude"), stored[0]!.path);
+      expect(existsSync(file)).toBe(false);
       if (mode === "late") {
-        const sealed = sealForRunner(
-          daemon.credentialRecipient(),
-          JSON.stringify(stored),
-          agentCredentialReturnContext(EXECUTION),
-        );
+        const sealed = returnedFiles(daemon, stored);
         const dir = openRunnerAccountHome(home, account, "claude");
         writeReturnedCredentials(dir, EXECUTION, sealed);
         await sync(daemon);
@@ -853,19 +858,14 @@ test.each([true, false])(
       if (paused) {
         plane.commands = () => [command("after-upgrade", "login_check")];
         plane.sealed = false;
-        expect((await daemon.pollCommands()).commands.map((c) => c.id)).not.toContain(
-          "after-upgrade",
-        );
+        const { commands } = await daemon.pollCommands();
+        expect(commands.map((c) => c.id)).not.toContain("after-upgrade");
         plane.sealed = true;
         plane.commands = () => [command("next-upgrade", "login_check")];
         expect((await daemon.pollCommands()).rejected).toEqual(["account_unavailable"]);
       }
       const files = [{ ...stored[0]!, data: token("synthetic-upgrade") }];
-      const renewed = sealForRunner(
-        daemon.credentialRecipient(),
-        JSON.stringify(files),
-        agentCredentialReturnContext(EXECUTION),
-      );
+      const renewed = returnedFiles(daemon, files);
       daemon.returnCredentials("upgrade", EXECUTION, Buffer.from(renewed));
       await sync(daemon);
       expect(uploads).toHaveLength(1);
@@ -879,12 +879,7 @@ test("a pre-upgrade access-only return needs no upload or hold", async () => {
     plane.commands = () => [command("before", "login_check")];
     await daemon.pollCommands();
     const file = join(openRunnerAccountHome(home, account, "claude"), stored[0]!.path);
-    const claudeAiOauth = {
-      accessToken: "fixture",
-      refreshToken: null,
-      expiresAt: Date.now() + 60000,
-    };
-    writeFileSync(file, JSON.stringify({ claudeAiOauth }));
+    writeFileSync(file, accessOnly());
     expect(runnerAgentCredentials(home).leased!(account, "claude")).toBe(true);
     daemon = restart(async () => {
       throw new Error("Unexpected refresh");
@@ -907,6 +902,8 @@ test("a failed renewal upload blocks new turns until confirmed by Paws", async (
     plane.failUploads = true;
     await sync(daemon);
     daemon = restart();
+    const data = Buffer.from(accessOnly()).toString("base64");
+    plane.files = [{ ...stored[0]!, data }];
     plane.commands = () => [command("after-upload", "login_check")];
     expect((await daemon.pollCommands()).rejected).toEqual([]);
     expect(daemon.pendingCommands().some((c) => c.id === "after-upload")).toBe(false);
@@ -924,7 +921,7 @@ test("a failed renewal upload blocks new turns until confirmed by Paws", async (
   });
 }, 30000);
 
-test.each(["worker", "upload", "sibling"])(
+test.each(["worker", "upload", "sibling", "delayed"])(
   "VM reboot with an unconfirmed %s",
   async (stage) => {
     const sibling = stage === "sibling";
@@ -935,7 +932,14 @@ test.each(["worker", "upload", "sibling"])(
       await daemon.pollCommands();
       const file = join(openRunnerAccountHome(home, account, "claude"), stored[0]!.path);
       writeFileSync(file, JSON.stringify({ claudeAiOauth: { refreshToken: "fixture-reboot" } }));
-      if (stage !== "worker") agentTurn(daemon, home, "before-reboot");
+      if (stage === "delayed") {
+        plane.version--;
+        plane.commands = () => [command("older", "login_check")];
+        expect((await daemon.pollCommands()).rejected).toEqual([]);
+        plane.version++;
+        const sealed = returnedFiles(daemon, stored);
+        daemon.returnCredentials("before-reboot", EXECUTION, Buffer.from(sealed));
+      } else if (stage !== "worker") agentTurn(daemon, home, "before-reboot");
       if (sibling) daemon.returnCredentials("unresolved", EXECUTION, null);
       plane.failUploads = !sibling;
       await sync(daemon);
@@ -960,11 +964,7 @@ test("a second renewal cannot settle another turn's unverified account return", 
         path: ".codex/auth.json",
         data: Buffer.from(
           JSON.stringify({
-            tokens: {
-              account_id: id,
-              access_token: "fixture-access-" + at,
-              refresh_token: "fixture-renewal",
-            },
+            tokens: { account_id: id, access_token: String(at), refresh_token: "fixture" },
             last_refresh: new Date(at * 1000).toISOString(),
           }),
         ).toString("base64"),
@@ -975,11 +975,7 @@ test("a second renewal cannot settle another turn's unverified account return", 
     plane.commands = () => [request("one"), request("two")];
     expect((await daemon.pollCommands()).rejected).toEqual([]);
     const send = (id: string, values: typeof stored) => {
-      const sealed = sealForRunner(
-        daemon.credentialRecipient(),
-        JSON.stringify(values),
-        agentCredentialReturnContext(EXECUTION),
-      );
+      const sealed = returnedFiles(daemon, values);
       daemon.returnCredentials(id, EXECUTION, Buffer.from(sealed));
     };
     send("one", device("original", 200));
