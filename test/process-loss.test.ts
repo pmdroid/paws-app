@@ -339,6 +339,8 @@ test("a web replaced after acknowledging and a killed run owner lose no accepted
     observe: async () => JSON.stringify(await jobsOf(db, JOB_KIND.resume)),
     timeoutMs: 60_000,
   });
+  // Invariant: Recovery cannot start a replacement agent without the original workspace.
+  expect((await getWorkItem(db, "acme-1"))?.state).toBe("awaiting_input");
   // Why: Sign-in comes last, because GitHub work in a workspace needs an App that the workspace connected.
   const { principal } = await githubSignIn(db, keys);
   await seed(db, (q) =>
