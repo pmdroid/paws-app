@@ -1,5 +1,5 @@
 import { memberSessionIds } from "../src/session-controls";
-import { saveWork, startWork } from "../src/work-start";
+import { saveWork, startWork, startWorkFromIssue } from "../src/work-start";
 import { afterEach, expect, test } from "bun:test";
 import {
   bindWorkItemRepository,
@@ -7,6 +7,9 @@ import {
   workspaceReachesItemSteps,
   workspaceSessionIds,
   proposalVisibleSteps,
+  openSourceIssueWorkSteps,
+  saveSourceIssueScopeSteps,
+  getWorkItem,
   followUpAccessibleSteps,
   createAgentAccount,
   enqueueOutbox,
@@ -291,6 +294,14 @@ test("capacity excludes ownerless workspace API keys even when no personal accou
 });
 
 test("private Linear follow-ups follow live team access, including nested and started work", async () => {
+  await checkPrivacy("session");
+});
+
+test("Linear plugin follow-ups follow team access and fail closed if the team is unknown", async () => {
+  await checkPrivacy("plugin");
+});
+
+async function checkPrivacy(path: "session" | "plugin") {
   const db = await workspace();
   const actor = { workspaceId: "ws", userId: "other" };
   const read = reader(db);
@@ -320,12 +331,49 @@ test("private Linear follow-ups follow live team access, including nested and st
     );
     return saved.item;
   }
-  const child = await follow("PAS-3");
+  let id = "PAS-3";
+  if (path === "plugin") {
+    const instance = "linear-plugin";
+    const issue = { provider: "linear", externalId: "private", key: "PAS-5" };
+    const brief = {
+      key: issue.key,
+      title: "Private parent",
+      description: null,
+      team: { id: "team-b", name: null },
+    };
+    const request = {
+      instance,
+      issue,
+      brief,
+      eventKey: "start",
+      repository: "acme/app",
+      owner: actor,
+    };
+    expect(await startWorkFromIssue(db, request, { now: () => NOW })).toEqual({
+      kind: "started",
+    });
+    const [work] = await db.run((q) =>
+      openSourceIssueWorkSteps(q, { instance, externalId: issue.externalId }),
+    );
+    id = work!.itemId;
+  }
+  const plugin = path === "plugin" ? await getWorkItem(db, id) : null;
+  const child = await follow(id);
   const grandchild = await follow(child.id);
   async function check(userId: string, allowed: boolean) {
     const principal = { workspaceId: "ws", userId };
     const sessionIds = await workspaceSessionIds(db, "ws", userId, CLIENT);
     const list = await ids(read, scope({ userId }));
+    if (plugin) {
+      expect(sessionIds.includes("item:" + id)).toBe(allowed);
+      expect(
+        await db.run((q) =>
+          workspaceReachesItemSteps(q, plugin, { workspaceId: "ws", sessionIds }),
+        ),
+      ).toBe(allowed);
+      expect(await db.run((q) => followUpAccessibleSteps(q, plugin.id, principal))).toBe(allowed);
+      expect(await db.run((q) => proposalVisibleSteps(q, plugin.id, sessionIds))).toBe(allowed);
+    }
     for (const item of [child, grandchild]) {
       expect(sessionIds.includes("item:" + item.id)).toBe(allowed);
       expect((await memberSessionIds(db, item, principal)).includes("item:" + item.id)).toBe(
@@ -348,4 +396,11 @@ test("private Linear follow-ups follow live team access, including nested and st
   await check("member", false);
   await member(db, "other", ["team-a"]);
   await check("other", false);
-});
+  if (plugin) {
+    await db.transaction((q) =>
+      saveSourceIssueScopeSteps(q, id, { team: null, project: null, labels: [] }),
+    );
+    await member(db, "other", ["team-b"]);
+    await check("other", false);
+  }
+}
