@@ -52,7 +52,21 @@ export type StoredBundlePublication = Readonly<{
   ref: string;
   allowed: AllowedPositions;
   beforePush: PublicationCheck;
+  keep?: KeepCommits;
 }>;
+
+/* Why: A repository without a host has nowhere to push to, so its checked commits end in Paws' own
+ * copy. An answer is the reason why the copy didn't take them.
+ */
+export type KeepCommits = (
+  commits: Readonly<{
+    directory: string;
+    source: string;
+    ref: string;
+    head: string;
+    expected: string | null;
+  }>,
+) => Promise<Readonly<{ reason: PublicationRefusalReason; message: string }> | null>;
 
 export class PublicationRefusedError extends Error {
   override readonly name = "PublicationRefusedError";
@@ -162,9 +176,16 @@ export async function publishStoredBundle(
         return sha;
       },
     });
+    const { keep } = input;
     const refspec = `${STORED_BUNDLE}:${ref}`;
     const push = { operation: "push", cwd: repository, refspec, lease: tip ?? "" } as const;
-    await runGitHubGit({ ...push, ...target }).catch(async (error: unknown) => {
+    const handOver = async () => {
+      if (!keep) return void (await runGitHubGit({ ...push, ...target }));
+      const commits = { directory: repository, source: STORED_BUNDLE, ref, head, expected: tip };
+      const refusal = await keep(commits);
+      if (refusal) throw new PublicationRefusedError(refusal.reason, refusal.message);
+    };
+    await handOver().catch(async (error: unknown) => {
       const after = await allowedTip(target).catch((unread: unknown) => {
         if (unread instanceof BranchMovedError) throw unread;
         journalCaught(unread, "publish.publishStoredBundle", receipt.itemId, "the push failed too");

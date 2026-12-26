@@ -1,4 +1,4 @@
-import { checkpointRef } from "../core";
+import { checkpointRef, isLocalRepository } from "../core";
 import {
   emitJobReady,
   endLostRunnerWorkSteps,
@@ -86,7 +86,8 @@ function* currentRunSteps(q: Q, receipt: RunReceipt, scope: RunScope, at: number
   );
   if (command.type !== "run") return null;
   yield* scope(q, receipt.runId, work.workspaceId);
-  return { branch: item.branchName, command, runnerId: work.runnerId };
+  const startedAt = item.checkpoint?.baseSha;
+  return { branch: item.branchName, command, runnerId: work.runnerId, startedAt };
 }
 
 function* runTargetSteps(
@@ -98,7 +99,7 @@ function* runTargetSteps(
 ): Steps<Current<Target>> {
   const current = yield* currentRunSteps(q, receipt, scope, at);
   if (current === null) return notCurrent;
-  const { command, branch } = current;
+  const { command, branch, startedAt } = current;
   const { id: repository, baseSha, mainSha } = command.repository;
   if (receipt.repository !== repository)
     return { stale: "the bundle belongs to another repository" };
@@ -140,6 +141,12 @@ function* runTargetSteps(
         policy: command.commitPolicy,
         privateFiles: (command.inputFiles ?? []).map((file) => file.path),
       });
+      // Security: The rules for a folder's work come from this commit, so no run may leave it.
+      if (isLocalRepository(repository) && startedAt)
+        await git(["merge-base", "--is-ancestor", startedAt, head]).catch((cause: unknown) => {
+          const message = `The commits don't build on ${startedAt.slice(0, 7)}, the commit that this work started from`;
+          throw new PublicationRefusedError("unrelated_history", message, { cause });
+        });
     },
   };
 }

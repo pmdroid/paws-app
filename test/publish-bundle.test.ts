@@ -402,6 +402,56 @@ test("each fault in a bundle is refused with its own reason", async () => {
   expect(tipOf("checkpoint")).toBe("");
 });
 
+/* Why: The same run, for a folder that the owner registered. */
+const FOLDER = "local:01JZF00000000000000000000F";
+async function handOverAs(kind: Kind, target: string, startedAt: string) {
+  const checkpoint = { phase: "running", wipCommit: head, baseSha: startedAt } as const;
+  await db.run((q) => store.saveCheckpointSteps(q, itemId, checkpoint));
+  const id = await handOver(kind, work1(kind));
+  if (target !== FOLDER) return id;
+  await setBundle(id, { repository: target });
+  await db.run(function* (q) {
+    const at = eq(q.t.runnerCommand.id, run.commandId);
+    const rows = yield* q.all(q.orm.select().from(q.t.runnerCommand).where(at));
+    const envelope = rows[0]!.envelope as { payload: string };
+    const command = JSON.parse(Buffer.from(envelope.payload, "base64url").toString());
+    command.repository.id = target;
+    const payload = Buffer.from(JSON.stringify(command)).toString("base64url");
+    yield* q.exec(
+      q.orm
+        .update(q.t.runnerCommand)
+        .set({ envelope: { ...envelope, payload } })
+        .where(at),
+    );
+  });
+  host = createFakeRepositoryAccess({ [target]: remote });
+  return id;
+}
+const RUNS = KINDS.filter((kind) => kind !== "rebase");
+
+test.each(RUNS)(
+  "a folder's %s must build on the commit that the work started from",
+  async (kind) => {
+    const id = await handOverAs(kind, FOLDER, main);
+    await publish(id);
+    expect(await saved(id)).toEqual(refusedAs("unrelated_history"));
+    expect(pushes()).toBe(0);
+  },
+);
+
+test.each(RUNS)("a folder's %s that builds on its first commit is taken", async (kind) => {
+  await publish(await handOverAs(kind, FOLDER, base));
+  expect(pushes()).toBe(1);
+});
+
+test.each(RUNS)(
+  "a %s for a host's repository may start from another commit than before",
+  async (kind) => {
+    await publish(await handOverAs(kind, "fixture/repository", main));
+    expect(pushes()).toBe(1);
+  },
+);
+
 test.each(KINDS)("a %s whose work ended after the upload is not pushed", async (kind) => {
   const id = await handOver(kind, work1(kind));
   if (kind === "rebase")

@@ -12,7 +12,7 @@ import {
   type PolicyOutage,
   type WorkItemRecord,
 } from "../db";
-import type { DecisionDocument } from "../closeout-spec";
+import { policyUnread, type DecisionDocument } from "../closeout-spec";
 import { journal } from "../journal";
 import { REPOSITORY_CONFIG_PATH } from "../repository-config";
 import { cancelQuestionSteps, getQuestionSteps } from "../questions";
@@ -131,7 +131,7 @@ export function policyLoadFailed(decision: DecisionDocument | null | undefined):
     decision.policy.digest === null &&
     !decision.policy.absent &&
     decision.items.length === 0 &&
-    !(decision.message ?? "").startsWith("origin/main is unavailable")
+    !policyUnread(decision)
   );
 }
 

@@ -601,7 +601,9 @@ import {
   type AllowedPositions,
   RUN_BUNDLE_KEY_FILE,
   RunBundleCorruptError,
+  type RunBundleReceipt,
   type RunBundles,
+  type StoredBundlePublication,
 } from "./runner-bundles";
 import {
   loadRunnerTranscriptStores,
@@ -2319,6 +2321,18 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     absent: expected === null,
     heads: expected === null ? [] : [expected],
   });
+  // Security: A folder's commits stay in Paws' own copy. Only a host's repository gets a push.
+  const publishBundle = (
+    receipt: RunBundleReceipt,
+    input: Omit<StoredBundlePublication, "access" | "keep">,
+  ) =>
+    publishStoredBundle(receipt, {
+      ...input,
+      access: repositoryAccess,
+      ...(isLocalRepository(input.repository) && {
+        keep: (commits) => localRepositories.returned.keep(input.repository, commits),
+      }),
+    });
   const storedCheckpoint =
     (bundles: RunBundles) =>
     async (itemId: string, workspaceId: string, sha: string): Promise<StoredCheckpoint | null> => {
@@ -2327,9 +2341,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       return {
         ...receipt,
         async publish(ref, expected, beforePush) {
-          return publishStoredBundle(receipt, {
+          return publishBundle(receipt, {
             bundles,
-            access: repositoryAccess,
             repository: receipt.repository,
             ref,
             allowed: onlyAt(expected),
@@ -3119,7 +3132,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         const publish: PublishReceipt = async (stored, target) => {
           const receipt = await bundles.receipt(stored.id, stored.workspaceId);
           if (!receipt) throw new RunBundleCorruptError("The stored bundle is unavailable.");
-          await publishStoredBundle(receipt, { bundles, access: repositoryAccess, ...target });
+          await publishBundle(receipt, { bundles, ...target });
         };
         await publishBundleHandler(store, publish, (q, runId, workspaceId) =>
           authority.work.scopeSteps(q, runId, workspaceId),
@@ -3216,7 +3229,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         appLogin: (repository) => commentFilter.appLogin(repository),
         commentFilter,
         remoteExecution,
-        readRepositoryConfig: (mirror) => readMirrorRepositoryConfig(mirror, repositoryReader),
+        readRepositoryConfig: (mirror, commit) =>
+          readMirrorRepositoryConfig(mirror, repositoryReader, commit),
         readDescriptionConfig: readRepositoryConfig,
         repositoryProfile: function* (q, itemId, role, profile, repository) {
           try {

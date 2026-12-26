@@ -72,13 +72,13 @@ export async function openPaws(env: Record<string, string>) {
       return JSON.parse(text);
     },
     // Why: The scheduler looks every 30 seconds. The proof has it look now instead of waiting.
-    look: () =>
+    look: (queue: string = JOB_KIND.schedulerTick) =>
       paws.store.run((q) =>
         q.exec(
           q.orm
             .update(q.t.job)
             .set({ runAt: Date.now() })
-            .where(and(eq(q.t.job.queue, JOB_KIND.schedulerTick), eq(q.t.job.status, "pending"))),
+            .where(and(eq(q.t.job.queue, queue), eq(q.t.job.status, "pending"))),
         ),
       ),
   };

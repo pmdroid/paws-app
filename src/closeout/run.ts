@@ -29,6 +29,7 @@ import {
   addReview,
   createEvidenceStore,
   credentialSecrets,
+  policyUnread,
   fixesLeft as readFixesLeft,
   preExistingFindings,
   retryBaseline as readRetryBaseline,
@@ -651,7 +652,7 @@ async function heldRules(input: GateInput, evaluation: Evaluation): Promise<Map<
   if (failed.length === 0) return new Map();
   let rules;
   try {
-    rules = await approvalRules(decisionRepo(input));
+    rules = await approvalRules(decisionRepo(input), policyAt(input).policyCommit);
   } catch (error) {
     journalCaught(error, "run.heldRules.approvalRules", input.taskId);
     return new Map();
@@ -898,7 +899,8 @@ function throwIfPolicyFetchFailed(decision: DecisionDocument): void {
   if (
     decision.decision === "blocked" &&
     decision.items.length === 0 &&
-    unreadable?.startsWith("origin/main is unavailable") &&
+    policyUnread(decision) &&
+    unreadable !== undefined &&
     isTransientGitError(unreadable)
   )
     throw new PolicyFetchError(unreadable);

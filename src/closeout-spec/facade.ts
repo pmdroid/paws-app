@@ -370,21 +370,11 @@ export async function trustedChangedPaths(
 }
 
 export function checkoutPolicyFiles(repo: string, commit: string): Promise<PolicyFilesLoad> {
-  return loadPolicyFiles({
-    repo,
-    git: {
-      ...localGitReader,
-      fetchOriginMain: async () => ({ ok: true, commit: commit }),
-      lsRemoteOriginMain: async () => ({ ok: true, stdout: `${commit}\trefs/heads/main\n` }),
-    },
-  });
+  return loadPolicyFiles({ repo, git: readerAt({ ...mirrorReader, ...localGitReader }, commit) });
 }
 
-export async function trustedPolicyFiles(repo: string): Promise<PolicyFilesLoad> {
-  return loadPolicyFiles({
-    repo,
-    git: gitReader,
-  });
+export async function trustedPolicyFiles(repo: string, commit?: string): Promise<PolicyFilesLoad> {
+  return loadPolicyFiles({ repo, git: readerAt(gitReader, commit) });
 }
 
 export async function trustedProbePassIds(
@@ -392,10 +382,11 @@ export async function trustedProbePassIds(
   passes: readonly TurnPass[],
   base: string,
   head: string,
+  commit?: string,
 ): Promise<string[]> {
   if (!passes.some((pass) => !pass.rejected && pass.id.startsWith("probe:") && pass.head === head))
     return [];
-  const loaded = await loadOrigin(repo);
+  const loaded = await loadOrigin(repo, [], gitReader, commit);
   if (!loaded.ok || loaded.policy.source === "none") return [];
   const limit = 200;
   const reserved = loaded.policy.items.length + (loaded.policy.rules?.length ?? 0);
@@ -508,6 +499,7 @@ export async function trustedMainFile(
   repo: string,
   path: string,
   remote?: GitReader,
+  commit?: string,
 ): Promise<
   | { ok: true; bytes: Uint8Array | null; commit: string }
   | ({ ok: false; message: string } & PolicyReadError)
@@ -515,7 +507,7 @@ export async function trustedMainFile(
   const reader = remote ?? gitReader;
   if (reader === mirrorReader && !statSync(repo, { throwIfNoEntry: false })?.isDirectory())
     return { ok: false, message: `${repo} is not cloned` };
-  const input = { repo, git: reader };
+  const input = { repo, git: readerAt(reader, commit) };
   const main = await confirmedOriginMain(input);
   if (!main.ok) return main;
   const file = await filled(input, () => loadFileAt(input, main.commit, path));
@@ -607,10 +599,11 @@ export async function reviewRequirements(
       }>;
       reviewFirst?: { fast: string[]; later: string[] };
     }
-  | { ok: false; message: string }
+  | { ok: false; message: string; unread?: true }
 > {
   const loaded = await loadOrigin(repo, [], reader, policyCommit);
-  if (!loaded.ok) return { ok: false, message: loaded.message };
+  if (!loaded.ok)
+    return { ok: false, message: loaded.message, ...(loaded.unread ? { unread: true } : {}) };
   const commands = loaded.policy.items.filter(
     (item): item is ResolvedCommand => item.kind === "command",
   );
@@ -682,8 +675,9 @@ export async function broadTestCheck(input: {
 
 export async function visualReviewRequirements(
   repo: string,
+  commit?: string,
 ): Promise<{ ok: true; items: ResolvedEvidence[] } | { ok: false; message: string }> {
-  const loaded = await loadOrigin(repo);
+  const loaded = await loadOrigin(repo, [], gitReader, commit);
   if (!loaded.ok) return { ok: false, message: loaded.message };
   return {
     ok: true,
@@ -694,26 +688,27 @@ export async function visualReviewRequirements(
   };
 }
 
-export async function approvalRules(repo: string): Promise<ResolvedRule[]> {
-  const loaded = await loadOrigin(repo);
+export async function approvalRules(repo: string, commit?: string): Promise<ResolvedRule[]> {
+  const loaded = await loadOrigin(repo, [], gitReader, commit);
   if (!loaded.ok || loaded.policy.source === "none") return [];
   return (loaded.policy.rules ?? []).filter((rule) => rule.onFail === "approve");
 }
 
-export async function mainFixBudget(repo: string): Promise<number | null> {
-  const retry = await mainRetry(repo);
+// Invariant: Without a commit, these read the rules at the `main` that Paws read last.
+export async function mainFixBudget(repo: string, commit?: string): Promise<number | null> {
+  const retry = await mainRetry(repo, commit);
   return retry === null ? null : (retry?.fix_rounds_per_item ?? 3);
 }
 
 export const DEFAULT_NARROW_AFTER_LINES = 800;
 
-export async function mainNarrowAfterLines(repo: string): Promise<number | null> {
-  const retry = await mainRetry(repo);
+export async function mainNarrowAfterLines(repo: string, commit?: string): Promise<number | null> {
+  const retry = await mainRetry(repo, commit);
   return retry === null ? null : (retry?.narrow_after_lines ?? DEFAULT_NARROW_AFTER_LINES);
 }
 
-async function mainRetry(repo: string): Promise<RetryPolicy | undefined | null> {
-  const policy = await mainPolicy(repo);
+async function mainRetry(repo: string, commit?: string): Promise<RetryPolicy | undefined | null> {
+  const policy = await mainPolicy(repo, commit);
   return policy === null ? null : policy?.retry;
 }
 
@@ -727,8 +722,9 @@ export type RerunCommand = {
 
 export async function mainRerun(
   repo: string,
+  commit?: string,
 ): Promise<{ digest: string; rerun?: RerunPolicy; commands: RerunCommand[] } | null> {
-  const policy = await mainPolicy(repo);
+  const policy = await mainPolicy(repo, commit);
   if (!policy) return null;
   return {
     digest: policy.digest,
@@ -774,11 +770,17 @@ export async function mainTestChecks(
 
 async function mainPolicy(
   repo: string,
+  commit?: string,
 ): Promise<
   | { digest: string; retry?: RetryPolicy; rerun?: RerunPolicy; items: ResolvedRequirement[] }
   | undefined
   | null
 > {
+  if (commit !== undefined) {
+    const input = { repo, git: gitReader };
+    const loaded = await filled(input, () => loadCommitPolicy(input, commit));
+    return loaded.ok ? (loaded.policy ?? undefined) : null;
+  }
   const main = await trustedMirrorMain(repo);
   if (!main.ok) return null;
   return commitPolicy(repo, main.commit);
@@ -918,8 +920,9 @@ export async function reviewRoundFindings(
 export async function candidatePolicyDigests(
   repo: string,
   checkoutExclusions: readonly string[] = [],
+  commit?: string,
 ): Promise<PolicyDigests | PolicyUnreadable | null> {
-  const loaded = await loadOrigin(repo, checkoutExclusions);
+  const loaded = await loadOrigin(repo, checkoutExclusions, gitReader, commit);
   if (!loaded.ok) {
     if (loaded.main === undefined) return null;
     return {
@@ -996,7 +999,7 @@ export async function decision(input: DecisionInput): Promise<DecisionDocument> 
     return evaluate(
       ABSENT,
       [],
-      requestOf(input, candidate, { policyLoadError: await policyLoadError(input, loaded) }),
+      requestOf(input, candidate, await policyLoadError(input, loaded)),
       input.trust,
     );
   }
@@ -1016,7 +1019,7 @@ export async function run(input: RunRequest): Promise<DecisionDocument> {
     return evaluate(
       ABSENT,
       [],
-      requestOf(input, candidate, { policyLoadError: await policyLoadError(input, loaded) }),
+      requestOf(input, candidate, await policyLoadError(input, loaded)),
       input.trust,
     );
   }
@@ -1472,16 +1475,18 @@ export async function trustedMergeResultPolicyError(
 
 async function policyLoadError(
   input: { repo: string; head: string; env?: NodeJS.ProcessEnv },
-  loaded: { source: string; message: string },
-): Promise<string> {
-  if (loaded.source !== "repo" || loaded.message.startsWith("origin/main is unavailable"))
-    return loaded.message;
+  loaded: { message: string; unread?: true },
+): Promise<Pick<EvaluateRequest, "policyLoadError" | "policyUnread">> {
+  const unfixed = { policyLoadError: loaded.message };
+  if (loaded.unread) return { ...unfixed, policyUnread: true };
   const head = await resolveRev(input.repo, input.head, scrubCommandEnv(input.env));
-  if (head === null) return loaded.message;
+  if (head === null) return unfixed;
   const reader = { repo: input.repo, git: gitReader };
   const candidate = await filled(reader, () => loadCommitPolicy(reader, head));
-  if (!candidate.ok || candidate.policy === null) return loaded.message;
-  return `main's ${PUBLIC_POLICY_PATH} is invalid (${loaded.message}); this branch fixes it, and Closeout can run once it merges`;
+  if (!candidate.ok || candidate.policy === null) return unfixed;
+  return {
+    policyLoadError: `main's ${PUBLIC_POLICY_PATH} is invalid (${loaded.message}); this branch fixes it, and Closeout can run once it merges`,
+  };
 }
 
 /* Security: Changed lines for this candidate and for every earlier review record of a review at
@@ -1539,6 +1544,7 @@ function requestOf(
   if (extra.changedLineRanges !== undefined) request.changedLineRanges = extra.changedLineRanges;
   if (extra.evidenceError !== undefined) request.evidenceError = extra.evidenceError;
   if (extra.policyLoadError !== undefined) request.policyLoadError = extra.policyLoadError;
+  if (extra.policyUnread) request.policyUnread = true;
   if (extra.candidatePolicyError !== undefined)
     request.candidatePolicyError = extra.candidatePolicyError;
   if (extra.published !== undefined) request.published = extra.published;
@@ -1658,25 +1664,34 @@ async function resolvePair(
   return { ok: true, base: base.sha, head: head.sha };
 }
 
+// Why: The rules can come from another commit than `main`, and every read of them asks for `main`.
+function readerAt(reader: GitReader, commit: string | undefined): GitReader {
+  if (commit === undefined) return reader;
+  return {
+    ...reader,
+    fetchOriginMain: async () => ({ ok: true, commit }),
+    lsRemoteOriginMain: async () => ({ ok: true, stdout: `${commit}\trefs/heads/main\n` }),
+  };
+}
+
+/* Why: A commit that Paws can't read says nothing about its rules, so it isn't a broken policy. */
+const unreadCommit = (loaded: { kind: string; main?: string }) =>
+  loaded.kind === "not_found" || loaded.main === undefined;
+
 async function loadOrigin(
   repo: string,
   checkoutExclusions: readonly string[] = [],
   reader = gitReader,
   commit?: string,
 ): ReturnType<typeof loadPolicy> {
-  const loaded = await loadPolicy({
-    repo,
-    git:
-      commit === undefined
-        ? reader
-        : {
-            ...reader,
-            fetchOriginMain: async () => ({ ok: true, commit }),
-            lsRemoteOriginMain: async () => ({ ok: true, stdout: `${commit}\trefs/heads/main\n` }),
-          },
-  });
+  const loaded = await loadPolicy({ repo, git: readerAt(reader, commit) });
   if (!loaded.ok && loaded.kind === "unavailable")
     throw new PolicyReadUnavailable(loaded.message, loaded.retryAfterMs);
+  if (!loaded.ok && commit !== undefined && unreadCommit(loaded))
+    return {
+      ...{ ok: false, source: "repo", kind: loaded.kind, unread: true },
+      message: `the base commit ${commit} is unavailable`,
+    };
   if (loaded.ok && loaded.policy.source !== "none" && checkoutExclusions.length) {
     loaded.policy = {
       ...loaded.policy,

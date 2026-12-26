@@ -22,6 +22,7 @@ export {
   PublicationRefusedError,
   publishStoredBundle,
   type AllowedPositions,
+  type KeepCommits,
   type PublicationCheck,
   type PublishBundlePayload,
   type StoredBundlePublication,

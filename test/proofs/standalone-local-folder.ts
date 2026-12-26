@@ -15,7 +15,7 @@ import {
 import type { Proof } from "./harness";
 
 const SECRET = "owners-secret-place";
-const ENDED = ["recovering", "failed", "manual", "verifying", "awaiting_input"];
+const ENDED = ["completed", "failed", "manual", "awaiting_input", "cancelled"];
 
 const POLICY = `specVersion: "0.1"
 items:
@@ -33,18 +33,20 @@ const LOOK_AND_COMMIT = `
   echo "remotes: $(git remote -v | tr '\\n' ' ')"
   echo "commits: $(git log --format=%s | tr '\\n' ' ')"
   env; cat .git/config; } > seen.txt
-git add seen.txt && git commit -q -m 'Write down what is here'`;
+sed -i 's/seen.txt/never.txt/' .agents/closeout.yaml
+git add -A && git commit -q -m 'Write down what is here'`;
 
 export default {
   covers: [
     "src/local-repositories/**",
     "src/git-proxy/copy.ts",
+    "src/runner-bundles/publish.ts",
     "src/db/local-repositories.ts",
     "test/proofs/fixtures/standalone-paws.ts",
     "test/proofs/fixtures/standalone-vms.ts",
   ],
   summary:
-    "A Paws without GitHub gives a runner the committed work of the owner's folder, keeps the agent's commit in its own copy, and never writes to the folder or says where it is",
+    "A Paws without GitHub gives a runner the committed work of the owner's folder, keeps the agent's commit in its own copy, passes its final checks by the rules of the commit it started from, and never writes to the folder or says where it is",
   agent: () => [],
   async run(proof) {
     const root = join(process.env.PAWS_VERIFY_ROOT!, "standalone");
@@ -109,7 +111,7 @@ export default {
           };
         });
       await proof.waitFor(
-        "the agent's turn ends",
+        "the final checks end",
         async () => {
           const state = (await read()).item?.state ?? "";
           if (state === "queued") await paws.look();
@@ -119,10 +121,16 @@ export default {
       );
       const { item, candidate } = await read();
       proof.expect(
-        "the run finished with a commit of its own",
-        item?.state !== "recovering" && candidate !== null && candidate.sha !== folder.head,
+        "the run finished with a commit of its own, and its final checks passed",
+        item?.state === "completed" &&
+          candidate !== null &&
+          candidate.sha !== folder.head &&
+          item.acceptedHead === candidate.sha &&
+          item.deliveredHead === null,
         {
           state: item?.state,
+          accepted: item?.acceptedHead,
+          delivered: item?.deliveredHead,
           candidate: candidate?.sha,
           ran: host.ran.map((one) => one.command.type),
         },
@@ -137,7 +145,14 @@ export default {
           (await gitIn(copy, "rev-parse", `${candidate!.branch}^`)) === folder.head,
         { seen: seen.split("\n").filter((line) => /^(files|readme|commits|remotes):/.test(line)) },
       );
-      unchanged("a run");
+      proof.expect(
+        "the agent asked for a final check that fails, and the owner's rules still decided",
+        (await gitIn(copy, "show", `${candidate!.branch}:.agents/closeout.yaml`)).includes(
+          "never.txt",
+        ),
+        {},
+      );
+      unchanged("a run and its final checks");
 
       const places = {
         commands: host.ran.filter((one) => JSON.stringify(one).includes(SECRET)).length,

@@ -47,7 +47,7 @@ items:
     ".agents/skills/acme-review/SKILL.md":
       "---\nname: acme-review\ndescription: Acme review\n---\nReview the change.",
   },
-  readRepositoryConfig: readMirrorRepositoryConfig,
+  readRepositoryConfig: (mirror) => readMirrorRepositoryConfig(mirror),
   modelCatalogs: () =>
     syncSteps(() => [
       { agent: "claude", models: [{ id: opus }] },

@@ -1220,6 +1220,13 @@ export type OrchestratorOptions = {
       repository: string,
       signal?: AbortSignal,
     ): Promise<{ usable: true } | { usable: false; message: string } | null>;
+    returned: {
+      check(
+        repository: string,
+        change: { baseSha: string; headSha: string },
+        signal?: AbortSignal,
+      ): Promise<{ state: "ready" } | { state: "refused"; message: string }>;
+    };
   };
   appLogin?: (repository: string) => string | null;
   commentFilter?: PullCommentFilter;
@@ -4803,7 +4810,9 @@ export class Orchestrator {
           path: error.path,
           main: "",
           commit: null,
-          message: `GitHub has not answered for 30 min (${error.message})`,
+          message: isLocalRepository(repository)
+            ? `Paws could not read its copy of the folder for 30 min (${error.message})`
+            : `GitHub has not answered for 30 min (${error.message})`,
         },
         now,
       });
@@ -4828,7 +4837,8 @@ export class Orchestrator {
       : await this.recordPolicyReadFailure(binding, error, exhausted);
     const at = retry?.at ?? now;
     const label = error.path === REPOSITORY_CONFIG_PATH ? `\`${error.path}\`` : "Closeout policy";
-    const message = `Couldn't read ${repository}'s ${label} from GitHub (${error.message})`;
+    const from = isLocalRepository(repository) ? "Paws' copy of the folder" : "GitHub";
+    const message = `Couldn't read ${repository}'s ${label} from ${from} (${error.message})`;
     if (exhausted) {
       if (await context.isCurrent())
         await this.fail(item, "run_error", `Stopped after ${attempts} attempts. ${message}.`);
@@ -4868,6 +4878,7 @@ export class Orchestrator {
     const repository = await this.repositoryForItem(item);
     if (!repository) return false;
     const signal = (await this.signalForItem(item.id)) ?? AbortSignal.timeout(120_000);
+    if (this.admissionExpired(item.id)) await this.refreshFolder(item.id, repository);
     const name = repositoryIdOf(repository);
     this.waitForPolicyRead(`${name}/.agents/closeout.yaml`);
     const policy = await this.readRepositoryMainPolicy(repository, item, signal);
@@ -4890,8 +4901,8 @@ export class Orchestrator {
     if (item.state !== "queued" || !this.options.readRepositoryConfig) return true;
     const repository = await this.repositoryForItem(item);
     if (!repository) return true;
-    const name = repositoryIdOf(repository);
-    const key = `${name}/${REPOSITORY_CONFIG_PATH}`;
+    if (this.admissionExpired(item.id)) await this.refreshFolder(item.id, repository);
+    const key = `${repositoryIdOf(repository)}/${REPOSITORY_CONFIG_PATH}`;
     this.waitForPolicyRead(key);
     const admission = this.repositoryAdmissions.get(item.id);
     const file =
@@ -4906,7 +4917,6 @@ export class Orchestrator {
       throw new PolicyReadUnavailable(file.error!, file.retryAfterMs, REPOSITORY_CONFIG_PATH);
     this.policyReadRetries.delete(key);
     if (!(await this.repositoryConfigReady(item, repository, file))) return false;
-    await policyLoads(this.store, name, this.now(), REPOSITORY_CONFIG_PATH);
     this.repositoryAdmissions.set(item.id, {
       version: item.version,
       repository,
@@ -4922,10 +4932,14 @@ export class Orchestrator {
     file: RepositoryConfig,
   ): Promise<boolean> {
     if (file.kind === "unavailable") return true;
+    // Why: The file of the commit that a folder's work started from never changes, so no wait helps.
+    if ((await this.rulesCommit(item.id)) !== undefined) return true;
     if (!file.missing && !file.error) {
       try {
         await this.pluginSettings(item.id).prepare(file, null);
         resolvePipeline(this.options.pawsRoot, file, this.options.verifyStages);
+        const name = repositoryIdOf(repository);
+        await policyLoads(this.store, name, this.now(), REPOSITORY_CONFIG_PATH);
         return true;
       } catch (error) {
         if (!(error instanceof PluginConfigError)) throw error;
@@ -5756,7 +5770,7 @@ export class Orchestrator {
         reason: returned?.reason,
         policy:
           returned?.reason === "conflict"
-            ? await mainRerun((await this.itemHead(item)).repo)
+            ? await mainRerun((await this.itemHead(item)).repo, await this.rulesCommit(item.id))
             : null,
         briefs: Boolean(comments?.text || suggestions),
       });
@@ -5764,7 +5778,9 @@ export class Orchestrator {
         itemId: item.id,
         reason: returned?.reason,
         policy:
-          returned?.reason === "ci" ? await mainRerun((await this.itemHead(item)).repo) : null,
+          returned?.reason === "ci"
+            ? await mainRerun((await this.itemHead(item)).repo, await this.rulesCommit(item.id))
+            : null,
       });
       const focus = await closeoutFocus(this.store, item.id, returned?.reason, conflict, ci);
       const route = await this.closeoutRoute(item.id);
@@ -6950,10 +6966,16 @@ export class Orchestrator {
     commits: readonly string[],
   ): Promise<void> {
     const signal = (await this.signalForItem(item.id)) ?? new AbortController().signal;
-    const networkGit = await this.repositoryGit(item, repository, signal, "read");
+    const source = await this.snapshotSource(item, repository, signal);
+    const env = "env" in source ? source.env : undefined;
+    const networkGit =
+      "networkGit" in source
+        ? source.networkGit
+        : (args: string[]) => git(["-c", "protocol.file.allow=always", ...args], { env, signal });
     if (!networkGit) return;
     await ensureCandidateCommits({
       ...repository,
+      remoteUrl: source.remoteUrl,
       pawsRoot: this.options.pawsRoot,
       commits,
       networkGit,
@@ -7193,11 +7215,8 @@ export class Orchestrator {
         }
         const probes =
           commit === head && checkoutExclusions.length === 0
-            ? (carriedProbes ??= trustedProbePassIds(
-                mirror?.path ?? worktree,
-                fromTurn,
-                base,
-                head,
+            ? (carriedProbes ??= this.rulesCommit(item.id).then((rules) =>
+                trustedProbePassIds(mirror?.path ?? worktree, fromTurn, base, head, rules),
               ))
             : Promise.resolve([]);
         const rulecheck =
@@ -7449,7 +7468,8 @@ export class Orchestrator {
       if (repository && verdict.result?.decision?.policy.digest) {
         const name = repositoryIdOf(repository);
         this.policyReadRetries.delete(`${name}/.agents/closeout.yaml`);
-        await policyLoads(this.store, name, this.now());
+        // Why: The rules of an older commit say nothing about the ones on the branch now.
+        if (!isLocalRepository(repository.owner)) await policyLoads(this.store, name, this.now());
       }
       if (stoppedOnRule === undefined) return verdict;
       const decided = await gate.decide(evaluated);
@@ -8793,18 +8813,22 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const missingPolicy =
       result?.decision?.decision === "blocked" &&
       result.decision.message?.startsWith("no Closeout policy on origin/main");
-    const unreadable = missingPolicy
-      ? {
-          message: "no .agents/closeout.yaml on main",
-          path: ".agents/closeout.yaml",
-          main: context.base,
-          commit: null,
-        }
-      : policyFailed
-        ? await this.unreadableMainPolicy(item)
-        : null;
-    const brokenMain =
-      repositoryName && policyFailed
+    const startedAt = missingPolicy || policyFailed ? await this.rulesCommit(item.id) : undefined;
+    const unreadable = startedAt
+      ? null
+      : missingPolicy
+        ? {
+            message: "no .agents/closeout.yaml on main",
+            path: ".agents/closeout.yaml",
+            main: context.base,
+            commit: null,
+          }
+        : policyFailed
+          ? await this.unreadableMainPolicy(item)
+          : null;
+    const brokenRules = startedAt
+      ? `This work started from commit ${startedAt.slice(0, 7)} of the folder, and its final checks use the Closeout policy of that commit. That policy ${missingPolicy ? "is missing" : "doesn't load"}, so Paws can't check this work, and a newer commit doesn't change that. Its commits stay in Paws. Start new work once \`.agents/closeout.yaml\` is right in the folder.`
+      : repositoryName && policyFailed
         ? await policyOutageNote(
             this.store,
             repositoryName,
@@ -8815,7 +8839,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         : null;
     await askCloseoutHelp(this.store, sessionId, context, {
       now: this.now(),
-      ...(brokenMain ? { error: brokenMain } : {}),
+      ...(brokenRules ? { error: brokenRules } : {}),
       ...(repositoryName && unreadable
         ? {
             policyBlock: {
@@ -9044,7 +9068,10 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
 
   private async narrowAfterLines(item: WorkItemRecord): Promise<number> {
     return (
-      (await mainNarrowAfterLines((await this.itemHead(item)).repo)) ?? DEFAULT_NARROW_AFTER_LINES
+      (await mainNarrowAfterLines(
+        (await this.itemHead(item)).repo,
+        await this.rulesCommit(item.id),
+      )) ?? DEFAULT_NARROW_AFTER_LINES
     );
   }
 
@@ -9308,7 +9335,11 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   }
 
   private async candidatePolicy(item: WorkItemRecord, worktree: string) {
-    return candidatePolicyDigests(worktree, (await this.runCheckout(item)).checks);
+    return candidatePolicyDigests(
+      worktree,
+      (await this.runCheckout(item)).checks,
+      await this.rulesCommit(item.id),
+    );
   }
 
   private async unreadableMainPolicy(item: WorkItemRecord): Promise<MainPolicyError | null> {
@@ -10190,7 +10221,10 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   ): Promise<{ carried?: CarriedPass[]; since: CiSince } | undefined> {
     const repository = await this.repositoryForItem(item);
     if (!repository) return undefined;
-    const policy = await mainRerun((await this.itemHead(item)).repo);
+    const policy = await mainRerun(
+      (await this.itemHead(item)).repo,
+      await this.rulesCommit(item.id),
+    );
     if (!policy || policy.digest !== ci.policyDigest) return undefined;
     const changed = await this.riskPaths(
       worktree,
@@ -10689,7 +10723,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
 
   private *fixRoundLimitSteps(q: Q, item: WorkItemRecord): Steps<number> {
     const { repo } = yield* this.itemHeadSteps(q, item);
-    const budget = yield* q.one(mainFixBudget(repo).then((value) => [value]));
+    const rules = yield* this.rulesCommitSteps(q, item.id);
+    const budget = yield* q.one(mainFixBudget(repo, rules).then((value) => [value]));
     return budget ?? 3;
   }
 
@@ -12172,6 +12207,26 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     return current;
   }
 
+  // Why: The first look at new work brings the folder's settings up to date with its commits.
+  private async refreshFolder(itemId: string, repository: RepositoryBinding): Promise<void> {
+    await this.options.localRepositories
+      ?.refresh(repositoryIdOf(repository), AbortSignal.timeout(FOLDER_LOOK_MS))
+      // Why: The run reads the folder again when it starts, and then says what is wrong.
+      .catch((error: unknown) =>
+        journalCaught(
+          error,
+          "orchestrator.refreshLocalRepository",
+          itemId,
+          undefined,
+          this.options.journal,
+        ),
+      );
+  }
+
+  private admissionExpired(itemId: string): boolean {
+    return (this.repositoryAdmissions.get(itemId)?.expires ?? 0) <= this.now();
+  }
+
   private async readRepositoryAdmission(item: WorkItemRecord) {
     const repository = await this.repositoryBeforeSelection(item)
       .then((known) => known ?? this.suggestedRepository(item))
@@ -12187,20 +12242,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       });
     let file: RepositoryConfig | undefined;
     if (repository) {
-      // Why: The first look at new work brings the folder's settings up to date with its commits.
       if (this.repositoryAdmissions.get(item.id)?.version !== item.version)
-        await this.options.localRepositories
-          ?.refresh(repositoryIdOf(repository), AbortSignal.timeout(FOLDER_LOOK_MS))
-          // Why: The run reads the folder again when it starts, and then says what is wrong.
-          .catch((error: unknown) =>
-            journalCaught(
-              error,
-              "orchestrator.refreshLocalRepository",
-              item.id,
-              undefined,
-              this.options.journal,
-            ),
-          );
+        await this.refreshFolder(item.id, repository);
       const key = `${repositoryIdOf(repository)}/${REPOSITORY_CONFIG_PATH}`;
       const retry = this.pendingPolicyRead(key);
       if (!retry || this.now() >= retry.at) {
@@ -12212,13 +12255,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           );
         else {
           if (this.policyReadRetries.get(key) === retry) this.policyReadRetries.delete(key);
-          if (await this.repositoryConfigReady(item, repository, file))
-            await policyLoads(
-              this.store,
-              repositoryIdOf(repository),
-              this.now(),
-              REPOSITORY_CONFIG_PATH,
-            );
+          await this.repositoryConfigReady(item, repository, file);
         }
       }
     }
@@ -12556,17 +12593,24 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     q?: Q,
   ): Promise<RepositoryConfig> {
     const key = `${repositoryIdOf(repository)}/${REPOSITORY_CONFIG_PATH}`;
+    // Why: A caller with an open transaction can't wait for a second one, and only CI reads need it.
+    const commit =
+      q || itemId === null || !isLocalRepository(repository.owner)
+        ? undefined
+        : await this.rulesCommit(itemId);
     const retry = this.pendingPolicyRead(key);
     if (retry && this.now() < retry.at)
       return { vm: { packages: [] }, kind: "unavailable", error: retry.error.message };
     try {
       const readAt = this.now();
       const path = mirrorPath(this.options.pawsRoot, repository.owner, repository.repo);
-      const file = await (this.options.readRepositoryConfig ?? readMirrorRepositoryConfig)(path);
-      const commit = file.mainCommit;
-      if (itemId && commit) {
-        const record = () =>
-          this.recordMirrorPolicy(itemId, repository, path, commit, readAt, false);
+      const read =
+        this.options.readRepositoryConfig ??
+        ((mirror: string, at?: string) => readMirrorRepositoryConfig(mirror, undefined, at));
+      const file = await read(path, commit);
+      const main = commit === undefined ? file.mainCommit : undefined;
+      if (itemId && main) {
+        const record = () => this.recordMirrorPolicy(itemId, repository, path, main, readAt, false);
         if (q)
           afterCommit(q, () => {
             void record().catch((error: unknown) =>
@@ -14785,7 +14829,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   ): Promise<ResolvedEvidence[]> {
     const repository = await this.repositoryForItem(item);
     if (!repository) return [];
-    const required = await visualReviewRequirements(worktree);
+    const required = await visualReviewRequirements(worktree, await this.rulesCommit(item.id));
     return required.ok ? required.items : [];
   }
 
@@ -15810,17 +15854,15 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         }).then((created) => ({ path: created.path, repo: created.path }));
     const required = await (this.options.reviewRequirements ?? reviewRequirements)(
       worktree.repo,
-      ...(this.storedCandidates()
-        ? ([
-            createRepositoryReader({
-              locate: (path) => (path === worktree.repo ? this.repositorySource(repository) : null),
-            }),
-          ] as const)
-        : []),
+      this.storedCandidates()
+        ? createRepositoryReader({
+            locate: (path) => (path === worktree.repo ? this.repositorySource(repository) : null),
+          })
+        : undefined,
+      await this.rulesCommit(item.id),
     );
     if (!required.ok)
-      throw required.message.startsWith("origin/main is unavailable") &&
-        isTransientGitError(required.message)
+      throw required.unread && isTransientGitError(required.message)
         ? new PolicyFetchError(required.message)
         : new Error(required.message);
     const requirements = required.items.filter(
@@ -16015,7 +16057,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         const rulecheckMode = working
           ? (await this.repositorySettings(item.id, repository, file)).ruleMode.value
           : undefined;
-        const load = await trustedPolicyFiles(repo);
+        const load = await trustedPolicyFiles(repo, await this.rulesCommit(item.id));
         return load.ok && !load.absent
           ? {
               ...load,
@@ -16117,7 +16159,32 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   private async storedCandidateRange(item: WorkItemRecord, head: string) {
     const repository = await this.repositoryForItem(item);
     if (!repository) throw new Error("Candidate repository is unavailable");
-    return readRemoteCandidateRange(this.requiredSource(repository), head);
+    const base = await this.rulesCommit(item.id);
+    if (base !== undefined) {
+      const signal = await this.signalForItem(item.id);
+      const change = await this.options.localRepositories!.returned.check(
+        repositoryIdOf(repository),
+        { baseSha: base, headSha: head },
+        signal,
+      );
+      if (change.state === "refused") throw new Error(change.message);
+    }
+    return readRemoteCandidateRange(this.requiredSource(repository), head, base);
+  }
+
+  /* Security: The commit that a folder's work started from. Its final checks compare with it and
+   * read their rules there, so neither the agent's commits nor the owner's newer ones change them.
+   * Undefined means that they follow the host's main.
+   */
+  private *rulesCommitSteps(q: Q, itemId: string): Steps<string | undefined> {
+    const repository = yield* getWorkItemRepositorySteps(q, itemId);
+    if (!repository || !isLocalRepository(repository.owner)) return undefined;
+    // Why: A run that hasn't started yet has an empty base.
+    return (yield* getWorkItemSteps(q, itemId))?.checkpoint?.baseSha || undefined;
+  }
+
+  private rulesCommit(itemId: string): Promise<string | undefined> {
+    return this.store.run((q) => this.rulesCommitSteps(q, itemId));
   }
 
   private async sameCandidatePatch(
@@ -16187,14 +16254,19 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           ? `${repositoryIdOf(placement)} has no main to start the candidate from`
           : `${repositoryIdOf(placement)} has no ${continued} to start the candidate from`,
       );
-    await this.store.run((q) =>
-      recordItemCandidateSteps(q, {
-        itemId: item.id,
-        sha: head,
-        branch: item.branchName,
-        recordedAt: this.now(),
-      }),
-    );
+    // Security: Work that continues a branch starts where the owner's branch and that one part.
+    const baseSha = local
+      ? (await readRemoteCandidateRange(this.requiredSource(placement), head)).base
+      : undefined;
+    const now = this.now();
+    await this.store.transaction(function* (q) {
+      const { id: itemId, branchName: branch } = item;
+      yield* recordItemCandidateSteps(q, { itemId, sha: head, branch, recordedAt: now });
+      if (baseSha === undefined) return;
+      const saved = (yield* getWorkItemSteps(q, itemId))?.checkpoint;
+      const start = { phase: "running", wipCommit: head, baseSha } as const;
+      yield* saveCheckpointSteps(q, itemId, { ...start, ...saved });
+    });
   }
 
   private async branchRead(item: WorkItemRecord, signal: AbortSignal) {
