@@ -278,6 +278,13 @@ export function createFakeTracker(epics: readonly EpicSnapshot[] = []): FakeTrac
     issueClosures,
     issueClosureReads,
     issueClosureFailures,
+    async existingIssueIds(ids, options) {
+      options?.signal?.throwIfAborted();
+      const children = [...subIssues.values()].flat().map((issue) => issue.id);
+      return new Set(
+        ids.filter((id) => byId.has(id) || children.includes(id) || issueClosures.has(id)),
+      );
+    },
     async readIssueClosures(ids, options) {
       options?.signal?.throwIfAborted();
       issueClosureReads.push([...ids]);
