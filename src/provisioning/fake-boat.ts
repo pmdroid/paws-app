@@ -3,7 +3,7 @@ import type { VmSnapshots } from "../plugins";
 import {
   ProvisioningError,
   type BoatProvider,
-  type ExeDevVmSize,
+  type RequestedVmSize,
   type ProvisioningOperation,
   type VmState,
 } from "./types";
@@ -15,7 +15,7 @@ export type FakeBoatSandbox = {
   id: string;
   name: string;
   from: string | null;
-  size: ExeDevVmSize | null;
+  size: RequestedVmSize | null;
   ttlSeconds: number | null;
   state: string;
 };

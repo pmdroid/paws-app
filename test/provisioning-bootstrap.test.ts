@@ -19,10 +19,10 @@ import {
   BOOTSTRAP_UNIT,
   BootstrapError,
   createExeDev,
-  createExeDevBootstrap,
+  createRunnerBootstrap,
   createFakeExeDev,
   EXE_DEV_EXEC_LIMIT_MS,
-  type ExeDevBootstrapOptions,
+  type RunnerBootstrapOptions,
   type FakeExeDev,
 } from "../src/provisioning";
 import { runnerFailureLine } from "../src/runner-cli";
@@ -204,9 +204,9 @@ function probe(state: {
 
 const INSTALLED = { version: `installed ${RUNNER_VERSION}`, config: CONFIG_SHA, mise: MISE_SHA };
 
-function options(exeDev: ExeDevBootstrapOptions["exeDev"] | FakeExeDev): ExeDevBootstrapOptions {
+function options(exeDev: RunnerBootstrapOptions["provider"] | FakeExeDev): RunnerBootstrapOptions {
   return {
-    exeDev: "scriptExec" in exeDev ? detaching(exeDev) : exeDev,
+    provider: "scriptExec" in exeDev ? detaching(exeDev) : exeDev,
     clock: fakeClock(),
     runnerVersion: RUNNER_VERSION,
     installer: INSTALLER,
@@ -246,7 +246,7 @@ test("startInstall stages the installer, run script, config and token, then star
     stdout: "Running as unit: paws-bootstrap-install.service\n",
   });
 
-  expect(await createExeDevBootstrap(options(exe)).startInstall(VM, TOKEN)).toBe("started");
+  expect(await createRunnerBootstrap(options(exe)).startInstall(VM, TOKEN)).toBe("started");
   const sent = commands(exe);
   expect(sent).toHaveLength(5);
   expect(sent[3]).toMatch(TOKEN_COMMAND);
@@ -267,13 +267,13 @@ test("startInstall is a no-op while the install runs or after it succeeded", asy
   ]) {
     const exe = setup();
     exe.scriptExec(VM, PROBE, { stdout: probe(state) });
-    expect(await createExeDevBootstrap(options(exe)).startInstall(VM, TOKEN)).toBe("running");
+    expect(await createRunnerBootstrap(options(exe)).startInstall(VM, TOKEN)).toBe("running");
     expect(commands(exe)).toEqual([PROBE]);
   }
   for (const state of [{ active: "active", sub: "exited", ...INSTALLED }, INSTALLED]) {
     const exe = setup();
     exe.scriptExec(VM, PROBE, { stdout: probe(state) });
-    expect(await createExeDevBootstrap(options(exe)).startInstall(VM, TOKEN)).toBe("succeeded");
+    expect(await createRunnerBootstrap(options(exe)).startInstall(VM, TOKEN)).toBe("succeeded");
     expect(commands(exe)).toEqual([PROBE]);
   }
 });
@@ -290,7 +290,7 @@ test("startInstall restarts a failed install or one that installed something els
     exe.scriptExec(VM, STAGE, {});
     scriptToken(exe);
     exe.scriptExec(VM, START_INSTALL, {});
-    expect(await createExeDevBootstrap(options(exe)).startInstall(VM, TOKEN)).toBe("started");
+    expect(await createRunnerBootstrap(options(exe)).startInstall(VM, TOKEN)).toBe("started");
     const sent = commands(exe);
     expect(sent).toEqual([PROBE, STAGE, TOKEN_KEY, sent[3]!, START_INSTALL]);
     expectTokenOnlyEncrypted(sent);
@@ -301,7 +301,7 @@ test("startInstall fails with BootstrapError('install') when staging or the unit
   const exe = setup();
   exe.scriptExec(VM, PROBE, { stdout: probe({}) });
   exe.scriptExec(VM, STAGE, { exitCode: 1, stderr: "sudo: a password is required\n" });
-  const error = await bootstrapError(createExeDevBootstrap(options(exe)).startInstall(VM, TOKEN));
+  const error = await bootstrapError(createRunnerBootstrap(options(exe)).startInstall(VM, TOKEN));
   expect(error.step).toBe("install");
   expect(error.message).toBe(
     "ada-paws: could not stage the install (exit 1): sudo: a password is required",
@@ -313,13 +313,13 @@ test("startInstall fails with BootstrapError('install') when staging or the unit
   scriptToken(unit);
   unit.scriptExec(VM, START_INSTALL, { exitCode: 1 });
   expect(
-    (await bootstrapError(createExeDevBootstrap(options(unit)).startInstall(VM, TOKEN))).step,
+    (await bootstrapError(createRunnerBootstrap(options(unit)).startInstall(VM, TOKEN))).step,
   ).toBe("install");
 
   const transport = setup();
   transport.fail("execVm", "timeout");
   const wrapped = await bootstrapError(
-    createExeDevBootstrap(options(transport)).startInstall(VM, TOKEN),
+    createRunnerBootstrap(options(transport)).startInstall(VM, TOKEN),
   );
   expect(wrapped.step).toBe("install");
 });
@@ -342,7 +342,7 @@ test("token staging fails with BootstrapError('token') and never sends the token
     exe.scriptExec(VM, PROBE, { stdout: probe({}) });
     exe.scriptExec(VM, STAGE, {});
     exe.scriptExec(VM, TOKEN_KEY, key);
-    const error = await bootstrapError(createExeDevBootstrap(options(exe)).startInstall(VM, TOKEN));
+    const error = await bootstrapError(createRunnerBootstrap(options(exe)).startInstall(VM, TOKEN));
     expect(error.step).toBe("token");
     expect(commands(exe)).toEqual([PROBE, STAGE, TOKEN_KEY]);
   }
@@ -350,7 +350,7 @@ test("token staging fails with BootstrapError('token') and never sends the token
   const decrypt = setup();
   decrypt.scriptExec(VM, TOKEN_KEY, { stdout: PUBLIC_PEM });
   decrypt.scriptExec(VM, TOKEN_COMMAND, { exitCode: 1 });
-  const error = await bootstrapError(createExeDevBootstrap(options(decrypt)).stageToken(VM, TOKEN));
+  const error = await bootstrapError(createRunnerBootstrap(options(decrypt)).stageToken(VM, TOKEN));
   expect(error.step).toBe("token");
   expect(error.message).toBe("ada-paws: could not stage the token (exit 1).");
 });
@@ -358,7 +358,7 @@ test("token staging fails with BootstrapError('token') and never sends the token
 test("stageToken stages a fresh token without touching the install", async () => {
   const exe = setup();
   scriptToken(exe);
-  const bootstrap = createExeDevBootstrap(options(exe));
+  const bootstrap = createRunnerBootstrap(options(exe));
   await bootstrap.stageToken(VM, TOKEN);
   const sent = commands(exe);
   expect(exe.calls).toEqual([
@@ -376,7 +376,7 @@ test("stageToken stages a fresh token without touching the install", async () =>
 
 test("startInstall refuses a token that is not a minted token before any command", async () => {
   const exe = setup();
-  const bootstrap = createExeDevBootstrap(options(exe));
+  const bootstrap = createRunnerBootstrap(options(exe));
   for (const token of ["short", `${TOKEN}'; reboot`, `${TOKEN}\n`, "x".repeat(257)]) {
     expect((await bootstrapError(bootstrap.startInstall(VM, token))).step).toBe("install");
   }
@@ -398,7 +398,7 @@ test("installStatus reports running, succeeded or failed from the unit and the i
   for (const [state, expected] of cases) {
     const exe = setup();
     exe.scriptExec(VM, PROBE, { stdout: probe(state) });
-    expect(await createExeDevBootstrap(options(exe)).installStatus(VM)).toBe(expected as never);
+    expect(await createRunnerBootstrap(options(exe)).installStatus(VM)).toBe(expected as never);
     expect(exe.calls).toEqual([{ operation: "execVm", vm: VM, command: PROBE, timeoutMs: 25_000 }]);
   }
 
@@ -410,7 +410,7 @@ test("installStatus reports running, succeeded or failed from the unit and the i
       error: "Docker for agent jobs is not working.",
     }),
   });
-  const reason = await bootstrapError(createExeDevBootstrap(options(docker)).installStatus(VM));
+  const reason = await bootstrapError(createRunnerBootstrap(options(docker)).installStatus(VM));
   expect([reason.step, reason.message]).toEqual([
     "status",
     `${VM}: the runner install failed: Docker for agent jobs is not working.`,
@@ -419,7 +419,7 @@ test("installStatus reports running, succeeded or failed from the unit and the i
   const broken = setup();
   broken.scriptExec(VM, PROBE, { exitCode: 255 });
   expect(
-    (await bootstrapError(createExeDevBootstrap(options(broken)).installStatus(VM))).step,
+    (await bootstrapError(createRunnerBootstrap(options(broken)).installStatus(VM))).step,
   ).toBe("status");
 });
 
@@ -429,7 +429,7 @@ test("the install journal tail is bounded and redacts the enrollment token", asy
   exe.scriptExec(VM, command, {
     stdout: `${"x".repeat(2300)}\n${TOKEN}\nE: Unable to locate package foo\n`,
   });
-  const tail = await createExeDevBootstrap(options(exe)).installFailure(VM, TOKEN);
+  const tail = await createRunnerBootstrap(options(exe)).installFailure(VM, TOKEN);
   expect(tail?.length).toBeLessThanOrEqual(2000);
   expect(tail?.endsWith("[redacted]\nE: Unable to locate package foo")).toBe(true);
   expect(tail).not.toContain(TOKEN);
@@ -440,7 +440,7 @@ test("enroll runs the enroll command with the token file and returns the runner"
   const paired = JSON.stringify({ paired: true, runnerId: "run_01", workspaceId: "ws_01" });
   exe.scriptExec(VM, STAGE, {});
   exe.scriptExec(VM, ENROLL, { stdout: `${paired}\n` });
-  const bootstrap = createExeDevBootstrap(options(exe));
+  const bootstrap = createRunnerBootstrap(options(exe));
 
   expect(await bootstrap.enroll(VM)).toEqual({ runnerId: "run_01", workspaceId: "ws_01" });
   expect(await bootstrap.enroll(VM)).toEqual({ runnerId: "run_01", workspaceId: "ws_01" });
@@ -469,12 +469,12 @@ test("enroll fails with BootstrapError('enroll') on anything but a paired runner
     const exe = setup();
     exe.scriptExec(VM, STAGE, {});
     exe.scriptExec(VM, ENROLL, output);
-    const error = await bootstrapError(createExeDevBootstrap(options(exe)).enroll(VM));
+    const error = await bootstrapError(createRunnerBootstrap(options(exe)).enroll(VM));
     expect(error.step).toBe("enroll");
   }
   const transport = setup();
   transport.fail("execVm", "unauthorized");
-  expect((await bootstrapError(createExeDevBootstrap(options(transport)).enroll(VM))).step).toBe(
+  expect((await bootstrapError(createRunnerBootstrap(options(transport)).enroll(VM))).step).toBe(
     "enroll",
   );
 });
@@ -486,7 +486,7 @@ test("an enroll failure keeps the runner's cause in the step error", async () =>
   const exe = setup();
   exe.scriptExec(VM, STAGE, {});
   exe.scriptExec(VM, ENROLL, { exitCode: 1, stderr: `${line}\n` });
-  const error = await bootstrapError(createExeDevBootstrap(options(exe)).enroll(VM));
+  const error = await bootstrapError(createRunnerBootstrap(options(exe)).enroll(VM));
   expect(error.step).toBe("enroll");
   expect(error.message).toContain("Cause: DNS lookup failed for paws.example.com (ENOTFOUND).");
   expect(error.message).not.toContain(TOKEN);
@@ -494,21 +494,21 @@ test("an enroll failure keeps the runner's cause in the step error", async () =>
   const tail = setup();
   tail.scriptExec(VM, STAGE, {});
   tail.scriptExec(VM, ENROLL, { exitCode: 1, stderr: `${long}\n` });
-  const trimmed = await bootstrapError(createExeDevBootstrap(options(tail)).enroll(VM));
+  const trimmed = await bootstrapError(createRunnerBootstrap(options(tail)).enroll(VM));
   expect(trimmed.message).toContain(`${"x".repeat(299)}.`);
 });
 
 test("startRunner enables and starts the runner service", async () => {
   const exe = setup();
   exe.scriptExec(VM, START_RUNNER, {});
-  await createExeDevBootstrap(options(exe)).startRunner(VM);
+  await createRunnerBootstrap(options(exe)).startRunner(VM);
   expect(exe.calls).toEqual([
     { operation: "execVm", vm: VM, command: START_RUNNER, timeoutMs: null },
   ]);
 
   const failing = setup();
   failing.scriptExec(VM, START_RUNNER, { exitCode: 1, stderr: "Unit not found\n" });
-  const error = await bootstrapError(createExeDevBootstrap(options(failing)).startRunner(VM));
+  const error = await bootstrapError(createRunnerBootstrap(options(failing)).startRunner(VM));
   expect(error.step).toBe("start");
 });
 
@@ -581,7 +581,7 @@ test("issue VM startup prepares private sign-in storage before enabling the serv
       expect(readFileSync(join(dir, "mounted"), "utf8")).toBe("mounted\n");
       return {};
     });
-    const bootstrap = createExeDevBootstrap(options(exe));
+    const bootstrap = createRunnerBootstrap(options(exe));
     await bootstrap.startRunner(VM, "issue-vm");
     await bootstrap.startRunner(VM, "issue-vm");
     tmpfs = false;
@@ -615,18 +615,18 @@ test("issue VM startup prepares private sign-in storage before enabling the serv
 test("resetIdentity stops the runner and removes its identity and command store", async () => {
   const exe = setup();
   exe.scriptExec(VM, RESET_IDENTITY, {});
-  await createExeDevBootstrap(options(exe)).resetIdentity(VM);
+  await createRunnerBootstrap(options(exe)).resetIdentity(VM);
   expect(exe.calls).toEqual([
     { operation: "execVm", vm: VM, command: RESET_IDENTITY, timeoutMs: null },
   ]);
 
   const failing = setup();
   failing.scriptExec(VM, RESET_IDENTITY, { exitCode: 1, stderr: "permission denied\n" });
-  const error = await bootstrapError(createExeDevBootstrap(options(failing)).resetIdentity(VM));
+  const error = await bootstrapError(createRunnerBootstrap(options(failing)).resetIdentity(VM));
   expect(error.step).toBe("reset");
   expect(error.message).toContain("permission denied");
   const invalid = await bootstrapError(
-    createExeDevBootstrap(options(setup())).resetIdentity("Bad VM"),
+    createRunnerBootstrap(options(setup())).resetIdentity("Bad VM"),
   );
   expect(invalid.step).toBe("reset");
 });
@@ -634,7 +634,7 @@ test("resetIdentity stops the runner and removes its identity and command store"
 test("unpinned or invalid inputs are refused before any command runs", () => {
   const exe = setup();
   const base = options(exe);
-  const invalid: Partial<ExeDevBootstrapOptions>[] = [
+  const invalid: Partial<RunnerBootstrapOptions>[] = [
     { runnerVersion: "latest" },
     { runnerVersion: "v1.4.0" },
     { mise: { version: "latest", sha256: MISE_SHA } },
@@ -650,7 +650,7 @@ test("unpinned or invalid inputs are refused before any command runs", () => {
   for (const change of invalid) {
     let step: string | null = null;
     try {
-      createExeDevBootstrap({ ...base, ...change });
+      createRunnerBootstrap({ ...base, ...change });
     } catch (error) {
       expect(error).toBeInstanceOf(BootstrapError);
       step = (error as BootstrapError).step;
@@ -667,7 +667,7 @@ test("the config carries the server CA but no repository list or secret", async 
   exe.scriptExec(VM, /\/var\/lib\/paws-bootstrap\/install\.sh/, {});
   scriptToken(exe);
   exe.scriptExec(VM, START_INSTALL, {});
-  await createExeDevBootstrap({
+  await createRunnerBootstrap({
     ...options(exe),
     serverCa: ca,
   }).startInstall(VM, TOKEN);
@@ -696,7 +696,7 @@ test("the exe.dev token never appears in a command sent to the VM", async () => 
       return new Response(`{"stdout":"${stdout}"}\n{"exit_code":0}\n`, { status: 200 });
     },
   });
-  expect(await createExeDevBootstrap(options(exe)).startInstall(VM, TOKEN)).toBe("started");
+  expect(await createRunnerBootstrap(options(exe)).startInstall(VM, TOKEN)).toBe("started");
   expect(bodies).toHaveLength(5);
   expect(bodies.some((body) => body.includes(TOKEN))).toBe(false);
   expect(bodies.every((body) => body.startsWith(`ssh ${VM} `) && !body.includes(secret))).toBe(
@@ -784,7 +784,7 @@ test("the staged files land with the right modes and the commands are valid shel
 test("a token that doesn't decrypt fails the token command and leaves no token file", async () => {
   const exe = setup();
   scriptToken(exe);
-  await createExeDevBootstrap(options(exe)).stageToken(VM, TOKEN);
+  await createRunnerBootstrap(options(exe)).stageToken(VM, TOKEN);
   const command = commands(exe).find((sent) => TOKEN_COMMAND.test(sent))!;
   const vm = localVm();
   mkdirSync(vm.stage, { recursive: true });
@@ -817,7 +817,7 @@ test("a second startInstall or enroll puts the config it computes now over an ea
     exe.scriptExec(VM, START_INSTALL, {});
     const paired = JSON.stringify({ paired: true, runnerId: "run_01", workspaceId: "ws_01" });
     exe.scriptExec(VM, ENROLL, { stdout: `${paired}\n` });
-    const bootstrap = createExeDevBootstrap(options(exe));
+    const bootstrap = createRunnerBootstrap(options(exe));
 
     if (second === "startInstall") expect(await bootstrap.startInstall(VM, TOKEN)).toBe("started");
     else expect(await bootstrap.enroll(VM)).toEqual({ runnerId: "run_01", workspaceId: "ws_01" });
@@ -963,7 +963,7 @@ test.each(["docker-compose-v2", "docker-compose", "unavailable"] as const)(
     exe.scriptExec(VM, stage, {});
     scriptToken(exe);
     exe.scriptExec(VM, START_INSTALL, {});
-    expect(await createExeDevBootstrap(options(exe)).startInstall(VM, TOKEN)).toBe("started");
+    expect(await createRunnerBootstrap(options(exe)).startInstall(VM, TOKEN)).toBe("started");
     const stageCommand = commands(exe).find((command) => stage.test(command));
     expect(stageCommand).toBeDefined();
     const run = runInstall({ dockerd: true, aptGet: 0, runuser: 0, composePackage }, stageCommand!);
@@ -988,7 +988,7 @@ test.each(["docker-compose-v2", "docker-compose", "unavailable"] as const)(
 
 test("installStatus reports bounded, redacted output from a failed runner installer", async () => {
   const exe = setup();
-  const bootstrap = createExeDevBootstrap(options(exe));
+  const bootstrap = createRunnerBootstrap(options(exe));
   exe.scriptExec(VM, PROBE, { stdout: probe({}) });
   exe.scriptExec(VM, STAGE, {});
   scriptToken(exe);
@@ -1023,7 +1023,7 @@ test("the VM's own openssl key receives the token, and a failed enroll still rem
   const vm = localVm();
   const exe = setup();
   exe.scriptExec(VM, /.*/, (command) => vm.run(command));
-  const bootstrap = createExeDevBootstrap(options(exe));
+  const bootstrap = createRunnerBootstrap(options(exe));
 
   await bootstrap.stageToken(VM, TOKEN);
   const sent = commands(exe);
@@ -1053,7 +1053,7 @@ test("a slow step starts detached, is polled in calls under 30 s, and reports it
     { stdout: `exited 1\n${log}` },
   ]);
   const clock = fakeClock();
-  const bootstrap = createExeDevBootstrap({ ...options(exe), exeDev: exe, clock });
+  const bootstrap = createRunnerBootstrap({ ...options(exe), provider: exe, clock });
 
   const error = await bootstrapError(bootstrap.enroll(VM));
   expect(error.step).toBe("enroll");
@@ -1086,7 +1086,7 @@ test("a detached step past its budget is stopped, and one that vanished says so"
     stdout: "Job for paws-runner.service is waiting\n",
   });
   const clock = fakeClock();
-  const bootstrap = createExeDevBootstrap({ ...options(exe), exeDev: exe, clock });
+  const bootstrap = createRunnerBootstrap({ ...options(exe), provider: exe, clock });
   const late = await bootstrapError(bootstrap.startRunner(VM));
   expect(late.step).toBe("start");
   expect(late.message).toBe(
@@ -1194,9 +1194,9 @@ test("stopping a detached step, or starting it again, ends its whole process gro
 test("sealing an image removes staged secrets and the tailnet identity, and refuses an enrolled VM", async () => {
   const sent: string[] = [];
   const exe = setup();
-  const boot = createExeDevBootstrap({
+  const boot = createRunnerBootstrap({
     ...options(exe),
-    exeDev: {
+    provider: {
       ...exe,
       execVm: async (_vm: string, command: string) => {
         sent.push(command);

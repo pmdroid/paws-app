@@ -9,7 +9,7 @@ import {
   pawsPaths,
   type EnvSource,
   isTailnetUrl,
-  type ExeDevTokenStatus,
+  type VmProviderTokenStatus,
   type TailscaleAuthKeyStatus,
 } from "../config";
 import type { Db } from "../db";
@@ -340,7 +340,7 @@ function agentChecks(facts: ProbeFacts, context: DoctorContext): DoctorCheck[] {
 function providerKeyCheck(
   name: string,
   label: string,
-  status: ExeDevTokenStatus,
+  status: VmProviderTokenStatus,
   fix: string,
 ): DoctorCheck {
   switch (status) {

@@ -10,7 +10,6 @@ export function exeDevTokenPath(home: string) {
 export function readExeDevToken(home: string, migrate = true) {
   return readVmProviderToken(home, "exe-dev", migrate);
 }
-export type ExeDevTokenStatus = "absent" | "empty" | "readable" | "unreadable";
 export function exeDevTokenStatus(home: string) {
   return vmProviderTokenStatus(home, "exe-dev");
 }
