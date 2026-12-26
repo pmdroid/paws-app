@@ -34,12 +34,14 @@ test("routine pruning drops only expired, acknowledged commands and their receip
     add("live", now + 5 * DAY, 2);
     add("unexpired-receipt", now + 5 * DAY, null);
 
+    db.run("INSERT INTO superseded_return VALUES ('retired'),('live')");
     expect(await daemon.pruneRetired()).toBe(3);
     const ids = (table: string) =>
       db
         .query<{ id: string }, []>(`SELECT id FROM ${table} ORDER BY id`)
         .all()
         .map(({ id }) => id);
+    expect(ids("superseded_return")).toEqual(["live"]);
     expect(ids("pending_command")).toEqual([
       "ack-retrying",
       "live",
