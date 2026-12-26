@@ -3,12 +3,16 @@ import { and, eq, isNull, lt } from "drizzle-orm";
 import type { Q } from "./db";
 import { ACCOUNT_RESET_SLACK_MS, wakeUsageLimitWaitsSteps } from "./agent-account-health";
 import type { RunnerAgentLimit } from "./runners";
-function enabledUsageAccounts(q: Q) {
+function enabledUsageAccounts(q: Q, id?: string) {
   const a = q.t.agentAccount;
   return q.orm
     .select()
     .from(a)
-    .where(and(isNull(a.removedAt), eq(a.enabled, 1)));
+    .where(and(isNull(a.removedAt), eq(a.enabled, 1), id === undefined ? undefined : eq(a.id, id)));
+}
+
+export function* lockUsageAccountSteps(q: Q, id: string) {
+  return yield* q.one(enabledUsageAccounts(q, id).for("update"));
 }
 
 export function* usageAccountsSteps(q: Q) {

@@ -249,6 +249,7 @@ export function googlePlan(oauth: GoogleAiPlanProvider): AgentBrowserSignIn {
   return {
     kind: "browser",
     id: "google-ai-plan",
+    quotaRecheckMs: 24 * 60 * 60_000,
     billing: "subscription",
     notice: GOOGLE_AI_PLAN_NOTICE,
     start: ({ askConsentAgain }) => oauth.start(askConsentAgain),

@@ -78,6 +78,7 @@ export type AgentDeviceResult =
 
 export interface AgentBrowserSignIn extends AgentRenewal {
   kind: "browser";
+  quotaRecheckMs?: number;
   id: string;
   billing: "subscription";
   /* Invariant: An admin must accept this before a member can use the sign-in. */
@@ -100,6 +101,10 @@ export interface AgentTokenSignIn {
   id: string;
   billing: "subscription";
   help: string;
+  tokenHealth?(
+    credential: AgentCredential,
+    now: number,
+  ): { expiresAt: number; health: "healthy" | "expiring" } | null;
   check(token: string): Promise<AgentCredential | null>;
   /* Invariant: The access a runner gets. Core sets a short `expiresAt` and asks again while work runs. */
   runnerFiles(credential: AgentCredential): readonly AgentCredentialFile[];

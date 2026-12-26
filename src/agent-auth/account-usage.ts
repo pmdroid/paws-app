@@ -1,14 +1,22 @@
 import { z } from "zod";
+import { legacySignInMethod } from "./methods";
 import {
   staleProviderUsageSteps,
   usageAccountsSteps,
   saveProviderUsageSteps,
   readAgentAuthSteps,
+  lockUsageAccountSteps,
+  type Q,
   writeAgentAuthSteps,
   type Db,
 } from "../db";
-import { readAgentCredentialSteps } from "../credentials";
-import { builtinAgentProviders, type AgentProvider, type AgentUsageResult } from "../plugins";
+import { agentCredentialAuth, readAgentCredentialSteps } from "../credentials";
+import {
+  builtinAgentProviders,
+  type AgentSignIn,
+  type AgentProvider,
+  type AgentUsageResult,
+} from "../plugins";
 
 const CredentialFiles = z.array(z.object({ path: z.string(), data: z.string() }));
 const READ_TIMEOUT_MS = 45_000;
@@ -41,30 +49,58 @@ const UsageResult = z.discriminatedUnion("state", [
 const unavailable = (message: string) =>
   ({ state: "unavailable", code: "vendor-error", message }) as const;
 
+type UsageProvider = Pick<AgentProvider, "usage"> &
+  Partial<Pick<AgentProvider, "signIns" | "definition">>;
 export function createAccountUsage(options: {
   store: Db;
   secretsDir: string;
   now?: () => number;
   /* Invariant: Asked before the built-in agents. Return undefined for an agent it does not know. */
-  provider?: (agent: string) => Pick<AgentProvider, "usage"> | undefined;
+  provider?: (agent: string) => UsageProvider | undefined;
   readTimeoutMs?: number;
 }) {
   const now = options.now ?? Date.now;
   const builtins = new Map(builtinAgentProviders(now).map((p) => [p.definition.name, p]));
   const providerFor = (agent: string) => options.provider?.(agent) ?? builtins.get(agent);
   const active = new Map<string, Promise<void>>();
+  type Account = Awaited<ReturnType<typeof accounts>>[number];
+  type Files = z.infer<typeof CredentialFiles>;
+  function resolve(account: Account, files: Files) {
+    const provider = providerFor(account.agent);
+    if (!provider || (provider.definition && provider.definition.name !== account.agent)) return;
+    const builtin = builtins.get(account.agent)?.signIns;
+    const signIns = provider.signIns ?? builtin;
+    const methods = signIns?.filter((m) => m.billing === "subscription");
+    if (!methods) return;
+    const id =
+      account.signInMethod ??
+      (signIns === builtin ? legacySignInMethod(account.agent, files) : undefined);
+    if (id === undefined && methods.length !== 1) return;
+    const method = methods.find((m) => id === undefined || m.id === id);
+    if (method) return { provider, method };
+  }
   async function readUsage(
     provider: Pick<AgentProvider, "usage">,
-    blob: string,
+    files: Files,
+    method: AgentSignIn,
   ): Promise<z.infer<typeof UsageResult>> {
-    if (!provider.usage) return unavailable("This agent does not report usage");
     const late = Promise.withResolvers<never>();
     const timer = setTimeout(
       () => late.reject(new Error("Usage read timed out")),
       options.readTimeoutMs ?? READ_TIMEOUT_MS,
     );
     try {
-      const files = CredentialFiles.parse(JSON.parse(blob));
+      if (method.kind === "token" && method.tokenHealth) {
+        const at = now();
+        const result = method.tokenHealth({ files, expiresAt: 0 }, at);
+        if (result && Number.isSafeInteger(result.expiresAt) && result.expiresAt <= at)
+          return {
+            state: "unavailable",
+            code: "token-expired",
+            message: "Sign in again to see usage",
+          };
+      }
+      if (!provider.usage) return unavailable("This agent does not report usage");
       return UsageResult.parse(
         await Promise.race([provider.usage({ files, expiresAt: 0 }), late.promise]),
       );
@@ -74,25 +110,43 @@ export function createAccountUsage(options: {
       clearTimeout(timer);
     }
   }
-  async function read(
-    account: Awaited<ReturnType<typeof accounts>>[number],
-    provider: Pick<AgentProvider, "usage">,
-  ) {
+  function* currentCredential(q: Q, account: Account) {
+    const stored = yield* readAgentCredentialSteps(q, options.secretsDir, account.id, true);
+    // Security: Even an expired lease may have rotated the token before losing contact.
+    if (stored?.refreshLease) return;
+    const live = yield* lockUsageAccountSteps(q, account.id);
+    if (!live || live.agent !== account.agent || live.auth === "api_key") return;
+    return live.signInMethod === account.signInMethod ? stored : undefined;
+  }
+  async function read(account: Account) {
     const startedAt = now();
-    const credential = await options.store.run((q) =>
-      readAgentCredentialSteps(q, options.secretsDir, account.id),
-    );
-    if (!credential?.blob) return;
-    const files: { path: string }[] = JSON.parse(credential.blob);
-    if (files.some((file) => file.path === ".paws/api-key.json")) return;
-    const result = await readUsage(provider, credential.blob);
+    const credential = await options.store.transaction((q) => currentCredential(q, account));
+    if (!credential?.blob || credential.agent !== account.agent) return;
+    let files: Files;
+    try {
+      files = CredentialFiles.parse(JSON.parse(credential.blob));
+    } catch {
+      return;
+    }
+    if (agentCredentialAuth(files) === "api_key") return;
+    // Security: A plugin may have been disabled while queued or while loading credentials.
+    const live = resolve(account, files);
+    if (!live) return;
+    const { provider, method } = live;
+    const result = await readUsage(provider, files, method);
     await options.store.transaction(function* (q) {
-      const current = yield* readAgentCredentialSteps(q, options.secretsDir, account.id);
+      const current = yield* currentCredential(q, account);
       if (current?.version !== credential.version) return;
+      const installed = resolve(account, files);
+      if (installed?.method.id !== method.id || installed.method.kind !== method.kind) return;
       if (result.state === "ok") {
         yield* saveProviderUsageSteps(q, account, result.limits, startedAt);
         return;
       }
+      const raw =
+        result.state === "sign-in-refused" ? yield* readAgentAuthSteps(q, account.id, true) : null;
+      const state = raw ? JSON.parse(raw) : {};
+      if (state.lockUntil > now()) return;
       yield* staleProviderUsageSteps(
         q,
         account,
@@ -100,16 +154,18 @@ export function createAccountUsage(options: {
         now(),
       );
       if (result.state !== "sign-in-refused") return;
-      const raw = yield* readAgentAuthSteps(q, account.id);
       yield* writeAgentAuthSteps(
         q,
         account.id,
         JSON.stringify({
-          ...(raw ? JSON.parse(raw) : {}),
+          ...state,
           health: "auth-expired",
           version: credential.version,
           failures: 1,
-          retryAt: result.retryAfterMs === null ? undefined : now() + result.retryAfterMs,
+          retryAt:
+            method.kind === "token" || result.retryAfterMs === null
+              ? undefined
+              : now() + result.retryAfterMs,
         }),
       );
     });
@@ -122,14 +178,13 @@ export function createAccountUsage(options: {
       const failures: unknown[] = [];
       for (const account of await accounts()) {
         if (id && account.id !== id) continue;
-        const provider = providerFor(account.agent);
-        if (!provider) continue;
+        if (account.auth === "api_key" || !providerFor(account.agent)) continue;
         const previous = active.get(account.id);
         if (previous && !id) {
           await previous;
           continue;
         }
-        const pending = (previous ?? Promise.resolve()).then(() => read(account, provider));
+        const pending = (previous ?? Promise.resolve()).then(() => read(account));
         active.set(account.id, pending);
         try {
           await pending;
