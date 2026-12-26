@@ -10,6 +10,7 @@ import {
   workspaceSessionIds,
   nativeItemVisibilityKey,
   listOutboxSteps,
+  itemFiledIssuesSteps,
   insertQueuedItem,
   recordReviewFindings,
   listReviewFindings,
@@ -1201,6 +1202,7 @@ test.each([true, false])("file one proposal without Linear, mixed sources %s", a
         .insert(q.t.workspaceRepository)
         .values({ workspaceId: "ws", teamId: "team", repository: "acme/app" }),
     );
+    const origins: string[] = [];
     for (const title of ["native", mixed ? "plugin" : "standalone"]) {
       const work = await saveAndStartWork(f.db, {
         actor,
@@ -1217,6 +1219,7 @@ test.each([true, false])("file one proposal without Linear, mixed sources %s", a
           : {}),
       });
       if (!work.ok) throw new Error(work.refusal.message);
+      origins.push(work.item.id);
       await recordReviewFindings(f.db, {
         itemId: work.item.id,
         repository: "acme/app",
@@ -1284,6 +1287,12 @@ test.each([true, false])("file one proposal without Linear, mixed sources %s", a
     expect(JSON.stringify(proposed)).toContain("/dashboard/findings");
     expect(JSON.stringify(proposed)).not.toMatch(/Fix timing|comparison|timing leak/);
     expect(followUps).toHaveLength(0);
+    expect(origins).toHaveLength(2);
+    for (const id of origins) {
+      const links = await f.db.run((q) => itemFiledIssuesSteps(q, id));
+      expect(links.map((row) => row.sourceRef)).toContain(proposed[0]!.id);
+      expect(await f.db.run((q) => itemFiledIssuesSteps(q, id, "source"))).toEqual([]);
+    }
     const proposalKey = nativeItemVisibilityKey(proposed[0]!.id);
     expect(await workspaceSessionIds(f.db, "ws", "ada", "client")).toContain(proposalKey);
     expect((await workspaceSessionIds(f.db, "ws", "ada", "")).includes(proposalKey)).toBe(!mixed);
