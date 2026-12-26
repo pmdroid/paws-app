@@ -407,3 +407,53 @@ test.each(["claude", "codex", "opencode"] as const)(
     expect(launch.args.some((arg) => arg.startsWith("BindPaths=/dev/shm/"))).toBe(false);
   },
 );
+
+test.each([
+  [0, 0, "active", true],
+  [5, 0, "", true],
+  [1, 0, "still running", false],
+  [1, 1, "", false],
+  [143, 1, "", false],
+] as const)(
+  "a helper confirms its unit stopped (%i, %i, %s)",
+  async (stop, list, output, expected) => {
+    const root = mkdtempSync("/tmp/paws-helper-");
+    roots.push(root);
+    const helper = sandboxedLaunch({
+      agent: "codex",
+      command: "fixture",
+      args: [],
+      env: {},
+      cwd: root,
+      scratch: root,
+      home: root,
+    });
+    const unit = helper.args.find((arg) => arg.startsWith("--unit="))!.slice(7);
+    const calls: string[][] = [];
+    const stopped = await helper.cleanup(async (args) => {
+      calls.push(args);
+      return args.includes("stop") ? { code: stop, output: "" } : { code: list, output };
+    });
+    expect(stopped).toBe(expected);
+    expect(calls.map((args) => args.at(-1))).toEqual(stop ? [unit, unit] : [unit]);
+  },
+);
+
+test("a failed helper stop launch cannot confirm exit", async () => {
+  const root = mkdtempSync("/tmp/paws-helper-");
+  roots.push(root);
+  const helper = sandboxedLaunch({
+    agent: "codex",
+    command: "fixture",
+    args: [],
+    env: {},
+    cwd: root,
+    scratch: root,
+    home: root,
+  });
+  expect(
+    await helper.cleanup(async () => {
+      throw new Error("unavailable");
+    }),
+  ).toBe(false);
+});

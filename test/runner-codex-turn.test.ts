@@ -139,3 +139,45 @@ test("a malformed lease cannot replace an observed sign-in", () => {
   expect(() => turn.remember(() => {})).toThrow();
   expect(readFileSync(target, "utf8") === signIn(200)).toBe(true);
 });
+
+test("a leased Codex turn follows the daemon's newer file after a CLI rewrite", () => {
+  const { turn, source, target: file } = fixture();
+  writeFileSync(
+    source,
+    JSON.stringify({
+      tokens: {
+        refresh_token: "",
+        access_token:
+          "e30." + Buffer.from(JSON.stringify({ exp: 3600 })).toString("base64url") + ".fixture",
+      },
+    }),
+  );
+  try {
+    writeFileSync(file, "{}");
+    let masked = false;
+    turn.remember(() => {
+      masked = true;
+    });
+    expect(masked).toBe(true);
+    writeFileSync(
+      source,
+      JSON.stringify({ tokens: { refresh_token: "", access_token: "lease-two" } }),
+    );
+    expect(readFileSync(file).equals(readFileSync(source))).toBe(true);
+  } finally {
+    turn.close();
+  }
+});
+
+test("an interrupted in-memory Codex overlay prevents VM sleep until recovered", () => {
+  const parent = mkdtempSync("/dev/shm/paws-codex-test-");
+  roots.push(parent);
+  const home = join(parent, ".paws-accounts", "binding");
+  mkdirSync(home, { recursive: true });
+  const turn = codexAccountTurn(home, execution);
+  expect(runnerSignInsLeft(parent).some((entry) => entry.includes(execution))).toBe(true);
+  const recovered = codexAccountTurn(home, execution, true);
+  expect(recovered.directory).toBe(turn.directory);
+  recovered.close();
+  expect(runnerSignInsLeft(parent)).toEqual([]);
+});

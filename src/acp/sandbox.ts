@@ -40,6 +40,16 @@ function plainDirectory(root: string, relative: string): string {
   return path;
 }
 
+async function controlUnit(args: string[]) {
+  const child = Bun.spawn(["/usr/bin/systemctl", "--user", ...args], {
+    env: { PATH: "/usr/bin:/bin", XDG_RUNTIME_DIR: runtimeDirectory() },
+    stdio: ["ignore", "pipe", "ignore"],
+    timeout: 30_000,
+  });
+  const [code, output] = await Promise.all([child.exited, new Response(child.stdout).text()]);
+  return { code, output };
+}
+
 export function sandboxedLaunch(input: {
   agent: AgentProfile["agent"];
   command: string;
@@ -144,15 +154,22 @@ export function sandboxedLaunch(input: {
       ...command,
     ],
     env: launchEnv,
-    async cleanup() {
+    async cleanup(control = controlUnit) {
       try {
-        await Bun.spawn(["/usr/bin/systemctl", "--user", "stop", unit], {
-          env: { PATH: "/usr/bin:/bin", XDG_RUNTIME_DIR: runtimeDirectory() },
-          stdio: ["ignore", "ignore", "ignore"],
-          timeout: 30_000,
-        }).exited;
+        if ((await control(["stop", unit])).code === 0) return true;
+        // Why: --collect can unload a completed service before stop reaches the user manager.
+        const remaining = await control([
+          "list-units",
+          "--all",
+          "--plain",
+          "--no-legend",
+          "--no-pager",
+          unit,
+        ]);
+        return remaining.code === 0 && remaining.output.trim() === "";
       } catch (error) {
         journalCaught(error, "sandbox.cleanup.stop", null, "systemctl could not start");
+        return false;
       }
     },
   };
