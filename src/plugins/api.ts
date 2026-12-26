@@ -208,6 +208,8 @@ export type VmRunnerBootstrap =
     }>
   | Readonly<{
       kind: "first-boot";
+      // Why: A plugin that pins the runner package also names its release.
+      runnerVersion?: string;
       plan(): Readonly<{ image: string; startPoweredOff: true }>;
       render(context: VmFirstBootContext): string;
     }>;

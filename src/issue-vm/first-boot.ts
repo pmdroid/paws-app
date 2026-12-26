@@ -22,7 +22,13 @@ import { workspaceId, workspaceSecret, workspaceTokenHash } from "../workspace";
 import { IssueVmCreateAbandonedError } from "./driver";
 import type { IssueVmCall, IssueVmDriver, IssueVmPhaseObserver } from "./lifecycle";
 import { createIssueVmProgressReporter } from "./provider-progress";
-import { confirmedIssueVmQuote, DEFAULT_ISSUE_VM, requireIssueVmSize } from "./resources";
+import {
+  confirmedIssueVmQuote,
+  DEFAULT_ISSUE_VM,
+  IssueVmTooLargeError,
+  largestIssueVmSize,
+  requireIssueVmSize,
+} from "./resources";
 
 type FirstBootSpec = { cpu: number; memoryGb: number; diskGb: number; startupData: string };
 type FirstBootReceipt = {
@@ -71,11 +77,6 @@ type FirstBootOptions = {
   now?: () => number;
   wait?: (ms: number, signal: AbortSignal) => Promise<void>;
   onPhase?: IssueVmPhaseObserver;
-  allocation?: {
-    reserve(id: string, call: IssueVmCall): Promise<void>;
-    confirm(id: string, vm: { id: string; name: string }, call: IssueVmCall): Promise<void>;
-    remove(id: string, name: string, call: IssueVmCall): Promise<void>;
-  };
 };
 
 const TEN_MINUTES = 600_000;
@@ -123,10 +124,6 @@ export function createFirstBootIssueVmDriver(options: FirstBootOptions): IssueVm
     call.signal.throwIfAborted();
     const name = issueVmName(id);
     await reporter(id, "delete", call).report({ stage: "removing" });
-    if (options.allocation) {
-      await options.allocation.remove(id, name, call);
-      return;
-    }
     await adapter.delete(name);
     while ((await adapter.status(name)) !== "missing") {
       call.signal.throwIfAborted();
@@ -158,7 +155,13 @@ export function createFirstBootIssueVmDriver(options: FirstBootOptions): IssueVm
             memoryGb: spec.memoryGb,
             diskGb: spec.diskGb ?? 0,
           });
-          if (!quote) throw new Error("No matching first-boot VM size.");
+          if (!quote)
+            throw new IssueVmTooLargeError(
+              spec,
+              largestIssueVmSize(
+                source.sizes().map(({ cpu, ...rest }) => ({ vcpus: cpu, ...rest })),
+              ),
+            );
           const { cpu, memoryGb, diskGb } = quote;
           if (confirmedIssueVmQuote(source, quote, options.allocationLedger) === null)
             throw new Error("Cannot confirm the price of this first-boot VM.");
@@ -220,14 +223,12 @@ export function createFirstBootIssueVmDriver(options: FirstBootOptions): IssueVm
           async beforeAllocate() {
             call.signal.throwIfAborted();
             if (!options.canCreate()) throw new IssueVmCreateAbandonedError(id, call.generation);
-            await options.allocation?.reserve(id, call);
           },
           async beforePowerOn(vm) {
             call.signal.throwIfAborted();
             if (vm.name !== name || !options.canCreate())
               throw new IssueVmCreateAbandonedError(id, call.generation);
             await options.verifyInbound?.(name);
-            await options.allocation?.confirm(id, vm, call);
             const confirmed = await store.transaction((q) =>
               confirmIssueVmStartupSteps(q, {
                 issueVmId: id,

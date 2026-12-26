@@ -123,18 +123,21 @@ export function installedVmDriver(
     });
   }
   if (boot.kind === "first-boot") {
-    if (!options.runnerVersion || !adapter.createFirstBoot) return null;
+    const runnerVersion = boot.runnerVersion ?? options.runnerVersion;
+    if (!runnerVersion || !adapter.createFirstBoot) return null;
+    const lateReserve = billing.enabled && !!plugin.billing?.allocation;
     return createFirstBootIssueVmDriver({
       allocationLedger: billing.enabled,
       ...options,
-      runnerVersion: options.runnerVersion,
+      runnerVersion,
       bootstrap: boot,
       adapter: {
         status: (name) => adapter.status(name),
         delete: (name) => adapter.delete(name),
         async createFirstBoot(name, spec, key, receipt, reporter, call) {
           const configured = { ...spec, ...(await createOptions(name)) };
-          const confirm = await billing.reserve(name, configured, call);
+          const reserve = () => billing.reserve(name, configured, call);
+          let confirm = lateReserve ? undefined : await reserve();
           return allocating(() =>
             adapter.createFirstBoot!(
               name,
@@ -142,7 +145,13 @@ export function installedVmDriver(
               key,
               {
                 ...receipt,
+                async beforeAllocate() {
+                  await receipt.beforeAllocate();
+                  if (lateReserve) confirm = await reserve();
+                },
                 async beforePowerOn(vm) {
+                  if (lateReserve && !confirm)
+                    throw new Error("The plugin never reserved this VM.");
                   await confirm?.(vm);
                   await receipt.beforePowerOn(vm);
                 },
@@ -155,7 +164,7 @@ export function installedVmDriver(
       verifyInbound: (name) => adapter.verifyInbound!(name),
       size: catalogue,
       namePrefix: definition.vm?.namePrefix,
-      canCreate: () => true,
+      canCreate: () => plugin.canPlace?.() ?? true,
     });
   }
   async function inspect(name: string) {
