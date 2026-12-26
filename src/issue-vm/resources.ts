@@ -119,7 +119,12 @@ export function issueVmAwakeRate(
   interval: Parameters<typeof issueVmHourlyUsd>[0] & { hourlyUsd: number | null },
   providers: readonly VmProviderCatalogue[] = vmProviders(),
 ) {
-  if (providers.find(({ id }) => id === interval.provider)?.catalogue.billedWhile === "exists")
+  const provider = providers.find(({ id }) => id === interval.provider);
+  if (
+    interval.hourlyUsd === null &&
+    provider?.allocationLedger &&
+    provider.catalogue.billedWhile === "exists"
+  )
     return "allocation";
   const price = interval.hourlyUsd ?? issueVmHourlyUsd(interval, providers);
   return price !== null && Number.isFinite(price) && price >= 0 ? price : null;

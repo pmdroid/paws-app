@@ -2628,7 +2628,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           ...entries
             .filter(({ id }) => vmPlugins.resolveInstalled("vm-provider", id))
             .map((p) => ({ ...p, label: vmProviderInfo(p.id)!.label })),
-          ...vmCatalogues
+          ...(extra ? vmCatalogues : [])
             .filter(
               ({ id }) => !vmProviderInfo(id) && !extra?.resolveInstalled("vm-provider", id)?.vm,
             )

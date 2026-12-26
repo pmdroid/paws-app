@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { beforeEach, afterEach, expect, test } from "bun:test";
 import { postgresDb, openIssueVmAwakeSteps, updateSettingSteps, type Db } from "../src/db";
 import type { VmProviderCatalogue } from "../src/core";
 import {
@@ -27,24 +27,18 @@ const fake = {
     price: () => size,
   },
 };
-const closeStores: (() => Promise<void>)[] = [];
-afterEach(async () => {
-  for (const close of closeStores.splice(0)) await close();
-});
-
-async function settings() {
-  const { db, close } = await tempStore();
-  closeStores.push(close);
+const allocation: VmProviderCatalogue = {
+  ...fake,
+  catalogue: { ...fake.catalogue, billedWhile: "exists" },
+};
+let db: Db;
+let close: () => Promise<void>;
+beforeEach(async () => {
+  ({ db, close } = await tempStore());
   await withoutForeignKeys(db);
-  return db;
-}
-
-async function read(
-  db: Db,
-  path: string,
-  providers: readonly VmProviderCatalogue[],
-  order?: string[],
-) {
+});
+afterEach(() => close());
+async function read(path: string, providers: readonly VmProviderCatalogue[], order?: string[]) {
   const response = await handleIssueVmGrantRequest(
     new Request(
       "http://127.0.0.1:8787/api/settings/issue-vm/" + path,
@@ -74,8 +68,7 @@ async function read(
 }
 
 test("installed VM sizes and rates appear in settings and price two awake hours", async () => {
-  const db = await settings();
-  await interval(db, null);
+  await interval(null);
   const installed = buildIssueVmProviders([
     {
       ...plugin,
@@ -83,7 +76,7 @@ test("installed VM sizes and rates appear in settings and price two awake hours"
       catalogue: fake.catalogue,
     },
   ]);
-  expect(await read(db, "spend", installed)).toMatchObject({
+  expect(await read("spend", installed)).toMatchObject({
     prices: { fake: 0.125 },
     spentUsd: 0.25,
     catalog: {
@@ -92,7 +85,7 @@ test("installed VM sizes and rates appear in settings and price two awake hours"
       sizes: { fake: [{ vcpus: 5, memoryGb: 9, diskGb: 60, hourlyUsd: 0.125 }] },
     },
   });
-  expect(await read(db, "spend", [])).toMatchObject({ spentUsd: null });
+  expect(await read("spend", [])).toMatchObject({ spentUsd: null });
   const wake = (providers: readonly VmProviderCatalogue[]) =>
     postgresDb(db.orm, undefined, providers).transaction((q) =>
       q.transaction((nested) =>
@@ -100,10 +93,11 @@ test("installed VM sizes and rates appear in settings and price two awake hours"
       ),
     );
   expect(await wake(installed)).toEqual({ ok: true });
+  expect(await wake([allocation])).toMatchObject({ ok: false, spentUsd: null });
   expect(await wake([])).toMatchObject({ ok: false, spentUsd: null });
 });
 
-async function interval(db: Db, hourlyUsd: number | null) {
+async function interval(hourlyUsd: number | null) {
   await db.transaction(function* (q) {
     yield* recordIssueVmSteps(q, {
       id: "vm",
@@ -119,30 +113,24 @@ async function interval(db: Db, hourlyUsd: number | null) {
 }
 
 test("a removed plugin still costs its recorded price even after a price change", async () => {
-  const db = await settings();
-  await interval(db, 0.4);
-  for (const providers of [[], [fake]])
-    expect(await read(db, "spend", providers)).toMatchObject({ spentUsd: 0.8 });
+  await interval(0.4);
+  for (const providers of [[], [fake], [allocation]])
+    expect(await read("spend", providers)).toMatchObject({ spentUsd: 0.8 });
 });
 
 test("provider order survives a missing plugin and puts newcomers last", async () => {
-  const db = await settings();
   await db.run((q) =>
     updateSettingSteps(q, "issue_vm.provider_order:w", () => "fake,missing,second", now),
   );
   const second = { ...fake, id: "second" };
   const added = { ...fake, id: "new" };
-  expect(await read(db, "provider-order", [added, second, fake])).toEqual([
-    "fake",
-    "second",
-    "new",
-  ]);
-  expect(
-    await read(db, "provider-order", [added, second, fake, { ...fake, id: "missing" }]),
-  ).toEqual(["fake", "missing", "second", "new"]);
+  const current = [added, second, fake];
+  const restored = [...current, { ...fake, id: "missing" }];
+  const order = (providers: VmProviderCatalogue[], change?: string[]) =>
+    read("provider-order", providers, change);
+  expect(await order(current)).toEqual(["fake", "second", "new"]);
+  expect(await order(restored)).toEqual(["fake", "missing", "second", "new"]);
   const changed = ["new", "second", "fake"];
-  expect(await read(db, "provider-order", [added, second, fake], changed)).toEqual(changed);
-  expect(
-    await read(db, "provider-order", [added, second, fake, { ...fake, id: "missing" }]),
-  ).toEqual(["new", "missing", "second", "fake"]);
+  expect(await order(current, changed)).toEqual(changed);
+  expect(await order(restored)).toEqual(["new", "missing", "second", "fake"]);
 });

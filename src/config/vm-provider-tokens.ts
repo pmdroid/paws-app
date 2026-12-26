@@ -17,7 +17,12 @@ export function vmProviders() {
   return [
     { id: exeDevVmDefinition.name, ...exeDevVmDefinition.vm, catalogue: exeDevCatalogue },
     { id: boatVmDefinition.name, ...boatVmDefinition.vm, catalogue: boatCatalogue },
-    { id: hetznerVmDefinition.name, ...hetznerVmDefinition.vm, catalogue: hetznerCatalogue() },
+    {
+      id: hetznerVmDefinition.name,
+      ...hetznerVmDefinition.vm,
+      catalogue: hetznerCatalogue(),
+      allocationLedger: true,
+    },
   ] as const;
 }
 
