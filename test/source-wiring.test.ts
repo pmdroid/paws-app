@@ -1,4 +1,3 @@
-import { publishedPullRequestBody } from "../src/github";
 import { dashboardIssuePath } from "../src/dashboard-links";
 
 import { afterEach, beforeEach, expect, test } from "bun:test";
@@ -12,6 +11,7 @@ import {
   type ConnectionChangedEvent,
   type LinearCommand,
   type WorkBrief,
+  publishedPullRequestBody,
 } from "../src/core";
 import {
   applyWorkItemEvent,

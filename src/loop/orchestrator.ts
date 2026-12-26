@@ -501,6 +501,7 @@ import {
   RunnerCommandRejectedError,
   UserFacingError,
   closesIssue,
+  publishedPullRequestBody,
   pullRequestTitleFor,
   type ActionDetails,
   type DependencyEdge,
@@ -689,9 +690,9 @@ import {
 import {
   addPullRequestLabels,
   removePullRequestLabels,
-  publishAccepted,
   pushBranch,
-  publishedPullRequestBody,
+  publishPullRequestArtifact,
+  canPushToRepository,
   storeEvidenceFiles,
   closeStoppedPull,
   cancelSupersededCiRuns,
@@ -723,14 +724,8 @@ import {
   hasOpenPullOnPrefix,
   readOpenPullHead,
   readBranchTip,
-  readOpenPullOnBranch,
   readCommit,
   readBranchWork,
-  NothingToPublishError,
-  PullRequestWithheldError,
-  ClosedPullAtHeadError,
-  ForeignPullError,
-  MergedPullAtHeadError,
   UPSTREAM_MAIN_REF,
   GitHubHttpError,
   GitHubNetworkError,
@@ -739,7 +734,6 @@ import {
   SquashServerError,
   githubRateLimitResetAt,
   type GitHubBinding,
-  type PullRequestMember,
   type GitHubTokenProvider,
   type PullMergeable,
   type PullCi,
@@ -1053,7 +1047,9 @@ import { boundRunnerError, type PromptPart } from "./prompt-fit";
 import { withPullRequestTemplate } from "./pull-request-template";
 import { pawsPlanPrompt, PLAN_PROMPT, planSessionResponse } from "./plan-proposal";
 import type { LinearTaskAccess } from "./linear-task-access";
-import { guardGitHubPublication } from "./publication";
+import { guardGitHubPublication } from "./github-publication";
+import { guardCodeHost, publicationGuard } from "./publication";
+import { ForeignPullError, publishChange, type ChangeMember } from "./publish-change";
 import { applyPullRequestDraft } from "./pull-request-text";
 import {
   askAboutPushOutage,
@@ -1242,7 +1238,7 @@ export type OrchestratorOptions = {
   commentFilter?: PullCommentFilter;
   githubMirrors?: boolean;
   commitPolicyForItem?: (item: WorkItemRecord) => Promise<GitCommitPolicy | undefined>;
-  pullRequestMember?: (item: WorkItemRecord) => Promise<PullRequestMember | null>;
+  pullRequestMember?: (item: WorkItemRecord) => Promise<ChangeMember | null>;
   launch?: AgentLaunch;
   remoteExecution?: {
     dispatchOnAssignment?: boolean;
@@ -5392,6 +5388,7 @@ export class Orchestrator {
     const repository = current && (await this.repositoryForItem(current));
     if (!current || !repository) return true;
     const github = this.githubForRepository(repository);
+    const host = this.codeHost(repository);
     return takeLinkedPull({
       store: this.store,
       item: current,
@@ -5401,11 +5398,17 @@ export class Orchestrator {
           await this.store.run((q) => readSettingSectionsSteps(q, ["experimental"])),
         ).linkedPullRequests,
       tracker: this.tracker,
-      github: github && {
-        client: github.client,
-        ...this.gitHubCredentials(github),
-        signal: this.authRecoveryController.signal,
-      },
+      changes: host?.changes ?? null,
+      canPush: async (signal) =>
+        github !== null &&
+        canPushToRepository({
+          client: github.client,
+          owner: repository.owner,
+          repo: repository.repo,
+          ...this.gitHubCredentials(github),
+          signal,
+        }),
+      signal: this.authRecoveryController.signal,
       post: (body) => this.post(item, "thought", body, `${item.id}:linked-pull`),
       now: this.now(),
     });
@@ -6087,9 +6090,7 @@ export class Orchestrator {
         });
         const configured = this.githubForRepository(repository);
         if (!configured) throw new Error("GitHub App is not configured.");
-        const github = guardGitHubPublication({
-          github: configured,
-          repository,
+        const guard = publicationGuard({
           signal: controller.signal,
           ...(this.options.publicationGitExec ? { gitExec: this.options.publicationGitExec } : {}),
           onCleanupFailure: () => this.blockConversation(item.id),
@@ -6114,6 +6115,7 @@ export class Orchestrator {
               );
           },
         });
+        const github = guardGitHubPublication(guard, configured, repository);
         const moved = await this.branchRead(finished, controller.signal);
         const own = await this.ownPulls(finished, moved, controller.signal);
         if (own instanceof ForeignPullError) {
@@ -6747,10 +6749,10 @@ export class Orchestrator {
     if (!current) return true;
     await this.askNothingToPublish(
       current,
-      new NothingToPublishError(
-        current.branchName || worktreeBranch(current),
-        "the runner's Closeout listed no checks",
-      ),
+      {
+        branch: current.branchName || worktreeBranch(current),
+        reason: "the runner's Closeout listed no checks",
+      },
       await this.signalForItem(item.id),
     );
     return true;
@@ -9657,13 +9659,9 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   ): Promise<MergePublication | MergeStep> {
     await this.reconcileForMerge(item, run);
     const repository = await this.mergeRepository(item, run);
-    const configuredGitHub = repository === null ? null : this.githubForRepository(repository);
-    if (
-      repository === null ||
-      repository === undefined ||
-      configuredGitHub === null ||
-      configuredGitHub === undefined
-    ) {
+    const configuredGitHub = repository && this.githubForRepository(repository);
+    const configuredHost = repository && this.codeHost(repository);
+    if (!repository || !configuredGitHub || !configuredHost) {
       return { kind: "failed", reason: "no_github", message: "GitHub App is not configured." };
     }
     if (item.state !== "merge_queue") return { kind: "obsolete" };
@@ -9686,9 +9684,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       return (state = pending);
     };
     const repositoryName = `${repository.owner}/${repository.repo}`;
-    const github = guardGitHubPublication({
-      github: configuredGitHub,
-      repository,
+    const guard = publicationGuard({
       signal: live.controller.signal,
       publishable: this.pullRequestPublishable(item.id),
       ...(this.options.publicationGitExec ? { gitExec: this.options.publicationGitExec } : {}),
@@ -9724,6 +9720,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         asserted.add(key);
       },
     });
+    const github = guardGitHubPublication(guard, configuredGitHub, repository);
+    const host = guardCodeHost(configuredHost, guard);
     const candidate = await this.candidateForItem(item);
     if (!candidate) return { kind: "obsolete" };
     await this.restoreCandidate(item, await this.signalForItem(item.id));
@@ -9825,8 +9823,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       db: this.store,
       itemId: item.id,
       storage: this.evidenceStorage(),
-      owner: repository.owner,
-      repo: repository.repo,
       store: (files) =>
         storeEvidenceFiles({
           client: github.client,
@@ -9873,43 +9869,49 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       (await git(["-C", worktree, "rev-parse", ref])).trim() !== candidateHead
     )
       throw new Error("The candidate head changed before publication.");
-    const published = await publishAccepted({
-      accepted: true,
-      evidence,
-      worktree,
-      expected: lease.expected,
-      ...(storedCandidate ? { candidate: candidateHead } : ref === "HEAD" ? {} : { ref }),
-      head: candidateHead,
+    const published = await publishChange({
+      host,
+      repository: repositoryName,
+      itemId: item.id,
       issue: item.key,
       closes,
-      branchKey: taskBranchKey(item),
-      ...linkedBranch(item),
-      ...(item.linkedPull ? { linkedPull: item.linkedPull.number } : {}),
-      owner: repository.owner,
-      repo: repository.repo,
       title,
       ...(draft ? { description: draft.body } : {}),
-      reviewer: facts.reviewer,
-      ...(member ? { member } : {}),
-      ...(facts.pull ? { storedPull: facts.pull.pullNumber } : {}),
+      evidence,
+      head: candidateHead,
+      expected: lease.expected,
+      changed,
+      push: () =>
+        pushBranch({
+          worktree,
+          ...(storedCandidate ? { candidate: candidateHead } : ref === "HEAD" ? {} : { ref }),
+          expected: lease.expected,
+          issue: item.key,
+          branchKey: taskBranchKey(item),
+          ...linkedBranch(item),
+          owner: repository.owner,
+          repo: repository.repo,
+          remoteUrl: repository.remoteUrl,
+          client: github.client,
+          gitExec: github.gitExec,
+          ...this.gitHubCredentials(github),
+        }),
+      ...(item.linkedPull ? { linkedPull: item.linkedPull.number } : {}),
+      ...(facts.pull ? { recordedPull: facts.pull.pullNumber } : {}),
       ...own,
-      client: github.client,
-      gitExec: github.gitExec,
-      remoteUrl: repository.remoteUrl,
-      publishable: this.pullRequestPublishable(item.id),
-      ...this.gitHubCredentials(github),
-    }).catch((error: unknown) =>
-      error instanceof NothingToPublishError ||
-      error instanceof PullRequestWithheldError ||
-      error instanceof MergedPullAtHeadError ||
-      error instanceof ForeignPullError
-        ? error
-        : this.branchMoved(item, error),
-    );
-    if (published instanceof ForeignPullError)
-      return { kind: "failed", reason: FOREIGN_PULL_REASON, message: published.message };
-    if (published instanceof MergedPullAtHeadError) {
-      const { pullNumber, url: pullUrl, mergeSha } = published;
+      ...(facts.reviewer ? { reviewer: facts.reviewer } : {}),
+      ...(member ? { member } : {}),
+    }).catch((error: unknown) => this.branchMoved(item, error));
+    if (published === null) return { kind: "returned" };
+    const branch = moved?.read.branch ?? worktreeBranch(item);
+    if (published.outcome === "foreign")
+      return {
+        kind: "failed",
+        reason: FOREIGN_PULL_REASON,
+        message: new ForeignPullError(branch, published.number, published.url).message,
+      };
+    if (published.outcome === "merged") {
+      const { number: pullNumber, url: pullUrl, commit: mergeSha } = published;
       const merge = { itemId: item.id, pullNumber, pullUrl, mergeSha, confirmedAt: this.now() };
       await this.store.transaction(function* (q) {
         const owner = { repositoryOwner: repository.owner, repositoryName: repository.repo };
@@ -9918,30 +9920,37 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       });
       return { kind: "merged" };
     }
-    if (published instanceof PullRequestWithheldError)
+    if (published.outcome === "withheld")
       return this.askWithheldPullRequest(
         item,
         repository,
-        published.pullNumber ?? facts.pull?.pullNumber ?? null,
+        published.number ?? facts.pull?.pullNumber ?? null,
       );
-    if (published instanceof NothingToPublishError)
-      return this.askNothingToPublish(item, published, live.controller.signal);
-    if (published === null) return { kind: "returned" };
-    const refused = published.published ? published.pull.memberRefused : undefined;
-    if (published.published)
-      await this.addDraftLabels(
+    if (published.outcome === "closed" || published.outcome === "nothing_to_open")
+      return this.askNothingToPublish(
         item,
-        repository,
-        github,
-        published.pull.number,
-        draft?.labels,
+        published.outcome === "closed"
+          ? {
+              branch,
+              reason: `PR #${published.number} was closed without merging at this head`,
+              closed: published.number,
+            }
+          : { branch, reason: `no commits between main and ${branch}` },
         live.controller.signal,
       );
-    if (refused && published.published)
+    await this.addDraftLabels(
+      item,
+      repository,
+      github,
+      published.pull.number,
+      draft?.labels,
+      live.controller.signal,
+    );
+    if (published.memberRefused)
       await this.post(
         item,
         "thought",
-        `Opened as Paws: GitHub refused ${refused.login}'s token (${refused.status}).`,
+        `Opened as Paws: ${published.memberRefused}`,
         `${item.id}:pull-request-member-refused:${published.pull.number}`,
       );
     await this.assertPublicationReady(
@@ -9957,21 +9966,25 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       );
     });
     if (obsolete) return { kind: "obsolete" };
-    if (!published.published)
-      return { kind: "failed", reason: "publish", message: published.reason };
     const description = draft ? withLeftForLater(draft.body, draft.remaining ?? []) : undefined;
     const shown = storedExperimental(
       await this.store.run((q) => readSettingSectionsSteps(q, ["experimental"])),
     ).pullRequestArtifacts
       ? await publishCloseoutArtifact({
-          pull: {
-            client: github.client,
-            ...this.gitHubCredentials(github),
-            owner: repository.owner,
-            repo: repository.repo,
-            number: published.pull.number,
-            signal: live.controller.signal,
-          },
+          host,
+          pull: { repository: repositoryName, number: published.pull.number },
+          publishReport: (body) =>
+            publishPullRequestArtifact({
+              client: github.client,
+              ...this.gitHubCredentials(github),
+              owner: repository.owner,
+              repo: repository.repo,
+              number: published.pull.number,
+              name: "Paws Closeout",
+              body,
+              commitOid: published.head,
+              signal: live.controller.signal,
+            }),
           itemId: item.id,
           issue: item.key,
           closes,
@@ -9989,11 +10002,10 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
               attach,
               ...(this.options.journal ? { journal: this.options.journal } : {}),
             }),
-          shown: published.pull.evidence ?? evidence,
-          publishable: this.pullRequestPublishable(item.id),
+          shown: published.evidence,
           ...(this.options.journal ? { journal: this.options.journal } : {}),
         })
-      : (published.pull.evidence ?? evidence);
+      : published.evidence;
     const current = await this.store.run((q) => this.publicationStateSteps(q, item.id, live));
     if (!current || current.state === "awaiting_input") return { kind: "obsolete" };
     const now = () => this.now();
@@ -10008,7 +10020,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       yield* recordItemPullRequestSteps(q, {
         itemId: item.id,
         pullNumber: published.pull.number,
-        pullUrl: published.pull.url ?? null,
+        pullUrl: published.pull.url,
         openedAt: now(),
         published: { head: published.head, line: openLine },
       });
@@ -10090,7 +10102,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     );
     await this.attachEvidence(item, published.head);
     const sessionProgress = await openSessionProgress(this.sessionActivityState(), item);
-    if (published.pull.url) await sessionProgress?.link("Pull request", published.pull.url);
+    await sessionProgress?.link("Pull request", published.pull.url);
     if (newPublication || published.head !== candidateHead) await sessionProgress?.phase("merging");
     else await sessionProgress?.reach("merging");
     await this.flush(live.controller.signal);
@@ -13119,7 +13131,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           publishable: this.pullRequestPublishable(item.id),
           ...(signal ? { signal } : {}),
           repository,
-          github,
+          host: repository && this.codeHost(repository),
           now: this.now(),
           status: (line) => {
             for (const live of this.live.values())
@@ -16290,9 +16302,14 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const stored = await this.store.run((q) => getItemPullRequestSteps(q, item.id));
     if (stored) return { ownPulls: [stored.pullNumber] };
     if (!moved) return {};
-    const open = await readOpenPullOnBranch({ ...moved.read, signal });
-    if (!open) return { ownPulls: [] };
-    return new ForeignPullError(moved.read.branch, open.number, open.url);
+    const repository = await this.repositoryForItem(item);
+    const host = repository && this.codeHost(repository);
+    if (!host) return {};
+    const { branch } = moved.read;
+    const name = `${repository.owner}/${repository.repo}`;
+    const found = readyValue(await host.changes.find(name, branch, { signal }));
+    const open = found.find(({ state }) => state === "open");
+    return open ? new ForeignPullError(branch, open.ref.number, open.url) : { ownPulls: [] };
   }
 
   private async descends(
@@ -16467,29 +16484,28 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
 
   private async askNothingToPublish(
     item: WorkItemRecord,
-    error: NothingToPublishError,
+    { branch, reason, closed }: { branch: string; reason: string; closed?: number },
     signal?: AbortSignal,
   ): Promise<MergeStep> {
-    this.options.journal?.(`item ${item.key}: ${error.message} (${error.reason})`);
+    this.options.journal?.(`item ${item.key}: ${branch} has nothing to publish (${reason})`);
     const help = {
       itemId: item.id,
       body:
-        error instanceof ClosedPullAtHeadError
-          ? closedPullQuestion(error.branch, error.pullNumber)
-          : nothingToPublishQuestion(error.branch),
+        closed === undefined
+          ? nothingToPublishQuestion(branch)
+          : closedPullQuestion(branch, closed),
       reason: NOTHING_TO_PUBLISH_REASON,
       options: NOTHING_TO_PUBLISH_OPTIONS,
       now: this.now(),
       session: (current: WorkItemRecord) => this.questionSession(current),
       ask: askSteps,
     };
-    const closed = error instanceof ClosedPullAtHeadError;
     const asked =
       item.state === "running" || item.state === "verifying"
         ? await this.store.transaction(function* (q) {
             const current = yield* getWorkItemSteps(q, item.id);
             if (!current || current.state !== item.state || current.cancelRequested) return false;
-            if (!closed && !(yield* getItemPullRequestSteps(q, item.id)))
+            if (closed === undefined && !(yield* getItemPullRequestSteps(q, item.id)))
               return (yield* completeWithoutPullSteps(q, current.id, help.now, current.state))
                 ? "completed"
                 : false;

@@ -3,7 +3,7 @@ import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { readSecretFile, writeSecretFile } from "../src/credentials";
 import { loadSettings, writeExperimentalSettings } from "../src/config";
-import { updateSettingSteps } from "../src/db";
+import { updateSettingSteps, workspaceAgentChoiceSteps, localOwnerSteps } from "../src/db";
 import { HETZNER_UI_SETUP } from "../src/issue-vm/hetzner-ui-setup";
 import { startPaws } from "../src/index";
 import { createFakeAgentProvider, definePlugin, PLUGIN_API_VERSION } from "../src/plugins";
@@ -313,9 +313,25 @@ test("trusted agent registrations follow the live plugin gate in nested database
             return [...(nested.agentProviders?.() ?? [])];
           }),
         );
+      const owner = await paws.store.run(localOwnerSteps);
+      expect(owner).not.toBeNull();
+      const catalogue = () =>
+        paws.store.run((q) => workspaceAgentChoiceSteps(q, owner!.workspaceId));
       expect(await labels()).toEqual([["sample-agent", "Sample agent"]]);
+      const enabled = await catalogue();
+      expect(enabled.agents.map((p) => p.id)).toEqual([
+        "claude",
+        "codex",
+        "opencode",
+        "sample-agent",
+      ]);
+      expect(enabled.agents.at(-1)).toMatchObject({ label: "Sample agent", version: "0.2.0" });
+      expect(enabled.selected).toBeNull();
       await writeExperimentalSettings(env.PAWS_HOME, { pluginSystem: false });
       expect(await labels()).toEqual([]);
+      const disabled = await catalogue();
+      expect(disabled.agents.map((p) => p.id)).toEqual(["claude", "codex", "opencode"]);
+      expect(disabled.revision).not.toBe(enabled.revision);
     } finally {
       await paws.stop();
     }

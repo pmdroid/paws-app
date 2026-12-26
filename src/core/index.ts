@@ -1,5 +1,6 @@
 export const SUPPORTED_AGENTS = ["claude", "codex", "opencode"] as const;
 export type { IssueBrief, WorkBrief } from "./brief";
+export { fixesLine, publishedPullRequestBody, pullRequestBody } from "./change-text";
 export { isIssueKey, isClosingLine, LINEAR_PROVIDER, type IssueRef } from "./identity";
 export {
   closesIssue,
@@ -282,6 +283,7 @@ export {
   type QuotaSignal,
 } from "./quota";
 export { cleanLogLines, logTail } from "./check-log";
+export { mapLimited } from "./map-limited";
 export { ULID_PATTERN, ulid } from "./ulid";
 export { linearBudgetIsLow, LOW_BUDGET_FRACTION } from "./linear-budget";
 export { assertQuestionOwner, StaleQuestionOwner } from "./question-owner";

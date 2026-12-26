@@ -22,6 +22,13 @@ export type MovedPlugin = Readonly<{
 /* Security: Built-ins that have their own package. Only that package may replace the bundled copy. An entry stays here after Paws stops shipping its copy. */
 export const MOVED_PLUGINS: readonly MovedPlugin[] = [
   {
+    kind: "connected-app",
+    id: "hoot",
+    label: "Hoot",
+    package: "@pmdroid/paws-plugin-hoot",
+    release: null,
+  },
+  {
     kind: "issue-provider",
     id: "jira",
     label: "Jira",
@@ -38,6 +45,7 @@ export const BUNDLED_PLUGINS: readonly {
 }[] = [
   { id: "github", kind: "code-host", label: "GitHub" },
   { id: "linear", kind: "issue-provider", label: "Linear" },
+  { id: "hoot", kind: "connected-app", label: "Hoot" },
   { id: "jira", kind: "issue-provider", label: "Jira" },
   { id: "github-issues", kind: "issue-provider", label: "GitHub Issues" },
   { id: "claude", kind: "agent-provider", label: "Claude" },

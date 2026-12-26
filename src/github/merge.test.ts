@@ -5,7 +5,8 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { squashCommitMessage, branchForIssue, fixesLine, pullRequestBody } from "./branch";
+import { fixesLine, pullRequestBody } from "../core";
+import { squashCommitMessage, branchForIssue } from "./branch";
 import { fakeMergeReadiness, fakeRequiredChecks } from "./fake";
 import {
   defaultGitExec,
@@ -16,12 +17,11 @@ import {
   type GitExec,
 } from "../git";
 import { readPullFacts, rebaseOntoMain, squashPull, type SerialMergeInput } from "./merge";
-import { openPullRequest, publishAccepted, pushBranch } from "./pulls";
+import { openPullRequest, pushBranch } from "./pulls";
 import { pushDenial } from "./push";
 import {
   GitHubHttpError,
   INSTALLATION_PERMISSIONS,
-  NothingToPublishError,
   type GitHubClient,
   type GitHubResponse,
 } from "./types";
@@ -127,121 +127,6 @@ describe("pull requests", () => {
     expect((bodies[0] as { head: string }).head).toBe("paws/ENG-123");
   });
 
-  test("requests a review from the delegating member on a new pull request", async () => {
-    const requests: { method: string; path: string; body: unknown }[] = [];
-    const client: GitHubClient = {
-      async request(req) {
-        if (req.path.endsWith("/access_tokens")) return { status: 201, body: tokenBody("ghs_1") };
-        requests.push({ method: req.method, path: req.path, body: req.body });
-        if (req.path.endsWith("/requested_reviewers")) return { status: 422, body: {} };
-        return {
-          status: 201,
-          body: { number: 4, html_url: "https://github.com/pmdroid/paws-demo/pull/4" },
-        };
-      },
-    };
-    const pull = await openPullRequest({
-      issue: "ENG-123",
-      owner: "pmdroid",
-      repo: "paws-demo",
-      evidence: "Closeout: accepted",
-      reviewer: "octocat",
-      appId: "1",
-      installationId: "2",
-      privateKeyPem: PRIVATE_KEY,
-      client,
-    });
-    expect(pull.number).toBe(4);
-    expect(requests.at(-1)).toEqual({
-      method: "POST",
-      path: "/repos/pmdroid/paws-demo/pulls/4/requested_reviewers",
-      body: { reviewers: ["octocat"] },
-    });
-  });
-
-  test("keeps the new pull request when its review request fails", async () => {
-    const paths: string[] = [];
-    const client: GitHubClient = {
-      async request(req) {
-        if (req.path.endsWith("/access_tokens")) return { status: 201, body: tokenBody("ghs_1") };
-        paths.push(req.path);
-        if (req.path.endsWith("/requested_reviewers")) throw new Error("connection reset");
-        return {
-          status: 201,
-          body: { number: 4, html_url: "https://github.com/pmdroid/paws-demo/pull/4" },
-        };
-      },
-    };
-    const pull = await openPullRequest({
-      issue: "ENG-123",
-      owner: "pmdroid",
-      repo: "paws-demo",
-      evidence: "Closeout: accepted",
-      reviewer: "octocat",
-      appId: "1",
-      installationId: "2",
-      privateKeyPem: PRIVATE_KEY,
-      client,
-    });
-    expect(pull.number).toBe(4);
-    expect(paths.at(-1)).toBe("/repos/pmdroid/paws-demo/pulls/4/requested_reviewers");
-  });
-
-  test.each([
-    [201, "octocat", undefined],
-    [403, "steerer", { login: "steerer", status: 403 }],
-  ] as const)(
-    "creates with the member's token only, and with the App after a refusal (%i)",
-    async (answer, reviewer, refused) => {
-      const requests: { method: string; path: string; token: string }[] = [];
-      const client: GitHubClient = {
-        async request(req) {
-          requests.push({ method: req.method, path: req.path, token: req.token });
-          if (req.token === "ghu_member") return { status: answer, body: { number: 4 } };
-          return { status: 201, body: { number: 4 } };
-        },
-      };
-      const pull = await openPullRequest({
-        issue: "ENG-123",
-        owner: "pmdroid",
-        repo: "paws-demo",
-        evidence: "Closeout: accepted",
-        reviewer,
-        member: { login: "steerer", token: "ghu_member" },
-        tokenProvider: { mode: "token", tokenFor: async () => "ghs_app" },
-        client,
-      });
-      expect(pull.memberRefused).toEqual(refused);
-      const pulls = "/repos/pmdroid/paws-demo/pulls";
-      expect(requests).toEqual([
-        { method: "POST", path: pulls, token: "ghu_member" },
-        ...(refused ? [{ method: "POST", path: pulls, token: "ghs_app" }] : []),
-        { method: "POST", path: `${pulls}/4/requested_reviewers`, token: "ghs_app" },
-      ]);
-    },
-  );
-
-  test("does not ask the member to review the pull request they opened", async () => {
-    const paths: string[] = [];
-    const client: GitHubClient = {
-      async request(req) {
-        paths.push(req.path);
-        return { status: 201, body: { number: 4 } };
-      },
-    };
-    await openPullRequest({
-      issue: "ENG-123",
-      owner: "pmdroid",
-      repo: "paws-demo",
-      evidence: "Closeout: accepted",
-      reviewer: "Steerer",
-      member: { login: "steerer", token: "ghu_member" },
-      tokenProvider: { mode: "token", tokenFor: async () => "ghs_app" },
-      client,
-    });
-    expect(paths).toEqual(["/repos/pmdroid/paws-demo/pulls"]);
-  });
-
   test("puts the agent's description before the evidence and updates an existing pull request", async () => {
     const requests: { method: string; body: unknown }[] = [];
     const client: GitHubClient = {
@@ -297,46 +182,12 @@ describe("pull requests", () => {
     return { opened, methods };
   };
 
-  test("tells a branch with no commits ahead of main apart from an existing pull request", async () => {
-    const message = `No commits between main and ${branchForIssue("ENG-123")}`;
-    const { opened, methods } = refusedWith([{ resource: "PullRequest", code: "custom", message }]);
-    const error = await opened.catch((caught: unknown) => caught);
-    expect(error).toBeInstanceOf(NothingToPublishError);
-    expect(error).toMatchObject({ branch: branchForIssue("ENG-123"), reason: message });
-    expect(methods).toEqual(["POST"]);
-  });
-
   test("fails another 422 with GitHub's message", async () => {
     const { opened, methods } = refusedWith([
       { resource: "PullRequest", code: "invalid", field: "base", message: "base is invalid" },
     ]);
     await expect(opened).rejects.toThrow("opening the pull request failed: base is invalid");
     expect(methods).toEqual(["POST"]);
-  });
-
-  test("does not open a pull request when Closeout did not accept", async () => {
-    let calls = 0;
-    const client: GitHubClient = {
-      async request() {
-        calls += 1;
-        return { status: 500, body: {} };
-      },
-    };
-    const result = await publishAccepted({
-      expected: null,
-      accepted: false,
-      evidence: "Closeout: exhausted",
-      worktree: "/tmp/none",
-      issue: "ENG-123",
-      owner: "pmdroid",
-      repo: "paws-demo",
-      appId: "1",
-      installationId: "2",
-      privateKeyPem: PRIVATE_KEY,
-      client,
-    });
-    expect(result.published).toBe(false);
-    expect(calls).toBe(0);
   });
 });
 

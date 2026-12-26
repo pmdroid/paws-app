@@ -29,7 +29,8 @@ import { readyItemsSteps, syncItemDependencies } from "../../src/intake";
 import { Orchestrator, type OrchestratorOptions } from "../../src/loop";
 import { confirmFakeMergePg, workspaceAdmission } from "../fake-workspace";
 import { candidateRef, git, mirrorPath, runDir } from "../../src/acp";
-import { guardGitHubPublication } from "../../src/loop/publication";
+import { guardGitHubPublication } from "../../src/loop/github-publication";
+import { publicationGuard } from "../../src/loop/publication";
 import { tempStore } from "../pglite";
 
 const { job, outbox, question, workItem } = pgSchema;
@@ -341,9 +342,7 @@ export async function probePublicationStop(
       calls.length,
     );
     let pending = true;
-    const guarded = guardGitHubPublication({
-      github,
-      repository,
+    const guard = publicationGuard({
       signal: new AbortController().signal,
       onCleanupFailure: () => {},
       isCurrent: async () => !pending,
@@ -351,6 +350,7 @@ export async function probePublicationStop(
         if (pending) throw new Error("Refresh is pending");
       },
     });
+    const guarded = guardGitHubPublication(guard, github, repository);
     await assert.rejects(
       guarded.client.request({
         method: "PATCH",

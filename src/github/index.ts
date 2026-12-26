@@ -39,7 +39,7 @@ export type {
 export {
   checkGitHubSignature,
   deliveryBody,
-  handleGitHubWebhook,
+  GITHUB_APP_EVENTS,
   hasGitHubSignatureFormat,
 } from "./webhook";
 export type { SignatureCheck } from "./webhook";
@@ -60,14 +60,7 @@ export { githubCaller } from "./call-metrics";
 export { checkRepositoryWriteAccess, checkRepositoryReadAccess } from "./repository-access";
 export type { FetchLike } from "./client";
 export { githubHttpsUrl } from "./branch";
-export {
-  openPullRequest,
-  publishAccepted,
-  publishedPullRequestBody,
-  pushBranch,
-  readPullRequestText,
-  updatePullRequestText,
-} from "./pulls";
+export { openPullRequest, pushBranch } from "./pulls";
 export { addPullRequestLabels, removePullRequestLabels } from "./pull-labels";
 export { createFakePullRequestArtifacts, publishPullRequestArtifact } from "./pull-artifacts";
 export type { PublishPullRequestArtifactInput } from "./pull-artifacts";
@@ -78,7 +71,6 @@ export {
   uploadPullRequestArtifactAttachment,
 } from "./pull-artifact-attachments";
 export { storeEvidenceFiles } from "./evidence-ref";
-export type { StoredEvidenceFiles } from "./evidence-ref";
 export {
   adoptRunnerRebase,
   capCommitMessage,
@@ -158,25 +150,14 @@ export {
   GitHubTokenError,
   GitHubHttpError,
   GitHubNetworkError,
-  NothingToPublishError,
-  ClosedPullAtHeadError,
-  ForeignPullError,
-  MergedPullAtHeadError,
-  PullRequestWithheldError,
   SquashServerError,
   INSTALLATION_PERMISSIONS,
   MAX_TOKEN_TTL_MS,
   TOKEN_TTL_SKEW_MS,
   UPSTREAM_MAIN_REF,
 } from "./types";
-export type {
-  GitHubClient,
-  GitHubResponse,
-  PullRequestMember,
-  SerialMergeResult,
-  CiCheckState,
-} from "./types";
-export type { GitHubDelivery, GitHubWebhook } from "./webhook";
+export type { GitHubClient, GitHubResponse, SerialMergeResult, CiCheckState } from "./types";
+export type { GitHubDelivery } from "./webhook";
 export type { GitHubBinding } from "./binding";
 
 export { closeStoppedPull, deleteRemoteBranch } from "./stopped";
@@ -188,12 +169,10 @@ export {
   hasOpenPullOnPrefix,
   readBranchTip,
   readBranchWork,
-  readOpenPullOnBranch,
   readRef,
   readCommit,
   githubSourceRepository,
   readOpenPullHead,
-  readLinkedPull,
   canPushToRepository,
 } from "./pull-head";
 export { createFakeRunnerReleases, createRunnerReleaseLookup } from "./releases";

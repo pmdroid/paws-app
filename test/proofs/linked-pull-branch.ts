@@ -41,6 +41,7 @@ export default {
     "src/loop/orchestrator.ts",
     "src/loop/pull-request-text.ts",
     "src/github/pulls.ts",
+    "src/loop/publish-change.ts",
     "src/github/merge.ts",
     "src/merge/advance.ts",
     "src/db/items.ts",

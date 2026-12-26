@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
   createPluginRegistry,
+  vmCapabilityProblem,
   PLUGIN_API_VERSION,
   type AgentProvider,
   type CodeHostPlugin,
@@ -80,6 +81,10 @@ export async function startPlugin(path: string): Promise<LoadedPlugin> {
   }
   if (missing.length)
     throw new PluginPackageError(`The plugin is incomplete. Missing: ${missing.join(", ")}.`);
+  if (definition.kind === "vm-provider") {
+    const problem = vmCapabilityProblem(plugin as VmProviderPlugin);
+    if (problem) throw new PluginPackageError(problem);
+  }
   return plugin as LoadedPlugin;
 }
 
