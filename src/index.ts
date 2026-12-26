@@ -2282,6 +2282,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     store,
     ...signInChecks,
     ...(parents ? { sessionActorSteps: parents.actorSteps } : {}),
+    canCreateIssueVmSteps: (q, input) =>
+      canCreateIssueVmSteps(q, { ...input, providers: issueVmProviders() }),
   });
   const placementBrowser = createRunnerPlacementBrowser({ store });
   const agentAuth = createAgentAuth({
