@@ -20,6 +20,7 @@ export {
 export {
   PROPOSED_PRIORITIES,
   TASK_MODES,
+  CODE_NEEDS_REPOSITORY,
   isReadOnlyTaskMode,
   isResponseTaskMode,
   type ProposedPriority,

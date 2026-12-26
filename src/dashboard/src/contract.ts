@@ -1315,6 +1315,8 @@ export interface SetupResponse {
   workspacePays?: boolean;
   role: "admin" | "member";
   linear: boolean;
+  /* Invariant: Set only on a local Paws, which can't connect Linear or GitHub. */
+  local?: boolean;
   workspace?: string;
   github: boolean;
   issueVms: boolean;
@@ -1331,6 +1333,7 @@ export function parseSetupResponse(input: unknown) {
       return {
         role: oneOf(string(body, "role", path), ["admin", "member"], `${path}.role`),
         linear: body["linear"] === undefined ? true : boolean(body, "linear", path),
+        ...(body["local"] === undefined ? {} : { local: boolean(body, "local", path) }),
         ...(body["workspace"] === undefined ? {} : { workspace: string(body, "workspace", path) }),
         github: boolean(body, "github", path),
         ...(body.accountNeeds === undefined

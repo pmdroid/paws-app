@@ -1,0 +1,203 @@
+import { afterAll, afterEach, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { CODE_NEEDS_REPOSITORY } from "../src/core";
+import { createAgentAccount } from "../src/db";
+import { startPaws } from "../src/index";
+import { openRunnerDaemon } from "../src/runner-daemon";
+import { migratedHome } from "./helpers";
+import { createRunnerCaFixture } from "./local/runner-ca";
+import { localEnv, openLocalPaws } from "./local-paws";
+import { seed, seedCredential } from "./pglite-fixtures";
+
+const root = mkdtempSync(join(tmpdir(), "paws-empty-start-"));
+const closers: (() => Promise<void>)[] = [];
+afterEach(async () => {
+  for (const close of closers.splice(0).reverse()) await close();
+});
+afterAll(() => rmSync(root, { recursive: true, force: true }));
+
+async function started(env: Record<string, string>) {
+  const paws = await startPaws(env);
+  let stopped = false;
+  const stop = async () => {
+    if (stopped) return;
+    stopped = true;
+    await paws.stop();
+  };
+  closers.push(stop);
+  const opened = await openLocalPaws(paws.server);
+  const read = async (path: string) => {
+    const answer = await opened.request(path);
+    return { status: answer.status, body: (await answer.json()) as Record<string, unknown> };
+  };
+  const send = async (path: string, body: unknown) => {
+    const answer = await opened.request(path, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    return { status: answer.status, body: (await answer.json()) as Record<string, unknown> };
+  };
+  return { store: paws.store, session: opened.session, read, send, stop };
+}
+
+const question = {
+  clientToken: "question-1",
+  title: "Which database should a small shop use?",
+  brief: "Compare two options.",
+  acceptanceCriteria: "",
+  repository: null,
+  mode: "answer",
+};
+
+test("an empty local Paws offers New work without code, and says what is missing to run it", async () => {
+  const { read } = await started(localEnv(await migratedHome()));
+  expect(await read("/api/work")).toEqual({
+    status: 200,
+    body: {
+      canStart: true,
+      reason: null,
+      repositories: [],
+      modes: ["answer", "artifact", "plan"],
+      local: { codeRefusal: CODE_NEEDS_REPOSITORY, missing: ["agent", "machine"], empty: true },
+    },
+  });
+  expect((await read("/api/setup")).body).toMatchObject({
+    local: true,
+    linear: false,
+    github: false,
+  });
+}, 60_000);
+
+test("a draft saved with nothing connected survives a restart and starts once an agent is signed in", async () => {
+  const env = localEnv(await migratedHome());
+  const first = await started(env);
+  const saved = await first.send("/api/work/proposals", question);
+  expect(saved.status).toBe(201);
+  const itemId = saved.body.itemId as string;
+  await first.stop();
+
+  const again = await started(env);
+  const { proposals } = (await again.read("/api/work/proposals")).body as {
+    proposals: { itemId: string; title: string; version: number }[];
+  };
+  expect(proposals).toMatchObject([{ itemId, title: question.title }]);
+  const { workspaceId, userId } = again.session;
+  const account = await createAgentAccount(again.store, {
+    workspaceId,
+    ownerUserId: userId,
+    agent: "codex",
+    label: "Codex",
+    now: 1,
+  });
+  await seedCredential(again.store, account.id, "codex");
+  expect((await again.read("/api/work")).body.local).toMatchObject({ missing: ["machine"] });
+  const { version } = proposals[0]!;
+  const start = await again.send("/api/work/proposals", { itemId, version, action: "start" });
+  expect(start.status).toBe(201);
+  expect((await again.read("/api/work/proposals")).body).toEqual({ proposals: [] });
+  expect((await again.read("/api/work")).body.local).toMatchObject({ empty: false });
+}, 90_000);
+
+test("code work without a repository is refused with the sentence New work shows", async () => {
+  const { read, send, store, session } = await started(localEnv(await migratedHome()));
+  const refusal = { status: 400, body: { error: CODE_NEEDS_REPOSITORY } };
+  const code = { ...question, clientToken: "code-1", mode: "code" };
+  expect(await send("/api/work", code)).toEqual(refusal);
+  expect(await send("/api/work/proposals", code)).toEqual(refusal);
+  const { body } = await send("/api/work/proposals", question);
+  const revise = (fields: Record<string, unknown>) =>
+    send("/api/work/proposals", { itemId: body.itemId, version: 0, action: "revise", fields });
+  expect(await revise({ mode: "code" })).toEqual(refusal);
+
+  await seed(
+    store,
+    (q) =>
+      q.orm.insert(q.t.repositoryCatalog).values({
+        repository: "acme/widgets",
+        owner: "acme",
+        repo: "widgets",
+        remoteUrl: "https://git.example.invalid/acme/widgets.git",
+        defaultBranch: "main",
+        refreshedAt: 1,
+      }),
+    (q) =>
+      q.orm.insert(q.t.workspaceRepository).values({
+        workspaceId: session.workspaceId,
+        repository: "acme/widgets",
+        teamId: "",
+      }),
+  );
+  expect((await read("/api/work")).body).toMatchObject({
+    modes: ["code", "answer", "artifact", "plan"],
+    local: { codeRefusal: null },
+  });
+  expect((await revise({ mode: "code" })).status).toBe(200);
+}, 60_000);
+
+test("Doctor passes on an empty local Paws and names Linear and GitHub as not connected", async () => {
+  const { read } = await started(localEnv(await migratedHome()));
+  const { checks } = (await read("/api/settings/doctor")).body as {
+    checks: { name: string; ok: boolean; note?: true; detail: string }[];
+  };
+  // Why: Whether the agent programs are installed depends on the computer that runs this test.
+  const failing = checks.filter((check) => !check.ok && !check.name.endsWith("-acp"));
+  expect(failing).toEqual([]);
+  for (const name of ["linear", "github"])
+    expect(checks.find((check) => check.name === name)).toEqual({
+      name,
+      ok: true,
+      note: true,
+      detail: "not connected; a local Paws can't connect it yet",
+    });
+}, 60_000);
+
+test("a runner joins a local Paws that has no GitHub App and no public address", async () => {
+  // Why: The enrollment address may not be loopback. This one reaches the same computer without needing its network name.
+  const host = "0.0.0.0";
+  const fixture = createRunnerCaFixture(join(root, "tls"), `DNS:localhost,IP:${host}`);
+  const { keyPath, certPath } = fixture.issue("server");
+  const [runnerPort, enrollmentPort] = freePorts(2);
+  const { send, read } = await started({
+    ...localEnv(await migratedHome()),
+    PAWS_EXECUTION: "remote",
+    PAWS_RUNNER_HOST: "127.0.0.1",
+    PAWS_RUNNER_PORT: String(runnerPort),
+    PAWS_RUNNER_URL: `https://localhost:${runnerPort}`,
+    PAWS_RUNNER_TLS_KEY_PATH: keyPath,
+    PAWS_RUNNER_TLS_CERT_PATH: certPath,
+    PAWS_RUNNER_CA_PATH: fixture.caPath,
+    PAWS_RUNNER_ENROLLMENT_HOST: host,
+    PAWS_RUNNER_ENROLLMENT_PORT: String(enrollmentPort),
+    PAWS_RUNNER_ENROLLMENT_URL: `https://${host}:${enrollmentPort}`,
+  });
+  const offered = await send("/api/runners/enrollments", { name: "Home server", kind: "vm_host" });
+  expect(offered.status).toBe(200);
+  const { token, config } = offered.body as {
+    token: string;
+    config: { controlPlaneUrl: string; runnerApiUrl: string; serverCa?: string };
+  };
+  const runner = openRunnerDaemon({
+    root: join(root, "runner"),
+    ...config,
+    allowedRepositories: [],
+  });
+  try {
+    expect((await runner.enroll("Home server", token)).phase).toBe("paired");
+    await runner.heartbeat();
+    expect(JSON.stringify((await read("/api/runners")).body)).toContain("Home server");
+  } finally {
+    runner.close();
+  }
+}, 90_000);
+
+function freePorts(count: number): number[] {
+  const servers = Array.from({ length: count }, () =>
+    Bun.serve({ hostname: "0.0.0.0", port: 0, fetch: () => new Response() }),
+  );
+  const ports = servers.map((server) => server.port!);
+  for (const server of servers) server.stop(true);
+  return ports;
+}

@@ -684,7 +684,7 @@ function checkStartup(envSource: EnvSource, execution: string | undefined) {
     execution,
   );
   if (execution === "remote" && runnerDispatch === null)
-    throw new Error("Remote execution requires runner HTTPS and GitHub App repository access.");
+    throw new Error("Remote execution requires runner HTTPS.");
   if (runnerConfig !== null && !publicDashboard && runnerConfig.enrollment === null)
     throw new Error(
       "Runner control requires the public HTTPS dashboard or PAWS_RUNNER_ENROLLMENT_HOST.",
@@ -2092,7 +2092,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     enabled: () =>
       issueVmProviders().includes("boat") &&
       issueVmSettings(loadSettings(paths.home).issueVm).boatPrepareSnapshot,
-    controlPlaneUrl: runtime.publicUrl,
+    controlPlaneUrl: runtime.publicUrl ?? runnerAddress?.enrollment?.url ?? null,
   });
   const issueVmDrivers = createIssueVmDrivers(store, options?.issueVmDrivers, {
     exeDevVmAdapter,

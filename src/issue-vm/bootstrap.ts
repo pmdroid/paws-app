@@ -35,7 +35,9 @@ export function createIssueVmBootstrap(
     if (!provider) throw new Error(`Create VM does not support the provider "${id}" yet.`);
     const controlPlaneUrl = source.enrollmentUrl ?? source.publicUrl;
     if (controlPlaneUrl === null)
-      throw new Error("Create VM needs PAWS_PUBLIC_URL so the VM can reach this Paws.");
+      throw new Error(
+        "Create VM needs PAWS_PUBLIC_URL or PAWS_RUNNER_ENROLLMENT_URL so the VM can reach this Paws.",
+      );
     const authKey = source.tailscaleAuthKey ?? (() => null);
     const tailnetUrl = isTailnetUrl(controlPlaneUrl)
       ? source.enrollmentUrl

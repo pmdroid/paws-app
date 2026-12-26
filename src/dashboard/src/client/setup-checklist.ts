@@ -116,6 +116,17 @@ const STANDALONE_STEPS: readonly Step[] = [
   },
 ];
 
+const LOCAL_STEPS: readonly Step[] = [
+  ISSUE_VM_STEP,
+  STANDALONE_AGENT_STEP,
+  {
+    ...FIRST_WORK_DONE,
+    title: "Start your first work",
+    hint: "Open New work on the Issues page and ask a question. It needs no repository.",
+    action: { label: "Start work", href: routeHref({ view: "issues", id: null }) },
+  },
+];
+
 const ACCOUNT_NAMES: Record<string, string> = {
   claude: "Claude",
   codex: "Codex",
@@ -136,7 +147,9 @@ const COUNTS = ["", "One thing is", "Two things are", "Three things are"];
 export function renderSetupChecklist(setup: SetupResponse | null | undefined): string {
   if (!setup) return "";
   const admin = setup.role === "admin";
-  const [all, own] = setup.linear ? [STEPS, AGENT_STEP] : [STANDALONE_STEPS, STANDALONE_AGENT_STEP];
+  const [all, own] = setup.linear
+    ? [STEPS, AGENT_STEP]
+    : [setup.local ? LOCAL_STEPS : STANDALONE_STEPS, STANDALONE_AGENT_STEP];
   const needs = setup.accountNeeds?.map(({ agent, type, state }): Step => ({
     ...own,
     title: "Connect " + (ACCOUNT_NAMES[agent] ?? agent),
