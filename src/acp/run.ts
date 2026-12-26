@@ -460,6 +460,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
         Readable.toWeb(child.stdout) as unknown as ReadableStream<Uint8Array>,
       ),
       drainReply,
+      redaction,
     );
     const exit = new Promise<never>((_, reject) => {
       child.once("exit", (code, signal) => {
@@ -777,7 +778,17 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
   return redaction.record(result);
 }
 
-function endTurnAtPromptResponse(stream: Stream, drainReply: boolean): Stream {
+function endTurnAtPromptResponse(
+  stream: Stream,
+  drainReply: boolean,
+  redaction: AccountRedaction,
+): Stream {
+  // Security: The SDK logs invalid notifications and unknown response IDs before invoking our listeners.
+  const safeMessage = (message: AnyMessage) => {
+    if (!message || typeof message !== "object") return message;
+    if ("method" in message && "id" in message) return message;
+    return redaction.record(message);
+  };
   const prompts = new Map<unknown, string | undefined>();
   let ended = false;
   let lateReplySession: string | undefined;
@@ -819,7 +830,9 @@ function endTurnAtPromptResponse(stream: Stream, drainReply: boolean): Stream {
             )
               lateReplySession = prompts.get(message.id);
           }
-          controller.enqueue(message);
+          if (Array.isArray(message))
+            controller.enqueue(message.map(safeMessage) as unknown as AnyMessage);
+          else controller.enqueue(safeMessage(message));
         },
       }),
     ),

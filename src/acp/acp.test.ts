@@ -3010,3 +3010,55 @@ test("an adapter prompt error is scrubbed before the journal or error data get s
     restore();
   }
 });
+
+test("tool property names and malformed notifications cannot repeat a launch key", async () => {
+  const { home, root, pawsRoot, worktree } = await layoutRepo();
+  const key = "synthetic-account-label";
+  await writeFile(
+    join(pawsRoot, "api-key.json"),
+    JSON.stringify({ kind: "api_key", agent: "claude", key }),
+  );
+  const files = await writeScript(root, {
+    steps: [
+      { type: "update", update: { sessionUpdate: "malformed", detail: key } },
+      {
+        type: "update",
+        update: {
+          sessionUpdate: "tool_call",
+          toolCallId: "read",
+          title: "Inspect",
+          rawOutput: { nested: [{ [key]: "value" }] },
+        },
+      },
+      { type: "turn_error", message: "end", data: {} },
+    ],
+  });
+  const events: AcpEvent[] = [];
+  const diagnostics: string[] = [];
+  const logger = spyOn(console, "error").mockImplementation((...args) => {
+    diagnostics.push(JSON.stringify(args));
+  });
+  try {
+    const result = await runAgent({
+      role: "implementer",
+      profile: { agent: "claude", model: null },
+      itemId: "ENG-1",
+      runId: "tool-output",
+      prompt: "reply",
+      worktreePath: worktree,
+      pawsRoot,
+      checkpoint: false,
+      env: { HOME: home, PATH: process.env.PATH },
+      command: process.execPath,
+      args: fakeAgentArgs(files),
+      onEvent: (event) => void events.push(event),
+    });
+    const transcript = await readFile(result.transcriptPath!, "utf8");
+    expect(transcript.includes("nested")).toBe(true);
+    expect([transcript, JSON.stringify(events), ...diagnostics].some((s) => s.includes(key))).toBe(
+      false,
+    );
+  } finally {
+    logger.mockRestore();
+  }
+});

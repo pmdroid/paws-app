@@ -23,9 +23,15 @@ export class AccountRedaction {
   record<T>(input: T): T {
     if (!this.active) return input;
     return JSON.parse(
-      JSON.stringify(input, (_, value: unknown) =>
-        typeof value === "string" ? this.text(value) : value,
-      ),
+      JSON.stringify(input, (_, value: unknown) => {
+        if (typeof value === "string") return this.text(value);
+        if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+        // Security: A tool may use an account value as a property name in its output.
+        if (Object.keys(value).every((key) => this.text(key) === key)) return value;
+        return Object.fromEntries(
+          Object.entries(value).map(([key, entry]) => [this.text(key), entry]),
+        );
+      }),
     ) as T;
   }
 
