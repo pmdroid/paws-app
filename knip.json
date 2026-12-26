@@ -16,7 +16,7 @@
     ".agents/probes/*.ts",
     ".rulecheck/rules/**/*.rule.ts"
   ],
-  "project": ["src/**/*.{ts,tsx}!", "scripts/**/*.ts", "test/**/*.ts"],
+  "project": ["src/**/*.{ts,tsx}!", "packages/*/src/**/*.ts!", "scripts/**/*.ts", "test/**/*.ts"],
   "ignore": ["test/fixtures/**"],
   "ignoreDependencies": [
     "@agentclientprotocol/claude-agent-acp",

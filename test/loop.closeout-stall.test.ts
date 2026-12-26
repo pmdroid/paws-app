@@ -37,7 +37,7 @@ import {
   type CloseoutVerdict,
 } from "../src/closeout";
 import { type CandidateIdentity } from "../src/closeout-spec";
-import { createFakeGitHub } from "../src/github";
+import { createFakeGitHub } from "../packages/plugin-github/src/github";
 import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
 import { attachOrchestrator, type AgentLaunch } from "../src/loop";
 import { recoverStalledCloseout } from "../src/loop/closeout-stall";

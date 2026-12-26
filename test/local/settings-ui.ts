@@ -1,6 +1,6 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { INSTALLATION_PERMISSIONS } from "../../src/github";
+import { INSTALLATION_PERMISSIONS } from "../../packages/plugin-github/src/github";
 import { useMemorySettings } from "../../src/config";
 import { startServer } from "../../src/server";
 import {

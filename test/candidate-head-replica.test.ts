@@ -35,7 +35,12 @@ import {
   type PgliteDb,
 } from "../src/db";
 import { defaultGitExec, GitCommandError, type GitExec } from "../src/git";
-import { createFakeCiRuns, createFakeGitHub, type FakeCiRun, pushBranch } from "../src/github";
+import {
+  createFakeCiRuns,
+  createFakeGitHub,
+  type FakeCiRun,
+  pushBranch,
+} from "../packages/plugin-github/src/github";
 import { CI_TEST_SHARDS } from "../src/loop/candidate-ci";
 import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
 import { attachOrchestrator, itemPathId, type AgentLaunch } from "../src/loop";

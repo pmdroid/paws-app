@@ -2,7 +2,11 @@ import { join } from "node:path";
 import { type Proof } from "./harness";
 
 export default {
-  covers: ["src/merge/advance.ts", "src/merge/base-queue.ts", "src/github/merge-queue.ts"],
+  covers: [
+    "src/merge/advance.ts",
+    "src/merge/base-queue.ts",
+    "packages/plugin-github/src/github/merge-queue.ts",
+  ],
   summary:
     "Under the default merge order, main has a GitHub merge queue: Paws adds the accepted pull request to it, never squashes, and the item merges when GitHub's queue merges it.",
   mergeQueue: true,

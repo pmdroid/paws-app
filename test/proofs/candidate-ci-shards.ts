@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { runAgent, type RunAgentOptions, type RunAgentResult } from "../../src/acp";
 import { createCloseoutSession, workspacePolicyFiles } from "../../src/closeout-spec";
 import { getCloseoutProgress, listWorkItems } from "../../src/db";
-import { createFakeCiRuns, type FakeCiRun } from "../../src/github";
+import { createFakeCiRuns, type FakeCiRun } from "../../packages/plugin-github/src/github";
 import { CI_TEST_SHARDS } from "../../src/loop/candidate-ci";
 import { cloneRunnerPg } from "../e2e-harness";
 import { runnerCheckout } from "../helpers";
@@ -33,7 +33,7 @@ export async function runner(options: RunAgentOptions): Promise<RunAgentResult> 
 
 export default {
   covers: [
-    "src/code-host/github-runs.ts",
+    "packages/plugin-github/src/host/github-runs.ts",
     "src/loop/candidate-ci.ts",
     "src/loop/orchestrator.ts",
     "src/repository-config/**",

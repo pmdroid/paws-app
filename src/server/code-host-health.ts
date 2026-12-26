@@ -5,7 +5,7 @@ import type { ServerCodeHost } from "./code-host-webhook";
 
 const HEALTH_TIMEOUT_MS = 20_000;
 
-/* Invariant: null without a code host, so Doctor shows it as not connected and not as broken. */
+/* Invariant: null without a code host, so Doctor names the missing plugin and shows nothing as broken. */
 export async function codeHostChecks(
   codeHost: Pick<ServerCodeHost, "plugin" | "context"> | null,
   scope: { workspaceId: string | null; repositories: readonly string[] },

@@ -6,7 +6,7 @@ import { expect, test } from "bun:test";
 import type { FakeScript } from "../src/acp/testing/script";
 import { JOB_KIND, systemClock } from "../src/core";
 import { enqueueJob, getJob, JobLoop, OutboxDispatcher, listJobs } from "../src/db";
-import { createFakeGitHub, fakeMergeReadiness } from "../src/github";
+import { createFakeGitHub, fakeMergeReadiness } from "../packages/plugin-github/src/github";
 import { createFakeTracker } from "../src/linear";
 import { acceptGitHubDelivery, attachOrchestrator } from "../src/loop";
 import {

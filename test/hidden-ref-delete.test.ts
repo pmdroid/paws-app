@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { checkpointRef } from "../src/core";
-import { deleteHiddenRef, type GitHubClient } from "../src/github";
+import { deleteHiddenRef, type GitHubClient } from "../packages/plugin-github/src/github";
 
 function client(status: number) {
   const requests: { method: string; path: string }[] = [];

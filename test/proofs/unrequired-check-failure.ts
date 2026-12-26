@@ -2,7 +2,7 @@ import mainMoved from "./main-moved";
 import type { Proof } from "./harness";
 
 export default {
-  covers: ["src/github/readiness.ts"],
+  covers: ["packages/plugin-github/src/github/readiness.ts"],
   summary:
     "A failed Actions check that the base branch doesn't require doesn't start a CI fix turn: the pull request merges once the required check is green.",
   agent: mainMoved.agent,

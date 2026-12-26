@@ -1,7 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { getWorkItem, type Db } from "../src/db";
-import { openPullRequest, readBranchWork, type GitHubClient } from "../src/github";
+import {
+  openPullRequest,
+  readBranchWork,
+  type GitHubClient,
+} from "../packages/plugin-github/src/github";
 import {
   asksForFreshStart,
   intakeDelegatedIssue,

@@ -4,7 +4,11 @@ import { ACME, type Proof } from "./harness";
 const turns = new Map<string, number>();
 
 export default {
-  covers: ["src/github/pulls.ts", "src/loop/publish-change.ts", "src/loop/nothing-to-publish.ts"],
+  covers: [
+    "packages/plugin-github/src/github/pulls.ts",
+    "src/loop/publish-change.ts",
+    "src/loop/nothing-to-publish.ts",
+  ],
   summary:
     "A person closes the Paws pull request unmerged while it waits in the merge queue; Paws does not open a new pull request for the same head, asks instead, and the answer completes the item.",
   ciPending: true,

@@ -23,7 +23,7 @@ import {
   type InstallationRepositoryCache,
 } from "../src/server";
 import { createCodeHostContext, createWorkspaceGitHubActivation } from "../src/auth";
-import { createGitHubCodeHost, createGitHubSetupCalls } from "../src/code-host";
+import { createGitHubCodeHost, createGitHubSetupCalls } from "../packages/plugin-github/src/host";
 import {
   consumeWorkspaceBootstrap,
   deleteWorkspaceSession,
@@ -41,7 +41,10 @@ import {
   workspaceTokenHash,
   WORKSPACE_COOKIE,
 } from "../src/workspace";
-import { createFetchGitHubClient, INSTALLATION_PERMISSIONS } from "../src/github";
+import {
+  createFetchGitHubClient,
+  INSTALLATION_PERMISSIONS,
+} from "../packages/plugin-github/src/github";
 import { handleCodeHostWebhook } from "../src/server/code-host-webhook";
 import { gitHubHost } from "./github-host";
 import { copyMigratedPglite, tempStore } from "./pglite";

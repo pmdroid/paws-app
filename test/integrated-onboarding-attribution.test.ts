@@ -7,7 +7,7 @@ import { FakeClock, policyCoauthors, storedCommitPolicy, type GitCommitPolicy } 
 import { pawsPaths } from "../src/config";
 import * as dbApi from "../src/db";
 import { saveRunCommitPolicy, syncSteps } from "../src/db";
-import { INSTALLATION_PERMISSIONS } from "../src/github";
+import { INSTALLATION_PERMISSIONS } from "../packages/plugin-github/src/github";
 import {
   createFakeTracker,
   type AcceptedLinearEvent,

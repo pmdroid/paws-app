@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { listWorkItemEventRows, listWorkItemsByStates } from "../src/db";
-import { createFakeCiRuns } from "../src/github";
+import { createFakeCiRuns } from "../packages/plugin-github/src/github";
 import { CI_TEST_SHARDS } from "../src/loop/candidate-ci";
 import { runProof } from "../test/proofs/harness";
 

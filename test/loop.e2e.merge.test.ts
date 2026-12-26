@@ -27,7 +27,7 @@ import {
   listOutbox,
   syncSteps,
 } from "../src/db";
-import { createFakeGitHub, fakeMergeReadiness } from "../src/github";
+import { createFakeGitHub, fakeMergeReadiness } from "../packages/plugin-github/src/github";
 import {
   createFakeTracker,
   createFakeLinearAccessReads,
