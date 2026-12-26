@@ -61,10 +61,9 @@ export async function seeWorkFiles(
   if (member === null) return null;
   const found =
     permission.status === "allowed" ? permission.item : await getWorkItem(store, itemId);
-  if (found === null) return null;
+  if (found === null || found.linearIssueId !== null || found.sessionKey !== null) return null;
   const start = await store.run((q) => workStartSteps(q, itemId));
-  if (found.linearIssueId === null && found.sessionKey === null)
-    if (start === null || start.workspaceId !== asker.workspaceId) return null;
+  if (start === null || start.workspaceId !== asker.workspaceId) return null;
   return { item: found, start, member, mayMessage: permission.status === "allowed" };
 }
 

@@ -325,6 +325,36 @@ describe("New work form with files", () => {
 });
 
 describe("files route", () => {
+  test("follow-up files require the current visibility key even for the starter", async () => {
+    const { db, storage } = await setup();
+    const parent = await start(db, storage);
+    const child = await start(db, storage, [{ name: "step.txt", bytes: text("private") }]);
+    await seed(db, (q) =>
+      q.orm
+        .insert(q.t.itemFiledIssue)
+        .values({
+          itemId: parent,
+          sourceKind: "item",
+          sourceRef: child,
+          identifier: child,
+          title: "Step",
+          started: true,
+          filedAt: 1,
+        }),
+    );
+    const [file] = await listWorkItemFiles(db, child, "input");
+    for (const url of [filesUrl(child), "http://paws.test/api/work/files/" + file!.id]) {
+      const get = async (sessionIds: string[]) =>
+        (await handleWorkFilesRequest(new Request(url), {
+          store: db,
+          storage,
+          principal: ADA,
+          sessionIds,
+        }))!.status;
+      expect(await get(["item:" + parent, "item:" + child])).toBe(200);
+      expect(await get([])).toBe(404);
+    }
+  });
   test("the owner and admins can add files; others who can see them cannot", async () => {
     const { db, storage } = await setup();
     const itemId = await start(db, storage);
