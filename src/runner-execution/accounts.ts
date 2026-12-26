@@ -408,9 +408,10 @@ export function runnerAgentCredentials(
         throw new RunnerAccountHomeError("Agent sign-ins on an issue VM need a tmpfs account root");
       markRunnerAccountSignedIn(home, account, agent, owners);
       const busy = activeExecutions(home).length > 0;
-      const oauth = profile && paths.has(profile.oauth);
+      const claude = profile?.id === claudeCredentials.id ? profile : undefined;
+      const oauth = claude && paths.has(claude.oauth);
       if (profile) {
-        const modes = [profile.oauth, profile.key, profile.stored];
+        const modes = [...(claude ? [claude.oauth] : []), profile.key, profile.stored];
         const incoming = modes.find((path) => paths.has(path));
         if (
           incoming &&
@@ -419,13 +420,13 @@ export function runnerAgentCredentials(
           throw new RunnerAccountHomeError("Agent sign-in is unsafe");
       }
       for (const file of written) {
-        if (oauth && (file.path === profile.stored || file.path === profile.key)) continue;
+        if (oauth && (file.path === claude.stored || file.path === claude.key)) continue;
         const target = join(home, file.path);
         let folder = home;
         for (const part of relative(home, dirname(target)).split(sep).filter(Boolean))
           credentialFolder((folder = join(folder, part)), owners);
         if (
-          ((busy && !replace && file.path !== profile?.oauth) || file.path === profile?.state) &&
+          ((busy && !replace && file.path !== claude?.oauth) || file.path === claude?.state) &&
           present(target)
         )
           continue;
@@ -462,15 +463,16 @@ export function returnRunnerAgentCredentials(
   signingIn = false,
 ): void {
   const { files, profile, validate } = runnerCredentialProfile(agent);
-  const oauth = profile && withCredentialPath(join(home, profile.oauth), present);
+  const claude = profile?.id === claudeCredentials.id ? profile : undefined;
+  const oauth = claude && withCredentialPath(join(home, claude.oauth), present);
   if (!signingIn && oauth) return;
   const read: RunnerAgentCredentialFiles = [];
   const raw = new Map<string, Buffer>();
   for (const path of files) {
-    if (oauth && (path === profile.stored || path === profile.key)) continue;
+    if (oauth && (path === claude.stored || path === claude.key)) continue;
     let data = readCredentialFile(join(home, path));
-    if (data && path !== profile?.state) raw.set(path, data);
-    if (data && path === profile?.state) data = profile.stateForReturn(data);
+    if (data && path !== claude?.state) raw.set(path, data);
+    if (data && path === claude?.state) data = claude.stateForReturn(data);
     if (data) read.push({ path, data: data.toString("base64") });
   }
   validate(read);

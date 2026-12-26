@@ -142,6 +142,7 @@ import {
   ProviderRefreshUnavailable,
   RUNNER_CREDENTIAL_REFRESH_PROVIDER_MS,
   RunnerAgentCredentialFilesSchema,
+  RUNNER_AGENT_CREDENTIAL_FILES,
   type RunnerCredentialRefreshRequestSchema,
   type RunnerCredentialRefreshReturnSchema,
   agentCredentialContext,
@@ -165,6 +166,14 @@ import {
   sealRunnerEvent,
   type StoredRunnerEvent,
 } from "./events";
+
+function assertCodexFiles(agent: string, files: RunnerAgentCredentialFiles) {
+  if (
+    agent === "codex" &&
+    (files.length !== 1 || !RUNNER_AGENT_CREDENTIAL_FILES.codex.includes(files[0]!.path))
+  )
+    throw new RunnerWorkFencedError();
+}
 
 export { RunnerEventSchema, type RunnerEvent } from "../runner-protocol";
 type WorkCommand = Extract<RunnerCommand, { type: "run" | "checks" | "review" | "task" }>;
@@ -1149,6 +1158,7 @@ export function createRunnerWork(options: {
           throw new RunnerWorkFencedError();
         if (!legacyAgent(stored.agent)) throw new RunnerWorkFencedError();
         const files = RunnerAgentCredentialFilesSchema.parse(JSON.parse(stored.blob));
+        assertCodexFiles(stored.agent, files);
         const oauth = rotatingRunnerCredential(files);
         const pem = yield* currentRunnerCertificatePemSteps(q, runnerId, at);
         if (!pem) throw new RunnerWorkFencedError();
@@ -1206,10 +1216,12 @@ export function createRunnerWork(options: {
         const old = rotatingRunnerCredential(
           RunnerAgentCredentialFilesSchema.parse(JSON.parse(stored.blob)),
         );
+        assertCodexFiles(stored.agent, files);
         const fresh = rotatingRunnerCredential(files);
         if (
           !old ||
           fresh?.agent !== stored.agent ||
+          (old.deviceAccount !== null && old.deviceAccount !== fresh.deviceAccount) ||
           !fresh.access ||
           fresh.access === old.access ||
           (fresh.expiresAt ?? 0) <= at ||
@@ -1244,6 +1256,7 @@ export function createRunnerWork(options: {
           (account.agent !== "claude" && (yield* readAgentAuthSteps(q, input.accountId)))
         )
           throw new RunnerWorkFencedError();
+        assertCodexFiles(account.agent, input.files);
         const current = yield* readAgentCredentialSteps(q, secretsDir, input.accountId, true);
         if (current?.refreshLease) return "stale_version";
         if (current?.blob && (account.agent === "claude" || account.agent === "codex")) {
@@ -1251,6 +1264,8 @@ export function createRunnerWork(options: {
             RunnerAgentCredentialFilesSchema.parse(JSON.parse(current.blob)),
           );
           const incoming = rotatingRunnerCredential(input.files);
+          if (saved?.deviceAccount && incoming?.deviceAccount !== saved.deviceAccount)
+            return "stale_version";
           if (
             saved?.issuedAt != null &&
             input.version > current.version &&
