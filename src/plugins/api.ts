@@ -110,6 +110,82 @@ export interface VmAdapter {
   exec?(name: string, command: string, options: { timeoutMs: number }): Promise<VmExecResult>;
 }
 
+export type VmOperation =
+  | "createVm"
+  | "deleteVm"
+  | "pauseVm"
+  | "execVm"
+  | "getVm"
+  | "listVms"
+  | "listPools"
+  | "adoptVm"
+  | "stopVm"
+  | "resumeVm"
+  | "closeInbound"
+  | "saveSnapshot"
+  | "readSnapshots"
+  | "deleteSnapshot";
+
+export type VmErrorCode =
+  | "invalid_name"
+  | "invalid_command"
+  | "no_token"
+  | "timeout"
+  | "invalid_response"
+  | "unauthorized"
+  | "conflict"
+  | "name_unavailable"
+  | "missing"
+  | "rate_limited"
+  | "unknown";
+
+/* Why: A package brings its own copy of this class, so instanceof can't recognise its errors. */
+const VM_ERROR = Symbol.for("paws.vm-provider-error");
+
+export class VmProviderError extends Error {
+  readonly [VM_ERROR] = true;
+  readonly operation: VmOperation;
+  readonly code: VmErrorCode;
+  readonly status: number | null;
+  readonly detail: string | null;
+  readonly retryAfterMs: number | null;
+
+  constructor(
+    operation: VmOperation,
+    code: VmErrorCode,
+    message: string,
+    status: number | null = null,
+    detail: string | null = null,
+    retryAfterMs: number | null = null,
+  ) {
+    super(message);
+    this.name = "ProvisioningError";
+    this.operation = operation;
+    this.code = code;
+    this.status = status;
+    this.detail = detail;
+    this.retryAfterMs = retryAfterMs;
+  }
+}
+
+export function isVmProviderError(value: unknown): value is VmProviderError {
+  return value instanceof Error && VM_ERROR in value;
+}
+
+/* Security: Both answers cover only the provider that the installed package was approved for. */
+export type VmPluginHost = Readonly<{
+  // Invariant: Read it for each request and don't keep it. An admin can replace the key at any time.
+  readKey(): Promise<string | null>;
+  // Invariant: The provider's own ID of a VM that Paws created through this plugin.
+  vmId(name: string): Promise<string | null>;
+}>;
+
+/* Invariant: What Paws passes to a package's default export. */
+export type PluginHost = Readonly<{
+  apiVersion: typeof PLUGIN_API_VERSION;
+  vm?: VmPluginHost;
+}>;
+
 export type VmRemoteInstallStatus = "started" | "running" | "succeeded" | "failed";
 
 export type VmRemoteInstall = Readonly<{

@@ -1,1 +1,1 @@
-export default ["journal", "config"];
+export default ["journal", "config", "plugins"];

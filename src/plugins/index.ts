@@ -30,6 +30,12 @@ export {
   type JsonValue,
   type PluginDefinition,
   type VmRunnerBootstrap,
+  type PluginHost,
+  type VmPluginHost,
+  type VmErrorCode,
+  type VmOperation,
+  isVmProviderError,
+  VmProviderError,
   type VmLifecycleReporter,
   type VmLifecycleStage,
   type VmLifecycleFailureCode,
@@ -185,7 +191,14 @@ export {
 export { reviewStage } from "./builtins/review";
 export { createExeDevVmPlugin, exeDevVmDefinition, exeDevVmSettings } from "./builtins/exe-dev";
 export {
+  BOAT_ENDPOINT,
+  createBoat,
   createBoatVmPlugin,
+  hasBoatCode,
+  isBoatVmPlugin,
+  type BoatOptions,
+  type BoatTransport,
+  type BoatVmPlugin,
   boatVmDefinition,
   boatVmSettings,
   type BoatVmBootstrap,
@@ -332,7 +345,7 @@ export {
 export { BUNDLED_PLUGINS, MOVED_PLUGINS, SHIPPED_PLUGIN_IDS } from "./shipped";
 export type { MovedPlugin } from "./shipped";
 export type * from "./stage-api";
-export type { VmProviderPlugin } from "./vm-api";
+export type { VmProviderPlugin, VmSnapshots } from "./vm-api";
 export {
   checkPluginInputs,
   validatePluginInput,

@@ -1,6 +1,7 @@
 import { createBoatVmPlugin } from "../src/plugins";
 import { describe, expect, test } from "bun:test";
-import { createBoat, type ExeDevFetch } from "../src/provisioning";
+import { type ExeDevFetch } from "../src/provisioning";
+import { createBoat } from "../src/plugins";
 import { bundledKeyCheck } from "../src/vm-provider-checks";
 
 type Sent = { url: string; method: string };

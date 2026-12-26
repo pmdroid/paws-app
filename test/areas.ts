@@ -32,6 +32,7 @@ export const AREAS: Record<string, readonly string[]> = {
     "issue-vm-dispatch",
     "issue-vm-hetzner-runtime",
     "issue-vm-provider-*",
+    "plugin-boat-package",
     "vm-provider*",
   ],
   standalone: ["item-order-native", "standalone-*", "work-start*", "workspace-github-sign-in"],
