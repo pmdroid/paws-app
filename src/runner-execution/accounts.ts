@@ -30,6 +30,7 @@ import {
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { z } from "zod";
 import {
+  accessCredentialExpiry,
   RUNNER_AGENT_CREDENTIAL_FILES,
   PROVIDER_ACCESS_FILE,
   providerAccess,
@@ -359,6 +360,10 @@ export function runnerAgentCredentials(
       path,
       target: join(runnerAccountHome(agentHome, account), path),
     }));
+  function clearSignIn(account: RunnerAccount, agent: RunnerCodingAgent) {
+    for (const { path, target } of files(account, agent))
+      if (path !== claudeCredentials.state) withCredentialPath(target, unlinkSync);
+  }
   const returnedPath = (account: RunnerAccount, executionId: string) =>
     join(runnerAccountHome(agentHome, account), RETURNED, ExecutionIdSchema.parse(executionId));
   return {
@@ -445,9 +450,17 @@ export function runnerAgentCredentials(
     dropReturned: (account, executionId) => {
       withCredentialPath(returnedPath(account, executionId), unlinkSync);
     },
+    leased(account, agent) {
+      const path = runnerCredentialProfile(agent).profile?.stored;
+      if (!path) return false;
+      const data = readCredentialFile(join(runnerAccountHome(agentHome, account), path))?.toString(
+        "base64",
+      );
+      return !!data && accessCredentialExpiry([{ path, data }]) !== null;
+    },
+    clearSignIn,
     remove(account, agent) {
-      for (const { path, target } of files(account, agent))
-        if (path !== claudeCredentials.state) withCredentialPath(target, unlinkSync);
+      clearSignIn(account, agent);
       withCredentialPath(join(runnerAccountHome(agentHome, account), RETURNED), (entry) =>
         rmSync(entry, { recursive: true, force: true }),
       );
