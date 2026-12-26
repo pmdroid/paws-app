@@ -2714,7 +2714,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           },
         ] as const;
         const extra = experimentalSettings(paths.home).pluginSystem ? vmPlugins.experimental : null;
-        const placement = (id: string) => {
+        const pluginPlacement = (id: string) => {
           const plugin = installedVms.find((p) => p.definition.name === id);
           if (!plugin) return { canPlace: false };
           if (Object.hasOwn(issueVmDrivers, id)) {
@@ -2737,7 +2737,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             .map(({ id, label }) => ({
               id,
               label,
-              ...placement(id),
+              ...pluginPlacement(id),
               credential: {
                 key: id,
                 label: installedVms.find((p) => p.definition.name === id)!.secret.label,
@@ -2752,7 +2752,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                   {
                     id: name,
                     label: vm.label,
-                    ...placement(name),
+                    ...pluginPlacement(name),
                     credential: {
                       key: vm.secret.name,
                       label: vm.secret.label,
