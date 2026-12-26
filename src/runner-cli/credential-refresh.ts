@@ -1,8 +1,19 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  openSync,
+  readSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { providerCliPath } from "../acp";
 import { createCodexProvider } from "../plugins";
-import { onTmpfs } from "../runner-execution";
+import { onTmpfs, runnerCredentialProfile } from "../runner-execution";
 import {
   RUNNER_CREDENTIAL_REFRESH_PROVIDER_MS,
   type RunnerAgentCredentialFiles,
@@ -12,7 +23,13 @@ export async function refreshAgentCredential(
   tmpfs: string,
   agent: "claude" | "codex",
   files: RunnerAgentCredentialFiles,
+  spawn: (
+    argv: string[],
+    options: Bun.Spawn.SpawnOptions<"ignore", "ignore", "ignore">,
+  ) => { exited: Promise<number> } = Bun.spawn,
 ) {
+  const selected = runnerCredentialProfile(agent);
+  selected.validate(files);
   if (agent === "codex") {
     const [provider] = createCodexProvider().signIns;
     const file = files.find((entry) => entry.path === ".codex/auth.json");
@@ -20,17 +37,27 @@ export async function refreshAgentCredential(
     return [...(await provider.refresh({ files: [file], expiresAt: 0 })).files];
   }
 
+  const { profile } = selected;
+  if (!profile) throw new Error("Unsupported refresh profile");
   if (!onTmpfs(tmpfs)) throw new Error("Claude refresh requires a tmpfs.");
   const home = mkdtempSync(join(tmpfs, "paws-claude-refresh-"));
-  const path = ".claude/.credentials.json";
+  const path = profile.stored;
+  let directory: number | undefined;
+  const name = path.slice(profile.directory.length + 1);
+  const original = lstatSync(home);
   try {
     const file = files.find((entry) => entry.path === path);
     if (!file) throw new Error("Claude sign-in file is missing.");
-    mkdirSync(join(home, ".claude"), { mode: 0o700 });
-    writeFileSync(join(home, path), Buffer.from(file.data, "base64"), { mode: 0o600 });
-    const child = Bun.spawn(
+    mkdirSync(join(home, profile.directory), { mode: 0o700 });
+    directory = openSync(
+      join(home, profile.directory),
+      constants.O_DIRECTORY | constants.O_NOFOLLOW | constants.O_RDONLY,
+    );
+    const stored = `/proc/self/fd/${directory}/${name}`;
+    writeFileSync(stored, Buffer.from(file.data, "base64"), { mode: 0o600, flag: "wx" });
+    const child = spawn(
       [
-        providerCliPath("claude"),
+        providerCliPath(profile.id),
         "--print",
         "--no-session-persistence",
         "--setting-sources",
@@ -49,7 +76,7 @@ export async function refreshAgentCredential(
         cwd: home,
         env: {
           HOME: home,
-          CLAUDE_CONFIG_DIR: join(home, ".claude"),
+          CLAUDE_CONFIG_DIR: join(home, profile.directory),
           PATH: "/usr/bin:/bin",
           TMPDIR: home,
           CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
@@ -62,12 +89,45 @@ export async function refreshAgentCredential(
       },
     );
     await child.exited;
-    const data = await Bun.file(join(home, path)).slice(0, 196_609).arrayBuffer();
-    if (data.byteLength > 196_608) throw new Error("Claude sign-in file is too large.");
-    return files.map((entry) =>
-      entry === file ? { path, data: Buffer.from(data).toString("base64") } : entry,
-    );
+    const current = lstatSync(home);
+    if (current.dev !== original.dev || current.ino !== original.ino)
+      throw new Error("Claude refresh home changed");
+    const expected = fstatSync(directory);
+    const actual = lstatSync(join(home, profile.directory));
+    if (actual.dev !== expected.dev || actual.ino !== expected.ino)
+      throw new Error("Claude refresh home changed");
+    const data = readRenewal(stored);
+    return files.map((entry) => (entry === file ? { path, data: data.toString("base64") } : entry));
   } finally {
-    rmSync(home, { recursive: true, force: true });
+    try {
+      if (directory !== undefined) {
+        try {
+          rmSync(`/proc/self/fd/${directory}/${name}`, { force: true });
+        } finally {
+          closeSync(directory);
+        }
+      }
+    } finally {
+      const left = lstatSync(home, { throwIfNoEntry: false });
+      if (left?.isSymbolicLink()) rmSync(home, { force: true });
+      else if (left?.dev === original.dev && left.ino === original.ino)
+        rmSync(home, { recursive: true, force: true });
+    }
+  }
+}
+
+// Security: Only read through the original private directory held across the CLI invocation.
+function readRenewal(stored: string) {
+  const file = openSync(stored, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const info = fstatSync(file);
+    if (!info.isFile() || info.nlink !== 1 || info.size > 196608)
+      throw new Error("Unsafe Claude sign-in file");
+    const contents = Buffer.alloc(196609);
+    const size = readSync(file, contents);
+    if (size !== info.size || !size) throw new Error("Incomplete Claude sign-in file");
+    return contents.subarray(0, size);
+  } finally {
+    closeSync(file);
   }
 }
