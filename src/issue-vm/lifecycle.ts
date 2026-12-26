@@ -512,7 +512,7 @@ export function createIssueVmLifecycle(
     const set: IssueVmMove =
       released &&
       vm.operation === "create" &&
-      (vm.runnerId === null || found === "missing" || agent?.ready === false)
+      (vm.runnerId === null || found === "missing" || (agent && !agent.ready && !agent.bundled))
         ? { state: "failed", failure: vm.failure }
         : found === "missing"
           ? { state: "failed", failure: "The provider no longer lists the VM" }

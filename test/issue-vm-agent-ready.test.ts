@@ -286,6 +286,19 @@ test.each([
   expect((await w.vm()).state).toBe("awake");
 });
 
+test("a VM whose agent also ships with Paws is kept when its package takes too long", async () => {
+  const w = await world(true);
+  await w.start(() => w.report([installed()]));
+  expect(w.clock.t - NOW).toBeGreaterThan(14 * 60_000);
+  expect((await w.vm()).state).toBe("awake");
+  expect(w.lines).toContainEqual(expect.stringContaining("issue_vm_agent_late"));
+
+  const stopped = await world(true);
+  await stopped.start(() => stopped.lifecycle.stop());
+  await stopped.open().sweep();
+  expect((await stopped.vm()).state).toBe("awake");
+});
+
 test("a restart of Paws while the agent is missing replaces the VM", async () => {
   const w = await world();
   await w.start(() => w.lifecycle.stop());

@@ -10,6 +10,7 @@ import {
   confirmRunnerWorkTeardownSteps,
   endRunnerWorkSteps,
   getRunProfileSteps,
+  listRunnerAgents,
   pluginPackagesSteps,
   postgresDb,
   recordRunnerHostStatusSteps,
@@ -17,6 +18,7 @@ import {
   runnerAgentBindingsSteps,
   runnerAgentPinSteps,
   saveRunProfileSteps,
+  touchRunnerSeenSteps,
 } from "../src/db";
 import {
   installedPluginChecks,
@@ -30,6 +32,7 @@ import {
   verifyRunnerCommand,
   type RunnerInstalledAgent,
 } from "../src/runner-protocol";
+import { eligibleRunnersSteps } from "../src/runner-placement";
 import { agentPackageTargets, createRunnerWork } from "../src/runner-work";
 import { installPackagedPlugin } from "./packaged-plugin";
 import { bindFixtureAccounts, seed } from "./pglite-fixtures";
@@ -64,6 +67,7 @@ async function fixture() {
     store.db.transaction((q) => recordRunnerHostStatusSteps(q, runnerId, { runnerVersion }, NOW));
   await version("0.1.150");
   const bundled = builtinAgentProviders();
+  const clock = { t: NOW };
   let commands = 0;
   const generations = new Map<string, number>();
 
@@ -91,7 +95,7 @@ async function fixture() {
       keyId: "key",
       privateKey: keys.privateKey,
       eventKey: Buffer.alloc(32, 7),
-      now: () => NOW,
+      now: () => clock.t,
       providerPilot: {
         approved: installed.agentPackages,
         forWorkspace: () => ({
@@ -100,15 +104,16 @@ async function fixture() {
       },
     });
     let reported: RunnerInstalledAgent[] = [];
-    const send = (rows: RunnerInstalledAgent[]) =>
+    const send = (rows?: RunnerInstalledAgent[]) =>
       work.heartbeat(
         ...([runnerId, 4, {}, undefined, undefined, undefined, rows] as const),
         ...([undefined, undefined, undefined, undefined] as const),
         ...([{ protocol: 3, bindings: [] as never[] }, undefined] as const),
-        ...([true, true] as const),
+        // Why: A runner names what it supports only in a heartbeat that names its agents.
+        ...([rows !== undefined, rows !== undefined] as const),
       );
     /* Why: A runner that reports the same outcome for every package that Paws sends. */
-    async function beat(status: "current" | "failed" | "installing" = "current") {
+    async function beat(status: "current" | "failed" | "installing" | "silent" = "current") {
       const own = AGENTS.map((agent) => ({
         agent,
         version: BUILTIN,
@@ -116,7 +121,7 @@ async function fixture() {
       }));
       const { agents = [] } = await send(own);
       const packages = agents.flatMap((target) =>
-        "implementation" in target && target.implementation
+        "implementation" in target && target.implementation && status !== "silent"
           ? {
               agent: target.agent,
               version: target.version,
@@ -142,8 +147,8 @@ async function fixture() {
         id,
         runnerId,
         workspaceId: workspace.id,
-        issuedAt: NOW,
-        expiresAt: NOW + 600_000,
+        issuedAt: clock.t,
+        expiresAt: clock.t + 600_000,
         profile: { agent, model: null },
         account: { accountId: binding!.binding.accountId, bindingId: binding!.binding.id },
       };
@@ -170,7 +175,7 @@ async function fixture() {
           trustedKeys: new Map([["key", keys.publicKey]]),
           runnerId,
           workspaceId: workspace.id,
-          now: NOW,
+          now: clock.t,
           accountBindings: new Set([binding!.binding.id]),
           providerBindings: [],
           installedPrograms: reported,
@@ -181,15 +186,15 @@ async function fixture() {
       if (!mine?.ok) throw new Error(`not delivered: ${JSON.stringify(results)}`);
       if (type !== "probe") {
         await db.transaction(function* (q) {
-          yield* endRunnerWorkSteps(q, runId, generation, NOW);
-          const done = { runId, generation, commandId: id, runnerId, at: NOW };
+          yield* endRunnerWorkSteps(q, runId, generation, clock.t);
+          const done = { runId, generation, commandId: id, runnerId, at: clock.t };
           yield* confirmRunnerWorkTeardownSteps(q, done);
         });
         generations.set(runId, generation);
       }
       return commandAgentPackage(mine.command)?.implementation?.package ?? null;
     }
-    return { db, work, beat, turn, installed };
+    return { db, work, beat, send, turn, installed };
   }
 
   const items = new Map<string, string>();
@@ -213,7 +218,8 @@ async function fixture() {
   const saved = async (runId: string) =>
     ((await store.db.run((q) => getRunProfileSteps(q, runId))) as { agentCopies?: unknown })
       .agentCopies;
-  return { store: store.db, restart, newRun, saved, version, runnerId, workspaceId: workspace.id };
+  const ids = { runnerId, workspaceId: workspace.id };
+  return { store: store.db, restart, newRun, saved, version, clock, ...ids };
 }
 
 const detail = ({ installed }: { installed: Parameters<typeof installedPluginChecks>[0] }) =>
@@ -286,13 +292,28 @@ test("a runner that is still installing the package waits, and one that can't in
   const paws = await restart(true);
   const run = await newRun(paws, "waits", "opencode");
   const pin = () => paws.db.run((q) => runnerAgentPinSteps(q, workspaceId, runnerId, "opencode"));
+  const refusal = async () => {
+    const seen = await paws.db.run((q) =>
+      eligibleRunnersSteps(q, {
+        workspaceId,
+        teamId: "TEAM",
+        ownerUserId: null,
+        agent: "opencode",
+        purpose: "work",
+        now: NOW,
+      }),
+    );
+    return seen.find(({ id }) => id === runnerId)!.reason;
+  };
   await paws.beat("installing");
   expect(await pin()).toBeNull();
+  expect(await refusal()).toBe("agent-installing");
   await expect(paws.turn(run, "opencode")).rejects.toThrow("Waiting for the runner");
   expect(await saved(run)).toMatchObject({ opencode: { kind: "package" } });
 
   await paws.beat("failed");
   expect(await pin()).toContain(BUILTIN);
+  expect(await refusal()).toBe("issue-vm");
   expect(await paws.turn(run, "opencode")).toBeNull();
   expect(await saved(run)).toMatchObject({ opencode: { kind: "builtin", version: "1.0.0" } });
 
@@ -300,6 +321,63 @@ test("a runner that is still installing the package waits, and one that can't in
   expect(await pin()).not.toContain(BUILTIN);
   expect(await paws.turn(run, "opencode")).toBeNull();
 });
+
+test.each(["silent", "installing", "without an installer"] as const)(
+  "after 15 minutes without an outcome (%s) work uses the copy in Paws, also after a restart",
+  async (report) => {
+    const { store, restart, newRun, saved, runnerId, clock } = await fixture();
+    let paws = await restart(true);
+    const beat = () => (report === "without an installer" ? paws.send() : paws.beat(report));
+    await beat();
+    await installPackagedPlugin(store, "codex");
+    paws = await restart(true);
+    const current = report === "without an installer" ? null : BUILTIN;
+    const codex = async () =>
+      (await listRunnerAgents(paws.db, runnerId)).find(({ agent }) => agent === "codex");
+    const pass = async (minutes: number) => {
+      for (let i = 0; i < minutes * 2; i++) {
+        await beat();
+        clock.t += 30_000;
+      }
+    };
+    const run = await newRun(paws, "waits", "codex");
+    const gone = { runnerId, agent: "gone", version: "1.0.0", status: "current", reportedAt: NOW };
+    await seed(store, (q) => q.orm.insert(q.t.runnerAgent).values(gone));
+    await beat();
+    expect(await codex()).toMatchObject({
+      current,
+      pending: { status: "installing", plugin: true },
+    });
+    // Why: Time without the runner or without Paws is not time for the install.
+    clock.t += 60 * 60_000;
+    await paws.db.transaction((q) => touchRunnerSeenSteps(q, runnerId, clock.t));
+    await pass(14);
+    paws = await restart(true);
+    await beat();
+    await expect(paws.turn(run, "codex")).rejects.toThrow("Waiting for the runner");
+
+    paws = await restart(true);
+    await pass(1);
+    await beat();
+    expect(await codex()).toMatchObject({
+      current,
+      pending: { status: "failed", error: expect.stringContaining("15 minutes"), plugin: true },
+    });
+    expect(await paws.turn(run, "codex")).toBeNull();
+    expect(await saved(run)).toMatchObject({ codex: { kind: "builtin", version: "1.0.0" } });
+
+    await paws.beat();
+    await paws.send();
+    expect((await listRunnerAgents(paws.db, runnerId)).map((row) => row.current)).toEqual([
+      "0.9.0",
+      expect.any(String),
+      "0.9.0",
+    ]);
+    expect((await codex())?.pending).toBeNull();
+    expect(await paws.turn(run, "codex")).toBeNull();
+    expect(await paws.turn(await newRun(paws, "later", "codex"), "codex")).toBe(ours("codex"));
+  },
+);
 
 test("a removed or broken package gives way to the copy in Paws, for its runs too", async () => {
   const { store, restart, newRun, saved } = await fixture();

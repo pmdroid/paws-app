@@ -67,7 +67,9 @@ import {
   getRunProfileSteps,
   recordRunAgentSetupSteps,
   recordRunnerAccountCapabilitySteps,
+  awaitedAgentPackagesSteps,
   recordRunnerAgentsSteps,
+  storedRunnerAgentReportsSteps,
   recordRunnerCapacityWakingSteps,
   recordRunnerHostStatusSteps,
   recordRunnerRepositoriesSteps,
@@ -1380,17 +1382,17 @@ export function createRunnerWork(options: {
         }
         let programs: ReturnType<typeof programTargets> | undefined;
         let held: RunnerInstalledAgent | null = null;
+        let known: Parameters<typeof recordRunnerAgentsSteps>[2] | undefined;
+        // Invariant: A runner below the minimum may refuse a whole list that names an agent package.
+        const hasPackages = q.workspaceAgents?.(runner.workspaceId).some((a) => a.packageTarget);
+        const supported =
+          (hasPackages || agentImplementations) &&
+          runnerReleaseAtLeast(yield* runnerHostVersionSteps(q, runnerId), MINIMUM_RUNNER_VERSION);
+        const takesPackages = agentImplementations && supported;
         if (agents) {
           const pilot = options.providerPilot;
           const packages = [...(pilot?.approved?.keys() ?? [])].map((p) => p.definition.name);
           const names = [...new Set([...(q.agentProviders?.()?.keys() ?? []), ...packages])];
-          // Invariant: A runner below the minimum may refuse a whole list that names an agent package.
-          const takesPackages =
-            agentImplementations &&
-            runnerReleaseAtLeast(
-              yield* runnerHostVersionSteps(q, runnerId),
-              MINIMUM_RUNNER_VERSION,
-            );
           try {
             if (pluginPrograms)
               programs = programTargets(pilot, runner.workspaceId, names, takesPackages);
@@ -1413,8 +1415,16 @@ export function createRunnerWork(options: {
               : row,
           );
           held = pluginPrograms ? yield* heldIssueVmAgentSteps(q, runnerId, at) : null;
-          yield* recordRunnerAgentsSteps(q, runnerId, held ? [...rows, held] : rows, at);
+          known = held ? [...rows, held] : rows;
         }
+        if (hasPackages && supported) {
+          // Why: Some heartbeats name no agents, and a runner without an installer never does. What is stored stays.
+          known ??= yield* storedRunnerAgentReportsSteps(q, runnerId);
+          const { workspaceId } = runner;
+          const awaited = yield* awaitedAgentPackagesSteps(q, runnerId, workspaceId, known, at);
+          known = [...awaited, ...known];
+        }
+        if (known) yield* recordRunnerAgentsSteps(q, runnerId, known, at);
         if (
           repositories !== undefined &&
           (yield* q.transaction((savepoint) =>
