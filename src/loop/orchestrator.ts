@@ -556,6 +556,7 @@ import {
   getTaskSteps,
   readSettingSectionsSteps,
   setItemBranchNameSteps,
+  taskNeedsNoRepositorySteps,
   taskRequiresRepositorySteps,
   commandInstance,
   emitJobReady,
@@ -5032,6 +5033,7 @@ export class Orchestrator {
   private async repositoryBeforeSelection(item: WorkItemRecord): Promise<RepositoryBinding | null> {
     const bound = await this.repositoryForItem(item);
     if (bound) return bound;
+    if (await this.store.run((q) => taskNeedsNoRepositorySteps(q, item.id))) return null;
     const candidates = await listRepositoryCandidates(
       this.store,
       item,
@@ -5115,6 +5117,7 @@ export class Orchestrator {
   }
 
   private async suggestedRepository(item: WorkItemRecord): Promise<RepositoryBinding | null> {
+    if (await this.store.run((q) => taskNeedsNoRepositorySteps(q, item.id))) return null;
     const suggest = await this.repositorySuggester(item);
     if (suggest === null) return null;
     const candidates = await listRepositoryCandidates(

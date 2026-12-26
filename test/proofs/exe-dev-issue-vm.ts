@@ -103,8 +103,11 @@ export default {
             off ? { offProviders: ["exe-dev"] } : {},
           ),
           repository: {
-            name: REPOSITORY,
-            read: () => ({ resources: { cpus, disk_gb }, packages }),
+            kind: "repository",
+            source: {
+              name: REPOSITORY,
+              read: () => ({ resources: { cpus, disk_gb }, packages }),
+            },
           },
         });
     const place = (diskGb?: number, packages?: string[]) =>
@@ -281,7 +284,10 @@ export default {
           itemId,
           now,
           providers: [provider],
-          repository: { name: REPOSITORY, read: () => ({ packages: [...packages] }) },
+          repository: {
+            kind: "repository",
+            source: { name: REPOSITORY, read: () => ({ packages: [...packages] }) },
+          },
         }),
       );
       await sweep();

@@ -200,7 +200,10 @@ export default {
             providers: providerEnabled
               ? (Object.keys(issueVmDrivers) as (keyof IssueVmDrivers)[])
               : [],
-            repository: { name: repository, read: () => ({ packages: [] }) },
+            repository: {
+              kind: "repository",
+              source: { name: repository, read: () => ({ packages: [] }) },
+            },
           });
         },
       });
