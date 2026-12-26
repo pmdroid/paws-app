@@ -6,7 +6,12 @@ import { loadSettings, writeExperimentalSettings } from "../src/config";
 import { updateSettingSteps, workspaceAgentChoiceSteps, localOwnerSteps } from "../src/db";
 import { HETZNER_UI_SETUP } from "../src/issue-vm/hetzner-ui-setup";
 import { startPaws } from "../src/index";
-import { createFakeAgentProvider, definePlugin, PLUGIN_API_VERSION } from "../src/plugins";
+import {
+  createPluginRegistry,
+  createFakeAgentProvider,
+  definePlugin,
+  PLUGIN_API_VERSION,
+} from "../src/plugins";
 import { MINIMUM_RUNNER_VERSION } from "../src/runner-protocol";
 import { migratedHome, withHomeStore } from "./helpers";
 import { localEnv, openLocalPaws, type LocalServer } from "./local-paws";
@@ -336,4 +341,19 @@ test("trusted agent registrations follow the live plugin gate in nested database
       await paws.stop();
     }
   });
+});
+
+test("VM forms reject password fields, duplicate IDs and malformed patterns at registration", () => {
+  const field = { id: "group", label: "Group", type: "text" } as const;
+  const vm = { label: "Fixture", secret: { name: plugin.name, label: "Token" } };
+  for (const fields of [
+    [{ ...field, type: "password" as const }],
+    [field, field],
+    [{ ...field, pattern: "[" }],
+  ]) {
+    const settings = { scope: "workspace", restartRequired: false, fields } as const;
+    expect(() =>
+      createPluginRegistry([{ definition: { ...plugin, vm: { ...vm, settings } } }]),
+    ).toThrow("Invalid VM settings");
+  }
 });
