@@ -41,6 +41,13 @@ export function* itemAgentSteps(q: Q, itemId: string): Steps<Selection | null> {
       : snapshot?.sources?.implementer === "override"
         ? snapshot.profiles?.implementer
         : undefined;
+  const effective = snapshot?.profiles?.implementer?.agent;
+  if (!override && effective && !workspaceAgent(q, workspaceId, effective))
+    return {
+      profile: null,
+      ...(effective === "grok" ? { retired: true as const } : {}),
+      reason: workspaceAgentProblem(q, workspaceId, effective),
+    };
   let saved = yield* readSettingSteps(q, key);
   if (!saved) {
     let selected = override ?? snapshot?.profiles?.implementer;

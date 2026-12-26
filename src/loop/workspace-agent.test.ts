@@ -94,6 +94,14 @@ test("pending work waits for a choice and never switches agents after removal", 
     expect(await missing()).toBe("Agent not installed: sample");
     await saveTaskMode(store, "fresh", "answer");
     expect(await read("fresh")).toMatchObject({ profile: { agent: "codex", model: null } });
+    await store.transaction(function* (q) {
+      const row = yield* insertRunSteps(q, { itemId: "fresh", agent: "claude", now: NOW });
+      yield* setCurrentRunSteps(q, "fresh", row.id);
+      const profiles = { implementer: { agent: "claude", model: null } };
+      const sources = { implementer: "repository" };
+      yield* insertRunProfileIfMissingSteps(q, row.id, { profiles, sources }, NOW);
+    });
+    expect(await missing("fresh")).toBe("Agent not installed: claude");
     ids.push("sample");
     expect(await read()).toMatchObject({ profile: { agent: "sample", model: null } });
     ids.pop();
