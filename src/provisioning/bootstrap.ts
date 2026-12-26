@@ -754,8 +754,7 @@ const CHECK_IMAGE_COMMAND = `sudo sh -c ${shellQuote(
   ].join("\n"),
 )}`;
 
-// Security: Process memory and tmpfs pages may contain credentials. Use a fresh in-memory device.
-// Security: A zram device without a backing file is safe, including after a provider wake.
+// Security: Swap may hold credentials from tmpfs, so use a fresh zram device without disk backing.
 export const ISSUE_SWAP_COMMAND = `sudo sh -c ${shellQuote(`set -eu
 active=$(swapon --show --noheadings --output NAME)
 [ -z "$active" ] || exit 0
