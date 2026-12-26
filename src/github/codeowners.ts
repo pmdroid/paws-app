@@ -1,5 +1,4 @@
 import { repoApiPath } from "./client";
-import { compareChangedPaths, repositoryGet } from "./compare";
 import { GitHubHttpError, type GitHubClient } from "./types";
 
 const LOCATIONS = [".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS"];
@@ -19,15 +18,6 @@ export function parseCodeowners(text: string): CodeownersRule[] {
 
 export const pathOwners = (rules: CodeownersRule[], path: string): readonly string[] =>
   rules.findLast((rule) => rule.pattern.test(path))?.owners ?? [];
-
-export function ownsAnyPath(
-  rules: CodeownersRule[],
-  login: string,
-  paths: readonly string[],
-): boolean {
-  const owner = `@${login.toLowerCase()}`;
-  return paths.some((path) => pathOwners(rules, path).includes(owner));
-}
 
 function patternRegex(raw: string): RegExp {
   const directory = raw.endsWith("/");
@@ -75,14 +65,4 @@ export async function readCodeowners(input: CodeownersInput): Promise<string | n
     return Buffer.from(body.content, "base64").toString("utf8");
   }
   return null;
-}
-
-export async function memberOwnsChangedPath(
-  input: CodeownersInput & { login: string },
-): Promise<boolean> {
-  const text = await readCodeowners(input);
-  if (text === null) return false;
-  const rules = parseCodeowners(text);
-  const { paths } = await compareChangedPaths(repositoryGet(input), "main", input.head);
-  return ownsAnyPath(rules, input.login, paths);
 }

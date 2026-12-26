@@ -8,10 +8,18 @@ import {
   readCommitChecks,
   readTree,
   repositoryGet,
+  type GitHubBinding,
   type GitHubClient,
 } from "../github";
-import { definePlugin, PLUGIN_API_VERSION, type CodeHostPlugin } from "../plugins";
-import { answered, gitHubAccount, knownOr, Refusal } from "./github-api";
+import { definePlugin, PLUGIN_API_VERSION, type CodeHost, type CodeHostPlugin } from "../plugins";
+import {
+  answered,
+  boundGitHubAccount,
+  gitHubAccount,
+  knownOr,
+  Refusal,
+  type GitHubAccount,
+} from "./github-api";
 import { gitHubChanges } from "./github-changes";
 import { gitHubHealth } from "./github-health";
 import { gitHubParts } from "./github-parts";
@@ -31,7 +39,9 @@ const definition = definePlugin({
 const repositorySchema = z.object({ default_branch: z.string() });
 const blobSchema = z.object({ content: z.string(), encoding: z.literal("base64") });
 
-/* Invariant: Calls Paws' own GitHub code and changes none of its rules. */
+type RepositoryAccess = Pick<CodeHost, "gitAccess" | "bot">;
+type HostOptions = Readonly<{ now: () => number; sleep?: (ms: number) => Promise<void> }>;
+
 export function createGitHubCodeHost(
   options: {
     client?: GitHubClient;
@@ -61,69 +71,87 @@ export function createGitHubCodeHost(
         }),
       });
       return {
-        ...access,
-        repositories: (call) =>
-          answered(now, call, async () => {
-            const app = { ...(await account.app()), now: new Date(now()), ...call };
-            const listed = await listAppRepositories(app).catch((error: unknown) => {
-              // Why: The app was removed from the account, so only connecting it again helps.
-              if (error instanceof GitHubTokenError && error.status === 404)
-                throw new Refusal("The GitHub App isn't installed on this account any more.");
-              throw error;
-            });
-            return listed.map((repository) => ({
-              id: `${repository.owner}/${repository.repo}`,
-              defaultBranch: repository.defaultBranch,
-              private: repository.private === true,
-            }));
-          }),
-        files: {
-          async resolve(repository, ref, call) {
-            const answer = await answered(now, call, async () => {
-              const repo = await account.signIn(repository, call);
-              const branch = ref ?? (await repo.get("", repositorySchema)).default_branch;
-              return { branch, commit: await readBranchTip({ ...repo, branch }) };
-            });
-            if (answer.state !== "ready") return answer;
-            const { branch, commit } = answer.value;
-            return commit === null
-              ? { state: "refused", message: `${repository} has no branch ${branch}.` }
-              : { state: "ready", value: { commit } };
-          },
-          list: (repository, commit, call) =>
-            answered(now, call, async () => {
-              const repo = await account.signIn(repository, call);
-              const tree = await readTree(repositoryGet(repo), commit);
-              // Why: A submodule has no size and no content here.
-              return tree.flatMap(({ path, object, size }) =>
-                size === undefined ? [] : [{ path, object, size }],
-              );
-            }),
-          read: (repository, _commit, file, call) =>
-            answered(now, call, async () => {
-              const repo = await account.signIn(repository, call);
-              const path = `/git/blobs/${encodeURIComponent(file.object)}`;
-              const blob = await repo.get(path, blobSchema);
-              return new Uint8Array(Buffer.from(blob.content, "base64"));
-            }),
-        },
-        changes: gitHubChanges(account, now),
-        checks: (repository, commit, call) =>
-          knownOr(now, call, "the checks", async () => {
-            const checks = await readCommitChecks({
-              ...(await account.signIn(repository, call)),
-              commit,
-            });
-            return checks && hostChecks(checks);
-          }),
-        ...gitHubState(account, now, options.sleep),
-        ...gitHubParts(account, now, options.sleep),
-        ...gitHubRuns(account, now),
+        ...gitHubHost(account, access, { now, ...options }),
         health: (call) => {
           const [repository] = connection.repositories;
           return gitHubHealth(account, client, { repository, now: new Date(now()) }, call);
         },
       };
     },
+  };
+}
+
+/* Why: Until Paws connects its GitHub App through the plugin, the sign-in comes from the app that
+ * Paws already has.
+ */
+export function boundGitHubHost(binding: GitHubBinding, access: RepositoryAccess): CodeHost {
+  return gitHubHost(boundGitHubAccount(binding), access, { now: () => Date.now() });
+}
+
+/* Invariant: Calls Paws' own GitHub code and changes none of its rules. */
+function gitHubHost(
+  account: GitHubAccount,
+  access: RepositoryAccess,
+  { now, sleep }: HostOptions,
+): CodeHost {
+  return {
+    ...access,
+    repositories: (call) =>
+      answered(now, call, async () => {
+        const app = { ...(await account.app()), now: new Date(now()), ...call };
+        const listed = await listAppRepositories(app).catch((error: unknown) => {
+          // Why: The app was removed from the account, so only connecting it again helps.
+          if (error instanceof GitHubTokenError && error.status === 404)
+            throw new Refusal("The GitHub App isn't installed on this account any more.");
+          throw error;
+        });
+        return listed.map((repository) => ({
+          id: `${repository.owner}/${repository.repo}`,
+          defaultBranch: repository.defaultBranch,
+          private: repository.private === true,
+        }));
+      }),
+    files: {
+      async resolve(repository, ref, call) {
+        const answer = await answered(now, call, async () => {
+          const repo = await account.signIn(repository, call);
+          const branch = ref ?? (await repo.get("", repositorySchema)).default_branch;
+          return { branch, commit: await readBranchTip({ ...repo, branch }) };
+        });
+        if (answer.state !== "ready") return answer;
+        const { branch, commit } = answer.value;
+        return commit === null
+          ? { state: "refused", message: `${repository} has no branch ${branch}.` }
+          : { state: "ready", value: { commit } };
+      },
+      list: (repository, commit, call) =>
+        answered(now, call, async () => {
+          const repo = await account.signIn(repository, call);
+          const tree = await readTree(repositoryGet(repo), commit);
+          // Why: A submodule has no size and no content here.
+          return tree.flatMap(({ path, object, size }) =>
+            size === undefined ? [] : [{ path, object, size }],
+          );
+        }),
+      read: (repository, _commit, file, call) =>
+        answered(now, call, async () => {
+          const repo = await account.signIn(repository, call);
+          const path = `/git/blobs/${encodeURIComponent(file.object)}`;
+          const blob = await repo.get(path, blobSchema);
+          return new Uint8Array(Buffer.from(blob.content, "base64"));
+        }),
+    },
+    changes: gitHubChanges(account, now),
+    checks: (repository, commit, call) =>
+      knownOr(now, call, "the checks", async () => {
+        const checks = await readCommitChecks({
+          ...(await account.signIn(repository, call)),
+          commit,
+        });
+        return checks && hostChecks(checks);
+      }),
+    ...gitHubState(account, now, sleep),
+    ...gitHubParts(account, now, sleep),
+    ...gitHubRuns(account, now),
   };
 }

@@ -15,7 +15,8 @@ import {
   createFakeTracker,
 } from "../linear";
 import { LinearTaskAccess } from "./linear-task-access";
-import { guardGitHubPublication } from "./publication";
+import { guardGitHubPublication } from "./github-publication";
+import { publicationGuard } from "./publication";
 import { seed } from "../../test/pglite-fixtures";
 import { tempStore } from "../../test/pglite";
 
@@ -34,24 +35,23 @@ function fixture(
     respond: async (_init?: RequestInit) => Response.json({ ok: true }),
   };
   const requests: RequestInit[] = [];
-  const guarded = guardGitHubPublication({
-    repository: { owner: "owner", repo: "repo", remoteUrl: "https://github.com/owner/repo.git" },
-    github: {
-      appId: "unused",
-      installationId: "unused",
-      privateKeyPem: "unused",
-      client: createFetchGitHubClient(async (_url, init) => {
-        requests.push(init!);
-        return state.respond(init);
-      }),
-      tokenProvider: {
-        mode: "token",
-        async tokenFor() {
-          state.tokens++;
-          return state.acquire();
-        },
+  const github = {
+    appId: "unused",
+    installationId: "unused",
+    privateKeyPem: "unused",
+    client: createFetchGitHubClient(async (_url, init) => {
+      requests.push(init!);
+      return state.respond(init);
+    }),
+    tokenProvider: {
+      mode: "token" as const,
+      async tokenFor() {
+        state.tokens++;
+        return state.acquire();
       },
     },
+  };
+  const guard = publicationGuard({
     signal: controller.signal,
     gitExec,
     onCleanupFailure,
@@ -61,6 +61,11 @@ function fixture(
       state.checks++;
       await state.verify();
     },
+  });
+  const guarded = guardGitHubPublication(guard, github, {
+    owner: "owner",
+    repo: "repo",
+    remoteUrl: "https://github.com/owner/repo.git",
   });
   return { controller, state, requests, guarded };
 }
@@ -423,15 +428,14 @@ test("an observed successful merge remains truthful when Stop races its response
 test("only tokens, pushes, pull request writes and merges read the publication state again", async () => {
   const reads: boolean[] = [];
   const asserts: string[] = [];
-  const guarded = guardGitHubPublication({
-    repository: { owner: "owner", repo: "repo", remoteUrl: "https://github.com/owner/repo.git" },
-    github: {
-      appId: "unused",
-      installationId: "unused",
-      privateKeyPem: "unused",
-      client: createFetchGitHubClient(async () => Response.json({ ok: true })),
-      tokenProvider: { mode: "token", tokenFor: async () => "synthetic-token" },
-    },
+  const github = {
+    appId: "unused",
+    installationId: "unused",
+    privateKeyPem: "unused",
+    client: createFetchGitHubClient(async () => Response.json({ ok: true })),
+    tokenProvider: { mode: "token" as const, tokenFor: async () => "synthetic-token" },
+  };
+  const guard = publicationGuard({
     signal: new AbortController().signal,
     gitExec: async () => ({ stdout: "", stderr: "" }),
     onCleanupFailure: () => {},
@@ -442,6 +446,11 @@ test("only tokens, pushes, pull request writes and merges read the publication s
     async assert(purpose, merging, fresh) {
       asserts.push(`${purpose}:${merging === true}:${fresh === true}`);
     },
+  });
+  const guarded = guardGitHubPublication(guard, github, {
+    owner: "owner",
+    repo: "repo",
+    remoteUrl: "https://github.com/owner/repo.git",
   });
   const request = (method: "GET" | "POST" | "PUT", path: string, query?: string) =>
     guarded.client.request({

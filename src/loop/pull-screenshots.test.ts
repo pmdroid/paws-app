@@ -92,8 +92,6 @@ function committedScreenshots(
     db: s.db,
     itemId: s.itemId,
     storage: { root: s.root },
-    owner: "acme",
-    repo: "monorepo",
     store: (files) =>
       storeEvidenceFiles({
         client,

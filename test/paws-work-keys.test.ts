@@ -1,5 +1,10 @@
 import { afterEach, expect, test } from "bun:test";
-import { WORK_KEY_FORMAT, closesIssue, pullRequestTitleFor } from "../src/core";
+import {
+  WORK_KEY_FORMAT,
+  closesIssue,
+  publishedPullRequestBody,
+  pullRequestTitleFor,
+} from "../src/core";
 import {
   getWorkItemSteps,
   insertIntakeItemSteps,
@@ -7,7 +12,6 @@ import {
   nativeWorkItemKeySteps,
   type Db,
 } from "../src/db";
-import { publishedPullRequestBody } from "../src/github";
 import { itemPathId, worktreeBranch } from "../src/loop";
 import { dashboardIssuePath } from "../src/dashboard-links";
 import { tempStore } from "./pglite";

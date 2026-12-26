@@ -37,7 +37,7 @@ import {
 import { createFakeTracker } from "../../src/linear";
 import { findOpenQuestion } from "../../src/questions";
 import { intakeDelegatedIssue } from "../../src/intake";
-import { fakeMergeReadiness, fakeRequiredChecks } from "../../src/github";
+import { fakeMergeReadiness, fakePull, fakeRequiredChecks } from "../../src/github";
 import { attachOrchestrator, itemPathId } from "../../src/loop";
 import { saveSchedulingContextSteps } from "../../src/scheduler";
 import { cloneRunnerPg, tickWithRestartsPg } from "../e2e-harness";
@@ -402,6 +402,19 @@ export async function probeRunnerOrchestration(
     }
     let changed = false;
     let laterDispatches = 0;
+    let pull = { title: "", body: "", head: "", base: "main" };
+    const tipOf = (branch: string) =>
+      git(["--git-dir", origin, "rev-parse", "--verify", `refs/heads/${branch}`])
+        .then((out) => out.trim())
+        .catch(() => null);
+    const pullJson = async () => {
+      const { head: branch, ...text } = pull;
+      const sha = (await tipOf(branch)) ?? "0".repeat(40);
+      return {
+        ...fakePull({ repository: "acme/fixture", number: 1, branch, sha, ...text }),
+        mergeable: true,
+      };
+    };
     const crashed = scenario.startsWith("crashed-");
     const mergeSettings = '[merge]\nmain_moved = "closeout"\n';
     useMemorySettings(home, mergeSettings);
@@ -464,30 +477,19 @@ export async function probeRunnerOrchestration(
                   }
                   const required = fakeRequiredChecks(request);
                   if (required) return required;
+                  if (request.path.endsWith("/pulls") || request.path.endsWith("/pulls/1"))
+                    pull = { ...pull, ...(request.body as Partial<typeof pull>) };
                   if (request.method === "POST" && request.path.endsWith("/pulls"))
-                    return {
-                      status: 201,
-                      body: {
-                        number: 1,
-                        html_url: "https://github.com/acme/fixture/pull/1",
-                        body: (request.body as { body: string }).body,
-                      },
-                    };
-                  if (request.method === "GET" && request.path.endsWith("/pulls/1"))
-                    return { status: 200, body: { state: "open" } };
+                    return { status: 201, body: await pullJson() };
+                  if (request.path.endsWith("/pulls/1"))
+                    return { status: 200, body: await pullJson() };
+                  if (request.method === "GET" && request.path.includes("/pulls?"))
+                    return { status: 200, body: pull.head ? [await pullJson()] : [] };
                   if (request.method === "POST" && request.path.endsWith("/labels"))
                     return { status: 201, body: { name: "paws" } };
-                  const branch = /\/git\/ref\/(heads\/paws\/.+)$/.exec(request.path)?.[1];
+                  const branch = /\/git\/ref\/heads\/(main|paws\/.+)$/.exec(request.path)?.[1];
                   if (request.method === "GET" && branch) {
-                    const sha = await git([
-                      "--git-dir",
-                      origin,
-                      "rev-parse",
-                      "--verify",
-                      `refs/${branch}`,
-                    ])
-                      .then((out) => out.trim())
-                      .catch(() => null);
+                    const sha = await tipOf(branch);
                     return sha
                       ? { status: 200, body: { object: { type: "commit", sha } } }
                       : { status: 404, body: { message: "Not Found" } };

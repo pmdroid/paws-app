@@ -1,9 +1,13 @@
 import { expect, test } from "bun:test";
 import { formatStoredPullRequestCloseout } from "../closeout";
+import { boundGitHubHost } from "../code-host";
+import { publishedPullRequestBody } from "../core";
 import {
   createFakePullRequestArtifactAttachments,
   createFakePullRequestArtifacts,
-  publishedPullRequestBody,
+  fakePull,
+  publishPullRequestArtifact,
+  type GitHubBinding,
 } from "../github";
 import {
   closeoutEvidence,
@@ -29,41 +33,65 @@ function setup(
 ) {
   const artifacts = createFakePullRequestArtifacts();
   const uploads = createFakePullRequestArtifactAttachments();
-  const repositoryReads: string[] = [];
   const patches: { title: string; body: string }[] = [];
   const journal: string[] = [];
   const comments = [{ id: 0, body: "Looks good" }];
+  const shown = (each: { id: number; body: string }) => ({
+    ...each,
+    user: { login: "paws[bot]", type: "Bot" },
+    html_url: `https://github.com/acme/monorepo/pull/12#issuecomment-${each.id}`,
+    created_at: "2026-01-01T00:00:00Z",
+  });
+  const github: GitHubBinding = {
+    appId: "unused",
+    installationId: "unused",
+    privateKeyPem: "unused",
+    tokenProvider: { mode: "token", tokenFor: async () => "fake-token" },
+    client: {
+      async request(request) {
+        const answered = artifacts.respond(request) ?? uploads.respond(request);
+        if (answered) return answered;
+        const route = `${request.method} ${request.path.replace("/repos/acme/monorepo", "")}`;
+        if (route === "GET ") return { status: 200, body: { id: 4242 } };
+        if (route === "GET /git/ref/heads/main")
+          return { status: 200, body: { object: { type: "commit", sha: "0".repeat(40) } } };
+        if (route === "PATCH /pulls/12") {
+          const text = request.body as { title: string; body: string };
+          patches.push(text);
+          const pull = { repository: "acme/monorepo", number: 12, branch: "paws/DEP-686" };
+          return { status: 200, body: fakePull({ ...pull, sha: "a".repeat(40), ...text }) };
+        }
+        if (/^GET \/(pulls\/12\/(reviews|comments))/.test(route)) return { status: 200, body: [] };
+        if (route.startsWith("GET /issues/12/comments"))
+          return { status: 200, body: comments.map(shown) };
+        const comment = comments[Number(request.path.split("/").pop())]!;
+        comment.body = (request.body as { body: string }).body;
+        return { status: 200, body: shown(comment) };
+      },
+    },
+  };
+  const host = boundGitHubHost(github, {
+    gitAccess: async () => ({ state: "refused", message: "unused" }),
+    bot: async () => ({ state: "refused", message: "unused" }),
+  });
   const publish = (head: string) => {
     const marker = `<!-- paws:published:${head} -->`;
     if (!comments.some((each) => each.body.includes(marker)))
       comments.push({ id: comments.length, body: `full report\n\n${marker}` });
     return publishCloseoutArtifact({
-      pull: {
-        tokenProvider: { mode: "token", tokenFor: async () => "fake-token" },
-        client: {
-          async request(request) {
-            const answered = artifacts.respond(request) ?? uploads.respond(request);
-            if (answered) return answered;
-            if (request.method === "GET" && request.path === "/repos/acme/monorepo") {
-              repositoryReads.push(request.path);
-              return { status: 200, body: { id: 4242 } };
-            }
-            if (request.method === "PATCH" && request.path === "/repos/acme/monorepo/pulls/12") {
-              patches.push(request.body as { title: string; body: string });
-              return { status: 200, body: {} };
-            }
-            if (request.method === "GET" && request.path.includes("/issues/12/comments"))
-              return { status: 200, body: comments.map((each) => ({ ...each })) };
-            comments[Number(request.path.split("/").pop())]!.body = (
-              request.body as { body: string }
-            ).body;
-            return { status: 200, body: {} };
-          },
-        },
-        owner: "acme",
-        repo: "monorepo",
-        number: 12,
-      },
+      host,
+      pull: { repository: "acme/monorepo", number: 12 },
+      publishReport: (body) =>
+        publishPullRequestArtifact({
+          client: github.client,
+          tokenProvider: github.tokenProvider!,
+          owner: "acme",
+          repo: "monorepo",
+          number: 12,
+          name: "Paws Closeout",
+          body,
+          commitOid: head,
+        }),
       itemId: "item",
       issue: "DEP-686",
       head,
@@ -76,7 +104,7 @@ function setup(
       journal: (line) => journal.push(line),
     });
   };
-  return { artifacts, uploads, repositoryReads, patches, journal, comments, publish };
+  return { artifacts, uploads, patches, journal, comments, publish };
 }
 
 const URL = "https://github.com/acme/monorepo/pull/12/artifacts/1";
@@ -138,14 +166,13 @@ test("a linked pull request keeps one linked report comment, and a later refusal
   expect(f.journal).toHaveLength(1);
 });
 
-test("attached screenshots replace the committed links in the artifact only, reading the repository id once", async () => {
+test("attached screenshots replace the committed links in the artifact only, as the code host links them", async () => {
   const f = setup(false, async (attach) => {
     const png = { contentType: "image/png", bytes: new Uint8Array([1]) };
     const first = await attach({ name: "a.png", ...png });
     return `## Screenshots\n\n![a](${first})\n\n![b](${await attach({ name: "b.png", ...png })})`;
   });
   expect(await f.publish("a".repeat(40))).toBe(SHORT);
-  expect(f.repositoryReads).toHaveLength(1);
   expect(f.uploads.grants.map((grant) => grant.path)).toEqual([
     "/repositories/4242/pulls/12/artifacts/attachment-uploads",
     "/repositories/4242/pulls/12/artifacts/attachment-uploads",

@@ -734,3 +734,31 @@ export function createFakeGitData(options: { files?: string[] } = {}): FakeGitDa
   }
   return data;
 }
+
+/* Why: A pull request as GitHub's REST API sends it. */
+export function fakePull(
+  pull: { number: number; branch: string; sha: string; repository: string } & Partial<{
+    state: "open" | "closed";
+    merged: string;
+    title: string;
+    body: string;
+    base: string;
+    fork: string;
+  }>,
+) {
+  const base = { ref: pull.base ?? "main", sha: "0".repeat(40) };
+  return {
+    number: pull.number,
+    html_url: `https://github.com/${pull.repository}/pull/${pull.number}`,
+    title: pull.title ?? "A pull request",
+    body: pull.body ?? "",
+    state: pull.merged ? "closed" : (pull.state ?? "open"),
+    merged: Boolean(pull.merged),
+    merged_at: pull.merged ? "2026-01-02T00:00:00Z" : null,
+    merge_commit_sha: pull.merged ?? null,
+    user: { login: "paws[bot]", type: "Bot" },
+    head: { ref: pull.branch, sha: pull.sha, repo: { full_name: pull.fork ?? pull.repository } },
+    base: { ...base, repo: { full_name: pull.repository } },
+    created_at: "2026-01-01T00:00:00Z",
+  };
+}
