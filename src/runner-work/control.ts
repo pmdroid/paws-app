@@ -531,7 +531,7 @@ export function createRunnerWork(options: {
   }
   function* queueSteps(q: Q, command: RunnerCommand) {
     if (command.type === "run") {
-      if (!legacyAgent(command.profile.agent))
+      if (!legacyAgent(command.profile.agent) || command.provider?.implementation)
         command.provider = yield* providerSteps(q, command, now());
       else if (options.providerPilot || q.agentProviders || command.resumeSessionId) {
         const snapshot = (yield* getRunProfileSteps(q, command.runId)) as {
@@ -858,6 +858,7 @@ export function createRunnerWork(options: {
       runnerId: string,
       supports: {
         pluginPrograms?: boolean;
+        agentImplementations?: boolean;
         providerLaunch?: boolean;
         closeoutStopLimits?: boolean;
         reviewFallback?: boolean;
@@ -906,6 +907,7 @@ export function createRunnerWork(options: {
             if (payload.type === "run" && payload.provider) {
               if (
                 !supports.providerLaunch ||
+                (payload.provider.implementation && !supports.agentImplementations) ||
                 (payload.provider.program && !supports.pluginPrograms)
               )
                 continue;
@@ -1263,6 +1265,7 @@ export function createRunnerWork(options: {
       accounts?: RunnerAccountCapability,
       conversations?: number,
       pluginPrograms = false,
+      agentImplementations = false,
     ) {
       const running =
         reported && new Set(reported.map(({ runId, generation }) => `${runId}:${generation}`));
@@ -1303,7 +1306,17 @@ export function createRunnerWork(options: {
           agents = agents?.filter(known);
           if (accounts) accounts = { ...accounts, bindings: accounts.bindings.filter(known) };
         }
-        if (agents) yield* recordRunnerAgentsSteps(q, runnerId, agents, at);
+        if (agents) {
+          const approved =
+            agentImplementations && pluginPrograms && options.providerPilot?.approved;
+          const reports = agents.filter((row) =>
+            row.implementation?.kind === "package"
+              ? approved &&
+                [...approved.values()].some((pin) => Bun.deepEquals(pin, row.implementation))
+              : !legacyAgent(row.agent) || row.status !== "current" || !row.target,
+          );
+          yield* recordRunnerAgentsSteps(q, runnerId, reports, at);
+        }
         if (
           repositories !== undefined &&
           (yield* q.transaction((savepoint) =>
@@ -1324,9 +1337,13 @@ export function createRunnerWork(options: {
           }
           if (pluginPrograms) {
             try {
-              const programs = programTargets(options.providerPilot, runner.workspaceId, [
-                ...(q.agentProviders?.()?.keys() ?? []),
-              ]);
+              const names = [...(q.agentProviders?.()?.keys() ?? [])];
+              const programs = programTargets(
+                options.providerPilot,
+                runner.workspaceId,
+                names,
+                agentImplementations,
+              );
               const batch = RunnerAgentTargetsSchema.safeParse([...targets, ...programs]);
               targets = batch.success ? batch.data : undefined;
             } catch (error) {
@@ -1414,6 +1431,7 @@ export function createRunnerWork(options: {
           ...(offlineCredit === undefined ? {} : offlineCredit),
           ...(ceiling === undefined || concurrency === undefined ? {} : { concurrency }),
           ...(skills === undefined ? {} : { skills }),
+          ...(agentImplementations ? { agentImplementations: true as const } : {}),
           ...(targets === undefined ? {} : { agents: targets }),
           firstHeartbeat: lastSeenAt === null,
           protocolLevel: CONTROL_PLANE_PROTOCOL_LEVEL,

@@ -11,7 +11,20 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openRunnerAgents } from "../src/runner-runtime";
-import type { RunnerAgentTarget } from "../src/runner-protocol";
+import { generateKeyPairSync } from "node:crypto";
+import { writeExperimentalSettings } from "../src/config";
+import { createFakeAgentProvider } from "../src/plugins";
+import { programTargets } from "../src/runner-work/provider";
+import {
+  agentInventory,
+  RunnerAgentTargetsSchema,
+  RunnerInstalledAgentSchema,
+  ProviderLaunchRefSchema,
+  signRunnerCommand,
+  verifyRunnerCommand,
+  type RunnerCommand,
+  type RunnerAgentTarget,
+} from "../src/runner-protocol";
 import type { RunnerPluginAgentTarget } from "../src/runner-protocol/agents";
 import { RunnerHeartbeatSchema } from "../src/runner-daemon/work";
 
@@ -139,6 +152,10 @@ test("only the versions Paws sent are forwarded to the installer, and its progre
     claude: { request: { id: update.id, version: "2.1.0", status: "installed" } },
   });
   expect(agents.installed()).toEqual([{ agent: "claude", version: "2.1.0", status: "current" }]);
+  expect(agents.installed(true)?.[0]?.implementation).toEqual({
+    kind: "builtin",
+    integrity: update.integrity,
+  });
 });
 
 test("a target that is not a valid catalog version or integrity is refused", () => {
@@ -254,4 +271,114 @@ test("at most five plugins are taken, so the inventory always fits the heartbeat
   const builtin = (agent: string) => ({ ...update, agent });
   agents.apply([builtin("codex"), builtin("opencode"), update, ...many(5)]);
   expect(agents.installed()!.length).toBeLessThanOrEqual(16);
+});
+
+const implementation = {
+  kind: "package" as const,
+  package: "@pmdroid/paws-plugin-claude",
+  version: "0.2.0",
+  sha256: "a".repeat(64),
+};
+const changed = { ...implementation, sha256: "b".repeat(64) };
+
+test("the runner reports only old inventory until Paws requests implementation receipts", () => {
+  expect(RunnerAgentTargetsSchema.parse([update])).toEqual([update]);
+  const { agent, version, integrity } = update;
+  const old = { agent, status: "current" as const, version };
+  expect(RunnerInstalledAgentSchema.parse(old)).toEqual(old);
+  const rows = [
+    { ...old, implementation: { kind: "builtin" as const, integrity } },
+    { ...old, target: "pkg", implementation },
+  ];
+  expect(agentInventory(rows, false)).toEqual([old]);
+  expect(agentInventory(rows, true).map((r) => RunnerInstalledAgentSchema.parse(r))).toEqual(rows);
+});
+
+test.each(["claude", "codex", "opencode"])(
+  "only an approved %s package reaches a capable runner",
+  async (agent) => {
+    const { root: home } = host();
+    await writeExperimentalSettings(home, { pluginSystem: true });
+    const provider = createFakeAgentProvider(agent, "plugin");
+    const approval = { ...implementation, package: `@pmdroid/paws-plugin-${agent}` };
+    const approved = new Map([[provider, approval]]);
+    const pilot = { home, approved, forWorkspace: () => ({ resolve: () => provider }) };
+    const targets = (enabled = true) => programTargets(pilot, "workspace", [agent], enabled);
+    provider.program = { ...plugin, agent };
+    expect(targets(false)).toEqual([]);
+    expect(targets()[0]?.implementation).toEqual(approval);
+    for (const candidate of [
+      { ...approval, package: "foreign" },
+      { ...approval, sha256: changed.sha256 },
+    ]) {
+      const program = { ...plugin, agent, implementation: candidate };
+      provider.program = program;
+      expect(() => targets()).toThrow();
+    }
+    approved.clear();
+    expect(() => targets()).toThrow();
+  },
+);
+
+test("a signed package command needs the exact receipt and cannot switch on redelivery", () => {
+  const provider = ProviderLaunchRefSchema.parse({
+    providerId: update.agent,
+    implementationVersion: implementation.version,
+    implementation,
+    runnerIntegrationId: "plugin",
+    program: { ...plugin, agent: update.agent, implementation },
+    settingsSnapshotId: "0".repeat(64),
+  });
+  const command: Extract<RunnerCommand, { type: "run" }> = {
+    id: "job",
+    type: "run",
+    runnerId: "runner",
+    workspaceId: "workspace",
+    runId: "run",
+    itemId: "item",
+    generation: 1,
+    issuedAt: 1,
+    expiresAt: 1000,
+    repository: {
+      owner: "org",
+      repo: "repo",
+      remoteUrl: "https://github.com/org/repo.git",
+      baseSha: "f".repeat(40),
+    },
+    profile: { agent: update.agent, model: null },
+    account: { accountId: "account", bindingId: "binding" },
+    prompt: "work",
+    provider,
+  };
+  const { privateKey, publicKey } = generateKeyPairSync("ed25519");
+  const receipt = {
+    agent: update.agent,
+    version: plugin.version,
+    target: plugin.id,
+    status: "current" as const,
+  };
+  const claims = new Set<string>();
+  function verify(pin?: typeof implementation, payload = command) {
+    const signed = signRunnerCommand({ keyId: "key", privateKey, command: payload });
+    return verifyRunnerCommand(
+      { ...signed, credential: { version: 1, sealed: "YWJj" } },
+      {
+        trustedKeys: new Map([["key", publicKey]]),
+        runnerId: "runner",
+        workspaceId: "workspace",
+        now: 2,
+        providerBindings: [],
+        installedPrograms: [{ ...receipt, implementation: pin }],
+        claimCommand: (id) => !claims.has(id) && !!claims.add(id),
+      },
+    );
+  }
+  expect(verify().ok).toBe(false);
+  expect(verify(changed).ok).toBe(false);
+  expect(verify({ ...implementation, version: "0.2.1" }).ok).toBe(false);
+  expect(verify(implementation).ok).toBe(true);
+  expect(verify(undefined, { ...command, provider: undefined })).toEqual({
+    ok: false,
+    reason: "replayed",
+  });
 });

@@ -67,7 +67,7 @@ export function openRunnerAgents(
   }
 
   return {
-    installed(): RunnerInstalledAgent[] | undefined {
+    installed(detailed = false): RunnerInstalledAgent[] | undefined {
       if (!existsSync(join(base, "agents"))) return undefined;
       const status = readStatus();
       const rows: RunnerInstalledAgent[] = [];
@@ -83,7 +83,16 @@ export function openRunnerAgents(
         const answered = done?.id === target.id ? done : undefined;
         // Why: A refused request for the version already current must still reach Paws.
         if (target.version === version) {
-          if (legacyAgent(agent) && answered?.status !== "failed") continue;
+          if (legacyAgent(agent) && answered?.status !== "failed") {
+            if (
+              detailed &&
+              !("program" in target) &&
+              answered?.status === "installed" &&
+              answered.version === version
+            )
+              rows.at(-1)!.implementation = { kind: "builtin", integrity: target.integrity };
+            continue;
+          }
           if (
             !legacyAgent(agent) &&
             answered?.status === "installed" &&
