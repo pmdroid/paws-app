@@ -5,7 +5,7 @@ export const SHIPPED_PLUGIN_IDS: Readonly<Record<PluginDefinition["kind"], reado
   "agent-provider": ["claude", "codex", "grok", "opencode"],
   "code-host": ["github"],
   "connected-app": ["hoot"],
-  exporter: ["parquet"],
+  exporter: ["opentelemetry", "parquet"],
   "issue-provider": ["github", "github-issues", "jira", "linear"],
   stage: ["checks", "implement", "review"],
   "vm-provider": ["boat", "exe-dev", "hetzner", "host", "tailscale"],

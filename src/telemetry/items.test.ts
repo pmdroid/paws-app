@@ -13,9 +13,8 @@ import {
   createTelemetry,
   itemTransitionLogs,
   parseTelemetrySettings,
-  type ExporterLoaders,
-  type ExporterSet,
 } from ".";
+import { createOpenTelemetryExporter, type ExporterLoaders, type ExporterSet } from "../plugins";
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => {
@@ -35,7 +34,7 @@ async function setup(options: { failing?: boolean; settings?: unknown } = {}) {
   const telemetry = createTelemetry({
     version: "t",
     instanceId: "t",
-    exporters,
+    exporter: createOpenTelemetryExporter(exporters),
     countFailure() {},
   });
   const on = { enabled: true, endpoint: "https://otel.example.com", metrics: { enabled: false } };

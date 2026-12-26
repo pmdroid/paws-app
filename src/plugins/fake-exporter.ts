@@ -1,10 +1,28 @@
-import { PLUGIN_API_VERSION, type CostExportBatch, type CostValue, type Exporter } from "./api";
+import {
+  PLUGIN_API_VERSION,
+  type CostExportBatch,
+  type CostValue,
+  type Exporter,
+  type ItemTrace,
+  type MetricMinute,
+  type MonitoringConnection,
+  type MonitoringLog,
+  type MonitoringResult,
+  type MonitoringSignal,
+} from "./api";
 
 export type FakeExporter = Exporter & {
   costs: NonNullable<Exporter["costs"]>;
+  monitoring: NonNullable<Exporter["monitoring"]>;
   received: {
     costs: (Omit<CostExportBatch, "rows" | "send" | "signal"> & { rows: CostValue[][] })[];
+    metrics: MetricMinute[];
+    logs: MonitoringLog[];
+    alerts: MonitoringLog[];
+    traces: ItemTrace[];
+    checks: MonitoringConnection[];
   };
+  answer: MonitoringResult;
   hang: boolean;
   sendNothing: boolean;
   stopped: boolean;
@@ -21,7 +39,8 @@ export function createFakeExporter(name = "fake-exporter"): FakeExporter {
       needs: [],
       configSchema: false,
     },
-    received: { costs: [] },
+    received: { costs: [], metrics: [], logs: [], alerts: [], traces: [], checks: [] },
+    answer: { ok: true },
     hang: false,
     sendNothing: false,
     stopped: false,
@@ -41,6 +60,31 @@ export function createFakeExporter(name = "fake-exporter"): FakeExporter {
         await send(
           new Blob([JSON.stringify(collected, (_, v) => (typeof v === "bigint" ? `${v}` : v))]),
         );
+      },
+    },
+    monitoring: {
+      async open({ onResult }) {
+        const send = async (signal: MonitoringSignal, keep: () => void) => {
+          if (fake.hang) return new Promise<boolean>(() => {});
+          if (fake.answer.ok) keep();
+          onResult(signal, fake.answer);
+          return fake.answer.ok;
+        };
+        return {
+          metrics: (rows) => void send("metrics", () => void fake.received.metrics.push(...rows)),
+          logs: (records) => void send("logs", () => void fake.received.logs.push(...records)),
+          alerts: (records) => send("logs", () => void fake.received.alerts.push(...records)),
+          trace: (item) => send("traces", () => void fake.received.traces.push(item)),
+          flush: async () => true,
+          async close() {
+            fake.stopped = true;
+          },
+        };
+      },
+      async check(connection) {
+        if (fake.hang) return new Promise(() => {});
+        fake.received.checks.push(connection);
+        return fake.answer;
       },
     },
   };

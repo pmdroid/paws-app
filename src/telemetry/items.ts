@@ -15,21 +15,25 @@ export function itemTransitionLogs(telemetry: Telemetry) {
     const states = SCOPES[settings.items.scope];
     if (states !== null && !states.includes(transition.to)) return;
     const where = settings.items.includeRepositoryAndRunner;
-    telemetry.logs.emit({
-      body: "paws.item.transition",
-      attributes: {
-        "event.name": "paws.item.transition",
-        "paws.issue": transition.issue,
-        "paws.item_id": transition.itemId,
-        "paws.from": transition.from,
-        "paws.event": transition.event,
-        "paws.to": transition.to,
-        "paws.version": transition.version,
-        ...(where && transition.repository !== null
-          ? { "paws.repository": transition.repository }
-          : {}),
-        ...(where && transition.runnerId !== null ? { "paws.runner_id": transition.runnerId } : {}),
+    telemetry.sendLogs([
+      {
+        body: "paws.item.transition",
+        attributes: {
+          "event.name": "paws.item.transition",
+          "paws.issue": transition.issue,
+          "paws.item_id": transition.itemId,
+          "paws.from": transition.from,
+          "paws.event": transition.event,
+          "paws.to": transition.to,
+          "paws.version": transition.version,
+          ...(where && transition.repository !== null
+            ? { "paws.repository": transition.repository }
+            : {}),
+          ...(where && transition.runnerId !== null
+            ? { "paws.runner_id": transition.runnerId }
+            : {}),
+        },
       },
-    });
+    ]);
   };
 }

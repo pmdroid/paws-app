@@ -1,4 +1,3 @@
-import { SeverityNumber, type LogRecord } from "@opentelemetry/api";
 import { z } from "zod";
 import {
   exportedAlertsSteps,
@@ -37,31 +36,21 @@ export async function readAlertExportWorkspaceId(db: Db): Promise<string | undef
   return parsed.success ? parsed.data.workspaceId : undefined;
 }
 
-const OTLP_SEVERITY: Record<string, [SeverityNumber, string]> = {
-  critical: [SeverityNumber.ERROR, "ERROR"],
-  warning: [SeverityNumber.WARN, "WARN"],
-  info: [SeverityNumber.INFO, "INFO"],
-};
-
 const eventId = (event: string, alert: ExportedAlertRow) => `${event}:${alert.key}:${alert.since}`;
 
-const logRecord = (event: string, alert: ExportedAlertRow, now: number): LogRecord => {
-  const [severityNumber, severityText] = OTLP_SEVERITY[alert.severity] ?? OTLP_SEVERITY.info!;
-  return {
-    eventName: event,
-    timestamp: now,
-    severityNumber,
-    severityText,
-    body: alert.title,
-    attributes: {
-      "paws.alert.event_id": eventId(event, alert),
-      "paws.alert.key": alert.key,
-      "paws.alert.title": alert.title,
-      "paws.alert.since": alert.since,
-      "paws.alert.count": alert.count,
-    },
-  };
-};
+const logRecord = (event: string, alert: ExportedAlertRow, now: number) => ({
+  event,
+  at: now,
+  severity: alert.severity in RANK ? (alert.severity as AlertSeverity) : "info",
+  body: alert.title,
+  attributes: {
+    "paws.alert.event_id": eventId(event, alert),
+    "paws.alert.key": alert.key,
+    "paws.alert.title": alert.title,
+    "paws.alert.since": alert.since,
+    "paws.alert.count": alert.count,
+  },
+});
 
 export async function exportAlerts(
   db: Db,

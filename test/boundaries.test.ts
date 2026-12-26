@@ -505,10 +505,10 @@ describe("Linear imports", () => {
   });
 });
 
-/* Invariant: Export libraries stay inside their exporters so they can leave core. Monitoring still lives in telemetry and alerts until it moves behind the exporter interface. */
+/* Invariant: Export libraries stay inside their exporters so they can leave core. */
 const EXPORT_LIBRARIES: readonly { pattern: RegExp; owners: readonly string[] }[] = [
   { pattern: /^hyparquet/, owners: ["plugins/builtins/parquet/"] },
-  { pattern: /^@(opentelemetry|grpc)\//, owners: ["telemetry/", "alerts/export.ts"] },
+  { pattern: /^@(opentelemetry|grpc)\//, owners: ["plugins/builtins/opentelemetry/"] },
 ];
 
 function exportLibraryViolations(file: string, source: string): string[] {
