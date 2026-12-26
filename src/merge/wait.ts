@@ -10,6 +10,7 @@ export const MERGE_CI_ASK_AFTER_MS = 6 * 60 * 60_000;
 export const GITHUB_QUEUE_WAIT_MS = 24 * 60 * 60 * 1000;
 export const GITHUB_REVIEW_POLL_MS = 15 * 60_000;
 export const GITHUB_REVIEW_ASK_AFTER_MS = 24 * 60 * 60_000;
+export const UNREADABLE_REVIEW = "Could not read the pull request's reviews.";
 export type GitHubQueueWatch = {
   queued: boolean;
   position?: number | null;
