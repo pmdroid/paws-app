@@ -56,6 +56,7 @@ import {
   openForRunner,
   providerAccessFiles,
   verifyRunnerCommand,
+  signRunnerCommand,
   withoutJournalTime,
   type RunnerCommand,
   type RunnerInstalledAgent,
@@ -456,7 +457,7 @@ for (const scenario of ["api key", "device sign-in", "pasted token", "installed 
           providerLaunch: true,
           pluginPrograms: program,
         });
-        const checked = verifyRunnerCommand(delivery!, {
+        const verifier = {
           runnerId: "box",
           workspaceId: "ws",
           now: time,
@@ -464,10 +465,41 @@ for (const scenario of ["api key", "device sign-in", "pasted token", "installed 
           claimCommand: () => true,
           providerBindings: program ? [] : [held],
           installedPrograms,
-        });
+        };
+        const checked = verifyRunnerCommand(delivery!, verifier);
         if (program && checked.ok && checked.command.type === "run")
           expect(checked.command.resumeSessionId).toBeUndefined();
         if (!checked.ok || checked.command.type !== "run") throw new Error("Command was refused");
+        if (program) {
+          const agent = "claude";
+          const version = capability.implementationVersion;
+          const implementation = {
+            kind: "package" as const,
+            package: "@pmdroid/paws-plugin-claude",
+            version,
+            sha256: "a".repeat(64),
+          };
+          const ref = checked.command.provider!;
+          const program = { ...ref.program!, agent, implementation };
+          const provider = { ...ref, providerId: agent, implementation, program };
+          const profile = { ...checked.command.profile, agent };
+          const command = { ...checked.command, profile, provider };
+          const claims = new Set<string>();
+          const claimCommand = (id: string) => !claims.has(id) && !!claims.add(id);
+          function verify(command: RunnerCommand, pin?: typeof implementation) {
+            const keyId = "fixture";
+            const fresh = signRunnerCommand({ keyId, privateKey: keys.privateKey, command });
+            const envelope = { ...fresh, credential: delivery!.credential };
+            const row = { ...installedPrograms[0]!, agent, implementation: pin };
+            const context = { ...verifier, claimCommand, installedPrograms: [row] };
+            return verifyRunnerCommand(envelope, context);
+          }
+          expect(verify(command).ok).toBe(false);
+          expect(verify(command, { ...implementation, sha256: "b".repeat(64) }).ok).toBe(false);
+          expect(verify(command, { ...implementation, version: "1.2.3" }).ok).toBe(false);
+          expect(verify(command, implementation).ok).toBe(true);
+          expect(verify({ ...command, provider: undefined })).toMatchObject({ reason: "replayed" });
+        }
         const files = JSON.parse(
           openForRunner(
             readFileSync(key.keyPath, "utf8"),

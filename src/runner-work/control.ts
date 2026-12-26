@@ -1306,13 +1306,19 @@ export function createRunnerWork(options: {
           agents = agents?.filter(known);
           if (accounts) accounts = { ...accounts, bindings: accounts.bindings.filter(known) };
         }
+        let programs: ReturnType<typeof programTargets> | undefined;
         if (agents) {
-          const approved =
-            agentImplementations && pluginPrograms && options.providerPilot?.approved;
+          const pilot = options.providerPilot;
+          const names = [...(q.agentProviders?.()?.keys() ?? [])];
+          try {
+            if (pluginPrograms)
+              programs = programTargets(pilot, runner.workspaceId, names, agentImplementations);
+          } catch (error) {
+            journalCaught(error, "control.heartbeat.programTargets", null);
+          }
           const reports = agents.filter((row) =>
             row.implementation?.kind === "package"
-              ? approved &&
-                [...approved.values()].some((pin) => Bun.deepEquals(pin, row.implementation))
+              ? programs?.matches(row)
               : !legacyAgent(row.agent) || row.status !== "current" || !row.target,
           );
           yield* recordRunnerAgentsSteps(q, runnerId, reports, at);
@@ -1336,20 +1342,8 @@ export function createRunnerWork(options: {
             if (parsed.success) targets.push(parsed.data);
           }
           if (pluginPrograms) {
-            try {
-              const names = [...(q.agentProviders?.()?.keys() ?? [])];
-              const programs = programTargets(
-                options.providerPilot,
-                runner.workspaceId,
-                names,
-                agentImplementations,
-              );
-              const batch = RunnerAgentTargetsSchema.safeParse([...targets, ...programs]);
-              targets = batch.success ? batch.data : undefined;
-            } catch (error) {
-              journalCaught(error, "control.heartbeat.programTargets", null);
-              targets = undefined;
-            }
+            const batch = programs && RunnerAgentTargetsSchema.safeParse(programs.merge(targets));
+            targets = batch?.success ? batch.data : undefined;
           }
         }
         /* Invariant: A receipt ACK and an expired command never confirm worker termination. Only

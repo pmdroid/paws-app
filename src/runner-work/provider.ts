@@ -13,6 +13,8 @@ import {
   ProviderLaunchRefSchema,
   type RunnerCommand,
   type RunnerPluginAgentTarget,
+  type RunnerInstalledAgent,
+  type RunnerAgentTarget,
   legacyAgent,
 } from "../runner-protocol";
 
@@ -49,15 +51,29 @@ export function programTargets(
   names: readonly string[],
   agentImplementations: boolean,
 ) {
-  if (!pilot || !experimentalSettings(pilot.home).pluginSystem) return [];
-  const registry = pilot.forWorkspace(workspace);
-  return names.flatMap((name) => {
-    if (!agentImplementations && legacyAgent(name)) return [];
+  const enabled = pilot && experimentalSettings(pilot.home).pluginSystem;
+  const registry = enabled ? pilot.forWorkspace(workspace) : undefined;
+  const programs = names.flatMap((name) => {
+    if (!pilot || (!agentImplementations && legacyAgent(name))) return [];
     const provider = registry?.resolve(name);
     if (provider?.runnerIntegrationId !== "plugin") return [];
     const target = targetFor(pilot, provider);
     return target.agent === name ? [target] : [];
   });
+  return {
+    matches(row: RunnerInstalledAgent) {
+      const target = programs.find((t) => t.agent === row.agent);
+      return (
+        !!target &&
+        target.id === row.target &&
+        target.version === row.version &&
+        Bun.deepEquals(target.implementation, row.implementation)
+      );
+    },
+    merge(targets: (RunnerAgentTarget | RunnerPluginAgentTarget)[]) {
+      return [...targets.filter((t) => !programs.some((p) => p.agent === t.agent)), ...programs];
+    },
+  };
 }
 
 export function resolveProviderLaunch(

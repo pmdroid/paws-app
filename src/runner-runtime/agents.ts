@@ -84,12 +84,8 @@ export function openRunnerAgents(
         // Why: A refused request for the version already current must still reach Paws.
         if (target.version === version) {
           if (legacyAgent(agent) && answered?.status !== "failed") {
-            if (
-              detailed &&
-              !("program" in target) &&
-              answered?.status === "installed" &&
-              answered.version === version
-            )
+            const confirmed = answered?.status === "installed" && answered.version === version;
+            if (detailed && confirmed && !("program" in target))
               rows.at(-1)!.implementation = { kind: "builtin", integrity: target.integrity };
             continue;
           }
