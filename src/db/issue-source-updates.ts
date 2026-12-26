@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNotNull, isNull, notInArray } from "drizzle-orm";
+import { and, eq, inArray, isNull, notInArray } from "drizzle-orm";
 import { TERMINAL_WORK_ITEM_STATES, type IssueRef, type SubIssueDraft } from "../core";
 import type { Db, Q, Steps } from "./db";
 import { issuesClosedSinceSteps } from "./issue-provider-events";
@@ -261,36 +261,13 @@ export async function enqueueIssuePullUpdate(
   await store.transaction((q) => enqueueIssuePullUpdateSteps(q, pull));
 }
 
-export function* finishSourceSplitSteps(q: Q, id: string, now: number): Steps<void> {
-  const { issueSplit: s, issueSplitPart: p, workItem: w } = q.t;
-  const parent = yield* q.one(
-    q.orm
-      .select({ id: s.itemId, split: s.id })
-      .from(p)
-      .innerJoin(s, eq(s.id, p.splitId))
-      .innerJoin(w, eq(w.id, s.itemId))
-      .where(
-        and(
-          eq(p.issueId, id),
-          eq(s.parentIssueId, s.itemId),
-          isNull(s.closedAt),
-          isNotNull(w.issueInstance),
-        ),
-      )
-      .for("update", { of: s }),
-  );
-  if (!parent) return;
-  const parts = yield* q.all(
-    q.orm
-      .select({ state: w.state })
-      .from(p)
-      .innerJoin(w, eq(w.id, p.issueId))
-      .where(eq(p.splitId, parent.split)),
-  );
-  if (parts.some((part) => !["completed", "merged", "cancelled"].includes(part.state))) return;
-  if (parts.some((part) => part.state !== "merged"))
-    yield* q.exec(q.orm.update(s).set({ closedAt: now }).where(eq(s.id, parent.split)));
-  yield* enqueueSteps(q, parent.id, now, [
-    { key: "split-done:" + parent.split, update: { kind: "status", status: "done" } },
+export function* finishSourceSplitSteps(
+  q: Q,
+  itemId: string,
+  splitId: string,
+  now: number,
+): Steps<void> {
+  yield* enqueueSteps(q, itemId, now, [
+    { key: "split-done:" + splitId, update: { kind: "status", status: "done" } },
   ]);
 }
