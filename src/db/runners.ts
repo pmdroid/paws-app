@@ -1615,13 +1615,22 @@ export function* availableRunnerIdentitySteps(
 }
 
 export function* noteRunnerSeenSteps(q: Q, runnerId: string, at: number): Steps<void> {
-  const { runner: r } = q.t;
+  const { runner: r, runnerAgent: a } = q.t;
   const before = yield* q.one(
     q.orm.select({ lastSeenAt: r.lastSeenAt }).from(r).where(eq(r.id, runnerId)),
   );
   yield* q.exec(q.orm.update(r).set({ lastSeenAt: at }).where(eq(r.id, runnerId)));
-  if (before && (before.lastSeenAt === null || at - before.lastSeenAt >= 60_000))
-    yield* enqueueRunnerSetupChecksSteps(q, at, { runnerId });
+  if (!before || (before.lastSeenAt !== null && at - before.lastSeenAt < 60_000)) return;
+  yield* enqueueRunnerSetupChecksSteps(q, at, { runnerId });
+  if (before.lastSeenAt === null) return;
+  // Why: An agent install has a time limit, and time without the runner or without Paws is not part of it.
+  const awayMs = at - before.lastSeenAt;
+  yield* q.exec(
+    q.orm
+      .update(a)
+      .set({ reportedAt: sql`${a.reportedAt} + ${awayMs}` })
+      .where(and(eq(a.runnerId, runnerId), eq(a.status, "installing"))),
+  );
 }
 
 export function* noteRunnerLiveReportSteps(q: Q, runnerId: string, at: number): Steps<void> {

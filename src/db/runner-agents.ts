@@ -1,5 +1,5 @@
 import { legacyAgent } from "../runner-protocol";
-import { requireAgentId } from "./agent-id";
+import { agentIdProblem, requireAgentId } from "./agent-id";
 import { and, eq, exists, inArray, ne, isNull, sql } from "drizzle-orm";
 import { type ApprovedAgentPackage, type Q, type Db, type Steps } from "./db";
 import { workspaceAgent } from "./workspace-agents";
@@ -159,7 +159,9 @@ const AGENT_PACKAGE_INSTALL_MS = 15 * 60_000;
 export function* storedRunnerAgentReportsSteps(q: Q, runnerId: string) {
   const { runnerAgent: a } = q.t;
   const rows = yield* q.all(q.orm.select().from(a).where(eq(a.runnerId, runnerId)));
-  return rows.map(({ agent, version, status, error, sessions, targetId }) => ({
+  // Why: A plugin agent can be gone since its last report.
+  const known = rows.filter((row) => agentIdProblem(q, row.agent, "report") === null);
+  return known.map(({ agent, version, status, error, sessions, targetId }) => ({
     ...{ agent, version, status: status as ReportedStatus },
     ...(error !== null && { error }),
     ...(sessions !== null && { sessions }),
@@ -169,44 +171,38 @@ export function* storedRunnerAgentReportsSteps(q: Q, runnerId: string) {
 
 /* Invariant: What Paws records for each package that this runner reports as neither installed nor
  * failed. The "installing" row keeps the time of the first heartbeat that lacked the outcome, also
- * across a restart, and moves on by the time the runner was away. After the limit the package
+ * across a restart. After the limit the package
  * counts as failed, so work uses the copy in Paws. A later success replaces both rows.
  */
 export function* awaitedAgentPackagesSteps(
   q: Q,
-  runner: { id: string; workspaceId: string; awayMs: number },
+  runnerId: string,
+  workspaceId: string,
   reports: readonly RunnerAgentReport[],
   at: number,
 ) {
   const { runnerAgent: a } = q.t;
   const rows: RunnerAgentReport[] = [];
-  for (const { packageTarget } of q.workspaceAgents?.(runner.workspaceId) ?? []) {
+  for (const { packageTarget } of q.workspaceAgents?.(workspaceId) ?? []) {
     if (!packageTarget) continue;
     const { id: target, agent, version } = packageTarget;
     if (reports.some((r) => r.target === target && ["current", "failed"].includes(r.status)))
       continue;
     const installing = { agent, version, target, status: "installing" as const };
     rows.push(installing);
-    const own = and(eq(a.runnerId, runner.id), eq(a.agent, agent), eq(a.targetId, target));
+    const own = and(eq(a.runnerId, runnerId), eq(a.agent, agent), eq(a.targetId, target));
     const stored = yield* q.all(
       q.orm.select({ status: a.status, at: a.reportedAt }).from(a).where(own),
     );
     const since = stored.find((row) => row.status === "installing")?.at;
     if (since === undefined) continue;
     const late = stored.some((row) => row.status === "failed");
-    if (late || at - runner.awayMs - since >= AGENT_PACKAGE_INSTALL_MS)
+    if (late || at - since >= AGENT_PACKAGE_INSTALL_MS)
       rows.push({
         ...installing,
         status: "failed",
         error: "The runner didn't finish the install within 15 minutes.",
       });
-    else if (runner.awayMs)
-      yield* q.exec(
-        q.orm
-          .update(a)
-          .set({ reportedAt: since + runner.awayMs })
-          .where(and(own, eq(a.status, "installing"))),
-      );
   }
   return rows;
 }

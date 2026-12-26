@@ -18,6 +18,7 @@ import {
   runnerAgentBindingsSteps,
   runnerAgentPinSteps,
   saveRunProfileSteps,
+  touchRunnerSeenSteps,
 } from "../src/db";
 import {
   installedPluginChecks,
@@ -324,6 +325,8 @@ test.each(["silent", "installing", "without an installer"] as const)(
       }
     };
     const run = await newRun(paws, "waits", "codex");
+    const gone = { runnerId, agent: "gone", version: "1.0.0", status: "current", reportedAt: NOW };
+    await seed(store, (q) => q.orm.insert(q.t.runnerAgent).values(gone));
     await beat();
     expect(await codex()).toMatchObject({
       current,
@@ -331,6 +334,7 @@ test.each(["silent", "installing", "without an installer"] as const)(
     });
     // Why: Time without the runner or without Paws is not time for the install.
     clock.t += 60 * 60_000;
+    await paws.db.transaction((q) => touchRunnerSeenSteps(q, runnerId, clock.t));
     await pass(14);
     paws = await restart(true);
     await beat();

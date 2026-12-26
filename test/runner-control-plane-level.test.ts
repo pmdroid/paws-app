@@ -108,6 +108,7 @@ async function withControlPlane(
           fenced: [],
           protocolLevel: plane.level,
           packages: plane.packages,
+          ...(request.url.includes("agentImplementations=1") && { agentImplementations: true }),
         });
       }
       if (path === "/v1/helper-commands") {
@@ -207,6 +208,27 @@ test("a heartbeat skips the shape a Paws refused until the retry interval passes
     undefined,
     { now: () => clock ?? Date.now() },
   );
+}, 30_000);
+
+test("a health pulse between two heartbeats keeps the agent packages in the next report", async () => {
+  await withControlPlane(CONTROL_PLANE_PROTOCOL_LEVEL, async ({ daemon, heartbeats }) => {
+    const agents = [
+      {
+        ...{ agent: "codex", version: "1.0.0", status: "current" as const, target: "t".repeat(64) },
+        implementation: {
+          ...{ kind: "package" as const, package: "@pmdroid/paws-plugin-codex" },
+          ...{ version: "1.1.0", sha256: "a".repeat(64) },
+        },
+      },
+    ];
+    const report = () => daemon.heartbeat(undefined, undefined, agents);
+    await report();
+    heartbeats.length = 0;
+    await report();
+    await daemon.heartbeat();
+    await report();
+    expect(heartbeats.map((body) => body.agents)).toEqual([agents, undefined, agents]);
+  });
 }, 30_000);
 
 test("a heartbeat keeps its health failure when a Paws refuses a different field", async () => {
