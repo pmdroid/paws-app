@@ -1249,6 +1249,9 @@ PROGRAM_LINK = ".paws-program"
 NODE_SHEBANG = re.compile(rb"#!(?:/usr/bin/env node|/usr/(?:local/)?bin/node)[ \t]*\r?\Z")
 
 
+START_RECORD = ".paws-start.json"
+
+
 def program_target(program):
     return f"node_modules/{program['package']}/{program['command']}"
 
@@ -1270,6 +1273,45 @@ def check_program(agent, version, root, program):
     link = root / PROGRAM_LINK
     if (link.is_symlink() or link.exists()) and (not link.is_symlink() or os.readlink(link) != program_target(program)):
         raise AgentInstallError(agent, version, f"this version is installed with another program than {program['command']}; send a new version")
+
+
+def start_checksums(root, review):
+    """The sha256 of each file a launcher starts, so a version folder that changed after its install is noticed."""
+    sums = {}
+    for role, link in (("adapter", PROGRAM_LINK), ("review", ".paws-review"))[:2 if review else 1]:
+        path = (root / link).resolve(strict=True)
+        if not path.is_relative_to(root.resolve(strict=True)):
+            raise ValueError("A start file is outside its version folder")
+        digest = hashlib.sha256()
+        with open(path, "rb") as source:
+            script = source.read(2) == b"#!"
+            source.seek(0)
+            while chunk := source.read(1_048_576):
+                digest.update(chunk)
+        if not script and not path.stat().st_mode & 0o111:
+            raise ValueError("A start file is not executable")
+        sums[role] = digest.hexdigest()
+    return sums
+
+
+def recorded_start(root, review):
+    """The start files' checksums from the install, or None when a file is missing or differs."""
+    try:
+        recorded = json.loads(release.read_regular(root / START_RECORD, 4096))
+        return recorded if recorded == start_checksums(root, review) else None
+    except (OSError, ValueError):
+        return None
+
+
+def program_in_place(base, request, state):
+    """Whether everything a finished plugin install put on disk is still there and unchanged."""
+    agent = request["agent"]
+    folder = agent_folder(base, agent, True)
+    revision = request.get("implementation", request)["version"]
+    review = "review" in (state.get("start") or {})
+    launchers = [base / "plugin-bin" / agent, *([base / "plugin-review-bin" / agent] if review else [])]
+    start = recorded_start(folder / revision, review)
+    return start is not None and start == state.get("start") and current_agent_version(folder) == revision and all(os.access(path, os.X_OK) for path in launchers)
 
 
 def check_agent_tree(agent, entry, root, plugin=False):
@@ -1381,6 +1423,8 @@ def install_agent_version(agent, entry, bun, base=BASE, registry=DEFAULT_REGISTR
         (staging / AGENT_PACKAGE_RECORD).write_text(json.dumps(entry["packages"], sort_keys=True))
         if roles:
             install_review(roles, staging, bun, base, registry)
+        if program is not None:
+            (staging / START_RECORD).write_text(json.dumps(start_checksums(staging, bool(roles and "review" in roles)), sort_keys=True))
         if program is None:
             trim_agent_tree(agent, staging)
         normalize_modes(staging)
@@ -1782,6 +1826,14 @@ def apply_agent_request(request, state, bun, base, registry, save):
         program = roles["adapter"]["program"] if roles else request.get("program")
         revision = request.get("implementation", request)["version"]
         root = folder / revision
+        review = bool(roles and "review" in roles)
+        if program is not None and root.is_dir() and not root.is_symlink() and recorded_start(root, review) is None:
+            if held(root):
+                outcome.update(status="waiting", sessions=max(1, holders(root)))
+                save()
+                return "waiting"
+            # Why: An installed folder is never changed, so a damaged one is moved aside and installed again. The install removes it.
+            os.rename(root, tempfile.mkdtemp(prefix=".install-broken-", dir=folder))
         if root.is_dir() and not root.is_symlink():
             # Why: An installed folder is never changed, so it must already hold the bytes Paws sent.
             verify_requested_packages(request, installed_agent_packages(base, agent, version, root if plugin else None))
@@ -1796,6 +1848,7 @@ def apply_agent_request(request, state, bun, base, registry, save):
         if program is not None:
             root_directory(base / "plugin-bin")
             write_atomic(base / "plugin-bin" / agent, release.plugin_launcher(agent, str(base)), 0o755)
+            outcome["start"] = recorded_start(root, review)
             if roles:
                 outcome["programs"] = {key: {"status": "installed", "version": item["version"], "integrity": item["integrity"]} for key, item in roles.items()}
                 if "review" in roles:
@@ -1813,6 +1866,7 @@ def apply_agent_request(request, state, bun, base, registry, save):
                 (base / "plugin-review-bin" / agent).unlink(missing_ok=True)
     except (ValueError, OSError) as error:
         outcome.pop("programs", None)
+        outcome.pop("start", None)
         outcome.update(id=request["id"], version=version, status="failed", error=" ".join(str(error).split())[:500] or "The install failed.")
     save()
     return outcome["status"]
@@ -1825,7 +1879,8 @@ def request_digest(request):
 def process_agent_requests(bun, base=BASE, registry=DEFAULT_REGISTRY, requests=AGENT_REQUESTS, status_path=AGENT_STATUS, sleep=time.sleep):
     """Apply what the runner forwarded from Paws. While a session holds an old version, check again every few seconds.
 
-    A request is applied once: a finished or failed request id is not retried until Paws sends a new one.
+    A request is applied once: a finished or failed request id is not retried until Paws sends a new one,
+    except that a plugin program whose files are gone or changed since is installed again.
     Requests the runner withdraws stop waiting; the version folder they installed stays. A plugin agent
     the runner no longer names loses its launcher at once and its folder once no session holds a version.
     """
@@ -1855,7 +1910,7 @@ def process_agent_requests(bun, base=BASE, registry=DEFAULT_REGISTRY, requests=A
                 if done and done.get("id") == request["id"]:
                     if digests.get(agent, digest) != digest or ("implementation" in done) != ("implementation" in request):
                         done.update(status="failed", error="The agent request changed identity")
-                    if done["status"] in ("installed", "failed"):
+                    if done["status"] == "failed" or done["status"] == "installed" and ("program" not in request or program_in_place(base, request, done)):
                         if "implementation" in done or agent not in release.AGENT_PACKAGES or (done["status"] == "failed" and real_directory(agent_folder(base, agent, True))):
                             plugins.add(agent)
                         continue

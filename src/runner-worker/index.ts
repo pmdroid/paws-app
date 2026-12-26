@@ -10,6 +10,7 @@ import {
 } from "./opencode-execution";
 import { exportSession, importSession } from "./session-commands";
 import { describeRunnerFailure } from "../runner-failure";
+import { agentProgramReady, RUNNER_AGENTS_BASE } from "../runner-runtime";
 import { RUNTIME_FILES } from "../runtimes";
 import { journal as writeJournal, journalCaught, startPhaseClock } from "../journal";
 import {
@@ -50,7 +51,6 @@ import {
   existsSync,
   readdirSync,
   readFileSync,
-  readlinkSync,
   constants,
   fchmodSync,
   fchownSync,
@@ -3495,25 +3495,15 @@ export function pluginStopMessage(message: string, phrases: readonly string[] = 
     : message;
 }
 
-function installedProgram(provider: ProviderLaunchRef, base: string, status: string) {
-  const { program: target, settingsSnapshotId: _settings, ...identity } = provider;
-  if (!target || target.agent !== provider.providerId) return;
-  const command = join(base, "plugin-bin", target.agent);
-  try {
-    const receipt = JSON.parse(readFileSync(status, "utf8")).agents[target.agent]?.request;
-    if (
-      receipt?.id !== target.id ||
-      receipt.status !== "installed" ||
-      receipt.version !== target.version ||
-      readlinkSync(join(base, "plugin-agents", target.agent, "current")) !== target.version ||
-      !existsSync(command)
-    )
-      return;
-    return { provider: identity, command, args: target.program.args, auth: undefined };
-  } catch (error) {
-    journalCaught(error, "worker.installedProgram", null);
+function installedProgram(
+  provider: ProviderLaunchRef,
+  host: { base: string; status: string } | undefined,
+) {
+  const { program, settingsSnapshotId: _settings, ...identity } = provider;
+  if (!program || program.agent !== provider.providerId || !agentProgramReady(program, host))
     return;
-  }
+  const command = join(host?.base ?? RUNNER_AGENTS_BASE, "plugin-bin", program.agent);
+  return { provider: identity, command, args: program.program.args, auth: undefined };
 }
 
 export async function runRunnerWorker(options: {
@@ -3548,11 +3538,7 @@ export async function runRunnerWorker(options: {
   const provider = job.command.type === "run" ? job.command.provider : undefined;
   const installed =
     provider?.runnerIntegrationId === "plugin"
-      ? installedProgram(
-          provider,
-          options.pluginInstallation?.base ?? "/opt/paws-runner",
-          options.pluginInstallation?.status ?? "/var/lib/paws-runner-agents/status.json",
-        )
+      ? installedProgram(provider, options.pluginInstallation)
       : provider
         ? options.providerIntegration
         : undefined;
