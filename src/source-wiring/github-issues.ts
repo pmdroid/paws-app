@@ -1,10 +1,13 @@
 import { createHash } from "node:crypto";
 import { githubConnectionSteps, githubIssueMemberSteps, type Db } from "../db";
 import type { IssueIntake } from "../issue-intake";
-import { createGitHubIssuesProvider, type GitHubIssuesOptions } from "../plugins";
+import type { RepositoryTracker, RepositoryTrackerOptions } from "../plugins";
 import type { GitHubIssueApp, GitHubIssueCalls } from "./github-issue-calls";
 
-type RepositoryInstall = Pick<GitHubIssuesOptions, "repository" | "repositoryId" | "labels"> & {
+type RepositoryInstall = Pick<
+  RepositoryTrackerOptions,
+  "repository" | "repositoryId" | "labels"
+> & {
   workspaceId: string;
   generation: number;
   app: GitHubIssueApp;
@@ -12,10 +15,37 @@ type RepositoryInstall = Pick<GitHubIssuesOptions, "repository" | "repositoryId"
   webhookSecret: string;
   verifyInstallation?: () => Promise<boolean>;
   since?: number;
-  access: GitHubIssuesOptions["binding"];
+  access: RepositoryTrackerOptions["binding"];
 };
 
-export function registerGitHubIssues(store: Db, intake: IssueIntake, install: RepositoryInstall) {
+const ISSUE = String.raw`\/issues\/[1-9]\d*`;
+const ALLOWED = {
+  GET: RegExp(String.raw`^(${ISSUE}(\/comments\?[\w=&]+)?|\/collaborators\/[\w-]+\/permission)?$`),
+  POST: RegExp(String.raw`^${ISSUE}\/(labels|comments)$`),
+  PATCH: RegExp(`^${ISSUE}$`),
+  DELETE: RegExp(String.raw`^${ISSUE}\/labels\/[^/?#]+$`),
+};
+
+/* Security: A tracker names its own paths. Only the issue calls it needs in the connected repository and the account behind an actor's ID are allowed, in the form that reaches GitHub. */
+function allowedPath(repository: string, method: string, path: string) {
+  const base = "https://api.github.com";
+  const url = URL.parse(base + path);
+  if (url?.origin !== base || url.pathname + url.search !== path) return false;
+  if (method === "GET" && /^\/user\/[1-9]\d*$/.test(path)) return true;
+  const root = "/repos/" + repository;
+  return (
+    path.startsWith(root) &&
+    Object.hasOwn(ALLOWED, method) &&
+    ALLOWED[method as keyof typeof ALLOWED].test(path.slice(root.length))
+  );
+}
+
+export function registerGitHubIssues(
+  store: Db,
+  intake: IssueIntake,
+  tracker: RepositoryTracker,
+  install: RepositoryInstall,
+) {
   const { workspaceId, repository, repositoryId, app, github, webhookSecret } = install;
   const instance =
     "github-issues-" +
@@ -50,7 +80,7 @@ export function registerGitHubIssues(store: Db, intake: IssueIntake, install: Re
       return null;
     return install.access();
   }
-  const entry = createGitHubIssuesProvider({
+  const { provider } = tracker.create({
     instance,
     repository,
     repositoryId,
@@ -61,8 +91,15 @@ export function registerGitHubIssues(store: Db, intake: IssueIntake, install: Re
     binding,
     // Security: An unrelated App's webhook secret cannot authenticate this installation.
     verify: (body, signature) => github.signed(body, signature, webhookSecret),
-    request: (input) => github.request(app, repository, input),
+    async request({ method, path, body, signal }) {
+      if (!allowedPath(repository, method, path))
+        throw new Error("Paws refused a GitHub request outside " + repository);
+      if (!(await binding())) throw new Error("GitHub Issues binding unavailable");
+      return github.request(app, repository, { method, path, body, signal });
+    },
   });
+  // Invariant: Work is stored under this ID and name, so a package can't choose its own.
+  const entry = { instance, definition: tracker.definition, provider };
   intake.register(entry, {
     repository,
     install: { workspaceId, label: "GitHub Issues" },

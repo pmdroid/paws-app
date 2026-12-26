@@ -9,7 +9,7 @@ import {
 } from "../db";
 import type { IssueIntake } from "../issue-intake";
 import { journalCaught } from "../journal";
-import { type GitHubIssuesOptions } from "../plugins";
+import type { RepositoryTracker, RepositoryTrackerOptions } from "../plugins";
 import type { GitHubIssueApp, GitHubIssueCalls } from "./github-issue-calls";
 import { registerGitHubIssues } from "./github-issues";
 
@@ -125,6 +125,7 @@ export function createGitHubIssueRoutes(
   intake: IssueIntake,
   resolve: Resolve,
   github: GitHubIssueCalls,
+  tracker: RepositoryTracker,
 ) {
   const routes = new Map<string, string | null>();
   async function list(workspaceId: string) {
@@ -154,7 +155,7 @@ export function createGitHubIssueRoutes(
   async function register(
     workspaceId: string,
     saved: Selection,
-    labels: GitHubIssuesOptions["labels"],
+    labels: RepositoryTrackerOptions["labels"],
   ) {
     const { repository, repositoryId } = saved;
     const original = await resolve(workspaceId, repository);
@@ -178,7 +179,7 @@ export function createGitHubIssueRoutes(
       routes.set(routeKey, null);
       return;
     }
-    const entry = registerGitHubIssues(store, intake, {
+    const entry = registerGitHubIssues(store, intake, tracker, {
       ...original,
       github,
       workspaceId,

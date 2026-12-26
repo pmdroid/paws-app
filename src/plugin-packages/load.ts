@@ -11,6 +11,7 @@ import {
   type Exporter,
   type IssueSource,
   type PluginDefinition,
+  type RepositoryTracker,
   type StagePlugin,
   type StageNeed,
   type PluginHost,
@@ -27,6 +28,7 @@ const NO_VMS: VmPluginHost = Object.freeze({
 
 export type LoadedPlugin =
   | IssueSource
+  | RepositoryTracker
   | AgentProvider
   | VmProviderPlugin
   | ConnectedApp
@@ -86,9 +88,12 @@ export async function startPlugin(
     );
   }
   const members = plugin as Record<string, unknown>;
+  const tracker = definition.kind === "issue-provider" && members.codeHost === "github";
   const missing = [
-    ...METHODS[definition.kind].filter((name) => typeof members[name] !== "function"),
-    ...FIELDS[definition.kind].filter((name) => members[name] == null),
+    ...(tracker ? ["create"] : METHODS[definition.kind]).filter(
+      (name) => typeof members[name] !== "function",
+    ),
+    ...(tracker ? [] : FIELDS[definition.kind]).filter((name) => members[name] == null),
   ];
   if (definition.kind === "vm-provider") {
     const catalogue = members.catalogue as Record<string, unknown> | undefined;
