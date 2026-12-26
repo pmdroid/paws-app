@@ -47,8 +47,8 @@ beforeAll(async () => {
 });
 afterAll(async () => {
   await close();
-  rmSync(root, { recursive: true, force: true });
-});
+  rmSync(root, { recursive: true, force: true }, 60_000);
+}, 60_000);
 
 let made = 0;
 
