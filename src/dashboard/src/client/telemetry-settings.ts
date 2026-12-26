@@ -442,7 +442,12 @@ export function createTelemetrySettings() {
     return "";
   };
   const paintBar = () =>
-    paintSaveBar("telemetry", data && root.isConnected ? { busy, error: saveError, saved } : null);
+    paintSaveBar(
+      "telemetry",
+      data && data.available !== false && root.isConnected
+        ? { busy, error: saveError, saved }
+        : null,
+    );
   const summary = () => {
     const current = draft;
     workspaceContext(
@@ -471,7 +476,7 @@ export function createTelemetrySettings() {
         hint: `${view.enabled ? "It has stopped because its plugin isn't running." : "Its plugin isn't running."} Install the OpenTelemetry plugin under Workspace › Plugins${view.enabled ? ", or turn the export off" : ""}. Your settings and credentials stay saved.`,
       },
       view.enabled
-        ? `<button class="btn compact" type="button" data-telemetry="off"${busy ? " disabled" : ""}>Turn off</button>`
+        ? `<button class="btn compact" type="button" data-telemetry="off"${busy ? " disabled" : ""}>Turn off</button>${saveError ? `<div role="alert">${settingsStatus("bad", saveError)}</div>` : ""}`
         : settingsStatus("off", "Off"),
     );
   const paint = () => {

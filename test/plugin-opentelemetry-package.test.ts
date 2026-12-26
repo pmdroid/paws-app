@@ -131,8 +131,10 @@ test("the installed package sends every kind of data over gRPC and both HTTP for
   const { db, start } = await fixture();
   const collector = await fakeCollector();
   await installPackagedPlugin(db, "opentelemetry");
+  const built = join(import.meta.dir, "../packages/plugin-opentelemetry/dist/plugin.js");
+  expect((await Bun.file(built).text()).includes(join(import.meta.dir, ".."))).toBe(false);
   const installed = await start();
-  const exporter = monitoringExporter(installed, null)!;
+  const exporter = monitoringExporter(installed, createFakeExporter())!;
   expect(exporter.definition.name).toBe("opentelemetry");
   expect(costExporter(installed)).toBe(parquetExporter);
   cleanup.push(setJournalSink(() => {}));
@@ -186,6 +188,7 @@ test("the installed package sends every kind of data over gRPC and both HTTP for
 
 test("without the plugin nothing is sent, the settings, header and alerts stay, and Paws names the package", async () => {
   const { db, home, start } = await fixture();
+  const collector = await fakeCollector();
   const lines: string[] = [];
   cleanup.push(setJournalSink((line) => lines.push(line)));
   const call = async (exporter: Exporter | null, method = "GET", path = "", body?: object) => {
@@ -201,9 +204,8 @@ test("without the plugin nothing is sent, the settings, header and alerts stay, 
     ))!;
     return { status: response.status, body: await response.json() };
   };
-  const fake = createFakeExporter();
-  await call(fake, "PUT", "", {
-    ...{ enabled: true, endpoint: "https://otel.example.com", headerValue: HEADER },
+  await call(createFakeExporter(), "PUT", "", {
+    ...{ enabled: true, endpoint: collector.http, headerValue: HEADER },
   });
   const packages = createPluginPackages({
     store: db,
@@ -243,14 +245,16 @@ test("without the plugin nothing is sent, the settings, header and alerts stay, 
 
   await installPackagedPlugin(db, "opentelemetry");
   expect(await checks()).toEqual([]);
-  const back = telemetryWith(fake);
+  const back = telemetryWith(monitoringExporter(await start(), null));
   await back.apply(await readTelemetrySettings(db), telemetryHeader.read(home));
   await exportAlerts(db, back, NOW + MINUTE);
-  expect(fake.received.alerts).toMatchObject([{ event: "paws.alert.raised" }]);
+  expect(collector.received).toMatchObject([
+    { path: "/v1/logs", auth: HEADER, body: expect.stringContaining("paws.alert.raised") },
+  ]);
 
   expect((await call(gone, "PUT", "", { enabled: false })).body).toMatchObject({
     ...{ enabled: false, available: false, headerValue: "set" },
-    endpoint: "https://otel.example.com",
+    endpoint: collector.http,
   });
   expect(telemetryHeader.read(home)).toBe(HEADER);
 });

@@ -36,6 +36,7 @@ async function withPage(
     },
   ) => Promise<void>,
   failedLoads = 0,
+  failedSaves = 0,
 ) {
   const window = new Window({ url: "http://127.0.0.1:8787/dashboard/workspace/telemetry" });
   const globals = ["window", "document", "Element", "HTMLElement", "Event"] as const;
@@ -49,6 +50,8 @@ async function withPage(
     globalThis.fetch = (async (url: URL | string, init?: RequestInit) => {
       if (!init?.body && failedLoads-- > 0)
         return Response.json({ error: "Paws is restarting." }, { status: 503 });
+      if (init?.body && failedSaves-- > 0)
+        return Response.json({ error: "The settings can't be saved now." }, { status: 503 });
       if (init?.body) bodies.push(JSON.parse(String(init.body)));
       const { headerValue: _secret, ...last } = bodies.at(-1) ?? {};
       return Response.json(
@@ -297,12 +300,17 @@ test("export off still sets, tests and saves a destination", async () => {
 });
 
 test("a missing plugin shows why the export stopped and lets an admin turn it off", async () => {
-  await withPage({ available: false }, async (root, bodies, _set, { click }) => {
+  const check: Parameters<typeof withPage>[1] = async (root, bodies, _set, { click, bar }) => {
     expect(root.textContent).toContain("It has stopped because its plugin isn't running.");
     expect(root.querySelector("form")).toBeNull();
+    expect(bar().childElementCount).toBe(0);
+    await click('[data-telemetry="off"]');
+    expect(bodies).toHaveLength(0);
+    expect(root.querySelector('[role="alert"]')?.textContent).toContain("can't be saved now");
     await click('[data-telemetry="off"]');
     expect(bodies).toMatchObject([{ enabled: false, endpoint: view.endpoint }]);
     expect(root.querySelector('[data-telemetry="off"]')).toBeNull();
     expect(root.textContent).toContain("Install the OpenTelemetry plugin");
-  });
+  };
+  await withPage({ available: false }, check, 0, 1);
 });
