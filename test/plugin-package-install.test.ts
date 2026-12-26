@@ -456,10 +456,8 @@ test("the agents' notice names the VMs and VM hosts whose runner can't take pack
     change: { workspaceId?: string; revokedAt?: number } = {},
   ) => {
     const id = await pair(name, 1, null, isolation);
-    if (version)
-      await db.transaction((q) =>
-        recordRunnerHostStatusSteps(q, id, { runnerVersion: version }, NOW),
-      );
+    const sample = version ? { runnerVersion: version } : {};
+    await db.transaction((q) => recordRunnerHostStatusSteps(q, id, sample, NOW));
     if (Object.keys(change).length)
       await seed(db, (q) => q.orm.update(q.t.runner).set(change).where(eq(q.t.runner.id, id)));
     return id;
