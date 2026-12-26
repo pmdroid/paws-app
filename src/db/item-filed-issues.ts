@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, notInArray } from "drizzle-orm";
+import { and, asc, eq, inArray, like, notExists, notInArray } from "drizzle-orm";
 import type { Q, Steps } from "./db";
 import type { itemFiledIssue } from "./schema-pg";
 import { ITEM_DEPENDENCY } from "./task-blocks";
@@ -12,13 +12,34 @@ export function* recordItemFiledIssueSteps(q: Q, row: ItemFiledIssue): Steps<voi
   yield* q.exec(q.orm.insert(q.t.itemFiledIssue).values(row).onConflictDoNothing());
 }
 
-export function* itemFiledIssuesSteps(q: Q, itemId: string): Steps<ItemFiledIssue[]> {
-  const table = q.t.itemFiledIssue;
+export function* itemFiledIssuesSteps(
+  q: Q,
+  itemId: string,
+  audience?: "source",
+): Steps<ItemFiledIssue[]> {
+  const { itemFiledIssue: table, workStart } = q.t;
+  // Security: A source session cannot authorize disclosure of work inherited from other private teams.
+  const grouped = q.orm
+    .select({ id: workStart.itemId })
+    .from(workStart)
+    .where(
+      and(
+        eq(table.sourceKind, ITEM_DEPENDENCY),
+        eq(workStart.itemId, table.sourceRef),
+        like(workStart.idempotencyKey, "finding-group:%"),
+      ),
+    );
   return yield* q.all(
     q.orm
       .select()
       .from(table)
-      .where(and(eq(table.itemId, itemId), notInArray(table.sourceKind, [...MANAGED_KINDS])))
+      .where(
+        and(
+          eq(table.itemId, itemId),
+          notInArray(table.sourceKind, [...MANAGED_KINDS]),
+          audience === "source" ? notExists(grouped) : undefined,
+        ),
+      )
       .orderBy(asc(table.filedAt), asc(table.identifier)),
   );
 }
