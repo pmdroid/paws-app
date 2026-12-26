@@ -752,8 +752,8 @@ test("Claude setup tokens, keys and rotating state stay in their own account", (
   ]);
   expect(() => store.write(a, "claude", [oauth])).toThrow("unsafe");
   store.write(b, "claude", [oauth, stored]);
-  for (const file of [key, stored])
-    expect(() => store.write(b, "claude", [file])).toThrow("unsafe");
+  for (const mode of [key, stored])
+    expect(() => store.write(b, "claude", [mode])).toThrow("unsafe");
   expect(() => readFileSync(join(hb, stored.path))).toThrow();
   returnRunnerAgentCredentials(hb, "claude", other, () => {
     throw new Error("setup token must never be returned");
