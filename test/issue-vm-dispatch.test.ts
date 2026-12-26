@@ -428,7 +428,7 @@ test("a standalone refusal fails issue VM creation without trying pool placement
   const drivers = {
     "exe-dev": createIssueVmDrivers(db, undefined, {
       ...cloud(bootstrap),
-      exeDevVmAdapter: exeDevAdapter({ ...exeDev, async verifyInbound() {} }),
+      exeDevVmAdapter: exeDevAdapter(exeDev),
     })["exe-dev"]!,
   };
   await tick(db, drivers);
@@ -454,7 +454,7 @@ test("exe.dev plugin refusal holds the provider", async () => {
   const drivers = {
     "exe-dev": createIssueVmDrivers(db, undefined, {
       ...cloud(),
-      exeDevVmAdapter: exeDevAdapter({ ...exeDev, async verifyInbound() {} }),
+      exeDevVmAdapter: exeDevAdapter(exeDev),
     })["exe-dev"]!,
   };
   await tick(db, drivers);
@@ -1306,25 +1306,37 @@ test("a packaged VM provider runs a fake turn, sleeps, wakes and deletes only af
   expect(await providers[0]!.adapter.status(name)).toBe("missing");
 });
 
-test("an unverified transport cannot take new or queued work", async () => {
+test("only bundled exe.dev stays eligible without an inbound check", async () => {
   const home = tempHome();
   closers.push(async () => rmSync(home, { recursive: true, force: true }));
-  const db = await world();
+  const original = await world();
+  const providers = await installFake(original, home);
+  const plugin = providers[0]!;
+  const unsafe = [{ ...plugin, adapter: { ...plugin.adapter, verifyInbound: undefined } }];
+  const db = postgresDb(original.orm, undefined, buildIssueVmProviders(unsafe));
   const options = cloud();
   const drivers = createIssueVmDrivers(db, undefined, {
     ...options,
-    exeDevVmAdapter: { ...options.exeDevVmAdapter, verifyInbound: undefined },
+    installed: { providers: unsafe, bootstrap: options.bootstrap },
   });
   writeSecretFile(exeDevTokenPath(home), "fake-key");
-  expect(enabledIssueVmProviders(drivers, home)).toEqual(["host"]);
-  await tick(db, { "exe-dev": drivers["exe-dev"] });
+  writeSecretFile(vmProviderTokenPath(home, "fake"), "fake-key");
+  expect(enabledIssueVmProviders(drivers, home)).toEqual(["host", "exe-dev"]);
+  expect(drivers.fake).toBeUndefined();
+  const ready = postgresDb(original.orm, undefined, buildIssueVmProviders(providers));
+  const verified = createIssueVmDrivers(ready, undefined, {
+    ...options,
+    installed: { providers, bootstrap: options.bootstrap },
+  });
+  const fake = { fake: verified.fake! };
+  await tick(db, fake);
+  expect(await vms(db)).toEqual([]);
+  await tick(ready, fake);
   await createIssueVmSweep(db, { drivers })();
-  expect(options.exeDev.calls).toEqual([]);
   expect(await tick(db, { boat: drivers.boat })).toEqual([]);
-  expect(await vms(db)).toMatchObject([
-    { provider: "exe-dev", state: "creating", deletedAt: null },
-  ]);
+  expect(await vms(db)).toMatchObject([{ provider: "fake", state: "creating", deletedAt: null }]);
   expect(await listItemHolds(db)).toEqual(hold("Waiting for its issue VM provider to be enabled"));
+  expect(options.exeDev.calls).toEqual([]);
 });
 
 test("a packaged provider quota refusal holds only that provider", async () => {

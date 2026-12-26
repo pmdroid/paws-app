@@ -56,8 +56,7 @@ async function vmCatalogue(server: LocalServer) {
 const vmProviders = [
   {
     id: "exe-dev",
-    canPlace: false,
-    note: "The plugin cannot verify inbound access.",
+    canPlace: true,
     status: { set: false },
     configuration: { scope: "installation", canEdit: true },
   },

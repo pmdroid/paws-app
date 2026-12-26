@@ -229,8 +229,6 @@ export function createCloudIssueVmDrivers(
       ),
     ),
   };
-  if (typeof options.exeDevVmAdapter.verifyInbound !== "function")
-    drivers["exe-dev"]!.placementProblem = "The plugin cannot verify inbound access.";
   const { installed } = given;
   if (installed)
     for (const plugin of installed.providers) {
