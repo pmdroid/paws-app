@@ -1,4 +1,4 @@
-import { eq, inArray } from "drizzle-orm";
+import { asc, eq, inArray } from "drizzle-orm";
 import { createHash } from "node:crypto";
 import { reviewFindingKey as coreFindingKey } from "../core";
 import { type Q, type Steps, type Db } from "./db";
@@ -103,6 +103,45 @@ export function* claimReviewFindingIssueSteps(
       })
       .onConflictDoNothing({ target: reviewFindingIssueClaim.key }),
   );
+  // Invariant: Concurrent saves serialize even when a previous filing left its claim behind.
+  yield* q.one(
+    q.orm
+      .select()
+      .from(reviewFindingIssueClaim)
+      .where(eq(reviewFindingIssueClaim.key, input.key))
+      .for("update"),
+  );
 }
 
 export type ReviewFindingIssueClaim = { findingKey: string; issue: ReviewFindingIssue | null };
+
+// Invariant: Both routes lock matching findings in one order before saving work. A claim alone does not mean a filing finished.
+export function* alreadyFiledFindingSteps(
+  q: Q,
+  findings: readonly ReviewFindingIssueClaimInput["finding"][],
+): Steps<boolean> {
+  const { reviewFinding, reviewFindingIssue: issue, reviewFindingIssueClaim: claim } = q.t;
+  const keys = findings.map(coreFindingKey);
+  if (!keys.length) return false;
+  const records = yield* q.all(
+    q.orm
+      .select({ status: reviewFinding.status })
+      .from(reviewFinding)
+      .where(inArray(reviewFinding.dedupeKey, keys))
+      .orderBy(asc(reviewFinding.id))
+      .for("update"),
+  );
+  if (records.some((row) => row.status === "filed")) return true;
+  const linked = yield* q.one(
+    q.orm
+      .select({ key: claim.key })
+      .from(claim)
+      .innerJoin(issue, eq(claim.key, issue.key))
+      .where(inArray(claim.findingKey, keys))
+      .limit(1),
+  );
+  if (linked) return true;
+  // Why: Stored issues can predate the table of claims.
+  const exact = findings.map(reviewFindingKey).filter((key) => key !== null);
+  return (yield* reviewFindingIssuesSteps(q, exact)).size > 0;
+}

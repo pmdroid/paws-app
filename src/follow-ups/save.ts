@@ -184,7 +184,9 @@ export function* saveFollowUpsSteps(q: Q, input: SaveFollowUpsInput): Steps<Save
     !actor ||
     (started
       ? actor.workspaceId !== started.workspaceId
-      : input.kind === "finding" || !!input.actor)
+      : input.kind === "finding"
+        ? actor.workspaceId !== (yield* itemOwnerScopeRowSteps(q, origin.id))?.workspaceId
+        : !!input.actor)
   )
     return refuse("No workspace member could take these steps.");
   const bound = yield* getWorkItemRepositorySteps(q, origin.id);
@@ -208,19 +210,6 @@ export function* saveFollowUpsSteps(q: Q, input: SaveFollowUpsInput): Steps<Save
     runId: input.runId ?? null,
     now: input.now,
   });
-  if (saved.created && input.kind === "finding")
-    yield* enqueueFollowUpIssuesSteps(
-      q,
-      origin.id,
-      {
-        key: input.key,
-        from: input.kind,
-        repository,
-        drafts: input.drafts,
-        itemIds: saved.items.map((item) => item.id),
-      },
-      input.now,
-    );
   return { ok: true, created: saved.created, items: savedFollowUps(saved.items) };
 }
 

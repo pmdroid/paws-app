@@ -834,7 +834,17 @@ async function readItemDetail(
   const verdicts: typeof detail.verdicts = [];
   for (const verdict of detail.verdicts) {
     const record = records.find((entry) => publicId(entry) === verdict.itemId);
-    const reviews = record ? await itemReviews(store, record.id, pawsHome, env, progress) : [];
+    const reviews = record
+      ? await itemReviews(
+          store,
+          record.id,
+          pawsHome,
+          env,
+          progress,
+          (source) =>
+            options.sessionIds === undefined || visible.some((entry) => entry.id === source),
+        )
+      : [];
     verdicts.push(reviews.length === 0 ? verdict : { ...verdict, reviews });
   }
   return {

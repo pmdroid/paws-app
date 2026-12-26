@@ -84,8 +84,12 @@ export function createGitHubCodeHost(
 /* Why: Until Paws connects its GitHub App through the plugin, the sign-in comes from the app that
  * Paws already has.
  */
-export function boundGitHubHost(binding: GitHubBinding, access: RepositoryAccess): CodeHost {
-  return gitHubHost(boundGitHubAccount(binding), access, { now: () => Date.now() });
+export function boundGitHubHost(
+  binding: GitHubBinding,
+  access: RepositoryAccess,
+  options: Partial<HostOptions> = {},
+): CodeHost {
+  return gitHubHost(boundGitHubAccount(binding), access, { now: () => Date.now(), ...options });
 }
 
 /* Invariant: Calls Paws' own GitHub code and changes none of its rules. */

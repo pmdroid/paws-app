@@ -1,10 +1,14 @@
-import { LINEAR_PROVIDER } from "../core";
 import {
   workspaceMemberUsable,
   auditWorkspaceAccessSteps,
+  alreadyFiledFindingSteps,
   claimReviewFindingIssueSteps,
   getReviewFindingIssueSteps,
   getWorkItemRepositorySteps,
+  getWorkItemSteps,
+  followUpAccessibleSteps,
+  linearSessionClientIdSteps,
+  workspaceSessionIdsSteps,
   ITEM_DEPENDENCY,
   itemVisibleWith,
   listWorkItemsSteps,
@@ -21,7 +25,6 @@ import {
 } from "../db";
 import { journalCaught } from "../journal";
 import { saveFollowUpsSteps } from "../follow-ups";
-import type { FiledFindingIssue, FindingIssueRequest } from "../linear";
 import { FINDING_ISSUE_PATH, type StatusReview } from "../dashboard";
 import { validWorkspaceCsrf } from "../workspace";
 import { findingIssueDescription, findingIssueTitle } from "./body";
@@ -30,17 +33,11 @@ import { dashboardIssuePath } from "../dashboard-links";
 const MAX_TEXT = 100_000;
 
 export const FINDING_ISSUE_FILERS =
-  "Only an active member of this Paws workspace can file an issue from a finding.";
-
-export type FileFindingIssue = (
-  request: FindingIssueRequest,
-  options?: { signal?: AbortSignal },
-) => Promise<FiledFindingIssue>;
+  "Only an active member of this Paws workspace can save a finding as a follow-up.";
 
 export type FindingIssueRouteOptions = {
   db: Db;
   reviews: (itemId: string) => Promise<StatusReview[]>;
-  file: FileFindingIssue | undefined;
   now?: () => number;
 };
 
@@ -56,7 +53,6 @@ export type FindingIssueAccess = {
 
 export function createFindingIssueRoute(options: FindingIssueRouteOptions) {
   const now = options.now ?? Date.now;
-  const filing = new Map<string, Promise<ReviewFindingIssue>>();
   return async function handleFindingIssueRequest(
     request: Request,
     access: FindingIssueAccess | undefined,
@@ -124,8 +120,6 @@ export function createFindingIssueRoute(options: FindingIssueRouteOptions) {
     const place = reviewFindingPlace(location);
     if (key === null || place === null)
       return Response.json({ error: "The finding names no line." }, { status: 409 });
-    const stored = await store.run((q) => getReviewFindingIssueSteps(q, key));
-    if (stored) return Response.json(reply(stored, false));
     const description = findingIssueDescription({
       finding: found.finding,
       reviewId,
@@ -134,75 +128,22 @@ export function createFindingIssueRoute(options: FindingIssueRouteOptions) {
       identifier: item.key,
       pageUrl: `${access.origin.replace(/\/+$/, "")}${dashboardIssuePath(item.key)}`,
     });
-    const relatedIssueId = item.linearIssueId;
-    if (relatedIssueId === null) {
-      const followUp = {
-        key,
-        finding: { repository, location, text: explanation },
-        place,
-        title: findingIssueTitle(explanation),
-        description,
-      };
-      try {
-        const kept = await store.transaction((q) =>
-          keepFindingSteps(q, item, followUp, access, principal, now()),
-        );
-        return Response.json(reply(kept, true));
-      } catch (error) {
-        if (error instanceof NotKept)
-          return Response.json({ error: error.message }, { status: 409 });
-        journalCaught(error, "finding-issues.keep", item.id);
-        return Response.json({ error: "Paws did not keep the follow-up." }, { status: 500 });
-      }
-    }
-    if (options.file === undefined)
-      return Response.json({ error: "Linear is not connected." }, { status: 503 });
-    let pending = filing.get(key);
-    let filed = false;
-    if (pending === undefined) {
-      filed = true;
-      const file = options.file;
-      const claim = {
-        key,
-        finding: { repository, location, text: explanation },
-        itemId: item.id,
-        by: principal.userId,
-        now: now(),
-      };
-      pending = (async () => {
-        await store.run((q) => claimReviewFindingIssueSteps(q, claim));
-        const issue = await file(
-          {
-            key,
-            relatedIssueId,
-            title: findingIssueTitle(explanation),
-            description,
-          },
-          { signal: request.signal },
-        );
-        const row = {
-          key,
-          repository,
-          path: place.path,
-          lines: place.lines,
-          sourceKind: LINEAR_PROVIDER,
-          sourceRef: issue.id,
-          identifier: issue.identifier,
-          url: issue.url,
-          itemId: item.id,
-          filedBy: principal.userId,
-          filedAt: now(),
-        };
-        return store.run((q) => saveReviewFindingIssueSteps(q, row));
-      })().finally(() => filing.delete(key));
-      filing.set(key, pending);
-    }
+    const followUp = {
+      key,
+      finding: { repository, location, text: explanation },
+      place,
+      title: findingIssueTitle(explanation),
+      description,
+    };
     try {
-      return Response.json(reply(await pending, filed));
+      const kept = await store.transaction((q) =>
+        keepFindingSteps(q, item, followUp, access, principal, now()),
+      );
+      return Response.json(kept);
     } catch (error) {
-      journalCaught(error, "finding-issues.file", item.id);
-      const message = error instanceof Error && error.message ? error.message : String(error);
-      return Response.json({ error: `Linear did not file the issue: ${message}` }, { status: 502 });
+      if (error instanceof NotKept) return Response.json({ error: error.message }, { status: 409 });
+      journalCaught(error, "finding-issues.keep", item.id);
+      return Response.json({ error: "Paws did not keep the follow-up." }, { status: 500 });
     }
   };
 }
@@ -217,7 +158,6 @@ type KeptFinding = {
   description: string;
 };
 
-/* Why: Keep a finding on work with no Linear issue as a proposed follow-up work item, and record it against the finding so the review shows it as filed. A refusal undoes the claim. */
 function* keepFindingSteps(
   q: Q,
   item: WorkItemRecord,
@@ -225,7 +165,7 @@ function* keepFindingSteps(
   access: FindingIssueAccess,
   principal: FindingIssueAccess["principal"],
   at: number,
-): Steps<ReviewFindingIssue> {
+): Steps<ReturnType<typeof reply>> {
   const claim = {
     key: kept.key,
     finding: kept.finding,
@@ -234,6 +174,28 @@ function* keepFindingSteps(
     now: at,
   };
   yield* claimReviewFindingIssueSteps(q, claim);
+  // Security: A finding key can recur in another team's review of the same repository.
+  const stored = yield* getReviewFindingIssueSteps(q, kept.key);
+  if (stored && !stored.itemId) throw new NotKept("That finding is no longer available.");
+  for (const id of new Set([item.id, stored?.itemId ?? item.id])) {
+    const source = yield* getWorkItemSteps(q, id);
+    const client = source?.sessionKey
+      ? yield* linearSessionClientIdSteps(q, source.sessionKey)
+      : null;
+    const scope = client
+      ? yield* workspaceSessionIdsSteps(q, principal.workspaceId, principal.userId, client)
+      : access.sessionIds;
+    if (
+      !source ||
+      !itemVisibleWith(source, access.sessionIds) ||
+      !itemVisibleWith(source, scope) ||
+      !(yield* followUpAccessibleSteps(q, id, principal))
+    )
+      throw new NotKept("That finding is no longer available.");
+  }
+  if (stored) return reply(stored, false);
+  if (yield* alreadyFiledFindingSteps(q, [kept.finding]))
+    throw new NotKept("This finding already has work. Refresh the Findings page.");
   const saved = yield* saveFollowUpsSteps(q, {
     originItemId: item.id,
     kind: "finding",
@@ -251,7 +213,7 @@ function* keepFindingSteps(
   });
   if (!saved.ok) throw new NotKept(saved.refusal.message);
   const followUp = saved.items[0]!;
-  return yield* saveReviewFindingIssueSteps(q, {
+  const row = yield* saveReviewFindingIssueSteps(q, {
     key: kept.key,
     repository: kept.finding.repository,
     path: kept.place.path,
@@ -264,6 +226,7 @@ function* keepFindingSteps(
     filedBy: principal.userId,
     filedAt: at,
   });
+  return reply(row, saved.created);
 }
 
 function reply(issue: ReviewFindingIssue, filed: boolean) {

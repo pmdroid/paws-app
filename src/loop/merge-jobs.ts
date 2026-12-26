@@ -30,11 +30,12 @@ import {
 } from "../db";
 import {
   MERGE_CI_ASK_AFTER_MS,
+  MergeCallError,
+  PULL_RUN_MISSING,
   githubQueueWatch,
   mainMovedSteps,
   type QueueConflictSweep,
 } from "../merge";
-import { deliveryBody, PULL_RUN_MISSING, SquashServerError, type GitHubDelivery } from "../github";
 import { enqueueItemCiSteps } from "./item-ci";
 import { askSteps } from "./operations";
 import {
@@ -126,8 +127,7 @@ export async function retryMergeLater(
   error: unknown,
   payload?: unknown,
 ): Promise<boolean> {
-  const attempts =
-    error instanceof SquashServerError ? Math.max(0, job.attempts - 1) : job.attempts;
+  const attempts = error instanceof MergeCallError ? Math.max(0, job.attempts - 1) : job.attempts;
   return await store.run((q) =>
     retryLeasedJobSteps(q, job, now + delayMs, error, attempts, payload),
   );
@@ -148,9 +148,15 @@ export function mergeFailureStreak(
   return { payload: { ...payload, mergeFailure: { message, count } }, count };
 }
 
+type Delivery = { deliveryId: string; event: string; payload: string; body?: unknown };
+
+function deliveryBody({ body, payload }: Delivery): unknown {
+  return body !== undefined ? body : JSON.parse(payload);
+}
+
 export async function acceptGitHubDelivery(
   store: Db,
-  delivery: GitHubDelivery,
+  delivery: Delivery,
   now: number,
   comments?: PullCommentFilter,
   followUp?: (itemId: string, body: string) => boolean | Promise<boolean>,

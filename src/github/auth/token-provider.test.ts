@@ -7,15 +7,10 @@ import type { GitExec } from "../../git";
 import {
   INSTALLATION_PERMISSIONS,
   createAppTokenProvider,
-  fakeMergeReadiness,
-  fakeRequiredChecks,
   openPullRequest,
   parseGitHubRemote,
   pushBranch,
-  readPullFacts,
-  squashPull,
   type GitHubClient,
-  type GitHubTokenProvider,
 } from "../index";
 
 const { privateKey } = generateKeyPairSync("rsa", {
@@ -24,19 +19,6 @@ const { privateKey } = generateKeyPairSync("rsa", {
   privateKeyEncoding: { type: "pkcs8", format: "pem" },
 });
 const PRIVATE_KEY = privateKey as string;
-
-function countingProvider(): GitHubTokenProvider & { issued: string[] } {
-  const issued: string[] = [];
-  return {
-    mode: "token",
-    issued,
-    async tokenFor() {
-      const token = `ghs_fake_${issued.length + 1}`;
-      issued.push(token);
-      return token;
-    },
-  };
-}
 
 async function scratch(): Promise<{ root: string; cleanup: () => Promise<void> }> {
   const root = await mkdtemp(path.join(tmpdir(), "paws-token-provider-"));
@@ -125,94 +107,6 @@ describe("GitHub operation tokens", () => {
     });
     const body = (seen[1] as { body: string }).body;
     expect(body.startsWith("Fixes ENG-17")).toBe(true);
-  });
-
-  test("the merge lane asks for separate read, review and merge tokens", async () => {
-    const fake = await scratch();
-    const provider = countingProvider();
-    const head = "a".repeat(40);
-    const base = "b".repeat(40);
-    const tokens: string[] = [];
-    const readTokens: string[] = [];
-    const client: GitHubClient = {
-      async request(req) {
-        if (req.path.endsWith("/access_tokens")) throw new Error("app path");
-        if (req.path.endsWith("/merge")) {
-          expect(req.token).toBe("ghs_fake_3");
-          expect((req.body as { sha: string }).sha).toBe(head);
-          return { status: 200, body: { merged: true, sha: "c".repeat(40) } };
-        }
-        readTokens.push(req.token);
-        if (req.path === "/graphql") {
-          const variables = (req.body as { variables: { head?: string } }).variables;
-          if (variables.head === undefined)
-            return {
-              status: 200,
-              body: { data: { repository: { pullRequest: { reviewDecision: "APPROVED" } } } },
-            };
-          return { status: 200, body: fakeMergeReadiness(head) };
-        }
-        return fakeRequiredChecks(req) ?? { status: 404, body: {} };
-      },
-    };
-    const gitExec: GitExec = async (args) => {
-      const joined = args.join(" ");
-      if (joined.includes("status")) return { stdout: "", stderr: "" };
-      if (joined.includes("rev-parse") && joined.includes("refs/paws/upstream-main")) {
-        return { stdout: `${base}\n`, stderr: "" };
-      }
-      if (joined.includes("rev-parse")) return { stdout: `${head}\n`, stderr: "" };
-      return { stdout: "", stderr: "" };
-    };
-    const lane = {
-      tokenProvider: provider,
-      worktree: fake.root,
-      issue: "ENG-17",
-      owner: "pmdroid",
-      repo: "paws-demo",
-      prNumber: 4,
-      appId: "1",
-      installationId: "2",
-      privateKeyPem: "unused",
-      client,
-      remoteUrl: "https://github.com/pmdroid/paws-demo.git",
-      gitExec,
-      onCredential: (_purpose: "push" | "merge", token: string) => tokens.push(token),
-    };
-    const read = await readPullFacts(lane);
-    expect(read).toMatchObject({
-      kind: "facts",
-      head,
-      base,
-      containsMain: true,
-      review: "approved",
-    });
-    const result = await squashPull(lane, { head, base }, "Closeout: accepted");
-    expect(result.merged).toBe(true);
-    expect(tokens).toEqual(["ghs_fake_1", "ghs_fake_3"]);
-    expect(readTokens).toEqual([
-      ...Array(3).fill("ghs_fake_1"),
-      "ghs_fake_2",
-      "ghs_fake_3",
-      "ghs_fake_4",
-    ]);
-    expect(provider.issued).toHaveLength(4);
-    await fake.cleanup();
-
-    const dirty = await scratch();
-    const dirtyProvider = countingProvider();
-    const dirtyResult = await readPullFacts({
-      ...lane,
-      tokenProvider: dirtyProvider,
-      worktree: dirty.root,
-      gitExec: async (args) => {
-        if (args.includes("status")) return { stdout: " M dirty.txt\n", stderr: "" };
-        throw new Error(`unexpected git ${args.join(" ")}`);
-      },
-    });
-    expect(dirtyResult).toMatchObject({ kind: "stopped", result: { outcome: "dirty" } });
-    expect(dirtyProvider.issued).toHaveLength(0);
-    await dirty.cleanup();
   });
 
   test("parses owner and repo from a GitHub remote", async () => {

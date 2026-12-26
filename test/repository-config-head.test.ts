@@ -5,7 +5,7 @@ import {
   useGitReader,
 } from "../src/closeout-spec";
 import { createFakeMergeQueue } from "../src/github";
-import { mergeHarnessPg, type MergeHarnessPg } from "../src/merge/advance-harness";
+import { mergeHarnessPg, type MergeHarnessPg } from "./merge/advance-harness";
 import { tempStore } from "./pglite";
 
 const CONFIG = ".agents/paws.yaml";

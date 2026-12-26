@@ -1,6 +1,6 @@
 export { wakeMergesBehind } from "../db";
 import { enqueueWorkspaceWebhookSteps, parkLeasedJobSteps, type Db, type Job } from "../db";
-import type { WaitingCiCheck } from "../github";
+import type { WaitingCiCheck } from "./readiness";
 
 const MERGE_RETRY_POLL_MS = 10_000;
 const MERGE_OUTCOME_MAX_POLL_MS = 5 * 60_000;

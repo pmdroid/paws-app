@@ -1,10 +1,10 @@
-import { askSteps as rawAsk } from "../questions";
+import { askSteps as rawAsk } from "../../src/questions";
 import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { FakeClock } from "../core";
+import { FakeClock } from "../../src/core";
 import {
   applyWorkItemEventSteps,
   beginImplementRun,
@@ -23,9 +23,10 @@ import {
   type PullFeedbackWait,
   type Db,
   type TaskMergeSettings,
+  type WorkItemRecord,
   syncSteps,
-} from "../db";
-import { defaultGitExec } from "../git";
+} from "../../src/db";
+import { defaultGitExec, type GitExec } from "../../src/git";
 import {
   createFakeGitHub,
   fakeMergeReadiness,
@@ -35,20 +36,25 @@ import {
   readPullMergeable,
   type FakeMergeQueue,
   type FakeWorkflows,
+  type GitHubBinding,
   type GitHubClient,
   type GitHubResponse,
-} from "../github";
+} from "../../src/github";
 import {
   advanceMerge,
   type MainPolicyUnreadable,
   type MergeCapabilities,
   type MergeResultPolicyError,
   type RunnerRebase,
-} from "./advance";
-import type { RiskApproval } from "./mergeable";
-import { returnQueuedConflicts } from "./queue-conflicts";
-import type { MergeAsk } from "./returns";
-import type { MergeStep } from "./step";
+} from "../../src/merge/advance";
+import type { CodeHost } from "../../src/plugins";
+import type { RiskApproval } from "../../src/merge/mergeable";
+import { boundRepositoryHost, mergePublication, mergePull } from "../../src/loop/merge-host";
+import { returnQueuedConflicts } from "../../src/merge/queue-conflicts";
+import type { MergeAsk } from "../../src/merge/returns";
+import type { MergeStep } from "../../src/merge/step";
+
+export { createFakeMergeQueue, fakeWorkflowCheck, type FakeWorkflows } from "../../src/github";
 
 const exec = promisify(execFile);
 
@@ -90,7 +96,14 @@ export function failingTest(): CheckNodes {
       conclusion: "FAILURE",
       detailsUrl: "https://ci.example/1",
       databaseId: 77,
-      checkSuite: { app: { slug: "github-actions" } },
+      checkSuite: {
+        app: { slug: "github-actions" },
+        workflowRun: {
+          event: "pull_request",
+          url: "https://github.com/acme/app/actions/runs/900",
+          file: { path: ".github/workflows/ci.yml" },
+        },
+      },
     },
     { name: "e2e", conclusion: "SUCCESS", detailsUrl: "https://ci.example/2" },
   ];
@@ -222,6 +235,8 @@ async function harness(store: Db, options: HarnessOptions, close: () => Promise<
     updateBranch: null as ((id: string) => Promise<GitHubResponse | null>) | null,
     branchUpdates: [] as { id: string; expectedHead: string }[],
     compareDiffStatus: 200,
+    baseBranch: "main",
+    wrapHost: (host: CodeHost): CodeHost => host,
   };
   const publishedIds: string[] = [];
   const handMergeReads: string[] = [];
@@ -237,7 +252,10 @@ async function harness(store: Db, options: HarnessOptions, close: () => Promise<
       if (req.path === "/graphql") {
         const update = await updateBranch(req.body as GraphqlBody);
         if (update) return update;
-        const variables = (req.body as { variables: { number: number; head?: string } }).variables;
+        const variables = (req.body as { variables: { number?: number; head?: string } })
+          .variables as { number: number; head?: string };
+        if (variables.number === undefined)
+          return { status: 200, body: { data: { repository: { mergeQueue: null } } } };
         if (variables.head === undefined && state.reviews.get(variables.number) === "UNREADABLE")
           return { status: 502, body: {} };
         if (variables.head === undefined)
@@ -259,6 +277,9 @@ async function harness(store: Db, options: HarnessOptions, close: () => Promise<
           body.data.repository.pullRequest.baseRef.target.statusCheckRollup.contexts.nodes =
             baseNodes;
         body.data.repository.pullRequest.headRefOid = state.pullHead(variables.head);
+        body.data.repository.pullRequest.baseRefName = state.baseBranch;
+        body.data.repository.pullRequest.createdAt = "1970-01-01T00:00:00Z";
+        body.data.repository.pullRequest.baseRef.target.oid = await baseTip();
         if (state.handMerged.has(variables.number))
           (body.data.repository.pullRequest as { state: string }).state = "MERGED";
         return { status: 200, body };
@@ -291,7 +312,7 @@ async function harness(store: Db, options: HarnessOptions, close: () => Promise<
           },
         };
       }
-      const read = options.storedCandidates && req.method === "GET" && (await gitRead(req));
+      const read = req.method === "GET" && (await gitRead(req));
       if (read) return read;
       if (req.method === "POST" && req.path.endsWith("/rerun-failed-jobs")) {
         state.ciReruns.push(req.path);
@@ -415,6 +436,34 @@ async function harness(store: Db, options: HarnessOptions, close: () => Promise<
     };
   }
 
+  const binding: GitHubBinding = {
+    appId: "1",
+    installationId: "2",
+    privateKeyPem: "unused",
+    client,
+    tokenProvider: {
+      mode: "app",
+      tokenFor: async (purpose) => {
+        state.beforeMergeToken(purpose);
+        return "ghs_test";
+      },
+    },
+  };
+
+  function openPull(item: HarnessItem, current: WorkItemRecord) {
+    const repository = { owner: "acme", repo: "app", remoteUrl: bare };
+    return mergePull(
+      {
+        repository,
+        pull: { number: item.pull, url: `https://github.com/acme/app/pull/${item.pull}` },
+        head: current.checkpoint?.wipCommit ?? item.accepted,
+        signal: state.publication.signal,
+      },
+      binding,
+      state.wrapHost(boundRepositoryHost(repository, binding, async () => {})),
+    );
+  }
+
   function readPull(prNumber: number) {
     return readPullMergeable({
       client,
@@ -426,19 +475,42 @@ async function harness(store: Db, options: HarnessOptions, close: () => Promise<
     });
   }
 
+  const baseTip = () => git(bare, "rev-parse", state.baseBranch);
+
+  function behindMain(id: string): Promise<boolean> {
+    const branch = `refs/heads/paws/${id}`;
+    return git(bare, "merge-base", "--is-ancestor", "refs/heads/main", branch).then(
+      () => false,
+      () => true,
+    );
+  }
+
   async function pullResponse(number: number): Promise<GitHubResponse> {
     state.pullReads.set(number, (state.pullReads.get(number) ?? 0) + 1);
     await state.onPullRead(number);
     const id = [...items.values()].find((item) => item.pull === number)?.id;
     if (id === undefined) return { status: 404, body: {} };
-    const head = await git(bare, "rev-parse", `refs/heads/paws/${id}`);
+    const head = state.pullHead(await git(bare, "rev-parse", `refs/heads/paws/${id}`));
+    const merged = state.handMerged.get(number);
+    const repo = { full_name: "acme/app" };
+    const shown = {
+      number,
+      html_url: `https://github.com/acme/app/pull/${number}`,
+      title: `${id} change`,
+      body: "",
+      user: { login: "paws[bot]", type: "Bot" },
+      state: merged === undefined ? "open" : "closed",
+      merged: merged !== undefined,
+      merged_at: merged === undefined ? null : "2026-01-02T00:00:00Z",
+      merge_commit_sha: merged ?? null,
+      created_at: "1970-01-01T00:00:00Z",
+      head: { ref: `paws/${id}`, sha: head, repo },
+      base: { ref: state.baseBranch, sha: await baseTip(), repo },
+    };
     const lazy = state.lazyMergeable.get(number) ?? 0;
     if (lazy > 0) {
       state.lazyMergeable.set(number, lazy - 1);
-      return {
-        status: 200,
-        body: { state: "open", mergeable: null, mergeable_state: "unknown", head: { sha: head } },
-      };
+      return { status: 200, body: { ...shown, mergeable: null, mergeable_state: "unknown" } };
     }
     const merges = await exec("git", [
       "-C",
@@ -454,12 +526,11 @@ async function harness(store: Db, options: HarnessOptions, close: () => Promise<
     return {
       status: 200,
       body: {
-        state: "open",
-        merged: state.handMerged.has(number),
+        ...shown,
         mergeable: merges,
         mergeable_state:
-          state.mergeState ?? (merges ? (state.upToDateRule ? "behind" : "clean") : "dirty"),
-        head: { sha: head },
+          state.mergeState ??
+          (!merges ? "dirty" : state.upToDateRule && (await behindMain(id)) ? "behind" : "clean"),
       },
     };
   }
@@ -630,63 +701,35 @@ async function harness(store: Db, options: HarnessOptions, close: () => Promise<
         afterPullRequest: (_, body, key) => say("afterPullRequest", body, key),
         flush: async () => {},
       },
-      openPull: async (current) => ({
-        github: {
-          appId: "1",
-          installationId: "2",
-          privateKeyPem: "unused",
-          client,
-          tokenProvider: {
-            mode: "app",
-            tokenFor: async (purpose: string) => {
-              state.beforeMergeToken(purpose);
-              return "ghs_test";
-            },
-          },
-        },
-        repository: { owner: "acme", repo: "app", remoteUrl: bare },
-        pull: { number: item.pull, url: `https://github.com/acme/app/pull/${item.pull}` },
-        head: current.checkpoint?.wipCommit ?? item.accepted,
-        signal: state.publication.signal,
-      }),
+      openPull: async (current) => openPull(item, current),
       publish: async (current) => {
         publishedIds.push(current.id);
-        return {
-          github: {
-            appId: "1",
-            installationId: "2",
-            privateKeyPem: "unused",
-            client,
-            tokenProvider: {
-              mode: "app",
-              tokenFor: async (purpose: string) => {
-                state.beforeMergeToken(purpose);
-                return "ghs_test";
-              },
-            },
-            gitExec: async (args, gitOptions) => {
-              state.beforeGit(args, gitOptions.env);
-              state.gitCwds.push(gitOptions.cwd);
-              return defaultGitExec()(args, gitOptions);
-            },
-          },
-          repository: { owner: "acme", repo: "app", remoteUrl: bare },
-          pull: { number: item.pull, url: `https://github.com/acme/app/pull/${item.pull}` },
-          head: current.checkpoint?.wipCommit ?? item.accepted,
-          signal: state.publication.signal,
-          worktree: mirror ?? item.worktree,
-          ...(mirror
-            ? {
-                ref: options.storedCandidates
-                  ? (await getItemCandidate(store, id))!.sha
-                  : candidate(id),
-                ...(options.storedCandidates ? { storedCandidate: true } : {}),
-              }
-            : {}),
-          branchKey: id,
-          summary: "Closeout accepted.",
-          commit: { title: `${id} change` },
+        const gitExec: GitExec = async (args, gitOptions) => {
+          state.beforeGit(args, gitOptions.env);
+          state.gitCwds.push(gitOptions.cwd);
+          return defaultGitExec()(args, gitOptions);
         };
+        return mergePublication(
+          openPull(item, current),
+          { ...binding, gitExec },
+          {
+            worktree: mirror ?? item.worktree,
+            ...(mirror
+              ? {
+                  ref: options.storedCandidates
+                    ? (await getItemCandidate(store, id))!.sha
+                    : candidate(id),
+                  ...(options.storedCandidates ? { storedCandidate: true } : {}),
+                }
+              : {}),
+            issue: id,
+            branchKey: id,
+            summary: "Closeout accepted.",
+            closes: true,
+            commit: { title: `${id} change` },
+            fromGitHub: options.githubMirrors === false,
+          },
+        );
       },
       settings: async () => ({
         ...settings,

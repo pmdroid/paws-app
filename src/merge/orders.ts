@@ -1,5 +1,5 @@
 import { journal, journalCaught } from "../journal";
-import { mergeQueueLine, type RepositoryBinding } from "../core";
+import { mergeQueueLine, sleep, type RepositoryBinding } from "../core";
 import {
   artifactPublicationReadySteps,
   clearPullCiFailuresSteps,
@@ -39,17 +39,11 @@ import {
   type Steps,
   type WorkItemRecord,
 } from "../db";
-import {
-  githubQueueLine,
-  githubQueueMerge,
-  type GitHubQueueMergeInput,
-  readPullReview,
-  type GitHubBinding,
-  type OwnComment,
-  type Readiness,
-  type PullCi,
-  type PullMergeable,
-} from "../github";
+import type { ChangeRef, CodeHost } from "../plugins";
+import { readReview } from "./host";
+import { githubQueueLine, mergeThroughHostQueue, type QueueCache } from "./host-queue";
+import type { OwnComment, PullCi, PullMergeable, Readiness } from "./readiness";
+import type { StateLane } from "./result";
 import { ciFixHandoff, ciFixQuestion, ciFixRoundLine, type FailedCiCheck } from "./ci-fix";
 import type { RebaseConflict } from "./budget";
 import { MERGE_REVIEW_REASON } from "./merge-denied";
@@ -283,6 +277,8 @@ export type OrderCapabilities = {
   feedbackNoticed?(q: Q, itemId: string, now: number): Steps<void>;
   readPullCi(item: WorkItemRecord, pull: { number: number; head: string }): Promise<PullCi>;
   ownComment?(repository: string): OwnComment;
+  sleep?(ms: number): Promise<void>;
+  countRead?: StateLane["countRead"];
   readPull(item: WorkItemRecord, pullNumber: number): Promise<PullMergeable | null>;
   /* Invariant: Null when the task's Linear dependencies let it merge. Otherwise the identifiers
    * of the blockers it waits for, empty when none can be named. A held task takes no place in the
@@ -302,11 +298,14 @@ export type MergeContext = {
 };
 
 export type MergePull = {
-  github: GitHubBinding;
+  host: CodeHost;
+  change: ChangeRef;
   repository: RepositoryBinding;
   pull: { number: number; url: string | null };
   head: string;
   signal: AbortSignal;
+  /* Invariant: It throws when Paws may not merge now. */
+  authorize?(): Promise<void>;
 };
 
 export function sendBack(
@@ -396,22 +395,15 @@ export function ciRoundAsync(
 
 export async function mergeQueueTurn(
   { store, item, caps }: MergeContext,
-  repository: { owner: string; repo: string },
-  github: GitHubBinding,
-  pull: { number: number; url: string | null; head: string },
+  published: MergePull,
 ): Promise<MergeWait | Extract<MergeStep, { kind: "returned" | "asked" }> | undefined> {
-  const prNumber = pull.number;
+  const { repository } = published;
+  const pull = { ...published.pull, head: published.head };
   const name = `${repository.owner}/${repository.repo}`;
   const held = function* (q: Q, itemId: string): Steps<boolean> {
     return (yield* caps.dependencyHold(q, itemId)) !== null;
   };
-  const review = await readPullReview({
-    client: github.client,
-    owner: repository.owner,
-    repo: repository.repo,
-    prNumber,
-    ...credentials(github),
-  });
+  const review = await readReview(published, published.head);
   if (await caps.stopped()) return undefined;
   if (
     review === "unreadable" &&
@@ -494,14 +486,8 @@ export async function reviewBeforeGit(
   open: MergePull,
   enqueues: () => Promise<boolean>,
 ): Promise<MergeStep | null> {
-  const { repository, github, pull, head } = open;
-  const review = await readPullReview({
-    client: github.client,
-    owner: repository.owner,
-    repo: repository.repo,
-    prNumber: pull.number,
-    ...credentials(github),
-  });
+  const { repository, pull, head } = open;
+  const review = await readReview(open, head);
   if (await merge.caps.stopped()) return { kind: "obsolete" };
   if (review === "unreadable" && (await enqueues()))
     return { kind: "wait", message: UNREADABLE_REVIEW, queued: true, reason: "review" };
@@ -601,27 +587,28 @@ export async function mergeThroughGitHubQueue(
   merge: MergeContext,
   payload: unknown,
   published: MergePull,
-  queueCache?: GitHubQueueMergeInput["queueCache"],
+  cache?: QueueCache,
 ): Promise<MergeStep | "no_queue"> {
   const { store, item, caps } = merge;
-  const { repository, github, pull, head } = published;
+  const { repository, pull, head } = published;
   const name = `${repository.owner}/${repository.repo}`;
   await store.run((q) => resetOtherLaneCiFailuresSteps(q, item.id, head));
   const watch = githubQueueWatch(payload) ?? { queued: false };
-  const result = await githubQueueMerge({
-    owner: repository.owner,
-    repo: repository.repo,
-    prNumber: pull.number,
-    head,
-    client: github.client,
+  const { host, change, signal, authorize } = published;
+  const lane: StateLane = {
+    host,
+    change,
+    ...(authorize ? { authorize } : {}),
     ...(caps.ownComment ? { ownComment: caps.ownComment(name) } : {}),
-    appId: github.appId,
-    installationId: github.installationId,
-    privateKeyPem: github.privateKeyPem,
-    ...(github.tokenProvider ? { tokenProvider: github.tokenProvider } : {}),
-    queued: watch.queued,
-    ...(queueCache ? { queueCache } : {}),
+    ...(caps.countRead ? { countRead: caps.countRead } : {}),
     isCancelled: () => mergeHeld(merge),
+    sleep: caps.sleep ?? sleep,
+    now: caps.now,
+    signal,
+  };
+  const result = await mergeThroughHostQueue(lane, head, {
+    queued: watch.queued,
+    ...(cache ? { cache } : {}),
     beforeEnqueue: () =>
       store.transaction((q) =>
         enqueueWorkspaceWebhookSteps(q, {
@@ -635,7 +622,6 @@ export async function mergeThroughGitHubQueue(
           now: caps.now(),
         }),
       ),
-    signal: published.signal,
   });
   if (await caps.stopped()) return { kind: "obsolete" };
   if (
@@ -672,9 +658,12 @@ export async function mergeThroughGitHubQueue(
         reason: "ci",
         githubQueue: watch,
         ...(result.outcome === "checks_pending" && result.checks ? { checks: result.checks } : {}),
+        ...(result.outcome === "checks_pending" && result.recheckAt !== undefined
+          ? { recheckAt: result.recheckAt }
+          : {}),
       };
     case "queued": {
-      const line = githubQueueLine(name, result.position, result.state);
+      const line = githubQueueLine(name, result.position);
       if (!watch.queued)
         await store.run((q) =>
           caps.voice.status(
@@ -684,14 +673,9 @@ export async function mergeThroughGitHubQueue(
             `${item.id}:github-queue:added:${head}`,
           ),
         );
-      else if (watch.position !== result.position || watch.state !== result.state)
+      else if (watch.position !== result.position)
         await store.run((q) =>
-          caps.voice.status(
-            q,
-            item,
-            line,
-            `${item.id}:github-queue:${head}:${result.position}:${result.state}`,
-          ),
+          caps.voice.status(q, item, line, `${item.id}:github-queue:${head}:${result.position}`),
         );
       await caps.voice.flush();
       return {
@@ -699,7 +683,7 @@ export async function mergeThroughGitHubQueue(
         message: line,
         head,
         reason: (result.position ?? 1) > 1 ? "ahead" : "ci",
-        githubQueue: { queued: true, position: result.position, state: result.state, line },
+        githubQueue: { queued: true, position: result.position, state: "queued", line },
       };
     }
     case "merged":
@@ -746,59 +730,24 @@ export async function mergeThroughGitHubQueue(
           pull,
           CI_FIX_SOURCE.queue,
         );
-      if (removal.cause === "conflict") {
-        const base = await caps.fetchMain(item).catch((caughtError1) => {
-          journalCaught(caughtError1, "orders.mergeThroughGitHubQueue.fetchMain", item?.id);
-          return null;
-        });
-        const conflict: RebaseConflict = { base, files: null };
-        const budget = await store.run((q) =>
-          rebaseBudgetForSteps(q, item.id, conflict, caps.now()),
+      if (removal.cause === "conflict")
+        return githubQueueConflict(
+          merge,
+          published,
+          `GitHub's merge queue removed the pull request for a conflict${why}.`,
         );
-        if (
-          base !== null &&
-          (await sendBack(
-            merge,
-            "rebase-conflict",
-            function* (q) {
-              return (yield* rebaseBudgetForSteps(q, item.id, conflict, caps.now())).allowed;
-            },
-            REBASE_CONFLICT_INSTRUCTION,
-            {
-              thought: () =>
-                `GitHub's merge queue removed the pull request for a conflict${why}. Sent it back to the agent to rebase.`,
-              conflict: { pullNumber: pull.number, head, base },
-              record: (q, jobId) =>
-                recordRebaseReturnSteps(q, {
-                  itemId: item.id,
-                  jobId,
-                  candidate: head,
-                  reason: "github_queue",
-                  ...conflict,
-                  recordedAt: caps.now(),
-                }),
-            },
-          ))
-        )
-          return { kind: "returned" };
-        const message = `GitHub's merge queue removed the pull request for a conflict${why}.${budget.allowed ? "" : ` ${budget.message}`}`;
-        if (
-          await askHelp(
-            merge,
-            `${message} Reply with guidance to continue, or stop the task.`,
-            budget.allowed ? "merge_help" : "rebase_budget_spent",
-          )
-        ) {
-          await caps.voice.flush();
-          return { kind: "asked" };
-        }
-        return { kind: "failed", reason: "merge", message };
-      }
       return askGitHubQueueRemoval(
         merge,
-        `${removal.actor ? `@${removal.actor}` : "Someone"} removed ${pull.url ?? `pull request #${pull.number}`} from the ${name} GitHub merge queue${why}.`,
+        `Someone removed ${pull.url ?? `pull request #${pull.number}`} from the ${name} GitHub merge queue${why}.`,
       );
     }
+    case "conflict":
+      return githubQueueConflict(merge, published, `${result.message}.`);
+    case "review":
+      return waitForGitHubReview(merge, published, watch, {
+        said: result.message,
+        wait: result.message,
+      });
     case "closed":
       return askGitHubQueueRemoval(
         merge,
@@ -812,6 +761,57 @@ export async function mergeThroughGitHubQueue(
     case "sha_moved":
       return { kind: "failed", reason: "merge", message: result.message };
   }
+}
+
+async function githubQueueConflict(
+  merge: MergeContext,
+  { pull, head }: MergePull,
+  found: string,
+): Promise<MergeStep> {
+  const { store, item, caps } = merge;
+  const base = await caps.fetchMain(item).catch((caughtError1) => {
+    journalCaught(caughtError1, "orders.githubQueueConflict.fetchMain", item.id);
+    return null;
+  });
+  const conflict: RebaseConflict = { base, files: null };
+  const budget = await store.run((q) => rebaseBudgetForSteps(q, item.id, conflict, caps.now()));
+  if (
+    base !== null &&
+    (await sendBack(
+      merge,
+      "rebase-conflict",
+      function* (q) {
+        return (yield* rebaseBudgetForSteps(q, item.id, conflict, caps.now())).allowed;
+      },
+      REBASE_CONFLICT_INSTRUCTION,
+      {
+        thought: () => `${found} Sent it back to the agent to rebase.`,
+        conflict: { pullNumber: pull.number, head, base },
+        record: (q, jobId) =>
+          recordRebaseReturnSteps(q, {
+            itemId: item.id,
+            jobId,
+            candidate: head,
+            reason: "github_queue",
+            ...conflict,
+            recordedAt: caps.now(),
+          }),
+      },
+    ))
+  )
+    return { kind: "returned" };
+  const message = `${found}${budget.allowed ? "" : ` ${budget.message}`}`;
+  if (
+    await askHelp(
+      merge,
+      `${message} Reply with guidance to continue, or stop the task.`,
+      budget.allowed ? "merge_help" : "rebase_budget_spent",
+    )
+  ) {
+    await caps.voice.flush();
+    return { kind: "asked" };
+  }
+  return { kind: "failed", reason: "merge", message };
 }
 
 async function markMergeWait(
@@ -935,17 +935,4 @@ async function askGitHubQueueRemoval(merge: MergeContext, what: string): Promise
     return { kind: "asked" };
   }
   return { kind: "failed", reason: "merge", message: what };
-}
-
-function credentials(
-  github: GitHubBinding,
-):
-  | { tokenProvider: NonNullable<GitHubBinding["tokenProvider"]> }
-  | { appId: string; installationId: string; privateKeyPem: string } {
-  if (github.tokenProvider) return { tokenProvider: github.tokenProvider };
-  return {
-    appId: github.appId,
-    installationId: github.installationId,
-    privateKeyPem: github.privateKeyPem,
-  };
 }

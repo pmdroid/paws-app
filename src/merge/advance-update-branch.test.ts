@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { getWorkItem, listRebaseReturns } from "../db";
 import { setJournalSink } from "../journal";
-import { mergeHarnessPg, pendingCi, type MergeHarnessPg } from "./advance-harness";
+import { mergeHarnessPg, pendingCi, type MergeHarnessPg } from "../../test/merge/advance-harness";
 import { tempStore } from "../../test/pglite";
 
 let harness: MergeHarnessPg | undefined;

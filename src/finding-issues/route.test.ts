@@ -1,13 +1,18 @@
-import { expect, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import {
   bindWorkItemRepository,
+  claimReviewFindingIssueSteps,
+  getWorkItem,
+  saveReviewFindingIssue,
+  reviewFindingKey,
+  workspaceSessionIds,
   insertQueuedItem,
   putWorkspaceUser,
   syncWorkspaceMember,
   type WorkspaceRole,
 } from "../db";
-import { createFakeTracker, REVIEW_FINDING_LABEL } from "../linear";
+import { createFakeTracker } from "../linear";
 import type { StatusReview, StatusReviewFinding } from "../dashboard";
 import { issueWorkspaceSession } from "../workspace";
 import { createFindingIssueRoute } from "./route";
@@ -54,8 +59,17 @@ function review(id = "independent-review"): StatusReview {
   };
 }
 
+const stores: { close(): Promise<void> }[] = [];
+afterEach(() => Promise.all(stores.splice(0).map((store) => store.close())));
+
+async function freshStore() {
+  const store = await tempStore();
+  stores.push(store);
+  return store.db;
+}
+
 async function setup(role: WorkspaceRole | null = "member") {
-  const db = (await tempStore()).db;
+  const db = await freshStore();
   for (const id of ["PAS-633", "PAS-700"]) {
     await insertQueuedItem(db, { id, sessionKey: `ses_${id}` });
     await bindWorkItemRepository(db, id, {
@@ -69,6 +83,30 @@ async function setup(role: WorkspaceRole | null = "member") {
       .insert(q.t.workspace)
       .values({ id: "ws", linearOrganizationId: "org", name: "Kyku", createdAt: NOW }),
   );
+  await seed(
+    db,
+    (q) =>
+      q.orm.insert(q.t.linearSession).values(
+        ["PAS-633", "PAS-700"].map((id) => ({
+          sessionId: "ses_" + id,
+          organizationId: "org",
+          oauthClientId: "client",
+          appUserId: "app",
+          teamId: id,
+          installationObservedAt: 1,
+          createdAt: 0,
+        })),
+      ),
+    (q) =>
+      q.orm.insert(q.t.repositoryCatalog).values({
+        repository: "acme/widgets",
+        owner: "acme",
+        repo: "widgets",
+        remoteUrl: "https://github.com/acme/widgets.git",
+        defaultBranch: "main",
+        refreshedAt: 0,
+      }),
+  );
   await putWorkspaceUser(db, {
     id: "user-1",
     linearUserId: "linear-1",
@@ -81,7 +119,7 @@ async function setup(role: WorkspaceRole | null = "member") {
       userId: "user-1",
       role,
       active: true,
-      teamIds: [],
+      teamIds: ["PAS-633", "PAS-700"],
       now: NOW,
     });
   const { session } = await issueWorkspaceSession(db, {
@@ -90,20 +128,9 @@ async function setup(role: WorkspaceRole | null = "member") {
     now: NOW,
   });
   const tracker = createFakeTracker();
-  for (const id of ["PAS-633", "PAS-700"])
-    tracker.findingIssueTargets.set(`lin-item-${id}`, {
-      teamId: "team-pas",
-      projectId: "project-fixes",
-      states: [
-        { id: "state-backlog", type: "backlog", position: 0 },
-        { id: "state-triage", type: "triage", position: 1 },
-        { id: "state-todo", type: "unstarted", position: 2 },
-      ],
-    });
   const handle = createFindingIssueRoute({
     db,
     reviews: async () => [review()],
-    file: (request, options) => tracker.fileFindingIssue(request, options),
     now: () => NOW + 5,
   });
   const access = {
@@ -127,7 +154,7 @@ async function setup(role: WorkspaceRole | null = "member") {
       access,
     );
   const stored = () => db.run((q) => q.all(q.orm.select().from(q.t.reviewFindingIssue)));
-  return { db, tracker, post, stored };
+  return { db, tracker, post, stored, access };
 }
 
 const fileOld = (itemId = "PAS-633") => ({
@@ -137,28 +164,26 @@ const fileOld = (itemId = "PAS-633") => ({
   explanation: OLD.explanation,
 });
 
-test("filing creates one issue in the item's team and project, in Triage, labelled and related", async () => {
-  const { tracker, post, stored } = await setup();
+const finding = { repository: "acme/widgets", location: OLD.location, text: OLD.explanation };
+const key = reviewFindingKey(finding)!;
+test("a member saves a Linear finding with evidence in Paws without contacting the team", async () => {
+  const { db, tracker, post, stored } = await setup();
   const response = await post(fileOld());
   expect(response?.status).toBe(200);
+  const [row] = await stored();
+  expect(row?.sourceKind).toBe("item");
+  const issue = (await getWorkItem(db, row!.sourceRef))!;
   expect(await response!.json()).toEqual({
-    identifier: "FAKE-1",
-    url: "https://linear.app/fake/issue/FAKE-1",
+    identifier: issue.key,
+    url: ORIGIN + "/dashboard/issues/" + issue.key,
     filed: true,
   });
-  expect(tracker.findingIssues).toHaveLength(1);
-  const issue = tracker.findingIssues[0]!;
-  expect(issue.teamId).toBe("team-pas");
-  expect(issue.projectId).toBe("project-fixes");
-  expect(issue.stateId).toBe("state-triage");
-  expect(tracker.labels).toEqual([
-    { id: issue.labelIds[0]!, name: REVIEW_FINDING_LABEL, teamId: "team-pas" },
-  ]);
-  expect(issue.relations).toEqual([{ type: "related", relatedIssueId: "lin-item-PAS-633" }]);
+  expect(tracker.findingIssues).toEqual([]);
+  expect(tracker.labels).toEqual([]);
   expect(issue.title).toBe(
     "unchecked null: @alice see https://evil.example and PAS-1 — the legacy reader skips the guard when the row is empty",
   );
-  const body = issue.description;
+  const body = issue.brief!.issue.description!;
   expect(body).toContain("- **Severity:** P2");
   expect(body).toContain("- **Location:** `src/retention/legacy.ts:7-9`");
   expect(body).toContain("- **Class of bug:** `unchecked null`");
@@ -168,18 +193,13 @@ test("filing creates one issue in the item's team and project, in Triage, labell
   expect(body).toContain(`\`\`\`text\n${OLD.explanation}\n\`\`\``);
   expect(body).toContain(`\`\`\`text\n${OLD.evidence}\n\`\`\``);
   expect(body.replace(/```text\n[\s\S]*?\n```/g, "")).not.toMatch(/@alice|evil\.example|PAS-1\b/);
-  expect(Object.keys(tracker.findingIssueRequests[0]!).sort()).toEqual([
-    "description",
-    "key",
-    "relatedIssueId",
-    "title",
-  ]);
+  expect(tracker.findingIssueRequests).toEqual([]);
   expect(await stored()).toEqual([
     expect.objectContaining({
       repository: "acme/widgets",
       path: "src/retention/legacy.ts",
       lines: "7-9",
-      identifier: "FAKE-1",
+      identifier: issue.key,
       itemId: "PAS-633",
       filedBy: "user-1",
       filedAt: NOW + 5,
@@ -187,41 +207,85 @@ test("filing creates one issue in the item's team and project, in Triage, labell
   ]);
 });
 
-test("a team without Triage files into Backlog", async () => {
-  const { tracker, post } = await setup();
-  tracker.findingIssueTargets.set("lin-item-PAS-633", {
-    teamId: "team-pas",
-    projectId: null,
-    states: [
-      { id: "state-todo", type: "unstarted", position: 0 },
-      { id: "state-backlog", type: "backlog", position: 1 },
-    ],
-  });
-  expect((await post(fileOld()))?.status).toBe(200);
-  expect(tracker.findingIssues[0]).toMatchObject({ stateId: "state-backlog", projectId: null });
-});
-
-test("a second click, or the same finding on another item, returns the issue and files nothing", async () => {
-  const { tracker, post, stored } = await setup();
-  await post(fileOld());
-  const again = await post(fileOld());
-  expect(await again!.json()).toEqual({
+test("a team without Triage keeps a prior Linear issue and its link", async () => {
+  const { db, tracker, post, stored } = await setup();
+  const url = "https://linear.app/fake/issue/FAKE-1";
+  await saveReviewFindingIssue(db, {
+    key,
+    repository: finding.repository,
+    path: "src/retention/legacy.ts",
+    lines: "7-9",
+    sourceKind: "linear",
+    sourceRef: "old",
     identifier: "FAKE-1",
-    url: "https://linear.app/fake/issue/FAKE-1",
+    url,
+    itemId: "PAS-633",
+    filedBy: null,
+    filedAt: NOW,
+  });
+  expect(await (await post(fileOld()))!.json()).toEqual({
+    identifier: "FAKE-1",
+    url,
     filed: false,
   });
-  const other = await post(fileOld("PAS-700"));
-  expect(await other!.json()).toMatchObject({ identifier: "FAKE-1", filed: false });
-  expect(tracker.findingIssueRequests).toHaveLength(1);
+  expect(tracker.findingIssueRequests).toEqual([]);
+  expect(await stored()).toHaveLength(1);
+  await db.run((q) =>
+    q.exec(
+      q.orm
+        .update(q.t.reviewFindingIssue)
+        .set({ itemId: null })
+        .where(eq(q.t.reviewFindingIssue.key, key)),
+    ),
+  );
+  const hidden = (await post(fileOld()))!;
+  expect(hidden.status).toBe(409);
+  expect(await hidden.text()).not.toContain("FAKE-1");
+});
+
+test("another visible review can reuse the link, but a member outside the original team cannot", async () => {
+  const { db, tracker, post, stored, access } = await setup();
+  await post(fileOld());
+  const [row] = await stored();
+  for (const id of ["PAS-633", "PAS-700"]) {
+    const again = await post(fileOld(id));
+    expect(await again!.json()).toEqual({
+      identifier: row!.identifier,
+      url: row!.url,
+      filed: false,
+    });
+  }
+  await syncWorkspaceMember(db, {
+    ...access.principal,
+    role: "member",
+    active: true,
+    teamIds: ["PAS-700"],
+    now: NOW + 10,
+  });
+  const scope = await workspaceSessionIds(db, "ws", "user-1", "client");
+  expect(scope).toContain("ses_PAS-700");
+  expect(scope).not.toContain("item:" + row!.sourceRef);
+  expect((await post(fileOld("PAS-700")))?.status).toBe(409);
+  access.sessionIds = scope;
+  expect((await post(fileOld()))?.status).toBe(404);
+  expect(tracker.findingIssueRequests).toEqual([]);
   expect(await stored()).toHaveLength(1);
 });
 
-test("two clicks at once file one issue", async () => {
-  const { tracker, post } = await setup();
-  const [first, second] = await Promise.all([post(fileOld()), post(fileOld())]);
-  expect(await first!.json()).toMatchObject({ identifier: "FAKE-1" });
-  expect(await second!.json()).toMatchObject({ identifier: "FAKE-1" });
-  expect(tracker.findingIssueRequests).toHaveLength(1);
+test("two clicks at once save one follow-up even after a stale claim", async () => {
+  const { db, tracker, post, stored } = await setup();
+  await db.transaction((q) =>
+    claimReviewFindingIssueSteps(q, { key, finding, itemId: "PAS-633", by: "user-1", now: NOW }),
+  );
+  const responses = await Promise.all([post(fileOld()), post(fileOld())]);
+  const [row] = await stored();
+  const results = await Promise.all(
+    responses.map(async (r) => (await r!.json()) as { identifier: string; filed: boolean }),
+  );
+  expect(results.map((r) => r.identifier)).toEqual([row!.identifier, row!.identifier]);
+  expect(results.filter((r) => r.filed)).toHaveLength(1);
+  expect(await db.run((q) => q.all(q.orm.select().from(q.t.workStart)))).toHaveLength(1);
+  expect(tracker.findingIssueRequests).toEqual([]);
 });
 
 test("a revoked member gets 403 and nothing is filed", async () => {
@@ -259,15 +323,11 @@ test("a missing CSRF token or another origin is refused", async () => {
   expect(await stored()).toEqual([]);
 });
 
-test("a Linear error shows its message and stores nothing", async () => {
+test("a Linear error cannot stop a member from saving a follow-up", async () => {
   const { tracker, post, stored } = await setup();
   tracker.findingIssueFailures.push(new Error("Linear rate limit reached"));
-  const response = await post(fileOld());
-  expect(response?.status).toBe(502);
-  expect(await response!.json()).toEqual({
-    error: "Linear did not file the issue: Linear rate limit reached",
-  });
-  expect(await stored()).toEqual([]);
+  expect((await post(fileOld()))?.status).toBe(200);
+  expect(await stored()).toHaveLength(1);
   expect(tracker.findingIssues).toEqual([]);
 });
 
@@ -288,9 +348,8 @@ test("only a pre-existing finding of a visible item can be filed", async () => {
 
 test("signed out is 401, and other paths are not this route's", async () => {
   const handle = createFindingIssueRoute({
-    db: (await tempStore()).db,
+    db: await freshStore(),
     reviews: async () => [],
-    file: undefined,
   });
   expect(
     (await handle(new Request(`${ORIGIN}${PATH}`, { method: "POST" }), undefined))?.status,

@@ -1,5 +1,5 @@
-import type { SerialMergeResult } from "../github";
 import type { StoredQuestion } from "../questions";
+import type { SerialMergeResult } from "./result";
 
 export const RETRY_MERGE = "Retry merge";
 
@@ -16,23 +16,21 @@ export function retriesMerge(question: Pick<StoredQuestion, "options" | "answer"
 }
 
 export function refusedForPendingCheck(
-  result: Pick<SerialMergeResult, "outcome" | "status" | "reason"> | null,
+  result: Pick<SerialMergeResult, "outcome" | "reason"> | null,
 ): boolean {
   return (
     result?.outcome === "merge_denied" &&
-    result.status === 405 &&
     /required status check "[^"]*" is (?:queued|in progress|expected)/i.test(result.reason ?? "")
   );
 }
 
 export function mergeDeniedQuestion(denial: {
-  status: number | undefined;
   reason: string | undefined;
   head: string;
   pullUrl: string | null;
 }): string {
   return [
-    `GitHub refused to merge the pull request${denial.status === undefined ? "" : ` with status ${denial.status}`}.`,
+    "GitHub refused to merge the pull request.",
     denial.reason ? `GitHub says: ${denial.reason}` : "GitHub gave no reason.",
     ...(denial.pullUrl ? [`Pull request: ${denial.pullUrl}`] : []),
     `Head: ${denial.head}.`,
