@@ -960,7 +960,7 @@ test.each([true, false])(
       const original = join(dir, ".claude/.credentials.json");
       const before = readFileSync(original);
       const replacement = { path: ".claude/.credentials.json", data: "e30=" };
-      for (const path of [".codex/auth.json", replacement.path]) {
+      for (const path of [".codex/auth.json", replacement.path, ".paws/api-key.json"]) {
         plane.files = [replacement, { path, data: "e30=" }];
         expect((await daemon.pollCommands()).rejected).toEqual(["account_unavailable"]);
         expect(readFileSync(original).equals(before)).toBe(true);
@@ -1001,5 +1001,29 @@ test("a redirected home cannot abort the credential poll", async () => {
     symlinkSync(home, target);
     plane.commands = () => [command("unsafe-check", "login_check")];
     expect((await daemon.pollCommands()).rejected).toEqual(["account_unavailable"]);
+  });
+});
+
+test("a busy binding admits a concurrent command using the identical access grant", async () => {
+  await withRunner(async ({ daemon, home, plane }) => {
+    const data = Buffer.from(
+      JSON.stringify({
+        claudeAiOauth: {
+          accessToken: "synthetic",
+          refreshToken: null,
+          expiresAt: plane.now + 3600000,
+        },
+      }),
+    ).toString("base64");
+    plane.files = [{ path: ".claude/.credentials.json", data }];
+    plane.commands = () => [command("access-one", "login_check")];
+    expect((await daemon.pollCommands()).rejected).toEqual([]);
+    const active = join(openRunnerAccountHome(home, account, "claude"), ".paws-active");
+    mkdirSync(active, { recursive: true });
+    writeFileSync(join(active, EXECUTION), JSON.stringify({ scope: "0123456789abcdef" }));
+    plane.commands = () => [command("access-two", "login_check")];
+    const result = await daemon.pollCommands();
+    expect(result.rejected).toEqual([]);
+    expect(result.commands.map((c) => c.id)).toContain("access-two");
   });
 });

@@ -48,6 +48,7 @@ import {
   type RunnerAgentCredentialStore,
   type RunnerCodingAgent,
 } from "../runner-protocol";
+import { runnerCredentialProfile } from "./credential-profiles";
 import { ExecutionIdSchema } from "./jobs";
 import { listExecutionProcesses, startTime } from "./processes";
 import { SETGID, clearInheritedSetgid, sharedDirectoryAllowed } from "./shared";
@@ -391,9 +392,7 @@ export function runnerAgentCredentials(
     },
     write(account, agent, written, replace = false) {
       // Security: Reject the entire delivery before it can replace any existing file.
-      const allowed = new Set(RUNNER_AGENT_CREDENTIAL_FILES[agent]);
-      for (const { path } of written)
-        if (!allowed.delete(path)) throw new RunnerAccountHomeError("Agent sign-in is unsafe");
+      runnerCredentialProfile(agent).validate(written);
       if (tmpfs && agent === "opencode") {
         if (owners.agentUid === owners.runnerUid)
           throw new RunnerAccountHomeError("Issue VM OpenCode requires paws-agent");

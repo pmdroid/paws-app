@@ -487,7 +487,8 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
         if (
           written.length &&
           accessCredentialExpiry(written) !== null &&
-          credential.version >= held.version
+          credential.version >= held.version &&
+          agentCredentialDigest(written) !== agentCredentialDigest(previous)
         )
           held = undefined;
         else written = previous;
