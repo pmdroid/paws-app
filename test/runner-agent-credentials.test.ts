@@ -70,7 +70,9 @@ const plugin = {
 async function withRunner(
   run: (runner: {
     daemon: ReturnType<typeof openRunnerDaemon>;
-    restart: () => ReturnType<typeof openRunnerDaemon>;
+    restart: (
+      provider?: RunnerDaemonOptions["refreshAgentCredential"],
+    ) => ReturnType<typeof openRunnerDaemon>;
     home: string;
     root: string;
     uploads: unknown[];
@@ -204,14 +206,14 @@ async function withRunner(
   });
   const address = enrollment.address();
   if (!address || typeof address === "string") throw new Error("Enrollment has no port");
-  const open = () =>
+  const open = (provider = refresh?.provider) =>
     openRunnerDaemon({
       root: join(root, "daemon"),
       controlPlaneUrl: `https://localhost:${address.port}`,
       runnerApiUrl: `https://localhost:${listener.port}`,
       serverCa: server.cert,
       agentCredentials: runnerAgentCredentials(home, undefined, issueVm),
-      refreshAgentCredential: refresh?.provider,
+      refreshAgentCredential: provider,
       accountBindings: () =>
         pluginBinding
           ? [{ bindingId: account.bindingId, agent: plugin.providerId, provider: plugin }]
@@ -220,9 +222,9 @@ async function withRunner(
       now: () => Math.max(plane.now, Date.now()),
     });
   let daemon = open();
-  const restart = () => {
+  const restart = (provider?: RunnerDaemonOptions["refreshAgentCredential"]) => {
     daemon.close();
-    daemon = open();
+    daemon = open(provider);
     return daemon;
   };
   try {
@@ -428,6 +430,7 @@ test("a late renewal from the same delivery cannot restore an older sign-in", as
     };
     finish("second", 300);
     await sync(daemon);
+    daemon.restoreCredentials("pending");
     finish("first", 200);
     await sync(daemon);
     expect(uploads).toHaveLength(1);
@@ -804,6 +807,204 @@ test("a returned sign-in for a different profile never reaches the account", asy
   });
 });
 
+const accessOnly = () =>
+  JSON.stringify({
+    claudeAiOauth: { accessToken: "fixture", refreshToken: null, expiresAt: Date.now() + 60000 },
+  });
+
+function returnedFiles(daemon: ReturnType<typeof openRunnerDaemon>, files: typeof stored) {
+  const context = agentCredentialReturnContext(EXECUTION);
+  return sealForRunner(daemon.credentialRecipient(), JSON.stringify(files), context);
+}
+
+test.each(["late", "replaced"])(
+  "an unverified return pauses only its binding across restart until %s",
+  async (mode) => {
+    await withRunner(async ({ daemon, restart, plane, home }) => {
+      plane.commands = () => ["lost-return", "waiting"].map((id) => command(id, "login_check"));
+      expect((await daemon.pollCommands()).rejected).toEqual([]);
+      daemon.returnCredentials("lost-return", EXECUTION, null);
+      await daemon.acknowledgeCommand("lost-return");
+      await sync(daemon);
+      daemon = restart();
+      plane.commands = () => [command("hold-retry", "login_check")];
+      expect((await daemon.pollCommands()).rejected).toEqual(["account_unavailable"]);
+      const dir = openRunnerAccountHome(home, account, "claude");
+      expect(existsSync(join(dir, stored[0]!.path))).toBe(false);
+      if (mode === "late") {
+        writeReturnedCredentials(dir, EXECUTION, returnedFiles(daemon, stored));
+        await sync(daemon);
+      } else plane.version++;
+      expect((await daemon.pollCommands()).rejected).toEqual([]);
+      if (mode === "replaced") await expect(daemon.prepareCredentials("waiting")).rejects.toThrow();
+    });
+  },
+  30000,
+);
+
+test.each([true, false])(
+  "lease upgrade preserves a legacy return, paused %s",
+  async (paused) => {
+    await withRunner(async ({ daemon, plane, restart, uploads }) => {
+      plane.commands = () => [command("upgrade", "login_check")];
+      await daemon.pollCommands();
+      if (paused) daemon.returnCredentials("upgrade", EXECUTION, null);
+      await daemon.acknowledgeCommand("upgrade");
+      daemon = restart(async () => {
+        throw new Error("Not ready to refresh");
+      });
+      await sync(daemon);
+      if (paused) {
+        plane.commands = () => [command("after-upgrade", "login_check")];
+        plane.sealed = false;
+        const { commands } = await daemon.pollCommands();
+        expect(commands.map((c) => c.id)).not.toContain("after-upgrade");
+        plane.sealed = true;
+        plane.commands = () => [command("next-upgrade", "login_check")];
+        expect((await daemon.pollCommands()).rejected).toEqual(["account_unavailable"]);
+      }
+      const files = [{ ...stored[0]!, data: token("synthetic-upgrade") }];
+      const renewed = returnedFiles(daemon, files);
+      daemon.returnCredentials("upgrade", EXECUTION, Buffer.from(renewed));
+      await sync(daemon);
+      expect(uploads).toHaveLength(1);
+    });
+  },
+  30000,
+);
+
+test("a pre-upgrade access-only return needs no upload or hold", async () => {
+  await withRunner(async ({ daemon, plane, home, restart, uploads }) => {
+    plane.commands = () => [command("before", "login_check")];
+    await daemon.pollCommands();
+    const file = join(openRunnerAccountHome(home, account, "claude"), stored[0]!.path);
+    writeFileSync(file, accessOnly());
+    expect(runnerAgentCredentials(home).leased!(account, "claude")).toBe(true);
+    daemon = restart(async () => {
+      throw new Error("Unexpected refresh");
+    });
+    agentTurn(daemon, home, "before");
+    await sync(daemon);
+    plane.commands = () => [command("after", "login_check")];
+    expect((await daemon.pollCommands()).rejected).toEqual([]);
+    expect(uploads).toHaveLength(0);
+  });
+}, 30000);
+
+test("a failed renewal upload blocks new turns until confirmed by Paws", async () => {
+  await withRunner(async ({ daemon, home, plane, restart }) => {
+    plane.commands = () => [command("return-upload", "login_check")];
+    expect((await daemon.pollCommands()).rejected).toEqual([]);
+    const file = join(openRunnerAccountHome(home, account, "claude"), stored[0]!.path);
+    writeFileSync(file, JSON.stringify({ claudeAiOauth: { refreshToken: "synthetic-change" } }));
+    agentTurn(daemon, home, "return-upload");
+    plane.failUploads = true;
+    await sync(daemon);
+    daemon = restart();
+    const data = Buffer.from(accessOnly()).toString("base64");
+    plane.files = [{ ...stored[0]!, data }];
+    plane.commands = () => [command("after-upload", "login_check")];
+    expect((await daemon.pollCommands()).rejected).toEqual([]);
+    expect(daemon.pendingCommands().some((c) => c.id === "after-upload")).toBe(false);
+    expect(existsSync(file)).toBe(false);
+    await sync(daemon);
+    expect(existsSync(file)).toBe(false);
+    await expect(daemon.prepareCredentials("after-upload")).rejects.toThrow();
+    daemon.returnCredentials("after-upload", EXECUTION, null);
+    plane.failUploads = false;
+    await sync(daemon);
+    plane.version++;
+    plane.commands = () => [command("confirmed", "login_check")];
+    expect((await daemon.pollCommands()).commands.some((c) => c.id === "confirmed")).toBe(true);
+    await daemon.prepareCredentials("confirmed");
+  });
+}, 30000);
+
+test.each(["worker", "upload", "sibling", "delayed", "queued"])(
+  "VM reboot with an unconfirmed %s",
+  async (stage) => {
+    const sibling = stage === "sibling";
+    await withRunner(async ({ daemon, plane, home, restart, store }) => {
+      const commands = [command("before-reboot", "login_check")];
+      if (sibling) commands.push(command("unresolved", "login_check"));
+      plane.commands = () => commands;
+      await daemon.pollCommands();
+      const file = join(openRunnerAccountHome(home, account, "claude"), stored[0]!.path);
+      writeFileSync(file, JSON.stringify({ claudeAiOauth: { refreshToken: "fixture-reboot" } }));
+      if (stage === "delayed") {
+        plane.version--;
+        plane.commands = () => [command("older", "login_check")];
+        expect((await daemon.pollCommands()).rejected).toEqual([]);
+        plane.version++;
+        const sealed = returnedFiles(daemon, stored);
+        daemon.returnCredentials("before-reboot", EXECUTION, Buffer.from(sealed));
+      } else if (stage !== "worker") agentTurn(daemon, home, "before-reboot");
+      if (sibling) daemon.returnCredentials("unresolved", EXECUTION, null);
+      if (stage === "queued")
+        plane.beforeUpload = async () => {
+          plane.commands = () => [command("queued", "login_check")];
+          await daemon.pollCommands();
+        };
+      plane.failUploads = !(sibling || stage === "queued");
+      await sync(daemon);
+      if (!plane.failUploads) plane.version++;
+      daemon.close();
+      rmSync(store!, { recursive: true });
+      mkdirSync(store!, { mode: 0o700 });
+      daemon = restart();
+      plane.commands = () => [command("after-reboot", "login_check")];
+      expect((await daemon.pollCommands()).rejected).toEqual(["account_unavailable"]);
+      plane.version++;
+      expect((await daemon.pollCommands()).rejected).toEqual([]);
+      if (stage === "queued") await expect(daemon.prepareCredentials("queued")).rejects.toThrow();
+    }, true);
+  },
+  30000,
+);
+
+test("a second renewal cannot settle another turn's unverified account return", async () => {
+  await withRunner(async ({ daemon, plane, restart, uploads }) => {
+    const device = (id: string, at: number) => [
+      {
+        path: ".codex/auth.json",
+        data: Buffer.from(
+          JSON.stringify({
+            tokens: { account_id: id, access_token: String(at), refresh_token: "fixture" },
+            last_refresh: new Date(at * 1000).toISOString(),
+          }),
+        ).toString("base64"),
+      },
+    ];
+    const request = (id: string) => ({ ...command(id, "login_check"), agent: "codex" as const });
+    plane.files = device("original", 100);
+    plane.commands = () => [request("one"), request("two")];
+    expect((await daemon.pollCommands()).rejected).toEqual([]);
+    const send = (id: string, values: typeof stored) => {
+      const sealed = returnedFiles(daemon, values);
+      daemon.returnCredentials(id, EXECUTION, Buffer.from(sealed));
+    };
+    send("one", device("original", 200));
+    daemon.returnCredentials("two", EXECUTION, null);
+    await sync(daemon);
+    expect(uploads).toHaveLength(1);
+    daemon = restart();
+    plane.version++;
+    plane.commands = () => [request("three")];
+    for (const wrong of [
+      device("different", 300),
+      device("", 300),
+      [{ path: ".paws/api-key.json", data: Buffer.from("{}").toString("base64") }],
+      [{ path: ".codex/auth.json", data: Buffer.from("{}").toString("base64") }],
+    ]) {
+      send("two", wrong);
+      expect((await daemon.pollCommands()).rejected).toEqual(["account_unavailable"]);
+    }
+    send("two", device("original", 150));
+    expect((await daemon.pollCommands()).rejected).toEqual([]);
+    expect(uploads).toHaveLength(1);
+  });
+}, 30000);
+
 test("a missing credentials result keeps the stored version and the runner's copy still leaves", async () => {
   await withRunner(async ({ daemon, home, uploads, plane }) => {
     plane.commands = () => [command("check-2", "login_check")];
@@ -869,6 +1070,10 @@ test("an upload whose answer was lost is sent again unchanged, and the next comm
     await sync(daemon);
     plane.commands = () => [command("check-5", "login_check")];
     await daemon.pollCommands();
+    expect(existsSync(credentials)).toBe(false);
+    plane.receipt = "written";
+    await sync(daemon);
+    daemon.restoreCredentials("check-5");
     expect(readFileSync(credentials, "utf8")).toBe('{"claudeAiOauth":{"refreshToken":"r2"}}');
     writeFileSync(credentials, '{"claudeAiOauth":{"refreshToken":"r3"}}');
     agentTurn(daemon, home, "check-5");

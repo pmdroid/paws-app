@@ -1,3 +1,4 @@
+import { generateKeyPairSync } from "node:crypto";
 import { expect, test } from "bun:test";
 import { isTransient, retryAfterMs, type HostAnswer } from "../../core";
 import {
@@ -7,6 +8,8 @@ import {
   GitHubTokenError,
   isGitHubWorkspaceFault,
 } from "../../git";
+import { AGENT_READ_PERMISSIONS } from "../types";
+import { createAppTokenProvider } from "./provider";
 import { createGitHubRepositoryAccess } from "./repository-access";
 
 const NOW = 1_800_000_000_000;
@@ -94,4 +97,51 @@ test("a repository GitHub refuses and a GitHub without an answer stay different"
   expect(limited).toMatchObject({ state: "unavailable", retryAt: NOW + 60_000 });
   expect(retryAfterMs(thrown(limited))).toBeGreaterThan(0);
   await expect(answer(new Error("GitHub integration replaced."))).rejects.toThrow("replaced");
+});
+
+test("the agent's token names one repository and only reads", async () => {
+  const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const asked: unknown[] = [];
+  let grant: (permissions: Record<string, string>) => Record<string, string> = (same) => same;
+  const app = createAppTokenProvider({
+    client: {
+      async request({ path, body }) {
+        asked.push({ path, body });
+        const { permissions } = body as { permissions: Record<string, string> };
+        return {
+          status: 201,
+          body: {
+            token: "synthetic-read",
+            expires_at: new Date(NOW + 3_600_000).toISOString(),
+            repository_selection: "selected",
+            repositories: [{ name: "widgets", full_name: "acme/widgets" }],
+            permissions: grant(permissions),
+          },
+        };
+      },
+    },
+    appId: "99",
+    installationId: "7",
+    privateKeyPem: privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
+    owner: "acme",
+    repo: "widgets",
+    now: () => new Date(NOW),
+  });
+  const access = createGitHubRepositoryAccess({ now: () => NOW, account: () => app });
+  expect(await access.agentReadToken("acme/widgets")).toEqual({
+    state: "ready",
+    value: { hostname: "github.com", token: "synthetic-read", expiresAt: NOW + 3_600_000 },
+  });
+  expect(asked).toEqual([
+    {
+      path: "/app/installations/7/access_tokens",
+      body: { repositories: ["widgets"], permissions: AGENT_READ_PERMISSIONS },
+    },
+  ]);
+  expect(new Set(Object.values(AGENT_READ_PERMISSIONS))).toEqual(new Set(["read"]));
+  grant = (permissions) => ({ ...permissions, contents: "write" });
+  expect(await access.agentReadToken("acme/widgets")).toEqual({
+    state: "refused",
+    message: "agent read token grants unexpected permissions",
+  });
 });

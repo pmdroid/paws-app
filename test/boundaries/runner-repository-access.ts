@@ -1,7 +1,7 @@
 export default [
   "core",
   "journal",
-  "github",
+  "plugins",
   "runner-work",
   "runner-repository-commands",
   "runner-protocol",

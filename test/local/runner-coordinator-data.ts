@@ -143,12 +143,6 @@ export async function probeRunnerCoordinatorData(
     },
     repositoryAccess: {
       host,
-      github: {
-        async mintInstallationToken(): Promise<never> {
-          throw new Error("A runner gets no repository token");
-        },
-      },
-      installationForRepository: async () => null,
     },
     transcripts: { objects, key: randomBytes(32) },
   };

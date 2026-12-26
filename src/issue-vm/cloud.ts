@@ -239,6 +239,7 @@ export function createCloudIssueVmDrivers(
         const billing = pluginBilling(plugin, store, now);
         const driver = installedVmDriver(plugin, {
           startupVmOptions: installed.startupVmOptions,
+          billing,
           store,
           now,
           mintToken,
@@ -250,12 +251,7 @@ export function createCloudIssueVmDrivers(
           runnerVersion: installed.runnerVersion,
           loadBootstrap: async () => recordingJoins(store, now, await installed.bootstrap(plugin)),
         });
-        if (driver) {
-          if (plugin.catalogue.billedWhile !== "awake")
-            driver.placementProblem =
-              "This plugin needs billing for the entire VM lifetime, which Paws cannot track yet.";
-          drivers[id] = billing.guard(driver);
-        }
+        if (driver) drivers[id] = billing.guard(driver);
       } catch {
         journal(`Could not initialize the issue VM driver for ${id}.`);
       }

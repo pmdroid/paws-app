@@ -6,6 +6,7 @@ import {
   CLOSED_TURNS_KEPT,
   createAgentReadTokens,
 } from "../src/runner-repository-access";
+import { agentReadTokenFrom } from "./agent-read-host";
 
 const HOUR = 60 * 60_000;
 let lines: string[] = [];
@@ -22,6 +23,7 @@ function fixture(
     revokeFails?: boolean;
     stored?: string[];
     mintWait?: () => Promise<void>;
+    tokenFor?: Parameters<typeof createAgentReadTokens>[0]["tokenFor"];
   } = {},
 ) {
   const stored = { tokens: [...(options.stored ?? [])] };
@@ -41,8 +43,9 @@ function fixture(
     },
   };
   const tokens = createAgentReadTokens({
-    github,
-    installationForRepository: async (repository) => (repository === "acme/monorepo" ? "7" : null),
+    tokenFor:
+      options.tokenFor ??
+      agentReadTokenFrom(github, (repository) => (repository === "acme/monorepo" ? "7" : null)),
     async revoke(token) {
       revoked.push(token);
       if (options.revokeFails) throw new Error("installation token revoke failed with status 500");
@@ -93,6 +96,20 @@ test("Paws refuses to mint without a repository or an installation, with one jou
     expect(await f.tokens.credential("C1")).toBeNull();
     expect(lines).toHaveLength(1);
     expect(lines[0]).toContain("mint failed");
+  }
+});
+
+test("a token for another command line tool, or one that lives too long, never reaches the runner", async () => {
+  const clock = 1_800_000_000_000;
+  for (const value of [
+    { hostname: "git.example.test", token: "synthetic", expiresAt: clock + HOUR },
+    { hostname: "github.com", token: "synthetic", expiresAt: clock + 2 * HOUR },
+  ]) {
+    lines = [];
+    const f = fixture({ tokenFor: async () => ({ state: "ready", value }) });
+    expect(await f.open()).toBe(false);
+    expect(await f.tokens.credential("C1")).toBeNull();
+    expect(lines).toEqual([expect.stringContaining("returned an unusable read token")]);
   }
 });
 

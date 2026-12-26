@@ -104,6 +104,7 @@ import {
   candidateRef,
   git,
   mirrorPath,
+  NO_HOST_READ_PROMPT,
   recoverAcpConversation,
   snapshotAgentInputs,
   snapshotImplementationSkills,
@@ -1904,12 +1905,14 @@ export function createRemoteAgentRunner(options: {
                 localSessionId ??
                 (restorePlan?.eligible ? restorePlan.restoreSession.sessionId : undefined);
               const commandId = Bun.randomUUIDv7();
-              const githubRead =
+              const wantsHostRead =
                 !isChecks &&
                 !taskScope &&
                 turnNeeds(input).tools &&
                 input.readOnly !== true &&
-                input.githubRead !== undefined &&
+                input.githubRead !== undefined;
+              const githubRead =
+                wantsHostRead &&
                 options.agentRead !== undefined &&
                 (await options.agentRead.open({
                   commandId,
@@ -1942,6 +1945,7 @@ export function createRemoteAgentRunner(options: {
                       restoreCheckpoint ? restoredCheckpointNote(restoreCheckpoint.sha) : undefined,
                       replayed,
                       githubRead ? input.githubRead!.prompt : undefined,
+                      wantsHostRead && !options.agentRead ? NO_HOST_READ_PROMPT : undefined,
                     ]
                       .filter(Boolean)
                       .join("\n\n");

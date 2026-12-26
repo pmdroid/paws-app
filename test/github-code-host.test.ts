@@ -720,11 +720,11 @@ const actions =
   };
 
 describe("GitHub's optional parts", () => {
-  test("only what comes later is missing", () => {
+  test("GitHub has every part", () => {
     const { plugin, context, connection } = gitHubFixture();
     const host = plugin.host(context, connection);
     const parts = Object.keys(CODE_HOST_PARTS) as CodeHostPart[];
-    expect(parts.filter((part) => "state" in hostPart(host, part))).toEqual(["agentReadToken"]);
+    expect(parts.filter((part) => "state" in hostPart(host, part))).toEqual([]);
   });
 
   test("a change enters the merge queue at its exact head and leaves it", async () => {

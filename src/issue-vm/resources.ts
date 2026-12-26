@@ -34,7 +34,14 @@ export function buildIssueVmProviders(
   installed: readonly VmProviderPlugin[],
 ): readonly VmProviderCatalogue[] {
   const providers = new Map<string, VmProviderCatalogue>(vmProviders().map((p) => [p.id, p]));
-  for (const { definition, catalogue, adapter, capabilities, runnerBootstrap } of installed) {
+  for (const {
+    definition,
+    catalogue,
+    adapter,
+    capabilities,
+    runnerBootstrap,
+    billing,
+  } of installed) {
     const id = definition.name;
     if (!providers.has(id))
       providers.set(id, {
@@ -48,9 +55,13 @@ export function buildIssueVmProviders(
           price: (size) => readCatalogue(() => catalogue.price(size)),
           smallest: (spec) => readCatalogue(() => catalogue.smallest(spec)),
         },
+        ...(catalogue.billedWhile === "exists" && supportsVmBilling(billing)
+          ? { allocationLedger: true }
+          : {}),
         verifiesInbound: typeof adapter.verifyInbound === "function",
         firstBoot: runnerBootstrap?.kind === "first-boot",
         reuseSleeping:
+          catalogue.billedWhile === "awake" &&
           runnerBootstrap?.kind === "remote-exec" &&
           capabilities.sleep &&
           definition.vm?.reuseSleeping !== false,
@@ -140,16 +151,24 @@ export function exeDevIssueVmSize(spec: IssueVmSpec) {
   const size = exeDevCatalogue.smallest(wanted(spec));
   return size ? displaySize(size) : undefined;
 }
-export function confirmedIssueVmQuote(catalogue: VmCatalogue, selected: VmSize) {
+export function confirmedIssueVmQuote(catalogue: VmCatalogue, selected: VmSize, ledger = false) {
   const { cpu, memoryGb, diskGb, hourlyUsd } = selected;
   if (
-    catalogue.billedWhile !== "awake" ||
+    (catalogue.billedWhile !== "awake" && !(catalogue.billedWhile === "exists" && ledger)) ||
     hourlyUsd === null ||
     !Number.isFinite(hourlyUsd) ||
     hourlyUsd < 0
   )
     return null;
-  return catalogue.price({ cpu, memoryGb, diskGb })?.hourlyUsd === hourlyUsd ? hourlyUsd : null;
+  const price = catalogue.price({ cpu, memoryGb, diskGb });
+  if (
+    catalogue.billedWhile === "exists" &&
+    (hourlyUsd <= 0 ||
+      selected.stoppedHourlyUsd !== hourlyUsd ||
+      price?.stoppedHourlyUsd !== hourlyUsd)
+  )
+    return null;
+  return price?.hourlyUsd === hourlyUsd ? hourlyUsd : null;
 }
 export function issueVmHourlyUsd(
   { provider, spec, provisionedSize }: Pick<IssueVm, "provider" | "spec" | "provisionedSize">,
@@ -170,7 +189,11 @@ export function issueVmAwakeRate(
   providers: readonly VmProviderCatalogue[] = vmProviders(),
 ) {
   const provider = providers.find(({ id }) => id === interval.provider);
-  if (provider?.allocationLedger && provider.catalogue.billedWhile === "exists")
+  if (
+    interval.hourlyUsd === null &&
+    provider?.allocationLedger &&
+    provider.catalogue.billedWhile === "exists"
+  )
     return "allocation";
   const price = interval.hourlyUsd ?? issueVmHourlyUsd(interval, providers);
   return price !== null && Number.isFinite(price) && price >= 0 ? price : null;

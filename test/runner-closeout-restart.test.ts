@@ -4,6 +4,8 @@ import { boundHeartbeat } from "./bound-runner-account";
 import { boundPlacementAccounts } from "./bound-runner-account";
 import { createFakeGitHub } from "../src/github";
 import { createAgentReadAccess, createAgentReadTokens } from "../src/runner-repository-access";
+import { NO_HOST_READ_PROMPT } from "../src/acp";
+import { agentReadTokenFrom } from "./agent-read-host";
 import { generateKeyPairSync } from "node:crypto";
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -1104,6 +1106,26 @@ test("a turn without a token still runs, and a stopped turn revokes its token", 
   }
 }, 60_000);
 
+test("without a read token from the code host the agent is told that gh is not signed in", async () => {
+  const f = await fixture();
+  try {
+    const running = f.services.backend.forItem(f.item.id)({
+      ...f.checks(new AbortController().signal),
+      githubRead: { prompt: READ_PROMPT },
+    });
+    await f.until(() => f.placed.length === 1);
+    const command = f.placed[0]!;
+    expect(command.type === "run" && command.githubRead).toBeUndefined();
+    const prompt = command.type === "run" ? command.prompt : "";
+    expect(prompt).toContain(NO_HOST_READ_PROMPT);
+    expect(prompt).not.toContain(READ_PROMPT);
+    await f.finish(command, { candidateSha: f.head, closeoutReport: REPORT });
+    expect(await running).toMatchObject({ stopReason: "end_turn" });
+  } finally {
+    await f.close();
+  }
+}, 60_000);
+
 test("a turn Paws reattaches after a restart gets a fresh read lease, and the old one is revoked", async () => {
   const read = recordingAgentRead();
   const f = await fixture(read.agentRead);
@@ -1156,13 +1178,13 @@ test("a new control-plane process rebuilds read access using a persisted overlap
         import { createRunnerWork } from "./src/runner-work";
         import { createAgentReadAccess, createAgentReadTokens } from "./src/runner-repository-access";
         import { createFakeGitHub } from "./src/github";
+        import { agentReadTokenFrom } from "./test/agent-read-host";
         const store = await openPawsStore({ url: null, pgliteDir: process.env.PROBE_DIR });
         try {
           const work = createRunnerWork({ store: store.store, keyId: "fixture",
             privateKey: generateKeyPairSync("ed25519").privateKey, eventKey: Buffer.alloc(32, 7) });
           const github = createFakeGitHub();
-          const agentRead = createAgentReadTokens({ github,
-            installationForRepository: async () => "7", revoke: async () => {} });
+          const agentRead = createAgentReadTokens({ tokenFor: agentReadTokenFrom(github), revoke: async () => {} });
           const route = createAgentReadAccess({ work, agentRead });
           const request = () => new Request("https://paws/v1/runs/" + process.env.PROBE_RUN + "/github-read-credential", {
             method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + process.env.PROBE_TOKEN },
@@ -1181,8 +1203,7 @@ test("a new control-plane process rebuilds read access using a persisted overlap
             await work.finish(process.env.PROBE_RUN, Number(process.env.PROBE_GENERATION));
             return token;
           };
-          const racing = createAgentReadTokens({ github,
-            installationForRepository: async () => "7", revoke: async (token) => { revoked.push(token); } });
+          const racing = createAgentReadTokens({ tokenFor: agentReadTokenFrom(github), revoke: async (token) => { revoked.push(token); } });
           const fenced = await createAgentReadAccess({ work, agentRead: racing })(request(), process.env.PROBE_RUNNER);
           if (fenced?.status !== 409 || revoked.length !== 1) throw new Error("fenced mint was not revoked");
 
@@ -1242,8 +1263,7 @@ test("a lease recovered after reattachment mint failure is redacted and revoked"
   const revoked: string[] = [];
   const create = () =>
     createAgentReadTokens({
-      github,
-      installationForRepository: async () => "7",
+      tokenFor: agentReadTokenFrom(github),
       revoke: async (token) => {
         revoked.push(token);
       },

@@ -14,9 +14,10 @@ export type AppTokenProviderOptions = {
   now?: () => Date;
 };
 
-function actionsAccess(purpose: TokenPurpose): TokenAccess | undefined {
+function ownAccess(purpose: TokenPurpose): TokenAccess | undefined {
   if (purpose === "ci_rerun") return "actions_write";
   if (purpose === "ci_read") return "actions_read";
+  if (purpose === "agent_read") return "agent_read";
   return undefined;
 }
 
@@ -31,7 +32,7 @@ export function createAppTokenProvider(
   });
   const repository = `${options.owner}/${options.repo}`;
   const signIn = (purpose: TokenPurpose) => {
-    const access = actionsAccess(purpose) ?? options.access;
+    const access = ownAccess(purpose) ?? options.access;
     return app.mintInstallationToken({
       installationId: options.installationId,
       repository,
@@ -74,7 +75,7 @@ export async function acquireOperationToken(
     privateKeyPem: input.privateKeyPem,
     owner: input.owner,
     repo: input.repo,
-    access: actionsAccess(purpose),
+    access: ownAccess(purpose),
     ...(input.now ? { now: input.now } : {}),
   });
   return minted.token;
