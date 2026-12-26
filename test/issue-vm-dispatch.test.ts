@@ -50,6 +50,7 @@ import {
   createIssueVmSweep,
   issueVmPlacementSteps,
   issueVmHourlyUsd,
+  issueVmSpendSteps,
   issueVmName,
   markIssueVmAwakeSteps,
   recordIssueVmSteps,
@@ -1455,6 +1456,14 @@ test.each([true, false])("billing upgrade retires old VMs, lost reply %s", async
     listOwned: async () => null,
     deleteOwned: async () => [],
   };
+  if (!lost) {
+    const upgraded = postgresDb(original.orm, undefined, buildIssueVmProviders(providers));
+    const at = Date.now() + 3_600_000;
+    const spend = (store: Db) => store.run((q) => issueVmSpendSteps(q, { workspaceId: "ws", at }));
+    const before = (await spend(db)).spentUsd;
+    expect(before).toBeGreaterThan(0);
+    expect((await spend(upgraded)).spentUsd).toBe(before);
+  }
   await setState(db, "completed");
   const sweep = createIssueVmSweep(db, { drivers: drivers() });
   await sweep();
@@ -1779,3 +1788,221 @@ test.each(["deadline", "live image", "live VM"])(
     expect(!!(await w.job.prepared.find())).toBe(reason !== "deadline");
   },
 );
+
+async function lifetimeVm() {
+  const home = tempHome();
+  closers.push(async () => rmSync(home, { recursive: true, force: true }));
+  const original = await world();
+  const [base] = await installFake(original, home);
+  const bootstrap = createFakeBootstrap();
+  const size = { cpu: 4, memoryGb: 8, diskGb: 60, hourlyUsd: 0.03, stoppedHourlyUsd: 0.03 };
+  const seen: { created: string[]; deleted: string[][] } = { created: [], deleted: [] };
+  const billing: NonNullable<VmProviderPlugin["billing"]> = {
+    installationId: "cloud-account",
+    async listOwned(name) {
+      return [name, "ip"];
+    },
+    async deleteOwned(name, ids) {
+      seen.deleted.push([...ids]);
+      await base!.adapter.delete(name);
+      return ids;
+    },
+  };
+  const plugin: VmProviderPlugin = {
+    ...base!,
+    billing,
+    catalogue: {
+      ...boatCatalogue,
+      billedWhile: "exists",
+      price: () => size,
+      smallest: () => size,
+      sizes: () => [size],
+    },
+    adapter: {
+      ...base!.adapter,
+      async create(name, spec, ...args) {
+        seen.created.push(name);
+        return base!.adapter.create(name, spec, ...args);
+      },
+    },
+  };
+  const providers = [plugin];
+  const db = postgresDb(original.orm, undefined, buildIssueVmProviders(providers));
+  await member(db);
+  let now = Date.now();
+  const setup = cloud(bootstrap);
+  const create = () =>
+    createIssueVmDrivers(db, undefined, {
+      ...setup,
+      now: () => now,
+      installed: { providers, bootstrap: setup.bootstrap, runnerVersion: "3.4.5" },
+    });
+  const rows = () => db.run((q) => q.all(q.orm.select().from(q.t.hetznerAllocation)));
+  const sweep = () => createIssueVmSweep(db, { drivers: create(), now: () => now })();
+  const queue = async () => {
+    await tick(db, { fake: create().fake });
+    const [vm] = await vms(db);
+    const name = issueVmName(vm!.id);
+    bootstrap.installed.add(name);
+    return name;
+  };
+  return { db, billing, plugin, seen, rows, queue, sweep, create, advance: () => (now += 61_000) };
+}
+
+test("a plugin billed for VM lifetime reserves before create and only closes on exact deletion", async () => {
+  const { db, plugin, billing, seen, rows, queue, sweep, advance } = await lifetimeVm();
+  const name = await queue();
+  const create = plugin.adapter.create;
+  let reserved = false;
+  plugin.adapter.create = async (...args) => {
+    reserved = (await rows())[0]?.hourlyUsdMicros === 30_000;
+    return create(...args);
+  };
+  await sweep();
+  expect(reserved).toBe(true);
+  expect(seen.created).toEqual([name]);
+  expect((await vms(db))[0]?.state).toBe("awake");
+  expect(await rows()).toMatchObject([
+    { serverId: name, primaryIpv4Id: "ip", primaryIpv6Id: "", endedAt: null },
+  ]);
+  const remove = billing.deleteOwned;
+  billing.deleteOwned = async () => [name, "wrong"];
+  await setState(db, "completed");
+  await sweep();
+  await sweep();
+  expect((await vms(db))[0]?.state).toBe("deleting");
+  expect((await rows())[0]?.endedAt).toBeNull();
+  billing.deleteOwned = remove;
+  advance();
+  await sweep();
+  expect(seen.deleted).toEqual([[name, "ip"]]);
+  expect((await rows())[0]?.cleanup).toBe("deleted");
+  expect((await vms(db))[0]?.state).toBe("deleted");
+});
+
+test("a lost create keeps the slot until inventory proves all charges were removed", async () => {
+  const { db, plugin, billing, seen, rows, queue, sweep, advance } = await lifetimeVm();
+  const name = await queue();
+  const create = plugin.adapter.create;
+  plugin.adapter.create = async (...args) => {
+    await create(...args);
+    throw new Error("lost answer");
+  };
+  billing.listOwned = async () => null;
+  await sweep();
+  await sweep();
+  expect(seen.created).toEqual([name]);
+  expect(seen.deleted).toEqual([]);
+  expect(await rows()).toMatchObject([{ serverId: null, endedAt: null }]);
+  expect(
+    await db.run((q) =>
+      canCreateIssueVmSteps(q, {
+        workspaceId: "ws",
+        memberUserId: "owner",
+        providers: ["fake"],
+        at: Date.now(),
+      }),
+    ),
+  ).toBe(false);
+  for (const bad of [[], [name, "ip", "ip"], [name, "ip", "other", "excess"]]) {
+    billing.listOwned = async () => bad;
+    advance();
+    await sweep();
+    expect((await rows())[0]?.endedAt).toBeNull();
+    expect(seen.deleted).toEqual([]);
+  }
+  billing.listOwned = async () => [name, "ip", "volume"];
+  advance();
+  await sweep();
+  expect(seen.deleted).toEqual([[name, "ip", "volume"]]);
+  expect((await rows())[0]?.cleanup).toBe("deleted");
+});
+
+test("an unaffordable installation never makes a provider request", async () => {
+  const { db, seen, rows, queue, sweep } = await lifetimeVm();
+  await queue();
+  await db.run((q) =>
+    saveIssueVmSpendSettingsSteps(q, {
+      workspaceId: "ws",
+      defaultLimitUsd: 0.01,
+      changes: { monthlyLimitUsd: 0.01 },
+      now: Date.now(),
+      updatedBy: "owner",
+    }),
+  );
+  await sweep();
+  expect(seen.created).toEqual([]);
+  expect(await rows()).toEqual([]);
+});
+
+test("a first-boot plugin receives the reservation before its callback, even when it never allocates", async () => {
+  const { plugin, billing, seen, rows, queue, sweep } = await lifetimeVm();
+  let held = false;
+  plugin.runnerBootstrap = {
+    kind: "first-boot",
+    plan: () => ({ image: "fixture", startPoweredOff: true }),
+    render: () => "fixture startup data",
+  };
+  plugin.adapter.createFirstBoot = async () => {
+    held = (await rows())[0]?.endedAt === null;
+    throw Object.assign(new Error("refused"), { status: 402 });
+  };
+  billing.listOwned = async () => "not_allocated";
+  await queue();
+  await sweep();
+  expect(held).toBe(true);
+  expect((await rows())[0]?.endedAt).toBeNull();
+  await sweep();
+  expect(seen.deleted).toEqual([]);
+  expect((await rows())[0]?.cleanup).toBe("not_allocated");
+});
+
+test("an open allocation stays with its installation when a provider changes accounts", async () => {
+  const { db, plugin, seen, rows, queue, sweep, advance } = await lifetimeVm();
+  const name = await queue();
+  await sweep();
+  const original = plugin.billing!;
+  plugin.billing = { ...original, installationId: "other-account" };
+  await setState(db, "completed");
+  await sweep();
+  await sweep();
+  expect(seen.deleted).toEqual([]);
+  expect((await rows())[0]?.endedAt).toBeNull();
+  plugin.billing = original;
+  advance();
+  await sweep();
+  expect(seen.deleted).toEqual([[name, "ip"]]);
+  expect((await rows())[0]?.cleanup).toBe("deleted");
+});
+
+test("one billed server is enough and an uncertain deletion does not expose the provider error", async () => {
+  const { db, billing, rows, queue, sweep, advance } = await lifetimeVm();
+  const name = await queue();
+  billing.listOwned = async () => [name];
+  await sweep();
+  expect(await rows()).toMatchObject([{ serverId: name, primaryIpv4Id: "", primaryIpv6Id: "" }]);
+  const remove = billing.deleteOwned;
+  billing.deleteOwned = async () => {
+    throw new Error("untrusted provider detail");
+  };
+  await setState(db, "completed");
+  await sweep();
+  await sweep();
+  expect((await vms(db))[0]?.failure).toBe(
+    "The VM provider could not verify its billed resources.",
+  );
+  expect((await rows())[0]?.endedAt).toBeNull();
+  billing.deleteOwned = remove;
+  advance();
+  await sweep();
+  expect((await rows())[0]?.cleanup).toBe("deleted");
+});
+
+test("a stale process cannot reserve with an uninstalled package", async () => {
+  const { db, seen, rows, queue, sweep } = await lifetimeVm();
+  await queue();
+  await db.run((q) => q.exec(q.orm.delete(q.t.pluginPackage)));
+  await sweep();
+  expect(seen.created).toEqual([]);
+  expect(await rows()).toEqual([]);
+});
