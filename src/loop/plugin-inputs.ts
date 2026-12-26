@@ -52,24 +52,44 @@ export function pluginSettings(
       if (!values || Object.getPrototypeOf(values) !== Object.prototype)
         throw new PluginConfigError("Invalid plugin settings");
       const copy = structuredClone(values);
-      resolvePluginInputs(registry(), copy);
+      const installed = registry();
+      resolvePluginInputs(installed, copy, undefined, "settings");
       const key = await storageKey();
       const previous = await readSetting(store, key);
-      const next = { revision: expectedRevision + 1, values: copy };
+      // Invariant: A save cannot erase or edit a removed agent's configuration.
+      const kept = Object.fromEntries(
+        Object.entries(parse(previous).values).filter(
+          ([id]) =>
+            id.startsWith("agent-provider:") &&
+            !installed.resolveInstalled("agent-provider", id.slice("agent-provider:".length))
+              ?.configuration,
+        ),
+      );
+      const next = { revision: expectedRevision + 1, values: { ...kept, ...copy } };
       admin(role);
       if (
         parse(previous).revision !== expectedRevision ||
         !(await replaceSetting(store, key, previous, JSON.stringify(next)))
       )
         throw new PluginConfigError("Plugin settings revision conflict");
-      return next;
+      return { revision: next.revision, values: copy };
     },
-    async prepare(file?: RepositoryConfig) {
+    async prepare(file?: RepositoryConfig, agent?: string | null) {
       if (!enabled()) return;
       const overrides = file && trustedPluginOverrides(file);
       if (overrides && overrides.commit !== file?.mainCommit)
         throw new PluginConfigError("Plugin settings require matching main");
-      const installed = registry();
+      // Invariant: Before selection validate explicit overrides. Only the chosen agent belongs to the run.
+      const selected = (id: string) =>
+        !id.startsWith("agent-provider:") ||
+        agent === undefined ||
+        id === "agent-provider:" + agent;
+      const required = (id: string) => selected(id) || Object.hasOwn(overrides?.values ?? {}, id);
+      const installed = createPluginRegistry(
+        (host?.installations ?? []).filter(({ definition }) =>
+          required(definition.kind + ":" + definition.name),
+        ),
+      );
       if (!installed.list().length) {
         if (overrides) resolvePluginInputs(installed, {}, { ...overrides, source: "trusted-main" });
         return;
@@ -77,10 +97,11 @@ export function pluginSettings(
       const settings = parse(await readSetting(store, await storageKey()));
       const inputs = resolvePluginInputs(
         installed,
-        settings.values,
+        Object.fromEntries(Object.entries(settings.values).filter(([id]) => required(id))),
         overrides && { ...overrides, source: "trusted-main" },
       );
-      return inputs.length ? inputs : undefined;
+      const frozen = inputs.filter(({ pluginId }) => selected(pluginId));
+      return frozen.length ? frozen : undefined;
     },
     async launch(itemId: string, inputs?: PluginInputs[]) {
       if (!inputs?.length) return;

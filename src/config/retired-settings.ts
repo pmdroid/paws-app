@@ -1,3 +1,4 @@
+import { migrateVmOptions } from "./vm-options-migration";
 import { upgradeSettingSections } from "./member-vm";
 import { RETIRED_SETTINGS_SECTIONS, type SettingSections } from "./settings-store";
 
@@ -123,6 +124,7 @@ export function upgradeStoredSettings(sections: SettingSections): SettingSection
     retireFastMode,
     retireLimitSwitches,
     retireVmSettings,
+    migrateVmOptions,
     retireMergeSettings,
     retireKeys,
   ].reduce((current, retire) => retire(current), upgradeSettingSections(sections));

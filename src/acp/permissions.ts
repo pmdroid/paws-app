@@ -143,8 +143,12 @@ export function isLocalSkillPath(input: string, ctx: GuardContext): boolean {
     if (!isInside(root, candidate)) return false;
     try {
       return isInside(root, realpathSync(candidate));
-    } catch (caughtError1) {
-      journalCaught(caughtError1, "permissions.isLocalSkillPath.isInside", null);
+    } catch {
+      journalCaught(
+        "Unable to resolve local skill path",
+        "permissions.isLocalSkillPath.isInside",
+        null,
+      );
       return false;
     }
   });
@@ -217,8 +221,12 @@ function escapesWorktree(candidate: string, worktree: string): boolean {
       const suffix = [...missing].reverse();
       const full = suffix.length === 0 ? real : resolve(real, ...suffix);
       return !isInside(root, full);
-    } catch (caughtError2) {
-      journalCaught(caughtError2, "permissions.escapesWorktree.realpathSync", null);
+    } catch {
+      journalCaught(
+        "Unable to resolve worktree path",
+        "permissions.escapesWorktree.realpathSync",
+        null,
+      );
       const parent = dirname(current);
       if (parent === current) return false;
       missing.push(basename(current));

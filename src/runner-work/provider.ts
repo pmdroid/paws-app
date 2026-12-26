@@ -50,6 +50,10 @@ function programId(target: RunnerPluginAgentTarget) {
 }
 
 export function providerProgramPin(provider: AgentProvider) {
+  // Invariant: Provider launches require one frozen configuration and cannot accept secret slots.
+  const { name, configuration } = provider.definition;
+  if (!legacyAgent(name) && (!configuration || configuration.secretSlots?.length))
+    return { program: null };
   if (!provider.program) return {};
   const result = RunnerPluginAgentTargetSchema.safeParse(provider.program);
   if (

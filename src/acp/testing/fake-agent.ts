@@ -372,6 +372,10 @@ async function handle(message: {
 
 async function runSteps(steps: FakeStep[], prompt: number | string | null): Promise<boolean> {
   for (const step of steps) {
+    if (step.type === "unknown_response") {
+      send({ jsonrpc: "2.0", id: step.id, result: {} });
+      continue;
+    }
     if (step.type === "update") {
       send({
         jsonrpc: "2.0",

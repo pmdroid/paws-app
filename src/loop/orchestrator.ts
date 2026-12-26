@@ -4980,7 +4980,7 @@ export class Orchestrator {
     if (file.kind === "unavailable") return true;
     if (!file.missing && !file.error) {
       try {
-        await this.pluginSettings(item.id).prepare(file);
+        await this.pluginSettings(item.id).prepare(file, null);
         resolvePipeline(this.options.pawsRoot, file, this.options.verifyStages);
         return true;
       } catch (error) {
@@ -12529,10 +12529,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
             selection.repositoryConfig,
             this.options.verifyStages,
           );
-    const pluginInputs =
-      retry && previous
-        ? previous.pluginInputs
-        : await this.pluginSettings(item.id).prepare(selection.repositoryConfig);
     const recoveryAgent = readString(payload, "recoveryAgent");
     const switched = recoveryAgent !== null && isImplementer(recoveryAgent);
     if (switched) {
@@ -12547,6 +12543,13 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       };
       if (selection.route) selection.route = { none: "a person chose the implementer" };
     }
+    const pluginInputs =
+      retry && previous
+        ? previous.pluginInputs
+        : await this.pluginSettings(item.id).prepare(
+            selection.repositoryConfig,
+            selection.profiles.implementer.agent,
+          );
     const pending = previous?.settingsSwitch;
     const settingsSwitch =
       pending && pending.previousAgent !== selection.profiles.implementer.agent

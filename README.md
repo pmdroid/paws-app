@@ -11,6 +11,8 @@ bun install
 bun run build:dashboard
 ```
 
+To use Paws alone on one Linux computer, without GitHub or Linear, follow [Run Paws on your own](docs/standalone.md) instead of the rest of this section.
+
 To send work events to another service, configure [workspace webhooks](docs/workspace-webhooks.md).
 
 Configure [workspace access](docs/workspace-access.md) and a [GitHub App](docs/github-app.md), then start Paws:

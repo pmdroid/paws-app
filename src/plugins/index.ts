@@ -80,6 +80,35 @@ const metadata = z.object({
   needs: z.array(z.string().trim().min(1)),
 });
 
+// Security: Provider keys use the credential store. Never accept password fields for ordinary settings.
+const vmSettings = z.object({
+  scope: z.enum(["installation", "workspace"]),
+  restartRequired: z.boolean(),
+  fields: z
+    .array(
+      z.object({
+        id: z.string().regex(/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/),
+        label: z.string().trim().min(1),
+        type: z.enum(["boolean", "text"]),
+        help: z.string().optional(),
+        required: z.boolean().optional(),
+        pattern: z
+          .string()
+          .refine((value) => {
+            try {
+              return !!new RegExp(value);
+            } catch {
+              return false;
+            }
+          })
+          .optional(),
+        choices: z.array(z.object({ value: z.string(), label: z.string() })).optional(),
+      }),
+    )
+    .min(1)
+    .refine((fields) => new Set(fields.map((f) => f.id)).size === fields.length),
+});
+
 export type PluginInstallation = Readonly<{ definition: PluginDefinition; config?: JsonValue }>;
 
 export function createPluginRegistry(installations: readonly PluginInstallation[]) {
@@ -104,6 +133,12 @@ export function createPluginRegistry(installations: readonly PluginInstallation[
             !definition.vm.label?.trim())))
     )
       throw new Error(`Invalid VM provider identity "${name}".`);
+    if (
+      definition.kind === "vm-provider" &&
+      definition.vm?.settings !== undefined &&
+      !vmSettings.safeParse(definition.vm.settings).success
+    )
+      throw new Error(`Invalid VM settings for "${name}".`);
     const key = `${definition.kind}:${name}`;
     if (plugins.has(key)) throw new Error(`Duplicate plugin "${name}" (${definition.kind}).`);
     const schema = definition.configSchema;

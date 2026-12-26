@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { definePlugin } from "../src/plugins";
 import { pluginFixture } from "./plugin-admin-fixture";
 
 const id = "vm-provider:fake";
@@ -107,6 +108,66 @@ test("installed provider settings validate on save, resolve trusted main and nev
       entries: [{ bindings: [{ id: "access", version: 0 }] }],
     });
     expect(site.driver.vms.size).toBe(0);
+  } finally {
+    await site.close();
+  }
+}, 30000);
+
+test("unconfigured agent forms remain editable and removed settings survive unrelated saves", async () => {
+  const site = await pluginFixture();
+  const agent = "agent-provider:sample";
+  const entry = {
+    definition: definePlugin({
+      kind: "agent-provider",
+      name: "sample",
+      apiVersion: 1,
+      implementationVersion: "1",
+      needs: [],
+      configuration: { schemaVersion: 1, repoOverrideKeys: [] },
+      configSchema: {
+        type: "object",
+        properties: { mode: { type: "string" } },
+        required: ["mode"],
+      },
+    }),
+  };
+  site.installations.push(entry);
+  const request = (body?: unknown) =>
+    fetch(site.origin + "/api/settings/plugins", {
+      method: body ? "PUT" : "GET",
+      headers: {
+        cookie: site.adminCookie,
+        origin: site.origin,
+        "x-paws-csrf": site.adminCsrfToken,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify(body),
+    });
+  try {
+    const first = await request();
+    expect(first.status).toBe(200);
+    expect(await first.json()).toMatchObject({
+      entries: expect.arrayContaining([
+        expect.objectContaining({ id: agent, schema: entry.definition.configSchema }),
+      ]),
+    });
+    const save = (expectedRevision: number, values: unknown) =>
+      request({ expectedRevision, values });
+    expect((await save(0, { [id]: { count: 3 } })).status).toBe(200);
+    expect((await save(1, { [agent]: { mode: false } })).status).toBe(400);
+    expect((await save(1, { [agent]: { mode: "saved" } })).status).toBe(200);
+    site.installations.pop();
+    const removed = await request();
+    expect(removed.status).toBe(200);
+    expect(await removed.text()).not.toContain(agent);
+    expect((await save(2, { [agent]: { mode: "replacement" } })).status).toBe(400);
+    expect((await save(2, { [id]: { count: 4 } })).status).toBe(200);
+    site.installations.push(entry);
+    expect(await (await request()).json()).toMatchObject({
+      entries: expect.arrayContaining([
+        expect.objectContaining({ id: agent, effective: { mode: "saved" } }),
+      ]),
+    });
   } finally {
     await site.close();
   }

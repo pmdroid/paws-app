@@ -188,3 +188,69 @@ test("admin revision races, trusted main admission and live credential checks", 
     await close();
   }
 }, 60000);
+
+test("an unrelated agent cannot hold admission or invalidate a saved run", async () => {
+  const { db, close } = await tempStore();
+  const home = "/fake/settings-agent-selection";
+  const snapshot = await useSettingsStore(home, {
+    async read() {
+      return { experimental: { plugin_system: true } };
+    },
+    async update() {
+      throw new Error("unused");
+    },
+  });
+  const agent = definePlugin({
+    kind: "agent-provider",
+    name: "sample",
+    apiVersion: 1,
+    implementationVersion: "1.0.0",
+    needs: [],
+    configuration: { schemaVersion: 1, repoOverrideKeys: ["mode"] },
+    configSchema: {
+      type: "object",
+      properties: { mode: { type: "string" }, restricted: { type: "string" } },
+      required: ["mode"],
+    },
+  });
+  const agentId = "agent-provider:sample";
+  const settings = (installed: boolean) =>
+    pluginSettings(db, home, async () => "team", {
+      installations: [...installations, ...(installed ? [{ definition: agent }] : [])],
+      granted: async () => true,
+    });
+  const file = (key: string) =>
+    readMirrorRepositoryConfig(
+      "sample",
+      createFakeGitReader({
+        ".agents/paws.yaml": `version: 1\nplugins:\n  ${agentId}:\n    ${key}: updated\n`,
+      }),
+    );
+  try {
+    const host = settings(true);
+    const preflight = await host.prepare(undefined, null);
+    expect(preflight?.map((i) => i.pluginId)).toEqual([id]);
+    const builtin = await host.prepare(undefined, "claude");
+    expect(builtin?.map((i) => i.pluginId)).toEqual([id]);
+    await expect(host.prepare(undefined, "sample")).rejects.toThrow("invalid workspace");
+    await host.update("admin", 0, { [agentId]: { mode: "saved" } });
+    const allowed = await file("mode");
+    const selected = await host.prepare(allowed, "sample");
+    expect(selected?.find((i) => i.pluginId === agentId)).toMatchObject({
+      values: { mode: "updated" },
+      mainCommit: allowed.mainCommit,
+    });
+    await host.launch("task", selected);
+    expect(await host.prepare(allowed, "claude")).toEqual(builtin);
+    await expect(host.prepare(await file("restricted"), null)).rejects.toThrow("forbidden");
+    await expect(host.prepare(await file("restricted"), "claude")).rejects.toThrow("forbidden");
+    const removed = settings(false);
+    expect(await removed.prepare(undefined, "claude")).toEqual(builtin);
+    await removed.launch("task", builtin);
+    await expect(removed.launch("task", selected)).rejects.toThrow("new attempt");
+    await expect(removed.prepare(allowed, null)).rejects.toThrow("Unknown plugin");
+  } finally {
+    snapshot.release();
+    await close();
+  }
+});

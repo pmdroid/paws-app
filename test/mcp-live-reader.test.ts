@@ -1,3 +1,4 @@
+import { saveAndStartSplitChildrenSteps, saveFollowUpsSteps } from "../src/follow-ups";
 import { memberSessionIds } from "../src/session-controls";
 import { saveWork, startWork, startWorkFromIssue } from "../src/work-start";
 import { afterEach, expect, test } from "bun:test";
@@ -417,3 +418,55 @@ async function checkPrivacy(path: "session" | "plugin") {
     await check("other", false);
   }
 }
+
+test("the private team hides saved plans, started split parts and remaining work after revocation", async () => {
+  const db = await workspace();
+  const read = reader(db);
+  const actor = { workspaceId: "ws", userId: "other" };
+  const common = {
+    originItemId: "PAS-3",
+    now: NOW,
+    drafts: [
+      {
+        title: "Add private widgets",
+        description: "Handle the private team.",
+        acceptanceCriteria: ["Handled."],
+        blockedBy: [],
+      },
+    ],
+  };
+  const saved = await db.transaction(function* (q) {
+    const parts = yield* saveAndStartSplitChildrenSteps(q, {
+      ...common,
+      actor,
+      splitId: "private",
+      repository: "acme/app",
+    });
+    const plan = yield* saveFollowUpsSteps(q, {
+      ...common,
+      key: "plan:private",
+      kind: "plan",
+      answeredBy: "paws:other",
+    });
+    const remaining = yield* saveFollowUpsSteps(q, {
+      ...common,
+      key: "left:private",
+      kind: "left_for_later",
+      answeredBy: "paws:other",
+    });
+    return [parts, plan, remaining];
+  });
+  const check = async (userId: string, allowed: boolean) => {
+    for (const result of saved) {
+      if (!result.ok) throw new Error(result.refusal.message);
+      const [work] = result.items;
+      const grant = { userId, workspaceId: "ws" };
+      expect(await db.run((q) => followUpAccessibleSteps(q, work!.id, grant))).toBe(allowed);
+      expect((await read.getWork(scope({ userId }), work!.identifier)) !== null).toBe(allowed);
+    }
+  };
+  await check("other", true);
+  await check("member", false);
+  await member(db, "other", ["team-a"]);
+  await check("other", false);
+});
