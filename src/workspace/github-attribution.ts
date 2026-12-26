@@ -1,7 +1,7 @@
 import { journalCaught } from "../journal";
 import { createHash, createHmac } from "node:crypto";
 import {
-  attributionReturnPath,
+  ATTRIBUTION_SETTINGS_PATH,
   beginGitHubAttributionSteps,
   consumeGitHubAttributionRequest,
   githubAttribution,
@@ -51,7 +51,6 @@ export function createGitHubAttributionLink(options: {
   async function begin(
     client: { clientId: string; clientSecret: string },
     binding: AttributionBinding,
-    returnPath?: string,
     pullRequestsAsMember = false,
   ) {
     const state = workspaceSecret();
@@ -60,7 +59,6 @@ export function createGitHubAttributionLink(options: {
       stateHash: workspaceTokenHash(state),
       browserHash: workspaceTokenHash(browser),
       now: now(),
-      ...(returnPath === undefined ? {} : { returnPath }),
     };
     await options.store.transaction((q) => beginGitHubAttributionSteps(q, binding, input));
     const target = new URL("https://github.com/login/oauth/authorize");
@@ -158,7 +156,7 @@ export function createGitHubAttributionLink(options: {
             );
           if (asMember === true && grants === undefined)
             return reply({ error: NOT_CONFIGURED }, 503);
-          const started = await begin(options.client, binding, undefined, asMember === true);
+          const started = await begin(options.client, binding, asMember === true);
           return reply({ authorizeUrl: started.authorizeUrl }, 200, {
             "set-cookie": started.cookie,
           });
@@ -174,15 +172,11 @@ export function createGitHubAttributionLink(options: {
           !/^[A-Za-z0-9_-]{43}$/.test(browser)
         )
           throw new Error("Invalid request.");
-        const { revision, returnPath } = await consumeGitHubAttributionRequest(
-          options.store,
-          binding,
-          {
-            stateHash: workspaceTokenHash(state),
-            browserHash: workspaceTokenHash(browser),
-            now: now(),
-          },
-        );
+        const { revision } = await consumeGitHubAttributionRequest(options.store, binding, {
+          stateHash: workspaceTokenHash(state),
+          browserHash: workspaceTokenHash(browser),
+          now: now(),
+        });
         if (!options.client) return reply({ error: NOT_CONFIGURED }, 503);
         const code = url.searchParams.get("code");
         if (url.searchParams.has("error") || !code || code.length > 4096)
@@ -213,7 +207,7 @@ export function createGitHubAttributionLink(options: {
             /* Security: Stored when the link started; checked against the allow-list once more
              * here.
              */
-            location: `${origin}${attributionReturnPath(returnPath)}`,
+            location: `${origin}${ATTRIBUTION_SETTINGS_PATH}`,
             "cache-control": "no-store",
             "referrer-policy": "no-referrer",
             "set-cookie": `${COOKIE}=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0`,
