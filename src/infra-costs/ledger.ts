@@ -68,7 +68,7 @@ export async function writeInfraCostDay(store: Db, from: number, missingOnly = f
         addRunnerUsage(interval.hostRunnerId, interval, ms);
         continue;
       }
-      const hourlyUsd = issueVmAwakeRate(interval);
+      const hourlyUsd = issueVmAwakeRate(interval, q.vmProviders);
       if (hourlyUsd === null || hourlyUsd === "allocation") continue;
       let entry = vmUsage.get(interval.vmId);
       if (!entry) {

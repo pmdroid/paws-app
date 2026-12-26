@@ -1,4 +1,5 @@
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
+import type { VmProviderCatalogue } from "../core";
 import * as pgSchema from "./schema-pg";
 
 export type PgOrm = PgDatabase<PgQueryResultHKT, typeof pgSchema>;
@@ -14,6 +15,7 @@ type Body<T> = (q: Q) => Steps<T>;
 type AgentProviders = () => ReadonlyMap<string, string> | undefined;
 export type Q = {
   readonly agentProviders?: AgentProviders;
+  readonly vmProviders?: readonly VmProviderCatalogue[];
   readonly orm: PgOrm;
   readonly t: typeof pgSchema;
   all<R>(query: PromiseLike<R[]>): Steps<R[]>;
@@ -39,9 +41,15 @@ export function afterCommit(q: Q, hook: () => void): void {
   else hooks.push(hook);
 }
 
-function queries(handle: unknown, hooks: (() => void)[], agentProviders?: AgentProviders): Q {
+function queries(
+  handle: unknown,
+  hooks: (() => void)[],
+  agentProviders?: AgentProviders,
+  vmProviders?: Q["vmProviders"],
+): Q {
   const q: Q = {
     agentProviders,
+    vmProviders,
     orm: handle as PgOrm,
     t: pgSchema,
     *all<R>(query: PromiseLike<R[]>) {
@@ -66,12 +74,15 @@ async function drivePg<T>(
   body: Body<T>,
   hooks: (() => void)[],
   agentProviders?: AgentProviders,
+  vmProviders?: Q["vmProviders"],
 ): Promise<T> {
-  const steps = body(queries(pg, hooks, agentProviders));
+  const steps = body(queries(pg, hooks, agentProviders, vmProviders));
   const perform = async (step: Step): Promise<unknown> => {
     if (step.kind === "transaction") {
       const inner: (() => void)[] = [];
-      const value = await pg.transaction((tx) => drivePg(tx, step.body, inner, agentProviders));
+      const value = await pg.transaction((tx) =>
+        drivePg(tx, step.body, inner, agentProviders, vmProviders),
+      );
       hooks.push(...inner);
       return value;
     }
@@ -107,12 +118,19 @@ async function committed<T>(
   }
 }
 
-export function postgresDb(pg: PgOrm, agentProviders?: AgentProviders): Db {
+export function postgresDb(
+  pg: PgOrm,
+  agentProviders?: AgentProviders,
+  vmProviders?: Q["vmProviders"],
+): Db {
   return {
     orm: pg,
-    run: (body) => committed((hooks) => drivePg(pg, body, hooks, agentProviders), true),
+    run: (body) =>
+      committed((hooks) => drivePg(pg, body, hooks, agentProviders, vmProviders), true),
     transaction: (body) =>
-      committed((hooks) => pg.transaction((tx) => drivePg(tx, body, hooks, agentProviders))),
+      committed((hooks) =>
+        pg.transaction((tx) => drivePg(tx, body, hooks, agentProviders, vmProviders)),
+      ),
   };
 }
 
