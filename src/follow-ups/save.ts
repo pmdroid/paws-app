@@ -7,6 +7,7 @@ import {
   workspaceMemberUsable,
   type SaveFindingGroup,
   itemVisibleWith,
+  followUpAccessibleSteps,
   getWorkItemRepositorySteps,
   getWorkItemSteps,
   inheritPersonMergeSteps,
@@ -310,5 +311,7 @@ export const saveFindingGroupSteps: SaveFindingGroup = function* (
       runId: null,
       filedAt: now,
     });
+  if (!(yield* followUpAccessibleSteps(q, saved.item.id, actor)))
+    throw new Error("This group is no longer available.");
   return saved.item.key;
 };
