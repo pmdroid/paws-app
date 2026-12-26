@@ -59,7 +59,6 @@ export { createHostIssueVmDriver } from "./host";
 export { issueVmProviderVmId, pluginVmId } from "./cloud";
 export type { HostIssueVmDriverOptions } from "./host";
 export { createFirstBootIssueVmDriver } from "./first-boot";
-export { loadHetznerIssueVmConfig } from "./hetzner-runtime";
 export { issueVmName } from "./driver";
 export type { IssueVmDriverOptions } from "./driver";
 export { createIssueVmReplacer, requestIssueVmReplacementSteps } from "./replace";
@@ -89,9 +88,4 @@ export {
 } from "./resources";
 export { issueVmPhaseSteps, itemIssueVmStatusSteps, type IssueVmPhase } from "./phase";
 export { itemIssueVmAttemptsSteps, type IssueVmAttempt } from "./attempts";
-export {
-  hetznerEndpoints,
-  HetznerSetupRefused,
-  openHetznerUiSetup,
-  type HetznerSetupDeps,
-} from "./hetzner-ui-setup";
+export { createVmPluginHost, startSetupVms } from "./plugin-setup";

@@ -1,4 +1,10 @@
-import type { PluginDefinition, VmAdapter, VmRunnerBootstrap, VmCreateSpec } from "./api";
+import type {
+  PluginDefinition,
+  VmAdapter,
+  VmRunnerBootstrap,
+  VmCreateSpec,
+  VmSettingsDescription,
+} from "./api";
 
 import type { VmCatalogue, VmCapacity, VmProviderCatalogue } from "../core";
 export type VmLifecyclePolicy = Pick<
@@ -15,7 +21,24 @@ export interface VmSnapshots {
   isPlanRefusal(error: unknown): boolean;
 }
 
+/* Why: A plugin whose one form serves the whole installation. The plugin keeps and checks the settings, and Paws decides who may open the form. */
+export type VmPluginSetup = Readonly<{
+  description: VmSettingsDescription;
+  // Why: The operator manages the settings, so the form only takes the first key.
+  firstKeyOnly: boolean;
+  // Invariant: False without usable settings. Paws then starts no driver, and an open bill stays open.
+  ready: boolean;
+  size: Readonly<{ vcpus: number; memoryGb: number; diskGb: number }> | null;
+  // Invariant: Paws passes the text saved as "setup", under its lock, right before it opens a bill. False stops the create.
+  current?: ((saved: string | null) => boolean) | undefined;
+  note(): string;
+  values(): Promise<Record<string, string | boolean | null>>;
+  // Invariant: Returns why it saved nothing, in words for the admin, or null.
+  save(values: Readonly<Record<string, string | boolean>>): Promise<string | null>;
+}>;
+
 export interface VmProviderPlugin {
+  setup?: VmPluginSetup;
   snapshots?: VmSnapshots;
   // Invariant: Only first-boot plugins may set this. Read before a create, its paid request and its power-on. False stops new VMs, never the cleanup of existing ones.
   canPlace?(): boolean;
@@ -55,3 +78,5 @@ export interface VmProviderPlugin {
   runnerBootstrap: VmRunnerBootstrap | null;
   catalogue: VmCatalogue;
 }
+
+export type SetupVmPlugin = VmProviderPlugin & { setup: VmPluginSetup; canPlace(): boolean };

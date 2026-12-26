@@ -1,28 +1,29 @@
 import { expect, test } from "bun:test";
 import {
   enrollRunnerSteps,
-  hasOpenHetznerAllocationSteps,
   issueVmByIdSteps,
   noteRunnerSeenSteps,
   recordRunnerHostStatusSteps,
   vmAllocationForUpdateSteps,
   type Db,
 } from "../src/db";
-import {
-  createIssueVmLifecycle,
-  createIssueVmSweep,
-  hetznerEndpoints,
-  HetznerSetupRefused,
-  loadHetznerIssueVmConfig,
-  openHetznerUiSetup,
-  recordIssueVmSteps,
-  type HetznerSetupDeps,
-} from "../src/issue-vm";
+import { createIssueVmLifecycle, createIssueVmSweep, recordIssueVmSteps } from "../src/issue-vm";
 import { createCloudIssueVmDrivers } from "../src/issue-vm/cloud";
 import { DEFAULT_ISSUE_VM } from "../src/issue-vm/resources";
 import { createHetznerVmPlugin } from "../src/plugins";
-import { MINIMUM_RUNNER_VERSION } from "../src/runner-protocol";
+import { loadHetznerIssueVmConfig as loadProfile } from "../src/plugins/builtins/hetzner/profile";
+import {
+  hetznerEndpoints,
+  HetznerSetupRefused,
+  type HetznerSetupDeps,
+} from "../src/plugins/builtins/hetzner/setup";
+import { MINIMUM_RUNNER_VERSION, runnerReleaseAtLeast } from "../src/runner-protocol";
 import { workspaceId, workspaceTokenHash } from "../src/workspace";
+import {
+  hasOpenHetznerAllocationSteps,
+  openHetznerUiSetup,
+  withHetznerSetup,
+} from "./hetzner-setup";
 import { tempStore } from "./pglite";
 import { NOW, workspaceWithRunners } from "./runner-slot-fixture";
 
@@ -49,6 +50,9 @@ const input = {
     expiresAt: NOW + 300_000,
   },
 };
+
+const loadHetznerIssueVmConfig = (source: { PAWS_HETZNER_ISSUE_VM?: string }) =>
+  loadProfile(source, (version) => runnerReleaseAtLeast(version, MINIMUM_RUNNER_VERSION));
 
 test("operator configuration defaults off and is strict about repository-style overrides", () => {
   expect(loadHetznerIssueVmConfig({})).toBeNull();
@@ -262,12 +266,12 @@ const driverOptions = (
 function hetznerDriver(
   db: Db,
   plugin: Plugin,
-  settingsCurrent?: Awaited<ReturnType<typeof openHetznerUiSetup>>["settingsCurrent"],
+  current?: Awaited<ReturnType<typeof openHetznerUiSetup>>["current"],
   now?: () => number,
 ) {
   return createCloudIssueVmDrivers({
     ...driverOptions(db, now),
-    bundled: { plugin, settingsCurrent },
+    setupVms: [withHetznerSetup(plugin, current)],
   }).hetzner!;
 }
 
@@ -366,10 +370,7 @@ async function createAttempt(options: {
     });
     const sweep = createIssueVmSweep(db, {
       drivers: {
-        hetzner: hetznerDriver(stoppable, plugin, function* (q) {
-          yield* hasOpenHetznerAllocationSteps(q);
-          return options.settingsCurrent?.(stop) ?? true;
-        }),
+        hetzner: hetznerDriver(stoppable, plugin, () => options.settingsCurrent?.(stop) ?? true),
       },
       now: () => NOW,
     });
@@ -507,9 +508,9 @@ test("the default-off Hetzner runtime bills only after preflight and holds until
     allowed = true;
     expect(current.canPlace()).toBe(true);
     const sweep = createIssueVmSweep(db, {
-      drivers: { hetzner: hetznerDriver(db, current, active.settingsCurrent) },
+      drivers: { hetzner: hetznerDriver(db, current, active.current) },
       now: () => NOW,
-      canPlaceHetzner: current.canPlace,
+      canPlace: current.canPlace,
     });
     const row = () => db.run((q) => issueVmByIdSteps(q, vmId));
     await sweep();
@@ -548,7 +549,7 @@ test("the default-off Hetzner runtime bills only after preflight and holds until
     await createIssueVmSweep(db, {
       drivers: { hetzner: hetznerDriver(db, paused) },
       now: () => NOW,
-      canPlaceHetzner: paused.canPlace,
+      canPlace: paused.canPlace,
     })();
     expect((await row())?.state).toBe("deleted");
     await expect(allocation()).resolves.toBe(false);

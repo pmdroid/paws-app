@@ -60,10 +60,6 @@ export function* openVmAllocationsSteps(q: Q, provider?: string, workspaceId?: s
   }));
 }
 
-export function* hasOpenHetznerAllocationSteps(q: Q) {
-  return (yield* openVmAllocationsSteps(q, "hetzner")).length > 0;
-}
-
 export type VmAllocationIdentity = {
   serverId: string;
   primaryIpv4Id: string;

@@ -3,7 +3,13 @@ import { createHash } from "node:crypto";
 import { gzipSync } from "node:zlib";
 import { eq } from "drizzle-orm";
 import { createFakeNpmRegistry } from "../src/agent-catalog";
-import { createAgentAccount, pluginPackageSteps, putWorkspaceUser, type Db } from "../src/db";
+import {
+  createAgentAccount,
+  openVmAllocationsSteps,
+  pluginPackageSteps,
+  putWorkspaceUser,
+  type Db,
+} from "../src/db";
 import {
   createPluginPackages,
   handlePluginPackages,
@@ -501,6 +507,46 @@ test("only our own package installs as Claude, and removing it keeps the account
   expect(await packages.remove(actor, claude)).toBe(true);
   const accounts = await db.run((q) => q.all(q.orm.select().from(q.t.agentAccount)));
   expect(accounts).toMatchObject([{ agent: "claude", label: "Claude" }]);
+});
+
+test("Hetzner's own package stays while a server is open, because the bundled copy may not read its settings", async () => {
+  const { db, actor, packages, publish } = await fixture();
+  const hetzner = "@pmdroid/paws-plugin-hetzner";
+  publish(
+    packageFiles({ manifest: { kind: "vm-provider", id: "hetzner", package: hetzner } }),
+    hetzner,
+  );
+  await packages.install(actor, { package: hetzner, version: "1.0.0" });
+  await withoutForeignKeys(db);
+  await seed(db, (q) =>
+    q.orm.insert(q.t.issueVm).values({
+      id: "vm",
+      workspaceId: actor.workspaceId,
+      itemId: "item",
+      memberUserId: actor.userId,
+      provider: "hetzner",
+      state: "awake",
+      createdAt: NOW,
+      stateAt: NOW,
+    }),
+  );
+  await seed(db, (q) =>
+    q.orm.insert(q.t.hetznerAllocation).values({
+      vmId: "vm",
+      generation: 1,
+      installationId: "paws-1",
+      serverType: "cpx22",
+      location: "hel1",
+      hourlyUsdMicros: 42000,
+      startedAt: NOW,
+    }),
+  );
+  expect(await db.run((q) => openVmAllocationsSteps(q, "hetzner"))).toHaveLength(1);
+  await expect(packages.remove(actor, hetzner)).rejects.toThrow("open billing record");
+  await db.run((q) =>
+    q.exec(q.orm.update(q.t.hetznerAllocation).set({ endedAt: NOW, cleanup: "deleted" })),
+  );
+  expect(await packages.remove(actor, hetzner)).toBe(true);
 });
 
 test("an open charge outlives the VM row's live state and keeps the plugin installed", async () => {

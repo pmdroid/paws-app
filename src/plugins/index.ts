@@ -17,6 +17,7 @@ import {
 } from "./api";
 import { createClaudeProvider } from "./builtins/claude";
 import { createCodexProvider } from "./builtins/codex";
+import { createHetznerPackage, isHetznerVmPlugin } from "./builtins/hetzner/package";
 import { createOpencodeProvider } from "./builtins/opencode";
 import { createJiraIssueSource } from "./builtins/jira";
 
@@ -32,6 +33,7 @@ export {
   type VmRunnerBootstrap,
   type PluginHost,
   type VmPluginHost,
+  type VmPluginSetupHost,
   type VmErrorCode,
   type VmOperation,
   isVmProviderError,
@@ -204,6 +206,11 @@ export {
   type BoatVmBootstrap,
 } from "./builtins/boat";
 
+/* Why: These VM providers keep their own settings for the whole installation, so Paws starts them with access to those. */
+export const SETUP_VM_PACKAGES = [
+  { id: "hetzner", create: createHetznerPackage, complete: isHetznerVmPlugin },
+] as const;
+
 export {
   createHetznerVmPlugin,
   hetznerVmDefinition,
@@ -354,7 +361,7 @@ export {
 export { BUNDLED_PLUGINS, MOVED_PLUGINS, SHIPPED_PLUGIN_IDS } from "./shipped";
 export type { MovedPlugin } from "./shipped";
 export type * from "./stage-api";
-export type { VmProviderPlugin, VmSnapshots } from "./vm-api";
+export type { SetupVmPlugin, VmProviderPlugin, VmSnapshots } from "./vm-api";
 export {
   checkPluginInputs,
   validatePluginInput,
