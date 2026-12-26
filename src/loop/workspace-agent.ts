@@ -17,7 +17,9 @@ import {
   type Steps,
 } from "../db";
 
-type Selection = { profile: AgentProfile; reason: null } | { profile: null; reason: string };
+type Selection =
+  | { profile: AgentProfile; reason: null }
+  | { profile: null; reason: string; retired?: true };
 
 export function* itemAgentSteps(q: Q, itemId: string): Steps<Selection | null> {
   if (!q.workspaceAgents) return null;
@@ -48,6 +50,7 @@ export function* itemAgentSteps(q: Q, itemId: string): Steps<Selection | null> {
       if (run && run.agent !== current.selected?.agent)
         return {
           profile: null,
+          ...(run.agent === "grok" ? { retired: true as const } : {}),
           reason: "The saved coding agent profile is missing for " + run.agent,
         };
       if (!current.selected)
@@ -64,6 +67,8 @@ export function* itemAgentSteps(q: Q, itemId: string): Steps<Selection | null> {
   if (!pin || pin.workspaceId !== workspaceId)
     return { profile: null, reason: "Waiting for the item’s workspace" };
   const profile = override ?? pin.profile;
+  if (profile.agent === "grok")
+    return { profile: null, reason: "Choose a replacement for Grok", retired: true };
   if (!workspaceAgent(q, workspaceId, profile.agent))
     return { profile: null, reason: workspaceAgentProblem(q, workspaceId, profile.agent) };
   return { profile, reason: null };

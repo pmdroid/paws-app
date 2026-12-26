@@ -1,4 +1,4 @@
-import { itemAgentWaitSteps } from "./workspace-agent";
+import { itemAgentSteps, itemAgentWaitSteps } from "./workspace-agent";
 import { loadSettings, type AgentProfiles } from "../config";
 import type { RepositoryBinding } from "../core";
 import {
@@ -186,7 +186,12 @@ export function* ownerHasRunnerSteps(
 ): Steps<boolean | "no-agent-account" | MissingAgentAccount | null> {
   const item = yield* getWorkItemSteps(q, itemId);
   if (!item) return null;
-  if (yield* itemAgentWaitSteps(q, itemId)) return null;
+  if (yield* itemAgentWaitSteps(q, itemId)) {
+    const choice = yield* itemAgentSteps(q, itemId);
+    return choice?.profile === null && choice.retired
+      ? { reason: "no-agent-account", agent: "grok" }
+      : null;
+  }
   if (state.options.issueVm && hasLiveIssueVm(yield* latestItemIssueVmSteps(q, itemId)))
     return true;
   const profiles = yield* state.admissionProfilesSteps(q, item, config);

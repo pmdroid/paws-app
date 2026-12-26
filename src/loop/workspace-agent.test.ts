@@ -109,17 +109,29 @@ test("pending work waits for a choice and never switches agents after removal", 
       );
     });
     expect(await read()).toMatchObject({ profile: override });
+    await queue("retired");
+    await store.transaction(function* (q) {
+      const row = yield* insertRunSteps(q, { itemId: "retired", agent: "grok", now: NOW });
+      yield* setCurrentRunSteps(q, "retired", row.id);
+      yield* insertRunProfileIfMissingSteps(
+        q,
+        row.id,
+        { profiles: { implementer: { agent: "grok", model: null } } },
+        NOW,
+      );
+    });
+    expect(await read("retired")).toMatchObject({ profile: null, retired: true });
     ids.push("claude");
     await store.transaction((q) =>
       enqueueJobSteps(q, {
         queue: JOB_KIND.resume,
-        payload: { itemId: "pending", handoff: "Continue", recoveryAgent: "claude" },
+        payload: { itemId: "retired", handoff: "Continue", recoveryAgent: "claude" },
         now: NOW + 1,
       }),
     );
-    expect(await read()).toMatchObject({ profile: { agent: "claude", model: null } });
+    expect(await read("retired")).toMatchObject({ profile: { agent: "claude", model: null } });
     ids.pop();
-    expect(await read()).toMatchObject({ reason: "Agent not installed: claude" });
+    expect(await read("retired")).toMatchObject({ reason: "Agent not installed: claude" });
   } finally {
     await close();
   }
