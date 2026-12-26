@@ -591,6 +591,7 @@ test("a waiting run goes on with the new version of its updated agent", async ()
     remoteAgentForItem(itemId: string): (options: object) => Promise<void>;
     checkRunProfiles(item: WorkItemRecord, runId: string): Promise<boolean>;
     savePluginInputs(runId: string, saved: object, pluginInputs: []): Promise<void>;
+    heldByPublication(item: WorkItemRecord): Promise<boolean>;
   };
   const check = async () => internal.checkRunProfiles((await getWorkItem(f.db, item.id))!, run.id);
   await f.db.run((q) =>
@@ -623,6 +624,12 @@ test("a waiting run goes on with the new version of its updated agent", async ()
   expect(await check()).toBe(true);
   expect(await stored()).toEqual(before);
   await seedRows(f.db, (q) => q.orm.update(q.t.runnerWork).set({ endedAt: 2000 }));
+  // Why: So does a finished turn whose commit Paws is still publishing.
+  const { heldByPublication } = internal;
+  internal.heldByPublication = async () => true;
+  expect(await check()).toBe(true);
+  expect(await stored()).toEqual(before);
+  internal.heldByPublication = heldByPublication;
   // Why: The agent can be switched while the new settings are read. The switch wins.
   const switched = { ...before!, profiles };
   await internal.savePluginInputs(run.id, switched, []);

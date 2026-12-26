@@ -56,7 +56,7 @@ export function pluginSettings(
     const trusted = Object.entries(old.values).filter(
       ([key]) => provenanceByKey[key] === "trusted-main",
     );
-    return resolvePluginInputs(
+    const [next] = resolvePluginInputs(
       createPluginRegistry([installation]),
       Object.hasOwn(saved, pluginId) ? { [pluginId]: saved[pluginId] } : {},
       mainCommit
@@ -66,7 +66,9 @@ export function pluginSettings(
             source: "trusted-main",
           }
         : undefined,
-    )[0];
+    );
+    if (!next) throw new PluginConfigError("Plugin settings unavailable");
+    return next;
   }
   return {
     async current() {
@@ -163,21 +165,27 @@ export function pluginSettings(
           definition &&
           implementationVersion !== definition.implementationVersion,
       );
-      await checkPluginInputs(
-        installed,
-        own.filter((input) => input !== old),
-        async (slotId, slot, kind) => (await host?.granted?.(itemId, slotId, slot, kind)) ?? false,
-      );
+      const check = (checked: PluginInputs[]) =>
+        checkPluginInputs(
+          installed,
+          checked,
+          async (slotId, slot, kind) =>
+            (await host?.granted?.(itemId, slotId, slot, kind)) ?? false,
+        );
+      await check(own.filter((input) => input !== old));
       if (!old || !definition || working) return inputs;
       // Why: A run can outlive an update of its agent. The next turn then starts on the new version.
-      const next = await updatedInput(old, { definition }).catch((error: unknown) => {
+      try {
+        const next = await updatedInput(old, { definition });
+        await check([next]);
+        return inputs.map((input) => (input === old ? next : input));
+      } catch (error) {
         if (!(error instanceof PluginConfigError)) throw error;
         throw new PluginConfigError(
           `The new version of the agent "${agent}" can't use its saved settings. Check them, then start a new attempt.`,
           { cause: error },
         );
-      });
-      return next ? inputs.map((input) => (input === old ? next : input)) : inputs;
+      }
     },
   };
 }

@@ -9,6 +9,7 @@ import {
   definePlugin,
   resolvePluginInputs,
   checkPluginInputs,
+  type PluginDefinition,
 } from "../plugins";
 
 const definition = definePlugin({
@@ -271,7 +272,11 @@ test("an unrelated agent cannot hold admission or invalidate a saved run", async
       throw new Error("unused");
     },
   });
-  const settings = (installed: boolean, implementationVersion = "1.0.0", required?: string[]) =>
+  const settings = (
+    installed: boolean,
+    implementationVersion = "1.0.0",
+    change: Partial<PluginDefinition> = {},
+  ) =>
     pluginSettings(db, home, async () => "team", {
       installations: [
         ...installations,
@@ -281,7 +286,7 @@ test("an unrelated agent cannot hold admission or invalidate a saved run", async
                 definition: {
                   ...agent,
                   implementationVersion,
-                  ...(required ? { configSchema: { ...agent.configSchema, required } } : {}),
+                  ...change,
                 },
               },
             ]
@@ -341,11 +346,16 @@ test("an unrelated agent cannot hold admission or invalidate a saved run", async
     for (const changed of [updated, removed])
       expect(await changed.launch("task", stored, "claude")).toBe(stored);
     await expect(updated.launch("task", stored)).rejects.toThrow("new attempt");
-    const strict = settings(true, "3.0.0", ["mode", "region"]);
-    await expect(strict.launch("task", stored, "sample")).rejects.toThrow(
-      "can't use its saved settings",
-    );
-    expect(await strict.launch("task", stored, "sample", true)).toBe(stored);
+    for (const change of [
+      { configSchema: { ...agent.configSchema, required: ["mode", "region"] } },
+      { configuration: undefined },
+    ]) {
+      const strict = settings(true, "3.0.0", change);
+      await expect(strict.launch("task", stored, "sample")).rejects.toThrow(
+        "can't use its saved settings",
+      );
+      expect(await strict.launch("task", stored, "sample", true)).toBe(stored);
+    }
     await expect(removed.prepare(allowed, null)).rejects.toThrow("Unknown plugin");
   } finally {
     snapshot.release();

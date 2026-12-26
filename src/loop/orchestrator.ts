@@ -12907,9 +12907,11 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     if (!saved) return true;
     try {
       checkPipeline(this.options.pawsRoot, saved.pipeline, this.options.verifyStages);
-      const working = await this.store.run((q) =>
-        runnerHoldsRunWorkSteps(q, runId, this.now(), item.cancelRequested),
-      );
+      const working =
+        (await this.store.run((q) =>
+          runnerHoldsRunWorkSteps(q, runId, this.now(), item.cancelRequested),
+        )) ||
+        (!item.cancelRequested && (await this.heldByPublication(item)));
       await this.updatePluginInputs(item.id, runId, saved, working);
     } catch (error) {
       await this.fail(
