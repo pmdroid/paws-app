@@ -102,6 +102,7 @@ import {
   runWithShellRecovery,
   accountHomeEnv,
   AccountRedaction,
+  nativeAccountValues,
   accountAgentEnv,
   minimalAgentEnv,
   reconstructAcpPrompt,
@@ -1405,6 +1406,7 @@ export async function executeRunnerCommand(
   let checkout: string | undefined;
   let runTemp: string | undefined;
   const redaction = new AccountRedaction();
+  redaction.resetOnTool = !!talk;
   // Security: A short account value must not obscure a longer GitHub token prefix.
   if (command.type === "run" && command.githubRead)
     redaction.beforeText = (text) => redactGitHubTokens(text, githubRead?.tokens());
@@ -1509,7 +1511,12 @@ export async function executeRunnerCommand(
   };
   const agentKeys = (keysHome: string, agents = ["claude", "codex", "opencode"]) => {
     try {
-      return agents.flatMap((name) => Object.values(accountAgentEnv(name, keysHome)));
+      if (!binding) return [];
+      return [
+        ...agents.flatMap((name) => Object.values(accountAgentEnv(name, keysHome))),
+        ...nativeAccountValues(home, binding.agent),
+        ...(keysHome === home ? [] : nativeAccountValues(keysHome, binding.agent)),
+      ];
     } catch {
       return null;
     }
@@ -2630,7 +2637,7 @@ export async function executeRunnerCommand(
       try {
         if (!turn.sessionId) throw new Error("The agent reported no session to save");
         const sessionId = turn.sessionId;
-        redaction.remember(agentKeys(agentEnv.HOME ?? home, [binding.agent]) ?? []);
+        redaction.refresh?.();
         await bounded("snapshot", async (signal) =>
           snapshotAgentSession(
             { ...options, home, signal },
@@ -2897,8 +2904,16 @@ export async function executeRunnerCommand(
       await options.answer(requestId, options.signal ?? new AbortController().signal);
     }
     enterPhase("agent");
-    const rememberAccount = () =>
-      redaction.remember(agentKeys(agentEnv.HOME ?? home, [binding.agent]) ?? []);
+    const rememberAccount = () => {
+      const keysHome = agentEnv.HOME ?? home;
+      const values = agentKeys(keysHome, [binding.agent]);
+      if (values) redaction.remember(values);
+      else {
+        // Security: Preserve the fixed launcher's own validation error but never ignore an unreadable native store.
+        redaction.remember(nativeAccountValues(home, binding.agent));
+        if (keysHome !== home) redaction.remember(nativeAccountValues(keysHome, binding.agent));
+      }
+    };
     redaction.refresh = rememberAccount;
     rememberAccount();
     const turn: RunAgentResult = options.preserveStalled

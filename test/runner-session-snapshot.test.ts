@@ -339,3 +339,37 @@ test("a snapshot containing a sign-in is withheld without damaging a completed t
     expect(existsSync(join(output, "session.ndjson.gz"))).toBe(false);
   }
 }, 30000);
+
+test("native Claude sign-in renewal cannot put either value into a session bundle", async () => {
+  const { home, output, execute, writeSession } = await fixture();
+  const path = join(home, ".claude/.credentials.json");
+  mkdirSync(join(home, ".claude"), { recursive: true });
+  const state = (accessToken: string) => JSON.stringify({ claudeAiOauth: { accessToken } });
+  writeFileSync(path, state("native-before"));
+  const result = await execute([
+    ...writeSession("native-before"),
+    { type: "write_file", path, content: state("native-after") },
+    { type: "end" },
+  ]);
+  expect(result.run.stopReason).toBe("end_turn");
+  expect(existsSync(join(output, "session.json"))).toBe(false);
+  expect(existsSync(join(output, "session.ndjson.gz"))).toBe(false);
+});
+
+test("a broken API store cannot hide a native renewal from session checks", async () => {
+  const { home, output, execute, writeSession } = await fixture();
+  const path = join(home, ".claude/.credentials.json");
+  const result = await execute([
+    { type: "write_file", path: join(home, ".paws/api-key.json"), content: "{" },
+    {
+      type: "write_file",
+      path,
+      content: JSON.stringify({ accessToken: "renewal-with-broken-store" }),
+    },
+    ...writeSession("renewal-with-broken-store"),
+    { type: "end" },
+  ]);
+  expect(result.run.stopReason).toBe("end_turn");
+  expect(existsSync(join(output, "session.json"))).toBe(false);
+  expect(existsSync(join(output, "session.ndjson.gz"))).toBe(false);
+}, 30000);
