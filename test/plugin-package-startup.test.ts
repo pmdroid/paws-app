@@ -6,8 +6,10 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { insertPluginPackageSteps, pluginPackagesSteps, type Db } from "../src/db";
 import { startPaws } from "../src/index";
+import { builtinAgentProviders } from "../src/plugins";
 import {
   installedPluginChecks,
+  keepBundledAgents,
   pluginSetup,
   pluginState,
   runPluginCli,
@@ -87,7 +89,9 @@ async function fixture() {
   const { db, close } = await tempStore();
   cleanups.push(() => close());
   const scratch = folder(join(tmpdir(), "paws-plugin-start-"));
-  const start = (options: { off?: boolean; timeoutMs?: number } = {}) =>
+  const start = (
+    options: { off?: boolean; timeoutMs?: number; integrations?: Record<string, unknown> } = {},
+  ) =>
     startInstalledPlugins({ store: db, folder: scratch, off: false, integrations: {}, ...options });
   const versions = async () =>
     (await db.run(pluginPackagesSteps)).map(({ package: name, version }) => `${name}@${version}`);
@@ -158,6 +162,49 @@ test("each broken plugin is left out with its reason, and the others start", asy
   expect(problem("slow")).toContain("took too long");
   expect(problem("agent")).toBe("The plugin failed to start.");
   expect(globalThis).not.toHaveProperty("ranChanged");
+});
+
+test("only our own package may carry Claude's, Codex's or OpenCode's ID, and work stays on the copy in Paws", async () => {
+  const { db, start } = await fixture();
+  const agent = (id: string, before = "") => `
+    ${before}
+    import { createFakeAgentProvider } from "${import.meta.resolve("../src/plugins")}";
+    export default () => {
+      const agent = createFakeAgentProvider("${id}");
+      return { ...agent, definition: { ...agent.definition, implementationVersion: "3.0.0" } };
+    };`;
+  const add = (name: string, id: string, code = agent(id), saved = code) =>
+    store(db, code, { package: name, id, kind: "agent-provider", version: "3.0.0" }, NOW, saved);
+  const ours = (id: string) => `@pmdroid/paws-plugin-${id}`;
+  await add(ours("claude"), "claude");
+  await add(ours("codex"), "codex", agent("codex", 'throw new Error("no");'));
+  await add(ours("opencode"), "opencode", agent("opencode"), "globalThis.ranChangedAgent = true;");
+  await add("@acme/paws-claude", "claude");
+  await add(ours("codex-copy"), "codex");
+  await add(ours("grok"), "grok");
+  await add("@acme/paws-sample", "sample-agent");
+
+  const started = await start({ integrations: { codex: {} } });
+  const problem = (name: string) => pluginState(started, name, "3.0.0").problem;
+  expect(problem(ours("claude"))).toBeNull();
+  expect(problem(ours("codex"))).toBe("The plugin failed to start.");
+  expect(problem(ours("opencode"))).toContain("doesn't match the checksum");
+  expect(globalThis).not.toHaveProperty("ranChangedAgent");
+  for (const [name, id] of [
+    ["@acme/paws-claude", "claude"],
+    [ours("codex-copy"), "codex"],
+    [ours("grok"), "grok"],
+  ] as const)
+    expect(problem(name)).toBe(`The ID "${id}" belongs to a plugin that ships with Paws.`);
+
+  const kept = keepBundledAgents(started, builtinAgentProviders());
+  expect(kept.agentProviders.map(({ definition }) => definition.name)).toEqual(["sample-agent"]);
+  const details = installedPluginChecks(kept).map(({ detail }) => detail);
+  expect(details).toContain("Version 3.0.0 can start. Paws uses its own copy, version 1.0.0.");
+  expect(details).toContain(
+    "Version 3.0.0: The plugin failed to start. Paws uses its own copy, version 1.0.0.",
+  );
+  expect(details).toContain("Version 3.0.0 is running.");
 });
 
 test("with plugins off, nothing is loaded", async () => {

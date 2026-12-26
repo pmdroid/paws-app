@@ -3,7 +3,13 @@ import { createHash } from "node:crypto";
 import { gzipSync } from "node:zlib";
 import { eq } from "drizzle-orm";
 import { createFakeNpmRegistry } from "../src/agent-catalog";
-import { openVmAllocationsSteps, pluginPackageSteps, putWorkspaceUser, type Db } from "../src/db";
+import {
+  createAgentAccount,
+  openVmAllocationsSteps,
+  pluginPackageSteps,
+  putWorkspaceUser,
+  type Db,
+} from "../src/db";
 import {
   createPluginPackages,
   handlePluginPackages,
@@ -481,6 +487,26 @@ test("only Jira's own package replaces the bundled copy, and it can be removed w
     }),
   );
   expect(await packages.remove(actor, jira)).toBe(true);
+});
+
+test("only our own package installs as Claude, and removing it keeps the accounts", async () => {
+  const { db, actor, packages, publish } = await fixture();
+  const claude = "@pmdroid/paws-plugin-claude";
+  const manifest = { kind: "agent-provider", id: "claude" };
+  publish(packageFiles({ manifest }));
+  await expect(packages.install(actor, wanted)).rejects.toThrow("ships with Paws");
+  publish(packageFiles({ manifest: { ...manifest, package: claude } }), claude);
+  await packages.install(actor, { package: claude, version: "1.0.0" });
+  await createAgentAccount(db, {
+    workspaceId: actor.workspaceId,
+    ownerUserId: actor.userId,
+    agent: "claude",
+    label: "Claude",
+    now: NOW,
+  });
+  expect(await packages.remove(actor, claude)).toBe(true);
+  const accounts = await db.run((q) => q.all(q.orm.select().from(q.t.agentAccount)));
+  expect(accounts).toMatchObject([{ agent: "claude", label: "Claude" }]);
 });
 
 test("Hetzner's own package stays while a server is open, because the bundled copy may not read its settings", async () => {
