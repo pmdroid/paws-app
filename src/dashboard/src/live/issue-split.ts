@@ -39,7 +39,7 @@ export async function splitFor(
     for (const item of visible) {
       if (!item.issue || !parts.some((part) => part.id === item.issue?.externalId)) continue;
       const id = yield* splitPartIdForWorkSteps(q, item);
-      if (id) items.set(id, item);
+      if (id && !items.has(id)) items.set(id, item);
     }
     return {
       split,
