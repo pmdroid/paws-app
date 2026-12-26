@@ -38,6 +38,8 @@ import {
   pendingSessionMessageItemIds,
   agentLabel,
   recoveryQuestionsSteps,
+  localRepositoryNamesSteps,
+  repositoryNameSteps,
 } from "../db";
 import { resolvePipeline, checkPipeline, type Pipeline } from "./pipeline";
 import { pluginSettings, type PluginHost } from "./plugin-inputs";
@@ -454,6 +456,7 @@ import {
   JOB_KIND,
   OUTBOX_ACTIVITY,
   isLocalRepository,
+  type RepositoryAccess,
   isTerminalWorkItemState,
   type WorkItemState,
   isReadOnlyTaskMode,
@@ -515,6 +518,7 @@ import {
   type RepositorySuggestion,
   type IntakeDecision,
   cachedRepositoryPermission,
+  repositoryIdOf,
 } from "../core";
 import {
   listWaitingProfileRunsSteps,
@@ -690,6 +694,7 @@ import {
 import {
   BranchMovedError,
   createRepositoryReader,
+  gitEnv,
   pushOutageCause,
   readyValue,
   type GitExec,
@@ -1205,6 +1210,17 @@ export type OrchestratorOptions = {
   ) => Promise<string>;
   githubForRepository?: (repository: RepositoryBinding) => RepositoryHost | null;
   codeHostForRepository?: (repository: RepositoryBinding) => CodeHost | null;
+  // Security: The folders on this computer. A run learns their ID and name, never their path.
+  localRepositories?: {
+    access: RepositoryAccess;
+    commits(repository: string): {
+      ref(name: string, signal?: AbortSignal): Promise<string | null>;
+    };
+    refresh(
+      repository: string,
+      signal?: AbortSignal,
+    ): Promise<{ usable: true } | { usable: false; message: string } | null>;
+  };
   appLogin?: (repository: string) => string | null;
   commentFilter?: PullCommentFilter;
   githubMirrors?: boolean;
@@ -2988,7 +3004,7 @@ export class Orchestrator {
       const branch = worktreeBranch(item);
       await closeStoppedChange({
         changes: host.changes,
-        repository: `${repository.owner}/${repository.repo}`,
+        repository: repositoryIdOf(repository),
         branch,
         signal: context.signal,
         ...(comment ? { comment } : {}),
@@ -3002,7 +3018,7 @@ export class Orchestrator {
       if (pull?.pullUrl)
         await enqueueIssuePullUpdate(this.store, {
           itemId: item.id,
-          repository: `${repository.owner}/${repository.repo}`,
+          repository: repositoryIdOf(repository),
           number: pull.pullNumber,
           url: pull.pullUrl,
           state: "closed",
@@ -3107,7 +3123,7 @@ export class Orchestrator {
         const threads = await github.reviewThreads(pullNumber);
         return withoutUntrustedComments(
           withoutPawsComments(threads, this.appLogin(repository)),
-          `${repository.owner}/${repository.repo}`,
+          repositoryIdOf(repository),
           this.pullCommentFilter(item, repository, github),
           await itemWorkspaceGitHubMembers(this.store, item.id),
           { itemId: item.id, pullNumber },
@@ -4331,7 +4347,7 @@ export class Orchestrator {
     const repository = item ? await this.repositoryForItem(item) : null;
     if (!refused || !item || !repository) return false;
     const github = this.githubForRepository(repository);
-    const repositoryName = `${repository.owner}/${repository.repo}`;
+    const repositoryName = repositoryIdOf(repository);
     const outage = await pushRefused(this.store, {
       repository: repositoryName,
       error: refused,
@@ -4694,7 +4710,7 @@ export class Orchestrator {
     if (!turn && (await this.store.run((q) => turnPendingSteps(q, item, this.now())))) return null;
     const repository = await this.repositoryForItem(item);
     if (!repository) return null;
-    const key = `${repository.owner}/${repository.repo}/${REPOSITORY_CONFIG_PATH}`;
+    const key = `${repositoryIdOf(repository)}/${REPOSITORY_CONFIG_PATH}`;
     this.waitForPolicyRead(key);
     const file = await this.readRepositoryFile(item.id, repository);
     if (file.kind === "unavailable" || (file.error && !file.missing))
@@ -4755,7 +4771,7 @@ export class Orchestrator {
     error: PolicyReadUnavailable,
     probe = false,
   ) {
-    const repository = `${binding.owner}/${binding.repo}`;
+    const repository = repositoryIdOf(binding);
     const key = `${repository}/${error.path}`;
     const prior = this.pendingPolicyRead(key);
     const now = this.now();
@@ -4803,7 +4819,7 @@ export class Orchestrator {
     if (item.cancelRequested || this.shuttingDown || !(await context.isCurrent())) return false;
     const binding = await this.repositoryForItem(item);
     if (!binding) return false;
-    const repository = `${binding.owner}/${binding.repo}`;
+    const repository = repositoryIdOf(binding);
     const now = this.now();
     const attempts = error.cached ? job.attempts - 1 : job.attempts;
     const exhausted = attempts >= job.maxAttempts;
@@ -4852,7 +4868,7 @@ export class Orchestrator {
     const repository = await this.repositoryForItem(item);
     if (!repository) return false;
     const signal = (await this.signalForItem(item.id)) ?? AbortSignal.timeout(120_000);
-    const name = `${repository.owner}/${repository.repo}`;
+    const name = repositoryIdOf(repository);
     this.waitForPolicyRead(`${name}/.agents/closeout.yaml`);
     const policy = await this.readRepositoryMainPolicy(repository, item, signal);
     if ("ok" in policy && policy.kind === "unavailable")
@@ -4874,7 +4890,7 @@ export class Orchestrator {
     if (item.state !== "queued" || !this.options.readRepositoryConfig) return true;
     const repository = await this.repositoryForItem(item);
     if (!repository) return true;
-    const name = `${repository.owner}/${repository.repo}`;
+    const name = repositoryIdOf(repository);
     const key = `${name}/${REPOSITORY_CONFIG_PATH}`;
     this.waitForPolicyRead(key);
     const admission = this.repositoryAdmissions.get(item.id);
@@ -4921,7 +4937,7 @@ export class Orchestrator {
       return false;
     await holdForPolicyOutage(this.store, {
       item: current,
-      repository: `${repository.owner}/${repository.repo}`,
+      repository: repositoryIdOf(repository),
       unreadable: {
         path: REPOSITORY_CONFIG_PATH,
         message: file.error ?? `\`${REPOSITORY_CONFIG_PATH}\` is missing on main`,
@@ -4989,7 +5005,7 @@ export class Orchestrator {
       await saveMirrorPolicySummary(
         this.store,
         workspaceId,
-        `${repository.owner}/${repository.repo}`,
+        repositoryIdOf(repository),
         path,
         commit,
         readAt,
@@ -5022,7 +5038,13 @@ export class Orchestrator {
       const remembered = yield* getWorkItemRepositoryChoiceSteps(q, item.id);
       if (remembered) return remembered;
       const answer = yield* getWorkItemRepositoryAnswerSteps(q, item.id);
-      return answer ? repositoryAnswer(answer.answer, answer.candidates) : null;
+      return answer
+        ? repositoryAnswer(
+            answer.answer,
+            answer.candidates,
+            yield* localRepositoryNamesSteps(q, answer.candidates.map(repositoryIdOf)),
+          )
+        : null;
     });
     if (chosen && candidates.some((candidate) => sameRepository(candidate, chosen))) return chosen;
     const hints = await this.repositoryHints(item, this.authRecoveryController.signal);
@@ -5068,7 +5090,7 @@ export class Orchestrator {
     const named = (candidates: readonly RepositoryBinding[]) =>
       candidates.map((candidate) => ({
         hostname: "github.com",
-        repositoryFullName: `${candidate.owner}/${candidate.repo}`,
+        repositoryFullName: repositoryIdOf(candidate),
       }));
     const { tracker } = this;
     const issueId = item.linearIssueId;
@@ -5100,9 +5122,7 @@ export class Orchestrator {
       this.options.repositories ?? [],
     );
     if (candidates.length < 2) return null;
-    const pool = candidates.map((candidate) =>
-      `${candidate.owner}/${candidate.repo}`.toLowerCase(),
-    );
+    const pool = candidates.map((candidate) => repositoryIdOf(candidate).toLowerCase());
     const kept = (await this.store.run((q) =>
       getTaskLinearReadSteps(q, item.id, "repository_suggestions"),
     )) as { pool: string[]; suggestions: RepositorySuggestion[] } | undefined;
@@ -5415,18 +5435,19 @@ export class Orchestrator {
         if (repository === null) throw new Error("The requested repository has not been selected");
         const auth = this.authorization(item);
         if (auth && !(await auth.ensure(item, "initial", controller.signal))) return;
+        if (!(await this.localFolderReady(item, repository, controller.signal))) return;
         const hidden = (await this.runCheckout(item)).agent;
         const source = await prepareRepositorySnapshot({
           ...repository,
           checkoutExclusions: hidden,
           workspace,
-          networkGit: await this.repositoryGit(item, repository, controller.signal, "read"),
+          ...(await this.snapshotSource(item, repository, controller.signal)),
           signal: controller.signal,
           onCleanupFailure: () => this.blockConversation(item.id),
         });
         controller.signal.throwIfAborted();
         repositoryContext = [
-          `The selected repository ${repository.owner}/${repository.repo} is available in ./repository at commit ${source.commit}. Use this private source snapshot for the requested explanation or deliverable. Publish deliverable paths relative to this workspace and return the complete answer or file links.`,
+          `The selected repository ${await this.store.run((q) => repositoryNameSteps(q, repository))} is available in ./repository at commit ${source.commit}. Use this private source snapshot for the requested explanation or deliverable. Publish deliverable paths relative to this workspace and return the complete answer or file links.`,
           ...(hidden.length ? [hiddenPathsPrompt(hidden)] : []),
         ].join("\n");
       }
@@ -5686,6 +5707,7 @@ export class Orchestrator {
       await this.taskAccess(item)?.assert(item, controller.signal);
       const auth = this.authorization(item);
       if (auth && !(await auth.ensure(item, "initial", controller.signal))) return;
+      if (!(await this.localFolderReady(item, repository, controller.signal))) return;
       await this.taskAccess(item)?.prepare(item, controller.signal);
       const working = await this.post(
         item,
@@ -6622,7 +6644,7 @@ export class Orchestrator {
         result,
         ...(steps ? { steps } : {}),
         ...(jobId === undefined ? {} : { jobId }),
-        repository: `${repository.owner}/${repository.repo}`,
+        repository: repositoryIdOf(repository),
         now: this.now(),
       }),
     );
@@ -7347,7 +7369,7 @@ export class Orchestrator {
           head,
           assertCurrent,
           signal: deps.signal,
-          repository: repository ? `${repository.owner}/${repository.repo}` : undefined,
+          repository: repository ? repositoryIdOf(repository) : undefined,
           reportProgress: async (note) => report(note),
         }),
       checkoutExclusions,
@@ -7359,7 +7381,7 @@ export class Orchestrator {
       ciFailureDetails: async (ci) => {
         const host = repository && this.codeHost(repository);
         return host
-          ? ciFailureDetails(host, `${repository.owner}/${repository.repo}`, head, ci, deps.signal)
+          ? ciFailureDetails(host, repositoryIdOf(repository), head, ci, deps.signal)
           : [];
       },
       ...(fromTurn.length > 0 ? { fromTurn } : {}),
@@ -7421,14 +7443,11 @@ export class Orchestrator {
       decideFromReport: boolean,
     ): Promise<CloseoutVerdict> => {
       if (repository)
-        this.waitForPolicyRead(
-          `${repository.owner}/${repository.repo}/.agents/closeout.yaml`,
-          true,
-        );
+        this.waitForPolicyRead(`${repositoryIdOf(repository)}/.agents/closeout.yaml`, true);
       const verdict = await gate[decideFromReport ? "decide" : "run"](evaluated);
       if (decideFromReport && this.options.remoteExecution) await assertCurrent();
       if (repository && verdict.result?.decision?.policy.digest) {
-        const name = `${repository.owner}/${repository.repo}`;
+        const name = repositoryIdOf(repository);
         this.policyReadRetries.delete(`${name}/.agents/closeout.yaml`);
         await policyLoads(this.store, name, this.now());
       }
@@ -8317,7 +8336,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     if (mappings.length === 0) return null;
     const signal = await this.signalForItem(item.id);
     const call = signal ? { signal } : {};
-    const name = `${repository.owner}/${repository.repo}`;
+    const name = repositoryIdOf(repository);
     const short = head.slice(0, 7);
     return this.withCiWake(item.id, head, () =>
       ciForRecheck({
@@ -8630,7 +8649,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       if (repository && reviews.length > 0) {
         const report = {
           itemId: item.id,
-          repository: `${repository.owner}/${repository.repo}`,
+          repository: repositoryIdOf(repository),
           head: result!.head,
           seenAt: this.now(),
           findings: reviews.flatMap((review) =>
@@ -8769,7 +8788,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     if (stop?.early)
       context.summary = `${context.summary}\n\nRounds ${stop.early} and ${stop.early - 1} each found new P1s, so the fixes aren't converging.`;
     const repository = await this.repositoryForItem(item);
-    const repositoryName = repository ? `${repository.owner}/${repository.repo}` : null;
+    const repositoryName = repository ? repositoryIdOf(repository) : null;
     const policyFailed = repositoryName !== null && policyLoadFailed(result?.decision);
     const missingPolicy =
       result?.decision?.decision === "blocked" &&
@@ -9311,7 +9330,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   private async retryPolicyBlocks(item: WorkItemRecord, main: string): Promise<void> {
     const repository = await this.repositoryForItem(item);
     if (!repository) return;
-    const name = `${repository.owner}/${repository.repo}`;
+    const name = repositoryIdOf(repository);
     if ((await this.store.run((q) => listOpenPolicyBlocksSteps(q, name))).length === 0) return;
     await retryPolicyBlocks(this.store, {
       repository: name,
@@ -9627,7 +9646,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       pending.then((current) => current ?? forget(), forget);
       return (state = pending);
     };
-    const repositoryName = `${repository.owner}/${repository.repo}`;
+    const repositoryName = repositoryIdOf(repository);
     const guard = publicationGuard({
       signal: live.controller.signal,
       publishable: this.pullRequestPublishable(item.id),
@@ -10342,7 +10361,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   ): Promise<CiSource | null> {
     const ci = await this.candidateCiRepository(item, worktree);
     if (!ci || fromTurn.some((pass) => pass.id === TEST_CHECK && pass.head === head)) return null;
-    const repository = `${ci.repository.owner}/${ci.repository.repo}`;
+    const repository = repositoryIdOf(ci.repository);
     const short = head.slice(0, 7);
     const signal = await this.signalForItem(item.id);
     const call = signal ? { signal } : {};
@@ -10617,7 +10636,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   }
 
   private appLogin(repository: { owner: string; repo: string }): string | null {
-    return this.options.appLogin?.(`${repository.owner}/${repository.repo}`) ?? null;
+    return this.options.appLogin?.(repositoryIdOf(repository)) ?? null;
   }
 
   private async hotParallelFiles(merge: MergeSettings): Promise<Map<string, readonly string[]>> {
@@ -11867,17 +11886,21 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       const path = outage?.path ?? retry!.error.path;
       const waitUntil = path === REPOSITORY_CONFIG_PATH ? retry?.at : retry?.rateLimitedUntil;
       if (waitUntil !== undefined && this.now() < waitUntil) continue;
-      const repository = outage?.repository ?? `${retry!.binding.owner}/${retry!.binding.repo}`;
+      const repository = outage?.repository ?? repositoryIdOf(retry!.binding);
       const binding =
         retry?.binding ?? (await this.store.run((q) => policyOutageBindingSteps(q, repository)));
       try {
+        await this.options.localRepositories?.refresh(
+          repository,
+          AbortSignal.timeout(FOLDER_LOOK_MS),
+        );
         if (path === REPOSITORY_CONFIG_PATH) {
-          const [owner, repo] = repository.split("/") as [string, string];
+          const [owner = "", repo = ""] = repository.split("/");
           const file = await this.readRepositoryFile(null, { owner, repo });
           if (!file.missing && !file.error) {
             for (const [id, entry] of this.repositoryAdmissions) {
               const admitted = entry.repository;
-              if (admitted && `${admitted.owner}/${admitted.repo}` === repository)
+              if (admitted && repositoryIdOf(admitted) === repository)
                 this.repositoryAdmissions.delete(id);
             }
             this.policyReadRetries.delete(key);
@@ -11935,6 +11958,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       store: this.store,
       signal,
       remove: (repository, ref) => {
+        // Why: Only Paws reads its copy of a folder, so an old checkpoint there does no harm.
+        if (isLocalRepository(repository.owner)) return Promise.resolve(true);
         const github = this.githubForRepository(repository);
         if (!github)
           return Promise.reject(
@@ -12162,7 +12187,21 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       });
     let file: RepositoryConfig | undefined;
     if (repository) {
-      const key = `${repository.owner}/${repository.repo}/${REPOSITORY_CONFIG_PATH}`;
+      // Why: The first look at new work brings the folder's settings up to date with its commits.
+      if (this.repositoryAdmissions.get(item.id)?.version !== item.version)
+        await this.options.localRepositories
+          ?.refresh(repositoryIdOf(repository), AbortSignal.timeout(FOLDER_LOOK_MS))
+          // Why: The run reads the folder again when it starts, and then says what is wrong.
+          .catch((error: unknown) =>
+            journalCaught(
+              error,
+              "orchestrator.refreshLocalRepository",
+              item.id,
+              undefined,
+              this.options.journal,
+            ),
+          );
+      const key = `${repositoryIdOf(repository)}/${REPOSITORY_CONFIG_PATH}`;
       const retry = this.pendingPolicyRead(key);
       if (!retry || this.now() >= retry.at) {
         file = await this.readRepositoryFile(item.id, repository);
@@ -12176,7 +12215,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           if (await this.repositoryConfigReady(item, repository, file))
             await policyLoads(
               this.store,
-              `${repository.owner}/${repository.repo}`,
+              repositoryIdOf(repository),
               this.now(),
               REPOSITORY_CONFIG_PATH,
             );
@@ -12516,7 +12555,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     repository: Pick<RepositoryBinding, "owner" | "repo">,
     q?: Q,
   ): Promise<RepositoryConfig> {
-    const key = `${repository.owner}/${repository.repo}/${REPOSITORY_CONFIG_PATH}`;
+    const key = `${repositoryIdOf(repository)}/${REPOSITORY_CONFIG_PATH}`;
     const retry = this.pendingPolicyRead(key);
     if (retry && this.now() < retry.at)
       return { vm: { packages: [] }, kind: "unavailable", error: retry.error.message };
@@ -13022,7 +13061,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   ): Promise<void> {
     const host = labels?.length ? this.codeHost(repository) : null;
     if (!labels || !host) return;
-    const change = { repository: `${repository.owner}/${repository.repo}`, number: pullNumber };
+    const change = { repository: repositoryIdOf(repository), number: pullNumber };
     const line = await draftLabelsLine(host, change, labels, signal);
     if (line)
       await this.post(item, "thought", line, `${item.id}:pull-request-labels:${this.now()}`);
@@ -13518,6 +13557,15 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     signal: AbortSignal,
     access: "read" | "write",
   ) {
+    /* Why: A write reader is what lets a run hand its commits over. A local folder's commits land
+     * in Paws' own copy, so no command here has a remote to reach.
+     */
+    if (isLocalRepository(repository.owner))
+      return access === "write"
+        ? async () => {
+            throw new Error("A local folder has no remote for Paws to reach.");
+          }
+        : undefined;
     if (!this.options.repositoryToken) return undefined;
     const generation = item.sessionKey
       ? await this.store.run((q) => getLinearSessionGenerationSteps(q, item.sessionKey!))
@@ -13819,7 +13867,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
                 "the task changed while Paws read it",
               ).section
             : ci.section;
-      const repo = repository && `${repository.owner}/${repository.repo}`;
+      const repo = repository && repositoryIdOf(repository);
       const handoff = [
         ...(rebase ? [REBASE_CONFLICT_INSTRUCTION] : []),
         ...(durableReplies ? [] : pending.map((turn) => turn.body)),
@@ -13937,7 +13985,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     if (!repository || !host)
       return unavailableCi(ref, null, "GitHub is not connected for this repository");
     const change = {
-      repository: `${repository.owner}/${repository.repo}`,
+      repository: repositoryIdOf(repository),
       number: pull.pullNumber,
     };
     return followUpCi({
@@ -13951,6 +13999,12 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
 
   private async fetchUpstreamMain(item: WorkItemRecord): Promise<string | null> {
     const repository = await this.repositoryForItem(item);
+    const local = repository && this.localCommits(repository);
+    if (local) {
+      const main = await local.ref("refs/heads/main");
+      if (main) await this.retryPolicyBlocks(item, main);
+      return main;
+    }
     const github = repository ? this.githubForRepository(repository) : null;
     if (!repository || !github) return null;
     const worktree = (await this.itemHead(item)).repo;
@@ -15341,7 +15395,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const repository = await this.repositoryForItem(item);
     const decisions = await this.store.run((q) => itemReviewDecisionsSteps(q, item.id));
     return {
-      repository: repository ? `${repository.owner}/${repository.repo}` : undefined,
+      repository: repository ? repositoryIdOf(repository) : undefined,
       pawsRoot: this.options.pawsRoot,
       profiles: () => this.profileSnapshot(runId),
       ...(isIndependentOfImplementer(reviewStage)
@@ -15376,7 +15430,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       { itemId: item.id, pullNumber, head, now: () => this.now() },
       {
         host,
-        repository: `${repository.owner}/${repository.repo}`,
+        repository: repositoryIdOf(repository),
         appLogin: this.appLogin(repository),
       },
     ).catch((error: unknown) =>
@@ -15905,7 +15959,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
             tracker: this.tracker,
             item,
             runId: input.runId,
-            repository: `${repository.owner}/${repository.repo}`,
+            repository: repositoryIdOf(repository),
             settings: resolveRepositorySplitSettings(
               await this.readRepositoryFile(item.id, repository),
             ),
@@ -16117,13 +16171,11 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   ): Promise<void> {
     if (await this.store.run((q) => getItemCandidateSteps(q, item.id))) return;
     const github = this.githubForRepository(placement);
-    if (!github)
-      throw new Error(`Paws has no GitHub access to ${placement.owner}/${placement.repo}`);
+    const local = this.localCommits(placement);
+    if (!github && !local)
+      throw new Error(`Paws has no GitHub access to ${repositoryIdOf(placement)}`);
     const tip = (branch: string) =>
-      github.branchTip({
-        branch,
-        signal,
-      });
+      github ? github.branchTip({ branch, signal }) : local!.ref(`refs/heads/${branch}`, signal);
     const continued = placement.startRef?.replace(/^origin\//, "");
     const head =
       (await tip(branchName(placement.itemId))) ??
@@ -16132,8 +16184,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     if (!head)
       throw new Error(
         continued === undefined
-          ? `${placement.owner}/${placement.repo} has no main to start the candidate from`
-          : `${placement.owner}/${placement.repo} has no ${continued} to start the candidate from`,
+          ? `${repositoryIdOf(placement)} has no main to start the candidate from`
+          : `${repositoryIdOf(placement)} has no ${continued} to start the candidate from`,
       );
     await this.store.run((q) =>
       recordItemCandidateSteps(q, {
@@ -16168,7 +16220,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const host = repository && this.codeHost(repository);
     if (!host) return {};
     const { branch } = moved.read;
-    const name = `${repository.owner}/${repository.repo}`;
+    const name = repositoryIdOf(repository);
     const found = readyValue(await host.changes.find(name, branch, { signal }));
     const open = found.find(({ state }) => state === "open");
     return open ? new ForeignPullError(branch, open.ref.number, open.url) : { ownPulls: [] };
@@ -16578,7 +16630,13 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         remembered && candidates.some((candidate) => sameRepository(candidate, remembered))
           ? remembered
           : savedAnswer
-            ? repositoryAnswer(savedAnswer.answer, savedAnswer.candidates)
+            ? repositoryAnswer(
+                savedAnswer.answer,
+                savedAnswer.candidates,
+                await this.store.run((q) =>
+                  localRepositoryNamesSteps(q, savedAnswer.candidates.map(repositoryIdOf)),
+                ),
+              )
             : null;
       const inferFromIssue =
         !savedAnswer &&
@@ -16651,7 +16709,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
                 idempotencyKey: `repository-label:${item.id}`,
                 payload: {
                   issueId: item.linearIssueId,
-                  repository: `${selected.owner}/${selected.repo}`,
+                  repository: repositoryIdOf(selected),
                 },
                 now: this.now(),
               }),
@@ -16686,7 +16744,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       }
       const recent = await this.store.run((q) => recentRepositoryNamesSteps(q, 50));
       const recency = (candidate: RepositoryBinding) => {
-        const index = recent.indexOf(`${candidate.owner}/${candidate.repo}`.toLowerCase());
+        const index = recent.indexOf(repositoryIdOf(candidate).toLowerCase());
         return index === -1 ? Number.MAX_SAFE_INTEGER : index;
       };
       candidates.sort((left, right) => recency(left) - recency(right));
@@ -16707,9 +16765,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       }
       const best = new Map<string, RepositorySuggestion>();
       const pool = hinted && "ask" in hinted ? hinted.ask : candidates;
-      const poolNames = pool.map((candidate) =>
-        `${candidate.owner}/${candidate.repo}`.toLowerCase(),
-      );
+      const poolNames = pool.map((candidate) => repositoryIdOf(candidate).toLowerCase());
       const keptSuggestions = (await this.store.run((q) =>
         getTaskLinearReadSteps(q, item.id, "repository_suggestions"),
       )) as { pool: string[]; suggestions: RepositorySuggestion[] } | undefined;
@@ -16771,7 +16827,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
             await this.post(
               item,
               "thought",
-              `Working in ${choice.bind.owner}/${choice.bind.repo}.`,
+              `Working in ${await this.store.run((q) => repositoryNameSteps(q, choice.bind))}.`,
               `${item.id}:repository`,
             );
           if (auth && !(await auth.ensure(item, "initial", controller.signal))) {
@@ -16795,6 +16851,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       if (sessionId === null) throw new Error("Repository selection has no tracker session");
       const now = this.now();
       await this.store.transaction(function* (q) {
+        const folders = yield* localRepositoryNamesSteps(q, ranked.map(repositoryIdOf));
         const { question } = yield* askSteps(
           q,
           { itemId: item.id, runId: null, sessionId, version: running.version },
@@ -16802,7 +16859,9 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           "Which repository should I use? Choose one of the configured repositories or describe your choice.",
           {
             options: ranked.map(
-              (candidate) => `https://github.com/${candidate.owner}/${candidate.repo}`,
+              (candidate) =>
+                folders.get(repositoryIdOf(candidate)) ??
+                `https://github.com/${candidate.owner}/${candidate.repo}`,
             ),
             now,
           },
@@ -16821,6 +16880,48 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     return this.options.githubForRepository?.(repository) ?? null;
   }
 
+  /* Security: Every start checks the folder again and brings its new commits into Paws' copy. The
+   * run reads only that copy.
+   */
+  private async localFolderReady(
+    item: WorkItemRecord,
+    repository: RepositoryBinding,
+    signal: AbortSignal,
+  ): Promise<boolean> {
+    const id = repositoryIdOf(repository);
+    if (!isLocalRepository(id)) return true;
+    const folders = this.options.localRepositories;
+    const check = folders
+      ? await folders.refresh(id, signal)
+      : { usable: false as const, message: "This Paws has no folders on its computer." };
+    if (check === null || check.usable) return true;
+    await this.fail(item, "local_folder", check.message);
+    return false;
+  }
+
+  private localCommits(repository: RepositoryBinding) {
+    const id = repositoryIdOf(repository);
+    return isLocalRepository(id) ? (this.options.localRepositories?.commits(id) ?? null) : null;
+  }
+
+  private async snapshotSource(
+    item: WorkItemRecord,
+    repository: RepositoryBinding,
+    signal: AbortSignal,
+  ) {
+    if (!isLocalRepository(repository.owner))
+      return {
+        remoteUrl: repository.remoteUrl,
+        networkGit: await this.repositoryGit(item, repository, signal, "read"),
+      };
+    const { access, repository: id } = this.requiredSource(repository);
+    return {
+      remoteUrl: readyValue(await access.gitAccess(id, "read", { signal })).url,
+      // Security: A file of the branch can name a program from the owner's own Git settings.
+      env: { ...gitEnv(), GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" },
+    };
+  }
+
   private codeHost(repository: RepositoryBinding): CodeHost | null {
     if (isLocalRepository(repository.owner)) return null;
     if (this.options.codeHostForRepository) return this.options.codeHostForRepository(repository);
@@ -16829,8 +16930,10 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   }
 
   private repositorySource(repository: RepositoryBinding): RepositorySource | null {
-    const access = this.codeHost(repository);
-    return access && { access, repository: `${repository.owner}/${repository.repo}` };
+    const access = isLocalRepository(repository.owner)
+      ? (this.options.localRepositories?.access ?? null)
+      : this.codeHost(repository);
+    return access && { access, repository: repositoryIdOf(repository) };
   }
 
   private requiredSource(repository: RepositoryBinding): RepositorySource {
@@ -16941,6 +17044,7 @@ const ACCEPTED_ON_REMOTE =
 const LINEAR_RATE_LIMITED = /Linear GraphQL: RATELIMITED/;
 const TEST_CHECK = "test";
 const FOREIGN_PULL_REASON = "foreign_pull";
+const FOLDER_LOOK_MS = 60_000;
 const RATE_LIMIT_RETRY_MS = 5_000;
 const STALE_ADMISSION_KEEP_MS = 10 * 60_000;
 const AUTH_RETRIES = 3;

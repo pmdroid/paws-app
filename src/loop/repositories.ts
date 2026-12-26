@@ -10,6 +10,7 @@ import {
   type Steps,
   type WorkItemRecord,
 } from "../db";
+import { repositoryIdOf } from "../core";
 import { journal, journalCaught } from "../journal";
 import type { CodeHost } from "../plugins";
 import { repositoryDescriptionLine, type RepositoryConfigReader } from "../repository-config";
@@ -28,7 +29,7 @@ function* otherRepositoriesSteps(
   const member = yield* delegatorSteps(q, item);
   if (!member) return null;
   const own = yield* getWorkItemRepositorySteps(q, item.id);
-  const ownName = own ? lower(`${own.owner}/${own.repo}`) : null;
+  const ownName = own ? lower(repositoryIdOf(own)) : null;
   const names = (yield* memberRepositoriesSteps(q, member.workspaceId, member.userId))
     .filter((name) => lower(name) !== ownName)
     .sort((a, b) => (lower(a) < lower(b) ? -1 : lower(a) > lower(b) ? 1 : 0));

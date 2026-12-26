@@ -40,6 +40,7 @@ import { boundAccountSteps } from "../bound-runner-account";
 import { bindFixtureAccounts } from "../pglite-fixtures";
 import { repositoryBinding } from "../repository-binding";
 import { localRunBundles, publishHandedOver, serveGitHost } from "./paws-git";
+import { repositorySourceFor } from "../../src/local-repositories";
 
 const mode = process.argv[2]!;
 const root = process.argv[3]!;
@@ -267,7 +268,7 @@ if (mode === "prepare") {
     tls: tls(),
     hostname: "127.0.0.1",
     port: config.runnerPort,
-    repositoryAccess: { host: host.access },
+    repositoryAccess: { source: repositorySourceFor(host.access) },
     runBundles: localRunBundles(join(server, "bundles")),
     transcripts,
     onError: () => process.exit(2),

@@ -80,6 +80,7 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/issue-vm`                                           | Issue VMs: records, budget and admission                              |
 | `src/journal`                                            | Durable journal lines for process and workflow events                 |
 | `src/linear`                                             | Tracker adapter, webhooks, polling, sessions and workspace access     |
+| `src/local-repositories`                                 | Checks of Git folders on this computer, and Paws' safe copies of them |
 | `src/loop`                                               | Agent turns, `restart()` and `ask()`, Closeout, publication, recovery |
 | `src/live-preview`                                       | Runner live preview: start, owner check, Tailscale service and stop   |
 | `src/metrics`                                            | Metrics recorder, per-minute rollups, flush job and series reads      |

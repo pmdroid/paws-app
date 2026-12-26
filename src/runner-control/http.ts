@@ -40,7 +40,11 @@ const runnerStatus = z
 const runnerRepositories = z
   .object({
     repositories: z
-      .array(z.string().regex(/^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/))
+      .array(
+        z
+          .string()
+          .regex(/^(?:[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}|local:[0-9A-HJKMNP-TV-Z]{26})$/),
+      )
       .max(256)
       .nullable(),
   })

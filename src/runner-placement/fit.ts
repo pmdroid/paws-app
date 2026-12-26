@@ -1,4 +1,5 @@
 import type { RunnerAccountLimit } from "../core";
+import { repositoryIdOf } from "../core";
 import { itemWorkPlacementSteps } from "./session";
 import {
   previewRunnerPlacementSteps,
@@ -15,6 +16,7 @@ import {
   getWorkItemRepositorySteps,
   itemAllowsGoogleAiPlanSteps,
   latestModelCatalogRowSteps,
+  localRepositoryNamesSteps,
   runnerAgentBindingsSteps,
   modelUnofferedReason,
   modelsNotProbedReason,
@@ -395,7 +397,7 @@ function* runnerVerdictsSteps(q: Q, input: ItemRunnerProfile, checks: SignInChec
   const scope = yield* itemOwnerScopeOutcomeSteps(q, input.itemId);
   if ("missing" in scope) return scope;
   const binding = (yield* getWorkItemRepositorySteps(q, input.itemId)) ?? input.repository;
-  const repository = binding ? `${binding.owner}/${binding.repo}` : null;
+  const repository = binding ? repositoryIdOf(binding) : null;
   const eligible = yield* eligibleRunnersSteps(q, {
     ...scope,
     agent: input.agent,
@@ -549,7 +551,9 @@ export function* itemRunnerVerdictsOutcomeSteps(
     }
   runners.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
   return {
-    repository,
+    repository:
+      repository &&
+      ((yield* localRepositoryNamesSteps(q, [repository])).get(repository) ?? repository),
     agent: input.agent,
     model: input.model ?? null,
     runners,

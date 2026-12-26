@@ -1,5 +1,5 @@
 import { journalCaught } from "../journal";
-import { TIME_LIMIT_MERGE } from "../core";
+import { TIME_LIMIT_MERGE, repositoryIdOf } from "../core";
 import {
   armCiWakeSteps,
   ciWaitingJobsSteps,
@@ -192,7 +192,7 @@ export async function acceptGitHubDelivery(
     trust,
   });
   const pushed = outsidePushDelivery(delivery.event, body);
-  const appLogin = pushed ? (comments?.appLogin(`${pushed.owner}/${pushed.repo}`) ?? null) : null;
+  const appLogin = pushed ? (comments?.appLogin(repositoryIdOf(pushed)) ?? null) : null;
   const accepted = await store.transaction(function* (q) {
     if (!(yield* recordGitHubDeliverySteps(q, { ...delivery, body }, now))) return null;
     const review = yield* recordReviewDeliverySteps(q, delivery.event, body, now, wait, trust);
@@ -226,7 +226,7 @@ export async function acceptGitHubDelivery(
             ) ||
             (item !== null && facts.branches.has(worktreeBranch(item))) ||
             (bound !== null &&
-              `${bound.owner}/${bound.repo}`.toLowerCase() === moved?.repository.toLowerCase());
+              repositoryIdOf(bound).toLowerCase() === moved?.repository.toLowerCase());
       if (matches && !waitsForRateLimit(payload, now)) yield* nudgeJobRunAtSteps(q, job.id, now);
     }
     const woken: number[] = [];

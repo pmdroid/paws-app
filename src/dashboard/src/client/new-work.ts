@@ -5,6 +5,14 @@ import { journalCaught } from "../journal";
 import { renderMarkup } from "./theme";
 import { esc } from "./format";
 import { readCsrfToken } from "./csrf";
+import {
+  addLocalFolder,
+  parseLocalFolders,
+  removeLocalFolder,
+  renderLocalFolders,
+  repositoryLabel,
+  type LocalFolder,
+} from "./local-folders";
 import { routeHref } from "./route";
 import { settingsRow } from "./ui/design-markup";
 import { fileSize } from "./work-files";
@@ -37,7 +45,12 @@ export type NewWorkOptions = {
   local?: LocalWork;
 };
 
-type LocalWork = { codeRefusal: string | null; missing: string[]; empty: boolean };
+type LocalWork = {
+  codeRefusal: string | null;
+  missing: string[];
+  empty: boolean;
+  folders: LocalFolder[];
+};
 
 export type NewWorkFields = {
   title: string;
@@ -81,6 +94,23 @@ const MODE_LABELS: Record<string, string> = {
   artifact: "Make a file",
   plan: "Write a plan",
 };
+
+// Why: Work on a folder opens no pull request, and a local Paws has only folders.
+const modeLabel = (mode: string, local: boolean): string =>
+  mode === "code" && local ? "Change code" : (MODE_LABELS[mode] ?? mode);
+
+/* Why: An older issue names a folder the way people see it, so its name finds it too. */
+function offeredRepository(options: NewWorkOptions, wanted: string | null): string {
+  const key = wanted?.toLowerCase();
+  if (!key) return "";
+  return (
+    options.repositories.find((entry) => entry.toLowerCase() === key) ??
+    options.local?.folders.find(
+      ({ id, name }) => id.toLowerCase() === key || name.toLowerCase() === key,
+    )?.id ??
+    ""
+  );
+}
 
 const PRIORITY_LABELS: Record<ProposedPriority, string> = {
   high: "High",
@@ -140,7 +170,7 @@ function readNewWorkDraft(options: NewWorkOptions): NewWorkDraft | null {
       title: text("title"),
       brief: text("brief"),
       acceptanceCriteria: text("acceptanceCriteria"),
-      repository: options.repositories.includes(repository) ? repository : "",
+      repository: offeredRepository(options, repository),
       mode: options.modes.includes(mode) ? mode : defaultNewWorkMode(options),
       proposedPriority: priorityOf(record["proposedPriority"]),
     };
@@ -185,6 +215,7 @@ export function parseNewWorkOptions(body: unknown): NewWorkOptions | null {
             codeRefusal: typeof local["codeRefusal"] === "string" ? local["codeRefusal"] : null,
             missing: strings(local["missing"]),
             empty: local["empty"] === true,
+            folders: parseLocalFolders(local["folders"]),
           },
         }
       : {}),
@@ -250,21 +281,27 @@ export function parseTemplates(body: unknown): WorkTemplate[] {
     : [];
 }
 
-export function renderTemplateList(templates: readonly WorkTemplate[]): string {
+export function renderTemplateList(
+  templates: readonly WorkTemplate[],
+  folders?: readonly LocalFolder[],
+): string {
   const rows = templates.length
-    ? `<ul role="list" class="flex min-w-0 flex-col gap-3">${templates.map((template) => `<li class="row" data-template-item="${esc(template.id)}"><div class="flex min-w-0 flex-col gap-1"><div class="flex min-w-0 flex-wrap items-center gap-2"><strong>${esc(template.name)}</strong><span class="muted">${esc(template.title)}</span></div><p class="muted">${esc(template.repository ?? "Choose later")} · ${esc(MODE_LABELS[template.mode] ?? template.mode)}</p></div><div class="row wrap"><button type="button" class="btn sm" data-template-action="reuse">Reuse</button><button type="button" class="btn sm" data-template-action="edit">Edit</button><button type="button" class="btn sm" data-template-action="remove">Remove</button></div></li>`).join("")}</ul>`
+    ? `<ul role="list" class="flex min-w-0 flex-col gap-3">${templates.map((template) => `<li class="row" data-template-item="${esc(template.id)}"><div class="flex min-w-0 flex-col gap-1"><div class="flex min-w-0 flex-wrap items-center gap-2"><strong>${esc(template.name)}</strong><span class="muted">${esc(template.title)}</span></div><p class="muted">${esc(repositoryLabel(template.repository, folders))} · ${esc(modeLabel(template.mode, folders !== undefined))}</p></div><div class="row wrap"><button type="button" class="btn sm" data-template-action="reuse">Reuse</button><button type="button" class="btn sm" data-template-action="edit">Edit</button><button type="button" class="btn sm" data-template-action="remove">Remove</button></div></li>`).join("")}</ul>`
     : `<p class="muted" data-templates-empty>No templates yet. Save this brief as a template to reuse it later.</p>`;
   return `<section data-templates aria-label="Task templates"><h3>Templates</h3>${rows}</section>`;
 }
 
-export function renderProposalList(proposals: readonly ProposedWork[]): string {
+export function renderProposalList(
+  proposals: readonly ProposedWork[],
+  folders?: readonly LocalFolder[],
+): string {
   const item = (proposal: ProposedWork) => {
     const priority = priorityOf(proposal.proposedPriority);
     const proposer =
       typeof proposal.proposedByName === "string" && proposal.proposedByName.length > 0
         ? `<p class="muted" data-proposal-proposer>Proposed by ${esc(proposal.proposedByName)}</p>`
         : "";
-    return `<li class="row" data-proposal-item="${esc(proposal.itemId)}"><div class="flex min-w-0 flex-col gap-1"><div class="flex min-w-0 flex-wrap items-center gap-2"><strong>${esc(proposal.title)}</strong><span class="mono muted">${esc(proposal.key)}</span><span class="muted" data-proposal-priority>${esc(PRIORITY_LABELS[priority])}</span></div><p class="muted">${esc(proposal.repository ?? "Choose later")} · ${esc(MODE_LABELS[proposal.mode] ?? proposal.mode)}</p>${proposer}</div><div class="row wrap"><button type="button" class="btn sm primary" data-proposal-action="start">Start</button><button type="button" class="btn sm" data-proposal-action="edit">Edit</button><button type="button" class="btn sm" data-proposal-action="dismiss">Dismiss</button></div></li>`;
+    return `<li class="row" data-proposal-item="${esc(proposal.itemId)}"><div class="flex min-w-0 flex-col gap-1"><div class="flex min-w-0 flex-wrap items-center gap-2"><strong>${esc(proposal.title)}</strong><span class="mono muted">${esc(proposal.key)}</span><span class="muted" data-proposal-priority>${esc(PRIORITY_LABELS[priority])}</span></div><p class="muted">${esc(repositoryLabel(proposal.repository, folders))} · ${esc(modeLabel(proposal.mode, folders !== undefined))}</p>${proposer}</div><div class="row wrap"><button type="button" class="btn sm primary" data-proposal-action="start">Start</button><button type="button" class="btn sm" data-proposal-action="edit">Edit</button><button type="button" class="btn sm" data-proposal-action="dismiss">Dismiss</button></div></li>`;
   };
   const ordered = [...proposals].sort(compareProposals);
   const rows = ordered.length
@@ -308,28 +345,52 @@ function renderMissing(local: LocalWork | undefined): string {
     : "";
 }
 
-export function renderNewWork(options: NewWorkOptions): string {
-  const codeRefusal = options.local?.codeRefusal ?? null;
-  const repositories = options.repositories
-    .map((repository) => `<option value="${esc(repository)}">${esc(repository)}</option>`)
-    .join("");
-  const modes = options.modes
+function repositoryHint({ local }: NewWorkOptions): string {
+  if (local?.codeRefusal)
+    return "This Paws has no repository yet. Add a folder of this computer below.";
+  const later = "Leave it on Choose later and Paws asks which one to use.";
+  return local?.folders.length ? `Only committed work is copied. ${later}` : later;
+}
+
+/* Why: The only choice there is starts selected. */
+function repositoryOptions({ repositories, local }: NewWorkOptions): string {
+  const choices = [
+    ...repositories.map((name) => [name, name] as const),
+    ...(local?.folders ?? []).map(
+      ({ id, name, branch }) => [id, `${name} (branch ${branch})`] as const,
+    ),
+  ];
+  const only = choices.length === 1;
+  const rows = choices.map(
+    ([value, label]) =>
+      `<option${only ? " selected" : ""} value="${esc(value)}">${esc(label)}</option>`,
+  );
+  return `<option value=""${only ? "" : " selected"}>Choose later</option>${rows.join("")}`;
+}
+
+const modeHint = ({ local }: NewWorkOptions): string =>
+  local ? (local.codeRefusal ?? "Code is changed in Paws' copy, not in your folder.") : "";
+
+const modeOptions = (options: NewWorkOptions): string =>
+  options.modes
     .map(
       (mode) =>
-        `<option value="${esc(mode)}"${mode === defaultNewWorkMode(options) ? " selected" : ""}>${esc(MODE_LABELS[mode] ?? mode)}</option>`,
+        `<option value="${esc(mode)}"${mode === defaultNewWorkMode(options) ? " selected" : ""}>${esc(modeLabel(mode, options.local !== undefined))}</option>`,
     )
     .join("");
+
+export function renderNewWork(options: NewWorkOptions): string {
+  const modeNote = modeHint(options);
   const priorities = PROPOSED_PRIORITIES.map(
     (priority) =>
       `<option value="${esc(priority)}"${priority === "normal" ? " selected" : ""}>${esc(PRIORITY_LABELS[priority])}</option>`,
   ).join("");
-  const only = options.repositories.length === 1;
   const row = (label: string, name: string, hint: string, control: string) =>
     settingsRow({ label, controlId: `new-work-${name}`, ...(hint ? { hint } : {}) }, control);
   const field = (name: string, hint = true) =>
     `id="new-work-${name}" name="${name}"${hint ? ` aria-describedby="new-work-${name}-hint"` : ""}`;
-  const proposals = renderProposalList(options.proposals ?? []);
-  const templates = renderTemplateList(options.templates ?? []);
+  const proposals = renderProposalList(options.proposals ?? [], options.local?.folders);
+  const templates = renderTemplateList(options.templates ?? [], options.local?.folders);
   return renderWorkPanel({
     id: NEW_WORK_PANEL,
     title: "New work",
@@ -359,16 +420,17 @@ export function renderNewWork(options: NewWorkOptions): string {
       row(
         "Repository",
         "repository",
-        codeRefusal === null
-          ? "Leave it on Choose later and Paws asks which one to use."
-          : "This Paws has no repository yet.",
-        `<select ${field("repository")}><option value=""${only ? "" : " selected"}>Choose later</option>${only ? repositories.replace("<option ", "<option selected ") : repositories}</select>`,
+        repositoryHint(options),
+        `<select ${field("repository")}>${repositoryOptions(options)}</select>`,
       ),
+      options.local
+        ? `<div data-new-work-folders>${renderLocalFolders(options.local.folders)}</div>`
+        : "",
       row(
         "Mode",
         "mode",
-        codeRefusal ?? "",
-        `<select ${field("mode", codeRefusal !== null)}>${modes}</select>`,
+        modeNote,
+        `<select ${field("mode", modeNote !== "")}>${modeOptions(options)}</select>`,
       ),
       row(
         "Priority",
@@ -533,10 +595,7 @@ async function postProposal(
 }
 
 function templateReuse(template: WorkTemplate, options: NewWorkOptions): NewWorkFields {
-  const wanted = template.repository?.toLowerCase();
-  const repository = wanted
-    ? (options.repositories.find((entry) => entry.toLowerCase() === wanted) ?? "")
-    : "";
+  const repository = offeredRepository(options, template.repository);
   const mode = template.mode;
   return {
     title: template.title,
@@ -600,6 +659,7 @@ export function createNewWork(
     reuse(fields: NewWorkFields) {
       if (reader === workspaceReader()) panel.reuse(fields);
     },
+    repositoryName: (repository: string) => panel.repositoryName(repository),
     openProposal(itemId: string, action: "edit" | "start") {
       if (reader === workspaceReader()) panel.openProposal(itemId, action);
     },
@@ -644,6 +704,7 @@ function readerPanel(open: (key: string) => Promise<void>, onProposalsChanged?: 
     get saved() {
       return local && options !== null ? proposals : null;
     },
+    repositoryName: (repository: string) => repositoryLabel(repository, options?.local?.folders),
     reuse(fields: NewWorkFields) {
       if (!root || busy || !options || !local || !visible) return;
       const form = root.querySelector("form");
@@ -659,7 +720,7 @@ function readerPanel(open: (key: string) => Promise<void>, onProposalsChanged?: 
       editingTemplate = null;
       const next = {
         ...fields,
-        repository: options.repositories.includes(fields.repository) ? fields.repository : "",
+        repository: offeredRepository(options, fields.repository),
         mode: options.modes.includes(fields.mode) ? fields.mode : defaultNewWorkMode(options),
       };
       loadFields(form, next);
@@ -723,15 +784,17 @@ function readerPanel(open: (key: string) => Promise<void>, onProposalsChanged?: 
     root?.querySelector<HTMLElement>(".work-panel")?.showPopover();
   }
 
-  async function refreshMissing(): Promise<void> {
-    if (!options?.local?.missing.length) return;
+  async function fetchOptions(): Promise<NewWorkOptions | null> {
     const response = await fetch(NEW_WORK_API_PATH, {
       cache: "no-store",
       headers: { Accept: "application/json" },
     }).catch(() => null);
-    const fresh = response?.ok
-      ? parseNewWorkOptions(await response.json().catch(() => null))
-      : null;
+    return response?.ok ? parseNewWorkOptions(await response.json().catch(() => null)) : null;
+  }
+
+  async function refreshMissing(): Promise<void> {
+    if (!options?.local?.missing.length) return;
+    const fresh = await fetchOptions();
     if (!fresh?.local || !options.local) return;
     options.local.missing = fresh.local.missing;
     const note = root?.querySelector<HTMLElement>("[data-new-work-missing]");
@@ -794,6 +857,14 @@ function readerPanel(open: (key: string) => Promise<void>, onProposalsChanged?: 
       showError(null);
       discard.hidden = true;
     });
+    form?.addEventListener("keydown", (event) => {
+      // Why: Enter in the folder's fields adds the folder and does not start the work.
+      const field = event.target as HTMLElement | null;
+      if (event.key !== "Enter" || !field?.matches("[data-folder-path], [data-folder-branch]"))
+        return;
+      event.preventDefault();
+      void changeFolders("add", undefined);
+    });
     form?.addEventListener("submit", (event) => {
       event.preventDefault();
       void sendFields("start");
@@ -836,6 +907,14 @@ function readerPanel(open: (key: string) => Promise<void>, onProposalsChanged?: 
       void changeSchedule(
         scheduleAction,
         button.closest<HTMLElement>("[data-schedule-id]")?.dataset["scheduleId"],
+      );
+      return;
+    }
+    const folderAction = button.dataset["folderAction"];
+    if (folderAction) {
+      void changeFolders(
+        folderAction,
+        button.closest<HTMLElement>("[data-local-folder]")?.dataset["localFolder"],
       );
       return;
     }
@@ -901,7 +980,7 @@ function readerPanel(open: (key: string) => Promise<void>, onProposalsChanged?: 
 
   function paintProposals(): void {
     const list = root?.querySelector<HTMLElement>("[data-new-work-proposals]");
-    if (list) renderMarkup(list, renderProposalList(proposals));
+    if (list) renderMarkup(list, renderProposalList(proposals, options?.local?.folders));
     paintSchedules();
     if (root) onProposalsChanged?.();
   }
@@ -982,7 +1061,7 @@ function readerPanel(open: (key: string) => Promise<void>, onProposalsChanged?: 
 
   function paintTemplates(): void {
     const list = root?.querySelector<HTMLElement>("[data-new-work-templates]");
-    if (list) renderMarkup(list, renderTemplateList(templates));
+    if (list) renderMarkup(list, renderTemplateList(templates, options?.local?.folders));
   }
 
   function updateTemplate(next: WorkTemplate, remove = false): void {
@@ -1060,20 +1139,7 @@ function readerPanel(open: (key: string) => Promise<void>, onProposalsChanged?: 
       paintTemplates();
       options = fresh;
       const fields = templateReuse(template, fresh);
-      const option = (label: string, value: string) => {
-        const entry = document.createElement("option");
-        entry.textContent = label;
-        entry.value = value;
-        return entry;
-      };
-      const repository = form.querySelector<HTMLSelectElement>('[name="repository"]');
-      repository?.replaceChildren(
-        option("Choose later", ""),
-        ...fresh.repositories.map((name) => option(name, name)),
-      );
-      form
-        .querySelector<HTMLSelectElement>('[name="mode"]')
-        ?.replaceChildren(...fresh.modes.map((mode) => option(MODE_LABELS[mode] ?? mode, mode)));
+      paintChoices(form, fresh);
       editing = null;
       editingTemplate = edit ? template : null;
       loadFields(form, fields, edit ? template.name : "");
@@ -1151,6 +1217,64 @@ function readerPanel(open: (key: string) => Promise<void>, onProposalsChanged?: 
     return form.querySelector<HTMLSelectElement>('[name="repository"]');
   }
 
+  function paintChoices(form: HTMLFormElement, shown: NewWorkOptions): void {
+    const repository = repositorySelect(form);
+    if (repository) repository.innerHTML = repositoryOptions(shown);
+    const mode = form.querySelector<HTMLSelectElement>('[name="mode"]');
+    if (mode) mode.innerHTML = modeOptions(shown);
+    const repositoryNote = form.querySelector("#new-work-repository-hint");
+    if (repositoryNote) repositoryNote.textContent = repositoryHint(shown);
+    const modeNote = form.querySelector("#new-work-mode-hint");
+    if (modeNote) modeNote.textContent = modeHint(shown);
+  }
+
+  async function changeFolders(action: string, id: string | undefined): Promise<void> {
+    if (busy || !root) return;
+    const form = root.querySelector<HTMLFormElement>("form");
+    const section = root.querySelector<HTMLElement>("[data-new-work-folders]");
+    if (!form || !section) return;
+    const typed = (name: string) =>
+      section.querySelector<HTMLInputElement>(`[data-folder-${name}]`)?.value.trim() ?? "";
+    if (action === "add" && !typed("path")) return showError("Give the folder's full path.");
+    showError(null);
+    showStatus(action === "add" ? "Copying the committed work…" : "");
+    setBusy(true);
+    try {
+      const result =
+        action === "add"
+          ? await addLocalFolder(typed("path"), typed("branch"))
+          : await removeLocalFolder(id ?? "");
+      if (!result.ok) {
+        showStatus("");
+        return showError(result.error);
+      }
+      const fresh = await fetchOptions();
+      if (!fresh?.local || root?.querySelector("form") !== form) return;
+      const kept = result.folder?.id ?? repositorySelect(form)?.value ?? "";
+      const modeKept = form.querySelector<HTMLSelectElement>('[name="mode"]')?.value ?? "";
+      const codeIsNew = !options?.modes.includes("code") && fresh.modes.includes("code");
+      options = fresh;
+      paintChoices(form, fresh);
+      setField(form, "repository", offeredRepository(fresh, kept));
+      setField(
+        form,
+        "mode",
+        !codeIsNew && fresh.modes.includes(modeKept) ? modeKept : defaultNewWorkMode(fresh),
+      );
+      renderMarkup(section, renderLocalFolders(fresh.local.folders), { preserveEdits: false });
+      paintProposals();
+      paintTemplates();
+      form.dispatchEvent(new Event("input", { bubbles: true }));
+      showStatus(
+        result.folder
+          ? `Added ${result.folder.name}. Only committed work is copied.`
+          : "Removed. Work that already uses this folder goes on.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
   function editProposal(itemId: string): void {
     if (busy) return;
     const proposal = proposals.find((entry) => entry.itemId === itemId);
@@ -1170,7 +1294,9 @@ function readerPanel(open: (key: string) => Promise<void>, onProposalsChanged?: 
     ) {
       const option = document.createElement("option");
       option.value = proposal.repository;
-      option.textContent = `${proposal.repository} (not connected)`;
+      option.textContent = proposal.repository.startsWith("local:")
+        ? repositoryLabel(proposal.repository)
+        : `${proposal.repository} (not connected)`;
       option.dataset["proposalRepository"] = "";
       select.append(option);
     }

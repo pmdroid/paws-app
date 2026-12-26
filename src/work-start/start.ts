@@ -1,7 +1,9 @@
 import {
   CODE_NEEDS_REPOSITORY,
+  isLocalRepository,
   isTerminalWorkItemState,
   PROPOSED_PRIORITIES,
+  repositoryIdOf,
   TASK_MODES,
   ulid,
   type BlockerHold,
@@ -19,6 +21,7 @@ import {
   connectedRepositorySteps,
   getWorkItemSteps,
   insertProposedWorkSteps,
+  listLocalRepositoriesSteps,
   markWorkStartedSteps,
   reviseProposedWorkSteps,
   saveTaskModeSteps,
@@ -102,7 +105,7 @@ export type StartWorkResult =
 
 const MAX_TITLE = 200;
 const MAX_KEY = 200;
-const REPOSITORY = /^[a-z0-9_.-]+\/[a-z0-9_.-]+$/i;
+const REPOSITORY = /^(?:[a-z0-9_.-]+\/[a-z0-9_.-]+|local:[0-9A-HJKMNP-TV-Z]{26})$/i;
 
 const refuse = (reason: StartRefusal["reason"], message: string) =>
   ({ ok: false, refusal: { reason, message } }) as const;
@@ -117,7 +120,9 @@ export function* actorRefusalSteps(q: Q, actor: StartActor): Steps<StartRefusal 
 export function* codeWorkRefusalSteps(q: Q, workspaceId: string): Steps<string | null> {
   if ((yield* storedWorkspaceModeSteps(q)) !== "local") return null;
   const repositories = yield* connectedRepositoriesSteps(q, workspaceId);
-  return repositories.length === 0 ? CODE_NEEDS_REPOSITORY : null;
+  if (repositories.length > 0) return null;
+  const folders = yield* listLocalRepositoriesSteps(q, workspaceId);
+  return folders.length === 0 ? CODE_NEEDS_REPOSITORY : null;
 }
 
 function* repositoryCheckSteps(
@@ -131,9 +136,13 @@ function* repositoryCheckSteps(
     return refusal === null ? { ok: true, binding: null } : refuse("repository", refusal);
   }
   const binding = yield* connectedRepositorySteps(q, workspaceId, repository);
-  return binding === null
-    ? refuse("repository", `${repository} is not a repository this workspace has connected.`)
-    : { ok: true, binding };
+  if (binding !== null) return { ok: true, binding };
+  return refuse(
+    "repository",
+    isLocalRepository(repository)
+      ? "This folder is not registered in Paws. Choose another one."
+      : `${repository} is not a repository this workspace has connected.`,
+  );
 }
 
 export function workBrief(
@@ -202,7 +211,7 @@ export function* saveWorkSteps(q: Q, input: SaveWorkInput): Steps<SaveWorkResult
     title: input.title.trim(),
     brief: workBrief(itemId, input),
     mode: input.mode,
-    repository: checked.binding ? `${checked.binding.owner}/${checked.binding.repo}` : null,
+    repository: checked.binding ? repositoryIdOf(checked.binding) : null,
     issue: input.source ?? null,
     issueInstance: input.sourceInstance ?? null,
     scope: input.sourceScope,
@@ -471,7 +480,7 @@ export function* reviseWorkSteps(q: Q, input: ReviseWorkInput): Steps<StartWorkR
       next.mode,
     );
     if (!checked.ok) return checked;
-    repository = checked.binding ? `${checked.binding.owner}/${checked.binding.repo}` : null;
+    repository = checked.binding ? repositoryIdOf(checked.binding) : null;
   }
   const now = input.now ?? Date.now();
   const expectedVersion = input.expectedVersion ?? saved.start.version;

@@ -26,6 +26,7 @@ import type { RunnerCommand } from "../../src/runner-protocol";
 import { writeRunnerFacts } from "./runner-facts";
 import { repositoryBinding } from "../repository-binding";
 import { serveGitHost } from "./paws-git";
+import { repositorySourceFor } from "../../src/local-repositories";
 
 const [mode, ...args] = process.argv.slice(2);
 if (mode === "runner") process.exit(await runRunnerCli(args));
@@ -85,7 +86,7 @@ async function coordinator(port: number) {
     port,
     transcripts: { objects, key: Buffer.alloc(32, 7) },
     repositoryAccess: {
-      host: host.access,
+      source: repositorySourceFor(host.access),
     },
     onError: () => {},
   });

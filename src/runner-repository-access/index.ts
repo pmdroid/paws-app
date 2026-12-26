@@ -1,4 +1,4 @@
-import type { CommitBot } from "../core";
+import { isLocalRepository, type CommitBot } from "../core";
 import { journal, journalCaught } from "../journal";
 import { readBoundedJson } from "../webhook-body";
 import { z } from "zod";
@@ -242,6 +242,8 @@ export function createAgentReadTokens(options: {
       runId: string;
       repository: string | null;
     }): Promise<boolean> {
+      // Why: A local folder has nothing on GitHub that the agent could read.
+      if (input.repository && isLocalRepository(input.repository)) return false;
       const lease = { ...input, repository: input.repository ?? "none" };
       try {
         if (!input.repository) throw new Error("the item has no repository");

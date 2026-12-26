@@ -1,4 +1,4 @@
-import { LINEAR_PROVIDER, type SubIssueDraft } from "../core";
+import { LINEAR_PROVIDER, type SubIssueDraft, repositoryIdOf } from "../core";
 import {
   delegatedLinearUserIdSteps,
   itemOwnerScopeRowSteps,
@@ -189,7 +189,7 @@ export function* saveFollowUpsSteps(q: Q, input: SaveFollowUpsInput): Steps<Save
   )
     return refuse("No workspace member could take these steps.");
   const bound = yield* getWorkItemRepositorySteps(q, origin.id);
-  const repository = bound ? `${bound.owner}/${bound.repo}` : (started?.repository ?? null);
+  const repository = bound ? repositoryIdOf(bound) : (started?.repository ?? null);
   const saved = yield* saveDraftItemsSteps(q, {
     previousIssues: input.previousIssues,
     key: input.key,

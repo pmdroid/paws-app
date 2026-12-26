@@ -3,6 +3,7 @@ import {
   endPolicyOutageSteps,
   getPolicyOutageSteps,
   getWorkItemSteps,
+  localRepositorySteps,
   recordPolicyOutageSteps,
   setPolicyOutageQuestionSteps,
   type Db,
@@ -96,18 +97,30 @@ export function policyOutageWait(outage: PolicyOutage, link: string | null = nul
   return link ? `${wait} [Open question](${link}).` : wait;
 }
 
-export function policyOutageQuestion(outage: PolicyOutage): string {
+// Why: The owner of a folder knows it by its name and its own branch.
+function* policyPlaceSteps(q: Q, repository: string): Steps<{ name: string; main: string }> {
+  const folder = yield* localRepositorySteps(q, repository);
+  return folder
+    ? { name: folder.name, main: `\`${folder.branch}\`` }
+    : { name: repository, main: "main" };
+}
+
+export function policyOutageQuestion(
+  outage: PolicyOutage,
+  { name, main } = { name: outage.repository, main: "main" },
+): string {
+  const error = outage.error.replace(/ on main$/, () => ` on ${main}`);
   if (outage.path === REPOSITORY_CONFIG_PATH)
-    return `${outage.repository} has no usable \`${outage.path}\` on main (${outage.error}); Paws starts it once main has one. Please fix \`${outage.path}\` on main. This question settles by itself once the file loads again.`;
+    return `${name} has no usable \`${outage.path}\` on ${main} (${error}); Paws starts it once ${main} has one. Please fix \`${outage.path}\` on ${main}. This question settles by itself once the file loads again.`;
   const changed = outage.changedBy
-    ? `Commit ${outage.changedBy} last changed it on main.`
-    : "Paws could not tell which commit last changed it on main.";
+    ? `Commit ${outage.changedBy} last changed it on ${main}.`
+    : `Paws could not tell which commit last changed it on ${main}.`;
   return [
-    `The Closeout policy on main of ${outage.repository} doesn't load, so Closeout can't judge any change there. Accepted pull requests wait in the merge queue instead of going back to Closeout.`,
-    `Please fix \`${outage.policyPath}\` on main. ${changed} This question settles by itself once the policy on main loads again, and the merge queue goes on.`,
+    `The Closeout policy on ${main} of ${name} doesn't load, so Closeout can't judge any change there. Accepted pull requests wait in the merge queue instead of going back to Closeout.`,
+    `Please fix \`${outage.policyPath}\` on ${main}. ${changed} This question settles by itself once the policy on ${main} loads again, and the merge queue goes on.`,
     "Load error:",
     "```",
-    outage.error,
+    error,
     "```",
   ].join("\n\n");
 }
@@ -165,7 +178,7 @@ function* askAboutPolicySteps(
       workspace: true,
     },
     "policy-outage",
-    policyOutageQuestion(outage),
+    policyOutageQuestion(outage, yield* policyPlaceSteps(q, outage.repository)),
     { reason: "policy_outage", now },
   );
   yield* setPolicyOutageQuestionSteps(q, outage.repository, {
