@@ -8,6 +8,7 @@ import {
   desc,
   eq,
   exists,
+  notExists,
   getTableColumns,
   gt,
   gte,
@@ -1670,6 +1671,25 @@ export function* runnerAgentReadinessSteps(q: Q, agent: string) {
       })
       .from(r)
       .where(and(eq(r.status, "active"), isNull(r.revokedAt)))
+      .orderBy(r.name),
+  );
+}
+
+/* Why: Without the runners of issue VMs. Paws updates those itself when they wake. */
+export function* ownRunnerVersionsSteps(q: Q, workspaceId: string) {
+  const { runner: r, runnerHostStatus: host, issueVm: vm } = q.t;
+  return yield* q.all(
+    q.orm
+      .select({ name: r.name, version: host.runnerVersion })
+      .from(r)
+      .innerJoin(host, eq(host.runnerId, r.id))
+      .where(
+        and(
+          eq(r.workspaceId, workspaceId),
+          isNull(r.revokedAt),
+          notExists(q.orm.select({ id: vm.id }).from(vm).where(eq(vm.runnerId, r.id))),
+        ),
+      )
       .orderBy(r.name),
   );
 }
