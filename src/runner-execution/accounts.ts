@@ -391,8 +391,6 @@ export function runnerAgentCredentials(
       rmSync(path, { force: true });
     },
     write(account, agent, written, replace = false) {
-      // Security: Reject the entire delivery before it can replace any existing file.
-      runnerCredentialProfile(agent).validate(written);
       if (tmpfs && agent === "opencode") {
         if (owners.agentUid === owners.runnerUid)
           throw new RunnerAccountHomeError("Issue VM OpenCode requires paws-agent");
@@ -400,6 +398,8 @@ export function runnerAgentCredentials(
         if (!onTmpfs(existsSync(root) ? root : agentHome))
           throw new RunnerAccountHomeError("OpenCode requires a tmpfs account root");
       }
+      // Security: Reject the entire delivery before it can replace any existing file.
+      runnerCredentialProfile(agent).validate(written);
       const home = openRunnerAccountHome(agentHome, account, agent, { signIn: true, owners });
       if (tmpfs && !onTmpfs(dirname(home)))
         throw new RunnerAccountHomeError("Agent sign-ins on an issue VM need a tmpfs account root");
