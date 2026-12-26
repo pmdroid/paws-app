@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
-import { boundGitHubHost } from "../code-host";
+import { boundGitHubHost } from "../../packages/plugin-github/src/host";
 import { JOB_KIND, publishedPullRequestBody } from "../core";
 import {
   enqueueJob,
@@ -10,7 +10,7 @@ import {
   savePullRequestDraft,
   savePullRequestText,
 } from "../db";
-import { fakePull, type GitHubBinding } from "../github";
+import { fakePull, type GitHubBinding } from "../../packages/plugin-github/src/github";
 import { intakeDelegatedIssue } from "../intake";
 import { createFakeTracker } from "../linear";
 import { applyPullRequestDraft } from "./pull-request-text";

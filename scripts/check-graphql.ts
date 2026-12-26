@@ -15,7 +15,7 @@ const LITERAL = /`([^`]*)`|"((?:query|mutation)\b[^"\\]*\{[^"\\]*(?:\\.[^"\\]*)*
 const INTERPOLATION = /\$\{\s*([A-Za-z_$][\w$]*)\s*\}/g;
 
 export function apiForFile(file: string): Api | null {
-  if (file.startsWith("src/github/")) return "github";
+  if (file.startsWith("packages/plugin-github/")) return "github";
   if (file.startsWith("src/linear/") || file === "src/doctor/probe.ts") return "linear";
   return null;
 }
@@ -107,7 +107,7 @@ export function loadSchemas(root: string): Record<Api, GraphQLSchema> {
 export async function checkRepository(root: string): Promise<GraphqlProblem[]> {
   const schemas = loadSchemas(root);
   const problems: GraphqlProblem[] = [];
-  for await (const file of new Glob("src/**/*.ts").scan(root)) {
+  for await (const file of new Glob("{src,packages}/**/*.ts").scan(root)) {
     if (/\.test\.ts$|(^|\/)fake\.ts$|\/testing\//.test(file)) continue;
     const found = documentsIn(file, await Bun.file(join(root, file)).text());
     problems.push(...found.problems);

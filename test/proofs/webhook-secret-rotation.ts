@@ -10,7 +10,7 @@ import type { Proof } from "./harness";
 
 export default {
   covers: [
-    "src/code-host/github-webhook.ts",
+    "packages/plugin-github/src/host/github-webhook.ts",
     "src/server/code-host-webhook.ts",
     "src/server/webhook-secret-refresh.ts",
   ],

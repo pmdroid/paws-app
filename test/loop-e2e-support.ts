@@ -48,7 +48,7 @@ import {
   createFakeMergeQueue,
   fakeMergeReadiness,
   type FakeMergeQueue,
-} from "../src/github";
+} from "../packages/plugin-github/src/github";
 
 import {
   acknowledgeNewSession,

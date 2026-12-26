@@ -35,9 +35,9 @@ import {
   type Q,
 } from "../src/db";
 import { syncItemDependencies } from "../src/intake";
-import { boundGitHubHost } from "../src/code-host";
+import { boundGitHubHost } from "../packages/plugin-github/src/host";
 import { BranchMovedError, createFakeRepositoryAccess, createRepositoryReader } from "../src/git";
-import type { GitHubClient } from "../src/github";
+import type { GitHubClient } from "../packages/plugin-github/src/github";
 import {
   createFakeLinearIssueLifecycle,
   createFakeTracker,

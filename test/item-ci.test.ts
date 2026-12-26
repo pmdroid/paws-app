@@ -23,7 +23,7 @@ import {
   type GitHubBinding,
   type GitHubClient,
   type GitHubDelivery,
-} from "../src/github";
+} from "../packages/plugin-github/src/github";
 import { setJournalSink } from "../src/journal";
 import { acceptGitHubDelivery, itemCiJob } from "../src/loop";
 import { gitHubHost } from "./ci-host";

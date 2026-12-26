@@ -13,8 +13,8 @@ export default {
     "src/merge/merge-denied.ts",
     "src/merge/step.ts",
     "src/merge/wait.ts",
-    "src/github/merge.ts",
-    "src/github/readiness.ts",
+    "packages/plugin-github/src/github/merge.ts",
+    "packages/plugin-github/src/github/readiness.ts",
   ],
   summary:
     "A pending check holds the merge. Success deliveries leave it parked, a completed suite wakes it, and repeat wakes on the same head share a readiness read before it merges.",

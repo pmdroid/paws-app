@@ -13,7 +13,7 @@ import {
   fakeRequiredChecks,
   rebaseOntoMain,
   type GitHubClient,
-} from "../src/github";
+} from "../packages/plugin-github/src/github";
 import { squashPull } from "./merge/merge-lane";
 
 const exec = promisify(execFile);
