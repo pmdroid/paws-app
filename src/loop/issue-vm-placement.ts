@@ -47,6 +47,7 @@ export type IssueVmPlacementState = {
     itemIds: readonly string[],
     config: Settings,
     missingAccounts: ReadonlyMap<string, MissingAgentAccount>,
+    handoff?: string,
   ) => Promise<void>;
 };
 
@@ -72,11 +73,38 @@ export async function prepareIssueVm(
     return yield* placeAndReportIssueVmSteps(state, q, item.id);
   });
   if (prepared && "reason" in prepared) {
-    await settleItemAwake(state, item.id);
-    await state.noteRunnerSetup([item.id], config, new Map([[item.id, prepared]]));
+    await noteMissingAccount(state, item.id, config, prepared);
     return false;
   }
   return prepared;
+}
+
+async function noteMissingAccount(
+  state: IssueVmPlacementState,
+  itemId: string,
+  config: Settings,
+  missing: MissingAgentAccount,
+  handoff?: string,
+) {
+  await settleItemAwake(state, itemId);
+  await state.noteRunnerSetup([itemId], config, new Map([[itemId, missing]]), handoff);
+}
+
+/* Why: A question starts with only its implementer signed in, and its live VM skips the usual
+ * account check. Work that turns into code is therefore checked here.
+ */
+export async function heldForCodeAccounts(
+  state: IssueVmPlacementState,
+  item: WorkItemRecord,
+  handoff?: string,
+): Promise<boolean> {
+  const config = loadSettings(state.options.pawsRoot);
+  const missing = await state.store.transaction(function* (q: Q) {
+    const profiles = yield* state.admissionProfilesSteps(q, item, config);
+    return profiles ? yield* missingAgentAccountSteps(q, item.id, profiles) : null;
+  });
+  if (missing) await noteMissingAccount(state, item.id, config, missing, handoff);
+  return missing !== null;
 }
 
 export function* placeAndReportIssueVmSteps(
