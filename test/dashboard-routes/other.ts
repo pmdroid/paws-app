@@ -68,6 +68,10 @@ export const OTHER_ROUTES: RouteEntry[] = [
     anonymous: 400,
     publicReason: "Linear OAuth callback, checked by its state",
   }),
+  api("GET", "/auth/admin", "delegated", "src/workspace", {
+    anonymous: 403,
+    publicReason: "opens a one-time link from paws admin-link, checked by its token",
+  }),
   api("GET", "/auth/github", "delegated", "src/workspace", {
     anonymous: 404,
     publicReason: "starts GitHub sign-in when Paws runs without Linear",
