@@ -14,7 +14,8 @@ export type SecretsStepInput = {
   home: string;
   prompter: { say(text: string): void };
   publicUrl: string | null;
-  signIn?: "linear" | "github";
+  /* Invariant: Null when it is not known, so the text covers both. */
+  signIn: "linear" | "github" | null;
 };
 
 export function runSecretsStep(input: SecretsStepInput): void {
@@ -23,11 +24,8 @@ export function runSecretsStep(input: SecretsStepInput): void {
   const link = setupLink(pawsPaths(input.home).secretsDir, publicUrl);
   io.say(`Public URL: ${publicUrl ?? "not set"}`);
   io.say(link.includes("/setup?token=") ? link : SETUP_LINK_HINT);
-  if (input.signIn !== "github") {
-    io.say(BROWSER_SETUP_LINE);
-    return;
-  }
-  io.say(GITHUB_SIGN_IN_BROWSER_SETUP_LINE);
+  io.say(input.signIn === "github" ? GITHUB_SIGN_IN_BROWSER_SETUP_LINE : BROWSER_SETUP_LINE);
+  if (input.signIn === "linear") return;
   io.say(
     `GitHub sign-in callback URL: ${publicUrl ?? "<PAWS_PUBLIC_URL>"}${GITHUB_SIGN_IN_CALLBACK}`,
   );

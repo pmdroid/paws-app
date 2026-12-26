@@ -1,27 +1,25 @@
 import { z } from "zod";
+import { ulid } from "../core";
 import {
   alertsEnabledSteps,
   firstWorkspaceIdSteps,
   lastAlertDeliverySteps,
   setAlertsEnabledSteps,
+  type AlertDestinationKind,
 } from "../db";
 import { localRequest, sameToken } from "../settings";
 import { jsonResponse, readBoundedJson } from "../webhook-body";
 import { createRateLimiter, isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
-import {
-  chatServiceSchema,
-  chatUrlSchema,
-  readChatDestination,
-  saveChatDestination,
-  sendChat,
-} from "./chat";
-import { alertMessage, type AlertDestinationOptions } from "./delivery";
+import { chatServiceSchema, chatUrlSchema } from "./chat";
+import { sendAlert, type AlertDestinationOptions } from "./delivery";
+import { emailSchema, emailSettingsSchema } from "./email";
+import { readDestination, saveDestination } from "./stored";
 
 export const ALERT_DESTINATIONS_PATH = "/api/settings/alert-destinations";
 
 const testLimit = createRateLimiter({ name: "alert.destination.test", limit: 6, windowMs: 60_000 });
 const error = (message: string, status: number) => jsonResponse({ error: message }, status);
-const inputSchema = z.strictObject({
+const chatInput = z.strictObject({
   chat: z
     .strictObject({
       service: chatServiceSchema,
@@ -30,6 +28,15 @@ const inputSchema = z.strictObject({
     })
     .nullable(),
 });
+const emailInput = z.strictObject({
+  email: emailSettingsSchema
+    .extend({ password: emailSchema.shape.password.optional(), enabled: z.boolean() })
+    .nullable(),
+});
+const testInput = z.strictObject({ test: z.enum(["chat", "email"]) });
+
+const INVALID =
+  "Give a chat service with its public HTTPS webhook address, or a mail server with a sender and recipients.";
 
 type Options = AlertDestinationOptions & {
   principal: WorkspacePrincipal | undefined;
@@ -38,29 +45,54 @@ type Options = AlertDestinationOptions & {
 };
 
 async function view({ store, secretsDir }: Options, workspaceId: string) {
-  const chat = await readChatDestination(secretsDir, workspaceId);
-  const enabled = await store.run((q) => alertsEnabledSteps(q, workspaceId, "chat"));
-  const last = await store.run((q) => lastAlertDeliverySteps(q, workspaceId));
-  // Security: The address stays out of every answer, because whoever has it can post to the channel.
-  return jsonResponse({ chat: chat && { service: chat.service, enabled, last } });
+  const chat = await readDestination(secretsDir, workspaceId, "chat");
+  const email = await readDestination(secretsDir, workspaceId, "email");
+  const [chatOn, emailOn, lastChat, lastEmail] = await store.run(function* (q) {
+    return [
+      yield* alertsEnabledSteps(q, workspaceId, "chat"),
+      yield* alertsEnabledSteps(q, workspaceId, "email"),
+      yield* lastAlertDeliverySteps(q, workspaceId, "chat"),
+      yield* lastAlertDeliverySteps(q, workspaceId, "email"),
+    ] as const;
+  });
+  const { password: _, ...server } = email ?? {};
+  // Security: The chat address and the password stay out of every answer.
+  return jsonResponse({
+    chat: chat && { service: chat.service, enabled: chatOn, last: lastChat },
+    email: email && { ...server, enabled: emailOn, last: lastEmail },
+  });
 }
 
-async function sendTest(request: Request, options: Options, workspaceId: string) {
+async function sendTest(request: Request, options: Options, workspaceId: string, body: unknown) {
   const limit = testLimit.take(workspaceId);
   if (!limit.allowed) return error(`Try again in ${limit.retryAfterSeconds} seconds.`, 429);
-  const chat = await readChatDestination(options.secretsDir, workspaceId);
-  if (!chat) return error("Save a chat address first.", 409);
-  const message = await alertMessage(options, {
-    workspaceId,
-    title: "Test message",
-    text: "Budget alerts from Paws will arrive here.",
-  });
+  const kind = testInput.safeParse(body).data?.test;
+  if (!kind) return error("Choose what to test.", 400);
+  const text = "Budget alerts from Paws will arrive here.";
   try {
-    await sendChat(chat, message, { signal: request.signal }, options.transport);
+    await sendAlert(
+      options,
+      kind,
+      { workspaceId, title: "Test message", text },
+      { id: `paws-test-${ulid()}`, signal: request.signal },
+    );
   } catch (cause) {
     return error((cause as Error).message, 422);
   }
   return jsonResponse({ sent: true });
+}
+
+async function saveBoth<K extends AlertDestinationKind>(
+  { store, secretsDir }: Options,
+  workspaceId: string,
+  kind: K,
+  next: Parameters<typeof saveDestination<K>>[3],
+  on: boolean,
+) {
+  if (next) await saveDestination(secretsDir, workspaceId, kind, next);
+  await store.transaction((q) => setAlertsEnabledSteps(q, workspaceId, kind, on));
+  // Why: A message that waits finds the alerts off, and not a destination that is gone.
+  if (!next) await saveDestination(secretsDir, workspaceId, kind, null);
 }
 
 export async function handleAlertDestinationsRequest(request: Request, options: Options) {
@@ -76,19 +108,29 @@ export async function handleAlertDestinationsRequest(request: Request, options: 
     !sameToken(request.headers.get("x-paws-csrf"), csrfToken)
   )
     return error("Request origin or CSRF token is invalid.", 403);
-  if (request.method === "POST") return sendTest(request, options, workspaceId);
-  const parsed = inputSchema.safeParse(await readBoundedJson(request, 4096).catch(() => null));
-  if (!parsed.success)
-    return error("Choose a chat service and give its public HTTPS webhook address.", 400);
-  const { chat } = parsed.data;
-  const saved = await readChatDestination(secretsDir, workspaceId);
-  const url = chat?.url ?? (saved?.service === chat?.service ? saved?.url : undefined);
-  if (chat && !url) return error("Give the webhook address of this chat service.", 400);
-  const next = chat && url ? { service: chat.service, url } : null;
-  if (next) await saveChatDestination(secretsDir, workspaceId, next);
-  const enabled = chat?.enabled ?? false;
-  await store.transaction((q) => setAlertsEnabledSteps(q, workspaceId, "chat", enabled));
-  // Why: A message that waits finds the alerts off, and not an address that is gone.
-  if (!next) await saveChatDestination(secretsDir, workspaceId, null);
+  const body = await readBoundedJson(request, 16_384).catch(() => null);
+  if (request.method === "POST") return sendTest(request, options, workspaceId, body);
+  const chat = chatInput.safeParse(body);
+  if (chat.success) {
+    const input = chat.data.chat;
+    const saved = await readDestination(secretsDir, workspaceId, "chat");
+    const url = input?.url ?? (saved?.service === input?.service ? saved?.url : undefined);
+    if (input && !url) return error("Give the webhook address of this chat service.", 400);
+    const next = input && url ? { service: input.service, url } : null;
+    await saveBoth(options, workspaceId, "chat", next, input?.enabled ?? false);
+    return view(options, workspaceId);
+  }
+  const email = emailInput.safeParse(body);
+  if (!email.success) return error(INVALID, 400);
+  if (!email.data.email) await saveBoth(options, workspaceId, "email", null, false);
+  else {
+    const { enabled, password: typed, ...server } = email.data.email;
+    const saved = await readDestination(secretsDir, workspaceId, "email");
+    // Security: A saved password only goes to the server and the user it was given for.
+    const same = (["host", "port", "user"] as const).every((key) => saved?.[key] === server[key]);
+    const password = typed ?? (same ? saved?.password : undefined);
+    if (!password) return error("Give the password of this mail server.", 400);
+    await saveBoth(options, workspaceId, "email", { ...server, password }, enabled);
+  }
   return view(options, workspaceId);
 }

@@ -19,7 +19,7 @@ export const workspaceMode = pgTable(
   {
     id: integer().primaryKey().default(1),
     mode: text().$type<"local" | "connected">().notNull(),
-    /* Invariant: Set once Paws found that people sign in with Linear. Null means GitHub, the default. */
+    /* Invariant: Set once Paws found that people sign in with Linear. A workspace decides before it. Null means GitHub, the default. */
     signIn: text("sign_in").$type<"linear">(),
   },
   () => [

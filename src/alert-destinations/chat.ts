@@ -1,8 +1,5 @@
-import { createHash } from "node:crypto";
-import { join } from "node:path";
 import { z } from "zod";
 import { ulid } from "../core";
-import { readSecretFile, refreshStoredSecrets, removeSecret, saveSecret } from "../credentials";
 import { OutboxFinalDisposition } from "../db";
 import { postWebhook, webhookUrl, type DeliveryTransport } from "../workspace-webhooks";
 
@@ -14,28 +11,9 @@ export const chatUrlSchema = z.string().refine((raw) => {
     return false;
   }
 });
-const chatSchema = z.object({ service: chatServiceSchema, url: z.string() });
+export const chatSchema = z.object({ service: chatServiceSchema, url: z.string() });
 export type ChatDestination = z.infer<typeof chatSchema>;
 export type AlertMessage = { workspace: string; title: string; text: string; link: string };
-
-const chatPath = (secretsDir: string, workspaceId: string) =>
-  join(secretsDir, `alert-chat-${createHash("sha256").update(workspaceId).digest("hex")}.json`);
-
-export async function readChatDestination(secretsDir: string, workspaceId: string) {
-  // Why: Another Paws process may have saved the address a moment ago.
-  await refreshStoredSecrets();
-  const text = readSecretFile(chatPath(secretsDir, workspaceId), false);
-  return text === null ? null : chatSchema.parse(JSON.parse(text));
-}
-
-export function saveChatDestination(
-  dir: string,
-  workspaceId: string,
-  chat: ChatDestination | null,
-) {
-  const path = chatPath(dir, workspaceId);
-  return chat === null ? removeSecret(path) : saveSecret(path, JSON.stringify(chat));
-}
 
 const slackText = (text: string) =>
   text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");

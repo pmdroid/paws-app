@@ -14,6 +14,7 @@ import {
   healthCommandEnvelopeSteps,
   healthResultJsonSteps,
   insertHealthResultSteps,
+  lockAgentAccountSteps,
   LOGIN_CHECK_KINDS,
   pendingHealthChecksSteps,
   recordAccountObservationSteps,
@@ -344,6 +345,8 @@ export function createRunnerHealth(options: { store: Db; work: RunnerWork; now?:
         yield* insertHealthResultSteps(q, result.commandId, runnerId, value, at);
         const owner =
           assigned.type === "login_check" ? yield* commandAccountSteps(q, assigned.id) : null;
+        // Why: Concurrent replies must compare quota under the same lock even if both auth readings are stale.
+        if (owner && result.agentLimits) yield* lockAgentAccountSteps(q, owner.accountId);
         function* observe(
           state: "ok" | "auth_required" | "exhausted" | "low",
           kind: "auth" | "quota",
@@ -382,16 +385,17 @@ export function createRunnerHealth(options: { store: Db; work: RunnerWork; now?:
             : null;
           const resetsAt = spent.every((limit) => limit.resetsAt !== null) ? until : null;
           const low = result.agentLimits.some((limit) => limit.usedPercent >= 80);
-          yield* recordRunnerAgentUsageSteps(q, {
-            runnerId,
-            agent: assigned.agent,
-            limits: result.agentLimits,
-            observedAt: at,
-          });
           if (
             yield* observe(spent.length > 0 ? "exhausted" : low ? "low" : "ok", "quota", resetsAt)
-          )
+          ) {
+            yield* recordRunnerAgentUsageSteps(q, {
+              runnerId,
+              agent: assigned.agent,
+              limits: result.agentLimits,
+              observedAt: assigned.issuedAt,
+            });
             woke = true;
+          }
         }
         yield* touchRunnerSeenSteps(q, runnerId, at);
         return { duplicate: false };

@@ -129,7 +129,7 @@ test("install secrets with stdin closed reads --env-file and leaves its bytes un
   expect(readFileSync(envFile, "utf8")).toBe(text);
 });
 
-test("install secrets prints GitHub sign-in when --env-file names none", async () => {
+test("install secrets covers both sign-ins when --env-file names none", async () => {
   const envFile = join(home, "..", "https.env");
   writeFileSync(envFile, `PAWS_HOME=${home}\nPAWS_PUBLIC_URL=https://paws.example.ts.net\n`);
   await saveSecret(join(pawsPaths(home).secretsDir, "setup-token"), "token-4711");
@@ -137,7 +137,7 @@ test("install secrets prints GitHub sign-in when --env-file names none", async (
     [
       "Public URL: https://paws.example.ts.net",
       "https://paws.example.ts.net/setup?token=token-4711",
-      GITHUB_SIGN_IN_BROWSER_SETUP_LINE,
+      BROWSER_SETUP_LINE,
       "GitHub sign-in callback URL: https://paws.example.ts.net/auth/github/callback",
       "",
     ].join("\n"),
