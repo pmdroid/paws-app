@@ -1,8 +1,9 @@
-import type { AgentProfile } from "../config";
+import { isImplementer, type AgentProfile } from "../config";
 import { isResponseTaskMode, type ResponseTaskMode } from "../core";
 import { legacyAgent } from "../runner-protocol";
 import {
   claimSettingSteps,
+  pendingRestartHandoffSteps,
   getRunProfileSteps,
   getRunSteps,
   getTaskModeSteps,
@@ -24,15 +25,23 @@ export function* itemAgentSteps(q: Q, itemId: string): Steps<Selection | null> {
   if (!scope?.workspaceId) return { profile: null, reason: "Waiting for the item’s workspace" };
   const workspaceId = scope.workspaceId;
   const key = "item-implementer:" + itemId;
+  const { recoveryAgent } = yield* pendingRestartHandoffSteps(q, itemId);
+  const runId = (yield* getWorkItemSteps(q, itemId))?.currentRunId;
+  const snapshot = runId
+    ? ((yield* getRunProfileSteps(q, runId)) as {
+        profiles?: { implementer?: AgentProfile };
+        sources?: { implementer?: string };
+      } | null)
+    : null;
+  const override =
+    recoveryAgent && isImplementer(recoveryAgent)
+      ? { agent: recoveryAgent, model: null }
+      : snapshot?.sources?.implementer === "override"
+        ? snapshot.profiles?.implementer
+        : undefined;
   let saved = yield* readSettingSteps(q, key);
   if (!saved) {
-    const runId = (yield* getWorkItemSteps(q, itemId))?.currentRunId;
-    const snapshot = runId
-      ? ((yield* getRunProfileSteps(q, runId)) as {
-          profiles?: { implementer?: AgentProfile };
-        } | null)
-      : null;
-    let selected = snapshot?.profiles?.implementer;
+    let selected = override ?? snapshot?.profiles?.implementer;
     if (!selected) {
       const current = yield* workspaceAgentChoiceSteps(q, workspaceId);
       const run = runId ? yield* getRunSteps(q, runId) : null;
@@ -54,9 +63,10 @@ export function* itemAgentSteps(q: Q, itemId: string): Steps<Selection | null> {
   const pin = saved ? (JSON.parse(saved) as { workspaceId: string; profile: AgentProfile }) : null;
   if (!pin || pin.workspaceId !== workspaceId)
     return { profile: null, reason: "Waiting for the item’s workspace" };
-  if (!workspaceAgent(q, workspaceId, pin.profile.agent))
-    return { profile: null, reason: workspaceAgentProblem(q, workspaceId, pin.profile.agent) };
-  return { profile: pin.profile, reason: null };
+  const profile = override ?? pin.profile;
+  if (!workspaceAgent(q, workspaceId, profile.agent))
+    return { profile: null, reason: workspaceAgentProblem(q, workspaceId, profile.agent) };
+  return { profile, reason: null };
 }
 
 export function unsupportedProviderCommand(agent: string, mode: ResponseTaskMode | "probe") {

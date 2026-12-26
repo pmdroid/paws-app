@@ -1,10 +1,15 @@
 import { expect, test } from "bun:test";
 import {
+  enqueueJobSteps,
+  insertRunSteps,
+  insertRunProfileIfMissingSteps,
+  setCurrentRunSteps,
   chooseWorkspaceAgentSteps,
   postgresDb,
   workspaceAgentChoiceSteps,
   saveTaskMode,
 } from "../db";
+import { JOB_KIND } from "../core";
 import { loadSettings, useMemorySettings } from "../config";
 import { tempHome } from "../../test/helpers";
 import { itemRunnersSteps } from "./issue-vm-placement";
@@ -91,6 +96,30 @@ test("pending work waits for a choice and never switches agents after removal", 
     expect(await read("fresh")).toMatchObject({ profile: { agent: "codex", model: null } });
     ids.push("sample");
     expect(await read()).toMatchObject({ profile: { agent: "sample", model: null } });
+    ids.pop();
+    const override = { agent: "codex", model: "kept" };
+    await store.transaction(function* (q) {
+      const run = yield* insertRunSteps(q, { itemId: "pending", agent: "codex", now: NOW });
+      yield* setCurrentRunSteps(q, "pending", run.id);
+      yield* insertRunProfileIfMissingSteps(
+        q,
+        run.id,
+        { profiles: { implementer: override }, sources: { implementer: "override" } },
+        NOW,
+      );
+    });
+    expect(await read()).toMatchObject({ profile: override });
+    ids.push("claude");
+    await store.transaction((q) =>
+      enqueueJobSteps(q, {
+        queue: JOB_KIND.resume,
+        payload: { itemId: "pending", handoff: "Continue", recoveryAgent: "claude" },
+        now: NOW + 1,
+      }),
+    );
+    expect(await read()).toMatchObject({ profile: { agent: "claude", model: null } });
+    ids.pop();
+    expect(await read()).toMatchObject({ reason: "Agent not installed: claude" });
   } finally {
     await close();
   }
