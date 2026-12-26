@@ -15,6 +15,7 @@ import {
   ITEM_DEPENDENCY,
   itemFiledIssuesSteps,
   linearSessionClientIdSteps,
+  followUpClientIdSteps,
   nextSessionMessageSteps,
   recordItemFiledIssueSteps,
   recordSessionAction,
@@ -658,16 +659,15 @@ async function applyQueuedMessage(
 
 export async function memberSessionIds(
   store: Db,
-  item: { sessionKey: string | null } | null,
+  item: { id: string; sessionKey: string | null } | null,
   member: { workspaceId: string; userId: string },
 ): Promise<string[]> {
-  const sessionKey = item?.sessionKey;
-  if (!sessionKey) return [];
+  if (!item) return [];
   return await store.run(function* (q) {
-    const clientId = yield* linearSessionClientIdSteps(q, sessionKey);
-    return clientId
-      ? yield* workspaceSessionIdsSteps(q, member.workspaceId, member.userId, clientId)
-      : [];
+    const clientId = item.sessionKey
+      ? yield* linearSessionClientIdSteps(q, item.sessionKey)
+      : yield* followUpClientIdSteps(q, item.id);
+    return yield* workspaceSessionIdsSteps(q, member.workspaceId, member.userId, clientId ?? "");
   });
 }
 

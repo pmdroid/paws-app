@@ -12,6 +12,7 @@ import {
   resolveMcpStartRequestSteps,
   workspaceMemberSteps,
   workStartForItemSteps,
+  followUpAccessibleSteps,
   type Db,
   type McpStartRequestRow,
   type Q,
@@ -200,7 +201,8 @@ function* startSteps(
 ): Steps<StartWorkResult> {
   yield* lockWorkRelationsSteps(q, scope.workspaceId);
   const found = yield* workStartForItemSteps(q, scope.workspaceId, input.id);
-  if (found === null) return refused(input.id, NOT_FOUND);
+  if (found === null || !(yield* followUpAccessibleSteps(q, found.itemId, scope)))
+    return refused(input.id, NOT_FOUND);
   const start = yield* workStartSteps(q, found.itemId, true);
   if (start === null || start.workspaceId !== scope.workspaceId)
     return refused(input.id, NOT_FOUND);
@@ -290,7 +292,11 @@ function* advanceStartSteps(
 ): Steps<{ itemId: string; key: string; state: string; repository: string } | null> {
   const start = yield* workStartForItemSteps(q, scope.workspaceId, input.id);
   if (start === null || start.repository === null || start.startedAt !== null) return null;
-  if (!visible(scope, start.repository)) return null;
+  if (
+    !visible(scope, start.repository) ||
+    !(yield* followUpAccessibleSteps(q, start.itemId, scope))
+  )
+    return null;
   if (!start.needsApproval || start.approvedVersion === start.version) return null;
   const repository = start.repository.toLowerCase();
   if (!(scope.startRepositories ?? []).includes(repository)) return null;
