@@ -73,6 +73,7 @@ import {
   recordRunnerRepositoriesSteps,
   recordRunnerRuntimesSteps,
   recordRunnerSkillsSteps,
+  heldIssueVmAgentSteps,
   runnerAgentTargetsSteps,
   chooseAgentPackageSteps,
   runnerAgentCurrentVersionSteps,
@@ -1378,6 +1379,7 @@ export function createRunnerWork(options: {
           if (accounts) accounts = { ...accounts, bindings: accounts.bindings.filter(known) };
         }
         let programs: ReturnType<typeof programTargets> | undefined;
+        let held: RunnerInstalledAgent | null = null;
         if (agents) {
           const pilot = options.providerPilot;
           const packages = [...(pilot?.approved?.keys() ?? [])].map((p) => p.definition.name);
@@ -1410,7 +1412,8 @@ export function createRunnerWork(options: {
               ? { ...row, status: "previous" as const }
               : row,
           );
-          yield* recordRunnerAgentsSteps(q, runnerId, rows, at);
+          held = pluginPrograms ? yield* heldIssueVmAgentSteps(q, runnerId, at) : null;
+          yield* recordRunnerAgentsSteps(q, runnerId, held ? [...rows, held] : rows, at);
         }
         if (
           repositories !== undefined &&
@@ -1431,7 +1434,11 @@ export function createRunnerWork(options: {
             if (parsed.success) targets.push(parsed.data);
           }
           if (pluginPrograms) {
-            const batch = programs && RunnerAgentTargetsSchema.safeParse(programs.merge(targets));
+            const batch =
+              programs &&
+              RunnerAgentTargetsSchema.safeParse(
+                programs.merge(targets).filter((target) => target.agent !== held?.agent),
+              );
             targets = batch?.success ? batch.data : undefined;
           }
         }

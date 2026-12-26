@@ -1,4 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
+import { generateKeyPairSync } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   issueVmPhaseSteps,
   createFakeIssueVmDriver,
@@ -17,7 +21,7 @@ import {
 import { setJournalSink } from "../src/journal";
 import { createFakeAgentProvider } from "../src/plugins";
 import type { RunnerInstalledAgent } from "../src/runner-protocol";
-import { providerProgramPin } from "../src/runner-work";
+import { createRunnerWork, providerProgramPin } from "../src/runner-work";
 import { tempStore } from "./pglite";
 import { NOW, workspaceWithRunners } from "./runner-slot-fixture";
 
@@ -137,8 +141,40 @@ async function world(packaged = false) {
   };
   const replace = () =>
     createIssueVmReplacer(db, { drivers: { host: driver }, now: () => clock.t }).sweep();
+  const secretsDir = mkdtempSync(join(tmpdir(), "paws-agent-ready-"));
+  closers.push(() => rmSync(secretsDir, { recursive: true }));
+  const work = createRunnerWork({
+    store: db,
+    secretsDir,
+    keyId: "fixture",
+    privateKey: generateKeyPairSync("ed25519").privateKey,
+    eventKey: Buffer.alloc(32, 7),
+    now: () => clock.t,
+    providerPilot: {
+      credentials: { refresh: () => Promise.reject(new Error("no sign-in here")) },
+      forWorkspace: () => ({ resolve: () => provider }),
+    },
+  });
+  const no = undefined;
+  const beat = async (agents: RunnerInstalledAgent[]) =>
+    (await work.heartbeat(runnerId, 1, {}, no, no, no, agents, no, no, no, no, no, no, true))
+      .agents ?? [];
   return {
-    ...{ vm, report, open, lifecycle, start, phase, place, paid, sleep, replace, clock, lines },
+    ...{
+      vm,
+      report,
+      open,
+      lifecycle,
+      start,
+      phase,
+      beat,
+      place,
+      paid,
+      sleep,
+      replace,
+      clock,
+      lines,
+    },
     target: program!.id,
   };
 }
@@ -175,6 +211,34 @@ test.each([
   ]);
 });
 
+test("a failed download is tried again on the same VM, and the VM starts after it", async () => {
+  const w = await world();
+  const sent: { on: boolean; at: number }[] = [];
+  const reasons = new Set<string | null | undefined>();
+  let rows: RunnerInstalledAgent[] = [];
+  await w.start(async () => {
+    const targets = await w.beat(rows);
+    const on = targets.some((target) => target.agent === AGENT);
+    if (sent.at(-1)?.on !== on) sent.push({ on, at: w.clock.t });
+    if (!on) rows = [];
+    else if (sent.length === 1) rows = [failed(w.target)];
+    else rows = [installed(w.target)];
+    reasons.add((await w.phase())?.detail);
+  });
+  expect(sent.map((one) => one.on)).toEqual([true, false, true]);
+  // Why: The installer reads the request a few seconds after it changes.
+  expect(sent[2]!.at - sent[1]!.at).toBe(30_000);
+  expect([...reasons]).toEqual([
+    "Installing sample-agent 2.0.0",
+    "Could not install sample-agent 2.0.0, trying again: the registry didn't answer",
+    null,
+  ]);
+  expect((await w.vm()).state).toBe("awake");
+  expect((await w.beat([failed(w.target)])).length).toBe(1);
+  w.clock.t += 130_000;
+  expect((await w.beat([failed(w.target)])).length).toBe(1);
+});
+
 test("an agent that can't be installed fails the VM at its start limit with the reason", async () => {
   const w = await world();
   const seen = new Set<unknown>();
@@ -183,7 +247,7 @@ test("an agent that can't be installed fails the VM at its start limit with the 
     seen.add((await w.phase())?.detail);
     seen.add(await w.place());
   });
-  const reason = "ould not install sample-agent 2.0.0: the registry didn't answer";
+  const reason = "ould not install sample-agent 2.0.0, trying again: the registry didn't answer";
   expect([...seen]).toEqual([`C${reason}`, `Waiting for its issue VM: c${reason}`]);
   expect(w.clock.t - NOW).toBeLessThanOrEqual(15 * 60_000);
   expect(await w.vm()).toMatchObject({
