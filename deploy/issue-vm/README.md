@@ -12,11 +12,27 @@ The host needs `curl`, `git`, `qemu-img`, `mkfs.vfat` and `mcopy` (dosfstools an
 sudo deploy/issue-vm/base-disk.sh build --out /var/lib/paws-issue-vm
 ```
 
-The build downloads the pinned Cloud Hypervisor binary, its UEFI firmware and the Ubuntu cloud image into `/var/lib/paws-issue-vm-build/cache` and checks each against `image.env`. It converts the cloud image to a raw disk (16 GB by default; `--size` changes it), boots it with a NoCloud seed (an 8 MB vfat disk labelled `CIDATA`), and waits for the guest to provision, seal and power off. Then it mounts the disk, clears the logs written during shutdown, and refuses the image if any SSH host key, machine id, cloud-init instance, runner enrollment, runner state, `authorized_keys` or Docker engine id is left, or if the pinned runner release, the overcommit setting or the enabled sign-in check socket is missing. It reads the runner's release links inside the image, so the host doesn't need that runner release itself.
+The build downloads the pinned Cloud Hypervisor binary, its UEFI firmware and the Ubuntu cloud image into `/var/lib/paws-issue-vm-build/cache` and checks each against `image.env`. The guest installs the pinned `paws-runner` package from the Paws apt repository at `https://get.paws.boo/apt` and downloads `kind`, and checks both the same way. The build converts the cloud image to a raw disk (16 GB by default; `--size` changes it), boots it with a NoCloud seed (an 8 MB vfat disk labelled `CIDATA`), and waits for the guest to provision, seal and power off. Then it mounts the disk, clears the logs written during shutdown, and refuses the image if any SSH host key, machine id, cloud-init instance, runner enrollment, runner state, `authorized_keys` or Docker engine id is left, or if the pinned runner release, the overcommit setting or the enabled sign-in check socket is missing. It reads the runner's release links inside the image, so the host doesn't need that runner release itself.
 
 The result is `paws-issue-vm-<ubuntu serial>-runner-<version>-<arch>.raw` in the output folder, with its line in `SHA256SUMS`. Write it to a thin volume with `dd conv=sparse` or copy it with `cp --sparse=always`; the root partition grows to the volume on first boot.
 
 While the build VM runs, the script gives it the tap device `pawsimg0` with `10.199.250.1/24` on the host and `10.199.250.2` in the guest, turns on IPv4 forwarding and adds the nftables table `paws_image_build` to masquerade its traffic. It removes the table and restores forwarding when it exits. A host firewall that drops forwarded traffic in another table (Docker's `FORWARD` policy, for one) must allow `pawsimg0`. `PAWS_IMAGE_TAP`, `PAWS_IMAGE_NET` (the first three octets), `PAWS_IMAGE_CPUS`, `PAWS_IMAGE_MEMORY`, `PAWS_IMAGE_TIMEOUT` (seconds, 1800 by default) and `PAWS_IMAGE_WORK` change these.
+
+### Build without GitHub
+
+Cloud Hypervisor, its firmware and `kind` come from GitHub. To build where GitHub is blocked, download them beforehand into one folder, under the names GitHub gives them, and name the folder in `PAWS_IMAGE_FILES`:
+
+| File on arm64                     | File on amd64             | Download from                                                                         |
+| --------------------------------- | ------------------------- | ------------------------------------------------------------------------------------- |
+| `cloud-hypervisor-static-aarch64` | `cloud-hypervisor-static` | `https://github.com/cloud-hypervisor/cloud-hypervisor/releases/download/v54.1/<file>` |
+| `CLOUDHV_EFI.fd`                  | `CLOUDHV.fd`              | `https://github.com/cloud-hypervisor/edk2/releases/download/ch-97eeb7b09/<file>`      |
+| `kind-linux-arm64`                | `kind-linux-amd64`        | `https://github.com/kubernetes-sigs/kind/releases/download/v0.30.0/<file>`            |
+
+```sh
+sudo PAWS_IMAGE_FILES=/srv/paws-files deploy/issue-vm/base-disk.sh build --out /var/lib/paws-issue-vm
+```
+
+The build then takes these three files only from that folder. It checks each against `image.env` before it uses it, and stops when one is missing or its checksum differs, naming the file and the folder. The hypervisor and firmware are copied to the cache, and `kind` goes to the guest on the seed, which is 32 MB in this case. `check` takes the hypervisor and firmware from the folder too when `PAWS_IMAGE_FILES` is set. The host still needs `https://cloud-images.ubuntu.com`, and the guest the Ubuntu package archive and `https://get.paws.boo`.
 
 ## Check
 
