@@ -1,94 +1,53 @@
-import { expect, test } from "bun:test";
-import type { GitHubBinding, GitHubResponse } from "../github";
+import { afterEach, expect, test } from "bun:test";
+import { createGitRemote } from "../../test/git-remote";
+import { createFakeCodeHost, type CodeHost } from "../plugins";
 import { formatToolchainQuestion, type ToolchainFile } from "../runner-protocol";
 import { addToolchainEntries, toolchainPullContext } from "./toolchain-pull";
 
-const repository = { owner: "acme", repo: "app", remoteUrl: "https://github.com/acme/app.git" };
+const repository = {
+  owner: "acme",
+  repo: "widgets",
+  remoteUrl: "https://git.example/acme/widgets.git",
+};
+const cleanup: (() => void)[] = [];
+afterEach(() => cleanup.splice(0).forEach((remove) => remove()));
 
 function fakeRepository(files: Record<string, string> = {}) {
-  const commits = new Map<string, Record<string, string>>([["main1", files]]);
-  const refs = new Map<string, string>([["main", "main1"]]);
-  const pulls: { number: number; html_url: string; body: string; title: string }[] = [];
-  const calls: { method: string; path: string; body?: unknown }[] = [];
-  const trees = new Map<string, Record<string, string>>();
-  let fail = false;
-  const respond = (method: string, path: string, body: Record<string, unknown>): GitHubResponse => {
-    if (fail) return { status: 500, body: { message: "synthetic failure" } };
-    const route = path.replace("/repos/acme/app", "");
-    const ref = /^\/git\/ref\/heads\/(.+)$/.exec(route);
-    if (method === "GET" && ref) {
-      const tip = refs.get(ref[1]!);
-      return tip ? { status: 200, body: { object: { sha: tip } } } : { status: 404, body: {} };
-    }
-    if (method === "GET" && route.startsWith("/pulls?"))
-      return { status: 200, body: refs.has("paws/toolchain") ? pulls : [] };
-    const content = /^\/contents\/([^?]+)\?ref=(.+)$/.exec(route);
-    if (method === "GET" && content) {
-      const text = commits.get(content[2]!)?.[content[1]!];
-      return text === undefined
-        ? { status: 404, body: {} }
-        : { status: 200, body: { content: Buffer.from(text).toString("base64") } };
-    }
-    const commit = /^\/git\/commits\/(.+)$/.exec(route);
-    if (method === "GET" && commit) return { status: 200, body: { tree: { sha: commit[1] } } };
-    if (method === "POST" && route === "/git/trees") {
-      const id = `tree${trees.size + 1}`;
-      const entries = body.tree as { path: string; content: string }[];
-      trees.set(id, {
-        ...commits.get(String(body.base_tree)),
-        ...Object.fromEntries(entries.map((entry) => [entry.path, entry.content])),
-      });
-      return { status: 201, body: { sha: id } };
-    }
-    if (method === "POST" && route === "/git/commits") {
-      const id = `commit${commits.size + 1}`;
-      commits.set(id, trees.get(String(body.tree))!);
-      return { status: 201, body: { sha: id } };
-    }
-    if (method === "POST" && route === "/git/refs") {
-      refs.set(String(body.ref).replace("refs/heads/", ""), String(body.sha));
-      return { status: 201, body: {} };
-    }
-    const moved = /^\/git\/refs\/heads\/(.+)$/.exec(route);
-    if (method === "PATCH" && moved) {
-      refs.set(moved[1]!, String(body.sha));
-      return { status: 200, body: {} };
-    }
-    if (method === "POST" && route === "/pulls") {
-      const pull = {
-        number: pulls.length + 1,
-        html_url: `https://github.com/acme/app/pull/${pulls.length + 1}`,
-        body: String(body.body),
-        title: String(body.title),
-      };
-      pulls.push(pull);
-      return { status: 201, body: pull };
-    }
-    return { status: 404, body: { message: `unexpected ${method} ${route}` } };
+  const git = createGitRemote({ "README.md": "# Acme\n", ...files });
+  cleanup.push(git.remove);
+  const { plugin, context, connection, remote } = createFakeCodeHost();
+  const fake = plugin.host(context, connection);
+  const calls: string[] = [];
+  // Why: The pushes land in the repository on disk, so the host reads its branches there.
+  const called = (name: string) => {
+    calls.push(name);
+    const format = "--format=%(refname:short) %(objectname)";
+    remote.branches.clear();
+    for (const line of git.run(["for-each-ref", format, "refs/heads"]).split("\n"))
+      remote.branches.set(line.split(" ")[0]!, line.split(" ")[1]!);
   };
-  const github: GitHubBinding = {
-    appId: "1",
-    installationId: "2",
-    privateKeyPem: "unused",
-    tokenProvider: { mode: "token", tokenFor: async () => "fake-token" },
-    client: {
-      request: async (request) => {
-        calls.push({ method: request.method, path: request.path, body: request.body });
-        return respond(
-          request.method,
-          request.path,
-          (request.body ?? {}) as Record<string, unknown>,
-        );
-      },
+  const host: CodeHost = {
+    ...fake,
+    gitAccess: (id, purpose, call) => {
+      called(purpose);
+      return git.access.gitAccess(id, purpose, call);
+    },
+    changes: {
+      ...fake.changes,
+      find: (id, branch) => (called("find"), fake.changes.find(id, branch)),
+      open: (input) => (called("open"), fake.changes.open(input)),
     },
   };
   return {
-    github,
+    host,
+    git,
     calls,
-    pulls,
-    branchFile: (file: string) => commits.get(refs.get("paws/toolchain") ?? "")?.[file],
-    mainTip: () => refs.get("main"),
-    failAll: () => (fail = true),
+    changes: remote.changes,
+    branchFile: (file: string) => git.run(["show", `paws/toolchain:${file}`]),
+    mainTip: () => git.run(["rev-parse", "main"]),
+    failAll: () => {
+      host.changes.find = async () => ({ state: "unavailable", message: "The host is down." });
+    },
   };
 }
 
@@ -112,19 +71,23 @@ test("a toolchain question without mise.toml opens one pull request with exactly
     ]),
     item: item(1),
     repository,
-    github: fake.github,
+    host: fake.host,
     journal: (line) => lines.push(line),
   });
   expect(context).toBe(
-    "Paws opened https://github.com/acme/app/pull/1 with these entries. Merge it and this issue continues by itself.",
+    "Paws opened https://fake.example/acme/widgets/changes/1 with these entries. Merge it and this issue continues by itself.",
   );
-  expect(fake.branchFile("mise.toml")).toBe('[tools]\nnode = "22"\nrust = "1.86"\n');
-  expect(fake.pulls).toHaveLength(1);
-  expect(fake.pulls[0]!.title).toBe("Declare the tools Paws runners need");
-  expect(fake.pulls[0]!.body).toContain("mise.toml");
-  expect(fake.pulls[0]!.body).toContain("PAS-1");
-  expect(fake.mainTip()).toBe("main1");
-  expect(fake.calls.some((call) => call.path.includes("/merge"))).toBe(false);
+  expect(fake.branchFile("mise.toml")).toBe('[tools]\nnode = "22"\nrust = "1.86"');
+  expect(fake.changes).toHaveLength(1);
+  expect(fake.changes[0]!.title).toBe("Declare the tools Paws runners need");
+  expect(fake.changes[0]!.body).toContain("mise.toml");
+  expect(fake.changes[0]!.body).toContain("PAS-1");
+  expect(fake.mainTip()).toBe(fake.git.start);
+  expect(fake.changes[0]!.state).toBe("open");
+  expect(fake.git.run(["log", "-1", "--format=%an %s", "paws/toolchain"])).toBe(
+    "Fake host Declare the tools Paws runners need in mise.toml",
+  );
+  expect(fake.git.run(["diff", "--name-only", "main", "paws/toolchain"])).toBe("mise.toml");
   expect(lines).toEqual([]);
 });
 
@@ -136,10 +99,10 @@ test("entries go under the existing [tools] table and a second item reuses the p
     question: question([{ name: "node", version: "22" }]),
     item: item(1),
     repository,
-    github: fake.github,
+    host: fake.host,
   });
   expect(fake.branchFile("mise.toml")).toBe(
-    '[env]\nA = "1"\n\n[tools]\nbun = "1.4"\nnode = "22"\n\n[tasks.x]\nrun = "y"\n',
+    '[env]\nA = "1"\n\n[tools]\nbun = "1.4"\nnode = "22"\n\n[tasks.x]\nrun = "y"',
   );
   const second = await toolchainPullContext({
     question: question([
@@ -148,14 +111,14 @@ test("entries go under the existing [tools] table and a second item reuses the p
     ]),
     item: item(2),
     repository,
-    github: fake.github,
+    host: fake.host,
   });
   expect(second).toBe(first);
-  expect(fake.pulls).toHaveLength(1);
+  expect(fake.changes).toHaveLength(1);
   expect(fake.branchFile("mise.toml")).toBe(
-    '[env]\nA = "1"\n\n[tools]\nbun = "1.4"\nnode = "22"\ngo = "1.24"\n\n[tasks.x]\nrun = "y"\n',
+    '[env]\nA = "1"\n\n[tools]\nbun = "1.4"\nnode = "22"\ngo = "1.24"\n\n[tasks.x]\nrun = "y"',
   );
-  expect(fake.mainTip()).toBe("main1");
+  expect(fake.mainTip()).toBe(fake.git.start);
 });
 
 test("a .tool-versions question replaces the tool's line or adds one", async () => {
@@ -170,12 +133,42 @@ test("a .tool-versions question replaces the tool's line or adds one", async () 
     ),
     item: item(1),
     repository,
-    github: fake.github,
+    host: fake.host,
   });
-  expect(fake.branchFile(".tool-versions")).toBe("node 22\nbun 1.4\ngo 1.24\n");
+  expect(fake.branchFile(".tool-versions")).toBe("node 22\nbun 1.4\ngo 1.24");
 });
 
-test("a failing GitHub or an unknown repository leaves the question unchanged and journals", async () => {
+test("a branch left over from a closed pull request starts again from main", async () => {
+  const fake = fakeRepository();
+  fake.git.run(["checkout", "-q", "-b", "paws/toolchain"]);
+  fake.git.commit({ "old.txt": "old\n" });
+  fake.git.run(["checkout", "-q", "main"]);
+  const asked = { question: question([{ name: "node", version: "22" }]), repository };
+  expect(await toolchainPullContext({ ...asked, item: item(1), host: fake.host })).toContain(
+    "changes/1",
+  );
+  expect(fake.git.run(["diff", "--name-only", "main", "paws/toolchain"])).toBe("mise.toml");
+});
+
+test("entries that main already has open nothing", async () => {
+  const fake = fakeRepository({ "mise.toml": '[tools]\nnode = "22"\n' });
+  const lines: string[] = [];
+  expect(
+    await toolchainPullContext({
+      question: question([{ name: "node", version: "22" }]),
+      item: item(1),
+      repository,
+      host: fake.host,
+      journal: (line) => lines.push(line),
+    }),
+  ).toBeNull();
+  expect(fake.changes).toEqual([]);
+  expect(lines).toEqual([
+    'toolchain_pr_failed item=item1 reason="main already declares these entries in mise.toml"',
+  ]);
+});
+
+test("a failing host or an unknown repository leaves the question unchanged and journals", async () => {
   const fake = fakeRepository();
   fake.failAll();
   const lines: string[] = [];
@@ -185,7 +178,7 @@ test("a failing GitHub or an unknown repository leaves the question unchanged an
       question: asked,
       item: item(1),
       repository,
-      github: fake.github,
+      host: fake.host,
       journal: (line) => lines.push(line),
     }),
   ).toBeNull();
@@ -194,12 +187,12 @@ test("a failing GitHub or an unknown repository leaves the question unchanged an
       question: asked,
       item: item(2),
       repository: null,
-      github: null,
+      host: null,
       journal: (line) => lines.push(line),
     }),
   ).toBeNull();
   expect(lines).toEqual([
-    'toolchain_pr_failed item=item1 reason="listing open toolchain pull requests failed with status 500"',
+    'toolchain_pr_failed item=item1 reason="The host is down."',
     'toolchain_pr_failed item=item2 reason="the repository is unknown"',
   ]);
 });
@@ -212,7 +205,7 @@ test("an ordinary agent question opens nothing", async () => {
       question: "Which database should the new table use?",
       item: item(1),
       repository,
-      github: fake.github,
+      host: fake.host,
       journal: (line) => lines.push(line),
     }),
   ).toBeNull();

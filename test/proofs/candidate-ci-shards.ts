@@ -2,7 +2,8 @@ import { join } from "node:path";
 import { runAgent, type RunAgentOptions, type RunAgentResult } from "../../src/acp";
 import { createCloseoutSession, workspacePolicyFiles } from "../../src/closeout-spec";
 import { getCloseoutProgress, listWorkItems } from "../../src/db";
-import { CI_TEST_SHARDS, createFakeCiRuns, type FakeCiRun } from "../../src/github";
+import { createFakeCiRuns, type FakeCiRun } from "../../src/github";
+import { CI_TEST_SHARDS } from "../../src/loop/candidate-ci";
 import { cloneRunnerPg } from "../e2e-harness";
 import { runnerCheckout } from "../helpers";
 import type { Proof } from "./harness";
@@ -32,7 +33,8 @@ export async function runner(options: RunAgentOptions): Promise<RunAgentResult> 
 
 export default {
   covers: [
-    "src/github/ci-result.ts",
+    "src/code-host/github-runs.ts",
+    "src/loop/candidate-ci.ts",
     "src/loop/orchestrator.ts",
     "src/repository-config/**",
     "src/runner-backend/index.ts",
@@ -82,7 +84,7 @@ items:
     let artifactReads = 0;
     proof.github.client.request = async (input) => {
       const sha = /head_sha=(\w+)/.exec(input.path)?.[1];
-      if (sha && input.path.includes("/actions/workflows/ci.yml/runs") && runs.length === 0) {
+      if (sha && runs.length === 0) {
         runs.push({
           id: 41,
           head_sha: sha,
@@ -94,7 +96,7 @@ items:
           ],
         });
       }
-      if (input.path.includes("/actions/runs/41/jobs?")) jobReads++;
+      if (input.path.includes("/actions/runs/41/attempts/1/jobs?")) jobReads++;
       if (input.path.includes("/actions/runs/41/artifacts")) artifactReads++;
       return ci.respond(input) ?? request(input);
     };

@@ -6,7 +6,7 @@ import mainMoved from "./main-moved";
 import type { Proof } from "./harness";
 
 export default {
-  covers: ["src/loop/ci-recheck.ts", "src/loop/merge-jobs.ts", "src/github/readiness.ts"],
+  covers: ["src/loop/ci-recheck.ts", "src/loop/change-ci.ts", "src/loop/merge-jobs.ts"],
   summary:
     "After a CI fix the merge-queue re-check finds CI still running: it reads CI once and waits, and a check_run delivery for the pull request's branch wakes it, so the item merges long before the 15-minute backstop read.",
   ciPending: true,
@@ -15,7 +15,9 @@ export default {
   async run(proof) {
     const { ci } = proof.github;
     const readinessReads = () => proof.github.calls.filter((c) => c.path === "/graphql").length;
+    const pull = "/repos/acme/widgets/pulls/1";
     const seen = { waitingReads: -1, deliveredReads: -1, woke: false };
+    let reread = false;
     let ciUnavailable = true;
     let faultAt = 0;
     const ciWaitMarked = async () =>
@@ -26,6 +28,8 @@ export default {
       );
     const deliverOnceWaiting = async () => {
       while (!(await ciWaitMarked())) await new Promise((resolve) => setTimeout(resolve, 50));
+      seen.waitingReads = readinessReads();
+      await new Promise((resolve) => setTimeout(resolve, 1_000));
       seen.deliveredReads = readinessReads();
       ci.pending = false;
       const branch = proof.github.opened[0]!.head;
@@ -47,21 +51,19 @@ export default {
       const readiness =
         request.path === "/graphql" &&
         !(request.body as { query: string }).query.startsWith("query PullReview");
-      const recheck = readiness && proof.launches.length >= 2 && seen.waitingReads < 0;
-      if (recheck && ciUnavailable) {
-        faultAt = Date.now();
+      const recheck = readiness && proof.launches.length >= 2 && !reread;
+      const down = recheck || (faultAt > 0 && request.path === pull);
+      if (down && ciUnavailable) {
+        faultAt = faultAt || Date.now();
         return { status: 502, body: { message: "Bad Gateway" } };
       }
       if (recheck) {
         ci.failed = false;
         ci.pending = true;
-      }
-      const response = await fake(request);
-      if (recheck) {
-        seen.waitingReads = readinessReads();
+        reread = true;
         void deliverOnceWaiting();
       }
-      return response;
+      return fake(request);
     };
     ci.failed = true;
     await proof.delegate();
@@ -79,7 +81,7 @@ export default {
           job.runAt >= faultAt + 300_000,
       );
     await proof.waitFor(
-      "GitHub CI 502 defers verification",
+      "a GitHub that answers 502 defers verification",
       async () => !!(await heldReverify()),
       85_000,
     );

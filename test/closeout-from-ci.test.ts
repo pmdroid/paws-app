@@ -8,6 +8,7 @@ import type { CiResult } from "../src/closeout-spec";
 import { setJournalSink } from "../src/journal";
 import { ciFailureDetails } from "../src/loop/item-ci";
 import { decideCloseoutGate, evidencePath, runCloseoutGate } from "../src/closeout/run";
+import { createCiHost } from "./ci-host";
 
 const exec = promisify(execFile);
 const RUN = "https://github.com/pmdroid/paws-app/actions/runs/77";
@@ -113,26 +114,16 @@ test("a check taken from CI is recorded with its run; the rest and the review ru
     await commit(repo.dir, "again");
     const run = `${RUN}/attempts/2`;
     const red = { name: "test (1/2)", conclusion: "failure", url: null };
-    const github = {
-      appId: "",
-      installationId: "",
-      privateKeyPem: "",
-      tokenProvider: { mode: "app" as const, tokenFor: async () => "fake-token" },
-      client: {
-        async request({ path: endpoint }: { path: string }) {
-          if (endpoint.endsWith("/runs/77/attempts/2/jobs?per_page=100"))
-            return { status: 200, body: { jobs: [{ ...red, id: 8 }] } };
-          if (endpoint.endsWith("/jobs/8/logs"))
-            return { status: 200, body: "(fail) payment retries [2.00ms]" };
-          return { status: 404, body: null };
-        },
-      },
-    };
+    const jobs = [
+      { name: red.name, state: "failed", log: "(fail) payment retries [2.00ms]" } as const,
+    ];
+    const { host } = createCiHost([
+      { id: 77, attempt: 2, commit: head, state: "failed", url: run, jobs },
+    ]);
     const failed = await runCloseoutGate({
       ...input,
       fromCi: [{ id: "test", run, checks: [red] }],
-      ciFailureDetails: (ci) =>
-        ciFailureDetails(github, { owner: "pmdroid", repo: "paws-app" }, ci),
+      ciFailureDetails: (ci) => ciFailureDetails(host, "pmdroid/paws-app", head, ci),
     });
     expect(failed.handoff).toContain(`See the CI run: ${run}\n\n- test (1/2): payment retries`);
     const fallback = await decideCloseoutGate(input);

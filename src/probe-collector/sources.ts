@@ -1,70 +1,77 @@
 import { git } from "../acp";
-import {
-  listMergedPullsSince,
-  readPullComments,
-  readReviewThreads,
-  type GitHubClient,
-  type GitHubTokenProvider,
-  type MergedPull,
-} from "../github";
+import { readyValue } from "../git";
+import type { CodeHost, HostCall, HostThread, MergedChange } from "../plugins";
 import type { Source, StoredFinding } from "./types";
 
 export const DEFAULT_SINCE_DAYS = 90;
 
 const MAX_SOURCE_CHARS = 20_000;
+const DAY_MS = 86_400_000;
 
-export type PullReading = {
-  client: GitHubClient;
-  tokenProvider: GitHubTokenProvider;
-  owner: string;
-  repo: string;
+export type ProbeHost = Pick<CodeHost, "changes" | "mergedSince" | "threads">;
+
+/* Why: A host gives no list at all when a busy repository has more than it reads, so ask for the newer half. */
+async function mergedChanges(
+  host: ProbeHost,
+  repository: string,
+  since: number,
+  call: HostCall,
+): Promise<MergedChange[]> {
+  if (!host.mergedSince) return [];
+  const now = Date.now();
+  for (let window = now - since; ; window /= 2) {
+    const merged = await host.mergedSince(repository, now - window, call);
+    if (merged.known) return [...merged.value];
+    if (merged.retryAt !== undefined || window < 2 * DAY_MS) throw new Error(merged.reason);
+  }
+}
+
+/* Why: A host that can't list merged changes or their threads still gives rules from the documents. */
+export async function collectPullSources(input: {
+  host: ProbeHost;
+  repository: string;
   since: Date;
   signal?: AbortSignal;
-};
-
-export async function collectPullSources(
-  input: PullReading,
-): Promise<{ pulls: MergedPull[]; sources: Omit<Source, "id">[] }> {
-  const pulls = await listMergedPullsSince(input);
+}): Promise<{ pulls: MergedChange[]; sources: Omit<Source, "id">[] }> {
+  const { host, repository } = input;
+  const call = input.signal ? { signal: input.signal } : {};
+  const pulls = await mergedChanges(host, repository, input.since.getTime(), call);
   const sources: Omit<Source, "id">[] = [];
-  for (const pull of pulls) {
-    const read = { ...input, number: pull.number };
-    for (const comment of await readPullComments(read)) {
-      if (!comment.body.trim()) continue;
+  for (const { change, title, url } of pulls) {
+    const pull = change.number;
+    for (const comment of readyValue(await host.changes.comments(change, call))) {
+      if (comment.kind !== "conversation" || !comment.body.trim()) continue;
       sources.push({
         kind: "pull_comment",
         url: comment.url,
-        title: `#${pull.number} ${pull.title}: comment by ${comment.author ?? "unknown"}`,
+        title: `#${pull} ${title}: comment by ${comment.author?.login ?? "unknown"}`,
         text: clip(comment.body),
-        pull: pull.number,
+        pull,
       });
     }
-    const threads = await readReviewThreads({
-      client: input.client,
-      tokenProvider: input.tokenProvider,
-      owner: input.owner,
-      repo: input.repo,
-      prNumber: pull.number,
-      includeResolved: true,
-    });
-    for (const thread of threads) {
+    const threads = await host.threads?.list(change, call);
+    if (threads && !threads.known) throw new Error(threads.reason);
+    for (const thread of threads?.value ?? []) {
       const comments = thread.comments.filter((comment) => comment.body.trim());
       const first = comments[0];
       if (!first) continue;
-      const where = thread.path ? ` on ${thread.path}${thread.line ? `:${thread.line}` : ""}` : "";
       sources.push({
         kind: "review_thread",
-        url: first.url ?? `${pull.url}#pullrequestreview-${first.reviewId ?? ""}`,
-        title: `#${pull.number} ${pull.title}: review thread${where}, ${thread.resolved ? "resolved" : "unresolved"}`,
+        url: first.url || url,
+        title: `#${pull} ${title}: review thread${where(thread)}, ${thread.resolved ? "resolved" : "unresolved"}`,
         text: clip(
-          comments.map((comment) => `${comment.author ?? "unknown"}: ${comment.body}`).join("\n\n"),
+          comments
+            .map((comment) => `${comment.author?.login ?? "unknown"}: ${comment.body}`)
+            .join("\n\n"),
         ),
-        pull: pull.number,
+        pull,
       });
     }
   }
   return { pulls, sources };
 }
+
+const where = ({ path, line }: HostThread) => (path ? ` on ${path}${line ? `:${line}` : ""}` : "");
 
 export function isRuleDoc(path: string): boolean {
   if (path === "AGENTS.md" || path === "CLAUDE.md") return true;

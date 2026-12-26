@@ -1,6 +1,6 @@
 import { FakeClock, JOB_KIND } from "../../src/core";
 import { getPolicyOutage, listJobs, syncSteps } from "../../src/db";
-import { createGitHubGitReader } from "../../src/github";
+import { createRepositoryReader } from "../../src/git";
 import {
   readMirrorRepositoryConfig,
   type RepositoryConfigReader,
@@ -33,24 +33,21 @@ export default {
     await seed(proof.store, (q) => q.orm.delete(q.t.workspaceRepository));
     let status = 429;
     let reads = 0;
-    const client = {
-      request: async () => {
-        reads++;
-        return { status, body: {}, retryAfterMs: status === 429 ? 60_000 : undefined };
-      },
-    };
     readConfig = (repo) =>
       readMirrorRepositoryConfig(
         repo,
-        createGitHubGitReader({
-          locate: () => ({
-            owner: "acme",
-            repo: "widgets",
-            client,
-            tokenProvider: { mode: "token", tokenFor: async () => "proof-fake-token" },
-          }),
+        createRepositoryReader({
+          locate: () => ({ access: proof.remote, repository: ACME.repository }),
         }),
       );
+    proof.remote.gitAccess = async () => {
+      reads++;
+      return {
+        state: "unavailable",
+        message: `HTTP ${status}`,
+        ...(status === 429 ? { retryAt: Date.now() + 60_000 } : {}),
+      };
+    };
     const waitForRetry = () =>
       proof.waitFor("a config retry is queued", async () =>
         (await listJobs(proof.store)).some(
@@ -69,7 +66,7 @@ export default {
     clock.advance(1_000);
     await proof.delegate(ACME_B);
     proof.expect(
-      "admission for a new issue makes no GitHub read during Retry-After",
+      "admission for a new issue makes no read during Retry-After",
       (await waitForRetry()) && reads === before,
       reads,
     );

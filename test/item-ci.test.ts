@@ -26,6 +26,7 @@ import {
 } from "../src/github";
 import { setJournalSink } from "../src/journal";
 import { acceptGitHubDelivery, itemCiJob } from "../src/loop";
+import { gitHubHost } from "./ci-host";
 import { pgliteServer, tempStore } from "./pglite";
 import { waitFor } from "./wait-for";
 
@@ -76,6 +77,7 @@ function candidateRun(id: number, suiteId: number, head_sha: string) {
     run_attempt: 1,
     status: "in_progress",
     conclusion: null as string | null,
+    jobs: [],
     updated_at: "2026-12-04T00:17:00Z",
   };
 }
@@ -97,18 +99,22 @@ test("GitHub deliveries expose candidate and PR CI before Closeout", async () =>
       ...candidateRun(7, 17, head_sha),
       status: "completed",
       conclusion: "failure",
+      jobs: [{ id: 99, name: "test (2/6)", conclusion: "failure" }],
     };
     const fake = createFakeCiRuns([candidate]);
-    let suiteReads = 0;
+    let runReads = 0;
     let jobReads = 0;
     let logReads = 0;
     const client: GitHubClient = {
       async request(request) {
         if (request.method === "POST") {
-          expect(request.body).toEqual({
-            repositories: [repo],
-            permissions: { actions: "read", metadata: "read" },
-          });
+          const checks = fake.respond(request);
+          if (checks) return checks;
+          const { repositories, permissions } = request.body as {
+            repositories: string[];
+            permissions: Record<string, string>;
+          };
+          expect(repositories).toEqual([repo]);
           return {
             status: 201,
             body: {
@@ -116,16 +122,11 @@ test("GitHub deliveries expose candidate and PR CI before Closeout", async () =>
               expires_at: new Date(Date.now() + 600_000).toISOString(),
               repository_selection: "selected",
               repositories: [{ name: repo, full_name }],
-              permissions: { actions: "read", metadata: "read" },
+              permissions,
             },
           };
         }
         expect(request.token).toBe("ghs_fake");
-        const response = fake.respond(request);
-        if (response) {
-          suiteReads++;
-          return response;
-        }
         if (request.accept === "text") {
           logReads++;
           return {
@@ -138,11 +139,10 @@ test("GitHub deliveries expose candidate and PR CI before Closeout", async () =>
             ].join("\n"),
           };
         }
-        if (++jobReads === 1) return { status: 503, body: {} };
-        return {
-          status: 200,
-          body: { jobs: [{ id: 99, name: "test (2/6)", conclusion: "failure" }] },
-        };
+        if (request.path.includes("/jobs?")) {
+          if (++jobReads === 1) return { status: 503, body: {} };
+        } else runReads++;
+        return fake.respond(request) ?? { status: 404, body: {} };
       },
     };
     const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
@@ -162,7 +162,7 @@ test("GitHub deliveries expose candidate and PR CI before Closeout", async () =>
     const worker = new JobLoop(db, new FakeClock(2), { backoffBaseMs: 0 });
     worker.register(
       JOB_KIND.ciHistory,
-      itemCiJob(db, () => binding),
+      itemCiJob(db, () => gitHubHost(binding)),
     );
     const deliver = (key: string, id: number, event = "check_suite", action = "completed") => {
       const suite = { id, head_sha };
@@ -191,7 +191,7 @@ test("GitHub deliveries expose candidate and PR CI before Closeout", async () =>
     expect((await ciJobs(db)).map((job) => [job.status, job.payload])).toEqual([
       ["pending", { repository: full_name, suiteId: 17, head: head_sha, branch: null }],
     ]);
-    expect(suiteReads).toBe(0);
+    expect(runReads).toBe(0);
     expect(await read()).toEqual([]);
     await drain(worker);
     expect((await ciJobs(db)).map((job) => [job.status, job.attempts])).toEqual([["done", 2]]);
@@ -203,7 +203,7 @@ test("GitHub deliveries expose candidate and PR CI before Closeout", async () =>
     expect(logReads).toBe(1);
     expect(await deliver("candidate", 17)).toBe(false);
     await drain(worker);
-    expect(suiteReads).toBe(3);
+    expect(runReads).toBe(3);
     expect(jobReads).toBe(2);
     expect(logReads).toBe(1);
     const started = "2026-12-04T00:18:00Z";
@@ -300,12 +300,16 @@ process.kill(process.pid, "SIGKILL");`,
       signal: "SIGKILL",
     });
     expect(stderr).toBe("");
-    const fake = createFakeCiRuns([{ ...candidateRun(31, 21, head_sha), status: "completed" }]);
+    const fake = createFakeCiRuns([
+      { ...candidateRun(31, 21, head_sha), status: "completed", conclusion: "success", jobs: [] },
+    ]);
     const worker = new JobLoop(server.store, new FakeClock(2_000), { workerId: "worker-2" });
     worker.register(
       JOB_KIND.ciHistory,
       itemCiJob(server.store, () =>
-        tokenBinding(async (request) => fake.respond(request) ?? { status: 404, body: {} }),
+        gitHubHost(
+          tokenBinding(async (request) => fake.respond(request) ?? { status: 404, body: {} }),
+        ),
       ),
     );
     await drain(worker);
@@ -330,7 +334,7 @@ test("a replay and a newer state during an active read converge on the latest st
     let reads = 0;
     const binding = tokenBinding(async (request) => {
       const answer = structuredClone(fake.respond(request) ?? { status: 404, body: {} });
-      if (request.path.includes("/workflows/") && ++reads === 1) {
+      if (request.path.includes("/actions/runs?") && ++reads === 1) {
         firstRead.resolve();
         await releaseFirst.promise;
       }
@@ -340,7 +344,7 @@ test("a replay and a newer state during an active read converge on the latest st
       const worker = new JobLoop(db, new FakeClock(1_000), { workerId });
       worker.register(
         JOB_KIND.ciHistory,
-        itemCiJob(db, () => binding),
+        itemCiJob(db, () => gitHubHost(binding)),
       );
       return worker;
     };
@@ -410,7 +414,7 @@ test("a burst beyond the old in-memory limit is recorded with bounded GitHub rea
     const worker = new JobLoop(db, new FakeClock(2), { concurrency: 6, pollMs: 20 });
     worker.register(
       JOB_KIND.ciHistory,
-      itemCiJob(db, () => binding),
+      itemCiJob(db, () => gitHubHost(binding)),
     );
     const running = worker.run(abort.signal);
     await waitFor(async () => (await history(db)).length === count, {
@@ -445,7 +449,7 @@ test("transient GitHub errors are retried and exhausted retries leave a dead job
     const worker = new JobLoop(db, new FakeClock(2), { backoffBaseMs: 0 });
     worker.register(
       JOB_KIND.ciHistory,
-      itemCiJob(db, () => binding),
+      itemCiJob(db, () => gitHubHost(binding)),
     );
     await acceptGitHubDelivery(db, suiteDelivery("flaky", { id: 17, head_sha }), 1);
     await drain(worker);
@@ -457,7 +461,7 @@ test("transient GitHub errors are retried and exhausted retries leave a dead job
     await drain(worker);
     const dead = (await ciJobs(db)).find((job) => job.status === "dead");
     expect(dead).toMatchObject({ attempts: 6, maxAttempts: 6 });
-    expect(dead?.lastError).toContain("returned HTTP 503");
+    expect(dead?.lastError).toContain("HTTP 503");
     expect(lines).toContainEqual(
       expect.stringContaining(`job ${dead!.id} ${JOB_KIND.ciHistory} dead`),
     );
