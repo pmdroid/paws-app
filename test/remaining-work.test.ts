@@ -7,10 +7,11 @@ import {
   enqueueJob,
   ensureLinearSession,
   enterMergeQueue,
-  getLinearSession,
+  getWorkItem,
+  itemFiledIssuesSteps,
+  recordLinearInstallation,
   getPullRequestDraft,
   insertQueuedItem,
-  latestOpenIssueSession,
   listOutbox,
   recordConfirmedRemoteMerge,
   savePullRequestDraft,
@@ -18,8 +19,9 @@ import {
   type PullRequestDraft,
 } from "../src/db";
 import { createFakeTracker } from "../src/linear";
-import { deliverLinearOutbox } from "../src/loop";
-import { intakeDelegatedIssue } from "../src/intake";
+import { deliverLinearOutbox, keepLeftForLaterSteps } from "../src/loop";
+import { followUpMember } from "./follow-up-member";
+import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 
 const closes: (() => Promise<void>)[] = [];
@@ -62,7 +64,15 @@ async function merge(db: Db, itemId: string) {
     mergeSha: "abc",
     confirmedAt: 3,
   });
-  expect((await completeMergedItem(db, { itemId, now: 4 }))?.state).toBe("merged");
+  expect(
+    (
+      await completeMergedItem(db, {
+        itemId,
+        now: 4,
+        keepLeftForLater: keepLeftForLaterSteps(() => 4),
+      })
+    )?.state,
+  ).toBe("merged");
 }
 
 async function deliverAll(db: Db, tracker: ReturnType<typeof createFakeTracker>) {
@@ -70,7 +80,7 @@ async function deliverAll(db: Db, tracker: ReturnType<typeof createFakeTracker>)
     await deliverLinearOutbox(row, tracker, async () => {}, undefined, db);
 }
 
-test("two legacy stored parts become two delegated sub-issues after the merge, not before", async () => {
+test("two legacy stored parts stay in Paws after the merge, not before", async () => {
   const { db, item, tracker } = await itemWithDraft({
     title: "Move acme pull queries to Steps, part 1",
     body: "Moved `pull-drafts.ts`.",
@@ -86,35 +96,42 @@ test("two legacy stored parts become two delegated sub-issues after the merge, n
   expect(tracker.subIssueRequests).toEqual([]);
 
   await ensureLinearSession(db, { sessionId: item.sessionKey!, creatorId: "delegator" });
+  await recordLinearInstallation(db, {
+    organizationId: "org",
+    oauthClientId: "client",
+    appUserId: "app",
+    sessionId: item.sessionKey!,
+    teamId: "team",
+    observedAtMs: 1,
+  });
+  await seed(db, (q) =>
+    q.orm
+      .insert(q.t.workspace)
+      .values({ id: "workspace", linearOrganizationId: "org", name: "Acme", createdAt: 1 }),
+  );
+  await followUpMember(db, "delegator");
   await merge(db, item.id);
   await deliverAll(db, tracker);
   await deliverAll(db, tracker);
 
-  const filed = tracker.subIssues.get(item.linearIssueId!) ?? [];
-  expect(filed.map((issue) => issue.identifier)).toEqual(["ACME-1-1", "ACME-1-2"]);
-  expect(tracker.issueSessions).toEqual(filed.map((issue) => ({ issueId: issue.id })));
-  const session = (await latestOpenIssueSession(db, filed[0]!.id))!;
-  expect((await getLinearSession(db, session.sessionId))?.creatorId).toBe("delegator");
-  const started = await intakeDelegatedIssue(db, tracker, {
-    linearIssueId: filed[0]!.id,
-    sessionId: session.sessionId,
-  });
-  expect(started.ok && started.items.map((work) => work.linearIdentifier)).toEqual(["ACME-1-1"]);
-  const request = tracker.subIssueRequests[0]!;
-  expect(request).toMatchObject({
-    parentIssueId: item.linearIssueId,
-    delegate: true,
-    repository: "acme/app",
-  });
-  expect(request.drafts.map((draft) => draft.title)).toEqual([
+  expect(tracker.subIssueRequests).toEqual([]);
+  expect(tracker.issueSessions).toEqual([]);
+  const links = await db.run((q) => itemFiledIssuesSteps(q, item.id));
+  expect(links.map((l) => l.title)).toEqual([
     "Move pull-ci.ts to Steps",
     "Move pull-reviews.ts to Steps",
   ]);
-  for (const draft of request.drafts) {
-    expect(draft.description).toContain(PULL_URL);
-    expect(draft.description).toContain("Continues ACME-1");
+  for (const link of links) {
+    const child = await getWorkItem(db, link.sourceRef);
+    expect(child?.state).toBe("proposed");
+    expect(child?.brief?.issue.description).toContain(PULL_URL);
+    expect(child?.brief?.issue.description).toContain("Continues ACME-1");
+    expect(tracker.progress.some((p) => p.body.includes("/dashboard/issues/" + child!.key))).toBe(
+      true,
+    );
   }
-  expect(request.drafts[0]!.description).toStartWith("`src/db/pull-ci.ts`: every query.");
+  const first = await getWorkItem(db, links[0]!.sourceRef);
+  expect(first?.brief?.issue.description).toStartWith("`src/db/pull-ci.ts`: every query.");
 });
 
 test("a report without remaining files nothing after the merge", async () => {

@@ -20,6 +20,7 @@ import {
   type Q,
   type Steps,
 } from "../db";
+import { keepLeftForLaterSteps } from "./left-for-later";
 import { worktreeBranch } from "./sources";
 import { deliverStopCommands, type CommandContext } from "./stop-delivery";
 
@@ -66,7 +67,13 @@ export async function closeClosedIssueTasks(
         row.state === "merge_queue" &&
         (yield* getConfirmedRemoteMergeSteps(q, row.id)) !== null
       ) {
-        if ((yield* completeMergedItemSteps(q, { itemId: row.id, now })) !== null) {
+        if (
+          (yield* completeMergedItemSteps(q, {
+            itemId: row.id,
+            now,
+            keepLeftForLater: keepLeftForLaterSteps(() => now),
+          })) !== null
+        ) {
           journal(`${label} merged: ${why}`);
           outcomes.push({ itemId: row.id, outcome: "merged" });
           continue;

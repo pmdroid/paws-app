@@ -2,6 +2,7 @@ import { and, desc, eq, inArray, isNull } from "drizzle-orm";
 import { dashboardIssuePath } from "../dashboard-links";
 import {
   nativeItemVisibilityKey,
+  issueSourceInstallSteps,
   pluginIssueItemSteps,
   workItemForSessionSteps,
   type Db,
@@ -9,7 +10,7 @@ import {
 import {
   linearIssueLink,
   isLinearTestIdentifier,
-  type LinearProjectIssues,
+  type LinearSourceInstall,
   type LinearProjectScope,
 } from "../linear";
 import { json, readJson, sameToken } from "../settings";
@@ -50,16 +51,21 @@ export function parseIssueVmDebugScope(raw: string | undefined): DebugScope | nu
   return { workspaceId, organizationId, teamId, projectId };
 }
 
+type DebugInstall = Pick<
+  LinearSourceInstall,
+  "workspaceId" | "instance" | "member" | "connection" | "projectIssues"
+>;
 type MemberCheck = (
   scope: DebugScope,
   principal: WorkspacePrincipal,
   signal: AbortSignal,
+  install: DebugInstall,
 ) => Promise<unknown>;
 type Access = { principal: WorkspacePrincipal; origin: string; csrfToken: string };
 
 export function createIssueVmDebug(options: {
   scope: DebugScope;
-  tracker: LinearProjectIssues;
+  install: (workspaceId: string) => DebugInstall | null;
   store: Db;
   member: MemberCheck;
 }) {
@@ -72,6 +78,10 @@ export function createIssueVmDebug(options: {
       return json({ error: "Issue VM diagnostics are not configured." }, 404);
     if (!isWorkspaceAdmin(access.principal.role))
       return json({ error: "Workspace administration is required." }, 403);
+    const { workspaceId, organizationId } = options.scope;
+    const install = options.install(workspaceId);
+    if (!install || install.workspaceId !== workspaceId)
+      return json({ error: "Issue VM diagnostics are not configured." }, 404);
     if (request.method === "GET") return json({ enabled: true });
     if (request.method !== "POST") return json({ error: "Method not allowed." }, 405);
     if (
@@ -98,9 +108,30 @@ export function createIssueVmDebug(options: {
      */
     const signal = AbortSignal.any([request.signal, AbortSignal.timeout(10_000)]);
     try {
-      if (!(await options.member(options.scope, access.principal, signal)))
+      const current = async () => {
+        const row = await options.store.run((q) =>
+          issueSourceInstallSteps(q, workspaceId, "linear"),
+        );
+        return row?.state === "connected" &&
+          row.revokedAt === null &&
+          row.account?.id === organizationId &&
+          row.instance === install.instance &&
+          options.install(workspaceId) === install
+          ? row
+          : null;
+      };
+      const unavailable = () => json({ error: "Issue VM diagnostics are not configured." }, 404);
+      const initial = await current();
+      if (!initial || !(await install.connection()).connected) return unavailable();
+      // Security: A reconnect during verification must not authorize a different Linear installation.
+      const unchanged = async () => {
+        const active = await current();
+        return active?.id === initial.id && active.connectedAt === initial.connectedAt;
+      };
+      if (!(await options.member(options.scope, access.principal, signal, install)))
         return json({ error: "Your Linear access to the test team could not be verified." }, 403);
-      const issue = await options.tracker.status(options.scope, identifier, signal);
+      if (!(await unchanged())) return unavailable();
+      const issue = await install.projectIssues.status(options.scope, identifier, signal);
       const linearUrl = linearIssueLink(issue?.url ?? null, identifier);
       if (!issue || issue.identifier !== identifier || !linearUrl)
         return json({ error: "Issue not found in the configured Linear test project." }, 404);
@@ -135,6 +166,7 @@ export function createIssueVmDebug(options: {
         const { phase } = yield* itemIssueVmStatusSteps(q, item.id, Date.now());
         return { phase, startedAt: session.startedAt };
       });
+      if (!(await unchanged())) return unavailable();
       return json({
         identifier,
         linearUrl,

@@ -48,7 +48,7 @@ import {
 } from "./oauth";
 import { isRecord, readString } from "./read";
 import { linearConnectionChangedEvent } from "./source-events";
-import { createLinearProjectIssues } from "./hoot-issues";
+import { createLinearProjectIssues } from "./project-issues";
 import { createLinearTracker } from "./tracker";
 import { parseAgentEvent } from "./webhook";
 import {
@@ -204,7 +204,11 @@ export type LinearSourceInstall = {
     authorize: (organizationId: string) => Promise<void>,
     receive: (session: CreatedLinearSession) => Promise<boolean>,
   ): Promise<StartedLinearSession>;
-  member(linearUserId: string, signal?: AbortSignal): Promise<LinearMemberIdentity>;
+  member(
+    linearUserId: string,
+    signal?: AbortSignal,
+    options?: { fresh?: boolean },
+  ): Promise<LinearMemberIdentity>;
   teams(signal?: AbortSignal): Promise<{ id: string; name: string; key: string }[]>;
   team(teamId: string, signal?: AbortSignal): Promise<boolean>;
 };
@@ -824,10 +828,10 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
           },
         })(target, url, signal);
       },
-      async member(linearUserId, signal) {
+      async member(linearUserId, signal, check) {
         const id = await organization();
         if (id === null) throw new Error("Linear is not connected.");
-        return memberships.member(id, linearUserId, signal);
+        return memberships.member(id, linearUserId, signal, check);
       },
       teams: async (signal) => (await access.teams?.({ signal })) ?? [],
       team: (teamId, signal) => access.team(teamId, { signal }),

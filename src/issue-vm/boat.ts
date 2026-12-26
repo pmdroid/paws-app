@@ -13,7 +13,12 @@ import {
   type ExeDevVmSize,
   type VmState,
 } from "../provisioning";
-import type { createBoatVmPlugin, VmLifecycleReporter } from "../plugins";
+import {
+  boatCatalogue,
+  boatVmDefinition,
+  type createBoatVmPlugin,
+  type VmLifecycleReporter,
+} from "../plugins";
 import { ISSUE_VM_SLEEP_CHECK } from "./sleep-check";
 import { createBudget, type CreateBudget } from "./budget";
 import {
@@ -369,5 +374,9 @@ export function createBoatIssueVms(options: BoatIssueVmOptions): BoatIssueVms {
 }
 
 export function createBoatIssueVmDriver(vms: ProviderIssueVms, options: IssueVmDriverOptions) {
-  return createProviderIssueVmDriver("boat", vms, options);
+  return createProviderIssueVmDriver(
+    { id: boatVmDefinition.name, ...boatVmDefinition.vm, catalogue: boatCatalogue },
+    vms,
+    options,
+  );
 }

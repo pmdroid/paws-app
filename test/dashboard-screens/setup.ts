@@ -92,6 +92,7 @@ export default [
   {
     name: "setup-overview-local",
     path: "/",
+    widths: [1440, 390],
     api: {
       ...api,
       "/api/overview": overview,

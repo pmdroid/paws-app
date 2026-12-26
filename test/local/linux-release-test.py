@@ -1098,6 +1098,120 @@ class AgentInstallation(unittest.TestCase):
 
 
 
+    def paired_request(self, version="1.0.0", cli="4.3.2"):
+        platforms = ["linux-x64", "linux-arm64"]
+        files = {p: f"dist/{p}.js" for p in platforms}
+        self.publish_plugin(version, {path: (node_agent("acp-" + p, version), 0o644) for p, path in files.items()})
+        adapter = self.plugin_request("pair-" + version.replace(".", "-"), version, files)
+        pin = {"kind": "package", "package": "@pmdroid/paws-plugin-codex", "version": version, "sha256": "a" * 64}
+        review = {}
+        for platform in platforms:
+            name = "@acme/review-" + platform
+            metadata = {"scripts": {"postinstall": f"touch {self.marker}"}}
+            self.registry.publish(name, cli, metadata, {"cli.js": (node_agent(name, cli), 0o755)})
+            self.addCleanup(lambda n=name: self.registry.packuments.pop(n, None))
+            checksum = self.registry.packuments[name]["versions"][cli]["dist"]["integrity"]
+            review[platform] = {"version": cli, "integrity": checksum,
+                                "packages": [{"name": name, "version": cli, "integrity": checksum}],
+                                "program": {"package": name, "command": "cli.js"}}
+        return {**adapter, "agent": "codex", "implementation": pin, "review": review}
+
+    def test_two_programs_on_both_platforms_preserve_the_builtin(self):
+        self.installed_one()
+        for arch in ("x64", "arm64"):
+            with self.subTest(arch=arch), mock.patch.object(self.installer.release, "ARCHITECTURE", (arch,)):
+                target = self.paired_request()
+                result = self.process([target])["agents"]["codex"]["request"]
+                self.assertEqual(result["status"], "installed", result)
+                self.assertEqual(result["programs"]["review"]["version"], "4.3.2")
+                self.assertFalse(self.marker.exists())
+                for directory, name in [("plugin-bin", "acp-linux-"), ("plugin-review-bin", "@acme/review-linux-")]:
+                    process, answer = self.session(f"../{directory}/codex")
+                    self.assertEqual(answer["result"]["name"], name + arch)
+                    self.finish(process)
+                self.process([])
+                self.assertEqual(self.current("codex"), "1.0.0")
+
+    def test_missing_native_program_and_invalid_role(self):
+        target = self.paired_request()
+        del target["review"]["linux-" + ARCH]
+        result = self.process([target])["agents"]["codex"]["request"]
+        self.assertEqual(result["programs"]["review"]["status"], "unavailable")
+        self.assertIn(ARCH, result["programs"]["review"]["reason"])
+        self.assertFalse((self.base / "plugin-review-bin/codex").exists())
+        process, answer = self.session("../plugin-bin/codex")
+        self.assertEqual(answer["result"]["name"], "acp-linux-" + ARCH)
+        self.finish(process)
+        for extra in ({"shell": {}}, {"implementation": {**target["implementation"], "package": "@other/agent"}},
+                      {"review": {"linux-arm64": {"program": "../cli"}}}):
+            with self.assertRaises(ValueError):
+                release.parse_agent_requests(json.dumps({"format": 1, "requests": [{**target, **extra}]}))
+
+    def test_review_turn_holds_its_pair_during_update_and_withdrawal(self):
+        self.process([self.paired_request()])
+        process, _ = self.session("../plugin-review-bin/codex")
+        folder = self.base / "plugin-agents/codex"
+        def update(_):
+            self.assertEqual(os.readlink(folder / "current"), "1.0.0")
+            for version in ("1.0.0", "2.0.0"):
+                for program in (".paws-program", ".paws-review"):
+                    self.assertTrue((folder / version / program).is_file())
+            self.finish(process)
+        next_pair = self.paired_request(cli="4.3.3")
+        next_pair["implementation"]["version"] = "2.0.0"
+        result = self.process([{**next_pair, "id": "review-update"}], update)
+        self.assertEqual(result["agents"]["codex"]["current"], "2.0.0")
+        live, answer = self.session("../plugin-review-bin/codex")
+        self.assertEqual(answer["result"]["version"], "4.3.3")
+        def withdrawn(_):
+            self.assertFalse((self.base / "plugin-review-bin/codex").exists())
+            self.assertFalse((self.base / "plugin-bin/codex").exists())
+            self.assertTrue((folder / "2.0.0/.paws-review").exists())
+            self.finish(live)
+        self.process([], withdrawn)
+        self.assertFalse(folder.exists())
+
+    def test_replay_cannot_switch_between_plugin_and_builtin(self):
+        plugin = self.paired_request()
+        builtin = self.request("codex", "2.0.0", plugin["id"], native="2.0.0")
+        for first, other in [(plugin, builtin), (builtin, plugin)]:
+            self.assertEqual(self.process([first])["agents"]["codex"]["request"]["status"], "installed")
+            for _ in range(2):
+                self.assertEqual(self.process([other])["agents"]["codex"]["request"]["status"], "failed")
+                self.assertEqual((self.base / "plugin-review-bin/codex").exists(), first is plugin)
+            self.process([])
+        self.assertEqual(self.current("codex"), "2.0.0")
+
+    def test_changed_request_and_missing_review_receipt_are_refused(self):
+        target = self.paired_request()
+        self.process([target])
+        changed = {**target, "implementation": {**target["implementation"], "sha256": "b" * 64}}
+        self.assertEqual(self.process([changed])["agents"]["codex"]["request"]["status"], "failed")
+        record = self.base / "plugin-agents/codex/1.0.0/review/4.3.2/.paws-packages.json"
+        record.unlink()
+        self.assertEqual(self.process([{**target, "id": "again"}])["agents"]["codex"]["request"]["status"], "failed")
+
+    def test_interrupted_pair_and_wrong_review_pin_leave_old_version(self):
+        self.process([self.paired_request()])
+        folder = self.base / "plugin-agents/codex"
+        target = self.paired_request("2.0.0")
+        with mock.patch.object(self.installer, "install_review", side_effect=OSError("disk full")):
+            self.assertEqual(self.process([target])["agents"]["codex"]["request"]["status"], "failed")
+        self.assertFalse((folder / "2.0.0").exists())
+        self.assertEqual(os.readlink(folder / "current"), "1.0.0")
+        broken = json.loads(json.dumps(target))
+        broken["review"]["linux-" + ARCH]["integrity"] = "sha512-" + "A"*86 + "=="
+        failed = self.process([{**broken, "id": "bad-pin"}])["agents"]["codex"]["request"]
+        self.assertEqual(failed["status"], "failed")
+        self.assertIn("integrity", failed["error"])
+        self.assertEqual(os.readlink(folder / "current"), "1.0.0")
+        self.assertFalse((folder / "2.0.0").exists())
+        (folder / ".install-killed").mkdir()
+        self.assertEqual(self.process([{**target, "id": "retry"}])["agents"]["codex"]["current"], "2.0.0")
+        self.assertFalse((folder / ".install-killed").exists())
+        self.assertEqual(self.process([{**broken, "id": "changed"}])["agents"]["codex"]["request"]["status"], "failed")
+
+
 class FakeDockerHost:
     """A fake root for rootless Docker setup: accounts, groups, the files it writes, and recording systemctl, usermod and gpasswd."""
 

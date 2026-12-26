@@ -29,6 +29,10 @@ test("debug scope is disabled unless all trusted staging identifiers are valid",
 test("debug preflight uses an authenticated, exact scoped Linear read and reports only authorized VM progress", async () => {
   const fixtureScope = { ...scope, organizationId: "org", teamId: "team" };
   let allow = true;
+  let installed = true;
+  let connected = true;
+  let replaceDuringCheck = false;
+  let revokedDuringRead = false;
   let workspaceId = "workspace";
   let issue = {
     id: "issue-a",
@@ -46,16 +50,39 @@ test("debug preflight uses an authenticated, exact scoped Linear read and report
         query: async (query: string, variables: unknown) => {
           if (!/^\s*query\b/.test(query)) throw new Error("debug must never mutate Linear");
           calls.push(variables);
+          if (revokedDuringRead)
+            await seed(store, (q) => q.orm.update(q.t.issueSourceInstall).set({ revokedAt: 9 }));
           return {
             viewer: { id: "app", app: true, organization: { id: fixtureScope.organizationId } },
             issues: { nodes: [issue] },
           };
         },
       } as LinearClient);
+      const install = {
+        workspaceId: "workspace",
+        instance: "install-workspace",
+        projectIssues: tracker,
+        connection: async () =>
+          connected
+            ? { connected: true as const }
+            : { connected: false as const, reason: "Disconnected" },
+        member: async () => {
+          if (replaceDuringCheck) installed = false;
+          return {
+            userId: "admin",
+            organizationId: fixtureScope.organizationId,
+            active: allow,
+            admin: true,
+            guest: false,
+            teamIds: [fixtureScope.teamId],
+          };
+        },
+      };
       return createIssueVmDebug({
         store,
-        tracker,
-        member: async (_, principal) => allow && principal.userId === "admin",
+        install: (id) => (installed && id === install.workspaceId ? install : null),
+        member: async (_, principal, signal, source) =>
+          (await source.member(principal.userId, signal)).active && principal.userId === "admin",
         get scope() {
           return { ...fixtureScope, workspaceId };
         },
@@ -78,6 +105,19 @@ test("debug preflight uses an authenticated, exact scoped Linear read and report
         },
       });
 
+    await seed(fixture.db, (q) =>
+      q.orm.insert(q.t.issueSourceInstall).values({
+        id: "install",
+        workspaceId: "workspace",
+        source: "linear",
+        instance: "install-workspace",
+        state: "connected",
+        accountId: fixtureScope.organizationId,
+        connectedAt: 1,
+        createdAt: 1,
+        updatedAt: 1,
+      }),
+    );
     expect((await get()).status).toBe(401);
     expect((await get(fixture.cookie)).status).toBe(403);
     workspaceId = "another-workspace";
@@ -89,6 +129,14 @@ test("debug preflight uses an authenticated, exact scoped Linear read and report
       403,
     );
     expect((await post({ identifier: "PAS-1", provider: "hetzner" })).status).toBe(400);
+    connected = false;
+    expect((await post({ identifier: "PAS-1" })).status).toBe(404);
+    connected = true;
+    replaceDuringCheck = true;
+    expect((await post({ identifier: "PAS-1" })).status).toBe(404);
+    expect((await get(fixture.adminCookie)).status).toBe(404);
+    replaceDuringCheck = false;
+    installed = true;
     allow = false;
     expect((await post({ identifier: "PAS-1" })).status).toBe(403);
     expect(calls).toHaveLength(0);
@@ -174,6 +222,7 @@ test("debug preflight uses an authenticated, exact scoped Linear read and report
         delegationId: id,
         sessionId: id,
         issueProvider: "linear",
+        teamId: fixtureScope.teamId,
         issueExternalId: issue.id,
         issueKey: "PAS-1",
         issueInstance: `install-${workspace}`,
@@ -218,6 +267,8 @@ test("debug preflight uses an authenticated, exact scoped Linear read and report
       pawsUrl: "/dashboard/issues/PAS-1",
       sessionStartedAt: 5,
     });
+    revokedDuringRead = true;
+    expect((await post({ identifier: "PAS-1" })).status).toBe(404);
     const hoot = { ...fixtureScope, id: issue.id };
     expect(await hootItemState(fixture.db, hoot)).toBe("running");
     expect(await hootItemState(fixture.db, { ...hoot, organizationId: "org-none" })).toBeNull();

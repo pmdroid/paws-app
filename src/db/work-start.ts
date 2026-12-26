@@ -443,6 +443,8 @@ export function* proposedWorkSteps(q: Q, workspaceId: string) {
 
 export function* proposalVisibleSteps(q: Q, itemId: string, sessionIds: readonly string[]) {
   if ((yield* workStartSteps(q, itemId))?.idempotencyKey.startsWith("form-files:")) return false;
+  const item = yield* getWorkItemSteps(q, itemId);
+  if (item?.issue?.provider === LINEAR_PROVIDER && !itemVisibleWith(item, sessionIds)) return false;
   const origins = yield* filedIssueOriginsSteps(q, ITEM_DEPENDENCY, itemId);
   for (const filed of origins) {
     const origin = yield* getWorkItemSteps(q, filed.itemId);

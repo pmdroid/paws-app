@@ -2,7 +2,6 @@ import type { LinearClient } from "./graphql";
 import { isRecord, readString } from "./read";
 
 export type LinearProjectScope = { organizationId: string; teamId: string; projectId: string };
-export type HootIssueActor = { workspaceId: string; userId: string; linearUserId: string };
 
 const LOOKUP = `query LinearProjectIssueStatus($filter: IssueFilter!) {
   viewer { id app organization { id } }

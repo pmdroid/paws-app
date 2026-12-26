@@ -71,8 +71,20 @@ export default [
   {
     name: "new-work-local",
     path: "/",
+    widths: [1440, 390],
     api: {
       ...api,
+      "/api/setup": {
+        role: "admin",
+        linear: false,
+        local: true,
+        github: false,
+        issueVms: false,
+        issueVmAllowance: true,
+        agent: false,
+        delegated: false,
+        helperKey: false,
+      },
       "/api/overview": { ...emptyOverview(), generatedAt: SCREEN_NOW },
       "/api/work": {
         canStart: true,
