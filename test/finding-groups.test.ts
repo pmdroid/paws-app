@@ -337,6 +337,10 @@ test("output schema rejects malformed groups and suggestions from another team",
       [{ identifier: "OTHER-1", title: "Secrets", teamId: "other" }],
     );
     expect(groups[0]!.suggestedIssue).toBeNull();
+    const split = (await f.sources()).map((row) => ({ ...row, sessionId: String(row.id) }));
+    const group = { title: "Private", scope: "src", summary: "Private", findingIds: f.ids };
+    const text = JSON.stringify({ groups: [{ ...group, findingIds: f.ids.slice(0, 1) }, group] });
+    expect(JSON.stringify(validateGroups(text, split, []))).not.toContain("Private");
   } finally {
     await f.close();
   }

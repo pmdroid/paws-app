@@ -185,6 +185,14 @@ export function validateGroups(
       used.add(finding.id);
       return true;
     });
+    // Security: Helper prose can quote any session in its prompt, including a discarded duplicate.
+    const sessions = new Set(same.map((f) => f.sessionId));
+    if (findings.some((f) => !sessions.has(f.sessionId))) {
+      group.title = "Review findings";
+      group.summary = "See the findings below.";
+      group.scope = "";
+      group.suggestedIssue = null;
+    }
     const teamId = same.every((f) => f.teamId === first.teamId) ? first.teamId : "";
     return [
       {

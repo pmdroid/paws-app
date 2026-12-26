@@ -247,36 +247,27 @@ export async function handleFindingGroupsRequest(
       if (!workspaceMemberUsable(live) || live.role !== "admin") throw conflict();
       let sessions = options.sessionIds;
       if (options.clientId !== undefined) {
-        const { workspaceId, userId } = principal;
-        const visible = yield* workspaceSessionIdsSteps(q, workspaceId, userId, options.clientId);
+        const { workspaceId: scope, userId } = principal;
+        const visible = yield* workspaceSessionIdsSteps(q, scope, userId, options.clientId);
         sessions = sessions?.filter((id) => visible.includes(id)) ?? visible;
         if (!members(group, yield* snapshotSteps(q, ids), sessions)) throw conflict();
       }
       if (resume) yield* releaseFindingGroupActionSteps(q, group.id, "add");
-      if (
-        action.action !== "dismiss" &&
-        !(yield* claimFindingGroupActionSteps(q, group.id, action.action, ids, group))
-      )
-        throw conflict();
-      if (
-        action.action !== "dismiss" &&
-        (yield* alreadyFiledFindingSteps(
-          q,
-          rows.map((row) => ({
-            repository: row.repository,
-            location: row.lines ? row.path + ":" + row.lines : row.path,
-            text: row.text,
-          })),
-        ))
-      )
-        throw conflict();
-      if (action.action === "add") {
-        const targets = yield* suggestedSteps(q, [group], sessions);
-        identifier = targets.get(group.id) ?? null;
-        if (!identifier) throw conflict();
-      }
-      if (action.action === "file" && save) {
-        identifier = yield* save(q, { group, actor: principal, ...accessible, sessions, now });
+      if (action.action !== "dismiss") {
+        if (!(yield* claimFindingGroupActionSteps(q, group.id, action.action, ids, group)))
+          throw conflict();
+        const findings = rows.map((row) => ({
+          repository: row.repository,
+          location: row.lines ? row.path + ":" + row.lines : row.path,
+          text: row.text,
+        }));
+        if (yield* alreadyFiledFindingSteps(q, findings)) throw conflict();
+        if (action.action === "add") {
+          const targets = yield* suggestedSteps(q, [group], sessions);
+          identifier = targets.get(group.id) ?? null;
+          if (!identifier) throw conflict();
+        } else if (save)
+          identifier = yield* save(q, { group, actor: principal, ...accessible, sessions, now });
       }
       for (const finding of rows) {
         if (action.action === "dismiss") {
