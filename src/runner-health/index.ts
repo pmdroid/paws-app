@@ -6,6 +6,7 @@ import {
   workspaceMemberUsable,
   auditWorkspaceAccessSteps,
   bindingAccountHealthSteps,
+  agentCredentialCiphertextSteps,
   commandAccountSteps,
   getRunnerSteps,
   HEALTH_COMMAND_KINDS,
@@ -168,6 +169,7 @@ export function createRunnerHealth(options: { store: Db; work: RunnerWork; now?:
       if (
         row.agent === agent &&
         (!enabled || row.enabled === 1) &&
+        !(yield* agentCredentialCiphertextSteps(q, row.accountId))?.refreshLease &&
         !(yield* runnerAccountUnsupportedSteps(q, runner.id, row.bindingId, row.agent))
       )
         ranked.push({
