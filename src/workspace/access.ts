@@ -14,6 +14,7 @@ import {
   membershipFresh,
   putWorkspaceUserSteps,
   syncWorkspaceMemberSteps,
+  takeAdminLinkSteps,
   workspaceForOrganizationSteps,
   workspaceLinearMemberSteps,
   workspaceMemberSteps,
@@ -22,6 +23,7 @@ import {
   type Steps,
 } from "../db";
 import { journalCaught } from "../journal";
+import { ADMIN_LINK_PATH } from "./admin-link";
 import { handleDecisions } from "./decisions";
 import { createGitHubAttributionLink } from "./github-attribution";
 import { LINEAR_GUEST_REFUSAL } from "./eligibility";
@@ -274,6 +276,7 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
         "/auth/linear",
         "/auth/linear/callback",
         ...(signIn === "github" ? GITHUB_SIGN_IN_PATHS : []),
+        ...(local ? [] : [ADMIN_LINK_PATH]),
         "/api/auth/session",
         "/api/workspaces/audit",
         "/api/workspaces/decisions",
@@ -292,6 +295,15 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
         request.headers.get("host")?.toLowerCase() !== url.host.toLowerCase())
     )
       return json({ error: "Use the configured Paws origin." }, 403);
+    if (path === ADMIN_LINK_PATH) {
+      if (request.method !== "GET") return json({ error: "Method not allowed" }, 405);
+      const perIp = limits.startsPerIp.take(ip);
+      if (!perIp.allowed) return limited(limits.startsPerIp, perIp.retryAfterSeconds);
+      const admin = await adminLink(url);
+      return admin === null
+        ? page('This link is not valid. Run "paws admin-link" on the server for a new one.', 403)
+        : openDashboard(request, admin);
+    }
     if (signIn === "github") {
       if (path === "/auth/linear" || path === "/auth/linear/callback")
         return json({ error: GITHUB_ONLY }, 404);
@@ -346,6 +358,44 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
       return response;
     }
     return sessionRoutes(request, url, path);
+  }
+  async function openDashboard(
+    request: Request,
+    member: { userId: string; workspaceId: string },
+  ): Promise<Response> {
+    const previous = await requestWorkspaceSession(store, request, now());
+    if (previous !== null) await deleteSession(previous.session.tokenHash);
+    const issued = await issueWorkspaceSession(store, { ...member, now: now() });
+    const headers = new Headers({
+      location: dashboardPath(),
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+    });
+    headers.append("set-cookie", workspaceSessionCookie(issued.token));
+    headers.append("set-cookie", CLEAR_LOGIN_COOKIE);
+    return new Response(null, { status: 303, headers });
+  }
+  /* Security: The link from "paws admin-link". Linear is asked first, so a person removed there stays out. Only when Linear can't answer does the operator who made the link vouch for the admin, for as long as one membership check lasts. */
+  async function adminLink(url: URL): Promise<{ userId: string; workspaceId: string } | null> {
+    const token = url.searchParams.get("token") ?? "";
+    if (!/^[A-Za-z0-9_-]{43}$/.test(token)) return null;
+    const link = await store.run((q) => takeAdminLinkSteps(q, workspaceTokenHash(token), now()));
+    if (link === null) return null;
+    const { workspaceId: workspaceKey, userId } = link;
+    const workspace = await store.run((q) => getWorkspaceSteps(q, workspaceKey));
+    if (workspace?.organizationId !== (installed?.id ?? null)) return null;
+    await refresh(workspaceKey, userId, true).catch(async (error: unknown) => {
+      journalCaught(error, "access.adminLink.refresh", null, "Linear could not be asked");
+      await store.transaction(function* (q) {
+        const member = yield* workspaceMemberSteps(q, workspaceKey, userId);
+        if (workspaceMemberUsable(member))
+          yield* syncWorkspaceMemberSteps(q, { ...member, now: now() });
+      });
+    });
+    const member = await memberOf(workspaceKey, userId);
+    return workspaceMemberUsable(member) && member.role === "admin"
+      ? { userId, workspaceId: workspaceKey }
+      : null;
   }
   async function callback(request: Request): Promise<Response> {
     if (installed === null || memberships === undefined) return json({ error: GITHUB_ONLY }, 404);
@@ -455,25 +505,7 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
             organizationId: result.identity.organizationId,
           })
           .catch((error: unknown) => journalCaught(error, "workspaceAccess.onLinearSignIn", null));
-      const location = dashboardPath();
-      const previous = await requestWorkspaceSession(store, request, now());
-      if (previous !== null) await deleteSession(previous.session.tokenHash);
-      const issued = await issueWorkspaceSession(options.store, {
-        userId,
-        workspaceId: workspace.id,
-        now: now(),
-      });
-      const headers = new Headers({
-        location,
-        "cache-control": "no-store",
-        "referrer-policy": "no-referrer",
-      });
-      headers.append("set-cookie", workspaceSessionCookie(issued.token));
-      headers.append(
-        "set-cookie",
-        "__Host-paws-login=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0",
-      );
-      return new Response(null, { status: 303, headers });
+      return await openDashboard(request, { userId, workspaceId: workspace.id });
     } catch (caughtError4) {
       if (caughtError4 instanceof WorkspaceAccessRevoked) {
         const refusal = json({ error: caughtError4.message }, 403);
@@ -574,21 +606,7 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
           );
         userId = signedIn.userId;
       }
-      const previous = await requestWorkspaceSession(store, request, now());
-      if (previous !== null) await deleteSession(previous.session.tokenHash);
-      const issued = await issueWorkspaceSession(options.store, {
-        userId,
-        workspaceId: workspace.id,
-        now: now(),
-      });
-      const headers = new Headers({
-        location: dashboardPath(),
-        "cache-control": "no-store",
-        "referrer-policy": "no-referrer",
-      });
-      headers.append("set-cookie", workspaceSessionCookie(issued.token));
-      headers.append("set-cookie", CLEAR_LOGIN_COOKIE);
-      return new Response(null, { status: 303, headers });
+      return await openDashboard(request, { userId, workspaceId: workspace.id });
     } catch (error) {
       if (error instanceof WorkspaceAccessRevoked) {
         const refusal = json({ error: error.message }, 403);
