@@ -132,6 +132,7 @@ items:
       - "src/credentials/**"
       - "src/deployment/**"
       - "src/evidence/route.ts"
+      - "src/git-proxy/**"
       - "src/github/jwt.ts"
       - "src/github/token.ts"
       - "src/github/webhook.ts"

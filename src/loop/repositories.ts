@@ -133,6 +133,17 @@ export function joinHostTools(...sets: (HostTools | undefined)[]): HostTools | u
   };
 }
 
+function* listedRepositorySteps(q: Q, runId: string, repository: string) {
+  const run = yield* getRunSteps(q, runId);
+  const item = run && (yield* getWorkItemSteps(q, run.itemId));
+  const listed = item && (yield* otherRepositoriesSteps(q, item));
+  const name = listed?.names.find((entry) => lower(entry) === lower(repository));
+  return item && name ? { itemId: item.id, name } : null;
+}
+
+export const listedRepository = (store: Db) => async (runId: string, repository: string) =>
+  (await store.run((q) => listedRepositorySteps(q, runId, repository)))?.name ?? null;
+
 export function repositoryGrant(options: {
   store: Db;
   reader: Pick<GitHubSnapshotReader, "resolve">;
@@ -140,13 +151,7 @@ export function repositoryGrant(options: {
 }) {
   return async (runId: string, repository: string): Promise<{ commit: string } | null> => {
     try {
-      const found = await options.store.run(function* (q) {
-        const run = yield* getRunSteps(q, runId);
-        const item = run && (yield* getWorkItemSteps(q, run.itemId));
-        const listed = item && (yield* otherRepositoriesSteps(q, item));
-        const name = listed?.names.find((entry) => lower(entry) === lower(repository));
-        return item && name ? { itemId: item.id, name } : null;
-      });
+      const found = await options.store.run((q) => listedRepositorySteps(q, runId, repository));
       if (!found) return null;
       const snapshot = await options.reader.resolve(found.name, null, AbortSignal.timeout(30_000));
       if (!snapshot) return null;

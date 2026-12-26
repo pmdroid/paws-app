@@ -1,5 +1,7 @@
 export default [
   "config",
+  "core",
+  "git-proxy",
   "journal",
   "db",
   "runner-repository-commands",
