@@ -2,7 +2,6 @@ export default [
   "agent-sessions",
   "repository-config",
   "scheduler",
-  "github",
   "journal",
   "core",
   "config",
@@ -18,4 +17,5 @@ export default [
   "runner-artifacts",
   "runner-protocol",
   "workspace",
+  "git",
 ];

@@ -35,7 +35,8 @@ import {
   type Q,
 } from "../src/db";
 import { syncItemDependencies } from "../src/intake";
-import { BranchMovedError, createGitHubGitReader, type GitHubClient } from "../src/github";
+import { BranchMovedError } from "../src/git";
+import { createGitHubGitReader, type GitHubClient } from "../src/github";
 import {
   createFakeLinearIssueLifecycle,
   createFakeTracker,

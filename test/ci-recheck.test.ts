@@ -22,11 +22,11 @@ import {
   syncWorkspaceMember,
   type Db,
 } from "../src/db";
+import { defaultGitExec } from "../src/git";
 import {
   CI_TEST_SHARDS,
   createFakeCiRuns,
   createFakeGitHub,
-  defaultGitExec,
   fakeMergeReadiness,
   type FakeCheckContext,
   type FakeCiRun,

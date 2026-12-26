@@ -21,7 +21,6 @@ import {
   distinctWorkspaceRepositoriesSteps,
   issueSourceInstallsSteps,
   latestGitHubDeliverySteps,
-  memberVmProvidersSteps,
   oldestWorkspaceNameSteps,
   type Db,
 } from "../db";
@@ -149,26 +148,18 @@ export async function realProbeFacts(
     pawsConfig,
     linearClient,
     linearInstalled,
-    ...(await vmProviderKeyFacts(runtime.env.home, store)),
+    ...vmProviderKeyFacts(runtime.env.home),
     tailscaleAuthKey: tailscaleAuthKeyStatus(runtime.env.home),
   };
 }
 
-export async function vmProviderKeyFacts(
-  home: string,
-  store: Db | null,
-): Promise<Pick<ProbeFacts, "vmKeys">> {
-  const used = new Set<string>(
-    (await readPawsDb(store, (db) => db.run(memberVmProvidersSteps))) ?? [],
-  );
+export function vmProviderKeyFacts(home: string): Pick<ProbeFacts, "vmKeys"> {
   const defaultProvider = vmProviders.find((p) => "member" in p && p.member);
   return {
     vmKeys: vmProviders.flatMap((provider) => {
       const { id, label } = provider;
       const status = vmProviderTokenStatus(home, id);
-      return provider === defaultProvider || used.has(id) || status !== "absent"
-        ? [{ id, label, status }]
-        : [];
+      return provider === defaultProvider || status !== "absent" ? [{ id, label, status }] : [];
     }),
   };
 }

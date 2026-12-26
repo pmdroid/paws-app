@@ -123,6 +123,35 @@ test("the latest runner release is read from the release page's redirect, not th
   }
 });
 
+test("the newest runner comes from the package repository when GitHub is blocked", async () => {
+  const restore = setJournalSink(() => undefined);
+  try {
+    const packages = "https://get.paws.boo/apt/dists/stable/main/binary-amd64/Packages";
+    const entry = (name: string, version: string) =>
+      `Package: ${name}\nVersion: ${version}\nArchitecture: amd64\nDescription: Paws\n more text\n`;
+    const index = [
+      entry("paws-control-plane", "0.1.300"),
+      entry("paws-runner", "0.1.99"),
+      entry("paws-runner", "0.1.148"),
+      entry("paws-runner", "0.1.147"),
+    ].join("\n");
+    const urls: string[] = [];
+    const blocked = (body: Response) => async (url: string) => {
+      urls.push(url);
+      if (url.startsWith("https://github.com/")) throw new Error("blocked");
+      return body;
+    };
+    expect(await latestRunnerRelease(blocked(new Response(index)))).toBe("0.1.148");
+    expect(urls).toEqual(["https://github.com/pmdroid/paws-app/releases/latest", packages]);
+    expect(await latestRunnerRelease(blocked(new Response("", { status: 503 })))).toBeNull();
+    expect(
+      await latestRunnerRelease(blocked(new Response(entry("paws-control-plane", "0.1.300")))),
+    ).toBeNull();
+  } finally {
+    restore();
+  }
+});
+
 test("a Paws on a .ts.net host without a Tailscale auth key is refused before any exe.dev call", async () => {
   for (const publicUrl of [
     "https://agentbox.taile07e4.ts.net:8787",

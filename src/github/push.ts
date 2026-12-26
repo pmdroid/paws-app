@@ -1,7 +1,14 @@
 import { journalCaught } from "../journal";
-import { gitFailureReason, withCredential } from "./git";
-import { isPushOutage, PushOutageError } from "./transport";
-import { BranchMovedError, GitCommandError, type GitExec } from "./types";
+import {
+  gitFailureReason,
+  withCredential,
+  remoteRefSha,
+  isPushOutage,
+  PushOutageError,
+  BranchMovedError,
+  GitCommandError,
+  type GitExec,
+} from "../git";
 
 type PushInput = {
   worktree: string;
@@ -84,25 +91,7 @@ export function pushDenial(stderr: string, token: PushTokenLabel): string | null
   return `GitHub denied ${name}${actor} with HTTP 403: it lacks "contents: write" on ${scope}`;
 }
 
-export async function remoteBranchSha(input: PushInput): Promise<string | null> {
-  return withCredential(
-    input.token,
-    input.gitExec,
-    async (helper) => {
-      const result = await helper.exec(
-        [...helper.argsPrefix, "ls-remote", input.url, `refs/heads/${input.branch}`],
-        { cwd: input.worktree, env: helper.env },
-      );
-      const lines = result.stdout
-        .trim()
-        .split("\n")
-        .filter((entry) => entry !== "");
-      if (lines.length === 0) return null;
-      if (lines.length !== 1) throw new Error("ls-remote returned more than one branch");
-      const sha = lines[0]?.split("\t")[0];
-      if (!sha) throw new Error("ls-remote returned an empty sha");
-      return sha;
-    },
-    { sleep: input.sleep },
-  );
+async function remoteBranchSha(input: PushInput): Promise<string | null> {
+  const { url, worktree: cwd, token, gitExec, sleep } = input;
+  return remoteRefSha({ url, ref: `refs/heads/${input.branch}`, cwd, token, gitExec, sleep });
 }

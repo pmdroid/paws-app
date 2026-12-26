@@ -127,10 +127,19 @@ export { handoffNote } from "./handoff";
 
 export {
   appBotCommitIdentity,
+  appCommitBot,
   commitIdentityEnv,
   type AppBotIdentity,
   type GitCommitIdentity,
 } from "./commit-identity";
+export type {
+  CommitBot,
+  GitAccess,
+  GitAccessOptions,
+  HostAnswer,
+  RepositoryAccess,
+  RepositoryId,
+} from "./repository-access";
 
 export {
   candidateBases,

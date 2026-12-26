@@ -1,14 +1,15 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
-import { defaultGitExec, withCredential } from "../git";
-import { GitCommandError } from "../types";
+import { defaultGitExec, redact, withCredential } from "./git";
+import { GitCommandError } from "./types";
 
 const MALFORMED_TOKEN_MESSAGE = "The GitHub token is malformed.";
 
 export async function runGitHubGit(input: {
   operation: "clone" | "fetch" | "push";
   remoteUrl: string;
-  token: string;
+  token: string | null;
+  username?: string;
   cwd: string;
   dest?: string;
   refspec?: string;
@@ -20,7 +21,7 @@ export async function runGitHubGit(input: {
   signal?: AbortSignal;
 }): Promise<void> {
   input.signal?.throwIfAborted();
-  if (/\s/.test(input.token)) throw new Error(MALFORMED_TOKEN_MESSAGE);
+  if (input.token !== null && /\s/.test(input.token)) throw new Error(MALFORMED_TOKEN_MESSAGE);
   assertCleanRemote(input.remoteUrl, input.token);
   const gitExec = defaultGitExec(input.gitBin ?? trustedGitBin(input.env));
   await withCredential(
@@ -75,10 +76,10 @@ export async function runGitHubGit(input: {
         });
       } catch (error) {
         const detail = error instanceof GitCommandError ? error.stderr : String(error);
-        throw new Error(redact(input.token, detail), { cause: error });
+        throw new Error(redact(input.token ?? "", detail), { cause: error });
       }
     },
-    { tokenInFile: true },
+    { tokenInFile: true, username: input.username },
   );
 }
 
@@ -91,13 +92,8 @@ function trustedGitBin(env: NodeJS.ProcessEnv | undefined): string {
   return "/usr/bin/git";
 }
 
-function assertCleanRemote(remoteUrl: string, token: string): void {
-  if (remoteUrl.includes(token) || /\/\/[^/\s@]+@/.test(remoteUrl)) {
+function assertCleanRemote(remoteUrl: string, token: string | null): void {
+  if ((token !== null && remoteUrl.includes(token)) || /\/\/[^/\s@]+@/.test(remoteUrl)) {
     throw new Error("refusing a remote URL that contains credentials");
   }
-}
-
-function redact(token: string, text: string): string {
-  if (token.length === 0) return text;
-  return text.split(token).join("[redacted]");
 }

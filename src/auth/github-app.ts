@@ -1,5 +1,5 @@
 import type { AppBotIdentity } from "../core";
-import { signAppJwt, type GitHubClient } from "../github";
+import { GitHubHttpError, signAppJwt, type GitHubClient } from "../github";
 
 export async function gitHubAppBot(input: {
   client: GitHubClient;
@@ -22,7 +22,7 @@ export async function gitHubAppBot(input: {
     typeof app.body.slug !== "string" ||
     !/^[a-z0-9-]+$/.test(app.body.slug)
   )
-    throw new Error("Could not read the GitHub App identity.");
+    throw new GitHubHttpError(app, "Could not read the GitHub App identity.");
   const login = `${app.body.slug}[bot]`;
   const user = await input.client.request({
     method: "GET",
@@ -38,7 +38,7 @@ export async function gitHubAppBot(input: {
     !Number.isSafeInteger(user.body.id) ||
     user.body.id <= 0
   )
-    throw new Error("Could not read the GitHub App bot account.");
+    throw new GitHubHttpError(user, "Could not read the GitHub App bot account.");
   return { appId: input.appId, login, id: user.body.id };
 }
 

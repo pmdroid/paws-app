@@ -54,6 +54,7 @@ function running(pid: number): boolean {
 }
 
 function fakeSystemctl(fail?: string, exitsAtOnce = false, showFails = false) {
+  const result = { output: "Result=oom-kill\n" };
   const calls: string[][] = [];
   let pid: number | undefined;
   const systemctl: RunnerSystemctl = async (args) => {
@@ -69,9 +70,9 @@ function fakeSystemctl(fail?: string, exitsAtOnce = false, showFails = false) {
       pids.push(pid);
       return { code: 0, output: "" };
     }
+    if (args.includes("--property=Result")) return { code: 0, output: result.output };
     if (args.includes("--property=ExecMainCode"))
       return { code: 0, output: "ExecMainCode=1\nExecMainStatus=1\n" };
-    if (args.includes("--property=Result")) return { code: 0, output: "Result=oom-kill\n" };
     if (args[0] === "show")
       return showFails
         ? { code: 1, output: "Failed to connect to bus" }
@@ -88,7 +89,7 @@ function fakeSystemctl(fail?: string, exitsAtOnce = false, showFails = false) {
     }
     return { code: 1, output: "unexpected" };
   };
-  return { calls, systemctl };
+  return { calls, systemctl, result };
 }
 
 function prepared(
@@ -304,6 +305,7 @@ test("standalone Closeout checks use the paws-agent execution unit", async () =>
     "utf8",
   );
   expect(unitSpec).toMatch(/^User=paws-agent$/m);
+  expect(unitSpec.split("[Service]")[1]?.split("[")[0]).toMatch(/^OOMPolicy=continue$/m);
   await supervisor.stop(id);
 });
 
@@ -482,6 +484,20 @@ test("systemd worker exit status is available without a child exit listener", as
   } finally {
     await f.supervisor.stop(id);
   }
+});
+
+test("a main SIGKILL under continue is distinguished from an explicit stop", async () => {
+  const { supervisor, fake } = setup("paws-agent");
+  await supervisor.start(id);
+  try {
+    fake.result.output = "Result=signal\nExecMainCode=2\nExecMainStatus=15\n";
+    expect(await supervisor.unitResult!(id)).toBe("signal");
+    fake.result.output = "Result=signal\nExecMainCode=2\nExecMainStatus=9\n";
+    expect(await supervisor.unitResult!(id)).toBe("oom-kill");
+  } finally {
+    await supervisor.stop(id);
+  }
+  expect(await supervisor.unitResult!(id)).toBe("signal");
 });
 
 test("resets a finished agent unit and leaves its running worker alone", async () => {

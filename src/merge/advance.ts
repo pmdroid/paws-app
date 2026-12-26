@@ -35,6 +35,7 @@ import {
   recordItemCandidateSteps,
   wakeMergesBehindSteps,
 } from "../db";
+import type { GitExec } from "../git";
 import {
   adoptRunnerRebase,
   leaveGitHubMergeQueue,
@@ -44,7 +45,6 @@ import {
   SquashServerError,
   githubRateLimitResetAt,
   updateBranchOnGitHub,
-  type GitExec,
   type GitHubBinding,
   classifyCiFailure,
   failedRunJobs,
@@ -177,12 +177,15 @@ export type MergeCapabilities = OrderCapabilities & {
 async function reviewBeforePublish(
   merge: MergeContext,
   caps: MergeCapabilities,
+  payload: unknown,
 ): Promise<MergeStep | null> {
   const open = await caps.openPull?.(merge.item);
   if (!open) return null;
   const { order } = await caps.settings(merge.item, open.signal);
-  if (order !== "queue" && !(await baseHasMergeQueue(merge.store, open, caps.now()))) return null;
-  return reviewBeforeGit(merge, open);
+  const githubQueue = () => baseHasMergeQueue(merge.store, open, caps.now());
+  if (order !== "queue" && !(await githubQueue())) return null;
+  const enqueues = async () => githubQueueWatch(payload)?.queued !== true && (await githubQueue());
+  return reviewBeforeGit(merge, open, enqueues);
 }
 
 const CANCELLED_CI_RERUN = "cancelled or timed-out CI job";
@@ -336,7 +339,7 @@ export async function advanceMerge(
   if (held) return held;
   const waiting = await dependencyWait(store, item, caps, gates.feedback ? undefined : gates);
   if (waiting) return waiting;
-  const early = reviewOnly ? null : await reviewBeforePublish(merge, caps);
+  const early = reviewOnly ? null : await reviewBeforePublish(merge, caps, input.payload);
   if (early) return early;
   const published = await caps.publish(item);
   if ("kind" in published) return published;
@@ -1187,7 +1190,9 @@ async function mergeFacts(
         ? "review_required"
         : pull.review === "changes_requested"
           ? "changes_requested"
-          : "satisfied",
+          : pull.review === "unreadable"
+            ? "unreadable"
+            : "satisfied",
     riskApproval:
       pull.head === risk.head || (carried && risk.head === acceptedHead)
         ? risk.approval

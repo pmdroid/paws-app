@@ -2,7 +2,7 @@
 
 The apt installer, `deploy/linux/install.sh`, served at `https://get.paws.boo`, installs the runner with `--runner` (without it, it installs the control plane). It adds the Paws apt keyring at `/usr/share/keyrings/paws.gpg` and the `https://get.paws.boo/apt stable main` source. It installs `paws-runner` through apt, or pins `paws-runner=<version>` when a version is supplied. Set `PAWS_RUNNER_DOWNLOAD_BASE` to an HTTPS apt repository base URL to use a mirror. A `paws-runner` or `paws-control-plane` `.deb` installed on its own adds `/etc/apt/sources.list.d/paws.sources` for `https://get.paws.boo/apt` when the host has no Paws source yet. On a host with `dnf` and without `apt-get`, `--runner` stops with an error: there is no runner RPM. Without `--runner`, such a host gets the control plane from the dnf repository at `<base>/rpm`.
 
-The **Add a machine** command installs from the GitHub release instead: see [Add the host](#add-the-host). Paws does not upgrade runners through the control plane. To upgrade a runner, wait for active work to finish and install the latest release's `.deb` by hand as shown there. Upgrade Paws before its runners: a runner hands each finished candidate to Paws as an encrypted Git bundle and pushes the branch only after Paws confirms it stored the bundle, so a runner newer than its Paws keeps retrying that handoff and never pushes or reports the turn.
+The **Add a machine** command runs this installer: see [Add the host](#add-the-host). The installer removes `/etc/apt/sources.list.d/paws.sources` when that file names the same repository, because apt refuses two entries for one repository with different keyrings. Paws does not upgrade runners through the control plane. To upgrade a runner, wait for active work to finish and run the installer again as shown there. Upgrade Paws before its runners: a runner hands each finished candidate to Paws as an encrypted Git bundle and pushes the branch only after Paws confirms it stored the bundle, so a runner newer than its Paws keeps retrying that handoff and never pushes or reports the turn.
 
 Enrollment connects a Linux host to your Paws workspace. The runner daemon runs as the non-root `paws-runner` user, and the coding agents (Claude, Codex, OpenCode) and everything they start run as `paws-agent`, which can't read the runner's identity keys. Install the languages, browsers and other tools your repositories need on the VM. Each task receives its own workspace. Run the host commands over SSH on the VM. Paws gives you one command with a single-use token to run on the VM.
 
@@ -175,15 +175,11 @@ An agent can read the key it runs with. Create a separate key for Paws and set a
 2. Select **Add a machine**, enter a name and the size of each microVM, then select **Create command**.
 3. Copy the command and run it on the VM. It installs the runner, writes `/etc/paws-runner/config.json` for this Paws, stores a single-use enrollment token in a root-owned mode 0600 file, enrolls, and starts `paws-runner.service`. When `/etc/paws-runner/config.json` already exists, the command sets only its `controlPlaneUrl` and `runnerApiUrl` and keeps every other key, such as `allowedRepositories`, `concurrency` and `agentUser`.
 
-The command installs the `paws-runner` `.deb` that the latest GitHub release at https://github.com/pmdroid/paws-app/releases/latest attaches for the host's architecture, after checking it against the release's `.sha256` file. It needs `curl`, `apt-get`, `dpkg` and `sha256sum` on the host. To install the same package by hand:
+The command downloads the installer from `https://get.paws.boo`, which installs the newest `paws-runner` from the Paws apt repository without Docker access for agent jobs. Nothing comes from GitHub. The host needs `curl` and `apt-get`. To install the same package by hand:
 
 ```sh
-tag=$(curl -fsSLI -o /dev/null -w '%{url_effective}' https://github.com/pmdroid/paws-app/releases/latest)
-deb="paws-runner_${tag##*/v}_$(dpkg --print-architecture).deb"
-curl -fsSL -O "https://github.com/pmdroid/paws-app/releases/download/${tag##*/}/$deb" \
-  -O "https://github.com/pmdroid/paws-app/releases/download/${tag##*/}/$deb.sha256"
-sha256sum --check "$deb.sha256"
-sudo apt-get install -y --reinstall "./$deb"
+curl -fsSL -o install.sh https://get.paws.boo
+sudo sh install.sh --runner
 ```
 
 The token works once and expires after ten minutes.
@@ -229,9 +225,9 @@ Every implementation and fix turn gets this token; there is no setting to turn i
 
 ## Remove a personal runner
 
-A personal runner is a machine enrolled for one member before issue VMs. Paws accepts no new ones, and those left take no new work. **Runners** lists each with its name and last contact. To retire one:
+A personal runner is a machine enrolled for one member before issue VMs. Paws accepts no new ones, and those left take no work. **Runners** no longer lists them. When Paws starts, its log names each one that is still connected, with the address of its page. To retire one:
 
-1. As a workspace admin, open **Runners** and choose **Remove** on the runner. Paws refuses its calls from then on. Nothing changes on the machine.
+1. As a workspace admin, open that page and choose **Remove**. Paws refuses its calls from then on. Nothing changes on the machine.
 2. On the machine, run `sudo apt-get remove paws-runner`. To delete its configuration and data as well, use `sudo apt-get purge paws-runner`.
 
 To host issue VMs on the machine instead, use **Workspace › Issue VMs** while the runner is idle.

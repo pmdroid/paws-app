@@ -1,1 +1,1 @@
-export default ["journal", "core", "process", "webhook-body", "host-operation", "metrics"];
+export default ["journal", "core", "webhook-body", "metrics", "git"];

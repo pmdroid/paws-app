@@ -25,13 +25,7 @@ import { routeHref } from "./route";
 import { livePoll } from "./poll";
 import { hostEnrollmentCommand } from "./host-command";
 import { RUNNER_HEARTBEAT_MS, runnerOnline } from "./runner-presence";
-import {
-  recoveryNote,
-  issueVmProviderLabel,
-  issueVmsMarkup,
-  issueVmStatus,
-  type IssueVmRow,
-} from "./issue-vms";
+import { issueVmsMarkup, issueVmStatus, type IssueVmRow } from "./issue-vms";
 import type { VmProviderStatus } from "./vm-provider-catalogue";
 
 export const RUNNER_POLL_MS = 10_000;
@@ -155,144 +149,6 @@ export type HostEnrollment = {
     runnerApiUrl: string;
   } | null;
 };
-
-type StepState = "done" | "running" | "failed" | "pending";
-export type MemberVmDeleteStep = "drain" | "tailnet" | "revoke" | "destroy" | "clear";
-export type MemberVm = {
-  id: string;
-  vmName: string;
-  provider?: string;
-  providerLabel?: string;
-  installed?: boolean;
-  providerVmId?: string | null;
-  userId?: string;
-  ownerName?: string | null;
-  step: "create" | "install" | "enroll" | "health" | "ready";
-  failure: string | null;
-  runnerId: string | null;
-  size: { vcpus: number | null; memoryGb: number | null; diskGb: number | null } | null;
-  deleting?: {
-    step: MemberVmDeleteStep;
-    failure: string | null;
-    blocked: { itemId: string; identifier: string; title: string }[];
-    force: boolean;
-    steps: { step: MemberVmDeleteStep; state: StepState; elapsedMs: number | null }[];
-  } | null;
-};
-function reportedVmSizeMarkup(vm: MemberVm | undefined): string {
-  const size = vm?.size;
-  const reported = size
-    ? [
-        size.vcpus === null ? "" : `${size.vcpus} vCPU`,
-        size.memoryGb === null ? "" : `${size.memoryGb} GB`,
-        size.diskGb === null ? "" : `${size.diskGb} GB disk`,
-      ]
-        .filter(Boolean)
-        .join(" · ")
-    : "";
-  const label = reported || (vm?.step === "ready" ? "Size not reported yet" : "");
-  return label
-    ? `<div class="text-xs text-muted-foreground" data-member-vm-size>${esc(label)}</div>`
-    : "";
-}
-
-const VM_STATES: Record<StepState, [string, string]> = {
-  done: ["ok", "Done"],
-  running: ["running", "Running"],
-  failed: ["bad", "Failed"],
-  pending: ["", "Waiting"],
-};
-
-const memberVmProviderLabel = (vm: MemberVm) =>
-  vm.providerLabel ?? issueVmProviderLabel(vm.provider ?? "exe-dev");
-function missingProvider(vm: MemberVm) {
-  return `<section class="runner-panel"><h2>${esc(memberVmProviderLabel(vm))} VM <span class="mono">${esc(vm.vmName)}</span></h2><p>Plugin not installed. ${esc(recoveryNote(vm))}</p></section>`;
-}
-
-const VM_DELETE_STEPS: Record<MemberVmDeleteStep, string> = {
-  drain: "Stop new work",
-  tailnet: "Leave the tailnet",
-  revoke: "Revoke the runner",
-  destroy: "Destroy the VM",
-  clear: "Clear the record",
-};
-
-function deleteButton(vm: MemberVm, busy: boolean): string {
-  return `<button class="btn" data-vm-delete="${esc(vm.id)}" aria-haspopup="dialog" data-focus="vm-delete:${esc(vm.id)}"${busy ? " disabled" : ""}>Delete VM</button>`;
-}
-
-export function memberVmDeleteDialogMarkup(vm: MemberVm, view: { busy: boolean }): string {
-  const name = esc(vm.vmName);
-  const disabled = view.busy ? " disabled" : "";
-  return `<dialog id="vm-delete-dialog" aria-labelledby="vm-delete-heading" aria-describedby="vm-delete-detail"><div class="dialog-body"><h2 id="vm-delete-heading">Delete VM <span class="mono">${name}</span>?</h2><p id="vm-delete-detail"><b class="mono">${name}</b> will be destroyed on ${esc(memberVmProviderLabel(vm))}, with everything on its disk, and its runner removed from Paws.</p><p class="muted">An item running on the runner stops the delete and is named here. You can then wait for it or force the delete, which stops the item.</p><div class="settings-actions"><button class="btn" data-vm-delete-cancel data-focus="vm-delete-cancel">Cancel</button><button class="btn primary" data-vm-delete-confirm="${esc(vm.id)}" data-focus="vm-delete-confirm"${disabled}>Delete VM</button></div></div></dialog>`;
-}
-
-export function memberVmDeleteMarkup(vm: MemberVm, view: { busy: boolean; title: string }): string {
-  const deleting = vm.deleting!;
-  const id = esc(vm.id);
-  const blocked = deleting.failure !== null && deleting.blocked.length > 0;
-  const rows = deleting.steps
-    .map((entry) => {
-      const [tone, label] = VM_STATES[entry.state];
-      const time =
-        entry.elapsedMs === null
-          ? ""
-          : `<span class="muted" data-vm-elapsed>${esc(durationLabel(entry.elapsedMs))}</span>`;
-      const error =
-        entry.state === "failed" && !blocked
-          ? `<p class="runner-skill-error" role="alert">${esc(deleting.failure ?? "The step failed without a reason.")}</p>`
-          : "";
-      return `<li class="runner-skill" data-vm-delete-step="${esc(entry.step)}" data-vm-state="${esc(entry.state)}"><span class="runner-skill-name"><b>${esc(VM_DELETE_STEPS[entry.step])}</b>${time}</span><span class="runner-state ${tone}">${esc(blocked && entry.state === "failed" ? "Blocked" : label)}</span>${error}</li>`;
-    })
-    .join("");
-  const disabled = view.busy ? " disabled" : "";
-  const tasks = deleting.blocked
-    .map((task) => `<li><b class="mono">${esc(task.identifier)}</b> ${esc(task.title)}</li>`)
-    .join("");
-  const status = blocked
-    ? `<div role="alert"><p>${deleting.blocked.length === 1 ? "This item is" : "These items are"} still running on the VM:</p><ul data-vm-delete-blocked>${tasks}</ul><p class="muted">Retry once ${deleting.blocked.length === 1 ? "it ends" : "they end"}, or force the delete. Force delete stops ${deleting.blocked.length === 1 ? "the item" : "each item"} the way Stop does.</p></div>`
-    : deleting.failure !== null
-      ? '<p class="muted">Retry resumes from the failed step.</p>'
-      : `<p class="muted">Paws drains the runner, removes it and destroys the VM on ${esc(memberVmProviderLabel(vm))}.</p>`;
-  const actions =
-    deleting.failure === null
-      ? ""
-      : `<div class="settings-actions"><button class="btn primary" data-vm-delete-retry="${id}" data-focus="vm-delete-retry:${id}"${disabled}>Retry</button>${blocked && !deleting.force ? `<button class="btn" data-vm-delete-force="${id}" data-focus="vm-delete-force:${id}"${disabled}>Force delete</button>` : ""}</div>`;
-  const pill = blocked
-    ? '<span class="runner-state warn">Blocked</span>'
-    : deleting.failure !== null
-      ? '<span class="runner-state bad">Delete failed</span>'
-      : '<span class="runner-state running">Deleting</span>';
-  return `<section class="runner-panel" data-member-vm-delete="${esc(deleting.step)}" aria-labelledby="vm-delete-progress-${id}"><div class="between"><h2 id="vm-delete-progress-${id}" tabindex="-1" data-focus="vm-delete-progress:${id}">${esc(view.title)} <span class="mono">${esc(vm.vmName)}</span></h2>${pill}</div>${reportedVmSizeMarkup(vm)}${status}<ul class="runner-skill-list" role="list" aria-label="VM delete steps">${rows}</ul>${actions}</section>`;
-}
-
-export function runnerVmMarkup(vm: MemberVm, view: { busy: boolean }): string {
-  if (vm.installed === false) return missingProvider(vm);
-  if (vm.deleting) return memberVmDeleteMarkup(vm, { busy: view.busy, title: "Deleting VM" });
-  return `<section class="runner-panel" aria-labelledby="runner-vm-${esc(vm.id)}"><div class="between"><h2 id="runner-vm-${esc(vm.id)}">${esc(memberVmProviderLabel(vm))} VM <span class="mono">${esc(vm.vmName)}</span></h2>${deleteButton(vm, view.busy)}</div>${reportedVmSizeMarkup(vm)}<p class="muted">Deleting it destroys the VM on ${esc(memberVmProviderLabel(vm))} and removes this runner from Paws.</p></section>`;
-}
-
-export function memberVmMarkup(
-  vm: MemberVm,
-  view: { busy: boolean; runner: Pick<Runner, "status"> | null; own: boolean },
-): string {
-  const owner = view.own ? "your VM" : vm.ownerName ? `${vm.ownerName}'s VM` : "VM";
-  if (vm.installed === false) return missingProvider(vm);
-  if (vm.deleting) return memberVmDeleteMarkup(vm, { busy: view.busy, title: `Deleting ${owner}` });
-  const ready = vm.step === "ready";
-  if (ready && view.runner !== null && view.runner.status !== "revoked") return "";
-  const id = esc(vm.id);
-  const status = ready
-    ? "<p>The runner on this VM was removed. The VM still exists until you delete it.</p>"
-    : vm.failure === null
-      ? "<p>Paws is ending the setup of this VM. You can delete it now.</p>"
-      : `<p class="err" role="alert">${esc(vm.failure)}</p>`;
-  const pill = ready
-    ? '<span class="runner-state warn">Runner removed</span>'
-    : '<span class="runner-state bad">Not set up</span>';
-  const title = owner.charAt(0).toUpperCase() + owner.slice(1);
-  return `<section class="runner-panel" data-member-vm="${esc(vm.step)}" aria-labelledby="member-vm-heading-${id}"><div class="between"><h2 id="member-vm-heading-${id}">${esc(title)} <span class="mono">${esc(vm.vmName)}</span></h2>${pill}</div>${reportedVmSizeMarkup(vm)}${status}<div class="settings-actions">${deleteButton(vm, view.busy)}</div></section>`;
-}
 
 const AGENT_LABELS: Record<string, string> = {
   claude: "Claude",
@@ -559,7 +415,6 @@ type RunnerListView = {
   serverVersion: string | null;
   latestRunnerVersion?: string | null;
   minimumRunnerVersion?: string | null;
-  memberVms?: ReadonlyMap<string, MemberVm>;
   issueVms?: readonly IssueVmRow[] | null;
   prices?: ReadonlyMap<string, number | null> | null;
   selected?: string | null;
@@ -670,11 +525,13 @@ function runnerLine(runner: Runner, view: RunnerListView): RunnerLine {
   };
 }
 
-function hostState(host: VmHost): [GlyphName, RowTag] {
+function hostState(host: VmHost, runner: Runner | undefined, now: number): [GlyphName, RowTag] {
   if (host.status === "revoked") return ["revoked", ["bad", "Revoked"]];
   if (host.status === "draining")
     return host.slots.used ? ["draining", ["warn", "Draining"]] : ["drained", ["ok", "Drained"]];
   if (!host.online) return ["offline", ["bad", "Offline"]];
+  if (runner?.unhealthy || runner?.helpersUndelivered)
+    return ["offline", availability(runner, now)];
   if (host.status === "paused") return ["paused", ["", "Paused"]];
   return host.slots.used
     ? ["running", ["running", `Running ${host.slots.used}`]]
@@ -687,7 +544,7 @@ function hostedIssues(host: VmHost, vms?: readonly IssueVmRow[] | null) {
 
 function hostLine(host: VmHost, runner: Runner | undefined, view: RunnerListView): RunnerLine {
   const line = runner && runnerLine(runner, view);
-  const [glyph, state] = hostState(host);
+  const [glyph, state] = hostState(host, runner, view.now);
   const owner = runner?.ownerName;
   const os = [runner?.os?.id, runner?.os?.version].filter(Boolean).join(" ");
   const facts = (line?.facts ?? []).filter((fact) => fact !== os && fact !== owner);
@@ -880,10 +737,6 @@ function lineMarkup(line: RunnerLine, view: RunnerListView): string {
   ${more}</div>`;
 }
 
-export function runnerRowMarkup(runner: Runner, view: RunnerListView): string {
-  return lineMarkup(runnerLine(runner, view), view);
-}
-
 export function vmHostRowMarkup(
   host: VmHost,
   view: RunnerListView,
@@ -892,21 +745,10 @@ export function vmHostRowMarkup(
   return lineMarkup(hostLine(host, runner, view), view);
 }
 
-export function runnerTallyMarkup(
-  runners: readonly Runner[],
-  hosts: readonly VmHost[],
-  view: RunnerListView,
-): string {
-  const lines = [
-    ...runners
-      .filter((runner) => !hosts.some((host) => host.id === runner.id))
-      .map((runner) => runnerLine(runner, view)),
-    ...hosts.map((host) => hostLine(host, undefined, view)),
-  ];
+export function runnerTallyMarkup(hosts: readonly VmHost[], view: RunnerListView): string {
+  const lines = hosts.map((host) => hostLine(host, undefined, view));
   if (!lines.length) return "";
-  const online = lines.filter(({ runner, host }) =>
-    runner ? runnerOnline(runner, view.now) : host!.online,
-  ).length;
+  const online = hosts.filter((host) => host.online).length;
   const sum = (key: "used" | "total") =>
     lines.reduce((total, line) => total + (line.capacity?.[key] ?? 0), 0);
   const priced = lines.flatMap((line) => view.prices?.get(line.id) ?? []);
@@ -931,33 +773,6 @@ function groupMarkup(
   return `<section aria-labelledby="${key}-heading" data-runners-section="${key}"><h2 class="ds-group" id="${key}-heading">${esc(name)}<span class="ds-count">${rows.length}</span>${view.aside ?? ""}</h2>${body}</section>`;
 }
 
-export function yourRunnersMarkup(runners: readonly Runner[], view: RunnerListView): string {
-  if (!runners.length) return "";
-  return groupMarkup(
-    "yours",
-    "Your runners",
-    runners.map((runner) => runnerRowMarkup(runner, view)),
-  );
-}
-
-export function personalRunnersMarkup(
-  runners: readonly Runner[],
-  view: { now: number; manages: boolean; busy: boolean },
-): string {
-  if (!runners.length) return "";
-  const rows = runners
-    .map((runner) => {
-      const seen = runner.metrics?.reportedAt;
-      const contact = seen === undefined ? "Never" : updatedLabel(seen, view.now);
-      const remove = view.manages
-        ? `<div class="row runner-actions">${removeMarkup(runner.id, "Disconnect this runner from Paws. Nothing changes on the machine.", view.busy)}</div>`
-        : "";
-      return `<li class="ds-row runner-vm" data-personal-runner="${esc(runner.id)}">${glyphMarkup("paused")}<div class="runner-row-name"><b>${esc(runner.name)}</b><span class="runner-facts">Last contact: ${esc(contact)}</span></div>${remove}</li>`;
-    })
-    .join("");
-  return `<section aria-labelledby="personal-heading" data-runners-section="personal"><h2 class="ds-group" id="personal-heading">Personal runners<span class="ds-count">${runners.length}</span></h2><p class="runner-line-note">Personal runners take no new work. ${view.manages ? "Remove them here" : "Ask a workspace admin to remove them"}, then uninstall the package on the machine with <code>sudo apt-get remove paws-runner</code>.</p><ul role="list" aria-labelledby="personal-heading">${rows}</ul></section>`;
-}
-
 export function vmHostsMarkup(
   hosts: readonly VmHost[],
   view: RunnerListView & { runners?: readonly Runner[]; allowance: number | null },
@@ -980,18 +795,6 @@ export function vmHostsMarkup(
           : `<span class="runner-aside" data-vm-allowance>${view.allowance === 0 ? "You have no issue VM allowance. A workspace admin must give you one." : `You can run ${view.allowance} ${view.allowance === 1 ? "issue" : "issues"} at once in issue VMs`}</span>`,
       empty: '<p class="runner-line-note">No machine hosts issue VMs yet.</p>',
     },
-  );
-}
-
-export function membersRunnersMarkup(runners: readonly Runner[], view: RunnerListView): string {
-  if (!runners.length) return "";
-  const owner = (runner: Runner) => runner.ownerName ?? runner.ownerUserId;
-  return groupMarkup(
-    "members",
-    "Members' runners",
-    [...runners]
-      .sort((left, right) => owner(left).localeCompare(owner(right)))
-      .map((runner) => runnerRowMarkup(runner, view)),
   );
 }
 
@@ -1060,7 +863,6 @@ function lineRailMarkup(
   const size = host
     ? `<span>${host.vm.vcpus} vCPUs · ${host.vm.memoryGb} GB</span><span>${host.vm.diskGb} GB disk</span>${view.manages ? `<a class="muted" href="${esc(routeHref({ view: "workspace", page: "issue-vms" }))}" data-focus="vm-host-size:${id}">Set in Workspace › Issue VMs</a>` : ""}`
     : "";
-  const vmSize = reportedVmSizeMarkup(view.memberVms?.get(line.id));
   const os = [runner?.os?.id, runner?.os?.version].filter(Boolean).join(" ");
   const notes = [
     ...(runner?.unhealthy ? [["bad", `Health check failed: ${runner.unhealthy}`] as RowTag] : []),
@@ -1122,15 +924,8 @@ function lineRailMarkup(
  <div class="line ov-tabs" role="group" aria-label="Machine details">${panels}</div>
  <div${active === "Resources" ? "" : " hidden"}>${usage}<p class="runner-rail-status">${status}</p></div>
  <div${active === "Software" ? "" : " hidden"}><dl>${fact("Agents", lines(agents) || "Not reported")}${runtime}</dl></div>
- <div${active === "Access" ? "" : " hidden"}><dl>${fact("Owner", esc(runner?.ownerName ?? ""))}${fact("Capacity", slots)}${view.prices ? fact("Price", priceMarkup(view.prices.get(line.id) ?? null)) : ""}${fact("Each VM", size)}${fact("Added by", host ? esc(host.addedBy ?? "a former member") : "")}${fact("VM", vmSize)}${runner ? fact("Host", lines(hostFacts(metrics, os))) : ""}${fact("Current", current || (runner ? '<span class="muted">Nothing running</span>' : ""))}</dl>${access}${advanced}</div>
+ <div${active === "Access" ? "" : " hidden"}><dl>${fact("Owner", esc(runner?.ownerName ?? ""))}${fact("Capacity", slots)}${view.prices ? fact("Price", priceMarkup(view.prices.get(line.id) ?? null)) : ""}${fact("Each VM", size)}${fact("Added by", host ? esc(host.addedBy ?? "a former member") : "")}${runner ? fact("Host", lines(hostFacts(metrics, os))) : ""}${fact("Current", current || (runner ? '<span class="muted">Nothing running</span>' : ""))}</dl>${access}${advanced}</div>
  ${runner ? `<a class="runner-rail-open" href="${esc(routeHref({ view: "runners", id: line.id }))}" data-focus="rail-open:${id}">Settings, skills and history</a>` : ""}</aside>`;
-}
-
-export function runnerRailMarkup(
-  runner: Runner,
-  view: RunnerListView & { manages: boolean; pauses: boolean; busy: boolean },
-): string {
-  return lineRailMarkup(runnerLine(runner, view), view);
 }
 
 export function vmHostRailMarkup(
@@ -1717,13 +1512,10 @@ export function createRunners() {
     vmMemoryGb: "4",
     vmDiskGb: "30",
   };
-  let memberVms: MemberVm[] = [];
   let vmHosts: VmHost[] = [];
-  let hostsKnown = false;
   let issueVms: IssueVmRow[] | null = null;
   let issueVmsNeedSetup = false;
   let allowance: number | null = null;
-  let confirmingDelete: string | null = null;
   let busy = false;
   let feedback = "";
   let error = "";
@@ -1773,22 +1565,10 @@ export function createRunners() {
     usageRunner = null;
     addingHost = false;
     enrollment = null;
-    memberVms = [];
     vmHosts = [];
-    hostsKnown = false;
     issueVms = null;
     issueVmsNeedSetup = false;
     allowance = null;
-    confirmingDelete = null;
-  }
-  function ownsVm(vm: MemberVm): boolean {
-    return vm.userId === undefined || vm.userId === session?.userId;
-  }
-  function deleteDialog(): string {
-    const vm = memberVms.find((entry) => entry.id === confirmingDelete);
-    return vm && vm.installed !== false && !vm.deleting
-      ? memberVmDeleteDialogMarkup(vm, { busy })
-      : "";
   }
   function addsHosts() {
     return manages();
@@ -1903,7 +1683,6 @@ export function createRunners() {
       if (current !== generation) return;
       if (hostListing?.hosts) {
         vmHosts = hostListing.hosts;
-        hostsKnown = true;
       }
       const providers =
         identity.role === "admin" &&
@@ -1931,14 +1710,6 @@ export function createRunners() {
             return workspaceRepositories;
           },
         );
-      if (current !== generation) return;
-      memberVms = await api<{ vms: MemberVm[] }>("/api/runners/vm").then(
-        (answer) => answer.vms,
-        (caughtError2) => {
-          journalCaught(caughtError2, "runners.load.api", null);
-          return memberVms;
-        },
-      );
       if (current !== generation) return;
       prices =
         identity.role === "admin"
@@ -1996,7 +1767,6 @@ export function createRunners() {
         session = null;
         addingHost = false;
         enrollment = null;
-        memberVms = [];
       }
     } finally {
       if (current === generation) {
@@ -2033,15 +1803,6 @@ export function createRunners() {
     );
     return runner.status !== "revoked" && (manages() || owns);
   }
-  /* Why: VM hosts also report no isolation, so nothing is personal until the hosts are known. */
-  function personal(runner: Runner): boolean {
-    return (
-      hostsKnown &&
-      runner.isolation !== "issue_vm" &&
-      !vmHosts.some((host) => host.id === runner.id) &&
-      !memberVms.some((vm) => vm.runnerId === runner.id)
-    );
-  }
   function narrow(): boolean {
     return window.matchMedia?.("(max-width: 1023px)").matches ?? false;
   }
@@ -2050,49 +1811,27 @@ export function createRunners() {
     const adding = addsHosts() && addingHost;
     const dialog = adding ? addDialog(now, disabled, alert) : "";
     const add = `<button class="btn primary" data-runner-add aria-haspopup="dialog" data-focus="add">${icon("Plus")}Add a machine</button>`;
-    const old = runners.filter(personal);
-    const current = runners.filter((runner) => !old.includes(runner));
-    const listed = runners.length > 0 || Boolean(issueVms?.length);
+    const hostIds = new Set(vmHosts.map((host) => host.id));
+    const current = runners.filter(
+      (runner) => runner.isolation === "issue_vm" || hostIds.has(runner.id),
+    );
+    const listed = current.length > 0 || Boolean(issueVms?.length);
     const behind = codingAgentsBehind(current, agentCatalog);
     const agents = agentCatalog.length || agentUpdates ? codingAgentsButtonMarkup(behind) : "";
     const adds = addsHosts() && (listed || vmHosts.length || busy || error) ? add : "";
     const empty = addsHosts()
       ? `<section aria-labelledby="runners-empty-heading"><h2 id="runners-empty-heading">No runners are enrolled</h2><p class="muted">Add a Linux machine with KVM as a VM host or configure a cloud provider in <a href="/workspace/issue-vms">Workspace › Issue VMs</a>.</p>${add}</section>`
       : `<p>${allowance === 0 ? "You have no issue VM allowance. A workspace admin must give you one before your work can run." : allowance === null ? "Ask a workspace admin to set up where work runs." : `Nothing is running. Each issue you start runs in its own issue VM, up to ${allowance} at once.`}</p>`;
-    const vmSection =
-      session !== null
-        ? memberVms
-            .map((vm) =>
-              memberVmMarkup(vm, {
-                busy,
-                runner: runners.find((entry) => entry.id === vm.runnerId) ?? null,
-                own: ownsVm(vm),
-              }),
-            )
-            .join("")
-        : "";
-    const vmsByRunner = new Map<string, MemberVm>();
-    for (const vm of memberVms) {
-      if (vm.runnerId !== null) vmsByRunner.set(vm.runnerId, vm);
-    }
     const rows = {
       now,
       serverVersion,
       latestRunnerVersion,
       minimumRunnerVersion,
-      memberVms: vmsByRunner,
       issueVms,
       prices,
       tab,
       selected: highlighted,
     };
-    const hostIds = new Set(vmHosts.map((host) => host.id));
-    const shown = current.filter(
-      (runner) =>
-        !hostIds.has(runner.id) &&
-        runner.isolation !== "issue_vm" &&
-        (manages() || runner.ownerUserId === session?.userId),
-    );
     const lines = [
       ...vmHosts.map((h) =>
         hostLine(
@@ -2101,7 +1840,6 @@ export function createRunners() {
           rows,
         ),
       ),
-      ...shown.map((r) => runnerLine(r, rows)),
     ];
     const visible = lines.filter(
       (l) =>
@@ -2112,12 +1850,6 @@ export function createRunners() {
           .includes(query.toLowerCase().trim()),
     );
     const ids = new Set(visible.map((l) => l.id));
-    const own = shown.filter(
-      (runner) => ids.has(runner.id) && runner.ownerUserId === session?.userId,
-    );
-    const others = shown.filter(
-      (runner) => ids.has(runner.id) && runner.ownerUserId !== session?.userId,
-    );
     const hosts = vmHosts.filter((h) => ids.has(h.id));
     const issueVmRows = issueVmsMarkup(issueVms, issueVmsNeedSetup, now, (runnerId) => {
       const runner = runners.find((entry) => entry.id === runnerId);
@@ -2131,29 +1863,19 @@ export function createRunners() {
         )?.id
       : null;
     rows.selected = chosen ?? null;
-    const groups =
-      vmHostsMarkup(hosts, {
-        ...rows,
-        runners,
-        allowance: hosts.length || !lines.length ? allowance : null,
-      }) +
-      yourRunnersMarkup(own, rows) +
-      membersRunnersMarkup(others, rows);
+    const groups = vmHostsMarkup(hosts, {
+      ...rows,
+      runners,
+      allowance: hosts.length || !lines.length ? allowance : null,
+    });
     const noMatch =
       lines.length && !visible.length
         ? '<div class="op-empty"><h2>No matching machines</h2><button class="btn" data-machine-reset>Clear filters</button></div>'
         : "";
     const filters = lines.length ? listFilters(lines, filter, query) : "";
-    const sections = !loaded
-      ? ""
-      : filters +
-        groups +
-        noMatch +
-        queueMarkup(queued) +
-        issueVmRows +
-        personalRunnersMarkup(old, { now, manages: manages(), busy });
+    const sections = !loaded ? "" : filters + groups + noMatch + queueMarkup(queued) + issueVmRows;
     const summary = loaded && lines.length ? listSummary(lines, queued, now) : "";
-    const tally = loaded ? runnerTallyMarkup(shown, vmHosts, rows) : "";
+    const tally = loaded ? runnerTallyMarkup(vmHosts, rows) : "";
     const host = vmHosts.find((entry) => entry.id === chosen);
     const runner = runners.find((entry) => entry.id === chosen);
     const target = runner ?? host;
@@ -2163,11 +1885,7 @@ export function createRunners() {
       pauses: target ? pauses(target) : false,
       busy,
     };
-    const rail = host
-      ? vmHostRailMarkup(host, controls, runner)
-      : runner
-        ? runnerRailMarkup(runner, controls)
-        : "";
+    const rail = host ? vmHostRailMarkup(host, controls, runner) : "";
     const pending = confirmingStatus && lines.find((l) => l.id === confirmingStatus?.id);
     const verb = confirmingStatus?.status === "paused" ? "Pause" : "Drain";
     const confirm = pending
@@ -2175,13 +1893,13 @@ export function createRunners() {
     <div class="line"><button data-machine-cancel class="btn">Cancel</button><button class="btn primary" data-machine-confirm>${verb} machine</button></div></div></dialog>`
       : "";
     const settings = manages() ? agentUpdatesMarkup(agentUpdates, agentUpdateDraft, busy, now) : "";
-    const keys = shown.length || vmHosts.length ? ROW_SHORTCUTS : [];
+    const keys = vmHosts.length ? ROW_SHORTCUTS : [];
     return `<div class="op-page op-runners">
     <div class="extra-heading"><div><h1>Runners</h1><p>Workspace machines and active sessions</p></div><div class="extra-buttons">${agents}${adds}</div></div>
     <div class="runner-notices">${adding || showingAgents ? "" : alert + status}</div>${summary}
-    <div class="op-fleet"${rail ? "" : " data-closed"}><div>${vmSection}${sections}${!busy && !listed && !vmHosts.length && !error ? empty : ""}${tally}</div>${rail}</div>
+    <div class="op-fleet"${rail ? "" : " data-closed"}><div>${sections}${!busy && !listed && !vmHosts.length && !error ? empty : ""}${tally}</div>${rail}</div>
     ${keyboardFooter({ shortcuts: [...keys, ["?", "all shortcuts"]] })}
-    ${showingAgents && agents ? agentCatalogMarkup(agentCatalog, current, now, { manages: manages(), busy, behind, notice: alert + status, settings }) : ""}${dialog}${deleteDialog()}${confirm}</div>`;
+    ${showingAgents && agents ? agentCatalogMarkup(agentCatalog, current, now, { manages: manages(), busy, behind, notice: alert + status, settings }) : ""}${dialog}${confirm}</div>`;
   }
   function detailView(id: string, now: number, notices: string): string {
     const list = routeHref({ view: "runners", id: null });
@@ -2189,9 +1907,6 @@ export function createRunners() {
     const runner = runners.find((entry) => entry.id === id);
     if (!runner)
       return `<div class="runner-detail"><h1 class="sr-only">Runners</h1>${back}${notices}${loaded ? `<p>This runner is not enrolled with your workspace. <a href="${list}">Choose another runner</a>.</p>` : ""}</div>`;
-    const runnerVm = memberVms.find((entry) => entry.runnerId === runner.id);
-    if (personal(runner))
-      return `<div class="runner-detail"><h1 class="sr-only">Runners</h1>${back}${notices}<div class="runner-list">${personalRunnersMarkup([runner], { now, manages: manages(), busy })}</div></div>`;
     return `<div class="runner-detail"><h1 class="sr-only">Runners</h1>${back}${notices}${runnerDetailMarkup(
       runner,
       {
@@ -2209,7 +1924,7 @@ export function createRunners() {
         catalog: agentCatalog,
         ...(prices ? { price: prices.get(runner.id) ?? null } : {}),
       },
-    )}${runnerVm ? runnerVmMarkup(runnerVm, { busy }) : ""}<section class="runner-block" aria-labelledby="runner-history-heading"><div class="runner-block-head"><h3 id="runner-history-heading">Execution history</h3></div>${usageRunner === id ? runnerHistoryMarkup(usage) : '<p class="muted">Loading execution history…</p>'}</section>${deleteDialog()}</div>`;
+    )}<section class="runner-block" aria-labelledby="runner-history-heading"><div class="runner-block-head"><h3 id="runner-history-heading">Execution history</h3></div>${usageRunner === id ? runnerHistoryMarkup(usage) : '<p class="muted">Loading execution history…</p>'}</section></div>`;
   }
   function markup(open: ReadonlySet<string>): string {
     if (setupRequired)
@@ -2413,56 +2128,6 @@ export function createRunners() {
       input.addEventListener("input", () => {
         vmHostSize[input.dataset.runnerVmHost as keyof typeof vmHostSize] = input.value;
       });
-    for (const button of root!.querySelectorAll<HTMLElement>("[data-vm-delete]"))
-      button.addEventListener("click", () => {
-        confirmingDelete = button.dataset.vmDelete!;
-        refocus("vm-delete-cancel");
-        paint();
-      });
-    const removing = root!.querySelector<HTMLDialogElement>("#vm-delete-dialog");
-    if (removing) {
-      removing.showModal();
-      removing.addEventListener("close", () => {
-        if (!removing.isConnected || confirmingDelete === null) return;
-        const id = confirmingDelete;
-        confirmingDelete = null;
-        refocus(`vm-delete:${id}`);
-        paint();
-      });
-      removing.addEventListener("click", (event) => {
-        if (event.target === removing) removing.close();
-      });
-      removing
-        .querySelector("[data-vm-delete-cancel]")
-        ?.addEventListener("click", () => removing.close());
-      const confirm = removing.querySelector<HTMLElement>("[data-vm-delete-confirm]");
-      confirm?.addEventListener("click", () => {
-        const id = confirm.dataset.vmDeleteConfirm!;
-        confirmingDelete = null;
-        void change(async () => {
-          memberVms = (await api<{ vms: MemberVm[] }>("/api/runners/vm/delete", { id })).vms;
-          refocus(`vm-delete-progress:${id}`);
-        }, false);
-      });
-    }
-    for (const [attribute, force] of [
-      ["vmDeleteRetry", false],
-      ["vmDeleteForce", true],
-    ] as const)
-      for (const button of root!.querySelectorAll<HTMLElement>(
-        `[data-${attribute === "vmDeleteRetry" ? "vm-delete-retry" : "vm-delete-force"}]`,
-      ))
-        button.addEventListener("click", () => {
-          const id = button.dataset[attribute]!;
-          void change(async () => {
-            const answer = await api<{ vms: MemberVm[] }>("/api/runners/vm/delete", {
-              id,
-              ...(force ? { force: true } : {}),
-            });
-            memberVms = answer.vms;
-            refocus(`vm-delete-progress:${id}`);
-          }, false);
-        });
     const openAddRunner = () => {
       addingHost = true;
       enrollment = null;

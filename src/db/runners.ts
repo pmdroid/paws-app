@@ -791,31 +791,13 @@ export function* enrollRunnerSteps(q: Q, input: RunnerEnrollInput): Steps<Runner
     issueVm.memberUserId === enrollment.userId &&
     issueVm.deletedAt === null &&
     !["deleted", "failed", "deleting"].includes(issueVm.state);
-  const { memberVm, memberVmEnrollment } = q.t;
-  const liveMemberVm = yield* q.one(
-    q.orm
-      .select({ id: memberVm.id })
-      .from(memberVmEnrollment)
-      .innerJoin(memberVm, eq(memberVm.id, memberVmEnrollment.memberVmId))
-      .where(
-        and(
-          eq(memberVmEnrollment.tokenHash, input.tokenHash),
-          eq(memberVm.workspaceId, enrollment.workspaceId),
-          eq(memberVm.userId, enrollment.userId),
-          isNull(memberVm.failure),
-          isNull(memberVm.deleteStep),
-          isNull(memberVm.deleteAt),
-        ),
-      )
-      .for("update", { of: memberVm }),
-  );
   yield* q.exec(
     q.orm.insert(runner).values({
       id: input.runnerId,
       workspaceId: enrollment.workspaceId,
       ownerUserId: enrollment.userId,
       name: input.name,
-      status: liveIssueVm || liveMemberVm ? "active" : "paused",
+      status: liveIssueVm ? "active" : "paused",
       isolation: liveIssueVm ? "issue_vm" : "none",
       createdAt: input.now,
     }),
@@ -850,8 +832,7 @@ export function* enrollRunnerSteps(q: Q, input: RunnerEnrollInput): Steps<Runner
     if (enrollment.issueVmGeneration !== null && !attached)
       throw new Error("Runner enrollment is no longer valid for this VM create operation.");
   }
-  if (liveIssueVm || liveMemberVm)
-    yield* bindPayerAccountsToRunnerSteps(q, input.runnerId, input.now);
+  if (liveIssueVm) yield* bindPayerAccountsToRunnerSteps(q, input.runnerId, input.now);
   if (enrollment.kind === "vm_host")
     yield* q.exec(
       q.orm.insert(q.t.vmHost).values({
@@ -949,7 +930,7 @@ export async function updateRunnerStatus(store: Db, input: RunnerStatusUpdate): 
 }
 
 export function* updateRunnerStatusSteps(q: Q, input: RunnerStatusUpdate): Steps<string[]> {
-  const { memberVm, runner, runnerCertificate } = q.t;
+  const { runner, runnerCertificate } = q.t;
   const revoked = input.status === "revoked";
   const changed = yield* q.all(
     q.orm
@@ -987,12 +968,6 @@ export function* updateRunnerStatusSteps(q: Q, input: RunnerStatusUpdate): Steps
         .update(runnerCertificate)
         .set({ revokedAt: input.now })
         .where(eq(runnerCertificate.runnerId, input.runnerId)),
-    );
-    yield* q.exec(
-      q.orm
-        .update(memberVm)
-        .set({ runnerId: null, updatedAt: input.now })
-        .where(eq(memberVm.runnerId, input.runnerId)),
     );
     yield* endRevokedRunnerAuthoritySteps(q, input.now);
   }
