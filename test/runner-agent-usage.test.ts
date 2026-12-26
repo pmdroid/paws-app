@@ -4,7 +4,7 @@ import { expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { runnerAgentCredentials, type RunnerJob } from "../src/runner-execution";
+import { codexAccountTurn, runnerAgentCredentials, type RunnerJob } from "../src/runner-execution";
 import { executeRunnerCommand } from "../src/runner-worker";
 import { RUNNER_ACCOUNT, signInRunnerAccount } from "./runner-account-home";
 
@@ -55,6 +55,7 @@ async function loginCheck(agent: "claude" | "codex", authenticated: boolean, rat
       },
     }).catch((error) => {
       if (error instanceof AgentExitUnconfirmed) {
+        if (agent === "codex") codexAccountTurn(accountHome, job.executionId, true).close();
         expect(existsSync(join(outputDirectory, "credentials.json"))).toBe(false);
         expect(!!runnerAgentCredentials(home).readReturned?.(RUNNER_ACCOUNT, job.executionId)).toBe(
           false,
@@ -118,8 +119,12 @@ test("a signed-out or unreadable Claude check reports no usage and still finishe
   expect(failed.result.run.agentLimits).toBeUndefined();
 }, 20_000);
 
-test("missing exit confirmation cannot be treated as missing rate limits", async () => {
-  await expect(loginCheck("claude", true, new AgentExitUnconfirmed())).rejects.toBeInstanceOf(
-    AgentExitUnconfirmed,
-  );
-}, 20000);
+test.each(["claude", "codex"] as const)(
+  "missing %s exit confirmation cannot be treated as missing rate limits",
+  async (agent) => {
+    await expect(loginCheck(agent, true, new AgentExitUnconfirmed())).rejects.toBeInstanceOf(
+      AgentExitUnconfirmed,
+    );
+  },
+  20000,
+);
