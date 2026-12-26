@@ -3,27 +3,31 @@ import { createHash } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { putWorkspaceUser, syncWorkspaceMember, workspaceMemberSteps } from "../db";
+import { sealSecret } from "../credentials";
+import {
+  reserveHootWrite,
+  putHootStateSteps,
+  readHootStateSteps,
+  putWorkspaceUser,
+  syncWorkspaceMember,
+  workspaceMemberSteps,
+} from "../db";
 import { tempStore } from "../../test/pglite";
 import { seed } from "../../test/pglite-fixtures";
-import { createHootIssueTracker, createHootLinearUser, type HootIssueActor } from "../linear";
+import { createLinearProjectIssues, type HootIssueActor } from "../linear";
+import { HOOT_WORK_PATH } from "./hoot-work";
 import { issueWorkspaceSession, workspaceSessionCookie } from "../workspace";
 import {
   createHootIntegration,
+  hootChecks,
+  retireHootSignIns,
   HOOT_CONNECTION_PATH,
   HOOT_ISSUES_PATH,
   HOOT_LINK_CURRENT_PATH,
   loadHootIntegration,
   routeHootIntegration,
 } from "./hoot-integration";
-import {
-  LINEAR_CALLBACK,
-  LINK_APPROVE,
-  LINK_EXCHANGE,
-  LINK_REVOKE,
-  LINK_START,
-  USER_GRANT,
-} from "./hoot-links";
+import { LINK_APPROVE, LINK_EXCHANGE, LINK_REVOKE, LINK_START, USER_GRANT } from "./hoot-links";
 
 const token = "a".repeat(64);
 const organizationId = "10000000-0000-4000-8000-000000000001";
@@ -50,6 +54,7 @@ const env = {
   PAWS_HOOT_CALLBACK_URL: callback,
   PAWS_HOOT_LINEAR_CLIENT_ID: client,
   PAWS_PUBLIC_URL: origin,
+  PAWS_HOOT_CREATES: "paws_work",
 };
 const config = loadHootIntegration(env)!;
 const state = "s".repeat(43);
@@ -59,7 +64,7 @@ const code_challenge = sha(proof, "base64url");
 let store: Awaited<ReturnType<typeof tempStore>>;
 let secretsDir: string;
 let browser: Awaited<ReturnType<typeof issueWorkspaceSession>>;
-let other: Awaited<ReturnType<typeof issueWorkspaceSession>>;
+
 beforeAll(async () => {
   store = await tempStore();
   secretsDir = await mkdtemp(join(tmpdir(), "paws-hoot-link-"));
@@ -89,7 +94,6 @@ beforeAll(async () => {
     });
   }
   browser = await issueWorkspaceSession(store.db, { ...actor, now });
-  other = await issueWorkspaceSession(store.db, { ...actor, userId: "other", now });
 });
 afterAll(async () => {
   await store?.close();
@@ -114,101 +118,29 @@ const write = (request_id = "1".repeat(64)) => ({
 });
 const cookie = (session: typeof browser) => workspaceSessionCookie(session.token).split(";")[0]!;
 
-function fixture(configOverride = config, renew = false) {
-  const calls: { name: string; args?: Record<string, unknown>; user?: boolean }[] = [];
-  const organization = { id: organizationId };
-  const viewer = { id: appId, app: true, organization };
-  const person = { id: linearUserId, app: false, guest: false, active: true, organization };
-  let row: Record<string, unknown> | null = null;
+function fixture(configOverride = config) {
+  const calls: string[] = [];
+  const viewer = { id: appId, app: true, organization: { id: organizationId } };
+  let row = {
+    id: linearUserId,
+    identifier: "DEMO-42",
+    url: "https://linear.app/example/issue/DEMO-42/detail",
+    team: { id: teamId },
+    project: { id: projectId },
+    delegate: { id: appId },
+    state: { type: "unstarted" },
+  };
   let activeMember = true;
-  let lostReply = false;
-  let refreshes = 0;
-  let rejectRefresh = false;
-  const rotatedToken = "synthetic-oauth-rotated-token";
-  function record(document: string, args: Record<string, unknown> | undefined, user: boolean) {
-    const name = document.split("(")[0]!.split(" ")[1]!.trim();
-    calls.push({ name, ...(args && { args }), user });
-    return name;
-  }
-  const tracker = createHootIssueTracker({
-    async query(document, args) {
-      switch (record(document, args, false)) {
-        case "HootIssueDestination":
-          return { viewer, projects: { nodes: [{ id: projectId }] } };
-        case "HootIssueStatus":
-          return { viewer, issues: { nodes: row ? [row] : [] } };
-        default:
-          throw new Error("Unexpected synthetic app query.");
-      }
+  const tracker = createLinearProjectIssues({
+    async query(document) {
+      calls.push(document);
+      return { viewer, issues: { nodes: [row] } };
     },
-  });
-  const fakeFetch = (async (input: string | URL | Request, init?: RequestInit) => {
-    if (String(input).endsWith("/oauth/token")) {
-      const form = new URLSearchParams(String(init?.body));
-      if (form.get("grant_type") === "refresh_token") {
-        refreshes++;
-        expect(form.get("refresh_token")).toBe("synthetic-refresh-1");
-        if (rejectRefresh) return Response.json({ error: "invalid_grant" }, { status: 400 });
-        return Response.json({
-          access_token: rotatedToken,
-          refresh_token: "synthetic-refresh-2",
-          expires_in: 3600,
-          scope: "read issues:create",
-        });
-      }
-      expect(form.get("grant_type")).toBe("authorization_code");
-      expect(form.get("redirect_uri")).toBe(origin + LINEAR_CALLBACK);
-      expect(form.get("code_verifier")).toHaveLength(43);
-      return Response.json({
-        access_token: userToken,
-        ...(renew ? { refresh_token: "synthetic-refresh-1" } : {}),
-        expires_in: renew ? 61 : 3600,
-        scope: "read issues:create",
-      });
-    }
-    expect(init?.redirect).toBe("error");
-    expect(new Headers(init?.headers).get("authorization")).toBe(
-      `Bearer ${refreshes ? rotatedToken : userToken}`,
-    );
-    const { query, variables } = JSON.parse(String(init?.body)) as {
-      query: string;
-      variables: Record<string, unknown>;
-    };
-    switch (record(query, variables, true)) {
-      case "HootIssueUser":
-        return Response.json({ data: { viewer: person } });
-      case "HootExistingUserIssue":
-        return Response.json({ data: { issues: { nodes: row ? [row] : [] } } });
-      case "HootUserIssueCreate": {
-        const value = variables.input as Record<string, string>;
-        row = {
-          id: value.id,
-          identifier: "DEMO-42",
-          url: "https://linear.app/example/issue/DEMO-42/detail",
-          team: { id: value.teamId },
-          project: { id: value.projectId },
-          creator: { id: person.id },
-          delegate: { id: value.delegateId },
-          state: { type: "unstarted" },
-        };
-        if (lostReply) throw new Error("Uncertain user write");
-        return Response.json({ data: { issueCreate: { success: true, issue: row } } });
-      }
-      default:
-        throw new Error("Unexpected synthetic Linear user query.");
-    }
-  }) as typeof fetch;
-  const linear = createHootLinearUser({
-    clientId: client,
-    redirectUri: origin + LINEAR_CALLBACK,
-    fetch: fakeFetch,
   });
   const route = createHootIntegration({
     config: configOverride,
     tracker,
     store: store.db,
-    secretsDir,
-    linear,
     enabled: async () => true,
     member: async (scope, principal): Promise<HootIssueActor | null> => {
       if (!activeMember || scope.organizationId !== organizationId) return null;
@@ -227,11 +159,7 @@ function fixture(configOverride = config, renew = false) {
   return {
     route,
     calls,
-    person,
-    loseReply: () => (lostReply = true),
     revokeMember: () => (activeMember = false),
-    rejectRefresh: () => (rejectRefresh = true),
-    refreshCount: () => refreshes,
     updateIssue: (delta: Record<string, unknown>) => (row = { ...row, ...delta }),
   };
 }
@@ -264,21 +192,7 @@ function authorize(
 async function approve(route: ReturnType<typeof fixture>["route"], url: URL) {
   const permission = await route(authorize(url));
   expect(permission.status).toBe(303);
-  const linear = new URL(permission.headers.get("location")!);
-  expect(linear.origin).toBe("https://linear.app");
-  expect(linear.searchParams.get("actor")).toBe("user");
-  expect(linear.searchParams.get("scope")).toBe("read,issues:create");
-  expect(linear.searchParams.get("code_challenge_method")).toBe("S256");
-  return new URL(
-    origin +
-      LINEAR_CALLBACK +
-      `?code=synthetic-provider-code&state=${linear.searchParams.get("state")}`,
-  );
-}
-async function mintCode(route: ReturnType<typeof fixture>["route"], resume: URL) {
-  const returned = await route(new Request(resume.href, { headers: { cookie: cookie(browser) } }));
-  expect(returned.status).toBe(303);
-  const target = new URL(returned.headers.get("location")!);
+  const target = new URL(permission.headers.get("location")!);
   expect(target.origin + target.pathname).toBe(callback);
   expect([...target.searchParams.keys()].sort()).toEqual(["code", "state"]);
   expect(target.searchParams.get("state")).toBe(state);
@@ -306,7 +220,7 @@ test("service credentials stay exact-scope and never authorize a user write on t
       )
     ).status,
   ).toBe(401);
-  expect((await route(service(HOOT_ISSUES_PATH, write()))).status).toBe(401);
+  expect((await route(service(HOOT_ISSUES_PATH, write()))).status).toBe(409);
   expect(calls).toEqual([]);
   for (const key of [
     "PAWS_HOOT_ORGANIZATION_ID",
@@ -318,27 +232,21 @@ test("service credentials stay exact-scope and never authorize a user write on t
     expect(moved.calls).toEqual([]);
   }
   const ok = await route(service(HOOT_CONNECTION_PATH));
-  expect(await ok.json()).toEqual({ ok: true, creates: "linear_issue" });
+  expect(await ok.json()).toEqual({ ok: true, creates: "paws_work" });
   expect(ok.headers.get("cache-control")).toBe("no-store");
 });
 
-test("browser consent requires sign-in and CSRF; real user token remains server-side and grant is single-use", async () => {
-  const { route, calls, updateIssue, loseReply } = fixture();
+test("browser consent requires sign-in and CSRF and a code is single-use", async () => {
+  const { route } = fixture();
   const url = await start(route);
   expect((await route(new Request(url.href))).status).toBe(401);
   const screen = await route(new Request(url.href, { headers: { cookie: cookie(browser) } }));
-  expect(await screen.text()).toContain("Continue to Linear");
+  expect(await screen.text()).toContain("start work as you");
   expect(screen.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
   expect((await route(authorize(url, browser, "https://wrong.test"))).status).toBe(403);
   expect((await route(authorize(url, browser, origin, "wrong-csrf"))).status).toBe(403);
-  const resume = await approve(route, url);
-  expect(
-    (await route(new Request(resume.href, { headers: { cookie: cookie(other) } }))).status,
-  ).toBe(403);
-  const code = await mintCode(route, resume);
-  expect(
-    (await route(new Request(resume.href, { headers: { cookie: cookie(browser) } }))).status,
-  ).toBe(403);
+  const code = await approve(route, url);
+  expect((await route(authorize(url))).status).toBe(404);
   expect((await exchange(route, code, "q".repeat(43))).status).toBe(401);
   const outcomes = await Promise.all([exchange(route, code), exchange(route, code)]);
   expect(outcomes.map((outcome) => outcome.status).sort()).toEqual([200, 401]);
@@ -354,36 +262,7 @@ test("browser consent requires sign-in and CSRF; real user token remains server-
   const rows = await store.db.run((q) => q.all(q.orm.select().from(q.t.setting)));
   expect(JSON.stringify(rows)).not.toContain(userToken);
   expect(JSON.stringify(rows)).not.toContain(user_grant);
-  expect(
-    (await route(service(HOOT_ISSUES_PATH, { ...write(), owner: "other" }, user_grant))).status,
-  ).toBe(400);
-  expect(
-    (await route(service(HOOT_ISSUES_PATH, { ...write(), assigneeId: appId }, user_grant))).status,
-  ).toBe(400);
-  loseReply();
-  const created = await route(service(HOOT_ISSUES_PATH, write(), user_grant));
-  expect(await created.json()).toEqual({
-    issue_id: expect.stringMatching(/^[0-9a-f-]{36}$/),
-    identifier: "DEMO-42",
-    status: "delegated",
-    url: "https://linear.app/example/issue/DEMO-42",
-  });
-  expect((await route(service(HOOT_ISSUES_PATH, write(), user_grant))).status).toBe(200);
-  expect(
-    (await route(service(HOOT_ISSUES_PATH, { ...write(), title: "Changed" }, user_grant))).status,
-  ).toBe(409);
-  const [mutation] = calls.filter((call) => call.name === "HootUserIssueCreate");
-  expect(mutation?.user).toBe(true);
-  expect(mutation?.args?.input).toMatchObject({
-    teamId,
-    projectId,
-    assigneeId: linearUserId,
-    delegateId: appId,
-  });
-  expect(mutation?.args?.input).not.toHaveProperty("createAsUser");
-  expect(calls.filter((call) => call.name === "HootUserIssueCreate")).toHaveLength(1);
-  updateIssue({ project: { id: "different" } });
-  expect((await route(service(`${HOOT_ISSUES_PATH}/DEMO-42`))).status).toBe(404);
+  expect((await route(service(HOOT_ISSUES_PATH, write(), user_grant))).status).toBe(409);
   const current = await route(
     new Request(config.origin + HOOT_LINK_CURRENT_PATH, {
       headers: {
@@ -417,63 +296,79 @@ test("browser consent requires sign-in and CSRF; real user token remains server-
       )
     ).status,
   ).toBe(401);
-  expect((await route(service(HOOT_ISSUES_PATH, write(), user_grant))).status).toBe(401);
 });
 
-test("the Linear callback cannot mint a grant for a different account; members are rechecked on every write", async () => {
-  const wrong = fixture();
-  const resume = await approve(wrong.route, await start(wrong.route));
-  wrong.person.id = "different-linear-account";
-  const blocked = await wrong.route(
-    new Request(resume.href, { headers: { cookie: cookie(browser) } }),
-  );
-  expect(blocked.status).toBe(503);
-  expect(blocked.headers.get("location")).toBeNull();
-
+test("members are rechecked on every write", async () => {
   const switched = fixture();
-  const code = await mintCode(
-    switched.route,
-    await approve(switched.route, await start(switched.route)),
-  );
+  const code = await approve(switched.route, await start(switched.route));
   const accepted = await exchange(switched.route, code);
   const { user_grant } = (await accepted.json()) as { user_grant: string };
   switched.revokeMember();
   expect(
-    (await switched.route(service(HOOT_ISSUES_PATH, write("2".repeat(64)), user_grant))).status,
+    (await switched.route(service(HOOT_WORK_PATH, write("2".repeat(64)), user_grant))).status,
   ).toBe(401);
-  expect(switched.calls.some((call) => call.name === "HootUserIssueCreate")).toBe(false);
+  expect(switched.calls).toEqual([]);
 });
 
-test("expired-near access rotates once across concurrent writes without exposing the Linear pair", async () => {
-  const f = fixture(config, true);
-  const code = await mintCode(f.route, await approve(f.route, await start(f.route)));
-  const accepted = await exchange(f.route, code);
-  const { user_grant, expires_at } = (await accepted.json()) as {
-    user_grant: string;
-    expires_at: number;
-  };
-  expect(expires_at).toBeGreaterThan(Date.now() + 29 * 24 * 60 * 60_000);
-  const calls = await Promise.all([
-    f.route(service(HOOT_ISSUES_PATH, write("3".repeat(64)), user_grant)),
-    f.route(service(HOOT_ISSUES_PATH, write("3".repeat(64)), user_grant)),
+test("the retired setup stays off while earlier issues remain readable only in scope", async () => {
+  const old = loadHootIntegration({ ...env, PAWS_HOOT_CREATES: "linear_issue" })!;
+  expect(await hootChecks(store.db, old)).toContainEqual(
+    expect.objectContaining({
+      ok: false,
+      detail: expect.stringContaining("PAWS_HOOT_CREATES=paws_work"),
+    }),
+  );
+  const { route, calls, updateIssue } = fixture(old);
+  expect((await route(service(LINK_START, { state, code_challenge }))).status).toBe(409);
+  const rejected = await route(service(HOOT_ISSUES_PATH, write()));
+  expect(rejected.status).toBe(409);
+  expect(await rejected.text()).toContain("no longer files Linear issues");
+  expect(calls).toEqual([]);
+  const status = () => route(service(`${HOOT_ISSUES_PATH}/DEMO-42`));
+  expect((await status()).status).toBe(404);
+  await reserveHootWrite(store.db, linearUserId, "digest");
+  expect(await (await status()).json()).toEqual({
+    issue_id: linearUserId,
+    identifier: "DEMO-42",
+    status: "delegated",
+    url: "https://linear.app/example/issue/DEMO-42",
+  });
+  updateIssue({ state: { type: "completed" } });
+  expect(await (await status()).json()).toMatchObject({ status: "completed" });
+  updateIssue({ project: { id: "different" } });
+  expect((await status()).status).toBe(404);
+});
+
+test("access and refresh tokens are retired even when Linear is unreachable", async () => {
+  const secret = sealSecret(
+    secretsDir,
+    "integration:hoot:old",
+    JSON.stringify({ accessToken: userToken, refreshToken: "synthetic-refresh" }),
+  );
+  await store.db.transaction(function* (q) {
+    for (const kind of ["grant", "code"] as const)
+      yield* putHootStateSteps(q, kind, "old", { lineage: "old", secret }, Date.now());
+    yield* putHootStateSteps(q, "grant", "work", { secret: null }, Date.now());
+  });
+  const calls: string[] = [];
+  const send = (async (_url: unknown, init: RequestInit) => {
+    const body = init.body as URLSearchParams;
+    calls.push(body.get("token_type_hint")!);
+    if (body.get("token") === userToken) return new Response();
+    throw new Error("offline");
+  }) as typeof fetch;
+  await retireHootSignIns(store.db, secretsDir, send);
+  await retireHootSignIns(store.db, secretsDir, send);
+  expect(calls.filter((x) => x === "access_token")).toHaveLength(2);
+  expect(calls.filter((x) => x === "refresh_token")).toHaveLength(4);
+  for (const kind of ["grant", "code"] as const)
+    expect(await store.db.run((q) => readHootStateSteps(q, kind, "old"))).toBeNull();
+  expect(
+    await store.db.run((q) => readHootStateSteps<{ secret: null }>(q, "grant", "work")),
+  ).toEqual({
+    secret: null,
+  });
+  expect(await hootChecks(store.db, null)).toMatchObject([
+    { ok: false, detail: expect.stringContaining("deleted") },
   ]);
-  expect(calls.map((call) => call.status)).toEqual([200, 200]);
-  expect(f.refreshCount()).toBe(1);
-  const rows = await store.db.run((q) => q.all(q.orm.select().from(q.t.setting)));
-  expect(JSON.stringify(rows)).not.toContain("synthetic-refresh-2");
-  expect(JSON.stringify(rows)).not.toContain("synthetic-oauth-rotated-token");
-});
-
-test("Linear invalid_grant revokes locally; reuse does not attempt another refresh or mutation", async () => {
-  const f = fixture(config, true);
-  const code = await mintCode(f.route, await approve(f.route, await start(f.route)));
-  const accepted = await exchange(f.route, code);
-  const { user_grant } = (await accepted.json()) as { user_grant: string };
-  f.rejectRefresh();
-  for (let attempt = 0; attempt < 2; attempt++)
-    expect(
-      (await f.route(service(HOOT_ISSUES_PATH, write("4".repeat(64)), user_grant))).status,
-    ).toBe(401);
-  expect(f.refreshCount()).toBe(1);
-  expect(f.calls.some((call) => call.name === "HootUserIssueCreate")).toBe(false);
 });
