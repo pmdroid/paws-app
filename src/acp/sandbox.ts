@@ -161,7 +161,7 @@ export function sandboxedLaunch(input: {
       ...command,
     ],
     env: launchEnv,
-    async cleanup(control = controlUnit) {
+    async cleanup(control = controlUnit, wrapperExited = true) {
       try {
         if ((await control(["stop", unit])).code !== 0) {
           // Why: --collect can unload a completed service before stop reaches the user manager.
@@ -175,6 +175,7 @@ export function sandboxedLaunch(input: {
           ]);
           if (remaining.code !== 0 || remaining.output.trim() !== "") return false;
         }
+        if (!wrapperExited) return false;
         if (marker) unlinkSync(marker);
         return true;
       } catch (error) {

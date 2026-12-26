@@ -379,6 +379,9 @@ test("a Codex helper writes only its verified turn directory, never the account 
   expect(existsSync(marker)).toBe(true);
   expect(await helper.cleanup(async () => ({ code: 1, output: "" }))).toBe(false);
   expect(existsSync(marker)).toBe(true);
+  const absent = async (args: string[]) => ({ code: args.includes("stop") ? 5 : 0, output: "" });
+  expect(await helper.cleanup(absent, false)).toBe(false);
+  expect(existsSync(marker)).toBe(true);
   expect(await helper.cleanup(async () => ({ code: 0, output: "" }))).toBe(true);
   expect(existsSync(marker)).toBe(false);
   if (Number(statfsSync(local).type) === 0x01021994)
