@@ -4,6 +4,7 @@ import { FakeClock } from "../core";
 import { createFakeIssueProvider, fakeIssueProviderDefinition } from "../plugins";
 import { eq } from "drizzle-orm";
 import {
+  closeMergedSplitSteps,
   completeMergedItem,
   enqueueOutboxOnce,
   splitPartsSteps,
@@ -737,3 +738,163 @@ test.each(["retry", "unsupported", "closed", "cancelled", "completed"])(
     }
   },
 );
+
+async function queuedLegacyPart(existing: boolean | "second") {
+  const f = await workspace({ approvalsBeforeAuto: 0 });
+  const parent = await f.item("older");
+  await parent.propose(existing === "second" ? ["Add tests", "One"] : ["One"]);
+  const [split] = await splitOf(f.db, "older");
+  const key = "split:" + split!.id;
+  const earlier = subIssueId(key, existing === "second" ? 1 : 0);
+  if (existing)
+    f.tracker.epics.set("issue-older", {
+      ...f.tracker.epics.get("issue-older")!,
+      subIssues: [{ linearIssueId: earlier, identifier: "OLD-2", title: "One" }],
+    });
+  await f.db.transaction((q) =>
+    applyWorkItemEventSteps(q, "older", "answer_completed", { now: 22 }),
+  );
+  await enqueueOutboxOnce(f.db, {
+    target: "linear",
+    op: "linear.split",
+    orderingKey: "session-older",
+    idempotencyKey: key,
+    payload: { splitId: split!.id, itemId: "older", sessionId: "session-older" },
+    now: 23,
+  });
+  const messages = () => f.db.run((q) => listOutboxSteps(q, "session-older"));
+  const row = (await messages()).find((r) => r.op === "linear.split")!;
+  const deliver = (context?: Parameters<typeof deliverLinearOutbox>[3]) =>
+    deliverLinearOutbox(row, f.tracker, async () => {}, context, f.db);
+  return { ...f, earlier, messages, deliver };
+}
+
+test.each(["before", "after", "other"])(
+  "an imported Linear part merged %s queued recovery is scoped to its workspace",
+  async (when) => {
+    const { db, native, settings, earlier, deliver, messages } = await queuedLegacyPart(true);
+    const { record } = await native("imported", true);
+    await db.transaction(function* (q) {
+      yield* q.exec(
+        q.orm
+          .update(q.t.workItem)
+          .set({
+            issueProvider: "linear",
+            issueInstance: "linear",
+            issueExternalId: earlier,
+            issueKey: "OLD-2",
+            teamId: "pas",
+            state: "merge_queue",
+          })
+          .where(eq(q.t.workItem.id, record.id)),
+      );
+      if (when === "other")
+        yield* q.exec(
+          q.orm
+            .update(q.t.workStart)
+            .set({ workspaceId: "other" })
+            .where(eq(q.t.workStart.itemId, record.id)),
+        );
+    });
+    const merge = async () => {
+      await recordConfirmedRemoteMerge(db, {
+        itemId: record.id,
+        repositoryOwner: "acme",
+        repositoryName: "app",
+        pullNumber: 11,
+        pullUrl: null,
+        mergeSha: "commit",
+        confirmedAt: 30,
+      });
+      await completeMergedItem(db, { itemId: record.id, now: 31 });
+    };
+    if (when === "before") await merge();
+    await deliver();
+    const imported = await db.run((q) => getWorkItemSteps(q, record.id));
+    if (when !== "other") expect(await splitLimit(db, null, imported!, settings)).toBe(0);
+    if (when !== "before") await merge();
+    await deliver();
+    expect((await messages()).filter((row) => row.op === "status")).toHaveLength(
+      when === "other" ? 0 : 1,
+    );
+  },
+);
+
+test("a refused split keeps the earlier part in place and cannot close on its merge alone", async () => {
+  const { db, earlier, deliver, messages } = await queuedLegacyPart("second");
+  await db.run((q) =>
+    syncWorkspaceMemberSteps(q, {
+      workspaceId: "ws",
+      userId: "ann",
+      role: "member",
+      active: false,
+      teamIds: [],
+      now: 30,
+    }),
+  );
+  await deliver();
+  expect(await db.transaction((q) => closeMergedSplitSteps(q, earlier, 40))).toBeNull();
+  await deliver();
+  const [split] = await splitOf(db, "older");
+  expect(split!.closedAt).toBeNull();
+  expect(await db.run((q) => splitPartsSteps(q, split!.id))).toMatchObject([
+    { id: earlier, position: 1, mergedAt: 40 },
+  ]);
+  const replies = (await messages()).filter((r) => r.idempotencyKey.startsWith("split-filed:"));
+  expect(replies).toHaveLength(1);
+  expect((replies[0]!.payload as { body: string }).body).toContain("Add tests");
+});
+
+test("redelivery after membership returns cannot undo a refused split", async () => {
+  const { db, deliver, messages } = await queuedLegacyPart(false);
+  const setMember = (active: boolean) =>
+    db.run((q) =>
+      syncWorkspaceMemberSteps(q, {
+        workspaceId: "ws",
+        userId: "ann",
+        role: "member",
+        active,
+        teamIds: active ? ["pas"] : [],
+        now: active ? 50 : 30,
+      }),
+    );
+  await setMember(false);
+  await deliver();
+  expect(
+    (await messages()).filter((r) => r.idempotencyKey.startsWith("split-filed:")),
+  ).toHaveLength(1);
+  await setMember(true);
+  await deliver();
+  expect(await db.run((q) => listWorkGroupChildrenSteps(q, "older"))).toHaveLength(0);
+});
+
+test("a superseded split cannot start work after the tracker read", async () => {
+  const { db, deliver } = await queuedLegacyPart(false);
+  let current = true;
+  await expect(
+    deliver({
+      signal: new AbortController().signal,
+      isCurrent: async () => true,
+      *isCurrentSteps(q) {
+        const result = current && (yield* getWorkItemSteps(q, "older"))?.state === "completed";
+        current = false;
+        return result;
+      },
+    }),
+  ).rejects.toThrow("superseded");
+  expect(await db.run((q) => listWorkGroupChildrenSteps(q, "older"))).toHaveLength(0);
+});
+
+test("a filed split cannot be replayed against a changed parent", async () => {
+  const { db, deliver } = await queuedLegacyPart(true);
+  await deliver();
+  await db.run((q) =>
+    q.exec(
+      q.orm
+        .update(q.t.workItem)
+        .set({ linearIssueId: "replacement" })
+        .where(eq(q.t.workItem.id, "older")),
+    ),
+  );
+  await expect(deliver()).rejects.toThrow("Split parent changed");
+});

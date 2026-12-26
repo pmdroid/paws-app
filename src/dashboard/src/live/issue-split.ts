@@ -3,6 +3,7 @@ import {
   itemIssueSplitsSteps,
   openQuestionKindsSteps,
   splitOfPartSteps,
+  splitPartIdForWorkSteps,
   splitPartsSteps,
   type Db,
   type IssueSplit,
@@ -90,9 +91,10 @@ export async function splitParentFor(
   visible: readonly WorkItemRecord[],
   facts: ReadonlyMap<string, WorkItemFact>,
 ): Promise<StatusSplitParent | undefined> {
-  const issueId = record.linearIssueId;
-  if (issueId === null) return undefined;
-  const found = await store.run((q) => splitOfPartSteps(q, issueId));
+  const found = await store.run(function* (q) {
+    const partId = yield* splitPartIdForWorkSteps(q, record);
+    return partId === null ? null : yield* splitOfPartSteps(q, partId);
+  });
   if (found === null) return undefined;
   const { split, position } = found;
   const parent = visible.find((entry) => entry.id === split.itemId);
