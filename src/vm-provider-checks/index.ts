@@ -10,7 +10,6 @@ export type {
   VmProviderChecksOptions,
   VmProviderKeyCheck,
 } from "./checks";
-export { exeDevKeyCheck } from "./exe-dev";
-export { boatKeyCheck } from "./hosted";
+export { bundledKeyCheck, vmPluginKeyChecks } from "./plugins";
 export { recordTailnetJoin } from "./tailscale";
 export type { TailnetJoin } from "./tailscale";

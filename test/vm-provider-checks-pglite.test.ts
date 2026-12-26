@@ -2,16 +2,18 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { boatTokenPath, exeDevTokenPath } from "../src/config";
+import { boatTokenPath, exeDevTokenPath, vmProviderTokenPath } from "../src/config";
 import { removeSecret, saveSecret } from "../src/credentials";
 import { vmProviderChecksSteps, type Db } from "../src/db";
 import { setJournalSink } from "../src/journal";
+import { createExeDevVmPlugin } from "../src/plugins";
 import { createFakeExeDev } from "../src/provisioning";
 import {
   createVmProviderChecks,
-  exeDevKeyCheck,
+  vmPluginKeyChecks,
   type VmProviderKeyCheck,
 } from "../src/vm-provider-checks";
+import { fakeVmProvider } from "./fake-vm-provider";
 import { describePglite, type PgliteTestDb } from "./pglite-fixtures";
 
 const opened: PgliteTestDb[] = [];
@@ -31,7 +33,7 @@ async function setup(connect: () => Promise<PgliteTestDb>) {
   const checks = createVmProviderChecks({
     db: handle.db,
     home,
-    checks: { "exe-dev": exeDevKeyCheck(exe) },
+    checks: vmPluginKeyChecks(home, [createExeDevVmPlugin(exe, () => false)], []),
     now: () => clock,
   });
   return { db: handle.db, home, exe, checks, tick: () => (clock += 1_000) };
@@ -40,6 +42,64 @@ async function setup(connect: () => Promise<PgliteTestDb>) {
 const rows = (db: Db) => db.run((q) => vmProviderChecksSteps(q));
 
 describePglite((connect) => {
+  test("disabled plugins and plugins claiming another credential cannot check a saved key", async () => {
+    const { db, home } = await setup(connect);
+    const { plugin, check } = fakeVmProvider("limited");
+    const other = { ...plugin, secret: { ...plugin.secret, name: "boat" }, checkKey: check };
+    expect(vmPluginKeyChecks(home, [], [other])).toEqual({});
+    let enabled = false;
+    const checks = createVmProviderChecks({
+      db,
+      home,
+      checks: vmPluginKeyChecks(home, [], [{ ...plugin, checkKey: check }]),
+      enabled: () => enabled,
+    });
+    await saveSecret(vmProviderTokenPath(home, "fake"), "synthetic");
+    expect(checks.canCheck("fake")).toBe(false);
+    await checks.runVmProviderChecks();
+    expect(await rows(db)).toEqual([]);
+    enabled = true;
+    await checks.runVmProviderChecks();
+    expect(await rows(db)).toMatchObject([{ name: "fake", state: "limited" }]);
+  });
+
+  test("a late plugin check cannot overwrite a replacement key or restore a cleared result", async () => {
+    const { db, home } = await setup(connect);
+    const { plugin } = fakeVmProvider();
+    const path = vmProviderTokenPath(home, "fake");
+    let started = Promise.withResolvers<void>();
+    let finish = Promise.withResolvers<void>();
+    const checkKey = async (key: string) => {
+      if (key === "replacement") return { state: "rejected" as const };
+      started.resolve();
+      await finish.promise;
+      return { state: "working" as const };
+    };
+    const checks = createVmProviderChecks({
+      db,
+      home,
+      checks: vmPluginKeyChecks(home, [], [{ ...plugin, checkKey }]),
+    });
+    await saveSecret(path, "first");
+    const earlier = checks.runVmProviderCheck("fake");
+    await started.promise;
+    await saveSecret(path, "replacement");
+    await checks.runVmProviderCheck("fake");
+    finish.resolve();
+    expect(await earlier).toBeNull();
+    expect(await rows(db)).toMatchObject([{ state: "rejected" }]);
+    started = Promise.withResolvers<void>();
+    finish = Promise.withResolvers<void>();
+    await saveSecret(path, "third");
+    const cleared = checks.runVmProviderCheck("fake");
+    await started.promise;
+    await removeSecret(path);
+    await checks.runVmProviderCheck("fake");
+    finish.resolve();
+    expect(await cleared).toBeNull();
+    expect(await rows(db)).toEqual([]);
+  });
+
   test("a working ls stores working, a 401 keeps last_working_at, a timeout is unreachable", async () => {
     const { db, home, exe, checks, tick } = await setup(connect);
     await saveSecret(exeDevTokenPath(home), "exe-token");

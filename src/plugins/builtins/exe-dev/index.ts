@@ -166,6 +166,14 @@ export function createExeDevVmPlugin(
   } satisfies VmRunnerBootstrap & Record<"start", unknown>;
 
   const plugin = {
+    async checkKey() {
+      const vms = await client.listVms();
+      const stopped = vms.filter((vm) => vm.status !== "running").length;
+      return {
+        state: "working" as const,
+        inventory: `${vms.length} ${vms.length === 1 ? "VM" : "VMs"}, ${stopped} not running`,
+      };
+    },
     catalogue: exeDevCatalogue,
     runnerBootstrap: bootstrap,
     definition: exeDevVmDefinition,
