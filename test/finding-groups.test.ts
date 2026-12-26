@@ -1371,18 +1371,17 @@ test("a Linear suggestion and a hidden Paws suggestion cannot receive a group", 
     try {
       await f.grouping.run("ws", new AbortController().signal);
       const group = (await listFindingGroups(f.db, "ws")).find((g) => g.suggestedIssue)!;
-      const get = await handleFindingGroupsRequest(
-        new Request("http://localhost/api/finding-groups"),
-        {
-          store: f.db,
-          principal: { workspaceId: "ws", userId: "ada" },
-          sessionIds: ["session"],
-        },
-      );
-      expect(
-        ((await get!.json()) as FindingGroupsResponse).groups.every((g) => !g.suggestedIssue),
-      ).toBe(true);
+      const req = new Request("http://localhost/api/finding-groups");
+      const principal = { workspaceId: "ws", userId: "ada" };
+      const options = { store: f.db, principal, sessionIds: ["session"] };
+      const get = await handleFindingGroupsRequest(req, options);
+      const { groups } = (await get!.json()) as FindingGroupsResponse;
+      expect(groups.every((g) => !g.suggestedIssue)).toBe(true);
       expect((await post(f, { action: "add", id: group.id }, ["session"])).status).toBe(409);
+      await insertQueuedItem(f.db, { id: "p", sessionKey: "private", title: "P", now: 1 });
+      const row = { findingId: group.memberIds[0]!, itemId: "p", headSha: "a", seenAt: 1 };
+      await write(f.db, (q) => q.orm.insert(q.t.reviewFindingItem).values(row));
+      expect((await post(f, { action: "file", id: group.id }, f.sessions)).status).toBe(403);
       expect(f.issues.comments).toHaveLength(0);
     } finally {
       await f.close();

@@ -71,9 +71,9 @@ function members(
     sessions !== undefined &&
     group.memberIds.some(
       (id) =>
-        !(items.get(id) ?? []).some((i) =>
-          itemVisibleWith({ id: i.itemId, sessionKey: i.sessionKey }, sessions),
-        ),
+        !items
+          .get(id)
+          ?.every((i) => itemVisibleWith({ id: i.itemId, sessionKey: i.sessionKey }, sessions)),
     )
   )
     return null;
@@ -250,8 +250,9 @@ export async function handleFindingGroupsRequest(
         const { workspaceId: scope, userId } = principal;
         const visible = yield* workspaceSessionIdsSteps(q, scope, userId, options.clientId);
         sessions = sessions?.filter((id) => visible.includes(id)) ?? visible;
-        if (!members(group, yield* snapshotSteps(q, ids), sessions)) throw conflict();
       }
+      const sources = members(group, yield* snapshotSteps(q, ids), sessions);
+      if (!sources) throw conflict();
       if (resume) yield* releaseFindingGroupActionSteps(q, group.id, "add");
       if (action.action !== "dismiss") {
         if (!(yield* claimFindingGroupActionSteps(q, group.id, action.action, ids, group)))
@@ -267,7 +268,7 @@ export async function handleFindingGroupsRequest(
           identifier = targets.get(group.id) ?? null;
           if (!identifier) throw conflict();
         } else if (save)
-          identifier = yield* save(q, { group, actor: principal, ...accessible, sessions, now });
+          identifier = yield* save(q, { group, actor: principal, ...sources, sessions, now });
       }
       for (const finding of rows) {
         if (action.action === "dismiss") {
