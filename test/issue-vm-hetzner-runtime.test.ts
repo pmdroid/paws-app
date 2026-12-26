@@ -313,7 +313,7 @@ test("an installed package cannot take over Hetzner servers yet", () => {
   expect(drivers.hetzner).toBeUndefined();
 });
 
-// Every case drives the real sweep, driver and reservation. Only the provider's answers are scripted.
+// Why: Every case drives the real sweep, driver and reservation, so only the provider answers are scripted.
 async function createAttempt(options: {
   preflight?: (stop: () => void, pause: () => void) => void;
   settingsCurrent?: (stop: () => void) => boolean;
