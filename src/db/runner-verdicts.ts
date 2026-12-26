@@ -60,7 +60,6 @@ export type RunnerVerdictsMissingCode =
 export type RunnerVerdictsMissing = {
   missing: RunnerVerdictsMissingCode;
   read?: "repository" | "labels";
-  agentDetail?: string;
   vmDetail?: string;
   access?: "repository" | "workspace";
   denied?: true;
@@ -98,7 +97,7 @@ export function runnerVerdictsMissingLine(missing: RunnerVerdictsMissing): strin
         ? "Waiting for issue labels"
         : "Waiting for repository settings";
     case "profile_missing":
-      return missing.agentDetail ?? "The item has no implementer profile";
+      return "The item has no implementer profile";
     case "vm_intake":
       return missing.vmDetail ?? "Waiting for issue VM admission";
     case "vm_disabled_no_runner":

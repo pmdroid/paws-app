@@ -64,12 +64,22 @@ export function pluginSettings(
         throw new PluginConfigError("Plugin settings revision conflict");
       return next;
     },
-    async prepare(file?: RepositoryConfig) {
+    async prepare(file?: RepositoryConfig, agent?: string | null) {
       if (!enabled()) return;
       const overrides = file && trustedPluginOverrides(file);
       if (overrides && overrides.commit !== file?.mainCommit)
         throw new PluginConfigError("Plugin settings require matching main");
-      const installed = registry();
+      // Invariant: Before selection validate explicit overrides. Only the chosen agent belongs to the run.
+      const selected = (id: string) =>
+        !id.startsWith("agent-provider:") ||
+        agent === undefined ||
+        id === "agent-provider:" + agent;
+      const required = (id: string) => selected(id) || Object.hasOwn(overrides?.values ?? {}, id);
+      const installed = createPluginRegistry(
+        (host?.installations ?? []).filter(({ definition }) =>
+          required(definition.kind + ":" + definition.name),
+        ),
+      );
       if (!installed.list().length) {
         if (overrides) resolvePluginInputs(installed, {}, { ...overrides, source: "trusted-main" });
         return;
@@ -77,10 +87,11 @@ export function pluginSettings(
       const settings = parse(await readSetting(store, await storageKey()));
       const inputs = resolvePluginInputs(
         installed,
-        settings.values,
+        Object.fromEntries(Object.entries(settings.values).filter(([id]) => required(id))),
         overrides && { ...overrides, source: "trusted-main" },
       );
-      return inputs.length ? inputs : undefined;
+      const frozen = inputs.filter(({ pluginId }) => selected(pluginId));
+      return frozen.length ? frozen : undefined;
     },
     async launch(itemId: string, inputs?: PluginInputs[]) {
       if (!inputs?.length) return;
