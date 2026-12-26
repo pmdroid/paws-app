@@ -1,3 +1,4 @@
+import { assertReviewerInstalledSteps, ReviewerNotInstalled } from "./missing-reviewer";
 import { itemAgentSteps, itemAgentWaitSteps, unsupportedProviderCommand } from "./workspace-agent";
 import { vmRetryQuestionSteps } from "./vm-retry";
 import {
@@ -333,6 +334,7 @@ import {
   readQueueSettings,
   readAgentSettings,
   resolveAgentProfiles,
+  reviewPath,
   IMPLEMENTERS,
   isImplementer,
   resolveBriefTemplate,
@@ -989,7 +991,7 @@ import {
   worktreeStartRef,
 } from "./sources";
 import {
-  createAcpCodexReviewer,
+  createAcpReviewer,
   createReviewCommandReviewer,
   hiddenPathsPrompt,
   GITHUB_READ_PROMPT,
@@ -7337,8 +7339,8 @@ export class Orchestrator {
 
     const reviewerAgent = (await deps.profiles?.())?.reviewer?.agent;
     const reviewer =
-      reviewerAgent === "grok" || reviewerAgent === "opencode"
-        ? createAcpCodexReviewer({ ...deps, postUpdate: this.updateHook(item) })
+      reviewerAgent && reviewPath(reviewerAgent) === "ACP reviewer"
+        ? createAcpReviewer({ ...deps, postUpdate: this.updateHook(item) })
         : createReviewCommandReviewer({ ...deps, postUpdate: this.updateHook(item) });
     const recorded = createDbCloseoutProgress(
       this.store,
@@ -7972,7 +7974,9 @@ export class Orchestrator {
   }
 
   private async checkReviewerModel(item: WorkItemRecord, runId: string): Promise<void> {
-    const { reviewer } = await this.profileSnapshot(runId);
+    const profiles = await this.profileSnapshot(runId);
+    await this.store.run((q) => assertReviewerInstalledSteps(q, item.id, profiles));
+    const { reviewer } = profiles;
     const found = await this.store.run(function* (q) {
       const implementation = (yield* lastSuccessfulImplementationSteps(q, item.id))?.model;
       if (!implementation || implementation !== reviewer.model) return null;
@@ -8049,7 +8053,10 @@ export class Orchestrator {
     await this.reconcileWaitingProfiles();
     const conflict = await this.checkReviewerModel(item, runId).then(
       () => null,
-      (error: unknown) => (error instanceof ReviewerModelConflict ? error : Promise.reject(error)),
+      (error: unknown) =>
+        error instanceof ReviewerModelConflict || error instanceof ReviewerNotInstalled
+          ? error
+          : Promise.reject(error),
     );
     if (conflict) return (await this.askAboutModel(item.id, conflict)) ? "asked" : null;
     if (!itemRunners) return null;
@@ -8187,8 +8194,13 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       if (asked) await this.flush();
       return asked;
     }
-    if (!(conflict instanceof ReviewerModelConflict)) return false;
     const item = await this.store.run((q) => getWorkItemSteps(q, itemId));
+    if (item && conflict instanceof ReviewerNotInstalled)
+      return this.askUnchangingError(
+        item,
+        `${item.key} can't continue: ${conflict.fix} Waiting won't change this. Fix it and choose Retry, or stop.`,
+      );
+    if (!(conflict instanceof ReviewerModelConflict)) return false;
     const sessionId = item && this.questionSession(item);
     const runId = item?.currentRunId;
     if (!item || !sessionId || !runId) return false;
@@ -15918,6 +15930,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     if (!requirements.length) return;
     const reason = unsupportedProviderCommand(profiles.implementer.agent, "probe");
     if (reason) throw new Error(reason);
+    await this.store.run((q) => assertReviewerInstalledSteps(q, item.id, profiles));
     const identities: AgentIdentity[] = [];
     for (const role of ["implementer", "reviewer"] as const) {
       const profile = profiles[role];
@@ -17393,7 +17406,7 @@ function defaultModel(
   agent: AgentProfile["agent"],
   catalogs: readonly ProfileModelCatalog[],
 ): string | null {
-  if (agent !== "claude" && agent !== "codex") return null;
+  if (reviewPath(agent) !== "review command") return null;
   return catalogDefaultModel(agent, catalogs);
 }
 

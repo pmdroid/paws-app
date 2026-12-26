@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import type { AcpEvent, RunAgentOptions, RunAgentResult } from "../src/acp";
 import { FINDING_FORMAT, reviewInstructions } from "../src/closeout-spec";
 import type { AgentProfiles } from "../src/config";
-import { createAcpCodexReviewer } from "../src/loop";
+import { createAcpReviewer } from "../src/loop";
 
 const finished: RunAgentResult = {
   role: "reviewer",
@@ -42,7 +42,7 @@ const refusal: AcpEvent = {
 
 function reviewer(outcomes: RunAgentResult[], signal?: AbortSignal, before: AcpEvent[] = []) {
   const runs: string[] = [];
-  const review = createAcpCodexReviewer({
+  const review = createAcpReviewer({
     pawsRoot: "/tmp/unused",
     launch: () => ({}),
     ...(signal ? { signal } : {}),
@@ -100,7 +100,7 @@ test("a refused tool call does not fail a review that finishes", async () => {
 
 function answering(replies: string[], tokens?: number, agent?: AgentProfiles["reviewer"]["agent"]) {
   const runs: RunAgentOptions[] = [];
-  const review = createAcpCodexReviewer({
+  const review = createAcpReviewer({
     pawsRoot: "/tmp/unused",
     launch: () => ({}),
     ...(agent

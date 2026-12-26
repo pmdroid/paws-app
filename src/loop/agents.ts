@@ -12,7 +12,7 @@ import type {
 } from "../acp";
 import type { AgentProfile, AgentProfiles } from "../config";
 import { runAgent } from "../acp";
-import type { CodexReviewer, ReviewResult } from "../closeout";
+import type { Reviewer, ReviewResult } from "../closeout";
 import {
   FINDING_FORMAT,
   parseFindings as parseReviewFindings,
@@ -77,7 +77,7 @@ export {
   POST_UPDATE_PROMPT,
 } from "../plugins";
 
-export function createAcpCodexReviewer(deps: AcpAgentDeps): CodexReviewer {
+export function createAcpReviewer(deps: AcpAgentDeps): Reviewer {
   let seq = 0;
   return {
     async review(request): Promise<ReviewResult> {
@@ -207,7 +207,7 @@ export function createAcpCodexReviewer(deps: AcpAgentDeps): CodexReviewer {
   };
 }
 
-export function createReviewCommandReviewer(deps: AcpAgentDeps): CodexReviewer {
+export function createReviewCommandReviewer(deps: AcpAgentDeps): Reviewer {
   let seq = 0;
   return {
     async review(request): Promise<ReviewResult> {

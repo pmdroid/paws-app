@@ -26,7 +26,7 @@ import { createFakeTracker } from "../src/linear";
 
 import { findOpenQuestion } from "../src/questions";
 
-import { attachOrchestrator, createAcpCodexReviewer, FakeGitHubIntegration } from "../src/loop";
+import { attachOrchestrator, createAcpReviewer, FakeGitHubIntegration } from "../src/loop";
 import {
   emptyReview,
   githubClient,
@@ -92,7 +92,7 @@ test("an ACP reviewer refused a terminal tool with only allow options finishes i
     ],
   };
   writeFileSync(scriptPath, JSON.stringify(script));
-  const reviewer = createAcpCodexReviewer({
+  const reviewer = createAcpReviewer({
     pawsRoot: layout.pawsRoot,
     home: layout.home,
     launch: () => ({
@@ -142,7 +142,7 @@ test("a 1M reviewer profile without its entry reviews on the standard model with
   };
   writeFileSync(scriptPath, JSON.stringify(script));
   const posted: string[] = [];
-  const reviewer = createAcpCodexReviewer({
+  const reviewer = createAcpReviewer({
     pawsRoot: layout.pawsRoot,
     home: layout.home,
     profiles: async () => ({

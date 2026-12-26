@@ -5,7 +5,7 @@ import { expect, setDefaultTimeout, test } from "bun:test";
 import { runAgent, type RunAgentOptions, type RunAgentResult } from "../src/acp";
 import { createCloseoutSession, workspacePolicyFiles } from "../src/closeout-spec";
 import { systemClock } from "../src/core";
-import { JobLoop, listWorkItems, OutboxDispatcher } from "../src/db";
+import { claimSettingSteps, JobLoop, listWorkItems, OutboxDispatcher, postgresDb } from "../src/db";
 import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
 import { attachOrchestrator } from "../src/loop";
 import { questionEffects } from "../src/loop/question-effects";
@@ -36,7 +36,7 @@ async function checksRun(input: RunAgentOptions): Promise<RunAgentResult> {
 }
 
 setDefaultTimeout(120_000);
-type Case = { reviewer?: string; fallback?: string; unsupported?: string };
+type Case = { reviewer?: string; fallback?: string; unsupported?: string; removed?: true };
 const cases: [string, Case][] = [
   ["an equal reviewer model asks", { reviewer: "implemented" }],
   [
@@ -46,6 +46,7 @@ const cases: [string, Case][] = [
   ["reverify asks again", { reviewer: "implemented", unsupported: "gpt-other" }],
   ["a different reviewer model places", { reviewer: "gpt-other" }],
   ["an unset reviewer model places", {}],
+  ["a reviewer removed during the work asks and names it", { removed: true }],
 ];
 
 for (const [name, setup] of cases)
@@ -64,7 +65,12 @@ for (const [name, setup] of cases)
           }
         : {},
     );
-    const { db, close } = await tempStore();
+    const { db: stored, close } = await tempStore();
+    let installed = ["claude", "codex"];
+    const agent = (id: string) => ({ id, label: id, version: "1.0.0", program: undefined });
+    const db = setup.removed
+      ? postgresDb(stored.orm, undefined, undefined, undefined, () => installed.map(agent))
+      : stored;
     await withoutForeignKeys(db);
     const tracker = createFakeTracker([{ ...issue, description: null }]);
     const [jobs, outbox] = [new JobLoop(db, systemClock), new OutboxDispatcher(db, systemClock)];
@@ -74,6 +80,7 @@ for (const [name, setup] of cases)
       repository,
       async (input) => {
         if (input.role === "reviewer" && !input.prepareOnly) reviewed.push(input.profile?.model);
+        if (input.role === "implementer" && !input.prepareOnly) installed = ["claude"];
         const checks = input.role === "implementer" && input.checkpoint === false;
         return checks && !input.prepareOnly ? checksRun(input) : runAgent(input);
       },
@@ -106,6 +113,13 @@ for (const [name, setup] of cases)
         const one = (table: typeof q.t.workspace | typeof q.t.workItem) =>
           q.one(q.orm.select({ id: table.id }).from(table));
         const [workspace, item] = [yield* one(q.t.workspace), yield* one(q.t.workItem)];
+        const profile = { agent: "claude", model: "test-claude-model" };
+        yield* claimSettingSteps(
+          q,
+          `workspace-implementer:${workspace!.id}`,
+          JSON.stringify({ version: 1, profile }),
+          Date.now(),
+        );
         const ids = { workspaceId: workspace!.id, itemId: item!.id, quotaScope: "unknown" };
         const b = { ...ids, ...owner, ...box, ...implemented, resolvedModel: "implemented" };
         const insert = (table: unknown, values: object) =>
@@ -123,6 +137,14 @@ for (const [name, setup] of cases)
             ...{ state: "unsupported_model", source: "result", sourceId: "s", observedAt: 1 },
           });
       });
+      if (setup.removed) {
+        await until(async () => ["awaiting_input", "failed"].includes((await state()) ?? ""));
+        expect([await state(), reviewed]).toEqual(["awaiting_input", []]);
+        expect(tracker.questions.map(({ body }) => body).join()).toContain(
+          "the reviewer is set to Codex",
+        );
+        return;
+      }
       if (setup.reviewer !== "implemented") {
         await until(async () => reviewed.length > 0 || (await state()) === "failed");
         expect([reviewed.length, tracker.questions]).toEqual([1, []]);

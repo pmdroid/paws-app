@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import type { CodexReviewer, ReviewRequest, ReviewResult } from "../closeout";
+import type { Reviewer, ReviewRequest, ReviewResult } from "../closeout";
 import { createPluginRegistry, reviewStage, type StageNeed, type StagePlugin } from "../plugins";
 import { withStageContext } from "./stage-context";
 
@@ -13,7 +13,7 @@ export const isIndependentOfImplementer = (stage: Pick<StagePlugin<StageNeed>, "
 /* Invariant: One reviewer turn. Retries, rounds, bypasses, the failing severity and the question when rounds run out stay in Closeout and the loop. */
 export async function runReviewStage(
   request: ReviewRequest,
-  reviewer: CodexReviewer,
+  reviewer: Reviewer,
   stage: Pick<typeof reviewStage, "run"> = reviewStage,
 ): Promise<ReviewResult> {
   let review: ReviewResult | undefined;

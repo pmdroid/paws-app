@@ -23,7 +23,7 @@ export {
   teamRepositoryDenial,
 } from "./repository-access";
 export {
-  createAcpCodexReviewer,
+  createAcpReviewer,
   createReviewCommandReviewer,
   implementPrompt,
   parseFindings,

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { runCloseoutGate } from "./run";
-import type { CodexReviewer } from "./reviewer";
+import type { Reviewer } from "./reviewer";
 import type { CloseoutBypass } from "./bypass";
 import type { CloseoutCommandPort, CloseoutProgressStep, Finding } from "../closeout-spec";
 
@@ -95,7 +95,7 @@ async function scenario({ reviewFirst = true, findings = [], failing = [], bypas
       };
     },
   };
-  const reviewer: CodexReviewer = {
+  const reviewer: Reviewer = {
     async review() {
       events.push("review");
       await Promise.resolve();
