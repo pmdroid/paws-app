@@ -92,15 +92,7 @@ export {
   readCollaboratorPermission,
   type RepositoryPermission,
 } from "./collaborator-permission";
-export {
-  commentOnPullRequest,
-  createFakeReviewReplies,
-  editPullRequestComment,
-  listPullRequestComments,
-  reactToComment,
-  replyToReviewComment,
-  resolveReviewThread,
-} from "./review-replies";
+export { createFakeReviewReplies, reactToComment, resolveReviewThread } from "./review-replies";
 export type { ReviewThread } from "./review-threads";
 export {
   listMergedPullsSince,
@@ -167,7 +159,7 @@ export type { GitHubClient, GitHubResponse, SerialMergeResult, CiCheckState } fr
 export type { GitHubDelivery, GitHubWebhook } from "./webhook";
 export type { GitHubBinding } from "./binding";
 
-export { closeStoppedPull, deleteRemoteBranch } from "./stopped";
+export { deleteRemoteBranch } from "./stopped";
 export { deleteHiddenRef } from "./hidden-ref";
 export { mergedPullHeads, readPullMerge } from "./merged-pulls";
 export {

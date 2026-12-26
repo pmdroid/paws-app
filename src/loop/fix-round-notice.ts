@@ -17,8 +17,10 @@ import {
   type Q,
   type Steps,
 } from "../db";
+import { readyValue } from "../git";
 import { blockingIssuesSteps } from "../intake";
 import { REBASE_CONFLICT_INSTRUCTION } from "../merge";
+import type { ChangeRef, CodeHost, RepositoryId } from "../plugins";
 import { CI_REVIEW_WAIT_SOURCE } from "./pull-ci";
 import { REVIEW_REPLY_MARKER } from "./review-replies";
 
@@ -185,20 +187,22 @@ export const GITHUB_OUTBOX_OP = {
   notice: "pull.notice",
 } as const;
 
-export type GitHubOutboxWrites = {
-  commentOnPullRequest(prNumber: number, body: string): Promise<void>;
+export type PullOutboxHost = Readonly<{
+  changes: Pick<CodeHost["changes"], "comment" | "comments" | "editComment">;
+  repository: RepositoryId;
   reactToComment(commentId: number, on: "review" | "conversation"): Promise<void>;
-  pullRequestComments(prNumber: number): Promise<{ id: number; body: string }[]>;
-  editComment(commentId: number, body: string): Promise<void>;
-};
+}>;
 
 function outboxMarker(id: number): string {
   return `<!-- paws-outbox:${id} -->`;
 }
 
+const conversation = async (host: PullOutboxHost, change: ChangeRef) =>
+  readyValue(await host.changes.comments(change)).filter(({ kind }) => kind === "conversation");
+
 export async function deliverGitHubOutbox(
   message: Pick<OutboxRow, "id" | "attempts" | "op" | "payload">,
-  github: GitHubOutboxWrites,
+  host: PullOutboxHost,
 ): Promise<void> {
   const payload = message.payload as {
     pullNumber: number;
@@ -207,46 +211,45 @@ export async function deliverGitHubOutbox(
     on?: "review" | "conversation";
     stage?: NoticeStage;
   };
+  const change = { repository: host.repository, number: payload.pullNumber };
   const marker = outboxMarker(message.id);
   const posted = async () =>
     message.attempts > 1 &&
-    (await github.pullRequestComments(payload.pullNumber)).some((comment) =>
-      comment.body.includes(marker),
-    );
+    (await conversation(host, change)).some((comment) => comment.body.includes(marker));
   if (message.op === GITHUB_OUTBOX_OP.notice && payload.body !== undefined && payload.stage) {
     if (payload.stage !== "finished" && (await posted())) return;
     const body = payload.stage === "finished" ? payload.body : `${payload.body}\n${marker}`;
-    return deliverNotice(github, payload.pullNumber, payload.stage, body);
+    return deliverNotice(host, change, payload.stage, body);
   }
   if (message.op === GITHUB_OUTBOX_OP.comment && payload.body !== undefined) {
-    if (await posted()) return;
-    return github.commentOnPullRequest(payload.pullNumber, `${payload.body}\n${marker}`);
+    if (!(await posted()))
+      readyValue(await host.changes.comment(change, `${payload.body}\n${marker}`));
+    return;
   }
   if (message.op === GITHUB_OUTBOX_OP.reaction && payload.commentId !== undefined && payload.on)
-    return github.reactToComment(payload.commentId, payload.on);
+    return host.reactToComment(payload.commentId, payload.on);
   throw new Error(`Unknown GitHub outbox op: ${message.op}`);
 }
 
 async function deliverNotice(
-  github: GitHubOutboxWrites,
-  pullNumber: number,
+  host: PullOutboxHost,
+  change: ChangeRef,
   stage: NoticeStage,
   body: string,
 ): Promise<void> {
-  const comments = await github.pullRequestComments(pullNumber);
-  const open = comments.findLast((comment) =>
+  const open = (await conversation(host, change)).findLast((comment) =>
     comment.body.includes(stage === "finished" ? WORKING : NOTICED),
   );
-  if (stage === "finished") {
-    if (open)
-      await github.editComment(
-        open.id,
-        open.body.replace(WORKING_LEAD, "🐾 Paws worked on this:").replace(`\n${WORKING}`, ""),
-      );
-    return;
-  }
-  if (open) return github.editComment(open.id, body);
-  return github.commentOnPullRequest(pullNumber, body);
+  if (stage === "finished" && !open) return;
+  const text =
+    open && stage === "finished"
+      ? open.body.replace(WORKING_LEAD, "🐾 Paws worked on this:").replace(`\n${WORKING}`, "")
+      : body;
+  readyValue(
+    open
+      ? await host.changes.editComment(change, open.id, text)
+      : await host.changes.comment(change, text),
+  );
 }
 
 function ciCause(rounds: readonly CiRound[]): string {

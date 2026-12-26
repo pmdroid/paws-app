@@ -23,7 +23,9 @@ import {
   applyLinearCommandSteps,
   type Q,
 } from "../../src/db";
-import { closeStoppedPull, createFetchGitHubClient } from "../../src/github";
+import { boundGitHubHost } from "../../src/code-host";
+import { createFetchGitHubClient } from "../../src/github";
+import { closeStoppedChange } from "../../src/loop/close-change";
 import { createFakeTracker, createFakeLinearIssueLifecycle } from "../../src/linear";
 import { readyItemsSteps, syncItemDependencies } from "../../src/intake";
 import { Orchestrator, type OrchestratorOptions } from "../../src/loop";
@@ -107,6 +109,20 @@ export async function probePublicationStop(
   let duplicates = false;
   let branch = "";
   let onToken: (() => void) | undefined;
+  const pull = () => ({
+    number: 7,
+    html_url: "https://github.com/owner/repo/pull/7",
+    title: "Stop",
+    state: "open",
+    user: null,
+    head: {
+      ref: wrongBranch ? "somebody-else" : branch,
+      sha: "a".repeat(40),
+      repo: { full_name: wrongFork ? "foreign/repo" : "owner/repo" },
+    },
+    base: { ref: "main", sha: "b".repeat(40), repo: { full_name: "owner/repo" } },
+    created_at: "2026-01-01T00:00:00Z",
+  });
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -125,22 +141,15 @@ export async function probePublicationStop(
       if (request.method === "GET") {
         if (url.pathname === "/repos/owner/repo/git/ref/heads/paws/own-1")
           return new Response(null, { status: 404 });
-        const pull = {
-          number: 7,
-          state: "open",
-          head: {
-            ref: wrongBranch ? "somebody-else" : branch,
-            repo: { full_name: wrongFork ? "foreign/repo" : "owner/repo" },
-          },
-          base: { ref: "main", repo: { full_name: "owner/repo" } },
-        };
-        return Response.json(open ? (duplicates ? [pull, pull] : [pull]) : []);
+        if (url.pathname === "/repos/owner/repo/git/ref/heads/main")
+          return Response.json({ object: { type: "commit", sha: "b".repeat(40) } });
+        return Response.json(open ? (duplicates ? [pull(), pull()] : [pull()]) : []);
       }
       if (request.method === "PATCH" && patchFails)
         return Response.json({ message: "temporary error" }, { status: 503 });
       if (request.method === "PATCH") {
         open = false;
-        return Response.json({ number: 7, state: "closed" });
+        return Response.json({ ...pull(), state: "closed" });
       }
       throw new Error("Unexpected GitHub operation");
     },
@@ -197,13 +206,9 @@ export async function probePublicationStop(
     return { orchestrator, jobs };
   };
   let current = create();
-  const input = () => ({
-    client: github.client,
-    owner: "owner",
-    repo: "repo",
-    branch,
-    tokenProvider: github.tokenProvider,
-  });
+  const refused = async () => ({ state: "refused", message: "Unused" }) as const;
+  const { changes } = boundGitHubHost(github, { gitAccess: refused, bot: refused });
+  const input = () => ({ changes, repository: "owner/repo", branch });
   try {
     await insertItem({
       id: "item",
@@ -313,19 +318,19 @@ export async function probePublicationStop(
     );
     observe(
       "cleanup is idempotent when no open PR remains",
-      !(await closeStoppedPull(input())),
+      !(await closeStoppedChange(input())),
       calls.length,
     );
     open = true;
     wrongBranch = true;
     const before = calls.filter((call) => call.method === "PATCH").length;
-    await assert.rejects(closeStoppedPull(input()), /does not match/);
+    assert.equal(await closeStoppedChange(input()), false);
     wrongBranch = false;
     wrongFork = true;
-    await assert.rejects(closeStoppedPull(input()), /does not match/);
+    assert.equal(await closeStoppedChange(input()), false);
     wrongFork = false;
     duplicates = true;
-    await assert.rejects(closeStoppedPull(input()), /identify/);
+    await assert.rejects(closeStoppedChange(input()), /identify/);
     duplicates = false;
     observe(
       "foreign branches, fork repositories and ambiguous PRs never mutate GitHub",
@@ -335,7 +340,7 @@ export async function probePublicationStop(
     const controller = new AbortController();
     controller.abort();
     const prior = calls.length;
-    await assert.rejects(closeStoppedPull({ ...input(), signal: controller.signal }));
+    await assert.rejects(closeStoppedChange({ ...input(), signal: controller.signal }));
     observe(
       "cancelled cleanup never acquires or sends a GitHub request",
       calls.length === prior,
