@@ -980,10 +980,11 @@ async function snapshotAgentSession(
   redact?: (text: string) => string,
 ): Promise<void> {
   const support = (options.sessionSupport ?? sessionFor)(agent);
-  if (!support || (redact && redact(session.sessionId) !== session.sessionId)) return;
+  if (!support) return;
   const stagingName = `.session-${randomUUID()}.tmp`;
   const stagingPath = join(options.outputDirectory, stagingName);
   try {
+    if (redact && redact(session.sessionId) !== session.sessionId) return;
     options.openCodeExecution?.clean();
     const fd = outputFile(options.outputDirectory, stagingName, options.resultsGid);
     let bundle: Awaited<ReturnType<typeof writeFileSessionBundle>>;
@@ -1404,6 +1405,9 @@ export async function executeRunnerCommand(
   let checkout: string | undefined;
   let runTemp: string | undefined;
   const redaction = new AccountRedaction();
+  // Security: A short account value must not obscure a longer GitHub token prefix.
+  if (command.type === "run" && command.githubRead)
+    redaction.beforeText = (text) => redactGitHubTokens(text, githubRead?.tokens());
   const sessionRedactor = () =>
     command.type === "run" && command.githubRead
       ? (text: string) => redactGitHubTokens(redaction.bytes(text), githubRead?.tokens())

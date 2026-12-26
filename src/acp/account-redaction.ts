@@ -3,6 +3,7 @@ import type { RunAgentResult } from "./types";
 // Security: A sign-in may be removed or renewed by the time a turn reports an error.
 export class AccountRedaction {
   #values: string[] = [];
+  beforeText?: (text: string) => string;
   refresh?: () => void;
 
   remember(values: readonly string[]) {
@@ -23,6 +24,7 @@ export class AccountRedaction {
   }
 
   text(input: string): string {
+    if (this.beforeText && this.contains(input)) input = this.beforeText(input);
     // Invariant: Redaction must not expand bounded protocol fields, including byte-limited tails.
     for (const value of this.#values)
       input = input.replaceAll(
@@ -34,7 +36,8 @@ export class AccountRedaction {
 
   bytes(input: string): string {
     for (const value of this.#values)
-      input = input.replaceAll(Buffer.from(value).toString("latin1"), "[redacted]");
+      if (input.includes(Buffer.from(value).toString("latin1")))
+        throw new Error("An account sign-in prevents a safe session snapshot.");
     return input;
   }
 

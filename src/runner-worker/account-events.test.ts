@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { AccountRedaction } from "../acp";
-import { RunnerEventSchema } from "../runner-protocol";
+import { redactGitHubTokens, RunnerEventSchema } from "../runner-protocol";
 import { accountSafeEvent } from "./account-events";
 
 test("a renewed account stays out of live messages and the runner refuses secret tool arguments", () => {
@@ -86,4 +86,14 @@ test("short keys cannot corrupt a Closeout attempt or a plan state", () => {
   expect(
     accountSafeEvent({ type: "plan", steps: [{ status: "pending", content: "a" }] }, keys),
   ).toMatchObject({ steps: [{ status: "pending", content: "*" }] });
+});
+
+test("a short account key cannot obscure a GitHub prefix before redaction", () => {
+  const keys = new AccountRedaction();
+  keys.remember(["ghs_"]);
+  keys.beforeText = (text) => redactGitHubTokens(text);
+  const body = "synthetic".repeat(4);
+  const event = accountSafeEvent({ type: "reply", text: "ghs_" + body }, keys);
+  expect(event).toEqual({ type: "reply", text: "[redacted]" });
+  expect(() => keys.bytes("ghs_" + body)).toThrow("safe session snapshot");
 });

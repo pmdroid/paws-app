@@ -300,40 +300,42 @@ test.skipIf(!linux)(
   },
 );
 
-test("the session snapshot redacts a sign-in even if a read chunk ends in the middle of it", async () => {
-  const { home, execute, writeSession, bundle, project } = await fixture();
-  const key = "synthetic-hyphenated-account-key";
-  mkdirSync(join(home, ".paws"), { recursive: true });
-  writeFileSync(
-    join(home, ".paws/api-key.json"),
-    JSON.stringify({ kind: "api_key", agent: "claude", key }),
-  );
-  const prefix = "x".repeat(196_608 - 13) + " ";
-  const next = "synthetic-replacement-key";
-  const result = await execute([
-    ...writeSession(prefix + key + " tail " + next),
-    {
-      type: "write_file",
-      path: join(project, SESSION, "subagents", key, "child.jsonl"),
-      content: "sidecar",
-    },
-    {
-      type: "write_file",
-      path: join(project, SESSION, "subagents", next + ".jsonl"),
-      content: "sidecar",
-    },
-    {
-      type: "write_file",
-      path: join(home, ".paws/api-key.json"),
-      content: JSON.stringify({ kind: "api_key", agent: "claude", key: next }),
-    },
-    { type: "end" },
-  ]);
-  expect(result.run.stopReason).toBe("end_turn");
-  const entries = bundle();
-  expect(entries.map((e) => e.path).join(" ")).not.toContain("synthetic-");
-  const [entry] = entries;
-  const text = Buffer.from(entry!.data, "base64").toString();
-  expect(text.slice(prefix.length)).toBe("[redacted] tail [redacted]");
-  expect(text.slice(0, prefix.length) === prefix).toBe(true);
-});
+test("a snapshot containing a sign-in is withheld without damaging a completed turn", async () => {
+  const original = "synthetic-hyphenated-account-key";
+  const renewed = "synthetic-replacement-key";
+  for (const source of ["boundary", "syntax", "filename", "renewed"]) {
+    const { home, execute, writeSession, output, project } = await fixture();
+    const key = source === "syntax" ? "null" : original;
+    mkdirSync(join(home, ".paws"), { recursive: true });
+    const path = join(home, ".paws/api-key.json");
+    const account = (value: string) =>
+      JSON.stringify({ kind: "api_key", agent: "claude", key: value });
+    writeFileSync(path, account(key));
+    const content =
+      source === "boundary"
+        ? "x".repeat(196_608 - 13) + key
+        : source === "syntax"
+          ? '{"parentUuid":null}'
+          : source === "renewed"
+            ? renewed
+            : "session";
+    const result = await execute([
+      ...writeSession(content),
+      {
+        type: "write_file",
+        path: join(
+          project,
+          SESSION,
+          "subagents",
+          source === "filename" ? key + ".jsonl" : "extra.jsonl",
+        ),
+        content: "sidecar",
+      },
+      { type: "write_file", path, content: account(renewed) },
+      { type: "end" },
+    ]);
+    expect(result.run.stopReason).toBe("end_turn");
+    expect(existsSync(join(output, "session.json"))).toBe(false);
+    expect(existsSync(join(output, "session.ndjson.gz"))).toBe(false);
+  }
+}, 30000);
