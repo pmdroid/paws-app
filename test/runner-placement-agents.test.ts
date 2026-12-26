@@ -21,6 +21,12 @@ test("only a runner with the workspace agent's exact program can take the saved 
     await queue(itemId);
     const agent = "sample-agent";
     const provider = createFakeAgentProvider(agent, "plugin");
+    expect(providerProgramPin(provider)).toEqual({ program: null });
+    provider.definition = {
+      ...provider.definition,
+      configSchema: { type: "object", properties: {} },
+      configuration: { schemaVersion: 1, repoOverrideKeys: [] },
+    };
     const pin = {
       name: "sample-program",
       version: "2.0.0",
