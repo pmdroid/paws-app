@@ -313,7 +313,6 @@ import {
   revokeInstallationToken,
   githubHttpsUrl,
   createGitHubGitReader,
-  createGitHubSnapshotReader,
   branchContains,
   githubSourceRepository,
   parseGitHubRemote,
@@ -1252,14 +1251,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       return undefined;
     }
   };
-  const snapshotReader = createGitHubSnapshotReader({
-    locate: (name) => {
-      const repository = repositoryBinding(name);
-      const binding =
-        repository && githubBinding(authProvider(runtime, repository, "read", resolveApp));
-      return binding ? { ...binding, owner: repository.owner, repo: repository.repo } : null;
-    },
-  });
   const gitHubAccess = createGitHubRepositoryAccess({
     account: (repository, access) => authProvider(runtime, repository, access, resolveApp),
   });
@@ -1267,10 +1258,14 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     const binding = githubBinding(authProvider(runtime, repository, access, resolveApp));
     return binding && boundGitHubHost(binding, gitHubAccess);
   };
+  const repositoryHost = (name: string) => {
+    const repository = repositoryBinding(name);
+    return repository && codeHost(repository, "read");
+  };
   repositoryAccess ??= runnerRepositoryAccess(runtime, resolveApp);
   repositoryAccess &&= {
     ...repositoryAccess,
-    granted: repositoryGrant({ store, reader: snapshotReader }),
+    granted: repositoryGrant({ store, codeHost: repositoryHost }),
     listed: listedRepository(store),
     host: gitHubAccess,
   };
@@ -1355,7 +1350,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   };
   const repositorySummaries = createRepositorySummaries({
     store,
-    reader: snapshotReader,
+    codeHost: repositoryHost,
     readConfig: readRepositoryConfig,
     secretsDir: paths.secretsDir,
   });
@@ -3088,7 +3083,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         JOB_KIND.ciHistory,
         itemCiJob(store, (repository) => {
           const selected = repositoryBinding(repository);
-          return selected && githubBinding(authProvider(runtime, selected, "read", resolveApp));
+          return selected && codeHost(selected, "read");
         }),
       );
       created.jobs.register(ISSUE_VM_SWEEP_JOB, () => issueVmSweep());

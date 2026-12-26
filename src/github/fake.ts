@@ -1,4 +1,3 @@
-import { deflateRawSync } from "node:zlib";
 import type {
   GitHubApp,
   InstallationToken,
@@ -533,29 +532,82 @@ export function createFakeCheckRuns(runs: Record<string, FakeCheckRun[]> = {}): 
   return fake;
 }
 
+type FakeCiJob = {
+  id?: number;
+  name: string;
+  status?: string;
+  conclusion: string | null;
+  run_attempt?: number;
+};
+
 export type FakeCiRun = {
   id: number;
   run_attempt?: number;
   head_sha: string;
   head_branch: string;
+  event?: string;
   status?: string;
   conclusion?: string | null;
-  receipt?: unknown;
-  jobs?: readonly {
-    name: string;
-    status: string;
-    conclusion: string | null;
-    run_attempt?: number;
-  }[];
+  updated_at?: string;
+  run_started_at?: string;
+  html_url?: string;
+  path?: string;
+  jobs?: readonly FakeCiJob[];
   jobCount?: number;
 };
 
+type FakeCiRequest = { method: string; path: string; body?: unknown };
+
 export function createFakeCiRuns(runs: FakeCiRun[] = []) {
   const cancelled: number[] = [];
+  const url = (repository: string, run: FakeCiRun) =>
+    `https://github.com/${repository}/actions/runs/${run.id}`;
+  const jobsOf = (run: FakeCiRun) =>
+    (run.jobs ?? []).map((job, i) => ({ id: run.id * 100 + i, status: "completed", ...job }));
+  const shown = (repository: string, run: FakeCiRun) => ({
+    run_attempt: 1,
+    status: "completed",
+    conclusion: (run.status ?? "completed") === "completed" ? "success" : null,
+    event: "push",
+    path: ".github/workflows/ci.yml",
+    html_url: url(repository, run),
+    head_repository: { full_name: repository },
+    run_started_at: "2026-12-04T00:17:00Z",
+    updated_at: "2026-12-04T00:17:00Z",
+    ...run,
+  });
+  const listed = (path: string) => {
+    const branch = /\/actions\/workflows\/ci\.yml\/runs\?branch=([^&]+)/.exec(path)?.[1];
+    if (branch) return runs.filter((run) => run.head_branch === decodeURIComponent(branch));
+    const head = /\/actions\/runs\?head_sha=([^&]+)/.exec(path)?.[1];
+    return head ? runs.filter((run) => run.head_sha === head) : null;
+  };
+  /* Why: A run lists its cancelled jobs like failed ones, and only the commit's checks tell them apart. */
+  const checks = ({ body }: FakeCiRequest) => {
+    const { query, variables } = (body ?? {}) as {
+      query?: string;
+      variables?: { owner?: string; repo?: string; commit?: string };
+    };
+    const own = runs.filter((run) => run.head_sha === variables?.commit);
+    if (!query?.includes("query CommitChecks") || own.length === 0) return null;
+    const repository = `${variables?.owner}/${variables?.repo}`;
+    const nodes = own.flatMap((run) =>
+      jobsOf(run).map(({ id, name, status, conclusion }): FakeCheckContext => ({
+        name,
+        status: status.toUpperCase(),
+        conclusion: conclusion?.toUpperCase() ?? null,
+        databaseId: id,
+        detailsUrl: `${url(repository, run)}/job/${id}`,
+        checkSuite: { app: { slug: "github-actions" }, workflowRun: null },
+      })),
+    );
+    const object = { oid: variables?.commit, statusCheckRollup: { contexts: fakeContexts(nodes) } };
+    return { status: 200, body: { data: { repository: { object } } } };
+  };
   return {
     runs,
     cancelled,
-    respond(request: { method: string; path: string }): GitHubResponse | null {
+    respond(request: FakeCiRequest): GitHubResponse | null {
       const cancel = /\/actions\/runs\/(\d+)\/cancel$/.exec(request.path);
       const target = cancel && runs.find((run) => run.id === Number(cancel[1]));
       if (request.method === "POST" && target) {
@@ -564,73 +616,35 @@ export function createFakeCiRuns(runs: FakeCiRun[] = []) {
         cancelled.push(target.id);
         return { status: 202, body: {} };
       }
+      if (request.path === "/graphql") return checks(request);
       if (request.method !== "GET") return null;
-      const listed = /\/actions\/workflows\/ci\.yml\/runs\?(head_sha|branch)=([^&]+)/.exec(
-        request.path,
-      );
-      if (listed) {
-        const value = decodeURIComponent(listed[2]!);
-        const workflow_runs = runs
-          .filter((run) => (listed[1] === "branch" ? run.head_branch : run.head_sha) === value)
-          .map((run) => ({
-            run_attempt: 1,
-            status: "completed",
-            conclusion: "success",
-            ...run,
-          }));
-        return { status: 200, body: { workflow_runs } };
-      }
-      const jobs = /\/actions\/runs\/(\d+)\/jobs\?filter=latest&per_page=100$/.exec(request.path);
-      if (jobs) {
-        const run = runs.find((each) => each.id === Number(jobs[1]));
-        if (!run?.jobs) return null;
+      const repository = request.path.split("/").slice(2, 4).join("/");
+      const found = listed(request.path);
+      if (found)
         return {
           status: 200,
           body: {
-            total_count: run.jobCount ?? run.jobs.length,
-            jobs: run.jobs.map((job) => ({
-              run_id: run.id,
-              head_sha: run.head_sha,
-              run_attempt: run.run_attempt ?? 1,
-              ...job,
-            })),
+            total_count: found.length,
+            workflow_runs: found.map((run) => shown(repository, run)),
           },
         };
-      }
-      const artifacts = /\/actions\/runs\/(\d+)\/artifacts/.exec(request.path);
-      const zip = /\/actions\/artifacts\/(\d+)\/zip$/.exec(request.path);
-      const run = runs.find((each) => each.id === Number((artifacts ?? zip)?.[1]));
-      if (!run || run.receipt === undefined)
-        return artifacts ? { status: 200, body: { artifacts: [] } } : null;
-      if (artifacts)
-        return { status: 200, body: { artifacts: [{ id: run.id, name: "ci-result" }] } };
-      return zip
-        ? { status: 200, body: zipOf("ci-result.json", JSON.stringify(run.receipt)) }
-        : null;
+      const jobs = /\/actions\/runs\/(\d+)\/(?:attempts\/\d+\/)?jobs\?/.exec(request.path);
+      const run = jobs && runs.find((each) => each.id === Number(jobs[1]));
+      if (!run?.jobs) return null;
+      return {
+        status: 200,
+        body: {
+          total_count: run.jobCount ?? run.jobs.length,
+          jobs: jobsOf(run).map((job) => ({
+            run_id: run.id,
+            head_sha: run.head_sha,
+            run_attempt: run.run_attempt ?? 1,
+            ...job,
+          })),
+        },
+      };
     },
   };
-}
-
-function zipOf(name: string, text: string): Uint8Array {
-  const file = new TextEncoder().encode(name);
-  const data = deflateRawSync(new TextEncoder().encode(text));
-  const central = 30 + file.length + data.length;
-  const end = central + 46 + file.length;
-  const bytes = new Uint8Array(end + 22);
-  const view = new DataView(bytes.buffer);
-  view.setUint32(0, 0x04034b50, true);
-  view.setUint16(26, file.length, true);
-  bytes.set(file, 30);
-  bytes.set(data, 30 + file.length);
-  view.setUint32(central, 0x02014b50, true);
-  view.setUint16(central + 10, 8, true);
-  view.setUint32(central + 20, data.length, true);
-  view.setUint16(central + 28, file.length, true);
-  bytes.set(file, central + 46);
-  view.setUint32(end, 0x06054b50, true);
-  view.setUint16(end + 10, 1, true);
-  view.setUint32(end + 16, central, true);
-  return bytes;
 }
 
 export type FakeGitData = {

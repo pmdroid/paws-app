@@ -534,6 +534,7 @@ const run = (id: number, over: object = {}) => ({
   run_started_at: "2026-01-01T00:00:00Z",
   updated_at: "2026-01-01T00:01:00Z",
   html_url: `https://github.com/acme/widgets/actions/runs/${id}`,
+  head_repository: { full_name: "acme/widgets" },
   ...over,
 });
 const actions =

@@ -297,6 +297,9 @@ export function githubClient(
     async request(req): Promise<GitHubResponse> {
       seen.push(req.path);
       if (req.path === "/graphql") {
+        const { query } = req.body as { query: string };
+        if (query.includes("mergeQueue("))
+          return { status: 200, body: { data: { repository: { mergeQueue: null } } } };
         const { head } = (req.body as { variables: { head: string } }).variables;
         return { status: 200, body: fakeMergeReadiness(head) };
       }
@@ -340,18 +343,37 @@ export function githubClient(
           body: { number: opened.number, html_url: opened.url, body: body.body },
         };
       }
-      if (req.method === "GET" && /\/pulls\/\d+$/.test(req.path)) {
+      if (["GET", "PATCH"].includes(req.method) && /\/pulls\/\d+$/.test(req.path)) {
         const number = Number(req.path.split("/").at(-1));
         const pull = github.opened[number - 1];
         if (!pull) return { status: 404, body: {} };
+        if (req.method === "PATCH") Object.assign(pull, req.body);
         const sha = mergeShas.get(number);
+        const repo = { full_name: pull.repository };
         return {
           status: 200,
           body: {
+            number,
+            title: pull.title,
+            state: sha ? "closed" : "open",
+            user: { login: "paws[bot]", type: "Bot" },
+            created_at: "2026-01-01T00:00:00Z",
+            merged_at: sha ? "2026-01-02T00:00:00Z" : null,
             merged: sha !== undefined,
+            mergeable: true,
+            mergeable_state: "clean",
             merge_commit_sha: sha ?? null,
             html_url: `https://github.com/${fullName}/pull/${number}`,
-            base: { ref: pull.base, repo: { full_name: pull.repository } },
+            head: {
+              ref: pull.head,
+              sha: (await tipOf(bare, `refs/heads/${pull.head}`)) ?? "",
+              repo,
+            },
+            base: {
+              ref: pull.base,
+              sha: (await tipOf(bare, `refs/heads/${pull.base}`)) ?? "",
+              repo,
+            },
           },
         };
       }
@@ -376,17 +398,9 @@ export function githubClient(
           ),
         };
       }
-      const branch = /\/git\/ref\/(heads\/paws\/.+)$/.exec(req.path)?.[1];
+      const branch = /\/git\/ref\/(heads\/(?:paws\/.+|main))$/.exec(req.path)?.[1];
       if (req.method === "GET" && branch) {
-        const sha = await exec("git", [
-          "--git-dir",
-          bare,
-          "rev-parse",
-          "--verify",
-          `refs/${branch}`,
-        ])
-          .then(({ stdout }) => stdout.trim())
-          .catch(() => null);
+        const sha = await tipOf(bare, `refs/${branch}`);
         return sha
           ? { status: 200, body: { object: { type: "commit", sha } } }
           : { status: 404, body: {} };
@@ -407,6 +421,11 @@ export function githubClient(
     },
   };
 }
+
+const tipOf = (bare: string, ref: string) =>
+  exec("git", ["--git-dir", bare, "rev-parse", "--verify", ref])
+    .then(({ stdout }) => stdout.trim())
+    .catch(() => null);
 
 async function squashBranch(
   bare: string,

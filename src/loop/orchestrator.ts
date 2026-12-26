@@ -672,7 +672,13 @@ import {
   type PlacementRefusalCode,
 } from "../db";
 import { incrementCounter, recordDuration } from "../metrics";
-import { BranchMovedError, pushOutageCause, type GitExec, isMissingWorkingFolder } from "../git";
+import {
+  BranchMovedError,
+  pushOutageCause,
+  readyValue,
+  type GitExec,
+  isMissingWorkingFolder,
+} from "../git";
 import {
   addPullRequestLabels,
   removePullRequestLabels,
@@ -682,7 +688,6 @@ import {
   storeEvidenceFiles,
   closeStoppedPull,
   cancelSupersededCiRuns,
-  ciBranchForIssue,
   deleteRemoteBranch,
   deleteHiddenRef,
   fetchUpstreamMain,
@@ -697,9 +702,7 @@ import {
   readCollaboratorPermission,
   readPullCi,
   trackReadinessReads,
-  candidateCiResult,
   type CiRerunTarget,
-  CI_TEST_SHARDS,
   commentOnPullRequest,
   editPullRequestComment,
   listPullRequestComments,
@@ -912,7 +915,9 @@ import {
   waitingSuggestions,
   withDecisions,
 } from "./suggested-findings";
-import { ciForRecheck, conflictsAt, testFromCandidateCi, type CiRecheck } from "./ci-recheck";
+import { CI_TEST_SHARDS, candidateCiResult } from "./candidate-ci";
+import { readChangeCi } from "./change-ci";
+import { ciForRecheck, testFromCandidateCi, type CiRecheck } from "./ci-recheck";
 import { StatusLines } from "./status-lines";
 import { sweepHandMerges, type HandMergeSweep } from "./hand-merges";
 import { ciFailureDetails } from "./item-ci";
@@ -1008,6 +1013,7 @@ import {
   sessionTestRetries,
 } from "./closeout-progress";
 import {
+  ciBranch,
   itemPathId,
   linkedBranch,
   taskBranchKey,
@@ -7412,8 +7418,10 @@ export class Orchestrator {
         this.store.run((q) => visualReviewApprovalsSteps(q, item.id, itemPathId(item))),
       ...(fromCi.length > 0 ? { fromCi } : {}),
       ciFailureDetails: async (ci) => {
-        const github = repository && this.githubForRepository(repository);
-        return github ? ciFailureDetails(github, repository, ci, deps.signal) : [];
+        const host = repository && this.codeHost(repository);
+        return host
+          ? ciFailureDetails(host, `${repository.owner}/${repository.repo}`, head, ci, deps.signal)
+          : [];
       },
       ...(fromTurn.length > 0 ? { fromTurn } : {}),
       onTurnReused: (ids) => {
@@ -8363,38 +8371,25 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     )
       return null;
     const repository = await this.repositoryForItem(item);
-    const github = repository ? this.githubForRepository(repository) : null;
-    if (!repository || !github) return null;
+    const host = repository && this.codeHost(repository);
+    if (!repository || !host) return null;
     const mappings = await ciMappings(worktree);
     if (mappings.length === 0) return null;
     const signal = await this.signalForItem(item.id);
+    const call = signal ? { signal } : {};
+    const name = `${repository.owner}/${repository.repo}`;
     const short = head.slice(0, 7);
     return this.withCiWake(item.id, head, () =>
       ciForRecheck({
         mappings,
         read: async () => {
           await this.assertJobCurrent(item.id);
-          return readPullCi({
-            client: github.client,
-            owner: repository.owner,
-            repo: repository.repo,
-            prNumber: pull.pullNumber,
-            head,
-            propagateError: (error) => isGitHubWorkspaceFault(error, true),
-            ...this.gitHubCredentials(github),
-          });
+          const change = { repository: name, number: pull.pullNumber };
+          return readChangeCi(host, change, head, this.now(), call);
         },
-        conflicts: async () => {
-          await this.assertJobCurrent(item.id);
-          const read = await readPullMergeable({
-            client: github.client,
-            owner: repository.owner,
-            repo: repository.repo,
-            prNumber: pull.pullNumber,
-            ...this.gitHubCredentials(github),
-            ...(signal ? { signal } : {}),
-          });
-          return conflictsAt(read, head);
+        runs: async () => {
+          const runs = await host.checkRuns?.runs(name, head, call);
+          return runs?.known ? runs.value : [];
         },
         sleep: (ms) => waitWithoutAwake(this.runnerWaitState(), item.id, "ci", ms, signal),
         waitForDelivery: (ms) => this.waitForCiDelivery(item.id, head, ms, signal),
@@ -10347,9 +10342,11 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     }
     const github = this.githubForRepository(repository);
     if (!github) return null;
+    const host = this.codeHost(repository);
+    if (!host) return null;
     if (!this.storedCandidates() && !existsSync(repo)) return null;
     if ((await ciMappings(repo)).length === 0) return null;
-    return { repository, github };
+    return { repository, github, host };
   }
 
   private async pushCiCandidate(
@@ -10415,9 +10412,10 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   ): Promise<CiSource | null> {
     const ci = await this.candidateCiRepository(item, worktree);
     if (!ci || fromTurn.some((pass) => pass.id === TEST_CHECK && pass.head === head)) return null;
-    const { owner, repo } = ci.repository;
+    const repository = `${ci.repository.owner}/${ci.repository.repo}`;
     const short = head.slice(0, 7);
     const signal = await this.signalForItem(item.id);
+    const call = signal ? { signal } : {};
     const deferred = Boolean(this.options.remoteExecution);
     const later = async () => {
       const current = await this.store.run((q) => getWorkItemSteps(q, item.id));
@@ -10434,28 +10432,21 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         head,
         deferred,
         assertCurrent: () => this.assertJobCurrent(item.id),
-        read: (after) =>
-          candidateCiResult({
-            client: ci.github.client,
-            owner,
-            repo,
-            sha: head,
-            after,
-            ...this.gitHubCredentials(ci.github),
-          }),
-        rerun: retryCi
-          ? async (run, reason) => {
-              await this.assertJobCurrent(item.id);
-              return this.rerunCi(item, { candidate: { head, run } }, reason, signal).then(
-                (result) => Boolean(result.rerun),
-                (error: unknown) => {
-                  journalCaught(error, "orchestrator.candidateTest.rerun", item.id);
-                  return false;
-                },
-              );
-            }
-          : undefined,
-        runUrl: (run) => `https://github.com/${owner}/${repo}/actions/runs/${run}`,
+        read: (after) => candidateCiResult({ host: ci.host, repository, head, after }, call),
+        rerun:
+          retryCi && ci.host.checkRuns
+            ? async ({ run }, reason) => {
+                await this.assertJobCurrent(item.id);
+                const candidate = { head, run: Number(run.runId) };
+                return this.rerunCi(item, { candidate }, reason, signal).then(
+                  (result) => Boolean(result.rerun),
+                  (error: unknown) => {
+                    journalCaught(error, "orchestrator.candidateTest.rerun", item.id);
+                    return false;
+                  },
+                );
+              }
+            : undefined,
         sleep: async (ms) => {
           await mark();
           await delay(ms, undefined, signal ? { signal } : {});
@@ -10486,7 +10477,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       client: ci.github.client,
       owner: ci.repository.owner,
       repo: ci.repository.repo,
-      branch: ciBranchForIssue(taskBranchKey(item)),
+      branch: ciBranch(item),
       sha: head,
       ...this.gitHubCredentials(ci.github),
     })
@@ -10521,7 +10512,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       client: ci.github.client,
       owner: ci.repository.owner,
       repo: ci.repository.repo,
-      branch: ciBranchForIssue(taskBranchKey(item)),
+      branch: ciBranch(item),
       ...this.gitHubCredentials(ci.github),
     }).catch((error: unknown) =>
       journalCaught(error, "orchestrator.deleteCiBranch", item.id, undefined, this.options.journal),
@@ -14050,27 +14041,19 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const ref = { number: pull.pullNumber, url: pull.pullUrl };
     const repository = await this.repositoryForItem(item);
     const github = repository ? this.githubForRepository(repository) : null;
-    if (!repository || !github)
+    const host = repository && this.codeHost(repository);
+    if (!repository || !host)
       return unavailableCi(ref, null, "GitHub is not connected for this repository");
-    const target = { client: github.client, owner: repository.owner, repo: repository.repo };
+    const change = {
+      repository: `${repository.owner}/${repository.repo}`,
+      number: pull.pullNumber,
+    };
     return followUpCi({
       pull: ref,
-      readPull: () =>
-        readPullMergeable({
-          ...target,
-          prNumber: pull.pullNumber,
-          reads: 1,
-          ...this.gitHubCredentials(github),
-        }),
-      readCi: (head) =>
-        readPullCi({
-          ...target,
-          prNumber: pull.pullNumber,
-          head,
-          ...this.gitHubCredentials(github),
-        }),
+      readChange: async () => readyValue(await host.changes.read(change)),
+      readCi: async (head) => (await readChangeCi(host, change, head, this.now())).ci,
       now: () => this.now(),
-      secrets: [github.privateKeyPem],
+      secrets: github ? [github.privateKeyPem] : [],
     });
   }
 

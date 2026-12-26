@@ -8,6 +8,7 @@ export type CatalogRepository = {
   remoteUrl: string;
   defaultBranch: string;
   private?: true;
+  description?: string;
 };
 
 const PAGE_SIZE = 100;
@@ -90,6 +91,7 @@ function catalogEntry(entry: unknown): CatalogRepository | null {
     remoteUrl: entry.clone_url,
     defaultBranch: entry.default_branch,
     ...(entry.private === true ? { private: true as const } : {}),
+    ...(typeof entry.description === "string" ? { description: entry.description } : {}),
   };
 }
 

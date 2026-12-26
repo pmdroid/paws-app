@@ -1,14 +1,27 @@
 import { expect, test } from "bun:test";
+import type { Change } from "../plugins";
 import { followUpCi } from "./follow-up-ci";
 
 const PULL = { number: 3, url: null };
 const HEAD = "c".repeat(40);
+const change = (state: Change["state"]): Change => ({
+  ref: { repository: "acme/widgets", number: 3 },
+  url: "https://host.example/acme/widgets/changes/3",
+  title: "",
+  body: "",
+  state,
+  author: null,
+  head: { branch: "paws/eng-3", commit: HEAD },
+  base: { branch: "main", commit: "b".repeat(40) },
+  mergeCommit: null,
+  createdAt: 0,
+});
 
 test("a closed pull request adds no CI section and reads no CI", async () => {
   let reads = 0;
   const section = await followUpCi({
     pull: PULL,
-    readPull: async () => ({ head: HEAD, open: false, merges: "clean" }),
+    readChange: async () => change("closed"),
     readCi: async () => {
       reads += 1;
       return { state: "failed", failedChecks: [{ name: "test", url: null }], checks: [] };
@@ -22,7 +35,7 @@ test("a closed pull request adds no CI section and reads no CI", async () => {
 test("an unreadable pull request says CI is unknown without naming a head", async () => {
   const section = await followUpCi({
     pull: PULL,
-    readPull: async () => null,
+    readChange: async () => null,
     readCi: async () => ({ state: "green", checks: [] }),
     now: () => 0,
   });
@@ -37,7 +50,7 @@ test("failed CI reads CI on the pull request's own head and redacts given secret
   const heads: string[] = [];
   const section = await followUpCi({
     pull: PULL,
-    readPull: async () => ({ head: HEAD, open: true, merges: "clean" }),
+    readChange: async () => change("open"),
     readCi: async (head) => {
       heads.push(head);
       return {

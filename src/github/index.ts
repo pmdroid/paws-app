@@ -58,7 +58,7 @@ export { compareOnGitHub } from "./merge-reads";
 export { githubCaller } from "./call-metrics";
 export { checkRepositoryWriteAccess, checkRepositoryReadAccess } from "./repository-access";
 export type { FetchLike } from "./client";
-export { ciBranchForIssue, githubHttpsUrl } from "./branch";
+export { githubHttpsUrl } from "./branch";
 export {
   openPullRequest,
   publishAccepted,
@@ -125,7 +125,6 @@ export {
   isGitHubWorkspaceFault,
 } from "./workspace-fault";
 export {
-  cleanLogLines,
   latestPerName,
   PULL_RUN_MISSING,
   readCommitChecks,
@@ -136,8 +135,7 @@ export {
 } from "./readiness";
 export { rerunFailedCi, CI_ALREADY_RERUN, CI_RERUN_PERMISSION_MISSING } from "./ci-rerun";
 export type { CiRerunRequest, CiRerunTarget } from "./ci-rerun";
-export { candidateCiResult, classifyCiFailure, failedRunJobs, CI_TEST_SHARDS } from "./ci-result";
-export type { CandidateCiResult } from "./ci-result";
+export { classifyCiFailure, failedRunJobs } from "./ci-result";
 export { cancelSupersededCiRuns } from "./ci-cancel";
 export { readinessClient, trackReadinessReads } from "./readiness";
 export type {
@@ -213,6 +211,4 @@ export {
   readGitHubChangedPathsAtHead,
   sameGitHubCandidatePatch,
 } from "./candidate-reads";
-export { createFakeSnapshotReader, createGitHubSnapshotReader } from "./snapshot";
-export type { FakeSnapshotRepository, GitHubSnapshotReader, RepositorySnapshot } from "./snapshot";
 export { createFakeRunnerReleases, createRunnerReleaseLookup } from "./releases";

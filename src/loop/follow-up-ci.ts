@@ -1,24 +1,25 @@
 import { credentialSecrets, scrubText } from "../closeout-spec";
-import type { PullCi, PullMergeable } from "../github";
 import { journalCaught } from "../journal";
 import { ciFixHandoff, type FailedCiCheck } from "../merge";
+import type { Change } from "../plugins";
+import type { ChangeCi } from "./change-ci";
 
 export type FollowUpCi = { head: string | null; section: string };
 
 export async function followUpCi(input: {
   pull: { number: number; url: string | null };
-  readPull: () => Promise<PullMergeable | null>;
-  readCi: (head: string) => Promise<PullCi>;
+  readChange: () => Promise<Change | null>;
+  readCi: (head: string) => Promise<ChangeCi>;
   now: () => number;
   secrets?: readonly string[];
 }): Promise<FollowUpCi | null> {
   let head: string | null = null;
   try {
-    const pull = await input.readPull();
-    if (pull === null)
+    const change = await input.readChange();
+    if (change === null)
       return unavailableCi(input.pull, null, "GitHub did not return the pull request");
-    if (!pull.open) return null;
-    head = pull.head;
+    if (change.state !== "open") return null;
+    head = change.head.commit;
     const ci = await input.readCi(head);
     if (ci.state === "green" || ci.state === "pending") return null;
     if (ci.state === "unknown") return unavailableCi(input.pull, head, ci.message);
