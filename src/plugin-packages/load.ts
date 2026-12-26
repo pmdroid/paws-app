@@ -4,6 +4,7 @@ import { pathToFileURL } from "node:url";
 import {
   createPluginRegistry,
   vmCapabilityProblem,
+  vmPluginKey,
   PLUGIN_API_VERSION,
   type AgentProvider,
   type CodeHostPlugin,
@@ -53,7 +54,7 @@ const FIELDS: Readonly<Record<PluginDefinition["kind"], readonly string[]>> = {
   "issue-provider": ["label"],
   "agent-provider": ["label", "signIns", "defaultSignIn", "settings"],
   exporter: [],
-  "vm-provider": ["secret", "capabilities", "adapter", "catalogue"],
+  "vm-provider": ["capabilities", "adapter", "catalogue"],
   "connected-app": [],
   "code-host": ["label"],
   stage: ["phase"],
@@ -97,6 +98,7 @@ export async function startPlugin(
   ];
   if (definition.kind === "vm-provider") {
     const catalogue = members.catalogue as Record<string, unknown> | undefined;
+    if (!vmPluginKey(plugin as VmProviderPlugin)) missing.push("settings.secrets.token");
     for (const method of ["sizes", "smallest", "price"])
       if (typeof catalogue?.[method] !== "function") missing.push("catalogue." + method);
   }

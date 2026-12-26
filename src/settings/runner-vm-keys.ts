@@ -51,7 +51,9 @@ export const keyName = (id: string) => (id === "exe-dev" ? "exeDev" : id);
 export const KEYS: Record<string, ReturnType<typeof providerKey>> = {
   ...Object.fromEntries(
     vmProviders().flatMap((p) =>
-      "member" in p && p.member ? [[keyName(p.id), providerKey(p.id, p.secret.label)]] : [],
+      "member" in p && p.member
+        ? [[keyName(p.id), providerKey(p.id, p.key?.label ?? p.label)]]
+        : [],
     ),
   ),
   tailscale: {

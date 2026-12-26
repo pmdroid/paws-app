@@ -5,6 +5,7 @@ import {
   createPluginRegistry,
   PluginConfigError,
   resolvePluginInputs,
+  runSettingsOf,
   type PluginInputs,
   type PluginInstallation,
 } from "../plugins";
@@ -89,12 +90,12 @@ export function pluginSettings(
       const previous = await readSetting(store, key);
       // Invariant: A save cannot erase or edit a removed agent's configuration.
       const kept = Object.fromEntries(
-        Object.entries(parse(previous).values).filter(
-          ([id]) =>
-            isAgent(id) &&
-            !installed.resolveInstalled("agent-provider", id.slice("agent-provider:".length))
-              ?.configuration,
-        ),
+        Object.entries(parse(previous).values).filter(([id]) => {
+          if (!isAgent(id)) return false;
+          const name = id.slice("agent-provider:".length);
+          const agent = installed.resolveInstalled("agent-provider", name);
+          return !agent || !runSettingsOf(agent);
+        }),
       );
       const next = { revision: expectedRevision + 1, values: { ...kept, ...copy } };
       admin(role);
