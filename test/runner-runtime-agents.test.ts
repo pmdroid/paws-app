@@ -11,7 +11,15 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openRunnerAgents } from "../src/runner-runtime";
-import type { RunnerAgentTarget } from "../src/runner-protocol";
+import { writeExperimentalSettings } from "../src/config";
+import { createFakeAgentProvider } from "../src/plugins";
+import { programTargets } from "../src/runner-work/provider";
+import {
+  agentInventory,
+  RunnerAgentTargetsSchema,
+  RunnerInstalledAgentSchema,
+  type RunnerAgentTarget,
+} from "../src/runner-protocol";
 import type { RunnerPluginAgentTarget } from "../src/runner-protocol/agents";
 import { RunnerHeartbeatSchema } from "../src/runner-daemon/work";
 
@@ -139,6 +147,10 @@ test("only the versions Paws sent are forwarded to the installer, and its progre
     claude: { request: { id: update.id, version: "2.1.0", status: "installed" } },
   });
   expect(agents.installed()).toEqual([{ agent: "claude", version: "2.1.0", status: "current" }]);
+  expect(agents.installed(true)?.[0]?.implementation).toEqual({
+    kind: "builtin",
+    integrity: update.integrity,
+  });
 });
 
 test("a target that is not a valid catalog version or integrity is refused", () => {
@@ -255,3 +267,58 @@ test("at most five plugins are taken, so the inventory always fits the heartbeat
   agents.apply([builtin("codex"), builtin("opencode"), update, ...many(5)]);
   expect(agents.installed()!.length).toBeLessThanOrEqual(16);
 });
+
+const implementation = {
+  kind: "package" as const,
+  package: "@pmdroid/paws-plugin-claude",
+  version: "0.2.0",
+  sha256: "a".repeat(64),
+};
+
+test("the runner reports only old inventory until Paws requests implementation receipts", () => {
+  expect(RunnerAgentTargetsSchema.parse([update])).toEqual([update]);
+  const { agent, version, integrity } = update;
+  const old = { agent, status: "current" as const, version };
+  expect(RunnerInstalledAgentSchema.parse(old)).toEqual(old);
+  const rows = [
+    { ...old, implementation: { kind: "builtin" as const, integrity } },
+    { ...old, target: "pkg", implementation },
+  ];
+  expect(agentInventory(rows, false)).toEqual([old]);
+  expect(agentInventory(rows, true).map((r) => RunnerInstalledAgentSchema.parse(r))).toEqual(rows);
+});
+
+test.each(["claude", "codex", "opencode"])(
+  "only an approved %s package reaches a capable runner",
+  async (agent) => {
+    const { root: home } = host();
+    await writeExperimentalSettings(home, { pluginSystem: true });
+    const provider = createFakeAgentProvider(agent, "plugin");
+    const approval = { ...implementation, package: `@pmdroid/paws-plugin-${agent}` };
+    const approved = new Map([[provider, approval]]);
+    const pilot = { home, approved, forWorkspace: () => ({ resolve: () => provider }) };
+    const targets = (enabled = true) => programTargets(pilot, "workspace", [agent], enabled);
+    provider.program = { ...plugin, agent };
+    expect(targets(false).merge([])).toEqual([]);
+    const other = { ...approval, sha256: "b".repeat(64) };
+    approved.set(createFakeAgentProvider(agent), other);
+    const programs = targets();
+    const target = programs.merge([])[0]!;
+    expect(target).toMatchObject({ implementation: approval });
+    expect(programs.merge([{ ...update, agent }])).toEqual([target]);
+    const { id, version } = target;
+    const receipt = { agent, target: id, version, status: "current" as const };
+    expect(programs.matches({ ...receipt, implementation: approval })).toBe(true);
+    expect(programs.matches({ ...receipt, implementation: other })).toBe(false);
+    expect(programs.matches({ ...receipt, version: "2.0.0", implementation: approval })).toBe(
+      false,
+    );
+    for (const candidate of [{ ...approval, package: "foreign" }, other]) {
+      const program = { ...plugin, agent, implementation: candidate };
+      provider.program = program;
+      expect(() => targets()).toThrow();
+    }
+    approved.clear();
+    expect(() => targets()).toThrow();
+  },
+);

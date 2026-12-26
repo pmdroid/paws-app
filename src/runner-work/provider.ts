@@ -6,15 +6,22 @@ import {
   type createAgentProviderRegistry,
   validatePluginInput,
   type PluginInputs,
+  type AgentProvider,
 } from "../plugins";
 import {
   RunnerPluginAgentTargetSchema,
   ProviderLaunchRefSchema,
   type RunnerCommand,
+  type RunnerPluginAgentTarget,
+  type RunnerInstalledAgent,
+  type RunnerAgentTarget,
+  legacyAgent,
 } from "../runner-protocol";
 
 export type ProviderPilot = {
   home: string;
+  // Security: Only the host can bind a loaded provider to its verified package digest.
+  approved?: ReadonlyMap<AgentProvider, NonNullable<RunnerPluginAgentTarget["implementation"]>>;
   // Security: Supplied only after the release supporting credential delivery is required.
   credentials?: {
     refresh(accountId: string, signal: AbortSignal): Promise<boolean>;
@@ -24,8 +31,17 @@ export type ProviderPilot = {
   ): Pick<ReturnType<typeof createAgentProviderRegistry>, "resolve"> | undefined;
 };
 
-function targetFor(program: unknown) {
-  const target = RunnerPluginAgentTargetSchema.parse(program);
+function targetFor(pilot: ProviderPilot, provider: AgentProvider) {
+  const approved = pilot.approved?.get(provider);
+  const target = RunnerPluginAgentTargetSchema.parse(
+    approved ? { implementation: approved, ...provider.program } : provider.program,
+  );
+  if (
+    legacyAgent(target.agent) &&
+    (!Bun.deepEquals(approved, target.implementation) ||
+      target.implementation?.version !== provider.definition.implementationVersion)
+  )
+    throw new Error("Unapproved agent package.");
   return { ...target, id: createHash("sha256").update(JSON.stringify(target)).digest("hex") };
 }
 
@@ -33,15 +49,31 @@ export function programTargets(
   pilot: ProviderPilot | undefined,
   workspace: string,
   names: readonly string[],
+  agentImplementations: boolean,
 ) {
-  if (!pilot || !experimentalSettings(pilot.home).pluginSystem) return [];
-  const registry = pilot.forWorkspace(workspace);
-  return names.flatMap((name) => {
+  const enabled = pilot && experimentalSettings(pilot.home).pluginSystem;
+  const registry = enabled ? pilot.forWorkspace(workspace) : undefined;
+  const programs = names.flatMap((name) => {
+    if (!pilot || (!agentImplementations && legacyAgent(name))) return [];
     const provider = registry?.resolve(name);
     if (provider?.runnerIntegrationId !== "plugin") return [];
-    const target = targetFor(provider.program);
+    const target = targetFor(pilot, provider);
     return target.agent === name ? [target] : [];
   });
+  return {
+    matches(row: RunnerInstalledAgent) {
+      const target = programs.find((t) => t.agent === row.agent);
+      return (
+        !!target &&
+        target.id === row.target &&
+        target.version === row.version &&
+        Bun.deepEquals(target.implementation, row.implementation)
+      );
+    },
+    merge(targets: (RunnerAgentTarget | RunnerPluginAgentTarget)[]) {
+      return [...targets.filter((t) => !programs.some((p) => p.agent === t.agent)), ...programs];
+    },
+  };
 }
 
 export function resolveProviderLaunch(
@@ -78,11 +110,13 @@ export function resolveProviderLaunch(
   }
   if (command.resumeSessionId && !provider.restoresSessions)
     throw new Error("Provider cannot resume this session.");
+  const program = provider.program && targetFor(pilot, provider);
   const ref = ProviderLaunchRefSchema.parse({
+    ...(program?.implementation ? { implementation: program.implementation } : {}),
     providerId,
     runnerIntegrationId: provider.runnerIntegrationId,
     implementationVersion: provider.definition.implementationVersion,
-    ...(provider.program ? { program: targetFor(provider.program) } : {}),
+    ...(program ? { program } : {}),
     settingsSnapshotId: settings.digest,
   });
   if (command.provider && !Bun.deepEquals(command.provider, ref))
