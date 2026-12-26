@@ -1075,11 +1075,8 @@ function resumedSession(directory: string): string | undefined {
 export function reviewCommandEnv(
   agent: "claude" | "codex",
   env: NodeJS.ProcessEnv,
-  redaction?: AccountRedaction,
 ): NodeJS.ProcessEnv {
-  const account = env.HOME ? accountAgentEnv(agent, env.HOME) : {};
-  redaction?.remember(Object.values(account));
-  return { ...env, ...account };
+  return env.HOME ? { ...env, ...accountAgentEnv(agent, env.HOME) } : env;
 }
 
 async function reviewCommandTurn(input: {
@@ -1101,7 +1098,12 @@ async function reviewCommandTurn(input: {
 }): Promise<RunAgentResult> {
   let env: NodeJS.ProcessEnv;
   try {
-    env = reviewCommandEnv(input.agent, input.env, input.redaction);
+    env = reviewCommandEnv(input.agent, input.env);
+    input.redaction.remember([
+      env.CLAUDE_CODE_OAUTH_TOKEN ?? "",
+      env.ANTHROPIC_API_KEY ?? "",
+      env.OPENAI_API_KEY ?? "",
+    ]);
   } catch (error) {
     journalCaught(error, "runner-worker.reviewCommandTurn.token", null);
     return {
@@ -1114,21 +1116,15 @@ async function reviewCommandTurn(input: {
       agentExited: true,
     };
   }
-  const runner = createReviewCommandRunner({
-    env,
-    timeoutMs: input.timeoutMs,
-    ...(input.signal ? { signal: input.signal } : {}),
-  });
   const outcome = await runReviewCommand(
+    createReviewCommandRunner({
+      env,
+      timeoutMs: input.timeoutMs,
+      ...(input.signal ? { signal: input.signal } : {}),
+    }),
     {
-      async run(request) {
-        // Security: The parser may shorten a line in the middle of a credential.
-        const output = await runner.run(request);
-        reviewCommandEnv(input.agent, input.env, input.redaction);
-        return input.redaction.record(output, true);
-      },
-    },
-    {
+      redact: (text) => input.redaction.text(text),
+      refresh: () => input.redaction.refresh?.(),
       agent: input.agent,
       model: input.model,
       ...(input.effort !== undefined ? { effort: input.effort } : {}),
@@ -2910,6 +2906,7 @@ export async function executeRunnerCommand(
     enterPhase("agent");
     const rememberAccount = () =>
       redaction.remember(agentKeys(agentEnv.HOME ?? home, [binding.agent]) ?? []);
+    redaction.refresh = rememberAccount;
     rememberAccount();
     const turn: RunAgentResult = options.preserveStalled
       ? {

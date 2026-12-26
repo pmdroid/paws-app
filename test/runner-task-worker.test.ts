@@ -430,8 +430,11 @@ async function failedTurn(
       home,
       resultsGid: process.getgid!(),
       async runAgent(input) {
-        await input.onEvent?.({ type: "progress", text: "worker progress" });
         duringTurn?.();
+        await input.onEvent?.({
+          type: "progress",
+          text: String(ended.errorMessage ?? "worker progress"),
+        });
         return {
           role: "implementer",
           stopReason: "error",
@@ -460,6 +463,7 @@ async function failedTurn(
       .trim()
       .split("\n")
       .map((line) => JSON.parse(line));
+    expect(JSON.stringify(events)).not.toContain("synthetic-next-key");
     expect(events).toContainEqual(
       expect.objectContaining({
         type: "acp",

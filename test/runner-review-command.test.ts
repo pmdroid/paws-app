@@ -30,6 +30,7 @@ async function reviewOnRunner(input: {
   firstRound?: boolean;
   fallback?: true;
   oauthToken?: string;
+  apiKey?: string;
   requireToken?: boolean;
   failWithToken?: boolean;
   withRuntime?: boolean;
@@ -61,6 +62,13 @@ async function reviewOnRunner(input: {
   await git(["-C", source, "bundle", "create", repositoryBundle, "--all"]);
   chmodSync(repositoryBundle, 0o600);
   const accountHome = signInRunnerAccount(home, input.agent);
+  if (input.apiKey) {
+    mkdirSync(join(accountHome, ".paws"), { recursive: true });
+    writeFileSync(
+      join(accountHome, ".paws/api-key.json"),
+      JSON.stringify({ kind: "api_key", agent: input.agent, key: input.apiKey }),
+    );
+  }
   if (input.oauthToken !== undefined)
     writeFileSync(
       join(accountHome, ".claude/paws-oauth.json"),
@@ -282,6 +290,7 @@ test("a Codex review command runs at the run profile's effort", async () => {
 test("a Claude review command runs /code-review at the profile's level with five findings", async () => {
   const { result, ran, base, head } = await reviewOnRunner({
     agent: "claude",
+    apiKey: "result",
     effort: "low",
     events: [
       { type: "system", subtype: "init", session_id: "session-1", model: "claude-review" },

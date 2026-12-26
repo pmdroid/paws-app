@@ -380,8 +380,8 @@ function eventOf(line: string): Record<string, unknown> | undefined {
   try {
     const value = JSON.parse(trimmed) as unknown;
     return isRecord(value) ? value : undefined;
-  } catch (caughtError1) {
-    journalCaught(caughtError1, "command.eventOf.parse", null);
+  } catch {
+    journalCaught("Malformed review event", "command.eventOf.parse", null);
     return undefined;
   }
 }

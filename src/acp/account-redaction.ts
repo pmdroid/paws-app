@@ -3,6 +3,7 @@ import type { RunAgentResult } from "./types";
 // Security: A sign-in may be removed or renewed by the time a turn reports an error.
 export class AccountRedaction {
   #values: string[] = [];
+  refresh?: () => void;
 
   remember(values: readonly string[]) {
     for (const value of values) {
@@ -37,6 +38,7 @@ export class AccountRedaction {
   }
 
   record<T>(input: T, typed: boolean | "schema" = false): T {
+    this.refresh?.();
     if (!this.active) return input;
     return JSON.parse(
       JSON.stringify(input, (_, value: unknown) => {
