@@ -114,9 +114,6 @@ export async function startBrowserOnboarding(
       return active?.sharedObjects ?? null;
     },
     ready: Promise.resolve(),
-    catchUp: async () => {
-      await active?.catchUp();
-    },
     async stop() {
       stopping = true;
       await switching;

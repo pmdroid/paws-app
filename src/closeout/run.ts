@@ -7,7 +7,7 @@ import { ZodError } from "zod";
 import { isTransient, isTransientGitError, RunnerCommandRejectedError } from "../core";
 import { applyBypasses, bypassSummary, type CloseoutBypass } from "./bypass";
 import { appendDecisionHistory, writeVerdictReport, type VerdictRecorder } from "./report";
-import type { CodexReviewer } from "./reviewer";
+import type { Reviewer } from "./reviewer";
 import { summarizeReviewRounds, type ReviewRounds } from "./rounds";
 import { formatEvidenceSummary, formatFixFeedback } from "./summary";
 import {
@@ -71,7 +71,7 @@ export type EvaluateInput = {
   base: string;
   head: string;
   candidate: CandidateIdentity;
-  reviewer: CodexReviewer;
+  reviewer: Reviewer;
   pawsHome?: string;
   progress?: CloseoutProgress;
   commandRunner?: CloseoutCommandPort;
@@ -116,7 +116,7 @@ export type GateInput = {
   base: string;
   head?: string;
   candidate: CandidateIdentity;
-  reviewer: CodexReviewer;
+  reviewer: Reviewer;
   recorder?: VerdictRecorder;
   reportDir?: string;
   pawsHome?: string;

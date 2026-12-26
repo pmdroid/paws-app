@@ -1,3 +1,4 @@
+import { linearBudgetIsLow } from "./core";
 import {
   createIssueVmBootstrap,
   canCreateIssueVmSteps,
@@ -44,7 +45,6 @@ import { X509Certificate } from "node:crypto";
 import { join } from "node:path";
 import { readFileSync, realpathSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
-import { createOnboardingReadiness } from "./onboarding-readiness";
 import {
   createVmProviderChecks,
   vmPluginKeyChecks,
@@ -148,7 +148,6 @@ import {
   isTransient,
   JOB_KIND,
   type IssueClosedEvent,
-  type IntakeDecision,
   repositoryIdOf,
   storedCommitPolicy,
   githubHttpsUrl,
@@ -190,7 +189,6 @@ import {
   RUN_TAKEOVER_MS,
   refreshRepositoryCatalog,
   startLoops,
-  submitCommand,
   type JobLoop,
   type WorkItemRecord,
   type IssueVmProvider,
@@ -200,10 +198,6 @@ import {
   enabledRunnerIdsSteps,
   listWorkspaceIds,
   missingSnapshotTargetsSteps,
-  webhookIntakeItemSteps,
-  keepTaskLinearReadSteps,
-  applyLinearIssueLabelsSteps,
-  applyLinearIssueProjectSteps,
   applyLinearUserChangeSteps,
   commandInstance,
   delegatedLinearUserIdSteps,
@@ -215,16 +209,13 @@ import {
   shortenRecurringJob,
   maintainPglite,
   jobRunAtByKeySteps,
-  getLinearSessionAccessSteps,
   getLinearSessionInstallationSteps,
   getLinearSessionSteps,
   getPullRequestDraftSteps,
   getWorkItemRepositorySteps,
   getWorkspaceSteps,
   listSkillsSteps,
-  openDelegationWorkspaceIdSteps,
   submitCommandSteps,
-  workItemForSessionSteps,
   workspaceForOrganizationSteps,
   openOldPathLinearItemsSteps,
   workspaceLinearMemberSteps,
@@ -330,10 +321,6 @@ import {
 import { startHost, createLagWatchdog, createProcessMetrics } from "./host";
 import { agentRequestFile, providerProgramPin, recoverRunnerWorkStall } from "./runner-work";
 import {
-  checkRedelegation,
-  createInboxStore,
-  REDELEGATION_CHECK_DELAY_MS,
-  linearBudgetIsLow,
   linearCaller,
   linearCallerFor,
   linearItem,
@@ -345,25 +332,12 @@ import {
   type LinearAuth,
   linearNeedsReconnect,
   linearSignInSaved,
-  linearConnectionChangedEvent,
-  linearIssueClosedEvent,
-  parseLinearAdministration,
-  parseLinearIssueClosed,
-  parseLinearIssueLabelsChange,
-  parseLinearIssueProjectChange,
-  parseLinearUndelegation,
-  parsePolledUndelegation,
   parseLinearUserChange,
   cacheLinearMemberships,
   type LinearSource,
   type LinearSourceInstall,
-  sessionCreatedKey,
   type AcceptedLinearEvent,
-  type TrackerAdapter,
-  webhookIssue,
-  LinearIntakeRefusedError,
   type LinearProjectScope,
-  type LinearRunning,
 } from "./linear";
 import {
   activityDetail,
@@ -379,13 +353,10 @@ import {
   repositoryAnswer,
   LinearTaskAccess,
   authorizeLinearTask,
-  handleLinearAdministration,
   closeClosedIssueTasks,
   FAILED_ISSUE_SWEEP_JOB,
   FAILED_ISSUE_SWEEP_MS,
   sweepFailedIssues,
-  stopUndelegatedIssue,
-  refreshLinearNotificationContext,
   type Orchestrator,
   type OrchestratorOptions,
   type RepositoryBinding,
@@ -432,7 +403,6 @@ import {
   createBlockerCheckRoute,
   createItemReconciler,
   createRelationsPolls,
-  createParentDelegations,
   createPublicationGate,
   createPublicationReadiness,
   RELATIONS_POLL_MS,
@@ -544,7 +514,6 @@ import {
   decideWorkspaceMode,
   delegatorCommitCredit,
   delegatorPullRequestToken,
-  createWorkspaceAssignments,
   createWorkspaceMemberSync,
   WORKSPACE_MEMBER_SYNC_EVERY_MS,
   WORKSPACE_MEMBER_SYNC_JOB,
@@ -631,24 +600,12 @@ import {
   restoreForRun,
 } from "./runner-backend";
 
-const ACCEPTED: IntakeDecision = { outcome: "accepted" };
-const NOT_DELEGATED = {
-  outcome: "refused",
-  reason: "The issue is no longer delegated to Paws.",
-  quiet: true,
-} satisfies IntakeDecision;
-const MEMBERS_ONLY: IntakeDecision = {
-  outcome: "refused",
-  reason: "Only active members of the Paws workspace can work with Paws.",
-};
-
 export type PawsProcess = {
   env: PawsEnv;
   paths: PawsPaths;
   store: Db;
   server: TlsServer;
   reloadTls: (pairs: TlsRenewal) => Promise<boolean>;
-  catchUp: () => Promise<void>;
   ready: Promise<void>;
   stop: () => Promise<void>;
   sharedObjects: SharedObjects | null;
@@ -1420,40 +1377,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     },
   });
   const webhooks = runtime.webhooks;
-  const inbox = createInboxStore(store);
 
-  const followUp = async (
-    event: AcceptedLinearEvent,
-    _tracker?: TrackerAdapter | null,
-    enriched?: true,
-  ): Promise<void | boolean> => {
-    if (orchestrator === null) throw new Error("loop is not attached");
-    const accepted = await orchestrator.onLinearEvent(event, {
-      awaitAdmission: false,
-      enriched,
-    });
-    const known = event.sessionId ? orchestrator.takeIntakeReads(event.sessionId) : undefined;
-    if (accepted !== false && reconciler && event.sessionId) {
-      const sessionId = event.sessionId;
-      const session = await store.run((q) => getLinearSessionSteps(q, sessionId));
-      const linked = await store.run((q) => workItemForSessionSteps(q, sessionId));
-      if (linked && session?.organizationId && session.stoppedAt === null) {
-        const organizationId = session.organizationId;
-        const workspaceId = await store.run((q) =>
-          openDelegationWorkspaceIdSteps(q, organizationId, linked.delegationId),
-        );
-        if (workspaceId)
-          await reconciler.reconcile({
-            itemId: linked.id,
-            workspaceId,
-            signal: abort.signal,
-            known: event.action === "created" ? known : undefined,
-          });
-        orchestrator.requestExecution();
-      }
-    }
-    return accepted;
-  };
   function* submitSteps(q: Q, command: LinearCommand): Steps<void> {
     if (orchestrator === null) {
       const { inserted } = yield* enqueueCommandSteps(q, command);
@@ -1469,15 +1393,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       commandInstance(store),
     );
   }
-  const submitAsync = async (command: LinearCommand): Promise<void> => {
-    if (orchestrator === null) {
-      const { inserted } = await store.run((q) => enqueueCommandSteps(q, command));
-      if (inserted) emitJobReady(store);
-      return;
-    }
-    await submitCommand(store, orchestrator.bus, command);
-  };
-
   let linearTaskAccess: LinearTaskAccess | null = null;
   const invalidateAuthorization = async (
     scope: { sessionId?: string; issueId?: string } = {},
@@ -1490,7 +1405,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   };
   let workspace: ReturnType<typeof startWorkspaceAccess> | undefined;
   let linearSourcePlugin: LinearSource | null = null;
-  let assignments: ReturnType<typeof createWorkspaceAssignments> | undefined;
   let members: ReturnType<typeof cacheLinearMemberships> | null = null;
   let memberSync: ReturnType<typeof createWorkspaceMemberSync> | undefined;
   const linearMembersChanged = async (event: AcceptedLinearEvent): Promise<boolean> => {
@@ -1519,9 +1433,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
 
   const linear = await openLinear({
     db: store,
-    store,
-    signal: abort.signal,
-    consume: roleRunsJobs(runtime.role),
     countItemRequest: async (itemId) => await countLinearRequest(store, itemId),
     budget: linearBudgetStore(store, runtime.linearClientId ?? "linear"),
     secretsDir: paths.secretsDir,
@@ -1529,169 +1440,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     wrapAuth: linearInstallAuth,
     isAuthorized: async () => !linearReconnect && !(await linearRevoked()),
     onReconnect: needsReconnect,
-    cancelWebhookIntake: async (sessionId) => orchestrator?.cancelWebhookIntake(sessionId),
-    beforeAcknowledgement: async (event, request) =>
-      !linearReconnect &&
-      !(await linearRevoked()) &&
-      (await linearTaskAccess?.accept(event, request, "acknowledge")) === true,
-    beforeEvent: async (event, request, enrich) => {
-      if (enrich && event.sessionId && event.issueId && linearTaskAccess) {
-        const [access, issue, hints] = await Promise.allSettled([
-          linearTaskAccess.accept(event, request, "enrich"),
-          linearTaskAccess.assertOpenIssue(event, true),
-          store
-            .run((q) =>
-              listRepositoryCandidatesSteps(q, { sessionKey: event.sessionId }, repositories),
-            )
-            .then((candidates) =>
-              candidates.length > 1
-                ? linearCaller("repository-hints", () =>
-                    linear?.tracker?.issueRepositoryHints?.(event.issueId!, {
-                      ...request,
-                      webhookIssue: webhookIssue(event) ?? undefined,
-                    }),
-                  )
-                : undefined,
-            ),
-        ]);
-        if (access.status === "rejected") throw access.reason;
-        if (!access.value) return false;
-        if (issue.status === "rejected") throw issue.reason;
-        if (
-          issue.value &&
-          runtime.linearViewerId &&
-          issue.value.delegateId !== runtime.linearViewerId
-        )
-          throw new LinearIntakeRefusedError(NOT_DELEGATED.reason, { quiet: true });
-        if (hints.status === "rejected")
-          journalCaught(hints.reason, "index.intake.repositoryHints", null);
-        else if (hints.value)
-          await store.transaction(function* (q) {
-            const item = yield* webhookIntakeItemSteps(q, event.sessionId!);
-            if (item?.state === "queued")
-              yield* keepTaskLinearReadSteps(
-                q,
-                item.id,
-                "repository_hints",
-                hints.value,
-                Date.now(),
-              );
-          });
-        return true;
-      }
-
-      if (await linearMembersChanged(event)) return false;
-      const issueEvent = acceptedIssueChange(event);
-      if (issueEvent) await invalidateAuthorization({ issueId: issueEvent.issueId });
-      const projectChange = parseLinearIssueProjectChange(event);
-      if (projectChange)
-        await store.run((q) =>
-          applyLinearIssueProjectSteps(q, projectChange.issueId, projectChange.project),
-        );
-      const labelsChange = parseLinearIssueLabelsChange(event);
-      if (labelsChange)
-        await store.run((q) =>
-          applyLinearIssueLabelsSteps(q, labelsChange.issueId, labelsChange.labels),
-        );
-      const polledUndelegation = parsePolledUndelegation(
-        event,
-        runtime.linearViewerId,
-        runtime.linearOrganizationId,
-      );
-      if (polledUndelegation)
-        await invalidateAuthorization({ issueId: polledUndelegation.issueId });
-      const undelegation =
-        parseLinearUndelegation(event, runtime.linearViewerId) ?? polledUndelegation;
-      if (undelegation)
-        await stopUndelegatedIssue(store, undelegation, {
-          notify: (command) => {
-            if (orchestrator === null) throw new Error("The loop is not attached.");
-            orchestrator.bus.emit(command);
-          },
-          interrupt: async (sessionId) => {
-            if (orchestrator === null) throw new Error("The loop is not attached.");
-            await orchestrator.interruptLinearSession(sessionId);
-          },
-        });
-      const closedIssue = parseLinearIssueClosed(event);
-      if (closedIssue) {
-        await closeIssue(linearIssueClosedEvent(closedIssue));
-        if (event.source === "poll") return false;
-      }
-      if (issueEvent && reconciler) {
-        const targets = await reconciler.issueChanged(issueEvent);
-        if (targets.length > 0) await orchestrator?.reconcileExecution();
-        return false;
-      }
-      if (
-        await handleLinearAdministration(store, event, {
-          oauthClientId: (await linearClient()).clientId,
-          appUserId: runtime.linearViewerId,
-          interrupt: async (sessionId) => {
-            if (orchestrator === null) throw new Error("The loop is not attached.");
-            await orchestrator.interruptLinearSession(sessionId);
-          },
-          revalidate: async (sessionIds) => {
-            if (linearTaskAccess === null) throw new Error("Linear is not connected.");
-            for (const sessionId of sessionIds) await invalidateAuthorization({ sessionId });
-            await linearTaskAccess.revalidateSessions(sessionIds);
-          },
-          reconcile: (notification) =>
-            linearCaller("notifications", async () => {
-              if (notification.action === "issueAssignedToYou") {
-                await inbox.setCursor(
-                  `delegated:${notification.issueId}`,
-                  notification.createdAtMs,
-                );
-                await enqueueJobOnce(store, {
-                  queue: "linear.redelegation",
-                  jobKey: `linear.redelegation:${notification.issueId}:${notification.createdAtMs}`,
-                  payload: {
-                    issueId: notification.issueId,
-                    delegatedAtMs: notification.createdAtMs,
-                  },
-                  runAt: Date.now() + REDELEGATION_CHECK_DELAY_MS,
-                  maxAttempts: 3,
-                  now: Date.now(),
-                });
-              }
-              if (linearTaskAccess === null) throw new Error("Linear is not connected.");
-              if (reconciler)
-                await reconciler.issueChanged({
-                  issueId: notification.issueId,
-                  organizationId: notification.organizationId,
-                });
-              await invalidateAuthorization({ issueId: notification.issueId });
-              await linearTaskAccess.reconcile(notification.issueId);
-              await orchestrator?.reconcileExecution();
-              await refreshLinearNotificationContext(store, linear?.tracker ?? null, notification);
-            }),
-          notify: (command) => {
-            if (orchestrator === null) throw new Error("The loop is not attached.");
-            orchestrator.bus.emit(command);
-          },
-        })
-      ) {
-        const administration = parseLinearAdministration(event);
-        if (administration) await connectionChanged(linearConnectionChangedEvent(administration));
-        return false;
-      }
-      const sessionId = event.sessionId;
-      if (
-        sessionId !== null &&
-        (await store.run((q) => getLinearSessionAccessSteps(q, sessionId))) === "revoked"
-      )
-        return false;
-      if (linearTaskAccess === null) throw new Error("Linear is not connected.");
-      return linearTaskAccess.accept(event, request);
-    },
     env: linearEnv(runtime, envSource),
-    followUp,
-    progressReporter: (event) => {
-      if (orchestrator === null) throw new Error("loop is not attached");
-      return orchestrator.sessionProgressReporter(event, true);
-    },
-    submitCommand: submitAsync,
   });
   const linearConnection = await openLinearConnection({
     db: store,
@@ -1766,7 +1515,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         interruptItem: async (itemId) => {
           await orchestrator?.interruptItem(itemId);
         },
-        onboardingReadiness: createOnboardingReadiness(store),
         refreshIntervalMs: null,
         onError: () => console.error("Paws workspace access refresh failed."),
       });
@@ -1783,7 +1531,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         vmPlugins.experimental !== null && experimentalSettings(paths.home).pluginSystem,
       store,
       secretsDir: paths.secretsDir,
-      onboardingReadiness: createOnboardingReadiness(store),
       interruptItem: async (itemId) => {
         await orchestrator?.interruptItem(itemId);
       },
@@ -1798,19 +1545,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     try {
       if (!linear.issueLifecycle || !linearTaskAccess || !linear.tracker)
         throw new Error("Public workspace assignments require verified Linear task access.");
-      {
-        assignments = createWorkspaceAssignments({
-          store,
-          origin: runtime.publicUrl!,
-          clientId: linearClientId,
-          memberships: members!,
-          resumeMemberships: linearConnection.memberships,
-          lifecycle: linear.issueLifecycle,
-          tracker: linear.tracker,
-          accept: (event, signal) => linearTaskAccess!.accept(event, { signal }),
-          continue: followUp,
-        });
-      }
       workspace = startWorkspaceAccess({
         pluginsEnabled: () =>
           vmPlugins.experimental !== null && experimentalSettings(paths.home).pluginSystem,
@@ -1821,8 +1555,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         interruptItem: async (itemId) => {
           await orchestrator?.interruptItem(itemId);
         },
-        assignments,
-        onboardingReadiness: createOnboardingReadiness(store),
         secretsDir: paths.secretsDir,
         githubAttributionClient: githubAppClient(),
         store,
@@ -2180,29 +1912,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         : null;
     },
   });
-  const parents =
-    workspace && linear?.tracker && linear.issueLifecycle
-      ? createParentDelegations({
-          store,
-          tracker: linear.tracker,
-          lifecycle: linear.issueLifecycle,
-          ...(linear.startSession && runtime.publicUrl
-            ? { startSession: linear.startSession }
-            : {}),
-          resumeSession: async (sessionId) => {
-            const event = await linear.webhook.store.get(sessionCreatedKey(sessionId));
-            if (!event || !linear.webhook.onEvent)
-              throw new Error("Wait for Linear to refresh this sub-issue session.");
-            if ((await linear.webhook.onEvent(event)) === false)
-              throw new Error("Sub-issue session admission is awaiting access.");
-          },
-          origin: runtime.publicUrl ?? "http://127.0.0.1:8787",
-        })
-      : null;
   const placement = createRunnerPlacement({
     store,
     ...signInChecks,
-    ...(parents ? { sessionActorSteps: parents.actorSteps } : {}),
     canCreateIssueVmSteps: (q, input) =>
       canCreateIssueVmSteps(q, { ...input, providers: issueVmProviders() }),
   });
@@ -2888,7 +2600,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         objects: linearArtifactObjects,
       }),
       linearSessionStarterFor,
-      ...(linear?.startSession ? { startLinearSession: linear.startSession } : {}),
       skillSettings: {
         home: paths.home,
         root: skillRegistry.root,
@@ -2960,8 +2671,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   void sweepTemporaryFiles({ paths, store }).catch((error: unknown) =>
     journalCaught(error, "storage-cleanup.sweep", null),
   );
-  // Why: Linear events reach Paws only through the Linear plugin, which polls for what its webhooks missed.
-  const running: LinearRunning = down();
 
   const tracker = linear?.tracker ?? null;
   const managed = workspaceAdmitsStarts({
@@ -3020,7 +2729,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       });
   let mergeParallel = { at: -Infinity, value: 1 };
   const startedLinear = [
-    { name: "Linear", stop: () => running.stop() },
     ...startedServer,
     { name: "reconciler", stop: () => reconciler?.close() },
     { name: "orchestrator", stop: () => orchestrator?.shutdown() },
@@ -3123,12 +2831,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         recurringEveryMs: ISSUE_VM_SWEEP_EVERY_MS,
         now: Date.now(),
       });
-      void assignments
-        ?.register(created.jobs)
-        .catch((error: unknown) => journalCaught(error, "index.startPaws.assignments", null));
-      void parents
-        ?.register(created.jobs)
-        .catch((error: unknown) => journalCaught(error, "index.startPaws.parents", null));
       const conversations = placeOnRunner
         ? runnerReady.then((coordinator) =>
             coordinator
@@ -3301,44 +3003,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         journal,
         runnersUrl: dashboardUrl(runtime.publicUrl ?? "http://127.0.0.1:8787", "/runners"),
         publicUrl: runtime.publicUrl,
-        authorizeLinearIntake: function* (q, sessionId, spec) {
-          return (
-            (!parents || (yield* parents.authorizeIntakeSteps(q, sessionId, spec))) &&
-            (!workspace ||
-              !assignments ||
-              (yield* assignments.authorizeIntakeSteps(q, sessionId, spec)))
-          );
-        },
-        ...(parents
-          ? {
-              linearIntakeScope: parents.scopeSteps,
-              linearIntakeActor: parents.actorSteps,
-              onLinearIntake: parents.acceptedSteps,
-              adoptLinearParent: parents.adoptParentSteps,
-            }
-          : {}),
-        authorizeLinearEvent: async (event, issueRead) => {
-          if (
-            !issueRead &&
-            event.action === "created" &&
-            event.issueId &&
-            linear?.issueDelegation &&
-            runtime.linearViewerId &&
-            !(await linear
-              .issueDelegation(event.issueId, runtime.linearViewerId)
-              .catch((error: unknown) => {
-                journalCaught(error, "index.authorizeLinearEvent.delegation", null);
-                return true;
-              }))
-          )
-            return NOT_DELEGATED;
-          if (!workspace) return ACCEPTED;
-          if (!(await (await workspace.access).authorizeLinearEvent(event))) return MEMBERS_ONLY;
-          return (
-            (await parents?.authorizeEvent(event)) ??
-            (assignments ? assignments.authorize(event) : ACCEPTED)
-          );
-        },
         linearComments: {
           appUserId: runtime.linearViewerId,
           ...(workspace
@@ -3352,11 +3016,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
               }
             : {}),
         },
-        recheckLinearEvent: async (event) =>
-          workspace
-            ? (await (await workspace.access).recheckLinearEvent(event)) &&
-              ((await parents?.recheckEvent(event)) ?? (await assignments?.recheck(event)) ?? true)
-            : true,
         scheduling: async () => {
           await enqueueMissingSnapshots();
           return {
@@ -3535,9 +3194,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
               },
             }
           : null,
-        catchUp: async () => {
-          await running.catchUp();
-        },
         repositories,
         localRepositories,
         repositoryAccess: async (candidate, signal, access) =>
@@ -3584,7 +3240,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           lifecycle: linear.issueLifecycle,
           releases,
           deployed,
-          ...(parents ? { scopeSnapshot: parents.scopeSnapshot } : {}),
           onChanges: function* (q, changes) {
             for (const { itemId, issue } of changes.issues)
               yield* saveSchedulingContextSteps(q, {
@@ -3605,34 +3260,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           store,
           reconciler,
           canMerge: async (itemId) => (await admission.canMerge(itemId)).ok,
-        });
-        created.jobs.register("linear.redelegation", async (job) => {
-          const lifecycle = linear?.issueLifecycle;
-          const onEvent = linear?.webhook.onEvent;
-          const startSession = linear?.startSession;
-          if (!lifecycle || !onEvent) return;
-          await linearCaller("redelegation", () =>
-            checkRedelegation(
-              {
-                db: store,
-                store: inbox,
-                appUserId: runtime.linearViewerId,
-                inspect: (issueId) => lifecycle.inspect(issueId, { signal: abort.signal }),
-                onEvent,
-                ...(startSession
-                  ? {
-                      startSession: (issueId: string) =>
-                        startSession(
-                          { kind: "issue", id: issueId },
-                          dashboardUrl(runtime.publicUrl ?? "http://127.0.0.1:8787"),
-                          abort.signal,
-                        ),
-                    }
-                  : {}),
-              },
-              job.payload as { issueId: string; delegatedAtMs: number },
-            ),
-          );
         });
         created.jobs.register("linear.item.reconcile", async (job) => {
           const target = job.payload as { itemId: string; workspaceId: string };
@@ -4022,9 +3649,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       if (failures.length > 0) throw failures[0];
       return publicPair !== undefined || runnerPair !== undefined;
     },
-    catchUp: async () => {
-      await running.catchUp();
-    },
     stop() {
       stopping ??= stopStarted(
         [
@@ -4143,14 +3767,6 @@ function ownerCap(home: string): number | null {
     journalCaught(caughtError11, "index.ownerCap.readQueueSettings", null);
     return null;
   }
-}
-
-function down(): LinearRunning {
-  return {
-    catchUp: async () => undefined,
-    pollDue: async () => undefined,
-    stop: async () => undefined,
-  };
 }
 
 function repositoryBinding(value: string | null): RepositoryBinding | null {
@@ -4479,42 +4095,4 @@ if (import.meta.main || compiled()) {
    * exists.
    */
   console.log(`paws ready · ${origin}\ndashboard ${dashboardUrl(origin)}`);
-}
-
-function acceptedIssueChange(event: AcceptedLinearEvent): {
-  issueId: string;
-  organizationId: string;
-  parentIssueId?: string | null;
-  actorId: string | null;
-} | null {
-  let payload: unknown;
-  try {
-    payload = JSON.parse(event.payload);
-  } catch (caughtError17) {
-    journalCaught(caughtError17, "index.acceptedIssueChange.parse", null);
-    return null;
-  }
-  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null;
-  const value = payload as Record<string, unknown>;
-  if (value["type"] !== "Issue" || typeof value["organizationId"] !== "string") return null;
-  const data = value["data"];
-  if (!data || typeof data !== "object" || Array.isArray(data)) return null;
-  const issue = data as Record<string, unknown>;
-  if (typeof issue["id"] !== "string" || !issue["id"].trim()) return null;
-  const actor = value["actor"];
-  const actorId =
-    actor &&
-    typeof actor === "object" &&
-    !Array.isArray(actor) &&
-    typeof (actor as Record<string, unknown>)["id"] === "string"
-      ? (actor as { id: string }).id
-      : null;
-  return {
-    issueId: issue["id"],
-    organizationId: value["organizationId"],
-    ...(typeof issue["parentId"] === "string" || issue["parentId"] === null
-      ? { parentIssueId: issue["parentId"] }
-      : {}),
-    actorId,
-  };
 }

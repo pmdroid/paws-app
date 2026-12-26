@@ -18,7 +18,6 @@ import {
   createLinearClient,
   createFakeTracker,
   parseAgentEvent,
-  startCatchUpPoller,
   type TrackerAdapter,
 } from "../src/linear";
 import { attachOrchestrator } from "../src/loop";
@@ -340,66 +339,6 @@ test("polling keeps activity creation and human identity distinct from viewer an
     activityCreatedAtMs: NOW - 10,
     updatedAtMs: NOW + 10,
   });
-});
-
-test("a polled prompt reaches answer delivery with normalized actor and creation time", async () => {
-  const { db, close, question, orchestrator } = await setup();
-  const inbox = createInboxStore(db);
-  const delivered = Promise.withResolvers<void>();
-  let wake = () => {};
-  const poller = startCatchUpPoller({
-    source: createIntakePollSource(
-      {
-        async query() {
-          return {
-            viewer: { id: "token-owner" },
-            agentActivities: {
-              nodes: [
-                {
-                  id: "polled-answer",
-                  createdAt: new Date(NOW + 1).toISOString(),
-                  updatedAt: new Date(NOW + 100).toISOString(),
-                  user: { id: "human-1" },
-                  agentSession: { id: "ses_1", issue: { id: "iss_1" } },
-                  content: { type: "prompt", body: "Yes" },
-                },
-              ],
-            },
-          };
-        },
-      },
-      { teamId: "ENG" },
-    ),
-    store: inbox,
-    sleeper: {
-      wait: () =>
-        new Promise<void>((resolve) => {
-          wake = resolve;
-        }),
-      wake: () => wake(),
-    },
-    now: () => NOW + 1_000,
-    async onEvent(event) {
-      try {
-        expect(event.actorId).toBe("human-1");
-        expect(event.activityCreatedAtMs).toBe(NOW + 1);
-        await orchestrator.onLinearEvent(event);
-        delivered.resolve();
-      } catch (error) {
-        delivered.reject(error);
-        throw error;
-      }
-    },
-  });
-  try {
-    await delivered.promise;
-    expect((await getQuestion(db, question.id))?.answeredBy).toBe("human-1");
-    expect((await getQuestion(db, question.id))?.answer).toBe("Yes");
-  } finally {
-    poller.stop();
-    await poller.settled;
-    await close();
-  }
 });
 
 test("a runner wait asked before a restart is answered by the next process without a resume", async () => {

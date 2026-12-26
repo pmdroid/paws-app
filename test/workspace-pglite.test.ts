@@ -25,7 +25,7 @@ import {
   type Db,
 } from "../src/db";
 import { FakeClock } from "../src/core";
-import { cacheLinearMemberships, createInboxStore, handleLinearWebhook } from "../src/linear";
+import { cacheLinearMemberships, createLinearWebhookRoute } from "../src/linear";
 import {
   createWorkspaceMemberSync,
   WORKSPACE_MEMBER_SYNC_EVERY_MS,
@@ -242,11 +242,19 @@ describePglite((open) => {
       sync.run(job.payload, context.signal),
     );
 
-    const inbox = createInboxStore(db);
     async function webhook(type: string, data: object) {
-      const queued = Promise.withResolvers<void>();
       const body = JSON.stringify({ type, data, organizationId: "org", webhookTimestamp: now() });
-      const response = await handleLinearWebhook(
+      const response = await createLinearWebhookRoute({
+        webhookSecrets: async () => ["secret"],
+        workspaceFor: async () => "w",
+        plugin: async () => new Response(null, { status: 200 }),
+        setCursor: async () => {},
+        membersChanged: async (event) => {
+          const change = cache.invalidate(event);
+          if (change) await sync.enqueue(change);
+        },
+        now,
+      })(
         new Request("http://paws.test/webhook", {
           method: "POST",
           headers: {
@@ -255,19 +263,8 @@ describePglite((open) => {
           },
           body,
         }),
-        "secret",
-        {
-          store: inbox,
-          now,
-          onEvent: async (event) => {
-            const change = cache.invalidate(event);
-            if (change) await sync.enqueue(change);
-            queued.resolve();
-          },
-        },
       );
       expect(response.status).toBe(200);
-      await queued.promise;
     }
     const sessions = (id: string) => db.run((q) => workspaceSessionIdsSteps(q, "w", id, "client"));
     const member = (id: string) => db.run((q) => workspaceMemberSteps(q, "w", id));

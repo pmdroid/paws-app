@@ -221,7 +221,7 @@ describe("what an item does now", () => {
       checkedAt: "2026-11-01T14:01:30.000Z",
     });
     expect(itemTimingDetail(shown, START + 2 * MINUTE)).toContain(
-      "Paused: claude usage limit until 15:00 UTC",
+      "Paused: Claude usage limit until 15:00 UTC",
     );
   });
 

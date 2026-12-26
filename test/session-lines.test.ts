@@ -13,7 +13,6 @@ import {
   acknowledgeNewSession,
   createFakeTracker,
   FIRST_ACTIVITY_BODY,
-  sessionHasItemInFlight,
   type AcceptedLinearEvent,
 } from "../src/linear";
 import { askSteps } from "../src/loop";
@@ -165,7 +164,6 @@ describe("acknowledgeNewSession on a session with a running item", () => {
     const db = await database();
     await insertQueuedItem(db, { id: "item-1", sessionKey: "ses-1", now: 0 });
     await beginImplementRun(db, "item-1", 1_000);
-    expect(await sessionHasItemInFlight(db, "ses-1")).toBe(true);
     const tracker = createFakeTracker();
     await expect(
       acknowledgeNewSession(
@@ -175,14 +173,13 @@ describe("acknowledgeNewSession on a session with a running item", () => {
           throw new Error("Linear refused the follow-up read");
         },
         undefined,
-        { sessionBusy: (sessionId) => sessionHasItemInFlight(db, sessionId) },
+        { sessionBusy: async () => true },
       ),
     ).rejects.toThrow("Linear refused the follow-up read");
     expect(tracker.progress).toEqual([]);
   });
 
   test("still reports the failure on a session with nothing running", async () => {
-    const db = await database();
     const tracker = createFakeTracker();
     await expect(
       acknowledgeNewSession(
@@ -192,7 +189,7 @@ describe("acknowledgeNewSession on a session with a running item", () => {
           throw new Error("Linear refused the follow-up read");
         },
         undefined,
-        { sessionBusy: (sessionId) => sessionHasItemInFlight(db, sessionId) },
+        { sessionBusy: async () => false },
       ),
     ).rejects.toThrow();
     expect(tracker.progress.map((update) => [update.kind, update.body])).toEqual([

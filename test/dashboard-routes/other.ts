@@ -84,19 +84,6 @@ export const OTHER_ROUTES: RouteEntry[] = [
     unprobed: "GitHub setup throws on the fixture's http origin",
   }),
   api("GET", "/auth/github-attribution/callback", "delegated", "src/workspace"),
-  api("GET POST", "/onboard/:id", "delegated", "src/onboarding", {
-    anonymous: 404,
-    publicReason: "onboarding link, checked by its token",
-  }),
-  api("GET POST", "/onboard/:id/github", "delegated", "src/onboarding", {
-    via: "/onboard/:id",
-    anonymous: 405,
-    publicReason: "onboarding link, checked by its token",
-  }),
-  api("GET", "/onboard/*", "delegated", "src/onboarding", {
-    anonymous: 404,
-    publicReason: "onboarding link, checked by its token",
-  }),
   api("GET", "/health", "preserved", "src/server", {
     sample: "/health",
     anonymous: 200,

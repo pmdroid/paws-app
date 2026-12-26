@@ -549,11 +549,15 @@ def check_programs(request):
 
 
 def check_program_path(program, allow_platforms):
-    if not isinstance(program, dict) or set(program) != {"package", "command"} or not isinstance(program["package"], str):
+    if not isinstance(program, dict) or set(program) != {"package", "command"}:
         raise ValueError("Invalid plugin agent program")
-    if not PACKAGE_PATH.fullmatch(program["package"]) or program["package"].count("/") > (1 if program["package"].startswith("@") else 0):
-        raise ValueError("Invalid plugin agent package")
     platforms = {"linux-x64", "linux-arm64"}
+    names = program["package"]
+    if isinstance(names, dict) and (not allow_platforms or set(names) != platforms):
+        raise ValueError("Missing adapter platform")
+    for name in names.values() if isinstance(names, dict) else [names]:
+        if not isinstance(name, str) or not PACKAGE_PATH.fullmatch(name) or name.count("/") > (1 if name.startswith("@") else 0):
+            raise ValueError("Invalid plugin agent package")
     files = program["command"]
     if isinstance(files, dict) and (not allow_platforms or set(files) != platforms):
         raise ValueError("Missing adapter platform")
@@ -570,7 +574,8 @@ def parse_agent_requests(content):
     never empty. At most one request per agent.
 
     A plugin agent's request also carries `program`: {package, command}, the npm package Paws checked and
-    the file inside it that speaks ACP. An approved package may also pin a review tool per platform.
+    the file inside it that speaks ACP. An approved package may name both per platform, and may also pin
+    a review tool per platform. Its `packages` are the agent, its native build and their platform packages.
     """
     document = json.loads(content, object_pairs_hook=unique_object)
     if not isinstance(document, dict) or set(document) != {"format", "requests"} or document["format"] != 1 or type(document["format"]) is not int or not isinstance(document["requests"], list):

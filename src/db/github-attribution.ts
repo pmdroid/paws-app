@@ -12,16 +12,6 @@ export type VerifiedGitHubAttribution = { id: number; login: string; name: strin
 export type AttributionBinding = { workspaceId: string; userId: string; sessionHash: string };
 
 export const ATTRIBUTION_SETTINGS_PATH = dashboardPath("/settings/account");
-const ONBOARDING_RETURN = /^\/onboard\/[A-Za-z0-9]{26}$/;
-
-/* Security: The page a GitHub credit callback may return to: Settings → Account or one onboarding
- * page. Anything else, including a forged or damaged stored value, becomes Settings → Account.
- */
-export function attributionReturnPath(value: string | null | undefined): string {
-  return typeof value === "string" && ONBOARDING_RETURN.test(value)
-    ? value
-    : ATTRIBUTION_SETTINGS_PATH;
-}
 
 export function* requireAttributionSessionSteps(q: Q, binding: AttributionBinding, now: number) {
   const { workspaceSession } = q.t;
@@ -62,14 +52,9 @@ type BeginInput = {
   stateHash: string;
   browserHash: string;
   now: number;
-  // Security: Derive the callback target from the initiating route, never from the callback query.
-  returnPath?: string;
 };
 
 export function* beginGitHubAttributionSteps(q: Q, binding: AttributionBinding, input: BeginInput) {
-  const returnPath = input.returnPath ?? ATTRIBUTION_SETTINGS_PATH;
-  if (attributionReturnPath(returnPath) !== returnPath)
-    throw new Error("GitHub credit can only return to Settings or an onboarding page.");
   const { verifiedGithubAttribution: v, githubAttributionRequest: r } = q.t;
   yield* requireAttributionSessionSteps(q, binding, input.now);
   const [verified] = yield* q.all(
@@ -101,7 +86,6 @@ export function* beginGitHubAttributionSteps(q: Q, binding: AttributionBinding, 
       userId: binding.userId,
       revision: verified!.revision,
       expiresAt: input.now + 600_000,
-      returnPath: returnPath === ATTRIBUTION_SETTINGS_PATH ? null : returnPath,
     }),
   );
 }
@@ -139,14 +123,14 @@ export function* consumeGitHubAttributionRequestSteps(
       .returning({ revision: r.revision, returnPath: r.returnPath }),
   );
   if (!pending) throw new Error("GitHub identity request is invalid or expired.");
-  return { revision: pending.revision, returnPath: attributionReturnPath(pending.returnPath) };
+  return { revision: pending.revision };
 }
 
 export async function consumeGitHubAttributionRequest(
   store: Db,
   binding: AttributionBinding,
   input: ConsumeInput,
-): Promise<{ revision: number; returnPath: string }> {
+): Promise<{ revision: number }> {
   return store.transaction((q) => consumeGitHubAttributionRequestSteps(q, binding, input));
 }
 

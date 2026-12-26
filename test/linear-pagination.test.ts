@@ -1,61 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { createInboxStore, createIntakePollSource, startCatchUpPoller } from "../src/linear";
+import { createIntakePollSource } from "../src/linear";
 import type { LinearClient } from "../src/linear";
-import { tempStore } from "./pglite";
 
 const NOW = 1_700_000_000_000;
 
 describe("Linear session pagination", () => {
-  test("discovers a session beyond the first 50 within one pass and then advances the cursor", async () => {
-    const { db, close } = await tempStore();
-    const store = createInboxStore(db);
-    const seen: string[] = [];
-    let calls = 0;
-    const client: LinearClient = {
-      async query(query, variables = {}) {
-        expect(query).toContain("after: $sessionAfter");
-        expect(query).toContain("@include(if: $includeSessions)");
-        calls += 1;
-        if (calls === 1) {
-          expect(variables["sessionAfter"]).toBeNull();
-          return {
-            ...page(),
-            agentSessions: connection(
-              Array.from({ length: 50 }, (_, index) => ({
-                ...session(`other-${index}`, "issue-other", NOW),
-                appUser: { id: "other-app" },
-              })),
-              "session-page-2",
-            ),
-          };
-        }
-        expect(variables["sessionAfter"]).toBe("session-page-2");
-        expect(variables["includeIssues"]).toBe(false);
-        return {
-          viewer: { id: "app" },
-          agentSessions: connection([session("ours", "issue", NOW)]),
-        };
-      },
-    };
-    const poller = startCatchUpPoller({
-      source: createIntakePollSource(client, { teamId: "ENG" }),
-      store,
-      onEvent(event) {
-        if (event.sessionId !== null) seen.push(event.sessionId);
-      },
-      now: () => NOW,
-    });
-    try {
-      await until(async () => (await store.getCursor("linear")) !== null);
-      expect(calls).toBe(2);
-      expect(seen).toEqual(["ours"]);
-      expect(await store.getCursor("linear")).toBe(NOW);
-    } finally {
-      await poller.stop();
-      await close();
-    }
-  });
-
   test("pages sessions newest first and stops at the first one older than the cursor", async () => {
     const variables: Record<string, unknown>[] = [];
     const client: LinearClient = {
@@ -199,15 +148,4 @@ function session(id: string, issue: string, created: number) {
     appUser: { id: "app" },
     issue: { id: issue, team: { id: "team", key: "ENG" } },
   };
-}
-
-async function until(ready: () => boolean | Promise<boolean>) {
-  for (let attempt = 0; attempt < 100; attempt++) {
-    if (await ready()) {
-      await Bun.sleep(1);
-      return;
-    }
-    await Bun.sleep(1);
-  }
-  throw new Error("poll did not start");
 }
