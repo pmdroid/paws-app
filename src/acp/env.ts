@@ -1,6 +1,8 @@
 import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 import { journal, journalCaught } from "../journal";
 import { isAbsolute, join, sep } from "node:path";
+import { agentAccessProfile, type AgentCredentialPath } from "./access-profiles";
+
 export const ALLOWED_AGENT_ENV: readonly string[] = [
   "HOME",
   "PATH",
@@ -141,27 +143,9 @@ export function accountHomeEnv(
   };
 }
 
-const API_KEY_ENV: Readonly<Record<string, string>> = {
-  claude: "ANTHROPIC_API_KEY",
-  codex: "OPENAI_API_KEY",
-  opencode: "OPENROUTER_API_KEY",
-};
-
 const setup = ".claude/paws-oauth.json";
 const keyFile = ".paws/api-key.json";
-const nativeCredentials = {
-  claude: [".claude/.credentials.json"],
-  codex: [".codex/auth.json"],
-  opencode: [
-    ".paws/opencode-credential.json",
-    ".paws/opencode-google-ai-plan.json",
-    ".local/share/opencode/auth.json",
-  ],
-} as const;
-type CredentialPath =
-  | typeof setup
-  | typeof keyFile
-  | (typeof nativeCredentials)[keyof typeof nativeCredentials][number];
+type CredentialPath = typeof setup | typeof keyFile | AgentCredentialPath;
 const directoryFlags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_DIRECTORY;
 
 function unreadable(path: CredentialPath) {
@@ -229,12 +213,12 @@ function readCredential(home: number, path: CredentialPath): Record<string, unkn
 }
 
 export function accountAgentEnv(agent: string, home: string): Record<string, string> {
-  const variable = Object.hasOwn(API_KEY_ENV, agent) ? API_KEY_ENV[agent] : undefined;
-  if (!variable) return {};
+  const profile = agentAccessProfile(agent);
+  if (!profile) return {};
   const directory = openHome(home);
   if (directory === null) return {};
   try {
-    if (agent === "claude") {
+    if (profile.oauthVariable) {
       const oauth = readCredential(directory, setup);
       if (oauth) {
         if (
@@ -243,7 +227,7 @@ export function accountAgentEnv(agent: string, home: string): Record<string, str
           !/^sk-ant-oat01-[A-Za-z0-9_-]+$/.test(oauth.token)
         )
           throw unreadable(setup);
-        return { CLAUDE_CODE_OAUTH_TOKEN: oauth.token };
+        return { [profile.oauthVariable]: oauth.token };
       }
     }
     const credential = readCredential(directory, keyFile);
@@ -256,7 +240,7 @@ export function accountAgentEnv(agent: string, home: string): Record<string, str
       journal(`agent account API key in ${join(home, keyFile)} is malformed; no key set`);
       return {};
     }
-    return { [variable]: credential.key };
+    return { [profile.keyVariable]: credential.key };
   } finally {
     closeSync(directory);
   }
@@ -272,7 +256,8 @@ export function openCodeModelEnv(agent: string, model: string | null): Record<st
 
 // Security: Read only the active profile's fixed files for masking. Never add these values to the environment.
 export function nativeAccountValues(home: string, agent: string): string[] {
-  if (agent !== "claude" && agent !== "codex" && agent !== "opencode") return [];
+  const profile = agentAccessProfile(agent);
+  if (!profile) return [];
   const directory = openHome(home);
   if (directory === null) return [];
   try {
@@ -290,7 +275,7 @@ export function nativeAccountValues(home: string, agent: string): string[] {
         } else collect(value);
       }
     };
-    for (const path of nativeCredentials[agent]) collect(readCredential(directory, path));
+    for (const path of profile.credentials) collect(readCredential(directory, path));
     return values;
   } finally {
     closeSync(directory);

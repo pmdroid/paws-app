@@ -45,6 +45,7 @@ export {
   currentRequest,
   type AcpConversationEntry,
 } from "./lifecycle";
+export { agentAccessProfile } from "./access-profiles";
 export { nativeAccountValues, accountAgentEnv, accountHomeEnv, minimalAgentEnv } from "./env";
 export { executeItem } from "./executor";
 export {
