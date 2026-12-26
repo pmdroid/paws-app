@@ -222,6 +222,26 @@ test("a Paws without bundled agents asks for one, then for a restart, and then i
   expect(pluginSetup(empty, [], "agent-provider")).toBe("ready");
 });
 
+test("an upgrade lacking a promised VM operation leaves the working version in place", async () => {
+  const { db, start, versions } = await fixture();
+  for (const [offset, version] of ["1.0.0", "2.0.0"].entries()) {
+    const code = `export default () => ({
+      definition:{kind:"vm-provider",name:"acme-cloud",apiVersion:1,implementationVersion:"${version}",needs:[],configSchema:{type:"object"}},
+      secret:{name:"acme",label:"Acme"}, capabilities:{sleep:true,exec:false,snapshot:false},
+      adapter:{create(){},status(){},delete(){},sleep(){},${offset === 0 ? "wake(){}" : ""}},
+      runnerBootstrap:null,catalogue:{pricesCheckedOn:null,billedWhile:"awake",sizes:()=>[],smallest:()=>null,price:()=>null}
+    });`;
+    await store(db, code, { kind: "vm-provider", id: "acme-cloud", version }, NOW + offset);
+  }
+  const installed = await start();
+  expect(pluginState(installed, NAME, "2.0.0")).toMatchObject({
+    state: "failed",
+    problem: expect.stringContaining("lacks wake()"),
+  });
+  expect(installed.vmProviders.map((p) => p.definition.implementationVersion)).toEqual(["1.0.0"]);
+  expect(await versions()).toEqual([`${NAME}@1.0.0`, `${NAME}@2.0.0`]);
+});
+
 test("a connected app starts under its installed identity and requires a handler", async () => {
   const { db, start } = await fixture();
   const code = tracker("1.0.0")

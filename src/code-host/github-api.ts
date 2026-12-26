@@ -24,7 +24,12 @@ import type {
 } from "../plugins";
 
 const settingsSchema = z.object({ appId: z.string().regex(/^\d+$/) });
-const detailsSchema = z.object({ installationId: z.string().regex(/^\d+$/) });
+const detailsSchema = z.object({
+  installationId: z.string().regex(/^\d+$/),
+  /* Why: Set when the connection was made with another app than the one of today. */
+  appId: z.string().regex(/^\d+$/).optional(),
+});
+const ownAppSchema = z.object({ privateKeyPem: z.string() });
 const PAGE_SIZE = 100;
 const MAX_PAGES = 30;
 
@@ -58,12 +63,24 @@ export function gitHubAccount(
   client: GitHubClient,
 ) {
   const app = async () => {
-    const settings = settingsSchema.safeParse(await context.shared.settings());
     const details = detailsSchema.safeParse(connection.details);
-    const privateKeyPem = await context.shared.secret("private-key");
+    const own = details.data?.appId;
+    const settings = settingsSchema.safeParse(
+      own ? { appId: own } : await context.shared.settings(),
+    );
+    const privateKeyPem = own
+      ? ownAppSchema.safeParse(
+          JSON.parse((await context.connections.secret(connection.id)) ?? "null"),
+        ).data?.privateKeyPem
+      : await context.shared.secret("private-key");
     if (!settings.success || !details.success || !privateKeyPem)
       throw new GitHubTokenError("The GitHub App isn't connected.");
-    return { client, ...settings.data, ...details.data, privateKeyPem };
+    return {
+      client,
+      ...settings.data,
+      installationId: details.data.installationId,
+      privateKeyPem,
+    };
   };
   const provider = async (repository: { owner: string; repo: string }, access?: "read") =>
     createAppTokenProvider({

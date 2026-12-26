@@ -1,12 +1,19 @@
-import type { ActiveGitHubApp } from "../auth";
-import { createFetchGitHubClient, INSTALLATION_PERMISSIONS, signAppJwt } from "../github";
-import { mapLimited } from "./github-status-cache";
+import { INSTALLATION_PERMISSIONS, signAppJwt, type GitHubClient } from "../github";
+import { mapLimited } from "../core";
+
+/* Invariant: The app as one connection uses it. */
+export type InstalledApp = {
+  appId: string;
+  clientId: string;
+  privateKeyPem: string;
+  installationId?: string | null;
+};
 
 export async function discoverGitHubInstallation(
-  app: ActiveGitHubApp,
-  repositories: string[],
+  client: GitHubClient,
+  app: InstalledApp,
+  repositories: readonly string[],
   signal: AbortSignal,
-  http: typeof fetch = fetch,
 ) {
   if (
     repositories.some(
@@ -16,7 +23,6 @@ export async function discoverGitHubInstallation(
     )
   )
     throw new Error("Repository access contains an invalid repository name.");
-  const client = createFetchGitHubClient((url, init) => http(String(url), { ...init, signal }));
   const token = signAppJwt(app.appId, app.privateKeyPem);
   const registered = await client.request({ method: "GET", path: "/app", token });
   if (

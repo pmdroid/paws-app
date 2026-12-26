@@ -18,12 +18,12 @@ import {
   createGitHubStatusCache,
   createHostedGitHubConnect,
   createInstallationRepositoryCache,
-  refreshingInstallations,
   startServer,
   type GitHubStatusCache,
   type InstallationRepositoryCache,
 } from "../src/server";
-import { createWorkspaceGitHubActivation } from "../src/auth";
+import { createCodeHostContext, createWorkspaceGitHubActivation } from "../src/auth";
+import { createGitHubCodeHost, createGitHubSetupCalls } from "../src/code-host";
 import {
   consumeWorkspaceBootstrap,
   deleteWorkspaceSession,
@@ -41,7 +41,9 @@ import {
   workspaceTokenHash,
   WORKSPACE_COOKIE,
 } from "../src/workspace";
-import { INSTALLATION_PERMISSIONS } from "../src/github";
+import { createFetchGitHubClient, INSTALLATION_PERMISSIONS } from "../src/github";
+import { handleCodeHostWebhook } from "../src/server/code-host-webhook";
+import { gitHubHost } from "./github-host";
 import { copyMigratedPglite, tempStore } from "./pglite";
 
 const key = generateKeyPairSync("rsa", {
@@ -318,6 +320,19 @@ async function fixture({ onDisk = false }: { onDisk?: boolean } = {}) {
       `http://127.0.0.1:${provider.port}${new URL(String(url)).pathname}${new URL(String(url)).search}`,
       init,
     )) as typeof fetch;
+  const plugin = createGitHubCodeHost({ client: createFetchGitHubClient(scriptedFetch) });
+  const context = () =>
+    createCodeHostContext({
+      db,
+      home,
+      env: { ...env, GITHUB_WEBHOOK_SECRET: "hook" },
+      now: () => now,
+    });
+  const installations = () =>
+    createInstallationRepositoryCache({
+      read: (found, call) => plugin.host(context(), found).repositories(call),
+      now: () => now,
+    });
   const handler = (cache?: GitHubStatusCache) =>
     createHostedGitHubConnect({
       store: db,
@@ -326,6 +341,7 @@ async function fixture({ onDisk = false }: { onDisk?: boolean } = {}) {
       origin: "https://paws.example",
       now: () => now,
       fetch: scriptedFetch,
+      github: createGitHubSetupCalls(scriptedFetch),
       cache,
     });
   function request(role: string, url: string, init: RequestInit = {}) {
@@ -359,18 +375,20 @@ async function fixture({ onDisk = false }: { onDisk?: boolean } = {}) {
   return {
     home,
     env,
+    plugin,
+    context,
     calls,
     github,
     hook,
     sessions,
     begin,
     handler,
-    installations: () =>
-      createInstallationRepositoryCache({ fetch: scriptedFetch, now: () => now }),
-    setup: (cache?: GitHubStatusCache, installations?: InstallationRepositoryCache) =>
+    installations,
+    setup: (cache?: GitHubStatusCache, listed: InstallationRepositoryCache = installations()) =>
       createGitHubRepositorySetup({
         cache,
-        installations,
+        installations: listed,
+        github: createGitHubSetupCalls(scriptedFetch),
         store: db,
         home,
         env,
@@ -526,6 +544,7 @@ test("hosted connection reports missing server credentials as JSON without chang
       store: f.db,
       home: f.home,
       env: {},
+      github: createGitHubSetupCalls(),
       origin: "https://paws.example",
     });
     const response = await handler(
@@ -1259,20 +1278,44 @@ for (const cause of ["outside the installation", "suspended"])
     }
   });
 
-test("a parsed installation webhook and the ten-minute sweep refresh the cached list", async () => {
+test("a signed installation webhook and the ten-minute sweep refresh the cached list", async () => {
   const { f, installations, listed } = await connectedWorkspace();
   try {
     expect(await listed()).toEqual(["acme/widgets"]);
+    const changed = async (action: string) => {
+      const body = JSON.stringify({ action, installation: { id: 22 } });
+      const signature = createHmac("sha256", "hook").update(body).digest("hex");
+      const request = new Request("https://paws.example/webhooks/github", {
+        method: "POST",
+        headers: {
+          "x-hub-signature-256": `sha256=${signature}`,
+          "x-github-delivery": action,
+          "x-github-event": "installation_repositories",
+        },
+        body,
+      });
+      const context = f.context();
+      const inbox = {
+        accept: async () => {},
+        async repositoriesChanged(id: string | null) {
+          const found = await context.connections.list();
+          await installations.refresh(found.find((entry) => entry.id === id)!);
+        },
+      };
+      const codeHost = { plugin: f.plugin, context, check: async () => false, inbox };
+      const response = await handleCodeHostWebhook(request, codeHost, { enabled: true });
+      expect(response.status).toBe(200);
+    };
     f.github.installed.push(gadgets);
-    await refreshingInstallations(installations, { accept: async () => null })!.accept({
-      deliveryId: "delivery",
-      event: "installation",
-      payload: "invalid",
-      body: { action: "created", installation: { id: 22 } },
-    });
+    await changed("added");
     let before = f.calls.length;
     expect(await listed()).toEqual(["acme/gadgets", "acme/widgets"]);
     expect(f.calls.length).toBe(before);
+    f.github.installed.pop();
+    await changed("removed");
+    expect(await listed()).toEqual(["acme/widgets"]);
+    f.github.installed.push(gadgets);
+    await changed("added");
     f.github.installed.pop();
     f.advance(599_000);
     await installations.sweep();
@@ -1415,7 +1458,11 @@ async function rotation() {
   };
   await stage("old-webhook-marker");
   const secrets = await useDatabaseSecrets(f.db, dir, { refreshMs: 3_600_000 });
-  const server = startServer({ port: 0, webhooks: true, statusEnv: { PAWS_HOME: f.home } });
+  const server = startServer({
+    port: 0,
+    webhooks: true,
+    codeHost: gitHubHost({ store: f.db, home: f.home }),
+  });
   const rotate = async (role = "admin") => {
     const response = (await f.handler()(
       f.request(role, "https://paws.example/api/workspaces/github-app/webhook-secret", {

@@ -283,6 +283,7 @@ export {
   agentCredentialContext,
   agentCredentialReturnContext,
   agentCredentialDigest,
+  fixedRunnerSignIn,
   openForRunner,
   sealForRunner,
   type RunnerAgentCredential,

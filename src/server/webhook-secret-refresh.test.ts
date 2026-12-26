@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { handleGitHubWebhook } from "../github";
+import { postGitHubWebhook } from "../../test/github-host";
 import { throttleWebhookSecretRefresh } from "./webhook-secret-refresh";
 
 test("bad GitHub signatures can refresh stored secrets only once per five seconds", async () => {
@@ -17,10 +17,7 @@ test("bad GitHub signatures can refresh stored secrets only once per five second
       body: "{}",
       headers: { "x-hub-signature-256": `sha256=${"0".repeat(64)}` },
     });
-    const response = await handleGitHubWebhook(request, ["known"], undefined, async () => {
-      await refresh();
-      return ["known"];
-    });
+    const response = await postGitHubWebhook(request, "known", undefined, refresh);
     expect(response.status).toBe(401);
   };
   for (let attempt = 0; attempt < 20; attempt += 1) {
