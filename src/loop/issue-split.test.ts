@@ -1,10 +1,13 @@
-import { afterAll, expect, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import { wireSources } from "../../test/wire-sources";
 import { FakeClock } from "../core";
 import { createFakeIssueProvider, fakeIssueProviderDefinition } from "../plugins";
 import { eq } from "drizzle-orm";
 import {
   completeMergedItem,
+  enqueueOutboxOnce,
+  splitPartsSteps,
+  sessionActivitySteps,
   applyWorkItemEventSteps,
   OutboxDispatcher,
   ISSUE_SOURCE_TARGET,
@@ -24,7 +27,8 @@ import {
   type Db,
 } from "../db";
 import { blockingIssuesSteps } from "../intake";
-import { createFakeTracker } from "../linear";
+import { deliverLinearOutbox } from "./dispatch";
+import { createFakeTracker, subIssueId } from "../linear";
 import { DEFAULT_SPLIT_SETTINGS, type SplitSettings } from "../repository-config";
 import { getQuestionSteps } from "../questions";
 import {
@@ -38,7 +42,7 @@ import { insertWorkItemSteps, withoutForeignKeys } from "../../test/pglite-fixtu
 import { tempStore } from "../../test/pglite";
 
 const stores: { close(): Promise<void> }[] = [];
-afterAll(() => Promise.all(stores.map((store) => store.close())));
+afterEach(() => Promise.all(stores.splice(0).map((store) => store.close())));
 
 const part = (title: string) => ({
   title,
@@ -199,7 +203,7 @@ test("a proposal with more sub-issues than the maximum is refused", async () => 
   expect(a.asked).toEqual([]);
 });
 
-test("the first two splits ask, and the third is filed and delegated without asking", async () => {
+test("the first two splits ask, and the third starts in Paws without asking", async () => {
   const { db, item } = await workspace();
   for (const id of ["a", "b"]) {
     const it = await item(id);
@@ -218,7 +222,7 @@ test("the first two splits ask, and the third is filed and delegated without ask
     expect((await db.run((q) => getWorkItemSteps(q, id)))!.state).toBe("completed");
   }
   const c = await item("c");
-  expect((await c.propose(["One", "Two"])).text).toContain("files and delegates");
+  expect((await c.propose(["One", "Two"])).text).toContain("starts the parts in Paws");
   const auto = (await db.run((q) => unfiledAutoSplitSteps(q, "c")))!;
   expect(auto.questionId).toBeNull();
   expect(auto.drafts.map((draft) => draft.blockedBy)).toEqual([[], [0]]);
@@ -227,9 +231,14 @@ test("the first two splits ask, and the third is filed and delegated without ask
   const filing = (await db.run((q) => listOutboxSteps(q, "session-c"))).filter(
     (row) => row.op === "linear.split",
   );
-  expect(filing.map((row) => row.payload)).toEqual([
-    { splitId: auto.id, itemId: "c", sessionId: "session-c" },
-  ]);
+  expect(filing).toEqual([]);
+  const children = await db.run((q) => listWorkGroupChildrenSteps(q, "c"));
+  expect(children.map((child) => child.state)).toEqual(["queued", "queued"]);
+  expect(
+    (await db.run((q) => listOutboxSteps(q, "session-c"))).some((row) =>
+      JSON.stringify(row.payload).includes("/dashboard/issues/"),
+    ),
+  ).toBe(true);
 });
 
 test("a rejected or edited proposal does not count toward the ramp", async () => {
@@ -304,6 +313,16 @@ test("a Linear split with an unresolved delegator does not inherit the sole work
   const split = (await splitOf(db, "next"))[0]!;
   expect(split.status).toBe("asked");
   expect(split.questionId).not.toBeNull();
+  const question = (await db.run((q) => getQuestionSteps(q, split.questionId!)))!;
+  await db.transaction((q) =>
+    answerSplitSteps(q, { ...question, answer: "approve", answeredBy: "former" }, 20),
+  );
+  expect(await db.run((q) => listWorkGroupChildrenSteps(q, "next"))).toEqual([]);
+  expect(
+    (await db.run((q) => listOutboxSteps(q, "session-next"))).some((row) =>
+      JSON.stringify(row.payload).includes("No workspace member"),
+    ),
+  ).toBe(true);
 });
 
 test("the parent is Done with links once every sub-issue merged", async () => {
@@ -311,7 +330,9 @@ test("the parent is Done with links once every sub-issue merged", async () => {
   const parent = await item("parent");
   await parent.propose(["One", "Two"]);
   const split = (await db.run((q) => unfiledAutoSplitSteps(q, "parent")))!;
-  await db.transaction((q) => fileAutoSplitSteps(q, "parent", 30));
+  await db.transaction((q) =>
+    applyWorkItemEventSteps(q, "parent", "answer_completed", { now: 30 }),
+  );
   await db.transaction((q) =>
     recordSplitFiledSteps(
       q,
@@ -351,6 +372,43 @@ test("the parent is Done with links once every sub-issue merged", async () => {
   expect((done!.payload as { body: string }).body).toContain(
     "[one](<https://linear.app/x/one>), two",
   );
+});
+
+test("a queued split keeps an earlier issue and starts only the remaining part once", async () => {
+  const { db, item, tracker } = await workspace({ approvalsBeforeAuto: 0 });
+  const parent = await item("before");
+  expect((await parent.propose(["One", "Two"])).isError).toBeUndefined();
+  const [split] = await splitOf(db, "before");
+  const key = "split:" + split!.id;
+  const earlier = subIssueId(key, 0);
+  tracker.epics.set("issue-before", {
+    ...tracker.epics.get("issue-before")!,
+    subIssues: [{ linearIssueId: earlier, identifier: "OLD-1", title: "Existing" }],
+  });
+  await db.transaction((q) =>
+    applyWorkItemEventSteps(q, "before", "answer_completed", { now: 20 }),
+  );
+  await enqueueOutboxOnce(db, {
+    target: "linear",
+    op: "linear.split",
+    orderingKey: "session-before",
+    idempotencyKey: key,
+    payload: { splitId: split!.id, itemId: "before", sessionId: "session-before" },
+    now: 20,
+  });
+  const row = (await db.run((q) => listOutboxSteps(q, "session-before"))).find(
+    (r) => r.op === "linear.split",
+  )!;
+  for (let i = 0; i < 2; i++)
+    await deliverLinearOutbox(row, tracker, async () => {}, undefined, db);
+  const parts = await db.run((q) => splitPartsSteps(q, split!.id));
+  expect(parts).toHaveLength(2);
+  expect(parts[0]!.id).toBe(earlier);
+  expect(await db.run((q) => listItemBlockerNodesSteps(q, { id: parts[1]!.id }))).toEqual([
+    { kind: "linear", ref: earlier },
+  ]);
+  expect(tracker.subIssueRequests).toEqual([]);
+  expect(await db.run((q) => listWorkGroupChildrenSteps(q, "before"))).toHaveLength(1);
 });
 
 test("native split retries safely", async () => {
@@ -585,13 +643,15 @@ test.each(["retry", "unsupported", "closed"])(
       expect(children).toHaveLength(2);
       const status = () => provider.statuses.filter((x) => x.externalId === "parent");
       await flush();
-      expect(provider.filed.size).toBe(mode === "unsupported" ? 0 : 1);
-      if (mode !== "unsupported") {
-        const linked = await Promise.all(
-          children.map((child) => db.run((q) => getWorkItemSteps(q, child.id))),
-        );
-        expect(linked.map((row) => row?.issue?.externalId)).toEqual(["filed-1", "filed-2"]);
-      }
+      expect(provider.filed.size).toBe(0);
+      const replies = await db.run((q) =>
+        sessionActivitySteps(q, { itemId: parent.record.id, sessionIds: [] }),
+      );
+      expect(replies.filter((r) => r.body.includes("/dashboard/issues/"))).toHaveLength(1);
+      const linked = await Promise.all(
+        children.map((child) => db.run((q) => getWorkItemSteps(q, child.id))),
+      );
+      expect(linked.map((row) => row?.issue)).toEqual([null, null]);
       expect(status()).toEqual([]);
       if (mode === "closed") {
         provider.record({ externalId: "parent", event: "issue_closed", outcome: "cancelled" });
