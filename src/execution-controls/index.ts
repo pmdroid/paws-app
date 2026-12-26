@@ -19,6 +19,8 @@ import {
   linearSessionClientIdSteps,
   parseDeadDeliveryRef,
   pawsWorkInWorkspaceSteps,
+  followUpAccessibleSteps,
+  followUpClientIdSteps,
   recordSessionActivitySteps,
   resumeUsagePauseNowSteps,
   retryDeadDeliverySteps,
@@ -176,7 +178,8 @@ export function createExecutionControls(input: {
     const member = yield* workspaceMemberSteps(q, principal.workspaceId, principal.userId);
     if (pawsOnly(item))
       return workspaceMemberUsable(member) &&
-        (yield* pawsWorkInWorkspaceSteps(q, item.id, principal.workspaceId))
+        (yield* pawsWorkInWorkspaceSteps(q, item.id, principal.workspaceId)) &&
+        (yield* followUpAccessibleSteps(q, item.id, { ...principal, sessionIds }))
         ? item
         : null;
     const session = item.sessionKey ? yield* getLinearSessionSteps(q, item.sessionKey) : null;
@@ -348,10 +351,13 @@ export function createExecutionControls(input: {
       const current = yield* getWorkItemSteps(q, control.workItemId);
       const clientId = current?.sessionKey
         ? yield* linearSessionClientIdSteps(q, current.sessionKey)
-        : null;
-      const sessionIds = clientId
-        ? yield* workspaceSessionIdsSteps(q, principal.workspaceId, principal.userId, clientId)
-        : [];
+        : yield* followUpClientIdSteps(q, control.workItemId);
+      const sessionIds = yield* workspaceSessionIdsSteps(
+        q,
+        principal.workspaceId,
+        principal.userId,
+        clientId ?? "",
+      );
       const item = current ? yield* permittedSteps(q, current, principal, sessionIds, {}) : null;
       return { item, sessionIds };
     });

@@ -11,6 +11,7 @@ import {
   listMcpWriteRequestsSteps,
   listWorkItemRepositoriesSteps,
   mcpGrantSteps,
+  nativeItemVisibilityKey,
   memberRepositoriesSteps,
   mcpWorkItemIdsSteps,
   mcpWriteRequestForKeySteps,
@@ -127,11 +128,12 @@ function* reachSteps(
     grant.repositories === null
       ? visible
       : new Set(grant.repositories.map((name) => name.toLowerCase()).filter((n) => visible.has(n)));
-  // Invariant: Work with no source has no Linear session; without a Linear app there are no sessions.
-  const sessions =
-    clientId === null
-      ? []
-      : yield* workspaceSessionIdsSteps(q, grant.workspaceId, grant.userId, clientId);
+  const sessions = yield* workspaceSessionIdsSteps(
+    q,
+    grant.workspaceId,
+    grant.userId,
+    clientId ?? "",
+  );
   const bindings = yield* listWorkItemRepositoriesSteps(q, itemIds);
   for (const itemId of itemIds) {
     const start = yield* workStartSteps(q, itemId);
@@ -149,8 +151,9 @@ function* reachSteps(
     )?.toLowerCase();
     if (!item || !repository || !allowed.has(repository)) continue;
     if (item.sessionKey === null) {
-      if (item.linearIssueId !== null) continue;
-      return { itemId, repository, sessionIds: [] };
+      const key = nativeItemVisibilityKey(item.id);
+      if (item.linearIssueId !== null || !sessions.includes(key)) continue;
+      return { itemId, repository, sessionIds: [key] };
     }
     if (!sessions.includes(item.sessionKey)) continue;
     return { itemId, repository, sessionIds: [item.sessionKey] };

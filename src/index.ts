@@ -393,6 +393,7 @@ import {
   POLICY_BLOCK_CHECK_MS,
   HAND_MERGE_SWEEP_JOB,
   HAND_MERGE_SWEEP_MS,
+  listedRepository,
   repositoryGrant,
   recordMissingProjectTeams,
   createRepositoryGit,
@@ -1216,10 +1217,15 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       return binding ? { ...binding, owner: repository.owner, repo: repository.repo } : null;
     },
   });
+  const gitHubAccess = createGitHubRepositoryAccess({
+    account: (repository, access) => authProvider(runtime, repository, access, resolveApp),
+  });
   repositoryAccess ??= runnerRepositoryAccess(runtime, resolveApp);
   repositoryAccess &&= {
     ...repositoryAccess,
     granted: repositoryGrant({ store, reader: snapshotReader }),
+    listed: listedRepository(store),
+    host: gitHubAccess,
   };
   const githubGitReader = createGitHubGitReader({
     locate: async (path) => {
@@ -2206,9 +2212,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       commit: (sha, signal) => readCommit({ ...read(), sha, signal }),
     };
   };
-  const gitHubAccess = createGitHubRepositoryAccess({
-    account: (repository, access) => authProvider(runtime, repository, access, resolveApp),
-  });
   const onlyAt = (expected: string | null): AllowedPositions => ({
     absent: expected === null,
     heads: expected === null ? [] : [expected],

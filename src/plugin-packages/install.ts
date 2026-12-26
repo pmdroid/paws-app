@@ -129,7 +129,7 @@ export function createPluginPackages(options: {
     const plugin = verifyPluginPackage(manifestBytes, code);
     if (plugin.manifest.package !== name || plugin.manifest.version !== version)
       throw new PluginPackageError("The plugin's manifest names another package or version.");
-    if (plugin.manifest.kind === "stage")
+    if (plugin.manifest.kind === "stage" || plugin.manifest.kind === "code-host")
       throw new PluginPackageError("Paws can't install plugins of this kind yet.");
     return plugin;
   }

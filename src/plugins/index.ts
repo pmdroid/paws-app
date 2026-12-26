@@ -202,7 +202,16 @@ export {
   type IssueProviderContractFixture,
 } from "./issue-provider-contract";
 
+export {
+  CONTRACT_BRANCH,
+  runCodeHostContract,
+  type CodeHostFixture,
+  type RunCodeHostContract,
+} from "./code-host-contract";
+export { createFakeCodeHost, fakeCodeHostContext, type FakeHostCheck } from "./fake-code-host";
+
 export type * from "./agent-api";
+export type * from "./code-host-api";
 export type { PluginSettingsSpec } from "./api";
 export { agentSignIn } from "./agent-provider";
 export { createFakeAgentProvider } from "./fake-agent-provider";

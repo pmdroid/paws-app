@@ -6,7 +6,7 @@ import { Button } from "./ui/button";
 import { SettingsRow, SettingsSection, StatusGlyph } from "./ui/design";
 import { workspaceReader } from "./workspace-identity";
 
-type Kind = "issue-provider" | "agent-provider" | "vm-provider" | "stage";
+type Kind = "issue-provider" | "agent-provider" | "vm-provider" | "code-host" | "stage";
 type Manifest = {
   package: string;
   version: string;
@@ -33,6 +33,7 @@ const kinds: Record<Kind, string> = {
   "issue-provider": "Tracker",
   "agent-provider": "Coding agent",
   "vm-provider": "Cloud VMs",
+  "code-host": "Code host",
   stage: "Check",
 };
 const states = {

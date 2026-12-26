@@ -174,6 +174,28 @@ describe("plugin packages", () => {
     expect(result.code).toBe(1);
   });
 
+  test("a code host builds, loads and passes the code host contract", async () => {
+    const folder = sample();
+    writeFileSync(
+      join(folder, "src/index.ts"),
+      `import { createFakeCodeHost } from "../../../../src/plugins/fake-code-host";
+export default () => {
+  const { plugin, ...fixture } = createFakeCodeHost();
+  const definition = { ...plugin.definition, implementationVersion: "1.2.0" };
+  return { ...plugin, definition, fixture };
+};`,
+    );
+    writeFileSync(
+      join(folder, "contract.ts"),
+      "export default (plugin) => ({ plugin, ...plugin.fixture });",
+    );
+    expect(await paws("build", folder)).toMatchObject({ code: 0 });
+    const checked = await paws("check", folder);
+    expect(checked.text).not.toContain("FAIL");
+    expect(checked.text).toContain("ok   it never merges an old head or an old base");
+    expect(checked.code).toBe(0);
+  });
+
   test("the command explains itself", async () => {
     expect(await paws("publish", "x")).toMatchObject({ code: 2 });
   });

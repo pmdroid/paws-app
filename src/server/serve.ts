@@ -1074,6 +1074,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
           store,
           storage: secrets.workFiles,
           principal: access.principal,
+          sessionIds: sessionIds.filter((id) => id.startsWith("item:")),
         }))!;
       if (path === "/api/notebooks" || path.startsWith("/api/notebooks/")) {
         const response = await createNotebookHttp({

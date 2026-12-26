@@ -10,6 +10,7 @@ import {
   resolveMcpFileWriteSteps,
   workspaceMemberSteps,
   workStartForItemSteps,
+  followUpAccessibleSteps,
   type Db,
   type McpFileWriteRow,
   type Q,
@@ -90,7 +91,7 @@ type Reach =
 function* reachSteps(q: Q, scope: RuntimeReadScope, idOrKey: string): Steps<Reach> {
   const hidden: Reach = { ok: false, refusal: refusal("not_found", FILE_WORK_NOT_FOUND) };
   const start = yield* workStartForItemSteps(q, scope.workspaceId, idOrKey);
-  if (start === null) return hidden;
+  if (start === null || !(yield* followUpAccessibleSteps(q, start.itemId, scope))) return hidden;
   const item = yield* getWorkItemSteps(q, start.itemId);
   if (item === null) return hidden;
   const repository = start.repository?.toLowerCase() ?? null;

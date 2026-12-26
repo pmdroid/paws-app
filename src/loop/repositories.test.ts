@@ -11,7 +11,7 @@ import {
 } from "../db";
 import { createFakeSnapshotReader } from "../github";
 import { createFakeRepositoryConfigReader } from "../repository-config";
-import { repositoryGrant, repositoryNote, repositoryTools } from "./repositories";
+import { listedRepository, repositoryGrant, repositoryNote, repositoryTools } from "./repositories";
 import { insertWorkItemSteps, withoutForeignKeys } from "../../test/pglite-fixtures";
 import { validHostToolDefinitions } from "../../test/host-tool-definitions";
 import { tempStore } from "../../test/pglite";
@@ -160,6 +160,15 @@ test("granted returns the default branch commit for a listed repository and jour
   expect(lines).toEqual([
     `run repository-grant item=item run=${runId} repository=acme/web commit=${SHA}`,
   ]);
+});
+
+test("a listed repository is found by the run's list alone", async () => {
+  const { db, runId } = await setup();
+  const listed = listedRepository(db);
+  expect(await listed(runId, "Acme/Web")).toBe("acme/web");
+  for (const repository of ["other/secret", "acme/app"])
+    expect(await listed(runId, repository)).toBeNull();
+  expect(await listed("missing", "acme/web")).toBeNull();
 });
 
 test("granted refuses an unlisted repository, another mode, a removed one and an error", async () => {
