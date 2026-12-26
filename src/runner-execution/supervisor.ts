@@ -335,8 +335,7 @@ export function createDirectWorkerSupervisor(options: {
       ]);
       if (shown.code !== 0) return undefined;
       const result = /^Result=([a-z-]{1,64})$/m.exec(shown.output)?.[1];
-      // Why: With OOMPolicy=continue systemd reports a killed main process as a signal.
-      // Invariant: A requested stop removes the execution's environment file.
+      // Why: A requested stop removes the env file, but an OOM kill can leave it and report SIGKILL.
       if (
         result === "signal" &&
         /^ExecMainCode=2$/m.test(shown.output) &&
