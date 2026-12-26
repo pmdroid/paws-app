@@ -296,26 +296,30 @@ export function githubClient(
   const mergeShas = new Map<number, string>();
   const mergedHeads = new Map<number, string>();
   const edits = new Map<number, { title?: string; body?: string }>();
-  const tip = (branch: string) =>
-    exec("git", ["--git-dir", bare, "rev-parse", "--verify", `refs/heads/${branch}`])
+  const revision = (...args: string[]) =>
+    exec("git", ["--git-dir", bare, ...args])
       .then(({ stdout }) => stdout.trim())
       .catch(() => null);
+  const tip = (branch: string) => revision("rev-parse", "--verify", `refs/heads/${branch}`);
   const pullJson = async (number: number) => {
     const { title, body, head, base } = { ...github.opened[number - 1]!, ...edits.get(number) };
     const merged = mergeShas.get(number);
     const sha = mergedHeads.get(number) ?? (await tip(head)) ?? "0".repeat(40);
     const pull = { repository: fullName, number, title, body, branch: head, base, sha };
-    return { ...fakePull({ ...pull, ...(merged ? { merged } : {}) }), mergeable: !merged };
+    return {
+      ...fakePull({ ...pull, ...(merged ? { merged } : {}) }),
+      ...(merged ? {} : { mergeable: true, mergeable_state: "clean" }),
+    };
   };
   return {
     async request(req): Promise<GitHubResponse> {
       seen.push(req.path);
       if (req.path === "/graphql") {
-        const { query } = req.body as { query: string };
+        const { query, variables } = req.body as { query: string; variables: { head: string } };
         if (query.includes("mergeQueue("))
           return { status: 200, body: { data: { repository: { mergeQueue: null } } } };
-        const { head } = (req.body as { variables: { head: string } }).variables;
-        return { status: 200, body: fakeMergeReadiness(head) };
+        const main = (await tip("main")) ?? undefined;
+        return { status: 200, body: fakeMergeReadiness(variables.head, main) };
       }
       const required = fakeRequiredChecks(req);
       if (required) return required;
@@ -367,6 +371,13 @@ export function githubClient(
         if (req.method === "PATCH")
           edits.set(number, { ...edits.get(number), ...(req.body as { title?: string }) });
         return { status: 200, body: await pullJson(number) };
+      }
+      const range = /\/compare\/([0-9a-f]{40})\.\.\.([0-9a-f]{40})\?per_page=1$/.exec(req.path);
+      if (req.method === "GET" && range) {
+        const sha = await revision("merge-base", range[1]!, range[2]!);
+        return sha
+          ? { status: 200, body: { merge_base_commit: { sha } } }
+          : { status: 404, body: {} };
       }
       const branch = /\/git\/ref\/heads\/(main|paws\/.+)$/.exec(req.path)?.[1];
       if (req.method === "GET" && branch) {

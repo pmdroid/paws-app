@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { tempStore } from "../../test/pglite";
-import { mergeHarnessPg, pendingCi, type MergeHarness } from "./advance-harness";
+import { mergeHarnessPg, pendingCi, type MergeHarness } from "../../test/merge/advance-harness";
 
 let harness: MergeHarness | undefined;
 

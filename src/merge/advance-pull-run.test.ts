@@ -1,7 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
 import { getWorkItem } from "../db";
-import { fakeWorkflowCheck, type FakeWorkflows } from "../github";
-import { mergeHarnessPg, type MergeHarnessPg } from "./advance-harness";
+import {
+  fakeWorkflowCheck,
+  type FakeWorkflows,
+  mergeHarnessPg,
+  type MergeHarnessPg,
+} from "../../test/merge/advance-harness";
 import { tempStore } from "../../test/pglite";
 
 let harness: MergeHarnessPg | undefined;

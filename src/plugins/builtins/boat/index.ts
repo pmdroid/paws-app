@@ -6,6 +6,7 @@ import {
   type ProviderVmState,
   type VmAdapter,
   type VmProviderPlugin,
+  type VmSnapshots,
   type VmCreateSpec,
   type VmExecResult,
   type VmLifecycleReporter,
@@ -13,9 +14,8 @@ import {
   type VmRunnerBootstrap,
 } from "../../api";
 
-type BoatCreateSpec = VmCreateSpec & { snapshot?: string; ttlSeconds?: number };
 type BoatState = Exclude<ProviderVmState, "missing">;
-type BoatTransport = {
+type BoatTransport = Omit<VmSnapshots, "isPlanRefusal"> & {
   createVm(
     name: string,
     size?: Pick<VmCreateSpec, "cpu" | "memoryGb" | "diskGb">,
@@ -112,7 +112,7 @@ export function createBoatVmPlugin(client: BoatTransport, isMissing: (error: unk
   const adapter = {
     async create(
       name: string,
-      { cpu, memoryGb, diskGb, snapshot, ttlSeconds }: BoatCreateSpec,
+      { cpu, memoryGb, diskGb, snapshot, ttlSeconds }: VmCreateSpec,
       operationId: string,
       reporter?: VmLifecycleReporter,
     ) {
@@ -215,6 +215,16 @@ export function createBoatVmPlugin(client: BoatTransport, isMissing: (error: unk
         inventory: `${vms.length} ${vms.length === 1 ? "sandbox" : "sandboxes"}, ${stopped} not running`,
       };
     },
+    snapshots: {
+      saveSnapshot: (vm, name) => client.saveSnapshot(vm, name),
+      snapshotState: (name) => client.snapshotState(name),
+      listSnapshots: (prefix) => client.listSnapshots(prefix),
+      deleteSnapshot: (name) => client.deleteSnapshot(name),
+      isPlanRefusal(error) {
+        const detail = (error as { detail?: unknown } | null)?.detail;
+        return typeof detail === "string" && detail.split(":")[0] === "plan_required";
+      },
+    } satisfies VmSnapshots,
     catalogue: boatCatalogue,
     runnerBootstrap: bootstrap,
     definition: boatVmDefinition,
@@ -230,7 +240,7 @@ export function createBoatVmPlugin(client: BoatTransport, isMissing: (error: unk
       ...adapter,
       createRunnerVm(
         name: string,
-        size?: BoatCreateSpec,
+        size?: VmCreateSpec,
         request?: { key: string; from?: string | null; ttlSeconds?: number },
       ) {
         const snapshot = request?.from;

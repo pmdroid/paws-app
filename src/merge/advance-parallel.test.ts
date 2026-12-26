@@ -1,7 +1,12 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { readSetting } from "../db";
 import { setJournalSink } from "../journal";
-import { failingTest, mergeHarnessPg, pendingCi, type MergeHarnessPg } from "./advance-harness";
+import {
+  failingTest,
+  mergeHarnessPg,
+  pendingCi,
+  type MergeHarnessPg,
+} from "../../test/merge/advance-harness";
 import { saveChangedPaths } from "../../test/pglite-fixtures";
 import { tempStore } from "../../test/pglite";
 

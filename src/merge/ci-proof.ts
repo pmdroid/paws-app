@@ -8,13 +8,13 @@ import {
   type CloseoutStepRecord,
   type Db,
 } from "../db";
-import type { PullFacts } from "../github";
+import type { PullFacts } from "./result";
 
 export async function proveFailedCi(
   store: Db,
   itemId: string,
   { head, readiness, containsMain }: PullFacts,
-  repository: { owner: string; repo: string },
+  repository: { repo: string },
   policy: PolicyDigests | null,
 ) {
   if (!policy?.ci?.length || readiness.waitingChecks?.length) return null;
@@ -49,28 +49,25 @@ export async function proveFailedCi(
   let unreached = false;
   const steps = new Map(accepted.steps.map((step) => [step.id, step]));
   const mappings = policy.ci.map((mapping) => ({ ...mapping, pattern: ciPattern(mapping.ci) }));
-  const urlPrefix = `https://github.com/${repository.owner}/${repository.repo}/actions/runs/`;
-  const runOf = (url: string | null) => /\/actions\/runs\/(\d+)(?:\/|$)/.exec(url ?? "")?.[1];
+  const runOf = (check: { name: string }) => readiness.failedRuns?.get(check.name);
   const dependent = (check: (typeof failures)[number]) =>
     failures.some(
       (cause) =>
         cause !== check &&
-        runOf(cause.url) !== undefined &&
-        runOf(cause.url) === runOf(check.url) &&
+        runOf(cause) !== undefined &&
+        runOf(cause)?.runId === runOf(check)?.runId &&
         Date.parse(check.startedAt ?? "") >= Date.parse(cause.completedAt ?? ""),
     );
   let causes = 0;
   for (const failure of failures) {
-    if (!readiness.failedActions?.includes(failure.name)) return null;
-    const action = failure.url?.toLowerCase().startsWith(urlPrefix.toLowerCase())
-      ? /^(\d+)(?:\/job\/(\d+))?\/?$/.exec(failure.url.slice(urlPrefix.length))
-      : null;
-    if (!action) return null;
-    const runId = Number(action[1]);
+    const run = runOf(failure);
+    if (!run) return null;
+    const runId = Number(run.runId);
+    const jobId = run.jobId === undefined ? undefined : Number(run.jobId);
     if (!Number.isSafeInteger(runId) || runId <= 0) return null;
     const jobs = ciRun?.runId === runId ? (ciRun.failedJobs ?? []) : [];
     for (const job of jobs)
-      if (job.name === failure.name && (action[2] === undefined || job.id === Number(action[2])))
+      if (job.name === failure.name && (jobId === undefined || job.id === jobId))
         seenJobs.add(job.id);
     runIds.add(runId);
     if (dependent(failure)) continue;
@@ -87,9 +84,7 @@ export async function proveFailedCi(
       )
         return null;
       if (id === "test" || selectsTests) {
-        const job = jobs.find(
-          (entry) => entry.id === Number(action[2]) && entry.name === failure.name,
-        );
+        const job = jobs.find((entry) => entry.id === jobId && entry.name === failure.name);
         const proven =
           step.testSelection?.head === accepted.head
             ? testFilesProven(

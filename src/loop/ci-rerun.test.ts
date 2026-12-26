@@ -1,6 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
 import { getWorkItem, insertQueuedItem, listCiReruns, type Db } from "../db";
-import { CI_ALREADY_RERUN, CI_RERUN_PERMISSION_MISSING, type GitHubClient } from "../github";
+import {
+  CI_ALREADY_RERUN,
+  CI_RERUN_PERMISSION_MISSING,
+  rerunFailedCi,
+  type GitHubClient,
+} from "../github";
 import { rerunItemCi } from "../merge";
 import { tempStore } from "../../test/pglite";
 
@@ -61,13 +66,15 @@ function rerun(
     itemId: "item",
     label: "PAS-1",
     reason,
-    github: {
-      client,
-      owner: "owner",
-      repo: "repo",
-      prNumber: 7,
-      tokenProvider: { mode: "token", tokenFor: async () => "token" },
-    },
+    rerun: (claims) =>
+      rerunFailedCi({
+        client,
+        owner: "owner",
+        repo: "repo",
+        prNumber: 7,
+        tokenProvider: { mode: "token", tokenFor: async () => "token" },
+        ...claims,
+      }),
     now: () => 1_000,
     journal: (line) => journal.push(line),
     ...(agentTurnVersion !== null ? { agentTurnVersion } : {}),

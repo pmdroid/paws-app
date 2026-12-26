@@ -29,6 +29,20 @@ export function vmCapabilityProblem(plugin: VmContractPlugin): string | null {
   ];
   const missing = required.find((method) => typeof adapter[method] !== "function");
   if (missing) return `${definition.name} lacks ${missing}() for its declared capabilities`;
+  if (capabilities.snapshot) {
+    const methods = [
+      "saveSnapshot",
+      "snapshotState",
+      "listSnapshots",
+      "deleteSnapshot",
+      "isPlanRefusal",
+    ] as const;
+    for (const method of methods)
+      if (typeof plugin.snapshots?.[method] !== "function")
+        return `${definition.name} lacks snapshots.${method}() for its declared capabilities`;
+    if (runnerBootstrap?.kind !== "remote-exec" || typeof adapter.verifyInbound !== "function")
+      return `${definition.name} needs remote installation and inbound verification to prepare snapshots`;
+  }
   const schema = definition.configSchema;
   const properties = typeof schema === "object" ? schema.properties : null;
   if (

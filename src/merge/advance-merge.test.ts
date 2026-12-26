@@ -28,7 +28,7 @@ import {
   mergeHarnessPg,
   pendingCi,
   type MergeHarnessPg,
-} from "./advance-harness";
+} from "../../test/merge/advance-harness";
 import { REBASE_CONFLICT_INSTRUCTION, REBASE_CONFLICT_THOUGHT } from "./orders";
 import { parkMerge } from "./wait";
 import { tempStore } from "../../test/pglite";
@@ -136,8 +136,8 @@ describe("advanceMerge: the lane only merges mergeable(S)", () => {
     const h = await start({ settings: { mainMoved: "ci" } });
     const itemId = "ENG-1";
     const item = await h.addItem(itemId);
-    const startedAt = "2026-12-08T17:00:00Z";
-    const completedAt = "2026-12-08T17:02:00Z";
+    const startedAt = "2026-12-08T17:00:00.000Z";
+    const completedAt = "2026-12-08T17:02:00.000Z";
     const url = "https://ci.example/checks";
     const required = ["build", "graphql", "lint", "test-1", "test-2", "types"];
     h.state.required = required;
@@ -245,6 +245,7 @@ describe("advanceMerge: the lane only merges mergeable(S)", () => {
     await Bun.write(`${item.worktree}/late.txt`, "late\n");
     await h.git(item.worktree, "add", ".");
     await h.git(item.worktree, "commit", "-qm", "late change");
+    await h.git(item.worktree, "push", "-q", "origin", "HEAD:paws/ENG-1");
     const head = await h.git(item.worktree, "rev-parse", "HEAD");
     expect(await h.pass("ENG-1")).toEqual({ kind: "returned" });
     expect((await getWorkItem(h.db, "ENG-1"))?.state).toBe("verifying");

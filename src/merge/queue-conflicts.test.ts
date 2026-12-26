@@ -11,7 +11,7 @@ import {
   returnToMergeQueueSteps,
 } from "../db";
 import { findOpenQuestion } from "../questions";
-import { mergeHarnessPg, pendingCi, type MergeHarnessPg } from "./advance-harness";
+import { mergeHarnessPg, pendingCi, type MergeHarnessPg } from "../../test/merge/advance-harness";
 import { seed } from "../../test/pglite-fixtures";
 import { tempStore } from "../../test/pglite";
 import { MAX_REBASE_RETURNS } from "./budget";
@@ -76,7 +76,7 @@ describe("queued pull requests that conflict with main", () => {
     const front: Promise<MergeStep> = h.pass("ENG-1");
     await until(() => h.state.squashing);
     expect(await queued(h)).toEqual(["ENG-1", "ENG-2", "ENG-3"]);
-    const frontReads = h.state.pullReads.get(1);
+    const reads = new Map(h.state.pullReads);
 
     const main = await h.moveMain("ok.txt", "main moved\n");
     h.state.lazyMergeable.set(3, 2);
@@ -92,10 +92,10 @@ describe("queued pull requests that conflict with main", () => {
         handoff: REBASE_CONFLICT_INSTRUCTION,
       }),
     ]);
-    expect(h.state.pullReads.get(3)).toBe(3);
+    expect(h.state.pullReads.get(3)).toBe((reads.get(3) ?? 0) + 3);
     expect((await getWorkItem(h.db, "ENG-2"))?.state).toBe("merge_queue");
-    expect(h.state.pullReads.get(2)).toBe(1);
-    expect(h.state.pullReads.get(1)).toBe(frontReads);
+    expect(h.state.pullReads.get(2)).toBe((reads.get(2) ?? 0) + 1);
+    expect(h.state.pullReads.get(1)).toBe(reads.get(1));
     expect(h.bodies("thought")).toEqual([REBASE_CONFLICT_THOUGHT]);
     expect(h.github.merged).toEqual([]);
 

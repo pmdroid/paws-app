@@ -11,10 +11,10 @@ import {
   fakeMergeReadiness,
   fakeRequiredChecks,
   rebaseOntoMain,
-  squashPull,
   type GitHubClient,
   type GitHubResponse,
 } from "../src/github";
+import { squashPull } from "./merge/merge-lane";
 
 const exec = promisify(execFile);
 const { privateKey } = generateKeyPairSync("rsa", {

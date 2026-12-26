@@ -8,7 +8,7 @@ import {
   type Q,
   type Steps,
 } from "../db";
-import type { MainCi } from "../github";
+import type { MainCi } from "./readiness";
 import type { MergeContext } from "./orders";
 
 export const MERGE_BATCH_WINDOW_MS = 10 * 60 * 1000;

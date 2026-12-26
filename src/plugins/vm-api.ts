@@ -7,7 +7,16 @@ export type VmLifecyclePolicy = Pick<
 >;
 export type { VmCapacity, VmRate, VmSize, VmCatalogue } from "../core";
 
+export interface VmSnapshots {
+  saveSnapshot(vm: string, snapshot: string): Promise<void>;
+  snapshotState(snapshot: string): Promise<"missing" | "saving" | "ready" | "failed">;
+  listSnapshots(prefix: string): Promise<{ name: string; createdAt: number }[]>;
+  deleteSnapshot(snapshot: string): Promise<void>;
+  isPlanRefusal(error: unknown): boolean;
+}
+
 export interface VmProviderPlugin {
+  snapshots?: VmSnapshots;
   definition: PluginDefinition & { readonly kind: "vm-provider" };
   checkKey?(
     key: string,

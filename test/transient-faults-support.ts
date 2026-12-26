@@ -245,6 +245,9 @@ export async function runWithFault(fault: {
   let authErrors = fault.authErrors ?? 0;
   const signInChecks: string[] = [];
   const journal: string[] = [];
+  const pulls = { posts: 0 };
+  const refusing =
+    fault.pullRefusal === undefined ? null : refusingGitHub(layout.bare, fault.pullRefusal, pulls);
   let orchestrator: ReturnType<typeof attachOrchestrator>;
   const gate = new LinearTaskAccess(db, {
     access: access.adapter,
@@ -266,9 +269,7 @@ export async function runWithFault(fault: {
     linearTaskModes: true,
     linearAccess: gate,
     retryBaseMs: 10,
-    ...(fault.pullRefusal
-      ? { githubForRepository: () => refusingGitHub(layout.bare, fault.pullRefusal!, pulls) }
-      : {}),
+    ...(refusing ? { githubForRepository: () => refusing } : {}),
     placementPollMs: 1_000,
     clock,
     journal: (line) => journal.push(line),
@@ -319,7 +320,6 @@ export async function runWithFault(fault: {
   const startCodeIssue = lifecycle.startCodeIssue;
   let remaining = fault.times;
   let faults = 0;
-  const pulls = { posts: 0 };
   let leaseLost = false;
   const states: (string | null)[] = [];
   const listSessionActivities = tracker.listSessionActivities!;
