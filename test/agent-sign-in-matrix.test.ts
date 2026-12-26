@@ -386,8 +386,8 @@ describePglite((connect) => {
           const { sealed, version } = packageRun!.credential!;
           const context = agentCredentialContext(fromPackage.id, accountId, version);
           expect(JSON.parse(openForRunner(privateKey, sealed!, context)), cell).toEqual(delivered);
-          const row = { agent, version: program.version, implementation: program.implementation };
-          const current = { ...row, status: "current" as const, target: program.id };
+          const pin = { agent, version: program.version, implementation: program.implementation };
+          const current = { ...pin, status: "current" as const, target: program.id };
           expect(verify(packageRun!, [current]).ok, cell).toBe(true);
           expect(verify(sign(fromPackage), [current]), cell).toEqual({
             ok: false,
