@@ -184,19 +184,29 @@ export function* savePlanStepsInPaws(
   question: StoredQuestion,
   proposal: PlanProposal,
   now: number,
-  previousIssues: (string | null)[] = [],
+  checked?: { ids: readonly string[]; existing: ReadonlyMap<string, { completed: boolean }> },
 ) {
   const item = yield* getWorkItemSteps(q, question.itemId);
   if (!item || proposal.itemId !== item.id) throw new Error("Plan approval has no matching work");
   const previous = proposal.filed ?? proposal.projectFiled?.issues ?? [];
-  for (const [i, issue] of previous.entries()) previousIssues[i] = issue.id;
+  const previousIssues = proposal.drafts.map((_, i) => {
+    const id = checked?.ids[i];
+    return previous[i]?.id ?? (id && checked?.existing.has(id) ? id : null);
+  });
   const drafts = proposal.drafts.filter((_, i) => !previousIssues[i]);
   const saved = drafts.length
     ? yield* saveFollowUpsSteps(q, {
         originItemId: item.id,
         kind: "plan",
         key: `plan:${question.id}`,
-        drafts: proposal.drafts,
+        // Why: A manually completed issue may have no Paws item or future close event to release its dependents.
+        drafts: proposal.drafts.map((draft) => ({
+          ...draft,
+          blockedBy: draft.blockedBy.filter((i) => {
+            const id = previousIssues[i];
+            return !id || !checked?.existing.get(id)?.completed;
+          }),
+        })),
         previousIssues,
         runId: question.runId,
         answeredBy: question.answeredBy,

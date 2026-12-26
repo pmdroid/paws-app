@@ -376,14 +376,15 @@ test("a remaining row skips the part already filed before the update", async () 
     await followUpMember(f.db, "human");
     const row = (await listOutbox(f.db)).find((m) => m.op === "linear.remaining_issues")!;
     const moved = subIssueId("remaining:" + f.item.id, 0);
-    f.tracker.existingIssueIds = async (ids) => new Set(ids.filter((id) => id === moved));
+    f.tracker.existingIssueIds = async (ids) =>
+      new Map(ids.filter((id) => id === moved).map((id) => [id, { completed: false }]));
     for (let i = 0; i < 3; i++) {
       await f.outbox.tick();
       await f.outbox.idle();
     }
     expect(f.tracker.progress.at(-1)?.body).toContain("Part 3");
     expect(f.tracker.progress.at(-1)?.body).not.toContain("Part 2");
-    f.tracker.existingIssueIds = async () => new Set();
+    f.tracker.existingIssueIds = async () => new Map();
     await deliverLinearOutbox(row, f.tracker, async () => {}, undefined, f.db);
     const links = await f.db.run((q) => itemFiledIssuesSteps(q, f.item.id));
     expect(links.map((link) => link.title)).toEqual(["Part 3"]);
