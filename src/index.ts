@@ -121,6 +121,7 @@ import {
   linearSessionDetail,
   readSettingSections,
   ignoredAgentDefaults,
+  savedVmProviderKeys,
   vmProviderTokenPath,
   vmProviderInfo,
   readVmProviderToken,
@@ -269,6 +270,7 @@ import {
   createPluginPackages,
   handlePluginPackages,
   installedPluginChecks,
+  movedPluginChecks,
   runPluginCli,
   startInstalledPlugins,
 } from "./plugin-packages";
@@ -1372,7 +1374,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         await repositorySummaries.pass(AbortSignal.any([signal, abort.signal]));
       },
     });
-  const pluginPackages = createPluginPackages({ store, registry: createNpmRegistry() });
+  const pluginPackages = createPluginPackages({
+    store,
+    registry: createNpmRegistry(),
+    savedVmKeys: () => savedVmProviderKeys(paths.home),
+  });
   const agentCatalog = options?.refreshAgentCatalog
     ? createAgentCatalog({ store, registry: createNpmRegistry() })
     : null;
@@ -2576,6 +2582,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                 ...installedPluginChecks(installedPlugins),
               ]
             : installedPluginChecks(installedPlugins);
+        const movedChecks = movedPluginChecks(await pluginPackages.movedInUse());
         const failedKeys = await store.run((q) =>
           failedWorkspaceKeysSteps(q, scope?.workspaceId ?? undefined),
         );
@@ -2586,6 +2593,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             detail,
           })),
           ...linearAdoptionChecks(linearAdoption),
+          ...movedChecks,
         ];
         return realProbe(envSource, store, githubGitReader).then(
           async (probe) => [

@@ -38,6 +38,7 @@ export async function handlePluginPackages(
     const admin = isWorkspaceAdmin(member.role);
     const plugins = await packages.list();
     return json({
+      moved: await packages.movedInUse(),
       canInstall: admin && (await packages.mayInstall(actor)),
       bundled: BUNDLED_PLUGINS.filter(
         ({ kind, id }) =>
