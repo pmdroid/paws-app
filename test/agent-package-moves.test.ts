@@ -32,6 +32,7 @@ import {
   verifyRunnerCommand,
   type RunnerInstalledAgent,
 } from "../src/runner-protocol";
+import { eligibleRunnersSteps } from "../src/runner-placement";
 import { agentPackageTargets, createRunnerWork } from "../src/runner-work";
 import { installPackagedPlugin } from "./packaged-plugin";
 import { bindFixtureAccounts, seed } from "./pglite-fixtures";
@@ -291,13 +292,28 @@ test("a runner that is still installing the package waits, and one that can't in
   const paws = await restart(true);
   const run = await newRun(paws, "waits", "opencode");
   const pin = () => paws.db.run((q) => runnerAgentPinSteps(q, workspaceId, runnerId, "opencode"));
+  const refusal = async () => {
+    const seen = await paws.db.run((q) =>
+      eligibleRunnersSteps(q, {
+        workspaceId,
+        teamId: "TEAM",
+        ownerUserId: null,
+        agent: "opencode",
+        purpose: "work",
+        now: NOW,
+      }),
+    );
+    return seen.find(({ id }) => id === runnerId)!.reason;
+  };
   await paws.beat("installing");
   expect(await pin()).toBeNull();
+  expect(await refusal()).toBe("agent-installing");
   await expect(paws.turn(run, "opencode")).rejects.toThrow("Waiting for the runner");
   expect(await saved(run)).toMatchObject({ opencode: { kind: "package" } });
 
   await paws.beat("failed");
   expect(await pin()).toContain(BUILTIN);
+  expect(await refusal()).toBe("issue-vm");
   expect(await paws.turn(run, "opencode")).toBeNull();
   expect(await saved(run)).toMatchObject({ opencode: { kind: "builtin", version: "1.0.0" } });
 
