@@ -3,6 +3,7 @@ import { mkdir } from "node:fs/promises";
 import { resolve, join } from "node:path";
 import { handleStatusRequest } from "../../src/dashboard";
 import { emptyOverview } from "../../src/dashboard/src/live/overview";
+import { localSessionResponse } from "../local-session";
 
 const directory = resolve(process.argv[2] ?? "/tmp/paws-single-source-proof");
 await mkdir(directory, { recursive: true });
@@ -13,7 +14,7 @@ const server = Bun.serve({
   port: 0,
   async fetch(request) {
     const path = new URL(request.url).pathname;
-    if (path === "/api/auth/session") return new Response(null, { status: 404 });
+    if (path === "/api/auth/session") return localSessionResponse();
     if (path === "/api/overview") {
       reads++;
       if (unavailable) return Response.json({ error: "Paws unavailable" }, { status: 503 });

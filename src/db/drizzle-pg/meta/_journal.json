@@ -1457,6 +1457,13 @@
       "when": 1798227686593,
       "tag": "0207_plugin_packages",
       "breakpoints": true
+    },
+    {
+      "idx": 208,
+      "version": "7",
+      "when": 1798255394065,
+      "tag": "0208_local_workspace_mode",
+      "breakpoints": true
     }
   ]
 }

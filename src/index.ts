@@ -110,6 +110,7 @@ import {
   roleOf,
   installedPluginsOff,
   importLegacyGitHubApp,
+  linearOrGitHubCredential,
   loadRuntime,
   startupSettings,
   resolveAgentProfiles,
@@ -133,6 +134,7 @@ import {
   readQueueSettings,
   MERGE_OVERRIDES_IGNORED,
   signInModeOf,
+  type SignInSetting,
   useSettingsStore,
   SETTINGS_CONVERSION,
   SETTINGS_SECTIONS,
@@ -522,6 +524,8 @@ import {
   canAct,
   isWorkspaceAdmin,
   startWorkspaceAccess,
+  startLocalWorkspaceAccess,
+  decideWorkspaceMode,
   delegatorCommitCredit,
   delegatorPullRequestToken,
   createWorkspaceAssignments,
@@ -668,7 +672,7 @@ const WORKER_NEEDS_SETUP =
 function checkStartup(envSource: EnvSource, execution: string | undefined) {
   const settings = startupSettings(envSource);
   const publicDashboard = envSource.PAWS_PUBLIC_DASHBOARD === "1";
-  const githubSignIn = readSignIn(envSource, publicDashboard) === "github";
+  const signIn = readSignIn(envSource, publicDashboard);
   const proxy = publicTlsProxy(envSource);
   const tls =
     proxy || !roleComponents(settings.role).web
@@ -707,7 +711,7 @@ function checkStartup(envSource: EnvSource, execution: string | undefined) {
   return {
     settings,
     publicDashboard,
-    githubSignIn,
+    signIn,
     proxy,
     tls,
     runnerConfig,
@@ -718,13 +722,36 @@ function checkStartup(envSource: EnvSource, execution: string | undefined) {
   };
 }
 
-/* Invariant: `PAWS_SIGN_IN` picks how people sign in to the public dashboard: `linear` (the default) or `github`, which runs Paws without a Linear installation and admits only invited people. */
-function readSignIn(envSource: EnvSource, publicDashboard: boolean): "linear" | "github" {
+/* Invariant: `PAWS_SIGN_IN` picks how people sign in to the public dashboard: `linear` (the default) or `github`, which runs Paws without a Linear installation and admits only invited people. `local` opens a new Paws for one owner on this computer. */
+function readSignIn(envSource: EnvSource, publicDashboard: boolean): SignInSetting {
   const value = signInModeOf(envSource);
-  if (value === null) throw new Error('PAWS_SIGN_IN must be "linear" or "github".');
+  if (value === null) throw new Error('PAWS_SIGN_IN must be "linear", "github" or "local".');
   if (value === "github" && !publicDashboard)
     throw new Error("PAWS_SIGN_IN=github requires PAWS_PUBLIC_DASHBOARD=1.");
+  if (value === "local" && publicDashboard)
+    throw new Error("PAWS_SIGN_IN=local has no sign-in, so it can't use PAWS_PUBLIC_DASHBOARD=1.");
   return value;
+}
+
+/* Security: Decided once, before anything is served. A refused setting or a database that can't be read stops the start. A Paws without its sign-in settings starts, but opens nothing. */
+async function modeAtStart(
+  store: Db,
+  envSource: EnvSource,
+  paths: PawsPaths,
+  input: { signIn: SignInSetting; publicDashboard: boolean },
+): Promise<{ local: boolean; closed: string | null }> {
+  const { secretsDir } = paths;
+  const start = await decideWorkspaceMode({
+    store,
+    local: input.signIn === "local",
+    publicDashboard: input.publicDashboard,
+    credential: async () =>
+      linearOrGitHubCredential(envSource, secretsDir) ??
+      ((await linearSignInSaved(store, secretsDir)) ? "a Linear sign-in" : null),
+  });
+  if ("mode" in start) return { local: start.mode === "local", closed: null };
+  if (start.refused !== "sign_in_missing") throw new Error(start.message);
+  return { local: false, closed: start.message };
 }
 
 async function loadSecretRuntime(envSource: EnvSource, paths: PawsPaths) {
@@ -754,8 +781,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   if (execution !== undefined && execution !== "remote")
     throw new Error("PAWS_EXECUTION must be remote.");
   const startup = checkStartup(envSource, execution);
-  const { publicDashboard, githubSignIn, proxy, tls, runnerConfig, runnerDispatch, runnerTls } =
-    startup;
+  const { publicDashboard, proxy, tls, runnerConfig, runnerDispatch, runnerTls } = startup;
+  const githubSignIn = startup.signIn === "github";
   const { runnerAddress, runnerCa } = startup;
   const { databaseUrl } = startup.settings;
   const components = roleComponents(startup.settings.role);
@@ -783,6 +810,18 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       await database.close().catch(() => undefined);
       throw error;
     });
+  const { local, closed: closedReason } = await modeAtStart(
+    database.store,
+    envSource,
+    paths,
+    startup,
+  ).catch(async (error: unknown) => {
+    await database.close().catch(() => undefined);
+    throw error;
+  });
+  if (closedReason !== null && components.web) console.warn(closedReason);
+  // Invariant: Paws runs without Linear when people sign in with GitHub, and when it is local.
+  const withoutLinear = githubSignIn || local;
   const browserSetup = await browserSetupRuntime(database.store, runtime, envSource);
   if (browserSetup.error !== null) {
     await database.close();
@@ -1745,6 +1784,17 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       await database.close();
       throw error;
     }
+  } else if (local) {
+    workspace = startLocalWorkspaceAccess({
+      pluginsEnabled: () =>
+        vmPlugins.experimental !== null && experimentalSettings(paths.home).pluginSystem,
+      store,
+      secretsDir: paths.secretsDir,
+      onboardingReadiness: createOnboardingReadiness(store),
+      interruptItem: async (itemId) => {
+        await orchestrator?.interruptItem(itemId);
+      },
+    });
   } else if (publicDashboard) {
     if (linearConnection === null || linear === null) {
       releaseSettings();
@@ -2449,7 +2499,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     issueProviders: options?.issueProviders,
     issueSources: options?.issueSources,
     installedIssueSources: installedPlugins.issueSources,
-    githubSignIn,
+    githubSignIn: withoutLinear,
     linearPlugin: options?.linearPlugin,
     linearWebhooks: true,
     linearClient,
@@ -2691,6 +2741,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       ...(tls ? { tls } : {}),
       ...(proxy ? { proxy } : {}),
       ...(workspace ? { workspaceAccess: workspace.access } : {}),
+      closed: closedReason,
       runnerModels: runnerModels.browser,
       agentAccounts: accountManagement,
       ...(runnerConfig === null
@@ -2887,10 +2938,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const tracker = linear?.tracker ?? null;
   const managed = workspaceAdmitsStarts({
     workspace: workspace !== undefined,
-    githubSignIn,
+    githubSignIn: withoutLinear,
     linear: linear.tracker ? { issueLifecycle: linear.issueLifecycle !== null } : null,
   });
-  if (!managed && !githubSignIn) journal(LINEAR_WORKSPACE_REQUIRED);
+  if (!managed && !withoutLinear) journal(LINEAR_WORKSPACE_REQUIRED);
   const admission = createAdmission({ db: store, workspace: managed });
   const publicationGate = createPublicationGate({
     store,
