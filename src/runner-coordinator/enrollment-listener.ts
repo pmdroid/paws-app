@@ -1,7 +1,7 @@
 import { createSecureContext } from "node:tls";
 import { journalCaught } from "../journal";
 
-/* A listener that serves `POST /api/runner-enrollments` and nothing else. */
+/* Security: Issue VMs reach this address, so it serves the enrollment request and nothing of the dashboard. */
 export type RunnerEnrollmentListener = Readonly<{
   hostname: string;
   port: number;
@@ -32,7 +32,7 @@ export async function startEnrollmentListener(
       },
     });
   let server = serve(options.port, options.tls);
-  const draining = new Set<typeof server>();
+  const draining = new Map<typeof server, Promise<unknown>>();
   const port = server.port!;
   return {
     port,
@@ -42,13 +42,15 @@ export async function startEnrollmentListener(
       /* Security: The old server gives up the port before the new one takes it. Sharing it with reusePort would let a dashboard set to the same port answer here too. */
       const stopped = old.stop();
       server = serve(port, tls);
-      draining.add(old);
-      void stopped
-        .catch((error: unknown) => journalCaught(error, "enrollment-listener.stopOld", null))
-        .finally(() => draining.delete(old));
+      draining.set(
+        old,
+        stopped
+          .catch((error: unknown) => journalCaught(error, "enrollment-listener.stopOld", null))
+          .finally(() => draining.delete(old)),
+      );
     },
     async stop() {
-      await Promise.all([server, ...draining].map((target) => target.stop(true)));
+      await Promise.all([server, ...draining.keys()].map((target) => target.stop(true)));
     },
   };
 }
