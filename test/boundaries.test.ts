@@ -316,11 +316,14 @@ describe("plugin import boundary", () => {
 
 const GITHUB = join(PACKAGES, "plugin-github");
 
-/* Why: GitHub reaches more of Paws than a plugin may, so it has its own checks below. */
+/* Why: These reach more of Paws than a plugin may, so each has its own checks. PAS-4608 adds the ones for Linear. */
+const HOSTED_PACKAGES = ["plugin-github", "plugin-linear"];
+
 function pluginPackages(): string[] {
   return readdirSync(PACKAGES)
+    .filter((name) => !HOSTED_PACKAGES.includes(name))
     .map((name) => join(PACKAGES, name))
-    .filter((root) => root !== GITHUB && existsSync(join(root, "src")));
+    .filter((root) => existsSync(join(root, "src")));
 }
 
 function coreSources({ tests = false } = {}) {
