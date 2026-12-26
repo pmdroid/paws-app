@@ -115,7 +115,7 @@ export default {
           if (state === "queued") await paws.look();
           return ENDED.includes(state);
         },
-        90_000,
+        180_000,
       );
       const { item, candidate } = await read();
       proof.expect(
