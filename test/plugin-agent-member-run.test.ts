@@ -480,25 +480,27 @@ for (const scenario of ["api key", "device sign-in", "pasted token", "installed 
             sha256: "a".repeat(64),
           };
           const ref = checked.command.provider!;
-          const program = { ...ref.program!, agent, implementation };
-          const provider = { ...ref, providerId: agent, implementation, program };
+          const adapter = { ...ref.program!, agent, implementation };
+          const launch = { ...ref, providerId: agent, implementation, program: adapter };
           const profile = { ...checked.command.profile, agent };
-          const command = { ...checked.command, profile, provider };
+          const packaged = { ...checked.command, profile, provider: launch };
           const claims = new Set<string>();
           const claimCommand = (id: string) => !claims.has(id) && !!claims.add(id);
-          function verify(command: RunnerCommand, pin?: typeof implementation) {
-            const keyId = "fixture";
-            const fresh = signRunnerCommand({ keyId, privateKey: keys.privateKey, command });
+          function verify(payload: RunnerCommand, pin?: typeof implementation) {
+            const { privateKey } = keys;
+            const fresh = signRunnerCommand({ keyId: "fixture", privateKey, command: payload });
             const envelope = { ...fresh, credential: delivery!.credential };
             const row = { ...installedPrograms[0]!, agent, implementation: pin };
             const context = { ...verifier, claimCommand, installedPrograms: [row] };
             return verifyRunnerCommand(envelope, context);
           }
-          expect(verify(command).ok).toBe(false);
-          expect(verify(command, { ...implementation, sha256: "b".repeat(64) }).ok).toBe(false);
-          expect(verify(command, { ...implementation, version: "1.2.3" }).ok).toBe(false);
-          expect(verify(command, implementation).ok).toBe(true);
-          expect(verify({ ...command, provider: undefined })).toMatchObject({ reason: "replayed" });
+          expect(verify(packaged).ok).toBe(false);
+          expect(verify(packaged, { ...implementation, sha256: "b".repeat(64) }).ok).toBe(false);
+          expect(verify(packaged, { ...implementation, version: "1.2.3" }).ok).toBe(false);
+          expect(verify(packaged, implementation).ok).toBe(true);
+          expect(verify({ ...packaged, provider: undefined })).toMatchObject({
+            reason: "replayed",
+          });
         }
         const files = JSON.parse(
           openForRunner(
