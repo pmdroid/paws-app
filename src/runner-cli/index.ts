@@ -17,6 +17,7 @@ import {
   RUNNER_SKILLS_ENV,
   runnerAccountBindings,
   runAgentSweep,
+  collectRetiredCodexTurns,
   runnerAgentCredentials,
 } from "../runner-execution";
 import { runRunnerWorker } from "../runner-worker";
@@ -267,6 +268,7 @@ export async function runRunnerCli(
     if (operation === "worker" || operation === "daemon") process.umask(SHARED_UMASK);
     if (operation === "agent-sweep" && args.length === 1) {
       workerAgentUser("paws-agent", process.getuid?.(), ids);
+      collectRetiredCodexTurns("/var/lib/paws-agent", ids.runnerUid);
       runAgentSweep(args[0]!);
       return 0;
     }
@@ -282,6 +284,8 @@ export async function runRunnerCli(
         process.getuid?.(),
         ids,
       );
+      if (agentUser === "paws-agent")
+        collectRetiredCodexTurns("/var/lib/paws-agent", ids.runnerUid);
       await runRunnerWorker({
         executionId,
         spool: {

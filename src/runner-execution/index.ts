@@ -63,6 +63,8 @@ export {
   publishRunnerAccountHome,
   runnerAccountBindings,
   runnerAccountCache,
+  codexAccountTurn,
+  collectRetiredCodexTurns,
   runnerAccountHome,
   runnerSignInsLeft,
   onTmpfs,
