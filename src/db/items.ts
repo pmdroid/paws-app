@@ -1,6 +1,6 @@
 import { itemVisibleSql } from "./visible-items";
 import { itemKeySql, pawsSessionIdOf } from "./item-key";
-import type { RunnerAccountLimit } from "../core";
+import { LINEAR_PROVIDER, type RunnerAccountLimit } from "../core";
 import { pendingRestartHandoffSteps } from "./restart";
 import { supersedeCloseoutProgressSteps } from "./closeout-progress";
 import { finishItemCommandDeliveriesSteps } from "./command-delivery";
@@ -83,7 +83,7 @@ import {
   mergeStopRequestedSteps,
 } from "./remote-merges";
 import { getPullRequestDraftSteps } from "./pull-request-drafts";
-import { closeMergedSplitSteps } from "./issue-splits";
+import { closeMergedSplitSteps, splitPartIdForWorkSteps, splitPartsSteps } from "./issue-splits";
 import { enqueueIssueStatusSteps } from "./linear-delegation";
 import { recordSessionActivitySteps } from "./session-activity";
 import type { workItem as pgWorkItem } from "./schema-pg";
@@ -1430,7 +1430,7 @@ export function* completeMergedItemSteps(
   q: Q,
   input: CompleteMergedInput,
 ): Steps<WorkItemRecord | null> {
-  const current = yield* getWorkItemSteps(q, input.itemId);
+  const current = yield* getWorkItemSteps(q, input.itemId, true);
   if (current === null || current.state !== "merge_queue" || current.cancelRequested) return null;
   const fact = yield* getConfirmedRemoteMergeSteps(q, current.id);
   if (fact === null) return null;
@@ -1471,7 +1471,8 @@ export function* completeMergedItemSteps(
         `item ${current.key} merged with ${remaining.length} parts left for later and nowhere to keep them`,
       );
   }
-  yield* closeSplitParentSteps(q, current.linearIssueId ?? current.id, input.now);
+  const partId = yield* splitPartIdForWorkSteps(q, current);
+  if (partId) yield* closeSplitParentSteps(q, partId, input.now);
   if (input.announce) yield* input.announce(q, current);
   const merged = yield* applyWorkItemEventSteps(q, current.id, "merge_accepted", {
     now: input.now,
@@ -1490,6 +1491,34 @@ export function* completeMergedItemSteps(
   yield* endActiveRunSteps(q, current.currentRunId, input.now);
   yield* cancelAdvancingJobsSteps(q, current.id, "merged", input.now);
   return merged;
+}
+
+export function* reconcileLinearPartsSteps(q: Q, splitId: string, now: number): Steps<void> {
+  const pending = (yield* splitPartsSteps(q, splitId))
+    .filter((p) => p.mergedAt === null)
+    .map((p) => p.id);
+  if (!pending.length) return;
+  const w = q.t.workItem;
+  // Invariant: Lock before checking state so a concurrent merge either sees its new part or is credited here.
+  const candidates = yield* q.all(
+    q.orm
+      .select({ id: w.id, state: w.state })
+      .from(w)
+      .where(
+        or(
+          inArray(w.linearIssueId, pending),
+          and(eq(w.issueProvider, LINEAR_PROVIDER), inArray(w.issueExternalId, pending)),
+        ),
+      )
+      .orderBy(asc(w.id))
+      .for("update"),
+  );
+  for (const row of candidates) {
+    if (row.state !== "merged") continue;
+    const item = yield* getWorkItemSteps(q, row.id);
+    const partId = item && (yield* splitPartIdForWorkSteps(q, item));
+    if (partId && pending.includes(partId)) yield* closeSplitParentSteps(q, partId, now);
+  }
 }
 
 function* closeSplitParentSteps(q: Q, partId: string, now: number): Steps<void> {

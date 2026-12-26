@@ -6,7 +6,13 @@ import {
   openHetznerUiSetup,
 } from "./issue-vm";
 import { mcpConnectionLive } from "./mcp-oauth";
-import { verifyVmWorkspaceAdmin, VmConfigurationRefused, type VmPluginSettings } from "./settings";
+import {
+  vmProviderKeyName,
+  vmProviderSettings,
+  verifyVmWorkspaceAdmin,
+  VmConfigurationRefused,
+  type VmPluginSettings,
+} from "./settings";
 import { workspaceWebhookDeliverer } from "./workspace-webhooks";
 import { registerCostExport } from "./cost-export";
 import { registerInfraCosts } from "./infra-costs";
@@ -121,7 +127,6 @@ import {
   loadEnv,
   loadSettings,
   issueVmSettings,
-  patchIssueVmPluginOptions,
   linearSessionDetail,
   readSettingSections,
   ignoredAgentDefaults,
@@ -199,8 +204,6 @@ import {
   type Q,
   runnerHasCapacitySteps,
   workspaceMemberSteps,
-  issueVmSpendSettingsSteps,
-  saveIssueVmSpendSettingsSteps,
   enabledRunnerIdsSteps,
   listWorkspaceIds,
   missingSnapshotTargetsSteps,
@@ -1172,55 +1175,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             }
           },
         };
-    const settings = {
-      exeDev: {
-        description: pluginModule.exeDevVmSettings,
-        canEdit: admin,
-        values: async () => {
-          const { exeDevImage, exeDevStandalone } = issueVmSettings(
-            loadSettings(paths.home).issueVm,
-          );
-          return { exeDevImage, exeDevStandalone };
-        },
-        save: async (actor, { exeDevImage, exeDevStandalone }) => {
-          if (!(await admin(actor)))
-            throw new Error("exe.dev installation setup is not permitted.");
-          await patchIssueVmPluginOptions(paths.home, {
-            exeDevImage: typeof exeDevImage === "boolean" ? exeDevImage : undefined,
-            exeDevStandalone: typeof exeDevStandalone === "boolean" ? exeDevStandalone : undefined,
-          });
-        },
-      },
-      boat: {
-        description: pluginModule.boatVmSettings,
-        canEdit: admin,
-        values: async ({ workspaceId }) => ({
-          snapshot:
-            (await store.run((q) => issueVmSpendSettingsSteps(q, workspaceId)))?.snapshots.boat ??
-            null,
-          prepareSnapshot: issueVmSettings(loadSettings(paths.home).issueVm).boatPrepareSnapshot,
-        }),
-        save: async (actor, { snapshot, prepareSnapshot }) => {
-          if (!(await admin(actor))) throw new Error("Boat snapshot changes are not permitted.");
-          if (typeof prepareSnapshot === "boolean")
-            await patchIssueVmPluginOptions(paths.home, { boatPrepareSnapshot: prepareSnapshot });
-          if (typeof snapshot !== "string") return;
-          const { workspaceId, userId } = actor;
-          await store.transaction((q) =>
-            saveIssueVmSpendSettingsSteps(q, {
-              workspaceId,
-              changes: { snapshots: { boat: snapshot || null } },
-              defaultLimitUsd: DEFAULT_MONTHLY_LIMIT_USD,
-              updatedBy: userId,
-              now: Date.now(),
-            }),
-          );
-        },
-      },
-    } satisfies Record<string, VmPluginSettings>;
     return {
       ...registry,
-      settings,
       experimental,
       installations,
       hetzner,
@@ -2195,6 +2151,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     bootstrap: (provider) => issueVmBootstrap(provider),
     installed: {
       providers: installedVms,
+      startupVmOptions: readSettingSections(paths.home).vm_options,
       bootstrap: (plugin) => issueVmBootstrap(plugin.definition.name),
       runnerVersion: installedRunnerVersion() ?? undefined,
     },
@@ -2739,105 +2696,66 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         );
       },
       vmPluginCatalogue: () => {
-        const entries = [
-          {
-            id: "exe-dev",
-            label: "exe.dev",
-            credential: {
-              key: "exeDev",
-              label: "exe.dev API token",
-              help: "Connect an exe.dev account for runner VMs.",
-            },
-            canCheck: true,
-            canPlace: !issueVmDrivers["exe-dev"]?.placementProblem,
-            note: issueVmDrivers["exe-dev"]?.placementProblem,
-            configuration: vmPlugins.settings.exeDev,
-          },
-          {
-            id: "boat",
-            label: "Boat",
-            credential: {
-              key: "boat",
-              label: "Boat API key",
-              help: "Connect a Boat workspace for runner VMs.",
-            },
-            canCheck: true,
-            canPlace: true,
-            configuration: vmPlugins.settings.boat,
-          },
-          {
-            id: "hetzner",
-            label: "Hetzner Cloud",
-            configuration: vmPlugins.hetznerSettings(),
-            canPlace: hetznerRuntime?.placement() === true,
-            operatorStatus: {
-              set: hetznerRuntime != null && vmPlugins.hetznerTokenReadable(),
-              off: hetznerRuntime?.placement() !== true,
-            },
-            note: vmPlugins.hetznerUi.legacy
-              ? hetznerRuntime
-                ? vmPlugins.hetznerTokenReadable()
-                  ? "Token configured."
-                  : "Save the first token below."
-                : "Configured by the operator in PAWS_HETZNER_ISSUE_VM."
-              : (vmPlugins.hetznerProblem ??
-                (hetznerRuntime?.placement()
-                  ? `New issue VMs use ${vmPlugins.hetznerConfig!.serverType} in ${vmPlugins.hetznerConfig!.location}. Restart Paws after changing the settings.`
-                  : vmPlugins.hetznerConfig
-                    ? "Turn on Allow new Hetzner issue VMs, save, and restart Paws to start using Hetzner."
-                    : "Enter a Hetzner Cloud token, location, server type and prices, then restart Paws.")),
-          },
-        ] as const;
         const extra = experimentalSettings(paths.home).pluginSystem ? vmPlugins.experimental : null;
-        const pluginPlacement = (id: string) => {
+        const entries = [];
+        for (const { kind, name: id } of [
+          ...vmPlugins.list(),
+          ...(extra?.list() ?? []).filter(({ name }) => !vmProviderInfo(name)),
+        ]) {
+          if (kind !== "vm-provider") continue;
+          const builtin = vmPlugins.resolveInstalled(kind, id);
+          const vm = (builtin ?? extra?.resolveInstalled(kind, id))?.vm;
           const plugin = installedVms.find((p) => p.definition.name === id);
-          if (!plugin) return { canPlace: false };
-          if (Object.hasOwn(issueVmDrivers, id)) {
-            const note = issueVmDrivers[id]?.placementProblem;
-            return { canPlace: !note, note };
-          }
-          return {
-            canPlace: false,
-            note: issueVmDriverProblem(plugin) ?? "The plugin could not start its VM driver.",
-          };
-        };
-        return [
-          ...entries
-            .filter(({ id }) => vmPlugins.resolveInstalled("vm-provider", id))
-            .map((p) => ({ ...p, label: vmProviderInfo(p.id)!.label })),
-          ...(extra ? vmCatalogues : [])
-            .filter(
-              ({ id }) => !vmProviderInfo(id) && !extra?.resolveInstalled("vm-provider", id)?.vm,
-            )
-            .map(({ id, label }) => ({
+          const secret = vm?.secret ?? plugin?.secret;
+          if (!secret) continue;
+          const label = vm?.label ?? id;
+          if (id === "hetzner") {
+            entries.push({
               id,
               label,
-              ...pluginPlacement(id),
-              credential: {
-                key: id,
-                label: installedVms.find((p) => p.definition.name === id)!.secret.label,
-                help: "Connect this VM provider.",
+              configuration: vmPlugins.hetznerSettings(),
+              canPlace: hetznerRuntime?.placement() === true,
+              operatorStatus: {
+                set: hetznerRuntime != null && vmPlugins.hetznerTokenReadable(),
+                off: hetznerRuntime?.placement() !== true,
               },
-            })),
-          ...(extra?.list() ?? []).flatMap(({ name, kind }) => {
-            if (kind !== "vm-provider" || vmProviderInfo(name)) return [];
-            const vm = extra?.resolveInstalled(kind, name)?.vm;
-            return vm
-              ? [
-                  {
-                    id: name,
-                    label: vm.label,
-                    ...pluginPlacement(name),
-                    credential: {
-                      key: vm.secret.name,
-                      label: vm.secret.label,
-                      help: "Connect this VM provider.",
-                    },
-                  },
-                ]
-              : [];
-          }),
-        ];
+              note: vmPlugins.hetznerUi.legacy
+                ? hetznerRuntime
+                  ? vmPlugins.hetznerTokenReadable()
+                    ? "Token configured."
+                    : "Save the first token below."
+                  : "Configured by the operator in PAWS_HETZNER_ISSUE_VM."
+                : (vmPlugins.hetznerProblem ??
+                  (hetznerRuntime?.placement()
+                    ? `New issue VMs use ${vmPlugins.hetznerConfig!.serverType} in ${vmPlugins.hetznerConfig!.location}. Restart Paws after changing the settings.`
+                    : vmPlugins.hetznerConfig
+                      ? "Turn on Allow new Hetzner issue VMs, save, and restart Paws to start using Hetzner."
+                      : "Enter a Hetzner Cloud token, location, server type and prices, then restart Paws.")),
+            });
+            continue;
+          }
+          const driver = Object.hasOwn(issueVmDrivers, id) ? issueVmDrivers[id] : undefined;
+          const note = driver
+            ? driver.placementProblem
+            : plugin
+              ? (issueVmDriverProblem(plugin) ?? "The plugin could not start its VM driver.")
+              : undefined;
+          entries.push({
+            id,
+            label,
+            canPlace: !!driver && !note,
+            note,
+            credential: {
+              key: vmProviderKeyName(id),
+              label: secret.label,
+              help: vm?.secret.help ?? "Connect this VM provider.",
+            },
+            configuration: vm?.settings
+              ? vmProviderSettings(store, paths.home, id, vm.settings, DEFAULT_MONTHLY_LIMIT_USD)
+              : undefined,
+          });
+        }
+        return entries;
       },
       vmProviderChecks: {
         canCheck: vmProviderChecks.canCheck,

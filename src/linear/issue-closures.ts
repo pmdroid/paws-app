@@ -29,7 +29,9 @@ export function existingIssueIds(client: LinearClient) {
   return async (ids: readonly string[], options?: TrackerRequestOptions) => {
     if (ids.length > CHUNK) throw new Error("Too many issues to check.");
     const { issues } = responseSchema.parse(await client.query(query, { ids }, options));
-    return new Set(issues.nodes.map((issue) => issue.id));
+    return new Map(
+      issues.nodes.map((issue) => [issue.id, { completed: issue.state?.type === "completed" }]),
+    );
   };
 }
 

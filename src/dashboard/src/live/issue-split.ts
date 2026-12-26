@@ -3,6 +3,7 @@ import {
   itemIssueSplitsSteps,
   openQuestionKindsSteps,
   splitOfPartSteps,
+  splitPartIdForWorkSteps,
   splitPartsSteps,
   type Db,
   type IssueSplit,
@@ -33,16 +34,23 @@ export async function splitFor(
       split.questionId === null
         ? new Map<string, string>()
         : yield* openQuestionKindsSteps(q, [split.questionId]);
+    const parts = yield* splitPartsSteps(q, split.id);
+    const items = latestByLinearIssue(visible, facts);
+    for (const item of visible) {
+      if (!item.issue || !parts.some((part) => part.id === item.issue?.externalId)) continue;
+      const id = yield* splitPartIdForWorkSteps(q, item);
+      if (id && !items.has(id)) items.set(id, item);
+    }
     return {
       split,
       revision: splits.length,
       open: split.questionId !== null && open.has(split.questionId),
-      parts: yield* splitPartsSteps(q, split.id),
+      parts,
+      items,
     };
   });
   if (read === null) return undefined;
-  const { split, revision, open, parts } = read;
-  const items = latestByLinearIssue(visible, facts);
+  const { split, revision, open, parts, items } = read;
   const children = parts.flatMap((part) => {
     const child = items.get(part.id);
     return child === undefined ? [] : [publicId(child)];
@@ -90,9 +98,10 @@ export async function splitParentFor(
   visible: readonly WorkItemRecord[],
   facts: ReadonlyMap<string, WorkItemFact>,
 ): Promise<StatusSplitParent | undefined> {
-  const issueId = record.linearIssueId;
-  if (issueId === null) return undefined;
-  const found = await store.run((q) => splitOfPartSteps(q, issueId));
+  const found = await store.run(function* (q) {
+    const partId = yield* splitPartIdForWorkSteps(q, record);
+    return partId === null ? null : yield* splitOfPartSteps(q, partId);
+  });
   if (found === null) return undefined;
   const { split, position } = found;
   const parent = visible.find((entry) => entry.id === split.itemId);

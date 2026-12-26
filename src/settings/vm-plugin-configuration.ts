@@ -1,4 +1,11 @@
-import { workspaceMemberSteps, workspaceMemberUsable, type Db } from "../db";
+import { saveVmPluginOptions, readVmPluginOptions } from "../config";
+import {
+  saveIssueVmSpendSettingsSteps,
+  issueVmSpendSettingsSteps,
+  workspaceMemberSteps,
+  workspaceMemberUsable,
+  type Db,
+} from "../db";
 import type { VmSettingsDescription } from "../plugins";
 import type { WorkspacePrincipal } from "../workspace";
 
@@ -42,5 +49,46 @@ export async function vmConfigurationView(
     values: Object.fromEntries(
       fields.map(({ id, type }) => [id, type === "password" ? null : (values[id] ?? null)]),
     ),
+  };
+}
+
+export function vmProviderSettings(
+  store: Db,
+  home: string,
+  id: string,
+  description: VmSettingsDescription,
+  defaultLimitUsd: number,
+): VmPluginSettings {
+  const canEdit = verifyVmWorkspaceAdmin(store);
+  return {
+    description,
+    canEdit,
+    async values({ workspaceId }) {
+      const values = readVmPluginOptions(home, id, description, workspaceId);
+      if (id !== "boat") return values;
+      const row = await store.run((q) => issueVmSpendSettingsSteps(q, workspaceId));
+      return { ...values, snapshot: row?.snapshots.boat ?? null };
+    },
+    async save(actor, patch) {
+      if (!(await canEdit(actor))) throw new Error("VM settings require a workspace admin.");
+      const { workspaceId, userId } = actor;
+      const values = { ...patch };
+      // Why: Boat's snapshot belongs to its workspace spend settings, while preparation belongs to the installation.
+      if (id === "boat") delete values.snapshot;
+      if (Object.keys(values).length)
+        await saveVmPluginOptions(home, id, description, values, workspaceId);
+      if (id === "boat" && typeof patch.snapshot === "string") {
+        const snapshot = patch.snapshot || null;
+        await store.transaction((q) =>
+          saveIssueVmSpendSettingsSteps(q, {
+            workspaceId,
+            changes: { snapshots: { boat: snapshot } },
+            defaultLimitUsd,
+            updatedBy: userId,
+            now: Date.now(),
+          }),
+        );
+      }
+    },
   };
 }

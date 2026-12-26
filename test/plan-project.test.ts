@@ -227,40 +227,57 @@ test("an old delegate answer saves the plan once without delegating or filing", 
   expect(responses()).toHaveLength(1);
 }, 30_000);
 
-test("replaying a queued project keeps the filed issue and saves only the remaining steps", async () => {
-  const { db, tracker, outbox, itemId } = await setup([block(issues)]);
-  const question = (await findOpenQuestion(db, "session"))!;
-  const filed = { id: "old", url: null, issues: [{ id: "filed", identifier: "ENG-2", url: null }] };
-  await db.run((q) =>
-    q.exec(
-      q.orm
-        .update(q.t.question)
-        .set({ status: "answered", answer: "Create", answeredBy: "human", answeredAt: 1 })
-        .where(eq(q.t.question.id, question.id)),
-    ),
-  );
-  await recordPlanProjectProgress(db, question.id, filed);
-  const ref = planProjectIssueId(question.id, 1);
-  tracker.existingIssueIds = async (ids) => new Set(ids.filter((id) => id === ref));
-  for (const attempt of [1, 2]) {
-    await enqueueOutbox(db, {
-      target: "linear",
-      op: "linear.plan_project",
-      orderingKey: "session",
-      idempotencyKey: "legacy:" + attempt,
-      payload: { questionId: question.id, itemId, sessionId: "session", issueId: "parent" },
-      now: 1,
-    });
-    await drain(outbox);
-  }
-  expect((await getPlanProposal(db, question.id))?.projectFiled).toEqual(filed);
-  expect(tracker.planProjectRequests).toEqual([]);
-  const steps = await db.run((q) => itemFiledIssuesSteps(q, itemId));
-  expect(steps.map((c) => c.title)).toEqual(issues.slice(2).map((i) => i.title));
-  expect(await db.run((q) => listItemBlockerNodesSteps(q, { id: steps[0]!.sourceRef }))).toEqual([
-    { kind: "linear", ref },
-  ]);
-}, 30_000);
+test.each(["open", "completed", "canceled"] as const)(
+  "replaying a queued project keeps the %s filed prerequisite and saves only the remaining steps",
+  async (state) => {
+    const { db, tracker, outbox, itemId } = await setup([block(issues)]);
+    const question = (await findOpenQuestion(db, "session"))!;
+    const filed = {
+      id: "old",
+      url: null,
+      issues: [{ id: "filed", identifier: "ENG-2", url: null }],
+    };
+    await db.run((q) =>
+      q.exec(
+        q.orm
+          .update(q.t.question)
+          .set({ status: "answered", answer: "Create", answeredBy: "human", answeredAt: 1 })
+          .where(eq(q.t.question.id, question.id)),
+      ),
+    );
+    await recordPlanProjectProgress(db, question.id, filed);
+    const ref = planProjectIssueId(question.id, 1);
+    if (state === "open")
+      tracker.epics.set(ref, { ...tracker.epics.get("parent")!, linearIssueId: ref });
+    else
+      tracker.issueClosures.set(ref, {
+        issueId: ref,
+        organizationId: null,
+        identifier: "ENG-3",
+        stateType: state,
+        closedAtMs: 1,
+      });
+    for (const attempt of [1, 2]) {
+      await enqueueOutbox(db, {
+        target: "linear",
+        op: "linear.plan_project",
+        orderingKey: "session",
+        idempotencyKey: "legacy:" + attempt,
+        payload: { questionId: question.id, itemId, sessionId: "session", issueId: "parent" },
+        now: 1,
+      });
+      await drain(outbox);
+    }
+    expect((await getPlanProposal(db, question.id))?.projectFiled).toEqual(filed);
+    expect(tracker.planProjectRequests).toEqual([]);
+    const steps = await db.run((q) => itemFiledIssuesSteps(q, itemId));
+    expect(steps.map((c) => c.title)).toEqual(issues.slice(2).map((i) => i.title));
+    expect(await db.run((q) => listItemBlockerNodesSteps(q, { id: steps[0]!.sourceRef }))).toEqual(
+      state === "completed" ? [] : [{ kind: "linear", ref }],
+    );
+  },
+  30_000,
+);
 
 test("Discard files no project and completes the item", async () => {
   const { db, tracker, outbox, itemId, reply, responses } = await setup([block(issues)]);
