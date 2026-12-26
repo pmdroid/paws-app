@@ -1,9 +1,11 @@
+import { sourceTestFixture } from "./source-test-fixture";
 import { ciBranchForIssue, publishedPullRequestBody } from "../src/github";
 import { dashboardIssuePath } from "../src/dashboard-links";
 
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtempSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createLiveStatusProvider, parseIssueDetailResponse } from "../src/dashboard";
@@ -48,10 +50,15 @@ let messages: { itemId: string; userId: string; body: string }[] = [];
 let notify: (command: LinearCommand) => void;
 let wiring: Awaited<ReturnType<typeof createSourceWiring>> | null;
 
+const fixture = sourceTestFixture(tempStore);
+
 beforeEach(async () => {
-  home = await mkdtemp(join(tmpdir(), "paws-source-wiring-"));
-  store = await tempStore();
+  home = "";
   wiring = null;
+  const opened = await fixture.start();
+  if (!opened) return;
+  store = opened;
+  home = mkdtempSync(join(tmpdir(), "paws-source-wiring-"));
   notify = () => {};
   skew = 0;
   accessChanges = [];
@@ -59,11 +66,16 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  await wiring?.issueSources?.stop();
-  await wiring?.issueIntake?.stop();
-  await wiring?.sessionMirror.stop();
-  await store.close();
-  await rm(home, { recursive: true, force: true });
+  const directory = home;
+  try {
+    await fixture.stop([
+      wiring?.issueSources ?? undefined,
+      wiring?.issueIntake ?? undefined,
+      wiring?.sessionMirror,
+    ]);
+  } finally {
+    if (directory) await rm(directory, { recursive: true, force: true });
+  }
 });
 
 async function wire(issueSources?: readonly IssueSource[]) {

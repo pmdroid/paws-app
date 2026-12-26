@@ -1,3 +1,4 @@
+import { sourceTestFixture } from "./source-test-fixture";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -48,18 +49,43 @@ import { sessionTimeline } from "./session-timeline";
 const START = 1_700_000_000_000;
 const ISSUE = { externalId: "iss-1", key: "FAKE-1" };
 
-let store: { db: Db; close(): Promise<void> };
 let db: Db;
 let clock: number;
 let provider: FakeIssueProvider;
-let stops: { stop(): Promise<void> }[];
+let stops: { stop(): Promise<void> }[] = [];
 const now = () => clock;
 
+const fixture = sourceTestFixture(tempStore);
+
 beforeEach(async () => {
-  store = await tempStore();
+  stops = [];
+  const store = await fixture.start(async (opened) => {
+    await seed(
+      opened.db,
+      (q) =>
+        q.orm
+          .insert(q.t.workspace)
+          .values({ id: "ws", linearOrganizationId: "org", name: "Kyku", createdAt: START }),
+      (q) =>
+        q.orm.insert(q.t.workspaceUser).values({
+          id: "user-2",
+          linearUserId: "linear-2",
+          name: "Pat",
+          email: "pat@example.com",
+        }),
+    );
+    await syncWorkspaceMember(opened.db, {
+      workspaceId: "ws",
+      userId: "user-2",
+      role: "member",
+      active: true,
+      teamIds: [],
+      now: START,
+    });
+  });
+  if (!store) return;
   db = store.db;
   clock = START;
-  stops = [];
   provider = createFakeIssueProvider({ instance: "fake", now });
   provider.addIssue({ externalId: ISSUE.externalId, key: ISSUE.key, title: "Sort widgets" });
   provider.users.set("outside-pat", { id: "outside-pat", name: "Pat", email: "pat@example.com" });
@@ -68,30 +94,10 @@ beforeEach(async () => {
     name: "Guest",
     email: "guest@elsewhere.example",
   });
-  await seed(
-    db,
-    (q) =>
-      q.orm
-        .insert(q.t.workspace)
-        .values({ id: "ws", linearOrganizationId: "org", name: "Kyku", createdAt: START }),
-    (q) =>
-      q.orm
-        .insert(q.t.workspaceUser)
-        .values({ id: "user-2", linearUserId: "linear-2", name: "Pat", email: "pat@example.com" }),
-  );
-  await syncWorkspaceMember(db, {
-    workspaceId: "ws",
-    userId: "user-2",
-    role: "member",
-    active: true,
-    teamIds: [],
-    now: START,
-  });
 });
 
 afterEach(async () => {
-  for (const entry of stops) await entry.stop();
-  await store.close();
+  await fixture.stop(stops);
 });
 
 function mirroring(entry: FakeIssueProvider): IssueProviderInstance {
@@ -364,7 +370,10 @@ describe("the session mirror contract", () => {
 });
 
 describe("a failing mirror", () => {
-  test("a mirror that fails every call does not delay or fail the work item", async () => {
+  test("a mirror that fails every call does not delay or fail the work item", () =>
+    fixture.run(checkFailedDeliveries));
+
+  async function checkFailedDeliveries() {
     const { mirror, intake } = await paws();
     await mirror.sync();
     provider.sessionMirror.failing = true;
@@ -422,12 +431,13 @@ describe("a failing mirror", () => {
       given.map(() => MAX_MIRROR_DELIVERY_ATTEMPTS),
     );
     expect((await getWorkItem(db, item.id))!.state).toBe("cancelled");
-  });
+  }
 
   test("the work does not wait while a call to the mirror hangs", async () => {
     const { mirror } = await paws();
     await mirror.sync();
-    let release = () => {};
+    const gate = Promise.withResolvers<void>();
+    fixture.releaseOnStop(gate.resolve);
     let entered = () => {};
     const calling = new Promise<void>((resolve) => (entered = resolve));
     const real = provider.sessionMirror.deliver.bind(provider.sessionMirror);
@@ -436,19 +446,22 @@ describe("a failing mirror", () => {
       if (!hung) {
         hung = true;
         entered();
-        await new Promise<void>((resolve) => (release = resolve));
+        await gate.promise;
       }
       await real(event, options);
     };
     const item = await sourcedItem("sourced-3");
     const delivering = mirror.deliver();
-    await calling;
-    await says(item.id, "thought", "Reading the issue.");
-    await applyWorkItemEvent(db, item.id, "blocking_question");
-    expect((await getWorkItem(db, item.id))!.state).toBe("awaiting_input");
-    expect(shown(item.sessionId)).toEqual([]);
-    release();
-    await delivering;
+    try {
+      await calling;
+      await says(item.id, "thought", "Reading the issue.");
+      await applyWorkItemEvent(db, item.id, "blocking_question");
+      expect((await getWorkItem(db, item.id))!.state).toBe("awaiting_input");
+      expect(shown(item.sessionId)).toEqual([]);
+    } finally {
+      gate.resolve();
+      await delivering;
+    }
     await mirror.deliver();
     expect(shown(item.sessionId).map((event) => event.kind)).toEqual([
       "session_started",

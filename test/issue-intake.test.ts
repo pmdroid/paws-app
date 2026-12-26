@@ -1,3 +1,4 @@
+import { sourceTestFixture } from "./source-test-fixture";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { createHmac } from "node:crypto";
 import {
@@ -42,19 +43,22 @@ type Calls = {
 let store: { db: Db; close(): Promise<void> };
 let clock: number;
 let provider: FakeIssueProvider;
-let intakes: IssueIntake[];
+let intakes: IssueIntake[] = [];
 const now = () => clock;
 
+const fixture = sourceTestFixture(tempStore);
+
 beforeEach(async () => {
-  store = await tempStore();
+  intakes = [];
+  const opened = await fixture.start();
+  if (!opened) return;
+  store = opened;
   clock = START;
   provider = createFakeIssueProvider({ instance: "fake", now });
-  intakes = [];
 });
 
 afterEach(async () => {
-  for (const intake of intakes) await intake.stop();
-  await store.close();
+  await fixture.stop(intakes);
 });
 
 function instanceOf(entry: FakeIssueProvider, pollIntervalMs?: number): IssueProviderInstance {
@@ -399,6 +403,7 @@ describe("issue intake de-duplication and order", () => {
     const gate = new Promise<void>((resolve) => {
       release = resolve;
     });
+    fixture.releaseOnStop(release);
     let entered!: () => void;
     const blocked = new Promise<void>((resolve) => {
       entered = resolve;
@@ -435,24 +440,26 @@ describe("issue intake de-duplication and order", () => {
     expect(await first.intake.pollOnce("fake")).toBe(2);
 
     const draining = first.intake.drain();
-    await blocked;
-    await second.intake.drain();
-    expect(second.calls.changed).toEqual([]);
-    expect(handled).toEqual([]);
+    try {
+      await blocked;
+      await second.intake.drain();
+      expect(second.calls.changed).toEqual([]);
+      expect(handled).toEqual([]);
 
-    provider.record({
-      externalId: "iss-2",
-      event: "start_requested",
-      actorId: "actor-1",
-      occurredAtMs: START - 1_000,
-    });
-    expect(await second.intake.pollOnce("fake")).toBe(1);
-    await second.intake.drain();
-    expect(handled).toEqual(["b:iss-2"]);
-    expect(second.calls.changed).toEqual([]);
-
-    release();
-    await draining;
+      provider.record({
+        externalId: "iss-2",
+        event: "start_requested",
+        actorId: "actor-1",
+        occurredAtMs: START - 1_000,
+      });
+      expect(await second.intake.pollOnce("fake")).toBe(1);
+      await second.intake.drain();
+      expect(handled).toEqual(["b:iss-2"]);
+      expect(second.calls.changed).toEqual([]);
+    } finally {
+      release();
+      await draining;
+    }
     expect(handled).toEqual(["b:iss-2", "a:iss-1"]);
     expect(first.calls.changed).toEqual([
       { instance: "fake", externalId: "iss-1", occurredAtMs: START - 2_000 },

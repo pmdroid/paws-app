@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { cpSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -24,15 +24,10 @@ import { sqlRows, sqlRun, tempStore } from "./pglite";
 import journal from "../src/db/drizzle-pg/meta/_journal.json";
 import { seed } from "./pglite-fixtures";
 
-const openStores: (() => Promise<void>)[] = [];
-afterEach(async () => {
-  for (const close of openStores.splice(0)) await close();
-});
-
-async function openStore(): Promise<Db> {
+// Why: afterEach may run while a timed-out test still has queries in flight.
+async function openStore() {
   const { db, close } = await tempStore();
-  openStores.push(close);
-  return db;
+  return { db, [Symbol.asyncDispose]: close };
 }
 
 function native(
@@ -60,7 +55,8 @@ function setState(db: Db, id: string, state: "merged" | "cancelled" | "running")
 }
 
 test("two work items with no outside issue run in order", async () => {
-  const db = await openStore();
+  await using store = await openStore();
+  const { db } = store;
   await native(db, "first");
   await native(db, "second");
   await db.transaction((q) =>
@@ -88,7 +84,8 @@ test("two work items with no outside issue run in order", async () => {
 });
 
 test("a cancelled blocker keeps holding its dependent", async () => {
-  const db = await openStore();
+  await using store = await openStore();
+  const { db } = store;
   await native(db, "first");
   await native(db, "second");
   await db.transaction((q) =>
@@ -99,7 +96,8 @@ test("a cancelled blocker keeps holding its dependent", async () => {
 });
 
 test("saving a dependency refuses a cycle, a self edge and an unknown item", async () => {
-  const db = await openStore();
+  await using store = await openStore();
+  const { db } = store;
   await native(db, "a");
   await native(db, "b");
   await native(db, "c");
@@ -118,7 +116,8 @@ test("saving a dependency refuses a cycle, a self edge and an unknown item", asy
 });
 
 test("saving replaces an item's blockers and keeps an outside issue as a blocker", async () => {
-  const db = await openStore();
+  await using store = await openStore();
+  const { db } = store;
   await native(db, "a");
   await native(db, "b");
   await db.transaction((q) =>
@@ -185,7 +184,8 @@ test("migrating keeps each stored Linear blocker as a Linear edge", async () => 
 });
 
 test("a work group lists its children in order and refuses a loop", async () => {
-  const db = await openStore();
+  await using store = await openStore();
+  const { db } = store;
   await native(db, "parent");
   await native(db, "child-a");
   await native(db, "child-b");
