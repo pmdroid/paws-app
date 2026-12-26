@@ -10,6 +10,9 @@ import {
   closeFindingGroupSteps,
   enqueueJobOnce,
   findingGroupingEnabled,
+  findingWorkSteps,
+  nativeItemIds,
+  nativeItemVisibilityKey,
   firstWorkspaceId,
   reviewFindingsByIdsSteps,
   getFindingGroup,
@@ -18,6 +21,7 @@ import {
   listFindingGroups,
   markReviewFindingFiledSteps,
   releaseFindingGroupAction,
+  releaseFindingGroupActionSteps,
   reviewFindingItemsSteps,
   setReviewFindingStatusSteps,
   workspaceMemberSteps,
@@ -32,17 +36,6 @@ import { journalCaught } from "../journal";
 import { findingView, type FindingsOptions } from "./findings";
 import { FINDING_GROUPS_API_PATH, type FindingGroupsResponse } from "../finding-groups";
 
-export type FindingGroupServices = {
-  issues: {
-    file(input: {
-      key: string;
-      teamId: string;
-      title: string;
-      description: string;
-    }): Promise<string>;
-    add(input: { key: string; teamId: string; identifier: string; body: string }): Promise<void>;
-  };
-};
 const activeActions = new Set<string>();
 const actionSchema = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("run") }),
@@ -88,7 +81,6 @@ function members(
 export async function handleFindingGroupsRequest(
   request: Request,
   options: FindingsOptions & {
-    services?: FindingGroupServices;
     saveGroup?: SaveFindingGroup;
   },
 ): Promise<Response | null> {
@@ -126,6 +118,7 @@ export async function handleFindingGroupsRequest(
       );
       for (const row of snapshot.rows.values())
         if (row.filedIssue && hidden.has(row.filedIssue)) row.filedIssue = null;
+      const targets = await store.run((q) => suggestedSteps(q, groups, options.sessionIds));
       const repositories =
         principal && !isAdmin
           ? await store.run((q) => memberRepositoriesSteps(q, workspaceId, principal.userId))
@@ -144,6 +137,8 @@ export async function handleFindingGroupsRequest(
         return [
           {
             ...group,
+            suggestedIssue: targets.get(group.id) ?? null,
+            action: group.status === "open" && group.action === "add" ? "file" : group.action,
             memberIds: rows.map((f) => f.id),
             findings: rows.map((f) =>
               findingView(
@@ -183,7 +178,7 @@ export async function handleFindingGroupsRequest(
   const action = parsed.data;
   const now = (options.now ?? Date.now)();
   if (action.action === "run") {
-    if (!options.services && !options.saveGroup)
+    if (!options.saveGroup)
       return Response.json({ error: "Finding grouping is unavailable." }, { status: 503 });
     if (!(await findingGroupingEnabled(store, principal.workspaceId)))
       return Response.json(
@@ -218,7 +213,8 @@ export async function handleFindingGroupsRequest(
       { status: 403 },
     );
   const rows = group.action ? accessible.rows : accessible.rows.filter((f) => f.status === "open");
-  if (group.status !== "open" || (group.action && group.action !== action.action))
+  const resume = group.action === "add" && action.action === "file";
+  if (group.status !== "open" || (group.action && group.action !== action.action && !resume))
     return Response.json(
       { error: "This group has already been acted on. Refresh the page." },
       { status: 409 },
@@ -228,53 +224,49 @@ export async function handleFindingGroupsRequest(
       { error: "No open findings remain in this group. Refresh the page." },
       { status: 409 },
     );
-  if (action.action === "add" && !group.suggestedIssue)
-    return Response.json({ error: "No existing issue was suggested." }, { status: 400 });
-  const local = action.action === "file" && !group.action ? options.saveGroup : undefined;
-  if (action.action !== "dismiss" && !local && !options.services)
-    return Response.json({ error: "Linear is unavailable." }, { status: 503 });
+  const save = options.saveGroup;
+  if (action.action === "file" && !save)
+    return Response.json({ error: "Follow-ups are unavailable." }, { status: 503 });
   if (activeActions.has(group.id))
     return Response.json({ error: "This group action is still running." }, { status: 409 });
-  /* Invariant: Store the chosen action before the network write. Stable Linear ids make retries
-   * safe.
-   */
   const ids = rows.map((f) => f.id);
-  if (!local && !(await claimFindingGroupAction(store, group.id, action.action, ids)))
+  if (
+    action.action === "dismiss" &&
+    !(await claimFindingGroupAction(store, group.id, action.action, ids))
+  )
     return Response.json({ error: "The group changed. Refresh the page." }, { status: 409 });
   activeActions.add(group.id);
   const by = member.name || member.email || principal.userId;
   let identifier: string | null = null;
   try {
-    if (action.action === "file" && !local)
-      identifier = await options.services!.issues.file({
-        key: group.id,
-        teamId: group.teamId,
-        title: group.title,
-        description: groupDescription(group, rows),
-      });
-    if (action.action === "add") {
-      await options.services!.issues.add({
-        key: group.id,
-        teamId: group.teamId,
-        identifier: group.suggestedIssue!,
-        body: groupDescription(group, rows),
-      });
-      identifier = group.suggestedIssue;
-    }
     await store.transaction(function* (q) {
-      if (local) {
-        if (!(yield* claimFindingGroupActionSteps(q, group.id, "file", ids)))
-          throw Object.assign(new Error("The group changed. Refresh the page."), {
-            findingConflict: true,
-          });
-        const findings = rows.map((row) => ({
-          repository: row.repository,
-          location: row.lines ? row.path + ":" + row.lines : row.path,
-          text: row.text,
-        }));
-        if (yield* alreadyFiledFindingSteps(q, findings))
-          throw Object.assign(new Error("A finding was already saved."), { findingConflict: true });
-        identifier = yield* local(q, {
+      const live = yield* workspaceMemberSteps(q, principal.workspaceId, principal.userId);
+      if (!workspaceMemberUsable(live) || live.role !== "admin") throw conflict();
+      if (resume) yield* releaseFindingGroupActionSteps(q, group.id, "add");
+      if (
+        action.action !== "dismiss" &&
+        !(yield* claimFindingGroupActionSteps(q, group.id, action.action, ids))
+      )
+        throw conflict();
+      if (
+        action.action !== "dismiss" &&
+        (yield* alreadyFiledFindingSteps(
+          q,
+          rows.map((row) => ({
+            repository: row.repository,
+            location: row.lines ? row.path + ":" + row.lines : row.path,
+            text: row.text,
+          })),
+        ))
+      )
+        throw conflict();
+      if (action.action === "add") {
+        const targets = yield* suggestedSteps(q, [group], options.sessionIds);
+        identifier = targets.get(group.id) ?? null;
+        if (!identifier) throw conflict();
+      }
+      if (action.action === "file" && save) {
+        identifier = yield* save(q, {
           group,
           actor: principal,
           rows,
@@ -292,13 +284,10 @@ export async function handleFindingGroupsRequest(
             by,
             now,
           });
-          if (!changed)
-            throw Object.assign(
-              new Error("A finding changed. Refresh the group before dismissing."),
-              { noFindingWrite: true, findingConflict: true },
-            );
-        } else {
-          const updated = yield* markReviewFindingFiledSteps(
+          if (!changed) throw conflict();
+        } else if (
+          (finding.status !== "open" && finding.status !== "gone") ||
+          !(yield* markReviewFindingFiledSteps(
             q,
             {
               key: finding.key,
@@ -306,11 +295,10 @@ export async function handleFindingGroupsRequest(
               by,
               now,
             },
-            local ? finding.status : undefined,
-          );
-          if (local && !updated)
-            throw Object.assign(new Error("A finding changed."), { findingConflict: true });
-        }
+            finding.status,
+          ))
+        )
+          throw conflict();
       }
       yield* closeFindingGroupSteps(q, {
         id: group.id,
@@ -332,27 +320,37 @@ export async function handleFindingGroupsRequest(
     return Response.json({ ok: true, identifier });
   } catch (error) {
     journalCaught(error, "finding-groups.action", null);
-    /* Invariant: The adapter checks the stable Linear id before a definitive refusal, including
-     * on retries.
-     */
-    if (error instanceof Error && "noFindingWrite" in error && error.noFindingWrite === true)
-      await releaseFindingGroupAction(store, group.id, action.action);
-    if (error instanceof Error && "findingConflict" in error)
+    if (error instanceof Error && "findingConflict" in error) {
+      if (action.action === "dismiss")
+        await releaseFindingGroupAction(store, group.id, action.action);
       return Response.json({ error: error.message }, { status: 409 });
-    if (local)
-      return Response.json({ error: "Could not save the follow-up in Paws." }, { status: 500 });
-    return Response.json(
-      { error: "Linear could not finish this action. Retry the same action safely." },
-      { status: 502 },
-    );
+    }
+    return Response.json({ error: "Could not update this group in Paws." }, { status: 500 });
   } finally {
     activeActions.delete(group.id);
   }
 }
 
-function groupDescription(
-  group: Pick<FindingGroup, "summary" | "scope">,
-  findings: readonly ReviewFindingRecord[],
-): string {
-  return `${group.summary}\n\nScope: ${group.scope}\n\n## Review findings\n\n${findings.map((f) => `- ${f.repository} ${f.path}${f.lines ? `:${f.lines}` : ""} (${f.severity}, ${f.review}): ${f.text}`).join("\n")}`;
+function conflict() {
+  return Object.assign(new Error("The group or its work changed. Refresh the page."), {
+    findingConflict: true,
+  });
+}
+
+function* suggestedSteps(q: Q, groups: FindingGroup[], sessions?: readonly string[]) {
+  // Security: An old Linear identifier could equal a newly allocated Paws key. Only accept a native reference.
+  const keys = groups.flatMap((g) => (g.suggestedIssue ? [g.suggestedIssue] : []));
+  const targets = new Map<string, string>();
+  if (groups.length) {
+    const work = yield* findingWorkSteps(q, groups[0]!.workspaceId, nativeItemIds(keys));
+    for (const group of groups)
+      for (const target of work)
+        if (
+          nativeItemVisibilityKey(target.item) === group.suggestedIssue &&
+          target.repository === group.repository &&
+          (!sessions || itemVisibleWith({ id: target.item, sessionKey: null }, sessions))
+        )
+          targets.set(group.id, target.identifier);
+  }
+  return targets;
 }

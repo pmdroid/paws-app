@@ -2778,7 +2778,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           return new Response("Linear onboarding unavailable.", { status: 503 });
         }
       },
-      ...(linearConnection ? { findingGroups: { issues: linearConnection.findingIssues } } : {}),
       hostname: env.host,
       blockerChecks: async (request, _principal, sessionIds) =>
         blockerChecks?.(request, sessionIds) ??

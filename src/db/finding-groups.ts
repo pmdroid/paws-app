@@ -1,9 +1,61 @@
-import { and, desc, eq, inArray, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
-import { LINEAR_PROVIDER } from "../core";
+import {
+  and,
+  desc,
+  eq,
+  inArray,
+  isNotNull,
+  isNull,
+  lte,
+  notExists,
+  notInArray,
+  or,
+  sql,
+} from "drizzle-orm";
+import { ITEM_DEPENDENCY } from "./task-blocks";
+import { LINEAR_PROVIDER, TERMINAL_WORK_ITEM_STATES } from "../core";
 import { type Q, type Steps, type Db } from "./db";
 import { workspaceMemberUsableWhere } from "./workspace";
 import { nativeItemVisibilityKey } from "./visible-items";
 import type { ReviewFindingRecord, ReviewFindingItem } from "./review-findings";
+
+// Security: The helper can repeat a title in any group. Offer only workspace-wide native work.
+export function* findingWorkSteps(q: Q, workspaceId: string, ids?: readonly string[]) {
+  if (ids && !ids.length) return [];
+  const { workStart, workItem: work, itemFiledIssue: origin } = q.t;
+  const inherited = q.orm
+    .select({ item: origin.itemId })
+    .from(origin)
+    .where(and(eq(origin.sourceKind, ITEM_DEPENDENCY), eq(origin.sourceRef, work.id)));
+  const rows = yield* q.all(
+    q.orm
+      .select({
+        item: work.id,
+        identifier: work.pawsKey,
+        title: work.title,
+        repository: workStart.repository,
+      })
+      .from(workStart)
+      .innerJoin(work, eq(work.id, workStart.itemId))
+      .where(
+        and(
+          eq(workStart.workspaceId, workspaceId),
+          isNotNull(workStart.repository),
+          isNotNull(work.pawsKey),
+          isNull(work.sessionKey),
+          isNull(work.linearIssueId),
+          isNull(work.issueProvider),
+          notExists(inherited),
+          notInArray(work.state, [...TERMINAL_WORK_ITEM_STATES]),
+          ids ? inArray(work.id, [...ids]) : undefined,
+        ),
+      )
+      .orderBy(desc(work.createdAt), work.id)
+      .limit(200),
+  );
+  return rows.flatMap(({ item, identifier, title, repository }) =>
+    identifier && repository && title ? [{ item, identifier, title, repository }] : [],
+  );
+}
 
 export type SaveFindingGroup = (
   q: Q,
