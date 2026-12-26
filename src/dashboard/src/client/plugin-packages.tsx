@@ -83,20 +83,20 @@ function movedHint(plugin: PluginListing["moved"][number], canInstall: boolean):
 
 type Offered = Moved & { version: string };
 
+const names = (plugins: readonly Moved[]) => plugins.map(({ label }) => label).join(", ");
+
 function agentsHint(agents: readonly Offered[], data: PluginListing): string {
-  const [these, their, wait] =
-    agents.length === 1
-      ? ["This agent", "its", "its work waits"]
-      : ["These agents", "their", "their work waits"];
-  const state = agents.every(({ bundled }) => bundled)
-    ? `${these} will no longer ship with Paws.`
-    : `${these} no longer ${agents.length === 1 ? "ships" : "ship"} with Paws, so ${wait}.`;
-  const packages = agents.length === 1 ? "package" : "packages";
-  if (!data.canInstall) return `${state} An admin has to install ${their} ${packages}.`;
+  const waiting = agents.filter(({ bundled }) => !bundled);
+  const [these, packages] =
+    agents.length === 1 ? ["This agent", "its package"] : ["These agents", "their packages"];
+  const state = waiting.length
+    ? `Work for ${names(waiting)} waits until the package is installed.`
+    : `${these} will no longer ship with Paws.`;
+  if (!data.canInstall) return `${state} An admin has to install ${packages}.`;
   const update = data.outdatedRunners.length
-    ? ` First update these runners, which can't run packages yet: ${data.outdatedRunners.join(", ")}.`
+    ? ` These runners can't run packages yet: ${data.outdatedRunners.join(", ")}. Update them first. A VM made for an issue keeps its runner, so finish its work instead.`
     : "";
-  return `${state}${update} Install ${their} ${packages}, then restart Paws once. Accounts, models and prices stay as they are.`;
+  return `${state}${update} Install ${packages}, then restart Paws once. Accounts, models and prices stay as they are.`;
 }
 
 function PluginPackages({ engine }: { engine: string }) {
@@ -151,18 +151,18 @@ function PluginPackages({ engine }: { engine: string }) {
   const install = (...wanted: Pick<Manifest, "package" | "version" | "label">[]) =>
     run("Installing…", async () => {
       try {
-        for (const { package: name, version } of wanted)
-          await request("POST", { package: name, version });
+        for (const plugin of wanted)
+          await request("POST", { package: plugin.package, version: plugin.version });
         setPreview(undefined);
         setName("");
         setVersion("");
       } finally {
         await load();
       }
-      const names = wanted.map(({ label, version }) => `${label} ${version}`).join(", ");
+      const installed = wanted.map((plugin) => `${plugin.label} ${plugin.version}`).join(", ");
       const [are, them] = wanted.length === 1 ? ["is", "it"] : ["are", "them"];
       setNote(
-        `${names} ${are} installed. Restart Paws to start ${them}. You can install more before you restart.`,
+        `${installed} ${are} installed. Restart Paws to start ${them}. You can install more before you restart.`,
       );
     });
   const remove = (plugin: Installed) =>
@@ -180,7 +180,7 @@ function PluginPackages({ engine }: { engine: string }) {
   const agents = (data?.moved ?? []).filter(
     (plugin): plugin is Offered => plugin.kind === "agent-provider" && plugin.version !== null,
   );
-  const agentNames = agents.map(({ label }) => label).join(", ");
+  const agentNames = names(agents);
   const groups = byPackage(data?.plugins ?? []);
   const shipped =
     preview?.kind === "agent-provider" &&

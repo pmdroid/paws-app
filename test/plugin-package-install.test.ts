@@ -9,6 +9,7 @@ import {
   pluginPackageSteps,
   putWorkspaceUser,
   recordRunnerHostStatusSteps,
+  saveVmHostSteps,
   type Db,
 } from "../src/db";
 import {
@@ -81,7 +82,7 @@ async function fixture(
 ) {
   const { db, close } = await tempStore();
   cleanups.push(() => close());
-  const { workspace, userId, pair, queue } = await workspaceWithRunners(db);
+  const { workspace, userId, pair } = await workspaceWithRunners(db);
   const npm = createFakeNpmRegistry();
   const files = new Map<string, () => Response>();
   const downloads: string[] = [];
@@ -110,7 +111,7 @@ async function fixture(
     );
   };
   const actor = { workspaceId: workspace.id, userId };
-  return { db, actor, npm, files, downloads, packages, publish, pair, queue };
+  return { db, actor, npm, files, downloads, packages, publish, pair };
 }
 const stored = (db: Db, version = "1.0.0") => db.run((q) => pluginPackageSteps(q, NAME, version));
 const audits = (db: Db) =>
@@ -431,40 +432,58 @@ test("a moved plugin is offered only while it is used and its package isn't inst
   }
 });
 
-test("the agents' notice names the runners that can't take packages, without those of issue VMs", async () => {
+test("the agents' notice names the VMs and VM hosts whose runner can't take packages", async () => {
   const claude = {
     kind: "agent-provider",
     id: "claude",
     label: "Claude",
     package: "@pmdroid/paws-plugin-claude",
   } as const;
-  const { db, actor, packages, pair, queue } = await fixture({
+  const { db, actor, packages, pair } = await fixture({
     moved: [{ ...claude, release: { version: "1.0.0", integrity } }],
     bundled: [claude],
   });
-  for (const [name, runnerVersion] of [
-    ["den", "0.1.149"],
-    ["attic", "0.1.150"],
-    ["vm", "0.1.140"],
-  ] as const) {
-    const id = await pair(name, 1, null);
-    await db.transaction((q) => recordRunnerHostStatusSteps(q, id, { runnerVersion }, NOW));
-    if (name !== "vm") continue;
-    await queue("item");
-    await seed(db, (q) =>
-      q.orm.insert(q.t.issueVm).values({
-        id: workspaceId(),
-        workspaceId: actor.workspaceId,
-        itemId: "item",
-        memberUserId: actor.userId,
-        provider: "kvm",
-        runnerId: id,
-        state: "asleep",
-        createdAt: NOW,
-        stateAt: NOW,
-      }),
-    );
-  }
+  await withoutForeignKeys(db);
+  const other = workspaceId();
+  await seed(db, (q) =>
+    q.orm.insert(q.t.workspace).values({ id: other, name: "Other", createdAt: NOW }),
+  );
+  const old = "0.1.149";
+  const add = async (
+    name: string,
+    version: string | null,
+    isolation: "none" | "issue_vm" = "issue_vm",
+    change: { workspaceId?: string; revokedAt?: number } = {},
+  ) => {
+    const id = await pair(name, 1, null, isolation);
+    if (version)
+      await db.transaction((q) =>
+        recordRunnerHostStatusSteps(q, id, { runnerVersion: version }, NOW),
+      );
+    if (Object.keys(change).length)
+      await seed(db, (q) => q.orm.update(q.t.runner).set(change).where(eq(q.t.runner.id, id)));
+    return id;
+  };
+  await add("vm", old);
+  await add("new-vm", "0.1.150");
+  await add("silent", null);
+  await add("personal", old, "none");
+  await add("deleted", old, "issue_vm", { revokedAt: NOW });
+  await add("elsewhere", old, "issue_vm", { workspaceId: other });
+  const host = await add("host", old, "none");
+  await db.run((q) =>
+    saveVmHostSteps(q, {
+      vmVcpus: 2,
+      vmMemoryGb: 4,
+      vmDiskGb: 40,
+      reserveVcpus: 1,
+      reserveMemoryGb: 1,
+      slotCap: null,
+      runnerId: host,
+      updatedAt: NOW,
+      updatedBy: actor.userId,
+    }),
+  );
   const response = await handlePluginPackages(
     new Request("http://127.0.0.1/api/settings/plugin-packages"),
     {
@@ -484,7 +503,7 @@ test("the agents' notice names the runners that can't take packages, without tho
   );
   expect(await response.json()).toMatchObject({
     moved: [{ id: "claude", version: "1.0.0", bundled: true }],
-    outdatedRunners: ["den"],
+    outdatedRunners: ["host", "vm"],
   });
 });
 

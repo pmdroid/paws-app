@@ -365,7 +365,7 @@ test.each(["silent", "installing", "without an installer"] as const)(
 );
 
 test.each([0, 1, 2, 3, 4, 5])(
-  "Paws that stops after step %i of the move ends in the same state, and so does the way back",
+  "a restart after step %i of the move ends in the same state, and so does the way back",
   async (stop) => {
     const { store, restart, newRun, runnerId, workspaceId } = await fixture();
     /* Why: Accounts, sign-ins, choices, prices and settings stay as they are. */
@@ -420,7 +420,7 @@ test.each([0, 1, 2, 3, 4, 5])(
 
     for (const [step, agent] of AGENTS.entries()) {
       await store.transaction((q) => deletePluginPackageSteps(q, ours(agent)));
-      if (step === stop) paws = await restart(true);
+      if (step === stop % 3) paws = await restart(true);
     }
     paws = await restart(true);
     expect(await paws.beat()).toEqual([]);

@@ -266,18 +266,18 @@ test("one button installs the packages of all agents in use, also after one of t
   listing.outdatedRunners = ["den", "attic"];
   await open();
   expect(text()).toContain("These agents will no longer ship with Paws.");
-  expect(text()).toContain("First update these runners, which can't run packages yet: den, attic.");
+  expect(text()).toContain("These runners can't run packages yet: den, attic. Update them first.");
   expect(button("Install Quill")).toBeUndefined();
   answers.push(
     () => {
-      listing.moved = [orbit, agent("lantern", "Lantern")];
+      listing.moved = [orbit, { ...agent("lantern", "Lantern"), bundled: false }];
       return Response.json({ installed: {} });
     },
     () => Response.json({ error: "npm is down." }, { status: 400 }),
   );
   button("Install Quill, Lantern").click();
   await shows("npm is down.");
-  expect(text()).toContain("This agent will no longer ship with Paws.");
+  expect(text()).toContain("Work for Lantern waits until the package is installed.");
   answers.push(() => {
     listing.moved = [orbit];
     return Response.json({ installed: {} });

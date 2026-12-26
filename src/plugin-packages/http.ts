@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { Db } from "../db";
-import { ownRunnerVersionsSteps, workspaceMemberSteps, workspaceMemberUsable } from "../db";
+import { workingRunnerVersionsSteps, workspaceMemberSteps, workspaceMemberUsable } from "../db";
 import { runnerInstallsAgentPackages } from "../runner-protocol";
 import { json, localRequest, readJson, sameToken } from "../settings";
 import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
@@ -40,7 +40,7 @@ export async function handlePluginPackages(
     const plugins = await packages.list();
     const moved = await packages.moved();
     const runners = moved.inUse.some(({ kind }) => kind === "agent-provider")
-      ? await options.store.run((q) => ownRunnerVersionsSteps(q, actor.workspaceId))
+      ? await options.store.run((q) => workingRunnerVersionsSteps(q, actor.workspaceId))
       : [];
     return json({
       moved: moved.inUse,

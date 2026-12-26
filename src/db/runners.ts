@@ -8,7 +8,6 @@ import {
   desc,
   eq,
   exists,
-  notExists,
   getTableColumns,
   gt,
   gte,
@@ -1675,9 +1674,9 @@ export function* runnerAgentReadinessSteps(q: Q, agent: string) {
   );
 }
 
-/* Why: Without the runners of issue VMs. Paws updates those itself when they wake. */
-export function* ownRunnerVersionsSteps(q: Q, workspaceId: string) {
-  const { runner: r, runnerHostStatus: host, issueVm: vm } = q.t;
+/* Why: Only VMs made for an issue take work, and only their hosts start new ones. An old personal runner does neither. */
+export function* workingRunnerVersionsSteps(q: Q, workspaceId: string) {
+  const { runner: r, runnerHostStatus: host, vmHost } = q.t;
   return yield* q.all(
     q.orm
       .select({ name: r.name, version: host.runnerVersion })
@@ -1687,7 +1686,12 @@ export function* ownRunnerVersionsSteps(q: Q, workspaceId: string) {
         and(
           eq(r.workspaceId, workspaceId),
           isNull(r.revokedAt),
-          notExists(q.orm.select({ id: vm.id }).from(vm).where(eq(vm.runnerId, r.id))),
+          or(
+            eq(r.isolation, "issue_vm"),
+            exists(
+              q.orm.select({ id: vmHost.runnerId }).from(vmHost).where(eq(vmHost.runnerId, r.id)),
+            ),
+          ),
         ),
       )
       .orderBy(r.name),
