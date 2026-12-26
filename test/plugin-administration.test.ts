@@ -146,9 +146,11 @@ test("unconfigured agent forms remain editable and removed settings survive unre
   try {
     const first = await request();
     expect(first.status).toBe(200);
-    expect((await first.json()).entries).toContainEqual(
-      expect.objectContaining({ id: agent, schema: entry.definition.configSchema }),
-    );
+    expect(await first.json()).toMatchObject({
+      entries: expect.arrayContaining([
+        expect.objectContaining({ id: agent, schema: entry.definition.configSchema }),
+      ]),
+    });
     const save = (expectedRevision: number, values: unknown) =>
       request({ expectedRevision, values });
     expect((await save(0, { [id]: { count: 3 } })).status).toBe(200);
@@ -161,9 +163,11 @@ test("unconfigured agent forms remain editable and removed settings survive unre
     expect((await save(2, { [agent]: { mode: "replacement" } })).status).toBe(400);
     expect((await save(2, { [id]: { count: 4 } })).status).toBe(200);
     site.installations.push(entry);
-    expect((await (await request()).json()).entries).toContainEqual(
-      expect.objectContaining({ id: agent, effective: { mode: "saved" } }),
-    );
+    expect(await (await request()).json()).toMatchObject({
+      entries: expect.arrayContaining([
+        expect.objectContaining({ id: agent, effective: { mode: "saved" } }),
+      ]),
+    });
   } finally {
     await site.close();
   }
