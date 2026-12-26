@@ -12,6 +12,7 @@ const telemetry = {
   items: { enabled: false, scope: "all", includeRepositoryAndRunner: true },
   traces: { enabled: false, which: "all", detail: "stages_and_checks", slowHours: 4 },
   headerValue: "set",
+  available: true,
   status: {
     error: null,
     metrics: { lastExportAt: at, failuresLastHour: 0 },
@@ -53,5 +54,12 @@ export default [
     act: async (page) => {
       await page.locator("#telemetry-destination").selectOption("grafana");
     },
+  },
+  {
+    name: "workspace-telemetry-stopped",
+    path,
+    api: { ...api, "/api/settings/telemetry": { ...telemetry, available: false } },
+    ready: '[data-telemetry="off"]',
+    widths: [1440],
   },
 ] satisfies Screen[];

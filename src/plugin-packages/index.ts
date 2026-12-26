@@ -5,6 +5,7 @@ export {
   installedPluginChecks,
   keepBundledAgents,
   costExporter,
+  monitoringExporter,
   movedPluginChecks,
   pluginSetup,
   pluginState,

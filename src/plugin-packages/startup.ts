@@ -10,6 +10,7 @@ import { journal, journalCaught } from "../journal";
 import {
   BUNDLED_PLUGINS,
   createAgentProviderRegistry,
+  createOpenTelemetryExporter,
   isBoatVmPlugin,
   MOVED_PLUGINS,
   SHIPPED_PLUGIN_IDS,
@@ -165,11 +166,8 @@ export async function startInstalledPlugins(options: {
         });
       else if (kind === "agent-provider") agentProviders.push(plugin as AgentProvider);
       else if (kind === "vm-provider") vmProviders.push(plugin as VmProviderPlugin);
-      else if (kind === "exporter") {
-        if (!(plugin as Exporter).costs)
-          throw new PluginPackageError("Paws can only run cost exports from a package yet.");
-        exporters.push(plugin as Exporter);
-      } else throw new PluginPackageError("Paws can't run plugins of this kind yet.");
+      else if (kind === "exporter") exporters.push(plugin as Exporter);
+      else throw new PluginPackageError("Paws can't run plugins of this kind yet.");
       tried.push({ version, problem: null });
       journal(`plugin started: ${name}@${version}`);
       await store.run((q) => deleteOlderPluginPackagesSteps(q, name, installedAt));
@@ -222,17 +220,29 @@ export function bundledCopy(installed: InstalledPlugins, name: string): string |
   return (agent && installed.bundledAgents?.get(agent.id)) ?? null;
 }
 
-/* Invariant: An installed cost export takes the bundled copy's place, the last one installed first. Null once Paws ships none and none runs. */
-export function costExporter(
-  { exporters }: Pick<InstalledPlugins, "exporters">,
-  bundled: Exporter | null = parquetExporter,
+/* Invariant: An installed export takes the bundled copy's place, the last one installed first. Null once Paws ships none and none runs. */
+function chosenExporter(
+  part: "costs" | "monitoring",
+  exporters: readonly Exporter[],
+  bundled: Exporter | null,
 ): Exporter | null {
-  if (exporters.length > 1)
+  const able = exporters.filter((exporter) => exporter[part]);
+  if (able.length > 1)
     journal(
-      `More than one cost export is installed. Paws uses "${exporters[0]!.definition.name}", the last one installed.`,
+      `More than one ${part === "costs" ? "cost" : "monitoring"} export is installed. Paws uses "${able[0]!.definition.name}", the last one installed.`,
     );
-  return exporters[0] ?? bundled;
+  return able[0] ?? bundled;
 }
+
+type InstalledExporters = Pick<InstalledPlugins, "exporters">;
+export const costExporter = (
+  { exporters }: InstalledExporters,
+  bundled: Exporter | null = parquetExporter,
+) => chosenExporter("costs", exporters, bundled);
+export const monitoringExporter = (
+  { exporters }: InstalledExporters,
+  bundled: Exporter | null = createOpenTelemetryExporter(),
+) => chosenExporter("monitoring", exporters, bundled);
 
 export type PluginState = "running" | "waiting_for_restart" | "failed" | "off";
 

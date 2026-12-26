@@ -61,12 +61,11 @@ export const OTLP_EXPORTERS: ExporterLoaders = {
       ]),
     ),
   async grpc() {
-    const [grpc, metrics, logs, traces] = await Promise.all([
-      import("@grpc/grpc-js"),
-      import("@opentelemetry/exporter-metrics-otlp-grpc"),
-      import("@opentelemetry/exporter-logs-otlp-grpc"),
-      import("@opentelemetry/exporter-trace-otlp-grpc"),
-    ]);
+    // Why: Only their CommonJS builds load gRPC in a way that one bundled file can hold.
+    const grpc = require("@grpc/grpc-js") as typeof import("@grpc/grpc-js");
+    const metrics = require("@opentelemetry/exporter-metrics-otlp-grpc") as HttpModules[0];
+    const logs = require("@opentelemetry/exporter-logs-otlp-grpc") as HttpModules[1];
+    const traces = require("@opentelemetry/exporter-trace-otlp-grpc") as HttpModules[2];
     const channel = (config: ExporterConfig) => {
       const metadata = new grpc.Metadata();
       for (const [name, value] of Object.entries(config.headers)) metadata.set(name, value);

@@ -275,6 +275,7 @@ import type {
 } from "./plugins";
 import {
   costExporter,
+  monitoringExporter,
   createPluginPackages,
   handlePluginPackages,
   installedPluginChecks,
@@ -911,6 +912,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   let agentPlugins: ReturnType<typeof import("./plugins").createAgentProviderRegistry> | undefined;
   const pluginAgent = (agent: string) => agentPlugins?.find(agent);
   const exporter = costExporter(installedPlugins);
+  const monitoring = monitoringExporter(installedPlugins);
   const vmCatalogues = buildIssueVmProviders(installedPlugins.vmProviders);
   const installedAgents = () => [
     ...bundledAgents,
@@ -1361,11 +1363,20 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     store,
     registry: createNpmRegistry(),
     savedVmKeys: () => savedVmProviderKeys(paths.home),
-    usedExporters: async () =>
-      (exporter?.definition.name ?? "parquet") === "parquet" &&
-      (await costExportEnabled(store, paths.home))
-        ? ["parquet"]
-        : [],
+    usedExporters: async () => {
+      const used = [];
+      if (
+        (exporter?.definition.name ?? "parquet") === "parquet" &&
+        (await costExportEnabled(store, paths.home))
+      )
+        used.push("parquet");
+      if (
+        (monitoring?.definition.name ?? "opentelemetry") === "opentelemetry" &&
+        (await readTelemetrySettings(store)).enabled
+      )
+        used.push("opentelemetry");
+      return used;
+    },
   });
   const agentCatalog = options?.refreshAgentCatalog
     ? createAgentCatalog({ store, registry: createNpmRegistry() })
@@ -1920,6 +1931,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const telemetry = createTelemetry({
     version: installedPawsVersion() ?? "unknown",
     instanceId: instance.id,
+    exporter: monitoring,
   });
   await telemetry.apply(await readTelemetrySettings(store), telemetryHeader.read(paths.home));
   refreshTelemetry = () => telemetry.refresh(store, paths.home);
