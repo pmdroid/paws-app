@@ -49,6 +49,25 @@ export function pluginSettings(
     if (!isWorkspaceAdmin(role) || !enabled())
       throw new PluginConfigError("Plugin settings unavailable");
   }
+  async function updatedInput(old: PluginInputs, installation: PluginInstallation) {
+    const { pluginId, mainCommit, provenanceByKey } = old;
+    const saved = parse(await readSetting(store, await storageKey())).values;
+    // Security: The repository's values were read from its trusted main branch when the run started.
+    const trusted = Object.entries(old.values).filter(
+      ([key]) => provenanceByKey[key] === "trusted-main",
+    );
+    return resolvePluginInputs(
+      createPluginRegistry([installation]),
+      Object.hasOwn(saved, pluginId) ? { [pluginId]: saved[pluginId] } : {},
+      mainCommit
+        ? {
+            commit: mainCommit,
+            values: { [pluginId]: Object.fromEntries(trusted) },
+            source: "trusted-main",
+          }
+        : undefined,
+    )[0];
+  }
   return {
     async current() {
       return parse(await readSetting(store, await storageKey()));
@@ -124,31 +143,36 @@ export function pluginSettings(
     async launch(
       itemId: string,
       inputs?: PluginInputs[],
-      file?: RepositoryConfig,
       agent?: string | null,
+      // Why: A turn that a runner still works on keeps its version, even when the new one can't use its settings.
+      working = false,
     ) {
       if (!inputs?.length) return inputs;
       if (!enabled() && inputs.some(({ pluginId }) => !isAgent(pluginId)))
         throw new PluginConfigError("Plugin system disabled. Start a new attempt.");
-      const installed = registry();
-      const updated = ({ pluginId, implementationVersion }: PluginInputs) => {
-        const loaded =
-          pluginId === "agent-provider:" + agent &&
-          installed.resolveInstalled("agent-provider", agent!);
-        return !!loaded && loaded.implementationVersion !== implementationVersion;
-      };
-      // Why: A run can outlive an update of its agent. The next turn then starts on the new version.
-      const next = inputs.some(updated) ? await this.prepare(file, agent) : undefined;
-      const current = inputs.map(
-        (input) =>
-          (updated(input) && next?.find(({ pluginId }) => pluginId === input.pluginId)) || input,
+      const id = "agent-provider:" + agent;
+      // Invariant: Only the chosen agent belongs to the run, also after a switch to another one.
+      const own = inputs.filter(
+        ({ pluginId }) => agent === undefined || !isAgent(pluginId) || pluginId === id,
       );
+      const installed = registry();
+      const definition = agent ? installed.resolveInstalled("agent-provider", agent) : undefined;
+      const old = own.find(
+        ({ pluginId, implementationVersion }) =>
+          pluginId === id &&
+          definition &&
+          implementationVersion !== definition.implementationVersion,
+      );
+      // Why: A run can outlive an update of its agent. The next turn then starts on the new version.
+      const next =
+        old && definition && !working ? await updatedInput(old, { definition }) : undefined;
+      const current = own.map((input) => (input === old && next) || input);
       await checkPluginInputs(
         installed,
-        current,
-        async (id, slot, kind) => (await host?.granted?.(itemId, id, slot, kind)) ?? false,
+        current.filter((input) => input !== old),
+        async (slotId, slot, kind) => (await host?.granted?.(itemId, slotId, slot, kind)) ?? false,
       );
-      return next ? current : inputs;
+      return next || own.length < inputs.length ? current : inputs;
     },
   };
 }

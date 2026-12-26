@@ -589,6 +589,7 @@ test("a waiting run goes on with the new version of its updated agent", async ()
   const internal = f.orchestrator as unknown as {
     options: { pluginHost?: PluginHost };
     checkRunProfiles(item: WorkItemRecord, runId: string): Promise<boolean>;
+    savePluginInputs(runId: string, saved: object, pluginInputs: []): Promise<void>;
   };
   const check = async () => internal.checkRunProfiles((await getWorkItem(f.db, item.id))!, run.id);
   await f.db.run((q) =>
@@ -606,6 +607,25 @@ test("a waiting run goes on with the new version of its updated agent", async ()
   expect(await check()).toBe(true);
   const before = await stored();
   internal.options.pluginHost = { installations: [load("2.0.0")] };
+  // Why: A turn that a runner still works on after a restart ends on the version it started with.
+  await seedRows(f.db, (q) =>
+    q.orm.insert(q.t.runnerWork).values({
+      runId: run.id,
+      runnerId: "box",
+      workspaceId: "workspace",
+      commandId: "turn",
+      generation: 1,
+      runnerFence: 0,
+      leaseUntil: 1_000_000_000_000_000,
+    }),
+  );
+  expect(await check()).toBe(true);
+  expect(await stored()).toEqual(before);
+  await seedRows(f.db, (q) => q.orm.update(q.t.runnerWork).set({ endedAt: 2000 }));
+  // Why: The agent can be switched while the new settings are read. The switch wins.
+  const switched = { ...before!, profiles };
+  await internal.savePluginInputs(run.id, switched, []);
+  expect(await stored()).toEqual(before);
   expect(await check()).toBe(true);
   expect(await stored()).toMatchObject({
     profiles: before!.profiles,

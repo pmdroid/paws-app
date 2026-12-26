@@ -271,11 +271,21 @@ test("an unrelated agent cannot hold admission or invalidate a saved run", async
       throw new Error("unused");
     },
   });
-  const settings = (installed: boolean, implementationVersion = "1.0.0") =>
+  const settings = (installed: boolean, implementationVersion = "1.0.0", required?: string[]) =>
     pluginSettings(db, home, async () => "team", {
       installations: [
         ...installations,
-        ...(installed ? [{ definition: { ...agent, implementationVersion } }] : []),
+        ...(installed
+          ? [
+              {
+                definition: {
+                  ...agent,
+                  implementationVersion,
+                  ...(required ? { configSchema: { ...agent.configSchema, required } } : {}),
+                },
+              },
+            ]
+          : []),
       ],
       granted: async () => true,
     });
@@ -307,27 +317,33 @@ test("an unrelated agent cannot hold admission or invalidate a saved run", async
     const removed = settings(false);
     expect(await removed.prepare(undefined, "claude")).toEqual(builtin);
     await removed.launch("task", builtin);
+    // Why: A run reads its settings back from the database, so only what was saved can count.
+    const stored = JSON.parse(JSON.stringify(selected)) as NonNullable<typeof selected>;
     for (const chosen of [undefined, "sample"])
-      await expect(removed.launch("task", selected, allowed, chosen)).rejects.toThrow(
-        "new attempt",
-      );
-    expect(await host.launch("task", selected, allowed, "sample")).toBe(selected);
+      for (const working of [false, true])
+        await expect(removed.launch("task", stored, chosen, working)).rejects.toThrow(
+          "new attempt",
+        );
+    expect(await host.launch("task", stored, "sample")).toBe(stored);
     const updated = settings(true, "2.0.0");
-    const next = await updated.launch("task", selected, allowed, "sample");
-    expect(next).toMatchObject([
+    expect(await updated.launch("task", stored, "sample")).toMatchObject([
       selected![0]!,
       {
         pluginId: agentId,
         implementationVersion: "2.0.0",
         values: { mode: "updated" },
+        provenanceByKey: { mode: "trusted-main" },
         mainCommit: allowed.mainCommit,
       },
     ]);
-    // Why: Only an update of the chosen agent goes on. Any other changed plugin needs a new attempt.
-    for (const chosen of [undefined, "claude"])
-      await expect(updated.launch("task", selected, allowed, chosen)).rejects.toThrow(
-        "new attempt",
-      );
+    expect(await updated.launch("task", stored, "sample", true)).toBe(stored);
+    // Why: Another agent that was chosen earlier no longer matters. Any other changed plugin needs a new attempt.
+    for (const changed of [updated, removed])
+      expect(await changed.launch("task", stored, "claude")).toEqual(builtin);
+    await expect(updated.launch("task", stored)).rejects.toThrow("new attempt");
+    const strict = settings(true, "3.0.0", ["mode", "region"]);
+    await expect(strict.launch("task", stored, "sample")).rejects.toThrow("invalid");
+    expect(await strict.launch("task", stored, "sample", true)).toBe(stored);
     await expect(removed.prepare(allowed, null)).rejects.toThrow("Unknown plugin");
   } finally {
     snapshot.release();

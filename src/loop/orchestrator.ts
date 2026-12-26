@@ -12893,11 +12893,15 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       const pluginInputs = await this.pluginSettings(item.id).launch(
         item.id,
         saved.pluginInputs,
-        saved.repositoryConfig,
         saved.profiles.implementer.agent,
+        await this.store.run((q) =>
+          runnerHoldsRunWorkSteps(q, runId, this.now(), item.cancelRequested),
+        ),
       );
-      if (pluginInputs !== saved.pluginInputs)
-        await this.saveProfileSnapshot(runId, { ...saved, pluginInputs });
+      if (pluginInputs !== saved.pluginInputs) {
+        await this.assertJobCurrent(item.id);
+        await this.savePluginInputs(runId, saved, pluginInputs);
+      }
     } catch (error) {
       await this.fail(
         item,
@@ -15627,6 +15631,23 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           : {}),
       };
       yield* saveRunProfileSteps(q, runId, kept, now);
+    });
+  }
+
+  private async savePluginInputs(
+    runId: string,
+    { profiles, pluginInputs: previous }: ProfileSnapshot,
+    pluginInputs: PluginInputs[] | undefined,
+  ): Promise<void> {
+    const now = this.now();
+    await this.store.transaction(function* (q) {
+      const stored = (yield* getRunProfileSteps(q, runId)) as ProfileSnapshot | null;
+      // Why: Settings can change a waiting run at the same moment. Its next start then checks again.
+      if (
+        stored?.profiles.implementer.agent === profiles.implementer.agent &&
+        Bun.deepEquals(stored.pluginInputs, previous)
+      )
+        yield* saveRunProfileSteps(q, runId, { ...stored, pluginInputs }, now);
     });
   }
 

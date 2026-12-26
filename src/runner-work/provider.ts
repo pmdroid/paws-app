@@ -126,7 +126,9 @@ export function resolveProviderLaunch(
   const started = delivered ? command.provider : undefined;
   if (
     started?.providerId === providerId &&
-    started.implementationVersion !== provider.definition.implementationVersion &&
+    [provider.definition, settings].some(
+      ({ implementationVersion }) => implementationVersion !== started.implementationVersion,
+    ) &&
     started.implementation?.package === pilot.approved?.get(provider)?.package
   )
     return started;

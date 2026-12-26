@@ -160,12 +160,15 @@ test("provider commands require a dedicated current binding, frozen profile and 
     const pluginInputs = resolvePluginInputs(createPluginRegistry([provider]), {
       "agent-provider:sample-agent": { label: "never sent to runner" },
     });
-    const save = () =>
+    const save = (implementationVersion = pluginInputs[0]!.implementationVersion) =>
       db.transaction((q) =>
         saveRunProfileSteps(
           q,
           run.id,
-          { pluginInputs, profiles: { implementer: command.profile } },
+          {
+            pluginInputs: [{ ...pluginInputs[0], implementationVersion }],
+            profiles: { implementer: command.profile },
+          },
           now,
         ),
       );
@@ -435,6 +438,10 @@ test("provider commands require a dedicated current binding, frozen profile and 
     await expect(restart().refreshCredential("box", request)).rejects.toThrow();
     allowed = true;
     provider.definition = { ...provider.definition, implementationVersion: "0.2.0" };
+    // Why: The same holds when Paws goes back to the turn's version after the run saved the new one.
+    await save("1.0.0");
+    expect(await restart().refreshCredential("box", request)).toMatchObject({ version: 3 });
+    await save();
     await expect(
       restart().refreshCredential("box", { ...request, commandId: "other" }),
     ).rejects.toThrow();
