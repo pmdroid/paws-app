@@ -3,9 +3,34 @@ import type { ExeDevFetch } from "./client";
 
 export const LATEST_RUNNER_RELEASE_URL = "https://github.com/pmdroid/paws-app/releases/latest";
 
+const RUNNER_PACKAGES_URL = "https://get.paws.boo/apt/dists/stable/main/binary-amd64/Packages";
+
 export async function latestRunnerRelease(
   fetcher: ExeDevFetch = (url, init) => fetch(url, init),
 ): Promise<string | null> {
+  return (await latestGitHubRelease(fetcher)) ?? (await latestPackagedRunner(fetcher));
+}
+
+async function latestPackagedRunner(fetcher: ExeDevFetch): Promise<string | null> {
+  try {
+    const response = await fetcher(RUNNER_PACKAGES_URL, { signal: AbortSignal.timeout(10_000) });
+    if (response.ok) {
+      const versions = (await response.text())
+        .split(/\n\s*\n/)
+        .filter((entry) => /^Package: paws-runner$/m.test(entry))
+        .flatMap((entry) => /^Version: (\d+\.\d+\.\d+)$/m.exec(entry)?.[1] ?? []);
+      const latest = versions.toSorted(Bun.semver.order).at(-1);
+      if (latest) return latest;
+    }
+    journal(`runner_release_lookup_failed url=${RUNNER_PACKAGES_URL} status=${response.status}`);
+    return null;
+  } catch (caughtError1) {
+    journalCaught(caughtError1, "release.latestPackagedRunner.fetcher", null);
+    return null;
+  }
+}
+
+async function latestGitHubRelease(fetcher: ExeDevFetch): Promise<string | null> {
   try {
     const response = await fetcher(LATEST_RUNNER_RELEASE_URL, {
       method: "HEAD",
@@ -20,7 +45,7 @@ export async function latestRunnerRelease(
     );
     return null;
   } catch (caughtError1) {
-    journalCaught(caughtError1, "release.latestRunnerRelease.fetcher", null);
+    journalCaught(caughtError1, "release.latestGitHubRelease.fetcher", null);
     return null;
   }
 }

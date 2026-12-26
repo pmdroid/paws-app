@@ -30,7 +30,7 @@ import {
   updatedLabel,
 } from "./runners";
 import { esc } from "./format";
-import { hostEnrollmentCommand, RUNNER_RELEASES } from "./host-command";
+import { hostEnrollmentCommand } from "./host-command";
 import { parseRoute, routeHref } from "./route";
 
 const now = 1_000_000_000;
@@ -1116,47 +1116,26 @@ describe("hostEnrollmentCommand", () => {
   };
   const command = hostEnrollmentCommand(enrollment, true);
   const steps = command.split(" && \\\n  ");
-  const conffileOptions = "-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold";
   test("grants or denies Docker for agent jobs explicitly, so the installer never asks a terminal", () => {
-    expect(steps).toContain(
-      `sudo env DEBIAN_FRONTEND=noninteractive PAWS_RUNNER_DOCKER_ACCESS=grant apt-get install -y ${conffileOptions} --reinstall "./$deb"`,
+    expect(steps).toContain("sudo sh install.sh --runner --docker-access");
+    expect(hostEnrollmentCommand(enrollment, false).split(" && \\\n  ")).toContain(
+      "sudo sh install.sh --runner --no-docker-access",
     );
-    expect(hostEnrollmentCommand(enrollment, false)).toContain(
-      `PAWS_RUNNER_DOCKER_ACCESS=deny apt-get install -y ${conffileOptions} --reinstall "./$deb"`,
-    );
-    expect(hostEnrollmentCommand(enrollment, false)).not.toContain("rootlesskit");
   });
-  test("configures pending packages after updating and passes conffile options to both installs", () => {
-    const updateIndex = steps.indexOf("sudo apt-get update");
+  test("configures pending packages before the installer runs", () => {
     const configure =
       "{ sudo env DEBIAN_FRONTEND=noninteractive dpkg --force-confdef --force-confold --configure -a || true; }";
-    expect(updateIndex).toBeGreaterThanOrEqual(0);
-    expect(steps[updateIndex + 1]).toBe(configure);
-    const installs = steps.filter((step) => step.includes("apt-get install"));
-    expect(installs).toHaveLength(2);
-    for (const install of installs) {
-      expect(install).toContain(conffileOptions);
-      expect(steps.indexOf(install)).toBeGreaterThan(updateIndex + 1);
-    }
-    expect(hostEnrollmentCommand(enrollment, false).split(" && \\\n  ")[updateIndex + 1]).toBe(
-      configure,
-    );
+    const installer = steps.findIndex((step) => step.startsWith("sudo sh install.sh"));
+    expect(steps[installer - 1]).toBe(configure);
   });
-  test("installs the .deb the release workflow attaches and the docs name, checked against its .sha256", async () => {
-    const root = new URL("../../../../", import.meta.url);
-    const workflow = await Bun.file(new URL(".github/workflows/runner-release.yml", root)).text();
-    const docs = await Bun.file(new URL("docs/runner-enrollment.md", root)).text();
-    expect(workflow).toContain('gh release upload "$RELEASE_TAG" dist/*.deb dist/*.sha256');
-    expect(workflow).toContain("deb-package.py");
-    expect(RUNNER_RELEASES).toBe(
-      `https://github.com/${/--repo (\S+)/.exec(workflow)?.[1]}/releases`,
-    );
-    expect(docs).toContain(`${RUNNER_RELEASES}/latest`);
-    expect(steps[0]).toContain(`${RUNNER_RELEASES}/latest`);
-    expect(steps[1]).toBe('deb="paws-runner_${tag##*/v}_$(dpkg --print-architecture).deb"');
-    expect(steps[3]).toContain(`${RUNNER_RELEASES}/download/\${tag##*/}/$deb.sha256`);
-    expect(steps[4]).toBe('sha256sum --check "$deb.sha256"');
-    expect(command).not.toContain("get.paws.boo");
+  test("installs with the installer the docs name and never reaches for GitHub", async () => {
+    const docs = await Bun.file(
+      new URL("../../../../docs/runner-enrollment.md", import.meta.url),
+    ).text();
+    const download = "curl -fsSL -o install.sh https://get.paws.boo";
+    expect(steps.slice(0, 2)).toEqual(['cd "$(mktemp -d)"', download]);
+    expect(docs).toContain(`${download}\nsudo sh install.sh --runner`);
+    expect(command).not.toContain("github.com");
   });
   test("keeps every other key of an existing config.json and updates only the URLs", async () => {
     const dir = await mkdtemp(join(tmpdir(), "paws-runner-config-"));

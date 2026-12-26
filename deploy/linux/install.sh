@@ -186,6 +186,11 @@ fetch -o "$workdir/paws.gpg" "$base/paws.gpg"
 [ -s "$workdir/paws.gpg" ] || die "Empty repository keyring"
 install -d -m 0755 /usr/share/keyrings /etc/apt/sources.list.d
 install -m 0644 "$workdir/paws.gpg" /usr/share/keyrings/paws.gpg
+packaged=/etc/apt/sources.list.d/paws.sources
+# Why: apt reads no source at all when two entries for one repository name different keyrings.
+if [ -f "$packaged" ] && grep -Fqx "URIs: $base" "$packaged"; then
+  rm -f "$packaged"
+fi
 printf '%s\n' "deb [signed-by=/usr/share/keyrings/paws.gpg] $base stable main" > /etc/apt/sources.list.d/paws.list
 chmod 0644 /etc/apt/sources.list.d/paws.list
 
