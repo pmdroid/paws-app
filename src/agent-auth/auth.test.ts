@@ -102,10 +102,8 @@ async function setup(signedIn = false, agent: "codex" | "claude" = "codex") {
   };
 }
 function claudeTokenMethod(now: () => number) {
-  const method = agentSignIn(
-    createClaudeProvider(now, async () => true),
-    "subscription",
-  );
+  const provider = createClaudeProvider(now, async () => true);
+  const method = agentSignIn(provider, "subscription");
   if (method.kind !== "token") throw new Error("Expected a token method");
   return method;
 }
@@ -119,12 +117,8 @@ test("the token method reports the renewal window without inspecting a CLI login
     health: "expiring",
     expiresAt: credential.expiresAt,
   });
-  expect(
-    method.tokenHealth!(
-      { files: [{ path: ".claude/.credentials.json", data: "e30=" }], expiresAt: 0 },
-      NOW,
-    ),
-  ).toBeNull();
+  const files = [{ path: ".claude/.credentials.json", data: "e30=" }];
+  expect(method.tokenHealth!({ files, expiresAt: 0 }, NOW)).toBeNull();
 });
 
 test("usage ignores an unavailable saved method and one removed mid-read", async () => {
@@ -871,7 +865,7 @@ test("a missing provider leaves a signed-in account intact until it returns", as
   expect(await s.auth.refresh(s.id)).toBe(true);
 });
 
-test("a late device refresh cannot expire a replacement API key", async () => {
+async function pausedRefresh() {
   const s = await setup(true);
   const base = createCodexProvider(s.fake.issuer, s.now);
   const entered = Promise.withResolvers<void>();
@@ -893,6 +887,22 @@ test("a late device refresh cannot expire a replacement API key", async () => {
   });
   const refreshed = auth.refresh(s.id);
   await entered.promise;
+  return { s, release, refreshed };
+}
+test("a usage refusal cannot discard a rotating credential", async () => {
+  const { s, release, refreshed } = await pausedRefresh();
+  await createAccountUsage({
+    store: s.db,
+    secretsDir: s.dir,
+    now: s.now,
+    provider: () => ({ usage: async () => ({ state: "sign-in-refused", retryAfterMs: null }) }),
+  }).tick();
+  release.resolve();
+  expect(await refreshed).toBe(true);
+  expect(await s.auth.refresh(s.id)).toBe(true);
+});
+test("a late device refresh cannot expire a replacement API key", async () => {
+  const { s, release, refreshed } = await pausedRefresh();
   await s.db.transaction((q) =>
     writeAgentCredentialSteps(q, s.dir, {
       accountId: s.id,

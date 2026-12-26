@@ -19,7 +19,7 @@ import {
   ownerHasSignedInAgentAccountSteps,
   providerUsageSteps,
   saveProviderUsageSteps,
-  setAgentAccountEnabledSteps,
+  setAgentAccountEnabled,
   readAgentAuthSteps,
   updateRunnerStatusSteps,
   writeAgentCredentialCiphertextSteps,
@@ -181,16 +181,9 @@ describePglite((connect) => {
         waiting = true;
         const next = poll.tick(account.id);
         await queued.promise;
+        const target = { workspaceId: "acme", accountId: account.id, now: time };
         if (disable === "plugin") enabled = false;
-        else
-          await store.transaction((q) =>
-            setAgentAccountEnabledSteps(q, {
-              workspaceId: "acme",
-              accountId: account.id,
-              enabled: false,
-              now: time,
-            }),
-          );
+        else await setAgentAccountEnabled(store, { ...target, enabled: false });
         resume.resolve();
         await Promise.all([first, next]);
         expect(checks).toBe(1);

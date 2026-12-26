@@ -147,6 +147,10 @@ export function createAccountUsage(options: {
         yield* saveProviderUsageSteps(q, account, result.limits, startedAt);
         return;
       }
+      const raw =
+        result.state === "sign-in-refused" ? yield* readAgentAuthSteps(q, account.id, true) : null;
+      const state = raw ? JSON.parse(raw) : {};
+      if (state.lockUntil > now()) return;
       yield* staleProviderUsageSteps(
         q,
         account,
@@ -154,12 +158,11 @@ export function createAccountUsage(options: {
         now(),
       );
       if (result.state !== "sign-in-refused") return;
-      const raw = yield* readAgentAuthSteps(q, account.id);
       yield* writeAgentAuthSteps(
         q,
         account.id,
         JSON.stringify({
-          ...(raw ? JSON.parse(raw) : {}),
+          ...state,
           health: "auth-expired",
           version: credential.version,
           failures: 1,
