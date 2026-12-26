@@ -7,9 +7,12 @@ import {
   beginImplementRun,
   bindLinearSessionTask,
   bindWorkItemRepository,
+  changeLinearTeamAccess,
   consumeWorkspaceBootstrap,
+  getLinearSessionAccess,
   insertQueuedItem,
   recordLinearInstallation,
+  revokeLinearInstallation,
   saveTaskMode,
   saveTaskModeSteps,
   type Q,
@@ -393,7 +396,8 @@ export async function probeRunnerTaskAuthority(
       }),
     );
     let taskCount = 0;
-    for (const purpose of ["answer", "artifact"] as const) {
+    let linearAccessAt = now;
+    for (const purpose of ["answer", "plan", "artifact"] as const) {
       for (const withRepository of [false, true]) {
         const sessionId = `task-session-${++taskCount}`;
         const item = await insertQueuedItem(db, {
@@ -678,6 +682,48 @@ export async function probeRunnerTaskAuthority(
           daemon.postResult(run.id, 1, { ...result, role: "reviewer" }, grant.token),
           status(403),
         );
+        const accessEvent = () => ({
+          organizationId: "task-org",
+          oauthClientId: "fixture",
+          eventKey: randomUUID(),
+          createdAtMs: ++linearAccessAt,
+        });
+        const teamAccess = (addedTeamIds: string[], removedTeamIds: string[]) =>
+          changeLinearTeamAccess(db, {
+            ...accessEvent(),
+            appUserId: "app",
+            canAccessAllPublicTeams: false,
+            addedTeamIds,
+            removedTeamIds,
+          });
+        const losses: [string, () => Promise<unknown>, () => Promise<unknown>][] = [
+          [
+            "revoked",
+            () => revokeLinearInstallation(db, accessEvent()),
+            () =>
+              write((q) =>
+                q.orm.update(q.t.linearAppRevocation).set({ restoredAfter: ++linearAccessAt }),
+              ),
+          ],
+          ["team_removed", () => teamAccess([], ["team"]), () => teamAccess(["team"], [])],
+        ];
+        for (const [lost, lose, restore] of losses) {
+          await lose();
+          assert.equal(await getLinearSessionAccess(db, sessionId), lost);
+          for (const claim of [
+            () => coordinator.work.scopeTask(run.id, workspace.id),
+            () => coordinator.work.assign(command),
+          ])
+            await assert.rejects(claim, /Linear task access is unavailable/);
+          await assert.rejects(
+            daemon.issueRunGrant(run.id, { commandId: command.id, generation: 1 }),
+            status(403),
+          );
+          await assert.rejects(daemon.postResult(run.id, 1, result, grant.token), status(403));
+          await restore();
+          assert.equal(await getLinearSessionAccess(db, sessionId), "allowed");
+          assert.equal(await coordinator.results.read(run.id, 1, command.id), null);
+        }
         assert.deepEqual(await daemon.postResult(run.id, 1, result, grant.token), {
           duplicate: false,
         });
@@ -745,6 +791,7 @@ export async function probeRunnerTaskAuthority(
             withRepository,
             noCandidate: true,
             authorityFences: 7,
+            lostLinearAccess: losses.length,
             resultDuplicate: true,
           },
         );
@@ -822,7 +869,7 @@ export async function probeRunnerTaskAuthority(
       now = Date.now();
     }
     assert.deepEqual(new Set(hostReads), new Set(["read fixture/repository"]));
-    assert.equal(hostReads.length, 4);
+    assert.equal(hostReads.length, 6);
     await write((q) =>
       q.orm
         .update(q.t.workspaceMember)
@@ -844,7 +891,7 @@ export async function probeRunnerTaskAuthority(
         true,
         {
           largestPromptBytes: Buffer.byteLength("Full prepared task prompt 日本語") + 20_972_002,
-          repositoryVariants: 4,
+          repositoryVariants: 6,
           forgedCommandDenied: true,
           chunkAndFullDigestDenied: true,
           cancellationDenied: true,
