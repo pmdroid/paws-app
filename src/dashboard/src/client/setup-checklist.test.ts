@@ -153,11 +153,15 @@ test("a machine of your own is a place to run work, and needs no plugin", async 
   expect(checklist?.textContent).not.toContain("Add a place to run work");
 });
 
-test.each([false, true])(
-  "a member learns that an admin has to add a coding agent (workspace pays %s)",
-  async (workspacePays) => {
+test.each([
+  [false, false],
+  [true, false],
+  [true, true],
+])(
+  "a member learns that an admin has to add a coding agent (workspace pays %s, work saved %s)",
+  async (workspacePays, delegated) => {
     const plugins = { agent: "missing", place: "ready" };
-    const member = { ...admin, role: "member", workspacePays, plugins };
+    const member = { ...admin, role: "member", workspacePays, delegated, plugins };
     const { checklist } = await overview(Response.json(member));
     expect(checklist?.textContent).toContain("An admin has to add a coding agent.");
     expect(checklist?.querySelector("a")).toBeNull();
