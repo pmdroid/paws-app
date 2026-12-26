@@ -1362,11 +1362,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     locate: (name) => {
       const binding = repositoryBinding(name);
       const provider = binding && authProvider(runtime, binding, "read", resolveApp);
-      const github = githubBinding(provider);
-      if (!binding || !provider || !github?.tokenProvider) return null;
+      const host = repositoryHost(name);
+      if (!binding || !provider || !host) return null;
       return {
         repository: binding,
-        github: { client: github.client, tokenProvider: github.tokenProvider },
+        codeHost: host,
         networkGit: createRepositoryGit({
           remoteUrl: binding.remoteUrl,
           token: () => provider.token(),

@@ -1,16 +1,22 @@
 import { ensureBareMirror, git, resolveStartRef } from "../acp";
 import type { RepositoryBinding } from "../core";
-import type { GitHubClient, GitHubTokenProvider } from "../github";
+import { readyValue } from "../git";
 import { callHelper, type HelperHost } from "../helper-models";
 import { distillPrompt, parseCandidates, replySchema } from "./distill";
-import { collectDocSources, collectPullSources, findingSources, numberSources } from "./sources";
+import {
+  collectDocSources,
+  collectPullSources,
+  findingSources,
+  numberSources,
+  type ProbeHost,
+} from "./sources";
 import type { Candidate, StoredFinding } from "./types";
 
 export type CollectOptions = {
   repository: RepositoryBinding;
   pawsRoot: string;
   since: Date;
-  github: { client: GitHubClient; tokenProvider: GitHubTokenProvider };
+  codeHost: ProbeHost;
   networkGit?: (args: string[]) => Promise<string>;
   findings: () => Promise<StoredFinding[]>;
   signal: AbortSignal;
@@ -37,11 +43,10 @@ export async function collectProbes(options: CollectOptions): Promise<Collection
   const main = (await git(["--git-dir", mirror.path, "rev-parse", `${ref}^{commit}`])).trim();
 
   const pulls = await collectPullSources({
-    ...options.github,
-    owner,
-    repo,
+    host: options.codeHost,
+    repository,
     since: options.since,
-    ...(options.signal ? { signal: options.signal } : {}),
+    signal: options.signal,
   });
   const sources = numberSources([
     ...pulls.sources,
@@ -68,7 +73,14 @@ export async function collectProbes(options: CollectOptions): Promise<Collection
       continue;
     }
     const candidates = parseCandidates(result.answer, included).filter((c) => c.decidable);
-    const commits = new Map(pulls.pulls.map((p) => [p.number, p.mergeCommitSha]));
+    const named = new Set(
+      candidates.flatMap(({ breaks }) => breaks.flatMap((b) => ("pull" in b ? [b.pull] : []))),
+    );
+    const commits = new Map<number, string | null>();
+    for (const { change } of pulls.pulls.filter((pull) => named.has(pull.change.number))) {
+      const read = readyValue(await options.codeHost.changes.read(change, { signal }));
+      commits.set(change.number, read?.mergeCommit ?? null);
+    }
     for (const rule of candidates)
       rule.breaks = rule.breaks.map((broken) => {
         const commit = "pull" in broken && commits.get(broken.pull);

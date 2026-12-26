@@ -110,7 +110,6 @@ export {
 } from "./review-replies";
 export type { ReviewThread } from "./review-threads";
 export {
-  listMergedPullsSince,
   readMergedPull,
   readMergedPullsSince,
   readPullComments,
