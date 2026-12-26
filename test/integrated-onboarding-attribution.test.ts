@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { rmSync } from "node:fs";
+import { withLinearSignIn } from "./linear-browser-sign-in";
 import { createGitHubInstallationCheck, createGitHubTokenProvider } from "./github-host";
 import { FakeClock, policyCoauthors, storedCommitPolicy, type GitCommitPolicy } from "../src/core";
 import { pawsPaths } from "../src/config";
@@ -141,31 +142,33 @@ test("onboarded authoritative creator resumes once with current App and no perso
         continuations++;
       },
     });
-    const access = workspace.createWorkspaceAccess({
-      store: db,
-      assignments,
-      publicUrl: origin,
-      clientId: "client",
-      installedOrganization: { id: "org", name: "Workspace" },
-      memberships,
-      now,
-      fetch: (async (input) => {
-        if (String(input) === "https://api.linear.app/oauth/token")
-          return Response.json({ access_token: "synthetic-linear" });
-        expect(String(input)).toBe("https://api.linear.app/graphql");
-        return Response.json({
-          data: {
-            viewer: {
-              id: "creator",
-              name: "Creator",
-              email: "creator@example.invalid",
-              app: false,
-              organization: { id: "org", name: "Workspace" },
+    const access = workspace.createWorkspaceAccess(
+      withLinearSignIn({
+        store: db,
+        assignments,
+        publicUrl: origin,
+        clientId: "client",
+        installedOrganization: { id: "org", name: "Workspace" },
+        memberships,
+        now,
+        fetch: (async (input) => {
+          if (String(input) === "https://api.linear.app/oauth/token")
+            return Response.json({ access_token: "synthetic-linear" });
+          expect(String(input)).toBe("https://api.linear.app/graphql");
+          return Response.json({
+            data: {
+              viewer: {
+                id: "creator",
+                name: "Creator",
+                email: "creator@example.invalid",
+                app: false,
+                organization: { id: "org", name: "Workspace" },
+              },
             },
-          },
-        });
-      }) as typeof fetch,
-    });
+          });
+        }) as typeof fetch,
+      }),
+    );
     const orchestrator = attachOrchestrator({
       store: db,
       jobs: new dbApi.JobLoop(db, clock),

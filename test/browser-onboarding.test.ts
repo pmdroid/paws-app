@@ -1,3 +1,4 @@
+import { withLinearSignIn } from "./linear-browser-sign-in";
 import { migratedHome, withHomeStore } from "./helpers";
 import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -679,24 +680,26 @@ for (const admin of [false, true]) {
   test(`an already installed app only lets a Linear admin create its first owner without a code: ${admin}`, async () => {
     const scene = await fixture();
     try {
-      const access = createWorkspaceAccess({
-        store: scene.db,
-        publicUrl: "https://paws.example",
-        clientId: "fixture-client",
-        installedOrganization: { id: "org", name: "Workspace" },
-        fetch: scene.fetch,
-        memberships: {
-          installation: async () => ({ id: "org", name: "Workspace" }),
-          member: async () => ({
-            userId: "admin",
-            organizationId: "org",
-            active: true,
-            guest: false,
-            admin,
-            teamIds: ["team"],
-          }),
-        },
-      });
+      const access = createWorkspaceAccess(
+        withLinearSignIn({
+          store: scene.db,
+          publicUrl: "https://paws.example",
+          clientId: "fixture-client",
+          installedOrganization: { id: "org", name: "Workspace" },
+          fetch: scene.fetch,
+          memberships: {
+            installation: async () => ({ id: "org", name: "Workspace" }),
+            member: async () => ({
+              userId: "admin",
+              organizationId: "org",
+              active: true,
+              guest: false,
+              admin,
+              teamIds: ["team"],
+            }),
+          },
+        }),
+      );
       const login = await scene.user();
       const response = await access.handle(
         new Request(

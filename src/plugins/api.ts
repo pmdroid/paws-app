@@ -582,6 +582,36 @@ export type IssueSourceCallback = Readonly<{
   callbackUrl: string;
 }>;
 
+/* Invariant: A person as the source knows them now. `organizationId` names the connected account. */
+export type IssueSourceMember = Readonly<{
+  userId: string;
+  organizationId: string;
+  active: boolean;
+  guest: boolean;
+  admin: boolean;
+  teamIds: readonly string[];
+}>;
+
+export type IssueSourcePerson = Omit<IssueSourceMember, "teamIds"> &
+  Readonly<{ organizationName: string; name: string; email: string }>;
+
+export type IssueSourceSignInCallback = IssueSourceCallback &
+  Readonly<{ codeVerifier: string; signal: AbortSignal }>;
+
+/* Invariant: Reads that the source answers itself, never from a cache, so a removed person loses access. */
+export interface IssueSourceMembers {
+  installation(signal?: AbortSignal): Promise<Readonly<{ id: string; name: string }>>;
+  member(organizationId: string, userId: string, signal?: AbortSignal): Promise<IssueSourceMember>;
+}
+
+/* Security: Signing in to Paws itself. The host keeps the browser's state and PKCE verifier, sessions, roles and workspaces. The source says who came back, and never keeps their token. */
+export interface IssueSourceSignIn extends IssueSourceMembers {
+  start(
+    request: IssueSourceConnectRequest & Readonly<{ codeVerifier: string }>,
+  ): Promise<{ kind: "redirect"; url: string }>;
+  callback(request: IssueSourceSignInCallback): Promise<IssueSourcePerson>;
+}
+
 export interface IssueSource {
   /* Security: When issue IDs are local to a site, return its canonical account ID. */
   site?(config: JsonValue): string | null;
@@ -601,6 +631,8 @@ export interface IssueSource {
       request: IssueSourceCallback & { state: string },
     ): Promise<string>;
   };
+  /* Invariant: Left out when people can't sign in to Paws with this source. */
+  signIn?: IssueSourceSignIn;
   start(
     context: IssueSourceContext,
     request: IssueSourceConnectRequest,

@@ -342,6 +342,7 @@ import {
   createLinearLedger,
   importLinearTokenFile,
   createLinearAuth,
+  createLinearBrowserSignIn,
   type LinearAuth,
   linearNeedsReconnect,
   linearSignInSaved,
@@ -1730,6 +1731,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
 
   const exeDevToken = exeDevTokenReader(paths.home);
   const vmSizeSettings = () => loadSettings(paths.home).vmSizes;
+  const linearSignIn = linearConnection && {
+    ...linearConnection.memberships,
+    ...createLinearBrowserSignIn({ clientId: linearClientId }),
+  };
   if (linearConnection) {
     members = cacheLinearMemberships(linearConnection.memberships);
     memberSync = createWorkspaceMemberSync(store, linearConnection.memberships);
@@ -1824,6 +1829,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         publicUrl: runtime.publicUrl!,
         clientId: linearClientId,
         memberships: linearConnection.memberships,
+        signIn: linearSignIn!,
         verifyTeam: (id, signal) => linearConnection.access.team(id, { signal }),
         readTeams: (signal) => linearConnection.access.teams!({ signal }),
         onLinearSignIn: async (signIn) => linearSourcePlugin?.signedIn(signIn),
@@ -2498,6 +2504,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     installedIssueSources: installedPlugins.issueSources,
     githubSignIn: withoutLinear,
     linearPlugin: options?.linearPlugin,
+    ...(linearSignIn && !withoutLinear ? { linearSignIn } : {}),
     linearWebhooks: true,
     linearClient,
   });

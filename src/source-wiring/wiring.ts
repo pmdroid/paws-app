@@ -47,7 +47,7 @@ import {
   type AcceptedLinearEvent,
 } from "../linear";
 import { dashboardUrl } from "../dashboard-links";
-import type { IssueProviderInstance, IssueSource } from "../plugins";
+import type { IssueProviderInstance, IssueSource, IssueSourceSignIn } from "../plugins";
 import { createSessionMirror, type SessionMirrorActs } from "../session-mirror";
 import { linearWebhookSecret } from "../settings";
 import { adoptLinearCredential, type LinearAdoption } from "./adopt-linear";
@@ -78,6 +78,7 @@ export type SourceWiringOptions = {
   installedIssueSources?: readonly IssueSource[];
   githubSignIn?: boolean;
   linearPlugin?: boolean;
+  linearSignIn?: IssueSourceSignIn;
   linearWebhooks: boolean;
   linearClient: Parameters<typeof createLinearAuth>[0]["client"];
   linearFetch?: typeof fetch;
@@ -128,6 +129,7 @@ export async function createSourceWiring(options: SourceWiringOptions) {
       ? createLinearSource({
           env,
           fetch: options.linearFetch,
+          ...(options.linearSignIn ? { signIn: options.linearSignIn } : {}),
           handledStart: async (instance, issueId, eventId) => {
             const event = await store.run((q) =>
               issueProviderEventSteps(q, issueProviderEventKey(instance, eventId)),

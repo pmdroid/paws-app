@@ -2,7 +2,7 @@ import { journalCaught, journalRejection } from "../journal";
 import { MEMBERSHIP_BACKSTOP_MS, type Db } from "../db";
 import type { WorkspaceAssignments } from "./assignments";
 import type { OnboardingReadinessReader } from "./onboarding-page";
-import type { LinearMembershipReads } from "../linear";
+import type { IssueSourceMembers } from "../plugins";
 import { createWorkspaceAccess, type WorkspaceAccessOptions, type WorkspaceClient } from "./access";
 
 export async function createWorkspaceAccessFromLinear(options: {
@@ -13,7 +13,8 @@ export async function createWorkspaceAccessFromLinear(options: {
   publicUrl: string;
   clientId: string | (() => Promise<string>);
   /* Invariant: Absent when people sign in with GitHub and Paws runs without Linear. */
-  memberships?: LinearMembershipReads;
+  memberships?: IssueSourceMembers;
+  signIn?: WorkspaceAccessOptions["signIn"];
   /* Invariant: Without Linear, the setup link that lets the first person create the workspace. */
   setup?: { token: () => Promise<string | null>; forget: () => Promise<void>; name?: string };
   githubAttributionClient?: { clientId: string; clientSecret: string };

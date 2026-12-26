@@ -1,3 +1,4 @@
+import { withLinearSignIn } from "./linear-browser-sign-in";
 import { attachWithScriptedIntake as attachOrchestrator } from "./scripted-intake";
 import { bindFixtureAccounts } from "./pglite-fixtures";
 import { createHmac, generateKeyPairSync } from "node:crypto";
@@ -344,17 +345,19 @@ async function firstDelegation(
     now,
   });
   assignments.register(jobs);
-  const access = createWorkspaceAccess({
-    store: db,
-    assignments,
-    publicUrl: ORIGIN,
-    clientId: "client",
-    installedOrganization: { id: "org", name: "Workspace" },
-    memberships: linear.memberships!,
-    now,
-    log: () => {},
-    fetch: server.fetch.bind(server) as typeof fetch,
-  });
+  const access = createWorkspaceAccess(
+    withLinearSignIn({
+      store: db,
+      assignments,
+      publicUrl: ORIGIN,
+      clientId: "client",
+      installedOrganization: { id: "org", name: "Workspace" },
+      memberships: linear.memberships!,
+      now,
+      log: () => {},
+      fetch: server.fetch.bind(server) as typeof fetch,
+    }),
+  );
   let sequence = 0;
   const launch: AgentLaunch = (agent) => {
     sequence += 1;

@@ -1,3 +1,4 @@
+import { withLinearSignIn } from "./linear-browser-sign-in";
 import { currentRunnerHost } from "./pglite-fixtures";
 import { writeFixturePolicy } from "./helpers";
 import { expect, test } from "bun:test";
@@ -345,47 +346,49 @@ async function fixture({
     });
   }
   const access = () =>
-    createWorkspaceAccess({
-      store: db,
-      assignments,
-      publicUrl: origin,
-      clientId: "client",
-      installedOrganization: { id: "org", name: "Workspace" },
-      memberships,
-      onboardingReadiness: createOnboardingReadiness(db),
-      githubAttributionClient: { clientId: "github-client", clientSecret: "github-secret" },
-      now: () => clock.now(),
-      log: (line) => logs.push(line),
-      fetch: (async (input, init) => {
-        if (String(input) === "https://github.com/login/oauth/access_token") {
-          githubCalls.push("token");
-          return Response.json({ access_token: "ghu_onboardingFixture", scope: "" });
-        }
-        if (String(input) === "https://api.github.com/user") {
-          githubCalls.push("user");
-          return Response.json({ id: 4242, login: "morgan-gh", type: "User", name: "Morgan" });
-        }
-        linearRequests++;
-        if (String(input).endsWith("/oauth/token")) {
-          const code = new URLSearchParams(String(init?.body)).get("code");
-          return Response.json({ access_token: `fixture-${code}` });
-        }
-        const user = new Headers(init?.headers)
-          .get("authorization")!
-          .replace("Bearer fixture-", "");
-        return Response.json({
-          data: {
-            viewer: {
-              id: user,
-              name: user,
-              email: `${user}@example.invalid`,
-              app: false,
-              organization: { id: user === "outsider" ? "other" : "org", name: "Workspace" },
+    createWorkspaceAccess(
+      withLinearSignIn({
+        store: db,
+        assignments,
+        publicUrl: origin,
+        clientId: "client",
+        installedOrganization: { id: "org", name: "Workspace" },
+        memberships,
+        onboardingReadiness: createOnboardingReadiness(db),
+        githubAttributionClient: { clientId: "github-client", clientSecret: "github-secret" },
+        now: () => clock.now(),
+        log: (line) => logs.push(line),
+        fetch: (async (input, init) => {
+          if (String(input) === "https://github.com/login/oauth/access_token") {
+            githubCalls.push("token");
+            return Response.json({ access_token: "ghu_onboardingFixture", scope: "" });
+          }
+          if (String(input) === "https://api.github.com/user") {
+            githubCalls.push("user");
+            return Response.json({ id: 4242, login: "morgan-gh", type: "User", name: "Morgan" });
+          }
+          linearRequests++;
+          if (String(input).endsWith("/oauth/token")) {
+            const code = new URLSearchParams(String(init?.body)).get("code");
+            return Response.json({ access_token: `fixture-${code}` });
+          }
+          const user = new Headers(init?.headers)
+            .get("authorization")!
+            .replace("Bearer fixture-", "");
+          return Response.json({
+            data: {
+              viewer: {
+                id: user,
+                name: user,
+                email: `${user}@example.invalid`,
+                app: false,
+                organization: { id: user === "outsider" ? "other" : "org", name: "Workspace" },
+              },
             },
-          },
-        });
-      }) as typeof fetch,
-    });
+          });
+        }) as typeof fetch,
+      }),
+    );
   let currentAccess = access();
   const server = Bun.serve({
     hostname: "127.0.0.1",
