@@ -421,6 +421,9 @@ import {
 import {
   createWorkFileArtifactPublisher,
   createWorkFileInputLoader,
+  reportRefusedFiles,
+  WORK_FILE_RULES,
+  workFileLinks,
   type McpConnectionLive,
   type IssueFileReader,
   type WorkFileStorage,
@@ -1036,7 +1039,7 @@ import { createTaskPlanner } from "./task-planner";
 import { classifyTask, createIntakeHelper, type IntakeHelper } from "./task-classifier";
 import { boundRunnerError, type PromptPart } from "./prompt-fit";
 import { withPullRequestTemplate } from "./pull-request-template";
-import { PAWS_PLAN_PROMPT, PLAN_PROMPT, planSessionResponse } from "./plan-proposal";
+import { pawsPlanPrompt, PLAN_PROMPT, planSessionResponse } from "./plan-proposal";
 import type { LinearTaskAccess } from "./linear-task-access";
 import { guardGitHubPublication } from "./publication";
 import { applyPullRequestDraft } from "./pull-request-text";
@@ -5439,7 +5442,8 @@ export class Orchestrator {
       await this.taskAccess(item)?.assert(item, controller.signal, { allowTerminalIssue: true });
       const { promptRunner, replies: pendingReplies } = await this.prepareConversation(item);
       let repositoryContext = "";
-      if (await this.store.run((q) => taskRequiresRepositorySteps(q, item.id))) {
+      const withRepository = await this.store.run((q) => taskRequiresRepositorySteps(q, item.id));
+      if (withRepository) {
         const repository = await this.store.run((q) => getWorkItemRepositorySteps(q, item.id));
         if (repository === null) throw new Error("The requested repository has not been selected");
         const auth = this.authorization(item);
@@ -5463,13 +5467,13 @@ export class Orchestrator {
       const responseComments = await this.linearCommentBrief(item);
       const prompt = [
         pawsOnly
-          ? PAWS_SESSION_PROMPT[mode]
+          ? pawsSessionPrompt(mode, withRepository)
           : mode === "answer"
             ? "Answer the user's request in this conversation. Provide the complete answer in your final message."
             : mode === "plan"
               ? PLAN_PROMPT
               : "Create the requested deliverable files in this workspace, publish them using publish_artifact, and include the published file links in your complete final response.",
-        pawsOnly ? "" : "Use ask_team when a product decision is required.",
+        "Use ask_team when a product decision is required.",
         "Call update_plan with the full working checklist whenever the steps or their statuses change. Statuses are pending, inProgress, completed, and canceled.",
         POST_UPDATE_PROMPT,
         repositoryContext,
@@ -5490,6 +5494,13 @@ export class Orchestrator {
             worktree: workspace,
             prompt,
           });
+      const storage = mode === "artifact" ? await this.artifactPublisher(item) : undefined;
+      const publisher =
+        storage && pawsOnly
+          ? reportRefusedFiles(storage, (message) =>
+              postWhileReporting(posts, item, "error", message, `${run.id}:refused:${ulid()}`),
+            )
+          : storage;
       const turn = async (text: string, comments: LinearCommentBrief | null) => {
         const result = await promptRunner({
           ...launched,
@@ -5502,7 +5513,7 @@ export class Orchestrator {
           home: this.options.home,
           prompt: text,
           readOnly: isReadOnlyTaskMode(mode),
-          publishArtifact: mode === "artifact" ? await this.artifactPublisher(item) : undefined,
+          publishArtifact: publisher,
           checkpoint: false,
           signal: controller.signal,
           askTeam: this.askHook(item, run.id),
@@ -5555,6 +5566,23 @@ export class Orchestrator {
         const body = planSessionResponse(item.key, activity.resultBody());
         await this.store.transaction((q) =>
           completePlanResponseTaskSteps(q, item.id, body, this.now(), finish),
+        );
+      } else if (mode === "artifact" && pawsOnly) {
+        const files = await workFileLinks(this.store, item.id, this.options.publicUrl ?? null);
+        if (files.length === 0)
+          throw new Error(
+            [
+              `The agent published no file, so this work isn't finished. ${WORK_FILE_RULES}`,
+              activity.resultBody() && `The agent's last message:\n\n${activity.resultBody()}`,
+            ]
+              .filter(Boolean)
+              .join("\n\n"),
+          );
+        const body = [activity.resultBody(), `Files:\n${files.join("\n")}`]
+          .filter(Boolean)
+          .join("\n\n");
+        await this.store.transaction((q) =>
+          completeArtifactTaskSteps(q, item.id, body, this.now(), finish),
         );
       } else if (mode === "artifact") {
         const links = (await this.store.run((q) => listArtifactsSteps(q, item.id)))
@@ -17093,14 +17121,17 @@ const FIRST_ACTIVITY_HOLD_MS = 5_000;
 
 const RESPONSE_COMMENT_TURNS = 3;
 
-/* Why: The first line of a response turn for work with no source: the result is the final message, shown on the Paws session. The session can't host files, so a deliverable is written out in it. */
-const PAWS_SESSION_PROMPT: Record<ResponseTaskMode, string> = {
-  answer:
-    "Answer the user's request in this Paws session. Provide the complete answer in your final message.",
-  plan: PAWS_PLAN_PROMPT,
-  artifact:
-    "Create the requested deliverable in this workspace. This Paws session can't host files, so put the complete deliverable in your final message: write a document out in full, and put each file's complete contents in its own fenced block after a line that names the file.",
-};
+/* Why: The first line of a response turn for work with no source: the result is the final message, shown on the Paws session, and Paws lists the published files under it. */
+function pawsSessionPrompt(mode: ResponseTaskMode, repository: boolean): string {
+  switch (mode) {
+    case "answer":
+      return "Answer the user's request in this Paws session. Provide the complete answer in your final message.";
+    case "plan":
+      return pawsPlanPrompt(repository);
+    case "artifact":
+      return `Create the requested deliverable as files in this workspace and publish each one with publish_artifact. The work is finished only once at least one file is published. ${WORK_FILE_RULES} If a file is refused, publish it in a form Paws keeps, or say in your final message which file is missing and why. End with a short final message about the result; Paws lists the published files under it.`;
+  }
+}
 
 const RESPONSE_COMMENT_PROMPT: Record<string, string> = {
   answer:
