@@ -248,9 +248,10 @@ export function* claimNextIssueProviderEventSteps(
                 eq(earlier.instance, candidate.instance),
                 eq(earlier.externalId, candidate.externalId),
                 or(ne(earlier.event, "start_requested"), isNotNull(earlier.actorId)),
-                // Why: A deferred first attempt leaves room for the original start or its withdrawal.
+                // Why: A deferred first attempt leaves room for the original start or its withdrawal. An event that waits for its source has a reason and keeps its place.
                 or(
                   gt(earlier.attempts, 0),
+                  isNotNull(earlier.lastError),
                   isNull(earlier.nextAttemptAt),
                   lte(earlier.nextAttemptAt, claim.now),
                 ),
@@ -398,6 +399,26 @@ export function* waitForIssueActorSteps(
         claimExpiresAt: null,
         lastError: input.reason,
         nextAttemptAt: sql`CASE WHEN ${table.actorId} IS NULL THEN ${input.until}::bigint END`,
+      })
+      .where(and(eq(table.dedupeKey, dedupeKey), eq(table.claimedBy, input.owner))),
+  );
+}
+
+/* Invariant: Let go of a claimed event until `until`, without counting an attempt. */
+export function* deferIssueProviderEventSteps(
+  q: Q,
+  dedupeKey: string,
+  input: { owner: string; until: number; reason: string },
+): Steps<void> {
+  const table = q.t.issueProviderEvent;
+  yield* q.exec(
+    q.orm
+      .update(table)
+      .set({
+        claimedBy: null,
+        claimExpiresAt: null,
+        lastError: input.reason,
+        nextAttemptAt: input.until,
       })
       .where(and(eq(table.dedupeKey, dedupeKey), eq(table.claimedBy, input.owner))),
   );

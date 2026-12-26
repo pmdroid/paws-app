@@ -358,6 +358,16 @@ test("a member sees that work waits and that an admin has to act", async () => {
   expect(button("Install Orbit")).toBeUndefined();
 });
 
+test("a plugin that isn't on npm yet asks for its file", async () => {
+  listing.moved = [{ ...orbit, version: null, bundled: false }];
+  listing.available = [{ ...orbit, package: "@acme/paws-quill", label: "Quill", version: null }];
+  await open();
+  expect(text()).toContain("Install @acme/paws-orbit from a file, then restart Paws.");
+  expect(text()).toContain("@acme/paws-quill · install it from a file");
+  expect(button("Install Orbit")).toBeUndefined();
+  expect(button("Install Quill")).toBeUndefined();
+});
+
 test("someone who can't install sees the list without the form", async () => {
   listing = { ...listing, canInstall: false, plugins: [tracker] };
   await open();

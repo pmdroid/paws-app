@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { parseSync, Visitor } from "oxc-parser";
+import { BUNDLED_PLUGINS } from "../src/plugins";
 
 const SRC = new URL("../src/", import.meta.url).pathname;
 const PACKAGES = new URL("../packages/", import.meta.url).pathname;
@@ -312,6 +313,18 @@ describe("plugin import boundary", () => {
       .map(({ file }) => relative(SRC, file));
     expect(importers).toEqual(["plugins/index.ts"]);
   });
+
+  test("Paws ships only the plugins it names as shipped", () => {
+    const file = join(SRC, "plugins/index.ts");
+    const source = readFileSync(file, "utf8");
+    const shipped = pluginPackages()
+      .filter((root) => packageReferences(root, file, source))
+      .map((root) => relative(PACKAGES, root).replace(/^plugin-/, ""));
+    const named = BUNDLED_PLUGINS.map(({ id }) => id).filter(
+      (id) => !["github", "linear"].includes(id),
+    );
+    expect(shipped.sort()).toEqual(named.sort());
+  });
 });
 
 const GITHUB = join(PACKAGES, "plugin-github");
@@ -620,7 +633,7 @@ describe("export library boundary", () => {
           loaded.push(`${relative(SRC, file)} loads ${path}`);
       }
     }
-    expect(files).toContain(join(PACKAGES, "plugin-opentelemetry/src/plugin.ts"));
+    expect(files).toContain(join(SRC, "plugins/shipped.ts"));
     expect(loaded).toEqual([]);
   });
 });

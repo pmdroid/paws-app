@@ -62,12 +62,24 @@ export function webhookSetupMarkup(options: {
   revealed: WebhookSetupIssue | null;
   blocked: boolean;
   note: string;
+  /* Why: Only an installed Hoot plugin makes its own steps useful. */
+  hoot: boolean;
 }) {
-  const { invite, projects, eventTypes, eventLabel, timestamp, draft, revealed, blocked, note } =
-    options;
+  const {
+    invite,
+    projects,
+    eventTypes,
+    eventLabel,
+    timestamp,
+    draft,
+    revealed,
+    blocked,
+    note,
+    hoot,
+  } = options;
   const locked = blocked ? " disabled" : "";
   const canCreate = invite === null && !revealed && eventTypes.length > 0;
-  return `<section aria-label="Connect Hoot">${settingsSection("Connect Hoot")}${tokenRow()}${canCreate ? form() : ""}</section>`;
+  return `<section aria-label="Connect a receiver">${settingsSection("Connect a receiver")}${tokenRow()}${canCreate ? form() : ""}</section>`;
 
   function tokenRow(): string {
     if (revealed)
@@ -75,22 +87,21 @@ export function webhookSetupMarkup(options: {
         {
           label: "New setup token",
           controlId: "webhook-setup-token",
-          hint: "Paste it into Hoot under Connections → Paws. Paws won’t show it again.",
+          hint: `${hoot ? "Paste it into Hoot under Connections → Paws." : "Give it to the service that receives the events."} Paws won’t show it again.`,
         },
         `<input id="webhook-setup-token" type="text" autocomplete="off" spellcheck="false" readonly aria-describedby="webhook-setup-token-hint"><p class="ds-hint">Expires ${esc(timestamp(revealed.expiresAt))}</p>${settingsButtons('<button class="btn primary" type="button" data-webhook-setup-copy>Copy token</button><button class="btn" type="button" data-webhook-setup-dismiss>Done</button>')}${note}`,
       );
     return settingsRow(
       {
         label: "Setup token",
-        hint: "Paste a one-time token into Hoot under Connections → Paws. Hoot verifies its callback before Paws sends any events. The token cannot create or change issues.",
+        hint: `${hoot ? "Paste a one-time token into Hoot under Connections → Paws." : "Give a one-time token to the service that receives the events."} Its callback is verified before Paws sends any events. The token cannot create or change issues.`,
       },
       tokenState() + (canCreate ? "" : note),
     );
   }
 
   function tokenState(): string {
-    if (invite === undefined)
-      return settingsStatus("off", "Update Paws to create a Hoot setup token");
+    if (invite === undefined) return settingsStatus("off", "Update Paws to create a setup token");
     if (invite === null)
       return settingsStatus("off", canCreate ? "No token" : "No webhook events are available");
     const expires = esc(timestamp(invite.expiresAt));
@@ -120,17 +131,17 @@ export function webhookSetupMarkup(options: {
       `<form id="webhook-setup-form">${settingsRow(
         {
           label: "Scope",
-          hint: "Hoot receives the events of this workspace, including issues without a project. Hoot can filter by project.",
+          hint: "The receiver gets the events of this workspace, including issues without a project. It can filter by project.",
         },
         "<span>All projects</span>",
       )}${settingsRow(
-        { label: "Events", hint: "Hoot receives only the events you select." },
+        { label: "Events", hint: "The receiver gets only the events you select." },
         `<div class="settings-checks" role="group" aria-label="Events">${events}</div>`,
       )}${settingsInput({
         id: "webhook-setup-origin",
         label: "Callback origin (optional)",
-        hint: "Restrict setup to your Hoot server’s HTTPS origin, without a path or query.",
-        attributes: `name="callbackOrigin" type="url" autocomplete="off" placeholder="https://hoot.example.com" value="${esc(draft.callbackOrigin)}"${locked}`,
+        hint: "Restrict setup to the receiver’s HTTPS origin, without a path or query.",
+        attributes: `name="callbackOrigin" type="url" autocomplete="off" placeholder="https://receiver.example.com" value="${esc(draft.callbackOrigin)}"${locked}`,
       })}${settingsSubmitRow(`${note}${settingsButtons(`<button class="btn primary" type="submit"${locked}>Create setup token</button>`)}`)}</form>`,
     );
   }

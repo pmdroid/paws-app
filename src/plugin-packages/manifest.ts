@@ -64,7 +64,7 @@ export function replacesBundled(kind: PluginDefinition["kind"], id: string, name
 export function refuseReserved(kind: PluginDefinition["kind"], id: string, name: string) {
   if (replacesBundled(kind, id, name)) return;
   if (SHIPPED_PLUGIN_IDS[kind].includes(id))
-    throw new PluginPackageError(`The ID "${id}" belongs to a plugin that ships with Paws.`);
+    throw new PluginPackageError(`The ID "${id}" belongs to one of Paws' own plugins.`);
 }
 
 export function problems(error: z.ZodError): string {

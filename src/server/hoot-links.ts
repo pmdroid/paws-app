@@ -1,4 +1,4 @@
-import type { HootConfig } from "../plugins";
+import type { HootConfig } from "./hoot-settings";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import {
   pruneHootStatesSteps,

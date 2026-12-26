@@ -33,6 +33,7 @@ type View = {
   projects: { id: string; name: string }[];
   eventTypes: string[];
   setup?: WebhookSetupInvite | null;
+  hoot?: boolean;
 };
 type Action = "test" | "enable" | "disable" | "rotate" | "remove";
 type Feedback = { text: string; failed?: boolean; id?: string };
@@ -247,6 +248,7 @@ export function createWebhookSettings() {
             revealed: setupReveal,
             blocked: busy || secret !== null || setupReveal !== null,
             note: notice(setupMessage),
+            hoot: view?.hoot ?? false,
           })
         : "";
     renderMarkup(

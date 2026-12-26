@@ -8,18 +8,11 @@ import type { AgentProvider } from "./api";
 import Ajv2020 from "ajv/dist/2020";
 import { z } from "zod";
 
-import {
-  PLUGIN_API_VERSION,
-  PLUGIN_KINDS,
-  type IssueSource,
-  type JsonValue,
-  type PluginDefinition,
-} from "./api";
+import { PLUGIN_API_VERSION, PLUGIN_KINDS, type JsonValue, type PluginDefinition } from "./api";
 import { createClaudeProvider } from "../../packages/plugin-claude/src/plugin";
 import { createCodexProvider } from "../../packages/plugin-codex/src/plugin";
 import { createHetznerPackage, isHetznerVmPlugin } from "../../packages/plugin-hetzner/src/package";
 import { createOpencodeProvider } from "../../packages/plugin-opencode/src/plugin";
-import { createJiraIssueSource } from "../../packages/plugin-jira/src/plugin";
 import { VM_KEY_SLOT, vmKeyOf } from "./settings";
 import { validSettings } from "./settings-check";
 
@@ -34,8 +27,6 @@ export {
 } from "./settings";
 export { vmSettingsOf, vmSettingValues } from "./vm-settings";
 
-export { loadHootIntegration, type HootConfig } from "../../packages/plugin-hoot/src/settings";
-export { createHootApp } from "../../packages/plugin-hoot/src/plugin";
 export {
   PLUGIN_API_VERSION,
   PLUGIN_KINDS,
@@ -262,18 +253,6 @@ export {
 } from "../../packages/plugin-hetzner/src/plugin";
 
 export {
-  createJiraIssueSource,
-  jiraIssueSourceDefinition,
-  JIRA_DELIVERY_HEADER,
-  JIRA_SIGNATURE_HEADER,
-  type JiraIssueSourceOptions,
-} from "../../packages/plugin-jira/src/plugin";
-
-export function builtinIssueSources(): IssueSource[] {
-  return [createJiraIssueSource()];
-}
-
-export {
   createFakeIssueProvider,
   fakeIssueProviderDefinition,
   FAKE_DELIVERY_HEADER,
@@ -313,13 +292,6 @@ export type { PluginSettingsSpec } from "./api";
 export { agentSignIn } from "./agent-provider";
 export { createFakeAgentProvider } from "./fake-agent-provider";
 export { createFakeExporter, type FakeExporter } from "./fake-exporter";
-export { parquetExporter } from "../../packages/plugin-cost-export/src/plugin";
-export {
-  createOpenTelemetryExporter,
-  type ExporterConfig,
-  type ExporterLoaders,
-  type ExporterSet,
-} from "../../packages/plugin-opentelemetry/src/plugin";
 export type * from "./exporter-api";
 
 const agentSessions = { claude: claudeSession, codex: codexSession, opencode: opencodeSession };
@@ -414,8 +386,4 @@ export {
   type PluginInputs,
 } from "./configuration";
 
-export {
-  githubIssuesDefinition,
-  githubIssuesTracker,
-} from "../../packages/plugin-github-issues/src/plugin";
 export type { RepositoryTracker, RepositoryTrackerOptions } from "./api";

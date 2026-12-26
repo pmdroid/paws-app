@@ -1,6 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
 import { InMemoryLogRecordExporter } from "@opentelemetry/sdk-logs";
 import {
+  createOpenTelemetryExporter,
+  type ExporterLoaders,
+  type ExporterSet,
+} from "../../test/plugin-sources";
+import {
   applyWorkItemEvent,
   applyWorkItemEventSteps,
   getWorkItem,
@@ -14,7 +19,6 @@ import {
   itemTransitionLogs,
   parseTelemetrySettings,
 } from ".";
-import { createOpenTelemetryExporter, type ExporterLoaders, type ExporterSet } from "../plugins";
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => {

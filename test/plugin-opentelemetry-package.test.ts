@@ -15,7 +15,7 @@ import {
   movedPluginChecks,
   startInstalledPlugins,
 } from "../src/plugin-packages";
-import { createFakeExporter, MOVED_PLUGINS, parquetExporter, type Exporter } from "../src/plugins";
+import { createFakeExporter, MOVED_PLUGINS, type Exporter } from "../src/plugins";
 import { handleTelemetrySettingsRequest } from "../src/settings";
 import {
   createTelemetry,
@@ -134,9 +134,9 @@ test("the installed package sends every kind of data over gRPC and both HTTP for
   const built = join(import.meta.dir, "../packages/plugin-opentelemetry/dist/plugin.js");
   expect((await Bun.file(built).text()).includes(join(import.meta.dir, ".."))).toBe(false);
   const installed = await start();
-  const exporter = monitoringExporter(installed, createFakeExporter())!;
+  const exporter = monitoringExporter(installed)!;
   expect(exporter.definition.name).toBe("opentelemetry");
-  expect(costExporter(installed)).toBe(parquetExporter);
+  expect(costExporter(installed)).toBeNull();
   cleanup.push(setJournalSink(() => {}));
 
   const protocols: TelemetryProtocol[] = ["grpc", "http/json", "http/protobuf"];
@@ -211,7 +211,6 @@ test("without the plugin nothing is sent, the settings, header and alerts stay, 
     store: db,
     registry: createFakeNpmRegistry().registry,
     moved: MOVED_PLUGINS.filter(({ id }) => id === "opentelemetry"),
-    bundled: [],
     usedExporters: async () => ((await readTelemetrySettings(db)).enabled ? ["opentelemetry"] : []),
   });
   const checks = async () => movedPluginChecks((await packages.moved()).inUse);
@@ -222,7 +221,7 @@ test("without the plugin nothing is sent, the settings, header and alerts stay, 
     },
   ]);
 
-  const gone = monitoringExporter(await start(), null);
+  const gone = monitoringExporter(await start());
   expect(gone).toBeNull();
   const error = "The OpenTelemetry plugin isn't running.";
   expect((await call(gone)).body).toMatchObject({
@@ -245,7 +244,7 @@ test("without the plugin nothing is sent, the settings, header and alerts stay, 
 
   await installPackagedPlugin(db, "opentelemetry");
   expect(await checks()).toEqual([]);
-  const back = telemetryWith(monitoringExporter(await start(), null));
+  const back = telemetryWith(monitoringExporter(await start()));
   await back.apply(await readTelemetrySettings(db), telemetryHeader.read(home));
   await exportAlerts(db, back, NOW + MINUTE);
   expect(collector.received).toMatchObject([

@@ -7,6 +7,11 @@ import {
   InMemoryMetricExporter,
   type MetricData,
 } from "@opentelemetry/sdk-metrics";
+import {
+  createOpenTelemetryExporter,
+  type ExporterLoaders,
+  type ExporterSet,
+} from "./plugin-sources";
 import { metricMinutesSteps, type Db } from "../src/db";
 import { BUCKET_BOUNDS_MS, createMetricsRecorder, flushMetrics } from "../src/metrics";
 import { handleTelemetrySettingsRequest } from "../src/settings";
@@ -18,11 +23,6 @@ import {
 } from "../src/telemetry";
 import { tempHome } from "./helpers";
 import { tempStore } from "./pglite";
-import {
-  createOpenTelemetryExporter,
-  type ExporterLoaders,
-  type ExporterSet,
-} from "../src/plugins";
 
 const MINUTE = 60_000;
 const START = Date.UTC(2026, 10, 27, 10, 0, 0);

@@ -10,6 +10,7 @@ export {
   costExporter,
   monitoringExporter,
   movedPluginChecks,
+  pluginsOffChecks,
   pluginSetup,
   pluginState,
   startInstalledPlugins,

@@ -79,8 +79,9 @@ function movedHint(plugin: PluginListing["moved"][number], canInstall: boolean):
   const state = plugin.bundled
     ? "This plugin will no longer ship with Paws."
     : "This plugin no longer ships with Paws, so its work waits.";
-  if (plugin.version === null) return `${state} Its package isn't available yet.`;
   if (!canInstall) return `${state} An admin has to install its package.`;
+  if (plugin.version === null)
+    return `${state} Install ${plugin.package} from a file, then restart Paws.`;
   return `${state} Install ${plugin.package} ${plugin.version} to keep using it.`;
 }
 
@@ -342,7 +343,7 @@ function PluginPackages({ engine }: { engine: string }) {
             <SettingsRow
               key={plugin.package}
               label={plugin.label}
-              hint={`${kinds[plugin.kind]} · ${plugin.package} · version ${plugin.version}`}
+              hint={`${kinds[plugin.kind]} · ${plugin.package} · ${plugin.version === null ? "install it from a file" : `version ${plugin.version}`}`}
             >
               {data.canInstall && plugin.version !== null && (
                 <Button

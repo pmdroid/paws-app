@@ -216,7 +216,7 @@ test("only our own package may carry Claude's, Codex's or OpenCode's ID, and wor
     [ours("codex-copy"), "codex"],
     [ours("grok"), "grok"],
   ] as const)
-    expect(problem(name)).toBe(`The ID "${id}" belongs to a plugin that ships with Paws.`);
+    expect(problem(name)).toBe(`The ID "${id}" belongs to one of Paws' own plugins.`);
 
   const kept = keepBundledAgents(started, builtinAgentProviders());
   expect(kept.agentProviders.map(({ definition }) => definition.name)).toEqual(["sample-agent"]);
@@ -315,19 +315,25 @@ test("Paws starts with an installed sample tracker, and without it when plugins 
     }),
   );
   const env = localEnv(home);
-  const check = async (extra: Record<string, string>) => {
+  const check = async (
+    extra: Record<string, string>,
+    name = "Plugin @acme/paws-sample-tracker",
+  ) => {
     const paws = await startPaws({ ...env, ...extra });
     try {
       const { request } = await openLocalPaws(paws.server);
       const response = await request("/api/settings/doctor");
       const { checks } = (await response.json()) as { checks: { name: string; detail: string }[] };
-      return checks.find(({ name }) => name === "Plugin @acme/paws-sample-tracker")?.detail;
+      return checks.find((row) => row.name === name)?.detail;
     } finally {
       await paws.stop();
     }
   };
   expect(await check({})).toBe("Version 1.2.0 is running.");
-  expect(await check({ PAWS_PLUGINS: "off" })).toBeUndefined();
+  expect(await check({}, "Installed plugins")).toBeUndefined();
+  expect(await check({ PAWS_PLUGINS: "off" }, "Installed plugins")).toContain(
+    "PAWS_PLUGINS=off keeps these plugins from running: ",
+  );
   await expect(startPaws({ ...env, PAWS_PLUGINS: "no" })).rejects.toThrow("PAWS_PLUGINS");
 });
 

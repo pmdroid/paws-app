@@ -26,6 +26,7 @@ let subscription: {
 let failedTest: boolean;
 let failedRead: boolean;
 let setupView: WebhookSetupInvite | null | undefined;
+let hoot = false;
 let failAfterSetup: boolean;
 let projects: { id: string; name: string }[];
 let calls: { path: string; method: string; body?: unknown; csrf: string | null }[];
@@ -41,6 +42,7 @@ beforeEach(() => {
   subscription = null;
   failedTest = false;
   setupView = undefined;
+  hoot = false;
   failAfterSetup = false;
   failedRead = false;
   projects = [{ id: "p", name: "Sample Project" }];
@@ -59,6 +61,7 @@ beforeEach(() => {
             subscriptions: subscription ? [subscription] : [],
             eventTypes: [EVENT],
             setup: setupView,
+            hoot,
           });
     }
     if (path === `${ROOT}/setup`) {
@@ -129,14 +132,15 @@ const useExisting = async (projectId: string | null = "p") => {
   await settleReactWork();
 };
 
-test("Hoot is the only create flow, even with no mapped Linear projects", async () => {
+test("receiver setup is the only create flow, even with no mapped Linear projects", async () => {
   setupView = null;
   projects = [];
   await useExisting(null);
   expect(root.querySelectorAll("form")).toHaveLength(1);
   expect(root.querySelector("#webhook-setup-form")).not.toBeNull();
   expect(root.querySelector("#webhook-form, #webhook-url, #webhook-setup-project")).toBeNull();
-  expect(root.textContent).toContain("Connect Hoot");
+  expect(root.textContent).toContain("Connect a receiver");
+  expect(root.textContent).not.toContain("Hoot");
   expect(
     root.querySelector('section[aria-label="Webhook for All projects"] .ds-setting span')
       ?.textContent,
@@ -259,7 +263,14 @@ function chooseSetupEvent() {
   event.dispatchEvent(new window.Event("change", { bubbles: true }) as unknown as Event);
 }
 
-test("an admin can mint, copy, dismiss and revoke a workspace-wide Hoot setup token", async () => {
+test("the page names where Hoot takes the token only while Hoot is installed", async () => {
+  setupView = null;
+  hoot = true;
+  await useExisting(null);
+  expect(root.textContent).toContain("Paste a one-time token into Hoot under Connections → Paws.");
+});
+
+test("an admin can mint, copy, dismiss and revoke a workspace-wide setup token", async () => {
   setupView = null;
   let copied = "";
   Object.defineProperty(window.navigator, "clipboard", {

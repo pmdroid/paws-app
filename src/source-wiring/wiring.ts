@@ -20,6 +20,9 @@ import {
   releaseClosedIssueBlockerSteps,
   effectiveLinearPluginPathSteps,
   setSyncCursor,
+  connectedIssueSourceSteps,
+  pluginInUseSteps,
+  sourceIssueOfItemSteps,
   workspaceForOrganizationSteps,
   type Db,
   type Q,
@@ -47,7 +50,12 @@ import {
   type AcceptedLinearEvent,
 } from "../linear";
 import { dashboardUrl } from "../dashboard-links";
-import type { IssueProviderInstance, IssueSource, IssueSourceSignIn } from "../plugins";
+import type {
+  IssueProviderInstance,
+  IssueSource,
+  IssueSourceSignIn,
+  RepositoryTracker,
+} from "../plugins";
 import { createSessionMirror, type SessionMirrorActs } from "../session-mirror";
 import { linearWebhookSecret } from "../settings";
 import { adoptLinearCredential, type LinearAdoption } from "./adopt-linear";
@@ -75,6 +83,7 @@ export type SourceWiringOptions = {
   linearMembersChanged?: (event: AcceptedLinearEvent) => Promise<unknown>;
   issueProviders?: readonly IssueProviderInstance[];
   issueSources?: readonly IssueSource[];
+  repositoryTracker?: RepositoryTracker | undefined;
   installedIssueSources?: readonly IssueSource[];
   githubSignIn?: boolean;
   linearPlugin?: boolean;
@@ -96,8 +105,7 @@ export async function createSourceWiring(options: SourceWiringOptions) {
   const { store, paths, env } = options;
   const providers = options.issueProviders ?? [];
   const { now, owner } = options;
-  const issueSourcePlugins =
-    options.issueSources ?? (await import("../plugins")).builtinIssueSources();
+  const issueSourcePlugins = options.issueSources ?? [];
   const sessionMirror = createSessionMirror({
     db: store,
     providers,
@@ -215,94 +223,101 @@ export async function createSourceWiring(options: SourceWiringOptions) {
     ...installedIssueSources,
     ...(linearSource ? [linearSource] : []),
   ];
+  const runningTrackers = new Set(
+    [
+      ...providers.map(({ definition }) => definition),
+      ...allIssueSources.map(({ definition }) => definition),
+      ...(options.repositoryTracker ? [options.repositoryTracker.definition] : []),
+    ].map(({ name }) => name),
+  );
   const blockerHolds = createBlockerHolds({
     store,
-    provider: (instance) => issueIntake?.provider(instance),
-    instances: () => issueIntake?.instances() ?? [],
+    provider: (instance) => issueIntake.provider(instance),
+    instances: () => issueIntake.instances(),
     releases: options.releases,
     deployed: options.deployed,
     now,
   });
-  const issueIntake: IssueIntake | null =
-    providers.length > 0 || allIssueSources.length > 0
-      ? createIssueIntake({
-          db: store,
-          providers,
-          authorize: authorizeWorkspaceMemberByEmail(store),
-          sessionEvents: (mirrored, events) => sessionMirror.receive(mirrored, events),
-          handlers: {
-            start: async (request) => {
-              if (
-                isLinearSourceInstance(request.instance) &&
-                (await store.transaction((q) =>
-                  claimLinearDeliverySteps(q, {
-                    dedupeKey: request.eventKey,
-                    sessionId: null,
-                    sessionStartKey: request.eventKey,
-                    workspaceId: request.owner.workspaceId,
-                    path: "plugin",
-                    now: (now ?? Date.now)(),
-                  }),
-                )) !== "plugin"
-              )
-                return {
-                  kind: "refused" as const,
-                  reason: "The built-in Linear path already took this start.",
-                };
-              return startWorkFromIssue(store, request);
-            },
-            changed: (changed) => refreshWorkFromIssue(store, changed),
-            closed: async ({ instance, issue, install, outcome, closedAtMs }) => {
-              await options.closeIssue({
-                kind: "issue_closed",
-                issue: {
-                  source: issue.provider,
-                  sourceName: install?.label ?? issue.provider,
-                  externalId: issue.externalId,
-                  key: issue.key,
-                  organizationId: null,
-                  ...(install ? { workspaceId: install.workspaceId } : {}),
-                },
-                outcome,
-                closedAtMs,
-              });
-              if (outcome === "withdrawn") return;
-              const blocker = { kind: issue.provider, ref: issue.externalId };
-              const completed = outcome === "completed";
-              if (completed) await blockerHolds.blockerClosed(blocker, instance);
-              await store.transaction((q) =>
-                releaseClosedIssueBlockerSteps(q, blocker, install?.workspaceId ?? null, completed),
-              );
-            },
-            connectionChanged: ({ source, change }) =>
-              options.connectionChanged({
-                kind: "connection_changed",
-                source,
-                change: change.change,
-              }),
-            ...options.handlers,
+  const issueIntake: IssueIntake = createIssueIntake({
+    db: store,
+    providers,
+    authorize: authorizeWorkspaceMemberByEmail(store),
+    sessionEvents: (mirrored, events) => sessionMirror.receive(mirrored, events),
+    async awaitsSource(instance) {
+      const source = await store.run((q) => connectedIssueSourceSteps(q, instance));
+      if (source === null) return false;
+      // Why: While GitHub Issues runs, a repository without an instance is switched off or couldn't be read.
+      return source !== "github-issues" || !runningTrackers.has(source);
+    },
+    handlers: {
+      start: async (request) => {
+        if (
+          isLinearSourceInstance(request.instance) &&
+          (await store.transaction((q) =>
+            claimLinearDeliverySteps(q, {
+              dedupeKey: request.eventKey,
+              sessionId: null,
+              sessionStartKey: request.eventKey,
+              workspaceId: request.owner.workspaceId,
+              path: "plugin",
+              now: (now ?? Date.now)(),
+            }),
+          )) !== "plugin"
+        )
+          return {
+            kind: "refused" as const,
+            reason: "The built-in Linear path already took this start.",
+          };
+        return startWorkFromIssue(store, request);
+      },
+      changed: (changed) => refreshWorkFromIssue(store, changed),
+      closed: async ({ instance, issue, install, outcome, closedAtMs }) => {
+        await options.closeIssue({
+          kind: "issue_closed",
+          issue: {
+            source: issue.provider,
+            sourceName: install?.label ?? issue.provider,
+            externalId: issue.externalId,
+            key: issue.key,
+            organizationId: null,
+            ...(install ? { workspaceId: install.workspaceId } : {}),
           },
-          now,
-          owner,
-        })
-      : null;
-  const issueSources =
-    issueIntake && allIssueSources.length > 0
-      ? createIssueSources({
-          db: store,
-          sources: allIssueSources,
-          intake: issueIntake,
-          mirror: sessionMirror,
-          secrets: installSecrets,
-          publicUrl: options.publicUrl,
-          ...(options.linearReconnectUrl
-            ? { signIn: { source: "linear", reconnectUrl: options.linearReconnectUrl } }
-            : {}),
-          now,
-        })
-      : null;
+          outcome,
+          closedAtMs,
+        });
+        if (outcome === "withdrawn") return;
+        const blocker = { kind: issue.provider, ref: issue.externalId };
+        const completed = outcome === "completed";
+        if (completed) await blockerHolds.blockerClosed(blocker, instance);
+        await store.transaction((q) =>
+          releaseClosedIssueBlockerSteps(q, blocker, install?.workspaceId ?? null, completed),
+        );
+      },
+      connectionChanged: ({ source, change }) =>
+        options.connectionChanged({
+          kind: "connection_changed",
+          source,
+          change: change.change,
+        }),
+      ...options.handlers,
+    },
+    now,
+    owner,
+  });
+  const issueSources = createIssueSources({
+    db: store,
+    sources: allIssueSources,
+    intake: issueIntake,
+    mirror: sessionMirror,
+    secrets: installSecrets,
+    publicUrl: options.publicUrl,
+    ...(options.linearReconnectUrl
+      ? { signIn: { source: "linear", reconnectUrl: options.linearReconnectUrl } }
+      : {}),
+    now,
+  });
   const linearInstanceFor = async (workspaceId: string | null): Promise<string | null> => {
-    if (workspaceId === null || !linearSource || !issueSources) return null;
+    if (workspaceId === null || !linearSource) return null;
     const install = linearSource.install(workspaceId);
     if (install === null || !(await install.connection()).connected) return null;
     return install.instance;
@@ -313,11 +328,7 @@ export async function createSourceWiring(options: SourceWiringOptions) {
   ): Promise<SessionStarter | undefined> {
     if (!linearSource) return builtin;
     const install = linearSource.install(workspaceId);
-    if (
-      !install ||
-      !issueIntake ||
-      !(await issueIntake.provider(install.instance)?.connection())?.connected
-    )
+    if (!install || !(await issueIntake.provider(install.instance)?.connection())?.connected)
       return undefined;
     const initial = await store.run((q) => issueSourceInstallSteps(q, workspaceId, "linear"));
     if (!initial?.account || initial.state !== "connected" || initial.revokedAt !== null)
@@ -403,14 +414,14 @@ export async function createSourceWiring(options: SourceWiringOptions) {
                 )?.id ?? null),
           plugin: async (request, workspaceId) => {
             const linearInstance = await linearInstanceFor(workspaceId);
-            if (linearInstance === null || !issueIntake) return null;
+            if (linearInstance === null) return null;
             return issueIntake.handleWebhook(linearInstance, request);
           },
           setCursor: (name, cursorMs) => setSyncCursor(store, name, cursorMs),
         }),
       }
     : undefined;
-  const intakeWebhooks = issueIntake && {
+  const intakeWebhooks = {
     handleWebhook: (target: string, request: Request) =>
       linearSource && isLinearSourceInstance(target)
         ? options.githubSignIn && linearPath
@@ -419,7 +430,16 @@ export async function createSourceWiring(options: SourceWiringOptions) {
         : issueIntake.handleWebhook(target, request),
   };
   const deliverIssueUpdate = issueUpdateDeliverer({
-    provider: (instance) => issueIntake?.provider(instance),
+    provider: (instance) => issueIntake.provider(instance),
+    awaitsPlugin: (itemId) =>
+      store.run(function* (q) {
+        const issue = yield* sourceIssueOfItemSteps(q, itemId);
+        return (
+          issue !== null &&
+          !runningTrackers.has(issue.provider) &&
+          (yield* pluginInUseSteps(q, "issue-provider", issue.provider))
+        );
+      }),
     publicUrl: options.publicUrl,
   });
   return {
@@ -431,10 +451,10 @@ export async function createSourceWiring(options: SourceWiringOptions) {
     linearPath,
     linearSessionStarterFor,
     deliverIssueUpdate,
-    sourceProjectOverview: projectOverviewReader((instance) => issueIntake?.provider(instance)),
-    sourceRepositoryHints: repositoryHintsReader((instance) => issueIntake?.provider(instance)),
+    sourceProjectOverview: projectOverviewReader((instance) => issueIntake.provider(instance)),
+    sourceRepositoryHints: repositoryHintsReader((instance) => issueIntake.provider(instance)),
     sourceRepositorySuggestions: repositorySuggestionReader((instance) =>
-      issueIntake?.provider(instance),
+      issueIntake.provider(instance),
     ),
     linearSource: allIssueSources.find(isLinearSource) ?? null,
     linearAdoption,

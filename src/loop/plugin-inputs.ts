@@ -200,7 +200,10 @@ export function pluginSettings(
       const id = "agent-provider:" + agent;
       // Why: Another agent's settings stay saved for a switch back to it, but they can't hold up this run.
       const own = inputs.filter(
-        ({ pluginId }) => agent === undefined || !isAgent(pluginId) || pluginId === id,
+        ({ pluginId }) =>
+          // Why: A run never reads a tracker's settings, so a tracker without its package can't stop it.
+          !pluginId.startsWith("issue-provider:") &&
+          (agent === undefined || !isAgent(pluginId) || pluginId === id),
       );
       const installed = registry();
       const definition = agent ? installed.resolveInstalled("agent-provider", agent) : undefined;

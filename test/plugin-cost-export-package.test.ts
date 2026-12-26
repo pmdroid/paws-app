@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { parquetExporter } from "./plugin-sources";
 import { costExportEnabled, handleCostExportRequest, registerCostExport } from "../src/cost-export";
 import { useDatabaseSecrets } from "../src/credentials";
 import { setJournalSink } from "../src/journal";
@@ -14,7 +15,7 @@ import {
   movedPluginChecks,
   startInstalledPlugins,
 } from "../src/plugin-packages";
-import { MOVED_PLUGINS, parquetExporter } from "../src/plugins";
+import { MOVED_PLUGINS } from "../src/plugins";
 import { createFakeNpmRegistry } from "../src/agent-catalog";
 import { installPackagedPlugin, storePlugin } from "./packaged-plugin";
 import { tempStore } from "./pglite";
@@ -55,20 +56,19 @@ async function storeExporter(
   await storePlugin(db, manifest, code, installedAt);
 }
 
-test("the installed cost export runs instead of the bundled one", async () => {
+test("the cost export runs only while its package is installed", async () => {
   const { db, home } = await fixture();
   const start = () =>
     startInstalledPlugins({ store: db, folder: home, off: false, integrations: {} });
-  expect(costExporter(await start())).toBe(parquetExporter);
+  expect(costExporter(await start())).toBeNull();
   await installPackagedPlugin(db, "cost-export");
   const exporter = costExporter(await start());
-  expect(exporter).not.toBe(parquetExporter);
   expect(exporter).toMatchObject({ definition: parquetExporter.definition });
   await storeExporter(db, "@pmdroid/paws-plugin-cost-export", "parquet", { version: "0.2.0" });
   expect(costExporter(await start())).toMatchObject({ definition: parquetExporter.definition });
 });
 
-test("a broken export package leaves the bundled one in place, and the last one installed runs", async () => {
+test("a broken export package never runs, and the last one installed runs", async () => {
   const { db, home } = await fixture();
   const lines: string[] = [];
   cleanup.push(setJournalSink((line) => lines.push(line)));
@@ -79,7 +79,7 @@ test("a broken export package leaves the bundled one in place, and the last one 
     part: "monitoring: { check() {}, open() {} }",
   });
   const installed = await start();
-  expect(costExporter(installed)).toBe(parquetExporter);
+  expect(costExporter(installed)).toBeNull();
   expect(monitoringExporter(installed)!.definition.name).toBe("monitor");
   const part = 'costs: { extension: "csv", async export() {} }';
   await storeExporter(db, "@acme/older", "older", { part }, 1);
@@ -119,13 +119,12 @@ test("without an exporter the settings stay, the job waits and Paws names the pa
   };
   expect(await costExportEnabled(db, home)).toBe(false);
   await call(parquetExporter, "PUT", "", { enabled: true });
-  const gone = costExporter({ exporters: [] }, null);
+  const gone = costExporter({ exporters: [] });
   expect(gone).toBeNull();
   const packages = createPluginPackages({
     store: db,
     registry: createFakeNpmRegistry().registry,
     moved: MOVED_PLUGINS.filter(({ id }) => id === "parquet"),
-    bundled: [],
     usedExporters: async () => ((await costExportEnabled(db, home)) ? ["parquet"] : []),
   });
   const checks = async () => movedPluginChecks((await packages.moved()).inUse);

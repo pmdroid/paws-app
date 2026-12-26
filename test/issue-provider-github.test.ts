@@ -1,3 +1,4 @@
+import { githubIssuesDefinition, githubIssuesTracker } from "./plugin-sources";
 import { checkSourceFollowUps, sourceCases } from "./source-follow-ups";
 import { followUpMember } from "./follow-up-member";
 import { test, expect } from "bun:test";
@@ -7,8 +8,6 @@ import { createGitHubIssueCalls } from "../packages/plugin-github/src/host";
 import { checkGitHubSignature } from "../packages/plugin-github/src/github";
 import {
   createFakeIssueSource,
-  githubIssuesDefinition,
-  githubIssuesTracker,
   createPluginRegistry,
   resolvePluginInputs,
   runIssueProviderContract,

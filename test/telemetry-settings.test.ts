@@ -2,16 +2,16 @@ import { afterEach, expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
+import {
+  createOpenTelemetryExporter,
+  type ExporterConfig,
+  type ExporterLoaders,
+} from "./plugin-sources";
 import { storedSecrets, useDatabaseSecrets } from "../src/credentials";
 import { handleTelemetrySettingsRequest } from "../src/settings";
 import { createTelemetry, readTelemetrySettings } from "../src/telemetry";
 import { tempHome } from "./helpers";
 import { describePglite } from "./pglite-fixtures";
-import {
-  createOpenTelemetryExporter,
-  type ExporterConfig,
-  type ExporterLoaders,
-} from "../src/plugins";
 
 const url = "http://127.0.0.1:8787/api/settings/telemetry";
 const headers = { "content-type": "application/json", "x-paws-csrf": "csrf" };
