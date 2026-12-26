@@ -3182,6 +3182,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                     source: ({ owner, repo }) => ({
                       name: `${owner}/${repo}`,
                       read: () => issueVmRepositoryFile(mirrorPath(paths.home, owner, repo)),
+                      testNeed: () =>
+                        issueVmRepositoryFile.testNeed(mirrorPath(paths.home, owner, repo)),
                     }),
                   }),
                   workspaceId: scope.workspaceId,

@@ -4,6 +4,7 @@ import { runnerLeaseCutoff, runnerWorkSettledSteps } from "./runner-lease";
 
 export const TEST_PERMIT_TTL_MS = 10 * 60_000;
 
+export const RUNNER_TEST_RESERVE = { cpus: 2, memoryGb: 4 } as const;
 export type TestCapacity = { cpus: number; memoryGb: number };
 
 export type TestPermit =
@@ -38,11 +39,14 @@ export function* runnerTestCapacitySteps(
   );
   const override =
     row?.cpus != null && row.memoryGb != null ? { cpus: row.cpus, memoryGb: row.memoryGb } : null;
-  const cpus = row?.cpuCount == null ? 4 : Math.max(0, row.cpuCount - 2);
+  const cpus = row?.cpuCount == null ? 4 : Math.max(0, row.cpuCount - RUNNER_TEST_RESERVE.cpus);
   const memoryGb =
     row?.memoryBytes == null
       ? 8
-      : Math.max(0, Math.floor((row.memoryBytes / 1024 ** 3 - 4) * 10) / 10);
+      : Math.max(
+          0,
+          Math.floor((row.memoryBytes / 1024 ** 3 - RUNNER_TEST_RESERVE.memoryGb) * 10) / 10,
+        );
   return { ...(override ?? { cpus, memoryGb }), override };
 }
 
