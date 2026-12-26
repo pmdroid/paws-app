@@ -8,13 +8,14 @@ import {
   type LinkedPullCandidate,
   type WorkItemRecord,
 } from "../db";
-import { canPushToRepository, readLinkedPull } from "../github";
+import { readyValue } from "../git";
 import type { TrackerAdapter } from "../linear";
+import type { CodeHost } from "../plugins";
 import { askSteps } from "./operations";
 
 export const NEW_BRANCH_OPTION = "Start a new branch";
 
-type GitHubAccess = Omit<Parameters<typeof readLinkedPull>[0], "owner" | "repo" | "number">;
+type Changes = Pick<CodeHost["changes"], "read" | "find">;
 
 export type LinkedPullInput = {
   store: Db;
@@ -22,7 +23,9 @@ export type LinkedPullInput = {
   repository: RepositoryBinding;
   enabled: () => Promise<boolean>;
   tracker: Pick<TrackerAdapter, "listIssuePullRequests"> | null;
-  github: GitHubAccess | null;
+  changes: Changes | null;
+  canPush: (signal: AbortSignal) => Promise<boolean>;
+  signal: AbortSignal;
   post: (body: string) => Promise<unknown>;
   now: number;
 };
@@ -44,12 +47,12 @@ export async function takeLinkedPull(input: LinkedPullInput): Promise<boolean> {
     item.linearIssueId === null ||
     !(await input.enabled()) ||
     !input.tracker?.listIssuePullRequests ||
-    !input.github
+    !input.changes
   ) {
     await save();
     return true;
   }
-  const { eligible, reasons } = await linkedPulls(input, input.github);
+  const { eligible, reasons } = await linkedPulls(input, input.changes);
   const skipped = reasons.length === 1 ? "it" : "them";
   const outcome = eligible.length === 0 ? "starts a new branch" : `doesn't continue ${skipped}`;
   if (reasons.length > 0) await input.post(`${reasons.join("; ")}, so Paws ${outcome}.`);
@@ -85,51 +88,53 @@ export async function takeLinkedPull(input: LinkedPullInput): Promise<boolean> {
   });
 }
 
-async function linkedPulls(input: LinkedPullInput, github: GitHubAccess) {
+async function linkedPulls(input: LinkedPullInput, changes: Changes) {
   const { item, repository } = input;
   const own = `${repository.owner}/${repository.repo}`.toLowerCase();
   const eligible: LinkedPullCandidate[] = [];
   const reasons: string[] = [];
-  const access = () => ({
-    ...github,
-    ...repository,
-    signal: AbortSignal.any([
-      ...(github.signal ? [github.signal] : []),
-      AbortSignal.timeout(10_000),
-    ]),
-  });
-  const read = async <T>(call: () => Promise<T>) => {
+  const name = `${repository.owner}/${repository.repo}`;
+  const read = async <T>(call: (signal: AbortSignal) => Promise<T>) => {
     try {
-      return { value: await call() };
+      const signal = AbortSignal.any([input.signal, AbortSignal.timeout(10_000)]);
+      return { value: await call(signal) };
     } catch (error) {
-      if (github.signal?.aborted) throw error;
+      if (input.signal.aborted) throw error;
       return null;
     }
   };
+  const readPull = (number: number) =>
+    read(async (signal) => {
+      const pull = readyValue(await changes.read({ repository: name, number }, { signal }));
+      if (pull?.state !== "open") return pull && { ...pull, fork: false };
+      // Why: The code host lists only the repository's own branches, so a change that isn't listed comes from a fork.
+      const listed = readyValue(await changes.find(name, pull.head.branch, { signal }));
+      return { ...pull, fork: !listed.some(({ ref }) => ref.number === number) };
+    });
   let pushable: { value: boolean } | null | undefined;
   for (const link of await input.tracker!.listIssuePullRequests!(item.linearIssueId!, {
-    signal: github.signal,
+    signal: input.signal,
   })) {
     const number = link.pullRequestNumber;
     if (link.repository !== own) {
       reasons.push(`${link.repository}#${number} is in another repository`);
       continue;
     }
-    const result = await read(() => readLinkedPull({ ...access(), number }));
+    const result = await readPull(number);
     const pull = result?.value;
-    if (pull?.headBranch === item.branchName && !pull.fork) continue;
+    if (pull?.head.branch === item.branchName && !pull.fork) continue;
     if (!result) reasons.push(`#${number} could not be read from GitHub`);
     else if (!pull) reasons.push(`#${number} could not be found`);
-    else if (!pull.open) reasons.push(`#${number} is closed`);
+    else if (pull.state !== "open") reasons.push(`#${number} is closed`);
     else if (pull.fork) reasons.push(`#${number} is from a fork`);
-    else if (!(pushable ??= await read(() => canPushToRepository(access())))?.value)
+    else if (!(pushable ??= await read(input.canPush))?.value)
       reasons.push(`Paws's GitHub App can't push to #${number}`);
     else
       eligible.push({
         number,
         title: pull.title,
-        headBranch: pull.headBranch,
-        headSha: pull.headSha,
+        headBranch: pull.head.branch,
+        headSha: pull.head.commit,
       });
   }
   return { eligible, reasons };

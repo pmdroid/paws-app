@@ -8,11 +8,6 @@ export const EVIDENCE_REF = "refs/paws/evidence";
 
 export const EVIDENCE_REF_ATTEMPTS = 3;
 
-export type StoredEvidenceFiles = {
-  commit: string;
-  files: string[];
-};
-
 export async function storeEvidenceFiles(
   input: {
     client: GitHubClient;
@@ -22,7 +17,7 @@ export async function storeEvidenceFiles(
     files: readonly { bytes: Uint8Array; extension: string }[];
     signal?: AbortSignal;
   } & GitHubCredentialInput,
-): Promise<StoredEvidenceFiles> {
+): Promise<string[]> {
   const token = await acquireOperationToken(input, "push");
   const call = async (method: "GET" | "POST" | "PATCH", suffix: string, body?: unknown) => {
     input.signal?.throwIfAborted();
@@ -38,13 +33,17 @@ export async function storeEvidenceFiles(
     path: `${createHash("sha256").update(file.bytes).digest("hex")}.${file.extension}`,
     bytes: file.bytes,
   }));
-  const names = files.map((file) => file.path);
+  const linksAt = (commit: string) =>
+    files.map(
+      ({ path }) =>
+        `https://github.com/${encodeURIComponent(input.owner)}/${encodeURIComponent(input.repo)}/blob/${commit}/${path}?raw=true`,
+    );
   const blobs = new Map<string, string>();
   for (let attempt = 1; attempt <= EVIDENCE_REF_ATTEMPTS; attempt++) {
     const tip = await readTip(call);
     const present = tip ? await treePaths(call, tip.tree) : new Set<string>();
     const missing = files.filter((file) => !present.has(file.path));
-    if (tip && missing.length === 0) return { commit: tip.commit, files: names };
+    if (tip && missing.length === 0) return linksAt(tip.commit);
     for (const file of missing) {
       if (blobs.has(file.path)) continue;
       const blob = expect(
@@ -88,7 +87,7 @@ export async function storeEvidenceFiles(
           force: false,
         })
       : await call("POST", "/git/refs", { ref: EVIDENCE_REF, sha: commit });
-    if (moved.status === (tip ? 200 : 201)) return { commit, files: names };
+    if (moved.status === (tip ? 200 : 201)) return linksAt(commit);
     if (moved.status !== 422) throw new GitHubHttpError(moved);
   }
   throw new Error(

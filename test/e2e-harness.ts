@@ -32,6 +32,7 @@ import { defaultGitExec, type GitExec } from "../src/git";
 import {
   INSTALLATION_PERMISSIONS,
   fakeMergeReadiness,
+  fakePull,
   fakeRequiredChecks,
   type createFakeGitHub,
   type GitHubClient,
@@ -293,6 +294,18 @@ export function githubClient(
   const fullName = `${repository.owner}/${repository.repo}`;
   let n = 0;
   const mergeShas = new Map<number, string>();
+  const mergedHeads = new Map<number, string>();
+  const tip = (branch: string) =>
+    exec("git", ["--git-dir", bare, "rev-parse", "--verify", `refs/heads/${branch}`])
+      .then(({ stdout }) => stdout.trim())
+      .catch(() => null);
+  const pullJson = async (number: number) => {
+    const { title, body, head, base } = github.opened[number - 1]!;
+    const merged = mergeShas.get(number);
+    const sha = mergedHeads.get(number) ?? (await tip(head)) ?? "0".repeat(40);
+    const pull = { repository: fullName, number, title, body, branch: head, base, sha };
+    return fakePull({ ...pull, ...(merged ? { merged } : {}) });
+  };
   return {
     async request(req): Promise<GitHubResponse> {
       seen.push(req.path);
@@ -328,65 +341,32 @@ export function githubClient(
       }
       if (req.method === "POST" && req.path.endsWith("/pulls")) {
         const body = req.body as { title: string; head: string; base: string; body: string };
-        const opened = await github.open({
-          repository: fullName,
-          title: body.title,
-          head: body.head,
-          base: body.base,
-          body: body.body,
-        });
-        return {
-          status: 201,
-          body: { number: opened.number, html_url: opened.url, body: body.body },
-        };
-      }
-      if (req.method === "GET" && /\/pulls\/\d+$/.test(req.path)) {
-        const number = Number(req.path.split("/").at(-1));
-        const pull = github.opened[number - 1];
-        if (!pull) return { status: 404, body: {} };
-        const sha = mergeShas.get(number);
-        return {
-          status: 200,
-          body: {
-            merged: sha !== undefined,
-            merge_commit_sha: sha ?? null,
-            html_url: `https://github.com/${fullName}/pull/${number}`,
-            base: { ref: pull.base, repo: { full_name: pull.repository } },
-          },
-        };
+        const opened = await github.open({ repository: fullName, ...body });
+        return { status: 201, body: await pullJson(opened.number) };
       }
       const listing = /\/pulls\?(.*)$/.exec(req.path);
-      const listedHead = listing ? new URLSearchParams(listing[1]).get("head") : null;
-      if (req.method === "GET" && listedHead) {
-        const ref = listedHead.slice(listedHead.indexOf(":") + 1);
+      const listed = listing ? new URLSearchParams(listing[1]) : null;
+      if (req.method === "GET" && listed) {
+        const ref = listed.get("head")?.replace(/^[^:]*:/, "");
+        const state = listed.get("state") ?? "open";
+        const pulls = await Promise.all(github.opened.map((_, index) => pullJson(index + 1)));
         return {
           status: 200,
-          body: github.opened.flatMap((pull, index) =>
-            pull.head === ref && !mergeShas.has(index + 1)
-              ? [
-                  {
-                    number: index + 1,
-                    state: "open",
-                    html_url: `https://github.com/${fullName}/pull/${index + 1}`,
-                    head: { ref, repo: { full_name: pull.repository } },
-                    base: { ref: pull.base, repo: { full_name: pull.repository } },
-                  },
-                ]
-              : [],
+          body: pulls.filter(
+            (pull) => pull.head.ref === ref && (state === "all" || state === pull.state),
           ),
         };
       }
-      const branch = /\/git\/ref\/(heads\/paws\/.+)$/.exec(req.path)?.[1];
+      if (/\/pulls\/\d+$/.test(req.path)) {
+        const number = Number(req.path.split("/").at(-1));
+        const pull = github.opened[number - 1];
+        if (!pull) return { status: 404, body: {} };
+        if (req.method === "PATCH") Object.assign(pull, req.body);
+        return { status: 200, body: await pullJson(number) };
+      }
+      const branch = /\/git\/ref\/heads\/(main|paws\/.+)$/.exec(req.path)?.[1];
       if (req.method === "GET" && branch) {
-        const sha = await exec("git", [
-          "--git-dir",
-          bare,
-          "rev-parse",
-          "--verify",
-          `refs/${branch}`,
-        ])
-          .then(({ stdout }) => stdout.trim())
-          .catch(() => null);
+        const sha = await tip(branch);
         return sha
           ? { status: 200, body: { object: { type: "commit", sha } } }
           : { status: 404, body: {} };
@@ -401,6 +381,7 @@ export function githubClient(
         });
         const sha = await squashBranch(bare, body.sha ?? "", body);
         mergeShas.set(number, sha);
+        mergedHeads.set(number, body.sha ?? "");
         return { status: 200, body: { sha, merged: true } };
       }
       return { status: 404, body: {} };

@@ -38,33 +38,6 @@ export async function readOpenPullHead(
   return typeof body.head.sha === "string" ? body.head.sha : null;
 }
 
-export async function readLinkedPull(input: HeadRead & { number: number }) {
-  input.signal?.throwIfAborted();
-  const read = await input.client.request({
-    method: "GET",
-    path: repoApiPath(input.owner, input.repo, `/pulls/${input.number}`),
-    token: await acquireOperationToken(input, "pr"),
-    signal: input.signal,
-  });
-  if (read.status === 404) return null;
-  const body = read.body as {
-    state?: unknown;
-    title?: unknown;
-    head?: { ref?: unknown; sha?: unknown; repo?: { full_name?: unknown } | null };
-  } | null;
-  const { ref, sha, repo } = body?.head ?? {};
-  if (read.status !== 200 || typeof ref !== "string" || typeof sha !== "string")
-    throw new Error(`Could not read pull request #${input.number}`);
-  const head = typeof repo?.full_name === "string" ? repo.full_name.toLowerCase() : null;
-  return {
-    open: body!.state === "open",
-    fork: head !== `${input.owner}/${input.repo}`.toLowerCase(),
-    title: typeof body!.title === "string" ? body!.title : "",
-    headBranch: ref,
-    headSha: sha,
-  };
-}
-
 export async function canPushToRepository(input: HeadRead): Promise<boolean> {
   input.signal?.throwIfAborted();
   await acquireOperationToken(input, "push");
@@ -101,48 +74,6 @@ export async function hasOpenPullOnPrefix(input: HeadRead & { prefix: string }):
     if (pulls.length < 100) return false;
   }
   throw new Error(`${repository} has more open pull requests than Paws reads`);
-}
-
-export async function readOpenPullOnBranch(
-  input: HeadRead & { branch: string },
-): Promise<{ number: number; head: string | null; url: string | null } | null> {
-  input.signal?.throwIfAborted();
-  const token = await acquireOperationToken(input, "pr");
-  const query = new URLSearchParams({
-    head: `${input.owner}:${input.branch}`,
-    state: "open",
-    per_page: "100",
-  });
-  const listed = await input.client.request({
-    method: "GET",
-    path: repoApiPath(input.owner, input.repo, `/pulls?${query}`),
-    token,
-    signal: input.signal,
-  });
-  if (listed.status !== 200 || !Array.isArray(listed.body))
-    throw new GitHubHttpError(listed, `Could not list the open pull requests of ${input.branch}`);
-  const repository = `${input.owner}/${input.repo}`.toLowerCase();
-  const pull = (
-    listed.body as {
-      number?: unknown;
-      state?: unknown;
-      html_url?: unknown;
-      head?: { ref?: unknown; sha?: unknown; repo?: { full_name?: unknown } | null };
-    }[]
-  ).find(
-    ({ number, state, head }) =>
-      typeof number === "number" &&
-      state !== "closed" &&
-      (head?.ref === undefined || head.ref === input.branch) &&
-      (head?.repo?.full_name === undefined ||
-        String(head.repo.full_name).toLowerCase() === repository),
-  );
-  if (!pull) return null;
-  return {
-    number: pull.number as number,
-    head: typeof pull.head?.sha === "string" ? pull.head.sha.toLowerCase() : null,
-    url: typeof pull.html_url === "string" ? pull.html_url : null,
-  };
 }
 
 export async function branchContains(
