@@ -364,7 +364,12 @@ async function checkPrivacy(path: "session" | "plugin") {
   for (const item of [child, grandchild]) {
     expect(
       await db.run((q) =>
-        webhookItemScopeSteps(q, { id: item.id, sessionKey: null, linearIssueId: null, projectId: null }),
+        webhookItemScopeSteps(q, {
+          id: item.id,
+          sessionKey: null,
+          linearIssueId: null,
+          projectId: null,
+        }),
       ),
     ).toBeNull();
   }
