@@ -23,7 +23,7 @@ import { createRunnerHelpers } from "../src/runner-helpers";
 import { workspaceId, type WorkspacePrincipal } from "../src/workspace";
 import { RunnerHealthResultSchema, type RunnerCommand } from "../src/runner-protocol";
 import { seed, signInFixtureRunner } from "./pglite-fixtures";
-import { tempStore } from "./pglite";
+import { pgliteServer, tempStore } from "./pglite";
 
 const stores: { close(): Promise<void> }[] = [];
 afterEach(async () => {
@@ -32,8 +32,8 @@ afterEach(async () => {
 
 type AgentPolicy = Partial<Q["t"]["runnerAgentPolicy"]["$inferInsert"]>;
 
-async function fixture() {
-  const store = await tempStore();
+async function fixture(database?: Awaited<ReturnType<typeof tempStore>>) {
+  const store = database ?? (await tempStore());
   stores.push(store);
   const { db } = store;
   let at = 1_800_000_000_000;
@@ -439,6 +439,74 @@ test("a spent usage window marks the checked account exhausted until it resets",
     { window: "5-hour", usedPercent: 100, resetsAt },
     { window: "Weekly", usedPercent: 46, resetsAt: null },
   ]);
+});
+
+test("a delayed account reading cannot clear a newer stop or replace the newer windows", async () => {
+  const f = await fixture();
+  const runnerId = await f.runner("active", f.now(), ["codex"]);
+  await f.health.refresh();
+  f.advance(100);
+  await f.health.request(f.owner, runnerId, { type: "login_check", agent: "codex" });
+  const [older, newer] = await f.checks(runnerId);
+  expect(newer!.account).toEqual(older!.account);
+  expect(newer!.issuedAt).toBeGreaterThan(older!.issuedAt);
+  const spent = [{ window: "Weekly", usedPercent: 100, resetsAt: f.now() + 3_600_000 }];
+  f.advance(100);
+  await f.answer(newer!, true, spent);
+  f.advance(100);
+  await f.answer(older!, true, [{ ...spent[0]!, usedPercent: 0 }]);
+  expect(
+    (await bindingAccountHealth(f.db, newer!.account!.bindingId)).find(
+      (row) => row.kind === "quota",
+    )?.state,
+  ).toBe("exhausted");
+  expect(await runnerAgentUsage(f.db, runnerId, "codex")).toEqual({
+    limits: spent,
+    observedAt: newer!.issuedAt,
+  });
+});
+
+test("a healthy answer tied with a quota stop cannot replace it, but a newer check can", async () => {
+  const f = await fixture();
+  const runnerId = await f.runner("active", f.now(), ["codex"]);
+  const request = () =>
+    f.health.request(f.owner, runnerId, { type: "login_check", agent: "codex" });
+  await f.health.refresh();
+  await request();
+  const [first, second] = await f.checks(runnerId);
+  expect(first!.issuedAt).toBe(second!.issuedAt);
+  const spent = [{ window: "Weekly", usedPercent: 100, resetsAt: null }];
+  const fresh = [{ window: "Weekly", usedPercent: 5, resetsAt: null }];
+  await f.answer(second!, true, spent);
+  await f.answer(first!, true, fresh);
+  expect((await runnerAgentUsage(f.db, runnerId, "codex"))?.limits).toEqual(spent);
+  f.advance(100);
+  await request();
+  await f.answer((await f.checks(runnerId))[2]!, true, fresh);
+  expect((await runnerAgentUsage(f.db, runnerId, "codex"))?.limits).toEqual(fresh);
+});
+
+test("concurrent usage replies keep the newer stop after a sign-in without limits", async () => {
+  const server = await pgliteServer();
+  const f = await fixture({ db: server.store, close: server.close });
+  const runnerId = await f.runner("active", f.now(), ["codex"]);
+  for (let i = 0; i < 3; i++) {
+    await f.health.request(f.owner, runnerId, { type: "login_check", agent: "codex" });
+    f.advance(100);
+  }
+  const [older, newer, signIn] = await f.checks(runnerId);
+  await f.answer(signIn!);
+  const spent = [{ window: "Weekly", usedPercent: 100, resetsAt: null }];
+  await Promise.all([
+    f.answer(newer!, true, spent),
+    f.answer(older!, true, [{ ...spent[0]!, usedPercent: 0 }]),
+  ]);
+  expect((await runnerAgentUsage(f.db, runnerId, "codex"))?.limits).toEqual(spent);
+  expect(
+    (await bindingAccountHealth(f.db, newer!.account!.bindingId)).find(
+      (row) => row.kind === "quota",
+    )?.state,
+  ).toBe("exhausted");
 });
 
 test("usage windows accept only well-formed readings", () => {

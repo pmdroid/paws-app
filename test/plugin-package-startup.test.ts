@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { insertPluginPackageSteps, pluginPackagesSteps, type Db } from "../src/db";
 import { startPaws } from "../src/index";
+import { setJournalSink } from "../src/journal";
 import { builtinAgentProviders } from "../src/plugins";
 import {
   installedPluginChecks,
@@ -394,33 +395,58 @@ test("a connected app starts under its installed identity and requires a handler
   expect(pluginState(checked, "other", "1.0.0").problem).toContain("handle");
 });
 
-test("installed VM cards explain unsupported billing and missing inbound checks", async () => {
+test("installed VM cards explain unsupported billing and missing inbound checks, and the journal names plugins with old settings", async () => {
   const home = await migratedHome();
   cleanups.push(() => rmSync(home, { recursive: true, force: true }));
   await withHomeStore(home, async (db) => {
     await seedSettings(db, "[experimental]\nplugin_system = true\n");
-    for (const id of ["safe", "unverified", "metered"]) {
+    for (const id of ["safe", "unverified", "metered", "current"]) {
       const code = `
         import { fakeVmProvider } from "${import.meta.resolve("./fake-vm-provider")}";
         import { boatCatalogue } from "${import.meta.resolve("../src/plugins")}";
         export default () => {
           const { plugin } = fakeVmProvider();
           return { ...plugin, catalogue: { ...boatCatalogue, billedWhile: "${id === "metered" ? "exists" : "awake"}" },
-            definition: { ...plugin.definition, name: "${id}" },
-            secret: { name: "${id}", label: "Key" },
+            ${
+              id === "current"
+                ? `secret: undefined,
+            definition: { ...plugin.definition, name: "current", settings: {
+              schemaVersion: 1, scope: "workspace", schema: { type: "object" },
+              secrets: [{ id: "token", credentialKind: "api-token", label: "Current key", help: "From its site." }],
+            } },`
+                : `definition: { ...plugin.definition, name: "${id}" },
+            secret: { name: "${id}", label: "Key" },`
+            }
             adapter: { ...plugin.adapter, ${id !== "unverified" ? "async verifyInbound() {}" : ""} },
           };
         };`;
       await store(db, code, { package: "@acme/paws-" + id, kind: "vm-provider", id });
     }
   });
+  const lines: string[] = [];
+  cleanups.push(setJournalSink((line) => lines.push(line)));
   const paws = await startPaws(localEnv(home));
   try {
+    const named = lines.flatMap((line) => /plugin_old_settings plugin=(\S+)/.exec(line)?.[1] ?? []);
+    expect(named.sort()).toEqual([
+      "vm-provider:metered",
+      "vm-provider:safe",
+      "vm-provider:unverified",
+    ]);
     const { request } = await openLocalPaws(paws.server);
     const response = await request("/api/settings/vm-providers");
     expect(await response.json()).toMatchObject({
       plugins: expect.arrayContaining([
-        expect.objectContaining({ id: "safe", canPlace: true }),
+        expect.objectContaining({
+          id: "safe",
+          canPlace: true,
+          credential: expect.objectContaining({ label: "Key" }),
+        }),
+        expect.objectContaining({
+          id: "current",
+          canPlace: true,
+          credential: { key: "current", label: "Current key", help: "From its site." },
+        }),
         expect.objectContaining({
           id: "metered",
           canPlace: false,

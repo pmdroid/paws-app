@@ -31,7 +31,7 @@ const OWNED_SECRET_NAMES = new Set([
 const OWNED_SECRET_FAMILIES = [
   /^vm-plugin-[a-z][a-z0-9-]{0,63}-token$/,
   /^cost-export-[0-9a-f]{64}\.json$/,
-  /^alert-chat-[0-9a-f]{64}\.json$/,
+  /^alert-(?:chat|email)-[0-9a-f]{64}\.json$/,
   /^agent-account-[A-Za-z0-9-]+$/,
   /^agent-auth-device-[A-Za-z0-9-]+$/,
   /^github-connect-[A-Za-z0-9-]+$/,

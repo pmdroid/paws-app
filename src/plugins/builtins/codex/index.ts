@@ -172,7 +172,6 @@ export function createCodexProvider(
       apiVersion: PLUGIN_API_VERSION,
       implementationVersion: "1.0.0",
       needs: [],
-      configSchema: false,
     },
     label: "Codex",
     runnerIntegrationId: "codex",

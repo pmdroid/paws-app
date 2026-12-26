@@ -28,16 +28,20 @@ export const githubIssuesDefinition = definePlugin({
   apiVersion: PLUGIN_API_VERSION,
   implementationVersion: "0.1.0",
   needs: [],
-  configuration: { schemaVersion: 1, defaults, repoOverrideKeys: [] },
-  configSchema: {
-    type: "object",
-    additionalProperties: false,
-    required: Object.keys(defaults),
-    properties: {
-      startLabel: labelSetting("Label to request work"),
-      startedLabel: labelSetting("Work started label"),
-      reviewLabel: labelSetting("In review label"),
+  settings: {
+    schemaVersion: 1,
+    scope: "workspace",
+    schema: {
+      type: "object",
+      additionalProperties: false,
+      required: Object.keys(defaults),
+      properties: {
+        startLabel: labelSetting("Label to request work"),
+        startedLabel: labelSetting("Work started label"),
+        reviewLabel: labelSetting("In review label"),
+      },
     },
+    defaults,
   },
 });
 

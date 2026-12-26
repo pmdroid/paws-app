@@ -154,7 +154,7 @@ export function createIssueSources(options: IssueSourcesOptions) {
     if (sources.has(name)) throw new Error(`Duplicate source plugin "${name}".`);
     let validate;
     try {
-      validate = ajv.compile(source.definition.configSchema);
+      validate = ajv.compile(source.definition.configSchema ?? false);
     } catch (error) {
       throw new Error(`Source plugin "${name}" has an invalid config schema.`, { cause: error });
     }

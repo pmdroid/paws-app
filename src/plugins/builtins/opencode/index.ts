@@ -187,7 +187,6 @@ export function createOpencodeProvider(
       apiVersion: PLUGIN_API_VERSION,
       implementationVersion: "1.0.0",
       needs: [],
-      configSchema: false,
     },
     label: "OpenCode",
     runnerIntegrationId: "opencode",

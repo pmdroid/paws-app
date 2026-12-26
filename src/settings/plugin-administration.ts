@@ -16,6 +16,7 @@ import {
   createPluginRegistry,
   PluginConfigError,
   resolvePluginInputs,
+  runSettingsOf,
   type PluginInstallation,
 } from "../plugins";
 import { trustedPluginOverrides, type RepositoryConfigReader } from "../repository-config";
@@ -98,6 +99,10 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
   const definitions = new Map(
     plugins.installations.map(({ definition: d }) => [d.kind + ":" + d.name, d]),
   );
+  const settingsOf = (id: string) => {
+    const definition = definitions.get(id);
+    return definition ? runSettingsOf(definition) : null;
+  };
   const settings = plugins.forWorkspace(workspaceId);
   const audit = (subject: string) =>
     auditWorkspaceAccess(store, {
@@ -133,7 +138,7 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
         registry,
         Object.fromEntries(
           Object.entries(values).filter(
-            ([id]) => !id.startsWith("agent-provider:") || definitions.get(id)?.configuration,
+            ([id]) => !id.startsWith("agent-provider:") || settingsOf(id),
           ),
         ),
         overrides && { ...overrides, source: "trusted-main" },
@@ -141,10 +146,10 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
       );
       const entries = await Promise.all(
         [...definitions].map(async ([id, d]) => {
-          const spec = d.configuration;
+          const spec = settingsOf(id);
           const effective = resolved.find((item) => item.pluginId === id);
           const bindings = await Promise.all(
-            (spec?.secretSlots ?? []).map(async (slot) => {
+            (spec?.secrets ?? []).map(async (slot) => {
               const name = bindingName(workspaceId, id, slot.id, slot.credentialKind);
               const row = await store.run((q) => readSecretSteps(q, name));
               return { id: slot.id, version: row?.value ? row.version : 0 };
@@ -154,7 +159,7 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
             id,
             version: d.implementationVersion,
             schemaVersion: spec?.schemaVersion,
-            schema: spec ? d.configSchema : false,
+            schema: spec?.schema ?? false,
             workspace: spec ? (values[id] ?? {}) : {},
             defaults: spec?.defaults ?? {},
             effective: effective?.values ?? {},
@@ -208,10 +213,9 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
     if (request.method === "POST" && health.success) {
       const id = health.data.id;
       const run = plugins.checks?.get(id);
-      const d = definitions.get(id);
-      if (!run || !d) return invalid();
+      if (!run || !definitions.has(id)) return invalid();
       const bindings = new Map<string, string>();
-      for (const slot of d.configuration?.secretSlots ?? []) {
+      for (const slot of settingsOf(id)?.secrets ?? []) {
         const name = bindingName(workspaceId, id, slot.id, slot.credentialKind);
         const row = await store.run((q) => readSecretSteps(q, name));
         if (!row?.value) continue;
@@ -235,7 +239,7 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
     const parsed = bind.safeParse(body);
     if (!parsed.success) return invalid();
     const { id, slot, version, secret } = parsed.data;
-    const binding = definitions.get(id)?.configuration?.secretSlots?.find((s) => s.id === slot);
+    const binding = settingsOf(id)?.secrets?.find((s) => s.id === slot);
     if (!binding || (request.method === "DELETE") !== (secret === undefined)) return invalid();
     const name = bindingName(workspaceId, id, slot, binding.credentialKind);
     const value = secret ? sealSecret(dir, name, secret) : null;

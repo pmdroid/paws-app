@@ -17,6 +17,7 @@ const TYPES = [
   "repository-tracker",
   "exporter-api",
   "key-check",
+  "settings",
   "usage-response",
   "issue-provider-contract",
   "session-mirror-contract",
