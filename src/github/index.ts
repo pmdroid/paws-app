@@ -7,6 +7,7 @@ export {
   createFakeMergeQueue,
   createFakeReviewThreads,
   fakeMergeReadiness,
+  fakePull,
   fakeRequiredChecks,
   fakeWorkflowCheck,
   fakeWorkflowReads,

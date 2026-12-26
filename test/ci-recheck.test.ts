@@ -27,6 +27,7 @@ import {
   createFakeCiRuns,
   createFakeGitHub,
   fakeMergeReadiness,
+  fakePull,
   type FakeCheckContext,
   type FakeCiRun,
   type GitHubResponse,
@@ -98,7 +99,8 @@ test("a merge-queue re-check waits for CI, sends red CI to a fix, a conflict to 
   const { db, close } = await tempStore();
   const jobs = new JobLoop(db, systemClock, { backoffBaseMs: 10 });
   const outbox = new OutboxDispatcher(db, systemClock);
-  const client = githubClient(layout.bare, createFakeGitHub());
+  const github = createFakeGitHub();
+  const client = githubClient(layout.bare, github);
   const heads: string[] = [];
   const reads = new Map<string, number>();
   const ci = (head: string): GitHubResponse => {
@@ -116,16 +118,15 @@ test("a merge-queue re-check waits for CI, sends red CI to a fix, a conflict to 
     return { status: 200, body };
   };
   let conflicted: string | null = null;
-  const pull = async (answer: GitHubResponse): Promise<GitHubResponse> => {
+  const pull = async (answer: GitHubResponse, number: number): Promise<GitHubResponse> => {
     const [row] = await listWorkItems(db);
     const worktree = worktreePath(layout.pawsRoot, itemPathId((await getWorkItem(db, row!.id))!));
     const sha = (await git(worktree, ["rev-parse", "HEAD"])).trim();
     if (heads.length === 2 && !heads.includes(sha)) conflicted ??= sha;
-    const body = answer.body as { head: object };
-    return {
-      status: 200,
-      body: { ...body, mergeable: sha !== conflicted, head: { ...body.head, sha } },
-    };
+    const { repository, title, head: branch } = github.opened[number - 1]!;
+    const merged = (answer.body as { merge_commit_sha: string | null }).merge_commit_sha;
+    const shown = fakePull({ number, repository, title, branch, sha, ...(merged && { merged }) });
+    return { status: 200, body: { ...shown, mergeable: sha !== conflicted } };
   };
   const ran: string[] = [];
   const ciAtCheck: string[] = [];
@@ -176,9 +177,8 @@ test("a merge-queue re-check waits for CI, sends red CI to a fix, a conflict to 
             await git(layout.bare, ["update-ref", "-d", ref]);
             return { status: 204, body: null };
           }
-          if (req.method === "GET" && /\/pulls\/\d+$/.test(req.path)) {
-            return pull(await client.request(req));
-          }
+          const number = Number(/\/pulls\/(\d+)$/.exec(req.path)?.[1]);
+          if (number) return pull(await client.request({ ...req, method: "GET" }), number);
           return client.request(req);
         },
       },

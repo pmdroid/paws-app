@@ -46,6 +46,7 @@ import {
   createFakeGitHub,
   createFakeMergeQueue,
   fakeMergeReadiness,
+  fakePull,
   fakeRequiredChecks,
   type FakeGitHub,
   type FakeMergeQueue,
@@ -128,7 +129,14 @@ function scriptedAgent(
 
 export const REMOTE_GIT = ["fetch", "ls-remote", "push"];
 
-export type GitHubCall = { method: string; path: string; outcome: string; token: string };
+export type FakeComment = {
+  id: number;
+  body: string;
+  html_url: string;
+  created_at: string;
+  user: { login: string; type: string };
+};
+type GitHubCall = { method: string; path: string; outcome: string; token: string };
 
 function fixtureGitHub(input: {
   pulls: FakeGitHub;
@@ -153,7 +161,7 @@ function fixtureGitHub(input: {
   };
   git: { failRemote: boolean; calls: string[][] };
   calls: GitHubCall[];
-  comments: Map<number, { id: number; body: string; html_url: string }[]>;
+  comments: Map<number, FakeComment[]>;
   closed: Set<number>;
   merged: Map<number, string>;
   opened: FakeGitHub["opened"];
@@ -173,16 +181,26 @@ function fixtureGitHub(input: {
     required: [] as string[],
   };
   const publication = { failRemote: false, calls: [] as string[][] };
-  const comments = new Map<number, { id: number; body: string; html_url: string }[]>();
+  const comments = new Map<number, FakeComment[]>();
   let serverErrors = input.mergeServerErrors ?? 0;
-  const pullJson = (number: number) => ({
-    number,
-    state: closed.has(number) ? "closed" : "open",
-    merged: merged.has(number),
-    merge_commit_sha: merged.get(number) ?? null,
-    head: { ref: pulls.opened[number - 1]!.head, repo: { full_name: repository } },
-    base: { ref: "main", repo: { full_name: repository } },
-  });
+  const mergedHeads = new Map<number, string>();
+  const pullJson = async (number: number) => {
+    const { head, title, body } = pulls.opened[number - 1]!;
+    const sha = mergedHeads.get(number) ?? (await branchTip(head)) ?? "0".repeat(40);
+    const pull = fakePull({
+      repository,
+      number,
+      branch: head,
+      title,
+      body,
+      sha,
+      state: closed.has(number) ? "closed" : "open",
+    });
+    const merge = merged.get(number);
+    return merge
+      ? { ...pull, merged: true, merged_at: "2026-11-27T00:00:00Z", merge_commit_sha: merge }
+      : pull;
+  };
   async function updateBranch(body: { query: string; variables: Record<string, unknown> }) {
     if (body.query.startsWith("query PullRequestBranch")) {
       const pull = pulls.opened[Number(body.variables.number) - 1];
@@ -304,6 +322,8 @@ function fixtureGitHub(input: {
       if (update) return update;
       if (ci.unreadable)
         return { status: 200, body: { errors: [{ message: "CI data unavailable" }] } };
+      if ((request.body as { query: string }).query.includes("mergeQueue("))
+        return { status: 200, body: { data: { repository: { mergeQueue: null } } } };
       if ((request.body as { query: string }).query.startsWith("query PullReview"))
         return {
           status: 200,
@@ -343,30 +363,22 @@ function fixtureGitHub(input: {
       if (pulls.opened.some((pull, index) => pull.head === body.head && !closed.has(index + 1)))
         return { status: 422, body: { message: "A pull request already exists" } };
       const pull = await pulls.open({ repository, ...body });
-      return { status: 201, body: { number: pull.number, html_url: pull.url, body: body.body } };
+      return { status: 201, body: await pullJson(pull.number) };
     }
-    if (method === "GET" && /\/pulls\?/.test(path) && path.includes("state=closed")) {
-      const head = new URL(path, "http://x").searchParams.get("head")?.split(":")[1];
-      const listed = pulls.opened.map(async (pull, index) => ({
-        ...pullJson(index + 1),
-        merged_at: merged.has(index + 1) ? "2026-11-27T00:00:00Z" : null,
-        head: { ...pullJson(index + 1).head, sha: await branchTip(pull.head) },
-      }));
+    if (method === "GET" && /\/pulls\?/.test(path)) {
+      const query = new URL(path, "http://x").searchParams;
+      const head = query.get("head")?.split(":")[1];
+      const state = query.get("state") ?? "open";
+      const listed = await Promise.all(pulls.opened.map((_, index) => pullJson(index + 1)));
       return {
         status: 200,
-        body: (await Promise.all(listed)).filter(
-          (pull) => pull.state === "closed" && pull.head.ref === head,
+        body: listed.filter(
+          (pull) => (!head || pull.head.ref === head) && (state === "all" || state === pull.state),
         ),
       };
     }
-    if (method === "GET" && /\/pulls\?/.test(path)) {
-      const head = new URL(path, "http://x").searchParams.get("head")?.split(":")[1];
-      const open = pulls.opened
-        .map((_, index) => pullJson(index + 1))
-        .filter((pull) => pull.state === "open" && (!head || pull.head.ref === head));
-      return { status: 200, body: open };
-    }
     if (method === "GET" && path.includes("/reviews?")) return { status: 200, body: [] };
+    if (method === "GET" && /\/pulls\/\d+\/comments/.test(path)) return { status: 200, body: [] };
     if (method === "GET" && path.includes("/comments"))
       return { status: 200, body: path.includes("page=2") ? [] : (comments.get(number) ?? []) };
     const edited = /\/issues\/comments\/(\d+)$/.exec(path)?.[1];
@@ -382,21 +394,25 @@ function fixtureGitHub(input: {
         id: [...comments.values()].flat().length + 1,
         body,
         html_url: `https://github.com/${repository}/pull/${number}#c${list.length}`,
+        created_at: "2026-01-01T00:00:00Z",
+        user: { login: "paws[bot]", type: "Bot" },
       });
       comments.set(number, list);
       return { status: 201, body: list.at(-1) };
     }
     if (method === "GET" && /\/pulls\/\d+$/.test(path)) {
-      const pull = pullJson(number);
-      const sha = await git("-C", input.origin, "rev-parse", `refs/heads/${pull.head.ref}`);
       const merges = ci.dirty
         ? { mergeable: false, mergeable_state: "dirty" }
         : { mergeable: true, mergeable_state: "clean" };
-      return { status: 200, body: { ...pull, head: { ...pull.head, sha }, ...merges } };
+      return { status: 200, body: { ...(await pullJson(number)), ...merges } };
     }
     if (method === "PATCH" && /\/pulls\/\d+$/.test(path)) {
       if ((request.body as { state?: string }).state === "closed") closed.add(number);
-      return { status: 200, body: pullJson(number) };
+      const { title, body } = request.body as { title?: string; body?: string };
+      const pull = pulls.opened[number - 1]!;
+      if (title !== undefined) pull.title = title;
+      if (body !== undefined) pull.body = body;
+      return { status: 200, body: await pullJson(number) };
     }
     if (method === "PUT" && /\/pulls\/\d+\/merge$/.test(path)) {
       if (serverErrors-- > 0)
@@ -405,6 +421,7 @@ function fixtureGitHub(input: {
       await git("-C", input.origin, "merge-base", "--is-ancestor", "main", sha);
       await git("-C", input.origin, "update-ref", "refs/heads/main", sha);
       merged.set(number, sha);
+      mergedHeads.set(number, sha);
       closed.add(number);
       return {
         status: 200,
