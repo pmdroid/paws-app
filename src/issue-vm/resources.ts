@@ -11,6 +11,15 @@ type Size = { vcpus: number; memoryGb: number; diskGb: number };
 function displaySize<T extends { cpu: number }>({ cpu, ...rest }: T) {
   return { vcpus: cpu, ...rest };
 }
+// Why: A provider that cannot report its price or sizes must not stop all placement.
+function readCatalogue<T>(read: () => T) {
+  try {
+    return read();
+  } catch {
+    return null;
+  }
+}
+
 export function buildIssueVmProviders(
   installed: readonly VmProviderPlugin[],
 ): readonly VmProviderCatalogue[] {
@@ -21,7 +30,14 @@ export function buildIssueVmProviders(
       providers.set(id, {
         id,
         label: definition.vm?.label ?? id,
-        catalogue,
+        catalogue: {
+          billedWhile: catalogue.billedWhile,
+          pricesCheckedOn: catalogue.pricesCheckedOn,
+          limits: catalogue.limits,
+          sizes: () => readCatalogue(() => catalogue.sizes()) ?? [],
+          price: (size) => readCatalogue(() => catalogue.price(size)),
+          smallest: (spec) => readCatalogue(() => catalogue.smallest(spec)),
+        },
         namePrefix: definition.vm?.namePrefix,
       });
   }

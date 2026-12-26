@@ -182,3 +182,20 @@ test("a quoted size needs the same rate for its exact capacity before admission"
     ).toMatchObject({ ok: false, reason: "spend_limit" });
   }
 });
+
+test("a plugin that cannot confirm its price does not block another provider", async () => {
+  const catalogue = {
+    ...fake.catalogue,
+    price() {
+      throw new Error("Quote unavailable");
+    },
+  };
+  const providers = buildIssueVmProviders([{ ...plugin, catalogue }]);
+  const store = postgresDb(db.orm, undefined, providers);
+  const admit = (provider: string) =>
+    store.run((q) =>
+      issueVmAdmissionSteps(q, { workspaceId: "w", memberUserId: "ada", provider, at: now }),
+    );
+  expect(await admit("boat")).toEqual({ ok: true });
+  expect(await admit("fake")).toMatchObject({ ok: false, reason: "spend_limit" });
+});
