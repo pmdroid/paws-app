@@ -1450,7 +1450,6 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
   }
   if (isIssueVmGrantPath(path) && secrets.store && principal) {
     return (await handleIssueVmGrantRequest(request, {
-      ...(secrets.vmPluginCatalogue ? { providers: secrets.vmPluginCatalogue() ?? [] } : {}),
       db: secrets.store,
       principal,
       csrfToken,

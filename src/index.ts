@@ -450,6 +450,7 @@ import {
   issueVmAdvanceJobVm,
   issueVmPlacementSteps,
   itemIssueVmRepositorySteps,
+  issueVmProviders,
   type IssueVmDrivers,
 } from "./issue-vm";
 import {
@@ -823,12 +824,15 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     : options?.agentProviders;
   let agentLabels: ReadonlyMap<string, string> | undefined;
   let agentPlugins: ReturnType<typeof import("./plugins").createAgentProviderRegistry> | undefined;
-  const agentStore = agentProviders
-    ? postgresDb(database.store.orm, () =>
-        experimentalSettings(paths.home).pluginSystem ? agentLabels : undefined,
-      )
-    : database.store;
-  const store = observeDb(agentStore, (ms, site) => {
+  const vmCatalogues = issueVmProviders(installedPlugins.vmProviders);
+  const providersStore = postgresDb(
+    database.store.orm,
+    agentProviders
+      ? () => (experimentalSettings(paths.home).pluginSystem ? agentLabels : undefined)
+      : undefined,
+    vmCatalogues,
+  );
+  const store = observeDb(providersStore, (ms, site) => {
     recordDuration("db.transaction", {}, ms);
     recordDbCall(ms, site);
   });
@@ -2624,6 +2628,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           ...entries
             .filter(({ id }) => vmPlugins.resolveInstalled("vm-provider", id))
             .map((p) => ({ ...p, label: vmProviderInfo(p.id)!.label })),
+          ...vmCatalogues
+            .filter(
+              ({ id }) => !vmProviderInfo(id) && !extra?.resolveInstalled("vm-provider", id)?.vm,
+            )
+            .map(({ id, label }) => ({ id, label, canPlace: false })),
           ...(extra?.list() ?? []).flatMap(({ name, kind }) => {
             if (kind !== "vm-provider" || vmProviderInfo(name)) return [];
             const vm = extra?.resolveInstalled(kind, name)?.vm;

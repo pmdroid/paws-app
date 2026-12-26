@@ -24,6 +24,7 @@ function size(cpu: number, diskGb: number) {
 export const exeDevCatalogue = {
   pricesCheckedOn: "2026-12-06",
   billedWhile: "awake",
+  limits: exeDevLimits,
   sizes: () => cores.map((cpu) => size(cpu, included)),
   smallest({ cpu = 0, memoryGb = 0, diskGb = 0 }) {
     const match = exeDevLimits.find(
