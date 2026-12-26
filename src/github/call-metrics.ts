@@ -1,7 +1,5 @@
-import { AsyncLocalStorage } from "node:async_hooks";
-import { statusClass, type MetricsRecorder } from "../metrics";
+import { githubCallerName, statusClass, type MetricsRecorder } from "../metrics";
 
-const callers = new AsyncLocalStorage<string>();
 const installations = new Map<bigint | number, { installation: string; expiresAt: number }>();
 const RATE_HEADERS = [
   ["github.rate_remaining", "x-ratelimit-remaining", 1],
@@ -9,12 +7,8 @@ const RATE_HEADERS = [
   ["github.rate_reset", "x-ratelimit-reset", 1000],
 ] as const;
 
-export function githubCaller<T>(caller: string, run: () => T): T {
-  return callers.getStore() === undefined ? callers.run(caller, run) : run();
-}
-
 export function githubCallerFor(path: string): string {
-  return callers.getStore() ?? githubOperation(path);
+  return githubCallerName() ?? githubOperation(path);
 }
 
 export function rememberInstallationToken(token: string, installation: string, expiresAt: number) {

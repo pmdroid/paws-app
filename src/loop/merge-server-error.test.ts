@@ -1,3 +1,4 @@
+import { GitHubHttpError } from "../git";
 import { expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -19,11 +20,12 @@ import {
   recordRebaseReturn,
   syncSteps,
 } from "../db";
-import { GitHubHttpError, type GitHubClient } from "../github";
+import { type GitHubClient } from "../github";
 import { HostReadError, MergeCallError, REBASE_CONFLICT_INSTRUCTION } from "../merge";
 import { findOpenQuestion } from "../questions";
 import { Orchestrator } from "./orchestrator";
 import { tempStore } from "../../test/pglite";
+import { forGitHub } from "../../test/github-repository";
 
 const HEAD = "6496aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const MAIN = "c0ffee0000000000000000000000000000000000";
@@ -42,7 +44,7 @@ async function fixture(mergeable: boolean | null) {
     outbox: new OutboxDispatcher(db, clock),
     pawsRoot: root,
     journal: (line) => lines.push(line),
-    githubForRepository: () => ({
+    githubForRepository: forGitHub(() => ({
       appId: "1",
       installationId: "2",
       privateKeyPem: "unused",
@@ -61,7 +63,7 @@ async function fixture(mergeable: boolean | null) {
           };
         },
       },
-    }),
+    })),
   });
   orchestrator["fetchUpstreamMain"] = async () => MAIN;
   await insertQueuedItem(db, { id: "DEP-661", sessionKey: "ses-1", now: clock.now() });

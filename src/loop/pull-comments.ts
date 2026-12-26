@@ -269,14 +269,19 @@ async function commentRules(name: string, filter: PullCommentFilter, trust: Feed
 }
 
 /* Why: As the code host sent them, newest first. Paws trusts a person by the account ID inside. */
-type RecentFeedback = readonly {
+export type FeedbackBatch = {
   source: PullCommentRecord["source"];
   entries: readonly unknown[];
-}[];
+};
 
 export async function preparePullCommentSync(
   item: WorkItemRecord,
-  input: { owner: string; repo: string; number: number; read: () => Promise<RecentFeedback> },
+  input: {
+    owner: string;
+    repo: string;
+    number: number;
+    read: () => Promise<readonly FeedbackBatch[]>;
+  },
   filter: PullCommentFilter,
   now: () => number,
   members: () => Promise<readonly { id: number }[]>,

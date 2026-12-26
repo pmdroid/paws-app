@@ -13,7 +13,7 @@ export default [
   "config",
   "plugins",
   "linear",
-  "github",
+  "git",
   "dashboard",
   "auth",
   "settings",

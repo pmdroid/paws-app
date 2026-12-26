@@ -1,12 +1,12 @@
 import { expect, test } from "bun:test";
 import { isTransient, retryAfterMs, type HostAnswer } from "../../core";
-import { readyValue } from "../../git";
 import {
+  readyValue,
   GitHubHttpError,
   GitHubNetworkError,
   GitHubTokenError,
   isGitHubWorkspaceFault,
-} from "../index";
+} from "../../git";
 import { createGitHubRepositoryAccess } from "./repository-access";
 
 const NOW = 1_800_000_000_000;

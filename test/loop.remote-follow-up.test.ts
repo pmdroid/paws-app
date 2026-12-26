@@ -20,6 +20,7 @@ import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
 import { attachOrchestrator, type AgentLaunch } from "../src/loop";
 import { workspaceAdmission } from "./fake-workspace";
 import { tempStore } from "./pglite";
+import { forGitHub } from "./github-repository";
 
 const exec = promisify(execFile);
 const fakeAgent = new URL("../src/acp/testing/fake-agent.ts", import.meta.url).pathname;
@@ -77,7 +78,7 @@ for (const delivered of [true, false, "completed"] as const)
       home,
       tracker,
       repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: bare }],
-      githubForRepository: () => ({
+      githubForRepository: forGitHub(() => ({
         appId: "1",
         installationId: "2",
         privateKeyPem: "unused",
@@ -86,7 +87,7 @@ for (const delivered of [true, false, "completed"] as const)
             return { status: 404, body: {} };
           },
         },
-      }),
+      })),
       launch,
       remoteFollowUp(itemId, body) {
         forwarded.push({ itemId, body });

@@ -1,6 +1,7 @@
+import { GitHubHttpError, type GitHubResponse } from "../git";
 import { acquireOperationToken } from "./auth/provider";
 import type { GitHubCredentialInput } from "./auth/types";
-import { GitHubHttpError, type GitHubClient, type GitHubResponse } from "./types";
+import { type GitHubClient } from "./types";
 
 const IMAGE_LIMIT_BYTES = 10 * 1024 * 1024;
 const VIDEO_LIMIT_BYTES = 100 * 1024 * 1024;

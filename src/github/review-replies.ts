@@ -1,8 +1,9 @@
+import type { GitHubResponse } from "../git";
 import { z } from "zod";
 import { acquireOperationToken } from "./auth/provider";
 import type { GitHubTokenProvider } from "./auth/types";
 import { repoApiPath } from "./client";
-import type { GitHubClient, GitHubResponse } from "./types";
+import type { GitHubClient } from "./types";
 
 type Access = {
   client: GitHubClient;

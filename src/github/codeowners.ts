@@ -1,5 +1,6 @@
+import { GitHubHttpError } from "../git";
 import { repoApiPath } from "./client";
-import { GitHubHttpError, type GitHubClient } from "./types";
+import { type GitHubClient } from "./types";
 
 const LOCATIONS = [".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS"];
 

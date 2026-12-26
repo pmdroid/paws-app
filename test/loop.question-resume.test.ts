@@ -27,6 +27,7 @@ import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
 import { worktreePath } from "../src/acp";
 import { attachOrchestrator, itemPathId, type AgentLaunch } from "../src/loop";
 import { repoLayout as e2eRepoLayout } from "./e2e-harness";
+import { forGitHub } from "./github-repository";
 
 const exec = promisify(execFile);
 const fakeAgent = new URL("../src/acp/testing/fake-agent.ts", import.meta.url).pathname;
@@ -410,7 +411,7 @@ async function askOnce(
       home: layout.home,
       tracker,
       repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
-      githubForRepository: () => ({
+      githubForRepository: forGitHub(() => ({
         appId: "1",
         installationId: "2",
         privateKeyPem: "unused",
@@ -419,7 +420,7 @@ async function askOnce(
             return { status: 404, body: {} };
           },
         },
-      }),
+      })),
       launch,
     });
   const orchestrator = attach(jobs, outbox);
@@ -630,7 +631,7 @@ test("the implementer's prompt includes the project overview with its mock links
     home: layout.home,
     tracker,
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
-    githubForRepository: () => ({
+    githubForRepository: forGitHub(() => ({
       appId: "1",
       installationId: "2",
       privateKeyPem: "unused",
@@ -639,7 +640,7 @@ test("the implementer's prompt includes the project overview with its mock links
           return { status: 404, body: {} };
         },
       },
-    }),
+    })),
     launch,
   });
   try {

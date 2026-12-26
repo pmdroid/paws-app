@@ -85,6 +85,7 @@ import { writeAgentSettings } from "./fixture-agent-defaults";
 import { workspaceAdmission } from "./fake-workspace";
 
 import { tempStore } from "./pglite";
+import { forGitHub } from "./github-repository";
 
 export const exec = promisify(execFile);
 
@@ -195,7 +196,7 @@ export async function runGitHubQueue(
     tracker,
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
     publicationGitExec,
-    githubForRepository: () => ({
+    githubForRepository: forGitHub(() => ({
       appId: "1",
       installationId: "2",
       privateKeyPem: PRIVATE_KEY,
@@ -222,7 +223,7 @@ export async function runGitHubQueue(
           return base.request(req);
         },
       },
-    }),
+    })),
     launch(input) {
       sequence += 1;
       const scriptPath = path.join(layout.root, `gh-queue-${sequence}.json`);
@@ -441,7 +442,7 @@ export async function runCiFix(options: {
     ...(options.liveLineMs ? { liveLineMs: options.liveLineMs } : {}),
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
     publicationGitExec,
-    githubForRepository: () => ({
+    githubForRepository: forGitHub(() => ({
       appId: "1",
       installationId: "2",
       privateKeyPem: PRIVATE_KEY,
@@ -475,7 +476,7 @@ export async function runCiFix(options: {
           return { status: 200, body };
         },
       },
-    }),
+    })),
     launch(input) {
       if (input.role === "reviewer") reviewerLaunches += 1;
       if (
@@ -670,12 +671,12 @@ export async function runRebaseConflict(
     tracker,
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
     publicationGitExec: checksOnPush(db),
-    githubForRepository: () => ({
+    githubForRepository: forGitHub(() => ({
       appId: "1",
       installationId: "2",
       privateKeyPem: PRIVATE_KEY,
       client: githubClient(layout.bare, github),
-    }),
+    })),
     ...(githubInstallation ? { githubInstallation } : {}),
     launch(input) {
       sequence += 1;

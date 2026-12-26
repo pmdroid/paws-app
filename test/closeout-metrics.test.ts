@@ -30,6 +30,7 @@ import { cloneRunnerPg, githubClient } from "./e2e-harness";
 import { workspaceAdmission } from "./fake-workspace";
 import { runnerCheckout } from "./helpers";
 import { tempStore } from "./pglite";
+import { forGitHub } from "./github-repository";
 
 const exec = promisify(execFile);
 const fakeAgent = new URL("../src/acp/testing/fake-agent.ts", import.meta.url).pathname;
@@ -265,12 +266,12 @@ async function runScenario(
     tracker,
     publicUrl: "https://paws.example",
     repositories: [{ ...repository, remoteUrl: bare }],
-    githubForRepository: () => ({
+    githubForRepository: forGitHub(() => ({
       appId: "1",
       installationId: "2",
       privateKeyPem: privateKey as string,
       client: githubClient(bare, github),
-    }),
+    })),
     launch,
     remoteExecution: { agentForItem: () => runner, agentForSession: () => runAgent },
     ...(lane && {

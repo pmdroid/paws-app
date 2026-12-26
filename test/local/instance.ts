@@ -30,6 +30,7 @@ import { probeRunnerDaemon } from "./runner-daemon";
 import { probeRunnerRepositoryAccess } from "./runner-repository-access";
 import { localEnv, openLocalPaws, ownPage } from "../local-paws";
 import { tempStore } from "../pglite";
+import { forGitHub } from "../github-repository";
 
 const root = process.env.PAWS_VERIFY_ROOT;
 assert(root && realpathSync(root) === root && basename(root).startsWith("paws-verify-"));
@@ -254,13 +255,13 @@ async function scenario(
     home: process.env.HOME,
     tracker: linear,
     repositories: [{ owner: "local", repo: "fixture", remoteUrl: bare }],
-    githubForRepository: () => ({
+    githubForRepository: forGitHub(() => ({
       appId: "",
       installationId: "",
       privateKeyPem: "",
       client,
       tokenProvider: { mode: "token", tokenFor: async () => token },
-    }),
+    })),
     launch,
   });
   let interrupted = false;

@@ -1,3 +1,4 @@
+import { type GitHubResponse, GitHubHttpError } from "../src/git";
 import { describe, expect, test } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
 import {
@@ -19,8 +20,6 @@ import {
   fakeWorkflowReads,
   type FakeWorkflows,
   type GitHubClient,
-  type GitHubResponse,
-  GitHubHttpError,
 } from "../src/github";
 import { publishChange, type PublishChangeInput } from "../src/loop/publish-change";
 import {

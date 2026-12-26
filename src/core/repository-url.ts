@@ -1,3 +1,10 @@
+export function githubHttpsUrl(owner: string, repo: string): string {
+  if (!/^[A-Za-z0-9._-]+$/.test(owner) || !/^[A-Za-z0-9._-]+$/.test(repo)) {
+    throw new Error("owner and repo must be url-safe names");
+  }
+  return `https://github.com/${owner}/${repo}.git`;
+}
+
 const NAME = /^[A-Za-z0-9._-]+$/;
 
 export function parseGitHubRemote(remoteUrl: string): { owner: string; repo: string } {

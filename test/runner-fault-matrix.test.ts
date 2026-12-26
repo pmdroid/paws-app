@@ -67,6 +67,7 @@ import { advanceRunnerFixtureInstance, runnerFixtureInstance } from "./runner-in
 import { CURRENT_RUNNER_RELEASE } from "./pglite-fixtures";
 import { waitFor } from "./wait-for";
 import { seedRun } from "./runner-rows";
+import { forGitHub } from "./github-repository";
 
 type Fault =
   | "fenced"
@@ -818,7 +819,7 @@ async function runRemoteFault(fault: Fault) {
       repositories: [{ owner: "acme", repo: "fixture", remoteUrl: GITHUB_URL }],
       publicationGitExec: unownedGitExec,
       githubMirrors: sealed,
-      githubForRepository: () => binding,
+      githubForRepository: forGitHub(() => binding),
       codeHostForRepository: () => boundGitHubHost(binding, remote),
       retryBaseMs: 10,
       placementPollMs: 5,

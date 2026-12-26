@@ -1,7 +1,11 @@
 export { boundGitHubHost, createGitHubCodeHost } from "./github";
 export { createGitHubAccess } from "./github-access";
 export { createGitHubInstallationCheck } from "./github-installation-check";
+export { gitHubRepository, guardedGitHub } from "./github-repository";
+export { createGitHubIssueCalls } from "./github-issue-calls";
 export { createGitHubSetupCalls } from "./github-setup";
+export { bundledCodeHost, type BundledCodeHost } from "./bundled";
 export { gitHubDelivery } from "./github-webhook";
 export { activeCodeHost } from "./active";
+export { NO_CODE_HOST, noRepositoryAccess } from "./none";
 export { CODE_HOST_PARTS, hostPart, type CodeHostPart, type NotAvailable } from "./parts";

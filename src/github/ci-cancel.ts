@@ -1,8 +1,8 @@
+import { GitHubTokenError } from "../git";
 import { z } from "zod";
 import { acquireOperationToken } from "./auth";
 import type { CiRerunInput } from "./ci-rerun";
 import { repoApiPath } from "./client";
-import { GitHubTokenError } from "./types";
 
 export type SupersededCiInput = Omit<CiRerunInput, "prNumber" | "alreadyRerun"> & {
   branch: string;

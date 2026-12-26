@@ -1,10 +1,9 @@
+import { GitHubHttpError, githubRateLimitResetAt, type GitHubResponse } from "../git";
 import { journal } from "../journal";
 import {
   headContains,
   capCommitMessage,
   denialReason,
-  GitHubHttpError,
-  githubRateLimitResetAt,
   hasMergeQueue,
   latestPerName,
   readBranchTip,
@@ -14,7 +13,6 @@ import {
   readPullReview,
   workflowRun,
   type GitHubCheck,
-  type GitHubResponse,
   type PullReads,
 } from "../github";
 import type {

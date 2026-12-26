@@ -1,6 +1,15 @@
 import {
+  branchContains,
+  checkRepositoryReadAccess,
+  checkRepositoryWriteAccess,
   createFetchGitHubClient,
   createGitHubApp,
+  createGitHubRepositoryAccess,
+  createRunnerReleaseLookup,
+  githubSourceRepository,
+  readCollaboratorPermission,
+  readCommit,
+  readRef,
   repositoriesRequiringUpToDate,
   revokeInstallationToken,
   type GitHubBinding,
@@ -8,9 +17,13 @@ import {
 } from "../github";
 import { journalCaught } from "../journal";
 import type { InstalledApp } from "./github-installation";
+import { boundGitHubHost } from "./github";
+import { createGitHubInstallationCheck } from "./github-installation-check";
 import { createGitHubTokenProvider, type GitHubTokenProvider } from "./github-provider";
+import { gitHubRepository } from "./github-repository";
 
 type Repository = { owner: string; repo: string };
+type Remote = Repository & { remoteUrl: string };
 
 /* Invariant: GitHub as today's callers use it, with the app that `resolve` names for a repository.
  * A connection that is replaced during a call makes the call fail.
@@ -46,22 +59,59 @@ export function createGitHubAccess(resolve: (repository: string) => Promise<Inst
     };
   }
 
+  function binding(repository: Repository, access: "read" | "write"): Required<GitHubBinding> {
+    const signedIn = provider(repository, access);
+    return {
+      appId: "",
+      installationId: "",
+      privateKeyPem: "",
+      client: client(),
+      tokenProvider: { mode: signedIn.source, tokenFor: (purpose) => signedIn.token(purpose) },
+    };
+  }
+  const reading = (repository: Repository) => ({ ...binding(repository, "read"), ...repository });
+  const repositoryAccess = (appOf = resolve) =>
+    createGitHubRepositoryAccess({
+      account: (repository, access) => provider(repository, access, appOf),
+    });
+  const access = repositoryAccess();
+
   return {
     provider,
-    binding(
-      repository: Repository,
-      access: "read" | "write",
-      appOf = resolve,
-    ): Required<GitHubBinding> {
-      const signedIn = provider(repository, access, appOf);
-      return {
-        appId: "",
-        installationId: "",
-        privateKeyPem: "",
-        client: client(),
-        tokenProvider: { mode: signedIn.source, tokenFor: (purpose) => signedIn.token(purpose) },
-      };
+    access,
+    /* Invariant: Signs in with another app than `resolve` names, like the one of a workspace. */
+    accessWith: repositoryAccess,
+    installed: createGitHubInstallationCheck({ resolve }),
+    token: (repository: Repository, mode: "read" | "write") => provider(repository, mode).token(),
+    botIdentity: (repository: Repository) => provider(repository, "read").botIdentity(),
+    host: (repository: Remote, mode: "read" | "write") =>
+      boundGitHubHost(binding(repository, mode), access),
+    repository: (repository: Remote) => gitHubRepository(binding(repository, "write"), repository),
+    async canReach(repository: Repository, mode: "read" | "write", signal: AbortSignal) {
+      const signedIn = provider(repository, mode);
+      return (mode === "read" ? checkRepositoryReadAccess : checkRepositoryWriteAccess)({
+        ...repository,
+        token: await signedIn.token(),
+        app: signedIn.source === "app",
+        signal,
+      });
     },
+    memberPermission: (repository: Repository, login: string) =>
+      readCollaboratorPermission({ ...reading(repository), login }),
+    commits: (repository: Repository) => ({
+      ref: (ref: string, signal: AbortSignal) => readRef({ ...reading(repository), ref, signal }),
+      contains: async (tip: string, sha: string, signal: AbortSignal) =>
+        (await branchContains({ ...reading(repository), branch: tip, sha, signal })).contains,
+      commit: (sha: string, signal: AbortSignal) =>
+        readCommit({ ...reading(repository), sha, signal }),
+    }),
+    source: (repository: Repository) =>
+      githubSourceRepository(repository, () => reading(repository)),
+    releases: (locate: (name: string) => Repository | null) =>
+      createRunnerReleaseLookup((name) => {
+        const repository = locate(name);
+        return repository && reading(repository);
+      }),
     requiringUpToDate: (repositories: readonly Repository[], signal: AbortSignal) =>
       repositoriesRequiringUpToDate({
         repositories,

@@ -1,3 +1,4 @@
+import { GitHubTokenError } from "../src/git";
 import { afterEach, expect, test } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -10,7 +11,7 @@ import {
   environmentApp,
 } from "./github-host";
 import { isTransient } from "../src/core";
-import { GitHubTokenError, INSTALLATION_PERMISSIONS } from "../src/github";
+import { INSTALLATION_PERMISSIONS } from "../src/github";
 
 const roots: string[] = [];
 const key = generateKeyPairSync("rsa", {

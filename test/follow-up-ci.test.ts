@@ -30,6 +30,7 @@ import { createCiHost, hostCheck } from "./ci-host";
 import { seed } from "./pglite-fixtures";
 import { tempHome } from "./helpers";
 import { tempStore } from "./pglite";
+import { forGitHub } from "./github-repository";
 
 const HEAD = "a".repeat(40);
 const OTHER = "b".repeat(40);
@@ -146,13 +147,13 @@ async function waitingTask(
     jobs: new JobLoop(db, systemClock),
     outbox: new OutboxDispatcher(db, systemClock),
     authorizeLinearIntake: () => syncSteps(() => true),
-    githubForRepository: () => ({
+    githubForRepository: forGitHub(() => ({
       appId: "1",
       installationId: "2",
       privateKeyPem: "unused",
       client: { request: async () => ({ status: 404, body: null }) },
       tokenProvider: { mode: "app", tokenFor: async () => TOKEN },
-    }),
+    })),
     codeHostForRepository: () => codeHost,
   });
   await orchestrator.onLinearEvent(linearEvent("created", null));

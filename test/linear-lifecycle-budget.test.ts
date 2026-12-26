@@ -32,6 +32,7 @@ import {
 import { workspaceAdmission } from "./fake-workspace";
 import { tempStore } from "./pglite";
 import { waitFor } from "./wait-for";
+import { forGitHub } from "./github-repository";
 
 const exec = promisify(execFile);
 const fakeAgent = new URL("../src/acp/testing/fake-agent.ts", import.meta.url).pathname;
@@ -396,7 +397,7 @@ async function runTask(input: {
     home: layout.home,
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
     publicationGitExec: unownedGitExec,
-    githubForRepository: () => ({
+    githubForRepository: forGitHub(() => ({
       appId: "1",
       installationId: "2",
       privateKeyPem: privateKey as string,
@@ -427,7 +428,7 @@ async function runTask(input: {
           return { status: 200, body };
         },
       },
-    }),
+    })),
     launch,
     linearTaskModes: true,
     linearAccess: gate,

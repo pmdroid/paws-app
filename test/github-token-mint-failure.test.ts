@@ -1,12 +1,8 @@
+import { GitHubHttpError, GitHubTokenError } from "../src/git";
 import { generateKeyPairSync } from "node:crypto";
 import { expect, test } from "bun:test";
 import { isTransient, transientRetryDelayMs } from "../src/core";
-import {
-  GitHubHttpError,
-  GitHubTokenError,
-  createFetchGitHubClient,
-  mintInstallationToken,
-} from "../src/github";
+import { createFetchGitHubClient, mintInstallationToken } from "../src/github";
 
 const { privateKey } = generateKeyPairSync("rsa", {
   modulusLength: 2048,

@@ -1,12 +1,13 @@
 import { createFakeIssueProvider, fakeIssueProviderDefinition } from "../src/plugins";
 import { wireSources } from "./wire-sources";
 import { saveFindingGroupSteps } from "../src/follow-ups";
-import { saveAndStartWork } from "../src/work-start";
+import { saveAndStartWork, saveWork } from "../src/work-start";
 import { mockHelperModel } from "./mock-helper-model";
 import { expect, test } from "bun:test";
 import { eq, ne, sql } from "drizzle-orm";
 import {
   findingGroupSourcesSteps,
+  claimFindingGroupAction,
   workspaceSessionIds,
   nativeItemVisibilityKey,
   listOutboxSteps,
@@ -33,13 +34,17 @@ import {
   type GroupingInput,
 } from "../src/finding-groups";
 import { createFakeFindingIssueAdapter } from "../src/linear";
-import { handleFindingsRequest, handleFindingGroupsRequest } from "../src/dashboard";
+import {
+  handleFindingsRequest,
+  handleFindingGroupsRequest,
+  type FindingGroupsResponse,
+} from "../src/dashboard";
 import { createWorkspaceAccess, issueWorkspaceSession, WORKSPACE_COOKIE } from "../src/workspace";
 import { seed as write } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 
 const epoch = Date.parse("2026-10-28T06:00:00Z");
-async function seed() {
+async function seed(withWork = false) {
   const { db, close } = await tempStore();
   await write(db, (q) =>
     q.orm
@@ -86,6 +91,34 @@ async function seed() {
     teamIds: [],
     now: 1,
   });
+  let suggestedIssue = "PAS-20";
+  const sessions = ["session"];
+  if (withWork) {
+    await write(db, (q) =>
+      q.orm
+        .insert(q.t.workspaceRepository)
+        .values({ workspaceId: "ws", teamId: "team", repository: "acme/app" }),
+    );
+    await recordLinearInstallation(db, {
+      sessionId: "session",
+      organizationId: "org",
+      oauthClientId: "client",
+      appUserId: "app",
+      teamId: "team",
+      observedAtMs: 3,
+    });
+    const saved = await saveWork(db, {
+      actor: { workspaceId: "ws", userId: "ada" },
+      title: "Fix timing comparisons",
+      brief: "Compare time",
+      mode: "code",
+      repository: "acme/app",
+      idempotencyKey: "suggestion",
+    });
+    if (!saved.ok) throw new Error(saved.refusal.message);
+    suggestedIssue = nativeItemVisibilityKey(saved.item.id);
+    sessions.push(nativeItemVisibilityKey(saved.item.id));
+  }
   const sources = async (): Promise<GroupingInput[]> =>
     (await listReviewFindings(db)).map((f) => ({
       ...f,
@@ -100,7 +133,7 @@ async function seed() {
         summary: "Compare secrets without leaking timing",
         scope: "src/auth and src/linear",
         findingIds: [ids[0], 999, ids[0]],
-        suggestedIssue: "PAS-20",
+        suggestedIssue,
       },
       {
         title: "Another group",
@@ -113,7 +146,7 @@ async function seed() {
   });
   const helper = createFakeGroupingHelper(text);
   const issues = createFakeFindingIssueAdapter([
-    { identifier: "PAS-20", title: "Fix timing comparisons", teamId: "team" },
+    { identifier: suggestedIssue, title: "Fix timing comparisons", teamId: "team" },
   ]);
   let now = epoch;
   const grouping = await createFindingGrouping({
@@ -128,6 +161,7 @@ async function seed() {
     close,
     sources,
     ids,
+    sessions,
     helper,
     issues,
     grouping,
@@ -303,6 +337,10 @@ test("output schema rejects malformed groups and suggestions from another team",
       [{ identifier: "OTHER-1", title: "Secrets", teamId: "other" }],
     );
     expect(groups[0]!.suggestedIssue).toBeNull();
+    const split = (await f.sources()).map((row) => ({ ...row, sessionId: String(row.id) }));
+    const group = { title: "Private", scope: "src", summary: "Private", findingIds: f.ids };
+    const text = JSON.stringify({ groups: [{ ...group, findingIds: f.ids.slice(0, 1) }, group] });
+    expect(JSON.stringify(validateGroups(text, split, []))).not.toContain("Private");
   } finally {
     await f.close();
   }
@@ -347,32 +385,37 @@ async function post(f: Awaited<ReturnType<typeof seed>>, body: unknown, sessionI
     {
       store: f.db,
       principal: { workspaceId: "ws", userId: "ada" },
-      services: { issues: f.issues },
+      saveGroup: saveFindingGroupSteps,
       now: () => epoch,
       ...(sessionIds ? { sessionIds } : {}),
     },
   ))!;
 }
 for (const action of ["file", "add"] as const)
-  test(`group ${action} writes once to Linear and files all members`, async () => {
-    const f = await seed();
+  test(`group ${action} saves once in Paws and files all members without Linear`, async () => {
+    const f = await seed(true);
     try {
       await f.grouping.run("ws", new AbortController().signal);
       const group = (await listFindingGroups(f.db, "ws")).find((g) => g.suggestedIssue)!;
       const denied = await post(f, { action, id: group.id }, []);
       expect(denied.status).toBe(403);
       expect(f.issues.files).toHaveLength(0);
-      expect((await post(f, { action, id: group.id }, ["session"])).status).toBe(200);
-      expect((await post(f, { action, id: group.id }, ["session"])).status).toBe(409);
-      expect(f.issues.files).toHaveLength(action === "file" ? 1 : 0);
-      expect(f.issues.comments).toHaveLength(action === "add" ? 1 : 0);
-      const body = action === "file" ? f.issues.files[0]!.description : f.issues.comments[0]!.body;
-      expect(body).toContain(group.summary);
-      expect(body).toContain("src/linear.ts:12");
+      const save = () => post(f, { action, id: group.id }, f.sessions);
+      const responses = await Promise.all([save(), save()]);
+      expect(responses.map((response) => response.status).sort()).toEqual([200, 409]);
+      expect((await save()).status).toBe(409);
+      expect(f.issues.files).toHaveLength(0);
+      expect(f.issues.comments).toHaveLength(0);
+      const updated = (await listFindingGroups(f.db, "ws")).find((g) => g.id === group.id);
+      expect(updated?.status).toBe(action === "file" ? "filed" : "added");
+      expect(updated?.filedIssue).toBe(action === "file" ? "PAWS-2" : "PAWS-1");
+      expect((await workspaceSessionIds(f.db, "ws", "ada", "client")).length).toBe(
+        action === "file" ? 3 : 2,
+      );
       for (const finding of (await f.sources()).filter((r) => group.memberIds.includes(r.id)))
         expect(finding).toMatchObject({
           status: "filed",
-          filedIssue: action === "file" ? "PAS-1" : "PAS-20",
+          filedIssue: updated!.filedIssue,
         });
     } finally {
       await f.close();
@@ -435,7 +478,6 @@ test("group actions require the workspace CSRF token and same origin", async () 
     port,
     db: f.db,
     workspaceAccess: access,
-    findingGroups: { issues: f.issues },
   });
   try {
     const session = await issueWorkspaceSession(f.db, {
@@ -480,26 +522,15 @@ test("group actions require the workspace CSRF token and same origin", async () 
   }
 });
 
-test("a lost Linear reply keeps the action retryable and protects its members during regrouping", async () => {
-  const f = await seed();
+test("an old Linear claim keeps its members during regrouping and can finish in Paws", async () => {
+  const f = await seed(true);
   try {
     await f.grouping.run("ws", new AbortController().signal);
     const group = (await listFindingGroups(f.db, "ws")).find((g) => g.suggestedIssue)!;
-    const file = f.issues.file;
-    let lost = true;
-    f.issues.file = async (input) => {
-      const identifier = await file(input);
-      if (lost) {
-        lost = false;
-        throw new Error("Response lost after creation");
-      }
-      return identifier;
-    };
-    expect((await post(f, { action: "file", id: group.id })).status).toBe(502);
+    expect(await claimFindingGroupAction(f.db, group.id, "file", group.memberIds)).toBe(1);
     expect((await listFindingGroups(f.db, "ws")).find((g) => g.id === group.id)?.action).toBe(
       "file",
     );
-
     const dismiss = await handleFindingsRequest(
       new Request("http://localhost/api/findings", {
         method: "POST",
@@ -521,7 +552,7 @@ test("a lost Linear reply keeps the action retryable and protects its members du
       ),
     ).toHaveLength(1);
     expect((await post(f, { action: "file", id: group.id })).status).toBe(200);
-    expect(f.issues.files).toHaveLength(1);
+    expect(f.issues.files).toHaveLength(0);
   } finally {
     await f.close();
   }
@@ -592,15 +623,12 @@ test("fenced model JSON parses and interrupted runs recover without spending ano
   }
 });
 
-test("a definitive Linear refusal releases the group so a member can dismiss it", async () => {
+test("a failed local save releases the group so an admin can dismiss it", async () => {
   const f = await seed();
   try {
     await f.grouping.run("ws", new AbortController().signal);
     const group = (await listFindingGroups(f.db, "ws"))[0]!;
-    f.issues.file = async () => {
-      throw Object.assign(new Error("Team has no Triage state"), { noFindingWrite: true });
-    };
-    expect((await post(f, { action: "file", id: group.id })).status).toBe(502);
+    expect((await post(f, { action: "file", id: group.id })).status).toBe(500);
     expect((await listFindingGroups(f.db, "ws")).find((g) => g.id === group.id)?.action).toBeNull();
     expect(
       (await post(f, { action: "dismiss", id: group.id, reason: "Track separately" })).status,
@@ -631,37 +659,16 @@ test("reopened findings can join new groups while acted-on group history survive
   }
 });
 
-test("claimed Linear actions reconcile even after a review marks members gone", async () => {
+test("claimed Linear actions save in Paws even after a review marks members gone", async () => {
   for (const action of ["file", "add"] as const) {
-    const f = await seed();
+    const f = await seed(true);
     try {
       await f.grouping.run("ws", new AbortController().signal);
       const group = (await listFindingGroups(f.db, "ws")).find((g) => g.suggestedIssue)!;
-      let first = true;
-      if (action === "file") {
-        const file = f.issues.file;
-        f.issues.file = async (input) => {
-          const id = await file(input);
-          if (first) {
-            first = false;
-            throw new Error("Reply lost");
-          }
-          return id;
-        };
-      } else {
-        const add = f.issues.add;
-        f.issues.add = async (input) => {
-          await add(input);
-          if (first) {
-            first = false;
-            throw new Error("Reply lost");
-          }
-        };
-      }
-      expect((await post(f, { action, id: group.id })).status).toBe(502);
+      await claimFindingGroupAction(f.db, group.id, action, group.memberIds);
       await write(f.db, (q) => q.orm.update(q.t.reviewFinding).set({ status: "gone" }));
-      expect((await post(f, { action, id: group.id })).status).toBe(200);
-      expect(f.issues.files.length + f.issues.comments.length).toBe(1);
+      expect((await post(f, { action: "file", id: group.id })).status).toBe(200);
+      expect(f.issues.files.length + f.issues.comments.length).toBe(0);
       expect(
         (await f.sources())
           .filter((row) => group.memberIds.includes(row.id))
@@ -674,7 +681,7 @@ test("claimed Linear actions reconcile even after a review marks members gone", 
 });
 
 test("untouched groups follow individual dismissals immediately and locks are workspace-scoped", async () => {
-  const f = await seed();
+  const f = await seed(true);
   try {
     await f.grouping.run("ws", new AbortController().signal);
     const group = (await listFindingGroups(f.db, "ws"))[0]!;
@@ -683,6 +690,7 @@ test("untouched groups follow individual dismissals immediately and locks are wo
       (q) => q.orm.delete(q.t.findingGroup).where(ne(q.t.findingGroup.id, group.id)),
       (q) => q.orm.update(q.t.findingGroup).set({ memberIds: f.ids }),
     );
+    const before = (await listFindingGroups(f.db, "ws"))[0]!;
     const dismiss = (id: number, workspaceId = "ws") =>
       handleFindingsRequest(
         new Request("http://localhost/api/findings", {
@@ -692,7 +700,13 @@ test("untouched groups follow individual dismissals immediately and locks are wo
         { store: f.db, principal: { workspaceId, userId: "ada" } },
       );
     expect((await dismiss(f.ids[0]!))!.status).toBe(200);
-    expect((await listFindingGroups(f.db, "ws"))[0]!.memberIds).toEqual([f.ids[1]!]);
+    expect((await listFindingGroups(f.db, "ws"))[0]).toMatchObject({
+      memberIds: [f.ids[1]!],
+      title: "Review remaining findings",
+      scope: "",
+      suggestedIssue: null,
+    });
+    expect(await claimFindingGroupAction(f.db, group.id, "add", f.ids, before)).toBe(0);
     expect((await post(f, { action: "file", id: group.id })).status).toBe(200);
     await write(
       f.db,
@@ -1259,18 +1273,31 @@ test.each([true, false])("file one proposal without Linear, mixed sources %s", a
     const url = "http://localhost/api/finding-groups";
     const sessions = rows.map((finding) => finding.sessionId);
     const body = JSON.stringify({ action: "file", id: group!.id });
-    const file = async (sessionIds: string[]) => {
+    const file = async (sessionIds: string[], clientId = "client") => {
       const req = new Request(url, { method: "POST", body });
       const options = {
         store: f.db,
         principal: actor,
+        clientId,
         sessionIds,
         saveGroup: saveFindingGroupSteps,
       };
       return (await handleFindingGroupsRequest(req, options))?.status;
     };
     expect(await file(sessions.filter((id) => id !== sessions[0]))).toBe(403);
+    if (mixed) {
+      const visible = await workspaceSessionIds(f.db, "ws", "ada", "");
+      expect(await file(sessions, "")).toBe(409);
+      for (const row of rows.filter((finding) => !visible.includes(finding.sessionId)))
+        await write(f.db, (q) =>
+          q.orm
+            .update(q.t.reviewFinding)
+            .set({ status: "gone" })
+            .where(eq(q.t.reviewFinding.id, row.id)),
+        );
+    }
     expect(await file(sessions)).toBe(200);
+    expect((await listFindingGroups(f.db, "ws"))[0]!.memberIds).toEqual(group!.memberIds);
     expect(await file(sessions)).toBe(409);
     const pending = await f.db.run((q) => listOutboxSteps(q));
     const followUps = pending.filter((row) => row.op === "follow_ups");
@@ -1335,5 +1362,29 @@ test.each([true, false])("file one proposal without Linear, mixed sources %s", a
     expect(await get?.json()).toMatchObject({ groups: [] });
   } finally {
     await f.close();
+  }
+});
+
+test("a Linear suggestion and a hidden Paws suggestion cannot receive a group", async () => {
+  for (const withWork of [false, true]) {
+    const f = await seed(withWork);
+    try {
+      await f.grouping.run("ws", new AbortController().signal);
+      const group = (await listFindingGroups(f.db, "ws")).find((g) => g.suggestedIssue)!;
+      const req = new Request("http://localhost/api/finding-groups");
+      const principal = { workspaceId: "ws", userId: "ada" };
+      const options = { store: f.db, principal, sessionIds: ["session"] };
+      const get = await handleFindingGroupsRequest(req, options);
+      const { groups } = (await get!.json()) as FindingGroupsResponse;
+      expect(groups.every((g) => !g.suggestedIssue)).toBe(true);
+      expect((await post(f, { action: "add", id: group.id }, ["session"])).status).toBe(409);
+      await insertQueuedItem(f.db, { id: "p", sessionKey: "private", title: "P", now: 1 });
+      const row = { findingId: group.memberIds[0]!, itemId: "p", headSha: "a", seenAt: 1 };
+      await write(f.db, (q) => q.orm.insert(q.t.reviewFindingItem).values(row));
+      expect((await post(f, { action: "file", id: group.id }, f.sessions)).status).toBe(403);
+      expect(f.issues.comments).toHaveLength(0);
+    } finally {
+      await f.close();
+    }
   }
 });

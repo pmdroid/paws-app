@@ -17,6 +17,7 @@ import { githubClient, repoLayout, tickWithRestartsPg, writeOk } from "./e2e-har
 import { fakeAgent, linearEvent, PRIVATE_KEY, reviewReporting } from "./loop-e2e-support";
 import { workspaceAdmission } from "./fake-workspace";
 import { tempStore } from "./pglite";
+import { forGitHub } from "./github-repository";
 
 async function publish(flag: boolean) {
   const layout = await repoLayout("paws-artifact-");
@@ -50,7 +51,7 @@ async function publish(flag: boolean) {
     tracker,
     journal: (line) => journal.push(line),
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
-    githubForRepository: () => ({
+    githubForRepository: forGitHub(() => ({
       appId: "1",
       installationId: "2",
       privateKeyPem: PRIVATE_KEY,
@@ -65,7 +66,7 @@ async function publish(flag: boolean) {
           return base.request(request);
         },
       },
-    }),
+    })),
     launch(input) {
       launches += 1;
       const scriptPath = path.join(layout.root, `script-${launches}.json`);

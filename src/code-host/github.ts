@@ -1,8 +1,8 @@
+import { GitHubTokenError } from "../git";
 import { z } from "zod";
 import {
   createFetchGitHubClient,
   createGitHubRepositoryAccess,
-  GitHubTokenError,
   listAppRepositories,
   readBranchTip,
   readCommitChecks,
