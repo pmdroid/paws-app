@@ -1,4 +1,3 @@
-export { runnerCredentialProfile } from "./credential-profiles";
 export { listExecutionProcesses, startTime } from "./processes";
 export { RUNNER_WORK_ROOT, runAgentSweep, startAgentSweep } from "./agent-sweep";
 export { repairRunnerOwnedAgentFiles } from "./repair-agent-home";

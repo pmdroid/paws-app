@@ -9,6 +9,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   readdirSync,
   writeFileSync,
 } from "node:fs";
@@ -944,17 +945,56 @@ test.skipIf(!shmTmpfs)(
   },
 );
 
-test("a refused newer sign-in leaves the live binding and pending renewal intact", async () => {
+test.each([true, false])(
+  "a rejected replacement preserves the pending renewal with stored binding %s",
+  async (known) => {
+    await withRunner(async ({ daemon, home, plane }) => {
+      if (known) {
+        plane.commands = () => [command("current-check", "login_check")];
+        await daemon.pollCommands();
+      } else runnerAgentCredentials(home).write(account, "claude", stored);
+      const dir = openRunnerAccountHome(home, account, "claude");
+      writeReturnedCredentials(dir, EXECUTION, "pending");
+      plane.version++;
+      plane.commands = () => [command("next-check", "login_check")];
+      plane.files = [{ path: ".codex/auth.json", data: "e30=" }];
+      expect((await daemon.pollCommands()).rejected).toEqual(["account_unavailable"]);
+      expect(existsSync(join(dir, ".claude/.credentials.json"))).toBe(true);
+      expect(readFileSync(join(dir, ".paws-returned", EXECUTION), "utf8")).toBe("pending");
+    });
+  },
+);
+
+test("a busy binding defers a new key until the prior execution releases it", async () => {
   await withRunner(async ({ daemon, home, plane }) => {
-    plane.commands = () => [command("current-check", "login_check")];
-    await daemon.pollCommands();
+    const path = ".paws/api-key.json";
+    const key = (value: string) => [{ path, data: Buffer.from(value).toString("base64") }];
+    plane.files = key("first");
+    plane.commands = () => [command("current-key", "login_check")];
+    expect((await daemon.pollCommands()).rejected).toEqual([]);
     const dir = openRunnerAccountHome(home, account, "claude");
-    writeReturnedCredentials(dir, EXECUTION, "pending");
+    const active = join(dir, ".paws-active");
+    mkdirSync(active, { recursive: true });
+    const hold = join(active, EXECUTION);
+    writeFileSync(hold, JSON.stringify({ scope: "0123456789abcdef" }));
     plane.version++;
-    plane.commands = () => [command("next-check", "login_check")];
-    plane.files = [{ path: ".claude/paws-oauth.json", data: "e30=" }];
+    plane.files = key("second");
+    plane.commands = () => [command("replace-key", "login_check")];
     expect((await daemon.pollCommands()).rejected).toEqual(["account_unavailable"]);
-    expect(existsSync(join(dir, ".claude/.credentials.json"))).toBe(true);
-    expect(readFileSync(join(dir, ".paws-returned", EXECUTION), "utf8")).toBe("pending");
+    expect(readFileSync(join(dir, path), "utf8")).toBe("first");
+    rmSync(hold);
+    expect((await daemon.pollCommands()).rejected).toEqual([]);
+    expect(readFileSync(join(dir, path), "utf8")).toBe("second");
+  });
+});
+
+test("a redirected home cannot abort the credential poll", async () => {
+  await withRunner(async ({ daemon, home, plane }) => {
+    runnerAgentCredentials(home).write(account, "claude", []);
+    const target = join(openRunnerAccountHome(home, account, "claude"), ".claude");
+    rmSync(target, { recursive: true });
+    symlinkSync(home, target);
+    plane.commands = () => [command("unsafe-check", "login_check")];
+    expect((await daemon.pollCommands()).rejected).toEqual(["account_unavailable"]);
   });
 });
