@@ -46,7 +46,6 @@ function host() {
   };
   const status = (agents: unknown) =>
     writeFileSync(join(root, "status.json"), JSON.stringify({ format: 1, agents }));
-  // What the installer leaves on disk for a plugin program, and its receipt.
   const program = (agent: string, version: string, id: string, revision = version) => {
     const folder = join(base, "plugin-agents", agent);
     const start = {} as Record<"adapter" | "review", string>;
@@ -421,7 +420,6 @@ test("a program whose files are gone or changed is not ready, asks for a repair 
     expect(state("codex")?.status).toBe("current");
     agents.apply([plugin, other]);
     expect(runner.requests().requests).toHaveLength(2);
-    // The installer gets a minute before it is asked again.
     writeFileSync(path, "marker");
     time += 59_999;
     agents.apply([plugin, other]);
@@ -460,7 +458,6 @@ test("a ready package is reported before the built-in of the same agent, and old
   runner.status({ claude: runner.program("claude", plugin.version, plugin.id, version).receipt });
   expect(agents.installed(true)).toEqual([{ ...row, status: "current" }, builtin]);
   expect(agentInventory(agents.installed(true)!, false)).toEqual([builtin]);
-  // An image can name a version whose folder it doesn't hold.
   rmSync(join(runner.base, "agents", "claude", "2.0.0"), { recursive: true });
   expect(agents.installed(true)).toEqual([{ ...row, status: "current" }]);
 });

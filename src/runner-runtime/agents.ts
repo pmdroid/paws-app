@@ -78,7 +78,6 @@ function startChecksum(root: string, link: string): string | null {
   return sha256;
 }
 
-/** Whether the installed program is the one Paws sent, and its launcher can start it now. */
 export function agentProgramReady(
   program: InstalledProgram,
   host: { base?: string; status?: string } = {},
