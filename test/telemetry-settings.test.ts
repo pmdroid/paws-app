@@ -4,14 +4,14 @@ import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { storedSecrets, useDatabaseSecrets } from "../src/credentials";
 import { handleTelemetrySettingsRequest } from "../src/settings";
-import {
-  createTelemetry,
-  readTelemetrySettings,
-  type ExporterConfig,
-  type ExporterLoaders,
-} from "../src/telemetry";
+import { createTelemetry, readTelemetrySettings } from "../src/telemetry";
 import { tempHome } from "./helpers";
 import { describePglite } from "./pglite-fixtures";
+import {
+  createOpenTelemetryExporter,
+  type ExporterConfig,
+  type ExporterLoaders,
+} from "../src/plugins";
 
 const url = "http://127.0.0.1:8787/api/settings/telemetry";
 const headers = { "content-type": "application/json", "x-paws-csrf": "csrf" };
@@ -58,7 +58,11 @@ describePglite((connect) => {
     homes.push(home);
     const secrets = await useDatabaseSecrets(handle.db, join(home, "secrets"));
     const fake = fakeLoaders(401);
-    const telemetry = createTelemetry({ version: "v1", instanceId: "h", exporters: fake.loaders });
+    const telemetry = createTelemetry({
+      version: "v1",
+      instanceId: "h",
+      exporter: createOpenTelemetryExporter(fake.loaders),
+    });
     const audits: string[] = [];
     const call = async (request: Request, role = "admin") =>
       (await handleTelemetrySettingsRequest(request, {

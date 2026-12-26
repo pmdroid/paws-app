@@ -136,7 +136,7 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/storage-cleanup`                                    | Startup sweep of old temporary files; the runner's legacy cleaner     |
 | `src/storage-backfill`                                   | Copying a host's Linear files into shared storage                     |
 | `src/storage-usage`                                      | Disk use per category under the Paws home, and stored snapshots       |
-| `src/telemetry`                                          | OTLP export: settings, header secret, exporters and export status     |
+| `src/telemetry`                                          | OTLP export: settings, header secret and export status                |
 | `src/vm-hosts`                                           | VM hosts: issue VM size and slots per machine                         |
 | `src/vm-provider-checks`                                 | VM provider key checks: when they run and the latest result kept      |
 | `src/webhook-body`                                       | Bounded webhook request bodies and raw signature checks               |

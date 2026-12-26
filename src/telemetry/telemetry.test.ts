@@ -8,13 +8,26 @@ import {
   TelemetrySettingsError,
   createTelemetry,
   parseTelemetrySettings,
-  type ExporterConfig,
-  type ExporterLoaders,
-  type ExporterSet,
   type TelemetryProtocol,
   type TelemetrySettings,
   type TelemetrySignal,
 } from ".";
+import {
+  createOpenTelemetryExporter,
+  type ExporterConfig,
+  type ExporterLoaders,
+  type ExporterSet,
+} from "../plugins";
+
+const METRIC = {
+  ...{ minute: 0, name: "x", labels: {}, count: 1, sum: 1, max: 1 },
+  ...{ buckets: null, gauge: null },
+};
+const TRACE = {
+  traceId: "0".repeat(31) + "1",
+  root: { name: "item", start: 1, end: 2, attributes: {} },
+  spans: [],
+};
 
 function fakes(fail?: ExportResult) {
   const made: { protocol: TelemetryProtocol; signal: string; config: ExporterConfig }[] = [];
@@ -55,7 +68,7 @@ function telemetry(loaders: ExporterLoaders) {
   const handle = createTelemetry({
     version: "git:abc",
     instanceId: "paws.example.com",
-    exporters: loaders,
+    exporter: createOpenTelemetryExporter(loaders),
     countFailure: (signal) => failed.push(signal),
   });
   return { handle, failed };
@@ -65,9 +78,9 @@ test("off by default: the emitters are no-ops and nothing is built or sent", asy
   const { made, memory, loaders } = fakes();
   const { handle } = telemetry(loaders);
   await handle.apply(DEFAULT_TELEMETRY_SETTINGS, "secret");
-  handle.metrics.createCounter("x").add(1);
-  handle.logs.emit({ body: "x" });
-  handle.traces.startSpan("x").end();
+  handle.exportMetricMinutes([METRIC]);
+  handle.sendLogs([{ body: "x", attributes: {} }]);
+  await handle.sendTrace(TRACE);
   await handle.flush();
   expect(made).toEqual([]);
   expect(memory.logs.getFinishedLogRecords()).toEqual([]);
@@ -172,8 +185,8 @@ test("a failing transport counts the failure and never throws to the caller", as
   const { handle, failed } = telemetry(loaders);
   expect(await handle.check(on(), null)).toEqual({ ok: false, status: 401, error: "Unauthorized" });
   await handle.apply(on({ traces: { ...on().traces, enabled: true } }), null);
-  handle.logs.emit({ body: "alert" });
-  handle.traces.startSpan("item").end();
+  handle.sendLogs([{ body: "alert", attributes: {} }]);
+  await handle.sendTrace(TRACE);
   await handle.flush();
   expect(failed.sort()).toEqual(["logs", "traces"]);
   expect(handle.status().logs.failuresLastHour).toBe(1);
@@ -184,13 +197,13 @@ test("turning export off drops queued records and an exporter that cannot load i
   const { memory, loaders } = fakes();
   const { handle } = telemetry(loaders);
   await handle.apply(on(), null);
-  handle.logs.emit({ body: "kept" });
+  handle.sendLogs([{ body: "kept", attributes: {} }]);
   await handle.flush();
   expect(memory.logs.getFinishedLogRecords().map((r) => r.body)).toEqual(["kept"]);
   expect(handle.status().logs.lastExportAt).not.toBeNull();
-  handle.logs.emit({ body: "dropped" });
+  handle.sendLogs([{ body: "dropped", attributes: {} }]);
   await handle.apply(on({ enabled: false }), null);
-  handle.logs.emit({ body: "after" });
+  handle.sendLogs([{ body: "after", attributes: {} }]);
   await handle.flush();
   expect(memory.logs.getFinishedLogRecords().map((r) => r.body)).toEqual(["kept"]);
   const broken = { ...fakes().loaders, grpc: () => Promise.reject(new Error("no grpc")) };
