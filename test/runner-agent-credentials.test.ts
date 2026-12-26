@@ -921,7 +921,7 @@ test("a failed renewal upload blocks new turns until confirmed by Paws", async (
   });
 }, 30000);
 
-test.each(["worker", "upload", "sibling", "delayed"])(
+test.each(["worker", "upload", "sibling", "delayed", "queued"])(
   "VM reboot with an unconfirmed %s",
   async (stage) => {
     const sibling = stage === "sibling";
@@ -941,9 +941,14 @@ test.each(["worker", "upload", "sibling", "delayed"])(
         daemon.returnCredentials("before-reboot", EXECUTION, Buffer.from(sealed));
       } else if (stage !== "worker") agentTurn(daemon, home, "before-reboot");
       if (sibling) daemon.returnCredentials("unresolved", EXECUTION, null);
-      plane.failUploads = !sibling;
+      if (stage === "queued")
+        plane.beforeUpload = async () => {
+          plane.commands = () => [command("queued", "login_check")];
+          await daemon.pollCommands();
+        };
+      plane.failUploads = !(sibling || stage === "queued");
       await sync(daemon);
-      if (sibling) plane.version++;
+      if (!plane.failUploads) plane.version++;
       daemon.close();
       rmSync(store!, { recursive: true });
       mkdirSync(store!, { mode: 0o700 });

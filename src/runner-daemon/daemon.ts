@@ -612,15 +612,11 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
       cleanNewHome = !stored && files.hasHome?.(named.account) === false;
       if (rotating)
         yield* tx.exec(q.insert(supersededReturn).values({ id: command.id }).onConflictDoNothing());
-      else if (options.credentialStore && rotatingRunnerCredential(written))
-        yield* tx.exec(
-          q.insert(credentialReturnHold).values({
-            id: command.id,
-            bindingId,
-            version: held?.version ?? credential.version,
-            executionId: active,
-          }),
-        );
+      else if (options.credentialStore && rotatingRunnerCredential(written)) {
+        const version = held ? held.version + (held.upload ? 1 : 0) : credential.version;
+        const hold = { id: command.id, bindingId, version, executionId: active };
+        yield* tx.exec(q.insert(credentialReturnHold).values(hold));
+      }
       if (!held?.upload && !held?.latest)
         files.write(named.account, named.agent, rotating ? [] : written);
     } catch (error) {
