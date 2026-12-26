@@ -6,8 +6,11 @@ import { readSettingSteps, updateSettingSteps } from "./settings";
 const settingKey = (workspaceId: string) => `alert.destinations:${workspaceId}`;
 const deliveryKey = (workspaceId: string) => `alert:chat:${workspaceId}:`;
 
+// Why: Each level is sent once a month, so the tries last through an outage of about 20 minutes.
+const MAX_ATTEMPTS = 25;
+
 type AlertDestinations = { chat: boolean };
-export type AlertDelivery = { workspaceId: string; title: string; text: string; page: string };
+export type AlertDelivery = { workspaceId: string; title: string; text: string };
 
 export function* alertDestinationsSteps(q: Q, workspaceId: string) {
   const stored = yield* readSettingSteps(q, settingKey(workspaceId));
@@ -29,6 +32,7 @@ export function* enqueueAlertSteps(q: Q, key: string, alert: AlertDelivery, now:
     op: "chat",
     idempotencyKey: `${deliveryKey(alert.workspaceId)}${key}`,
     payload: alert,
+    maxAttempts: MAX_ATTEMPTS,
     now,
   });
 }

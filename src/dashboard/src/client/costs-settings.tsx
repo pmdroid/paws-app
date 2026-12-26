@@ -281,11 +281,12 @@ function ChatAlertsForm({ initial }: { initial: Destinations }) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<Message | null>(null);
   const stored = chat?.service === service;
+  const secondary = { type: "button", variant: "neutral", size: "sm" } as const;
 
-  function act(done: string, path: string, init: RequestInit) {
+  function act(done: string, init: RequestInit) {
     setBusy(true);
     setMessage(null);
-    void request<Destinations | { sent: true }>(path, init)
+    void request<Destinations | { sent: true }>(DESTINATIONS, init)
       .then((result) => {
         if (!("sent" in result)) {
           setSaved(result);
@@ -300,13 +301,16 @@ function ChatAlertsForm({ initial }: { initial: Destinations }) {
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const next = { service, enabled, ...(url ? { url } : {}) };
-    act("Chat alerts saved.", DESTINATIONS, write("PUT", { chat: next }));
+    act("Chat alerts saved.", write("PUT", { chat: next }));
   }
 
   return (
     <form aria-label="Chat alerts" onSubmit={save}>
       <fieldset disabled={busy}>
-        <SettingsRow label="Send to chat" hint="Sends each new budget level once.">
+        <SettingsRow
+          label="Send to chat"
+          hint="Sends each budget level once a month, even if the budget changes."
+        >
           <SettingsChoice
             kind="toggle"
             label="Enabled"
@@ -339,7 +343,7 @@ function ChatAlertsForm({ initial }: { initial: Destinations }) {
             placeholder={stored ? "Saved" : "https://"}
             required={!stored}
             value={url}
-            onChange={(event) => setUrl(event.target.value)}
+            onInput={(event) => setUrl(event.currentTarget.value)}
           />
         </SettingsRow>
         <div className="flex flex-wrap gap-2 border-t border-border pt-3">
@@ -349,20 +353,15 @@ function ChatAlertsForm({ initial }: { initial: Destinations }) {
           {chat && (
             <>
               <Button
-                type="button"
-                variant="neutral"
-                size="sm"
-                onClick={() => act("Test message sent.", `${DESTINATIONS}/test`, write("POST"))}
+                {...secondary}
+                disabled={!stored || url !== ""}
+                onClick={() => act("Test message sent.", write("POST"))}
               >
                 Send test
               </Button>
               <Button
-                type="button"
-                variant="neutral"
-                size="sm"
-                onClick={() =>
-                  act("Chat address removed.", DESTINATIONS, write("PUT", { chat: null }))
-                }
+                {...secondary}
+                onClick={() => act("Chat address removed.", write("PUT", { chat: null }))}
               >
                 Remove
               </Button>

@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { ulid } from "../core";
 import { readSecretFile, refreshStoredSecrets, removeSecret, saveSecret } from "../credentials";
+import { OutboxFinalDisposition } from "../db";
 import { postWebhook, webhookUrl, type DeliveryTransport } from "../workspace-webhooks";
 
 export const chatServiceSchema = z.enum(["slack", "discord", "teams"]);
@@ -27,18 +28,18 @@ export async function readChatDestination(secretsDir: string, workspaceId: strin
   return text === null ? null : chatSchema.parse(JSON.parse(text));
 }
 
-export const saveChatDestination = (
-  secretsDir: string,
+export function saveChatDestination(
+  dir: string,
   workspaceId: string,
-  chat: ChatDestination,
-) => saveSecret(chatPath(secretsDir, workspaceId), JSON.stringify(chat));
-
-export const removeChatDestination = (secretsDir: string, workspaceId: string) =>
-  removeSecret(chatPath(secretsDir, workspaceId));
+  chat: ChatDestination | null,
+) {
+  const path = chatPath(dir, workspaceId);
+  return chat === null ? removeSecret(path) : saveSecret(path, JSON.stringify(chat));
+}
 
 const slackText = (text: string) =>
   text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
-const discordText = (text: string) => text.replace(/[\\`*_~|>#[\]()<]/g, "\\$&");
+const discordText = (text: string) => text.replace(/[\\`*_~|<>#[\]()]/g, "\\$&");
 
 export function chatBody(service: ChatDestination["service"], message: AlertMessage) {
   const heading = `${message.workspace}: ${message.title}`;
@@ -51,10 +52,7 @@ export function chatBody(service: ChatDestination["service"], message: AlertMess
       content: `**${discordText(heading)}**\n${discordText(message.text)}\n<${message.link}>`,
       allowed_mentions: { parse: [] },
     };
-  const line = (text: string, style: object = {}) => ({
-    type: "RichTextBlock",
-    inlines: [{ type: "TextRun", text, ...style }],
-  });
+  const line = (text: string) => ({ type: "RichTextBlock", inlines: [{ type: "TextRun", text }] });
   return {
     type: "message",
     attachments: [
@@ -64,7 +62,7 @@ export function chatBody(service: ChatDestination["service"], message: AlertMess
           $schema: "http://adaptivecards.io/schemas/adaptive-card.json",
           type: "AdaptiveCard",
           version: "1.4",
-          body: [line(heading, { weight: "Bolder" }), line(message.text)],
+          body: [line(heading), line(message.text)],
           actions: [{ type: "Action.OpenUrl", title: "Open Costs", url: message.link }],
         },
       },
@@ -79,14 +77,16 @@ export async function sendChat(
   transport?: DeliveryTransport,
 ) {
   const body = JSON.stringify(chatBody(chat.service, message));
-  let status: number;
-  try {
-    const event = { id: ulid(), timestamp: Date.now(), body, secret: null };
-    status = await postWebhook({ url: chat.url, ...event, ...options }, transport);
-  } catch {
-    // Security: The cause can name the address, and the address is the key to the channel.
+  const event = { id: ulid(), timestamp: Date.now(), body, secret: null };
+  const status = await postWebhook({ url: chat.url, ...event, ...options }, transport).catch(
+    (cause) => {
+      if (cause instanceof OutboxFinalDisposition) throw cause;
+      return null;
+    },
+  );
+  // Security: The cause can name the address, and the address is the key to the channel.
+  if (status === null)
     throw new Error("The chat service could not be reached at a public address.");
-  }
   if (status < 200 || status > 299)
     throw new Error(`The chat service refused the message with status ${status}.`);
 }

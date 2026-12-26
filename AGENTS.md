@@ -43,6 +43,7 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/onboarding-start.ts`        | Onboarding startup                                                    |
 | `src/account-management`         | Dashboard agent accounts, runner bindings and eligibility preview     |
 | `src/acp`                        | ACP agents, permissions, worktrees, checkpoints and tool servers      |
+| `src/alert-destinations`         | Where alerts of a workspace go: chat settings, formats and sending    |
 | `src/alerts`                     | Health alerts read from metrics, jobs, outbox and Closeout            |
 | `src/agent-catalog`              | Agent and model catalog and registry                                  |
 | `src/agent-sessions`             | Stored agent session snapshots and their object storage               |

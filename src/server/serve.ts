@@ -59,11 +59,7 @@ import { recordDuration } from "../metrics";
 import { observeRequest, type RequestMetrics } from "./request-metrics";
 import { COST_BUDGET_PATH, handleCostBudgetRequest, type createCostsHandler } from "../costs";
 import { ALERTS_PATH, readAlerts, type DeployLagCheck } from "../alerts";
-import {
-  ALERT_DESTINATIONS_PATH,
-  ALERT_DESTINATIONS_TEST_PATH,
-  handleAlertDestinationsRequest,
-} from "../alert-destinations";
+import { ALERT_DESTINATIONS_PATH, handleAlertDestinationsRequest } from "../alert-destinations";
 import type { PublicTls } from "../deployment";
 import {
   DEFAULT_HOST,
@@ -1296,10 +1292,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
     );
   if (path === COST_BUDGET_PATH && secrets.store)
     return handleCostBudgetRequest(request, secrets.store, principal, csrfToken, workspace?.origin);
-  if (
-    (path === ALERT_DESTINATIONS_PATH || path === ALERT_DESTINATIONS_TEST_PATH) &&
-    secrets.store
-  ) {
+  if (path === ALERT_DESTINATIONS_PATH && secrets.store) {
     const runtime = loadRuntime(secrets.statusEnv ?? process.env);
     return handleAlertDestinationsRequest(request, {
       store: secrets.store,

@@ -4,15 +4,20 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   ALERT_DESTINATIONS_PATH,
-  ALERT_DESTINATIONS_TEST_PATH,
   alertDeliverer,
   handleAlertDestinationsRequest,
 } from "../src/alert-destinations";
 import { FakeClock } from "../src/core";
+import { useDatabaseSecrets } from "../src/credentials";
 import {
+  alertFactsSteps,
+  deadOutboxCountSteps,
   OutboxDispatcher,
+  readSecretSteps,
   recordCostBudgetLevelsSteps,
   saveCostBudgetSteps,
+  secretVersionsSteps,
+  writeSecretSteps,
   type Db,
 } from "../src/db";
 import { setJournalSink } from "../src/journal";
@@ -29,9 +34,12 @@ let next = 0;
 let restoreJournal = () => {};
 
 type Sent = { url: string; host: string | null; signed: boolean; body: Record<string, unknown> };
-const receiver = { sent: [] as Sent[], status: 200, address: "8.8.8.8" };
+const receiver = { sent: [] as Sent[], status: 200, address: "8.8.8.8", onResolve: async () => {} };
 const transport = {
-  resolve: async () => [{ address: receiver.address, family: 4 }],
+  resolve: async () => {
+    await receiver.onResolve();
+    return [{ address: receiver.address, family: 4 }];
+  },
   post: async (url: URL, init: RequestInit) => {
     const headers = new Headers(init.headers);
     receiver.sent.push({
@@ -47,7 +55,7 @@ const transport = {
 beforeEach(() => {
   workspaceId = `workspace-${++next}`;
   journal.length = 0;
-  Object.assign(receiver, { sent: [], status: 200, address: "8.8.8.8" });
+  Object.assign(receiver, { sent: [], status: 200, address: "8.8.8.8", onResolve: async () => {} });
   restoreJournal = setJournalSink((line) => void journal.push(line));
 });
 afterEach(() => {
@@ -57,8 +65,7 @@ afterEach(() => {
 afterAll(() => rmSync(secretsDir, { recursive: true, force: true }));
 
 async function call(db: Db, method: string, body?: unknown, options: object = {}) {
-  const path = method === "POST" ? ALERT_DESTINATIONS_TEST_PATH : ALERT_DESTINATIONS_PATH;
-  const request = new Request(`http://127.0.0.1:8787${path}`, {
+  const request = new Request(`http://127.0.0.1:8787${ALERT_DESTINATIONS_PATH}`, {
     method,
     headers: { "x-paws-csrf": "csrf", "content-type": "application/json" },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -202,12 +209,16 @@ describeSharedPglite((db) => {
     receiver.sent = [];
     receiver.status = 404;
     await raise(db(), [50, 80]);
-    await send(8);
-    expect(receiver.sent).toHaveLength(5);
+    await send(30);
+    expect(receiver.sent).toHaveLength(25);
     expect((await call(db(), "GET")).body.last).toMatchObject({
       status: "failed",
       error: "The chat service refused the message with status 404.",
     });
+    // Why: One deleted channel must not mark Paws as unhealthy or show in other workspaces.
+    expect(await db().run(deadOutboxCountSteps)).toBe(0);
+    const since = { jobs: 0, testTimeouts: 0, deadOutbox: 0 };
+    expect((await db().run((q) => alertFactsSteps(q, NOW, since))).deadOutbox).toEqual([]);
   });
 
   test("turning alerts off drops a waiting message, and removing the address forgets it", async () => {
@@ -220,6 +231,42 @@ describeSharedPglite((db) => {
     expect((await call(db(), "GET")).body.last.status).toBe("skipped");
     expect((await call(db(), "PUT", { chat: null })).body.chat).toBeNull();
     expect((await call(db(), "POST")).status).toBe(409);
+  });
+
+  test("an address changed while a message is on its way gets the message instead", async () => {
+    const send = sender(db());
+    await turnOn(db());
+    await raise(db(), [50]);
+    receiver.onResolve = async () => {
+      receiver.onResolve = async () => {};
+      await turnOn(db(), "slack", `${ADDRESS}-new`);
+    };
+    await send(2);
+    expect(receiver.sent.map((sent) => sent.url)).toEqual([`https://8.8.8.8/${TOKEN}-new`]);
+  });
+
+  test("another workspace's address, state and deliveries stay apart", async () => {
+    const send = sender(db());
+    await turnOn(db());
+    await raise(db(), [50]);
+    await send();
+    const other = { principal: { role: "admin", userId: null, workspaceId: "workspace-other" } };
+    expect((await call(db(), "GET", undefined, other)).body).toEqual({ chat: null, last: null });
+    expect((await call(db(), "POST", undefined, other)).status).toBe(409);
+  });
+
+  test("removing works after another Paws process saved the address", async () => {
+    const secrets = await useDatabaseSecrets(db(), secretsDir);
+    try {
+      await turnOn(db());
+      for (const { name, version } of await db().run(secretVersionsSteps)) {
+        const { value } = (await db().run((q) => readSecretSteps(q, name)))!;
+        await db().run((q) => writeSecretSteps(q, name, value, version));
+      }
+      expect((await call(db(), "PUT", { chat: null })).body.chat).toBeNull();
+    } finally {
+      await secrets.close();
+    }
   });
 
   test("the test button reports a refusal and a private address without the address", async () => {

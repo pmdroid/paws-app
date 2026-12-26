@@ -27,7 +27,7 @@ export async function alertMessage(
     workspace,
     title: alert.title,
     text: alert.text,
-    link: dashboardUrl(origin, alert.page),
+    link: dashboardUrl(origin, "/costs"),
   };
 }
 
@@ -35,15 +35,21 @@ export function alertDeliverer(options: AlertDestinationOptions) {
   const { store, secretsDir, transport } = options;
   return async (row: OutboxRow, context: OutboxDeliveryContext) => {
     const alert = row.payload as AlertDelivery;
-    const on = async () =>
-      (await store.run((q) => alertDestinationsSteps(q, alert.workspaceId))).chat;
-    const chat = (await on()) ? await readChatDestination(secretsDir, alert.workspaceId) : null;
-    if (!chat) throw new OutboxFinalDisposition("dropped", "Chat alerts are off.");
-    const { signal, isCurrent } = context;
+    const destination = async () => {
+      const on = await store.run((q) => alertDestinationsSteps(q, alert.workspaceId));
+      if (!on.chat) throw new OutboxFinalDisposition("dropped", "Chat alerts are off.");
+      const saved = await readChatDestination(secretsDir, alert.workspaceId);
+      if (!saved) throw new Error("No chat address is saved.");
+      return saved;
+    };
+    const chat = await destination();
+    // Why: An admin can change the address while its host name is looked up.
+    const beforeSend = async () =>
+      (await destination()).url === chat.url && (await context.isCurrent());
     await sendChat(
       chat,
       await alertMessage(options, alert),
-      { signal, beforeSend: async () => (await on()) && (await isCurrent()) },
+      { signal: context.signal, beforeSend },
       transport,
     );
   };

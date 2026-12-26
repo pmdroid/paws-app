@@ -336,6 +336,48 @@ async function openSettings(window: Window) {
   return window.document.querySelector('section[aria-label="Model prices"]');
 }
 
+test("Send test is only offered for the saved chat address, which the page never shows", async () => {
+  const writes: unknown[] = [];
+  const saved = { chat: { service: "slack", enabled: true }, last: null };
+  await withCostsPage(
+    true,
+    async (url, init) => {
+      if (url === "/api/settings/alert-destinations") {
+        if (init?.method === "PUT") writes.push(JSON.parse(String(init.body)));
+        return Response.json(init?.method === "POST" ? { sent: true } : saved);
+      }
+      if (url.startsWith("/api/settings/"))
+        return Response.json({ seenModels: [], prices: [], runners: [], runs: [] });
+      return Response.json({ total, entries: [] });
+    },
+    async (window) => {
+      await openSettings(window);
+      const form = window.document.querySelector('form[aria-label="Chat alerts"]')!;
+      const button = [...form.querySelectorAll("button")].find(
+        (b) => b.textContent === "Send test",
+      )!;
+      await press(window, button);
+      expect(form.textContent).toContain("Test message sent.");
+      const address = form.querySelector<HTMLInputElement>("#alert-chat-url")!;
+      expect([address.value, address.placeholder]).toEqual(["", "Saved"]);
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!.call(
+          address,
+          "https://hooks.example.com/new",
+        );
+        address.dispatchEvent(new window.Event("input", { bubbles: true }));
+      });
+      expect(button.disabled).toBe(true);
+      await act(async () =>
+        form.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true })),
+      );
+      const chat = { service: "slack", enabled: true, url: "https://hooks.example.com/new" };
+      expect(writes).toEqual([{ chat }]);
+      expect([address.value, button.disabled]).toEqual(["", false]);
+    },
+  );
+});
+
 test("an admin edits a Codex model price and saves USD rates as integer micros", async () => {
   const price = {
     ...model,

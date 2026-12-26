@@ -55,21 +55,7 @@ function abortable<T>(operation: Promise<T>, signal: AbortSignal): Promise<T> {
   });
 }
 
-function signedHeaders(input: { id: string; timestamp: number; body: string; secret: string }) {
-  const timestamp = String(Math.floor(input.timestamp / 1000));
-  const signature = createHmac("sha256", input.secret)
-    .update(`${timestamp}.${input.id}.${input.body}`)
-    .digest("hex");
-  return {
-    "paws-webhook-id": input.id,
-    "paws-webhook-timestamp": timestamp,
-    "paws-webhook-signature": `v1=${signature}`,
-  };
-}
-
-/* Why: A chat service gives out an address that carries its own key in the path or the query. With a
- * null secret the body goes there alone, without Paws' signed headers.
- */
+// Why: A chat address carries its own key, so a null secret allows a query and sends no signature.
 export async function postWebhook(
   input: {
     url: string;
@@ -103,7 +89,10 @@ export async function postWebhook(
    */
   const pinned = new URL(url);
   pinned.hostname = address.family === 6 ? `[${address.address}]` : address.address;
-  const signed = input.secret === null ? {} : signedHeaders({ ...input, secret: input.secret });
+  const timestamp = String(Math.floor(input.timestamp / 1000));
+  const signature = createHmac("sha256", input.secret ?? "")
+    .update(`${timestamp}.${input.id}.${input.body}`)
+    .digest("hex");
   signal.throwIfAborted();
   if (input.beforeSend && !(await input.beforeSend()))
     throw new Error("Webhook delivery is no longer current.");
@@ -115,7 +104,11 @@ export async function postWebhook(
     headers: {
       host: url.host,
       "content-type": "application/json",
-      ...signed,
+      ...(input.secret !== null && {
+        "paws-webhook-id": input.id,
+        "paws-webhook-timestamp": timestamp,
+        "paws-webhook-signature": `v1=${signature}`,
+      }),
       ...(input.subscriptionId ? { "paws-webhook-subscription": input.subscriptionId } : {}),
       ...(input.challenge ? { "paws-webhook-challenge": input.challenge } : {}),
     },

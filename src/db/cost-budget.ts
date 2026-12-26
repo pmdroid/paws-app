@@ -136,7 +136,7 @@ export function* recordCostBudgetLevelsSteps(
     yield* enqueueAlertSteps(
       q,
       `cost_budget:${month}:${level}`,
-      { workspaceId, title: costBudgetTitle(month, level), text: detail, page: "/costs" },
+      { workspaceId, title: costBudgetTitle(month, level), text: detail },
       input.now,
     );
   return levels;
