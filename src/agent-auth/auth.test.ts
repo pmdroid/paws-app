@@ -26,7 +26,13 @@ import {
   writeAgentCredentialSteps,
 } from "../credentials";
 import { createAccountUsage, createAgentAuth } from "./index";
-import { createCodexProvider, type AgentProvider, type AgentUsageResult } from "../plugins";
+import {
+  agentSignIn,
+  createClaudeProvider,
+  createCodexProvider,
+  type AgentProvider,
+  type AgentUsageResult,
+} from "../plugins";
 import { fakeCodexOAuth } from "./fake";
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => {
@@ -95,6 +101,32 @@ async function setup(signedIn = false, agent: "codex" | "claude" = "codex") {
     },
   };
 }
+function claudeTokenMethod(now: () => number) {
+  const method = agentSignIn(
+    createClaudeProvider(now, async () => true),
+    "subscription",
+  );
+  if (method.kind !== "token") throw new Error("Expected a token method");
+  return method;
+}
+test("the token method reports the renewal window without inspecting a CLI login", async () => {
+  const NOW = 1_800_000_000_000;
+  const method = claudeTokenMethod(() => NOW);
+  const credential = (await method.check("sk-ant-oat01-fake"))!;
+  const warning = credential.expiresAt - 14 * 86_400_000;
+  expect(method.tokenHealth!(credential, warning - 1)?.health).toBe("healthy");
+  expect(method.tokenHealth!(credential, warning)).toEqual({
+    health: "expiring",
+    expiresAt: credential.expiresAt,
+  });
+  expect(
+    method.tokenHealth!(
+      { files: [{ path: ".claude/.credentials.json", data: "e30=" }], expiresAt: 0 },
+      NOW,
+    ),
+  ).toBeNull();
+});
+
 test("usage ignores an unavailable saved method and one removed mid-read", async () => {
   const s = await setup(true);
   const raw = () => s.db.run((q) => readAgentAuthSteps(q, s.id));
@@ -118,6 +150,11 @@ test("usage ignores an unavailable saved method and one removed mid-read", async
   });
   await usage.tick();
   expect(calls).toBe(0);
+  await s.db.transaction((q) => setAgentAccountSignInMethodSteps(q, s.id, null));
+  provider.signIns = [...base.signIns, { ...base.signIns[0], id: "another" }];
+  await usage.tick();
+  expect(calls).toBe(0);
+  await s.db.transaction((q) => setAgentAccountSignInMethodSteps(q, s.id, "device"));
   provider.signIns = base.signIns;
   await usage.tick();
   expect(calls).toBe(1);
@@ -423,6 +460,7 @@ test.each(["claude", "codex"] as const)(
   async (agent) => {
     const s = await setup(agent === "codex", agent);
     const clock = new FakeClock(s.now());
+    const token = await claudeTokenMethod(s.now).check("sk-ant-oat01-fake");
     const saveToken = (version: number) =>
       s.db.transaction((q) =>
         writeAgentCredentialSteps(q, s.dir, {
@@ -431,7 +469,7 @@ test.each(["claude", "codex"] as const)(
           version,
           now: clock.now(),
           replaced: true,
-          blob: JSON.stringify([{ path: ".claude/paws-oauth.json", data: "e30=" }]),
+          blob: JSON.stringify(token!.files),
         }),
       );
     if (agent === "claude") await saveToken(1);

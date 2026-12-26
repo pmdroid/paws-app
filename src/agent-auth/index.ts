@@ -359,7 +359,7 @@ export function createAgentAuth(options: {
     },
   };
 }
-export { createAccountUsage, createSignInPolicy } from "./account-usage";
+export { createAccountUsage } from "./account-usage";
 export {
   checkApiKey,
   fakeApiKeyProvider,

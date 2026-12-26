@@ -125,6 +125,7 @@ describePglite((connect) => {
         provider: (agent) =>
           enabled && agent === id
             ? {
+                ...createFakeAgentProvider(),
                 usage: async (credential) => {
                   seen.push(credential.files);
                   return {
@@ -146,6 +147,59 @@ describePglite((connect) => {
       enabled = false;
       await usage.tick();
       expect(seen).toHaveLength(2);
+
+      const entered = Promise.withResolvers<void>();
+      const resume = Promise.withResolvers<void>();
+      const queued = Promise.withResolvers<void>();
+      const provider = createFakeAgentProvider();
+      const method = provider.signIns[0];
+      if (method?.kind !== "token") throw new Error("Expected a token method");
+      let checks = 0;
+      method.tokenHealth = () => {
+        checks++;
+        return null;
+      };
+      provider.usage = async ({ files }) => {
+        seen.push(files);
+        entered.resolve();
+        await resume.promise;
+        return { state: "sign-in-refused", retryAfterMs: null };
+      };
+      enabled = true;
+      let waiting = false;
+      const reader = () => {
+        if (waiting) queued.resolve();
+        return enabled ? provider : undefined;
+      };
+      const poll = createAccountUsage({ store, secretsDir, provider: reader });
+      const first = poll.tick();
+      await entered.promise;
+      waiting = true;
+      const next = poll.tick(account.id);
+      await queued.promise;
+      enabled = false;
+      resume.resolve();
+      await Promise.all([first, next]);
+      expect(checks).toBe(1);
+      expect(seen).toHaveLength(3);
+      expect(await stored()).toMatchObject({ state: "ok" });
+
+      enabled = true;
+      await createAccountUsage({
+        secretsDir,
+        provider: reader,
+        store: {
+          ...store,
+          async transaction(body) {
+            const result = await store.transaction(body);
+            enabled = false;
+            return result;
+          },
+        },
+      }).tick();
+      expect(enabled).toBe(false);
+      expect(checks).toBe(1);
+      expect(seen).toHaveLength(3);
     } finally {
       rmSync(secretsDir, { recursive: true, force: true });
       await close();

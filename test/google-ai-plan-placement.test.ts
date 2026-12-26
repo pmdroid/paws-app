@@ -1,7 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { createSignInPolicy } from "../src/agent-auth";
 import {
-  postgresDb,
   agentAccountOverviewSteps,
   insertRunSteps,
   listAgentBindings,
@@ -30,11 +28,7 @@ const MODEL = "google-ai-plan/gemini-4-neon";
 async function fixture(stored = true) {
   const store = await tempStore();
   close = store.close;
-  const db = postgresDb(
-    store.db.orm,
-    undefined,
-    createSignInPolicy(() => undefined),
-  );
+  const { db } = store;
   const { pair, queue, workspace, userId } = await workspaceWithRunners(db);
   const runnerId = await pair("plan", 2, null);
   await signInFixtureRunner(db, runnerId, "opencode");
