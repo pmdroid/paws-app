@@ -122,8 +122,9 @@ export async function reserveIssueVmAllocation(
       from: input.now,
       to: Number.MAX_SAFE_INTEGER,
     });
-    if (later.some((row) => row.startedAt > input.now && row.cleanup !== "not_allocated"))
-      return { ok: false, reason: "monthly_limit" };
+    for (const row of later)
+      if ((row.endedAt ?? row.startedAt) > input.now && row.cleanup !== "not_allocated")
+        return { ok: false, reason: "monthly_limit" };
     const spend = yield* issueVmSpendSteps(q, { workspaceId: vm.workspaceId, at: input.now });
     if (spend.spentUsd === null) return { ok: false, reason: "monthly_limit" };
     const remaining =
