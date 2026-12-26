@@ -137,6 +137,8 @@ export function createAccountManagement(
     const [, order, accountId, action] = match;
     const method = request.method;
     const userId = principal.userId;
+    const belongsToMember = (account: { ownerUserId: string | null }) =>
+      account.ownerUserId === userId;
     const agentName = (id: string) =>
       legacyAgent(id)
         ? Promise.resolve(resolve(id).label)
@@ -172,7 +174,7 @@ export function createAccountManagement(
     try {
       const requireOwner = async (id: string) => {
         const account = await store.run((q) => getAgentAccountSteps(q, workspaceId, id));
-        if (account.ownerUserId !== userId)
+        if (!belongsToMember(account))
           throw new AgentAccountError(
             "not-your-account",
             "Agent account belongs to another member",
@@ -225,7 +227,7 @@ export function createAccountManagement(
               !stored?.blob ||
               stored.agent !== agent ||
               live?.agent !== agent ||
-              live.ownerUserId !== userId ||
+              !belongsToMember(live) ||
               live.workspaceId !== workspaceId
             )
               return account;
