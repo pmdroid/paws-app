@@ -1,3 +1,4 @@
+import { MOVED_VM_OPTIONS, vmOptionDefaults } from "./vm-options-migration";
 import { saveSettingsSections } from "./file";
 
 export type IssueVmSettings = {
@@ -15,9 +16,6 @@ const ISSUE_VM_KEYS = {
   per_member: { field: "perMember", min: 0, max: 50, fallback: 2 },
   workspace_max: { field: "workspaceMax", min: 0, max: 500, fallback: 10 },
   delete_after_hours: { field: "deleteAfterHours", min: 1, max: 1440, fallback: 1 },
-  exe_dev_image: { field: "exeDevImage", fallback: false },
-  exe_dev_standalone: { field: "exeDevStandalone", fallback: false },
-  boat_prepare_snapshot: { field: "boatPrepareSnapshot", fallback: true },
 } as const;
 
 type IssueVmKey = keyof typeof ISSUE_VM_KEYS;
@@ -30,11 +28,6 @@ function isIssueVmKey(key: string): key is IssueVmKey {
 
 function assignIssueVmValue(settings: StoredIssueVmSettings, key: IssueVmKey, value: unknown) {
   const spec = ISSUE_VM_KEYS[key];
-  if (!("min" in spec)) {
-    if (typeof value !== "boolean") throw new Error(`issue_vm.${key} must be a boolean`);
-    settings[spec.field] = value;
-    return;
-  }
   const { min, max } = spec;
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value < min || value > max)
     throw new Error(`issue_vm.${key} must be a whole number from ${min} to ${max}`);
@@ -46,7 +39,7 @@ export function assignIssueVmKey(
   key: string,
   value: string | number | boolean | string[],
 ): void {
-  if (key === "delete_after_days") return;
+  if (key === "delete_after_days" || MOVED_VM_OPTIONS.some((entry) => entry.key === key)) return;
   if (!isIssueVmKey(key))
     throw new Error(`Saved settings have an unknown key: issue_vm.${key} (use ${KEYS.join(", ")})`);
   try {
@@ -57,17 +50,19 @@ export function assignIssueVmKey(
 }
 
 export function issueVmSettings(stored: StoredIssueVmSettings | undefined): IssueVmSettings {
-  return Object.fromEntries(
-    KEYS.map((key) => {
-      const { field, fallback } = ISSUE_VM_KEYS[key];
-      return [field, stored?.[field] ?? fallback];
-    }),
-  ) as IssueVmSettings;
+  return {
+    perMember: stored?.perMember ?? ISSUE_VM_KEYS.per_member.fallback,
+    workspaceMax: stored?.workspaceMax ?? ISSUE_VM_KEYS.workspace_max.fallback,
+    deleteAfterHours: stored?.deleteAfterHours ?? ISSUE_VM_KEYS.delete_after_hours.fallback,
+    ...vmOptionDefaults(stored),
+  };
 }
 
 export function parseIssueVmSettings(value: unknown): StoredIssueVmSettings {
   if (typeof value !== "object" || value === null || Array.isArray(value))
     throw new Error("issue_vm must be an object");
+  if (MOVED_VM_OPTIONS.some(({ field }) => Object.hasOwn(value, field)))
+    throw new Error("Change provider options in Workspace › Runner VMs.");
   const fields: string[] = KEYS.map((key) => ISSUE_VM_KEYS[key].field);
   const unknown = Object.keys(value).find((name) => !fields.includes(name));
   if (unknown !== undefined)
@@ -76,14 +71,13 @@ export function parseIssueVmSettings(value: unknown): StoredIssueVmSettings {
   for (const key of KEYS) {
     const spec = ISSUE_VM_KEYS[key];
     const raw = (value as Record<string, unknown>)[spec.field];
-    if (raw !== undefined && (raw !== null || !("min" in spec)))
-      assignIssueVmValue(settings, key, raw);
+    if (raw !== undefined && raw !== null) assignIssueVmValue(settings, key, raw);
   }
   return settings;
 }
 
 export function writeIssueVmSettings(path: string, settings: StoredIssueVmSettings): Promise<void> {
-  const section = Object.fromEntries(
+  const section: Record<string, number | boolean> = Object.fromEntries(
     KEYS.flatMap((key) => {
       const value = settings[ISSUE_VM_KEYS[key].field];
       return value === undefined ? [] : [[key, value]];
@@ -92,32 +86,11 @@ export function writeIssueVmSettings(path: string, settings: StoredIssueVmSettin
   return saveSettingsSections(path, (stored) => {
     const previous = stored["issue_vm"];
     if (previous !== null && typeof previous === "object" && !Array.isArray(previous)) {
-      for (const key of ["exe_dev_image", "exe_dev_standalone", "boat_prepare_snapshot"] as const) {
-        const value = (previous as Record<string, unknown>)[key];
-        if (settings[ISSUE_VM_KEYS[key].field] === undefined && typeof value === "boolean")
-          section[key] = value;
+      for (const [key, value] of Object.entries(previous)) {
+        const moved = MOVED_VM_OPTIONS.find((entry) => entry.key === key.toLowerCase());
+        if (moved && typeof value === "boolean") section[moved.key] = value;
       }
     }
     return { issue_vm: Object.keys(section).length ? section : undefined };
-  });
-}
-
-export function patchIssueVmPluginOptions(path: string, options: StoredIssueVmSettings) {
-  return saveSettingsSections(path, (stored) => {
-    const previous = stored["issue_vm"];
-    return {
-      issue_vm: {
-        ...(previous !== null && typeof previous === "object" && !Array.isArray(previous)
-          ? previous
-          : {}),
-        ...(options.exeDevImage === undefined ? {} : { exe_dev_image: options.exeDevImage }),
-        ...(options.exeDevStandalone === undefined
-          ? {}
-          : { exe_dev_standalone: options.exeDevStandalone }),
-        ...(options.boatPrepareSnapshot === undefined
-          ? {}
-          : { boat_prepare_snapshot: options.boatPrepareSnapshot }),
-      },
-    };
   });
 }

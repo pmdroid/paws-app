@@ -198,7 +198,7 @@ export function createCloudIssueVmDrivers(
         loadBootstrap: () => options.bootstrap("exe-dev"),
         loadSettings: () =>
           store.run(function* (q) {
-            const sections = yield* readSettingSectionsSteps(q, ["issue_vm"]);
+            const sections = yield* readSettingSectionsSteps(q, ["issue_vm", "vm_options"]);
             return issueVmSettings(configFromSections(sections).issueVm);
           }),
       }),

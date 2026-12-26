@@ -7,7 +7,7 @@ import {
 } from "../config";
 import { journalCaught } from "../journal";
 import { isWorkspaceAdmin } from "../workspace";
-import { isRecord, json, localRequest, readJson, sameToken } from "./handler";
+import { json, localRequest, readJson, sameToken } from "./handler";
 
 export const ISSUE_VM_SETTINGS_PATH = "/api/settings/issue-vm";
 
@@ -42,15 +42,7 @@ export async function handleIssueVmSettingsRequest(
     return json({ error: "CSRF token missing" }, 403);
   let settings: StoredIssueVmSettings;
   try {
-    const body = await readJson(request);
-    if (
-      isRecord(body) &&
-      ["exeDevImage", "exeDevStandalone", "boatPrepareSnapshot"].some((field) =>
-        Object.hasOwn(body, field),
-      )
-    )
-      throw new Error("Change provider options in Workspace › Runner VMs.");
-    settings = parseIssueVmSettings(body);
+    settings = parseIssueVmSettings(await readJson(request));
   } catch (error) {
     journalCaught(error, "issue-vm.handleIssueVmSettingsRequest.parse", null);
     return json(
