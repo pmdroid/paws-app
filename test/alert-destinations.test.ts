@@ -397,6 +397,20 @@ describeSharedPglite((db) => {
     expect(mail.state.mails).toEqual([]);
   });
 
+  test("an unusable mail setting names its field and not its value", async () => {
+    for (const [changes, words] of [
+      [{ host: "smtp.example.com:587" }, "without a port"],
+      [{ port: 70_000 }, "a port from 1 to 65535"],
+      [{ sender: "paws@localhost" }, "the sender as an email address"],
+      [{ recipients: ["Ana <ana@example.com>"] }, "email addresses to send to"],
+    ] as const) {
+      const { status, body } = await turnOnEmail(db(), changes);
+      expect(status).toBe(400);
+      expect(body.error).toContain(words);
+    }
+    expect((await call(db(), "GET")).body.email).toBeNull();
+  });
+
   test("chat and email are sent, changed and removed apart from each other", async () => {
     const send = sender(db());
     await turnOn(db());

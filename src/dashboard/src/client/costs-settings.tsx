@@ -401,6 +401,7 @@ function ChatAlertsForm({ initial }: { initial: Destinations }) {
             autoComplete="new-password"
             placeholder={stored ? "Saved" : "https://"}
             required={!stored}
+            aria-describedby="alert-chat-url-hint"
             value={url}
             onInput={(event) => setUrl(event.currentTarget.value)}
           />
@@ -408,7 +409,7 @@ function ChatAlertsForm({ initial }: { initial: Destinations }) {
         <AlertActions
           kind="chat"
           saved={chat}
-          changed={!stored || url !== ""}
+          changed={!stored || url !== "" || enabled !== chat?.enabled}
           onTest={() => act("Test message sent.", write("POST", { test: "chat" }))}
           onRemove={() => put("Chat address removed.", null)}
         />
@@ -485,6 +486,7 @@ function EmailAlertsForm({ initial }: { initial: Destinations }) {
               placeholder={name === "password" && email ? "Saved" : undefined}
               required={name !== "password" || !email}
               defaultValue={shown(name)}
+              aria-describedby={"hint" in field ? `alert-email-${name}-hint` : undefined}
             />
           </SettingsRow>
         ))}
