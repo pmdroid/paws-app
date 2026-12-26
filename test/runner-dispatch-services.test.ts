@@ -31,7 +31,6 @@ import {
   startRunnerHttp,
   type RunnerHttp,
 } from "../src/runner-coordinator";
-import { createFakeGitHub } from "../src/github";
 import { createRunnerKey } from "../src/runner-identity";
 import { verifyRunnerCommand, type SignedRunnerCommand } from "../src/runner-protocol";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
@@ -150,8 +149,6 @@ test("a worker dispatches through web without a listener or a second authority",
     tls,
     port: 0,
     repositoryAccess: {
-      github: createFakeGitHub(),
-      installationForRepository: async () => null,
       host: {
         gitAccess: async (name) => ({
           state: "ready",

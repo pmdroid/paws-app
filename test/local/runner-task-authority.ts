@@ -115,12 +115,6 @@ export async function probeRunnerTaskAuthority(
           return { state: "ready", value: { url, signIn: null } };
         },
       },
-      github: {
-        async mintInstallationToken(): Promise<never> {
-          throw new Error("A runner gets no repository token");
-        },
-      },
-      installationForRepository: async () => null,
     },
     onError(error) {
       throw error;
