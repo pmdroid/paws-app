@@ -38,7 +38,19 @@ export async function holdForPolicyOutage(
 ): Promise<string> {
   const item = input.item;
   const outage = await store.transaction(function* (q) {
-    const before = yield* getPolicyOutageSteps(q, input.repository, true);
+    let before = yield* getPolicyOutageSteps(q, input.repository, true);
+    // Why: Settings that don't parse make the Closeout policy fail with the same error, and a start records that without asking.
+    if (
+      item &&
+      before &&
+      before.path !== REPOSITORY_CONFIG_PATH &&
+      input.unreadable.path === REPOSITORY_CONFIG_PATH &&
+      before.error === input.unreadable.message &&
+      (yield* askableSteps(q, before))
+    ) {
+      yield* endPolicyOutageSteps(q, input.repository, before.path);
+      before = null;
+    }
     const recorded = yield* recordPolicyOutageSteps(q, {
       repository: input.repository,
       error: input.unreadable.message,
