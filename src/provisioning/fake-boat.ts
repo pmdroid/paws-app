@@ -1,5 +1,5 @@
 import { assertCommand, assertVmName } from "./names";
-import type { BoatSnapshots, BoatSnapshotState } from "./boat";
+import type { VmSnapshots } from "../plugins";
 import {
   ProvisioningError,
   type BoatProvider,
@@ -7,6 +7,9 @@ import {
   type ProvisioningOperation,
   type VmState,
 } from "./types";
+
+type BoatSnapshots = Omit<VmSnapshots, "isPlanRefusal">;
+type BoatSnapshotState = Awaited<ReturnType<VmSnapshots["snapshotState"]>>;
 
 export type FakeBoatSandbox = {
   id: string;

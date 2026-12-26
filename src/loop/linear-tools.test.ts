@@ -1,4 +1,4 @@
-import { afterAll, expect, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import {
   ensureLinearSessionSteps,
@@ -6,19 +6,21 @@ import {
   itemFiledIssuesSteps,
   insertRunSteps,
   recordConnectionReadsSteps,
+  recordItemFiledIssueSteps,
   putWorkspaceUserSteps,
   requireLinearTaskDelegationSteps,
   syncWorkspaceMemberSteps,
   type Db,
 } from "../db";
 import { createFakeTracker, type AgentIssue } from "../linear";
-import { GRANT_CHANGED, linearToolsFor, NOT_YOURS } from "./linear-tools";
+import { LINEAR_TOOLS_NOTE, linearToolsFor } from "./linear-tools";
+import { joinHostTools } from "./repositories";
 import { insertWorkItemSteps, withoutForeignKeys } from "../../test/pglite-fixtures";
-import { validHostToolDefinitions } from "../../test/host-tool-definitions";
+import { runnerTools, validHostToolDefinitions } from "../../test/host-tool-definitions";
 import { tempStore } from "../../test/pglite";
 
 const stores: { close(): Promise<void> }[] = [];
-afterAll(() => Promise.all(stores.map((store) => store.close())));
+afterEach(() => Promise.all(stores.splice(0).map((store) => store.close())));
 
 const issue = (id: string, identifier: string, team: string) => ({
   ...{
@@ -85,15 +87,22 @@ async function setup(options: { mode?: string | null; creator?: string | null } 
   );
   const run = await db.run((q) => insertRunSteps(q, { itemId: "item", now: 0 }));
   const item = (await db.run((q) => getWorkItemSteps(q, "item")))!;
-  const tools = (runId = run.id, filed = new Map<string, number>()) =>
-    linearToolsFor({ store: db, tracker, item, runId, filed });
+  const tools = () => linearToolsFor({ store: db, tracker, item });
   return { db, run, tracker, tools };
 }
 
-test("a code-mode item gets the tools; answer, plan and an unresolved delegator get none", async () => {
-  expect((await (await setup()).tools())?.definitions.map((tool) => tool.name)).toContain(
-    "create_issue",
-  );
+const names = [
+  "search_issues",
+  "get_issue",
+  "list_teams",
+  "list_projects",
+  "list_labels",
+  "list_states",
+];
+const removed = ["create_issue", "update_issue", "assign_issue"];
+
+test("a code-mode item gets only reads, and answer, plan and unresolved delegators get none", async () => {
+  expect((await (await setup()).tools())?.definitions.map((tool) => tool.name)).toEqual(names);
   expect(await (await setup({ mode: null })).tools()).toBeDefined();
   expect(await (await setup({ mode: "answer" })).tools()).toBeUndefined();
   expect(await (await setup({ mode: "plan" })).tools()).toBeUndefined();
@@ -118,8 +127,6 @@ test("each tool and every parameter is described, within the host tool limits", 
   const definitions = (await (await setup()).tools())!.definitions;
   expect(validHostToolDefinitions(definitions)).toBe(true);
   const id = "The issue's identifier, such as ENG-123, or its Linear id.";
-  const filed =
-    "The current issue or one you filed for this item: its identifier, such as ENG-123, or its Linear id.";
   expect(described(definitions)).toEqual({
     search_issues: [
       "Search Linear issues by text or issue identifier within the delegating person's teams.",
@@ -133,30 +140,6 @@ test("each tool and every parameter is described, within the host tool limits", 
     list_projects: ["List the projects of the delegating person's Linear teams.", {}],
     list_labels: ["List the labels of the delegating person's Linear teams.", {}],
     list_states: ["List the workflow states of the delegating person's Linear teams.", {}],
-    create_issue: [
-      "Immediately create a follow-up Linear issue in the current issue's team and relate it to the current issue. At most 3 per run. Set start to true to delegate the new issue to Paws.",
-      {
-        title: "A concise title naming the problem or requested outcome, at most 256 characters.",
-        description:
-          "A self-contained Markdown brief: problem and evidence, decided change, relevant files and constraints, and acceptance checks.",
-        labels: "Existing label names to apply, not label IDs; at most 10.",
-        start: "Set true to delegate the new issue to Paws; false creates it without delegation.",
-      },
-    ],
-    update_issue: [
-      "Immediately update the current Linear issue or an issue you filed for this item. Supply only the fields you intend to change.",
-      {
-        id: filed,
-        title: "The new issue title.",
-        description: "The new issue description in Markdown.",
-        state: "The target workflow state name, not its ID.",
-        labels: "Label names, not IDs. They replace the issue's whole label set.",
-      },
-    ],
-    assign_issue: [
-      "Immediately delegate the current Linear issue or an issue you filed for this item to Paws.",
-      { id: filed },
-    ],
   });
 });
 
@@ -171,73 +154,66 @@ test("search_issues returns only issues of the delegating person's teams", async
   );
 });
 
-test("create_issue files in the item's team with a relation, three per run, once after a restart", async () => {
-  const { tracker, tools } = await setup();
-  const first = (await tools())!;
-  const created = await first.call("create_issue", { title: "Follow-up", description: "Do it." });
-  const filed = tracker.agentIssues.at(-1)!;
-  expect(JSON.parse(created.text).identifier).toBe(filed.identifier);
-  expect(filed.teamIds).toEqual(["pas"]);
-  expect(filed.relations).toEqual([
-    { type: "related", identifier: "issue-item", direction: "outgoing" },
-  ]);
-  expect(filed.description).toBe("Do it.\n\nFiled from item.");
-  expect(filed.delegate).toBeNull();
-  await first.call("create_issue", { title: "Second", description: "", start: true });
-  expect(tracker.agentIssues.at(-1)!.delegate).toBe("Paws");
-  await first.call("create_issue", { title: "Third", description: "" });
-  const fourth = await first.call("create_issue", { title: "Fourth", description: "" });
-  expect(fourth).toEqual({ text: "You can file at most 3 issues in one run.", isError: true });
-  const count = tracker.agentIssues.length;
-  const restarted = (await tools())!;
-  await restarted.call("create_issue", { title: "Follow-up", description: "Do it." });
-  expect(tracker.agentIssues.length).toBe(count);
+test("create_issue cannot file or delegate, including on retry after restart", async () => {
+  const { db, tracker, tools } = await setup();
+  const before = structuredClone(tracker.agentIssues);
+  for (const set of [(await tools())!, (await tools())!]) {
+    for (const start of [false, true]) {
+      const result = await set.call("create_issue", {
+        title: "Follow-up",
+        description: "Do it.",
+        start,
+      });
+      expect(result.isError).toBe(true);
+      expect(result.text).toContain("Left for later");
+    }
+  }
+  expect(tracker.agentIssues).toEqual(before);
+  expect(tracker.agentIssueCalls).toEqual([]);
+  expect(await db.run((q) => itemFiledIssuesSteps(q, "item"))).toEqual([]);
 });
 
-test("create_issue records the filed issue once, also when the same call is retried", async () => {
+test("a retry preserves the original link to a previously filed issue", async () => {
   const { db, run, tracker, tools } = await setup();
-  const create = tracker.createAgentIssue.bind(tracker);
-  const url = "https://linear.app/x/issue/PAS-5";
-  tracker.createAgentIssue = async (request) => ({ ...(await create(request)), url });
+  const row = {
+    itemId: "item",
+    sourceKind: "linear",
+    sourceRef: "pas-2",
+    identifier: "PAS-2",
+    title: "Follow-up",
+    url: "https://linear.app/x/issue/PAS-2",
+    started: true,
+    runId: run.id,
+    filedAt: 1,
+  };
+  await db.run((q) => recordItemFiledIssueSteps(q, row));
   const call = { title: "Follow-up", description: "Do it.", start: true };
-  await (await tools())!.call("create_issue", call);
-  await (await tools())!.call("create_issue", call);
-  const filed = tracker.agentIssues.at(-1)!;
+  for (const set of [(await tools())!, (await tools())!])
+    expect((await set.call("create_issue", call)).isError).toBe(true);
   expect(await db.run((q) => itemFiledIssuesSteps(q, "item"))).toEqual([
-    expect.objectContaining({
-      ...{
-        itemId: "item",
-        sourceKind: "linear",
-        sourceRef: filed.id,
-        identifier: filed.identifier,
-      },
-      ...{ title: "Follow-up", url, started: true, runId: run.id },
-    }),
+    expect.objectContaining(row),
   ]);
+  expect(tracker.agentIssueCalls).toEqual([]);
 });
 
-test("update_issue applies to the item's own issue and one it filed, not to another", async () => {
+test("update_issue and assign_issue change neither the current issue nor another one", async () => {
   const { tracker, tools } = await setup();
   const set = (await tools())!;
-  expect(await set.call("update_issue", { id: "PAS-2", title: "No" })).toEqual({
-    text: NOT_YOURS,
-    isError: true,
-  });
-  expect(await set.call("assign_issue", { id: "PAS-2" })).toEqual({
-    text: NOT_YOURS,
-    isError: true,
-  });
-  expect((await set.call("update_issue", { id: "PAS-1", title: "Own" })).isError).toBeUndefined();
-  const created = JSON.parse(
-    (await set.call("create_issue", { title: "New", description: "" })).text,
-  );
-  const later = (await tools("run-2"))!;
-  expect(
-    (await later.call("update_issue", { id: created.identifier, title: "Renamed" })).isError,
-  ).toBeUndefined();
-  expect(tracker.agentIssues.find((entry) => entry.id === "issue-item")!.title).toBe("Own");
-  expect(tracker.agentIssues.find((entry) => entry.id === created.id)!.title).toBe("Renamed");
-  expect(tracker.agentIssues.find((entry) => entry.id === "pas-2")!.title).toBe("PAS-2");
+  const before = structuredClone(tracker.agentIssues);
+  for (const id of ["PAS-1", "PAS-2", "ENG-1"]) {
+    for (const name of ["update_issue", "assign_issue"]) {
+      const result = await set.call(name, {
+        id,
+        title: "Renamed",
+        state: "Done",
+        labels: ["Review"],
+      });
+      expect(result.isError).toBe(true);
+      expect(result.text).toContain("Edit issues in Linear.");
+    }
+  }
+  expect(tracker.agentIssues).toEqual(before);
+  expect(tracker.agentIssueCalls).toEqual([]);
 });
 
 async function readFromConnection(db: Db, runId: string) {
@@ -255,20 +231,91 @@ async function readFromConnection(db: Db, runId: string) {
 test("create_issue after a historical Connections read files and delegates nothing", async () => {
   const { db, run, tracker, tools } = await setup();
   await readFromConnection(db, run.id);
-  const filed = new Map<string, number>();
-  const set = (await tools(run.id, filed))!;
-  const count = tracker.agentIssues.length;
+  const set = (await tools())!;
   const refused = await set.call("create_issue", { title: "Next", description: "", start: true });
-  expect(refused).toEqual({ text: GRANT_CHANGED, isError: true });
-  expect(tracker.agentIssues.length).toBe(count);
+  expect(refused.isError).toBe(true);
+  expect(tracker.agentIssueCalls).toEqual([]);
   expect(await db.run((q) => itemFiledIssuesSteps(q, "item"))).toEqual([]);
-  expect(filed.get(run.id) ?? 0).toBe(0);
 });
 
-test("create_issue in a run without Connections reads still files", async () => {
-  const { run, tracker, tools } = await setup();
-  const set = (await tools(run.id))!;
-  const created = await set.call("create_issue", { title: "Next", description: "" });
-  expect(created.isError).toBeUndefined();
-  expect(tracker.agentIssues.at(-1)!.title).toBe("Next");
+test("without Connections reads, an agent still gets only the six read methods", async () => {
+  const { tracker, tools } = await setup();
+  for (const method of ["createAgentIssue", "updateAgentIssue", "assignAgentIssue"])
+    Reflect.deleteProperty(tracker, method);
+  const set = (await tools())!;
+  expect((await set.call("create_issue", { title: "Next", description: "" })).isError).toBe(true);
+  for (const name of names)
+    expect((await set.call(name, { query: "ENG", id: "ENG-1" })).isError).toBeUndefined();
+  expect(tracker.agentIssueCalls.map((call) => call.operation)).toEqual([
+    "searchAgentIssues",
+    "readAgentIssue",
+    "listAgentTeams",
+    "listAgentProjects",
+    "listAgentLabels",
+    "listAgentStates",
+  ]);
+  expect(LINEAR_TOOLS_NOTE).toContain("Left for later");
+  expect(LINEAR_TOOLS_NOTE).toContain("remaining");
+  for (const name of removed) expect(LINEAR_TOOLS_NOTE).not.toContain(name);
+});
+
+test.each(["claude", "codex", "opencode"] as const)(
+  "a running %s turn can continue reading after a retired tool call",
+  async (agent) => {
+    const { tracker, tools } = await setup();
+    const set = (await tools())!;
+    const joined = joinHostTools(set, {
+      definitions: [{ name: "notebook", description: "Write a note.", inputSchema: {} }],
+      async call() {
+        throw new Error("Unexpected call");
+      },
+    })!;
+    const current = runnerTools(agent, joined);
+    expect(current.definitions.map((d) => d.name)).toEqual([...names, "notebook"]);
+    const legacy = runnerTools(agent, joined, removed);
+    for (const name of removed) {
+      const result = await legacy.call(name, {
+        id: "PAS-1",
+        title: "Do not file",
+        description: "Old",
+        start: true,
+      });
+      expect(result.isError).toBe(true);
+      expect(result.text).toContain(name + " is no longer available");
+      expect(result.text).toContain("Left for later");
+    }
+    expect(tracker.agentIssueCalls).toEqual([]);
+    expect(JSON.parse((await legacy.call("get_issue", { id: "ENG-1" })).text).identifier).toBe(
+      "ENG-1",
+    );
+  },
+);
+
+test("a change in team membership takes effect during a turn", async () => {
+  const { db, tracker, tools } = await setup();
+  const set = (await tools())!;
+  await db.run((q) =>
+    syncWorkspaceMemberSteps(q, {
+      workspaceId: "ws",
+      userId: "ann",
+      role: "member",
+      active: true,
+      teamIds: ["ops"],
+      now: 2,
+    }),
+  );
+  expect((await set.call("get_issue", { id: "ENG-1" })).text).toContain("No issue");
+  expect(JSON.parse((await set.call("get_issue", { id: "OPS-1" })).text).identifier).toBe("OPS-1");
+  await db.run((q) =>
+    syncWorkspaceMemberSteps(q, {
+      workspaceId: "ws",
+      userId: "ann",
+      role: "member",
+      active: false,
+      teamIds: [],
+      now: 3,
+    }),
+  );
+  expect((await set.call("list_teams", {})).isError).toBe(true);
+  expect(tracker.agentIssueCalls).toHaveLength(2);
 });

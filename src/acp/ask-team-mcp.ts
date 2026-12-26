@@ -127,7 +127,7 @@ const PULL_REQUEST_TOOL = {
       remaining: {
         type: "array",
         description:
-          "Work left for later pull requests. Paws files and delegates each part as a sub-issue after this pull request merges. Each part's rendered Markdown can be at most 4000 characters. For more than 3 parts, call ask_team.",
+          "Work left for later pull requests. Paws lists each part under Left for later and keeps it as a proposed follow-up in Paws after this pull request merges. Each part's rendered Markdown can be at most 4000 characters. For more than 3 parts, call ask_team.",
         items: {
           type: "object",
           properties: {

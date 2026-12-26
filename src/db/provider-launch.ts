@@ -1,5 +1,6 @@
 import { eq } from "drizzle-orm";
 import {
+  externalProvider,
   RunnerAccountCapabilitySchema,
   sameProvider,
   type RunnerCommand,
@@ -77,7 +78,7 @@ export function* providerAccountSteps(
         (b) =>
           b.bindingId === account.bindingId &&
           b.agent === agent &&
-          sameProvider(b.provider, provider),
+          sameProvider(b.provider, externalProvider(command)),
       )) ||
     (yield* runnerSignInsOnDiskSteps(q, runnerId))
   )

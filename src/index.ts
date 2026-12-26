@@ -59,7 +59,6 @@ import {
   VM_PROVIDER_CHECK_JOB,
 } from "./vm-provider-checks";
 import {
-  createBoat,
   createExeDev,
   isProvisioningError,
   ProvisioningError,
@@ -281,6 +280,7 @@ import {
 } from "./metrics";
 import { doctorChecks, realProbe, withSourceChecks } from "./doctor";
 import type {
+  AgentProvider,
   CodeHostPlugin,
   IssueProviderInstance,
   IssueSource,
@@ -294,6 +294,7 @@ import {
   pluginSetup,
   runPluginCli,
   startInstalledPlugins,
+  takeInstalledBoat,
 } from "./plugin-packages";
 import {
   createGitHubIssueRoutes,
@@ -457,6 +458,7 @@ import {
   DEFAULT_MONTHLY_LIMIT_USD,
   enabledIssueVmProviders,
   issueVmProviderVmId,
+  pluginVmId,
   BOAT_SNAPSHOT_EVERY_MS,
   BOAT_SNAPSHOT_JOB,
   createVmSnapshots,
@@ -665,6 +667,8 @@ export type StartOptions = {
     Parameters<typeof import("./plugins").createAgentProviderRegistry>[0],
     "experimental" | "allowed"
   >;
+  /* Invariant: The agents that ship with Paws. An empty list is a Paws whose admin installs the first one. */
+  bundledAgents?: readonly AgentProvider[];
   issueProviders?: readonly IssueProviderInstance[];
   /* Invariant: The code hosts to use. An empty list is Paws without a code host. */
   codeHosts?: readonly CodeHostPlugin[];
@@ -870,15 +874,24 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const env = { ...runtime.env, host: publicDashboard ? runtime.env.host : LOOPBACK };
   const placeOnRunner = runnerDispatch !== null;
   const recordDbCall = observeDbCalls({ log: journal });
-  const installedPlugins = await startInstalledPlugins({
+  const snapshotJobs = new Map<string, NonNullable<ReturnType<typeof createVmSnapshots>>>();
+  const startedPlugins = await startInstalledPlugins({
     store: database.store,
     folder: paths.tmpDir,
     off: pluginsOff,
     integrations: AGENT_PACKAGES,
+    vmHost: (provider) => ({
+      readKey: async () => readVmProviderToken(paths.home, provider),
+      vmId: async (name) =>
+        snapshotJobs.get(provider)?.vmId(name) ??
+        (await pluginVmId(database.store, provider, name)),
+    }),
   }).catch(async (error: unknown) => {
     await database.close().catch(() => undefined);
     throw error;
   });
+  const { createBoat } = await import("./plugins");
+  const { boat: installedBoat, ...installedPlugins } = takeInstalledBoat(startedPlugins);
   const agentProviders = installedPlugins.agentProviders.length
     ? {
         experimental: () => [
@@ -896,7 +909,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const pluginAgent = (agent: string) =>
     experimentalSettings(paths.home).pluginSystem ? agentPlugins?.find(agent) : undefined;
   const vmCatalogues = buildIssueVmProviders(installedPlugins.vmProviders);
-  const bundledAgents = (await import("./plugins")).builtinAgentProviders();
+  const bundledAgents =
+    options?.bundledAgents ?? (await import("./plugins")).builtinAgentProviders();
   const providersStore = postgresDb(
     database.store.orm,
     agentProviders
@@ -2096,14 +2110,16 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const exeDevClient = createExeDev({ readToken: exeDevToken });
   const providerVmId = async (name: string) =>
     snapshotJobs.get("boat")?.vmId(name) ?? (await issueVmProviderVmId(store, name));
-  const boatClient = createBoat({
-    readToken: () => readVmProviderToken(paths.home, "boat"),
-    lookup: providerVmId,
-  });
-  const boatVm = vmPlugins.createBoatVmPlugin(
-    boatClient,
-    (error) => isProvisioningError(error) && error.code === "missing",
-  );
+  const boatVm =
+    installedBoat ??
+    vmPlugins.createBoatVmPlugin(
+      createBoat({
+        readToken: () => readVmProviderToken(paths.home, "boat"),
+        lookup: providerVmId,
+        caught: (error, where) => journalCaught(error, where, null),
+      }),
+      (error) => isProvisioningError(error) && error.code === "missing",
+    );
   const boatAdapter = boatVm.adapter;
   const boatProvider: BoatProvider = {
     id: "boat",
@@ -2149,7 +2165,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         )
       : null;
   const installedVms = vmPlugins.experimental ? installedPlugins.vmProviders : [];
-  const snapshotJobs = new Map<string, NonNullable<ReturnType<typeof createVmSnapshots>>>();
   const startupVmOptions = readSettingSections(paths.home).vm_options;
   for (const plugin of [boatVm, ...installedVms]) {
     const id = plugin.definition.name;
@@ -2635,7 +2650,12 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       pluginSetup: async () => {
         const stored = await pluginPackages.list();
         return {
-          agent: pluginSetup(installedPlugins, stored, "agent-provider"),
+          agent: pluginSetup(
+            installedPlugins,
+            stored,
+            "agent-provider",
+            bundledAgents.map(({ definition }) => definition),
+          ),
           place: pluginSetup(installedPlugins, stored, "vm-provider"),
         };
       },

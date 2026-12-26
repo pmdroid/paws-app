@@ -1,3 +1,5 @@
+import { codexSignIn } from "./runner-account-home";
+import { serverIdentity } from "./local/runner-daemon";
 import { afterEach, expect, test } from "bun:test";
 import {
   existsSync,
@@ -7,6 +9,7 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -66,7 +69,12 @@ function seedCodex(root: string, account: RunnerAccount, token: string) {
 }
 
 let checks = 0;
-async function check(root: string, account?: RunnerAccount, agent: "codex" | "claude" = "codex") {
+async function check(
+  root: string,
+  account?: RunnerAccount,
+  agent: "codex" | "claude" = "codex",
+  managed: boolean | ((home: string, at: number) => void) = false,
+) {
   const outputDirectory = temporary("paws-account-output-");
   const work = join(root, "work");
   mkdirSync(work, { recursive: true });
@@ -75,6 +83,9 @@ async function check(root: string, account?: RunnerAccount, agent: "codex" | "cl
   roots.push(script);
   const job: RunnerJob = {
     executionId: `01J0000000000000000000000${++checks}`,
+    ...(managed
+      ? { credentials: { certificate: (await serverIdentity(join(root, "keys"))).cert } }
+      : {}),
     command: {
       id: "check",
       runnerId: "runner",
@@ -106,6 +117,7 @@ async function check(root: string, account?: RunnerAccount, agent: "codex" | "cl
     },
     loginCommand: async (_command, _args, env) => {
       reads.push(env);
+      if (typeof managed === "function") managed(env.CODEX_HOME!, 300);
       return {
         exitCode: 0,
         stdout:
@@ -116,7 +128,11 @@ async function check(root: string, account?: RunnerAccount, agent: "codex" | "cl
       };
     },
     claudeRateLimits: async () => null,
-    codexRateLimits: async () => ({ rateLimits: {} }),
+    codexRateLimits: async (env) => {
+      if (managed) reads.push(env);
+      if (typeof managed === "function") managed(env.CODEX_HOME!, 200);
+      return { rateLimits: {} };
+    },
   });
   const files = readdirSync(outputDirectory).map((name) =>
     readFileSync(join(outputDirectory, name), "utf8"),
@@ -279,4 +295,61 @@ test("Claude token login checks receive the account credential", async () => {
   const checked = await check(root, a, "claude");
   expect(checked.reads[0]!.CLAUDE_CODE_OAUTH_TOKEN).toBe("sk-ant-oat01-fixture");
   expect(checked.result.login?.authenticated).toBe(true);
+});
+
+test("a managed Codex login and rate check use the same turn home", async () => {
+  const root = runnerHomeRoot("paws-managed-codex-");
+  const home = seedCodex(root, a, "fixture");
+  writeFileSync(join(home, ".codex/auth.json"), codexSignIn(100));
+  let verified = false;
+  const { reads } = await check(root, a, "codex", (dir, at) => {
+    if (at === 200)
+      verified =
+        readFileSync(join(dir, "../observed/.codex/auth.json"), "utf8") === codexSignIn(300);
+    writeFileSync(join(dir, "rotation"), codexSignIn(at));
+    renameSync(join(dir, "rotation"), join(dir, "auth.json"));
+  });
+  expect(verified).toBe(true);
+  expect(reads).toHaveLength(2);
+  expect(reads[0]?.CODEX_HOME).toContain("/.paws-codex-");
+  expect(reads[1]?.CODEX_HOME).toBe(reads[0]?.CODEX_HOME);
+});
+
+test("a managed Codex key reaches only the account probes", async () => {
+  const root = runnerHomeRoot("paws-managed-key-");
+  const key = "synthetic-probe-key";
+  runnerAgentCredentials(root).write(a, "codex", [
+    {
+      path: ".paws/api-key.json",
+      data: Buffer.from(JSON.stringify({ agent: "codex", kind: "api_key", key })).toString(
+        "base64",
+      ),
+    },
+  ]);
+  const { reads, files } = await check(root, a, "codex", true);
+  expect(reads).toHaveLength(2);
+  expect(reads.every((env) => env.OPENAI_API_KEY === key)).toBe(true);
+  expect(files.some((file) => file.includes(key))).toBe(false);
+});
+
+test("a login replacement for another Codex account blocks the rate check", async () => {
+  const root = runnerHomeRoot("paws-changed-account-");
+  const home = seedCodex(root, a, "fixture");
+  writeFileSync(join(home, ".codex/auth.json"), codexSignIn(100));
+  const calls: number[] = [];
+  let dir = "";
+  try {
+    await expect(
+      check(root, a, "codex", (folder, at) => {
+        dir = folder;
+        calls.push(at);
+        writeFileSync(join(dir, "rotation"), codexSignIn(at, "other"));
+        renameSync(join(dir, "rotation"), join(dir, "auth.json"));
+      }),
+    ).rejects.toThrow("Codex sign-in return");
+    expect(calls).toEqual([300]);
+  } finally {
+    if (dir && dirname(dir).startsWith("/dev/shm/.paws-codex-"))
+      rmSync(dirname(dir), { recursive: true, force: true });
+  }
 });

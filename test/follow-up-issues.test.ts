@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { asc, eq } from "drizzle-orm";
 import { FakeClock } from "../src/core";
 import {
+  enqueueOutboxOnceSteps,
   getWorkItem,
   linkFollowUpIssueSteps,
   sessionActivitySteps,
@@ -109,6 +110,7 @@ async function followUps(kind: FollowUpKind = "plan") {
   const saved = await save();
   if (!saved.ok) throw new Error(saved.refusal.message);
   return {
+    origin,
     ids: saved.items.map((item) => item.id),
     keys: saved.items.map((i) => i.identifier),
     save,
@@ -142,7 +144,7 @@ for (const definition of [jiraIssueSourceDefinition, githubIssuesDefinition]) {
       expect(replies).toHaveLength(1);
       expect(replies[0]!.body).toContain(active ? "/dashboard/issues/" : "Store it.");
       expect(await items()).toHaveLength(active ? 3 : 1);
-      expect(provider.filed.size).toBe(0);
+      expect(provider.issues.size).toBe(1);
     });
   }
 }
@@ -151,7 +153,7 @@ test("a plan keeps its steps and keys in Paws, once", async () => {
   const { ids, keys, save } = await followUps();
   await save();
   await deliver();
-  expect(provider.filed.size).toBe(0);
+  expect(provider.issues.size).toBe(1);
   const works = await Promise.all(ids.map((id) => getWorkItem(store.db, id)));
   expect(works.map((work) => work?.title)).toEqual(DRAFTS.map((d) => d.title));
   expect(works.map((work) => work?.key)).toEqual(keys);
@@ -163,14 +165,14 @@ test("a source gets no new issues for work left after a merge", async () => {
   const { ids, save } = await followUps("left_for_later");
   await save();
   await deliver();
-  expect(provider.filed.size).toBe(0);
+  expect(provider.issues.size).toBe(1);
   for (const id of ids) expect((await getWorkItem(store.db, id))?.issue).toBeNull();
 });
 
 test("a finding stays in Paws and never sends a draft to its source", async () => {
   const { ids } = await followUps("finding");
   await deliver();
-  expect(provider.filed.size).toBe(0);
+  expect(provider.issues.size).toBe(1);
   for (const id of ids) expect((await getWorkItem(store.db, id))?.issue).toBeNull();
 });
 
@@ -220,11 +222,11 @@ test("nothing is filed once a person has decided on every follow-up", async () =
   const started = await startWork(store.db, { actor: ADA, itemId: ids[1]!, now: clock.now() });
   expect(started.ok).toBe(true);
   await deliver();
-  expect(provider.filed.size).toBe(0);
+  expect(provider.issues.size).toBe(1);
 });
 
 test("a source that can't file issues leaves the follow-ups in Paws", async () => {
-  delete (provider as { fileFollowUps?: unknown }).fileFollowUps;
+  expect("fileFollowUps" in provider).toBe(false);
   const { ids } = await followUps();
   await deliver();
   expect((await getWorkItem(store.db, ids[0]!))?.issue).toBeNull();
@@ -234,37 +236,64 @@ test("a source that can't file issues leaves the follow-ups in Paws", async () =
   expect(waiting).toEqual([]);
 });
 
-test("Linear files plan steps as sub-issues and a finding as a related issue", async () => {
-  const tracker = createFakeTracker();
+test("Linear exposes no method for filing plan steps or findings", async () => {
   const linear = createLinearIssueProvider({
-    tracker,
+    tracker: createFakeTracker(),
     webhookSecret: async () => null,
     connection: async () => ({ connected: true }),
   });
-  tracker.findingIssueTargets.set("issue-1", { teamId: "team", projectId: null, states: [] });
-  const base = { externalId: "issue-1", repository: "acme/widgets" };
-  const steps = await linear.fileFollowUps!({
-    ...base,
-    key: "plan:1",
-    kind: "plan",
-    drafts: DRAFTS,
-  });
-  const again = await linear.fileFollowUps!({
-    ...base,
-    key: "plan:1",
-    kind: "plan",
-    drafts: DRAFTS,
-  });
-  expect(steps).toHaveLength(2);
-  expect(again).toEqual(steps);
-  const finding = { ...base, key: "finding:1", kind: "finding" as const, drafts: [DRAFTS[0]!] };
-  expect(await linear.fileFollowUps!(finding)).toHaveLength(1);
-  expect(tracker.findingIssueRequests).toEqual([
-    {
-      key: "finding:1:0",
-      relatedIssueId: "issue-1",
-      title: "Add the key",
-      description: "Store it.",
+  expect("fileFollowUps" in linear).toBe(false);
+});
+
+test("an older plugin loads but queued findings never call its filing method", async () => {
+  let calls = 0;
+  await wired.intake.stop();
+  const legacy = Object.assign(provider, {
+    async fileFollowUps() {
+      calls++;
+      return [];
     },
-  ]);
+  });
+  wired = await wireSources(store.db, {
+    issueProviders: [
+      { instance: "fake", definition: fakeIssueProviderDefinition, provider: legacy },
+    ],
+  });
+  outbox.setTargetHandler(ISSUE_SOURCE_TARGET, wired.deliverIssueUpdate);
+  const { ids, origin } = await followUps("finding");
+  await store.db.transaction((q) =>
+    enqueueOutboxOnceSteps(q, {
+      target: ISSUE_SOURCE_TARGET,
+      op: "follow_ups",
+      orderingKey: origin,
+      idempotencyKey: "old-finding",
+      payload: {
+        itemId: origin,
+        instance: "fake",
+        externalId: "iss-1",
+        update: {
+          kind: "follow_ups",
+          key: "finding:1",
+          from: "finding",
+          repository: null,
+          drafts: DRAFTS,
+          itemIds: ids,
+        },
+      },
+    }),
+  );
+  await deliver();
+  expect(calls).toBe(0);
+  expect(
+    await store.db.run((q) =>
+      q.one(
+        q.orm
+          .select({ status: q.t.outbox.status })
+          .from(q.t.outbox)
+          .where(eq(q.t.outbox.idempotencyKey, "old-finding")),
+      ),
+    ),
+  ).toEqual({ status: "sent" });
+  for (const id of ids)
+    expect(await getWorkItem(store.db, id)).toMatchObject({ state: "proposed", issue: null });
 });

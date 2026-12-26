@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ConnectedApp } from "../plugins";
 import { connectedAppRoutes } from "./connected-app";
-import { packagedHoot } from "../../test/packaged-hoot";
+import { packagedHoot } from "../../test/packaged-plugin";
 import { createHash } from "node:crypto";
 import {
   syncWorkspaceMember,

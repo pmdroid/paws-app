@@ -1,5 +1,5 @@
 import { journalCaught } from "../journal";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   closeSync,
   constants,
@@ -10,16 +10,15 @@ import {
   mkdirSync,
   openSync,
   realpathSync,
+  statfsSync,
   writeSync,
+  writeFileSync,
+  unlinkSync,
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { AgentProfile } from "../config";
-
-const SESSION_DIRECTORIES: Partial<Record<AgentProfile["agent"], string>> = {
-  claude: ".claude/projects",
-  codex: ".codex/sessions",
-};
+import { agentAccessProfile } from "./access-profiles";
 
 const OPENCODE_CREDENTIAL = ".paws/opencode-credential.json";
 const GOOGLE_AI_PLAN_CREDENTIAL = ".paws/opencode-google-ai-plan.json";
@@ -39,6 +38,16 @@ function plainDirectory(root: string, relative: string): string {
   return path;
 }
 
+async function controlUnit(args: string[]) {
+  const child = Bun.spawn(["/usr/bin/systemctl", "--user", ...args], {
+    env: { PATH: "/usr/bin:/bin", XDG_RUNTIME_DIR: runtimeDirectory() },
+    stdio: ["ignore", "pipe", "ignore"],
+    timeout: 30_000,
+  });
+  const [code, output] = await Promise.all([child.exited, new Response(child.stdout).text()]);
+  return { code, output };
+}
+
 export function sandboxedLaunch(input: {
   agent: AgentProfile["agent"];
   command: string;
@@ -49,17 +58,25 @@ export function sandboxedLaunch(input: {
   home: string;
   writable?: string;
   openCodeHome?: string;
+  codexTurnHome?: string;
 }) {
+  const access = agentAccessProfile(input.agent);
+  if (!access) throw new Error(`${input.agent} can't run in a sandboxed helper turn`);
   const scratch = plainDirectory(input.scratch, "");
   const writable = input.writable ? [plainDirectory(input.cwd, input.writable)] : [];
   const env: Record<string, string> = Object.fromEntries(
     Object.entries(input.env).filter(([key]) => key !== "DOCKER_HOST" && key !== "OPENCODE_DB"),
   );
+  // Security: The service manager launches the helper outside the wrapper's process group.
+  if (process.env.PAWS_RUNNER_EXECUTION_TAG)
+    env.PAWS_RUNNER_EXECUTION_TAG = process.env.PAWS_RUNNER_EXECUTION_TAG;
+  else delete env.PAWS_RUNNER_EXECUTION_TAG;
   const unit = `paws-helper-${randomUUID()}.service`;
   const properties = [
     "ProtectSystem=strict",
     "ProtectHome=read-only",
     "PrivateTmp=yes",
+    "TemporaryFileSystem=/dev/shm:mode=1777",
     "NoNewPrivileges=yes",
     "PrivateUsers=yes",
     "RestrictAddressFamilies=AF_INET AF_INET6",
@@ -69,13 +86,11 @@ export function sandboxedLaunch(input: {
   ];
   let command = [input.command, ...input.args];
   let cwd = input.cwd;
-  if (input.agent === "opencode" && input.openCodeHome) {
+  if (access.sessions === null && input.openCodeHome) {
     const data = plainDirectory(input.openCodeHome, "");
     properties.push(`ReadWritePaths=${data}`);
     env.OPENCODE_DB = join(data, ".local/share/opencode/opencode.db");
-    if (process.env.PAWS_RUNNER_EXECUTION_TAG)
-      env.PAWS_RUNNER_EXECUTION_TAG = process.env.PAWS_RUNNER_EXECUTION_TAG;
-  } else if (input.agent === "opencode") {
+  } else if (access.sessions === null) {
     const data = plainDirectory(scratch, "opencode");
     plainDirectory(input.home, ".config/opencode");
     properties.push(`TemporaryFileSystem=${data}:mode=0700`);
@@ -99,10 +114,35 @@ export function sandboxedLaunch(input: {
     ];
     cwd = scratch;
   } else {
-    const session = SESSION_DIRECTORIES[input.agent];
-    if (!session) throw new Error(`${input.agent} can't run in a sandboxed helper turn`);
-    const sessions = plainDirectory(input.home, session);
+    const sessions = plainDirectory(input.home, access.sessions);
     properties.push(`BindPaths=${plainDirectory(scratch, "sessions")}:${sessions}`);
+  }
+  let marker: string | undefined;
+  if (input.codexTurnHome) {
+    const data = plainDirectory(input.codexTurnHome, "");
+    const root = dirname(data);
+    const parent = dirname(root);
+    const prefix = ".paws-codex-" + createHash("sha256").update(input.home).digest("hex") + "-";
+    if (
+      input.agent !== "codex" ||
+      data !== input.codexTurnHome ||
+      data !== env.CODEX_HOME ||
+      Number(statfsSync(data).type) !== 0x01021994 ||
+      basename(data) !== ".codex" ||
+      (parent !== input.home && parent !== "/dev/shm") ||
+      !basename(root).startsWith(prefix) ||
+      !/^([0-7][0-9A-HJKMNP-TV-Z]{25})$/.test(basename(root).slice(prefix.length))
+    )
+      throw new Error("Invalid Codex turn directory");
+    for (const folder of [root, data]) {
+      const info = lstatSync(folder);
+      if (info.uid !== process.getuid!() || (info.mode & 0o077) !== 0)
+        throw new Error("Unsafe Codex turn directory");
+    }
+    marker = join(root, ".helper-unit");
+    writeFileSync(marker, unit, { mode: 0o600, flag: "wx" });
+    if (parent === "/dev/shm") properties.push("BindPaths=" + data);
+    properties.push("ReadWritePaths=" + data);
   }
   const launchEnv: Record<string, string> = { ...env, XDG_RUNTIME_DIR: runtimeDirectory() };
   return {
@@ -117,15 +157,31 @@ export function sandboxedLaunch(input: {
       ...command,
     ],
     env: launchEnv,
-    async cleanup() {
+    async cleanup(control = controlUnit, wrapperExited = true) {
       try {
-        await Bun.spawn(["/usr/bin/systemctl", "--user", "stop", unit], {
-          env: { PATH: "/usr/bin:/bin", XDG_RUNTIME_DIR: runtimeDirectory() },
-          stdio: ["ignore", "ignore", "ignore"],
-          timeout: 30_000,
-        }).exited;
+        if ((await control(["stop", unit])).code !== 0) {
+          // Why: --collect can unload a completed service before stop reaches the user manager.
+          const remaining = await control([
+            "list-units",
+            "--all",
+            "--plain",
+            "--no-legend",
+            "--no-pager",
+            unit,
+          ]);
+          if (remaining.code !== 0 || remaining.output.trim() !== "") return false;
+        }
+        if (!wrapperExited) return false;
+        if (marker) unlinkSync(marker);
+        return true;
       } catch (error) {
-        journalCaught(error, "sandbox.cleanup.stop", null, "systemctl could not start");
+        journalCaught(
+          error,
+          "sandbox.cleanup.stop",
+          null,
+          "helper shutdown could not be confirmed",
+        );
+        return false;
       }
     },
   };

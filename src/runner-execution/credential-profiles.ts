@@ -1,4 +1,5 @@
 import {
+  GOOGLE_AI_PLAN_CREDENTIAL_FILE,
   legacyAgent,
   RUNNER_AGENT_CREDENTIAL_FILES,
   type RunnerAgentCredentialFiles,
@@ -30,17 +31,32 @@ const codexCredentials = Object.freeze({
   key: ".paws/api-key.json",
 });
 
-const profiles = [claudeCredentials, codexCredentials] as const;
+export const openCodeCredentials = Object.freeze({
+  id: "opencode",
+  stored: ".paws/opencode-credential.json",
+  googlePlan: GOOGLE_AI_PLAN_CREDENTIAL_FILE,
+  key: ".paws/api-key.json",
+});
+
+const profiles = [claudeCredentials, codexCredentials, openCodeCredentials] as const;
 
 // Security: A package can select only its own reserved ID. External providers use the separate access-only file.
 export function runnerCredentialProfile(agent: string) {
   if (!legacyAgent(agent) || agent === "grok") throw new Error("Unknown runner credential profile");
   const files = RUNNER_AGENT_CREDENTIAL_FILES[agent];
-  const profile = profiles.find((entry) => entry.id === agent);
+  const profile = profiles.find((entry) => entry.id === agent)!;
+  // Invariant: An account holds one of these at a time. The order says which one wins.
+  const modes: readonly string[] =
+    profile.id === "claude"
+      ? [profile.oauth, profile.key, profile.stored]
+      : profile.id === "opencode"
+        ? [profile.googlePlan, profile.key, profile.stored]
+        : [profile.key, profile.stored];
   return {
     id: agent,
     files,
     profile,
+    modes,
     validate(input: RunnerAgentCredentialFiles) {
       const seen = new Set<string>();
       for (const file of input) {
@@ -48,10 +64,12 @@ export function runnerCredentialProfile(agent: string) {
           throw new Error("Agent sign-in is unsafe");
         seen.add(file.path);
       }
-      if (profile?.id === "claude" && seen.size === 1 && seen.has(profile.state))
+      if (profile.id === "claude" && seen.size === 1 && seen.has(profile.state))
         throw new Error("Missing Claude sign-in");
       // Security: A key in the same delivery would bypass the stored sign-in's refresh lease.
-      if (profile && seen.has(profile.key) && seen.has(profile.stored))
+      if (seen.has(profile.key) && seen.has(profile.stored))
+        throw new Error("Agent sign-in is unsafe");
+      if (profile.id === "opencode" && modes.filter((path) => seen.has(path)).length > 1)
         throw new Error("Agent sign-in is unsafe");
       return seen;
     },

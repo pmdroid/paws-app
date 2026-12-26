@@ -1,4 +1,3 @@
-import { createFindingIssueAdapter, type FindingIssueAdapter } from "./finding-group-issues";
 import { IN_FLIGHT_ITEM_STATES, TERMINAL_WORK_ITEM_STATES, type LinearCommand } from "../core";
 import { listenForNotify, sessionHasItemInStates, workItemForSession, type Db } from "../db";
 import { journalCaught } from "../journal";
@@ -49,7 +48,6 @@ export type LinearRunning = {
 };
 
 export type OpenLinear = {
-  findingIssues: FindingIssueAdapter | null;
   issueDelegation: ReturnType<typeof createLinearIssueDelegation> | null;
   memberships: LinearMembershipReads | null;
   webhook: LinearWebhookDeps;
@@ -162,10 +160,6 @@ export async function openLinear(options: {
   const onEvent = consume ? intake?.onEvent : undefined;
   let running: Promise<LinearRunning> | null = null;
   return {
-    findingIssues:
-      client === null
-        ? null
-        : createFindingIssueAdapter(defaultCallerClient(client, "finding-groups")),
     issueDelegation:
       client === null ? null : createLinearIssueDelegation(callerClient(client, "auth")),
     memberships: client === null ? null : createLinearMembershipReads(callerClient(client, "auth")),

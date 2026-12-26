@@ -37,6 +37,11 @@ function* delegatedSetupSteps(q: Q, userId?: string): Steps<boolean> {
   return item !== undefined;
 }
 
+/* Why: Plugins belong to the whole installation, so a run in any workspace counts. */
+export function* hasRunWorkSteps(q: Q): Steps<boolean> {
+  return (yield* q.one(q.orm.select({ id: q.t.run.id }).from(q.t.run).limit(1))) !== undefined;
+}
+
 function* payerSignedInSteps(q: Q, workspaceId: string, requesterId: string, agent?: string) {
   const { payer } = yield* workAccountPolicySteps(q, { workspaceId, requesterId });
   return (yield* holderSignInsSteps(q, payer, agent)).length > 0;

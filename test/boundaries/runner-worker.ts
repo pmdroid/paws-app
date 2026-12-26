@@ -15,6 +15,7 @@ export default [
   "install",
   "runner-protocol",
   "runner-mise",
+  "runner-runtime",
   "agent-sessions",
   "git",
 ];

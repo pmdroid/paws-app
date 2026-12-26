@@ -1,6 +1,5 @@
 import { eq } from "drizzle-orm";
 import { getPlanProposal, listWorkItems } from "../../src/db";
-import { subIssueDescription } from "../../src/linear";
 import { findOpenQuestion } from "../../src/questions";
 import { ACME, type Proof } from "./harness";
 
@@ -66,18 +65,18 @@ export default {
     );
     if (proposal?.kind !== "plan-approval") return;
     const draft = (await getPlanProposal(proof.store, proposal.id))?.drafts[1];
-    const headings = draft && subIssueDescription(draft).match(/^## .+$/gm);
+    const headings = draft?.description.match(/^## .+$/gm);
     proof.expect(
-      "the Linear description for the corrected draft contains all six headings",
-      JSON.stringify(headings) ===
-        JSON.stringify([
-          "## Problem",
-          "## Evidence",
-          "## Change",
-          "## Hard cases",
-          "## Leave alone",
-          "## Acceptance criteria",
-        ]),
+      "the corrected draft keeps the five description headings and separate acceptance criteria",
+      !!draft?.acceptanceCriteria.length &&
+        JSON.stringify(headings) ===
+          JSON.stringify([
+            "## Problem",
+            "## Evidence",
+            "## Change",
+            "## Hard cases",
+            "## Leave alone",
+          ]),
       headings,
     );
 
@@ -135,10 +134,10 @@ export default {
     );
     proof.expect(
       "the answer creates no issue, project or child session in Linear",
-      !proof.linear.subIssueRequests.length &&
-        !proof.linear.planProjectRequests.length &&
+      !("createSubIssues" in proof.linear) &&
+        !("createPlanProject" in proof.linear) &&
         !proof.linear.issueSessions.length,
-      proof.linear.subIssueRequests.length,
+      "createSubIssues" in proof.linear,
     );
   },
 } satisfies Proof;

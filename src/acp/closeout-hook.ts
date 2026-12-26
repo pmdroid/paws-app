@@ -261,6 +261,7 @@ export async function installCloseoutStopHook(input: {
   workspaceHooks?: readonly WorkspaceHook[];
   skillRoot?: string;
   codexSkills?: string;
+  codexTurnHome?: string;
   codexNetworkAccess?: boolean;
   closeoutStopLimits?: RunAgentOptions["closeoutStopLimits"];
   waitMs?: number;
@@ -293,7 +294,7 @@ export async function installCloseoutStopHook(input: {
       sessionMeta: claudeStopMeta(bunPath, scriptPath, workspace, input.closeoutStopLimits),
     };
   }
-  const overlay = join(input.runDirectory, "codex-home");
+  const overlay = input.codexTurnHome ?? join(input.runDirectory, "codex-home");
   const hooksPath = join(overlay, "hooks.json");
   const sourceConfig = await linkCodexHome(
     codexSourceHome(input.sourceEnv),
@@ -301,10 +302,7 @@ export async function installCloseoutStopHook(input: {
     input.codexSkills,
   );
   const document = codexHooksDocument(closeoutStopCommand(bunPath, scriptPath), workspace);
-  await writeFile(hooksPath, `${JSON.stringify(document)}\n`, {
-    mode: 0o600,
-  });
-  await chmod(hooksPath, 0o600);
+  await replaceCodexFile(hooksPath, JSON.stringify(document) + "\n");
   await writeCodexRunConfig(
     overlay,
     codexConfigWithTrustedHooks(
@@ -383,10 +381,11 @@ export async function installCodexRunHome(input: {
   runDirectory: string;
   sourceEnv: NodeJS.ProcessEnv;
   codexSkills?: string;
+  codexTurnHome?: string;
   codexNetworkAccess?: boolean;
 }): Promise<Record<string, string>> {
   await mkdir(input.runDirectory, { recursive: true, mode: 0o700 });
-  const overlay = join(input.runDirectory, "codex-home");
+  const overlay = input.codexTurnHome ?? join(input.runDirectory, "codex-home");
   const source = await linkCodexHome(codexSourceHome(input.sourceEnv), overlay, input.codexSkills, [
     "config.toml",
   ]);
@@ -408,10 +407,14 @@ async function writeCodexRunConfig(
     updateNetwork || Object.hasOwn(config, "approvals_reviewer")
       ? stringify({ ...config, approvals_reviewer: "user" })
       : `approvals_reviewer = "user"\n${source}`;
-  const temporary = join(overlay, `config-${randomUUID()}.toml`);
+  await replaceCodexFile(join(overlay, "config.toml"), content);
+}
+
+async function replaceCodexFile(path: string, content: string) {
+  const temporary = path + "." + randomUUID();
   try {
     await writeFile(temporary, content, { mode: 0o600, flag: "wx" });
-    await rename(temporary, join(overlay, "config.toml"));
+    await rename(temporary, path);
   } finally {
     await rm(temporary, { force: true });
   }

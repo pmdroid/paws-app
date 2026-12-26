@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { BOAT_PREPARE_COMMAND } from "../src/plugins/builtins/boat";
 import { fakeBoatAdapter } from "./fake-boat-plugin";
 import {
-  BoatIssueVmError,
+  IssueVmLifecycleError,
   createBoatIssueVms,
   createStartQueue,
   ISSUE_VM_SLEEP_CHECK,
@@ -276,8 +276,8 @@ describe("boat issue VMs", () => {
   test("zero data retention stops the create with a clear message", async () => {
     const { bootstrap, create } = setup({ zeroDataRetention: true });
     const error = await rejection(create("pas-1-vm"));
-    expect(error).toBeInstanceOf(BoatIssueVmError);
-    expect((error as BoatIssueVmError).code).toBe("retention");
+    expect(error).toBeInstanceOf(IssueVmLifecycleError);
+    expect((error as IssueVmLifecycleError).code).toBe("retention");
     expect((error as Error).message).toContain("Turn zero data retention off");
     expect(bootstrap.calls).toHaveLength(0);
   });
@@ -321,7 +321,7 @@ describe("boat issue VMs", () => {
     await vms.sleep("pas-1-vm");
     boat.sandboxes.delete("pas-1-vm");
     const error = await rejection(vms.wake("pas-1-vm"));
-    expect((error as BoatIssueVmError).code).toBe("lost");
+    expect((error as IssueVmLifecycleError).code).toBe("lost");
   });
 
   test("a wake that doesn't reach running in time times out", async () => {
@@ -334,7 +334,7 @@ describe("boat issue VMs", () => {
       boat.setState(name, "cloning");
     };
     const error = await rejection(vms.wake("pas-1-vm"));
-    expect((error as BoatIssueVmError).code).toBe("timeout");
+    expect((error as IssueVmLifecycleError).code).toBe("timeout");
   });
 });
 
@@ -348,7 +348,7 @@ test("a boat VM sleeps only after its sign-in check passes", async () => {
     stderr: "Agent sign-ins remain: binding-1",
   });
   const refused = await rejection(vms.sleep("pas-1-vm"));
-  expect(refused).toBeInstanceOf(BoatIssueVmError);
+  expect(refused).toBeInstanceOf(IssueVmLifecycleError);
   expect(String(refused)).toContain("Agent sign-ins remain: binding-1");
   expect(boat.sandboxes.get("pas-1-vm")?.state).toBe("ready");
   boat.execVm = async () => {
@@ -361,7 +361,7 @@ test("a boat VM sleeps only after its sign-in check passes", async () => {
   const stopped = stops();
   const getVm = boat.getVm;
   boat.getVm = async (name) => ({ ...(await getVm(name)), state: "starting" });
-  expect(await rejection(vms.sleep("pas-1-vm"))).toBeInstanceOf(BoatIssueVmError);
+  expect(await rejection(vms.sleep("pas-1-vm"))).toBeInstanceOf(IssueVmLifecycleError);
   boat.getVm = getVm;
   expect(stops()).toBe(stopped);
   await vms.sleep("pas-1-vm");

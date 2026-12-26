@@ -12,12 +12,18 @@ import {
   type PluginDefinition,
   type StagePlugin,
   type StageNeed,
+  type PluginHost,
+  type VmPluginHost,
   type VmProviderPlugin,
 } from "../plugins";
 import { PluginPackageError, type PluginManifest, type PluginPackage } from "./manifest";
 
-/* Invariant: What Paws passes to a package's default export. */
-export type PluginHost = Readonly<{ apiVersion: typeof PLUGIN_API_VERSION }>;
+/* Why: Building and checking a package needs no key. */
+const NO_VMS: VmPluginHost = Object.freeze({
+  readKey: async () => null,
+  vmId: async () => null,
+});
+
 export type LoadedPlugin =
   | IssueSource
   | AgentProvider
@@ -47,13 +53,19 @@ const FIELDS: Readonly<Record<PluginDefinition["kind"], readonly string[]>> = {
   stage: ["phase"],
 };
 
-export async function startPlugin(path: string): Promise<LoadedPlugin> {
+export async function startPlugin(
+  path: string,
+  vm: VmPluginHost | null = NO_VMS,
+): Promise<LoadedPlugin> {
   let plugin: unknown;
   try {
     const module: { default?: unknown } = await import(pathToFileURL(path).href);
     if (typeof module.default !== "function")
       throw new PluginPackageError("The plugin has no default export that is a function.");
-    const host: PluginHost = Object.freeze({ apiVersion: PLUGIN_API_VERSION });
+    const host: PluginHost = Object.freeze({
+      apiVersion: PLUGIN_API_VERSION,
+      ...(vm ? { vm } : {}),
+    });
     plugin = await module.default(host);
   } catch (error) {
     if (error instanceof PluginPackageError) throw error;
@@ -111,10 +123,11 @@ export function definitionProblem(
 export async function loadPluginPackage(
   { manifest, code }: PluginPackage,
   folder: string,
+  vm: VmPluginHost = NO_VMS,
 ): Promise<LoadedPlugin> {
   const path = join(await mkdtemp(join(folder, `${manifest.id}-`)), "plugin.js");
   await writeFile(path, code, { flag: "wx", mode: 0o600 });
-  const plugin = await startPlugin(path);
+  const plugin = await startPlugin(path, manifest.kind === "vm-provider" ? vm : null);
   const problem = definitionProblem(plugin.definition, manifest);
   if (problem) throw new PluginPackageError(problem);
   return plugin;

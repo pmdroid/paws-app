@@ -3,8 +3,11 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CODE_NEEDS_REPOSITORY } from "../src/core";
-import { createAgentAccount } from "../src/db";
+import { createHash } from "node:crypto";
+import { seedSettings } from "./saved-settings";
+import { createAgentAccount, insertPluginPackageSteps, type Db } from "../src/db";
 import { startPaws } from "../src/index";
+import { itemAgentSteps, itemAgentWaitSteps } from "../src/loop/workspace-agent";
 import { openRunnerDaemon } from "../src/runner-daemon";
 import { migratedHome } from "./helpers";
 import { createRunnerCaFixture } from "./local/runner-ca";
@@ -18,8 +21,8 @@ afterEach(async () => {
 });
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
-async function started(env: Record<string, string>) {
-  const paws = await startPaws(env);
+async function started(env: Record<string, string>, options?: Parameters<typeof startPaws>[1]) {
+  const paws = await startPaws(env, options);
   let stopped = false;
   const stop = async () => {
     if (stopped) return;
@@ -109,18 +112,8 @@ test("a draft saved with nothing connected survives a restart and starts once an
   expect((await again.read("/api/work")).body.local).toMatchObject({ empty: false });
 }, 90_000);
 
-test("code work without a repository is refused with the sentence New work shows", async () => {
-  const { read, send, store, session } = await started(localEnv(await migratedHome()));
-  const refusal = { status: 400, body: { error: CODE_NEEDS_REPOSITORY } };
-  const code = { ...question, clientToken: "code-1", mode: "code" };
-  expect(await send("/api/work", code)).toEqual(refusal);
-  expect(await send("/api/work/proposals", code)).toEqual(refusal);
-  const { body } = await send("/api/work/proposals", question);
-  const revise = (fields: Record<string, unknown>) =>
-    send("/api/work/proposals", { itemId: body.itemId, version: 0, action: "revise", fields });
-  expect(await revise({ mode: "code" })).toEqual(refusal);
-
-  await seed(
+const connectRepository = (store: Db, workspaceId: string) =>
+  seed(
     store,
     (q) =>
       q.orm.insert(q.t.repositoryCatalog).values({
@@ -132,12 +125,104 @@ test("code work without a repository is refused with the sentence New work shows
         refreshedAt: 1,
       }),
     (q) =>
-      q.orm.insert(q.t.workspaceRepository).values({
-        workspaceId: session.workspaceId,
-        repository: "acme/widgets",
-        teamId: "",
-      }),
+      q.orm
+        .insert(q.t.workspaceRepository)
+        .values({ workspaceId, repository: "acme/widgets", teamId: "" }),
   );
+
+const SAMPLE_AGENT = `
+  import { createFakeAgentProvider } from "${import.meta.resolve("../src/plugins")}";
+  const agent = createFakeAgentProvider();
+  export default () => ({
+    ...agent,
+    definition: { ...agent.definition, configuration: { schemaVersion: 1, repoOverrideKeys: [] } },
+  });`;
+
+async function installSampleAgent(store: Db) {
+  const manifest = {
+    format: 1,
+    package: "@acme/paws-sample-agent",
+    version: "0.2.0",
+    id: "sample-agent",
+    kind: "agent-provider",
+    label: "Sample agent",
+    apiVersion: 1,
+    needs: [],
+    entry: "plugin.js",
+    sha256: createHash("sha256").update(SAMPLE_AGENT).digest("hex"),
+  };
+  await store.run((q) =>
+    insertPluginPackageSteps(q, {
+      package: manifest.package,
+      version: manifest.version,
+      kind: manifest.kind,
+      pluginId: manifest.id,
+      manifest,
+      integrity: "sha512-test",
+      sha256: manifest.sha256,
+      code: new TextEncoder().encode(SAMPLE_AGENT),
+      installedBy: "owner",
+      installedAt: 1,
+    }),
+  );
+}
+
+test("work saved in a Paws without a coding agent waits, and the first installed agent takes it", async () => {
+  const home = await migratedHome();
+  const env = localEnv(home);
+  const bare = { bundledAgents: [] };
+  const first = await started(env, bare);
+  const setup = async ({ read }: typeof first) =>
+    ((await read("/api/setup")).body.plugins as { agent: string }).agent;
+  expect(await setup(first)).toBe("missing");
+  await connectRepository(first.store, first.session.workspaceId);
+  const work = await first.send("/api/work", {
+    ...question,
+    mode: "code",
+    repository: "acme/widgets",
+  });
+  expect(work.status).toBe(201);
+  const itemId = work.body.itemId as string;
+  expect(await first.store.run((q) => itemAgentWaitSteps(q, itemId))).toBe("Add a coding agent");
+
+  await installSampleAgent(first.store);
+  // Why: An installed agent still needs the experimental switch. PAS-4699 removes this line.
+  await seedSettings(first.store, "[experimental]\nplugin_system = true\n");
+  expect(await setup(first)).toBe("restart");
+  await first.stop();
+
+  const again = await started(env, bare);
+  expect(await setup(again)).toBe("ready");
+  expect(await again.store.run((q) => itemAgentWaitSteps(q, itemId))).toBeNull();
+  expect(await again.store.run((q) => itemAgentSteps(q, itemId))).toMatchObject({
+    profile: { agent: "sample-agent" },
+  });
+  await seed(again.store, (q) =>
+    q.orm.insert(q.t.run).values({
+      id: "run",
+      itemId,
+      agent: "sample-agent",
+      kind: "implement",
+      status: "active",
+      createdAt: 1,
+      updatedAt: 1,
+    }),
+  );
+  expect((await again.read("/api/setup")).body.plugins).toBeUndefined();
+}, 90_000);
+
+test("code work without a repository is refused with the sentence New work shows", async () => {
+  const { read, send, store, session } = await started(localEnv(await migratedHome()));
+  const refusal = { status: 400, body: { error: CODE_NEEDS_REPOSITORY } };
+  const code = { ...question, clientToken: "code-1", mode: "code" };
+  expect(await send("/api/work", code)).toEqual(refusal);
+  expect(await send("/api/work/proposals", code)).toEqual(refusal);
+  const { body } = await send("/api/work/proposals", question);
+  const revise = (fields: Record<string, unknown>) =>
+    send("/api/work/proposals", { itemId: body.itemId, version: 0, action: "revise", fields });
+  expect(await revise({ mode: "code" })).toEqual(refusal);
+
+  await connectRepository(store, session.workspaceId);
   expect((await read("/api/work")).body).toMatchObject({
     modes: ["code", "answer", "artifact", "plan"],
     local: { codeRefusal: null },

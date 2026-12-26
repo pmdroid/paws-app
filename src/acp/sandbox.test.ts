@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { Database } from "bun:sqlite";
 import { afterEach, expect, test } from "bun:test";
 import { helperSandboxStarts } from "../../test/helper-sandbox";
@@ -9,6 +10,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  statfsSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -340,3 +342,155 @@ test("a sandboxed turn's ACP writes reach only files directly under its writable
   expect(readdirSync(outside)).toEqual([]);
   expect(existsSync(join(worktree, ".agents", "x.ts"))).toBe(false);
 });
+
+test("a Codex helper writes only its verified turn directory, never the account home", async () => {
+  const root = mkdtempSync(join(homedir(), ".paws-sandbox-"));
+  roots.push(root);
+  const home = join(root, "home");
+  const scratch = join(root, "run");
+  const account = join(home, ".codex");
+  const local = join(
+    home,
+    ".paws-codex-" +
+      createHash("sha256").update(home).digest("hex") +
+      "-01J00000000000000000000001",
+    ".codex",
+  );
+  const turnRoot = join("/dev/shm", local.split("/").at(-2)!);
+  mkdirSync(turnRoot, { mode: 0o700 });
+  roots.push(turnRoot);
+  const turn = join(turnRoot, ".codex");
+  for (const folder of [account, local, turn, scratch])
+    mkdirSync(folder, { recursive: true, mode: 0o700 });
+  const launch = (codexTurnHome: string, agent: "claude" | "codex" = "codex") =>
+    sandboxedLaunch({
+      agent,
+      command: "adapter",
+      args: [],
+      home,
+      cwd: root,
+      scratch,
+      env: { CODEX_HOME: codexTurnHome },
+      codexTurnHome,
+    });
+  const helper = launch(turn);
+  const args = helper.args;
+  const marker = join(turnRoot, ".helper-unit");
+  expect(existsSync(marker)).toBe(true);
+  expect(await helper.cleanup(async () => ({ code: 1, output: "" }))).toBe(false);
+  expect(existsSync(marker)).toBe(true);
+  const absent = async (flags: string[]) => ({ code: flags.includes("stop") ? 5 : 0, output: "" });
+  expect(await helper.cleanup(absent, false)).toBe(false);
+  expect(existsSync(marker)).toBe(true);
+  expect(await helper.cleanup(async () => ({ code: 0, output: "" }))).toBe(true);
+  expect(existsSync(marker)).toBe(false);
+  if (Number(statfsSync(local).type) === 0x01021994)
+    expect(launch(local).args).toContain("ReadWritePaths=" + local);
+  else expect(() => launch(local)).toThrow();
+  expect(args).toContain("TemporaryFileSystem=/dev/shm:mode=1777");
+  expect(args).toContain("BindPaths=" + turn);
+  expect(args).toContain("ProtectSystem=strict");
+  expect(args).toContain("ReadWritePaths=" + turn);
+  expect(args).not.toContain("ReadWritePaths=" + account);
+  expect(() => launch(account)).toThrow();
+  expect(() => launch(turn, "claude")).toThrow();
+  const link = join(root, "redirect");
+  symlinkSync(turn, link);
+  expect(() => launch(link)).toThrow();
+});
+
+test.each(["claude", "codex", "opencode"] as const)(
+  "%s helpers have private shared memory",
+  (agent) => {
+    const root = mkdtempSync(join(homedir(), ".paws-sandbox-"));
+    roots.push(root);
+    const launch = sandboxedLaunch({
+      agent,
+      command: "adapter",
+      args: [],
+      home: root,
+      cwd: root,
+      scratch: root,
+      env: {},
+    });
+    expect(launch.args).toContain("TemporaryFileSystem=/dev/shm:mode=1777");
+    expect(launch.args.some((arg) => arg.startsWith("BindPaths=/dev/shm/"))).toBe(false);
+  },
+);
+
+test.each([
+  [0, 0, "active", true],
+  [5, 0, "", true],
+  [1, 0, "still running", false],
+  [1, 1, "", false],
+  [143, 1, "", false],
+] as const)(
+  "a helper confirms its unit stopped (%i, %i, %s)",
+  async (stop, list, output, expected) => {
+    const root = mkdtempSync("/tmp/paws-helper-");
+    roots.push(root);
+    const helper = sandboxedLaunch({
+      agent: "codex",
+      command: "fixture",
+      args: [],
+      env: {},
+      cwd: root,
+      scratch: root,
+      home: root,
+    });
+    const unit = helper.args.find((arg) => arg.startsWith("--unit="))!.slice(7);
+    const calls: string[][] = [];
+    const stopped = await helper.cleanup(async (args) => {
+      calls.push(args);
+      return args.includes("stop") ? { code: stop, output: "" } : { code: list, output };
+    });
+    expect(stopped).toBe(expected);
+    expect(calls.map((args) => args.at(-1))).toEqual(stop ? [unit, unit] : [unit]);
+  },
+);
+
+test("a failed helper stop launch cannot confirm exit", async () => {
+  const root = mkdtempSync("/tmp/paws-helper-");
+  roots.push(root);
+  const helper = sandboxedLaunch({
+    agent: "codex",
+    command: "fixture",
+    args: [],
+    env: {},
+    cwd: root,
+    scratch: root,
+    home: root,
+  });
+  expect(
+    await helper.cleanup(async () => {
+      throw new Error("unavailable");
+    }),
+  ).toBe(false);
+});
+
+test.each(["claude", "codex", "opencode"] as const)(
+  "the supervisor can recover a detached %s helper",
+  (agent) => {
+    const root = mkdtempSync("/tmp/paws-helper-");
+    roots.push(root);
+    const previous = process.env.PAWS_RUNNER_EXECUTION_TAG;
+    try {
+      process.env.PAWS_RUNNER_EXECUTION_TAG = "synthetic-execution";
+      const launch = sandboxedLaunch({
+        agent,
+        command: "fixture",
+        args: [],
+        cwd: root,
+        home: root,
+        scratch: root,
+        env: { PAWS_RUNNER_EXECUTION_TAG: "wrong" },
+      });
+      expect(launch.args).toContain("--setenv=PAWS_RUNNER_EXECUTION_TAG");
+      expect(launch.args.join(" ")).not.toContain("synthetic-execution");
+      expect(launch.env.PAWS_RUNNER_EXECUTION_TAG === "synthetic-execution").toBe(true);
+    } finally {
+      if (previous === undefined) delete process.env.PAWS_RUNNER_EXECUTION_TAG;
+      else process.env.PAWS_RUNNER_EXECUTION_TAG = previous;
+    }
+  },
+);

@@ -22,4 +22,4 @@ Read the failed check and its output before choosing an action. When review roun
 
 After verification accepts the candidate, the pull request enters the merge queue. Paws waits for required CI and reviews. If the target branch moves or a reviewer requests changes, Paws follows your [merge settings](configuration.md#merging) and may ask the agent to fix or recheck the work.
 
-When the pull request merges, each part it left for later becomes a Linear issue under the item's issue, delegated to Paws. Work with no Linear issue keeps those parts as follow-up work in Paws instead, linked to the merged item. That follow-up work waits for a person to start or dismiss it. When a tracker plugin brought the work in and can file issues, Paws also files each part there without assigning it. Delegating that issue starts the same work.
+When the pull request merges, Paws saves the parts listed under **Left for later** as follow-ups linked to the merged work. You can start or dismiss each one in Paws. If the work came from a tracker, Paws replies in the original session with links to the follow-ups. If no workspace member can take the work, the reply lists the parts as text.
