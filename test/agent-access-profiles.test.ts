@@ -228,7 +228,7 @@ async function turn(
     prompt: "Implement the issue",
   });
   if (command.type !== "run") throw new Error("Expected a run");
-  const credentials = { certificate: serverIdentity().cert };
+  const credentials = { certificate: (await serverIdentity(join(root, "keys"))).cert };
   const job = {
     executionId: EXECUTION,
     command,
