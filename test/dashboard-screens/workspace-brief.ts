@@ -150,6 +150,7 @@ export default [
   {
     name: "workspace-brief-agent-missing",
     path,
+    widths: [1440, 390],
     api: { ...api, "/api/agents": { admin: true, agents: bundledAgents.slice(0, 1) } },
     ready: "#hook-add",
     act: async (page) => {
@@ -160,6 +161,7 @@ export default [
   {
     name: "workspace-brief-no-agent",
     path,
+    widths: [1440, 390],
     api: { ...api, "/api/agents": { admin: true, agents: [] } },
     ready: "#skill-roots",
     act: bottom,
