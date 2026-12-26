@@ -173,13 +173,19 @@ quiet.mergedTimes = {
 
 const repository = "pmdroid/paws-app";
 const other = "pmdroid/rulecheck";
-const question = "How should I handle multiple matches?";
+const question = "Review rounds ran out on 4b317d5.";
+const reviewIssue = "PAWS-4";
 const standalone = overviewOf({
   ...busy,
   generatedAt: SCREEN_NOW,
   questions: [],
   items: [
-    row("PAW-284", "Add exact text replacement to notebooks", "awaiting_input", 12 * MINUTE),
+    row(
+      reviewIssue,
+      "Install a plugin agent’s pinned ACP program on the runner and remove it when withdrawn",
+      "awaiting_input",
+      117 * MINUTE,
+    ),
     row("PAW-281", "Preserve logs after a runner reconnects", "stopped", 18 * MINUTE),
     row("PAW-279", "Fix the trailing newline in notebook exports", "needs_human", 24 * MINUTE),
     row("PAW-287", "Add a progress indicator to setup", "running", 6 * MINUTE),
@@ -193,7 +199,25 @@ const standalone = overviewOf({
     merged("PAW-275", "Improve check failure messages", 81, HOUR),
   ],
 });
-standalone.questions = [{ id: "Q-match", title: question, itemId: "PAW-284", linkAsk: null }];
+standalone.questions = [
+  {
+    id: "Q-review",
+    title: question,
+    itemId: reviewIssue,
+    linkAsk: {
+      kind: "rounds",
+      title: question,
+      detail:
+        "The independent review failed 2 rounds and 9 findings are still open. Both rounds found new high-priority issues. Review launcher cleanup, shared dependencies and installer error handling before continuing.",
+      review: { failedRounds: 2, openFindings: 9 },
+    },
+  },
+];
+standalone.linearWebhook = {
+  warning: "Linear session webhooks aren't arriving; Paws is polling every minute",
+  lastVerifiedAt: ago(8 * HOUR),
+  fix: "Check the Paws webhook in Linear’s API settings.",
+};
 for (const issue of standalone.issues) {
   issue.repository = ["PAW-286", "PAW-278", "PAW-275"].includes(issue.id) ? other : repository;
   issue.mode = issue.id === "PAW-286" ? "plan" : issue.id === "PAW-276" ? "answer" : "code";
@@ -253,7 +277,7 @@ for (const issue of standalone.issues) {
   if (update && issue.currentPhase)
     Object.assign(issue.currentPhase, { code: "update", text: update });
 }
-const runnerList = ["PAW-287", "PAW-284", "PAW-286", null].map((identifier, index) => ({
+const runnerList = ["PAW-287", reviewIssue, "PAW-286", null].map((identifier, index) => ({
   id: `box-${index}`,
   name: `runner-0${index + 1}`,
   status: "active",
@@ -281,8 +305,8 @@ export default [
         items: [
           {
             ...needsInput.items[0],
-            itemId: "PAW-284",
-            itemKey: "PAW-284",
+            itemId: reviewIssue,
+            itemKey: reviewIssue,
             title: standalone.issues[0]!.title,
           },
         ],
@@ -298,6 +322,7 @@ export default [
           {
             itemId: "proposal-1",
             key: "PAW-291",
+            proposedPriority: "high",
             proposedBy: "admin",
             proposedByName: "Jamie Chen",
             proposedAt: Date.parse(SCREEN_NOW) - 3 * HOUR,

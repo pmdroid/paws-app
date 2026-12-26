@@ -27,6 +27,7 @@ import {
 } from "./closeout";
 import { tickCloseoutTimes } from "./closeout-activity";
 import { readIssueViewMode, writeIssueViewMode } from "./issue-view-preference";
+import { reviewDecisionClick, holdReviewDecision } from "./review-decision-view";
 import { captureChat, restoreChat, registerChatFilters } from "./chat-view";
 import { toggleTranscriptFilter } from "./transcript-filter";
 import { viewToggle } from "./issue-layout";
@@ -133,8 +134,9 @@ function updateRunnerSummary() {
       ? `${overviewRunners.online} of ${overviewRunners.total} online`
       : "View runner status";
 }
+const wideIssue = matchMedia("(min-width: 1051px)");
 function railDefault() {
-  return matchMedia("(min-width: 851px)").matches;
+  return wideIssue.matches;
 }
 
 function refreshOverview() {
@@ -208,6 +210,9 @@ let fullTranscriptIssue: string | null = null;
 let showAllDone = false;
 
 registerChatFilters(paint);
+wideIssue.addEventListener("change", () => {
+  if (openIssue(currentRoute())) paint();
+});
 document.addEventListener("click", onClick);
 document.addEventListener(
   "toggle",
@@ -477,10 +482,7 @@ function detailAnchor() {
 
 function issueMode() {
   const id = openIssue(currentRoute());
-  if (
-    id !== null &&
-    (parseCheckHash(location.hash) || detailAnchor() || fullTranscriptIssue === id)
-  )
+  if (id !== null && (parseCheckHash(location.hash) || fullTranscriptIssue === id))
     return "detailed";
   return id !== null && temporaryIssueView?.issue === id
     ? temporaryIssueView.mode
@@ -496,8 +498,7 @@ function schedule(): void {
   const stopReload = livePoll(() => void reload(), PAGE_POLL_MS);
   const stopLiveIssue = openIssue(route)
     ? livePoll(() => {
-        if (issueMode() !== "detailed" || !openDetail({ route: currentRoute(), issue: page.issue }))
-          return;
+        if (!openDetail({ route: currentRoute(), issue: page.issue })) return;
         if (
           !page.issue?.verdicts.some((entry) =>
             attemptsOf(entry)
@@ -662,13 +663,11 @@ let issueListSearch = "";
 
 function setFullTranscript(issue: string, full: boolean): void {
   fullTranscriptIssue = full ? issue : null;
-  temporaryIssueView = { issue, mode: "detailed" };
   paint();
   window.scrollTo({ top: 0, behavior: "instant" });
 }
 
 function transcriptEntryKey(key: string): boolean {
-  if (!document.querySelector('.issue-layout[data-issue-view="detailed"]')) return false;
   const entries = [
     ...document.querySelectorAll<HTMLElement>(".issue-layout .issue-transcript .issue-feed-entry"),
   ];
@@ -1090,6 +1089,7 @@ function setHtml(selector: (typeof regions)[number], html: string | ReactElement
   const element = document.querySelector(selector);
   if (!element || painted.get(selector) === html) return;
   const focus = selector === "#page-content" ? captureFocus(element) : null;
+  const restoreReview = selector === "#page-content" ? holdReviewDecision(element) : null;
   const chat = selector === "#page-content" ? captureChat(element) : null;
   const logs = selector === "#page-content" ? captureLogs(element) : [];
   const scroll = selector === "#page-content" ? window.scrollY : 0;
@@ -1100,6 +1100,7 @@ function setHtml(selector: (typeof regions)[number], html: string | ReactElement
   window.scrollTo({ top: scroll, behavior: "instant" });
   restoreLogs(element, logs);
   restoreChat(element, chat);
+  restoreReview?.();
   restoreFocus(element, focus);
 }
 
@@ -1247,6 +1248,7 @@ function onClick(event: MouseEvent): void {
   if (dismissClosedQuestionClick(event)) return;
   if (
     discardQuestionAnswerClick(event) ||
+    reviewDecisionClick(event) ||
     discardLinkAskClick(event) ||
     discardSessionMessageClick(event)
   )
@@ -1389,6 +1391,7 @@ function onClick(event: MouseEvent): void {
   if (action === "section-toggle") {
     // Why: A disclosure's summary toggles through the saved state, not natively, so a refresh keeps it.
     if (holder instanceof HTMLElement && holder.tagName === "SUMMARY") event.preventDefault();
+    if (itemId.startsWith("time-cost:")) holder?.closest("dialog")?.close();
     closeout.open[`section\n${itemId}`] = holder?.getAttribute("data-open") !== "true";
     paint();
   }

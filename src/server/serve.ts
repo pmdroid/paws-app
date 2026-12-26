@@ -77,15 +77,7 @@ import {
 } from "../config";
 import { createFollowUpRoute, saveFindingGroupSteps } from "../follow-ups";
 import { handleGitHubWebhook, hasGitHubSignatureFormat, type GitHubWebhook } from "../github";
-import {
-  handleLinearWebhook,
-  LINEAR_PATH_SETTINGS_PATH,
-  manageLinearPluginPath,
-  webhookChecksNeeded,
-  type LinearPathRouter,
-  type LinearUsage,
-  type LinearWebhookDeps,
-} from "../linear";
+import { webhookChecksNeeded, type LinearUsage } from "../linear";
 import {
   FINDING_ISSUE_PATH,
   FOLLOW_UP_DISMISS_PATH,
@@ -325,8 +317,7 @@ export type ServerOptions = {
   linearWebhookSecret?: string | null | (() => Promise<string | null>);
   githubWebhookSecret?: string | null;
   githubWebhook?: GitHubWebhook;
-  linearWebhook?: LinearWebhookDeps;
-  linearPath?: Pick<LinearPathRouter, "route" | "pluginReadyFor">;
+  linearPath?: { route(request: Request): Promise<Response> };
   issueIntake?: Pick<IssueIntake, "handleWebhook">;
   issueSources?: Pick<
     IssueSources,
@@ -433,7 +424,6 @@ export function startServer(options: ServerOptions = {}): TlsServer {
   sweep.unref();
   const githubWebhook = refreshingInstallations(installations, options.githubWebhook);
   const githubWebhookSecret = options.githubWebhookSecret ?? null;
-  const linearWebhook = options.linearWebhook;
   const webhooks = options.webhooks ?? webhookChecksNeeded();
   const db = options.db;
   const store = serverStore(options);
@@ -556,7 +546,6 @@ export function startServer(options: ServerOptions = {}): TlsServer {
           linearWebhookSecret,
           githubWebhook,
           githubWebhookSecret,
-          linearWebhook,
           ...(options.issueIntake ? { issueIntake: options.issueIntake } : {}),
           ...(options.issueSources ? { issueSources: options.issueSources } : {}),
           linearUsage: options.linearUsage,
@@ -732,7 +721,6 @@ type Secrets = {
   linearWebhookSecret: () => Promise<string | null>;
   githubWebhookSecret: string | null;
   githubWebhook: GitHubWebhook | undefined;
-  linearWebhook: LinearWebhookDeps | undefined;
   issueIntake?: Pick<IssueIntake, "handleWebhook">;
   issueSources?: ServerOptions["issueSources"];
   linearUsage?: (() => Promise<LinearUsage>) | undefined;
@@ -918,14 +906,6 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
           secretsDir: pawsPaths(home).secretsDir,
         });
       }
-      if (path === LINEAR_PATH_SETTINGS_PATH)
-        return manageLinearPluginPath(request, {
-          store,
-          workspaceId: access.principal.workspaceId,
-          userId: access.principal.userId,
-          pluginReady:
-            (await secrets.linearPath?.pluginReadyFor(access.principal.workspaceId)) ?? false,
-        });
       if (path === WEBHOOK_SETUP_SETTINGS_PATH) {
         const runtime = loadRuntime(secrets.statusEnv ?? process.env);
         return manageWebhookSetup(request, {
@@ -1779,13 +1759,9 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       }
     }
     if (!secrets.webhooks) return new Response("not found", { status: 404 });
-    if (request.method === "POST" && path === "/webhooks/linear") {
+    if (request.method === "POST" && path === "/webhooks/linear" && secrets.linearPath) {
       try {
-        const builtin = (delivery: Request) =>
-          handleLinearWebhook(delivery, secrets.linearWebhookSecret, secrets.linearWebhook);
-        return await (secrets.linearPath
-          ? secrets.linearPath.route(request, builtin)
-          : builtin(request));
+        return await secrets.linearPath.route(request);
       } catch (error) {
         journalCaught(error, "serve.route.linearWebhook", null);
         return Response.json({ ok: false, reason: "unavailable" }, { status: 503 });

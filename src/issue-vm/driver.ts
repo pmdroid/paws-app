@@ -167,6 +167,7 @@ export function createProviderIssueVmDriver(
       );
       if (!recorded) throw new IssueVmCreateAbandonedError(id, call.generation);
     },
+    recheckWake: provider === "boat" ? (id) => vms.wake(nameFor(id)) : undefined,
     wake: (id, call) => vms.wake(nameFor(id), reporter(id, "wake", call)),
     sleep: (id, call) => vms.sleep(nameFor(id), reporter(id, "sleep", call)),
     async delete(id, call) {

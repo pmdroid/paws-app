@@ -1,6 +1,9 @@
 import { linearBudgetIsLow } from "../../../core";
 import type { StatusIntakeEntry, StatusLinearBudget, StatusLinearWebhook } from "../contract";
-import { esc, utcClock } from "./format";
+import { ago, esc, utcClock } from "./format";
+import { ChevronDown } from "lucide-react";
+import { routeHref } from "./route";
+import { icon } from "./work-pages";
 
 export function linearBudgetAlerts(
   budget: StatusLinearBudget | null | undefined,
@@ -33,10 +36,23 @@ export function renderIntakeAlerts(data: {
   if (!waiting.length && !webhook && !holdUntil && !low) return "";
   return `<section class="overview-intake-alerts" role="alert" aria-label="Linear and intake alerts">
     ${waiting.length ? `<details id="overview-intake-waiting"><summary>${esc(summary(waiting, now, holdUntil))}</summary><ul class="overview-intake-list" role="list">${waiting.map((entry) => row(entry, now)).join("")}</ul></details>` : ""}
-    ${webhook ? `<p>${esc(`${webhook.warning} Last verified delivery ${span(now - Date.parse(webhook.lastVerifiedAt))} ago. ${webhook.fix}`)}</p>` : ""}
+    ${webhook ? webhookNotice(webhook, data.generatedAt) : ""}
     ${holdUntil ? `<p>Linear rate limit: waiting until ${esc(utcClock(holdUntil))} UTC</p>` : ""}
     ${low ? `<p>Linear request budget is low. ${esc(linearBudgetText(budget))}</p>` : ""}
   </section>`;
+}
+
+function webhookNotice(webhook: StatusLinearWebhook, now: string): string {
+  const polling = webhook.warning.includes("polling every minute");
+  const headline = polling
+    ? "Linear webhooks are delayed. Paws is polling every minute."
+    : "Linear webhooks are delayed.";
+  const reason = polling ? "" : webhook.warning + " ";
+  const elapsed = ago(webhook.lastVerifiedAt, now);
+  const href = routeHref({ view: "workspace", page: "integrations" });
+  return `<details id="overview-webhook"><summary>${icon(ChevronDown)}${headline}</summary>
+    <p>${esc(`${reason}Last confirmed delivery was ${elapsed}. ${webhook.fix}`)} <a href="${href}">Open integrations</a></p>
+  </details>`;
 }
 
 function summary(waiting: StatusIntakeEntry[], now: number, holdUntil: string | null): string {

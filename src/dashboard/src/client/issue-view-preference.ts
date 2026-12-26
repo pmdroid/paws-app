@@ -46,7 +46,7 @@ function issueViewMarkup(): string {
     {
       label: "Issue detail view",
       controlId: "issue-view-mode",
-      hint: "Simple shows progress and next steps. Detailed adds stage timings and check output. Saved in this browser only.",
+      hint: "Both views show the transcript and Closeout checks. Detailed adds setup, agent checks and run details. Saved in this browser only.",
     },
     `<select id="issue-view-mode" aria-describedby="issue-view-mode-hint">${options}</select><p id="issue-view-mode-feedback" class="ds-hint empty:hidden" role="status"></p>`,
   )}</div>`;

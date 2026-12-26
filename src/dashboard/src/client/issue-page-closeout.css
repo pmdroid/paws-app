@@ -261,12 +261,7 @@
 .issue-check-stream {
   display: grid;
   padding: 4px 0 15px;
-  gap: 18px;
-}
-@container (min-width: 680px) {
-  .issue-check-stream {
-    grid-template-columns: minmax(250px, 34%) minmax(0, 1fr);
-  }
+  gap: var(--s-2);
 }
 .issue-check-stream > * {
   min-width: 0;
@@ -311,8 +306,8 @@
   width: 100%;
   min-height: 42px;
   font-size: var(--t-body);
-  font-weight: 600;
-  color: var(--g9);
+  font-weight: 500;
+  color: var(--g8);
   cursor: pointer;
 }
 #issue-closeout-toggle svg {

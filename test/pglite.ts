@@ -519,12 +519,15 @@ async function removeAbandonedDatabases(admin: SQL): Promise<void> {
   }
 }
 
-function migratedServerTemplate(base: string): Promise<string> {
+export function migratedServerTemplate(base: string): Promise<string> {
   serverTemplate ??= onServer(base, async (admin) => {
     await admin`SELECT pg_terminate_backend(pid) FROM pg_stat_activity
       WHERE application_name = ${APPLICATION_NAME} AND pid <> pg_backend_pid()`;
     await removeAbandonedDatabases(admin);
     const name = `paws_template_${SERVER_FINGERPRINT}`;
+    if (await exists(admin, name)) return name;
+    // Why: Concurrent migrations force checkpoints when losing workers discard their databases.
+    await admin`SELECT pg_advisory_lock(hashtextextended(${name}, 0))`;
     if (await exists(admin, name)) return name;
     const build = uniqueName("paws_build");
     await admin.unsafe(`CREATE DATABASE ${build}`);

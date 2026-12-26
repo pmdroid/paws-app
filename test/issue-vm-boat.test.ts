@@ -8,6 +8,7 @@ import {
   ISSUE_VM_SLEEP_CHECK,
 } from "../src/issue-vm";
 import {
+  ACCOUNT_HOMES_TMPFS_COMMAND,
   createFakeBoat,
   createFakeBootstrap,
   ProvisioningError,
@@ -289,12 +290,24 @@ describe("boat issue VMs", () => {
     });
     await create("pas-1-vm");
     checks.length = 0;
+    const mounts = () =>
+      boat.calls.filter(
+        (c) => c.operation === "execVm" && c.command === ACCOUNT_HOMES_TMPFS_COMMAND,
+      ).length;
+    const before = mounts();
     inboundVerified = false;
     await expect(vms.wake("pas-1-vm")).rejects.toThrow("Inbound is not verified");
+    expect(mounts()).toBe(before);
     const resumes = boat.calls.filter(({ operation }) => operation === "resumeVm").length;
     inboundVerified = true;
     await vms.wake("pas-1-vm");
     expect(checks).toEqual(["pas-1-vm", "pas-1-vm"]);
+    expect(mounts()).toBe(before + 1);
+    boat.execVm = async () => ({ exitCode: 1, stderr: "mount refused", stdout: "" });
+    expect(await rejection(vms.wake("pas-1-vm"))).toMatchObject({
+      code: "failed",
+      message: "pas-1-vm woke without its account homes on a tmpfs: mount refused",
+    });
     expect(boat.calls.filter(({ operation }) => operation === "resumeVm")).toHaveLength(resumes);
   });
 

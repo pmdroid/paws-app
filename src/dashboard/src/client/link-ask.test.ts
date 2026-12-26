@@ -178,9 +178,22 @@ test("Needs you shows a rounds ask with Answer question, linking to the rounds c
   const html = render(model({ snapshot: withRounds() })).content;
   expect(html).toContain('href="/issues/ENG-103#review-rounds"');
   expect(html).toMatch(
-    /aria-label="Answer question: ENG-103" data-overview-answer(?:="")?>Answer<\/a>/,
+    /aria-label="Answer question: ENG-103" data-overview-answer(?:="")?>Answer<svg/,
   );
-  expect(html).toContain("unchecked null");
+  expect(html).toContain("2 review rounds failed · 2 open findings");
+  expect(html).not.toContain("unchecked null");
+});
+
+test("Overview uses the review count, including singular forms, and falls back to the title", () => {
+  const snapshot = withRounds();
+  const ask = snapshot.questions[0]!.linkAsk!;
+  ask.rounds!.rounds.length = 1;
+  ask.rounds!.open.length = 1;
+  expect(render(model({ snapshot })).content).toContain("1 review round failed · 1 open finding");
+  delete ask.rounds;
+  const html = render(model({ snapshot })).content;
+  expect(html).toContain(ask.title);
+  expect(html).not.toContain("unchecked null");
 });
 
 test("the item page shows each round, the open findings and the three choices", () => {

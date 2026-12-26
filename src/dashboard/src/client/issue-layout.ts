@@ -1,4 +1,5 @@
-import { Ellipsis, Maximize2 } from "lucide-react";
+import type { StatusAgentCheck } from "../contract";
+import { Ellipsis, Maximize2, ChevronDown, FileText, X } from "lucide-react";
 import { issueIcon } from "./issue-icons";
 import { esc } from "./format";
 import type { IssueStatus } from "./issue-status";
@@ -16,7 +17,13 @@ export interface IssueLayoutSlots {
   /* Invariant: "Started at 21:34 UTC", or empty before the work has a time. */
   started: string;
   headerActions: string;
-  details?: { rail: boolean; request: string; expanded: boolean; decisionHref: string };
+  details?: {
+    mobile: boolean;
+    rail: boolean;
+    request: string;
+    expanded: boolean;
+    decisionHref: string;
+  };
   back?: string;
   summary: string;
   stages: string;
@@ -75,6 +82,24 @@ export function transcriptHeading(input: {
   return `<h2 id="issue-transcript-heading" class="issue-transcript-title"><span>${input.full ? "Full agent transcript" : "Agent transcript"}</span></h2>${action}`;
 }
 
+export function setupDisclosure(input: {
+  vm: string;
+  checks: string;
+  counts: readonly StatusAgentCheck[];
+  key: string;
+  expanded: boolean;
+}): string {
+  if (!input.vm && !input.checks) return "";
+  const passed = input.counts.filter((check) => check.state === "passed").length;
+  const count = input.checks ? `${passed} of ${input.counts.length} passed` : "";
+  const title = input.checks ? "Setup and agent checks" : "Issue VM setup";
+  return `<details class="issue-setup"${input.expanded ? " open" : ""}><summary data-action="section-toggle" data-item="${esc(input.key)}" data-attempt="1" data-open="${input.expanded}">${issueIcon(FileText)}${title}<small>${count}</small>${issueIcon(ChevronDown)}</summary>${input.vm}${input.checks}</details>`;
+}
+
+export function issueDialog(id: string, title: string, html: string): string {
+  return `<dialog class="issue-dialog" id="${id}" aria-label="${title}"><header><h2>${title}</h2><button type="button" aria-label="Close" data-close-issue-dialog>${issueIcon(X)}</button></header><div>${html}</div></dialog>`;
+}
+
 export function issueLayout(slots: IssueLayoutSlots): string {
   const { status } = slots;
   const full = slots.full === true;
@@ -84,7 +109,7 @@ export function issueLayout(slots: IssueLayoutSlots): string {
     ? `<button type="button" id="issue-request-toggle" class="issue-detail-toggle" data-variant="ghost" data-action="section-toggle" data-item="issue-request:${esc(slots.id)}" data-attempt="1" data-open="${details.expanded}" aria-expanded="${details.expanded}" aria-controls="issue-description">Issue description</button>`
     : "";
   const sidebar = details
-    ? `<button type="button" id="issue-rail-toggle" class="issue-detail-toggle" data-variant="ghost" data-action="section-toggle" data-item="issue-rail" data-attempt="1" data-open="${details.rail}" aria-expanded="${details.rail}" aria-controls="issue-details"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1.5" y="2" width="13" height="12" rx="2"/><path d="M10 2v12m-5-8 2 2-2 2"/></svg>${details.rail ? "Hide" : "Show"} details</button>`
+    ? `<button type="button" id="issue-rail-toggle" aria-label="${details.rail ? "Hide" : "Show"} details" class="issue-detail-toggle" data-variant="ghost" ${details.mobile ? 'data-issue-dialog="issue-details" aria-haspopup="dialog"' : 'data-action="section-toggle"'} data-item="issue-rail" data-attempt="1" data-open="${details.rail}" aria-expanded="${details.rail}" aria-controls="issue-details"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1.5" y="2" width="13" height="12" rx="2"/><path d="M10 2v12m-5-8 2 2-2 2"/></svg><span>${details.rail ? "Hide" : "Show"} details</span></button>`
     : "";
   const statusLabel = details?.decisionHref
     ? `<a class="issue-decision-link" href="${esc(details.decisionHref)}">${esc(status.label)}</a>`
@@ -115,7 +140,7 @@ export function issueLayout(slots: IssueLayoutSlots): string {
         ${slot("next", slots.next)}
         ${slot("main", slots.main, "div", ' class="issue-main"')}
       </div>
-      ${details ? `<div id="issue-details"${details.rail ? "" : " hidden"}>${slots.rail}</div>` : slots.rail}
+      ${details?.mobile ? issueDialog("issue-details", "Issue details", slots.rail) : details ? `<div id="issue-details"${details.rail ? "" : " hidden"}>${slots.rail}</div>` : slots.rail}
     </div>
   </article>`;
 }

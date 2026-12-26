@@ -1,6 +1,7 @@
 import {
   issueListItem,
   parseOverviewResponse,
+  overviewQuestion,
   type OverviewResponse,
   type QuestionCard,
   type QuestionDetailResponse,
@@ -845,10 +846,7 @@ export function overviewOf(full: FullStatus): OverviewResponse {
               : null,
           };
         }),
-        questions: full.questions.map((question) => ({
-          ...question,
-          linkAsk: question.linkAsk ?? null,
-        })),
+        questions: full.questions.map(overviewQuestion),
         mergedTimes: full.mergedTimes ?? null,
         intake: full.intake ?? [],
         linearBudget: full.linearBudget ?? null,

@@ -263,12 +263,6 @@
   }
 }
 @media (max-width: 540px) {
-  .issue-steer-box {
-    flex-wrap: wrap;
-  }
-  .issue-steer-box textarea {
-    flex-basis: 100%;
-  }
   .issue-steer-send {
     margin-left: auto;
   }
@@ -278,7 +272,7 @@
   display: flex;
   flex-direction: column;
   min-width: 0;
-  padding: 24px 0 28px;
+  padding: 22px 0 25px;
 }
 .issue-conversation .issue-transcript {
   display: flex;
@@ -295,8 +289,8 @@
 .issue-layout .issue-feed-toolbar .issue-transcript-title {
   margin: 0 auto 0 0;
   min-width: 0;
-  font-size: 16px;
-  letter-spacing: -0.02em;
+  font-size: 17px;
+  letter-spacing: -0.025em;
   line-height: 24px;
 }
 .issue-layout .issue-feed-toolbar .issue-transcript-more {
@@ -393,8 +387,8 @@
   position: relative;
   flex: 1;
   overflow-wrap: anywhere;
-  margin: 16px -12px 0 0;
-  padding: 4px 12px 5px 0;
+  margin: 17px -13px 0 0;
+  padding: 2px 13px 5px 0;
   scrollbar-width: thin;
   scrollbar-color: var(--g4) transparent;
 }
@@ -410,15 +404,16 @@
   line-height: 1.6;
   letter-spacing: -0.01em;
 }
-.issue-chat .issue-feed-entry + .issue-feed-entry {
-  margin-top: 21px;
+.issue-chat :is(.issue-feed-entry, .issue-check-update) + .issue-feed-entry {
+  margin-top: 20px;
 }
 .issue-chat .issue-feed-entry::before {
   display: none;
 }
 .issue-chat .issue-feed-head {
   font-size: var(--t-body);
-  min-height: 25px;
+  min-height: 23px;
+  line-height: 20px;
   gap: 9px;
   padding-top: 2px;
 }
@@ -441,7 +436,9 @@
 }
 .issue-chat .issue-feed-text {
   margin-top: 3px;
-  text-wrap: pretty;
+  max-width: 90ch;
+  margin-bottom: 0;
+  line-height: 1.57;
 }
 .issue-chat [data-feed-kind="prompt"] {
   display: flex;
@@ -521,34 +518,62 @@
 .issue-conversation .issue-steer-notice:empty {
   display: none;
 }
-@media (min-width: 801px) {
-  .issue-conversation:has(.issue-steer) {
-    height: calc(100dvh - 220px);
-    min-height: 598px;
-  }
-  .issue-conversation:has(.issue-steer) .issue-transcript {
-    min-height: 220px;
-  }
-  .issue-conversation:has(.issue-steer) .issue-chat {
-    overflow: auto;
+@media (min-width: 801px) and (min-height: 680px) {
+  .issue-conversation .issue-transcript {
     min-height: 0;
   }
-  .issue-layout[data-issue-full] .issue-conversation {
-    height: calc(100dvh - 54px);
-    min-height: 400px;
-  }
-  .issue-layout[data-issue-full] .issue-chat {
-    overflow: auto;
+  .issue-conversation .issue-chat {
     min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+  }
+  .issue-conversation .issue-steer {
+    padding-top: 16px;
   }
 }
-@media (min-width: 1550px) {
-  .issue-layout .issue-feed-toolbar .issue-transcript-title {
-    font-size: 18px;
-  }
-  .issue-chat .issue-feed-entry,
-  .issue-conversation .issue-steer-box textarea {
+@media (min-width: 1700px) {
+  .issue-chat .issue-feed-text {
+    max-width: 108ch;
     font-size: 15px;
+  }
+  .issue-chat :is(.issue-feed-entry, .issue-check-update) + .issue-feed-entry {
+    margin-top: 24px;
+  }
+}
+@media (max-width: 800px), (max-height: 679px) {
+  .issue-conversation {
+    padding: 16px 0 10px;
+  }
+  .issue-conversation .issue-chat {
+    margin: 12px 0 0;
+    padding-right: 0;
+  }
+  .issue-conversation .issue-steer {
+    position: sticky;
+    bottom: 0;
+    background: var(--g0);
+    z-index: 2;
+    padding: 10px 0;
+  }
+  .issue-conversation .issue-steer-box {
+    min-height: 50px;
+  }
+  .issue-chat > * {
+    scroll-margin-block: 62px 90px;
+  }
+}
+@media (min-width: 801px) and (max-height: 810px) {
+  .issue-conversation {
+    padding: 13px 0 15px;
+  }
+  .issue-conversation .issue-chat {
+    margin-top: 11px;
+  }
+  .issue-chat :is(.issue-feed-entry, .issue-check-update) + .issue-feed-entry {
+    margin-top: 13px;
+  }
+  .issue-conversation .issue-steer {
+    padding-top: 10px;
   }
 }
 @media (max-width: 620px) {
@@ -557,9 +582,10 @@
     flex-wrap: wrap;
   }
   .issue-layout .issue-feed-toolbar .issue-transcript-title {
-    font-size: 14px;
+    font-size: 15px;
   }
   #transcript-filter {
+    height: 34px;
     padding-inline: 7px;
     font-size: 12px;
     gap: 4px;
@@ -568,14 +594,18 @@
     display: none;
   }
   .issue-chat .issue-feed-entry {
-    padding-left: 34px;
+    padding-left: 0;
+  }
+  .issue-chat .issue-feed-entry:not([data-feed-kind="prompt"]) .issue-feed-head {
+    padding-left: 33px;
+    min-height: 24px;
   }
   .issue-chat .issue-feed-icon {
     height: 25px;
     width: 25px;
     padding: 4px;
   }
-  .issue-chat .issue-feed-entry + .issue-feed-entry {
+  .issue-chat :is(.issue-feed-entry, .issue-check-update) + .issue-feed-entry {
     margin-top: 15px;
   }
 }
@@ -605,10 +635,71 @@
 .issue-chat #issue-questions > :last-child {
   margin-bottom: 0;
 }
-.issue-conversation:has(#issue-closeout-body:not([hidden])) {
-  height: auto;
-  min-height: 0;
+
+.issue-setup {
+  margin: 15px 0 0 40px;
+  color: var(--g8);
 }
-.issue-conversation:has(#issue-closeout-body:not([hidden])) .issue-chat {
-  max-height: 42dvh;
+.issue-check-update:first-child .issue-setup {
+  margin-top: 0;
+}
+.issue-setup > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  padding: var(--s-2) 0;
+  font-weight: 500;
+  list-style: none;
+  cursor: pointer;
+}
+.issue-setup > summary small {
+  margin-inline-start: auto;
+}
+.issue-setup > summary svg {
+  color: var(--g7);
+}
+.issue-setup[open] > summary svg:last-child {
+  transform: rotate(180deg);
+}
+.issue-setup > .issue-line-section {
+  margin-top: var(--s-2);
+}
+.issue-setup > .issue-checks {
+  margin-left: 0;
+}
+@media (max-width: 700px) {
+  .issue-setup {
+    margin-inline-start: 0;
+  }
+  .issue-chat .issue-feed-entry {
+    font-size: var(--t-body);
+  }
+  .issue-chat :is(.issue-feed-entry, .issue-check-update) + .issue-feed-entry {
+    margin-top: 12px;
+  }
+}
+.issue-chat-working {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  color: var(--g7);
+  margin: var(--s-4) 0 0 40px;
+}
+.issue-chat-working svg {
+  color: var(--accent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .issue-chat-working svg {
+    animation: issue-check-spin 1.1s linear infinite;
+  }
+}
+@keyframes issue-check-spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+@media (max-width: 700px) {
+  .issue-chat-working {
+    margin-inline-start: 0;
+  }
 }

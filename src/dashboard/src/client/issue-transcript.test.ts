@@ -53,6 +53,17 @@ function preview(change: Partial<TranscriptPreviewInput> = {}): string {
   });
 }
 
+test("completed checks sit between earlier messages and the agent’s next update", () => {
+  const html = preview({
+    run: run([line(1), line(3)]),
+    setup: "<details>Setup and agent checks</details>",
+    setupAt: Date.parse(line(2).at),
+    questions: "<section>How should I continue?</section>",
+  });
+  expect(html).toMatch(/Update 1.*Setup and agent checks.*Update 3.*How should I continue/s);
+  expect(html.match(/Setup and agent checks/g)).toHaveLength(1);
+});
+
 describe("empty states", () => {
   test("no run says so and offers no transcript link", () => {
     const html = preview({ run: undefined, transcriptHref: null });
@@ -155,7 +166,7 @@ describe("the bounded feed", () => {
       '<article class="issue-feed-entry" data-feed-kind="thought" tabindex="-1"><svg class="issue-feed-icon" data-feed-icon="agent"',
     );
     expect(html).toContain(
-      '<div class="issue-feed-head"><b>Agent</b><time datetime="2026-12-21T10:00:01.000Z"',
+      '<div class="issue-feed-head"><b>claude</b><time datetime="2026-12-21T10:00:01.000Z"',
     );
     expect(html).toContain('<p class="issue-feed-text">I&#39;ll check the save path.</p>');
   });

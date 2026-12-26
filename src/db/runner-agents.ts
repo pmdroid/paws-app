@@ -270,11 +270,16 @@ function* activeRunner(q: Q, runnerId: string, workspaceId: string) {
   if (!row) throw new Error("Runner is unavailable.");
 }
 
-export function* runnerAgentCurrentVersionSteps(q: Q, runnerId: string, agent: string) {
+export function* runnerAgentCurrentVersionSteps(
+  q: Q,
+  runnerId: string,
+  agent: string,
+  targetId?: string,
+) {
   const { runnerAgent } = q.t;
   const row = yield* q.one(
     q.orm
-      .select({ version: runnerAgent.version })
+      .select({ version: runnerAgent.version, targetId: runnerAgent.targetId })
       .from(runnerAgent)
       .where(
         and(
@@ -284,7 +289,7 @@ export function* runnerAgentCurrentVersionSteps(q: Q, runnerId: string, agent: s
         ),
       ),
   );
-  return row?.version ?? null;
+  return targetId && row?.targetId !== targetId ? null : (row?.version ?? null);
 }
 
 const AGENT_UPDATE_STALL_MS = 2 * 60 * 60 * 1000;

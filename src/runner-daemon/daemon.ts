@@ -447,6 +447,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
   }
   const repositoryCommandPath = (id: string, action: string) =>
     `/v1/repository-commands/${encodeURIComponent(id)}/${action}`;
+  let installedPrograms: RunnerInstalledAgent[] = [];
   function heldBindings(): RunnerAccountCapability["bindings"] {
     try {
       return options.accountBindings?.() ?? [];
@@ -883,6 +884,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
             allowedRepositories: options.allowedRepositories,
             accountBindings,
             providerBindings,
+            installedPrograms,
             claimCommand,
           });
           if (
@@ -1022,6 +1024,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
         ? RunnerInstalledRuntimesSchema.parse(runtimes)
         : undefined;
       const coding = agents && RunnerInstalledAgentsSchema.parse(agents);
+      installedPrograms = coding ?? [];
       const withSkills = reported === undefined ? body : { ...body, skills: reported };
       const withRuntimes =
         installed === undefined ? withSkills : { ...withSkills, runtimes: installed };
@@ -1099,7 +1102,11 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
       let reply: unknown;
       for (const [index, attempt] of shapes.entries()) {
         try {
-          reply = await authenticated("/v1/heartbeat", "POST", attempt);
+          reply = await authenticated(
+            coding === undefined ? "/v1/heartbeat" : "/v1/heartbeat?pluginPrograms=1",
+            "POST",
+            attempt,
+          );
           const accepted = heartbeatFields(attempt);
           const learned = tried
             .map((fields) => [...fields].filter((field) => !accepted.has(field)))
@@ -1606,7 +1613,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
     },
     pollCommands: () =>
       pollCommands(
-        "/v1/commands?closeoutStopLimits=1&reviewFallback=1&testRetries=1&providerLaunch=1",
+        "/v1/commands?closeoutStopLimits=1&reviewFallback=1&testRetries=1&providerLaunch=1&pluginPrograms=1",
       ),
     pollHelperCommands: () => pollCommands("/v1/helper-commands"),
     async helperLease(id: string) {

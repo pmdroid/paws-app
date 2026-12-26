@@ -169,6 +169,7 @@ export {
   lastVerifiedWebhookMs,
   parseAgentEvent,
 } from "./webhook";
+export { createLinearWebhookRoute } from "./plugin-webhook";
 export type { LinearWebhookDeps, SignatureCheck } from "./webhook";
 export { createLinearIssueProvider } from "./issue-provider";
 export {
@@ -283,20 +284,7 @@ export {
   linearSignInSecrets,
   saveLinearSignInSteps,
 } from "./install-token";
-export { builtinActs, compareLinearPaths, pluginActs } from "./plugin-watch";
-export { compareLinearSends, recordEndedLinearSends } from "./plugin-watch-sends";
-export type { LinearPathAct, LinearPathComparison } from "./plugin-watch";
-export { LINEAR_PARITY } from "./parity";
-export type { LinearParityHome, LinearParityLine } from "./parity";
-export { createLinearPathRouter } from "./plugin-path";
-export type {
-  LinearPathMode,
-  LinearPathRouter,
-  LinearPathRouterOptions,
-  LinearPathRouterStore,
-} from "./plugin-path";
-export { LINEAR_PATH_SETTINGS_PATH, manageLinearPluginPath } from "./plugin-path-settings";
-export { gateLinearSource, isLinearSourceInstance } from "./plugin-gate";
+export { isLinearSourceInstance } from "./plugin-gate";
 export {
   linearTeamKey,
   isHootIssueIdentifier,

@@ -40,7 +40,7 @@ export { readWorkspaceJson } from "./administration";
 export { beginWorkspaceOAuth, completeWorkspaceOAuth } from "./oauth";
 export type { LinearBrowserIdentity } from "./oauth";
 
-export { canAct, isWorkspaceAdmin } from "./eligibility";
+export { canAct, canStartWork, isWorkspaceAdmin } from "./eligibility";
 export type { ActionActor } from "./eligibility";
 
 export {

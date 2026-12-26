@@ -115,14 +115,14 @@ try {
       await page.emulateMedia({ colorScheme: scheme });
       await page.goto(`http://127.0.0.1:${server.port}/dashboard/issues/ENG-103`);
       const questions = page.locator("#issue-questions");
-      await expect(questions.getByText("Question 1 of 2")).toBeVisible();
-      await expect(questions.getByRole("button", { name: /CSV/ })).toBeVisible();
+      await expect(questions.getByText("The agent has 2 questions")).toBeVisible();
+      await expect(questions.getByRole("radio", { name: /CSV/ })).toBeVisible();
       const limits = page.locator("#spend-budget");
       await expect(
-        limits.getByRole("heading", { name: "Agent turn limit and spend budget" }),
+        limits.getByRole("heading", { name: "Both limits have been reached" }),
       ).toBeVisible();
       await expect(
-        limits.getByRole("button", { name: "Keep going (+$60, +10 turns)" }),
+        limits.getByRole("button", { name: "Keep going (+10 turns, +$60)" }),
       ).toBeVisible();
       const rounds = page.locator("#review-rounds");
       await expect(rounds.getByText("Recommended: split.")).toBeVisible();
