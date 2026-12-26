@@ -102,6 +102,7 @@ import {
   runWithShellRecovery,
   accountHomeEnv,
   AccountRedaction,
+  nativeAccountValues,
   accountAgentEnv,
   minimalAgentEnv,
   reconstructAcpPrompt,
@@ -1509,7 +1510,12 @@ export async function executeRunnerCommand(
   };
   const agentKeys = (keysHome: string, agents = ["claude", "codex", "opencode"]) => {
     try {
-      return agents.flatMap((name) => Object.values(accountAgentEnv(name, keysHome)));
+      if (!binding) return [];
+      return [
+        ...agents.flatMap((name) => Object.values(accountAgentEnv(name, keysHome))),
+        ...nativeAccountValues(home, binding.agent),
+        ...(keysHome === home ? [] : nativeAccountValues(keysHome, binding.agent)),
+      ];
     } catch {
       return null;
     }
@@ -2897,8 +2903,16 @@ export async function executeRunnerCommand(
       await options.answer(requestId, options.signal ?? new AbortController().signal);
     }
     enterPhase("agent");
-    const rememberAccount = () =>
-      redaction.remember(agentKeys(agentEnv.HOME ?? home, [binding.agent]) ?? []);
+    const rememberAccount = () => {
+      const keysHome = agentEnv.HOME ?? home;
+      const values = agentKeys(keysHome, [binding.agent]);
+      if (values) redaction.remember(values);
+      else {
+        // Security: Preserve the fixed launcher's own validation error but never ignore an unreadable native store.
+        nativeAccountValues(home, binding.agent);
+        if (keysHome !== home) nativeAccountValues(keysHome, binding.agent);
+      }
+    };
     redaction.refresh = rememberAccount;
     rememberAccount();
     const turn: RunAgentResult = options.preserveStalled

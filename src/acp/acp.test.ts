@@ -3096,3 +3096,65 @@ test("a key matching a protocol field preserves the ACP response envelope", asyn
   expect(result.stopReason).toBe("error");
   expect(result.errorMessage).toContain("provider refused");
 });
+
+test("account values split across ACP message and thought chunks stay out of transcripts and live output", async () => {
+  const { home, root, pawsRoot, worktree } = await layoutRepo();
+  const key = "synthetic-test-account-value";
+  await writeFile(
+    join(pawsRoot, "api-key.json"),
+    JSON.stringify({ kind: "api_key", agent: "claude", key }),
+  );
+  const update = (text: string, thought = false): FakeScript["steps"][number] => ({
+    type: "update",
+    update: {
+      sessionUpdate: thought ? "agent_thought_chunk" : "agent_message_chunk",
+      content: { type: "text", text },
+    },
+  });
+  const files = await writeScript(root, {
+    steps: [
+      update("Answer: synthetic-"),
+      update("Reason: synthe", true),
+      update("test-account-"),
+      update("tic-test-account-value", true),
+      update("value and syn"),
+      update("tax matters"),
+      { type: "end" },
+    ],
+  });
+  const events: AcpEvent[] = [];
+  const result = await runAgent({
+    role: "implementer",
+    profile: { agent: "claude", model: null },
+    itemId: "ENG-1",
+    runId: "chunked-account",
+    prompt: "reply",
+    worktreePath: worktree,
+    pawsRoot,
+    checkpoint: false,
+    env: { HOME: home, PATH: process.env.PATH },
+    command: process.execPath,
+    args: fakeAgentArgs(files),
+    onEvent: (event) => void events.push(event),
+  });
+  const transcript = await readFile(result.transcriptPath!, "utf8");
+  const lines = transcript
+    .trim()
+    .split("\n")
+    .map((line) => (JSON.parse(line) as { event: AcpEvent }).event);
+  for (const source of [events, lines]) {
+    const text = (name: "agent_message_chunk" | "agent_thought_chunk") =>
+      source
+        .flatMap((event) =>
+          event.type === "session_update" &&
+          event.update.sessionUpdate === name &&
+          event.update.content.type === "text"
+            ? [event.update.content.text]
+            : [],
+        )
+        .join("");
+    expect(text("agent_message_chunk")).toBe("Answer: [redacted] and syntax matters");
+    expect(text("agent_thought_chunk")).toBe("Reason: [redacted]");
+    expect(JSON.stringify(source)).not.toContain("test-account-");
+  }
+});

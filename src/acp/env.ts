@@ -149,9 +149,22 @@ const API_KEY_ENV: Readonly<Record<string, string>> = {
 
 const setup = ".claude/paws-oauth.json";
 const keyFile = ".paws/api-key.json";
+const nativeCredentials = {
+  claude: [".claude/.credentials.json"],
+  codex: [".codex/auth.json"],
+  opencode: [
+    ".paws/opencode-credential.json",
+    ".paws/opencode-google-ai-plan.json",
+    ".local/share/opencode/auth.json",
+  ],
+} as const;
+type CredentialPath =
+  | typeof setup
+  | typeof keyFile
+  | (typeof nativeCredentials)[keyof typeof nativeCredentials][number];
 const directoryFlags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_DIRECTORY;
 
-function unreadable(path: typeof setup | typeof keyFile) {
+function unreadable(path: CredentialPath) {
   return new Error(`The account's ${path} is unreadable`);
 }
 
@@ -175,15 +188,17 @@ function openHome(home: string): number | null {
   }
 }
 
-function readCredential(
-  home: number,
-  path: typeof setup | typeof keyFile,
-): Record<string, unknown> | null {
-  const [folder, name] = path.split("/");
+function readCredential(home: number, path: CredentialPath): Record<string, unknown> | null {
+  const folders = path.split("/");
+  const name = folders.pop()!;
   let parent: number | undefined;
   let file: number | undefined;
   try {
-    parent = openSync(`/proc/self/fd/${home}/${folder}`, directoryFlags);
+    for (const folder of folders) {
+      const next = openSync(`/proc/self/fd/${parent ?? home}/${folder}`, directoryFlags);
+      if (parent !== undefined) closeSync(parent);
+      parent = next;
+    }
     file = openSync(
       `/proc/self/fd/${parent}/${name}`,
       constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
@@ -253,4 +268,31 @@ export function openCodeModelEnv(agent: string, model: string | null): Record<st
   return {
     OPENCODE_CONFIG_CONTENT: JSON.stringify({ model, provider: { openrouter: { models } } }),
   };
+}
+
+// Security: Read only the active profile's fixed files for masking. Never add these values to the environment.
+export function nativeAccountValues(home: string, agent: string): string[] {
+  if (agent !== "claude" && agent !== "codex" && agent !== "opencode") return [];
+  const directory = openHome(home);
+  if (directory === null) return [];
+  try {
+    const values: string[] = [];
+    const collect = (input: unknown) => {
+      if (!input || typeof input !== "object") return;
+      for (const [name, value] of Object.entries(input)) {
+        if (typeof value === "string") {
+          if (
+            /^(?:(?:access|refresh|id)_?token|access|refresh|(?:openai_)?api_?key|key|token)$/i.test(
+              name,
+            )
+          )
+            values.push(value);
+        } else collect(value);
+      }
+    };
+    for (const path of nativeCredentials[agent]) collect(readCredential(directory, path));
+    return values;
+  } finally {
+    closeSync(directory);
+  }
 }

@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { linkSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { accountAgentEnv } from "../acp";
+import { accountAgentEnv, nativeAccountValues } from "../acp";
 import { setJournalSink } from "../journal";
 import { reviewCommandEnv } from ".";
 
@@ -142,4 +142,71 @@ test("damaged credentials fail before launch without leaking their contents or s
     restore();
   }
   expect(lines.some((line) => line.includes(KEY))).toBe(false);
+});
+
+test("native masking follows the bound account and never exports the native sign-in", () => {
+  const dir = home();
+  const other = home();
+  for (const [agent, folder, name, value] of [
+    [
+      "claude",
+      ".claude",
+      ".credentials.json",
+      { claudeAiOauth: { accessToken: "fake-native", refreshToken: "fake-renewal" } },
+    ],
+    [
+      "codex",
+      ".codex",
+      "auth.json",
+      {
+        tokens: { access_token: "fake-native", refresh_token: "fake-renewal", id_token: "fake-id" },
+      },
+    ],
+    [
+      "opencode",
+      ".paws",
+      "opencode-credential.json",
+      { access: "fake-native", refresh: "fake-renewal" },
+    ],
+    [
+      "opencode",
+      ".paws",
+      "opencode-google-ai-plan.json",
+      { access: "fake-native", refresh: "fake-renewal" },
+    ],
+    [
+      "opencode",
+      ".local/share/opencode",
+      "auth.json",
+      { example: { access: "fake-native", refresh: "fake-renewal" } },
+    ],
+  ] as const) {
+    mkdirSync(join(dir, folder), { recursive: true });
+    const file = join(dir, folder, name);
+    writeFileSync(file, JSON.stringify(value));
+    expect(nativeAccountValues(dir, agent)).toContain("fake-native");
+    expect(nativeAccountValues(dir, agent)).toContain("fake-renewal");
+    if (agent === "codex") expect(nativeAccountValues(dir, agent)).toContain("fake-id");
+    expect(accountAgentEnv(agent, dir)).toEqual({});
+    expect(nativeAccountValues(other, agent)).toEqual([]);
+    expect(nativeAccountValues(dir, agent === "claude" ? "codex" : "claude")).toEqual([]);
+    rmSync(file);
+  }
+  expect(nativeAccountValues(dir, "unknown")).toEqual([]);
+});
+
+test("native masking refuses linked parent directories and files without exposing parser errors", () => {
+  const dir = home();
+  const other = home();
+  mkdirSync(join(dir, ".local"));
+  symlinkSync(other, join(dir, ".local/share"));
+  expect(() => nativeAccountValues(dir, "opencode")).toThrow("unreadable");
+  mkdirSync(join(dir, ".codex"));
+  const file = join(dir, ".codex/auth.json");
+  writeFileSync(file, "fake-private-parse-error");
+  expect(() => nativeAccountValues(dir, "codex")).toThrow(
+    "The account's .codex/auth.json is unreadable",
+  );
+  linkSync(file, join(other, "copy"));
+  expect(() => nativeAccountValues(dir, "codex")).toThrow("unreadable");
 });
