@@ -4,7 +4,7 @@ import type { VmProviderCatalogue } from "../src/core";
 import {
   handleIssueVmGrantRequest,
   recordIssueVmSteps,
-  issueVmProviders,
+  buildIssueVmProviders,
   issueVmWakeAdmissionSteps,
 } from "../src/issue-vm";
 import { fakeVmProvider } from "./fake-vm-provider";
@@ -76,7 +76,7 @@ async function read(
 test("installed VM sizes and rates appear in settings and price two awake hours", async () => {
   const db = await settings();
   await interval(db, null);
-  const installed = issueVmProviders([
+  const installed = buildIssueVmProviders([
     {
       ...plugin,
       definition: { ...plugin.definition, vm: { label: fake.label, secret: plugin.secret } },

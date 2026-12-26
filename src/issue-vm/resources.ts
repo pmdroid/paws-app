@@ -11,7 +11,7 @@ type Size = { vcpus: number; memoryGb: number; diskGb: number };
 function displaySize<T extends { cpu: number }>({ cpu, ...rest }: T) {
   return { vcpus: cpu, ...rest };
 }
-export function issueVmProviders(
+export function buildIssueVmProviders(
   installed: readonly VmProviderPlugin[],
 ): readonly VmProviderCatalogue[] {
   const providers = new Map<string, VmProviderCatalogue>(vmProviders().map((p) => [p.id, p]));

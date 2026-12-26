@@ -450,7 +450,7 @@ import {
   issueVmAdvanceJobVm,
   issueVmPlacementSteps,
   itemIssueVmRepositorySteps,
-  issueVmProviders,
+  buildIssueVmProviders,
   type IssueVmDrivers,
 } from "./issue-vm";
 import {
@@ -824,7 +824,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     : options?.agentProviders;
   let agentLabels: ReadonlyMap<string, string> | undefined;
   let agentPlugins: ReturnType<typeof import("./plugins").createAgentProviderRegistry> | undefined;
-  const vmCatalogues = issueVmProviders(installedPlugins.vmProviders);
+  const vmCatalogues = buildIssueVmProviders(installedPlugins.vmProviders);
   const providersStore = postgresDb(
     database.store.orm,
     agentProviders

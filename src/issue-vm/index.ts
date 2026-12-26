@@ -80,7 +80,7 @@ export {
 export type { IssueVmDrivers } from "./dispatch";
 export { ISSUE_VM_DELETE_RETRY_MS } from "./delete";
 export {
-  issueVmProviders,
+  buildIssueVmProviders,
   ISSUE_VM_CATALOG,
   issueVmAwakeRate,
   issueVmHourlyUsd,
