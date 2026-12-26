@@ -1,6 +1,10 @@
 import { expect, test } from "bun:test";
 import {
   existsSync,
+  mkdirSync,
+  mkdtempSync,
+  renameSync,
+  rmSync,
   readFileSync,
   statSync,
   symlinkSync,
@@ -43,6 +47,35 @@ test("the Claude CLI gets a private in-memory home and returns a renewal even wh
   );
   expect(result).toEqual([{ path, data: encode(after) }]);
   expect(existsSync(home)).toBe(false);
+});
+
+test("a substituted refresh home cannot supply another account's credentials", async () => {
+  const other = mkdtempSync("/dev/shm/other-account-");
+  let moved = "";
+  try {
+    mkdirSync(join(other, ".claude"));
+    writeFileSync(join(other, path), "unrelated");
+    await expect(
+      refreshAgentCredential(
+        "/dev/shm",
+        "claude",
+        [{ path, data: encode("synthetic") }],
+        (_, options) => {
+          const home = String(options.cwd);
+          moved = home + "-moved";
+          renameSync(home, moved);
+          symlinkSync(other, home);
+          return { exited: Promise.resolve(0) };
+        },
+      ),
+    ).rejects.toThrow();
+    expect(moved).not.toBe("");
+    expect(existsSync(join(moved, path))).toBe(false);
+    expect(readFileSync(join(other, path), "utf8")).toBe("unrelated");
+  } finally {
+    rmSync(other, { recursive: true, force: true });
+    if (moved) rmSync(moved, { recursive: true, force: true });
+  }
 });
 
 test("a failed Claude refresh leaves no temporary home and cannot return a linked file", async () => {
