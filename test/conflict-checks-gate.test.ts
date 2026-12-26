@@ -113,6 +113,8 @@ async function conflictFix(variant: Variant = {}): Promise<Outcome> {
         ...(variant.commitAfterChecks
           ? [write(worktree, "widgets.txt", "99\n13\n"), ...commit(worktree, "widgets.txt")]
           : []),
+        // Why: GitHub shows CI of a commit for the pull request only once its branch has that commit.
+        git(worktree, "push", "-q", "--force", "origin", "HEAD"),
       ];
     },
     async run(run) {
