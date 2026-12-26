@@ -44,6 +44,7 @@ beforeEach(() => {
     canInstall: true,
     bundled: [{ id: "linear", kind: "issue-provider", label: "Linear" }],
     plugins: [],
+    moved: [],
   };
   calls = [];
   answers = [];
@@ -174,6 +175,41 @@ test("removing asks first and says what still uses the plugin", async () => {
   button("Remove Acme Tracker").click();
   await shows("This plugin is still connected. Disconnect it first.");
   expect(calls).toEqual([{ method: "DELETE", body: { package: tracker.package } }]);
+});
+
+const orbit = {
+  package: "@acme/paws-orbit",
+  version: "1.0.0",
+  id: "orbit",
+  kind: "issue-provider" as const,
+  label: "Orbit",
+  bundled: true,
+};
+
+test("an admin installs a plugin that leaves Paws with one button", async () => {
+  listing.moved = [orbit];
+  await open();
+  expect(text()).toContain("This plugin will no longer ship with Paws.");
+  answers.push(() => {
+    listing.moved = [];
+    return Response.json({ installed: { package: orbit.package, version: orbit.version } });
+  });
+  button("Install Orbit").click();
+  await shows("Orbit 1.0.0 is installed. Restart Paws to start it.");
+  expect(calls).toEqual([
+    { method: "POST", body: { package: "@acme/paws-orbit", version: "1.0.0" } },
+  ]);
+  expect(text()).not.toContain("Needs its own package");
+});
+
+test("a member sees that work waits and that an admin has to act", async () => {
+  listing.canInstall = false;
+  listing.moved = [{ ...orbit, bundled: false }];
+  await open();
+  expect(text()).toContain(
+    "This plugin no longer ships with Paws, so its work waits. An admin has to install its package.",
+  );
+  expect(button("Install Orbit")).toBeUndefined();
 });
 
 test("someone who can't install sees the list without the form", async () => {

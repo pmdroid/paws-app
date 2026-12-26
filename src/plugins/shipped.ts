@@ -8,12 +8,25 @@ export const SHIPPED_PLUGIN_IDS: Readonly<Record<PluginDefinition["kind"], reado
   "vm-provider": ["boat", "exe-dev", "hetzner", "host", "tailscale"],
 };
 
-/* Security: Built-ins that have their own package, by kind and ID. Only that package may replace the bundled copy. */
-export const MOVED_PLUGINS: Readonly<
-  Partial<Record<PluginDefinition["kind"], Readonly<Record<string, string>>>>
-> = {
-  "issue-provider": { jira: "@pmdroid/paws-plugin-jira" },
-};
+export type MovedPlugin = Readonly<{
+  kind: PluginDefinition["kind"];
+  id: string;
+  label: string;
+  package: string;
+  /* Security: The exact version Paws offers and its SHA-512 on npm. Null until the package is published. */
+  release: Readonly<{ version: string; integrity: string }> | null;
+}>;
+
+/* Security: Built-ins that have their own package. Only that package may replace the bundled copy. An entry stays here after Paws stops shipping its copy. */
+export const MOVED_PLUGINS: readonly MovedPlugin[] = [
+  {
+    kind: "issue-provider",
+    id: "jira",
+    label: "Jira",
+    package: "@pmdroid/paws-plugin-jira",
+    release: null,
+  },
+];
 
 /* Why: What people can recognise as a plugin and that still ships with Paws. The built-in stages always run, so they aren't listed. */
 export const BUNDLED_PLUGINS: readonly {
