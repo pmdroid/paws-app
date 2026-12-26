@@ -16,25 +16,30 @@ const creation = [
   /\b(?:POST\s+|post\s*\(\s*["'`])[^"'\n`]*\/(?:issues|projects|rest\/api\/[^/"'`]+\/(?:issue(?:\/bulk)?|project))\/?(?:[?"'`]|$)/i,
 ];
 const endpoint =
-  /(?<!\/api)\/(?:repos\/[^"'\n`]+\/(?:issues|projects)|rest\/api\/[^/"'`]+\/(?:issue(?:\/bulk)?|project)|issues|issue(?:\/bulk)?|project)\/?(?:[?"'`]|$)/g;
-const post = /["'`]POST["'`]/i;
+  /(?<!\/api)\/(?:repos\/[^"'\n`]+\/(?:issues|projects)|rest\/api\/[^/"'`]+\/(?:issue(?:\/bulk)?|project)|issues|issue(?:\/bulk)?|project)\/?(?:[?"'`]|$)(?!\s*\+)/;
+const post = /["'`]POST["'`]|\.post\s*\(/i;
 function creates(text: string) {
   if (creation.some((pattern) => pattern.test(text))) return true;
-  for (const match of text.matchAll(endpoint)) {
-    const start = Math.max(text.lastIndexOf(";", match.index - 1) + 1, match.index - 250);
-    const end = text.indexOf(";", match.index);
-    const request = text.slice(start, Math.min(end < 0 ? Infinity : end, match.index + 350));
+  if (!post.test(text) || !endpoint.test(text)) return false;
+  const paths = new Set<string>();
+  const methods = new Set<string>();
+  for (const statement of text.split(";")) {
+    const name = /\b(?:const|let|var)\s+(\w+)\s*(?::[^=;]+)?=/.exec(statement)?.[1];
+    const args = Array.from(statement.matchAll(/[(,]\s*(\w+)\s*(?=[,)])/g), (match) => match[1]!);
+    const target =
+      !/["'`]\/api\/(?:review-findings|integrations\/hoot\/v1)\/issues/.test(statement) &&
+      endpoint.test(statement);
+    const write = post.test(statement);
     if (
-      /["'`]\/api\/(?:review-findings|integrations\/hoot\/v1)\/issues/.test(request) ||
-      /^\s*\+/.test(text.slice(match.index + match[0].length))
+      (target || args.some((arg) => paths.has(arg))) &&
+      (write || args.some((arg) => methods.has(arg)))
     )
-      continue;
-    if (post.test(request)) return true;
-    const name = /\b(?:const|let|var)\s+(\w+)\s*=/.exec(request)?.[1];
-    if (!name || end < 0) continue;
-    for (const next of text.slice(end + 1).split(";")) {
-      if (/\b(?:const|let|var)\s+(\w+)\s*=/.exec(next)?.[1] === name) break;
-      if (post.test(next) && next.split(/\W+/).includes(name)) return true;
+      return true;
+    if (name) {
+      if (target) paths.add(name);
+      else paths.delete(name);
+      if (write) methods.add(name);
+      else methods.delete(name);
     }
   }
   return false;
@@ -54,6 +59,9 @@ test.each([
   'octokit.request("POST /repos/{owner}/{repo}/issues", data)',
   'const path = root + "/issues"; await call(path, opts, "POST", body)',
   'const path = "/rest/api/3/issue"; await jira.request(path, {method: "POST", body})',
+  'const path: string = "/rest/api/3/issue"; await jira.request(path, {method:"POST", body})',
+  'const opts = {method:"POST" as const, body}; await jira.request("/rest/api/3/issue", opts)',
+  'const opts = {method:"POST"}; const path = "/rest/api/3/issue"; await jira.request(path, opts)',
   "octokit.rest.issues.create({owner,repo,title})",
 ])("the boundary catches %s", (example) => expect(creates(example)).toBe(true));
 
@@ -62,6 +70,7 @@ test.each([
   'const path = root + "/issues/3/comments"; await call(path, opts, "POST", body)',
   'const path = root + "/issues"; await call(path, opts, "GET"); await call(comments, opts, "POST", body)',
   'const path = root + "/issues/" + n; await call(path + "/labels", opts, "POST", body)',
+  'const path = root + "/issues"; await call(path + "/" + n + "/comments", opts, "POST", body)',
   'fetch("/api/issues", {method:"POST"})',
   'call(root + "/issues/3/comments", opts, "POST", body)',
   'fetch("/repos/a/b/issues", {method:"GET"})',
