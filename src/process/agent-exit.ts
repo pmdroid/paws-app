@@ -18,3 +18,23 @@ export async function finishAgentCommand(
     clearTimeout(force);
   }
 }
+
+export function agentCommandDeadline(
+  child: Parameters<typeof finishAgentCommand>[0],
+  timeoutMs: number,
+  timedOut?: () => void,
+) {
+  let stopping: Promise<boolean> | undefined;
+  const timer = setTimeout(() => {
+    timedOut?.();
+    stopping = finishAgentCommand(child).then(
+      () => true,
+      () => false,
+    );
+  }, timeoutMs);
+  return async () => {
+    clearTimeout(timer);
+    if (!stopping) return finishAgentCommand(child);
+    if (!(await stopping)) throw new AgentExitUnconfirmed();
+  };
+}

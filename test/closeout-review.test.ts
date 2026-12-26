@@ -1,5 +1,6 @@
+import { AgentExitUnconfirmed } from "../src/process";
 import { existsSync, readFileSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { chmod, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
@@ -509,3 +510,34 @@ function schemaOf(call: ReviewCommandRequest): unknown {
     ? undefined
     : (JSON.parse(readFileSync(call.argv[schemaFlag + 1]!, "utf8")) as unknown);
 }
+
+test("an unconfirmed review exit survives an unwritable schema directory", async () => {
+  let directory: string | undefined;
+  const runner = createFakeReviewCommandRunner(
+    [ok(codexEvents("thread", "wrong format"))],
+    async ({ argv }) => {
+      const index = argv.indexOf("--output-schema");
+      if (index < 0) return;
+      directory = path.dirname(argv[index + 1]!);
+      await chmod(directory, 0o500);
+      throw new AgentExitUnconfirmed();
+    },
+  );
+  try {
+    await expect(
+      runReviewCommand(runner, {
+        agent: "codex",
+        model: "model",
+        base: BASE,
+        head: HEAD,
+        cwd: tmpdir(),
+      }),
+    ).rejects.toBeInstanceOf(AgentExitUnconfirmed);
+    expect(directory).toBeDefined();
+  } finally {
+    if (directory && existsSync(directory)) {
+      await chmod(directory, 0o700);
+      await rm(directory, { recursive: true });
+    }
+  }
+});

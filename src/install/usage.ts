@@ -1,4 +1,4 @@
-import { finishAgentCommand } from "../process";
+import { agentCommandDeadline } from "../process";
 export type AgentLimit = { window: string; usedPercent: number; resetsAt: number | null };
 
 type Window = { utilization?: unknown; usedPercent?: unknown; resetsAt?: unknown };
@@ -85,7 +85,7 @@ async function readJsonLines(
     stdout: "pipe",
     stderr: "ignore",
   });
-  const timer = setTimeout(() => child.kill("SIGKILL"), timeoutMs);
+  const finish = agentCommandDeadline(child, timeoutMs);
   try {
     void child.stdin.write(input);
     await child.stdin.flush();
@@ -110,8 +110,7 @@ async function readJsonLines(
     }
     return null;
   } finally {
-    clearTimeout(timer);
-    await finishAgentCommand(child);
+    await finish();
   }
 }
 

@@ -84,9 +84,9 @@ test("Codex rate limits name their window from its duration and clamp the percen
   ]);
 });
 
-test.each([true, false])(
-  "the Codex rate reader waits for final writes on exit (valid response %s)",
-  async (valid) => {
+test.each(["response", "malformed", "timeout"])(
+  "the Codex rate reader waits for final writes on exit (%s)",
+  async (mode) => {
     const home = mkdtempSync(join(tmpdir(), "codex-rate-"));
     const program = join(home, "fake");
     try {
@@ -96,13 +96,18 @@ test.each([true, false])(
 set -eu
 trap 'echo renewed > "$CODEX_HOME/rotation"; exit 0' TERM
 read -r first
-echo '${valid ? '{"id":2,"result":"ok"}' : "broken"}'
+if [ '${mode}' != timeout ]; then echo '${mode === "response" ? '{"id":2,"result":"ok"}' : "broken"}'; fi
 while read -r input; do :; done
 `,
         { mode: 0o700 },
       );
-      const probe = readCodexRateLimits({ CODEX_HOME: home }, program);
-      if (valid) expect(await probe).toBe("ok");
+      const probe = readCodexRateLimits(
+        { CODEX_HOME: home },
+        program,
+        mode === "timeout" ? 500 : 15000,
+      );
+      if (mode === "timeout") expect(await probe).toBeNull();
+      else if (mode === "response") expect(await probe).toBe("ok");
       else await expect(probe).rejects.toThrow();
       expect(readFileSync(join(home, "rotation"), "utf8").trim()).toBe("renewed");
     } finally {
