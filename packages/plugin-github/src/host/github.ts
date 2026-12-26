@@ -38,7 +38,6 @@ const definition = definePlugin({
   apiVersion: PLUGIN_API_VERSION,
   implementationVersion: "1",
   needs: [],
-  configSchema: true,
 });
 
 const repositorySchema = z.object({ default_branch: z.string() });

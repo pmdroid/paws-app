@@ -1,5 +1,5 @@
 import { readVmProviderToken, vmProviderInfo } from "../config";
-import type { VmProviderPlugin } from "../plugins";
+import { vmPluginKey, type VmProviderPlugin } from "../plugins";
 import { isProvisioningError } from "../provisioning";
 import type { VmProviderCheckResult, VmProviderKeyCheck } from "./checks";
 
@@ -39,8 +39,8 @@ export function vmPluginKeyChecks(
     const id = plugin.definition.name;
     if (
       typeof plugin.checkKey !== "function" ||
-      plugin.secret.name !== id ||
-      (plugin.definition.vm && plugin.definition.vm.secret?.name !== id) ||
+      !vmPluginKey(plugin) ||
+      [plugin.secret, plugin.definition.vm?.secret].some((key) => key && key.name !== id) ||
       vmProviderInfo(id) ||
       ["host", "tailscale", "constructor"].includes(id)
     )

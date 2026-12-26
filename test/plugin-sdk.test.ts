@@ -15,9 +15,14 @@ export default function plugin(): VmProviderPlugin {
   return {
     definition: definePlugin({
       kind: "vm-provider", name: "acme-cloud", apiVersion: 1, implementationVersion: "0.1.0",
-      needs: [], configSchema: { type: "object", additionalProperties: false },
+      needs: [],
+      settings: {
+        schemaVersion: 1, scope: "workspace",
+        schema: { type: "object", additionalProperties: false, properties: { region: { type: "string" } } },
+        secrets: [{ id: "token", credentialKind: "api-token", label: "Acme key" }],
+        fields: [{ id: "region", label: "Region" }],
+      },
     }),
-    secret: { name: "acme-cloud", label: "Acme key" },
     capabilities: { sleep: true, exec: true, snapshot: false },
     catalogue: { pricesCheckedOn: null, billedWhile: "awake", sizes: () => [], smallest: () => null, price: () => null },
     runnerBootstrap: {

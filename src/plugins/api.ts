@@ -17,26 +17,65 @@ export type JsonValue =
   | readonly JsonValue[]
   | Readonly<{ [key: string]: JsonValue }>;
 
+export type PluginId = `${(typeof PLUGIN_KINDS)[number]}:${string}`;
+
+export type PluginSecretSlot = Readonly<{
+  id: string;
+  credentialKind: string;
+  label: string;
+  help?: string;
+}>;
+
+export type PluginSettingsField = Readonly<{
+  id: string;
+  label?: string;
+  help?: string;
+  // Why: One plugin can have a setting for the whole installation beside settings for each workspace.
+  scope?: "installation" | "workspace";
+}>;
+
+/* Why: The one way a plugin of any kind says what an admin can set. Paws stores the values, draws the page and checks them against the schema. */
+export type PluginSettingsDeclaration = Readonly<{
+  schemaVersion: number;
+  scope: "installation" | "workspace";
+  // Why: The plugin reads its settings only when Paws starts.
+  restartRequired?: boolean;
+  // Invariant: JSON Schema 2020-12 with the type "object".
+  schema: Readonly<Record<string, JsonValue>>;
+  defaults?: Readonly<Record<string, JsonValue>>;
+  // Security: The only settings a repository's `.agents/paws.yaml` on main may change.
+  repoOverrideKeys?: readonly string[];
+  // Security: Credentials go to the encrypted store, never into the values. A VM provider's own key uses the ID "token".
+  secrets?: readonly PluginSecretSlot[];
+  // Why: Order, labels, help and scope for the settings page. The schema's own title and description are used without it.
+  fields?: readonly PluginSettingsField[];
+}>;
+
 export type PluginDefinition = Readonly<{
   kind: (typeof PLUGIN_KINDS)[number];
   name: string;
   apiVersion: typeof PLUGIN_API_VERSION;
   implementationVersion: string;
   needs: readonly string[];
+  settings?: PluginSettingsDeclaration;
   vm?: import("./vm-api").VmLifecyclePolicy &
     Readonly<{
       label: string;
-      secret: { name: string; label: string; help?: string };
       member?: boolean;
+      /** @deprecated Declare a "token" slot in `settings.secrets`. */
+      secret?: { name: string; label: string; help?: string };
+      /** @deprecated Use `settings`. */
       settings?: PluginSettingsSpec;
     }>;
+  /** @deprecated Use `settings`. */
   configuration?: Readonly<{
     schemaVersion: number;
     defaults?: Readonly<Record<string, JsonValue>>;
     repoOverrideKeys: readonly string[];
     secretSlots?: readonly { id: string; credentialKind: string }[];
   }>;
-  configSchema: boolean | Readonly<Record<string, JsonValue>>;
+  /** @deprecated Use `settings.schema`. An issue source still describes its connection here. */
+  configSchema?: boolean | Readonly<Record<string, JsonValue>>;
 }>;
 
 export function definePlugin<const T extends PluginDefinition>(definition: T): T {

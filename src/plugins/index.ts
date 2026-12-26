@@ -20,6 +20,10 @@ import { createCodexProvider } from "./builtins/codex";
 import { createHetznerPackage, isHetznerVmPlugin } from "./builtins/hetzner/package";
 import { createOpencodeProvider } from "./builtins/opencode";
 import { createJiraIssueSource } from "./builtins/jira";
+import { vmKeyOf } from "./settings";
+import { validSettings } from "./settings-check";
+
+export { pluginSettingsOf, runSettingsOf, usesOldSettings, vmPluginKey, vmKeyOf } from "./settings";
 
 export { loadHootIntegration, type HootConfig } from "./builtins/hoot/settings";
 export { createHootApp } from "./builtins/hoot";
@@ -27,6 +31,10 @@ export {
   PLUGIN_API_VERSION,
   PLUGIN_KINDS,
   definePlugin,
+  type PluginId,
+  type PluginSecretSlot,
+  type PluginSettingsDeclaration,
+  type PluginSettingsField,
   type ConnectedApp,
   type JsonValue,
   type PluginDefinition,
@@ -92,6 +100,8 @@ const metadata = z.object({
   needs: z.array(z.string().trim().min(1)),
 });
 
+const NO_SETTINGS = { type: "object", additionalProperties: false };
+
 // Security: Provider keys use the credential store. Never accept password fields for ordinary settings.
 const vmSettings = z.object({
   scope: z.enum(["installation", "workspace"]),
@@ -140,8 +150,8 @@ export function createPluginRegistry(installations: readonly PluginInstallation[
       (name.length > 64 ||
         ["host", "tailscale", "constructor", "plugins", "nextCheckAt"].includes(name) ||
         (definition.vm &&
-          (definition.vm.secret.name !== name ||
-            !definition.vm.secret.label?.trim() ||
+          ((definition.vm.secret && definition.vm.secret.name !== name) ||
+            !vmKeyOf(definition)?.label?.trim() ||
             !definition.vm.label?.trim())))
     )
       throw new Error(`Invalid VM provider identity "${name}".`);
@@ -151,9 +161,11 @@ export function createPluginRegistry(installations: readonly PluginInstallation[
       !vmSettings.safeParse(definition.vm.settings).success
     )
       throw new Error(`Invalid VM settings for "${name}".`);
+    if (definition.settings !== undefined && !validSettings(definition.settings))
+      throw new Error(`Plugin "${name}" has invalid settings.`);
     const key = `${definition.kind}:${name}`;
     if (plugins.has(key)) throw new Error(`Duplicate plugin "${name}" (${definition.kind}).`);
-    const schema = definition.configSchema;
+    const schema = definition.settings?.schema ?? definition.configSchema ?? NO_SETTINGS;
     let validate;
     try {
       ajv ??= new Ajv2020({ addUsedSchema: false, strictTypes: false });

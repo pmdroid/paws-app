@@ -58,7 +58,8 @@ export interface VmProviderPlugin {
   ): Promise<{
     state: "working" | "limited" | "rejected" | "unreachable";
   }>;
-  secret: Readonly<{ name: string; label: string }>;
+  /** @deprecated Declare a "token" slot in the definition's `settings.secrets`. */
+  secret?: Readonly<{ name: string; label: string }>;
   capabilities: Readonly<{ sleep: boolean; exec: boolean; snapshot: boolean }>;
   adapter: VmAdapter & {
     verifyInbound?(name: string): Promise<void>;

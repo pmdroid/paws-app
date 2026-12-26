@@ -1,5 +1,6 @@
 import type { VmCreateSpec, VmLifecycleReporter, VmProviderPlugin } from "./api";
 import { contractChecks, type IssueProviderContractCheck } from "./issue-provider-contract";
+import { pluginSettingsOf, vmPluginKey } from "./settings";
 
 export type VmContractPlugin = Omit<VmProviderPlugin, "catalogue">;
 /* Security: What a provider author supplies to run the contract with no Paws server and no real VM: the plugin against a fake provider, and a name that doesn't exist there yet. */
@@ -43,12 +44,14 @@ export function vmCapabilityProblem(plugin: VmContractPlugin): string | null {
     if (runnerBootstrap?.kind !== "remote-exec" || typeof adapter.verifyInbound !== "function")
       return `${definition.name} needs remote installation and inbound verification to prepare snapshots`;
   }
-  const schema = definition.configSchema;
-  const properties = typeof schema === "object" ? schema.properties : null;
-  if (
-    capabilities.snapshot &&
-    !(properties && typeof properties === "object" && "snapshot" in properties)
-  )
+  const hasSnapshot = [pluginSettingsOf(definition)?.schema, definition.configSchema].some(
+    (schema) =>
+      typeof schema === "object" &&
+      typeof schema.properties === "object" &&
+      schema.properties !== null &&
+      "snapshot" in schema.properties,
+  );
+  if (capabilities.snapshot && !hasSnapshot)
     return `${definition.name} has no snapshot setting for its declared capabilities`;
   return null;
 }
@@ -74,8 +77,7 @@ export async function runVmProviderContract(
 
   await check("it has the methods its capabilities promise", async () => {
     const { plugin } = await fixture();
-    if (!plugin.secret.name || !plugin.secret.label.trim())
-      return "the secret has no name or label";
+    if (!vmPluginKey(plugin)?.label.trim()) return "the key has no label";
     return vmCapabilityProblem(plugin);
   });
 
