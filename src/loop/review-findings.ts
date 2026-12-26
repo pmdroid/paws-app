@@ -1,5 +1,5 @@
 import { bugClass, reviewRecordsAt } from "../closeout";
-import { findingPlace } from "../core";
+import { findingPlace, repositoryIdOf } from "../core";
 import {
   acceptedCloseoutReviewsSteps,
   getWorkItemRepositorySteps,
@@ -29,7 +29,7 @@ export async function recordAcceptedFindings(
   const records = await reviewRecordsAt(accepted.taskId, accepted.head, input.pawsRoot);
   return recordRun(store, {
     itemId: input.itemId,
-    repository: `${repository.owner}/${repository.repo}`,
+    repository: repositoryIdOf(repository),
     head: accepted.head,
     seenAt: input.now,
     reviews: accepted.reviews,

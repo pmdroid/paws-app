@@ -2,7 +2,7 @@ import { itemVisibleSql } from "./visible-items";
 import { and, asc, desc, eq, gte, inArray, isNull, sql } from "drizzle-orm";
 import { type Db, type Q, type Steps } from "./db";
 import type { WorkItemRecord } from "./items";
-import { ulid } from "../core";
+import { ulid, repositoryIdOf } from "../core";
 
 export type FixReason = "ci" | "review" | "conflict" | "findings" | "suggested" | "follow_up";
 
@@ -82,7 +82,7 @@ export function* fixRecordSteps(
       itemId: item.id,
       runId: item.currentRunId,
       linearIdentifier: item.key,
-      repository: repository ? `${repository.owner}/${repository.repo}` : null,
+      repository: repository ? repositoryIdOf(repository) : null,
       reason: input.reason,
       triggers: input.triggers,
       round: (count?.n ?? 0) + 1,

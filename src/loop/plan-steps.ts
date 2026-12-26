@@ -1,4 +1,5 @@
 import type { UpdatePlanHook } from "../acp";
+import { repositoryIdOf } from "../core";
 import type { RepositoryBinding } from "../core";
 import {
   getRunSteps,
@@ -146,7 +147,7 @@ export function* proposePlanSteps(
     questionId: asked.question.id,
     itemId: item.id,
     parentIssueId: (plan.project ? item.linearIssueId : null) ?? parentIssueId,
-    repository: repository ? `${repository.owner}/${repository.repo}` : null,
+    repository: repository ? repositoryIdOf(repository) : null,
     drafts: plan.drafts,
     project: plan.project ?? null,
     now: now(),

@@ -1,4 +1,5 @@
 export * from "./linear";
+export * from "./local-repositories";
 export * from "./instances";
 export * from "./github";
 export * from "./agents";

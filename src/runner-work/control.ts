@@ -32,7 +32,7 @@ import {
   extendRunnerWorkLeaseSteps,
   finishRunnerWorkSteps,
   reactivateIdleDrainedRunnerSteps,
-  connectedRepositorySteps,
+  boundRepositoryAllowedSteps,
   getLinearSessionAccessSteps,
   workStartSteps,
   getLinearSessionSteps,
@@ -301,11 +301,16 @@ export function createRunnerWork(options: {
     );
     const repository = yield* getWorkItemRepositorySteps(q, item.id);
     if (!repository) throw new Error("Run repository is not bound.");
-    const name = `${repository.owner}/${repository.repo}`;
     if (
       sessionId === null
-        ? startedIn !== workspaceId || !(yield* connectedRepositorySteps(q, workspaceId, name))
-        : !(yield* workspaceSessionRepositoryAllowedSteps(q, workspaceId, sessionId, name))
+        ? startedIn !== workspaceId ||
+          !(yield* boundRepositoryAllowedSteps(q, workspaceId, repository))
+        : !(yield* workspaceSessionRepositoryAllowedSteps(
+            q,
+            workspaceId,
+            sessionId,
+            repositoryIdOf(repository),
+          ))
     )
       throw new Error("Run is outside the runner workspace repository access.");
     return { item, repository };

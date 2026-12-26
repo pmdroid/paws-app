@@ -1,6 +1,9 @@
 import { manageHelpers, hasHelperKeySteps } from "../helper-models";
+import { repositoryIdOf } from "../core";
 import { issueWebhookInstance, type IssueIntake } from "../issue-intake";
 import { handleIssueSourceRequest, ISSUE_SOURCES_PATH, type IssueSources } from "../issue-sources";
+import type { AgentProvider } from "../plugins";
+import { handleInstalledAgentsRequest } from "./installed-agents";
 import { ISSUE_VM_DEBUG_PATH, type IssueVmDebug } from "./issue-vm-debug";
 import { routeApp } from "./connected-app";
 import { routeHootIntegration } from "./hoot-integration";
@@ -68,6 +71,7 @@ import {
 import { createFollowUpRoute, saveFindingGroupSteps } from "../follow-ups";
 import { webhookChecksNeeded, type LinearUsage } from "../linear";
 import {
+  AGENTS_API_PATH,
   FINDING_ISSUE_PATH,
   FOLLOW_UP_DISMISS_PATH,
   FOLLOW_UP_START_PATH,
@@ -192,6 +196,11 @@ import {
 } from "../workspace";
 import { createNotebookHttp } from "../notebook";
 import {
+  handleLocalRepositoriesRequest,
+  isLocalRepositoriesPath,
+  type LocalRepositories,
+} from "../local-repositories";
+import {
   canCreateIssueVmSteps,
   issueVmAllowanceSteps,
   handleIssueVmGrantRequest,
@@ -240,7 +249,10 @@ export type ServerOptions = {
   closed?: string | null;
   runnerHostEnrollment?: (request: Request) => Promise<Response>;
   agentAccounts?: (request: Request, principal: WorkspacePrincipal) => Promise<Response | null>;
+  /* Invariant: Registers and removes the Git folders of the computer that runs Paws. */
+  localRepositories?: Pick<LocalRepositories, "register" | "remove">;
   runnerModels?: (request: Request, principal: WorkspacePrincipal) => Promise<Response>;
+  installedAgents?: () => readonly AgentProvider[];
   runnerControl?: (
     request: Request,
     principal: WorkspacePrincipal,
@@ -555,7 +567,9 @@ export function startServer(options: ServerOptions = {}): TlsServer {
             ? { runnerHostEnrollment: options.runnerHostEnrollment }
             : {}),
           ...(options.agentAccounts ? { agentAccounts: options.agentAccounts } : {}),
+          ...(options.localRepositories ? { localRepositories: options.localRepositories } : {}),
           runnerModels: options.runnerModels,
+          installedAgents: options.installedAgents,
           ...(options.runnerControl ? { runnerControl: options.runnerControl } : {}),
           ...(options.storageUsage ? { storageUsage: options.storageUsage } : {}),
           ...(options.telemetry ? { telemetry: options.telemetry } : {}),
@@ -690,7 +704,9 @@ type Secrets = {
   workspaceAccess?: WorkspaceAccess | null;
   runnerHostEnrollment?: ServerOptions["runnerHostEnrollment"];
   agentAccounts?: ServerOptions["agentAccounts"];
+  localRepositories?: ServerOptions["localRepositories"];
   runnerModels?: ServerOptions["runnerModels"];
+  installedAgents?: ServerOptions["installedAgents"];
   runnerControl?: ServerOptions["runnerControl"];
   storageUsage?: ServerOptions["storageUsage"];
   telemetry?: ServerOptions["telemetry"];
@@ -993,12 +1009,20 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         const response = await secrets.agentAccounts(request, access.principal);
         if (response !== null) return response;
       }
+      if (path === AGENTS_API_PATH && secrets.installedAgents)
+        return handleInstalledAgentsRequest(request, access.principal, secrets.installedAgents);
       if (path === "/api/runners/models" && secrets.runnerModels !== undefined)
         return secrets.runnerModels(request, access.principal);
       if (path.startsWith("/api/runners") && secrets.runnerControl !== undefined) {
         const response = await secrets.runnerControl(request, access.principal, sessionIds);
         if (response !== null) return response;
       }
+      if (isLocalRepositoriesPath(path))
+        return handleLocalRepositoriesRequest(request, {
+          folders: secrets.localRepositories,
+          principal: access.principal,
+          session: access.session,
+        });
       if (path === WORK_ARCHIVE_PATH) {
         const response = await createWorkArchiveRoute({ db: store })(request, {
           principal: access.principal,
@@ -1730,7 +1754,7 @@ function* overlapHoldsSteps(q: Q): Steps<OverlapHoldView[]> {
     holds.push({
       held: item?.linearIdentifier ?? hold.itemId,
       holder: hold.blockers[0]!,
-      repository: `${binding.owner}/${binding.repo}`,
+      repository: repositoryIdOf(binding),
       files: hold.files ?? [],
     });
   }

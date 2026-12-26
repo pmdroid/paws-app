@@ -1,10 +1,12 @@
 import { journalCaught } from "../journal";
 import {
+  isLocalRepository,
   isRepositoryName,
   repositoryMentions,
   type RepositoryBinding,
   type RepositoryHints,
   type RepositorySuggestion,
+  repositoryIdOf,
 } from "../core";
 import { z } from "zod";
 import type { IntakeHelper } from "./task-classifier";
@@ -12,11 +14,15 @@ import type { IntakeHelper } from "./task-classifier";
 export function repositoryAnswer(
   answer: string,
   candidates: readonly RepositoryBinding[],
+  // Invariant: What people call a local folder, by its ID.
+  names: ReadonlyMap<string, string> = new Map(),
 ): RepositoryBinding | null {
   const value = answer.trim().toLowerCase();
   if (/^[1-9]\d*$/.test(value)) return candidates[Number(value) - 1] ?? null;
   const matches = candidates.filter((candidate) => {
-    const fullName = `${candidate.owner}/${candidate.repo}`.toLowerCase();
+    const id = repositoryIdOf(candidate);
+    const fullName = id.toLowerCase();
+    if (isLocalRepository(id)) return value === fullName || value === names.get(id)?.toLowerCase();
     return (
       value === fullName ||
       value === `https://github.com/${fullName}` ||
@@ -36,8 +42,8 @@ export function rankRepositories(
   );
   return [...candidates].sort(
     (left, right) =>
-      (rank.get(`${left.owner}/${left.repo}`.toLowerCase()) ?? Number.MAX_SAFE_INTEGER) -
-      (rank.get(`${right.owner}/${right.repo}`.toLowerCase()) ?? Number.MAX_SAFE_INTEGER),
+      (rank.get(repositoryIdOf(left).toLowerCase()) ?? Number.MAX_SAFE_INTEGER) -
+      (rank.get(repositoryIdOf(right).toLowerCase()) ?? Number.MAX_SAFE_INTEGER),
   );
 }
 
@@ -51,8 +57,8 @@ export async function interpretRepositoryAnswer(options: {
   sessionId?: string;
   signal: AbortSignal;
 }): Promise<RepositoryBinding | null> {
-  const names = options.candidates.map((candidate) => `${candidate.owner}/${candidate.repo}`);
-  const offered = options.offered.map((candidate) => `${candidate.owner}/${candidate.repo}`);
+  const names = options.candidates.map((candidate) => repositoryIdOf(candidate));
+  const offered = options.offered.map((candidate) => repositoryIdOf(candidate));
   const answer = options.answer.trim();
   if (!answer || !names.length || /^\d+$/.test(answer)) return null;
   const exact = answer.match(/^(?:https:\/\/github\.com\/)?([\w.-]+\/[\w.-]+)\/?$/i);
@@ -94,7 +100,7 @@ export async function interpretRepositoryAnswer(options: {
   options.signal.throwIfAborted();
   return (
     options.candidates.find(
-      (candidate) => `${candidate.owner}/${candidate.repo}` === parsed.data?.repositoryFullName,
+      (candidate) => repositoryIdOf(candidate) === parsed.data?.repositoryFullName,
     ) ?? null
   );
 }
@@ -111,8 +117,7 @@ export function chooseRepository(
     .filter((suggestion) =>
       candidates.some(
         (candidate) =>
-          `${candidate.owner}/${candidate.repo}`.toLowerCase() ===
-          suggestion.repositoryFullName.toLowerCase(),
+          repositoryIdOf(candidate).toLowerCase() === suggestion.repositoryFullName.toLowerCase(),
       ),
     )
     .sort((left, right) => right.confidence - left.confidence);
@@ -149,7 +154,7 @@ export function hintedRepository(
     const matches: RepositoryBinding[] = [];
     for (const name of names) {
       const match = candidates.find(
-        (candidate) => `${candidate.owner}/${candidate.repo}`.toLowerCase() === name.toLowerCase(),
+        (candidate) => repositoryIdOf(candidate).toLowerCase() === name.toLowerCase(),
       );
       if (match && !matches.includes(match)) matches.push(match);
     }

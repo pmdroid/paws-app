@@ -163,7 +163,7 @@ function workRows({ list, merge, newWork, viewer, local, describe }: Props): Wor
     agent: "Unassigned",
     owner: proposal.proposedByName ?? undefined,
     mine: viewer !== null && proposal.proposedBy === viewer,
-    repo: proposal.repository ?? "Unassigned",
+    repo: proposal.repository ? newWork.repositoryName(proposal.repository) : "Unassigned",
     detail: proposal.brief,
     brief: proposal.brief,
     criteria: proposal.acceptanceCriteria ?? undefined,

@@ -6,6 +6,7 @@ export const PLUGIN_KINDS = [
   "agent-provider",
   "code-host",
   "connected-app",
+  "exporter",
 ] as const;
 
 export type JsonValue =
@@ -589,3 +590,5 @@ export { credentialJson, usageHttpError, usageTokenExpired } from "./usage-respo
 export type * from "./vm-api";
 
 export type * from "./stage-api";
+
+export type * from "./exporter-api";

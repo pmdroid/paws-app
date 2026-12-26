@@ -27,6 +27,7 @@ import { saveAndStartWork } from "../../src/work-start";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../../src/workspace";
 import { tempStore } from "../pglite";
 import { repositoryBinding } from "../repository-binding";
+import { repositorySourceFor } from "../../src/local-repositories";
 
 const fakeTool = { name: "fake_consult", description: "Ask a fake agent.", inputSchema: {} };
 
@@ -107,14 +108,14 @@ export async function probeRunnerTaskAuthority(
     now: () => now,
     transcripts: { objects, key: randomBytes(32) },
     repositoryAccess: {
-      host: {
+      source: repositorySourceFor({
         async gitAccess(repository, mode) {
           hostReads.push(`${mode} ${repository}`);
           await onRead?.();
           const url = `http://127.0.0.1:${gitHost.port}/repository.git`;
           return { state: "ready", value: { url, signIn: null } };
         },
-      },
+      }),
     },
     onError(error) {
       throw error;

@@ -23,6 +23,13 @@ export const WORK_ROUTES: RouteEntry[] = [
     via: "/api/work/files",
     sample: "/api/work/files/01JWXRKF11E000000000000000",
   }),
+  api("POST", "/api/local-repositories", "canonical", "PAS-4652", {
+    sample: "/api/local-repositories",
+  }),
+  api("DELETE", "/api/local-repositories/:id", "canonical", "PAS-4652", {
+    via: "/api/local-repositories",
+    sample: "/api/local-repositories/local%3A01JWXRKF11E000000000000000",
+  }),
   api("PUT", "/api/work/relations", "canonical", "PAS-4455", {
     sample: "/api/work/relations",
   }),

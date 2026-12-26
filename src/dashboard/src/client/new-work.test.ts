@@ -298,25 +298,147 @@ describe("New work panel", () => {
 
   describe("on a local Paws", () => {
     const REFUSAL = "Changing code needs a repository.";
-    let local: { codeRefusal: string | null; missing: string[]; empty: boolean };
+    type Folder = { id: string; name: string; branch: string };
+    let local: {
+      codeRefusal: string | null;
+      missing: string[];
+      empty: boolean;
+      folders: Folder[];
+    };
     let shown: number;
+    let changes: { method: string; path: string; body: unknown }[];
+    let refusal: string | null;
 
     beforeEach(() => {
-      local = { codeRefusal: REFUSAL, missing: ["agent", "machine"], empty: true };
+      local = {
+        codeRefusal: REFUSAL,
+        missing: ["agent", "machine"],
+        empty: true,
+        folders: [],
+      };
       shown = 0;
+      changes = [];
+      refusal = null;
       const answer = globalThis.fetch;
       globalThis.fetch = (async (url: URL | string, init?: RequestInit) => {
+        if (String(url).startsWith("/api/local-repositories")) return changeFolders(url, init);
         if (init?.method === "POST")
           return Response.json(
             { ...JSON.parse(String(init.body)), itemId: "01J", key: "PAWS-1", version: 0 },
             { status: 201 },
           );
         if (String(url) !== "/api/work") return await answer(url, init);
-        const modes = ["answer", "artifact", "plan"];
+        const modes = [...(local.codeRefusal ? [] : ["code"]), "answer", "artifact", "plan"];
         return Response.json({ canStart: true, repositories: [], modes, local });
       }) as unknown as typeof fetch;
       (window.HTMLElement.prototype as unknown as { showPopover: () => void }).showPopover = () =>
         void shown++;
+    });
+
+    // Why: Answers as Paws does, so the form's next read shows the change.
+    function changeFolders(url: URL | string, init?: RequestInit): Response {
+      const body = init?.body ? JSON.parse(String(init.body)) : null;
+      changes.push({ method: init?.method ?? "GET", path: String(url), body });
+      if (refusal) return Response.json({ error: refusal, reason: "bare" }, { status: 400 });
+      if (init?.method === "DELETE") {
+        const id = decodeURIComponent(String(url).split("/").at(-1)!);
+        local.folders = local.folders.filter((folder) => folder.id !== id);
+        if (!local.folders.length) local.codeRefusal = REFUSAL;
+        return Response.json({ ok: true });
+      }
+      local.codeRefusal = null;
+      local.folders = [...local.folders, WIDGETS];
+      return Response.json(WIDGETS, { status: 201 });
+    }
+
+    const WIDGETS = { id: "local:01W", name: "widgets", branch: "master" };
+    const SITE = { id: "local:01S", name: "<i>site", branch: "main" };
+    const choices = (root: HTMLElement, name: string) => {
+      const select = root.querySelector<HTMLSelectElement>(`[name="${name}"]`)!;
+      return {
+        value: select.value,
+        options: [...select.options].map((option) => option.textContent),
+      };
+    };
+    const statusOf = (root: HTMLElement) =>
+      root.querySelector<HTMLElement>("[data-panel-status]")!.textContent;
+    const press = (root: HTMLElement, selector: string) =>
+      root.querySelector<HTMLButtonElement>(selector)!.click();
+
+    test("a folder that is added is chosen at once, and code can be started on it", async () => {
+      const { root } = await mounted();
+      root.querySelector<HTMLInputElement>('[name="title"]')!.value = "Sort widgets";
+      root.querySelector<HTMLInputElement>("[data-folder-path]")!.value = " /home/ada/widgets ";
+      press(root, '[data-folder-action="add"]');
+      await until(() => statusOf(root)?.startsWith("Added") === true);
+      expect(changes).toEqual([
+        {
+          method: "POST",
+          path: "/api/local-repositories",
+          body: { path: "/home/ada/widgets", branch: null },
+        },
+      ]);
+      expect(statusOf(root)).toBe("Added widgets. Only committed work is copied.");
+      expect(choices(root, "repository")).toEqual({
+        value: WIDGETS.id,
+        options: ["Choose later", "widgets (branch master)"],
+      });
+      expect(choices(root, "mode").value).toBe("code");
+      expect(choices(root, "mode").options).toContain("Change code");
+      expect(root.querySelector<HTMLInputElement>('[name="title"]')!.value).toBe("Sort widgets");
+      expect(root.querySelector<HTMLInputElement>("[data-folder-path]")!.value).toBe("");
+      press(root, "[data-new-work-discard]");
+      expect(root.querySelector<HTMLInputElement>('[name="title"]')!.value).toBe("");
+    });
+
+    test("a folder that Paws refuses shows the reason and keeps what was typed", async () => {
+      refusal = "This is a bare repository.";
+      const { root } = await mounted();
+      press(root, '[data-folder-action="add"]');
+      const error = root.querySelector<HTMLElement>('[role="alert"]')!;
+      await until(() => !error.hidden);
+      expect(error.textContent).toContain("Give the folder's full path.");
+      expect(changes).toEqual([]);
+      root.querySelector<HTMLInputElement>("[data-folder-path]")!.value = "/srv/widgets.git";
+      root.querySelector<HTMLInputElement>("[data-folder-branch]")!.value = "next";
+      press(root, '[data-folder-action="add"]');
+      await until(() => error.textContent?.includes("bare") === true);
+      expect(changes[0]!.body).toEqual({ path: "/srv/widgets.git", branch: "next" });
+      expect(root.querySelector<HTMLInputElement>("[data-folder-path]")!.value).toBe(
+        "/srv/widgets.git",
+      );
+    });
+
+    test("removing the last folder takes code away again", async () => {
+      local = { codeRefusal: null, missing: [], empty: false, folders: [WIDGETS, SITE] };
+      const { root } = await mounted();
+      expect(choices(root, "repository")).toEqual({
+        value: "",
+        options: ["Choose later", "widgets (branch master)", "<i>site (branch main)"],
+      });
+      expect(root.querySelector("i")).toBeNull();
+      press(root, `[data-local-folder="${WIDGETS.id}"] button`);
+      await until(() => root.querySelectorAll("[data-local-folder]").length === 1);
+      expect(changes[0]).toMatchObject({
+        method: "DELETE",
+        path: "/api/local-repositories/local%3A01W",
+      });
+      await until(() => statusOf(root)?.startsWith("Removed") === true);
+      press(root, `[data-local-folder="${SITE.id}"] button`);
+      await until(() => choices(root, "mode").value === "answer");
+      expect(choices(root, "repository").options).toEqual(["Choose later"]);
+      expect(root.textContent).toContain(REFUSAL);
+    });
+
+    test("saved work shows its folder's name, also after the folder was removed", () => {
+      const shownFor = (repository: string) =>
+        renderProposalList(
+          [{ ...fields, itemId: "1", key: "PAWS-1", version: 0, repository }] as never,
+          [WIDGETS],
+        );
+      expect(shownFor(WIDGETS.id)).toContain("widgets · Change code");
+      expect(shownFor("local:01GONE")).toContain("A folder that was removed");
+      expect(shownFor("local:01GONE")).not.toContain("local:01GONE");
     });
 
     const missing = (root: HTMLElement) =>

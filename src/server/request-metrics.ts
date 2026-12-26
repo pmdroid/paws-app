@@ -1,5 +1,6 @@
 import { journalCaught } from "../journal";
 import type { MetricsRecorder } from "../metrics";
+import { routes as agentsRoutes } from "./request-routes/agents";
 import { routes as alertsRoutes } from "./request-routes/alerts";
 import { routes as aliasesRoutes } from "./request-routes/aliases";
 import { routes as authRoutes } from "./request-routes/auth";
@@ -14,6 +15,7 @@ import { routes as fixRecordsRoutes } from "./request-routes/fix-records";
 import { routes as issuesRoutes } from "./request-routes/issues";
 import { routes as linearRoutes } from "./request-routes/linear";
 import { routes as linkAsksRoutes } from "./request-routes/link-asks";
+import { routes as localRepositoriesRoutes } from "./request-routes/local-repositories";
 import { routes as mergeQueueRoutes } from "./request-routes/merge-queue";
 import { routes as mcpRoutes } from "./request-routes/mcp";
 import { routes as metricsRoutes } from "./request-routes/metrics";
@@ -38,6 +40,7 @@ import { routes as workRoutes } from "./request-routes/work";
 import { routes as workspacesRoutes } from "./request-routes/workspaces";
 
 const ROUTES = [
+  ...agentsRoutes,
   ...alertsRoutes,
   ...aliasesRoutes,
   ...authRoutes,
@@ -52,6 +55,7 @@ const ROUTES = [
   ...issuesRoutes,
   ...linearRoutes,
   ...linkAsksRoutes,
+  ...localRepositoriesRoutes,
   ...mergeQueueRoutes,
   ...mcpRoutes,
   ...metricsRoutes,

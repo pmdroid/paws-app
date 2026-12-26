@@ -1,4 +1,5 @@
 import { itemKeySql } from "./item-key";
+import { repositoryIdSql } from "./repository-id";
 import { and, asc, desc, eq, inArray, isNotNull, isNull, notExists, sql } from "drizzle-orm";
 import { type Q } from "./db";
 import { jsonFromText, jsonText } from "./json-text";
@@ -41,7 +42,7 @@ export type DecisionContent = { statement: string; globs: string; tags: string }
 
 export function* decisionScopeSteps(q: Q, questionId: string) {
   const { question, workItem, linearSession, workspace, workItemRepository } = q.t;
-  const repository = sql<string>`lower(${workItemRepository.owner} || '/' || ${workItemRepository.repo})`;
+  const repository = sql<string>`lower(${repositoryIdSql(workItemRepository)})`;
   const row = yield* q.one(
     q.orm
       .select({

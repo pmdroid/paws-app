@@ -1,4 +1,5 @@
 import { closeoutCheckRunsSteps, stageHistorySteps, type Db, type StageMarkRow } from "../db";
+import { repositoryIdOf } from "../core";
 
 export const STAGE_WINDOW_MAX_MS = 30 * 24 * 60 * 60_000;
 
@@ -122,7 +123,10 @@ export async function readStageTimes(
       identifier: row.identifier,
       title: row.title,
       state: row.state,
-      repository: row.owner && row.repo ? `${row.owner}/${row.repo}` : null,
+      repository:
+        row.owner !== null && row.repo !== null
+          ? repositoryIdOf({ owner: row.owner, repo: row.repo })
+          : null,
       ...emptyTotals(),
       waitingForPerson: [] as { questionId: string; reason: string | null; ms: number }[],
     };
@@ -189,8 +193,8 @@ export async function readStageTimes(
     (item) => item.repository!,
   );
   const runsByRepository = Map.groupBy(
-    checkRows.filter((run) => run.owner && run.repo),
-    (run) => `${run.owner}/${run.repo}`,
+    checkRows.filter((run) => run.owner !== null && run.repo !== null),
+    (run) => repositoryIdOf({ owner: run.owner!, repo: run.repo! }),
   );
   const names = [...new Set([...itemsByRepository.keys(), ...runsByRepository.keys()])].sort();
   const repositories = names.map((repository) => {

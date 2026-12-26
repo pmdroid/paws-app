@@ -1,4 +1,5 @@
 import type { RepositoryBinding } from "../core";
+import { repositoryIdOf } from "../core";
 import {
   getTaskModeSteps,
   recordNotebookUseSteps,
@@ -71,7 +72,7 @@ export async function notebookBrief(input: NotebookToolsInput): Promise<string> 
   const { store, item } = input;
   const member = await store.run((q) => delegatorSteps(q, item));
   if (!member) return "";
-  const name = `${input.repository.owner}/${input.repository.repo}`;
+  const name = repositoryIdOf(input.repository);
   const read = async (kind: "repository" | "project", id: string) => {
     const scope = { workspaceId: member.workspaceId, kind, id };
     const { entries, size } = await readNotebook(store, scope);
@@ -106,7 +107,7 @@ export async function notebookToolsFor(input: NotebookToolsInput): Promise<HostT
   const delegator = () => store.run((q) => delegatorSteps(q, item));
   const mode = await store.run((q) => getTaskModeSteps(q, item.id));
   if ((mode !== null && mode !== "code") || !(await delegator())) return undefined;
-  const repository = `${input.repository.owner}/${input.repository.repo}`.toLowerCase();
+  const repository = repositoryIdOf(input.repository).toLowerCase();
   return notebookHostTool({
     db: store,
     scopes: [

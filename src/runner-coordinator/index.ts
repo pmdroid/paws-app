@@ -28,8 +28,7 @@ import { takeRejectedFields, type SignedRunnerCommand } from "../runner-protocol
 import { createRunnerHealth } from "../runner-health";
 import type { WorkspacePrincipal } from "../workspace";
 import { createRunnerWork, createRunnerWorkHttp, runnerFailureStatus } from "../runner-work";
-import type { RepositoryAccess } from "../core";
-import { createGitProxyHttp } from "../git-proxy";
+import { createGitProxyHttp, type FindRepositorySource } from "../git-proxy";
 import {
   createAgentReadAccess,
   createAgentReadTokens,
@@ -58,7 +57,7 @@ export type RunnerRepositoryAccessOptions = {
   revokeToken?: (token: string) => Promise<void>;
   granted?: (runId: string, repository: string) => Promise<{ commit: string } | null>;
   listed?: (runId: string, repository: string) => Promise<string | null>;
-  host?: Pick<RepositoryAccess, "gitAccess">;
+  source?: FindRepositorySource;
 };
 
 const SIGNING_FILE = "runner-command-key.pem";
@@ -327,14 +326,14 @@ export async function startRunnerHttp(services: RunnerServices, options: RunnerH
   const repository = options.repositoryAccess
     ? createRunnerRepositoryAccess({ ...options.repositoryAccess, work })
     : undefined;
-  const host = options.repositoryAccess?.host;
+  const source = options.repositoryAccess?.source;
   const gitProxy =
-    host &&
+    source &&
     createGitProxyHttp({
       store: db,
       work,
       helpers,
-      host,
+      source,
       listed: options.repositoryAccess?.listed,
       now: options.now,
     });

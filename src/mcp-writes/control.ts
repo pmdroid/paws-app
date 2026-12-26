@@ -1,4 +1,4 @@
-import { ulid } from "../core";
+import { ulid, repositoryIdOf } from "../core";
 import {
   addMcpPreApprovalSteps,
   auditWorkspaceAccessSteps,
@@ -146,9 +146,7 @@ function* reachSteps(
       continue;
     const item = yield* getWorkItemSteps(q, itemId);
     const binding = bindings.get(itemId);
-    const repository = (
-      binding ? `${binding.owner}/${binding.repo}` : start.repository
-    )?.toLowerCase();
+    const repository = (binding ? repositoryIdOf(binding) : start.repository)?.toLowerCase();
     if (!item || !repository || !allowed.has(repository)) continue;
     if (item.sessionKey === null) {
       const key = nativeItemVisibilityKey(item.id);

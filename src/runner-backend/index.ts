@@ -42,6 +42,7 @@ import {
   onlineMemberRunnersSteps,
   runnerHostVersionSteps,
   runnerLastSeenSteps,
+  repositoryNameSteps,
   runnerNameSteps,
   runnerOnlineSteps,
   runnerWorkGenerationSteps,
@@ -1490,7 +1491,7 @@ export function createRemoteAgentRunner(options: {
               stored &&
               stored.candidateSha === wip &&
               stored.baseSha === head &&
-              stored.repository === `${repository.owner}/${repository.repo}`
+              stored.repository === repositoryIdOf(repository)
             ) {
               await check();
               const stillOwned = async () => {
@@ -2336,7 +2337,9 @@ export function createRemoteAgentRunner(options: {
               for (const notice of runtimeNotices)
                 await emit({ type: "progress", text: `${notice}\n` });
               const where = `${await runnerName(selected.id)}${
-                boundRepository ? ` in ${boundRepository.owner}/${boundRepository.repo}` : ""
+                boundRepository
+                  ? ` in ${await store.run((q) => repositoryNameSteps(q, boundRepository))}`
+                  : ""
               }${runtimes ? `, ${runtimes.map((runtime) => `${runtime.tool} ${runtime.version}`).join(", ")}` : ""}`;
               const restoreNotice =
                 restorePlan && previousRunnerId && profile

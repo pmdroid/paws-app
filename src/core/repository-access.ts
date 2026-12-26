@@ -2,7 +2,7 @@
 export type RepositoryId = string;
 
 export const repositoryIdOf = (binding: { owner: string; repo: string }): RepositoryId =>
-  `${binding.owner}/${binding.repo}`;
+  binding.repo === "" ? binding.owner : `${binding.owner}/${binding.repo}`;
 
 /* Invariant: `refused` means the host said no, so don't retry. `unavailable` means it gave no
  * answer, so retry later.

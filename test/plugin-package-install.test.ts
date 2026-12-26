@@ -170,6 +170,8 @@ test("a bad package is refused and nothing is stored", async () => {
   await refuse("can't install plugins of this kind yet");
   publish(packageFiles({ manifest: { id: "sample-host", kind: "code-host" } }));
   await refuse("can't install plugins of this kind yet");
+  publish(packageFiles({ manifest: { id: "sample-exporter", kind: "exporter" } }));
+  await refuse("can't install plugins of this kind yet");
   publish(packageFiles({ manifest: { id: "github", kind: "code-host" } }));
   await refuse("belongs to a plugin that ships with Paws");
   publish(packageFiles({ manifest: { id: "linear" } }));
