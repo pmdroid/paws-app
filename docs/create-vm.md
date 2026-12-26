@@ -50,7 +50,7 @@ Hetzner is for short-lived **issue VMs**. A workspace admin sets it up on the He
 
 When you save, Paws checks the token, server type and location with Hetzner, reads the VM's CPU, memory and disk from the server type, and pins the runner release it installs: the version this Paws runs, or the latest release from a source checkout, with the checksum that release publishes for the server type's architecture. It generates the installation ID that labels its servers once and keeps it. The token is stored in the encrypted credential store and is never shown again; leave the field blank to keep it. Save again after updating Paws to move Hetzner VMs to the new runner release.
 
-A Hetzner VM boots on the public internet without a tailnet, so this Paws needs runner control and a public HTTPS address (`PAWS_PUBLIC_URL`, and `PAWS_RUNNER_URL` when the runner listener has its own name), as every remote runner does. The card says when one is missing, and Paws creates no Hetzner VMs until it is there. Paws does not create a Cloud Network: [Hetzner Cloud Firewalls don't cover private Network traffic](https://docs.hetzner.com/cloud/firewalls/faq/#can-firewalls-secure-traffic-to-my-private-hetzner-cloud-networks).
+A Hetzner VM boots on the public internet without a tailnet, so this Paws needs runner control and a public HTTPS address (`PAWS_RUNNER_ENROLLMENT_URL`, or `PAWS_PUBLIC_URL` without it, and `PAWS_RUNNER_URL` when the runner listener has its own name), as every remote runner does. The card says when one is missing, and Paws creates no Hetzner VMs until it is there. Paws does not create a Cloud Network: [Hetzner Cloud Firewalls don't cover private Network traffic](https://docs.hetzner.com/cloud/firewalls/faq/#can-firewalls-secure-traffic-to-my-private-hetzner-cloud-networks).
 
 The token, location, server type and firewall can't change while a Hetzner VM is open, because Paws deletes each VM with the account and firewall it was created with. Clear **Allow new Hetzner issue VMs** and restart to stop new VMs; Paws still deletes the existing ones. The prices and the switch can change at any time.
 
@@ -68,7 +68,7 @@ The Paws-managed firewall is retained when individual VMs are deleted. It is not
 
 ## Paws reachable only on Tailscale
 
-The VM must reach Paws on both ports: 8787 for enrollment and 8788 for the runner's mTLS connection. When `PAWS_PUBLIC_URL` or `PAWS_RUNNER_URL` is a Tailscale hostname such as `https://agentbox.tailnet-name.ts.net:8787`, an exe.dev VM cannot reach it from the internet. Paws stays private, and the VM joins your tailnet instead.
+The VM must reach Paws on both ports: 8787 for enrollment and 8788 for the runner's mTLS connection. With a [private enrollment address](runner-enrollment.md#a-private-enrollment-address), enrollment uses the port of `PAWS_RUNNER_ENROLLMENT_URL`, 8789 in its example, so open that port in place of 8787 below. When `PAWS_PUBLIC_URL` or `PAWS_RUNNER_URL` is a Tailscale hostname such as `https://agentbox.tailnet-name.ts.net:8787`, an exe.dev VM cannot reach it from the internet. Paws stays private, and the VM joins your tailnet instead.
 
 1. In the Tailscale admin console, under **Settings > Keys**, generate an auth key that is:
 
@@ -101,7 +101,7 @@ With the key saved, provisioning adds a `tailnet` step after the install and bef
 
 The auth key never appears on a command line. The VM makes a fresh RSA key in its root-only stage directory, Paws sends the auth key encrypted to it, and the VM decrypts it into a root-only mode 0600 file. That file is deleted right after `tailscale up`, whether the join succeeded or failed. The key is not logged and not put in the agent environment.
 
-Without a saved Tailscale auth key, the step is skipped and a Paws on a public URL provisions as before. When `PAWS_PUBLIC_URL` or `PAWS_RUNNER_URL` ends in `.ts.net` and the key is missing, Paws refuses to create a VM before it calls exe.dev and names the missing key and the URL that needs it. With `PAWS_RUNNER_URL` set, the VM's runner connects to that origin instead of the `PAWS_PUBLIC_URL` host.
+Without a saved Tailscale auth key, the step is skipped and a Paws on a public URL provisions as before. When `PAWS_RUNNER_URL`, or the URL the VM enrolls through (`PAWS_RUNNER_ENROLLMENT_URL`, else `PAWS_PUBLIC_URL`), ends in `.ts.net` and the key is missing, Paws refuses to create a VM before it calls exe.dev and names the missing key and the URL that needs it. With `PAWS_RUNNER_URL` set, the VM's runner connects to that origin instead of the `PAWS_PUBLIC_URL` host.
 
 If the step fails, the Runners page shows a `tailnet:` message. `cannot resolve <host>` usually means MagicDNS is off for the tailnet. `<url> did not answer` usually means the ACL does not let `tag:paws-runner` reach port 8787.
 

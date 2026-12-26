@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { createIssueVmBootstrap, type IssueVmBootstrapSource } from "../src/issue-vm";
-import { loadEnv, loadRunnerUrl } from "../src/config";
+import { loadEnv, loadRunnerControl } from "../src/config";
 import {
   createFakeBoat,
   createFakeBootstrap,
@@ -297,7 +297,35 @@ test("the runner URL is read from the environment for every role", () => {
   const env = loadEnv({ PAWS_HOME: "/tmp/paws-runner-url" });
   const url = "https://runner.example.invalid";
   expect(
-    loadRunnerUrl({ PAWS_RUNNER_HOST: "runner.example.invalid", PAWS_RUNNER_URL: url }, env),
+    loadRunnerControl({ PAWS_RUNNER_HOST: "runner.example.invalid", PAWS_RUNNER_URL: url }, env)
+      ?.url,
   ).toBe(url);
-  expect(loadRunnerUrl({}, env)).toBeNull();
+  expect(loadRunnerControl({}, env)).toBeNull();
+});
+
+test("with an enrollment address the VM gets that address and the CA, never the dashboard's", async () => {
+  const serverCa = "-----BEGIN CERTIFICATE-----\nZml4dHVyZQ==\n-----END CERTIFICATE-----\n";
+  for (const publicUrl of ["https://paws.example.invalid", "http://127.0.0.1:8787", null]) {
+    const { value, exeDev } = source({
+      publicUrl,
+      enrollmentUrl: "https://join.example.invalid:8789",
+      serverCa,
+    });
+    const bootstrap = await createIssueVmBootstrap(value)("exe-dev");
+    await bootstrap.startInstall(VM, "t".repeat(43)).catch(() => undefined);
+    const commands = exeDev.calls.map((call) => (call.operation === "execVm" ? call.command : ""));
+    const staged = commands.find((command) => command.includes("controlPlaneUrl"));
+    expect(staged).toContain('"controlPlaneUrl":"https://join.example.invalid:8789"');
+    expect(staged).toContain('"runnerApiUrl":"https://join.example.invalid:8788"');
+    expect(staged).toContain(`"serverCa":${JSON.stringify(serverCa)}`);
+    expect(commands.join("\n")).not.toContain("paws.example.invalid");
+    expect(commands.join("\n")).not.toContain("8787");
+  }
+});
+
+test("a tailnet enrollment address without the Tailscale key names its own setting", async () => {
+  const { value } = source({ enrollmentUrl: "https://box.tail1.ts.net:8789" });
+  await expect(createIssueVmBootstrap(value)("exe-dev")).rejects.toThrow(
+    "PAWS_RUNNER_ENROLLMENT_URL is on a tailnet",
+  );
 });

@@ -14,6 +14,7 @@ import {
   uncopiedSecretFile,
 } from "../credentials";
 import { createRunnerControl, createRunnerHttp } from "../runner-control";
+import { startEnrollmentListener, type RunnerEnrollmentListener } from "./enrollment-listener";
 import {
   initializeRunnerAuthority,
   openRunnerAuthority,
@@ -109,6 +110,8 @@ function newCommandKey() {
   return privateKey.export({ type: "pkcs8", format: "pem" }).toString();
 }
 
+export type { RunnerEnrollmentListener } from "./enrollment-listener";
+
 type RunnerRoute = (request: Request, runnerId: string) => Promise<Response | null>;
 
 export type RunnerServiceOptions = {
@@ -141,6 +144,8 @@ export type RunnerHttpOptions = {
   skillObjects?: RunFileObjects;
   publicUrl?: string | null;
   runnerUrl?: string | null;
+  enrollment?: { url: string; listener: RunnerEnrollmentListener } | null;
+  serverCa?: string | null;
   storageReports?: RunnerRoute;
   issueVms?: RunnerRoute;
   observeRequest?: (labels: RunnerRequestLabels, elapsedMs: number) => void;
@@ -310,12 +315,14 @@ export async function startRunnerHttp(services: RunnerServices, options: RunnerH
     ...(options.hostWarnings ? { hostWarnings: options.hostWarnings } : {}),
     ...(options.latestRunnerVersion ? { latestRunnerVersion: options.latestRunnerVersion } : {}),
     hostConfig: async () => {
-      if (!options.publicUrl || !listener) return null;
-      const runnerApi = new URL(options.runnerUrl ?? options.publicUrl);
+      const enrollmentUrl = options.enrollment?.url ?? options.publicUrl;
+      if (!enrollmentUrl || !listener) return null;
+      const runnerApi = new URL(options.runnerUrl ?? enrollmentUrl);
       if (!options.runnerUrl) runnerApi.port = String(listener.port);
       return {
-        controlPlaneUrl: new URL(options.publicUrl).origin,
+        controlPlaneUrl: new URL(enrollmentUrl).origin,
         runnerApiUrl: runnerApi.origin,
+        ...(options.serverCa ? { serverCa: options.serverCa } : {}),
       };
     },
   });
@@ -398,6 +405,16 @@ export async function startRunnerHttp(services: RunnerServices, options: RunnerH
       );
     },
   });
+  const hostEnrollment = async (request: Request) =>
+    withSigningKeys(await http.hostEnrollment(request), signingKeys);
+  const enrollment =
+    options.enrollment &&
+    (await startEnrollmentListener(options.enrollment.listener, hostEnrollment).catch(
+      async (error: unknown) => {
+        await listener?.stop();
+        throw error;
+      },
+    ));
   const timer = setInterval(() => {
     control.expireConnections().catch((error: unknown) => {
       journalCaught(error, "runner-coordinator.startRunnerHttp.expireConnections", null);
@@ -410,17 +427,18 @@ export async function startRunnerHttp(services: RunnerServices, options: RunnerH
     agentRead,
     async reloadTls(tls: { key: string; cert: string }) {
       await listener.reload({ ...tls, ca: authority.certificate });
+      await enrollment?.reload(tls);
     },
     async browser(request: Request, principal: WorkspacePrincipal, sessionIds: readonly string[]) {
       return (
         (await http.browser(request, principal, sessionIds)) ?? health.browser(request, principal)
       );
     },
-    async hostEnrollment(request: Request) {
-      return withSigningKeys(await http.hostEnrollment(request), signingKeys);
-    },
+    enrollmentPort: enrollment?.port ?? null,
+    hostEnrollment,
     async stop() {
       clearInterval(timer);
+      await enrollment?.stop();
       await listener?.stop();
     },
   };
@@ -437,6 +455,7 @@ export async function openRunnerCoordinator(options: RunnerServiceOptions & Runn
   return {
     ...services,
     port: http.port,
+    enrollmentPort: http.enrollmentPort,
     control: http.control,
     agentRead: http.agentRead,
     reloadTls: http.reloadTls,

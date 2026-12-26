@@ -16,10 +16,20 @@ import { startServer } from "../src/server";
 import { createWorkspaceAccess, type WorkspaceAccess } from "../src/workspace";
 import { tempHome } from "./helpers";
 import { createPublicTlsFixture, probePublicTls } from "./local/public-tls";
+import { createRunnerCaFixture } from "./local/runner-ca";
 import { pgliteDb } from "./pglite";
 
 const root = mkdtempSync(join(tmpdir(), "paws-public-tls-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
+
+async function freePorts(count: number) {
+  const servers = Array.from({ length: count }, () =>
+    Bun.serve({ hostname: "0.0.0.0", port: 0, fetch: () => new Response() }),
+  );
+  const ports = servers.map((server) => server.port!);
+  await Promise.all(servers.map((server) => server.stop(true)));
+  return ports;
+}
 
 describe("direct public HTTPS configuration", () => {
   test("local defaults and webhook public URL do not enable public dashboard TLS", () => {
@@ -149,6 +159,110 @@ describe("public HTTPS terminated by a proxy", () => {
       expect(() =>
         validateTlsRenewal({ ...env, PAWS_RUNNER_URL: "https://paws.example.ts.net:8788" }),
       ).toThrow("paws.example.ts.net");
+    });
+  });
+
+  describe("the private enrollment address", () => {
+    const NAMES = "DNS:join.paws.invalid,DNS:runner.paws.invalid,IP:127.0.0.1";
+    const fixture = createRunnerCaFixture(join(root, "enrollment"), NAMES);
+    const stranger = createRunnerCaFixture(join(root, "enrollment-other"), NAMES);
+    const { keyPath, certPath, tls } = fixture.issue("server");
+    const local = {
+      PAWS_HOST: "127.0.0.1",
+      PAWS_PORT: "0",
+      PAWS_WEBHOOKS: "false",
+      PAWS_RUNNER_HOST: "0.0.0.0",
+      PAWS_RUNNER_PORT: "0",
+      PAWS_RUNNER_TLS_KEY_PATH: keyPath,
+      PAWS_RUNNER_TLS_CERT_PATH: certPath,
+      PAWS_RUNNER_ENROLLMENT_HOST: "0.0.0.0",
+      PAWS_RUNNER_ENROLLMENT_PORT: "0",
+      PAWS_RUNNER_ENROLLMENT_URL: "https://join.paws.invalid:8789",
+      PAWS_RUNNER_CA_PATH: fixture.caPath,
+    };
+    const start = (env: Record<string, string | undefined>) =>
+      startPaws({ ...local, PAWS_HOME: tempHome(), ...env });
+
+    test("a certificate that does not cover the enrollment address stops the start and says so", async () => {
+      const uncovered = { PAWS_RUNNER_ENROLLMENT_URL: "https://elsewhere.paws.invalid:8789" };
+      const message =
+        "Runner HTTPS certificate does not cover elsewhere.paws.invalid from PAWS_RUNNER_ENROLLMENT_URL.";
+      await expect(start(uncovered)).rejects.toThrow(message);
+      expect(() => validateTlsRenewal({ ...local, PAWS_HOME: tempHome(), ...uncovered })).toThrow(
+        message,
+      );
+    });
+
+    test("a setting that could not work is refused by name", async () => {
+      for (const [env, message] of [
+        [{ PAWS_RUNNER_ENROLLMENT_URL: undefined }, "must be set together"],
+        [{ PAWS_RUNNER_ENROLLMENT_HOST: undefined }, "must be set together"],
+        [{ PAWS_RUNNER_HOST: undefined }, "require PAWS_RUNNER_HOST"],
+        [
+          { PAWS_RUNNER_ENROLLMENT_URL: "http://join.paws.invalid:8789" },
+          "PAWS_RUNNER_ENROLLMENT_URL must be an HTTPS origin.",
+        ],
+        [{ PAWS_RUNNER_ENROLLMENT_HOST: "127.0.0.1" }, "PAWS_RUNNER_ENROLLMENT_HOST must be"],
+        [{ PAWS_RUNNER_ENROLLMENT_HOST: "::1" }, "PAWS_RUNNER_ENROLLMENT_HOST must be"],
+        [
+          { PAWS_RUNNER_ENROLLMENT_URL: "https://localhost:8789" },
+          "PAWS_RUNNER_ENROLLMENT_URL must name",
+        ],
+        [
+          { PAWS_PUBLIC_URL: "https://join.paws.invalid:8789" },
+          "must not be the dashboard's address",
+        ],
+        [{ PAWS_RUNNER_ENROLLMENT_PORT: "x" }, "PAWS_RUNNER_ENROLLMENT_PORT must be"],
+        [
+          { PAWS_RUNNER_TLS_KEY_PATH: undefined, PAWS_RUNNER_TLS_CERT_PATH: undefined },
+          "PAWS_RUNNER_ENROLLMENT_HOST needs PAWS_RUNNER_TLS_KEY_PATH",
+        ],
+        [{ PAWS_RUNNER_CA_PATH: stranger.caPath }, "not signed by the CA"],
+        [{ PAWS_RUNNER_CA_PATH: keyPath }, "PAWS_RUNNER_CA_PATH must be a readable PEM"],
+        [
+          { PAWS_RUNNER_ENROLLMENT_HOST: undefined, PAWS_RUNNER_ENROLLMENT_URL: undefined },
+          "Runner control requires the public HTTPS dashboard",
+        ],
+      ] as const)
+        await expect(start(env)).rejects.toThrow(message);
+    });
+
+    test("a dashboard on loopback starts beside the listener and never answers on it", async () => {
+      const [runnerPort, enrollmentPort] = await freePorts(2);
+      const paws = await start({
+        PAWS_RUNNER_PORT: String(runnerPort),
+        PAWS_RUNNER_ENROLLMENT_PORT: String(enrollmentPort),
+      });
+      try {
+        await paws.ready;
+        expect(paws.server.hostname).toBe("127.0.0.1");
+        const origin = `https://127.0.0.1:${enrollmentPort}`;
+        const post = { method: "POST", body: "{}", tls: { ca: fixture.ca } };
+        expect((await fetch(`${origin}/api/runner-enrollments`, post)).status).toBe(400);
+        for (const path of ["/", "/health", "/issues", "/api/runners"])
+          expect((await fetch(`${origin}${path}`, { tls: { ca: fixture.ca } })).status).toBe(404);
+        expect((await fetch(`http://127.0.0.1:${paws.server.port}/health`)).status).not.toBe(404);
+        const renewed = fixture.issue("renewed").tls;
+        expect(await paws.reloadTls({ publicTls: undefined, runnerTls: renewed })).toBe(true);
+        expect((await fetch(`${origin}/health`, { tls: { ca: fixture.ca } })).status).toBe(404);
+      } finally {
+        await paws.stop();
+      }
+    }, 60_000);
+
+    test("certificate renewal works without a public dashboard", () => {
+      const env = { ...local, PAWS_HOME: tempHome() };
+      expect(validateTlsRenewal(env)).toEqual({ publicTls: undefined, runnerTls: tls });
+      expect(() => validateTlsRenewal({ ...env, PAWS_RUNNER_CA_PATH: stranger.caPath })).toThrow(
+        "not signed by the CA",
+      );
+      expect(() =>
+        validateTlsRenewal({
+          ...env,
+          PAWS_RUNNER_ENROLLMENT_HOST: undefined,
+          PAWS_RUNNER_ENROLLMENT_URL: undefined,
+        }),
+      ).toThrow("requires the public dashboard");
     });
   });
 
