@@ -1,4 +1,4 @@
-import type { GitHubGitReader } from "../github";
+import type { RepositoryReader } from "../git";
 import {
   HIGH_RISK_PATHS_FILE,
   HIGH_RISK_PATHS_FILE_MAX_BYTES,
@@ -28,8 +28,8 @@ export async function highRiskPathsFileAt(git: RiskGit, commit: string): Promise
   return parseHighRiskPathsFile(text.slice(0, HIGH_RISK_PATHS_FILE_MAX_BYTES));
 }
 
-export async function gitHubRiskInputs(
-  reader: GitHubGitReader,
+export async function candidateRiskInputs(
+  reader: Pick<RepositoryReader, "changedPaths" | "fill" | "listBlobs" | "readBlob">,
   repo: string,
   base: string,
   head: string,
@@ -39,7 +39,7 @@ export async function gitHubRiskInputs(
   const refill = async () => {
     const filled = await reader.fill(repo);
     if (filled !== true && filled !== false && filled.kind === "unavailable")
-      throw readError("GitHub could not read the base risk policy", filled);
+      throw readError("The base risk policy could not be read", filled);
     return filled === true;
   };
   let listed = await reader.listBlobs(repo, base, HIGH_RISK_PATHS_FILE);

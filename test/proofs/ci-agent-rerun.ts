@@ -9,6 +9,7 @@ import {
 } from "../../src/db";
 import { createFakeCiRuns, fakeMergeReadiness } from "../../src/github";
 import { acceptGitHubDelivery, itemCiJob } from "../../src/loop";
+import { gitHubHost } from "../ci-host";
 import close from "./unchanged-pull-close";
 import type { Proof, ProofContext } from "./harness";
 
@@ -181,18 +182,20 @@ items:
     const ciJobs = new JobLoop(proof.store, systemClock);
     ciJobs.register(
       JOB_KIND.ciHistory,
-      itemCiJob(proof.store, () => ({
-        appId: "",
-        installationId: "",
-        privateKeyPem: "",
-        tokenProvider: { mode: "token", tokenFor: async () => "proof-fake-token" },
-        client: {
-          async request(call) {
-            await release.promise;
-            return actions.respond(call) ?? { status: 404, body: {} };
+      itemCiJob(proof.store, () =>
+        gitHubHost({
+          appId: "",
+          installationId: "",
+          privateKeyPem: "",
+          tokenProvider: { mode: "token", tokenFor: async () => "proof-fake-token" },
+          client: {
+            async request(call) {
+              await release.promise;
+              return actions.respond(call) ?? { status: 404, body: {} };
+            },
           },
-        },
-      })),
+        }),
+      ),
     );
     const readCi = () => proof.store.run((q) => listItemCiRunsSteps(q, [item!.id]));
     const accepted = await acceptGitHubDelivery(

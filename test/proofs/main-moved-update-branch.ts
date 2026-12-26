@@ -1,14 +1,15 @@
 import mainMoved from "./main-moved";
-import { type Proof } from "./harness";
+import { ACME, type Proof } from "./harness";
 
 export default {
   ...mainMoved,
   covers: [
     "src/merge/advance.ts",
     "src/github/merge.ts",
-    "src/github/git-reader.ts",
+    "src/git/repository-copy.ts",
+    "src/git/repository-reader.ts",
     "src/closeout-spec/facade.ts",
-    "src/github/candidate-reads.ts",
+    "src/loop/candidate-reads.ts",
     "src/loop/candidate-risk.ts",
     "src/loop/repository-location.ts",
     "src/index.ts",
@@ -28,13 +29,10 @@ export default {
       "Publication includes a known risk classification",
       proof.github.opened[0]?.body.includes(" · normal — no high-risk path changed") === true,
     );
-    const paths = proof.github.calls.map((call) => call.path);
     proof.expect(
-      "the configured GitHub reader loads main policy and candidate changed paths",
-      paths.some((path) => path.endsWith("/git/ref/heads/main")) &&
-        paths.some((path) => path.includes("/git/trees/")) &&
-        paths.some((path) => path.includes("/compare/")),
-      paths,
+      "main's policy and the candidate's changed paths come from Git, through the code host",
+      proof.remote.calls.includes(`read ${ACME.repository}`),
+      proof.remote.calls,
     );
     const accepted =
       /\*\*Closeout: accepted\*\* at `(\w+)`/.exec(proof.github.opened[0]?.body ?? "")?.[1] ?? null;

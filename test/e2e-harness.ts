@@ -311,6 +311,9 @@ export function githubClient(
     async request(req): Promise<GitHubResponse> {
       seen.push(req.path);
       if (req.path === "/graphql") {
+        const { query } = req.body as { query: string };
+        if (query.includes("mergeQueue("))
+          return { status: 200, body: { data: { repository: { mergeQueue: null } } } };
         const { head } = (req.body as { variables: { head: string } }).variables;
         return { status: 200, body: fakeMergeReadiness(head) };
       }
