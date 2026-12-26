@@ -379,6 +379,24 @@ describeSharedPglite((db) => {
     expect(mail.state.plainCommands).toEqual([]);
   });
 
+  test("a private mail server is refused in a Paws with more than one workspace", async () => {
+    await turnOnEmail(db());
+    await seed(db(), (q) =>
+      q.orm.insert(q.t.workspace).values({
+        ...{ id: "workspace-other", linearOrganizationId: null, name: "Other", createdAt: 0 },
+      }),
+    );
+    for (const host of ["localhost", "127.0.0.1"]) {
+      await turnOnEmail(db(), { host });
+      expect(await testEmail(db())).toEqual({
+        status: 422,
+        body: { error: "The mail server could not be reached at a public address." },
+      });
+    }
+    expect(mail.state.plainCommands).toEqual([]);
+    expect(mail.state.mails).toEqual([]);
+  });
+
   test("chat and email are sent, changed and removed apart from each other", async () => {
     const send = sender(db());
     await turnOn(db());
