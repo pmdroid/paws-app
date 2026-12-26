@@ -12865,6 +12865,12 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       if (!routed.model) delete requestedModels.implementer;
       selection.requestedModels = Object.keys(requestedModels).length ? requestedModels : undefined;
     }
+    if (workspaceChoice?.profile && current?.snapshot?.sources?.implementer === "override") {
+      selection.profiles.implementer = workspaceChoice.profile;
+      sources.implementer = "override";
+      delete selection.requestedModels?.implementer;
+      if (route) route = { none: "a person chose the implementer" };
+    }
     const { reviewer, reviewerFallback } = selection.profiles;
     if (reviewerFallback?.agent === reviewer.agent) {
       delete selection.profiles.reviewerFallback;

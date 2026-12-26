@@ -19,13 +19,12 @@ import {
 
 type Selection =
   | { profile: AgentProfile; reason: null }
-  | { profile: null; reason: string; retired?: true };
+  | { profile: null; reason: string; retired?: boolean };
 
 export function* itemAgentSteps(q: Q, itemId: string): Steps<Selection | null> {
   if (!q.workspaceAgents) return null;
-  const scope = yield* itemOwnerScopeRowSteps(q, itemId);
-  if (!scope?.workspaceId) return { profile: null, reason: "Waiting for the item’s workspace" };
-  const workspaceId = scope.workspaceId;
+  const workspaceId = (yield* itemOwnerScopeRowSteps(q, itemId))?.workspaceId;
+  if (!workspaceId) return { profile: null, reason: "Waiting for the item’s workspace" };
   const key = "item-implementer:" + itemId;
   const { recoveryAgent } = yield* pendingRestartHandoffSteps(q, itemId);
   const runId = (yield* getWorkItemSteps(q, itemId))?.currentRunId;
@@ -41,13 +40,14 @@ export function* itemAgentSteps(q: Q, itemId: string): Steps<Selection | null> {
       : snapshot?.sources?.implementer === "override"
         ? snapshot.profiles?.implementer
         : undefined;
+  const unavailable = (agent: string, reason = workspaceAgentProblem(q, workspaceId, agent)) => ({
+    profile: null,
+    retired: agent === "grok",
+    reason,
+  });
   const effective = snapshot?.profiles?.implementer?.agent;
   if (!override && effective && !workspaceAgent(q, workspaceId, effective))
-    return {
-      profile: null,
-      ...(effective === "grok" ? { retired: true as const } : {}),
-      reason: workspaceAgentProblem(q, workspaceId, effective),
-    };
+    return unavailable(effective);
   let saved = yield* readSettingSteps(q, key);
   if (!saved) {
     let selected = override ?? snapshot?.profiles?.implementer;
@@ -55,11 +55,7 @@ export function* itemAgentSteps(q: Q, itemId: string): Steps<Selection | null> {
       const current = yield* workspaceAgentChoiceSteps(q, workspaceId);
       const run = runId ? yield* getRunSteps(q, runId) : null;
       if (run && run.agent !== current.selected?.agent)
-        return {
-          profile: null,
-          ...(run.agent === "grok" ? { retired: true as const } : {}),
-          reason: "The saved coding agent profile is missing for " + run.agent,
-        };
+        return unavailable(run.agent, "The saved coding agent profile is missing for " + run.agent);
       if (!current.selected)
         return { profile: null, reason: current.reason ?? "Add a coding agent" };
       selected = current.selected as AgentProfile;
@@ -74,10 +70,8 @@ export function* itemAgentSteps(q: Q, itemId: string): Steps<Selection | null> {
   if (!pin || pin.workspaceId !== workspaceId)
     return { profile: null, reason: "Waiting for the item’s workspace" };
   const profile = override ?? pin.profile;
-  if (profile.agent === "grok")
-    return { profile: null, reason: "Choose a replacement for Grok", retired: true };
-  if (!workspaceAgent(q, workspaceId, profile.agent))
-    return { profile: null, reason: workspaceAgentProblem(q, workspaceId, profile.agent) };
+  if (profile.agent === "grok" || !workspaceAgent(q, workspaceId, profile.agent))
+    return unavailable(profile.agent);
   return { profile, reason: null };
 }
 
