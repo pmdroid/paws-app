@@ -12,7 +12,7 @@ import {
   saveTaskModeSteps,
 } from "../db";
 import { answerSteps, findOpenQuestion } from "../questions";
-import { parsePlanResult } from "./plan-proposal";
+import { parsePlanResult, pawsPlanPrompt, PLAN_PROMPT } from "./plan-proposal";
 import { proposePlanSteps } from "./plan-steps";
 import { questionEffects } from "./question-effects";
 import { seed } from "../../test/pglite-fixtures";
@@ -131,4 +131,12 @@ test("Create on a plan for work in Paws saves its steps as proposed work items i
   await answer();
   const items = await db.run((q) => q.all(q.orm.select().from(q.t.workItem)));
   expect(items).toHaveLength(3);
+});
+
+test("a plan prompt reads the repository first only when the work has one", () => {
+  const [, ...rules] = PLAN_PROMPT.split("\n\n");
+  expect(rules[0]).toStartWith("Read the repository first, including its Closeout policy");
+  expect(pawsPlanPrompt(true).split("\n\n").slice(1)).toEqual(rules);
+  expect(pawsPlanPrompt(false)).not.toMatch(/repository|closeout/i);
+  expect(pawsPlanPrompt(false)).toEndWith(rules.at(-1)!);
 });
