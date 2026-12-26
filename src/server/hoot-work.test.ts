@@ -2,9 +2,11 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import {
   getWorkItemSteps,
-  hootReviewOnlySteps,
+  personMergeRequiredSteps,
   itemOwnerUserIdSteps,
   reserveHootWrite,
+  readSetting,
+  setWorkGroupParent,
   webhookItemScopeSteps,
 } from "../db";
 import { saveAndStartSplitChildrenSteps, saveFollowUpsSteps } from "../follow-ups";
@@ -228,7 +230,7 @@ test("with no tracker connected, a linked member starts Paws work through Hoot a
     return {
       item,
       owner: yield* itemOwnerUserIdSteps(q, body.item_id!),
-      reviewOnly: yield* hootReviewOnlySteps(q, item!),
+      reviewOnly: yield* personMergeRequiredSteps(q, item!),
       scope: yield* webhookItemScopeSteps(q, {
         id: item!.id,
         sessionKey: item!.sessionKey,
@@ -243,6 +245,8 @@ test("with no tracker connected, a linked member starts Paws work through Hoot a
   expect(stored.owner).toBe("ada");
   // Invariant: Work Hoot starts never merges on its own, as with a Hoot issue.
   expect(stored.reviewOnly).toBe(true);
+  expect(await readSetting(store.db, `person-merge:${body.item_id}`)).toBe("hoot");
+  expect(await readSetting(store.db, `integration.hoot.write:${body.item_id}`)).toBe("hoot:work");
   expect(stored.scope).toEqual({ workspaceId, mapped: false });
 
   const again = await handle(service(HOOT_WORK_PATH, work(), grant!));
@@ -295,6 +299,12 @@ test("steps, split parts and plugin issues that come from Hoot stay review-only"
     return [...plan.items, ...split.items].map((item) => item.id);
   });
   expect(children).toHaveLength(2);
+  for (const id of children) {
+    expect(await readSetting(store.db, `person-merge:${id}`)).toBe("hoot");
+    expect(await readSetting(store.db, `integration.hoot.write:${id}`)).not.toBeNull();
+    await setWorkGroupParent(store.db, id, null);
+    expect((await handle(service(`${HOOT_WORK_PATH}/${id}`))).status).toBe(404);
+  }
 
   const delegate = (externalId: string) =>
     startWorkFromIssue(store.db, {
@@ -314,7 +324,7 @@ test("steps, split parts and plugin issues that come from Hoot stay review-only"
     const found: Record<string, boolean> = {};
     for (const { id, issue } of issues)
       if (issue !== null || children.includes(id))
-        found[issue ?? id] = yield* hootReviewOnlySteps(q, (yield* getWorkItemSteps(q, id))!);
+        found[issue ?? id] = yield* personMergeRequiredSteps(q, (yield* getWorkItemSteps(q, id))!);
     return found;
   });
   expect(verdicts).toEqual({
