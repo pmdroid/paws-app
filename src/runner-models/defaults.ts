@@ -1,53 +1,36 @@
 import { z } from "zod";
-import { BUNDLED_AGENT_EFFORTS } from "../config";
+import { journalCaught } from "../journal";
+import type { AgentModel, AgentProvider } from "../plugins";
 
-export type BundledAgent = "claude" | "codex";
-export type BundledList = Record<BundledAgent, string[]>;
-
-export const BUNDLED_MODELS: Record<
-  BundledAgent,
-  { models: string[]; efforts: string[]; defaultModel: string }
-> = {
-  claude: {
-    models: ["opus", "fable", "sonnet", "haiku"],
-    efforts: BUNDLED_AGENT_EFFORTS.claude,
-    defaultModel: "fable",
-  },
-  codex: {
-    models: [
-      "gpt-6.3-astra",
-      "gpt-6.2-sol",
-      "gpt-6.2-astra",
-      "gpt-6.1-sol",
-      "gpt-6-astra",
-      "gpt-6.1-terra",
-      "gpt-6-sol",
-      "gpt-6-luna",
-      "gpt-5.6-sol",
-      "gpt-5.6-terra",
-      "gpt-5.6-luna",
-    ],
-    efforts: BUNDLED_AGENT_EFFORTS.codex,
-    defaultModel: "gpt-6.1-sol",
-  },
+type DefaultModels = {
+  models: string[];
+  efforts: string[];
+  defaultModel: string | null;
 };
 
 export const MODELS_DEV_URL = "https://models.dev/api.json";
-
-const sources: Array<{ agent: BundledAgent; provider: string; prefix: string }> = [
-  { agent: "claude", provider: "anthropic", prefix: "claude-" },
-  { agent: "codex", provider: "openai", prefix: "gpt-" },
-];
 
 const ModelsDevSchema = z.record(
   z.string(),
   z.looseObject({ models: z.record(z.string(), z.looseObject({ id: z.string() })).optional() }),
 );
 
-export function bundledList(): BundledList {
+export function defaultModels(
+  provider: AgentProvider,
+  added: readonly string[] = [],
+): DefaultModels | null {
+  let models: readonly AgentModel[] = [];
+  try {
+    models = provider.models?.() ?? [];
+  } catch (error) {
+    // Why: One plugin whose models fail must not hide the choices of the other agents.
+    journalCaught(error, "runner-models.defaultModels", null);
+  }
+  if (!models.length) return null;
   return {
-    claude: [...BUNDLED_MODELS.claude.models],
-    codex: [...BUNDLED_MODELS.codex.models],
+    models: [...new Set([...models.map(({ id }) => id), ...added])],
+    efforts: [...models[0]!.efforts],
+    defaultModel: models.find((model) => model.default)?.id ?? null,
   };
 }
 
@@ -82,11 +65,20 @@ export function openRouterModels(document: unknown): OpenRouterModel[] {
     .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
 }
 
-export function mergeModelsDev(document: unknown): BundledList {
+export function modelsDevAdditions(document: unknown, agents: readonly AgentProvider[]) {
   const providers = ModelsDevSchema.parse(document);
-  const list = bundledList();
-  for (const { agent, provider, prefix } of sources)
-    for (const { id } of Object.values(providers[provider]?.models ?? {}))
-      if (id.startsWith(prefix) && !list[agent].includes(id)) list[agent].push(id);
-  return list;
+  return new Map(
+    agents.flatMap(({ definition, modelsDev }) =>
+      modelsDev
+        ? [
+            [
+              definition.name,
+              Object.values(providers[modelsDev.provider]?.models ?? {})
+                .map(({ id }) => id)
+                .filter((id) => id.startsWith(modelsDev.prefix)),
+            ] as const,
+          ]
+        : [],
+    ),
+  );
 }
