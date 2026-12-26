@@ -5,6 +5,7 @@ import {
   eq,
   exists,
   gt,
+  isNotNull,
   isNull,
   lt,
   notExists,
@@ -131,6 +132,26 @@ export function* standaloneWorkspaceSteps(q: Q) {
 
 export async function standaloneWorkspace(store: Db): Promise<WorkspaceRecord | null> {
   return store.run((q) => standaloneWorkspaceSteps(q));
+}
+
+/* Invariant: The one stored workspace that belongs to a Linear organization. Null when there is none, more than one, or it belongs to another organization than the expected one. */
+export async function storedLinearWorkspace(
+  store: Db,
+  expected: string | null = null,
+): Promise<{ id: string; name: string } | null> {
+  const rows = await store.run((q) => {
+    const { workspace: w } = q.t;
+    return q.all(
+      q.orm
+        .select({ id: w.linearOrganizationId, name: w.name })
+        .from(w)
+        .where(isNotNull(w.linearOrganizationId))
+        .limit(2),
+    );
+  });
+  const [row] = rows;
+  if (rows.length !== 1 || row?.id == null) return null;
+  return expected === null || expected === row.id ? { id: row.id, name: row.name } : null;
 }
 
 export async function workspaceForOrganization(

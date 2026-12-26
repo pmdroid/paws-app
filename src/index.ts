@@ -245,6 +245,7 @@ import {
   observeDb,
   onCommittedTransition,
   standaloneWorkspace,
+  storedLinearWorkspace,
   ISSUE_SOURCE_TARGET,
 } from "./db";
 import {
@@ -286,6 +287,11 @@ import {
   githubIssueCredentials,
   createSourceWiring,
   linearAdoptionChecks,
+  LINEAR_UNREADABLE,
+  linearOffMembers,
+  linearOutageAlert,
+  opensWithoutLinear,
+  type LinearOutage,
   linearCredentialAuth,
 } from "./source-wiring";
 import {
@@ -342,6 +348,7 @@ import {
   type LinearAuth,
   linearNeedsReconnect,
   linearSignInSaved,
+  linearSignInState,
   parseLinearUserChange,
   cacheLinearMemberships,
   type LinearSource,
@@ -517,6 +524,7 @@ import {
   type TlsRenewal,
 } from "./deployment";
 import {
+  ADMIN_LINK_PATH,
   ADMIN_LINK_MINUTES,
   canAct,
   createAdminLink,
@@ -1032,7 +1040,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     !githubSignIn &&
     (browserSetup.pending ||
       runtime.linearClientId === null ||
-      (await linearRevoked()) ||
+      // Why: With a stored workspace, Paws opens without Linear, so its admins get in and reconnect it from there.
+      ((await linearRevoked()) && (await storedLinearWorkspace(store)) === null) ||
       (runtime.linearAccessToken === null && !(await linearSignInSaved(store, paths.secretsDir))))
   ) {
     const reconnect = await linearRevoked();
@@ -1483,32 +1492,52 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     }
   }
 
-  const linear = await openLinear({
-    db: store,
-    countItemRequest: async (itemId) => await countLinearRequest(store, itemId),
-    budget: linearBudgetStore(store, runtime.linearClientId ?? "linear"),
-    secretsDir: paths.secretsDir,
-    client: linearClient,
-    wrapAuth: linearInstallAuth,
-    isAuthorized: async () => !linearReconnect && !(await linearRevoked()),
-    onReconnect: needsReconnect,
-    env: linearEnv(runtime, envSource),
-  });
-  const linearConnection = await openLinearConnection({
-    db: store,
-    secretsDir: paths.secretsDir,
-    env: linearEnv(runtime, envSource),
-    client: linearClient,
-    wrapAuth: linearInstallAuth,
-    isAuthorized: async () => !linearReconnect && !(await linearRevoked()),
-    onReconnect: needsReconnect,
-    ledger: createLinearLedger({
-      countItem: async (itemId) => await countLinearRequest(store, itemId),
-      shared: linearBudgetStore(store, runtime.linearClientId ?? "linear"),
-    }),
-  });
+  const linearUnreadable =
+    runtime.linearAccessToken === null &&
+    (await linearSignInState(store, paths.secretsDir)) === "unreadable";
+  if (linearUnreadable) console.error(LINEAR_UNREADABLE);
+  const linearOutage = async (): Promise<LinearOutage | null> => {
+    if (linearUnreadable) return "unreadable";
+    if (reconnectLinear === null) return null;
+    return linearReconnect || (await linearRevoked()) ? "reconnect" : null;
+  };
+  let linearOutSince: number | null = null;
+  const linearAlerts = async () => {
+    const outage = await linearOutage();
+    linearOutSince = outage === null ? null : (linearOutSince ?? Date.now());
+    if (outage === null || linearOutSince === null) return [];
+    return [linearOutageAlert(outage, { publicUrl: runtime.publicUrl, since: linearOutSince })];
+  };
+  const linear = linearUnreadable
+    ? null
+    : await openLinear({
+        db: store,
+        countItemRequest: async (itemId) => await countLinearRequest(store, itemId),
+        budget: linearBudgetStore(store, runtime.linearClientId ?? "linear"),
+        secretsDir: paths.secretsDir,
+        client: linearClient,
+        wrapAuth: linearInstallAuth,
+        isAuthorized: async () => !linearReconnect && !(await linearRevoked()),
+        onReconnect: needsReconnect,
+        env: linearEnv(runtime, envSource),
+      });
+  const linearConnection = linearUnreadable
+    ? null
+    : await openLinearConnection({
+        db: store,
+        secretsDir: paths.secretsDir,
+        env: linearEnv(runtime, envSource),
+        client: linearClient,
+        wrapAuth: linearInstallAuth,
+        isAuthorized: async () => !linearReconnect && !(await linearRevoked()),
+        onReconnect: needsReconnect,
+        ledger: createLinearLedger({
+          countItem: async (itemId) => await countLinearRequest(store, itemId),
+          shared: linearBudgetStore(store, runtime.linearClientId ?? "linear"),
+        }),
+      });
 
-  if (publicDashboard && (await linearSignInSaved(store, paths.secretsDir)))
+  if (publicDashboard && !linearUnreadable && (await linearSignInSaved(store, paths.secretsDir)))
     await linearInstallAuth(
       await createLinearAuth({
         db: store,
@@ -1593,15 +1622,15 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       },
     });
   } else if (publicDashboard) {
-    if (linearConnection === null || linear === null) {
+    const signsIn =
+      linear?.issueLifecycle && linear.tracker && linearTaskAccess ? linearConnection : null;
+    if (signsIn === null && (await storedLinearWorkspace(store)) === null) {
       releaseSettings();
       await store.run((q) => stopInstanceSteps(q, instance.id, Date.now()));
       await database.close();
       throw new Error("Public dashboard requires a connected Linear app installation.");
     }
     try {
-      if (!linear.issueLifecycle || !linearTaskAccess || !linear.tracker)
-        throw new Error("Public workspace assignments require verified Linear task access.");
       workspace = startWorkspaceAccess({
         pluginsEnabled: () =>
           vmPlugins.experimental !== null && experimentalSettings(paths.home).pluginSystem,
@@ -1617,10 +1646,15 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         store,
         publicUrl: runtime.publicUrl!,
         clientId: linearClientId,
-        memberships: linearConnection.memberships,
-        signIn: linearSignIn!,
-        verifyTeam: (id, signal) => linearConnection.access.team(id, { signal }),
-        readTeams: (signal) => linearConnection.access.teams!({ signal }),
+        organizationId: runtime.linearOrganizationId,
+        ...(signsIn === null
+          ? { memberships: linearOffMembers }
+          : {
+              memberships: signsIn.memberships,
+              signIn: linearSignIn!,
+              verifyTeam: (id, signal) => signsIn.access.team(id, { signal }),
+              readTeams: (signal) => signsIn.access.teams!({ signal }),
+            }),
         onLinearSignIn: async (signIn) => linearSourcePlugin?.signedIn(signIn),
         retryable: (error) => needsReconnect(error) || linearReconnect || isTransient(error),
         refreshIntervalMs: null,
@@ -1634,6 +1668,12 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       throw error;
     }
   }
+  // Invariant: Set once people can open the workspace, so the reconnect page never waits for it.
+  let openWorkspace: Awaited<NonNullable<typeof workspace>["access"]> | undefined;
+  void workspace?.access.then(
+    (value) => (openWorkspace = value),
+    () => undefined,
+  );
   const commitPolicyForItem = async (
     item: WorkItemRecord,
     chosen?: RepositoryBinding | null,
@@ -2338,6 +2378,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       storageUsage,
       telemetry,
       deployLag,
+      linearAlerts,
       costs: createCostsHandler(store),
       costExportStorage: s3,
       costExporter: exporter,
@@ -2397,6 +2438,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             detail,
           })),
           ...linearAdoptionChecks(linearAdoption),
+          ...(await linearAlerts()).map(({ title, detail }) => ({
+            name: title,
+            ok: false,
+            detail,
+          })),
           ...(await hootChecks(store, hootConfig)),
           ...(await vmAllocationChecks(
             store,
@@ -2501,11 +2547,17 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       riskApproval: async (itemId) => orchestrator?.riskDisplay(itemId) ?? null,
       riskSettingsChanged: () => orchestrator?.refreshRiskDisplaySettings(),
       async onboarding(request, client) {
-        if (!reconnectLinear || new URL(request.url).pathname.startsWith("/webhooks/")) return null;
+        const { pathname } = new URL(request.url);
+        if (!reconnectLinear || pathname.startsWith("/webhooks/") || pathname === ADMIN_LINK_PATH)
+          return null;
         try {
-          return linearReconnect || (await linearRevoked())
-            ? await reconnectLinear(request, client)
-            : null;
+          const revoked = await linearRevoked();
+          if (!linearReconnect && !revoked) return null;
+          const opens = await opensWithoutLinear(request, {
+            authenticate: openWorkspace?.authenticate,
+            adminsOnly: revoked,
+          });
+          return opens ? null : await reconnectLinear(request, client);
         } catch (error) {
           journalCaught(error, "index.startPaws.linearOnboarding", null);
           return new Response("Linear onboarding unavailable.", { status: 503 });
@@ -2737,7 +2789,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const managed = workspaceAdmitsStarts({
     workspace: workspace !== undefined,
     githubSignIn: withoutLinear,
-    linear: linear.tracker ? { issueLifecycle: linear.issueLifecycle !== null } : null,
+    linear: linear?.tracker ? { issueLifecycle: linear.issueLifecycle !== null } : null,
   });
   if (!managed && !withoutLinear) journal(LINEAR_WORKSPACE_REQUIRED);
   const admission = createAdmission({ db: store, workspace: managed });

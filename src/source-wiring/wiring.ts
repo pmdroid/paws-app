@@ -1,7 +1,7 @@
 import { journalCaught } from "../journal";
 import type { EnvSource, PawsPaths } from "../config";
 import type { ConnectionChangedEvent, IssueClosedEvent } from "../core";
-import { openSecret, sealSecret } from "../credentials";
+import { openSecret, sealSecret, undecryptable } from "../credentials";
 import {
   claimLinearDeliverySteps,
   commitDashboardStartSteps,
@@ -120,7 +120,15 @@ export async function createSourceWiring(options: SourceWiringOptions) {
       now,
     }));
   const linearAuthFacade: LinearAuth = {
-    hasToken: async () => (await readStoredToken(store, paths.secretsDir)) !== null,
+    hasToken: () =>
+      readStoredToken(store, paths.secretsDir).then(
+        (token) => token !== null,
+        (error: unknown) => {
+          // Why: A sign-in that can't be decrypted must not stop Paws from starting. Startup already says so.
+          if (undecryptable(error)) return false;
+          throw error;
+        },
+      ),
     ensureFresh: async () => (await oldLinearAuth()).ensureFresh(),
     forceRefresh: async () => (await oldLinearAuth()).forceRefresh(),
   };

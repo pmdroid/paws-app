@@ -7,6 +7,7 @@ import {
   refreshStoredSecrets,
   saveSecret,
   storedSecrets,
+  undecryptable,
 } from "../credentials";
 import {
   createS3RunFileObjects,
@@ -63,10 +64,6 @@ export function requireSharedSettings(source: EnvSource, databaseUrl: string | n
     throw new SharedStorageError(
       "Shared storage reads PAWS_SECRET_KEY from the process environment, and it holds a different key or none. Start the process with the deployment's PAWS_SECRET_KEY in its environment.",
     );
-}
-
-function undecryptable(error: unknown): boolean {
-  return error instanceof Error && error.message.startsWith("Could not decrypt Paws credentials");
 }
 
 export async function verifySharedKey(secretsDir: string): Promise<void> {

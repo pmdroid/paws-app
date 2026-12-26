@@ -7,7 +7,7 @@ import {
   type Q,
   type Steps,
 } from "../db";
-import { closeCredentialRefreshSteps, openSecret, sealSecret } from "../credentials";
+import { closeCredentialRefreshSteps, openSecret, sealSecret, undecryptable } from "../credentials";
 import { readStoredTokenSteps, type StoredLinearToken } from "./oauth";
 import { LINEAR_INSTALL_STATE, type Installation } from "./source";
 
@@ -79,8 +79,22 @@ export function* currentLinearSignInSteps(
   return yield* linearSignInTokenSteps(q, install.id, linearSignInSecrets(secretsDir));
 }
 
+/* Invariant: `unreadable` means a sign-in is saved but its key is gone, so Paws knows that people sign in with Linear and can't ask Linear anything. */
+export async function linearSignInState(
+  db: Db,
+  secretsDir: string,
+): Promise<"none" | "saved" | "unreadable"> {
+  try {
+    const signIn = await db.run((q) => currentLinearSignInSteps(q, secretsDir));
+    return signIn === null ? "none" : "saved";
+  } catch (error) {
+    if (undecryptable(error)) return "unreadable";
+    throw error;
+  }
+}
+
 export async function linearSignInSaved(db: Db, secretsDir: string): Promise<boolean> {
-  return (await db.run((q) => currentLinearSignInSteps(q, secretsDir))) !== null;
+  return (await linearSignInState(db, secretsDir)) !== "none";
 }
 
 // Security: Linear rotates the refresh token on use, so once the install holds the sign-in the old row's refresh must not run again.
