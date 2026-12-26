@@ -31,6 +31,7 @@ import {
   UserRound,
   X,
 } from "lucide-react";
+import { pastAgentName } from "./agents";
 import { StatusGlyph } from "./ui/design";
 import { Button } from "./ui/button";
 
@@ -55,12 +56,6 @@ import { journalCaught } from "../journal";
 import type { issueStatusText } from "./render";
 
 const modeNames = { code: "Code", artifact: "File", plan: "Plan", answer: "Answer" } as const;
-const agentNames: Record<string, string> = {
-  claude: "Claude Code",
-  codex: "Codex",
-  opencode: "OpenCode",
-  grok: "Grok",
-};
 type Work = {
   key: string;
   title: string;
@@ -142,7 +137,7 @@ function workRows({ list, merge, newWork, viewer, local, describe }: Props): Wor
       owner: row.owner,
       mine: viewer !== null && row.ownerId === viewer,
       project: row.project?.name,
-      agent: row.agent ? (agentNames[row.agent] ?? row.agent) : "Unassigned",
+      agent: row.agent ? pastAgentName(row.agent) : "Unassigned",
       mode: modeNames[row.mode ?? "code"],
       repo: row.repository ?? waits.get(row.id)?.repository ?? list.project.repo,
       elapsed,
@@ -368,7 +363,7 @@ function initialFilters({ search, savedOwner, list }: Props) {
         ? "No project"
         : (list.issues.find((i) => i.project?.id === parsed.project)?.project?.name ??
           parsed.project),
-    agent: agentNames[parsed.agent] ?? parsed.agent,
+    agent: parsed.agent,
     status: parsed.state === "ci" ? "Waiting for CI" : (params.get("status") ?? ""),
     repo: params.get("repo") ?? "",
     mode: params.get("mode") ?? "",
@@ -523,13 +518,19 @@ function Preview({
 export function IssueBrowser(props: Props) {
   const { list, newWork, open, local, updateSearch, reload } = props;
   const work = workRows(props);
-  const [f, set] = useState(() => initialFilters(props));
+  const [filters, set] = useState(() => initialFilters(props));
+  // Why: A link can hold an agent's ID or older name, and its label may arrive after the first paint.
+  const f = { ...filters, agent: pastAgentName(filters.agent) };
   const [selected, select] = useState(() => new URLSearchParams(props.search).get("preview") ?? "");
   const [preview, show] = useState(true);
   const [notice, notify] = useState("");
   const [busy, setBusy] = useState(false);
   function patch(changes: Partial<typeof defaults>) {
-    const next = { ...f, ...changes };
+    const next = { ...filters, ...changes };
+    // Why: A label only works in a link while its agent is installed; the ID always does.
+    next.agent =
+      list.issues.find((i) => i.agent && pastAgentName(i.agent) === pastAgentName(next.agent))
+        ?.agent ?? next.agent;
     set(next);
     const owner = next.mine ? "mine" : "all";
     const search = issueFilterSearch(props.search, {
@@ -647,7 +648,7 @@ export function IssueBrowser(props: Props) {
     repo: work.map((w) => w.repo),
     mode: work.map((w) => w.mode),
     project: work.map((w) => w.project || "No project"),
-    agent: work.map(agent),
+    agent: [...work.map(agent), ...(f.agent ? [f.agent] : [])],
   };
   const labels = {
     status: "Status",

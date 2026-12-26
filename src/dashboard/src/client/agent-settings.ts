@@ -9,7 +9,14 @@ import type {
   AgentRole,
   AgentSettings,
 } from "../agent-settings";
-import { addAgentNotice, agentName, agentOptions, loadAgents, refreshAgents } from "./agents";
+import {
+  addAgentNotice,
+  agentName,
+  agentOptions,
+  installedName,
+  loadAgents,
+  refreshAgents,
+} from "./agents";
 import { esc } from "./format";
 import { readCsrfToken } from "./csrf";
 import { settingsStatus } from "./settings-markup";
@@ -315,8 +322,7 @@ function presetFold(view: SettingsView, row: PresetRow, index: number): string {
 type Known = Pick<SettingsView, "agents" | "catalogs">;
 
 function shownAgent(id: string, { agents }: Known): string {
-  const missing = agents && !agents.some((agent) => agent.id === id);
-  return agentName(agents ?? [], id) + (missing ? " (not installed)" : "");
+  return installedName(agents ?? null, id);
 }
 
 function profileSummary(profile: AgentProfile, known: Known): string {

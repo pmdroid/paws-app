@@ -1,3 +1,4 @@
+import { pastAgentName } from "./agents";
 import { TIME_STAGES, type StatusItem, type StatusStageTimes, type TimeStage } from "../contract";
 import { utcClock } from "./format";
 import { hoursLabel, itemAgeLine } from "./state-times";
@@ -17,7 +18,7 @@ export function doingLabel(item: Pick<StatusItem, "doing" | "state">): string | 
     case "slot":
       return "Waiting for a free runner";
     case "paused":
-      return `Paused: ${doing.agent ?? "agent"} usage limit until ${utcClock(doing.until ?? "")} UTC`;
+      return `Paused: ${pastAgentName(doing.agent ?? "agent")} usage limit until ${utcClock(doing.until ?? "")} UTC`;
     case "person":
       return doing.question ? `Waiting for an answer: ${doing.question}` : "Waiting for a person";
     case "idle":

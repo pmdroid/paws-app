@@ -76,6 +76,7 @@ import {
   type CloseoutView,
 } from "./closeout";
 import { renderRuleResults } from "./rules";
+import { pastAgentName } from "./agents";
 import { ciWaitLine } from "./closeout-activity";
 import { issueChecks } from "./issue-view-checks";
 import { closeoutSummary, isCloseoutQuestion } from "./closeout-section";
@@ -270,7 +271,7 @@ function viewIssues(
   const agents = new Map<string, string>();
   for (const item of list.issues) {
     if (item.project) projects.set(item.project.id, item.project.name);
-    if (item.agent) agents.set(item.agent, agentName(item.agent));
+    if (item.agent) agents.set(item.agent, pastAgentName(item.agent));
   }
   if (projects.size && list.issues.some((item) => !item.project))
     projects.set(NO_PROJECT_FILTER, "No project");
@@ -356,15 +357,6 @@ function issuePicker(kind: "project" | "agent", choices: Map<string, string>): s
   return `${filterChip(`+ ${label}`, { id: `${id}-chip`, popoverTarget: `${id}-picker` })}
     <div class="issue-picker" id="${id}-picker" popover>${settingsRow({ label, controlId: id }, select)}</div>`;
 }
-
-const AGENT_NAMES: Record<string, string> = {
-  claude: "Claude",
-  codex: "Codex",
-  grok: "Grok",
-  opencode: "OpenCode",
-};
-
-const agentName = (agent = ""): string => AGENT_NAMES[agent] ?? agent;
 
 export function issueStatusText(
   item: IssueListItem & { mergePhase: StatusItem["mergePhase"] },
@@ -473,7 +465,7 @@ function issueRow(
     <span role="cell" class="issue-id"><a href="${href}" data-issue-link data-issue-open>${esc(item.id)}</a></span>
     <span role="cell" class="issue-title" title="${esc(item.title)}"><a href="${href}" tabindex="-1" data-issue-link>${esc(item.title)}</a>${originMark(item)}</span>
     <span role="cell" class="issue-meta" title="${esc(item.project?.name ?? "")}">${esc(item.project?.name ?? "—")}</span>
-    <span role="cell" class="issue-meta">${esc(agentName(item.agent) || "—")}</span>
+    <span role="cell" class="issue-meta">${esc(item.agent ? pastAgentName(item.agent) : "—")}</span>
     <span role="cell" class="issue-detail${time ? " phase-cell" : ""}${waiting ? " issue-wait" : ""}" title="${esc(full)}" data-wait-reason>${detail}</span>
     <span role="cell" class="issue-action">${pick}${archiveAction}</span>
     <span role="cell" class="issue-age" title="${esc(itemTimingDetail(item, now) ?? age)}">${age}</span>`,
@@ -1142,7 +1134,8 @@ function issueProperties(
       ["Delegated by", esc(item.owner ?? (item.origin ? "Not started yet" : "Unknown"))],
       [
         "Agent",
-        esc(run?.agent ?? item.agent) + (run?.reviewer ? ` · reviewer ${esc(run.reviewer)}` : ""),
+        esc(pastAgentName(run?.agent ?? item.agent)) +
+          (run?.reviewer ? ` · reviewer ${esc(pastAgentName(run.reviewer))}` : ""),
       ],
       ...(run?.route ? [["Route", runRouteValue(run.route)] as const] : []),
       [
@@ -1574,7 +1567,7 @@ function usagePauseSection(item: StatusItem, run: StatusRun, pause: StatusUsageP
   const at = utcClock(pause.resumeAt);
   return `<section class="usage-pause" aria-labelledby="usage-pause-heading">
     <div class="between"><h2 id="usage-pause-heading">Paused</h2>${executionControls(item)}</div>
-    <div class="closeout-result usage-pause-card"><span class="result-icon" aria-hidden="true">II</span><div class="min-w-0"><p><b>${esc(pause.agent)} usage limit reached; resumes at ${esc(pause.resumeAt.slice(0, 10))} ${esc(at)} UTC.</b></p><p>The work so far is kept: branch, worktree and the agent conversation. At ${esc(at)} Paws continues the item${run.runner ? ` on runner ${esc(run.runner)}` : ""}.</p></div></div>
+    <div class="closeout-result usage-pause-card"><span class="result-icon" aria-hidden="true">II</span><div class="min-w-0"><p><b>${esc(pastAgentName(pause.agent))} usage limit reached; resumes at ${esc(pause.resumeAt.slice(0, 10))} ${esc(at)} UTC.</b></p><p>The work so far is kept: branch, worktree and the agent conversation. At ${esc(at)} Paws continues the item${run.runner ? ` on runner ${esc(run.runner)}` : ""}.</p></div></div>
   </section>`;
 }
 
@@ -1585,7 +1578,7 @@ function usageWaitLine(item: StatusItem): string {
     ? ` until ${new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" }).format(new Date(wait.until))} ${utcClock(wait.until)} UTC`
     : "";
   const checked = wait.checkedAt ? ` (checked ${utcClock(wait.checkedAt)})` : "";
-  return `<p class="sub" data-usage-wait>${esc(`Waiting for ${wait.agent}: usage limit reached${until}${checked}`)}</p>`;
+  return `<p class="sub" data-usage-wait>${esc(`Waiting for ${pastAgentName(wait.agent)}: usage limit reached${until}${checked}`)}</p>`;
 }
 
 function hostDiskFullNotice(item: StatusItem): string {

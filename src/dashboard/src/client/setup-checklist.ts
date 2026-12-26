@@ -1,4 +1,5 @@
 import type { SetupResponse } from "../contract";
+import { pastAgentName } from "./agents";
 import { esc } from "./format";
 import { setupStep } from "./page-states";
 import { routeHref } from "./route";
@@ -161,11 +162,6 @@ const LOCAL_STEPS: readonly Step[] = [
   },
 ];
 
-const ACCOUNT_NAMES: Record<string, string> = {
-  claude: "Claude",
-  codex: "Codex",
-  opencode: "OpenCode",
-};
 const TYPES = {
   either: "a subscription or API key",
   api_key: "an API key",
@@ -187,7 +183,7 @@ export function renderSetupChecklist(setup: SetupResponse | null | undefined): s
   const { agent: agentPlugin = "ready", place = "ready" } = setup.plugins ?? {};
   const needs = setup.accountNeeds?.map(({ agent, type, state }): Step => ({
     ...own,
-    title: "Connect " + (ACCOUNT_NAMES[agent] ?? agent),
+    title: "Connect " + pastAgentName(agent),
     hint: REASONS[state] + "Sign in with " + TYPES[type] + ".",
     action: { ...own.action!, label: state === "expired" ? "Sign in again" : "Add account" },
     done: () => false,
