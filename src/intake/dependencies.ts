@@ -4,6 +4,7 @@ import {
   isBlockerSatisfied,
   isTerminalWorkItemState,
   type DependencyEdge,
+  repositoryIdOf,
 } from "../core";
 import {
   delegationHasReconciliationWork,
@@ -322,7 +323,7 @@ function* blockerMergeSteps(q: Q, target: Target, current: Scope, id: string) {
   }
   const mergeSha = (yield* getConfirmedRemoteMergeSteps(q, sibling.id))?.mergeSha;
   const binding = yield* getWorkItemRepositorySteps(q, sibling.id);
-  return mergeSha && binding ? { repository: `${binding.owner}/${binding.repo}`, mergeSha } : null;
+  return mergeSha && binding ? { repository: repositoryIdOf(binding), mergeSha } : null;
 }
 
 function blockerMerged(

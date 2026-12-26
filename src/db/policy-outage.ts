@@ -1,4 +1,5 @@
 import { and, count, eq, sql } from "drizzle-orm";
+import { repositoryIdSql } from "./repository-id";
 import { type Q, type Steps, type Db } from "./db";
 
 export type PolicyOutage = {
@@ -56,10 +57,7 @@ export function* policyOutageAlertFactsSteps(q: Q) {
         waiting: count(item.id),
       })
       .from(outage)
-      .leftJoin(
-        repo,
-        eq(sql`lower(${repo.owner} || '/' || ${repo.repo})`, sql`lower(${outage.repository})`),
-      )
+      .leftJoin(repo, eq(sql`lower(${repositoryIdSql(repo)})`, sql`lower(${outage.repository})`))
       .leftJoin(
         item,
         and(eq(item.id, repo.itemId), eq(item.state, "queued"), eq(item.cancelRequested, 0)),
@@ -74,7 +72,7 @@ export function* policyOutageBindingSteps(q: Q, repository: string) {
     q.orm
       .select({ owner: r.owner, repo: r.repo, remoteUrl: r.remoteUrl })
       .from(r)
-      .where(eq(sql`${r.owner} || '/' || ${r.repo}`, repository))
+      .where(eq(repositoryIdSql(r), repository))
       .limit(1),
   );
 }

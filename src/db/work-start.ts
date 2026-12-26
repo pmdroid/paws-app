@@ -2,8 +2,10 @@ import { freezeAcceptance } from "./acceptance";
 import { and, eq, exists, inArray, isNotNull, isNull, like, not, or, sql } from "drizzle-orm";
 import {
   isIssueKey,
+  isLocalRepository,
   LINEAR_PROVIDER,
   JOB_KIND,
+  repositoryIdOf,
   type IssueRef,
   type ProposedPriority,
   type RepositoryBinding,
@@ -14,6 +16,11 @@ import {
 import { type Q, type Steps } from "./db";
 import { filedIssueOriginsSteps } from "./item-filed-issues";
 import { getWorkItemSteps, type WorkItemRecord } from "./items";
+import {
+  activeLocalRepositorySteps,
+  localRepositoryBinding,
+  localRepositorySteps,
+} from "./local-repositories";
 import { nativeWorkItemKeySteps } from "./paws-keys";
 import { resolveMcpStartRequestSteps } from "./mcp-start-requests";
 import type { workStart as workStartTable } from "./schema-pg";
@@ -458,6 +465,10 @@ export function* connectedRepositorySteps(
   workspaceId: string,
   repository: string,
 ): Steps<RepositoryBinding | null> {
+  if (isLocalRepository(repository)) {
+    const folder = yield* activeLocalRepositorySteps(q, workspaceId, repository);
+    return folder && localRepositoryBinding(folder.id);
+  }
   const { repositoryCatalog, workspaceRepository } = q.t;
   const name = repository.toLowerCase();
   const cataloged = yield* q.one(
@@ -487,6 +498,18 @@ export function* connectedRepositorySteps(
   const [owner, repo] = mapped.repository.split("/");
   if (!owner || !repo) return null;
   return { owner, repo, remoteUrl: `https://github.com/${owner}/${repo}.git` };
+}
+
+/* Why: Work that already has its repository goes on after the owner removed the folder. */
+export function* boundRepositoryAllowedSteps(
+  q: Q,
+  workspaceId: string,
+  binding: Pick<RepositoryBinding, "owner" | "repo">,
+): Steps<boolean> {
+  const id = repositoryIdOf(binding);
+  if (isLocalRepository(id))
+    return (yield* localRepositorySteps(q, id))?.workspaceId === workspaceId;
+  return (yield* connectedRepositorySteps(q, workspaceId, id)) !== null;
 }
 
 export function* connectedRepositoriesSteps(q: Q, workspaceId: string): Steps<string[]> {

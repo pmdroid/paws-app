@@ -90,12 +90,55 @@ export default [
         canStart: true,
         repositories: [],
         modes: ["answer", "artifact", "plan"],
-        local: { codeRefusal: CODE_NEEDS_REPOSITORY, missing: ["agent", "machine"], empty: true },
+        local: {
+          codeRefusal: CODE_NEEDS_REPOSITORY,
+          missing: ["agent", "machine"],
+          empty: true,
+          folders: [],
+        },
       },
     },
     act: async (page) => {
       await expect(page.locator('#new-work [name="title"]')).toBeVisible();
       await expect(page.locator('#new-work [name="mode"]')).toHaveValue("answer");
+    },
+  },
+  {
+    name: "new-work-local-folders",
+    path: "/",
+    widths: [1440, 390],
+    api: {
+      ...api,
+      "/api/setup": {
+        role: "admin",
+        linear: false,
+        local: true,
+        github: false,
+        issueVms: false,
+        issueVmAllowance: true,
+        agent: false,
+        delegated: false,
+        helperKey: false,
+      },
+      "/api/overview": { ...emptyOverview(), generatedAt: SCREEN_NOW },
+      "/api/work": {
+        canStart: true,
+        repositories: [],
+        modes: ["code", "answer", "artifact", "plan"],
+        local: {
+          codeRefusal: null,
+          missing: [],
+          empty: true,
+          folders: [
+            { id: "local:01MAS1AN6PFM13C1SRYKEESW02", name: "bird-counter", branch: "main" },
+            { id: "local:01MAS1AN6PFM13C1SRYKEESW03", name: "recipes", branch: "master" },
+          ],
+        },
+      },
+    },
+    act: async (page) => {
+      await expect(page.locator("[data-local-folder]")).toHaveCount(2);
+      await page.locator("[data-new-work-folders]").scrollIntoViewIfNeeded();
     },
   },
   {

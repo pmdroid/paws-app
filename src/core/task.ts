@@ -2,7 +2,7 @@ export const TASK_MODES = ["code", "answer", "artifact", "plan"] as const;
 export type TaskMode = (typeof TASK_MODES)[number];
 
 export const CODE_NEEDS_REPOSITORY =
-  "Changing code needs a repository, and this Paws has none yet. Ask a question, make a file or write a plan instead.";
+  "Changing code needs a repository, and this Paws has none yet. Add a Git folder of this computer, or ask a question, make a file or write a plan instead.";
 
 export const PROPOSED_PRIORITIES = ["high", "normal", "low"] as const;
 export type ProposedPriority = (typeof PROPOSED_PRIORITIES)[number];

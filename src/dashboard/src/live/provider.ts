@@ -67,6 +67,7 @@ import {
   getRunSteps,
   listTaskMergeSettingsSteps,
   getTaskModeSteps,
+  itemRepositoryNamesSteps,
   listWorkItemRepositoriesSteps,
   listConfirmedRemoteMergesSteps,
   mergeCallInFlightSteps,
@@ -130,7 +131,12 @@ import { followUpsFor } from "./follow-ups";
 import { sessionTimelineSteps } from "./session";
 import { splitFor, splitParentFor } from "./issue-split";
 import { pullFactsFor, pullState, withPullFacts } from "./pull-facts";
-import { hostDiskFullReason, isTerminalWorkItemState, riskCarryOverReason } from "../../../core";
+import {
+  hostDiskFullReason,
+  isTerminalWorkItemState,
+  riskCarryOverReason,
+  repositoryIdOf,
+} from "../../../core";
 import { redactCloseoutText } from "../server/artifact";
 import { doingOf } from "./doing";
 import { currentPhasesFor } from "./phases";
@@ -392,9 +398,7 @@ async function readIssueList(store: Db, options: LiveStatusOptions): Promise<Iss
   const modes = ids.length
     ? await store.run((q) => getTaskModesSteps(q, ids))
     : new Map<string, never>();
-  const repositories = ids.length
-    ? await store.run((q) => listWorkItemRepositoriesSteps(q, ids))
-    : new Map<string, never>();
+  const repositories = await store.run((q) => itemRepositoryNamesSteps(q, ids));
   const states = new Map(native.map((item) => [item.id, item.state]));
   return {
     source: scope.source,
@@ -405,11 +409,11 @@ async function readIssueList(store: Db, options: LiveStatusOptions): Promise<Iss
       const id = item.workItemId;
       if (!id || !states.has(id)) return row;
       const state = states.get(id);
-      const repo = repositories.get(id);
+      const repository = repositories.get(id);
       return {
         ...row,
         mode: modes.get(id),
-        ...(repo ? { repository: repo.owner + "/" + repo.repo } : {}),
+        ...(repository ? { repository } : {}),
         ...(item.owner ? { owner: item.owner } : {}),
         ...(state === "paused" || state === "failed" ? { workState: state } : {}),
       };
@@ -3150,7 +3154,7 @@ async function mergeQueueFor(store: Db, input: MergeQueueInput) {
   const repositoryOf = (record: WorkItemRecord): string | null => {
     const bound = reads.bound.get(record.id);
     return (
-      (bound ? `${bound.owner}/${bound.repo}` : null) ??
+      (bound ? repositoryIdOf(bound) : null) ??
       places.get(record.id)?.repository ??
       pullRepository(items.get(publicId(record))?.pr?.url) ??
       input.repo ??

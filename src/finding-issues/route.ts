@@ -23,6 +23,7 @@ import {
   type WorkItemRecord,
   type WorkspaceSession,
 } from "../db";
+import { repositoryIdOf } from "../core";
 import { journalCaught } from "../journal";
 import { saveFollowUpsSteps } from "../follow-ups";
 import { FINDING_ISSUE_PATH, type StatusReview } from "../dashboard";
@@ -115,7 +116,7 @@ export function createFindingIssueRoute(options: FindingIssueRouteOptions) {
         { error: "Paws does not know this issue's repository." },
         { status: 409 },
       );
-    const repository = `${bound.owner}/${bound.repo}`;
+    const repository = repositoryIdOf(bound);
     const key = reviewFindingKey({ repository, location, text: explanation });
     const place = reviewFindingPlace(location);
     if (key === null || place === null)

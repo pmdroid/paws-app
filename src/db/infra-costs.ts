@@ -12,6 +12,7 @@ import {
   sql,
   type SQLWrapper,
 } from "drizzle-orm";
+import { repositoryIdSql } from "./repository-id";
 import { alias } from "drizzle-orm/pg-core";
 import {
   costConditions,
@@ -118,9 +119,7 @@ export function* infraUsageSteps(q: Q, from: number, to: number, runnerIds: stri
     ownerUserId: workItem.ownerUserId,
     linearProjectId: workItem.projectId,
     linearProjectName: workItem.projectName,
-    repository: sql<
-      string | null
-    >`${workItemRepository.owner} || '/' || ${workItemRepository.repo}`,
+    repository: repositoryIdSql(workItemRepository),
   };
   const executionEnd =
     sql<number>`coalesce(${usage.endedAt}, ${work.endedAt}, ${work.leaseUntil}, ${helper.endedAt}, ${helper.expiresAt})`.mapWith(

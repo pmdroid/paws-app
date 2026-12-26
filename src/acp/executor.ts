@@ -1,4 +1,5 @@
 import { mkdir } from "node:fs/promises";
+import { repositoryIdOf } from "../core";
 import { branchName, mirrorPath, worktreePath } from "./paths";
 import {
   createItemCheckout,
@@ -53,7 +54,7 @@ export async function executeItem({
   const run = await (options.promptRunner ?? runAgent)({
     ...options,
     role: options.role ?? "implementer",
-    repository: `${options.owner}/${options.repo}`,
+    repository: repositoryIdOf(options),
     worktreePath: worktree.path,
   });
   return {

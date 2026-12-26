@@ -64,7 +64,12 @@ test("an empty local Paws offers New work without code, and says what is missing
       reason: null,
       repositories: [],
       modes: ["answer", "artifact", "plan"],
-      local: { codeRefusal: CODE_NEEDS_REPOSITORY, missing: ["agent", "machine"], empty: true },
+      local: {
+        codeRefusal: CODE_NEEDS_REPOSITORY,
+        missing: ["agent", "machine"],
+        empty: true,
+        folders: [],
+      },
     },
   });
   expect((await read("/api/setup")).body).toMatchObject({

@@ -4,6 +4,7 @@ import {
   ulid,
   type ProposedPriority,
   type TaskMode,
+  repositoryIdOf,
 } from "../core";
 import {
   auditWorkspaceAccessSteps,
@@ -11,6 +12,7 @@ import {
   connectedRepositorySteps,
   deleteWorkTemplateSteps,
   insertWorkTemplateSteps,
+  listLocalRepositoriesSteps,
   lockWorkTemplateMemberSteps,
   proposalVisibleSteps,
   proposedWorkSteps,
@@ -80,6 +82,8 @@ export type WorkFormOptions = {
     codeRefusal: string | null;
     missing: readonly WorkRunNeed[];
     empty: boolean;
+    /* Security: Without the path, which only Paws itself needs. */
+    folders: readonly { id: string; name: string; branch: string }[];
   };
 };
 
@@ -470,7 +474,10 @@ async function handleTemplatesRequest(
         : deniedWrite(allowed);
     if (method === "GET") {
       const connected = new Set(
-        (yield* connectedRepositoriesSteps(q, actor.workspaceId)).map((name) => name.toLowerCase()),
+        [
+          ...(yield* connectedRepositoriesSteps(q, actor.workspaceId)),
+          ...(yield* listLocalRepositoriesSteps(q, actor.workspaceId)).map(({ id }) => id),
+        ].map((name) => name.toLowerCase()),
       );
       const rows = yield* workTemplatesForUserSteps(q, actor.workspaceId, actor.userId);
       return jsonResponse({ templates: rows.map((row) => templateView(row, connected)) });
@@ -496,7 +503,7 @@ async function handleTemplatesRequest(
           { error: `${repository} is not a repository this workspace has connected.` },
           400,
         );
-      repository = `${binding.owner}/${binding.repo}`;
+      repository = repositoryIdOf(binding);
     }
     const now = options.now?.() ?? Date.now();
     const input = { ...fields, repository, ...actor, now };
@@ -709,7 +716,16 @@ function* workFormOptionsSteps(
   return {
     ...offered,
     modes: codeRefusal === null ? TASK_MODES : TASK_MODES.filter((mode) => mode !== "code"),
-    local: { codeRefusal, missing, empty: !facts.delegated },
+    local: {
+      codeRefusal,
+      missing,
+      empty: !facts.delegated,
+      folders: (yield* listLocalRepositoriesSteps(q, workspaceId)).map(({ id, name, branch }) => ({
+        id,
+        name,
+        branch,
+      })),
+    },
   };
 }
 

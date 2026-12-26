@@ -22,6 +22,7 @@ import {
   type Delivery,
   type TaskMode,
   type WorkItemState,
+  repositoryIdOf,
 } from "../core";
 import { type Q, type Steps, type Db } from "./db";
 import { jsonText } from "./json-text";
@@ -419,7 +420,9 @@ export function* listManagedBlockerItemsSteps(
     ...row,
     state: row.state as WorkItemState,
     mode: row.mode as TaskMode | null,
-    ...(input.withRepository ? { repository: owner && repo ? `${owner}/${repo}` : null } : {}),
+    ...(input.withRepository
+      ? { repository: owner !== null && repo !== null ? repositoryIdOf({ owner, repo }) : null }
+      : {}),
   }));
 }
 

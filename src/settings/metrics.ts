@@ -1,3 +1,4 @@
+import { isLocalRepository } from "../core";
 import type { Db } from "../db";
 import { journalCaught } from "../journal";
 import {
@@ -85,15 +86,15 @@ async function stagesResponse(
   if (to - from > STAGE_WINDOW_MAX_MS)
     return json({ error: "The window can be at most 30 days." }, 400);
   const named = params.get("repository");
-  const [owner, repo, extra] = (named ?? "").split("/");
-  if (named && (!owner || !repo || extra !== undefined))
+  const [owner, repo = "", extra] = (named ?? "").split("/");
+  if (named && (!owner || extra !== undefined || (!repo && !isLocalRepository(named))))
     return json({ error: "repository must be owner/repo." }, 400);
   try {
     const window = {
       from,
       to,
       now,
-      ...(owner && repo ? { repository: { owner, repo } } : {}),
+      ...(owner ? { repository: { owner, repo } } : {}),
     };
     const [report, closeoutLatency, startup] = await Promise.all([
       readStageTimes(options.store, window),

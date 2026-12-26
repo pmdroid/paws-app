@@ -1,6 +1,6 @@
 import { itemVisibleSql } from "./visible-items";
 import { itemKeySql, pawsSessionIdOf } from "./item-key";
-import { LINEAR_PROVIDER, type RunnerAccountLimit } from "../core";
+import { LINEAR_PROVIDER, type RunnerAccountLimit, repositoryIdOf } from "../core";
 import { pendingRestartHandoffSteps } from "./restart";
 import { supersedeCloseoutProgressSteps } from "./closeout-progress";
 import { finishItemCommandDeliveriesSteps } from "./command-delivery";
@@ -406,7 +406,10 @@ export function* applyWorkItemEventSteps(
         .leftJoin(runnerWork, eq(runnerWork.runId, workItem.currentRunId))
         .where(eq(workItem.id, id)),
     );
-    const repository = where?.owner && where.repo ? `${where.owner}/${where.repo}` : null;
+    const repository =
+      where?.owner != null && where.repo !== null
+        ? repositoryIdOf({ owner: where.owner, repo: where.repo })
+        : null;
     const { key: issue, version } = next;
     const done = { issue, itemId: id, from: current.state, event, to: next.state, version };
     afterCommit(q, () => {

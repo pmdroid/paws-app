@@ -11,6 +11,7 @@ import {
   sql,
   type SQL,
 } from "drizzle-orm";
+import { repositoryIdSql } from "./repository-id";
 import { alias } from "drizzle-orm/pg-core";
 import { LINEAR_PROVIDER } from "../core";
 import { ITEM_DEPENDENCY } from "./task-blocks";
@@ -53,7 +54,7 @@ function sessionCandidatesQuery(
       .where(
         and(
           eq(i.sessionKey, s.sessionId),
-          not(sessionRepositoryAllowed(sql`lower(${r.owner} || '/' || ${r.repo})`)),
+          not(sessionRepositoryAllowed(sql`lower(${repositoryIdSql(r)})`)),
         ),
       ),
   );

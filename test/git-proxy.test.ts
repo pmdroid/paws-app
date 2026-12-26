@@ -25,6 +25,7 @@ import {
 import { RunnerWorkFencedError } from "../src/runner-work";
 import { serverIdentity } from "./local/runner-daemon";
 import { waitFor } from "./wait-for";
+import { repositorySourceFor } from "../src/local-repositories";
 
 const TOKEN = "host-token-0123456789";
 const SIGN_IN = `Basic ${Buffer.from(`paws:${TOKEN}`).toString("base64")}`;
@@ -164,7 +165,9 @@ function gitHost(before?: (request: Request) => Response | Promise<Response> | n
 
 type State = { ended?: boolean; access?: () => HostAnswer<GitAccess>; onAccess?: () => void };
 
-const repositoryOf = (name: string) => ({ id: `fixture/${name}` });
+const FOLDER = "local:01MAS1AN6PFM13C1SRYKEESW02";
+const folderCopy = () => join(root, "copy.git");
+const repositoryOf = (name: string) => ({ id: name === "folder" ? FOLDER : `fixture/${name}` });
 
 async function paws(options: {
   url: (name: string) => string;
@@ -182,7 +185,10 @@ async function paws(options: {
         if (state.ended || generation !== 1) throw new RunnerWorkFencedError("fenced");
         const type = runId === "review" ? "review" : "run";
         return {
-          command: { type, repository: repositoryOf("app") } as unknown as RunnerCommand,
+          command: {
+            type,
+            repository: repositoryOf(runId === "folder" ? runId : "app"),
+          } as unknown as RunnerCommand,
           branch: "paws/fixture",
         } as never;
       },
@@ -193,17 +199,19 @@ async function paws(options: {
         return { command: { repositories: ["fixture/library"] } } as never;
       },
     },
-    host: {
+    source: repositorySourceFor({
       async gitAccess(repository) {
         state.onAccess?.();
         if (state.access) return state.access();
+        if (repository === FOLDER)
+          return { state: "ready", value: { url: folderCopy(), signIn: null } };
         const signIn = { username: "paws", token: TOKEN, expiresAt: Date.now() + 60_000 };
         return {
           state: "ready",
           value: { url: options.url(repository.split("/")[1]!), signIn },
         };
       },
-    },
+    }),
     listed: async (_, repository) => (repository === "fixture/library" ? repository : null),
     hostAnswerMs: options.hostAnswerMs,
   });
@@ -307,6 +315,37 @@ test("Git clones a repository from Paws, whole and without file contents, and fe
   expect(new Set(observed.map((labels) => labels.route))).toEqual(
     new Set(["/v1/runs/:id/git/info/refs", "/v1/runs/:id/git/git-upload-pack"]),
   );
+}, 60_000);
+
+test("Git clones the copy of a local folder in both versions of its protocol, and no host is asked", async () => {
+  const seen = journal.length;
+  const host = gitHost();
+  const { base, port } = await paws(host);
+  await ok(["clone", "-q", "--bare", remote("app"), folderCopy()]);
+  for (const key of ["allowFilter", "allowAnySHA1InWant"])
+    await ok(["-C", folderCopy(), "config", `uploadpack.${key}`, "true"]);
+  await ok(["-C", folderCopy(), "config", "uploadpack.hideRefs", "refs/paws"]);
+  await ok(["-C", folderCopy(), "update-ref", "refs/paws/copied/x", "main"]);
+  const url = `${base}/v1/runs/folder/git/1/${encodeURIComponent(FOLDER)}`;
+  for (const version of ["0", "2"]) {
+    const speak = [...signedIn(), "-c", `protocol.version=${version}`];
+    const full = join(root, `folder-${version}`);
+    await ok([...speak, "clone", "-q", url, full]);
+    expect(await ok(["-C", full, "rev-list", "--count", "--objects", "--all"])).toBe(
+      String(BLOBS + 102),
+    );
+    expect(await ok([...speak, "ls-remote", url])).not.toContain("refs/paws");
+    const lazy = join(root, `folder-lazy-${version}`);
+    await ok([...speak, "clone", "-q", "--filter=blob:none", "--no-checkout", url, lazy]);
+    expect(await ok(["-C", lazy, ...speak, "show", "HEAD:d7/f7"])).toBe("app file 7");
+    expect((await git([...speak, "-C", full, "push", url, "main:other"])).code).not.toBe(0);
+  }
+  rmSync(folderCopy(), { recursive: true });
+  const refs = `/v1/runs/folder/git/1/${encodeURIComponent(FOLDER)}/${REFS}`;
+  const gone = await ask(port, refs);
+  expect([gone.status, JSON.parse(gone.body)]).toEqual([503, unavailable]);
+  expect(host.asked).toEqual([]);
+  expect(JSON.stringify([gone, journal.slice(seen)])).not.toContain(root);
 }, 60_000);
 
 test("a run reads a repository from the person's list, and a helper only its command's", async () => {

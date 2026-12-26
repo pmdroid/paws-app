@@ -7,6 +7,7 @@ export default [
   "cost-export",
   "doctor",
   "journal",
+  "local-repositories",
   "runner-placement",
   "runner-protocol",
   "evidence",

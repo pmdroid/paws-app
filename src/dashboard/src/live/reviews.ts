@@ -1,4 +1,5 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
+import { repositoryIdOf } from "../../../core";
 import { join, relative, sep } from "node:path";
 import {
   getWorkItemRepositorySteps,
@@ -107,7 +108,7 @@ export async function itemReviews(
   );
   const bound = await store.run((q) => getWorkItemRepositorySteps(q, itemId));
   if (bound === null || reviews.length === 0) return reviews;
-  const repository = `${bound.owner}/${bound.repo}`;
+  const repository = repositoryIdOf(bound);
   const keyOf = (finding: StatusReviewFinding) =>
     finding.preExisting
       ? reviewFindingKey({ repository, location: finding.location, text: finding.explanation })

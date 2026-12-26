@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { repositoryIdOf } from "../core";
 import { dashboardIssuePath } from "../dashboard-links";
 import {
   auditWorkspaceAccessSteps,
@@ -133,7 +134,7 @@ function* addSteps(
       return refusal("not_found", ADD_REFUSALS.repository);
     const binding = yield* connectedRepositorySteps(q, scope.workspaceId, name);
     if (binding === null) return refusal("not_found", ADD_REFUSALS.repository);
-    repository = `${binding.owner}/${binding.repo}`;
+    repository = repositoryIdOf(binding);
   }
   if (unfinished >= WORK_WRITE_LIMITS.maxUnfinishedPerMember)
     return refusal("work_cap_reached", ADD_REFUSALS.cap);

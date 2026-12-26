@@ -1,7 +1,9 @@
 import { journalCaught } from "../journal";
+import { repositoryIdOf } from "../core";
 import { and, eq, isNotNull, sql } from "drizzle-orm";
 import type { RepositoryBinding } from "../core";
 import { type Q, type Steps, type Db } from "./db";
+import { itemLocalRepositoriesSteps } from "./local-repositories";
 
 export type CatalogEntry = {
   owner: string;
@@ -37,7 +39,7 @@ export function* replaceRepositoryCatalogSteps(
       q.orm
         .insert(c)
         .values({
-          repository: `${entry.owner}/${entry.repo}`.toLowerCase(),
+          repository: repositoryIdOf(entry).toLowerCase(),
           owner: entry.owner,
           repo: entry.repo,
           remoteUrl: entry.remoteUrl,
@@ -149,11 +151,12 @@ export function* listRepositoryCandidatesSteps(
       const [owner, repo] = name.split("/");
       return { owner: owner!, repo: repo!, remoteUrl: `https://github.com/${name}.git` };
     }),
+    ...(source.id ? yield* itemLocalRepositoriesSteps(q, source.id) : []),
   ];
   const seen = new Set<string>();
   return candidates
     .filter((candidate) => {
-      const name = `${candidate.owner}/${candidate.repo}`.toLowerCase();
+      const name = repositoryIdOf(candidate).toLowerCase();
       if (seen.has(name) || (teamLinks.length > 0 && !teamLinks.includes(name))) return false;
       seen.add(name);
       return true;

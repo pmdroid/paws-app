@@ -1,4 +1,5 @@
 import { rm, writeFile } from "node:fs/promises";
+import { repositoryIdOf } from "../core";
 import path from "node:path";
 import type { RepositoryBinding, RepositoryId } from "../core";
 import {
@@ -86,7 +87,7 @@ export async function toolchainPullContext(input: ToolchainPullInput): Promise<s
     return null;
   };
   if (!input.repository || !input.host) return fail("the repository is unknown");
-  const repository = `${input.repository.owner}/${input.repository.repo}`;
+  const repository = repositoryIdOf(input.repository);
   try {
     const url = await openToolchainPull(parsed, input.item, repository, input.host);
     return `Paws opened ${url} with these entries. Merge it and this issue continues by itself.`;

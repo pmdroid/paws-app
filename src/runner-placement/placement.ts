@@ -4,7 +4,7 @@ import {
   chargeRunnerAgentSteps,
   enqueueJobSteps,
   commandAccountSteps,
-  connectedRepositorySteps,
+  boundRepositoryAllowedSteps,
   delegatedLinearUserIdSteps,
   dropCatalogModelSteps,
   finishRunnerExecutionUsageSteps,
@@ -49,7 +49,7 @@ import {
   type Steps,
   lockAgentAccountSteps,
 } from "../db";
-import { apiKeyUsedUp } from "../core";
+import { apiKeyUsedUp, repositoryIdOf } from "../core";
 import type { RunnerCodingAgent } from "../runner-protocol";
 import type {
   EligibleRunner,
@@ -336,9 +336,7 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
       throw new PlacementUnavailableError("Runner issue team is unavailable", {
         missing: "team_missing",
       });
-    const repository = current.repository
-      ? `${current.repository.owner}/${current.repository.repo}`.toLowerCase()
-      : null;
+    const repository = current.repository ? repositoryIdOf(current.repository).toLowerCase() : null;
     if (
       repository !== null &&
       !(yield* sessionRepositoriesAllowedSteps(q, [current.session.sessionId], [repository])).has(
@@ -377,11 +375,7 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
       });
     if (
       current.repository &&
-      !(yield* connectedRepositorySteps(
-        q,
-        started.workspaceId,
-        `${current.repository.owner}/${current.repository.repo}`,
-      ))
+      !(yield* boundRepositoryAllowedSteps(q, started.workspaceId, current.repository))
     )
       throw new PlacementUnavailableError("Runner repository is outside workspace access", {
         missing: "access_pending",
@@ -569,11 +563,7 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
         current.repository &&
         (usePrecomputed && precomputed.repositoryRefusals.has(runner.id)
           ? (precomputed.repositoryRefusals.get(runner.id) ?? null)
-          : yield* repositoryRejectionSteps(
-              q,
-              runner.id,
-              `${current.repository.owner}/${current.repository.repo}`,
-            ));
+          : yield* repositoryRejectionSteps(q, runner.id, repositoryIdOf(current.repository)));
       if (repositoryRefusal) {
         reject(repositoryRefusal);
         continue;
