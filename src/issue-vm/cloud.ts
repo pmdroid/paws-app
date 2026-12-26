@@ -82,6 +82,7 @@ export function lazyBootstrap(
     enroll: async (vm) => (await load()).enroll(vm),
     startRunner: async (vm, mode) => (await load()).startRunner(vm, mode),
     resetIdentity: async (vm) => (await load()).resetIdentity(vm),
+    installAgents: async (vm, ...rest) => (await load()).installAgents(vm, ...rest),
     sealImage: async (vm) => (await load()).sealImage(vm),
     checkImage: async (vm) => (await load()).checkImage(vm),
   };

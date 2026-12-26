@@ -3,7 +3,6 @@ import type { Db, MetricMinuteRow } from "../db";
 import { journal, journalCaught } from "../journal";
 import { BUCKET_BOUNDS_MS, incrementCounter } from "../metrics";
 import {
-  createOpenTelemetryExporter,
   type Exporter,
   type ItemTrace,
   type MonitoringConnection,
@@ -35,6 +34,7 @@ export type TelemetryStatus = {
 } & Record<TelemetrySignal, { lastExportAt: number | null; failuresLastHour: number }>;
 
 export type Telemetry = {
+  available: boolean;
   settings(): TelemetrySettings;
   exportMetricMinutes(rows: readonly MetricMinuteRow[]): void;
   sendLogs(records: readonly MonitoringLog[]): void;
@@ -51,7 +51,8 @@ export type Telemetry = {
 export type TelemetryOptions = {
   version: string;
   instanceId: string;
-  exporter?: Exporter;
+  /* Invariant: Null when no monitoring plugin runs. The settings and the header then stay as they are. */
+  exporter: Exporter | null;
   answerTimeoutMs?: number;
   countFailure?: (signal: TelemetrySignal) => void;
   now?: () => number;
@@ -77,6 +78,7 @@ const exportMessage = ({ error, body = "" }: Failure, headerValue: string | null
   return answer ? `${reason}: ${answer}` : reason;
 };
 
+export const NOT_RUNNING = "The OpenTelemetry plugin isn't running.";
 const OFF: MonitoringHandle = {
   metrics() {},
   logs() {},
@@ -87,8 +89,9 @@ const OFF: MonitoringHandle = {
 };
 
 export function createTelemetry(options: TelemetryOptions): Telemetry {
-  const { monitoring, definition } = options.exporter ?? createOpenTelemetryExporter();
-  if (!monitoring) throw new Error(`Exporter "${definition.name}" does not export monitoring.`);
+  const monitoring = options.exporter?.monitoring ?? null;
+  if (options.exporter && !monitoring)
+    throw new Error(`Exporter "${options.exporter.definition.name}" does not export monitoring.`);
   const answerTimeoutMs = options.answerTimeoutMs ?? ANSWER_TIMEOUT_MS;
   const now = options.now ?? Date.now;
   const countFailure =
@@ -176,6 +179,7 @@ export function createTelemetry(options: TelemetryOptions): Telemetry {
   };
 
   const telemetry: Telemetry = {
+    available: monitoring !== null,
     settings: () => current,
     exportMetricMinutes: (rows) => hand("metrics", () => active.metrics(rows)),
     sendLogs: (records) => hand("logs", () => active.logs(records)),
@@ -188,6 +192,12 @@ export function createTelemetry(options: TelemetryOptions): Telemetry {
       header = headerValue;
       loadError = null;
       if (!settings.enabled) return;
+      if (!monitoring) {
+        loadError = NOT_RUNNING;
+        return journal(
+          "The OpenTelemetry export has stopped: its plugin isn't running. Install @pmdroid/paws-plugin-opentelemetry under Workspace › Plugins and restart Paws.",
+        );
+      }
       const { metrics, items, alerts, traces } = settings;
       const opening = Promise.try(() =>
         monitoring.open({
@@ -228,6 +238,7 @@ export function createTelemetry(options: TelemetryOptions): Telemetry {
       }
     },
     async check(settings, headerValue) {
+      if (!monitoring) return { ok: false, status: null, error: NOT_RUNNING };
       const result = await answered(() =>
         monitoring.check(connection(settings, headerValue)),
       ).catch(failure);
