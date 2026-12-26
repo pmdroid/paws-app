@@ -24,6 +24,7 @@ export type PluginListing = {
   canInstall: boolean;
   bundled: { id: string; kind: Kind; label: string }[];
   plugins: Installed[];
+  moved: (Omit<Manifest, "needs" | "version"> & { version: string | null; bundled: boolean })[];
 };
 
 const kinds: Record<Kind, string> = {
@@ -60,6 +61,15 @@ function detail([newest, ...older]: Installed[]): string {
   if (newest!.state === "off")
     return `${parts.join(" · ")}. Paws was started with PAWS_PLUGINS=off.`;
   return `${parts.join(" · ")}.`;
+}
+
+function movedHint(plugin: PluginListing["moved"][number], canInstall: boolean): string {
+  const state = plugin.bundled
+    ? "This plugin will no longer ship with Paws."
+    : "This plugin no longer ships with Paws, so its work waits.";
+  if (plugin.version === null) return `${state} Its package isn't available yet.`;
+  if (!canInstall) return `${state} An admin has to install its package.`;
+  return `${state} Install ${plugin.package} ${plugin.version} to keep using it.`;
 }
 
 function PluginPackages({ engine }: { engine: string }) {
@@ -111,7 +121,7 @@ function PluginPackages({ engine }: { engine: string }) {
       const wanted = { package: name.trim(), version: version.trim() };
       setPreview((await request("POST", { ...wanted, preview: true })).preview);
     });
-  const install = (wanted: Manifest) =>
+  const install = (wanted: Pick<Manifest, "package" | "version" | "label">) =>
     run("Installing…", async () => {
       await request("POST", { package: wanted.package, version: wanted.version });
       setPreview(undefined);
@@ -151,6 +161,29 @@ function PluginPackages({ engine }: { engine: string }) {
       )}
       {data && (
         <>
+          {data.moved.length > 0 && <SettingsSection>Needs its own package</SettingsSection>}
+          {data.moved.map((plugin) => {
+            const { version: offered } = plugin;
+            return (
+              <SettingsRow
+                key={plugin.package}
+                label={plugin.label}
+                hint={movedHint(plugin, data.canInstall)}
+              >
+                {data.canInstall && offered !== null && (
+                  <Button
+                    size="sm"
+                    type="button"
+                    disabled={!!busy}
+                    aria-label={`Install ${plugin.label}`}
+                    onClick={() => void install({ ...plugin, version: offered })}
+                  >
+                    Install
+                  </Button>
+                )}
+              </SettingsRow>
+            );
+          })}
           <SettingsSection>Installed</SettingsSection>
           {groups.length === 0 && <p className="settings-empty">No plugins installed yet.</p>}
           {groups.map((versions) => {
