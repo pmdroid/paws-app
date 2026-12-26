@@ -23,6 +23,7 @@ export const RUNNER_VM_KEYS_SETTINGS_PATH = "/api/settings/runner-vm-keys";
 export const VM_PROVIDER_CHECK_BOUND_MS = 10_000;
 
 export type VmProviderCheckService = {
+  canCheck?(name: string): boolean;
   run(name: VmProviderKeyName, signal?: AbortSignal): Promise<VmProviderCheckRow | null>;
   nextCheckAt(): Promise<number | null>;
 };
@@ -93,7 +94,7 @@ export async function handleRunnerVmKeysSettingsRequest(
     const name = url.searchParams.get("key");
     if (!isKey(name)) return json({ error: "Name a key to clear." }, 400);
     await removeSecret(keysByName[name]!.path(options.home));
-    if (name === "tailscale") await forgetTailnetJoin(options.store);
+    await options.store?.run((q) => deleteVmProviderCheckSteps(q, keysByName[name]!.check));
     await options.audit("settings.runner_vm_keys", `Cleared the ${keysByName[name]!.label}`);
     return status();
   }

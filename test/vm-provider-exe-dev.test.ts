@@ -1,6 +1,6 @@
 import { vmContract } from "./vm-provider-contract";
 import { exeDevVmSettings } from "../src/plugins/builtins/exe-dev";
-import { exeDevKeyCheck } from "../src/vm-provider-checks";
+import { bundledKeyCheck } from "../src/vm-provider-checks";
 import { expect, test } from "bun:test";
 import { createExeDevVmPlugin, createPluginRegistry } from "../src/plugins";
 import {
@@ -219,6 +219,6 @@ vmContract("exe-dev", (failure) => {
     plugin,
     name,
     settings: exeDevVmSettings,
-    check: () => exeDevKeyCheck(client)(new AbortController().signal),
+    check: () => bundledKeyCheck(plugin)(new AbortController().signal),
   };
 });
