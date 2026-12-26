@@ -65,6 +65,7 @@ import {
 import type { MergeStep } from "./step";
 import {
   GITHUB_REVIEW_ASK_AFTER_MS,
+  UNREADABLE_REVIEW,
   ciWaitVerification,
   githubQueueWatch,
   type GitHubQueueWatch,
@@ -417,7 +418,7 @@ export async function mergeQueueTurn(
     (await store.run((q) => mergeQueuePositionSteps(q, item.id, held))) === null
   )
     return {
-      message: "Could not read the pull request's reviews.",
+      message: UNREADABLE_REVIEW,
       queued: true,
       reason: "review",
     };
@@ -491,6 +492,7 @@ async function reviewWait(
 export async function reviewBeforeGit(
   merge: MergeContext,
   open: MergePull,
+  enqueues: () => Promise<boolean>,
 ): Promise<MergeStep | null> {
   const { repository, github, pull, head } = open;
   const review = await readPullReview({
@@ -501,6 +503,8 @@ export async function reviewBeforeGit(
     ...credentials(github),
   });
   if (await merge.caps.stopped()) return { kind: "obsolete" };
+  if (review === "unreadable" && (await enqueues()))
+    return { kind: "wait", message: UNREADABLE_REVIEW, queued: true, reason: "review" };
   if (review !== "required" && review !== "changes_requested") return null;
   const name = `${repository.owner}/${repository.repo}`;
   const wait = await reviewWait(merge, review, name, { ...pull, head });
