@@ -1,4 +1,4 @@
-import { contextSection, workspaceContext } from "./workspace-context";
+import { contextLink, contextSection, workspaceContext } from "./workspace-context";
 import { SUPPORTED_AGENTS } from "../../../core";
 import { journalCaught } from "../journal";
 import { renderMarkup } from "./theme";
@@ -104,6 +104,8 @@ export function loadFailed(resource: string, retry: string, detail: string): str
 type PresetRow = { name: string; preset: AgentPreset };
 
 type SettingsView = {
+  pendingAgent?: string;
+  presetEdits?: boolean;
   presetRows?: PresetRow[];
   data: AgentSettings | null;
   busy: string | null;
@@ -123,10 +125,11 @@ export function renderAgentSettings(view: SettingsView): string {
       ? '<p class="settings-empty" role="status">Loading agent settings…</p>'
       : loadFailed("agent settings", 'data-settings="reload"', view.error);
   const rows = presetRows(view);
+  const choice = view.data.workspaceChoice;
   return `${view.catalogError ? loadFailed("model choices", 'data-settings="models"', "") : ""}<form id="agent-settings-form">
     <fieldset class="settings-agents" ${view.busy ? "disabled" : ""}>
       ${view.data?.retiredAgent ? '<p class="ds-hint">Grok is no longer supported. Paws uses defaults for affected settings. Save to clear this notice.</p>' : ""}
-    ${settingsSection("Global defaults")}${(Object.keys(DEFAULTS) as DefaultRole[]).map((role) => defaultRow(view, role)).join("")}
+    ${settingsSection(choice ? "Workspace defaults" : "Global defaults")}${(Object.keys(DEFAULTS) as DefaultRole[]).map((role) => defaultRow(view, role)).join("")}
       ${settingsSection("Routing presets")}${settingsRow(
         {
           label: "Presets",
@@ -180,12 +183,73 @@ function defaultSource(view: SettingsView, role: DefaultRole): string {
   return `Set by ${names} on the Paws host.`;
 }
 
+type Choice = NonNullable<AgentSettings["workspaceChoice"]>;
+
+function configurationProblem(choice: Choice) {
+  return choice.reason?.startsWith("The installed plugin") ? choice.reason : null;
+}
+
+function implementation(choice: Choice): [string, ...string[]] {
+  const { selected, agents } = choice;
+  if (configurationProblem(choice)) return [selected?.agent ?? "Coding agent", "Unavailable"];
+  if (!selected) return [agents.length ? "Choose a coding agent" : "Add a coding agent"];
+  const provider = agents.find(({ id }) => id === selected.agent);
+  if (!provider) return [selected.agent, "Not installed"];
+  return [
+    provider.label,
+    selected.model ?? "Agent default model",
+    selected.effort ? selected.effort + " effort" : "Agent default effort",
+  ];
+}
+
+function workspaceImplementer(choice: Choice, pending?: string) {
+  const { selected, agents } = choice;
+  const problem = configurationProblem(choice);
+  const current = pending ?? selected?.agent;
+  const installed = agents.some(({ id }) => id === current);
+  const empty = installed
+    ? ""
+    : `<option value="" disabled selected>${current ? esc(current) + (problem ? " (unavailable)" : " (not installed)") : "Choose a coding agent"}</option>`;
+  const options = agents
+    .map(
+      ({ id, label }) =>
+        `<option value="${esc(id)}"${id === current ? " selected" : ""}>${esc(label)}</option>`,
+    )
+    .join("");
+  const prompt =
+    !agents.length && !problem
+      ? contextLink("Add a coding agent", { view: "workspace", page: "plugins" })
+      : "";
+  const select =
+    agents.length || current
+      ? `<select id="workspace-implementer" data-saved-value="${esc(agents.find((a) => a.id === selected?.agent)?.id ?? "")}" name="workspace-implementer" aria-describedby="workspace-implementer-hint" ${agents.length ? "" : "disabled"}>${empty}${options}</select>`
+      : "";
+  const hint =
+    problem ??
+    (!agents.length
+      ? "New work waits until a coding agent is installed."
+      : !installed && current
+        ? "Waiting work still needs this agent. Choose a replacement for new work."
+        : "New work uses this agent unless the repository chooses another.");
+  return `<div data-default="implementer">${settingsRow({ label: "Implementer", controlId: select ? "workspace-implementer" : undefined, hint }, select + prompt)}</div>`;
+}
+
 function defaultRow(view: SettingsView, role: DefaultRole): string {
+  const choice = view.data?.workspaceChoice;
+  if (role === "implementer" && choice) return workspaceImplementer(choice, view.pendingAgent);
   const { label, hint, empty } = DEFAULTS[role];
   const profile = view.data!.defaults[role];
   const id = `default-${role}`;
   const problems = role === "reviewer" ? settingsProblems(view.data!) : [];
   const warnings = role === "reviewer" && view.saved ? (view.warnings ?? []) : [];
+  if (role === "reviewer" && choice && profile) {
+    const current = view.pendingAgent ?? choice.selected?.agent;
+    const model = current === choice.selected?.agent ? choice.selected?.model : null;
+    if (current === profile.agent && model === profile.model)
+      problems.push(
+        "Independent review needs a different agent or model. Check your reviewer settings.",
+      );
+  }
   const fields =
     profile && role !== "reviewerFallback"
       ? `<div data-design-primitive><div class="ws-profile">${profileParts(profile, view.catalogs)
@@ -373,7 +437,11 @@ export function createAgentSettings(
         ? contextSection(
             "Next run",
             `<div class="ws-path">${ROLES.map((role, index) => {
-              const [agent, ...detail] = profileParts(defaults[role], view.catalogs);
+              const choice = view.data?.workspaceChoice;
+              const [agent, ...detail] =
+                role === "implementer" && choice
+                  ? implementation(choice)
+                  : profileParts(defaults[role], view.catalogs);
               return `<div><i>${index + 1}</i><div><small>${LABELS[role]}</small><b>${esc(agent)}</b><span>${esc(detail.join(" · "))}</span></div></div>`;
             }).join("")}</div>`,
           )
@@ -468,7 +536,9 @@ export function createAgentSettings(
       await operation();
     } catch (error) {
       journalCaught(error, "agent-settings.createAgentSettings.paint", null);
-      if (started === generation)
+      if (started === generation && error instanceof SettingsError && error.cause === 403) {
+        view = { data: null, busy: null, error: null, saved: false, denied: true };
+      } else if (started === generation)
         view.error = error instanceof Error ? error.message : "Could not update agent settings.";
     } finally {
       if (started === generation) {
@@ -497,6 +567,8 @@ export function createAgentSettings(
       if (started !== generation) return;
       view.denied = false;
       view.data = data;
+      view.pendingAgent = undefined;
+      view.presetEdits = false;
       view.presetRows = Object.entries(data.presets ?? {}).map(([name, preset]) => ({
         name,
         preset,
@@ -516,6 +588,7 @@ export function createAgentSettings(
       return;
     }
     draft();
+    if (action === "add-preset" || action === "remove-preset") view.presetEdits = true;
     if (action === "add-preset" && view.data) {
       view.presetRows ??= [];
       const { implementer, reviewer } = view.data.defaults;
@@ -544,6 +617,8 @@ export function createAgentSettings(
     if (view.busy || !view.data || !engine) return;
     draft();
     const rows = view.presetRows ?? [];
+    const choice = view.data.workspaceChoice;
+    const agent = view.pendingAgent;
     const [problem] = settingsProblems(view.data);
     if (problem || rows.some(presetProblem)) {
       view.error = problem ?? "Agent settings were not saved. Fix the marked preset.";
@@ -566,6 +641,35 @@ export function createAgentSettings(
     void request(
       "Saving agent settings…",
       async () => {
+        let choiceSaved = false;
+        if (choice && agent && agent !== choice.selected?.agent) {
+          const site = engine!;
+          const changed = await settingsRequest(
+            site,
+            "PUT",
+            { workspaceChoice: { agent, revision: choice.revision } },
+            readCsrfToken(document),
+          ).then(
+            () => true,
+            (error: unknown) => {
+              if (error instanceof SettingsError && error.cause === 409) return false;
+              throw error;
+            },
+          );
+          if (started !== generation) return;
+          const fresh = await settingsRequest<AgentSettings>(site, "GET");
+          if (started !== generation) return;
+          view.data = { ...view.data!, workspaceChoice: fresh.workspaceChoice };
+          view.pendingAgent = undefined;
+          if (!changed || fresh.workspaceChoice?.selected?.agent !== agent)
+            throw new Error("Agent settings changed. Check the current choice and try again.");
+          choiceSaved = true;
+          if (!view.presetEdits) {
+            view.saved = true;
+            onSaved();
+            return;
+          }
+        }
         const data = await settingsRequest<AgentSettings & { warnings?: string[] }>(
           engine!,
           "PUT",
@@ -576,17 +680,29 @@ export function createAgentSettings(
             const fresh = await settingsRequest<AgentSettings>(engine!, "GET").catch(() => null);
             if (fresh && "defaults" in fresh && started === generation) {
               view.data = fresh;
+              view.pendingAgent = undefined;
+              view.presetEdits = false;
               view.presetRows = Object.entries(fresh.presets ?? {}).map(([name, preset]) => ({
                 name,
                 preset,
               }));
             }
           }
+          if (choiceSaved && !(error instanceof SettingsError && error.cause === 403)) {
+            throw new Error(
+              "Implementer saved. Could not save routing presets. " + loadDetail(error),
+            );
+          }
           throw error;
         });
         if (started !== generation) return;
         const { warnings, ...settings } = data;
-        view.data = settings;
+        view.data = {
+          ...settings,
+          workspaceChoice: settings.workspaceChoice ?? view.data?.workspaceChoice,
+        };
+        view.pendingAgent = undefined;
+        view.presetEdits = false;
         view.presetRows = Object.entries(settings.presets ?? {}).map(([name, preset]) => ({
           name,
           preset,
@@ -608,6 +724,8 @@ export function createAgentSettings(
       return;
     draft();
     const name = target.name;
+    if (name === "workspace-implementer") view.pendingAgent = target.value;
+    if (name.startsWith("preset-")) view.presetEdits = true;
     if (name.endsWith("-agent") || name.endsWith("-model")) {
       const key = name.replace(/-(agent|model)$/, "");
       const [, index, role] = key.split("-") as [string, string, AgentRole];

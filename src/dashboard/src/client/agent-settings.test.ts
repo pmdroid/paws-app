@@ -759,3 +759,197 @@ test("background helpers are admin-only and reloading a conflict clears the repl
     expect(root.querySelector("input#helper-key")).toBeNull();
   });
 });
+const choices = [
+  { id: "sample-agent", label: "Sample agent", version: "1.0.0" },
+  { id: "second-agent", label: "Second agent", version: "2.1.0" },
+];
+
+test("workspace settings use installed agents and preserve missing names", () => {
+  const renderChoice = (
+    agents: typeof choices,
+    agent: string | null,
+    reason: string | null = null,
+  ) =>
+    renderAgentSettings(
+      view({
+        ...settings(),
+        workspaceChoice: {
+          agents,
+          selected: agent ? { agent, model: null } : null,
+          revision: "one",
+          reason,
+        },
+      }),
+    );
+  const invalid = renderChoice(
+    [],
+    "sample-agent",
+    "The installed plugin cannot launch <sample-agent> with its current configuration",
+  );
+  expect(invalid).toContain("sample-agent (unavailable)");
+  expect(invalid).toContain("cannot launch &lt;sample-agent&gt;");
+  expect(invalid).not.toContain("Add a coding agent");
+  const none = renderChoice([], null);
+  expect(none).toContain("Add a coding agent");
+  expect(none).toContain("/workspace/plugins");
+  expect(none).not.toContain("PAWS_DEFAULT_IMPLEMENTER");
+  expect(none).not.toContain("Claude Code");
+  expect(renderChoice([choices[0]!], "sample-agent")).toContain('value="sample-agent" selected');
+  const multiple = renderChoice(choices, null);
+  expect(multiple).toContain("Choose a coding agent");
+  expect(multiple).not.toContain('value="sample-agent" selected');
+  expect(multiple).toContain("Second agent");
+  const removed = renderChoice(choices, "retired");
+  expect(removed).toContain("retired (not installed)");
+  expect(removed).not.toContain('value="retired"');
+  expect(renderChoice([], "retired")).toContain("retired (not installed)");
+  expect(renderChoice([{ ...choices[0]!, label: "<img>" }], null)).toContain("&lt;img&gt;");
+});
+
+test("saving a workspace choice uses its revision and refreshes stale choices before retry", async () => {
+  await withSettingsDom(async (win) => {
+    const { createAgentSettings } = await import("./agent-settings");
+    const data: AgentSettings = {
+      ...settings(),
+      workspaceChoice: {
+        agents: choices,
+        selected: { agent: "sample-agent", model: null },
+        revision: "one",
+        reason: null,
+      },
+    };
+    const writes: unknown[] = [];
+    globalThis.fetch = (async (url, init) => {
+      if (String(url).endsWith("/models")) return Response.json({ catalogs: [] });
+      if (init?.method !== "PUT") return Response.json(data);
+      const choice = data.workspaceChoice!;
+      writes.push(JSON.parse(String(init.body)));
+      if (writes.length === 1) {
+        choice.revision = "two";
+        choice.selected = { agent: "second-agent", model: null };
+        return Response.json({ error: "Changed" }, { status: 409 });
+      }
+      if (writes.length === 2) {
+        choice.revision = "three";
+        choice.selected = { agent: "sample-agent", model: null };
+        return Response.json({ ok: true });
+      }
+      return Response.json({ error: "Forbidden" }, { status: 403 });
+    }) as typeof fetch;
+    win.document.body.innerHTML =
+      '<div class="ws-layout settings-body"><div id="workspace-save"></div><div id="settings"></div><div data-ws-summary></div></div>';
+    const controller = createAgentSettings(() => {});
+    const root = document.querySelector<HTMLElement>("#settings")!;
+    const select = () => root.querySelector<HTMLSelectElement>("#workspace-implementer")!;
+    const save = async (agent: string) => {
+      select().value = agent;
+      select().dispatchEvent(new win.Event("change", { bubbles: true }) as unknown as Event);
+      await waitFor(
+        () => document.querySelector<HTMLButtonElement>("#agent-save")?.disabled === false,
+      );
+      root
+        .querySelector("form")!
+        .dispatchEvent(
+          new win.Event("submit", { bubbles: true, cancelable: true }) as unknown as Event,
+        );
+    };
+    try {
+      controller.mount(root, "http://localhost:8787");
+      await waitFor(() => select());
+      expect(select().value).toBe("sample-agent");
+      await save("second-agent");
+      await waitFor(() =>
+        document
+          .querySelector("#agent-feedback")
+          ?.textContent?.includes("Check the current choice"),
+      );
+      expect(select().value).toBe("second-agent");
+      expect(document.querySelector("[data-ws-summary]")?.textContent).toContain("Second agent");
+      await save("sample-agent");
+      await waitFor(() =>
+        document.querySelector("#agent-feedback")?.textContent?.includes("Agent settings saved"),
+      );
+      expect(writes).toEqual([
+        { workspaceChoice: { agent: "second-agent", revision: "one" } },
+        { workspaceChoice: { agent: "sample-agent", revision: "two" } },
+      ]);
+      expect(select().value).toBe("sample-agent");
+      await save("second-agent");
+      await waitFor(() => root.textContent?.includes("Only workspace admins"));
+      expect(root.querySelector("form")).toBeNull();
+    } finally {
+      controller.mount(root, null);
+    }
+  });
+});
+
+test.each([false, true])(
+  "a separate preset retry respects the latest workspace choice (another admin changed it: %s)",
+  async (changed) => {
+    await withSettingsDom(async (win) => {
+      const { createAgentSettings } = await import("./agent-settings");
+      const data: AgentSettings = {
+        ...withPreset(settings().defaults.implementer, settings().defaults.reviewer),
+        workspaceChoice: { agents: choices, selected: null, revision: "before", reason: null },
+      };
+      const writes: unknown[] = [];
+      globalThis.fetch = (async (url, init) => {
+        if (String(url).endsWith("/models")) return Response.json({ catalogs: view().catalogs });
+        if (init?.method !== "PUT") return Response.json(data);
+        const body = JSON.parse(String(init.body));
+        writes.push(body);
+        if (body.workspaceChoice) {
+          data.workspaceChoice = {
+            ...data.workspaceChoice!,
+            selected: { agent: body.workspaceChoice.agent, model: null },
+            revision: "after",
+          };
+          return Response.json({ ok: true });
+        }
+        if (writes.length === 2) return Response.json({ error: "Try again" }, { status: 503 });
+        const workspaceChoice = changed
+          ? {
+              ...data.workspaceChoice!,
+              selected: { agent: "sample-agent", model: null },
+              revision: "newer",
+            }
+          : undefined;
+        return Response.json({ defaults: data.defaults, presets: body.presets, workspaceChoice });
+      }) as typeof fetch;
+      win.document.body.innerHTML = '<div id="page-chrome"></div><div id="settings"></div>';
+      const root = document.querySelector<HTMLElement>("#settings")!;
+      const settingsPage = createAgentSettings(() => {});
+      const choose = () => root.querySelector<HTMLSelectElement>("#workspace-implementer")!;
+      const save = () =>
+        root
+          .querySelector("form")!
+          .dispatchEvent(
+            new win.Event("submit", { bubbles: true, cancelable: true }) as unknown as Event,
+          );
+      try {
+        settingsPage.mount(root, "http://localhost:8787");
+        await waitFor(() => choose());
+        root.querySelector<HTMLButtonElement>("#preset-0-remove")!.click();
+        choose().value = "second-agent";
+        choose().dispatchEvent(new win.Event("change", { bubbles: true }) as unknown as Event);
+        save();
+        await waitFor(() =>
+          document.querySelector("#agent-feedback")?.textContent?.includes("Implementer saved."),
+        );
+        expect(choose().value).toBe("second-agent");
+        save();
+        await waitFor(() =>
+          document.querySelector("#agent-feedback")?.textContent?.includes("Agent settings saved"),
+        );
+        expect(choose().value).toBe(changed ? "sample-agent" : "second-agent");
+        expect(writes).toEqual([
+          { workspaceChoice: { agent: "second-agent", revision: "before" } },
+          { defaults: {}, presets: {} },
+          { defaults: {}, presets: {} },
+        ]);
+      } finally {
+        settingsPage.mount(root, null);
+      }
+    });
+  },
+);

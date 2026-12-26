@@ -12,6 +12,12 @@ export type AccountLists = {
 };
 export type EnvironmentSource = { source: "environment"; variable: string };
 export type AgentSettings = {
+  workspaceChoice?: {
+    agents: { id: string; label: string; version: string }[];
+    selected: { agent: string; model: string | null; effort?: string } | null;
+    revision: string;
+    reason: string | null;
+  };
   defaults: Record<
     AgentRole,
     AgentProfile & {

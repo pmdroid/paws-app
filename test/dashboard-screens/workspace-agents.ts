@@ -4,6 +4,16 @@ import { statusApi, type Screen } from "./screen";
 const path = "/workspace/agents";
 const source = (role: string) => ({ variable: `PAWS_DEFAULT_${role}_AGENT` });
 const settings: AgentSettings = {
+  workspaceChoice: {
+    agents: [
+      { id: "claude", label: "Claude Code", version: "1.0.0" },
+      { id: "codex", label: "Codex", version: "1.0.0" },
+      { id: "editor", label: "Editor", version: "1.2.0" },
+    ],
+    revision: "fixture",
+    selected: { agent: "claude", model: "claude-opus-4-8", effort: "high" },
+    reason: null,
+  },
   defaults: {
     implementer: {
       agent: "claude",
@@ -103,6 +113,22 @@ export default [
     },
   },
   { name: "workspace-agents", path, ready, api: api(settings, []) },
+  {
+    name: "workspace-agents-missing",
+    path,
+    ready,
+    api: api(
+      {
+        ...settings,
+        workspaceChoice: {
+          ...settings.workspaceChoice!,
+          selected: { agent: "retired", model: null },
+          reason: "Agent not installed: retired",
+        },
+      },
+      [],
+    ),
+  },
   { name: "workspace-agents-presets", path, ready, api: api(withPresets, catalogs) },
   {
     name: "workspace-agents-preset-open",
