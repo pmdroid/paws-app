@@ -23,11 +23,10 @@ import {
   syncSteps,
   type Db,
 } from "../src/db";
-import { fakeMergeReadiness, type GitHubClient, type GitHubResponse } from "../src/github";
-
-type GitHubRequest = Parameters<GitHubClient["request"]>[0];
 import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
 import { attachOrchestrator } from "../src/loop";
+import type { CodeHost, HostCheck, Known } from "../src/plugins";
+import { createCiHost, hostCheck } from "./ci-host";
 import { seed } from "./pglite-fixtures";
 import { tempHome } from "./helpers";
 import { tempStore } from "./pglite";
@@ -72,60 +71,71 @@ async function waitingTask(
   const tracker = createFakeTracker([
     { linearIssueId: "issue", identifier: "PAS-1", title: "Fix", description: null, subIssues: [] },
   ]);
-  const requests: GitHubRequest[] = [];
   let itemId = "";
-  const respond = async (req: GitHubRequest): Promise<GitHubResponse> => {
-    requests.push(req);
-    if (req.method === "GET" && req.path === "/repos/acme/one/pulls/7")
-      return { status: 200, body: { state: "open", mergeable: true, head: { sha: HEAD } } };
-    if (req.path === "/graphql") {
+  const { host, remote } = createCiHost();
+  remote.branches.set("paws/PAS-1", HEAD);
+  remote.changes.push({
+    ref: { repository: "acme/one", number: 7 },
+    url: "https://github.com/acme/one/pull/7",
+    title: "Fix",
+    body: "",
+    state: "open",
+    author: null,
+    head: { branch: "paws/PAS-1", commit: HEAD },
+    base: { branch: "main", commit: remote.branches.get("main")! },
+    mergeCommit: null,
+    createdAt: Date.UTC(2026, 0, 1),
+  });
+  const check = (name: string, state: HostCheck["state"], jobId?: string) =>
+    hostCheck(
+      name,
+      state,
+      jobId ? { url: `${RUNS}/job/${jobId}`, run: { runId: "9", jobId } } : { url: null },
+    );
+  const checks: Record<Exclude<Ci, "unreadable" | "throws">, HostCheck[]> = {
+    failed: [
+      check("check / test", "failed", "91"),
+      check("check / lint", "failed", "92"),
+      check("check / fmt", "passed"),
+    ],
+    pending: [check("check / test", "running")],
+    green: [check("check / test", "passed")],
+  };
+  const reads: string[] = [];
+  const codeHost: CodeHost = {
+    ...host,
+    changes: {
+      ...host.changes,
+      read(ref) {
+        reads.push("change");
+        return host.changes.read(ref);
+      },
+    },
+    async state(ref, head) {
+      reads.push("state");
       await options.onCiRead?.(db, itemId);
-      if (options.ci === "throws") throw new Error(`boom ${TOKEN}`);
-      if (options.ci === "unreadable") return { status: 502, body: null };
-      const body = fakeMergeReadiness(HEAD);
-      body.data.repository.object.statusCheckRollup.contexts.nodes =
-        options.ci === "failed"
-          ? [
-              {
-                name: "check / test",
-                conclusion: "FAILURE",
-                detailsUrl: `${RUNS}/job/91`,
-                databaseId: 91,
-                checkSuite: { app: { slug: "github-actions" } },
-              },
-              {
-                name: "check / lint",
-                conclusion: "TIMED_OUT",
-                detailsUrl: `${RUNS}/job/92`,
-                databaseId: 92,
-                checkSuite: { app: { slug: "github-actions" } },
-              },
-              { name: "check / fmt", conclusion: "SUCCESS", detailsUrl: null },
-            ]
-          : options.ci === "pending"
-            ? [{ name: "check / test", conclusion: null, detailsUrl: null }]
-            : [{ name: "check / test", conclusion: "SUCCESS", detailsUrl: null }];
-      return { status: 200, body };
-    }
-    if (req.path === "/repos/acme/one/branches/main") return { status: 200, body: {} };
-    if (req.path.startsWith("/repos/acme/one/rules/branches/main"))
-      return { status: 200, body: [] };
-    if (req.path === "/repos/acme/one/actions/jobs/91/logs")
-      return options.log === null
-        ? { status: 404, body: null }
-        : {
-            status: 200,
-            body:
-              options.log ??
-              [
-                ...Array.from({ length: 500 }, (_, n) => `noise ${n}`),
-                `Authorization: token ${TOKEN}`,
-                "expected 1 to be 2",
-                "##[error]Process completed with exit code 1.",
-                "post job cleanup",
-              ].join("\n"),
-          };
-    return { status: 404, body: null };
+      const { ci = "green" } = options;
+      if (ci === "throws") throw new Error(`boom ${TOKEN}`);
+      const read = await host.state(ref, head);
+      if (read.outcome !== "ready") return read;
+      const known: Known<readonly HostCheck[]> =
+        ci === "unreadable"
+          ? { known: false, reason: "The host left out a page of checks." }
+          : { known: true, value: checks[ci] };
+      return { outcome: "ready", state: { ...read.state, checks: known } };
+    },
+    async checkLogs(_repository, { jobId }) {
+      if (jobId !== "91" || options.log === null)
+        return { state: "refused", message: "This job has no log." };
+      const noise = Array.from({ length: 500 }, (_, n) => `noise ${n}`);
+      const end = [
+        `Authorization: token ${TOKEN}`,
+        "expected 1 to be 2",
+        "##[error]Process completed with exit code 1.",
+        "post job cleanup",
+      ];
+      return { state: "ready", value: options.log ?? [...noise, ...end].join("\n") };
+    },
   };
   const previousToken = process.env.FOLLOW_UP_TEST_TOKEN;
   process.env.FOLLOW_UP_TEST_TOKEN = TOKEN;
@@ -140,9 +150,10 @@ async function waitingTask(
       appId: "1",
       installationId: "2",
       privateKeyPem: "unused",
-      client: { request: respond },
+      client: { request: async () => ({ status: 404, body: null }) },
       tokenProvider: { mode: "app", tokenFor: async () => TOKEN },
     }),
+    codeHostForRepository: () => codeHost,
   });
   await orchestrator.onLinearEvent(linearEvent("created", null));
   itemId = (await getLinearSession(db, "session"))!.activeItemId!;
@@ -178,7 +189,7 @@ async function waitingTask(
     db,
     itemId,
     orchestrator,
-    requests,
+    reads,
     resumes,
     handoff: async () =>
       ((await resumes())[0]?.payload as { handoff?: string } | undefined)?.handoff ?? "",
@@ -239,7 +250,7 @@ test("a follow-up without a pull request reads no CI and keeps the normal handof
   try {
     await f.orchestrator.onLinearEvent(linearEvent("reply-1", "Rename the helper"));
     expect(await f.handoff()).toBe("Rename the helper");
-    expect(f.requests).toEqual([]);
+    expect(f.reads).toEqual([]);
   } finally {
     await f.close();
   }

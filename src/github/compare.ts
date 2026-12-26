@@ -1,7 +1,18 @@
+import type { GitHubTokenProvider } from "./auth/types";
 import { repoApiPath } from "./client";
 import { GitHubHttpError, type GitHubClient } from "./types";
 
 export const COMPARE_FILE_LIMIT = 300;
+
+export type GitHubGitRepository = {
+  client: GitHubClient;
+  owner: string;
+  repo: string;
+  tokenProvider?: GitHubTokenProvider;
+  appId?: string;
+  installationId?: string;
+  privateKeyPem?: string;
+};
 
 export type RepositoryGet = (suffix: string) => Promise<Record<string, unknown>>;
 

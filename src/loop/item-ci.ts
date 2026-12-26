@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { parseJunit, type CiProvenance } from "../closeout-spec";
-import { JOB_KIND } from "../core";
+import { cleanLogLines, JOB_KIND } from "../core";
 import {
   ciRunItemsSteps,
   ciRunJobsSteps,
@@ -16,15 +16,10 @@ import {
   type Q,
   type Steps,
 } from "../db";
-import {
-  acquireOperationToken,
-  ciBranchForIssue,
-  cleanLogLines,
-  type GitHubBinding,
-} from "../github";
-import { journalCaught } from "../journal";
+import type { CodeHost, HostCall, HostRun, Known } from "../plugins";
 import { redactAgentText } from "../runner-protocol";
-import { taskBranchKey, worktreeBranch } from "./sources";
+import { CI_WORKFLOW, newestRun } from "./candidate-ci";
+import { ciBranch, worktreeBranch } from "./sources";
 
 const suite = z.object({
   id: z.number(),
@@ -32,23 +27,7 @@ const suite = z.object({
   head_branch: z.string().nullish(),
   app: z.object({ slug: z.literal("github-actions") }).nullish(),
 });
-const runSchema = z.object({
-  id: z.number(),
-  check_suite_id: z.number(),
-  event: z.string(),
-  run_attempt: z.number(),
-  head_branch: z.string().nullable(),
-  head_sha: z.string(),
-  status: z.string(),
-  conclusion: z.string().nullable(),
-  updated_at: z.iso.datetime(),
-  run_started_at: z.iso.datetime().nullish(),
-  head_repository: z.object({ full_name: z.string() }).nullable(),
-});
 const activeJobReads = new Set<string>();
-const jobs = z.object({
-  jobs: z.array(z.object({ id: z.number(), name: z.string(), conclusion: z.string().nullable() })),
-});
 
 const ITEM_CI_DEADLINE_MS = 8_000;
 const ITEM_CI_ATTEMPTS = 6;
@@ -95,12 +74,10 @@ function deliverySuite(event: string, payload: unknown): ItemCiSuite | null {
   };
 }
 
-type BranchItem = Parameters<typeof worktreeBranch>[0] & Parameters<typeof taskBranchKey>[0];
+type BranchItem = Parameters<typeof worktreeBranch>[0];
 
 function branchItems<T extends BranchItem>(items: readonly T[], ref: string | null): T[] {
-  return items.filter(
-    (item) => ref === ciBranchForIssue(taskBranchKey(item)) || ref === worktreeBranch(item),
-  );
+  return items.filter((item) => ref === ciBranch(item) || ref === worktreeBranch(item));
 }
 
 export function* enqueueItemCiSteps(
@@ -127,88 +104,88 @@ export function* enqueueItemCiSteps(
 
 export function itemCiJob(
   store: Db,
-  binding: (repository: string) => GitHubBinding | null,
+  codeHost: (repository: string) => CodeHost | null,
 ): JobHandler {
   return async (job, context) => {
     const parsed = itemCiSuite.safeParse(job.payload);
     if (!parsed.success) return;
     if (!(await store.run((q) => releaseJobKeySteps(q, job)))) return;
-    await recordItemCi(store, parsed.data, binding, context.signal);
+    await recordItemCi(store, parsed.data, codeHost, context.signal);
   };
 }
 
-class ItemCiReadError extends Error {
-  constructor(
-    path: string,
-    readonly status: number,
-  ) {
-    super(`GitHub Actions read ${path} returned HTTP ${status}`);
-  }
+// Why: An answer that can't be read is no result, so the job reads it again.
+function known<T>(answer: Known<T>): T {
+  if (answer.known) return answer.value;
+  throw new Error(answer.reason);
 }
+
+const isoTime = (at: number) => new Date(at).toISOString().replace(".000Z", "Z");
 
 export async function recordItemCi(
   store: Db,
   found: ItemCiSuite,
-  binding: (repository: string) => GitHubBinding | null,
+  codeHost: (repository: string) => CodeHost | null,
   abort?: AbortSignal,
 ) {
-  const { repository, suiteId: id, head, branch } = found;
+  const { repository, head, branch } = found;
   const [owner, repo] = repository.split("/") as [string, string];
   const openItems = await store.run((q) => ciRunItemsSteps(q, owner, repo));
   if (openItems.length === 0 || (branch && branchItems(openItems, branch).length === 0)) return;
-  const github = binding(repository);
-  if (!github) return;
-  const token = await acquireOperationToken({ ...github, owner, repo }, "ci_read");
+  const host = codeHost(repository);
+  if (!host?.checkRuns) return;
   const signal = AbortSignal.any([
     AbortSignal.timeout(ITEM_CI_DEADLINE_MS),
     ...(abort ? [abort] : []),
   ]);
-  const get = async (path: string, accept?: "text") => {
-    const response = await github.client.request({
-      method: "GET",
-      path: `/repos/${repository}/actions/${path}`,
-      token,
-      accept,
-      signal,
-    });
-    if (response.status === 404) return null;
-    if (response.status !== 200)
-      throw new ItemCiReadError(path.replace(/\?.*$/, ""), response.status);
-    return response.body;
-  };
-  const runs = z.object({ workflow_runs: z.array(runSchema) });
-  const result = runs.safeParse(
-    await get(`workflows/ci.yml/runs?head_sha=${head}&check_suite_id=${id}`),
+  const runs = known(await host.checkRuns.runs(repository, head, { signal })).filter(
+    (run) => run.workflow.split("@")[0] === CI_WORKFLOW && (!branch || run.branch === branch),
   );
-  if (!result.success) return;
-  const run = result.data.workflow_runs.find(
-    (entry) =>
-      entry.check_suite_id === id &&
-      entry.head_sha === head &&
-      entry.head_repository?.full_name.toLowerCase() === repository.toLowerCase(),
+  for (const event of ["push", "change"] as const) {
+    const run = newestRun(runs.filter((one) => one.event === event && recorded(one, openItems)));
+    if (run) await recordRun(store, host, repository, run, openItems, { signal });
+  }
+}
+
+type OpenItem = BranchItem & { id: string };
+
+function recorded(run: HostRun, items: readonly OpenItem[]): boolean {
+  if (run.event === "push") return run.branch?.startsWith("paws-ci/") === true;
+  return (
+    run.branch?.startsWith("paws/") === true ||
+    items.some((item) => item.linkedPull?.headBranch === run.branch)
   );
-  if (!run?.head_branch) return;
-  const kind =
-    run.event === "push" && run.head_branch.startsWith("paws-ci/")
-      ? "candidate"
-      : run.event === "pull_request" &&
-          (run.head_branch.startsWith("paws/") ||
-            openItems.some((item) => item.linkedPull?.headBranch === run.head_branch))
-        ? "pull_request"
-        : null;
-  const items = branchItems(openItems, run.head_branch);
-  if (!kind || items.length === 0) return;
+}
+
+async function recordRun(
+  store: Db,
+  host: CodeHost,
+  repository: string,
+  run: HostRun,
+  openItems: readonly OpenItem[],
+  call: HostCall,
+) {
+  const items = branchItems(openItems, run.branch);
+  const runId = Number(run.run.runId);
+  if (items.length === 0 || !Number.isSafeInteger(runId)) return;
+  const failed = run.state === "failed";
+  const checks = failed ? known(await host.checks(repository, run.commit, call)) : [];
+  const ownFailures = checks.filter(
+    (check) => check.state === "failed" && check.run?.runId === run.run.runId,
+  );
+  const cancelled = new Set(
+    ownFailures.flatMap((check) => (check.cancelled ? [check.run?.jobId] : [])),
+  );
+  const completedAt = run.completedAt === null ? null : isoTime(run.completedAt);
   const row: Omit<CiRun, "itemId"> = {
-    head,
-    kind,
-    runId: run.id,
-    attempt: run.run_attempt,
-    status: run.status,
-    conclusion: run.conclusion,
-    updatedAt:
-      run.status === "in_progress" ? (run.run_started_at ?? run.updated_at) : run.updated_at,
-    completedAt: run.status === "completed" ? run.updated_at : null,
-    url: `https://github.com/${repository}/actions/runs/${run.id}/attempts/${run.run_attempt}`,
+    head: run.commit,
+    kind: run.event === "push" ? "candidate" : "pull_request",
+    runId,
+    attempt: run.attempt,
+    ...runResult(run, cancelled.size > 0 && cancelled.size === ownFailures.length),
+    updatedAt: completedAt ?? isoTime(run.startedAt ?? Date.now()),
+    completedAt,
+    url: run.url,
     failedJobs: null,
   };
   const itemIds = items.map((item) => item.id);
@@ -217,87 +194,71 @@ export async function recordItemCi(
   const attempt = `${repository.toLowerCase()}:${row.runId}:${row.attempt}`;
   if (activeJobReads.has(attempt)) return;
   activeJobReads.add(attempt);
-  let failed: CiFailedJob[];
+  let failedJobs: CiFailedJob[] | null | undefined;
   try {
-    let failedJobs = await store.run((q) => ciRunJobsSteps(q, row, itemIds));
+    failedJobs = await store.run((q) => ciRunJobsSteps(q, row, itemIds));
     if (failedJobs === undefined) return;
     if (failedJobs === null) {
-      const listed = jobs.safeParse(
-        await get(`runs/${run.id}/attempts/${run.run_attempt}/jobs?per_page=100`),
-      );
-      if (!listed.success) return;
-      failedJobs = listed.data.jobs
-        .filter((job) =>
-          ["failure", "timed_out", "startup_failure", "action_required"].includes(
-            job.conclusion ?? "",
-          ),
-        )
-        .map(({ id: jobId, name }) => ({
-          id: jobId,
+      const jobs = known(await host.checkRuns!.jobs(repository, run.run, run.attempt, call));
+      failedJobs = jobs
+        .filter(({ id, state }) => state === "failed" && !cancelled.has(id))
+        .map(({ id, name }) => ({
+          id: Number(id),
           name,
           tests: /^test(?:\s|$)/i.test(name) ? null : [],
         }));
     }
     const saved = failedJobs;
     await store.run((q) => saveCiRunJobsSteps(q, row, itemIds, saved));
-    failed = saved;
   } finally {
     activeJobReads.delete(attempt);
   }
-  for (const job of failed) {
+  for (const job of failedJobs) {
     if (
       job.tests !== null ||
       !(await store.transaction((q) => updateCiJobLogSteps(q, row, itemIds, job.id, [])))
     )
       continue;
-    const log = await get(`jobs/${job.id}/logs`, "text").catch((error: unknown) => {
-      journalCaught(error, "itemCi.jobLog", null);
-      return null;
-    });
-    const tests = typeof log === "string" ? failingTests(log, token) : [];
+    const tests = await testsFromLog(host, repository, run, String(job.id), call);
     if (tests.length)
       await store.transaction((q) => updateCiJobLogSteps(q, row, itemIds, job.id, tests));
   }
 }
 
+const CONCLUSIONS: Partial<Record<HostRun["state"], string>> = {
+  passed: "success",
+  failed: "failure",
+  skipped: "skipped",
+};
+
+function runResult(run: HostRun, cancelled: boolean): Pick<CiRun, "status" | "conclusion"> {
+  if (run.state === "queued") return { status: "queued", conclusion: null };
+  if (run.completedAt === null) return { status: "in_progress", conclusion: null };
+  const conclusion = cancelled ? "cancelled" : (CONCLUSIONS[run.state] ?? null);
+  return { status: "completed", conclusion };
+}
+
 export async function ciFailureDetails(
-  github: GitHubBinding,
-  { owner, repo }: { owner: string; repo: string },
+  host: CodeHost,
+  repository: string,
+  head: string,
   ci: CiProvenance,
   abort?: AbortSignal,
 ): Promise<string[]> {
-  const run =
-    /^https:\/\/github\.com\/([^/]+\/[^/]+)\/actions\/runs\/(\d+(?:\/attempts\/\d+)?)$/.exec(
-      ci.run ?? "",
-    );
-  const repository = `${owner}/${repo}`;
-  if (run?.[1]?.toLowerCase() !== repository.toLowerCase()) return [];
+  if (ci.run === null || !host.checkRuns) return [];
   const signal = AbortSignal.any([AbortSignal.timeout(8_000), ...(abort ? [abort] : [])]);
-  const token = await acquireOperationToken({ ...github, owner, repo }, "ci_read");
-  const get = (path: string, accept?: "text") =>
-    github.client.request({
-      method: "GET",
-      path: `/repos/${repository}/actions/${path}`,
-      token,
-      accept,
-      signal,
-    });
-  const listed = await get(`runs/${run[2]}/jobs?per_page=100`);
-  const parsed = jobs.safeParse(listed.status === 200 ? listed.body : null);
-  if (!parsed.success) return [];
+  const runs = await host.checkRuns.runs(repository, head, { signal });
+  const run = runs.known && runs.value.find(({ url }) => url === ci.run);
+  const jobs = run && (await host.checkRuns.jobs(repository, run.run, run.attempt, { signal }));
+  if (!run || !jobs || !jobs.known) return [];
   const failed = new Set(
     ci.checks.filter((check) => check.conclusion !== "success").map((check) => check.name),
   );
   const details = await Promise.all(
-    parsed.data.jobs
+    jobs.value
       .filter((job) => failed.has(job.name))
       .map(async (job) => {
-        const log = await get(`jobs/${job.id}/logs`, "text").catch((error: unknown) => {
-          journalCaught(error, "itemCi.jobLog", null);
-          return null;
-        });
-        const tests =
-          log?.status === 200 && typeof log.body === "string" ? failingTests(log.body, token) : [];
+        const tests = await testsFromLog(host, repository, run, job.id, { signal });
         return tests.map(
           ({ name, location }) => `- ${job.name}: ${name}${location ? ` (${location})` : ""}`,
         );
@@ -306,8 +267,19 @@ export async function ciFailureDetails(
   return details.flat();
 }
 
-function failingTests(log: string, token: string) {
-  const clean = cleanLogLines(redactAgentText(log, [token])).join("\n");
+async function testsFromLog(
+  host: CodeHost,
+  repository: string,
+  { run }: HostRun,
+  jobId: string,
+  call: HostCall,
+) {
+  const log = await host.checkLogs?.(repository, { ...run, jobId }, call);
+  return log?.state === "ready" ? failingTests(log.value) : [];
+}
+
+function failingTests(log: string) {
+  const clean = cleanLogLines(redactAgentText(log, [])).join("\n");
   const xml = clean.match(/<(testsuites?)\b[\s\S]*?<\/\1>/)?.[0];
   const junit = xml && parseJunit(xml);
   const frames = (text: string) =>

@@ -497,7 +497,12 @@ export function createRemoteAgentRunner(options: {
       const need = await options.placement.setupNeed(placement);
       if (need?.reason === "sign-in-expired" && need.workspaceKey)
         throw await workspaceKeyWait(itemId, need.agent);
-      if (need && !(await startedWork(itemId))) throw new RunnerSetupRequired(need);
+      if (need && !(await startedWork(itemId))) {
+        // Why: Setup is complete when Paws can make a VM. A setup hold would wait for a runner that nobody starts.
+        if (need.reason === "no-runner" && (await options.placement.canCreateIssueVm?.(placement)))
+          throw noRunnerError(agent ?? "the agent", details);
+        throw new RunnerSetupRequired(need);
+      }
     }
     const accountCheck = untils.filter((until) => until > now()).sort((a, b) => a - b)[0];
     const resetsAt = agent

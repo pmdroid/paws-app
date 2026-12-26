@@ -1,4 +1,4 @@
-import { and, eq, inArray, lt } from "drizzle-orm";
+import { and, eq, inArray, lt, sql } from "drizzle-orm";
 import { JOB_KIND } from "../core";
 import { type Q, type Db } from "./db";
 import { enqueueJobSteps } from "./jobs";
@@ -128,11 +128,30 @@ export function* readSettingSectionsSteps(q: Q, names: readonly string[]) {
   return sections;
 }
 
+// Invariant: Two first starts must serialize even before any settings rows exist.
+function* lockSettingSectionsSteps(q: Q) {
+  yield* q.exec(
+    q.orm
+      .select({ lock: sql`pg_advisory_xact_lock(hashtextextended('settings-sections', 0))` })
+      .from(sql`(SELECT 1) AS lock_scope`),
+  );
+}
+
 export function* updateSettingSectionsSteps(
   q: Q,
   names: readonly string[],
   change: (stored: Sections) => Sections,
   now = Date.now(),
+) {
+  yield* lockSettingSectionsSteps(q);
+  yield* writeLockedSectionsSteps(q, names, change, now);
+}
+
+function* writeLockedSectionsSteps(
+  q: Q,
+  names: readonly string[],
+  change: (stored: Sections) => Sections,
+  now: number,
 ) {
   const stored = yield* readSettingSectionsSteps(q, names);
   const next = change(stored);
@@ -165,9 +184,10 @@ export function* convertConfigSettingsSteps(
   conversion: SettingsConversion,
   now = Date.now(),
 ) {
+  yield* lockSettingSectionsSteps(q);
   const text = yield* readSettingSteps(q, CONFIG_SETTINGS_KEY);
   const sections = text === null ? null : conversion.sectionsOf(text);
-  yield* updateSettingSectionsSteps(
+  yield* writeLockedSectionsSteps(
     q,
     conversion.names,
     (stored) => conversion.upgrade(sections ?? stored),

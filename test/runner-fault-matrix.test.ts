@@ -35,8 +35,9 @@ import {
   type Q,
 } from "../src/db";
 import { syncItemDependencies } from "../src/intake";
-import { BranchMovedError } from "../src/git";
-import { createGitHubGitReader, type GitHubClient } from "../src/github";
+import { boundGitHubHost } from "../src/code-host";
+import { BranchMovedError, createFakeRepositoryAccess, createRepositoryReader } from "../src/git";
+import type { GitHubClient } from "../src/github";
 import {
   createFakeLinearIssueLifecycle,
   createFakeTracker,
@@ -477,6 +478,8 @@ async function runRemoteFault(fault: Fault) {
   await git(["-C", source, "add", "."]);
   await git(["-C", source, "commit", "-m", "Fixture policy"]);
   await git(["clone", "--bare", source, origin]);
+  await git(["--git-dir", origin, "config", "uploadpack.allowFilter", "true"]);
+  const remote = createFakeRepositoryAccess({ "acme/fixture": origin });
   const main = await git(["--git-dir", origin, "rev-parse", "refs/heads/main"]);
   writeFileSync(join(source, "result.txt"), "candidate\n");
   await git(["-C", source, "add", "."]);
@@ -497,23 +500,6 @@ async function runRemoteFault(fault: Fault) {
         return {
           status: 200,
           body: { merge_base_commit: { sha: main }, ahead_by: files.length, files },
-        };
-      }
-      const tree = /^git\/trees\/([\da-f]{40})\?recursive=1$/.exec(resource);
-      if (tree) {
-        const entries = await git(["--git-dir", origin, "ls-tree", "-r", tree[1]!]);
-        const files = entries.split("\n").map((entry) => {
-          const [mode, type, sha, filePath] = entry.split(/\s+/);
-          return { mode, type, sha, path: filePath };
-        });
-        return { status: 200, body: { tree: files } };
-      }
-      const blob = /^git\/blobs\/([\da-f]{40})$/.exec(resource);
-      if (blob) {
-        const bytes = await git(["--git-dir", origin, "cat-file", "blob", blob[1]!]);
-        return {
-          status: 200,
-          body: { encoding: "base64", content: Buffer.from(bytes).toString("base64") },
         };
       }
       const ref = resource.startsWith("git/ref/") && (await gitRef(`refs/${resource.slice(8)}`));
@@ -829,6 +815,7 @@ async function runRemoteFault(fault: Fault) {
       publicationGitExec: unownedGitExec,
       githubMirrors: sealed,
       githubForRepository: () => binding,
+      codeHostForRepository: () => boundGitHubHost(binding, remote),
       retryBaseMs: 10,
       placementPollMs: 5,
       launch() {
@@ -1414,8 +1401,8 @@ async function runRemoteFault(fault: Fault) {
 
   try {
     useGitReader(
-      createGitHubGitReader({
-        locate: (path) => (path === mirror ? { ...binding, owner: "acme", repo: "fixture" } : null),
+      createRepositoryReader({
+        locate: (path) => (path === mirror ? { access: remote, repository: "acme/fixture" } : null),
       }),
     );
     await worker.orchestrator.onLinearEvent({

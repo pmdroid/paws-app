@@ -179,6 +179,10 @@ type PlacementOptions = {
   store: Db;
   apiKeySteps?: (q: Q, accountId: string) => Steps<boolean>;
   sessionActorSteps?: (q: Q, sessionId: string) => Steps<string | undefined>;
+  canCreateIssueVmSteps?: (
+    q: Q,
+    input: { workspaceId: string; memberUserId: string; at: number },
+  ) => Steps<boolean>;
   now?: () => number;
 };
 
@@ -944,6 +948,17 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
           { ...owner, itemId: input.itemId },
           input.profile.agent,
         );
+      }),
+    canCreateIssueVm: (input: PlacementRequest) =>
+      store.run(function* (q) {
+        const owner = yield* eligibilitySteps(q, yield* scopeSteps(q, input));
+        return options.canCreateIssueVmSteps && owner.ownerUserId
+          ? yield* options.canCreateIssueVmSteps(q, {
+              workspaceId: owner.workspaceId,
+              memberUserId: owner.ownerUserId,
+              at: now(),
+            })
+          : false;
       }),
     repositoryRefusals: (input: PlacementRequest) =>
       store.run((q) =>

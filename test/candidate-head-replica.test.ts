@@ -35,13 +35,8 @@ import {
   type PgliteDb,
 } from "../src/db";
 import { defaultGitExec, GitCommandError, type GitExec } from "../src/git";
-import {
-  CI_TEST_SHARDS,
-  createFakeCiRuns,
-  createFakeGitHub,
-  type FakeCiRun,
-  pushBranch,
-} from "../src/github";
+import { createFakeCiRuns, createFakeGitHub, type FakeCiRun, pushBranch } from "../src/github";
+import { CI_TEST_SHARDS } from "../src/loop/candidate-ci";
 import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
 import { attachOrchestrator, itemPathId, type AgentLaunch } from "../src/loop";
 import { findOpenQuestion } from "../src/questions";
@@ -190,7 +185,7 @@ function instance(input: {
             rerunPosts++;
             return { status: 201, body: {} };
           }
-          if (head && request.path.includes("event=push") && rerunPosts && ++readsAfterPost === 1) {
+          if (head && rerunPosts && ++readsAfterPost === 1) {
             const run = ciRuns.runs[0]!;
             run.run_attempt = 2;
             run.conclusion = "success";
@@ -206,6 +201,7 @@ function instance(input: {
               head_sha: head,
               head_branch: "paws-ci/acme-7",
               conclusion: "cancelled",
+              jobs: CI_TEST_SHARDS.map((name) => ({ name, conclusion: "cancelled" })),
             });
           return ciRuns.respond(request) ?? client.request(request);
         },
@@ -501,9 +497,8 @@ test.each(["imported", "refused", "cancelled", "spent"])(
       const question = (await findOpenQuestion(a.db, "ses_1"))!;
       expect(question.options).toContain("Retry Closeout");
       const jobs = CI_TEST_SHARDS.map((name) => ({ name, conclusion: "success" }));
-      const receipt = { sha: recorded.sha, run_id: 41, run_attempt: 1, jobs };
       if (!interruptedCi)
-        ciRuns.push({ id: 41, head_sha: recorded.sha, head_branch: "paws-ci/acme-7", receipt });
+        ciRuns.push({ id: 41, head_sha: recorded.sha, head_branch: "paws-ci/acme-7", jobs });
       if (local)
         await recordCiRerun(a.db, {
           itemId: item.id,

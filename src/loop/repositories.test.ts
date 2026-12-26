@@ -9,12 +9,12 @@ import {
   writeRepositoryDescriptionSteps,
   type Db,
 } from "../db";
-import { createFakeSnapshotReader } from "../github";
 import { createFakeRepositoryConfigReader } from "../repository-config";
 import { listedRepository, repositoryGrant, repositoryNote, repositoryTools } from "./repositories";
 import { insertWorkItemSteps, withoutForeignKeys } from "../../test/pglite-fixtures";
 import { validHostToolDefinitions } from "../../test/host-tool-definitions";
 import { tempStore } from "../../test/pglite";
+import { createRepositoryHost } from "../../test/repository-host";
 
 const stores: { close(): Promise<void> }[] = [];
 afterAll(() => Promise.all(stores.map((store) => store.close())));
@@ -83,17 +83,18 @@ async function setup(options: { mode?: string; repositories?: string[] } = {}) {
   });
   const run = await db.run((q) => insertRunSteps(q, { itemId: "item", now: 0 }));
   const item = (await db.run((q) => getWorkItemSteps(q, "item")))!;
-  const reader = createFakeSnapshotReader(
+  const { host } = createRepositoryHost(
     Object.fromEntries(
-      [...repositories, "other/secret"].map((name) => [
-        name,
-        { visibility: "private" as const, refs: { main: SHA }, defaultRef: "main", files: {} },
-      ]),
+      [...repositories, "other/secret"].map((name) => [name, { commit: SHA, files: {} }]),
     ),
   );
   const lines: string[] = [];
-  const granted = repositoryGrant({ store: db, reader, journal: (line) => lines.push(line) });
-  return { db, item, runId: run.id, reader, lines, granted };
+  const granted = repositoryGrant({
+    store: db,
+    codeHost: () => host,
+    journal: (line) => lines.push(line),
+  });
+  return { db, item, runId: run.id, host, lines, granted };
 }
 
 test("a code-mode item's brief lists the delegator's other repositories with descriptions", async () => {
@@ -172,7 +173,7 @@ test("a listed repository is found by the run's list alone", async () => {
 });
 
 test("granted refuses an unlisted repository, another mode, a removed one and an error", async () => {
-  const { db, granted, runId, reader, lines } = await setup();
+  const { db, granted, runId, host, lines } = await setup();
   expect(await granted(runId, "other/secret")).toBeNull();
   expect(await granted(runId, "acme/app")).toBeNull();
   expect(await granted("missing", "acme/web")).toBeNull();
@@ -189,7 +190,7 @@ test("granted refuses an unlisted repository, another mode, a removed one and an
     ),
   );
   expect(await granted(runId, "acme/docs")).toBeNull();
-  reader.resolve = () => Promise.reject(new Error("GitHub is down"));
+  host.files.resolve = async () => ({ state: "unavailable", message: "The host is down." });
   expect(await granted(runId, "acme/web")).toBeNull();
   await db.run((q) =>
     q.exec(
@@ -199,7 +200,7 @@ test("granted refuses an unlisted repository, another mode, a removed one and an
         .where(eq(q.t.workItemTask.itemId, "item")),
     ),
   );
-  reader.resolve = () => Promise.reject(new Error("must not be called"));
+  host.files.resolve = () => Promise.reject(new Error("must not be called"));
   expect(await granted(runId, "acme/web")).toBeNull();
   expect(lines.filter((line) => line.startsWith("run repository-grant"))).toEqual([]);
 });

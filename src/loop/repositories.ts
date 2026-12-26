@@ -10,8 +10,8 @@ import {
   type Steps,
   type WorkItemRecord,
 } from "../db";
-import type { GitHubSnapshotReader } from "../github";
 import { journal, journalCaught } from "../journal";
+import type { CodeHost } from "../plugins";
 import { repositoryDescriptionLine, type RepositoryConfigReader } from "../repository-config";
 import { delegatorSteps, type HostTools } from "./linear-tools";
 
@@ -146,19 +146,22 @@ export const listedRepository = (store: Db) => async (runId: string, repository:
 
 export function repositoryGrant(options: {
   store: Db;
-  reader: Pick<GitHubSnapshotReader, "resolve">;
+  codeHost(repository: string): Pick<CodeHost, "files"> | null;
   journal?: (line: string) => void;
 }) {
   return async (runId: string, repository: string): Promise<{ commit: string } | null> => {
     try {
       const found = await options.store.run((q) => listedRepositorySteps(q, runId, repository));
       if (!found) return null;
-      const snapshot = await options.reader.resolve(found.name, null, AbortSignal.timeout(30_000));
-      if (!snapshot) return null;
+      const main = await options
+        .codeHost(found.name)
+        ?.files.resolve(found.name, null, { signal: AbortSignal.timeout(30_000) });
+      if (main?.state !== "ready") return null;
+      const { commit } = main.value;
       (options.journal ?? journal)(
-        `run repository-grant item=${found.itemId} run=${runId} repository=${found.name} commit=${snapshot.commit}`,
+        `run repository-grant item=${found.itemId} run=${runId} repository=${found.name} commit=${commit}`,
       );
-      return { commit: snapshot.commit };
+      return { commit };
     } catch (error) {
       journalCaught(error, "loop.repositoryGrant", null, undefined, options.journal);
       return null;

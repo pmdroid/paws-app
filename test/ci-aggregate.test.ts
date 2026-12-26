@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { ciPattern } from "../src/closeout-spec";
-import { CI_TEST_SHARDS } from "../src/github";
+import { CI_TEST_SHARDS } from "../src/loop/candidate-ci";
 
 type Step = { shell?: string; name?: string; run?: string; env?: Record<string, string> };
 const workflow = Bun.YAML.parse(

@@ -2,6 +2,10 @@ import { afterEach, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
 import {
   SETTINGS_CONVERSION,
+  issueVmSettings,
+  readVmPluginOptions,
+  saveVmPluginOptions,
+  writeIssueVmSettings,
   loadSettings,
   parseConfigToml,
   SETTINGS_SECTIONS,
@@ -47,6 +51,9 @@ image = "ubuntu:24.04"
 
 [issue_vm]
 per_member = 2
+
+[vm_options.installation.fake]
+flavour = "small"
 
 [brief]
 template = "Summarise the issue.\\nKeep it short.\\n"
@@ -218,4 +225,75 @@ test("a string with a DEL character reads back after a save", async () => {
   expect(JSON.parse((await rows(db))["settings.brief"]!.value)).toEqual({
     template: "Keep\u007f short.",
   });
+});
+
+test("two startups preserve VM switches and old Paws reads the last saved values", async () => {
+  const db = await database();
+  const issue_vm = { exe_dev_image: true, exe_dev_standalone: true, boat_prepare_snapshot: false };
+  await db.transaction((q) =>
+    updateSettingSectionsSteps(q, SETTINGS_SECTIONS, () => ({
+      issue_vm,
+      vm_options: { installation: { "exe-dev": { retired: "keep" } } },
+    })),
+  );
+  await Promise.all([convert(db), convert(db)]);
+  const home = await open(db);
+  expect(issueVmSettings(loadSettings(home).issueVm)).toMatchObject({
+    exeDevImage: true,
+    exeDevStandalone: true,
+    boatPrepareSnapshot: false,
+  });
+  const spec = {
+    scope: "workspace",
+    restartRequired: false,
+    fields: [{ id: "prepareSnapshot", type: "boolean", label: "Prepare snapshot" }],
+  } as const;
+  await saveVmPluginOptions(home, "boat", spec, { prepareSnapshot: true }, "one");
+  await writeIssueVmSettings(home, { perMember: 4 });
+  const sections = await sectionSettings(db).read();
+  expect(sections.issue_vm).toEqual({ ...issue_vm, per_member: 4, boat_prepare_snapshot: true });
+  expect(sections.vm_options).toMatchObject({
+    installation: {
+      "exe-dev": { retired: "keep", exeDevImage: true, exeDevStandalone: true },
+      boat: { prepareSnapshot: true },
+    },
+  });
+  await updateSetting(db, "settings.issue_vm", () => JSON.stringify(issue_vm));
+  await convert(db);
+  const reopened = await open(db);
+  expect(readVmPluginOptions(reopened, "boat", spec, "two")).toEqual({ prepareSnapshot: true });
+  expect(loadSettings(reopened).issueVm?.boatPrepareSnapshot).toBe(true);
+});
+
+test("a fake VM provider validates scoped options and keeps fields removed from its form", async () => {
+  const db = await database();
+  const home = await open(db);
+  const spec = {
+    scope: "workspace",
+    restartRequired: false,
+    fields: [
+      {
+        id: "location",
+        type: "text",
+        label: "Region",
+        choices: [{ value: "north", label: "North" }],
+      },
+      { id: "fast", type: "boolean", label: "Fast" },
+    ],
+  } as const;
+  const save = (patch: Record<string, string | boolean>) =>
+    saveVmPluginOptions(home, "fake", spec, patch, "one");
+  const invalid: Record<string, string | boolean>[] = [
+    { location: "west" },
+    { fast: "yes" },
+    { unknown: true },
+  ];
+  for (const patch of invalid)
+    await expect(save(patch)).rejects.toThrow("Invalid VM plugin options.");
+  await save({ location: " north ", fast: false });
+  const smaller = { ...spec, fields: [spec.fields[1]] };
+  await saveVmPluginOptions(home, "fake", smaller, { fast: true }, "one");
+  expect(readVmPluginOptions(home, "fake", smaller, "one")).toEqual({ fast: true });
+  expect(readVmPluginOptions(home, "fake", spec, "one")).toEqual({ fast: true, location: "north" });
+  expect(readVmPluginOptions(home, "fake", spec, "two")).toEqual({});
 });

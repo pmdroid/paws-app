@@ -51,7 +51,7 @@ A new Paws can open for one owner on the computer it runs on, with no sign-in, H
 PAWS_SIGN_IN=local bun run paws
 ```
 
-Open `http://127.0.0.1:8787`. Paws creates the workspace and its owner at that first start and remembers the choice, so later starts work without the setting.
+Open `http://127.0.0.1:8787`. Paws creates the workspace and its owner at that first start and remembers the choice, so later starts work without the setting. [Run Paws on your own](standalone.md) covers the whole installation, with issue VMs on the same computer.
 
 An empty Paws opens on **New work**. Ask a question, or have Paws make a file or write a plan: none of these needs a repository. Changing code does, so Paws refuses that until it has one. You can save a draft right away. To run it, add an agent account in **Settings › Agent accounts** and a machine in **Workspace › Issue VMs**. A VM host can join without a GitHub App or a public address ([private enrollment address](runner-enrollment.md#a-private-enrollment-address)). Doctor shows Linear and GitHub as not connected, and that is not a failure.
 

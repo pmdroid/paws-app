@@ -24,12 +24,13 @@ export {
 export type { SettingSections } from "./settings-store";
 export { checkMemberVmSize, MEMBER_VM_PROVIDERS, memberVmSection } from "./member-vm";
 export type { MemberVmProviderName, MemberVmSize, VmSizes } from "./member-vm";
+export { issueVmSettings, parseIssueVmSettings, writeIssueVmSettings } from "./issue-vm";
 export {
-  issueVmSettings,
-  parseIssueVmSettings,
   patchIssueVmPluginOptions,
-  writeIssueVmSettings,
-} from "./issue-vm";
+  readVmPluginOptions,
+  saveVmPluginOptions,
+  vmConfigurationPatch,
+} from "./vm-options";
 export type { IssueVmSettings, StoredIssueVmSettings } from "./issue-vm";
 export {
   experimentalSettings,

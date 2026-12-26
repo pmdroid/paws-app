@@ -1,7 +1,6 @@
 import { acquireOperationToken } from "./auth/provider";
 import { githubCaller } from "./call-metrics";
-import { repositoryGet } from "./compare";
-import type { GitHubGitRepository } from "./git-reader";
+import { repositoryGet, type GitHubGitRepository } from "./compare";
 
 export type RunnerReleaseLookup = (
   repository: string,

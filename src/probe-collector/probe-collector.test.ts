@@ -12,12 +12,12 @@ import { createProbeCollection } from "./index";
 import { collectPullSources } from "./sources";
 import { distillPrompt } from "./distill";
 import {
-  createFakeReviewThreads,
-  type FakeReviewThread,
-  type GitHubClient,
-  type GitHubResponse,
-  type GitHubTokenProvider,
-} from "../github";
+  createFakeCodeHost,
+  type Change,
+  type ChangeComment,
+  type HostThread,
+  type MergedChange,
+} from "../plugins";
 const temps: string[] = [];
 const closers: Array<() => Promise<void>> = [];
 afterEach(async () => {
@@ -31,145 +31,183 @@ function tempDir(): string {
   return dir;
 }
 
-const tokenProvider: GitHubTokenProvider = { mode: "token", tokenFor: async () => "test-token" };
+const url = (number: number) => `https://code.example/acme/widgets/changes/${number}`;
+const change = (number: number) => ({ repository: "acme/widgets", number });
+const DAY = 86_400_000;
 
-type FakePull = {
-  number: number;
-  title: string;
-  mergedAt: string | null;
-  updatedAt: string;
-  mergeCommitSha?: string;
-  comments?: { author: string; body: string }[];
-  threads?: FakeReviewThread[];
-};
+function comment(
+  id: string,
+  login: string | null,
+  body: string,
+  kind: ChangeComment["kind"] = "conversation",
+): ChangeComment {
+  const author = login === null ? null : { login, bot: false };
+  return { id, kind, author, body, url: `https://code.example/comments/${id}`, createdAt: 0 };
+}
 
-function fakeGitHubClient(pulls: FakePull[]): GitHubClient & { paths: string[] } {
-  const threads = new Map(
-    pulls.map((pull) => [pull.number, createFakeReviewThreads(pull.threads ?? [])]),
-  );
-  const url = (number: number) => `https://github.com/acme/widgets/pull/${number}`;
-  const paths: string[] = [];
+function thread(more: Partial<HostThread>): HostThread {
   return {
-    paths,
-    async request({ method, path, body }): Promise<GitHubResponse> {
-      paths.push(`${method} ${path}`);
-      if (method === "GET" && path.startsWith("/repos/acme/widgets/pulls?"))
-        return {
-          status: 200,
-          body: path.includes("page=1")
-            ? pulls.map((pull) => ({
-                number: pull.number,
-                title: pull.title,
-                html_url: url(pull.number),
-                merged_at: pull.mergedAt,
-                updated_at: pull.updatedAt,
-                merge_commit_sha: pull.mergeCommitSha ?? null,
-              }))
-            : [],
-        };
-      const comments = /^\/repos\/acme\/widgets\/issues\/(\d+)\/comments/.exec(path);
-      if (method === "GET" && comments) {
-        const pull = pulls.find((entry) => entry.number === Number(comments[1]));
-        return {
-          status: 200,
-          body: (pull?.comments ?? []).map((comment, index) => ({
-            body: comment.body,
-            user: { login: comment.author },
-            html_url: `${url(pull!.number)}#issuecomment-${pull!.number}0${index}`,
-            created_at: pull!.updatedAt,
-          })),
-        };
-      }
-      if (method === "POST" && path === "/graphql") {
-        const number = (body as { variables?: { number?: number } }).variables?.number;
-        const answer = threads.get(number ?? -1)?.respond({ method, path, body });
-        if (answer) return answer;
-      }
-      return { status: 404, body: { message: "Not Found" } };
-    },
+    id: "t",
+    path: "a.ts",
+    line: null,
+    resolved: false,
+    outdated: false,
+    comments: [],
+    ...more,
   };
 }
 
-describe("collecting pull request comments", () => {
-  test("reads resolved and unresolved review threads and top-level comments from merged pull requests", async () => {
-    const client = fakeGitHubClient([
-      {
-        number: 12,
-        title: "Edit the first migration",
-        mergedAt: "2026-10-20T10:00:00Z",
-        updatedAt: "2026-10-20T10:00:00Z",
-        comments: [{ author: "ana", body: "Shipped migrations must never change." }],
-        threads: [
-          {
-            resolved: true,
-            path: "migrations/001.sql",
-            line: 3,
-            comments: [
-              {
-                author: "ben",
-                body: "Add a new migration instead of editing this one.",
-                url: "https://github.com/acme/widgets/pull/12#discussion_r1",
-              },
-              { author: "cy", body: "Done." },
-            ],
-          },
-          {
-            resolved: false,
-            path: "src/api.ts",
-            comments: [
-              {
-                author: "ana",
-                body: "Never remove a field from the API.",
-                url: "https://github.com/acme/widgets/pull/12#discussion_r2",
-              },
-            ],
-          },
-        ],
+type FakeMerge = {
+  number: number;
+  title: string;
+  mergedAt: number;
+  mergeCommit?: string;
+  comments?: ChangeComment[];
+  threads?: HostThread[];
+};
+
+function probeHost(merges: FakeMerge[], mostListed = 100) {
+  const { plugin, context, connection } = createFakeCodeHost();
+  const { changes } = plugin.host(context, connection);
+  const windows: number[] = [];
+  const find = (number: number) => merges.find((merge) => merge.number === number)!;
+  const host = {
+    changes: {
+      ...changes,
+      async read(ref: { number: number }) {
+        const { title, mergeCommit = null } = find(ref.number);
+        const end = { branch: "main", commit: "c".repeat(40) };
+        const value: Change = {
+          ref: change(ref.number),
+          url: url(ref.number),
+          title,
+          body: "",
+          state: "merged",
+          author: null,
+          head: end,
+          base: end,
+          mergeCommit,
+          createdAt: 0,
+        };
+        return { state: "ready" as const, value };
       },
-      {
-        number: 13,
-        title: "Closed without merging",
-        mergedAt: null,
-        updatedAt: "2026-10-21T10:00:00Z",
-        comments: [{ author: "ana", body: "Not merged, not a rule." }],
+      async comments(ref: { number: number }) {
+        return { state: "ready" as const, value: find(ref.number).comments ?? [] };
       },
-      {
-        number: 5,
-        title: "Too old",
-        mergedAt: "2026-06-01T10:00:00Z",
-        updatedAt: "2026-06-01T10:00:00Z",
-        comments: [{ author: "ana", body: "Older than the window." }],
-      },
-    ]);
+    },
+    async mergedSince(_repository: string, since: number) {
+      windows.push(Math.round((Date.now() - since) / DAY));
+      const listed = merges.filter(({ mergedAt }) => mergedAt >= since);
+      if (listed.length > mostListed)
+        return { known: false as const, reason: "The host didn't show all merged changes." };
+      const value: MergedChange[] = listed.map(({ number, title, mergedAt }) => ({
+        change: change(number),
+        title,
+        url: url(number),
+        mergedAt,
+      }));
+      return { known: true as const, value };
+    },
+    threads: {
+      list: async (ref: { number: number }) => ({
+        known: true as const,
+        value: find(ref.number).threads ?? [],
+      }),
+      reply: async () => ({ state: "refused" as const, message: "unused" }),
+      resolve: async () => ({ state: "refused" as const, message: "unused" }),
+    },
+  };
+  return { host, windows };
+}
+
+describe("collecting comments of merged changes", () => {
+  const merges = (): FakeMerge[] => [
+    {
+      number: 12,
+      title: "Edit the first migration",
+      mergedAt: Date.now() - 3 * DAY,
+      comments: [
+        comment("c1", "ana", "Shipped migrations must never change."),
+        comment("c2", "ana", "Looks good", "review"),
+        comment("c3", "ana", " "),
+      ],
+      threads: [
+        thread({
+          resolved: true,
+          path: "migrations/001.sql",
+          line: 3,
+          comments: [
+            comment("r1", "ben", "Add a new migration instead of editing this one.", "inline"),
+            comment("r2", null, "Done.", "inline"),
+          ],
+        }),
+        thread({
+          path: "src/api.ts",
+          comments: [comment("r3", "ana", "Never remove a field from the API.", "inline")],
+        }),
+      ],
+    },
+    { number: 5, title: "Too old", mergedAt: Date.now() - 100 * DAY },
+  ];
+  const since = () => new Date(Date.now() - 90 * DAY);
+
+  test("reads resolved and unresolved review threads and top-level comments", async () => {
+    const { host } = probeHost(merges());
     const collected = await collectPullSources({
-      client,
-      tokenProvider,
-      owner: "acme",
-      repo: "widgets",
-      since: new Date("2026-07-29T12:00:00Z"),
+      host,
+      repository: "acme/widgets",
+      since: since(),
     });
-    expect(collected.pulls.map((pull) => pull.number)).toEqual([12]);
-    expect(collected.sources.map(({ kind, url, title }) => ({ kind, url, title }))).toEqual([
+    expect(collected.pulls.map((pull) => pull.change.number)).toEqual([12]);
+    expect(collected.sources.map((source) => ({ ...source, text: undefined }))).toEqual([
       {
         kind: "pull_comment",
-        url: "https://github.com/acme/widgets/pull/12#issuecomment-1200",
+        url: "https://code.example/comments/c1",
         title: "#12 Edit the first migration: comment by ana",
+        text: undefined,
+        pull: 12,
       },
       {
         kind: "review_thread",
-        url: "https://github.com/acme/widgets/pull/12#discussion_r1",
+        url: "https://code.example/comments/r1",
         title: "#12 Edit the first migration: review thread on migrations/001.sql:3, resolved",
+        text: undefined,
+        pull: 12,
       },
       {
         kind: "review_thread",
-        url: "https://github.com/acme/widgets/pull/12#discussion_r2",
+        url: "https://code.example/comments/r3",
         title: "#12 Edit the first migration: review thread on src/api.ts, unresolved",
+        text: undefined,
+        pull: 12,
       },
-    ]);
+    ] as never);
     expect(collected.sources[1]!.text).toBe(
-      "ben: Add a new migration instead of editing this one.\n\ncy: Done.",
+      "ben: Add a new migration instead of editing this one.\n\nunknown: Done.",
     );
-    expect(client.paths.some((path) => path.includes("/issues/13/"))).toBe(false);
+  });
+
+  test("a host without merge history or threads gives no comments, and no error", async () => {
+    const { changes } = probeHost(merges()).host;
+    expect(
+      await collectPullSources({ host: { changes }, repository: "acme/widgets", since: since() }),
+    ).toEqual({ pulls: [], sources: [] });
+  });
+
+  test("a repository with too many merges gives its newest ones", async () => {
+    const many = [3, 20, 40, 80].map((days, i) => ({
+      number: i + 1,
+      title: `Change ${i + 1}`,
+      mergedAt: Date.now() - days * DAY,
+    }));
+    const { host, windows } = probeHost(many, 2);
+    const { pulls } = await collectPullSources({
+      host,
+      repository: "acme/widgets",
+      since: since(),
+    });
+    expect(pulls.map((pull) => pull.change.number)).toEqual([1, 2]);
+    expect(windows).toEqual([90, 45, 23]);
   });
 });
 
@@ -245,7 +283,14 @@ test("an admin keeps two supported rules as one code task without a runner", asy
     pawsRoot: tempDir(),
     locate: () => ({
       repository: { owner: "acme", repo: "widgets", remoteUrl: fixture.path },
-      github: { client: fakeGitHubClient([]), tokenProvider },
+      codeHost: probeHost([
+        {
+          number: 12,
+          title: "Edit the first migration",
+          mergedAt: Date.now() - DAY,
+          mergeCommit: fixture.broke,
+        },
+      ]).host,
     }),
   });
   expect((await start({ ...actor, repository: "private/example" })).status).toBe(403);
@@ -262,7 +307,7 @@ test("an admin keeps two supported rules as one code task without a runner", asy
     JSON.stringify({
       candidates: [
         rule,
-        { ...rule, id: "changelog", summary: "Update changelog" },
+        { ...rule, id: "changelog", summary: "Update changelog", breaks: [{ pull: 12 }] },
         { ...rule, id: "invented", sources: [{ source: "S2" }] },
       ],
     }),
@@ -278,6 +323,7 @@ test("an admin keeps two supported rules as one code task without a runner", asy
   expect(collection).toMatchObject({ omitted: 1 });
   expect(prompts[0]).not.toContain("Second document");
   expect(collection.candidates).toHaveLength(2);
+  expect(collection.candidates).toMatchObject([rule, rule].map(({ breaks }) => ({ breaks })));
   const keep = (...ids: string[]) =>
     start({ ...actor, action: "keep", id: collection.id, keep: ids });
   expect((await keep("invented")).status).toBe(400);

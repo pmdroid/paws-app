@@ -1,16 +1,10 @@
 import { ciPattern, type CiResult } from "../closeout-spec";
 import { isTransient } from "../core";
-import {
-  CI_TEST_SHARDS,
-  GitHubWorkspaceFault,
-  isGitHubWorkspaceFault,
-  githubRateLimitResetAt,
-  type CandidateCiResult,
-  type PassedCheck,
-  type PullCi,
-  type PullMergeable,
-} from "../github";
+import { RepositoryUnavailableError } from "../git";
 import type { FailedCiCheck } from "../merge";
+import type { HostCheck, HostRun } from "../plugins";
+import { CI_TEST_SHARDS, type CandidateCiResult } from "./candidate-ci";
+import type { ChangeCi } from "./change-ci";
 
 export const CI_RECHECK_BACKSTOP_MS = 15 * 60_000;
 export const CI_RECHECK_WAIT_MS = 45 * 60_000;
@@ -24,11 +18,10 @@ type CandidateTest =
 export async function testFromCandidateCi(input: {
   id: string;
   head: string;
-  read: (after?: { run: number; attempt: number }) => Promise<CandidateCiResult>;
-  rerun?: (run: number, reason: string) => Promise<boolean>;
+  read: (after?: HostRun) => Promise<CandidateCiResult>;
+  rerun?: ((run: HostRun, reason: string) => Promise<boolean>) | undefined;
   assertCurrent?: () => Promise<void>;
   deferred?: boolean;
-  runUrl: (run: number) => string;
   sleep: (ms: number) => Promise<void>;
   now: () => number;
   pollMs?: number;
@@ -36,22 +29,21 @@ export async function testFromCandidateCi(input: {
 }): Promise<CandidateTest> {
   const wait = input.maxWaitMs ?? CI_RECHECK_WAIT_MS;
   let deadline = input.now() + wait;
-  let after: { run: number; attempt: number } | undefined;
+  let after: HostRun | undefined;
   for (;;) {
     await input.assertCurrent?.();
     let unread: string | undefined;
-    let rateLimitResetAt: number | null = null;
+    let retryAt: number | undefined;
     const result = await input.read(after).catch((error: unknown): CandidateCiResult => {
-      if (isGitHubWorkspaceFault(error, true)) throw new GitHubWorkspaceFault(error);
-      rateLimitResetAt = githubRateLimitResetAt(error, input.now());
+      if (error instanceof RepositoryUnavailableError && error.retryAt === undefined) throw error;
+      if (error instanceof RepositoryUnavailableError) retryAt = error.retryAt;
       const reason = error instanceof Error ? error.message : String(error);
-      if (rateLimitResetAt === null && !isTransient(error)) return { state: "unusable", reason };
+      if (retryAt === undefined && !isTransient(error)) return { state: "unusable", reason };
       unread = reason;
       return { state: "pending" };
     });
     if (result.state === "passed" || result.state === "failed") {
-      const run = input.runUrl(result.run);
-      const url = result.state === "failed" ? `${run}/attempts/${result.attempt}` : run;
+      const { url } = result.run;
       const checks =
         result.state === "passed"
           ? CI_TEST_SHARDS.map((name) => ({ name, conclusion: "success", url }))
@@ -61,7 +53,7 @@ export async function testFromCandidateCi(input: {
     if (result.state === "interrupted" && input.rerun) {
       if (after || !(await input.rerun(result.run, result.reason)))
         return { kind: "local", reason: result.reason };
-      after = result;
+      after = result.run;
       deadline = input.now() + wait;
       continue;
     }
@@ -78,8 +70,8 @@ export async function testFromCandidateCi(input: {
     const now = input.now();
     const pollMs = input.pollMs ?? CANDIDATE_CI_POLL_MS;
     const waitMs =
-      rateLimitResetAt !== null
-        ? Math.min(Math.max(pollMs, rateLimitResetAt - now), Math.max(0, deadline - now))
+      retryAt !== undefined
+        ? Math.min(Math.max(pollMs, retryAt - now), Math.max(0, deadline - now))
         : pollMs;
     await input.sleep(waitMs);
   }
@@ -94,8 +86,8 @@ export type CiRecheck =
 
 export async function ciForRecheck(input: {
   mappings: readonly CiMapping[];
-  read: () => Promise<PullCi>;
-  conflicts?: () => Promise<boolean>;
+  read: () => Promise<{ ci: ChangeCi; conflicts: boolean }>;
+  runs?: () => Promise<readonly HostRun[]>;
   sleep: (ms: number) => Promise<void>;
   waitForDelivery?: (ms: number) => Promise<void>;
   now: () => number;
@@ -107,14 +99,17 @@ export async function ciForRecheck(input: {
   const deadline = input.now() + (input.maxWaitMs ?? CI_RECHECK_WAIT_MS);
   let previous = "";
   for (;;) {
-    if (await input.conflicts?.()) return { kind: "conflict" };
-    const ci = await input.read();
+    const { ci, conflicts } = await input.read();
+    if (conflicts) return { kind: "conflict" };
     if (ci.state === "green")
-      return { kind: "check", fromCi: fromGreenCi(input.mappings, ci.checks) };
+      return {
+        kind: "check",
+        fromCi: fromGreenCi(input.mappings, ci.checks, (await input.runs?.()) ?? []),
+      };
     if (ci.state === "failed") return { kind: "ci-failed", checks: ci.failedChecks };
     const now = input.now();
-    if (ci.state === "unknown" && ci.rateLimitResetAt !== undefined && now < deadline) {
-      await input.sleep(Math.max(0, ci.rateLimitResetAt - now));
+    if (ci.state === "unknown" && ci.retryAt !== undefined && now < deadline) {
+      await input.sleep(Math.max(0, ci.retryAt - now));
       continue;
     }
     if (ci.state === "unknown" || now >= deadline) return { kind: "check", fromCi: [] };
@@ -126,36 +121,23 @@ export async function ciForRecheck(input: {
   }
 }
 
-export function conflictsAt(read: PullMergeable | null, head: string): boolean {
-  return read !== null && read.open && read.head === head && read.merges === "conflict";
-}
-
 export function fromGreenCi(
   mappings: readonly CiMapping[],
-  checks: readonly PassedCheck[],
+  checks: readonly HostCheck[],
+  runs: readonly HostRun[] = [],
 ): CiResult[] {
   return mappings.flatMap((mapping) => {
     const pattern = ciPattern(mapping.ci);
     const matched = checks.filter((check) => pattern.test(check.name));
-    if (matched.length === 0 || matched.some((check) => check.conclusion !== "SUCCESS")) return [];
+    if (matched.length === 0 || matched.some(({ state }) => state !== "passed")) return [];
+    const linked = matched.find(({ url }) => url !== null);
+    const run = runs.find((one) => one.run.runId === linked?.run?.runId);
     return [
       {
         id: mapping.id,
-        run: runUrl(matched.find((check) => check.url !== null)?.url ?? null),
-        checks: matched.map((check) => ({
-          name: check.name,
-          conclusion: check.conclusion.toLowerCase(),
-          url: check.url,
-        })),
+        run: run?.url ?? linked?.url ?? null,
+        checks: matched.map(({ name, url }) => ({ name, conclusion: "success", url })),
       },
     ];
   });
-}
-
-function runUrl(url: string | null): string | null {
-  if (url === null) return null;
-  const run = /^(https:\/\/github\.com\/[^/]+\/[^/]+\/actions\/runs\/\d+)(?:\/job\/\d+.*)?$/.exec(
-    url,
-  );
-  return run?.[1] ?? url;
 }
