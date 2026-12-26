@@ -1,7 +1,6 @@
 import type { AppBotIdentity } from "../core";
-import { createAppTokenProvider, createFetchGitHubClient } from "../github";
+import { createAppTokenProvider, createFetchGitHubClient, gitHubAppBot } from "../github";
 import type { GitHubClient, TokenPurpose, TokenSignIn } from "../github";
-import { gitHubAppBot } from "./github-app";
 
 export type GitHubAuthSource = "app";
 

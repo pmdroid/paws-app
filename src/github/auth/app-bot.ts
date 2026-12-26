@@ -1,5 +1,6 @@
-import type { AppBotIdentity } from "../core";
-import { GitHubHttpError, signAppJwt, type GitHubClient } from "../github";
+import type { AppBotIdentity } from "../../core";
+import { signAppJwt } from "../jwt";
+import { GitHubHttpError, type GitHubClient } from "../types";
 
 export async function gitHubAppBot(input: {
   client: GitHubClient;

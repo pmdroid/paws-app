@@ -271,6 +271,7 @@ import {
   handlePluginPackages,
   installedPluginChecks,
   movedPluginChecks,
+  pluginSetup,
   runPluginCli,
   startInstalledPlugins,
 } from "./plugin-packages";
@@ -453,6 +454,7 @@ import {
   issueVmAdvanceJobVm,
   issueVmPlacementSteps,
   itemIssueVmRepositorySteps,
+  buildIssueVmProviders,
   type IssueVmDrivers,
 } from "./issue-vm";
 import {
@@ -865,12 +867,15 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     : options?.agentProviders;
   let agentLabels: ReadonlyMap<string, string> | undefined;
   let agentPlugins: ReturnType<typeof import("./plugins").createAgentProviderRegistry> | undefined;
-  const agentStore = agentProviders
-    ? postgresDb(database.store.orm, () =>
-        experimentalSettings(paths.home).pluginSystem ? agentLabels : undefined,
-      )
-    : database.store;
-  const store = observeDb(agentStore, (ms, site) => {
+  const vmCatalogues = buildIssueVmProviders(installedPlugins.vmProviders);
+  const providersStore = postgresDb(
+    database.store.orm,
+    agentProviders
+      ? () => (experimentalSettings(paths.home).pluginSystem ? agentLabels : undefined)
+      : undefined,
+    vmCatalogues,
+  );
+  const store = observeDb(providersStore, (ms, site) => {
     recordDuration("db.transaction", {}, ms);
     recordDbCall(ms, site);
   });
@@ -2562,6 +2567,13 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       costs: createCostsHandler(store),
       costExportStorage: s3,
       issueVmProviders,
+      pluginSetup: async () => {
+        const stored = await pluginPackages.list();
+        return {
+          agent: pluginSetup(installedPlugins, stored, "agent-provider"),
+          place: pluginSetup(installedPlugins, stored, "vm-provider"),
+        };
+      },
       doctor: async (scope) => {
         let sourceChecks: { name: string; ok: boolean; detail: string; fix?: string }[] = [];
         try {
@@ -2594,7 +2606,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                 ...installedPluginChecks(installedPlugins),
               ]
             : installedPluginChecks(installedPlugins);
-        const movedChecks = movedPluginChecks(await pluginPackages.movedInUse());
+        const movedChecks = movedPluginChecks((await pluginPackages.moved()).inUse);
         const failedKeys = await store.run((q) =>
           failedWorkspaceKeysSteps(q, scope?.workspaceId ?? undefined),
         );
@@ -2687,6 +2699,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           ...entries
             .filter(({ id }) => vmPlugins.resolveInstalled("vm-provider", id))
             .map((p) => ({ ...p, label: vmProviderInfo(p.id)!.label })),
+          ...(extra ? vmCatalogues : [])
+            .filter(
+              ({ id }) => !vmProviderInfo(id) && !extra?.resolveInstalled("vm-provider", id)?.vm,
+            )
+            .map(({ id, label }) => ({ id, label, canPlace: false })),
           ...(extra?.list() ?? []).flatMap(({ name, kind }) => {
             if (kind !== "vm-provider" || vmProviderInfo(name)) return [];
             const vm = extra?.resolveInstalled(kind, name)?.vm;
