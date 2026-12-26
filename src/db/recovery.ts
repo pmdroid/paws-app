@@ -36,7 +36,7 @@ import {
   shiftRunnerLeasesForDowntimeSteps,
 } from "./runner-lease";
 import { mergeCallInFlightSteps } from "./remote-merges";
-import { publicationHoldsRunSteps, PUBLICATION_RECOVERY_JOB } from "./runner-backend-reads";
+import { publicationHoldsRunSteps, PUBLISH_BUNDLE_JOB } from "./runner-backend-reads";
 import { ensureRestartQuestionSteps } from "./restart-hold";
 import {
   claimRunFromSteps,
@@ -464,7 +464,7 @@ export function* requeueOrphanedWorkSteps(q: Q, now: number): Steps<RecoveryResu
        AND NOT EXISTS (SELECT 1 FROM runner_work w WHERE w.run_id = i.current_run_id
          AND w.ended_at IS NULL AND w.lease_until > ${runnerLeaseCutoff(now)})
        AND NOT EXISTS (SELECT 1 FROM job j WHERE j.status IN ('pending', 'running')
-         AND j.job_key LIKE ${PUBLICATION_RECOVERY_JOB} || ':' || i.current_run_id || ':%')
+         AND j.job_key LIKE ${PUBLISH_BUNDLE_JOB} || ':' || i.current_run_id || ':%')
        AND (SELECT MAX(j.finished_at) FROM job j WHERE ${jobPayloadText(q, "j", "itemId")} = i.id)
          < ${now - ORPHAN_GRACE_MS}`,
       ),
