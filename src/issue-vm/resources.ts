@@ -1,4 +1,4 @@
-import type { VmProviderCatalogue } from "../core";
+import type { VmProviderCatalogue, VmCapacity } from "../core";
 import { vmProviders } from "../config";
 import { boatCatalogue, exeDevCatalogue, type VmProviderPlugin } from "../plugins";
 import { RUNNER_TEST_RESERVE, type TestCapacity, type IssueVm, type IssueVmSpec } from "../db";
@@ -24,38 +24,30 @@ export function buildIssueVmProviders(
 
 export function issueVmCatalog(providers: readonly VmProviderCatalogue[]) {
   const dates = providers.flatMap(({ catalogue }) => catalogue.pricesCheckedOn ?? []);
-  const sizes = providers.flatMap(({ id, catalogue }) => {
-    const listed = catalogue
-      .sizes()
-      .map(({ cpu: vcpus, memoryGb, diskGb, hourlyUsd, stoppedHourlyUsd }) => ({
-        vcpus,
-        memoryGb,
-        diskGb,
-        hourlyUsd,
-        stoppedHourlyUsd,
-      }));
-    return listed.length ? [[id, listed] as const] : [];
-  });
+  const capacity = ({ cpu: vcpus, memoryGb, diskGb }: VmCapacity) => ({ vcpus, memoryGb, diskGb });
+  const sizes = new Map<
+    string,
+    (Size & { hourlyUsd: number | null; stoppedHourlyUsd: number | null })[]
+  >();
+  const limits = new Map<string, Size[]>();
+  for (const { id, catalogue } of providers) {
+    const listed = catalogue.sizes();
+    if (listed.length)
+      sizes.set(
+        id,
+        listed.map((row) => ({
+          ...capacity(row),
+          hourlyUsd: row.hourlyUsd,
+          stoppedHourlyUsd: row.stoppedHourlyUsd,
+        })),
+      );
+    if (catalogue.limits) limits.set(id, catalogue.limits.map(capacity));
+  }
   return {
     checkedAt: dates.sort()[0] ?? null,
     labels: Object.fromEntries(providers.map((p) => [p.id, p.label])),
     sizes: Object.fromEntries(sizes),
-    limits: Object.fromEntries(
-      providers.flatMap(({ id, catalogue }) =>
-        catalogue.limits
-          ? [
-              [
-                id,
-                catalogue.limits.map(({ cpu: vcpus, memoryGb, diskGb }) => ({
-                  vcpus,
-                  memoryGb,
-                  diskGb,
-                })),
-              ],
-            ]
-          : [],
-      ),
-    ),
+    limits: Object.fromEntries(limits),
   };
 }
 
