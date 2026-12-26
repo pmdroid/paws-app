@@ -10,8 +10,6 @@ src/git/publication.ts 1
 src/host/index.ts 1
 src/install/usage.ts 1
 src/issue-vm/lifecycle.ts 3
-src/linear/intake-queue.ts 1
-src/linear/webhook.ts 1
 src/live-preview/runtime.ts 3
 src/loop/orchestrator.ts 10
 src/runner-daemon/daemon.ts 1
