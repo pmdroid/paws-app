@@ -15,6 +15,7 @@ import { providerCliPath } from "../acp";
 import { createCodexProvider } from "../plugins";
 import { onTmpfs, runnerCredentialProfile } from "../runner-execution";
 import {
+  rotatingRunnerCredential,
   RUNNER_CREDENTIAL_REFRESH_PROVIDER_MS,
   type RunnerAgentCredentialFiles,
 } from "../runner-protocol";
@@ -27,18 +28,37 @@ export async function refreshAgentCredential(
     argv: string[],
     options: Bun.Spawn.SpawnOptions<"ignore", "ignore", "ignore">,
   ) => { exited: Promise<number> } = Bun.spawn,
+  codex = () => createCodexProvider().signIns[0],
 ) {
   const selected = runnerCredentialProfile(agent);
   selected.validate(files);
-  if (agent === "codex") {
-    const [provider] = createCodexProvider().signIns;
-    const file = files.find((entry) => entry.path === ".codex/auth.json");
-    if (!file) throw new Error("Codex sign-in file is missing.");
-    return [...(await provider.refresh({ files: [file], expiresAt: 0 })).files];
-  }
-
   const { profile } = selected;
   if (!profile) throw new Error("Unsupported refresh profile");
+  if (profile.id === "codex") {
+    const file = files.find((entry) => entry.path === profile.stored);
+    const previous = rotatingRunnerCredential(files);
+    if (!file || previous?.agent !== profile.id) throw new Error("Invalid Codex device sign-in");
+    let renewed;
+    try {
+      renewed = await codex().refresh({ files: [file], expiresAt: 0 });
+    } catch {
+      // Security: Provider and JSON errors can include the sign-in.
+      throw new Error("Codex device sign-in refresh failed");
+    }
+    const result = [...renewed.files];
+    selected.validate(result);
+    const next = rotatingRunnerCredential(result);
+    if (
+      next?.agent !== profile.id ||
+      (previous.deviceAccount !== null && next.deviceAccount !== previous.deviceAccount) ||
+      !next.access ||
+      next.access === previous.access ||
+      next.issuedAt === null ||
+      (previous.issuedAt !== null && next.issuedAt <= previous.issuedAt)
+    )
+      throw new Error("Codex device sign-in was not renewed");
+    return result;
+  }
   if (!onTmpfs(tmpfs)) throw new Error("Claude refresh requires a tmpfs.");
   const home = mkdtempSync(join(tmpfs, "paws-claude-refresh-"));
   const path = profile.stored;

@@ -291,13 +291,12 @@ export function accessCredentialExpiry(files: RunnerAgentCredentialFiles): numbe
   }
   const file = files.find((entry) => entry.path === ".codex/auth.json");
   if (!file) return null;
-  const auth = JSON.parse(Buffer.from(file.data, "base64").toString());
+  const auth = parseCredentialJson(Buffer.from(file.data, "base64").toString());
+  if (!auth) throw new Error("Invalid Codex sign-in");
   if (auth.tokens?.refresh_token !== "") return null;
-  const claims = JSON.parse(
-    Buffer.from(auth.tokens.access_token.split(".")[1], "base64url").toString(),
-  );
-  if (!Number.isFinite(claims.exp)) throw new Error("Missing access token expiry");
-  return claims.exp * 1000;
+  const expires = time(jwtTimes(auth.tokens.access_token).exp, 1000);
+  if (expires === null) throw new Error("Missing access token expiry");
+  return expires;
 }
 
 export function rotatingRunnerCredential(files: RunnerAgentCredentialFiles) {
@@ -318,6 +317,8 @@ export function rotatingRunnerCredential(files: RunnerAgentCredentialFiles) {
     time(claims.iat, 1000) ?? (claude ? expiresAt : time(Date.parse(auth.last_refresh)));
   return {
     agent: claude ? ("claude" as const) : ("codex" as const),
+    deviceAccount:
+      !claude && typeof oauth.account_id === "string" && oauth.account_id ? oauth.account_id : null,
     access: typeof access === "string" ? access : null,
     expiresAt,
     issuedAt,
