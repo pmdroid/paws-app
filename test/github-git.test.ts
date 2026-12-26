@@ -2,7 +2,7 @@ import { chmod, mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, test } from "bun:test";
-import { runGitHubGit } from "../src/github";
+import { runGitHubGit } from "../src/git";
 
 const TOKEN = "gho_git_operation_secret";
 

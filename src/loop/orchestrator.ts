@@ -662,6 +662,7 @@ import {
   type PlacementRefusalCode,
 } from "../db";
 import { incrementCounter, recordDuration } from "../metrics";
+import { BranchMovedError, pushOutageCause, type GitExec, isMissingWorkingFolder } from "../git";
 import {
   addPullRequestLabels,
   removePullRequestLabels,
@@ -713,28 +714,24 @@ import {
   readCommit,
   readBranchWork,
   type BranchArrival,
-  BranchMovedError,
   NothingToPublishError,
   PullRequestWithheldError,
   ClosedPullAtHeadError,
   ForeignPullError,
   MergedPullAtHeadError,
   UPSTREAM_MAIN_REF,
-  pushOutageCause,
   GitHubHttpError,
   GitHubNetworkError,
   GitHubTokenError,
   mintInstallationToken,
   SquashServerError,
   githubRateLimitResetAt,
-  type GitExec,
   type GitHubBinding,
   type PullRequestMember,
   type GitHubTokenProvider,
   type PullMergeable,
   type PullCi,
   githubCaller,
-  isMissingWorkingFolder,
 } from "../github";
 import { checkHoldParkedSteps, holdForCheckSteps } from "./check-hold";
 import {

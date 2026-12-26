@@ -3,6 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, test } from "bun:test";
+import type { GitExec } from "../../git";
 import {
   INSTALLATION_PERMISSIONS,
   createAppTokenProvider,
@@ -13,7 +14,6 @@ import {
   pushBranch,
   readPullFacts,
   squashPull,
-  type GitExec,
   type GitHubClient,
   type GitHubTokenProvider,
 } from "../index";

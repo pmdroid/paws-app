@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { git } from "../../src/acp";
-import { runGitHubGit } from "../../src/github";
+import { runGitHubGit } from "../../src/git";
 import { createRunnerRepositories } from "../../src/runner-repositories";
 import type { RunnerCommand } from "../../src/runner-protocol";
 

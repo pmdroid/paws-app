@@ -1,6 +1,6 @@
 import type { AppBotIdentity } from "../core";
 import { createAppTokenProvider, createFetchGitHubClient } from "../github";
-import type { GitHubClient, TokenPurpose } from "../github";
+import type { GitHubClient, TokenPurpose, TokenSignIn } from "../github";
 import { gitHubAppBot } from "./github-app";
 
 export type GitHubAuthSource = "app";
@@ -12,6 +12,7 @@ export const MISSING_GITHUB_APP_MESSAGE =
 
 export type GitHubTokenProvider = {
   token(purpose?: TokenPurpose): Promise<string>;
+  signIn(purpose: TokenPurpose): Promise<TokenSignIn>;
   user(): Promise<{ login: string; id: number }>;
   readonly source: GitHubAuthSource;
   botIdentity?(): Promise<AppBotIdentity>;
@@ -52,6 +53,7 @@ export function createGitHubTokenProvider(config: GitHubTokenProviderConfig): Gi
     source: "app",
     botIdentity: resolveBot,
     token: (purpose = "push") => app.tokenFor(purpose),
+    signIn: app.signIn,
     user: async () => {
       const bot = await resolveBot();
       return { login: bot.login, id: bot.id };

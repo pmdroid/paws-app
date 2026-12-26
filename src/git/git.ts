@@ -13,7 +13,7 @@ const exec = promisify(execFile);
 
 const HELPER = `#!/bin/sh
 if [ "$1" = "get" ]; then
-  printf 'username=x-access-token\\n'
+  printf 'username=%s\\n' '$USERNAME'
   printf 'password=%s\\n' "$PAWS_GITHUB_TOKEN"
 fi
 `;
@@ -70,19 +70,27 @@ export function gitEnv(token?: string, base: NodeJS.ProcessEnv = process.env): N
  * It is not written into the helper file or git config.
  */
 export async function withCredential<T>(
-  token: string,
+  token: string | null,
   gitExec: GitExec,
   fn: (helper: { argsPrefix: string[]; env: NodeJS.ProcessEnv; exec: GitExec }) => Promise<T>,
-  options: { tokenInFile?: boolean; sleep?: (ms: number) => Promise<void> } = {},
+  options: {
+    username?: string;
+    tokenInFile?: boolean;
+    sleep?: (ms: number) => Promise<void>;
+  } = {},
 ): Promise<T> {
   const tokenInFile = options.tokenInFile === true;
-  if (/\s/.test(token)) throw new Error("refusing to pass a token that contains whitespace");
+  const username = options.username ?? "x-access-token";
+  if (token !== null && /\s/.test(token))
+    throw new Error("refusing to pass a token that contains whitespace");
+  if (!/^[\w.@+-]+$/.test(username)) throw new Error("refusing an unsafe Git username");
   const dir = await gitTempDirectory("paws-git-");
   const helperPath = path.join(dir, "cred.sh");
   const tokenPath = path.join(dir, "token");
+  const helper = HELPER.replace("$USERNAME", username);
   const script = tokenInFile
-    ? HELPER.replace('"$PAWS_GITHUB_TOKEN"', `"$(cat '${tokenPath.replaceAll("'", "'\\''")}')"`)
-    : HELPER;
+    ? helper.replace('"$PAWS_GITHUB_TOKEN"', `"$(cat '${tokenPath.replaceAll("'", "'\\''")}')"`)
+    : helper;
   await writeFile(helperPath, script, { mode: 0o700 });
   await chmod(helperPath, 0o700);
   try {
@@ -92,19 +100,33 @@ export async function withCredential<T>(
         "core.hooksPath=/dev/null",
         "-c",
         "credential.helper=",
-        "-c",
-        `credential.helper=${helperPath}`,
+        ...(token === null ? [] : ["-c", `credential.helper=${helperPath}`]),
       ],
-      env: gitEnv(tokenInFile ? undefined : token),
+      env: gitEnv(tokenInFile ? undefined : (token ?? undefined)),
       exec: retryGitTransport(
-        publicationExec(gitExec, tokenInFile ? { path: tokenPath, token } : undefined),
+        publicationExec(
+          scrubErrors(token ?? "", gitExec),
+          tokenInFile && token !== null ? { path: tokenPath, token } : undefined,
+        ),
         options.sleep,
-        (text) => redact(token, text),
+        (text) => redact(token ?? "", text),
       ),
     });
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+}
+
+// Security: Git's own output is an error's text and cause, so the token leaves it here.
+function scrubErrors(token: string, gitExec: GitExec): GitExec {
+  return (args, options) =>
+    gitExec(args, options).catch((error: unknown) => {
+      if (!(error instanceof GitCommandError)) throw error;
+      const stderr = redact(token, error.stderr);
+      const message = redact(token, error.message);
+      if (stderr === error.stderr && message === error.message) throw error;
+      throw new GitCommandError(error.args, stderr, message);
+    });
 }
 
 export async function git(

@@ -3,7 +3,6 @@ export default [
   "public-address",
   "process",
   "runner-failure",
-  "github",
   "runner-repositories",
   "runtimes",
   "journal",
@@ -17,4 +16,5 @@ export default [
   "runner-protocol",
   "runner-mise",
   "agent-sessions",
+  "git",
 ];

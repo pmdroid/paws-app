@@ -1,4 +1,5 @@
 import { isTransient, isTransientGitError } from "../core";
+import { RepositoryUnavailableError } from "../git";
 import { GitHubHttpError, GitHubNetworkError, GitHubTokenError } from "./types";
 
 export const GITHUB_WORKSPACE_RETRY_MS = 5 * 60_000;
@@ -18,6 +19,8 @@ export function isGitHubWorkspaceFault(error: unknown, githubRequest = false): b
     if (current instanceof GitHubHttpError && current.status >= 500) return true;
     if (current instanceof GitHubNetworkError || current instanceof GitHubWorkspaceFault)
       return true;
+    // Why: A rate limit names its own retry time, so it isn't held as a workspace fault.
+    if (current instanceof RepositoryUnavailableError && current.retryAt === undefined) return true;
     const { name, code, message, stderr, cause } = current as Record<string, unknown>;
     if (
       (typeof stderr === "string" && isTransientGitError(stderr)) ||

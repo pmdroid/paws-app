@@ -4,12 +4,11 @@ import { chmod, mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { runGitHubGit } from "./auth/git-transport";
+import { runGitHubGit, defaultGitExec, type GitExec } from "../git";
 import { rebaseOntoMain, squashPull } from "./merge";
 import { publishAccepted, pushBranch } from "./pulls";
-import { defaultGitExec } from "./git";
 import { fakeMergeReadiness, fakeRequiredChecks } from "./fake";
-import type { GitExec, GitHubClient } from "./types";
+import type { GitHubClient } from "./types";
 
 const exec = promisify(execFile);
 const roots: string[] = [];

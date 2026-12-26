@@ -10,7 +10,7 @@ import {
   PUBLICATION_STAGING_FAILURE,
   pushOutageProbeDelayMs,
   runGitHubGit,
-} from "../github";
+} from "../git";
 import { z } from "zod";
 import { createHash, randomUUID } from "node:crypto";
 import { RUNNER_ARTIFACT_CHUNK_BYTES } from "../runner-artifacts";

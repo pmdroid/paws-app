@@ -18,6 +18,7 @@ const TRANSIENT_ERROR_NAMES = new Set([
   "TimeoutError",
   "GitTransportError",
   "GitHubWorkspaceFault",
+  "RepositoryUnavailableError",
   "PolicyFetchError",
   "RemoteStartUnverified",
   "HostDiskFullError",

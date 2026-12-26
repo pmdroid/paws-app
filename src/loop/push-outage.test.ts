@@ -12,7 +12,7 @@ import {
   listOutbox,
   type Db,
 } from "../db";
-import { PushOutageError } from "../github";
+import { PushOutageError } from "../git";
 import { findOpenQuestion, getQuestion } from "../questions";
 import {
   PUSH_OUTAGE_QUESTION_MS,
