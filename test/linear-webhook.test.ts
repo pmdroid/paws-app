@@ -63,16 +63,17 @@ describe("linear webhooks", () => {
       release = resolve;
     });
     const calls: string[] = [];
-    const started = Date.now();
+    let followedUp = false;
     const response = await handleLinearWebhook(signedRequest(body, SECRET, "del-1"), SECRET, {
       store,
       now: () => now,
-      onEvent: (event) => {
+      onEvent: async (event) => {
         calls.push(event.dedupeKey);
-        return gate;
+        await gate;
+        followedUp = true;
       },
     });
-    expect(Date.now() - started).toBeLessThan(1_000);
+    expect(followedUp).toBe(false);
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ ok: true, duplicate: false });
     expect((await store.listUnhandled()).map((event) => event.dedupeKey)).toEqual([
@@ -97,6 +98,7 @@ describe("linear webhooks", () => {
     await waitFor(async () => (await store.listUnhandled()).length === 0, {
       what: "the delivered event to be marked handled",
     });
+    expect(followedUp).toBe(true);
     await close();
   });
 
