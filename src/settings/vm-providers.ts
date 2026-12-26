@@ -18,7 +18,6 @@ import {
   workspaceIssueVmProvidersSteps,
   issueVmSpendSettingsSteps,
   clearIssueVmSnapshotSteps,
-  workspaceMemberVmsSteps,
   type Db,
   type VmProviderCheckRow,
   type VmProviderKeyName,
@@ -170,7 +169,7 @@ export async function handleVmProvidersSettingsRequest(
     await writeMemberVmProviderOff(options.home, provider, body.off);
   } catch (error) {
     journalCaught(error, "vm-providers.handleVmProvidersSettingsRequest.write", null);
-    return json({ error: "Member VM settings could not be saved" }, 503);
+    return json({ error: "VM provider settings could not be saved" }, 503);
   }
   await options.audit("settings.vm_providers", `Turned ${provider} ${body.off ? "off" : "on"}`);
   return status(options);
@@ -209,12 +208,8 @@ async function status(options: VmProvidersSettingsOptions): Promise<Response> {
     off = loadSettings(options.home).vmSizes?.offProviders ?? [];
   } catch (error) {
     journalCaught(error, "vm-providers.status", null);
-    return json({ error: "Member VM settings could not be read" }, 503);
+    return json({ error: "VM provider settings could not be read" }, 503);
   }
-  const vms =
-    options.workspaceId === undefined
-      ? null
-      : await options.store.run((q) => workspaceMemberVmsSteps(q, options.workspaceId!));
   const catalogue = options.pluginCatalogue?.() ?? null;
   const saved = catalogue ? savedVmProviderKeys(options.home) : [];
   const snapshot: Record<string, string | null> = catalogue ? await snapshots(options) : {};
@@ -223,13 +218,7 @@ async function status(options: VmProvidersSettingsOptions): Promise<Response> {
       ? await options.store.run((q) => workspaceIssueVmProvidersSteps(q, options.workspaceId!))
       : [];
   const absent = [
-    ...new Set([
-      ...saved,
-      ...off,
-      ...Object.keys(snapshot).filter((k) => snapshot[k]),
-      ...issues,
-      ...(vms ?? []).map((vm) => vm.provider),
-    ]),
+    ...new Set([...saved, ...off, ...Object.keys(snapshot).filter((k) => snapshot[k]), ...issues]),
   ].filter(
     (id) => catalogue && id !== "host" && id !== "tailscale" && !catalogue.some((p) => p.id === id),
   );
@@ -257,23 +246,6 @@ async function status(options: VmProvidersSettingsOptions): Promise<Response> {
             : (KEYS[keyName(name)]?.status(options.home) ??
                 vmProviderTokenStatus(options.home, name)) === "readable",
           ...(name !== "tailscale" ? { off: off.includes(name) } : {}),
-          ...(name !== "tailscale" && vms !== null
-            ? {
-                vms: vms
-                  .filter((vm) => vm.provider === name)
-                  .map((vm) => ({
-                    vmName: vm.vmName,
-                    ...(absent.includes(name) ? { providerVmId: vm.providerVmId } : {}),
-                    runnerId: vm.runnerId ?? vm.deleteRunnerId,
-                    ...(vm.deleteStep === null
-                      ? { step: vm.failure === null ? vm.step : "failed", failure: vm.failure }
-                      : {
-                          step: vm.deleteFailure === null ? "deleting" : "delete failed",
-                          failure: vm.deleteFailure,
-                        }),
-                  })),
-              }
-            : {}),
           check: row === null ? null : publicCheck(row),
         },
       ] as const;

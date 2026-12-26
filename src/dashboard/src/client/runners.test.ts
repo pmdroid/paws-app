@@ -6,22 +6,14 @@ import {
   agentCatalogMarkup,
   compareVersions,
   listedRunners,
-  memberVmDeleteDialogMarkup,
-  memberVmMarkup,
-  runnerVmMarkup,
-  type MemberVm,
   runnerActionsMarkup,
   runnerDetailMarkup,
   runnerHistoryMarkup,
-  runnerRowMarkup,
-  membersRunnersMarkup,
-  runnerRailMarkup,
   runnerTallyMarkup,
   vmHostRailMarkup,
   vmHostRowMarkup,
   vmHostsMarkup,
   type VmHost,
-  yourRunnersMarkup,
   runnerRunningMarkup,
   runnerSlotsLabel,
   type Runner,
@@ -71,6 +63,24 @@ function gauge(html: string, name: string): string {
   );
 }
 
+/* Invariant: The host row and panel of the machine that `runner` describes. */
+function hostOf(of: Runner): VmHost {
+  return {
+    id: of.id,
+    name: of.name,
+    status: of.status,
+    online:
+      of.metrics !== null && of.metrics !== undefined && of.metrics.reportedAt > now - 120_000,
+    slots: of.slots ?? { used: of.running?.length ?? 0, total: 4 },
+    vm: { vcpus: 2, memoryGb: 4, diskGb: 30 },
+    addedBy: "Ada",
+  };
+}
+const runnerRowMarkup = (of: Runner, row: Parameters<typeof vmHostRowMarkup>[1]) =>
+  vmHostRowMarkup(hostOf(of), row, of);
+const runnerRailMarkup = (of: Runner, rail: Parameters<typeof vmHostRailMarkup>[1]) =>
+  vmHostRailMarkup(hostOf(of), rail, of);
+
 const view = {
   now,
   serverVersion: "1.2.0",
@@ -103,8 +113,10 @@ describe("runner list rows", () => {
     expect(html).toContain('href="/runners/01JRUNNER0000000000000000A"');
     expect(html).toContain('data-focus="open:01JRUNNER0000000000000000A">build-box</a>');
     expect(glyph(html)).toEqual(["idle", "Idle"]);
-    expect(html).toContain('<span class="runner-facts">ubuntu 24.04 · Ada · Claude</span>');
-    expect(html).toContain('title="0 of 4 slots in use">0/4 slots</span>');
+    expect(html).toContain(
+      '<span class="runner-facts">ubuntu 24.04 · Ada · VM host · Claude</span>',
+    );
+    expect(html).toContain('title="0 of 4 VMs in use">0/4 slots</span>');
     expect(html).toContain(">5s</span>");
     expect(html).toContain('<span class="mono">1.2.0</span>');
     expect(html).not.toContain("runner-price");
@@ -136,9 +148,9 @@ describe("runner list rows", () => {
     const states: [Partial<Runner>, string, string, string | null][] = [
       [{ status: "paused" }, "paused", "Paused", '<span class="runner-state">Paused</span>'],
       [
-        { status: "draining", idle: false },
+        { status: "draining", idle: false, slots: { used: 1, total: 4 } },
         "draining",
-        "Busy · Draining",
+        "Draining",
         '<span class="runner-state warn">Draining</span>',
       ],
       [{ status: "draining" }, "drained", "Drained", '<span class="runner-state ok">Drained'],
@@ -149,7 +161,7 @@ describe("runner list rows", () => {
         "Not picking up helper commands",
         '<span class="runner-state bad">Not picking up',
       ],
-      [{ idle: false }, "running", "Busy", null],
+      [{ slots: { used: 1, total: 4 } }, "running", "Running 1", null],
     ];
     for (const [patch, name, label, words] of states) {
       const html = runnerRowMarkup({ ...runner, ...patch }, row);
@@ -180,9 +192,8 @@ describe("runner list rows", () => {
       },
       row,
     );
-    expect(glyph(html)).toEqual(["offline", "Offline · Paused"]);
+    expect(glyph(html)).toEqual(["offline", "Offline"]);
     expect(html).toContain('<span class="runner-state bad">Offline</span>');
-    expect(html).toContain('<span class="runner-state">Paused</span>');
     expect(html).toContain(
       '<a class="runner-note bad" href="/settings/agent-accounts">Codex needs sign-in</a>',
     );
@@ -227,26 +238,29 @@ describe("runner list rows", () => {
         metrics: { ...runner.metrics!, reportedAt: now - 10 * 60_000 },
       },
     ];
-    const group = yourRunnersMarkup(list, row);
+    const hosts = list.map(hostOf);
+    const group = vmHostsMarkup(hosts, { ...row, runners: list, allowance: null });
     expect(group).toContain(
-      '<h2 class="ds-group" id="yours-heading">Your runners<span class="ds-count">3</span></h2>',
+      '<h2 class="ds-group" id="hosts-heading">Workspace VM hosts<span class="ds-count">3</span></h2>',
     );
     expect(group.match(/data-runner-row=/g)).toHaveLength(3);
     expect(group.match(/>2\/4 slots</g)).toHaveLength(2);
     expect(group.match(/role="columnheader"/g)).toHaveLength(4);
     expect(group).toContain(">CPU</span>");
     expect(group).not.toContain(">Price</span>");
-    expect(text(runnerTallyMarkup(list, [], row))).toBe("2 online 4/10 slots");
+    expect(text(runnerTallyMarkup(hosts, row))).toBe("2 online 4/10 slots");
     const prices = new Map([
       [list[0]!.id, 89],
       [list[1]!.id, 10.5],
       [list[2]!.id, null],
     ]);
-    expect(yourRunnersMarkup(list, { ...row, prices })).toContain("runner-price");
-    expect(text(runnerTallyMarkup(list, [host], { ...row, prices }))).toBe(
+    expect(vmHostsMarkup(hosts, { ...row, prices, runners: list, allowance: null })).toContain(
+      "runner-price",
+    );
+    expect(text(runnerTallyMarkup([...hosts, host], { ...row, prices }))).toBe(
       "3 online 5/12 slots $99.50/mo",
     );
-    expect(runnerTallyMarkup([], [], row)).toBe("");
+    expect(runnerTallyMarkup([], row)).toBe("");
   });
 
   test("a VM host is a row with its slots and the issues of its VMs", () => {
@@ -306,18 +320,6 @@ describe("runner list rows", () => {
     );
   });
 
-  test("members' runners are one group ordered by owner, left out when there are none", () => {
-    const list = ["Mara", "Ada"].map((ownerName, index) => ({
-      ...runner,
-      id: `01JRUNNER000000000000000${index}`,
-      ownerName,
-    }));
-    const html = membersRunnersMarkup(list, row);
-    expect(html.indexOf("Ada")).toBeLessThan(html.indexOf("Mara"));
-    expect(html).toContain('<span class="ds-count">2</span>');
-    expect(membersRunnersMarkup([], row)).toBe("");
-  });
-
   describe("the side panel", () => {
     const rail = {
       ...row,
@@ -365,6 +367,8 @@ describe("runner list rows", () => {
       );
       expect(facts).toEqual({
         Capacity: "2 of 4 slots in use",
+        "Each VM": "2 vCPUs · 4 GB|30 GB disk  Set in Workspace › Issue VMs",
+        "Added by": "Ada",
         Price: "$89/mo  Set in Costs › Settings",
         Host: "ubuntu 24.04|8 cores| CPU 95% , high  |mem 75%|disk 60%|load 0.50",
         Agents: "Claude 2.0.55",
@@ -702,7 +706,7 @@ describe("runner details", () => {
     );
     expect(
       runnerRowMarkup({ ...runner, slots: { used: 2, total: 10 } }, { now, serverVersion: null }),
-    ).toContain('title="2 of 10 slots in use"');
+    ).toContain('title="2 of 10 VMs in use"');
     expect(html).toContain('<span class="runner-state ok">Up to date</span>');
     expect(html).not.toContain("Signed in");
     expect(html).not.toContain("data-runner-sharing");
@@ -1200,169 +1204,6 @@ describe("hostEnrollmentCommand", () => {
     expect(carrying).toEqual([
       "printf '%s\\n' 'tok_en-123' | sudo install -o root -g root -m 0600 /dev/stdin /etc/paws-runner/enrollment-token",
     ]);
-  });
-});
-
-describe("member VM", () => {
-  const vm = (patch: Partial<MemberVm> = {}): MemberVm => ({
-    id: "vm",
-    vmName: "ada-paws",
-    step: "install",
-    failure: null,
-    runnerId: null,
-    size: null,
-    ...patch,
-  });
-
-  test("an uninstalled VM plugin offers recovery without delete", () => {
-    const missing = vm({
-      provider: "archive",
-      providerLabel: "Archive Cloud",
-      installed: false,
-      providerVmId: "vm-<abc>",
-      failure: "No driver",
-    });
-    for (const html of [
-      memberVmMarkup(missing, { busy: false, runner: null, own: true }),
-      runnerVmMarkup(missing, { busy: false }),
-    ]) {
-      expect(html).toContain("Archive Cloud");
-      expect(html).toContain("vm-&lt;abc&gt;");
-      expect(html).toContain("Plugin not installed");
-      expect(html).not.toContain("<button");
-    }
-  });
-
-  test("a failed setup shows the stored error, escaped, and only Delete VM", () => {
-    const failed = vm({ failure: "ada-paws: <install> failed" });
-    const html = memberVmMarkup(failed, { busy: false, runner: null, own: true });
-    expect(html).toContain("ada-paws: &lt;install&gt; failed");
-    expect(html.match(/<button/g)).toHaveLength(1);
-    expect(html).toContain('data-vm-delete="vm"');
-  });
-
-  test("a ready VM has a card only once its runner was removed", () => {
-    const ready = vm({ step: "ready", runnerId: runner.id });
-    for (const own of [true, false]) {
-      expect(memberVmMarkup(ready, { busy: false, runner, own })).toBe("");
-      expect(
-        memberVmMarkup(ready, { busy: false, runner: { ...runner, status: "paused" }, own }),
-      ).toBe("");
-      for (const gone of [null, { ...runner, status: "revoked" as const }]) {
-        const html = memberVmMarkup(ready, { busy: false, runner: gone, own });
-        expect(html).toContain("Runner removed");
-        expect(html).toContain('data-vm-delete="vm"');
-      }
-    }
-  });
-
-  const deleting = (patch: Partial<NonNullable<MemberVm["deleting"]>> = {}): MemberVm =>
-    vm({
-      step: "ready",
-      runnerId: runner.id,
-      deleting: {
-        step: "destroy",
-        failure: null,
-        blocked: [],
-        force: false,
-        steps: [
-          { step: "drain", state: "done", elapsedMs: 1000 },
-          { step: "tailnet", state: "done", elapsedMs: 2000 },
-          { step: "revoke", state: "done", elapsedMs: 500 },
-          { step: "destroy", state: "running", elapsedMs: 4000 },
-          { step: "clear", state: "pending", elapsedMs: null },
-        ],
-        ...patch,
-      },
-    });
-
-  test("Delete VM sits on the VM and opens a confirmation that names it", () => {
-    const html = memberVmMarkup(vm(), { busy: false, runner: null, own: true });
-    expect(html).toContain('data-vm-delete="vm"');
-    expect(html).toContain("Delete VM");
-    expect(memberVmMarkup(vm(), { busy: true, runner: null, own: true })).toMatch(
-      /data-vm-delete="vm"[^>]*disabled/,
-    );
-    const dialog = memberVmDeleteDialogMarkup(vm(), { busy: false });
-    expect(dialog).toContain("<dialog");
-    expect(dialog).toContain('Delete VM <span class="mono">ada-paws</span>?');
-    expect(dialog).toContain("will be destroyed on exe.dev");
-    expect(dialog).toContain("its runner removed from Paws");
-    expect(dialog).toContain('data-vm-delete-confirm="vm"');
-    expect(dialog).toContain("data-vm-delete-cancel");
-  });
-
-  test("a delete in progress shows its five steps instead of the setup", () => {
-    const html = memberVmMarkup(deleting(), { busy: false, runner, own: true });
-    expect(html.match(/data-vm-delete-step=/g)).toHaveLength(5);
-    expect(html).toContain('data-vm-delete-step="revoke" data-vm-state="done"');
-    expect(html).toContain('data-vm-delete-step="destroy" data-vm-state="running"');
-    expect(html).toContain("Deleting");
-    expect(html).not.toContain("data-vm-delete=");
-    expect(html).not.toContain("data-vm-delete-retry");
-  });
-
-  test("a failed delete step shows the error and Retry", () => {
-    const failed = deleting({
-      failure: "exe.dev deleteVm for ada-paws failed with HTTP 429 (rate_limited).",
-      steps: deleting().deleting!.steps.map((entry) =>
-        entry.step === "destroy" ? { ...entry, state: "failed" } : entry,
-      ),
-    });
-    const html = memberVmMarkup(failed, { busy: false, runner, own: true });
-    expect(html).toContain("rate_limited");
-    expect(html).toContain("Delete failed");
-    expect(html).toContain('data-vm-delete-retry="vm"');
-    expect(html).not.toContain("data-vm-delete-force");
-  });
-
-  test("a running task blocks the delete by name and offers Force delete", () => {
-    const blocked = deleting({
-      step: "drain",
-      failure: "PAS-901 is running on ada-paws.",
-      blocked: [{ itemId: "item", identifier: "PAS-901", title: "Fix <login>" }],
-      steps: deleting().deleting!.steps.map((entry, index) => ({
-        ...entry,
-        state: index === 0 ? "failed" : "pending",
-        elapsedMs: index === 0 ? 10 : null,
-      })),
-    });
-    const html = memberVmMarkup(blocked, { busy: false, runner, own: true });
-    expect(html).toContain("PAS-901");
-    expect(html).toContain("Fix &lt;login&gt;");
-    expect(html).toContain("Blocked");
-    expect(html).toContain('data-vm-delete-retry="vm"');
-    expect(html).toContain('data-vm-delete-force="vm"');
-    expect(html).toContain("the way Stop does");
-    const forced = memberVmMarkup(
-      { ...blocked, deleting: { ...blocked.deleting!, force: true } },
-      { busy: false, runner, own: true },
-    );
-    expect(forced).not.toContain("data-vm-delete-force");
-  });
-
-  test("another member's VM is named for its owner", () => {
-    const failed = vm({ id: "grace-vm", ownerName: "Grace Hopper", step: "create", failure: "x" });
-    const html = memberVmMarkup(failed, { busy: false, runner: null, own: false });
-    expect(html).toContain("Grace Hopper&#39;s VM");
-    expect(
-      memberVmMarkup({ ...deleting(), ownerName: "Alan" }, { busy: false, runner, own: false }),
-    ).toContain("Deleting Alan&#39;s VM");
-  });
-
-  test("a runner's page offers Delete VM for the VM behind it", () => {
-    const html = runnerVmMarkup(vm({ step: "ready", runnerId: runner.id }), { busy: false });
-    expect(html).toContain("exe.dev VM");
-    expect(html).toContain('data-vm-delete="vm"');
-    expect(runnerVmMarkup(deleting(), { busy: false })).toContain("data-vm-delete-step");
-  });
-
-  test("the runner row names its owner", () => {
-    const html = runnerRowMarkup(
-      { ...runner, ownerName: "Ada Lovelace" },
-      { now, serverVersion: null },
-    );
-    expect(html).toContain("ubuntu 24.04 · Ada Lovelace · Claude");
   });
 });
 
