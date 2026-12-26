@@ -42,7 +42,6 @@ export default {
     const journal: string[] = [];
     const restore = setJournalSink((line) => journal.push(line));
     const request = proof.github.client.request;
-    let inlineReads = 0;
     const ok = (body: unknown) => ({ status: 200, body });
     const comment = (id: number, login: string, body: string, association = "NONE") => ({
       id,
@@ -65,8 +64,8 @@ export default {
           comment(26, "reviewer", EARLY, "MEMBER"),
         ]);
       if (path.includes("/pulls/1/comments?")) {
-        if (++inlineReads === 1) return ok([]);
-        if (inlineReads > 2) return { status: 503, body: {} };
+        if (proof.launches.length < 2) return ok([]);
+        if (proof.launches.length > 2) return { status: 503, body: {} };
         return ok([
           { ...comment(24, "cursor[bot]", INLINE), path: "widgets.txt", line: 1 },
           { ...comment(25, "visitor", "Untrusted inline feedback."), path: "widgets.txt", line: 1 },
