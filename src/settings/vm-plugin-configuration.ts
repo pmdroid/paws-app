@@ -25,29 +25,7 @@ export function verifyVmWorkspaceAdmin(store: Db) {
   };
 }
 
-export function vmConfigurationPatch(description: VmSettingsDescription, value: unknown) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const entries: [string, VmSettingValue][] = [];
-  for (const [id, raw] of Object.entries(value)) {
-    const field = description.fields.find((candidate) => candidate.id === id);
-    if (!field) return null;
-    if (field.type === "boolean") {
-      if (typeof raw !== "boolean") return null;
-      entries.push([id, raw]);
-    } else {
-      if (typeof raw !== "string" || raw.length > 4096) return null;
-      const text = raw.trim();
-      if (
-        (field.required && !text) ||
-        (field.pattern && !new RegExp(field.pattern).test(text)) ||
-        (field.choices && !field.choices.some((choice) => choice.value === text))
-      )
-        return null;
-      entries.push([id, text]);
-    }
-  }
-  return entries.length ? Object.fromEntries(entries) : null;
-}
+export { vmConfigurationPatch } from "../config";
 
 export async function vmConfigurationView(
   settings: VmPluginSettings,

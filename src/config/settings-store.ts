@@ -1,3 +1,4 @@
+import { migrateVmOptions } from "./vm-options-migration";
 import type { DeploymentDefaults } from "./env";
 
 export type SettingSections = Record<string, unknown>;
@@ -14,6 +15,7 @@ export const SETTINGS_SECTIONS = [
   "agents",
   "vm_sizes",
   "issue_vm",
+  "vm_options",
   "brief",
   "time_limits",
   "item_limits",
@@ -166,6 +168,7 @@ export function knownConfigSection(section: string): boolean {
       section,
     ) ||
     /^vm_sizes\.(exe-dev|boat)$/.test(section) ||
+    /^vm_options(\.|$)/.test(section) ||
     /^(merge|checkout|skills|brief|time_limits)\./.test(section) ||
     /^agents\.(allowed|defaults|projects|presets)(\.|$)/.test(section)
   );
@@ -195,7 +198,7 @@ export function settingsSectionsOf(text: string): SettingSections {
     if (typeof value === "object" && value !== null && !Array.isArray(value))
       sections[name] = { ...(sections[name] as object | undefined), ...value };
   }
-  return sections;
+  return migrateVmOptions(sections);
 }
 
 type Keep = (section: string) => boolean;

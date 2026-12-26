@@ -1,0 +1,182 @@
+# Run Paws on your own, without GitHub or Linear
+
+A standalone Paws runs on one Linux computer for one person. It needs no Paws account, no GitHub App and no Linear workspace: you open the dashboard, sign one coding agent in, and Paws answers questions, writes plans and makes files. Each piece of work runs in an issue VM on the same computer. Results, files and transcripts stay in Paws's own folder.
+
+[What a standalone Paws can't do yet](#what-a-standalone-paws-cant-do-yet) lists the limits. To check a whole installation step by step, use the [checklist](#check-the-installation) at the end.
+
+## What you need
+
+- A computer with Ubuntu 24.04, `amd64` or `arm64`, root access and a working `/dev/kvm`.
+- By default Paws keeps 4 CPUs and 8 GB of memory for the host and gives each issue VM 2 CPUs and 4 GB. Two VMs at once need 8 CPUs and 16 GB that the system reports as usable, three need 10 CPUs and 20 GB. A computer sold with 16 GB reports a little less, so there keep less for the host. You choose the size of a VM when you add the machine, and what the host keeps later in **Workspace › Issue VMs**.
+- Free disk space for the VMs: 150 GB is enough for three.
+- A browser on that computer. A desktop is easiest. On a server, forward the same port over SSH: `ssh -L 8787:127.0.0.1:8787 <server>`, then open `http://127.0.0.1:8787`.
+- An account for one coding agent: Claude, Codex or OpenCode.
+
+Install the host tools:
+
+```sh
+sudo apt-get update
+sudo apt-get install -y curl git jq openssl unzip qemu-utils dosfstools mtools nftables lvm2 thin-provisioning-tools openssh-client polkitd
+```
+
+## Install Paws
+
+1. Install Bun 1.4.4 or newer, clone this repository, then install dependencies and build the dashboard. The commands in this guide run from the repository folder.
+
+   ```sh
+   bun install
+   bun run build:dashboard
+   ```
+
+2. Download the three files of [Build without GitHub](../deploy/issue-vm/README.md#build-without-github) for your computer into `/srv/paws-files`.
+
+These downloads, and Bun's own installer, are the only steps that use GitHub. Everything after them works with GitHub and Linear blocked.
+
+## Make a certificate for the issue VMs
+
+The dashboard listens only on `127.0.0.1`. The computer and its issue VMs reach Paws through two other addresses, which need HTTPS. Pick a name for them, `paws.home.arpa` here, and point it at the computer's own network address in `/etc/hosts`. Don't use `127.0.0.1` or `127.0.1.1`: an issue VM can't reach those. Give the computer a fixed address, or update this line when the address changes.
+
+```sh
+echo "192.168.1.20 paws.home.arpa" | sudo tee -a /etc/hosts
+```
+
+Then make a private CA and a certificate for that name:
+
+```sh
+mkdir -m 700 ~/paws-tls && cd ~/paws-tls
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 3650 \
+  -keyout ca.key -out ca.crt -subj "/CN=Paws private CA" \
+  -addext "keyUsage=critical,keyCertSign"
+openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
+  -keyout runner.key -out runner.csr -subj "/CN=paws.home.arpa"
+printf 'subjectAltName=DNS:paws.home.arpa\nextendedKeyUsage=serverAuth\n' > runner.ext
+openssl x509 -req -in runner.csr -CA ca.crt -CAkey ca.key -CAcreateserial \
+  -days 365 -extfile runner.ext -out runner.crt
+chmod 600 ca.key runner.key
+```
+
+The certificate lasts a year. Make a new one with the last two `openssl` commands and restart Paws before it runs out.
+
+## Start Paws
+
+Save these settings as `~/paws.env`, with your own folder in the last three lines:
+
+```sh
+PAWS_SIGN_IN=local
+PAWS_RUNNER_HOST=0.0.0.0
+PAWS_RUNNER_PORT=8788
+PAWS_RUNNER_URL=https://paws.home.arpa:8788
+PAWS_RUNNER_ENROLLMENT_HOST=0.0.0.0
+PAWS_RUNNER_ENROLLMENT_PORT=8789
+PAWS_RUNNER_ENROLLMENT_URL=https://paws.home.arpa:8789
+PAWS_RUNNER_TLS_KEY_PATH=/home/you/paws-tls/runner.key
+PAWS_RUNNER_TLS_CERT_PATH=/home/you/paws-tls/runner.crt
+PAWS_RUNNER_CA_PATH=/home/you/paws-tls/ca.crt
+```
+
+[Open Paws on your own computer](workspace-access.md#open-paws-on-your-own-computer) and [A private enrollment address](runner-enrollment.md#a-private-enrollment-address) explain them. Start Paws from the repository folder, as your own user:
+
+```sh
+bun --env-file="$HOME/paws.env" run paws
+```
+
+Open `http://127.0.0.1:8787`. An empty Paws opens on **New work** without asking for an account. To restart Paws, stop it with Ctrl+C and run the same command. Everything it stores is in `~/.paws`, so back that folder up while Paws is stopped.
+
+## Build the base disk
+
+Every issue VM starts from this disk. The build takes a while and downloads Ubuntu packages:
+
+```sh
+sudo PAWS_IMAGE_FILES=/srv/paws-files deploy/issue-vm/base-disk.sh build --out /var/lib/paws-issue-vm
+sudo PAWS_IMAGE_FILES=/srv/paws-files deploy/issue-vm/base-disk.sh check /var/lib/paws-issue-vm/paws-issue-vm-*.raw
+```
+
+If the computer runs Docker, let its firewall forward `pawsimg0` first ([Build](../deploy/issue-vm/README.md#build)).
+
+## Add this computer as the machine
+
+1. In Paws, open **Runners**, select **Add a machine**, enter a name and the size of each VM, then select **Create command**.
+2. Run the command on this computer within ten minutes. It installs the newest runner from `https://get.paws.boo` and connects it.
+3. Set up the disks and the VMs as root, as [Disks](../deploy/issue-vm/README.md#disks) and [VMs](../deploy/issue-vm/README.md#vms) describe, with the base disk you built and `150` GB for the pool. The pool file only takes the space it uses.
+4. Restart the runner, so that it finds the VM setup:
+
+   ```sh
+   sudo systemctl restart paws-runner.service
+   ```
+
+5. In **Runners**, select **Refresh runners**, then **Turn on**. A new machine stays paused until you do.
+
+Keep Paws and the runner on releases that belong together. A Paws that is newer than the newest runner in the package repository can fail at step 2 with apt's `Conflicting values set for option Signed-By`. When you publish your own releases, publish the runner before the dashboard, or together with it.
+
+## Sign one agent in
+
+Open **Settings › Agent accounts** and add one account. For Claude, run `claude setup-token` and paste the token. Codex and OpenCode show a code to enter in the browser. One agent is enough for questions, plans and files. Paws stores the sign-in encrypted and gives it only to the issue VMs that work for you, which keep it in memory.
+
+## Ask, plan and make files
+
+Select **New work** and choose **Ask a question**, **Write a plan** or **Make a file**. Leave the repository on **Choose later**. The first work takes longer, because Paws starts a VM for it.
+
+- **Answers and plans** appear on the work's page.
+- **Files** are listed there too, and stay after a restart. Paws keeps files up to 10 MiB each.
+- **Transcripts** are stored encrypted in `~/.paws/runner-transcripts`. Open one from the work's page.
+
+You can have 2 issue VMs at once, so a third piece of work waits until one is free. To change that, open **Workspace › Issue VMs** and set **Each member**. New work can also start in a VM that finished earlier work of yours and is asleep.
+
+## What a standalone Paws can't do yet
+
+- Change code. That needs a repository, and Paws can't connect GitHub or Linear while it is open without sign-in. It can't work on a folder on your computer either.
+- Serve more than one person, or a browser on another computer at another address. There are no invites.
+- Receive webhooks, or answer scripts and `curl`: only your own browser gets in.
+- Turn into a Paws with sign-in. To use Linear or GitHub, set up a new Paws with an empty database and [workspace access](workspace-access.md); the work of this one stays behind.
+- Run issue VMs on a computer without KVM, unless you use a [cloud provider](create-vm.md#issue-vms) and it can reach your two HTTPS addresses.
+
+Paws still contacts a few other addresses: the Paws and Ubuntu package repositories, your agent's model provider, and public lists of models. It works when the lists can't be reached.
+
+## Check the installation
+
+Use this list on a clean computer, before you rely on an installation or after an update. Write down the Paws version (`git rev-parse --short HEAD`), the runner version (`dpkg-query -W paws-runner`), the date and the result of every step. Stop at the first step that fails and keep its message.
+
+1. **Block GitHub and Linear.** After [Install Paws](#install-paws), save this as `block.sh` and run it with `bash block.sh`. It blocks the computer and its VMs until the next restart of the computer:
+
+   ```sh
+   list=$(mktemp)
+   curl -fsS https://api.github.com/meta | jq -r '(.web + .api + .git + .packages + .pages)[]' > "$list"
+   for name in github.com api.github.com codeload.github.com raw.githubusercontent.com \
+     objects.githubusercontent.com release-assets.githubusercontent.com ghcr.io \
+     linear.app api.linear.app; do
+     getent ahosts "$name" | awk '{ print $1 }' >> "$list"
+   done
+   sudo nft -f - <<RULES
+   table inet paws_offline {
+     set blocked4 { type ipv4_addr; flags interval; auto-merge; elements = { $(grep -v : "$list" | sort -u | paste -sd,) } }
+     set blocked6 { type ipv6_addr; flags interval; auto-merge; elements = { $(grep : "$list" | sort -u | paste -sd,) } }
+     chain output { type filter hook output priority 0; ip daddr @blocked4 counter reject; ip6 daddr @blocked6 counter reject; }
+     chain forward { type filter hook forward priority -10; ip daddr @blocked4 counter reject; }
+   }
+   RULES
+   rm "$list"
+   ```
+
+   `curl -I https://github.com` and `curl -I https://api.linear.app` must both fail now, and `curl -fI https://get.paws.boo/apt/paws.gpg` must work.
+
+2. **Open Paws without an account.** [Make the certificate](#make-a-certificate-for-the-issue-vms) and [start Paws](#start-paws) with a new `~/.paws`, adding `2>&1 | tee ~/paws.log` to the start command. The dashboard opens on **New work** and never asks who you are.
+3. **Build the base disk.** Both commands in [Build the base disk](#build-the-base-disk) finish without an error.
+4. **Add the machine.** After [Add this computer as the machine](#add-this-computer-as-the-machine), **Runners** shows it online and turned on.
+5. **Sign in one agent.** Only one account is listed in **Settings › Agent accounts**. Then run `sudo nft list table inet paws_offline` and note the three counters.
+6. **Run all three kinds of work at once.** To give each its own VM, first set **Each member** to 3 at once. Start a question ("What is a leap year?"), a plan ("Plan a backup of my photos") and a file ("Make a CSV file with the ten largest countries and their area"). `systemctl list-units 'paws-issue-vm@*'` shows three VMs, and each work ends with its answer, plan or file.
+7. **Compare the file after a restart.** Download the CSV file, restart Paws, download it again from the same page, and run `sha256sum` on both. The two lines must match. The transcript of each work still opens.
+8. **Check that a VM can't reach the dashboard.** Take the VM's slot from its unit name, `paws-issue-vm@<id>-<slot>-<cpus>-<memory>.service`. Ask Paws a question that has the agent run `curl -sS -m 5 http://<address>:8787/` in its shell and report the output, for `10.199.0.1`, `10.199.<slot>.1` and the computer's own network address. None may answer.
+9. **Look for the sign-in outside the VM.** With a Claude token, paste it at the first command, which doesn't show it. The others must print nothing, and `0` for the logs:
+
+   ```sh
+   read -rs TOKEN
+   grep -rlaF -f - ~/.paws ~/paws.log <<< "$TOKEN"
+   sudo grep -rlaF --exclude=pool.img -f - /var/lib/paws-runner /var/lib/paws-issue-vm-state /etc/paws-runner <<< "$TOKEN"
+   sudo journalctl -b | grep -caF -f <(printf '%s\n' "$TOKEN")
+   unset TOKEN
+   ```
+
+   Also check that no answer, plan, file or transcript shows it.
+
+10. **Check that Paws never tried GitHub or Linear.** Run `sudo nft list table inet paws_offline` again. The two counters under `output` count this computer, Paws and its runner included, and must be the same as after step 5. The one under `forward` counts the VMs, where an agent may try GitHub by itself.
+11. **Remove the block:** `sudo nft delete table inet paws_offline`.

@@ -8,7 +8,8 @@ const RUNNER_PACKAGES_URL = "https://get.paws.boo/apt/dists/stable/main/binary-a
 export async function latestRunnerRelease(
   fetcher: ExeDevFetch = (url, init) => fetch(url, init),
 ): Promise<string | null> {
-  return (await latestGitHubRelease(fetcher)) ?? (await latestPackagedRunner(fetcher));
+  // Why: A Paws that never connected GitHub shouldn't call it to learn its own runner's version.
+  return (await latestPackagedRunner(fetcher)) ?? (await latestGitHubRelease(fetcher));
 }
 
 async function latestPackagedRunner(fetcher: ExeDevFetch): Promise<string | null> {
