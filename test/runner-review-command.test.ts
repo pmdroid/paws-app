@@ -223,6 +223,7 @@ test("a Codex review finds pinned bun in login and non-login shells", async () =
     events: [
       { type: "thread.started", thread_id: "thread-1" },
       { type: "item.completed", item: { type: "agent_message", text: "[]" } },
+      { type: "turn.completed" },
     ],
   });
   expect(result.run.stopReason).toBe("end_turn");
@@ -283,6 +284,7 @@ test("a Codex review command runs at the run profile's effort", async () => {
     events: [
       { type: "thread.started", thread_id: "thread-1" },
       { type: "item.completed", item: { type: "agent_message", text: "[]" } },
+      { type: "turn.completed" },
     ],
   });
   expect(ran?.argv.slice(4, 6)).toEqual(["-c", "model_reasoning_effort=high"]);
@@ -331,7 +333,10 @@ test("a Claude review command runs /code-review at the profile's level with five
 test("a review command whose final message never parses fails the review with the reason", async () => {
   const { result } = await reviewOnRunner({
     agent: "codex",
-    events: [{ type: "item.completed", item: { type: "agent_message", text: "Looks good." } }],
+    events: [
+      { type: "item.completed", item: { type: "agent_message", text: "Looks good." } },
+      { type: "turn.completed" },
+    ],
   });
   expect(result.run.stopReason).toBe("error");
   expect(result.run.errorMessage).toContain("no session to re-ask");
@@ -360,6 +365,7 @@ test("a second-round Codex review receives the brief, the rule and the first rou
     events: [
       { type: "thread.started", thread_id: "thread-2" },
       { type: "item.completed", item: { type: "agent_message", text: "[]" } },
+      { type: "turn.completed" },
     ],
   });
   expect(ran?.argv).not.toContain("--base");

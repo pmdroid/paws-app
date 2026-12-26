@@ -20,6 +20,7 @@ import {
   type LivePreviewSystem,
 } from "../live-preview";
 import {
+  commandAgentPackage,
   externalProvider,
   redactAgentText,
   RunnerResultSchema,
@@ -33,6 +34,7 @@ import {
   agentCredentialReturnContext,
   sealForRunner,
   type RunnerResult,
+  type RunnerPluginAgentTarget,
 } from "../runner-protocol";
 import { checkoutPatterns, exclusionPatterns } from "../worktree-checkout";
 import {
@@ -211,7 +213,6 @@ import {
   type RunnerArtifact,
   type RunnerCommand,
   type ProviderCapability,
-  type ProviderLaunchRef,
   sameProvider,
   type RunnerEvent,
   type RunnerHandoverFailure,
@@ -1235,10 +1236,7 @@ export async function executeRunnerCommand(
   const job = RunnerJobSchema.parse(options.job);
   const command = job.command;
   if (process.getuid?.() === 0) throw new Error("Runner agents must run as a non-root user");
-  const agentPackage =
-    command.type === "run" && command.provider?.implementation
-      ? command.provider.program
-      : undefined;
+  const agentPackage = commandAgentPackage(command);
   // Invariant: A package's own program also reads and writes its sessions and database.
   const packageProgram = agentPackage && options.launch?.command;
   if (packageProgram) options = { ...options, sessionProgram: packageProgram };
@@ -1980,7 +1978,10 @@ export async function executeRunnerCommand(
         ? remoteCloseoutPolicy(emit, options.answer, options.signal ?? new AbortController().signal)
         : undefined;
     const mise = runnerMiseDirectories(options.home);
-    const providerCli = options.providerCli ?? ((cli: "claude" | "codex") => providerCliPath(cli));
+    // Invariant: A package never borrows the runner's own review tool.
+    const providerCli =
+      options.providerCli ??
+      (agentPackage ? undefined : (cli: "claude" | "codex") => providerCliPath(cli));
     /* Security: The runner's own bin folder (its Bun, mise, launchers) never reaches the task.
      * Paws starts those by absolute path; a repo that needs Bun declares it in mise.toml.
      */
@@ -2599,6 +2600,16 @@ export async function executeRunnerCommand(
                   agentExited: true,
                 };
               const agentName = command.profile.agent === "codex" ? "codex" : "claude";
+              if (!providerCli)
+                return {
+                  role: "reviewer",
+                  stopReason: "error",
+                  errorMessage: `The installed ${agentName} package has no review tool for this machine`,
+                  timedOut: false,
+                  cancelled: false,
+                  authRequired: false,
+                  agentExited: true,
+                };
               emit({
                 type: "progress",
                 text:
@@ -3161,7 +3172,7 @@ export async function executeRunnerCommand(
         ...(command.agent === "claude" ? accountAgentEnv("claude", home) : {}),
       };
       const checked =
-        command.agent === "claude" || command.agent === "codex"
+        providerCli && (command.agent === "claude" || command.agent === "codex")
           ? await checkDeveloperLogin({
               cli: command.agent,
               executable: providerCli(command.agent),
@@ -3175,7 +3186,7 @@ export async function executeRunnerCommand(
         !run.authRequired &&
         !run.errorMessage &&
         (checked?.loggedIn ?? Boolean(run.identity));
-      if (authenticated && command.agent === "codex")
+      if (authenticated && providerCli && command.agent === "codex")
         agentLimits = codexLimits(
           await (options.codexRateLimits ?? readCodexRateLimits)(
             loginEnv,
@@ -3186,7 +3197,7 @@ export async function executeRunnerCommand(
             return null;
           }),
         );
-      if (authenticated && command.agent === "claude")
+      if (authenticated && providerCli && command.agent === "claude")
         agentLimits = claudeUsageLimits(
           await (options.claudeRateLimits ?? readClaudeRateLimits)(
             loginEnv,
@@ -3524,17 +3535,21 @@ export function pluginStopMessage(message: string, phrases: readonly string[] = 
 }
 
 function installedProgram(
-  provider: ProviderLaunchRef,
+  program: RunnerPluginAgentTarget | undefined,
   host: { base: string; status: string } | undefined,
 ) {
-  const { program, settingsSnapshotId: _settings, ...identity } = provider;
-  if (!program || program.agent !== provider.providerId || !agentProgramReady(program, host))
-    return;
+  if (!program || !agentProgramReady(program, host)) return;
   // Security: A package for a built-in agent starts with that agent's fixed arguments only.
   const access = agentAccessProfile(program.agent);
   if (access && !Bun.deepEquals([...access.args], program.program.args)) return;
-  const command = join(host?.base ?? RUNNER_AGENTS_BASE, "plugin-bin", program.agent);
-  return { provider: identity, command, args: program.program.args, auth: undefined };
+  const base = host?.base ?? RUNNER_AGENTS_BASE;
+  const review = join(base, "plugin-review-bin", program.agent);
+  return {
+    command: join(base, "plugin-bin", program.agent),
+    args: program.program.args,
+    auth: undefined,
+    ...(program.review && existsSync(review) ? { review } : {}),
+  };
 }
 
 export async function runRunnerWorker(options: {
@@ -3566,23 +3581,24 @@ export async function runRunnerWorker(options: {
   const job = readRunnerJob(spool, options.executionId);
   const outputDirectory = createRunnerResultDirectory(options.results, options.executionId);
   const binding = executionAccount(job.command);
-  const provider = job.command.type === "run" ? job.command.provider : undefined;
-  const installed =
-    provider?.runnerIntegrationId === "plugin"
-      ? installedProgram(provider, options.pluginInstallation)
-      : provider
-        ? options.providerIntegration
-        : undefined;
+  const provider = externalProvider(job.command);
+  const packaged =
+    commandAgentPackage(job.command) ??
+    (provider?.runnerIntegrationId === "plugin" ? provider.program : undefined);
+  const program = packaged && installedProgram(packaged, options.pluginInstallation);
+  const plugin = provider?.runnerIntegrationId === "plugin";
+  const installed = plugin || !provider ? program : options.providerIntegration;
   const missingSignIn = `No sign-in for ${binding?.agent} account ${binding?.account.accountId}: sign in under Settings › Agent accounts in Paws`;
   let signInError: string | undefined;
-  if (provider) {
-    if (!installed && provider.runnerIntegrationId === "plugin")
-      signInError = `The installed ${provider.providerId} program is not ready, or asks for more than Paws allows.`;
-    else if (!externalProvider(job.command)) {
-      if (!job.credentials) signInError = missingSignIn;
-    } else if (
+  if ((packaged || plugin) && !program)
+    signInError = `The installed ${packaged?.agent ?? provider?.providerId} program is not ready, or asks for more than Paws allows.`;
+  else if (provider) {
+    const { program: _program, settingsSnapshotId: _settings, ...identity } = provider;
+    const held = plugin ? identity : options.providerIntegration?.provider;
+    if (
       !installed ||
-      !sameProvider(provider, installed.provider) ||
+      !held ||
+      !sameProvider(provider, held) ||
       !isAbsolute(installed.command) ||
       job.credentials
     )
@@ -3591,7 +3607,7 @@ export async function runRunnerWorker(options: {
       !binding ||
       !(installed.auth ? [installed.auth] : (["api-key", "access-only"] as const)).some((auth) =>
         providerSignInReady(options.home, binding.account, owners, {
-          provider: installed.provider,
+          provider: held,
           auth,
           publicFields: {},
         }),
@@ -3611,6 +3627,9 @@ export async function runRunnerWorker(options: {
   return executeRunnerCommand({
     job,
     ...(installed ? { launch: { command: installed.command, args: installed.args } } : {}),
+    ...(packaged && program && "review" in program && program.review
+      ? { providerCli: () => program.review! }
+      : {}),
     inputs: readRunnerJobInputs(spool, options.executionId),
     ...(job.command.type === "run" || job.command.type === "review" || job.command.type === "checks"
       ? {

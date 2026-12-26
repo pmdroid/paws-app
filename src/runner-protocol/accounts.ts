@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
   RunnerPluginAgentTargetSchema,
+  type RunnerPluginAgentTarget,
   AgentPackageSchema,
   validAgentPackage,
   legacyAgent,
@@ -89,6 +90,13 @@ export function runnerAccountAgentUnsupported(agent: string): string | null {
 export function externalProvider(command: RunnerCommand): ProviderLaunchRef | undefined {
   if (command.type !== "run" || command.provider?.implementation) return undefined;
   return command.provider;
+}
+
+/* Invariant: The approved package whose programs this command starts, or undefined for the built-in ones. */
+export function commandAgentPackage(command: RunnerCommand): RunnerPluginAgentTarget | undefined {
+  if (command.type === "run")
+    return command.provider?.implementation ? command.provider.program : undefined;
+  return "agentPackage" in command ? command.agentPackage : undefined;
 }
 
 export function runnerCommandAccount(
