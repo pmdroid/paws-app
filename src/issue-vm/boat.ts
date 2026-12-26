@@ -3,7 +3,6 @@ import { journal } from "../journal";
 import {
   ACCOUNT_HOMES_TMPFS_COMMAND,
   enableIssueSwap,
-  hasBoatCode,
   isBootstrapError,
   isProvisioningError,
   type BootstrapClock,
@@ -17,6 +16,7 @@ import {
   boatCatalogue,
   boatVmDefinition,
   type createBoatVmPlugin,
+  hasBoatCode,
   type VmLifecycleReporter,
   type VmProviderPlugin,
   type VmRunnerBootstrap,
@@ -32,7 +32,7 @@ import {
 import { issueVmAptCommand } from "./resources";
 import type { StartQueue } from "./start-queue";
 
-import { BoatIssueVmError, WakeCheckError } from "./wake-error";
+import { IssueVmLifecycleError, WakeCheckError } from "./wake-error";
 export type IssueBoatVmAdapter = ReturnType<typeof createBoatVmPlugin>["adapter"];
 
 export type PreparedSnapshots = {
@@ -114,7 +114,7 @@ export function createRemoteVmLifecycle(options: RemoteVmOptions) {
   async function state(name: string): Promise<VmState> {
     const value = await adapter.status(name);
     if (value === "missing")
-      throw new BoatIssueVmError("lost", `${options.provider} no longer lists ${name}.`);
+      throw new IssueVmLifecycleError("lost", `${options.provider} no longer lists ${name}.`);
     return value === "paused" ? "stopped" : value;
   }
 
@@ -131,12 +131,12 @@ export function createRemoteVmLifecycle(options: RemoteVmOptions) {
       const seen = await state(name);
       if (seen === want) return;
       if (seen === "error")
-        throw new BoatIssueVmError(
+        throw new IssueVmLifecycleError(
           "failed",
           `${options.provider} reported an error for ${name} while ${action}.`,
         );
       if (clock.now() >= deadline)
-        throw new BoatIssueVmError(
+        throw new IssueVmLifecycleError(
           "timeout",
           `${name} did not finish ${action} within ${Math.round(ms / 1000)} s.`,
         );
@@ -222,8 +222,12 @@ export function createRemoteVmLifecycle(options: RemoteVmOptions) {
       budget.check("stopping");
       await stop(name, options.sleepMs ?? 60_000, budget);
     } catch (error) {
-      if (options.provider === "boat" && error instanceof BoatIssueVmError && error.code === "lost")
-        throw new BoatIssueVmError(
+      if (
+        options.provider === "boat" &&
+        error instanceof IssueVmLifecycleError &&
+        error.code === "lost"
+      )
+        throw new IssueVmLifecycleError(
           "retention",
           `boat deleted ${name} when it stopped, so issue VMs can't sleep between turns. Turn zero data retention off for the boat account, then try again.`,
         );
@@ -335,7 +339,7 @@ export function createBoatIssueVms(options: BoatIssueVmOptions): BoatIssueVms {
           timeoutMs: budget.within(300_000),
         });
         if (installed.exitCode !== 0)
-          throw new BoatIssueVmError(
+          throw new IssueVmLifecycleError(
             "failed",
             `Installing issue VM packages failed: ${installed.stderr.trim().slice(-300)}`,
           );
@@ -383,10 +387,10 @@ export function createBoatIssueVms(options: BoatIssueVmOptions): BoatIssueVms {
       if (seen === "stopped") return;
       if (seen === "stopping") return reach(name, "stopped", options.sleepMs ?? 60_000, "stopping");
       if (seen !== "running")
-        throw new BoatIssueVmError("failed", `${name} can't sleep while it is ${seen}.`);
+        throw new IssueVmLifecycleError("failed", `${name} can't sleep while it is ${seen}.`);
       const checked = await adapter.exec(name, ISSUE_VM_SLEEP_CHECK, { timeoutMs: 60_000 });
       if (checked.exitCode !== 0)
-        throw new BoatIssueVmError(
+        throw new IssueVmLifecycleError(
           "failed",
           `${name} can't sleep yet: ${checked.stderr.trim().slice(0, 300) || "the sign-in check failed"}`,
         );

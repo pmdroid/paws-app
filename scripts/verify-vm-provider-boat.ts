@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { createBoatVmPlugin } from "../src/plugins/builtins/boat";
-import { BOAT_ENDPOINT, createBoat, ProvisioningError } from "../src/provisioning";
+import { ProvisioningError } from "../src/provisioning";
+import { BOAT_ENDPOINT, createBoat } from "../src/plugins";
 
 const ORG = /^team_[a-zA-Z0-9]{1,64}$/;
 const ID = /^bx_[a-zA-Z0-9]{1,64}$/;

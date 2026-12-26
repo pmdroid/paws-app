@@ -22,7 +22,7 @@ export {
   ISSUE_VM_SPEND_PATH,
 } from "./http";
 export type { IssueVmGrantView, IssueVmHttpOptions, IssueVmMemberView } from "./http";
-export { BoatIssueVmError, WakeCheckError } from "./wake-error";
+export { IssueVmLifecycleError, WakeCheckError } from "./wake-error";
 export { vmAllocationChecks } from "./vm-allocation";
 export { createBoatIssueVms } from "./boat";
 export { BOAT_SNAPSHOT_EVERY_MS, BOAT_SNAPSHOT_JOB, createVmSnapshots } from "./snapshots";
@@ -56,7 +56,7 @@ export type {
 } from "./lifecycle";
 export { createBoatIssueVmDriver } from "./boat";
 export { createHostIssueVmDriver } from "./host";
-export { issueVmProviderVmId } from "./cloud";
+export { issueVmProviderVmId, pluginVmId } from "./cloud";
 export type { HostIssueVmDriverOptions } from "./host";
 export { createFirstBootIssueVmDriver } from "./first-boot";
 export { createHetznerIssueVmRuntime, loadHetznerIssueVmConfig } from "./hetzner-runtime";

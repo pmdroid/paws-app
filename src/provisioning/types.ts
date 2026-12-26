@@ -1,60 +1,11 @@
-export type ProvisioningOperation =
-  | "createVm"
-  | "deleteVm"
-  | "pauseVm"
-  | "execVm"
-  | "getVm"
-  | "listVms"
-  | "listPools"
-  | "adoptVm"
-  | "stopVm"
-  | "resumeVm"
-  | "closeInbound"
-  | "saveSnapshot"
-  | "readSnapshots"
-  | "deleteSnapshot";
-
-export type ProvisioningErrorCode =
-  | "invalid_name"
-  | "invalid_command"
-  | "no_token"
-  | "timeout"
-  | "invalid_response"
-  | "unauthorized"
-  | "conflict"
-  | "name_unavailable"
-  | "missing"
-  | "rate_limited"
-  | "unknown";
-
-export class ProvisioningError extends Error {
-  readonly operation: ProvisioningOperation;
-  readonly code: ProvisioningErrorCode;
-  readonly status: number | null;
-  readonly detail: string | null;
-  readonly retryAfterMs: number | null;
-
-  constructor(
-    operation: ProvisioningOperation,
-    code: ProvisioningErrorCode,
-    message: string,
-    status: number | null = null,
-    detail: string | null = null,
-    retryAfterMs: number | null = null,
-  ) {
-    super(message);
-    this.name = "ProvisioningError";
-    this.operation = operation;
-    this.code = code;
-    this.status = status;
-    this.detail = detail;
-    this.retryAfterMs = retryAfterMs;
-  }
-}
-
-export function isProvisioningError(value: unknown): value is ProvisioningError {
-  return value instanceof ProvisioningError;
-}
+export {
+  isVmProviderError as isProvisioningError,
+  VmProviderError as ProvisioningError,
+} from "../plugins";
+export type {
+  VmErrorCode as ProvisioningErrorCode,
+  VmOperation as ProvisioningOperation,
+} from "../plugins";
 
 export type ExeDevCreatedVm = {
   name: string;

@@ -7,4 +7,5 @@ export {
   pluginSetup,
   pluginState,
   startInstalledPlugins,
+  takeInstalledBoat,
 } from "./startup";
