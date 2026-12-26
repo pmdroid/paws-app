@@ -44,7 +44,7 @@ export {
   currentRequest,
   type AcpConversationEntry,
 } from "./lifecycle";
-export { accountAgentEnv, accountHomeEnv, minimalAgentEnv } from "./env";
+export { nativeAccountValues, accountAgentEnv, accountHomeEnv, minimalAgentEnv } from "./env";
 export { executeItem } from "./executor";
 export {
   readGoogleAiPlanCredential,
