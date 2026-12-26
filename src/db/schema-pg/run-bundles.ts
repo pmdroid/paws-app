@@ -1,5 +1,6 @@
 import { bigint, check, index, pgTable, text, uniqueIndex } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
+import type { RunBundleKind, RunPublication } from "../../runner-protocol";
 import { jsonb } from "./types";
 import { run, workItem } from "./items";
 import { workspace } from "./workspace";
@@ -12,15 +13,13 @@ export const runBundle = pgTable(
       .notNull()
       .references(() => workspace.id),
     repository: text().notNull(),
-    runId: text("run_id")
-      .notNull()
-      .references(() => run.id),
+    runId: text("run_id").references(() => run.id),
     itemId: text("item_id")
       .notNull()
       .references(() => workItem.id),
     commandId: text("command_id").notNull(),
-    generation: bigint({ mode: "number" }).notNull(),
-    kind: text().$type<"candidate" | "checkpoint">().notNull(),
+    generation: bigint({ mode: "number" }),
+    kind: text().$type<RunBundleKind>().notNull(),
     sequence: bigint({ mode: "number" }).notNull(),
     status: text().$type<"uploading" | "ready" | "discarded">().default("uploading").notNull(),
     sizeBytes: bigint("size_bytes", { mode: "number" }).default(0).notNull(),
@@ -31,6 +30,7 @@ export const runBundle = pgTable(
     candidateSha: text("candidate_sha"),
     expectedHead: text("expected_head"),
     outcome: jsonb(),
+    publication: jsonb().$type<RunPublication>(),
     createdAt: bigint("created_at", { mode: "number" }).notNull(),
     readyAt: bigint("ready_at", { mode: "number" }),
   },
@@ -41,8 +41,15 @@ export const runBundle = pgTable(
       table.kind,
       table.sequence,
     ),
+    uniqueIndex("run_bundle_rebase_key")
+      .on(table.commandId, table.sequence)
+      .where(sql`kind = 'rebase'`),
     index("run_bundle_status_idx").on(table.status),
-    check("run_bundle_check_1", sql`kind IN ('candidate','checkpoint')`),
+    check("run_bundle_check_1", sql`kind IN ('candidate','checkpoint','failed_run','rebase')`),
     check("run_bundle_check_2", sql`status IN ('uploading','ready','discarded')`),
+    check(
+      "run_bundle_check_3",
+      sql`(kind = 'rebase') = (run_id IS NULL) AND (kind = 'rebase') = (generation IS NULL)`,
+    ),
   ],
 );

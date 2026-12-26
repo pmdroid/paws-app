@@ -209,17 +209,21 @@ export async function deliverRepositoryCommands(
   });
 }
 
-function* currentSteps(q: Q, runnerId: string, commandId: string, at: number) {
+export function* currentRepositoryCommandSteps(q: Q, commandId: string, at: number) {
   const row = yield* repositoryCommandRowSteps(q, commandId);
-  if (!row || row.runnerId !== runnerId || row.state !== "delivered" || row.expiresAt <= at)
-    throw new RepositoryCommandDeniedError("Repository command is not current.");
+  if (row?.state !== "delivered" || row.expiresAt <= at) return null;
   const command = parse(row.payload);
-  if (
-    !(yield* activeRunnerSteps(q, runnerId, command.workspaceId)) ||
-    !(yield* itemMatchesSteps(q, command))
-  )
+  const current =
+    (yield* activeRunnerSteps(q, row.runnerId, command.workspaceId)) &&
+    (yield* itemMatchesSteps(q, command));
+  return current ? { row, command } : null;
+}
+
+function* currentSteps(q: Q, runnerId: string, commandId: string, at: number) {
+  const current = yield* currentRepositoryCommandSteps(q, commandId, at);
+  if (current?.row.runnerId !== runnerId)
     throw new RepositoryCommandDeniedError("Repository command is not current.");
-  return { row, command };
+  return current;
 }
 
 export async function issueRepositoryCommandGrant(
@@ -237,22 +241,28 @@ export async function issueRepositoryCommandGrant(
   });
 }
 
+export function* authorizeRepositoryCommandSteps(
+  q: Q,
+  input: { runnerId: string; commandId: string; token: string },
+  at: number,
+) {
+  const { row, command } = yield* currentSteps(q, input.runnerId, input.commandId, at);
+  if (
+    row.grantHash === null ||
+    row.grantHash !== workspaceTokenHash(input.token) ||
+    (row.grantExpiresAt ?? 0) <= at
+  )
+    throw new RepositoryCommandDeniedError("Repository command grant is invalid or expired.");
+  return command;
+}
+
 export async function authorizeRepositoryCommand(
   store: Db,
   input: { runnerId: string; commandId: string; token: string },
   at: number,
 ): Promise<RunnerRepositoryCommand> {
   await expireDue(store, at);
-  return store.transaction(function* (q) {
-    const { row, command } = yield* currentSteps(q, input.runnerId, input.commandId, at);
-    if (
-      row.grantHash === null ||
-      row.grantHash !== workspaceTokenHash(input.token) ||
-      (row.grantExpiresAt ?? 0) <= at
-    )
-      throw new RepositoryCommandDeniedError("Repository command grant is invalid or expired.");
-    return command;
-  });
+  return store.transaction((q) => authorizeRepositoryCommandSteps(q, input, at));
 }
 
 export async function recordRepositoryCommandResult(

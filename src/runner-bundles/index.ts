@@ -15,9 +15,15 @@ export {
   type RunBundles,
 } from "./store";
 export { createRunBundlesHttp } from "./http";
+export { PUBLISH_BUNDLE_JOB } from "../db";
+export { checkRebase, checkRunHistory } from "./checks";
 export {
+  answerForFailure,
+  PublicationRefusedError,
   publishStoredBundle,
   type AllowedPositions,
+  type PublicationCheck,
+  type PublishBundlePayload,
   type StoredBundlePublication,
 } from "./publish";
 
