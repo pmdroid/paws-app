@@ -1325,3 +1325,18 @@ test("the sealed refresh path rejects duplicate and cross-profile files before a
     { provider: unexpected, request: unexpected },
   );
 });
+
+test("a refused newer sign-in leaves the live binding and pending renewal intact", async () => {
+  await withRunner(async ({ daemon, home, plane }) => {
+    plane.commands = () => [command("current-check", "login_check")];
+    await daemon.pollCommands();
+    const dir = openRunnerAccountHome(home, account, "claude");
+    writeReturnedCredentials(dir, EXECUTION, "pending");
+    plane.version++;
+    plane.commands = () => [command("next-check", "login_check")];
+    plane.files = [{ path: ".claude/paws-oauth.json", data: "e30=" }];
+    expect((await daemon.pollCommands()).rejected).toEqual(["account_unavailable"]);
+    expect(existsSync(join(dir, ".claude/.credentials.json"))).toBe(true);
+    expect(readFileSync(join(dir, ".paws-returned", EXECUTION), "utf8")).toBe("pending");
+  });
+});
