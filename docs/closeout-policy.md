@@ -120,7 +120,7 @@ items:
       scenarios: approved
 ```
 
-Paws never skips this check. If the plugin isn't installed, didn't start or is turned off, the work waits and says why, such as "blackbox needs the black-box-verifier plugin, which isn't installed." Install the plugin or turn it on, restart Paws if you installed it, then choose **Retry Closeout** on the work. After you update the plugin, the check runs again on open work.
+Paws never skips this check. If the plugin isn't installed, didn't start or is turned off, the work waits and says why, such as "blackbox needs the black-box-verifier plugin, which isn't installed." Install the plugin or turn it on, restart Paws if you installed it, then choose **Retry Closeout** on the work. After you update the plugin, the check runs again the next time Closeout checks the work. Work that Closeout already accepted keeps its result.
 
 ## Configure a repository in `.agents/paws.yaml`
 

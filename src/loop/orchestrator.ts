@@ -12490,18 +12490,22 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const saved = (await this.readProfileSnapshot(runId))?.pipeline;
     return (
       changedStage(this.options.pawsRoot, saved, this.options.verifyStages) !== undefined &&
-      // Invariant: Unfinished runner work keeps its run, or the commits it still has to publish are lost.
-      !(await this.runHasWork(item, runId))
+      // Invariant: Unfinished runner work keeps its run, or the commits it still has to publish are lost. Ended work has published them.
+      !(await this.runHasWork(item, runId, { ended: false }))
     );
   }
 
-  private runHasWork(item: WorkItemRecord, runId: string): Promise<boolean> {
+  private runHasWork(
+    item: WorkItemRecord,
+    runId: string,
+    { ended } = { ended: true },
+  ): Promise<boolean> {
     const now = this.now();
     return this.store.run(function* (q) {
-      return (
-        (yield* runnerHoldsRunWorkSteps(q, runId, now, item.cancelRequested)) ||
-        (!item.cancelRequested && (yield* publicationHeldWorkSteps(q, runId, now)) !== null)
-      );
+      if (yield* runnerHoldsRunWorkSteps(q, runId, now, item.cancelRequested)) return true;
+      if (item.cancelRequested) return false;
+      const held = yield* publicationHeldWorkSteps(q, runId, now);
+      return held !== null && (ended || held.endedAt === null);
     });
   }
 

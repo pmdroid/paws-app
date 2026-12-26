@@ -10,6 +10,7 @@ import {
   beginImplementRun,
   postgresDb,
   finishRunnerWorkSteps,
+  insertRunnerResultSteps,
   insertRunSteps,
   markRunSteps,
   saveRunProfileSteps,
@@ -138,7 +139,7 @@ test("a run keeps its old check until its work is saved, then a new one pins the
     expect(await paws.checkRunProfiles(await item(), f.run.id)).toBe(true);
   };
 
-  const { command } = await f.admit(1);
+  const { command, result } = await f.admit(1);
   await keepsRun();
 
   await seed(f.db, (q) =>
@@ -152,7 +153,18 @@ test("a run keeps its old check until its work is saved, then a new one pins the
   f.clock.at = command.expiresAt + RUNNER_LEASE_GRACE_MS + 1;
   await keepsRun();
 
+  // Why: Recorded and ended, but still marked as lost, as when Paws publishes for a runner that went away.
+  const row = { runId: f.run.id, generation: 1, commandId: command.id, receivedAt: f.clock.at };
+  await f.db.transaction((q) =>
+    insertRunnerResultSteps(q, { ...row, payload: JSON.stringify(result) }),
+  );
   await f.db.transaction((q) => finishRunnerWorkSteps(q, f.run.id, 1, f.clock.at));
+  await seed(f.db, (q) =>
+    q.orm
+      .update(q.t.runnerWork)
+      .set({ lostAt: f.clock.at })
+      .where(eq(q.t.runnerWork.runId, f.run.id)),
+  );
   // Why: Without main's settings a new run would lose the check, and the work could merge unchecked.
   await expect(resume().ensureRun(await item())).rejects.toThrow("GitHub is down");
   expect((await item()).currentRunId).toBe(f.run.id);

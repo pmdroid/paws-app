@@ -27,7 +27,7 @@ pipeline:
 
 Paws takes the list from the trusted main branch and saves the stage versions and settings for each attempt. A change on the candidate branch cannot change its own checks. Closeout keeps every existing requirement and runs the added checks in list order. You cannot remove, replace or reorder existing checks here.
 
-A check whose plugin isn't running or invalid settings hold new work until you install the plugin or correct the file on main. If the plugin goes away later, the work waits at Closeout and says which plugin it needs. Keep credentials and commands out of `with`. If you update the plugin while work is open, that work stops before it merges. Reply to it to start a new attempt with the new version. While the plugin system is off, Paws ignores `pipeline`. Omit `pipeline` to use the existing checks alone.
+A check whose plugin isn't running or invalid settings hold new work until you install the plugin or correct the file on main. If the plugin goes away later, the work waits at Closeout and says which plugin it needs. Keep credentials and commands out of `with`. If you update the plugin while work is open, that work stops at Closeout. Reply to it to start a new attempt with the new version. While the plugin system is off, Paws ignores `pipeline`. Omit `pipeline` to use the existing checks alone.
 
 ## Environment variables
 
