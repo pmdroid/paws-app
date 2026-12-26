@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { agentCredentialAuth, GOOGLE_AI_PLAN_FILE, readAgentCredentialSteps } from "../credentials";
 import {
   accountsWithoutMethodSteps,
@@ -10,6 +11,7 @@ import { builtinAgentProviders, type AgentProvider } from "../plugins";
 import { legacyAgent, RUNNER_AGENT_CREDENTIAL_FILES } from "../runner-protocol";
 
 const builtins = builtinAgentProviders();
+const Paths = z.array(z.object({ path: z.string() })).min(1);
 
 export function googlePlan(providers: readonly AgentProvider[] = builtins) {
   for (const provider of providers) {
@@ -22,16 +24,18 @@ export function googlePlan(providers: readonly AgentProvider[] = builtins) {
 
 export function legacySignInMethod(agent: string, files: { path: string }[]) {
   const provider = builtins.find((p) => p.definition.name === agent);
+  const path = files[0]?.path;
+  if (!provider || files.length !== 1 || !path || !legacyAgent(agent)) return undefined;
+  if (!RUNNER_AGENT_CREDENTIAL_FILES[agent].includes(path)) return undefined;
+  if (path === GOOGLE_AI_PLAN_FILE) return googlePlan([provider])?.method.id;
+  if (agentCredentialAuth(files) === "api_key") return provider.defaultSignIn.api_key;
   if (
-    !provider ||
-    !legacyAgent(agent) ||
-    !files.length ||
-    !files.every((file) => RUNNER_AGENT_CREDENTIAL_FILES[agent].includes(file.path))
+    ![".claude/paws-oauth.json", ".codex/auth.json", ".paws/opencode-credential.json"].includes(
+      path,
+    )
   )
     return undefined;
-  return files.some((file) => file.path === GOOGLE_AI_PLAN_FILE)
-    ? googlePlan([provider])?.method.id
-    : provider.defaultSignIn[agentCredentialAuth(files)];
+  return provider.defaultSignIn.subscription;
 }
 
 export async function backfillAgentSignIns(
@@ -48,31 +52,16 @@ export async function backfillAgentSignIns(
       continue;
     }
     await store.transaction(function* (q) {
-      let stored;
+      let files: { path: string }[];
       try {
-        stored = yield* readAgentCredentialSteps(q, secretsDir, id, true);
+        const stored = yield* readAgentCredentialSteps(q, secretsDir, id, true);
+        if (!stored?.blob || stored.agent !== agent) return;
+        files = Paths.parse(JSON.parse(stored.blob));
       } catch {
         // Why: An unreadable credential should not prevent other accounts from starting.
         return;
       }
-      if (
-        !stored?.blob ||
-        stored.agent !== agent ||
-        (yield* agentAccountSignInMethodSteps(q, id)) !== null
-      )
-        return;
-      let files: { path: string }[];
-      try {
-        files = JSON.parse(stored.blob);
-        if (
-          !Array.isArray(files) ||
-          !files.length ||
-          !files.every((file) => typeof file?.path === "string")
-        )
-          return;
-      } catch {
-        return;
-      }
+      if ((yield* agentAccountSignInMethodSteps(q, id)) !== null) return;
       const auth = agentCredentialAuth(files);
       if ((row.auth && row.auth !== auth) || (!row.owner && auth !== "api_key")) return;
       // Why: A provider's current default may differ from the method that wrote an older credential.

@@ -1025,7 +1025,12 @@ export function createRunnerWork(options: {
           const context = agentCredentialContext(command.id, named.account.accountId, at);
           let sealed: string;
           try {
-            const blob = central
+            // Why: A replacement key can outlive the previous device session's auth row.
+            const files =
+              central && RunnerAgentCredentialFilesSchema.parse(JSON.parse(stored.blob));
+            const needsAccess =
+              files && !(files.length === 1 && agentCredentialAuth(files) === "api_key");
+            const blob = needsAccess
               ? JSON.stringify(
                   runnerAccessFiles(
                     stored.agent,
