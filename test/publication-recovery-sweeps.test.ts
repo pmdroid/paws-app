@@ -7,7 +7,7 @@ import {
   getWorkItem,
   listJobs,
   pgSchema,
-  PUBLICATION_RECOVERY_JOB,
+  PUBLISH_BUNDLE_JOB,
   requeueOrphanedWorkSteps,
   type Db,
 } from "../src/db";
@@ -46,9 +46,9 @@ async function sealCandidate(db: Db, runId: string, now: number) {
 }
 
 async function recoveryJob(db: Db, runId: string, status: string, now: number) {
-  const jobKey = `${PUBLICATION_RECOVERY_JOB}:${runId}:1`;
+  const jobKey = `${PUBLISH_BUNDLE_JOB}:${runId}:1`;
   const id = await enqueueJob(db, {
-    queue: PUBLICATION_RECOVERY_JOB,
+    queue: PUBLISH_BUNDLE_JOB,
     jobKey,
     payload: { receiptId: `bundle-${runId}` },
     now,
@@ -63,7 +63,7 @@ async function setJob(db: Db, id: number, status: string, now: number) {
 }
 
 const recoveries = async (db: Db) =>
-  (await listJobs(db)).filter((row) => row.queue === PUBLICATION_RECOVERY_JOB);
+  (await listJobs(db)).filter((row) => row.queue === PUBLISH_BUNDLE_JOB);
 
 const leaseExpiries = async (db: Db) =>
   db.orm
@@ -80,7 +80,7 @@ test("lease expiry with a sealed candidate schedules one publication recovery an
   await w.sweep();
   expect(await recoveries(w.db)).toHaveLength(1);
   expect((await recoveries(w.db))[0]).toMatchObject({
-    jobKey: `${PUBLICATION_RECOVERY_JOB}:${runId}:1`,
+    jobKey: `${PUBLISH_BUNDLE_JOB}:${runId}:1`,
     status: "pending",
   });
   expect((await getRun(w.db, runId))?.status).toBe("active");

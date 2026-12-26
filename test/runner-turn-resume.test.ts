@@ -14,7 +14,7 @@ import {
   INSTANCE_DEAD_MS,
   JobLoop,
   listJobs,
-  PUBLICATION_RECOVERY_JOB,
+  PUBLISH_BUNDLE_JOB,
   publicationHeldWorkSteps,
   registerInstance,
   reopenPublishedRunnerWorkSteps,
@@ -342,8 +342,8 @@ test("a takeover of lost work with a sealed candidate re-attaches and schedules 
       state: "running",
       recoveryAttempts: 0,
     });
-    const recoveries = (await listJobs(f.db)).filter((j) => j.queue === PUBLICATION_RECOVERY_JOB);
-    expect(recoveries.map((j) => j.jobKey)).toEqual([`${PUBLICATION_RECOVERY_JOB}:${f.run.id}:1`]);
+    const recoveries = (await listJobs(f.db)).filter((j) => j.queue === PUBLISH_BUNDLE_JOB);
+    expect(recoveries.map((j) => j.jobKey)).toEqual([`${PUBLISH_BUNDLE_JOB}:${f.run.id}:1`]);
   } finally {
     await f.close();
   }
@@ -364,7 +364,7 @@ test("the publication hold is read-only, spares a runner within its lease, and r
     const held = () => f.db.run((q) => publicationHeldWorkSteps(q, f.run.id, f.clock.at));
     const grants = () => f.db.run((q) => q.all(q.orm.select().from(q.t.runnerWorkGrant)));
     const recoveries = async () =>
-      (await listJobs(f.db)).filter((j) => j.queue === PUBLICATION_RECOVERY_JOB);
+      (await listJobs(f.db)).filter((j) => j.queue === PUBLISH_BUNDLE_JOB);
     expect(await held()).toBeNull();
     f.clock.at = command.expiresAt + RUNNER_LEASE_GRACE_MS + 1;
     expect(await held()).toMatchObject({ generation: 1, endedAt: null });
