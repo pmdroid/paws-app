@@ -1,7 +1,8 @@
-import { SUPPORTED_AGENTS } from "../core";
 import { bindingReadinessSteps } from "./account-health";
 import { isWorkspaceAdmin } from "../workspace";
 import {
+  workspaceAgent,
+  runnerAgentPinSteps,
   listAgentBindingsSteps,
   connectedRepositoryTeamIdsSteps,
   delegatedLinearUserIdSteps,
@@ -67,12 +68,11 @@ export function* eligibleRunnersSteps(q: Q, input: EligibleRunnersInput): Steps<
       ...runner,
       eligible: reason === "issue-vm",
       reason,
+      ...(reason === "agent-removed" && { missingAgent: input.agent }),
       ...(upgradingTo === null ? {} : { upgradingTo }),
       ...(diskFull && { diskFull }),
     });
     function* reasonSteps(): Steps<EligibleRunnerReason> {
-      if (input.agent && !SUPPORTED_AGENTS.some((agent) => agent === input.agent))
-        return "agent-not-signed-in";
       if (revokedAt !== null || status === "revoked") return "revoked";
       if (yield* runnerIsVmHostSteps(q, runner.id)) return "vm-host";
       const refusal = policy.runnerRefusal(runner);
@@ -85,11 +85,22 @@ export function* eligibleRunnersSteps(q: Q, input: EligibleRunnersInput): Steps<
       if (status !== "active") return "paused";
       upgradingTo = yield* runnerUpgradingToSteps(q, runner.id);
       if (upgradingTo !== null) return "upgrading";
-      if (input.purpose !== "prepare") {
+      const provider = input.agent && workspaceAgent(q, input.workspaceId, input.agent);
+      if (input.agent && !provider) return "agent-removed";
+      if (input.purpose !== "prepare" || (provider && provider.program)) {
         if (
           !runnerReleaseAtLeast(yield* runnerHostVersionSteps(q, runner.id), MINIMUM_RUNNER_VERSION)
         )
           return "outdated";
+        if (
+          input.agent &&
+          provider &&
+          provider.program &&
+          !(yield* runnerAgentPinSteps(q, input.workspaceId, runner.id, input.agent))
+        )
+          return "program-unavailable";
+      }
+      if (input.purpose !== "prepare") {
         for (const filesystem of yield* runnerFilesystemsSteps(q, runner.id))
           diskFull ??= filesystemAlmostFull(filesystem) ?? undefined;
         if (diskFull) return "disk-full";
@@ -129,7 +140,11 @@ export function eligibleReasonText({
   reason,
   upgradingTo,
   diskFull,
-}: Pick<EligibleRunner, "reason" | "upgradingTo" | "diskFull">): string {
+  missingAgent,
+}: Pick<EligibleRunner, "reason" | "upgradingTo" | "diskFull" | "missingAgent">): string {
+  if (reason === "agent-removed") return "Agent not installed: " + missingAgent;
+  if (reason === "program-unavailable")
+    return "Update the runner and install the selected agent program";
   if (reason === "upgrading") return `upgrading to ${upgradingTo}`;
   if (reason === "disk-full" && diskFull) return diskFull;
   if (reason === "outdated") return `Upgrade this runner to ${MINIMUM_RUNNER_VERSION.join(".")}`;
