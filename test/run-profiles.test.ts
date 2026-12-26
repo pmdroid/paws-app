@@ -9,8 +9,10 @@ import {
   OutboxDispatcher,
   beginImplementRun,
   postgresDb,
+  finishRunnerWorkSteps,
   insertRunSteps,
   markRunSteps,
+  saveRunProfileSteps,
   type ApprovedAgentPackage,
   setCurrentRunSteps,
   getRunProfileSteps,
@@ -24,6 +26,11 @@ import {
 import { runDir } from "../src/acp";
 import { useMemorySettings } from "../src/config";
 import { Orchestrator, backfillRunProfiles } from "../src/loop";
+import { createFakeGitReader } from "../src/closeout-spec";
+import { readMirrorRepositoryConfig } from "../src/repository-config";
+import { RUNNER_LEASE_GRACE_MS } from "../src/runner-protocol";
+import { runnerWorkFixture } from "./runner-work-fixture";
+import { stage } from "./stage-fixture";
 import { packaged } from "./agent-package";
 import { tempStore } from "./pglite";
 import { workspaceWithRunners, NOW } from "./runner-slot-fixture";
@@ -51,9 +58,9 @@ async function store(): Promise<Db> {
   return db;
 }
 
-function home(): string {
+function home(config?: string): string {
   const root = tempHome();
-  const settings = useMemorySettings(root);
+  const settings = useMemorySettings(root, config);
   cleanups.push(() => {
     settings.release();
     rmSync(root, { recursive: true, force: true });
@@ -83,9 +90,15 @@ type Internals = {
   candidateFor(runId: string): Promise<unknown>;
   reconcileWaitingProfiles(): Promise<number>;
   applyAgentSettingsToWaiting(): Promise<number>;
+  checkRunProfiles(item: WorkItemRecord, runId: string): Promise<boolean>;
 };
 
-function worker(db: Db, root: string, now = 1000): Internals {
+function worker(
+  db: Db,
+  root: string,
+  now = 1000,
+  options: Partial<ConstructorParameters<typeof Orchestrator>[0]> = {},
+): Internals {
   const clock = new FakeClock(now);
   return new Orchestrator({
     store: db,
@@ -93,8 +106,63 @@ function worker(db: Db, root: string, now = 1000): Internals {
     jobs: new JobLoop(db, clock),
     outbox: new OutboxDispatcher(db, clock),
     clock,
+    ...options,
   }) as unknown as Internals;
 }
+
+test("a run keeps its old check until its work is saved, then a new one pins the new version", async () => {
+  const f = await runnerWorkFixture();
+  cleanups.push(() => f.close());
+  const root = home("[experimental]\nplugin_system = true\n");
+  await writeAgentSettings(root, { defaults: first });
+  const plugin = stage([], async () => ({ kind: "pass", evidence: [] }));
+  const definition = { ...plugin.definition, implementationVersion: "2" };
+  let down = true;
+  const resume = () =>
+    worker(f.db, root, f.clock.at, {
+      verifyStages: [{ plugin: { ...plugin, definition } }],
+      async readRepositoryConfig(path) {
+        if (down) return { vm: { packages: [] }, kind: "unavailable", error: "GitHub is down" };
+        const yaml = "version: 1\npipeline:\n  - use: verify-widgets\n";
+        return readMirrorRepositoryConfig(path, createFakeGitReader({ ".agents/paws.yaml": yaml }));
+      },
+    });
+  const pipeline = [{ stageId: "verify-widgets", implementationVersion: "1", config: {} }];
+  await f.db.run((q) =>
+    saveRunProfileSteps(q, f.run.id, { profiles: first, pipeline }, f.clock.at),
+  );
+  const item = async () => (await getWorkItem(f.db, f.item.id))!;
+  const keepsRun = async () => {
+    const paws = resume();
+    expect((await paws.ensureRun(await item())).id).toBe(f.run.id);
+    expect(await paws.checkRunProfiles(await item(), f.run.id)).toBe(true);
+  };
+
+  const { command } = await f.admit(1);
+  await keepsRun();
+
+  await seed(f.db, (q) =>
+    q.orm.insert(q.t.runBundle).values({
+      ...{ id: "bundle", workspaceId: f.workspaceId, repository: "fixture/repository" },
+      ...{ runId: f.run.id, itemId: f.item.id, commandId: command.id, generation: 1 },
+      ...{ kind: "candidate", sequence: 0, status: "ready", reservedAt: f.clock.at },
+      ...{ createdAt: f.clock.at, readyAt: f.clock.at, outcome: { stopReason: "end_turn" } },
+    }),
+  );
+  f.clock.at = command.expiresAt + RUNNER_LEASE_GRACE_MS + 1;
+  await keepsRun();
+
+  await f.db.transaction((q) => finishRunnerWorkSteps(q, f.run.id, 1, f.clock.at));
+  // Why: Without main's settings a new run would lose the check, and the work could merge unchecked.
+  await expect(resume().ensureRun(await item())).rejects.toThrow("GitHub is down");
+  expect((await item()).currentRunId).toBe(f.run.id);
+  down = false;
+  const next = await resume().ensureRun(await item());
+  expect(next.id).not.toBe(f.run.id);
+  expect(await profileOf(f.db, next.id)).toMatchObject({
+    pipeline: [{ stageId: "verify-widgets", implementationVersion: "2" }],
+  });
+}, 30_000);
 
 test("a second worker with a fresh home recovers the saved identity after the defaults changed", async () => {
   const db = await store();

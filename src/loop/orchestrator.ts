@@ -12490,11 +12490,19 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const saved = (await this.readProfileSnapshot(runId))?.pipeline;
     return (
       changedStage(this.options.pawsRoot, saved, this.options.verifyStages) !== undefined &&
-      // Invariant: A runner that still works on the run keeps it, so two runs never share a branch.
-      !(await this.store.run((q) =>
-        runnerHoldsRunWorkSteps(q, runId, this.now(), item.cancelRequested),
-      ))
+      // Invariant: Unfinished runner work keeps its run, or the commits it still has to publish are lost.
+      !(await this.runHasWork(item, runId))
     );
+  }
+
+  private runHasWork(item: WorkItemRecord, runId: string): Promise<boolean> {
+    const now = this.now();
+    return this.store.run(function* (q) {
+      return (
+        (yield* runnerHoldsRunWorkSteps(q, runId, now, item.cancelRequested)) ||
+        (!item.cancelRequested && (yield* publicationHeldWorkSteps(q, runId, now)) !== null)
+      );
+    });
   }
 
   private async ensureRun(item: WorkItemRecord, fresh = false): Promise<{ id: string }> {
@@ -12534,12 +12542,16 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       readString(payload, "reason") === "transient_failure" &&
       readString(payload, "runId") === item.currentRunId;
     const refusals: string[] = [];
+    const file =
+      (retry ? previous?.repositoryConfig : undefined) ??
+      (await this.readRunRepositoryConfig(item));
+    // Security: A file that Paws can't read must not start a run without the checks it names.
+    if (!retry && previous?.pipeline?.length && file?.error && !file.missing)
+      throw new PolicyReadUnavailable(file.error, file.retryAfterMs, REPOSITORY_CONFIG_PATH);
     const selection = await this.selectRunProfiles(
       item.id,
       config,
-      retry
-        ? (previous?.repositoryConfig ?? (await this.readRunRepositoryConfig(item)))
-        : await this.readRunRepositoryConfig(item),
+      file,
       retry ? (previous ?? undefined) : undefined,
       false,
       refusals,
@@ -12981,12 +12993,9 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const saved = await this.readProfileSnapshot(runId);
     if (!saved) return true;
     try {
-      checkPipeline(this.options.pawsRoot, saved.pipeline, this.options.verifyStages);
-      const working =
-        (await this.store.run((q) =>
-          runnerHoldsRunWorkSteps(q, runId, this.now(), item.cancelRequested),
-        )) ||
-        (!item.cancelRequested && (await this.heldByPublication(item)));
+      const working = await this.runHasWork(item, runId);
+      // Why: Work under way can still save its commits. Closeout checks the versions before it accepts them.
+      if (!working) checkPipeline(this.options.pawsRoot, saved.pipeline, this.options.verifyStages);
       await this.updatePluginInputs(item.id, runId, saved, working);
     } catch (error) {
       await this.fail(
