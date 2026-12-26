@@ -690,6 +690,7 @@ test("untouched groups follow individual dismissals immediately and locks are wo
       (q) => q.orm.delete(q.t.findingGroup).where(ne(q.t.findingGroup.id, group.id)),
       (q) => q.orm.update(q.t.findingGroup).set({ memberIds: f.ids }),
     );
+    const before = (await listFindingGroups(f.db, "ws"))[0]!;
     const dismiss = (id: number, workspaceId = "ws") =>
       handleFindingsRequest(
         new Request("http://localhost/api/findings", {
@@ -705,7 +706,7 @@ test("untouched groups follow individual dismissals immediately and locks are wo
       scope: "",
       suggestedIssue: null,
     });
-    expect(await claimFindingGroupAction(f.db, group.id, "add", f.ids, group)).toBe(0);
+    expect(await claimFindingGroupAction(f.db, group.id, "add", f.ids, before)).toBe(0);
     expect((await post(f, { action: "file", id: group.id })).status).toBe(200);
     await write(
       f.db,
