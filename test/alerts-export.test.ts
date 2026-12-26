@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { ExportResultCode, type ExportResult } from "@opentelemetry/core";
 import { InMemoryLogRecordExporter, type ReadableLogRecord } from "@opentelemetry/sdk-logs";
-import { exportAlerts, readAlertExportWorkspaceId } from "../src/alerts";
+import { exportAlerts, readAlertExportWorkspaceId, readAlerts } from "../src/alerts";
 import {
   deliveredAlertEventsSteps,
   exportedAlertsSteps,
@@ -9,6 +9,8 @@ import {
   insertMetricMinutesSteps,
   listOutboxSteps,
   pendingAlertEventsSteps,
+  recordCostBudgetLevelsSteps,
+  saveCostBudgetSteps,
   updateSetting,
   type Db,
 } from "../src/db";
@@ -131,6 +133,26 @@ test("the export ignores alert kinds muted in old saved settings and reads their
   expect(sent()).toEqual([expect.stringContaining("closeout_check_hold:paws/app:rules")]);
   expect(await queued(db)).toEqual([]);
 });
+
+test("the budget alert, which only admins may see, isn't exported", async () => {
+  const db = await store();
+  const { handle, sent } = await telemetry();
+  const month = "2026-11";
+  const plan = { workspaceId: "workspace", monthlyMicros: 100_000_000, now: NOW };
+  const workspace = { id: "workspace", name: "Acme", createdAt: NOW };
+  await seed(db, (q) => q.orm.insert(q.t.workspace).values(workspace));
+  await db.run((q) => saveCostBudgetSteps(q, { ...plan, updatedBy: null }));
+  await db.transaction((q) =>
+    recordCostBudgetLevelsSteps(q, { ...plan, month, reached: [50], detail: "" }),
+  );
+  await runnerErrors(db, "/v1/heartbeat");
+  const open = await readAlerts(db, NOW, undefined, undefined, "workspace");
+  expect(open.map((alert) => alert.id)).toContain("cost_budget:2026-11:50");
+  await exportAlerts(db, handle, NOW, { workspaceId: "workspace" });
+  expect(sent()).toEqual([`paws.alert.raised ${HEARTBEAT} ERROR`]);
+  expect((await stored(db)).map((row) => row.key)).toEqual([HEARTBEAT]);
+});
+
 test("a restart with stored state emits nothing new", async () => {
   const db = await store();
   await runnerErrors(db, "/v1/heartbeat");
