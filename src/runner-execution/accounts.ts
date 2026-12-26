@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { journal, journalCaught } from "../journal";
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -327,8 +328,17 @@ export function runnerSignInsLeft(agentHome: string) {
       continue;
     }
     const home = join(root, entry.name);
-    for (const temp of entries(home))
-      if (temp.name.startsWith(".paws-codex-")) left.push(`${entry.name}/${temp.name}`);
+    for (const { name } of entries(home)) {
+      if (!name.startsWith(".paws-codex-")) continue;
+      if (
+        /^\.paws-codex-[0-9a-f]{64}-[0-9A-HJKMNP-TV-Z]{26}\.\d+\.retired\.\d+-[0-9a-f-]{36}\.tmp$/.test(
+          name,
+        ) &&
+        writerStopped(name, home)
+      )
+        withCredentialPath(join(home, name), unlinkSync);
+      else left.push(entry.name + "/" + name);
+    }
     for (const path of SIGN_IN_FILES) {
       if (withCredentialPath(join(home, path), present)) left.push(`${entry.name}/${path}`);
       for (const staged of entries(dirname(join(home, path)))) {
@@ -937,7 +947,9 @@ export function shareRunnerAgentState(
     throw error;
   }
   shareAgentConfigFolders(home, owners);
-  const top = names.filter((name) => !SHARED.has(name)).map((name) => join(home, name));
+  const top = names
+    .filter((name) => !SHARED.has(name) && !name.startsWith(".paws-codex-"))
+    .map((name) => join(home, name));
   shareRunnerPaths(top, owners, { depth: 0 });
   const unreadable = new Set<string>();
   for (const folder of AGENT_STATE) {
@@ -1335,7 +1347,12 @@ export function codexAccountTurn(home: string, executionId: string, recovery = f
       if (readlinkSync(entry) !== source) throw invalid;
       return false;
     });
-  const saved = join(root, "observed");
+  const observed = join(root, "observed");
+  const saved = join(observed, path);
+  for (const folder of [observed, dirname(saved)]) {
+    if (!present(folder)) mkdirSync(folder, { mode: 0o700 });
+    check(folder);
+  }
   const raw = (data: Buffer) => ({ path, data: data.toString("base64") });
   function decoded(data: string) {
     try {
@@ -1351,15 +1368,19 @@ export function codexAccountTurn(home: string, executionId: string, recovery = f
     if (files.length !== 1) throw invalid;
     if (files[0]?.path === ".paws/api-key.json") {
       const value = decoded(files[0].data);
-      if (earlier || value?.kind !== "api_key" || value.agent !== "codex" || !value.key)
+      if (
+        earlier ||
+        value?.kind !== "api_key" ||
+        value.agent !== "codex" ||
+        typeof value.key !== "string" ||
+        !/^\S{1,512}$/.test(value.key)
+      )
         throw invalid;
       return;
     }
     const baseline = rotatingRunnerCredential(files);
     if (!baseline) {
-      const value = decoded(files[0]!.data);
-      if (earlier || value?.tokens?.refresh_token !== "" || !value.tokens.access_token)
-        throw invalid;
+      if (earlier || accessCredentialExpiry(files) === null) throw invalid;
       if (remember)
         withCredentialPath(
           target,
@@ -1386,7 +1407,11 @@ export function codexAccountTurn(home: string, executionId: string, recovery = f
         (baseline.deviceAccount && baseline.deviceAccount !== next.deviceAccount)
       )
         throw invalid;
-      if (next.issuedAt === latest && selected.data !== candidate.data) throw invalid;
+      if (
+        next.issuedAt === latest &&
+        !isDeepStrictEqual(decoded(selected.data), decoded(candidate.data))
+      )
+        throw invalid;
       if (next.issuedAt <= latest) continue;
       latest = next.issuedAt;
       selected = candidate;
@@ -1402,6 +1427,7 @@ export function codexAccountTurn(home: string, executionId: string, recovery = f
   return {
     directory: turnDirectory,
     remember(mask: (folder: string) => void) {
+      if (present(saved)) mask(observed);
       if (!replaced()) return;
       mask(root);
       const current = readCredentialFile(source);
