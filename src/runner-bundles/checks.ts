@@ -1,12 +1,11 @@
 import { spawn } from "node:child_process";
 
 import {
-  appBotCommitIdentity,
   assertDescendsFromAny,
   candidateBases,
   commitAttributionCheck,
   commitCoauthorTrailers,
-  type AppBotIdentity,
+  type CommitBot,
   type GitCommitPolicy,
 } from "../core";
 import { GitCommandError } from "../git";
@@ -63,7 +62,7 @@ export async function checkRunHistory(
 
 export async function checkRebase(
   candidate: UnpackedCandidate,
-  rebase: Readonly<{ rebased: string; head: string; main: string; bot: AppBotIdentity }>,
+  rebase: Readonly<{ rebased: string; head: string; main: string; bot: CommitBot }>,
 ): Promise<void> {
   const { git, directory } = candidate;
   const { rebased, head, main, bot } = rebase;
@@ -72,7 +71,7 @@ export async function checkRebase(
   await git(["merge-base", "--is-ancestor", main, rebased]).catch((error: unknown) => {
     throw unrelated(`The rebased commits do not build on main ${main.slice(0, 7)}`, error);
   });
-  const { name, email } = appBotCommitIdentity(bot);
+  const { name, email } = bot;
   for (const commit of await newCommits(git, rebased, [main]))
     if ((await show(git, commit, "%cn%n%ce")).trimEnd() !== `${name}\n${email}`)
       throw new PublicationRefusedError(

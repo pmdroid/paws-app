@@ -41,6 +41,7 @@ import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../../
 import { pgliteServer } from "../pglite";
 import { and, eq } from "drizzle-orm";
 import { seed } from "../pglite-fixtures";
+import { repositoryBinding } from "../repository-binding";
 
 export async function probeRunnerInputs(
   root: string,
@@ -123,13 +124,8 @@ export async function probeRunnerInputs(
   await bindLinearSessionTask(db, "transcript-session", item.delegationId, {
     actorId: "owner",
   });
-  const repository = {
-    owner: "fixture",
-    repo: "repository",
-    remoteUrl: "https://github.com/fixture/repository.git",
-    baseSha: "a".repeat(40),
-  };
-  await bindWorkItemRepository(db, item.id, repository);
+  const repository = { id: "fixture/repository", baseSha: "a".repeat(40) };
+  await bindWorkItemRepository(db, item.id, repositoryBinding(repository));
   await seed(db, (q) =>
     q.orm
       .insert(q.t.workspaceRepository)

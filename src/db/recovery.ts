@@ -36,7 +36,8 @@ import {
   shiftRunnerLeasesForDowntimeSteps,
 } from "./runner-lease";
 import { mergeCallInFlightSteps } from "./remote-merges";
-import { publicationHoldsRunSteps, PUBLISH_BUNDLE_JOB } from "./runner-backend-reads";
+import { publicationHoldsRunSteps } from "./runner-backend-reads";
+import { PUBLISH_BUNDLE_JOB } from "./run-bundles";
 import { ensureRestartQuestionSteps } from "./restart-hold";
 import {
   claimRunFromSteps,

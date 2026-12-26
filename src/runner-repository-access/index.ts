@@ -1,3 +1,4 @@
+import type { CommitBot } from "../core";
 import { journal, journalCaught } from "../journal";
 import { readBoundedJson } from "../webhook-body";
 import { z } from "zod";
@@ -7,39 +8,19 @@ import {
   type GitHubApp,
   type InstallationToken,
 } from "../github";
-import { authorizeRepositoryCommand } from "../runner-repository-commands";
 import { RunnerWorkFencedError, type RunnerWork } from "../runner-work";
-import {
-  RUNNER_HELPER_REPOSITORIES,
-  RunnerRepositoryIdSchema,
-  RunnerRepositoryNameSchema,
-} from "../runner-protocol";
+import { RUNNER_HELPER_REPOSITORIES, RunnerRepositoryIdSchema } from "../runner-protocol";
 
-const inputSchema = z.strictObject({
-  generation: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
-  access: z.enum(["read", "write"]),
-  repository: RunnerRepositoryNameSchema.optional(),
-});
+const generationSchema = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
+export const RunnerTurnRequestSchema = z.strictObject({ generation: generationSchema });
 export const RunnerAddedRepositoryRequestSchema = z.strictObject({
-  generation: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+  generation: generationSchema,
   repository: RunnerRepositoryIdSchema,
 });
 export const RunnerAddedRepositorySchema = z.strictObject({
   commit: z.string().regex(/^[0-9a-f]{40}$/),
 });
 const idSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/);
-
-class GitHubUnavailableError extends Error {}
-
-async function github<T>(operation: () => Promise<T>): Promise<T> {
-  try {
-    return await operation();
-  } catch (error) {
-    throw new GitHubUnavailableError(error instanceof Error ? error.message : String(error));
-  }
-}
-
-type Bot = { appId: string; login: string; id: number };
 
 function denied() {
   return Response.json(
@@ -83,12 +64,6 @@ function usableCredential(credential: InstallationToken, repository: string, che
   );
 }
 
-function sameBot(bot: Bot | undefined, expected: Bot) {
-  return bot?.appId === expected.appId && bot?.login === expected.login && bot?.id === expected.id;
-}
-
-export const TOKEN_REUSE_MARGIN_MS = 5 * 60_000;
-
 function remember<V>(cache: Map<string, Promise<V>>, key: string, load: () => Promise<V>) {
   const cached = cache.get(key);
   if (cached) return cached;
@@ -101,41 +76,15 @@ function remember<V>(cache: Map<string, Promise<V>>, key: string, load: () => Pr
   return pending;
 }
 
-export function cacheRepositoryCredentials<
-  T extends {
-    github: GitHubApp;
-    installationForRepository(repository: string): Promise<string | null>;
-    checkpointBot?: (repository: string) => Promise<Bot>;
-  },
->(options: T, now: () => number = Date.now): T {
-  const tokens = new Map<string, Promise<InstallationToken>>();
-  const bots = new Map<string, Promise<Bot>>();
-  const checkpointBot = options.checkpointBot;
-  return {
-    ...options,
-    github: {
-      async mintInstallationToken(input) {
-        if (input.access === "agent_read") return options.github.mintInstallationToken(input);
-        const key = `${input.installationId}:${input.repository}:${input.access ?? "write"}`;
-        const cached = tokens.get(key);
-        if (cached) {
-          const token = await cached;
-          if (token.expiresAt - now() > TOKEN_REUSE_MARGIN_MS) return token;
-          if (tokens.get(key) === cached) tokens.delete(key);
-        }
-        return remember(tokens, key, () => options.github.mintInstallationToken(input));
-      },
-    },
-    ...(checkpointBot
-      ? {
-          checkpointBot: async (repository: string) =>
-            remember(
-              bots,
-              `${await options.installationForRepository(repository)}:${repository}`,
-              () => checkpointBot(repository),
-            ),
-        }
-      : {}),
+// Why: Each start asks for the bot, and the host answers the same until its App changes.
+export function rememberCommitBots(options: {
+  installationForRepository(repository: string): Promise<string | null>;
+  bot(repository: string): Promise<CommitBot>;
+}) {
+  const bots = new Map<string, Promise<CommitBot>>();
+  return async (repository: string) => {
+    const installation = await options.installationForRepository(repository);
+    return remember(bots, `${installation}:${repository}`, () => options.bot(repository));
   };
 }
 
@@ -144,13 +93,8 @@ export const CLOSED_TURNS_KEPT = 10_000;
 
 export function createRunnerRepositoryAccess(options: {
   work: RunnerWork;
-  github: GitHubApp;
-  installationForRepository(repository: string): Promise<string | null>;
-  checkpointBot?: (repository: string) => Promise<{ appId: string; login: string; id: number }>;
   granted?: (runId: string, repository: string) => Promise<{ commit: string } | null>;
-  now?: () => number;
 }) {
-  const now = options.now ?? Date.now;
   const added = new Map<string, { generation: number; repositories: Set<string> }>();
   async function forgetEndedRuns() {
     for (let checked = 0; checked < 2 && added.size > REMEMBERED_RUNS; checked++) {
@@ -204,110 +148,29 @@ export function createRunnerRepositoryAccess(options: {
     if (!parsed.success || command.type !== "run") return denied();
     return Response.json(parsed.data, { headers: { "cache-control": "no-store" } });
   }
-  async function addedCredential(
-    access: Parameters<RunnerWork["authorizeAsync"]>[0],
-    repository: string,
-  ) {
-    const commit = await addedCommit(access, repository);
-    if (commit === null) return denied();
-    const installationId = await options.installationForRepository(repository);
-    if (!installationId) return denied();
-    await options.work.authorizeAsync(access);
-    const credential = await github(() =>
-      options.github.mintInstallationToken({ access: "read", repository, installationId }),
-    );
-    const current = await options.work.authorizeAsync(access);
-    const checkedAt = now();
-    if (current.command.type !== "run" || !usableCredential(credential, repository, checkedAt))
-      return denied();
-    journal(`run repository-credential run=${access.runId} repository=${repository}`);
-    return Response.json(
-      {
-        token: credential.token,
-        expiresAt: Math.min(credential.expiresAt, checkedAt + MAX_TOKEN_TTL_MS),
-        remoteUrl: `https://github.com/${repository}.git`,
-        branch: null,
-        commit,
-      },
-      { headers: { "cache-control": "no-store" } },
-    );
-  }
   return async (request: Request, runnerId: string): Promise<Response | null> => {
-    const path = /^\/v1\/runs\/([^/]+)\/(repository|repository-credential)$/.exec(
-      new URL(request.url).pathname,
-    );
+    const path = /^\/v1\/runs\/([^/]+)\/repository$/.exec(new URL(request.url).pathname);
     if (!path) return null;
     try {
       const received = await credentialRequest(request);
       if (!received) return denied();
-      const adds = path[2] === "repository";
-      const input = adds
-        ? { access: "read" as const, ...RunnerAddedRepositoryRequestSchema.parse(received.body) }
-        : inputSchema.parse(received.body);
+      const { generation, repository } = RunnerAddedRepositoryRequestSchema.parse(received.body);
       const access = {
         runnerId,
         runId: idSchema.parse(decodeURIComponent(path[1]!)),
-        generation: input.generation,
+        generation,
         token: received.token,
       };
-      const initial = await options.work.authorizeAsync(access);
-      if (!initial.command.repository) return denied();
-      if (input.access === "write" && (initial.command.type !== "run" || !initial.branch))
-        return denied();
-      const repository = `${initial.command.repository.owner}/${initial.command.repository.repo}`;
-      if (input.repository !== undefined && input.repository !== repository) {
-        if (input.access !== "read" || initial.command.type !== "run") return denied();
-        return await (adds ? addedRepository : addedCredential)(access, input.repository);
-      }
-      if (adds) return denied();
-      const installationId = await options.installationForRepository(repository);
-      if (!installationId) return denied();
-      const expectedBot =
-        initial.command.type === "run"
-          ? (initial.command.commitPolicy?.bot ?? initial.command.checkpointBot)
-          : undefined;
-      const matchesBot = async () => {
-        if (!expectedBot) return input.access !== "write" || !options.checkpointBot;
-        return sameBot(await github(async () => options.checkpointBot?.(repository)), expectedBot);
-      };
-      if (!(await matchesBot())) return denied();
-      await options.work.authorizeAsync(access);
-      if ((await options.installationForRepository(repository)) !== installationId) return denied();
-      const credential = await github(() =>
-        options.github.mintInstallationToken({
-          access: input.access,
-          repository,
-          installationId,
-        }),
-      );
-      if (!(await matchesBot())) return denied();
-      const current = await options.work.authorizeAsync(access);
-      const checkedAt = now();
-      if ((await options.installationForRepository(repository)) !== installationId) return denied();
-      if (
-        current.command.id !== initial.command.id ||
-        !current.command.repository ||
-        current.branch !== initial.branch ||
-        !usableCredential(credential, repository, checkedAt)
-      )
-        return denied();
-      return Response.json(
-        {
-          token: credential.token,
-          expiresAt: Math.min(credential.expiresAt, checkedAt + MAX_TOKEN_TTL_MS),
-          remoteUrl: current.command.repository.remoteUrl,
-          branch: input.access === "write" ? current.branch : null,
-        },
-        { headers: { "cache-control": "no-store" } },
-      );
+      const { command } = await options.work.authorizeAsync(access);
+      if (command.type !== "run" || command.repository.id === repository) return denied();
+      return await addedRepository(access, repository);
     } catch (error) {
-      journalCaught(error, "runner-repository-access.createRunnerRepositoryAccess.trim", null);
+      journalCaught(error, "runner-repository-access.createRunnerRepositoryAccess", null);
       if (error instanceof RunnerWorkFencedError)
         return Response.json(
           { error: "Runner work is fenced.", code: "fenced" },
           { status: 409, headers: { "cache-control": "no-store" } },
         );
-      if (error instanceof GitHubUnavailableError) return unavailable();
       return denied();
     }
   };
@@ -499,7 +362,7 @@ export function createAgentReadAccess(options: { work: RunnerWork; agentRead: Ag
     try {
       const received = await credentialRequest(request);
       if (!received) return denied();
-      const input = inputSchema.pick({ generation: true }).parse(received.body);
+      const input = RunnerTurnRequestSchema.parse(received.body);
       const { command } = await options.work.authorizeAsync({
         runnerId,
         runId: idSchema.parse(decodeURIComponent(path[1]!)),
@@ -513,7 +376,7 @@ export function createAgentReadAccess(options: { work: RunnerWork; agentRead: Ag
           commandId: command.id,
           itemId: command.itemId,
           runId: command.runId,
-          repository: `${command.repository.owner}/${command.repository.repo}`,
+          repository: command.repository.id,
         });
         credential = await options.agentRead.credential(command.id);
       }
@@ -539,70 +402,6 @@ export function createAgentReadAccess(options: { work: RunnerWork; agentRead: Ag
           { error: "Runner work is fenced.", code: "fenced" },
           { status: 409, headers: { "cache-control": "no-store" } },
         );
-      return denied();
-    }
-  };
-}
-
-export function createRepositoryCommandAccess(options: {
-  store: Parameters<typeof authorizeRepositoryCommand>[0];
-  github: GitHubApp;
-  installationForRepository(repository: string): Promise<string | null>;
-  checkpointBot?: (repository: string) => Promise<Bot>;
-  now?: () => number;
-}) {
-  const now = options.now ?? Date.now;
-  return async (request: Request, runnerId: string): Promise<Response | null> => {
-    const path = /^\/v1\/repository-commands\/([^/]+)\/repository-credential$/.exec(
-      new URL(request.url).pathname,
-    );
-    if (!path) return null;
-    try {
-      const received = await credentialRequest(request);
-      if (!received) return denied();
-      z.strictObject({}).parse(received.body);
-      const access = {
-        runnerId,
-        commandId: idSchema.parse(decodeURIComponent(path[1]!)),
-        token: received.token,
-      };
-      const authorize = () => authorizeRepositoryCommand(options.store, access, now());
-      const command = await authorize();
-      if (!/^paws\//.test(command.branch)) return denied();
-      const repository = `${command.repository.owner}/${command.repository.repo}`;
-      const installationId = await options.installationForRepository(repository);
-      const checkpointBot = options.checkpointBot;
-      if (!installationId || !checkpointBot) return denied();
-      const matchesBot = async () =>
-        sameBot(await github(() => checkpointBot(repository)), command.bot);
-      if (!(await matchesBot())) return denied();
-      await authorize();
-      if ((await options.installationForRepository(repository)) !== installationId) return denied();
-      const credential = await github(() =>
-        options.github.mintInstallationToken({ access: "write", repository, installationId }),
-      );
-      if (!(await matchesBot())) return denied();
-      const current = await authorize();
-      const checkedAt = now();
-      if (
-        (await options.installationForRepository(repository)) !== installationId ||
-        current.id !== command.id ||
-        current.branch !== command.branch ||
-        !usableCredential(credential, repository, checkedAt)
-      )
-        return denied();
-      return Response.json(
-        {
-          token: credential.token,
-          expiresAt: Math.min(credential.expiresAt, checkedAt + MAX_TOKEN_TTL_MS),
-          remoteUrl: current.repository.remoteUrl,
-          branch: current.branch,
-        },
-        { headers: { "cache-control": "no-store" } },
-      );
-    } catch (error) {
-      journalCaught(error, "runner-repository-access.createRepositoryCommandAccess", null);
-      if (error instanceof GitHubUnavailableError) return unavailable();
       return denied();
     }
   };

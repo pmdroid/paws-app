@@ -95,7 +95,7 @@ export { snapshotAgentInputs, buildAgentPrompt, type AgentInputFile } from "./in
 
 export { assertNonSecretArtifactPath } from "./artifacts";
 
-export { appBotCommitIdentity, commitPolicyMessage } from "../core";
+export { commitPolicyMessage } from "../core";
 
 export { commitPatchIds, validateCandidateAttribution } from "./commit-policy";
 export { excludeInputs, LINEAR_INPUT_DIRECTORY, WORK_FILE_INPUT_DIRECTORY } from "./input-exclude";

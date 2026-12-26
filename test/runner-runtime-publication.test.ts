@@ -1,4 +1,4 @@
-import { acceptedBundles } from "./run-bundle-fake";
+import { acceptedBundles, publishingTo } from "./run-bundle-fake";
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import {
@@ -42,7 +42,7 @@ function git(args: string[], cwd: string) {
   return child.stdout.toString().trim();
 }
 
-type CrashPoint = "before-push" | "after-push" | "transcript-upload" | "transcript-seal";
+type CrashPoint = "upload" | "finish" | "answer" | "transcript-upload" | "transcript-seal";
 type Authority = "live" | "fenced" | "unrenewed" | "down";
 
 const METADATA = {
@@ -111,12 +111,7 @@ async function fixture(
     generation: 1,
     issuedAt: now,
     expiresAt: now + 3_600_000,
-    repository: {
-      owner: "fixture",
-      repo: "repository",
-      remoteUrl: "https://github.com/fixture/repository.git",
-      baseSha,
-    },
+    repository: { id: "fixture/repository", baseSha },
     profile: { agent: "claude", model: null },
     prompt: "Implement the assigned issue",
   };
@@ -134,7 +129,8 @@ async function fixture(
   let authority: Authority = "live";
   let current = 0;
   const posted: RunnerResult[] = [];
-  const pushes: string[] = [];
+  const handedOver = new Set<string>();
+  const bundles = acceptedBundles(publishingTo(origin, "refs/heads/paws/fixture"));
   const starts: string[] = [];
   const reports: string[][] = [];
   const errors: string[] = [];
@@ -171,25 +167,7 @@ async function fixture(
         await gate();
         if (input.operation === "clone")
           git(["clone", "-q", "--bare", origin, input.dest!], input.cwd);
-        else if (input.operation === "fetch")
-          git(["fetch", "-q", origin, "+refs/heads/*:refs/heads/*"], input.dest!);
-        else if (input.operation === "push") {
-          crash("before-push");
-          const target = input.refspec!.split(":")[1]!;
-          git(
-            [
-              "push",
-              "-q",
-              ...(input.lease ? [`--force-with-lease=${target}:${input.lease}`] : []),
-              origin,
-              input.refspec!,
-            ],
-            input.cwd,
-          );
-          pushes.push(input.refspec!.split(":")[0]!);
-          const pushed = git(["rev-parse", target], origin);
-          if (!options.moved || pushed !== movedSha) crash("after-push");
-        }
+        else git(["fetch", "-q", origin, "+refs/heads/*:refs/heads/*"], input.dest!);
       },
       broker: {
         async start(id) {
@@ -207,7 +185,25 @@ async function fixture(
         alive: () => true,
       },
       daemon: {
-        ...acceptedBundles(),
+        gitRelay: bundles.gitRelay,
+        async uploadBundle(owner, chunk) {
+          await gate();
+          crash("upload");
+          return bundles.uploadBundle(owner, chunk);
+        },
+        async finishBundle(owner, finish) {
+          await gate();
+          const receipt = await bundles.finishBundle(owner, finish);
+          handedOver.add(receipt.id);
+          crash("finish");
+          return receipt;
+        },
+        async bundlePublication(owner, id) {
+          await gate();
+          const answer = await bundles.bundlePublication(owner, id);
+          if (answer.state === "published") crash("answer");
+          return answer;
+        },
         status: () => paired,
         async heartbeat(_skills, _runtimes, _agents, live) {
           await gate();
@@ -244,15 +240,6 @@ async function fixture(
           await gate();
           posted.push(result);
           return { duplicate: false };
-        },
-        async repositoryCredential(_runId, _generation, access) {
-          await gate();
-          return {
-            token: "fixture-token",
-            expiresAt: now + 3_600_000,
-            remoteUrl: command.repository.remoteUrl,
-            branch: access === "write" ? "paws/fixture" : null,
-          };
         },
         async renewCertificate() {
           return paired;
@@ -338,7 +325,7 @@ async function fixture(
   };
   return {
     posted,
-    pushes,
+    handedOver,
     starts,
     reports,
     errors,
@@ -419,17 +406,17 @@ function expectRealOutcome(result: RunnerResult | undefined, candidateSha: strin
     ...METADATA,
   });
   expect(result!.errorMessage).toBeUndefined();
-  expect(result!.pushFailure).toBeUndefined();
 }
 
 for (const crashAt of [
-  "before-push",
-  "after-push",
+  "upload",
+  "finish",
+  "answer",
   "transcript-upload",
   "transcript-seal",
 ] as const)
   test.skipIf(!linuxUser)(
-    `a runner crash ${crashAt} resumes the finished turn after restart and delivers it unchanged`,
+    `a runner crash at the ${crashAt} resumes the finished turn after restart and delivers it unchanged`,
     async () => {
       const f = await fixture({ crashAt });
       try {
@@ -443,6 +430,7 @@ for (const crashAt of [
         expect(f.posted).toHaveLength(1);
         expectRealOutcome(f.posted[0], f.candidateSha);
         expect(f.remoteBranch()).toBe(f.candidateSha);
+        expect(f.handedOver.size).toBe(1);
         expect(f.publication()).toMatchObject({ publishedSha: f.candidateSha, refused: null });
         expect(f.starts).toHaveLength(1);
         expect([...f.transcript.uploaded.keys()]).toEqual([0]);
@@ -457,9 +445,9 @@ for (const crashAt of [
   );
 
 test.skipIf(!linuxUser)(
-  "a crash after a rebased push reconciles the rebased commit instead of pushing another",
+  "a crash before the answer about a rebased commit asks again instead of handing over another",
   async () => {
-    const f = await fixture({ crashAt: "after-push", moved: true });
+    const f = await fixture({ crashAt: "answer", moved: true });
     try {
       await f.settle(f.crashed);
       const rebased = f.remoteBranch();
@@ -473,6 +461,7 @@ test.skipIf(!linuxUser)(
       expect(f.remoteBranch()).toBe(rebased);
       expect(f.remoteGit(["rev-list", "--count", `${f.baseSha}..${rebased}`])).toBe("2");
       expect(f.publication()?.publishedSha).toBe(rebased);
+      expect(f.handedOver.size).toBe(2);
       expect(f.starts).toHaveLength(1);
     } finally {
       await f.cleanup();
@@ -484,7 +473,7 @@ test.skipIf(!linuxUser)(
 test.skipIf(!linuxUser)(
   "a crash while a kept publication was cleaning restores publishing and delivers it",
   async () => {
-    const f = await fixture({ crashAt: "before-push" });
+    const f = await fixture({ crashAt: "upload" });
     try {
       await f.settle(f.crashed);
       f.markCleaning();
@@ -504,7 +493,7 @@ test.skipIf(!linuxUser)(
 test.skipIf(!linuxUser)(
   "a graceful stop while publishing keeps the finished turn and the next start delivers it",
   async () => {
-    const f = await fixture({ crashAt: "before-push", freeze: false });
+    const f = await fixture({ crashAt: "upload", freeze: false });
     try {
       await f.settle(f.crashed);
       await f.gracefulRestart();
@@ -524,7 +513,7 @@ for (const ending of ["fenced", "unrenewed", "cancelled"] as const)
   test.skipIf(!linuxUser)(
     `a finished turn whose generation is ${ending} after restart is kept as refused, not posted`,
     async () => {
-      const f = await fixture({ crashAt: "after-push" });
+      const f = await fixture({ crashAt: "answer" });
       try {
         await f.settle(f.crashed);
         if (ending === "cancelled") f.cancel();
@@ -555,7 +544,7 @@ for (const ending of ["fenced", "unrenewed", "cancelled"] as const)
 test.skipIf(!linuxUser)(
   "a lease that lapses while publishing keeps the outcome instead of posting an agent failure",
   async () => {
-    const f = await fixture({ crashAt: "before-push" });
+    const f = await fixture({ crashAt: "upload" });
     try {
       await f.settle(f.crashed);
       f.authority("down");

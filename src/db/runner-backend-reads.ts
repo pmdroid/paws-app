@@ -2,7 +2,7 @@ import { and, eq, gt, inArray, isNotNull, isNull, lte, ne, or, sql } from "drizz
 import type { Q, Steps } from "./db";
 import { enqueueJobOnceSteps, jobStatusByKeySteps } from "./jobs";
 import { jsonText } from "./json-text";
-import { runBundleSteps } from "./run-bundles";
+import { lastRunCandidateSteps, PUBLISH_BUNDLE_JOB, publishBundleJobKey } from "./run-bundles";
 import { runnerLeaseCutoff } from "./runner-lease";
 import { runnerResultForCommandSteps } from "./runner-results";
 import { closeRunnerTurnWaitSteps } from "./runner-turn-waits";
@@ -184,26 +184,41 @@ export function* setRunnerWorkCursorSteps(q: Q, runId: string, generation: numbe
   );
 }
 
-export const PUBLISH_BUNDLE_JOB = "publish_bundle";
+/* Why: The work's last sealed candidate and the job that settles lost work with it. The job that
+ * published for a live runner records no result, so a later loss needs a job of its own. A
+ * candidate that Paws refused, or whose branch moved, settles nothing.
+ */
+function* lostPublicationSteps(
+  q: Q,
+  work: { runId: string; generation: number; commandId: string },
+) {
+  const receipt = yield* lastRunCandidateSteps(q, work.runId, work.generation);
+  if (!receipt || receipt.commandId !== work.commandId || !receipt.outcome) return null;
+  const state = receipt.publication?.state ?? "waiting";
+  if (state === "waiting") return { receipt, jobKey: publishBundleJobKey(receipt) };
+  if (state !== "published") return { receipt, jobKey: null };
+  return { receipt, jobKey: `${publishBundleJobKey(receipt)}:result` };
+}
 
 export function* scheduleLostPublicationSteps(q: Q, runId: string, generation: number, at: number) {
   const { runnerWork: w } = q.t;
   const work = yield* q.one(
     q.orm
-      .select({ commandId: w.commandId })
+      .select({ runId: w.runId, generation: w.generation, commandId: w.commandId })
       .from(w)
-      .where(and(eq(w.runId, runId), eq(w.generation, generation), isNull(w.endedAt))),
+      .where(and(eq(w.runId, runId), eq(w.generation, generation), isNull(w.endedAt)))
+      .for("update"),
   );
-  const address = { runId, generation, kind: "candidate" as const, sequence: 0 };
-  const receipt = work && (yield* runBundleSteps(q, address));
-  if (receipt?.status !== "ready" || receipt.commandId !== work?.commandId || !receipt.outcome)
-    return false;
-  const jobKey = `${PUBLISH_BUNDLE_JOB}:${runId}:${generation}`;
-  const payload = { receiptId: receipt.id };
-  yield* enqueueJobOnceSteps(q, { queue: PUBLISH_BUNDLE_JOB, jobKey, payload, now: at });
-  const status = yield* jobStatusByKeySteps(q, jobKey);
-  if (status === "pending" || status === "running") return true;
-  return (yield* runnerResultForCommandSteps(q, { runId, generation }, work.commandId)) !== null;
+  const last = work && (yield* lostPublicationSteps(q, work));
+  if (!last) return false;
+  const { receipt, jobKey } = last;
+  if (jobKey !== null) {
+    const payload = { receiptId: receipt.id };
+    yield* enqueueJobOnceSteps(q, { queue: PUBLISH_BUNDLE_JOB, jobKey, payload, now: at });
+    const status = yield* jobStatusByKeySteps(q, jobKey);
+    if (status === "pending" || status === "running") return true;
+  }
+  return (yield* runnerResultForCommandSteps(q, work, work.commandId)) !== null;
 }
 
 /* Why: Lost work whose sealed candidate Paws publishes itself stays open, marked lost, with its
@@ -257,6 +272,7 @@ export function* publicationHeldWorkSteps(q: Q, runId: string, now: number) {
   const work = yield* q.one(
     q.orm
       .select({
+        runId: w.runId,
         generation: w.generation,
         commandId: w.commandId,
         leaseUntil: w.leaseUntil,
@@ -268,15 +284,15 @@ export function* publicationHeldWorkSteps(q: Q, runId: string, now: number) {
       .where(eq(w.runId, runId)),
   );
   if (!work) return null;
-  const key = { runId, generation: work.generation };
-  const receipt = yield* runBundleSteps(q, { ...key, kind: "candidate", sequence: 0 });
-  if (receipt?.status !== "ready" || receipt.commandId !== work.commandId || !receipt.outcome)
-    return null;
-  const recorded = (yield* runnerResultForCommandSteps(q, key, work.commandId)) !== null;
+  const last = yield* lostPublicationSteps(q, work);
+  if (!last) return null;
+  const recorded = (yield* runnerResultForCommandSteps(q, work, work.commandId)) !== null;
   if (work.endedAt !== null) return work.lostAt !== null && recorded ? work : null;
   if (work.lostAt === null && work.leaseUntil > runnerLeaseCutoff(now)) return null;
-  const status = yield* jobStatusByKeySteps(q, `${PUBLISH_BUNDLE_JOB}:${runId}:${work.generation}`);
-  return status === null || status === "pending" || status === "running" || recorded ? work : null;
+  if (recorded) return work;
+  if (last.jobKey === null) return null;
+  const status = yield* jobStatusByKeySteps(q, last.jobKey);
+  return status === null || status === "pending" || status === "running" ? work : null;
 }
 
 export function* attachableRunnerWorkCommandSteps(q: Q, runId: string, now: number) {

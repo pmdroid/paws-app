@@ -12,12 +12,6 @@ import {
   putWorkspaceUser,
   recordLinearInstallation,
 } from "../../src/db";
-import {
-  assertScopedToken,
-  createFakeGitHub,
-  MAX_TOKEN_TTL_MS,
-  TOKEN_TTL_SKEW_MS,
-} from "../../src/github";
 import { createRunnerControl } from "../../src/runner-control";
 import {
   createRunnerKey,
@@ -36,6 +30,7 @@ import {
 import { eq } from "drizzle-orm";
 import { seed } from "../pglite-fixtures";
 import { tempStore } from "../pglite";
+import { repositoryBinding } from "../repository-binding";
 
 export async function probeRunnerRepositoryAccess(
   root: string,
@@ -118,34 +113,20 @@ export async function probeRunnerRepositoryAccess(
     eventKey: Buffer.alloc(32, 7),
     now: () => now,
   });
-  const github = createFakeGitHub();
-  const originalMint = github.mintInstallationToken;
-  let beforeMint: (() => void | Promise<void>) | undefined;
-  let returnedRepository = "fixture/repository";
-  let tokenLifetime = 60_000;
-  github.mintInstallationToken = async (input) => {
-    const minted = await originalMint(input);
-    await beforeMint?.();
-    return { ...minted, repository: returnedRepository, expiresAt: now + tokenLifetime };
-  };
-  let installation: string | null = "fixture-installation";
-  const bot = { appId: "99", login: "paws-test[bot]", id: 88 };
-  let currentBot = bot;
-  let botOutage = false;
+  const added = "fixture/added";
+  const commit = "c".repeat(40);
+  const asked: string[] = [];
+  let allowed = true;
+  let duringLookup: (() => void | Promise<void>) | undefined;
   const endpoint = createRunnerRepositoryAccess({
-    checkpointBot: async () => {
-      if (botOutage) throw new Error("GitHub returned HTTP 504");
-      return currentBot;
-    },
     work,
-    github,
-    now: () => now,
-    async installationForRepository(repository: string) {
-      assert.equal(repository, "fixture/repository");
-      return installation;
+    async granted(_runId, repository) {
+      asked.push(repository);
+      await duringLookup?.();
+      return allowed ? { commit } : null;
     },
   });
-  async function assigned(type: "run" | "review" = "run", targetRunner = runnerId, bindBot = true) {
+  async function assigned(type: "run" | "review" = "run", targetRunner = runnerId) {
     const sessionId = workspaceId();
     const item = await insertQueuedItem(db, {
       id: workspaceId(),
@@ -164,13 +145,8 @@ export async function probeRunnerRepositoryAccess(
     await bindLinearSessionTask(db, sessionId, item.delegationId, {
       actorId: "fixture-owner",
     });
-    const repository = {
-      owner: "fixture",
-      repo: "repository",
-      remoteUrl: "https://github.com/fixture/repository.git",
-      baseSha: "a".repeat(40),
-    };
-    await bindWorkItemRepository(db, item.id, repository);
+    const repository = { id: "fixture/repository", baseSha: "a".repeat(40) };
+    await bindWorkItemRepository(db, item.id, repositoryBinding(repository));
     const command: Extract<RunnerCommand, { type: "run" | "review" }> = {
       id: workspaceId(),
       runnerId: targetRunner,
@@ -178,7 +154,6 @@ export async function probeRunnerRepositoryAccess(
       issuedAt: now,
       expiresAt: now + 300_000,
       type,
-      ...(type === "run" && bindBot ? { checkpointBot: bot } : {}),
       runId: run.id,
       itemId: item.id,
       generation: 1,
@@ -217,202 +192,62 @@ export async function probeRunnerRepositoryAccess(
     });
     async function exchange(
       assignment: Awaited<ReturnType<typeof assigned>>,
-      mode: "read" | "write",
       options: { token?: string; body?: unknown; certificate?: boolean } = {},
     ) {
-      return send(
-        listener!.port,
-        tls.cert,
-        `/v1/runs/${assignment.command.runId}/repository-credential`,
-        {
-          key: options.certificate === false ? undefined : readFileSync(client.keyPath, "utf8"),
-          cert:
-            options.certificate === false
-              ? undefined
-              : assignment.command.runnerId === reviewRunnerId
-                ? reviewCertificate
-                : certificate,
-          body: options.body ?? { generation: 1, access: mode },
-          token: options.token ?? assignment.grant.token,
-        },
-      );
+      const { command, grant } = assignment;
+      const own = command.runnerId === reviewRunnerId ? reviewCertificate : certificate;
+      const shown = options.certificate !== false;
+      return send(listener!.port, tls.cert, `/v1/runs/${command.runId}/repository`, {
+        key: shown ? readFileSync(client.keyPath, "utf8") : undefined,
+        cert: shown ? own : undefined,
+        body: options.body ?? { generation: 1, repository: added },
+        token: options.token ?? grant.token,
+      });
     }
     const first = await assigned();
-    const read = await exchange(first, "read");
-    assert.equal(read.status, 200);
-    assert.deepEqual(JSON.parse(read.body), {
-      token: "fake-installation-token",
-      expiresAt: now + 60_000,
-      remoteUrl: first.command.repository.remoteUrl,
-      branch: null,
+    const answer = await exchange(first);
+    assert.equal(answer.status, 200);
+    assert.deepEqual(JSON.parse(answer.body), { commit });
+    assert.equal(answer.cacheControl, "no-store");
+    assert.deepEqual(asked, [added]);
+    observe("a run learns the commit of an added repository, and no address or token", true, {
+      status: answer.status,
+      cacheControl: answer.cacheControl,
     });
-    assert.equal(read.cacheControl, "no-store");
-    const write = await exchange(first, "write");
-    assert.equal(write.status, 200);
-    assert.equal(JSON.parse(write.body).branch, first.item.branchName);
-    assert.deepEqual(
-      github.minted.map(({ access, ...binding }) => ({ access, ...binding })),
-      [
-        {
-          access: "read",
-          repository: "fixture/repository",
-          installationId: "fixture-installation",
-        },
-        {
-          access: "write",
-          repository: "fixture/repository",
-          installationId: "fixture-installation",
-        },
-      ],
-    );
-    observe(
-      "mTLS run grants mint repository-scoped read/write credentials and canonical publication branch",
-      true,
-      {
-        readStatus: read.status,
-        writeStatus: write.status,
-        repository: first.command.repository.remoteUrl,
-        branch: first.item.branchName,
-        cacheControl: read.cacheControl,
-      },
-    );
-    for (const changed of [
-      { ...bot, appId: "100" },
-      { ...bot, id: 89 },
-      { ...bot, login: "another[bot]" },
-    ]) {
-      currentBot = changed;
-      const before = github.minted.length;
-      assert.equal((await exchange(first, "write")).status, 403);
-      assert.equal(github.minted.length, before);
+    for (const access of ["read", "write"]) {
+      const old = `/v1/runs/${first.command.runId}/repository-credential`;
+      const response = await send(listener.port, tls.cert, old, {
+        key: readFileSync(client.keyPath, "utf8"),
+        cert: certificate,
+        body: { generation: 1, access },
+        token: first.grant.token,
+      });
+      assert.deepEqual([response.status, response.body], [404, ""]);
     }
-    currentBot = bot;
-    beforeMint = () => {
-      currentBot = { ...bot, id: 89 };
-    };
-    const changedBot = await exchange(first, "write");
-    assert.equal(changedBot.status, 403);
-    assert(!changedBot.body.includes("fake-installation-token"));
-    beforeMint = undefined;
-    currentBot = bot;
+    observe("the route that gave a runner a repository token is gone", true, { status: 404 });
     const review = await assigned("review", reviewRunnerId);
-    assert.equal((await exchange(review, "read")).status, 200);
-    const mintedBefore = github.minted.length;
-    assert.equal((await exchange(review, "write")).status, 403);
-    assert.equal((await exchange(first, "read", { token: "x".repeat(43) })).status, 403);
-    assert.equal(
-      (await exchange(first, "read", { body: { generation: 2, access: "read" } })).status,
-      409,
-    );
-    assert.equal(
-      (
-        await exchange(first, "read", {
-          body: { generation: 1, access: "read", repository: "other" },
-        })
-      ).status,
-      403,
-    );
-    assert.equal(
-      (
-        await exchange(first, "read", {
-          body: { generation: 1, access: "read", padding: "x".repeat(4096) },
-        })
-      ).status,
-      403,
-    );
-    await assert.rejects(exchange(first, "read", { certificate: false }));
-    assert.equal(github.minted.length, mintedBefore);
+    assert.equal((await exchange(review)).status, 403);
+    assert.equal((await exchange(first, { token: "x".repeat(43) })).status, 403);
+    for (const [status, body] of [
+      [409, { generation: 2, repository: added }],
+      [403, { generation: 1, repository: first.command.repository.id }],
+      [403, { generation: 1, repository: "https://github.com/fixture/added.git" }],
+      [403, { generation: 1, repository: added, access: "read" }],
+      [403, { generation: 1, repository: added, padding: "x".repeat(4096) }],
+    ] as const)
+      assert.equal((await exchange(first, { body })).status, status, JSON.stringify(body));
+    await assert.rejects(exchange(first, { certificate: false }));
+    assert.equal(asked.length, 1);
+    allowed = false;
+    assert.equal((await exchange(first)).status, 403);
+    allowed = true;
     await work.finish(review.command.runId, review.command.generation);
     observe(
-      "certificate, separate grant, generation and strict body fences run before minting; review is read-only",
+      "certificate, grant, generation and strict body are checked before the lookup, and a review gets nothing",
       true,
-      {
-        forbiddenMintCount: github.minted.length - mintedBefore,
-        missingCertificateDenied: true,
-        reviewWriteDenied: true,
-      },
-    );
-    installation = null;
-    assert.equal((await exchange(first, "read")).status, 403);
-    installation = "fixture-installation";
-    for (const [repository, lifetime] of [
-      ["fixture/other", 60_000],
-      ["fixture/repository", 0],
-      ["fixture/repository", MAX_TOKEN_TTL_MS + TOKEN_TTL_SKEW_MS + 1],
-    ] as const) {
-      returnedRepository = repository;
-      tokenLifetime = lifetime;
-      const response = await exchange(first, "read");
-      assert.equal(response.status, 403);
-      assert(!response.body.includes("fake-installation-token"));
-    }
-    returnedRepository = "fixture/repository";
-    tokenLifetime = MAX_TOKEN_TTL_MS + 15_000;
-    const provider = assertScopedToken(
-      {
-        token: "fake-installation-token",
-        expires_at: new Date(now + tokenLifetime).toISOString(),
-        repository_selection: "selected",
-        repositories: [{ name: "repository", full_name: "fixture/repository" }],
-        permissions: { contents: "read", metadata: "read" },
-      },
-      "fixture",
-      "repository",
-      new Date(now),
-      "read",
-    );
-    assert.equal(provider.expiresAt.getTime(), now + tokenLifetime);
-    const skew = await exchange(first, "read");
-    assert.equal(skew.status, 200);
-    assert.equal(JSON.parse(skew.body).expiresAt, now + MAX_TOKEN_TTL_MS);
-    assert(JSON.parse(skew.body).expiresAt <= provider.expiresAt.getTime());
-    tokenLifetime = 60_000;
-    beforeMint = () => {
-      throw new Error("GitHub returned HTTP 502");
-    };
-    const mintFailure = await exchange(first, "read");
-    beforeMint = undefined;
-    botOutage = true;
-    const botFailure = await exchange(first, "write");
-    botOutage = false;
-    assert.equal(mintFailure.status, 503);
-    assert.equal(botFailure.status, 503);
-    assert(!mintFailure.body.includes("fake-installation-token"));
-    assert.equal((await exchange(first, "read")).status, 200);
-    observe("a GitHub failure while minting or checking the bot is retryable, not a denial", true, {
-      mintFailure: mintFailure.status,
-      botFailure: botFailure.status,
-    });
-    observe(
-      "valid provider clock skew is accepted with conservative one-hour runner expiry",
-      true,
-      {
-        providerLifetime: MAX_TOKEN_TTL_MS + 15_000,
-        runnerLifetime: MAX_TOKEN_TTL_MS,
-        status: skew.status,
-      },
-    );
-    observe(
-      "missing installation, mismatched minted repository and invalid token expiry return no credential",
-      true,
-      {
-        invalidCredentialResponses: 3,
-        missingInstallationDenied: true,
-      },
+      { lookups: asked.length },
     );
     await work.finish(first.command.runId, first.command.generation);
-    const unbound = await assigned("run", runnerId, false);
-    assert.equal((await exchange(unbound, "read")).status, 200);
-    assert.equal((await exchange(unbound, "write")).status, 403);
-    await work.finish(unbound.command.runId, unbound.command.generation);
-    const changedInstallation = await assigned();
-    beforeMint = () => {
-      installation = "different-installation";
-    };
-    assert.equal((await exchange(changedInstallation, "write")).status, 403);
-    beforeMint = undefined;
-    installation = "fixture-installation";
-    await work.finish(changedInstallation.command.runId, changedInstallation.command.generation);
     const scenarios: [
       string,
       (entry: Awaited<ReturnType<typeof assigned>>) => void | Promise<void>,
@@ -425,18 +260,6 @@ export async function probeRunnerRepositoryAccess(
               q.orm
                 .update(q.t.workItem)
                 .set({ cancelRequested: 1 })
-                .where(eq(q.t.workItem.id, item.id)),
-            );
-          }),
-      ],
-      [
-        "changed branch",
-        ({ item }) =>
-          db.run(function* (q) {
-            yield* q.exec(
-              q.orm
-                .update(q.t.workItem)
-                .set({ branchName: "paws/changed" })
                 .where(eq(q.t.workItem.id, item.id)),
             );
           }),
@@ -477,15 +300,15 @@ export async function probeRunnerRepositoryAccess(
     for (const [name, change] of scenarios) {
       const entry = await assigned();
       let changed = false;
-      beforeMint = async () => {
+      duringLookup = async () => {
         await change(entry);
         changed = true;
       };
-      const response = await exchange(entry, "read");
-      beforeMint = undefined;
+      const response = await exchange(entry);
+      duringLookup = undefined;
       assert(changed, `Mutation did not complete: ${name}`);
       assert([403, 409].includes(response.status), `${name}: ${response.status}`);
-      assert(!response.body.includes("fake-installation-token"));
+      assert(!response.body.includes(commit));
       fenced.push(name);
       const [current] = await db.run((q) =>
         q.all(
@@ -498,27 +321,26 @@ export async function probeRunnerRepositoryAccess(
       await work.finish(entry.command.runId, current!.generation);
     }
     observe(
-      "authorization is rechecked after asynchronous token minting without releasing stale credentials",
+      "authorization is checked again after the lookup, and ended work gets no answer",
       true,
       { fenced },
     );
     const revoked = await assigned();
-    beforeMint = () =>
+    duringLookup = () =>
       control.setStatus({ ...principal, authenticatedAt: now }, runnerId, "revoked");
-    const denied = await exchange(revoked, "read");
+    const denied = await exchange(revoked);
     assert.equal(denied.status, 403);
-    assert(!denied.body.includes("fake-installation-token"));
+    assert(!denied.body.includes(commit));
     const persisted = JSON.stringify(
       await db.run((q) => q.all(q.orm.select().from(q.t.runnerWorkGrant))),
     );
-    assert(!persisted.includes("fake-installation-token"));
     assert(!persisted.includes(revoked.grant.token));
     observe(
-      "revocation during minting denies delivery and the store retains only run-grant hashes",
+      "revoking the runner during the lookup denies the answer, and the store keeps only grant hashes",
       true,
       {
         status: denied.status,
-        rawCredentialsPersisted: false,
+        rawGrantPersisted: false,
       },
     );
   } finally {

@@ -36,7 +36,11 @@ const { privateKey } = generateKeyPairSync("rsa", {
   privateKeyEncoding: { type: "pkcs8", format: "pem" },
 });
 const policy: GitCommitPolicy = {
-  bot: { appId: "99", id: 88, login: "paws-test[bot]" },
+  bot: {
+    login: "paws-test[bot]",
+    name: "Paws",
+    email: "88+paws-test[bot]@users.noreply.github.com",
+  },
   credit: null,
 };
 const person = { name: "Pascal", email: "434505+pmdroid@users.noreply.github.com" };

@@ -4,12 +4,18 @@ import { appendFileSync, chmodSync, mkdirSync, readFileSync, rmSync, writeFileSy
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import * as store from "../src/db";
+import { createFakeRepositoryAccess } from "../src/git";
+import { publishBundleHandler } from "../src/runner-backend";
 import * as bundles from "../src/runner-bundles";
 import { createFakeRunFileObjects } from "../src/run-files";
 import { createRunnerControl } from "../src/runner-control";
 import { RunnerRequestError } from "../src/runner-daemon";
-import type { RunnerCommand, RunnerResult } from "../src/runner-protocol";
-import { runnerFailureStatus } from "../src/runner-protocol";
+import {
+  runnerFailureStatus,
+  RunPublicationSchema,
+  type RunnerCommand,
+  type RunnerResult,
+} from "../src/runner-protocol";
 import { openRunnerRuntime } from "../src/runner-runtime";
 import { createRunnerWork, type RunnerWork } from "../src/runner-work";
 import * as ws from "../src/workspace";
@@ -19,13 +25,18 @@ import { tempStore } from "./pglite";
 import { createFakeRunnerAuthority, fakeRunnerCsr } from "./runner-authority-fixture";
 import { directGitRelay, type acceptedBundles } from "./run-bundle-fake";
 import { waitFor } from "./wait-for";
+import { repositoryBinding } from "./repository-binding";
 
 const linuxUser =
   process.platform === "linux" && process.getuid!() !== 0 && process.getgid!() !== 0;
-const remoteUrl = "https://github.com/fixture/repository.git";
 const account = { accountId: "account-1", bindingId: "binding-1" };
 type Run = Extract<RunnerCommand, { type: "run" }>;
-type Fault = "drop-chunk" | "lose-finish" | "crash-before-push" | "no-route" | "refuse-checkpoint";
+type Fault =
+  | "drop-chunk"
+  | "lose-finish"
+  | "crash-before-answer"
+  | "no-route"
+  | "refuse-checkpoint";
 
 function git(args: string[], cwd: string) {
   const env = { PATH: "/usr/bin:/bin", HOME: cwd, GIT_CONFIG_NOSYSTEM: "1" };
@@ -79,6 +90,7 @@ async function fixture(faults: Fault[] = []) {
   const baseSha = git(["rev-parse", "HEAD"], source);
   const origin = join(root, "origin.git");
   git(["clone", "-q", "--bare", source, origin], root);
+  git(["config", "core.logAllRefUpdates", "always"], origin);
   writeFileSync(join(source, "blob.bin"), randomBytes(1_200_000));
   git(["add", "."], source);
   git(["commit", "-q", "-m", "candidate"], source);
@@ -90,7 +102,7 @@ async function fixture(faults: Fault[] = []) {
   const laterSha = git(["rev-parse", "HEAD"], source);
   git(["bundle", "create", "-q", join(root, "later.bundle"), `${baseSha}..HEAD`], source);
 
-  const repository = { owner: "fixture", repo: "repository", remoteUrl, baseSha };
+  const repository = { id: "fixture/repository", baseSha };
   const item = await store.insertQueuedItem(db, { id: "item", now: Date.now(), sessionKey: "s" });
   const { run } = await store.beginImplementRun(db, item.id, Date.now());
   await store.recordLinearInstallation(db, {
@@ -98,7 +110,7 @@ async function fixture(faults: Fault[] = []) {
     ...{ sessionId: "s", teamId: "team", observedAtMs: Date.now() },
   });
   await store.bindLinearSessionTask(db, "s", item.delegationId, { actorId: "org" });
-  await store.bindWorkItemRepository(db, item.id, repository);
+  await store.bindWorkItemRepository(db, item.id, repositoryBinding(repository));
   const assign = async (generation: number): Promise<Run> => {
     const at = Date.now() + skew;
     const command = {
@@ -111,9 +123,34 @@ async function fixture(faults: Fault[] = []) {
   };
   const command = await assign(1);
   const objects = createFakeRunFileObjects();
-  const http = bundles.createRunBundlesHttp(
-    bundles.createRunBundles({ db, work, objects, key: Buffer.alloc(32, 3) }),
+  const stored = bundles.createRunBundles({ db, work, objects, key: Buffer.alloc(32, 3) });
+  const http = bundles.createRunBundlesHttp(stored);
+  const access = createFakeRepositoryAccess({ "fixture/repository": origin });
+  const handler = publishBundleHandler(
+    db,
+    async (receipt, publication) => {
+      const sealed = (await stored.receipt(receipt.id, receipt.workspaceId))!;
+      await bundles.publishStoredBundle(sealed, { bundles: stored, access, ...publication });
+    },
+    (q, runId, workspace) => work.scopeSteps(q, runId, workspace),
   );
+  const publishing = new AbortController();
+  async function publishWaiting() {
+    for (;;) {
+      const job = await store.claimNextJob(db, { queues: [bundles.PUBLISH_BUNDLE_JOB] });
+      if (!job) return;
+      await handler(job, {
+        signal: publishing.signal,
+        isCurrent: async () => true,
+        // oxlint-disable-next-line require-yield
+        *isCurrentSteps() {
+          return true;
+        },
+        extendLease: async () => true,
+      });
+      await store.completeJob(db, job);
+    }
+  }
 
   const spool = { root: join(root, "spool"), runnerUid: process.getuid!(), agentGid: 0 };
   spool.agentGid = process.getgid!();
@@ -132,6 +169,7 @@ async function fixture(faults: Fault[] = []) {
   let attempts = 0;
   let crashed = false;
   let hold: Promise<void> | undefined;
+  let held = false;
   let cleanedUp = false;
   const stopping = Promise.withResolvers<void>();
   const once = (fault: Fault) => {
@@ -151,7 +189,7 @@ async function fixture(faults: Fault[] = []) {
       if (faults.includes("no-route")) throw new RunnerRequestError(404);
       const headers = { authorization: `Bearer ${token}`, "content-type": "application/json" };
       const url = `https://paws.invalid/v1/runs/${command.runId}/bundles/${action}`;
-      const init = { method: "POST", headers, body: JSON.stringify(body) };
+      const init = body ? { method: "POST", headers, body: JSON.stringify(body) } : { headers };
       const response = (await http(new Request(url, init), runnerId))!;
       const json = (await response.json()) as T & { error?: string };
       if (!response.ok) throw new RunnerRequestError(response.status, "POST", url, 0, json.error);
@@ -165,17 +203,7 @@ async function fixture(faults: Fault[] = []) {
         await gate();
         if (input.operation === "clone")
           git(["clone", "-q", "--bare", origin, input.dest!], input.cwd);
-        else if (input.operation === "fetch")
-          git(["fetch", "-q", origin, "+refs/heads/*:refs/heads/*"], input.dest!);
-        else if (input.operation === "push") {
-          if (once("crash-before-push")) {
-            current++;
-            crashed = true;
-            throw new Error("runner process killed");
-          }
-          git(["push", "-q", origin, input.refspec!], input.cwd);
-          log.push(input.refspec!.includes("refs/paws/checkpoints/") ? "checkpoint push" : "push");
-        }
+        else git(["fetch", "-q", origin, "+refs/heads/*:refs/heads/*"], input.dest!);
       },
       broker: {
         async start(id) {
@@ -223,11 +251,6 @@ async function fixture(faults: Fault[] = []) {
           return { duplicate: false };
         },
         gitRelay: directGitRelay(),
-        async repositoryCredential(_runId, _generation, access) {
-          await gate();
-          const expiresAt = Date.now() + 3_600_000;
-          return { token: "t", expiresAt, remoteUrl, branch: access === "write" ? "paws/i" : null };
-        },
         renewCertificate: async () => status(),
         uploadArtifact: async () => ({ ok: true }),
         uploadTranscript: async (_runId, chunk) => ({
@@ -235,9 +258,10 @@ async function fixture(faults: Fault[] = []) {
           duplicate: false,
         }),
         finishTranscript: async () => ({ uri: "transcript" }),
-        async uploadBundle(_runId, chunk, token) {
+        async uploadBundle(_owner, chunk, token) {
           const checkpoint = chunk.kind === "checkpoint" ? `checkpoint ${chunk.sequence} ` : "";
           if (checkpoint && hold) {
+            held = true;
             await Promise.race([hold, stopping.promise]);
             if (cleanedUp) throw new Error("cleanup");
           }
@@ -250,7 +274,7 @@ async function fixture(faults: Fault[] = []) {
           log.push(`${checkpoint}chunk ${chunk.offset}`);
           return receipt;
         },
-        async finishBundle(_runId, finish, token) {
+        async finishBundle(_owner, finish, token) {
           const checkpoint = finish.kind === "checkpoint" ? `checkpoint ${finish.sequence} ` : "";
           if (checkpoint && finish.candidateSha === laterSha && once("refuse-checkpoint"))
             throw new RunnerRequestError(409, "POST", "finish", 0, "conflict");
@@ -260,6 +284,15 @@ async function fixture(faults: Fault[] = []) {
           log.push(`${checkpoint}finish`);
           if (once("lose-finish")) throw new Error("socket hang up");
           return receipt;
+        },
+        async bundlePublication(_owner, id, token) {
+          await publishWaiting();
+          if (once("crash-before-answer")) {
+            current++;
+            crashed = true;
+            throw new Error("runner process killed");
+          }
+          return RunPublicationSchema.parse(await post(`${id}/publication`, null, token));
         },
       },
     });
@@ -301,27 +334,30 @@ async function fixture(faults: Fault[] = []) {
   };
   const receipts = () =>
     db.run((q) => q.all(q.orm.select().from(q.t.runBundle).orderBy(q.t.runBundle.generation)));
+  const pushes = () =>
+    git(["log", "-g", "--format=%H", "refs/heads/paws/item"], origin).split("\n").filter(Boolean)
+      .length;
   return {
-    ...{ command, candidateSha, laterSha, log, posted, assign, finish, receipts },
+    ...{ command, candidateSha, laterSha, log, posted, assign, finish, receipts, pushes },
     checkpoint,
-    stop(type: "cancel" | "checkpoint") {
+    stop() {
       const at = Date.now();
       const { runId, generation } = command;
       const ids = { id: ws.workspaceId(), runnerId, workspaceId, runId, generation };
-      pending = [...pending, { ...ids, type, issuedAt: at, expiresAt: at + 60_000 }];
+      pending = [...pending, { ...ids, type: "cancel", issuedAt: at, expiresAt: at + 60_000 }];
     },
-    acknowledged: () => pending.length === 0,
     hold(until: Promise<void>) {
       hold = until;
     },
+    holding: () => held,
     checkpointRef: () =>
-      git(["for-each-ref", "--format=%(objectname)", "refs/paws/checkpoints/paws/i"], origin),
+      git(["for-each-ref", "--format=%(objectname)", "refs/paws/checkpoints/paws/item"], origin),
     attempts: () => attempts,
     crashed: () => crashed,
     idle: () => !runtimes.at(-1)!.status().active,
     until: (ready: () => boolean | Promise<boolean>) =>
       waitFor(async () => (await tick(), ready()), { timeoutMs: 45_000 }),
-    branch: () => git(["for-each-ref", "--format=%(objectname)", "refs/heads/paws/i"], origin),
+    branch: () => git(["for-each-ref", "--format=%(objectname)", "refs/heads/paws/item"], origin),
     async restart() {
       runtimes.push(await open());
     },
@@ -335,9 +371,9 @@ async function fixture(faults: Fault[] = []) {
 }
 
 test.skipIf(!linuxUser)(
-  "a dropped chunk, a lost finish and a restart before the push leave one receipt, then the push",
+  "a dropped chunk, a lost finish and a restart before the answer publish the commits once",
   async () => {
-    const f = await fixture(["drop-chunk", "lose-finish", "crash-before-push"]);
+    const f = await fixture(["drop-chunk", "lose-finish", "crash-before-answer"]);
     try {
       f.finish();
       await f.until(f.crashed);
@@ -345,7 +381,8 @@ test.skipIf(!linuxUser)(
       expect(f.log).toEqual([...sent, "finish"]);
       await f.restart();
       await f.until(() => f.posted.length > 0);
-      expect(f.log.slice(5)).toEqual([...sent, "push", "result"]);
+      expect(f.log.slice(5)).toEqual(["result"]);
+      expect(f.pushes()).toBe(1);
       const [receipt, ...others] = await f.receipts();
       expect(others).toEqual([]);
       expect(receipt).toMatchObject({
@@ -363,7 +400,7 @@ test.skipIf(!linuxUser)(
 );
 
 test.skipIf(!linuxUser)(
-  "a superseded generation cannot hand off or push, and the newer receipt is unchanged",
+  "a superseded generation cannot hand off, and the newer receipt is unchanged",
   async () => {
     const f = await fixture();
     try {
@@ -380,7 +417,7 @@ test.skipIf(!linuxUser)(
       await direct.upload(access, { ...at, offset: 0, sha256, data: bytes.toString("base64") });
       await direct.finish(access, {
         ...{ ...at, sizeBytes: 100, sha256, baseSha: newer.repository.baseSha },
-        ...{ candidateSha: "c".repeat(40), expectedHead: null },
+        ...{ candidateSha: "c".repeat(40) },
         outcome: {
           ...{ executionId: "01J00000000000000000000000", commandId: newer.id },
           ...{ role: "implementer", stopReason: "end_turn", timedOut: false, cancelled: false },
@@ -402,7 +439,7 @@ test.skipIf(!linuxUser)(
 );
 
 test.skipIf(!linuxUser)(
-  "against a Paws without the bundle route the runner neither pushes nor reports, and retries",
+  "against a Paws without the bundle route the runner keeps the finished turn and retries",
   async () => {
     const f = await fixture(["no-route"]);
     try {
@@ -421,41 +458,29 @@ test.skipIf(!linuxUser)(
 );
 
 test.skipIf(!linuxUser)(
-  "each checkpoint is pushed and reported, then uploaded; the next push waits for the upload",
+  "each checkpoint is published before it is reported, and a refused one is reported as dropped",
   async () => {
     const f = await fixture(["refuse-checkpoint"]);
     try {
-      let release!: () => void;
-      f.hold(new Promise<void>((resolve) => (release = resolve)));
       f.checkpoint(f.candidateSha, "candidate.bundle");
-      await f.until(() => f.log.length >= 2);
       f.checkpoint(f.laterSha, "later.bundle");
-      const [push, event] = f.log;
-      expect(push).toBe("checkpoint push");
-      const first = Number(/^checkpoint (\d+) event$/.exec(event!)![1]);
-      let ticks = 0;
-      await f.until(() => ++ticks >= 10);
-      expect(f.log).toEqual(["checkpoint push", `checkpoint ${first} event`]);
-      expect(f.checkpointRef()).toBe(f.candidateSha);
-      release();
       await f.until(() => f.log.filter((entry) => entry.endsWith("event")).length === 2);
-      const uploaded = ["chunk 0", "chunk 524288", "chunk 1048576", "finish"];
-      expect(f.log.slice(0, 6)).toEqual([
-        ...["checkpoint push", `checkpoint ${first} event`],
-        ...uploaded.map((entry) => `checkpoint ${first} ${entry}`),
+      const [first, second] = f.log
+        .filter((entry) => entry.endsWith("event"))
+        .map((entry) => Number(/^checkpoint (\d+) event$/.exec(entry)![1]));
+      expect(second).toBeGreaterThan(first!);
+      const chunks = ["chunk 0", "chunk 524288", "chunk 1048576"];
+      expect(f.log).toEqual([
+        ...[...chunks, "finish", "event"].map((entry) => `checkpoint ${first} ${entry}`),
+        ...[...chunks, "event"].map((entry) => `checkpoint ${second} ${entry}`),
       ]);
-      const second = Number(/^checkpoint (\d+) event$/.exec(f.log[7]!)![1]);
-      expect(second).toBeGreaterThan(first);
-      expect(f.log.slice(6, 8)).toEqual(["checkpoint push", `checkpoint ${second} event`]);
-      expect(f.checkpointRef()).toBe(f.laterSha);
-      await f.until(() => f.log.includes(`checkpoint ${second} chunk 1048576`));
-      const rows = await f.receipts();
-      const ready = rows.filter((row) => row.status === "ready");
+      expect(f.checkpointRef()).toBe(f.candidateSha);
+      expect(f.branch()).toBe("");
+      const ready = (await f.receipts()).filter((row) => row.status === "ready");
       expect(ready).toHaveLength(1);
       expect(ready[0]).toMatchObject({
         ...{ kind: "checkpoint", sequence: first, candidateSha: f.candidateSha, outcome: null },
       });
-      expect(f.log).not.toContain(`checkpoint ${second} finish`);
     } finally {
       await f.cleanup();
     }
@@ -463,24 +488,23 @@ test.skipIf(!linuxUser)(
   120_000,
 );
 
-test.skipIf(!linuxUser).each(["cancel", "checkpoint"] as const)(
-  "a %s during a slow checkpoint upload is not delayed, and the checkpoint stays on GitHub",
-  async (stop) => {
+test.skipIf(!linuxUser)(
+  "a cancel during a slow checkpoint upload is not delayed",
+  async () => {
     const f = await fixture();
     try {
       let release!: () => void;
       f.hold(new Promise<void>((resolve) => (release = resolve)));
       f.checkpoint(f.candidateSha, "candidate.bundle");
-      await f.until(() => f.log.length >= 2);
-      expect(f.checkpointRef()).toBe(f.candidateSha);
-      f.stop(stop);
-      await f.until(stop === "cancel" ? f.idle : f.acknowledged);
+      await f.until(f.holding);
+      f.stop();
+      await f.until(f.idle);
       release();
-      await f.until(() => f.log.some((entry) => entry.endsWith(" chunk 0")));
       let ticks = 0;
       await f.until(() => ++ticks >= 10);
-      expect(f.log.filter((entry) => / (chunk|finish)/.test(entry))).toHaveLength(1);
+      expect(f.log.filter((entry) => / (finish|event)$/.test(entry))).toEqual([]);
       expect((await f.receipts()).filter((row) => row.status === "ready")).toEqual([]);
+      expect(f.checkpointRef()).toBe("");
     } finally {
       await f.cleanup();
     }
@@ -489,46 +513,24 @@ test.skipIf(!linuxUser).each(["cancel", "checkpoint"] as const)(
 );
 
 test.skipIf(!linuxUser)(
-  "a stop checkpoint releases an interval push waiting for a slow upload",
-  async () => {
-    const f = await fixture();
-    try {
-      f.hold(new Promise<void>(() => {}));
-      f.checkpoint(f.candidateSha, "candidate.bundle");
-      await f.until(() => f.log.length >= 2);
-      f.checkpoint(f.laterSha, "later.bundle");
-      let ticks = 0;
-      await f.until(() => ++ticks >= 10);
-      expect(f.log).toHaveLength(2);
-      f.stop("checkpoint");
-      await f.until(() => f.log.filter((entry) => entry.endsWith("event")).length === 2);
-      expect(f.log.at(-2)).toBe("checkpoint push");
-      expect(f.checkpointRef()).toBe(f.laterSha);
-    } finally {
-      await f.cleanup();
-    }
-  },
-  120_000,
-);
-
-test.skipIf(!linuxUser)(
-  "a turn that ends normally posts its result only after the checkpoint upload",
+  "a turn that ends normally posts its result only after its checkpoint is published",
   async () => {
     const f = await fixture();
     try {
       let release!: () => void;
       f.hold(new Promise<void>((resolve) => (release = resolve)));
       f.checkpoint(f.candidateSha, "candidate.bundle");
-      await f.until(() => f.log.length >= 2);
+      await f.until(f.holding);
       f.finish();
       let ticks = 0;
       await f.until(() => ++ticks >= 10);
       expect(f.posted).toEqual([]);
       release();
       await f.until(() => f.posted.length > 0);
-      const sealed = f.log.findIndex((entry) => /^checkpoint \d+ finish$/.test(entry));
-      expect(sealed).toBeGreaterThan(0);
-      expect(sealed).toBeLessThan(f.log.indexOf("result"));
+      expect(f.checkpointRef()).toBe(f.candidateSha);
+      const reported = f.log.findIndex((entry) => /^checkpoint \d+ event$/.test(entry));
+      expect(reported).toBeGreaterThan(0);
+      expect(reported).toBeLessThan(f.log.indexOf("result"));
     } finally {
       await f.cleanup();
     }

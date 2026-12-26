@@ -288,7 +288,11 @@ async function runRecovering(input: {
       throw new Error("This fixture does not return a candidate");
     },
     async checkpointBot() {
-      return { appId: "1", login: "paws[bot]", id: 1 };
+      return {
+        login: "paws[bot]",
+        name: "Paws",
+        email: "1+paws[bot]@users.noreply.github.com",
+      };
     },
   });
   const identifiers = Array.from({ length: input.count }, (_, index) => `ENG-${index + 1}`);

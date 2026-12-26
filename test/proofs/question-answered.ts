@@ -119,13 +119,12 @@ export default {
         profile: { agent: "claude", model: "fixture-model" },
         account: RUNNER_ACCOUNT,
         prompt: "Implement acme",
-        repository: {
-          owner: "acme",
-          repo: "widgets",
-          remoteUrl: "https://github.com/acme/widgets.git",
-          baseSha,
+        repository: { id: "acme/widgets", baseSha },
+        checkpointBot: {
+          login: "paws-test[bot]",
+          name: "Paws",
+          email: "88+paws-test[bot]@users.noreply.github.com",
         },
-        checkpointBot: { appId: "99", login: "paws-test[bot]", id: 88 },
       },
     };
     const runWorker = async (retry: boolean) => {

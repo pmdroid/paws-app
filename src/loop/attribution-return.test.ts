@@ -1,12 +1,16 @@
 import { expect, test } from "bun:test";
-import { appBotCommitIdentity, commitAttributionCheck, type GitCommitPolicy } from "../core";
+import { commitAttributionCheck, type GitCommitPolicy } from "../core";
 import { attributionRejectionLines, attributionReturnHandoff } from "./attribution-return";
 
 const policy: GitCommitPolicy = {
-  bot: { appId: "99", id: 88, login: "paws-test[bot]" },
+  bot: {
+    login: "paws-test[bot]",
+    name: "Paws",
+    email: "88+paws-test[bot]@users.noreply.github.com",
+  },
   credit: null,
 };
-const bot = appBotCommitIdentity(policy.bot);
+const { bot } = policy;
 const sha = (n: number) => `${n}`.repeat(40).slice(0, 40);
 const rejection = (commits: (readonly string[])[]) => {
   const check = commitAttributionCheck(policy);

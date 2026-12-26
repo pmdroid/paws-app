@@ -16,6 +16,7 @@ import {
   RunnerActivitySchema,
   RunnerPermissionSchema,
   RunnerCommandSchema,
+  StoredRunnerCommandSchema,
   RunnerEventSchema,
   RunnerTestPermitEventSchema,
   RECALL_LIMITS,
@@ -24,6 +25,7 @@ import {
   RunnerRememberOperationsSchema,
   RunnerRepositoryNameSchema,
   RunnerResultSchema,
+  StoredRunnerResultSchema,
   type RunnerResult,
   type RunnerCommand,
   withoutJournalTime,
@@ -33,6 +35,12 @@ import { cleanup, delivery, execution, publication, resultDelivery, termination 
 
 export type WorkCommand = Extract<RunnerCommand, { type: "run" | "review" | "task" | "checks" }>;
 export type Execution = { id: string; command: WorkCommand; phase: string };
+const HandOverSchema = z.strictObject({
+  sequence: z.number().int().nonnegative(),
+  sha: z.string().regex(/^[a-f0-9]{40}$/),
+  receiptId: z.string().min(1).max(128).optional(),
+});
+export type HandOver = z.infer<typeof HandOverSchema>;
 const artifact = z.strictObject({
   type: z.literal("artifact"),
   requestId: z.uuid(),
@@ -202,7 +210,7 @@ export function openExecutionJournal(root: string) {
     orm.select(one).from(termination).where(eq(termination.commandId, execution.commandId)),
   );
   function parseExecution(row: { id: string; payload: string; phase: string }) {
-    const command = RunnerCommandSchema.parse(JSON.parse(row.payload));
+    const command = StoredRunnerCommandSchema.parse(JSON.parse(row.payload));
     if (
       command.type !== "run" &&
       command.type !== "review" &&
@@ -234,19 +242,21 @@ export function openExecutionJournal(root: string) {
     const row = orm
       .select({
         payload: publication.payload,
-        lease: publication.lease,
         publishedSha: publication.publishedSha,
         refused: publication.refused,
+        handOver: publication.handOver,
       })
       .from(publication)
       .where(eq(publication.executionId, id))
       .get();
     return (
       row && {
-        result: RunnerResultSchema.parse(JSON.parse(row.payload)),
-        ...(row.lease === null ? {} : { lease: row.lease }),
+        result: StoredRunnerResultSchema.parse(JSON.parse(row.payload)),
         ...(row.publishedSha === null ? {} : { publishedSha: row.publishedSha }),
         ...(row.refused === null ? {} : { refused: row.refused }),
+        ...(row.handOver === null
+          ? {}
+          : { handOver: HandOverSchema.parse(JSON.parse(row.handOver)) }),
       }
     );
   }
@@ -426,7 +436,7 @@ export function openExecutionJournal(root: string) {
         .all()
         .map(({ payload, ...row }) => ({
           ...row,
-          result: RunnerResultSchema.parse(JSON.parse(payload)),
+          result: StoredRunnerResultSchema.parse(JSON.parse(payload)),
         }));
     },
     saveResult(id: string, result: RunnerResult, failure = false) {
@@ -440,7 +450,7 @@ export function openExecutionJournal(root: string) {
         .onConflictDoNothing()
         .run();
     },
-    async beginPublication(id: string, result: RunnerResult, lease?: string) {
+    async beginPublication(id: string, result: RunnerResult) {
       await store.transaction(function* beginPublicationSteps(q) {
         yield* q.exec(
           orm
@@ -448,7 +458,6 @@ export function openExecutionJournal(root: string) {
             .values({
               executionId: id,
               payload: JSON.stringify(RunnerResultSchema.parse(result)),
-              lease: lease ?? null,
             })
             .onConflictDoNothing(),
         );
@@ -460,6 +469,14 @@ export function openExecutionJournal(root: string) {
         );
       });
       return storedPublication(id)!;
+    },
+    // Why: A restarted runner asks again for this receipt's answer, so the commits go once.
+    handedOver(id: string, handOver: HandOver) {
+      orm
+        .update(publication)
+        .set({ handOver: JSON.stringify(HandOverSchema.parse(handOver)) })
+        .where(and(eq(publication.executionId, id), isNull(publication.refused)))
+        .run();
     },
     published(id: string, sha: string) {
       if (!/^[a-f0-9]{40}$/.test(sha)) throw new Error("Runner published commit is invalid");
@@ -497,7 +514,7 @@ export function openExecutionJournal(root: string) {
         .get();
       return (
         row && {
-          result: RunnerResultSchema.parse(JSON.parse(row.payload)),
+          result: StoredRunnerResultSchema.parse(JSON.parse(row.payload)),
           failure: Boolean(row.failure),
         }
       );

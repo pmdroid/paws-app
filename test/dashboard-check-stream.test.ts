@@ -57,12 +57,7 @@ test("a runner check's partial output reaches the scoped issue API before the co
         runId: "run",
         itemId: issue.id,
         generation: 1,
-        repository: {
-          owner: "owner",
-          repo: "repo",
-          remoteUrl: "https://github.com/owner/repo.git",
-          baseSha: base,
-        },
+        repository: { id: "owner/repo", baseSha: base },
         profile: { agent: "codex", model: null },
         prompt: "Synthetic check",
       },

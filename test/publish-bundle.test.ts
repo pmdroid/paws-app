@@ -3,7 +3,7 @@ import { createHash, generateKeyPairSync, randomBytes } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
-import { checkpointRef, systemClock } from "../src/core";
+import { checkpointRef, repositoryIdOf, systemClock } from "../src/core";
 import * as store from "../src/db";
 import { createFakeRepositoryAccess, useGitTempDirectory } from "../src/git";
 import { publishBundleHandler } from "../src/runner-backend";
@@ -21,7 +21,11 @@ type Kind = "candidate" | "checkpoint" | "failed_run" | "rebase";
 const KINDS: Kind[] = ["candidate", "checkpoint", "failed_run", "rebase"];
 const BRANCH = "paws/item";
 const RUNNER = "runner-1";
-const bot = { appId: "7", login: "paws[bot]", id: 42 };
+const bot = {
+  login: "paws[bot]",
+  name: "Paws",
+  email: "42+paws[bot]@users.noreply.github.com",
+};
 const BOT = "-c user.name=Paws -c user.email=42+paws[bot]@users.noreply.github.com";
 const THEM = "-c user.name=Else -c user.email=else@example.invalid";
 const repository = {
@@ -117,7 +121,7 @@ beforeEach(async () => {
   await work.assign({
     ...{ id: commandId, runnerId: RUNNER, workspaceId: workspace, itemId, type: "run" },
     ...{ issuedAt: now, expiresAt: now + 300_000, runId: started.run.id, generation: 1 },
-    ...{ repository: { ...repository, baseSha: head }, prompt: "Fix" },
+    ...{ repository: { id: repositoryIdOf(repository), baseSha: head }, prompt: "Fix" },
     ...{ profile: { agent: "claude", model: "scripted" }, commitPolicy: { bot, credit: null } },
     inputFiles: [
       { id: 0, path: "secret", mimeType: "text/plain", sizeBytes: 1, sha256: "0".repeat(64) },
@@ -147,7 +151,13 @@ const setBundle = (id: string, values: object) =>
 async function commandRebase(workspace: string) {
   const now = Date.now();
   const id = await commands.enqueueRepositoryCommand(db, {
-    ...{ runnerId: RUNNER, workspaceId: workspace, itemId, repository, bot },
+    ...{
+      runnerId: RUNNER,
+      workspaceId: workspace,
+      itemId,
+      repository: repositoryIdOf(repository),
+      bot,
+    },
     ...{ branch: BRANCH, head, main, expiresAt: now + 300_000 },
   });
   await commands.deliverRepositoryCommands(db, RUNNER, now, 10);
@@ -255,7 +265,7 @@ const theirs = (kind: Kind) => {
 
 test.each(KINDS)("a %s is pushed once, also when Paws stops at any point", async (kind) => {
   const sha = work1(kind);
-  const id = await handOver(kind, sha, { finish: kind === "rebase" ? {} : { expectedHead: main } });
+  const id = await handOver(kind, sha);
   expect(await answer(kind, id)).toEqual({ state: "waiting" });
 
   const stopped = publish(id, () => pushes() === 0);
@@ -408,6 +418,67 @@ test.each(KINDS)("a %s cancelled during the checks is not pushed", async (kind) 
   await publish(id);
   expect(await saved(id)).toEqual(refusedAs("no_longer_current"));
   expect(pushes()).toBe(0);
+});
+
+const stops: [string, () => Promise<unknown>][] = [
+  ["paused", () => seed(db, (q) => q.orm.update(q.t.run).set({ status: "ended" }))],
+  ["being cancelled", () => setItem({ cancelRequested: 1 })],
+  ["cancelled", () => setItem({ state: "cancelled", cancelRequested: 1 })],
+];
+const pendingCheckpoint = async (expiresAt = Date.now() + 60_000) => {
+  const { workspaceId: workspace } = (await db.run((q) =>
+    store.runnerWorkAssignmentSteps(q, run.id),
+  ))!;
+  await seed(db, (q) =>
+    q.orm.insert(q.t.runnerCommand).values({
+      ...{ id: workspaceId(), runnerId: RUNNER, workspaceId: workspace, runId: run.id },
+      ...{ generation: 1, kind: "checkpoint", expiresAt, createdAt: Date.now() },
+      envelope: { keyId: "k", payload: "p", signature: "s" },
+    }),
+  );
+};
+
+test.each(stops)("the final checkpoint of a task that is %s is saved", async (_name, stop) => {
+  const sha = work1("checkpoint");
+  await pendingCheckpoint();
+  await stop();
+  const id = await handOver("checkpoint", sha);
+  await publish(id);
+  expect(await answer("checkpoint", id)).toEqual({ state: "published", head: sha });
+  expect(tipOf("checkpoint")).toBe(sha);
+});
+
+test("a stop saves only a checkpoint, only while it is wanted, and only on a free branch", async () => {
+  const candidate = await handOver("failed_run", work1("failed_run"));
+  const late = await handOver("checkpoint", work1("checkpoint"));
+  await setItem({ cancelRequested: 1 });
+  await pendingCheckpoint(Date.now() - 1);
+  await publish(late);
+  expect(await saved(late)).toEqual(refusedAs("no_longer_current"));
+
+  await pendingCheckpoint();
+  await publish(candidate);
+  expect(await saved(candidate)).toEqual(refusedAs("no_longer_current"));
+
+  const held = await handOver("checkpoint", commit("held"), { sequence: 1 });
+  const other = await store.insertQueuedItem(db, { id: "other", now: Date.now() });
+  await seed(db, (q) =>
+    q.orm.update(q.t.workItem).set({ branchName: BRANCH }).where(eq(q.t.workItem.id, other.id)),
+  );
+  await publish(held);
+  expect(await saved(held)).toEqual(refusedAs("no_longer_current"));
+  expect(pushes()).toBe(0);
+});
+
+test("a checkpoint that comes late never replaces a newer one", async () => {
+  const older = await handOver("checkpoint", work1("checkpoint"));
+  const sha = commit("newest");
+  const newer = await handOver("checkpoint", sha, { sequence: 1 });
+  await publish(newer);
+  await publish(older);
+  expect(await answer("checkpoint", newer)).toEqual({ state: "published", head: sha });
+  expect(await saved(older)).toEqual(refusedAs("no_longer_current"));
+  expect(tipOf("checkpoint")).toBe(sha);
 });
 
 test.each(KINDS)("a %s receipt naming another repository is refused", async (kind) => {

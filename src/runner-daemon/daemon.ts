@@ -52,13 +52,13 @@ import {
   type RunnerAccountCapability,
   RunnerCommandSchema,
   RunnerRepositoryIdSchema,
-  RunnerRepositoryNameSchema,
   RunnerArtifactChunkSchema,
   RunBundleChunkSchema,
   RunBundleFinishSchema,
   RunBundleReceiptSchema,
   type RunBundleChunk,
-  type RunBundleRunFinish,
+  type RunBundleFinish,
+  RunPublicationSchema,
   RunnerHealthResultSchema,
   RunnerHelperResultSchema,
   RunnerHostMetricsSchema,
@@ -66,6 +66,7 @@ import {
   RunnerStorageReportSchema,
   RunnerRepositoryCommandResultSchema,
   SignedRunnerCommandSchema,
+  StoredRunnerCommandSchema,
   verifyRunnerCommand,
   isLeasedRunnerCommand,
   type RunnerCommand,
@@ -144,9 +145,6 @@ import {
   RunnerGrantSchema,
   RunnerGrantTokenSchema,
   RunnerHeartbeatSchema,
-  RunnerRepositoryAccessSchema,
-  RunnerRepositoryCommandCredentialSchema,
-  RunnerRepositoryCredentialSchema,
   RunnerGitHubReadCredentialSchema,
   RunnerResultDeliverySchema,
   type RunnerEventDelivery,
@@ -422,14 +420,14 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
       .where(eq(pendingCommand.acknowledged, 0))
       .orderBy(sql`rowid`)
       .all()
-      .map((row) => RunnerCommandSchema.parse(JSON.parse(row.payload)));
+      .map((row) => StoredRunnerCommandSchema.parse(JSON.parse(row.payload)));
   }
   async function acknowledgeCommand(id: string): Promise<void> {
     const identity = paired();
     identifier.parse(id);
     const row = storedCommand(id);
     if (!row) throw new Error("Runner command is unknown.");
-    const command = RunnerCommandSchema.parse(JSON.parse(row.payload));
+    const command = StoredRunnerCommandSchema.parse(JSON.parse(row.payload));
     const queue = command.type === "helper" ? "helper-commands" : "commands";
     q.update(pendingCommand)
       .set({ acknowledged: 1 })
@@ -454,7 +452,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
     paired();
     identifier.parse(id);
     const row = storedCommand(id);
-    const command = row ? RunnerCommandSchema.parse(JSON.parse(row.payload)) : null;
+    const command = row ? StoredRunnerCommandSchema.parse(JSON.parse(row.payload)) : null;
     if (command?.type !== "helper" || (!renewing && command.expiresAt <= now()))
       throw new Error("Runner helper command is unavailable or expired.");
     return command;
@@ -463,7 +461,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
     paired();
     identifier.parse(id);
     const row = storedCommand(id);
-    const command = row ? RunnerCommandSchema.parse(JSON.parse(row.payload)) : null;
+    const command = row ? StoredRunnerCommandSchema.parse(JSON.parse(row.payload)) : null;
     if (command?.type !== "rebase" || command.expiresAt <= now())
       throw new Error("Runner repository command is unavailable or expired.");
     return command;
@@ -486,7 +484,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
       .limit(1)
       .get();
     if (!stored) throw new Error("Runner work command is unknown.");
-    const command = RunnerCommandSchema.parse(JSON.parse(stored.payload));
+    const command = StoredRunnerCommandSchema.parse(JSON.parse(stored.payload));
     if (!isLeasedRunnerCommand(command)) throw new Error("Runner work command is invalid.");
     return command;
   }
@@ -506,6 +504,10 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
   });
   const repositoryCommandPath = (id: string, action: string) =>
     `/v1/repository-commands/${encodeURIComponent(id)}/${action}`;
+  const bundlePath = (owner: RunBundleOwner, action: string) =>
+    "runId" in owner
+      ? `/v1/runs/${encodeURIComponent(identifier.parse(owner.runId))}/bundles/${action}`
+      : repositoryCommandPath(identifier.parse(owner.commandId), `bundles/${action}`);
   let agentImplementations = false;
   let installedPrograms: RunnerInstalledAgent[] = [];
   function heldBindings(): RunnerAccountCapability["bindings"] {
@@ -651,7 +653,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
   );
   async function prepareCredentials(commandId: string) {
     const stored = storedCommand(commandId);
-    const command = stored && RunnerCommandSchema.parse(JSON.parse(stored.payload));
+    const command = stored && StoredRunnerCommandSchema.parse(JSON.parse(stored.payload));
     if (command?.type === "run" && command.provider) return providers.prepare(command);
     const row = heldCredential(commandId);
     const refresh = options.refreshAgentCredential;
@@ -816,7 +818,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
       const row = q.select().from(pendingCommand).where(eq(pendingCommand.id, id)).get();
       if (!row) return false;
       if (row.acknowledged !== 2) return true;
-      const command = RunnerCommandSchema.parse(JSON.parse(row.payload));
+      const command = StoredRunnerCommandSchema.parse(JSON.parse(row.payload));
       return (
         command.expiresAt > now() ||
         ("generation" in command && running.has(`${command.runId}:${command.generation}`))
@@ -1333,42 +1335,35 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
           ),
         );
     },
-    async uploadBundle(runId: string, chunk: RunBundleChunk, grantToken: string) {
-      identifier.parse(runId);
+    async uploadBundle(owner: RunBundleOwner, chunk: RunBundleChunk, grantToken: string) {
       const body = RunBundleChunkSchema.parse(chunk);
       RunnerGrantTokenSchema.parse(grantToken);
       const receipt = z
         .strictObject({ offset: z.number().int().positive(), duplicate: z.boolean() })
-        .parse(
-          await authenticated(
-            `/v1/runs/${encodeURIComponent(runId)}/bundles/chunks`,
-            "POST",
-            body,
-            grantToken,
-          ),
-        );
+        .parse(await authenticated(bundlePath(owner, "chunks"), "POST", body, grantToken));
       if (receipt.offset !== body.offset + Buffer.from(body.data, "base64").byteLength)
         throw new Error("Run bundle receipt offset is invalid.");
       return receipt;
     },
-    async finishBundle(runId: string, finish: RunBundleRunFinish, grantToken: string) {
-      identifier.parse(runId);
+    async finishBundle(owner: RunBundleOwner, finish: RunBundleFinish, grantToken: string) {
       const body = RunBundleFinishSchema.parse(finish);
       RunnerGrantTokenSchema.parse(grantToken);
       const receipt = RunBundleReceiptSchema.parse(
-        await authenticated(
-          `/v1/runs/${encodeURIComponent(runId)}/bundles/finish`,
-          "POST",
-          body,
-          grantToken,
-          55_000,
-        ),
+        await authenticated(bundlePath(owner, "finish"), "POST", body, grantToken, 55_000),
       );
       const { id: _, ...sealed } = receipt;
-      const { generation, kind, sequence, sizeBytes, sha256, candidateSha } = finish;
-      if (!Bun.deepEquals(sealed, { generation, kind, sequence, sizeBytes, sha256, candidateSha }))
+      const { kind, sequence, sizeBytes, sha256, candidateSha } = finish;
+      const sent = { kind, sequence, sizeBytes, sha256, candidateSha };
+      const address = finish.kind === "rebase" ? {} : { generation: finish.generation };
+      if (!Bun.deepEquals(sealed, { ...sent, ...address }))
         throw new Error("Run bundle receipt is invalid.");
       return receipt;
+    },
+    async bundlePublication(owner: RunBundleOwner, receiptId: string, grantToken: string) {
+      identifier.parse(receiptId);
+      RunnerGrantTokenSchema.parse(grantToken);
+      const path = bundlePath(owner, `${encodeURIComponent(receiptId)}/publication`);
+      return RunPublicationSchema.parse(await authenticated(path, "GET", undefined, grantToken));
     },
     async uploadTranscript(runId: string, chunk: RunnerTranscriptChunk, grantToken: string) {
       identifier.parse(runId);
@@ -1503,7 +1498,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
       const stored = storedCommand(input.id);
       if (
         !stored ||
-        JSON.stringify(RunnerCommandSchema.parse(JSON.parse(stored.payload))) !==
+        JSON.stringify(StoredRunnerCommandSchema.parse(JSON.parse(stored.payload))) !==
           JSON.stringify(input)
       )
         throw new Error("Runner input command is unknown");
@@ -1598,57 +1593,6 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
       }
       return response;
     },
-    async repositoryCredential(
-      runId: string,
-      generation: number,
-      access: "read" | "write",
-      grantToken: string,
-      repository?: string,
-    ) {
-      ensureOpen();
-      identifier.parse(runId);
-      const body = RunnerRepositoryAccessSchema.parse({
-        generation,
-        access,
-        ...(repository === undefined ? {} : { repository }),
-      });
-      RunnerGrantTokenSchema.parse(grantToken);
-      const command = workCommand(runId, generation);
-      if (!command.repository) throw new Error("Runner work command is invalid.");
-      if (access === "write" && command.type !== "run")
-        throw new Error("Review commands cannot request repository write access.");
-      if (
-        repository !== undefined &&
-        (command.type !== "run" || !command.addRepositories || access !== "read")
-      )
-        throw new Error("Runner work takes no added repositories.");
-      const credential = (
-        repository === undefined
-          ? RunnerRepositoryCredentialSchema
-          : RunnerRepositoryCredentialSchema.extend({
-              commit: z.string().regex(/^[a-f0-9]{40}([a-f0-9]{24})?$/),
-            })
-      ).parse(
-        await authenticated(
-          `/v1/runs/${encodeURIComponent(runId)}/repository-credential`,
-          "POST",
-          body,
-          grantToken,
-        ),
-      );
-      const current = now();
-      if (
-        credential.expiresAt <= current ||
-        credential.expiresAt > current + 60 * 60_000 ||
-        credential.remoteUrl !==
-          (repository === undefined
-            ? command.repository.remoteUrl
-            : `https://github.com/${repository}.git`) ||
-        (access === "read" ? credential.branch !== null : credential.branch === null)
-      )
-        throw new Error("Runner repository credential does not match the admitted work.");
-      return credential as z.infer<typeof RunnerRepositoryCredentialSchema> & { commit?: string };
-    },
     async addedRepository(
       runId: string,
       generation: number,
@@ -1673,7 +1617,9 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
     async githubReadCredential(runId: string, generation: number, grantToken: string) {
       ensureOpen();
       identifier.parse(runId);
-      const body = RunnerRepositoryAccessSchema.pick({ generation: true }).parse({ generation });
+      const body = z
+        .strictObject({ generation: z.number().int().positive() })
+        .parse({ generation });
       RunnerGrantTokenSchema.parse(grantToken);
       const credential = RunnerGitHubReadCredentialSchema.parse(
         await authenticated(
@@ -1693,27 +1639,6 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
       );
       if (grant.expiresAt <= now()) throw new Error("Runner repository command grant is expired.");
       return grant;
-    },
-    async repositoryCommandCredential(id: string, grantToken: string) {
-      const command = repositoryCommand(id);
-      RunnerGrantTokenSchema.parse(grantToken);
-      const credential = RunnerRepositoryCommandCredentialSchema.parse(
-        await authenticated(
-          repositoryCommandPath(command.id, "repository-credential"),
-          "POST",
-          {},
-          grantToken,
-        ),
-      );
-      const current = now();
-      if (
-        credential.expiresAt <= current ||
-        credential.expiresAt > current + 60 * 60_000 ||
-        credential.remoteUrl !== command.repository.remoteUrl ||
-        credential.branch !== command.branch
-      )
-        throw new Error("Runner repository credential does not match the repository command.");
-      return credential;
     },
     async postRepositoryCommandResult(id: string, result: RunnerRepositoryCommandResult) {
       const command = repositoryCommand(id);
@@ -1737,54 +1662,6 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
       if (result.expiresAt <= now())
         throw new Error("Runner helper lease differs from the admitted command.");
       return result;
-    },
-    async helperRepositoryCredential(id: string, repository: string) {
-      const command = helperCommand(id);
-      if (
-        command.purpose !== "consult" ||
-        !command.repositories ||
-        !RunnerRepositoryNameSchema.safeParse(repository).success
-      )
-        throw new Error("Runner helper takes no repositories.");
-      const credential = RunnerRepositoryCredentialSchema.extend({
-        commit: z.string().regex(/^[a-f0-9]{40}([a-f0-9]{24})?$/),
-      }).parse(
-        await authenticated(
-          `/v1/helper-commands/${encodeURIComponent(id)}/repository-credential`,
-          "POST",
-          { repository },
-        ),
-      );
-      const current = now();
-      if (
-        credential.expiresAt <= current ||
-        credential.expiresAt > current + 60 * 60_000 ||
-        credential.remoteUrl !== `https://github.com/${repository}.git` ||
-        credential.branch !== null
-      )
-        throw new Error("Paws returned an unusable helper repository credential.");
-      return credential;
-    },
-    async helperProbeCredential(id: string) {
-      const command = helperCommand(id);
-      const repository = command.purpose === "probe_write" ? command.probe?.repository : undefined;
-      if (!repository) throw new Error("Runner helper takes no repository.");
-      const credential = RunnerRepositoryCredentialSchema.parse(
-        await authenticated(
-          `/v1/helper-commands/${encodeURIComponent(id)}/repository-credential`,
-          "POST",
-          { repository },
-        ),
-      );
-      const current = now();
-      if (
-        credential.expiresAt <= current ||
-        credential.expiresAt > current + 60 * 60_000 ||
-        credential.remoteUrl !== `https://github.com/${repository}.git` ||
-        credential.branch !== null
-      )
-        throw new Error("Paws returned an unusable helper repository credential.");
-      return { ...credential, repository };
     },
     async postHelperResult(result: RunnerHelperResult) {
       const valid = RunnerHelperResultSchema.parse(result);
@@ -1825,6 +1702,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
 }
 
 export type RunnerDaemon = ReturnType<typeof openRunnerDaemon>;
+export type RunBundleOwner = Readonly<{ runId: string } | { commandId: string }>;
 
 export class GitHubReadExpiryError extends Error {
   constructor() {

@@ -1,3 +1,4 @@
+import { repositoryIdOf } from "../core";
 import {
   cancelOpenRepositoryCommandSteps,
   completeRepositoryCommandSteps,
@@ -19,7 +20,7 @@ import {
 } from "../db";
 import { journalCaught } from "../journal";
 import {
-  RunnerCommandSchema,
+  StoredRunnerCommandSchema,
   RunnerRepositoryCommandResultSchema,
   type RunnerRepositoryCommand,
   type RunnerRepositoryCommandResult,
@@ -72,7 +73,7 @@ function settle(store: Db, id: string, outcome: RepositoryCommandOutcome) {
 }
 
 function parse(payload: string): RunnerRepositoryCommand {
-  const command = RunnerCommandSchema.parse(JSON.parse(payload));
+  const command = StoredRunnerCommandSchema.parse(JSON.parse(payload));
   if (command.type !== "rebase") throw new Error("Repository command payload is invalid.");
   return command;
 }
@@ -92,9 +93,8 @@ function* itemMatchesSteps(q: Q, command: RunnerRepositoryCommand): Steps<boolea
   const repository = yield* getWorkItemRepositorySteps(q, command.itemId);
   return (
     item?.branchName === command.branch &&
-    repository?.owner === command.repository.owner &&
-    repository.repo === command.repository.repo &&
-    repository.remoteUrl === command.repository.remoteUrl
+    repository !== null &&
+    repositoryIdOf(repository) === command.repository
   );
 }
 

@@ -13,7 +13,7 @@ import {
   saveTaskMode,
 } from "../../src/db";
 import { openDatabase } from "../../src/runner-journal";
-import { createFakeGitHub } from "../../src/github";
+import { runGitHubGit } from "../../src/git";
 import { createLocalRunnerTranscriptObjects } from "../../src/runner-transcripts";
 import { initializeRunnerCoordinator, openRunnerCoordinator } from "../../src/runner-coordinator";
 import { openRunnerDaemon, RunnerRequestError } from "../../src/runner-daemon";
@@ -24,6 +24,8 @@ import { runRunnerCli } from "../../src/runner-cli";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../../src/workspace";
 import type { RunnerCommand } from "../../src/runner-protocol";
 import { writeRunnerFacts } from "./runner-facts";
+import { repositoryBinding } from "../repository-binding";
+import { serveGitHost } from "./paws-git";
 
 const [mode, ...args] = process.argv.slice(2);
 if (mode === "runner") process.exit(await runRunnerCli(args));
@@ -73,6 +75,7 @@ async function coordinator(port: number) {
     url: null,
     pgliteDir: join(server, "pglite"),
   });
+  const host = serveGitHost(join(root, "host"), server);
   const service = await openRunnerCoordinator({
     eventKey: Buffer.alloc(32, 7),
     db,
@@ -82,12 +85,24 @@ async function coordinator(port: number) {
     port,
     transcripts: { objects, key: Buffer.alloc(32, 7) },
     repositoryAccess: {
-      github: createFakeGitHub(),
-      installationForRepository: async () => "fixture",
+      github: {
+        async mintInstallationToken() {
+          throw new Error("A runner gets no repository token");
+        },
+      },
+      installationForRepository: async () => null,
+      host: host.access,
     },
     onError: () => {},
   });
-  return { db, close, service };
+  return {
+    db,
+    close: async () => {
+      await host.stop();
+      await close();
+    },
+    service,
+  };
 }
 if (mode === "agent") {
   const script = join(root, "scripts", "current.json");
@@ -162,7 +177,10 @@ if (mode === "agent") {
     ],
     join(root, "origin"),
   );
-  git(["clone", "--bare", "origin", "origin.git"]);
+  mkdirSync(join(root, "host"), { mode: 0o700 });
+  git(["clone", "--bare", "origin", "host/origin.git"]);
+  for (const allowed of ["allowFilter", "allowAnySHA1InWant"])
+    git(["--git-dir", "host/origin.git", "config", `uploadpack.${allowed}`, "true"]);
   const { db, close, service } = await coordinator(0);
   const now = Date.now();
   const userId = await putWorkspaceUser(db, {
@@ -232,13 +250,8 @@ if (mode === "agent") {
       });
       await bindLinearSessionTask(db, sessionId, item.delegationId, { actorId: "owner" });
       await saveTaskMode(db, item.id, purpose, 0, repository);
-      const binding = {
-        owner: "fixture",
-        repo: "repository",
-        remoteUrl: "https://github.com/fixture/repository.git",
-        baseSha,
-      };
-      if (repository) await bindWorkItemRepository(db, item.id, binding);
+      const binding = { id: "fixture/repository", baseSha };
+      if (repository) await bindWorkItemRepository(db, item.id, repositoryBinding(binding));
       const scope = await service.work.scopeTask(run.id, workspace.id);
       const command: Task = {
         type: "task",
@@ -325,7 +338,7 @@ if (mode === "agent") {
   });
   const lost = {
     grant: false,
-    credential: false,
+    relay: false,
     git: false,
     event: false,
     artifact: false,
@@ -355,14 +368,14 @@ if (mode === "agent") {
         }
         return receipt;
       },
-      async repositoryCredential(...input) {
-        assert.equal(input[2], "read");
-        const receipt = await daemon.repositoryCredential(...input);
-        if (!lost.credential) {
-          lost.credential = true;
-          throw new RunnerRequestError(503);
-        }
-        return receipt;
+      gitRelay: {
+        async open(target) {
+          if (!lost.relay) {
+            lost.relay = true;
+            throw new RunnerRequestError(503);
+          }
+          return daemon.gitRelay.open(target);
+        },
       },
       async sendEvent(...input) {
         const receipt = await daemon.sendEvent(...input);
@@ -461,9 +474,9 @@ if (mode === "agent") {
         "HOME",
         "PATH",
       ]);
-      assert.equal(input.remoteUrl, "https://github.com/fixture/repository.git");
-      assert.equal(input.token, "fake-installation-token");
-      git(["clone", "--bare", join(root, "origin.git"), input.dest!], input.cwd);
+      assert.match(input.remoteUrl, /^http:\/\/paws:[\w-]{43}@127\.0\.0\.1:\d+\/git$/);
+      assert.equal(input.token, null);
+      await runGitHubGit(input);
       if (!lost.git) {
         lost.git = true;
         throw new Error("Synthetic lost Git clone response");

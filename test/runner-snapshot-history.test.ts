@@ -22,6 +22,7 @@ import {
 } from "../src/runner-execution";
 import { createRunnerRepositories } from "../src/runner-repositories";
 import { executeRunnerCommand } from "../src/runner-worker";
+import { landBundle } from "./run-bundle-fake";
 import { RUNNER_ACCOUNT, signInRunnerAccount } from "./runner-account-home";
 
 const linux = process.platform === "linux" && process.getuid!() !== 0;
@@ -93,30 +94,26 @@ async function fixture(snapshotFilter?: string) {
     expiresAt: Date.now() + 60_000,
     profile: { agent: "claude", model: "fixture-model" },
     account: RUNNER_ACCOUNT,
-    repository: {
-      owner: "acme",
-      repo: "repo",
-      remoteUrl: "https://github.com/acme/repo.git",
-      baseSha,
-      mainSha,
-    },
+    repository: { id: "acme/repo", baseSha, mainSha },
     prompt: "Implement",
-    checkpointBot: { appId: "99", login: "paws-test[bot]", id: 88 },
+    checkpointBot: {
+      login: "paws-test[bot]",
+      name: "Paws",
+      email: "88+paws-test[bot]@users.noreply.github.com",
+    },
   };
   const repositories = createRunnerRepositories({
     root: join(root, "cache"),
     home,
-    readUrl: async (read) => read.repository.remoteUrl,
-    writeToken: async () => "synthetic-write",
+    readUrl: async () => `file://${origin}`,
     ...(snapshotFilter ? { snapshotFilter } : {}),
     async networkGit(input) {
       if (input.operation === "clone")
         await git(["clone", "-q", "--bare", origin, input.dest!], { env });
-      else if (input.operation === "fetch")
+      else
         await git(["--git-dir", input.dest!, "fetch", "-q", origin, "+refs/heads/*:refs/heads/*"], {
           env,
         });
-      else await git(["--git-dir", input.cwd, "push", "-q", origin, input.refspec!], { env });
     },
   });
   const spool = {
@@ -223,9 +220,7 @@ test.skipIf(!linux)(
     expect(sha).toMatch(/^[a-f0-9]{40}$/);
     expect(sha).not.toBe(f.baseSha);
     const bundle = Buffer.from(readFileSync(join(output, "candidate.bundle")));
-    expect(await f.repositories.publish(f.command, { bundle, sha, branch: "paws/candidate" })).toBe(
-      sha,
-    );
+    await landBundle(f.origin, bundle, sha, "refs/heads/paws/candidate");
     expect(
       (await git(["--git-dir", f.origin, "rev-parse", "refs/heads/paws/candidate"])).trim(),
     ).toBe(sha);
@@ -259,9 +254,7 @@ test.skipIf(!linux)(
     const sha = events.find((event) => event.type === "checkpoint" && event.sha)?.sha;
     expect(sha).toMatch(/^[a-f0-9]{40}$/);
     const bundle = Buffer.from(readFileSync(join(output, `checkpoint-${sha}.bundle`)));
-    expect(
-      await f.repositories.publish(f.command, { bundle, sha: sha!, branch: "paws/checkpoint" }),
-    ).toBe(sha!);
+    await landBundle(f.origin, bundle, sha!, "refs/heads/paws/checkpoint");
     const clone = join(f.root, "published");
     await git(["clone", "-q", "--branch", "paws/checkpoint", f.origin, clone], { env });
     expect(readFileSync(join(clone, "draft.txt"), "utf8")).toBe("draft\n");

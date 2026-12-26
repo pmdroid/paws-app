@@ -122,12 +122,7 @@ async function fixture(pilot = false) {
       ...(pilot ? { provider: { ...provider, settingsSnapshotId: "a".repeat(64) } } : {}),
       ...(resume ? { resumeSessionId: THREAD } : {}),
       account: RUNNER_ACCOUNT,
-      repository: {
-        owner: "acme",
-        repo: "repo",
-        remoteUrl: "https://github.com/acme/repo.git",
-        baseSha,
-      },
+      repository: { id: "acme/repo", baseSha },
       prompt: "Implement the request",
       checkpoint: false,
       ...(restore

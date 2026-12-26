@@ -9,9 +9,7 @@ import {
   syncWorkspaceMember,
   type Db,
 } from "../src/db";
-import { createFakeGitHub } from "../src/github";
 import { MINIMUM_RUNNER_VERSION, verifyRunnerCommand } from "../src/runner-protocol";
-import { createRepositoryCommandAccess } from "../src/runner-repository-access";
 import {
   createRepositoryCommandsHttp,
   enqueueRepositoryCommand,
@@ -25,13 +23,14 @@ import { createRunnerWork, createRunnerWorkHttp } from "../src/runner-work";
 import { workspaceId } from "../src/workspace";
 import { seed } from "./pglite-fixtures";
 import { pgliteServer, tempStore } from "./pglite";
+import { repositoryBinding } from "./repository-binding";
 
-const bot = { appId: "99", login: "paws-test[bot]", id: 88 };
-const repository = {
-  owner: "fixture",
-  repo: "repository",
-  remoteUrl: "https://github.com/fixture/repository.git",
+const bot = {
+  login: "paws-test[bot]",
+  name: "Paws",
+  email: "88+paws-test[bot]@users.noreply.github.com",
 };
+const repository = "fixture/repository";
 
 function setBranch(db: Db, branchName: string) {
   return seed(db, (q) =>
@@ -93,7 +92,11 @@ async function fixture(store?: Db) {
           .values({ runnerId, runnerVersion: MINIMUM_RUNNER_VERSION.join("."), reportedAt: now }),
     );
   const item = await insertQueuedItem(db, { id: "item-1", now, branchName: "paws/item-1" });
-  await bindWorkItemRepository(db, item.id, repository);
+  await bindWorkItemRepository(
+    db,
+    item.id,
+    repositoryBinding({ id: repository, baseSha: "a".repeat(40) }),
+  );
   const { privateKey, publicKey } = generateKeyPairSync("ed25519");
   const work = createRunnerWork({
     store: db,
@@ -104,19 +107,6 @@ async function fixture(store?: Db) {
   });
   const workHttp = createRunnerWorkHttp(work);
   const commandsHttp = createRepositoryCommandsHttp({ store: db, now: () => now });
-  const github = createFakeGitHub();
-  const mint = github.mintInstallationToken;
-  github.mintInstallationToken = async (input) => ({
-    ...(await mint(input)),
-    expiresAt: now + 30 * 60_000,
-  });
-  const access = createRepositoryCommandAccess({
-    store: db,
-    github,
-    installationForRepository: async () => "installation",
-    checkpointBot: async () => bot,
-    now: () => now,
-  });
   const enqueue = (expiresIn = 120_000, title?: string) =>
     enqueueRepositoryCommand(db, {
       runnerId: "runner-a",
@@ -140,9 +130,7 @@ async function fixture(store?: Db) {
       },
       body: JSON.stringify(body),
     });
-    return path.endsWith("/repository-credential")
-      ? access(request, runnerId)
-      : commandsHttp(request, runnerId);
+    return commandsHttp(request, runnerId);
   };
   const poll = async (runnerId: string) => {
     const response = await workHttp(new Request("https://paws.invalid/v1/commands"), runnerId);
@@ -163,8 +151,6 @@ async function fixture(store?: Db) {
     const response = await post(`/v1/repository-commands/${id}/grant`, runnerId, {});
     return { status: response!.status, body: (await response!.json()) as { token: string } };
   };
-  const credential = (id: string, token: string, runnerId = "runner-a") =>
-    post(`/v1/repository-commands/${id}/repository-credential`, runnerId, {}, token);
   const ack = (id: string, runnerId: string) =>
     workHttp(
       new Request(`https://paws.invalid/v1/commands/${id}/ack`, {
@@ -188,14 +174,12 @@ async function fixture(store?: Db) {
   };
   return {
     db,
-    github,
     ack,
     enqueue,
     enqueued,
     post,
     poll,
     grant,
-    credential,
     advance: (ms: number) => (now += ms),
     now: () => now,
     workspace,
@@ -230,7 +214,7 @@ test("a rebase title is one trimmed well-formed line of at most 256 units, or no
   expect(rebaseCommitTitle(`${"a".repeat(255)}😀`)).toBe("a".repeat(255));
 });
 
-test("a grant and a credential go only to the delivered runner while the command is current", async () => {
+test("a grant goes only to the delivered runner while the command is current", async () => {
   const f = await fixture();
   const id = await f.enqueue();
   expect((await f.grant(id)).status).toBe(403);
@@ -238,21 +222,7 @@ test("a grant and a credential go only to the delivered runner while the command
   expect((await f.grant(id, "runner-b")).status).toBe(403);
   const issued = await f.grant(id);
   expect(issued.status).toBe(200);
-  expect((await f.credential(id, issued.body.token, "runner-b"))!.status).toBe(403);
-  expect((await f.credential(id, "x".repeat(43)))!.status).toBe(403);
-  const response = await f.credential(id, issued.body.token);
-  expect(response!.status).toBe(200);
-  expect(await response!.json()).toMatchObject({
-    remoteUrl: repository.remoteUrl,
-    branch: "paws/item-1",
-  });
-  expect(f.github.minted.at(-1)).toMatchObject({
-    access: "write",
-    repository: "fixture/repository",
-    installationId: "installation",
-  });
   await setBranch(f.db, "paws/other");
-  expect((await f.credential(id, issued.body.token))!.status).toBe(403);
   expect((await f.grant(id)).status).toBe(403);
 });
 
@@ -309,15 +279,14 @@ test("waitForRepositoryCommand returns only after its database poll has settled"
   expect(await waiting).toEqual(result);
 });
 
-test("a command past expiresAt is expired and its credential route refuses", async () => {
+test("a command past expiresAt is expired and gets no grant", async () => {
   const f = await fixture();
   const id = await f.enqueue(60_000);
   await f.poll("runner-a");
   const issued = await f.grant(id);
   expect(issued.status).toBe(200);
   f.advance(60_000);
-  expect((await f.credential(id, issued.body.token))!.status).toBe(403);
-  expect(await repositoryCommandState(f.db, id)).toBe("expired");
+  expect(await repositoryCommandState(f.db, id, f.now())).toBe("expired");
   expect(await waitForRepositoryCommand(f.db, id)).toEqual({ outcome: "expired" });
   expect((await f.grant(id)).status).toBe(403);
   const late = await f.post(`/v1/repository-commands/${id}/result`, "runner-a", {
@@ -394,7 +363,6 @@ test("a runner rebase resolves with the runner's result, and as failed on a time
   granted.abort(new Error("item stopped"));
   await expect(late).rejects.toThrow("item stopped");
   expect(await repositoryCommandState(f.db, delivered!.id, f.now())).toBe("expired");
-  expect((await f.credential(delivered!.id, issued.body.token))!.status).toBe(403);
   expect((await f.grant(delivered!.id)).status).toBe(403);
 
   expect(await rebase("runner-missing")).toEqual({

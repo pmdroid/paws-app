@@ -93,6 +93,7 @@ import {
   type Steps,
   RUNNER_FULL,
   createRunWaker,
+  unpublishedCandidateSteps,
   whileJobSlotReleased,
   itemPhaseOperation,
 } from "../db";
@@ -137,6 +138,7 @@ import {
   type RunnerCommand,
   type RunnerEvent,
   type RunnerResult,
+  StoredRunnerCommandSchema,
 } from "../runner-protocol";
 
 import type { RunnerTranscripts } from "../runner-transcripts";
@@ -200,6 +202,7 @@ import {
   RunnerRepositoryRefused,
   RunnerSlotsBusyError,
   RunnerUpgradeWait,
+  repositoryIdOf,
   SavedWorkNotOnBranch,
   SavedWorkRewritten,
   WORKSPACE_HOOK_LIMIT,
@@ -876,9 +879,12 @@ export function createRemoteAgentRunner(options: {
     if (!runId) return undefined;
     const row = await store.run((q) => attachableRunnerWorkCommandSteps(q, runId, now()));
     if (!row) return undefined;
-    const command = JSON.parse(
-      Buffer.from((JSON.parse(row.envelope) as { payload: string }).payload, "base64url").toString(
-        "utf8",
+    const command = StoredRunnerCommandSchema.parse(
+      JSON.parse(
+        Buffer.from(
+          (JSON.parse(row.envelope) as { payload: string }).payload,
+          "base64url",
+        ).toString("utf8"),
       ),
     ) as WorkCommand;
     const sameCloseout =
@@ -1311,7 +1317,7 @@ export function createRemoteAgentRunner(options: {
               commandId: reattached.id,
               itemId,
               runId: reattached.runId,
-              repository: `${reattached.repository.owner}/${reattached.repository.repo}`,
+              repository: reattached.repository.id,
             });
           }
           chargePlacement(selected.account?.accountId ?? selected.id);
@@ -1909,9 +1915,7 @@ export function createRemoteAgentRunner(options: {
                   commandId,
                   itemId,
                   runId: selected.runId,
-                  repository: scoped.repository
-                    ? `${scoped.repository.owner}/${scoped.repository.repo}`
-                    : null,
+                  repository: scoped.repository ? repositoryIdOf(scoped.repository) : null,
                 }));
               if (githubRead) readCommand = commandId;
               const promptInputs = isChecks
@@ -1959,7 +1963,7 @@ export function createRemoteAgentRunner(options: {
                             worktree: storedCandidates
                               ? input.worktreePath
                               : itemCandidate(scoped.repository!).mirror,
-                            repository: `${scoped.repository!.owner}/${scoped.repository!.repo}`,
+                            repository: repositoryIdOf(scoped.repository!),
                             signal,
                           })
                         : undefined;
@@ -2005,16 +2009,12 @@ export function createRemoteAgentRunner(options: {
               const deadline = issuedAt + (input.timeoutMs ?? DEFAULT_RUN_TIMEOUT_MS);
               const checkpointBot =
                 !isChecks && !taskScope && turnNeeds(input).checkpoint
-                  ? await options.checkpointBot?.(
-                      `${scoped.repository!.owner}/${scoped.repository!.repo}`,
-                    )
+                  ? await options.checkpointBot?.(repositoryIdOf(scoped.repository!))
                   : undefined;
               if (
                 input.commitPolicy &&
                 checkpointBot &&
-                (input.commitPolicy.bot.appId !== checkpointBot.appId ||
-                  input.commitPolicy.bot.id !== checkpointBot.id ||
-                  input.commitPolicy.bot.login !== checkpointBot.login)
+                !Bun.deepEquals(input.commitPolicy.bot, checkpointBot)
               )
                 throw new Error("Run attribution App bot authority changed");
               const boundRepository = taskScope?.repository ?? scoped.repository;
@@ -2083,7 +2083,7 @@ export function createRemoteAgentRunner(options: {
                   itemId,
                   generation,
                   repository: {
-                    ...scoped.repository!,
+                    id: repositoryIdOf(scoped.repository!),
                     baseSha: baseSha!,
                     checkoutExclusions,
                     ...(mainSha ? { mainSha } : {}),
@@ -2146,7 +2146,7 @@ export function createRemoteAgentRunner(options: {
                         ...(taskScope.repository
                           ? {
                               repository: {
-                                ...taskScope.repository,
+                                id: repositoryIdOf(taskScope.repository),
                                 baseSha: baseSha!,
                                 checkoutExclusions,
                               },
@@ -2169,7 +2169,7 @@ export function createRemoteAgentRunner(options: {
                         ...(skillsInputId !== undefined ? { skillsInputId } : {}),
                         ...(hooks ?? {}),
                         repository: {
-                          ...scoped.repository!,
+                          id: repositoryIdOf(scoped.repository!),
                           baseSha: baseSha!,
                           checkoutExclusions,
                           ...(mainSha ? { mainSha } : {}),
@@ -3292,19 +3292,31 @@ export function createRemoteAgentRunner(options: {
             }
           }
           await check();
-          if (complete.pushFailure && assigned.type === "run" && input.askTeam)
+          const unpublished =
+            assigned.type === "run" && !complete.candidateSha
+              ? await store.run((q) =>
+                  unpublishedCandidateSteps(q, assigned.runId, assigned.generation),
+                )
+              : null;
+          if (unpublished && input.askTeam) {
+            const branch = await store.run(function* (q) {
+              return (yield* getWorkItemSteps(q, itemId))?.branchName ?? "the branch";
+            });
+            const error =
+              unpublished.state === "refused"
+                ? unpublished.message
+                : complete.errorMessage?.split("\n\nLast worker output:")[0];
             await input.askTeam.ask(
               {
-                question: `Paws could not push the candidate to \`${complete.pushFailure.branch}\` on GitHub:\n\n\`\`\`\n${complete.pushFailure.error}\n\`\`\`\n\nFix the cause if it needs one, then reply to run the task again.`,
+                question: `Paws could not push the candidate to \`${branch}\`:\n\n\`\`\`\n${error ?? "The branch moved."}\n\`\`\`\n\nFix the cause if it needs one, then reply to run the task again.`,
                 pushRejected: {
-                  branch: complete.pushFailure.branch,
-                  ...(complete.pushFailure.conflicts
-                    ? { conflicts: complete.pushFailure.conflicts }
-                    : {}),
+                  branch,
+                  ...(unpublished.state === "moved" && unpublished.head ? { conflicts: [] } : {}),
                 },
               },
               { itemId: input.itemId, runId: selected.runId, role: input.role, signal },
             );
+          }
           const keyFailed = disposition?.workspaceKeyFailed && !complete.cancelled;
           if (keyFailed && !complete.candidateSha) throw await keyWait();
           if (
@@ -3366,10 +3378,10 @@ export function createRemoteAgentRunner(options: {
             if (assigned.type !== "run" || !input.networkGit)
               throw new Error("Runner candidate requires an authorized implementation import.");
             if (storedCandidates) {
-              const head = await candidateHead(assigned.repository);
+              const head = await candidateHead(scoped.repository!);
               if (head !== baseSha && head !== complete.candidateSha)
                 throw new Error("Runner candidate base changed.");
-              const github = storedCandidates(assigned.repository);
+              const github = storedCandidates(scoped.repository!);
               const bases = mainSha ? [baseSha!, mainSha] : [baseSha!];
               if (complete.candidateSha !== baseSha) {
                 const tip = await github.ref(`refs/heads/${scoped.item.branchName}`, signal);
@@ -3385,7 +3397,7 @@ export function createRemoteAgentRunner(options: {
               }
               signal.throwIfAborted();
             } else {
-              const imported = itemCandidate(assigned.repository);
+              const imported = itemCandidate(scoped.repository!);
               await check();
               await options.fetchCandidate({
                 itemId,
@@ -3394,13 +3406,13 @@ export function createRemoteAgentRunner(options: {
                 ...(mainSha ? { mainSha } : {}),
                 candidateSha: complete.candidateSha,
                 branch: scoped.item.branchName,
-                remoteUrl: assigned.repository.remoteUrl,
+                remoteUrl: scoped.repository!.remoteUrl,
                 networkGit: input.networkGit,
                 signal,
               });
               signal.throwIfAborted();
               await work.currentAsync(assigned.runId, assigned.generation);
-              if ((await candidateHead(assigned.repository)) !== complete.candidateSha)
+              if ((await candidateHead(scoped.repository!)) !== complete.candidateSha)
                 throw new Error("Fetched runner candidate HEAD does not match");
               await assertDescendsFromAny(
                 (args) => git(["--git-dir", imported.mirror, ...args]),

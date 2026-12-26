@@ -10,6 +10,7 @@ import {
   runnerCommandEnvelopeSteps,
   runnerResultForCommandSteps,
   runnerWorkAssignmentSteps,
+  savesFinalCheckpointSteps,
   updateRunBundleSteps,
   wakeRunWatches,
   type Db,
@@ -30,7 +31,11 @@ import {
   type PublishBundlePayload,
   type StoredBundlePublication,
 } from "../runner-bundles";
-import { RunnerCommandSchema, RunnerResultSchema, type RunPublication } from "../runner-protocol";
+import {
+  RunnerResultSchema,
+  StoredRunnerCommandSchema,
+  type RunPublication,
+} from "../runner-protocol";
 import { currentRepositoryCommandSteps } from "../runner-repository-commands";
 import { recordRunnerResultSteps } from "../runner-results";
 
@@ -52,25 +57,31 @@ const isRun = (receipt: RunBundleRow): receipt is RunReceipt =>
   receipt.runId !== null && receipt.generation !== null;
 const notCurrent = { stale: "the run is no longer current" };
 
-function* currentRunSteps(q: Q, receipt: RunReceipt, scope: RunScope) {
+function* currentRunSteps(q: Q, receipt: RunReceipt, scope: RunScope, at: number) {
   const item = yield* getWorkItemSteps(q, receipt.itemId);
   const run = yield* getRunSteps(q, receipt.runId);
   const work = yield* runnerWorkAssignmentSteps(q, receipt.runId);
   if (
     !item?.branchName ||
-    item.state === "cancelled" ||
-    item.cancelRequested ||
     item.currentRunId !== receipt.runId ||
-    run?.status !== "active" ||
     work?.generation !== receipt.generation ||
     work.commandId !== receipt.commandId ||
     work.workspaceId !== receipt.workspaceId
   )
     return null;
+  const ended = item.state === "cancelled" || item.cancelRequested || run?.status !== "active";
+  if (
+    ended &&
+    !(
+      receipt.kind === "checkpoint" &&
+      (yield* savesFinalCheckpointSteps(q, item, receipt.runId, at))
+    )
+  )
+    return null;
   const envelope = yield* runnerCommandEnvelopeSteps(q, receipt.commandId);
   if (envelope === null) return null;
   const { payload } = JSON.parse(envelope) as { payload: string };
-  const command = RunnerCommandSchema.parse(
+  const command = StoredRunnerCommandSchema.parse(
     JSON.parse(Buffer.from(payload, "base64url").toString("utf8")),
   );
   if (command.type !== "run") return null;
@@ -83,12 +94,12 @@ function* runTargetSteps(
   receipt: RunReceipt,
   head: string,
   scope: RunScope,
+  at: number,
 ): Steps<Current<Target>> {
-  const current = yield* currentRunSteps(q, receipt, scope);
+  const current = yield* currentRunSteps(q, receipt, scope, at);
   if (current === null) return notCurrent;
   const { command, branch } = current;
-  const { owner, repo, baseSha, mainSha } = command.repository;
-  const repository = `${owner}/${repo}`;
+  const { id: repository, baseSha, mainSha } = command.repository;
   if (receipt.repository !== repository)
     return { stale: "the bundle belongs to another repository" };
   const hidden = receipt.kind === "checkpoint";
@@ -96,10 +107,13 @@ function* runTargetSteps(
   const kinds = hidden ? (["checkpoint"] as const) : (["candidate", "failed_run"] as const);
   const stored = yield* itemRunPublicationsSteps(q, receipt.itemId, kinds);
   const answers = stored.filter((row) => row.runId === receipt.runId);
+  const later = answers.slice(answers.findIndex((row) => row.id === receipt.id) + 1);
+  if (hidden && later.some(({ publication: answer }) => answer?.state === "published"))
+    return { stale: "a newer checkpoint is saved" };
   const published = answers.flatMap(({ publication: answer }) =>
     answer?.state === "published" ? [answer.head] : [],
   );
-  // Why: Runners still push checkpoints themselves, and another run of the item can have left one.
+  // Why: Another run of the item can have left a checkpoint.
   const saved = hidden ? stored.flatMap(({ candidateSha }) => candidateSha ?? []) : [];
   const own = [baseSha, ...published, ...saved];
   const last = answers.findLast(({ publication: answer }) => answer?.state === "moved");
@@ -145,8 +159,7 @@ function* rebaseTargetSteps(
     item?.cancelRequested
   )
     return { stale: "the rebase is no longer current" };
-  const { repository: bound, branch, head, main, bot } = current.command;
-  const repository = `${bound.owner}/${bound.repo}`;
+  const { repository, branch, head, main, bot } = current.command;
   if (receipt.repository !== repository)
     return { stale: "the bundle belongs to another repository" };
   const others = yield* itemRunPublicationsSteps(q, receipt.itemId, ["rebase"]);
@@ -167,7 +180,8 @@ function* rebaseTargetSteps(
 }
 
 /* Why: The one job that brings a runner's commits to the host. The repository, the branch and the
- * allowed positions come from what Paws stored, and the receipt keeps the answer.
+ * allowed positions come from what Paws stored, and the receipt keeps the answer. A runner that
+ * still works reads it there and reports its own result. For lost work the job does both.
  */
 export function publishBundleHandler(
   store: Db,
@@ -192,11 +206,17 @@ export function publishBundleHandler(
     const before = receipt.publication?.state ?? "waiting";
     if (before !== "waiting" && !(before === "published" && candidate)) return;
 
+    // Invariant: Holds the work's row, so a loss is marked before this answer or sees it.
+    const lostSteps = function* (q: Q) {
+      const work = candidate && (yield* runnerWorkAssignmentSteps(q, candidate.runId, true));
+      return work?.generation === candidate?.generation && work?.lostAt != null;
+    };
     const settle = async (publication: RunPublication, why: string) => {
       const saved = await store.transaction(function* (q) {
+        const lost = yield* lostSteps(q);
         if (!(yield* context.isCurrentSteps(q))) return false;
         yield* updateRunBundleSteps(q, receipt.id, { publication });
-        if (candidate === null || (yield* recorded(q, candidate)) !== null) return true;
+        if (candidate === null || !lost || (yield* recorded(q, candidate)) !== null) return true;
         const { runId, generation } = candidate;
         yield* endLostRunnerWorkSteps(q, runId, generation, now(), false);
         return true;
@@ -207,11 +227,12 @@ export function publishBundleHandler(
     const succeed = async (published: string, ref: string) => {
       const publication: RunPublication = { state: "published", head: published };
       const saved = await store.transaction(function* (q) {
+        const lost = yield* lostSteps(q);
         if (!(yield* context.isCurrentSteps(q))) return null;
         yield* updateRunBundleSteps(q, receipt.id, { publication });
-        if (candidate === null) return { woke: false, note: "" };
+        if (candidate === null || !lost) return { woke: false, note: "" };
         const note = " but recorded nothing: the run changed";
-        const still = yield* currentRunSteps(q, candidate, scope);
+        const still = yield* currentRunSteps(q, candidate, scope, now());
         if (still === null || (yield* recorded(q, candidate)) !== null)
           return { woke: false, note };
         const outcome = candidate.outcome as object;
@@ -231,7 +252,7 @@ export function publishBundleHandler(
 
     const targetSteps = (q: Q) =>
       isRun(receipt)
-        ? runTargetSteps(q, receipt, head, scope)
+        ? runTargetSteps(q, receipt, head, scope, now())
         : rebaseTargetSteps(q, receipt, head, now());
     const target = await store.run(targetSteps);
     if ("stale" in target) {

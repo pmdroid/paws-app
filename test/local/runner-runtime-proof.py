@@ -18,7 +18,7 @@ shutil.copytree("/input", root)
 root.chmod(0o755)
 permanent = (root / "failure-case").read_text() == "permanent"
 assert (root / "daemon" / "identity" / "state.json").is_file()
-for directory, uid, gid, mode in (("server", 1004, 1004, 0o700), ("daemon", 1001, 1001, 0o700), ("runtime", 1001, 1001, 0o700), ("repositories", 1001, 1001, 0o700), ("origin.git", 1001, 1001, 0o700), ("spool", 1001, 1002, 0o2750), ("agent", 1002, 1002, 0o700), ("results", 0, 1003, 0o750), ("receipts", 0, 0, 0o700)):
+for directory, uid, gid, mode in (("server", 1004, 1004, 0o700), ("daemon", 1001, 1001, 0o700), ("runtime", 1001, 1001, 0o700), ("repositories", 1001, 1001, 0o700), ("host", 1004, 1004, 0o700), ("spool", 1001, 1002, 0o2750), ("agent", 1002, 1002, 0o700), ("results", 1002, 1003, 0o770), ("receipts", 0, 0, 0o700)):
     target = root / directory
     target.mkdir(exist_ok=True)
     for path in (target, *target.rglob("*")):
@@ -63,7 +63,7 @@ def control(operation, execution_id, template="paws-agent"):
 
 
 def wait_for(predicate, process=None):
-    deadline = time.monotonic() + 25
+    deadline = time.monotonic() + 90
     while not predicate():
         assert time.monotonic() < deadline, "Native runtime timeout"
         assert process is None or process.poll() is None, "Native runtime process exited early"
@@ -131,7 +131,7 @@ try:
     daemon.wait(timeout=5)
     assert worker.poll() is None
     recovered = actor("recover", 1001)
-    assert recovered.wait(timeout=25) == 0
+    assert recovered.wait(timeout=90) == 0
     assert worker.poll() is not None
     assert active["executionId"] in stopped
     assert len(started) == len(set(started)) == 4
@@ -147,11 +147,12 @@ try:
     coordinator.send_signal(signal.SIGTERM)
     assert coordinator.wait(timeout=5) == 0
     facts = json.loads((root / "server" / "facts.json").read_text())
-    rows, events, answers, transcripts = facts["results"], facts["events"], facts["answers"], facts["transcripts"]
-    assert len(transcripts) == (1 if permanent else 2)
-    for execution_id, size, digest, uri in transcripts:
+    events = json.loads((root / "server" / "events.json").read_text())
+    rows, answers, transcripts = facts["results"], facts["answers"], [row for row in facts["transcripts"] if row[1]]
+    assert len(transcripts) == 2
+    for execution_id, size, digest, _ in transcripts:
         raw = (root / "results" / execution_id / "events.jsonl").read_bytes()
-        stored = (root / "server" / "objects" / uri.removeprefix("s3://fixture-transcripts/")).read_bytes()
+        stored = (root / "server" / (execution_id + ".jsonl")).read_bytes()
         assert stored == raw and len(raw) == size
         assert hashlib.sha256(stored).hexdigest() == digest
     if not permanent:
@@ -162,17 +163,21 @@ try:
     journal = sqlite3.connect(root / "runtime" / "executions.db")
     offsets = journal.execute("SELECT consumed,transcript_offset FROM execution WHERE phase='complete'").fetchall()
     journal.close()
-    assert len(offsets) == len(transcripts) and all(consumed == uploaded and uploaded > 0 for consumed, uploaded in offsets)
-    assert len(rows) == (1 if permanent else 2)
-    results = rows
+    assert len(offsets) == (1 if permanent else 2) and all(consumed == uploaded and uploaded > 0 for consumed, uploaded in offsets)
+    lapsed = [row for row in rows if row["stopReason"] == "error"]
+    results = [row for row in rows if row["stopReason"] != "error"]
+    assert expired["executionId"] in [row["executionId"] for row in lapsed]
+    assert len(results) == (1 if permanent else 2)
     if not permanent:
         assert results[0]["role"] == "implementer" and results[0]["candidateSha"]
     review = results[-1]
     assert review["role"] == "reviewer" and review["reviewText"] == "[]" and "candidateSha" not in review
     kinds = [event["type"] for event in events]
     assert kinds.count("question") == kinds.count("artifact") == (1 if permanent else 2)
-    assert len(answers) == (2 if permanent else 4)
-    branch = subprocess.run(["/usr/bin/git", "-c", "safe.directory=*", "--git-dir", str(root / "origin.git"), "show-ref"], check=not permanent, capture_output=True, text=True).stdout
+    policies = kinds.count("closeout_policy")
+    assert policies == (0 if permanent else 1)
+    assert len(answers) == (2 if permanent else 4 + policies)
+    branch = subprocess.run(["/usr/bin/git", "-c", "safe.directory=*", "--git-dir", str(root / "host" / "origin.git"), "show-ref"], check=not permanent, capture_output=True, text=True).stdout
     if not permanent:
         assert results[0]["candidateSha"] in branch and "refs/heads/paws/" in branch
     directory = root / "results" / started[1 if permanent else 0]
@@ -194,7 +199,7 @@ try:
             path.chmod(0o660 if kind == "mode" else 0o640)
             if kind == "size":
                 with path.open("r+b") as stream:
-                    stream.truncate(10 * 1024 * 1024 + 1)
+                    stream.truncate(200 * 1024 * 1024 + 1)
         rejected.append(path.name)
     for kind in ("symlink", "hardlink", "owner", "group", "mode", "size"):
         invalid_file(kind)

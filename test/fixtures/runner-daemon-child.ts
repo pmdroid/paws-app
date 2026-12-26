@@ -70,24 +70,6 @@ try {
       };
       break;
     }
-    case "repository":
-    case "repository-read":
-    case "repository-write": {
-      const grant = await daemon.issueRunGrant("run-one", {
-        commandId: "command-one",
-        generation: 1,
-      });
-      const modes =
-        process.argv[3] === "repository" ? ["read", "write"] : [process.argv[3]!.slice(11)];
-      const credentials = [];
-      for (const access of modes) {
-        if (access !== "read" && access !== "write") throw new Error("Invalid fixture access");
-        const credential = await daemon.repositoryCredential("run-one", 1, access, grant.token);
-        credentials.push({ remoteUrl: credential.remoteUrl, branch: credential.branch });
-      }
-      result = credentials;
-      break;
-    }
     case "results":
     case "answers":
     case "fenced-result": {
@@ -152,9 +134,6 @@ try {
         () => current.issueRunGrant("run-one", { commandId: "command-one", generation: 0 }),
         () => current.issueRunGrant("run-one", credentialedRequest),
         () => current.sendEvent(credentialedEvent, "a".repeat(43)),
-        () => current.repositoryCredential("unknown-run", 1, "read", "a".repeat(43)),
-        () => current.repositoryCredential("run-one", 2, "read", "a".repeat(43)),
-        () => current.repositoryCredential("run-review", 1, "write", "a".repeat(43)),
         () =>
           current.sendEvent(
             {

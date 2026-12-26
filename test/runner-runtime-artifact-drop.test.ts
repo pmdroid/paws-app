@@ -143,9 +143,6 @@ async function deliverRejected(rejection: RunnerRequestError) {
         posted.push(result);
         return { duplicate: false };
       },
-      async repositoryCredential() {
-        throw new Error("Repository-free task");
-      },
       async renewCertificate() {
         return paired;
       },

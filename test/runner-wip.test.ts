@@ -44,14 +44,13 @@ test("a remote run that stops early still reports its work as a WIP candidate", 
         expiresAt: Date.now() + 60_000,
         profile: { agent: "claude", model: "fixture-model" },
         account: RUNNER_ACCOUNT,
-        repository: {
-          owner: "acme",
-          repo: "repo",
-          remoteUrl: "https://github.com/acme/repo.git",
-          baseSha,
-        },
+        repository: { id: "acme/repo", baseSha },
         prompt: "Implement",
-        checkpointBot: { appId: "99", login: "paws-test[bot]", id: 88 },
+        checkpointBot: {
+          login: "paws-test[bot]",
+          name: "Paws",
+          email: "88+paws-test[bot]@users.noreply.github.com",
+        },
       },
     };
     const spool = {

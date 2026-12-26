@@ -23,12 +23,7 @@ const common = {
   issuedAt: 1000,
   expiresAt: 2000,
 };
-const repository = {
-  owner: "acme",
-  repo: "project",
-  remoteUrl: "https://github.com/acme/project.git",
-  baseSha: "a".repeat(40),
-};
+const repository = { id: "acme/project", baseSha: "a".repeat(40) };
 const profile = { agent: "claude" as const, model: null };
 const run: RunnerCommand = {
   ...common,
@@ -147,15 +142,11 @@ test.each<RunnerCommand>([
     ...common,
     type: "rebase",
     itemId: "item-1",
-    repository: {
-      owner: repository.owner,
-      repo: repository.repo,
-      remoteUrl: repository.remoteUrl,
-    },
+    repository: repository.id,
     head: repository.baseSha,
     main: "b".repeat(40),
     branch: "paws/item",
-    bot: { appId: "1", id: 1, login: "paws[bot]" },
+    bot: { login: "paws[bot]", name: "Paws", email: "1+paws[bot]@users.noreply.github.com" },
   },
   {
     ...run,
@@ -195,7 +186,7 @@ test.each(["policy", "rulecheck"])(
 
 test("signed bot-only commit policies preserve an explicit absent credit", () => {
   const commitPolicy = {
-    bot: { appId: "99", id: 88, login: "paws-test[bot]" },
+    bot: { login: "paws", name: "Paws", email: "paws@paws.invalid" },
     credit: null,
   };
   const command = { ...run, commitPolicy };
@@ -220,10 +211,25 @@ test("signed bot-only commit policies preserve an explicit absent credit", () =>
   ).toBe(false);
 });
 
+test.each([
+  { owner: "acme", repo: "project", remoteUrl: "https://github.com/acme/project.git" },
+  { id: "https://github.com/acme/project.git" },
+  { id: "local:short" },
+])("a command never names a host or another kind of repository: %j", (named) => {
+  const command = { ...run, repository: { ...named, baseSha: repository.baseSha } };
+  expect(RunnerCommandSchema.safeParse(command).success).toBe(false);
+});
+
+test("a local repository travels under its own name", () => {
+  const id = "local:01J0000000000000000000ABCD";
+  const command = { ...run, repository: { id, baseSha: repository.baseSha } };
+  expect(RunnerCommandSchema.safeParse(command).success).toBe(true);
+});
+
 test("signing is stable across object insertion order and absent optional fields", () => {
   const reordered = {
     ...run,
-    repository: { ...repository, owner: repository.owner },
+    repository: { baseSha: repository.baseSha, id: repository.id },
     profile: { model: null, agent: "claude" as const, effort: undefined },
   };
   expect(signed(reordered)).toEqual(signed());

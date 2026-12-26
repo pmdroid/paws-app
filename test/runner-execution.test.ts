@@ -120,12 +120,7 @@ describe("Linux execution spool", () => {
           runId: "run",
           itemId: "item",
           generation: 1,
-          repository: {
-            owner: "owner",
-            repo: "repo",
-            remoteUrl: "https://github.com/owner/repo.git",
-            baseSha: "a".repeat(40),
-          },
+          repository: { id: "owner/repo", baseSha: "a".repeat(40) },
           profile: { agent: "codex", model: null },
           prompt: "Run synthetic task",
         },

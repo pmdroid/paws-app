@@ -135,6 +135,7 @@ export {
   type AppBotIdentity,
   type GitCommitIdentity,
 } from "./commit-identity";
+export { repositoryIdOf } from "./repository-access";
 export type {
   CommitBot,
   GitAccess,
@@ -159,10 +160,13 @@ export {
   IDENTITY_REJECTION,
   commitPolicyMessage,
   policyCoauthors,
+  storedCommitBot,
+  storedCommitPolicy,
   policyPullRequestCredit,
   validateCommitAttribution,
   assertDescendsFromAny,
   type GitCommitPolicy,
+  type StoredGitCommitPolicy,
 } from "./commit-policy";
 
 export {

@@ -3,12 +3,7 @@ import { generateKeyPairSync } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { rmSync } from "node:fs";
 import { createGitHubInstallationCheck, createGitHubTokenProvider } from "./github-host";
-import {
-  FakeClock,
-  appBotCommitIdentity,
-  policyCoauthors,
-  type GitCommitPolicy,
-} from "../src/core";
+import { FakeClock, policyCoauthors, storedCommitPolicy, type GitCommitPolicy } from "../src/core";
 import { pawsPaths } from "../src/config";
 import * as dbApi from "../src/db";
 import { saveRunCommitPolicy, syncSteps } from "../src/db";
@@ -305,10 +300,11 @@ test("onboarded authoritative creator resumes once with current App and no perso
       ...app(),
       fetch: githubFetch,
     });
-    const policy = async (): Promise<GitCommitPolicy> => ({
-      bot: await botProvider.botIdentity!(),
-      credit: await workspace.delegatorCommitCredit(db, (await current()).id),
-    });
+    const policy = async (): Promise<GitCommitPolicy> =>
+      storedCommitPolicy({
+        bot: await botProvider.botIdentity!(),
+        credit: await workspace.delegatorCommitCredit(db, (await current()).id),
+      });
     auth = new GitHubInstallationCheck(
       db,
       {
@@ -360,12 +356,13 @@ test("onboarded authoritative creator resumes once with current App and no perso
     expect((await current()).state).toBe("running");
     expect((await dbApi.listJobs(db)).filter((job) => job.queue === "run.resume")).toHaveLength(1);
     const captured = await policy();
-    expect(appBotCommitIdentity(captured.bot)).toEqual({
+    expect(captured.bot).toEqual({
+      login: "paws-test[bot]",
       name: "Paws",
       email: "88+paws-test[bot]@users.noreply.github.com",
     });
     expect(policyCoauthors(await policy())).toEqual([
-      { id: 7, login: "creator", name: "Creator", email: "7+creator@users.noreply.github.com" },
+      { login: "creator", name: "Creator", email: "7+creator@users.noreply.github.com" },
     ]);
     await saveRunCommitPolicy(db, (await current()).currentRunId!, captured);
     expect(

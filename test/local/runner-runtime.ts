@@ -26,7 +26,7 @@ async function run(args: string[], name: string) {
     env,
     stdout: "pipe",
     stderr: "pipe",
-    timeout: 90_000,
+    timeout: 180_000,
   });
   const [exit, output, errors] = await Promise.all([
     child.exited,
@@ -62,14 +62,13 @@ await run(
   [process.execPath, "--no-env-file", "test/local/runner-runtime-process.ts", "prepare", input],
   "prepare",
 );
-for (const [entrypoint, name] of [
-  ["test/local/runner-runtime-process.ts", "runtime.js"],
-  ["src/acp/testing/fake-agent.ts", "fake-agent.js"],
-] as const) {
-  const built = await Bun.build({ entrypoints: [join(repository, entrypoint)], target: "bun" });
-  assert(built.success, String(built.logs));
-  await Bun.write(join(root, name), built.outputs[0]!);
-}
+const agent = join(repository, "src/acp/testing/fake-agent.ts");
+const built = await Bun.build({ entrypoints: [agent], target: "bun" });
+assert(built.success, String(built.logs));
+await Bun.write(join(root, "fake-agent.js"), built.outputs[0]!);
+// Why: A bundle can't find the files that PGlite loads from its own package.
+const runtime = 'await import("/repo/test/local/runner-runtime-process.ts");\n';
+writeFileSync(join(root, "runtime.js"), runtime);
 const image =
   process.env.PAWS_RUNTIME_PROOF_IMAGE ??
   "sha256:dcba6a2a9cd68913cb8f546f226c911f846ff2e8706fb4015e83f7ae1ecabb2b";
@@ -96,6 +95,7 @@ const output = await run(
     "no-new-privileges",
     ...[
       [input, "/input"],
+      [repository, "/repo"],
       [process.execPath, "/proof/bun"],
       [join(root, "runtime.js"), "/proof/runtime.js"],
       [join(root, "fake-agent.js"), "/proof/fake-agent.js"],

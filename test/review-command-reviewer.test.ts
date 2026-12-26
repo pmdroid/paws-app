@@ -141,9 +141,7 @@ test("reviewers include human decisions in prompts and stay compatible with exis
     itemId: "item-1",
     generation: 1,
     repository: {
-      owner: "acme",
-      repo: "widgets",
-      remoteUrl: "https://github.com/acme/widgets.git",
+      id: "acme/widgets",
       baseSha: head,
     },
     profile: { agent: "codex", model: "gpt-review" },

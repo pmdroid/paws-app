@@ -95,10 +95,6 @@ export function createGitHubAccess(resolve: (repository: string) => Promise<Inst
         }
       },
       revokeToken: (token: string) => revokeInstallationToken(client(), token),
-      checkpointBot(repository: string) {
-        const [owner, repo] = repository.split("/") as [string, string];
-        return provider({ owner, repo }, "read").botIdentity();
-      },
     },
   };
 }

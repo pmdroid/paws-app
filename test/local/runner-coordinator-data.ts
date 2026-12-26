@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createHash, randomBytes, randomUUID, generateKeyPairSync } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { chmodSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -19,12 +19,13 @@ import {
   RUNNER_TRANSCRIPT_CHUNK_BYTES,
 } from "../../src/runner-transcripts";
 import { S3Client } from "bun";
-import { createFetchGitHubClient, createGitHubApp } from "../../src/github";
+import { createFakeRepositoryAccess } from "../../src/git";
 import { RUNNER_LEASE_GRACE_MS, type RunnerCommand } from "../../src/runner-protocol";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../../src/workspace";
 import { tempStore } from "../pglite";
 import { eq } from "drizzle-orm";
 import { seed } from "../pglite-fixtures";
+import { repositoryBinding } from "../repository-binding";
 
 export async function probeRunnerCoordinatorData(
   root: string,
@@ -116,35 +117,22 @@ export async function probeRunnerCoordinatorData(
       secretAccessKey: "fixture-secret",
     }),
   });
-  let mints = 0;
-  const githubApi = Bun.serve({
+  const advertised = "001e# service=git-upload-pack\n0000";
+  const hostRequests: string[] = [];
+  const gitHost = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
-    async fetch(request) {
-      assert.equal(new URL(request.url).pathname, "/app/installations/2/access_tokens");
-      assert(request.headers.get("authorization")?.startsWith("Bearer "));
-      const body = (await request.json()) as {
-        repositories: string[];
-        permissions: Record<string, string>;
-      };
-      assert.deepEqual(body.repositories, ["repository"]);
-      mints++;
-      return Response.json(
-        {
-          token: `fixture-installation-token-${mints}`,
-          expires_at: new Date(now + 60_000).toISOString(),
-          repository_selection: "selected",
-          repositories: [{ name: "repository", full_name: "fixture/repository" }],
-          permissions: body.permissions,
-        },
-        { status: 201 },
-      );
+    fetch(request) {
+      const { pathname, search } = new URL(request.url);
+      hostRequests.push(`${request.method} ${pathname}${search}`);
+      return new Response(advertised, {
+        headers: { "content-type": "application/x-git-upload-pack-advertisement" },
+      });
     },
   });
-  const privateKeyPem = generateKeyPairSync("rsa", { modulusLength: 2048 })
-    .privateKey.export({ type: "pkcs8", format: "pem" })
-    .toString();
-  let installation: string | null = "2";
+  const host = createFakeRepositoryAccess({
+    "fixture/repository": `http://127.0.0.1:${gitHost.port}/repository.git`,
+  });
   const coordinatorOptions = {
     root: issuer,
     tls,
@@ -154,16 +142,13 @@ export async function probeRunnerCoordinatorData(
       throw error;
     },
     repositoryAccess: {
-      github: createGitHubApp({
-        appId: "1",
-        privateKeyPem,
-        client: createFetchGitHubClient(fetch, `http://127.0.0.1:${githubApi.port}`),
-        now: () => new Date(now),
-      }),
-      installationForRepository: async (repository: string) => {
-        assert.equal(repository, "fixture/repository");
-        return installation;
+      host,
+      github: {
+        async mintInstallationToken(): Promise<never> {
+          throw new Error("A runner gets no repository token");
+        },
       },
+      installationForRepository: async () => null,
     },
     transcripts: { objects, key: randomBytes(32) },
   };
@@ -189,6 +174,15 @@ export async function probeRunnerCoordinatorData(
     now: () => now,
   };
   let daemon = openRunnerDaemon(options);
+  const gitRead = async (runId: string, repository = "fixture/repository", generation = 1) => {
+    const relay = await daemon.gitRelay.open({ kind: "run", runId, generation, repository });
+    try {
+      const response = await fetch(`${relay.url}/info/refs?service=git-upload-pack`);
+      return { status: response.status, body: await response.text() };
+    } finally {
+      await relay.close();
+    }
+  };
   const statusError = (status: number) => (error: unknown) =>
     error instanceof RunnerRequestError && error.status === status;
   try {
@@ -216,13 +210,8 @@ export async function probeRunnerCoordinatorData(
     await bindLinearSessionTask(db, "relay-session", item.delegationId, {
       actorId: "relay-owner",
     });
-    const repository = {
-      owner: "fixture",
-      repo: "repository",
-      remoteUrl: "https://github.com/fixture/repository.git",
-      baseSha: "a".repeat(40),
-    };
-    await bindWorkItemRepository(db, item.id, repository);
+    const repository = { id: "fixture/repository", baseSha: "a".repeat(40) };
+    await bindWorkItemRepository(db, item.id, repositoryBinding(repository));
     await seed(db, (q) =>
       q.orm
         .insert(q.t.workspaceRepository)
@@ -246,29 +235,18 @@ export async function probeRunnerCoordinatorData(
     const grant = await daemon.issueRunGrant(run.id, { commandId: command.id, generation: 1 });
     assert.equal((await daemon.pollCommands()).rejected.length, 0);
     assert.equal(daemon.pendingCommands()[0]?.id, command.id);
-    const read = await daemon.repositoryCredential(run.id, 1, "read", grant.token);
-    const write = await daemon.repositoryCredential(run.id, 1, "write", grant.token);
-    assert.equal(read.branch, null);
-    assert(write.branch?.startsWith("paws/"));
-    assert.equal(mints, 2);
-    installation = null;
-    await assert.rejects(
-      daemon.repositoryCredential(run.id, 1, "read", grant.token),
-      statusError(403),
-    );
-    await assert.rejects(
-      daemon.repositoryCredential(run.id, 1, "read", grant.token),
-      new RegExp(
-        `POST /v1/runs/${run.id}/repository-credential failed with HTTP 403 after \\d+ ms`,
-      ),
-    );
-    installation = "2";
-    assert.equal(mints, 2);
-    observe(
-      "normal coordinator routes repository credentials through scoped GitHub App minting",
-      true,
-      { mints, readBranch: null, writeBranch: write.branch, missingInstallation: 403 },
-    );
+    assert.deepEqual(await gitRead(run.id), { status: 200, body: advertised });
+    assert.deepEqual(hostRequests, ["GET /repository.git/info/refs?service=git-upload-pack"]);
+    assert.deepEqual(host.calls, ["read fixture/repository"]);
+    assert.equal((await gitRead(run.id, "fixture/other")).status, 403);
+    host.answers.read = { state: "refused", message: "No access" };
+    assert.equal((await gitRead(run.id)).status, 403);
+    host.answers = {};
+    assert.equal(hostRequests.length, 1);
+    observe("a normal coordinator reads a run's repository from the host for its runner", true, {
+      hostRequests,
+      otherRepository: 403,
+    });
     const bytes = Buffer.alloc(RUNNER_ARTIFACT_CHUNK_BYTES + 19, 65);
     const artifact = {
       id: randomUUID(),
@@ -363,11 +341,8 @@ export async function probeRunnerCoordinatorData(
       ),
       bytes,
     );
-    const mintsBeforeDenial = mints;
-    await assert.rejects(
-      daemon.repositoryCredential(run.id, 1, "read", "A".repeat(43)),
-      statusError(403),
-    );
+    assert.equal((await gitRead(run.id)).status, 200);
+    assert.notEqual((await gitRead(run.id, "fixture/repository", 2)).status, 200);
     await assert.rejects(
       daemon.uploadArtifact(run.id, artifactChunk(0), "A".repeat(43)),
       statusError(403),
@@ -376,17 +351,15 @@ export async function probeRunnerCoordinatorData(
       daemon.uploadTranscript(run.id, { ...transcriptChunk(0), generation: 2 }, grant.token),
       statusError(409),
     );
-    assert.equal(mints, mintsBeforeDenial);
+    assert.equal(hostRequests.length, 2);
     observe(
       "coordinator reopen retains exact receipts and enforces grants and generation fences",
       true,
       { retainedArtifact: true, retainedTranscript: true, wrongGrant: 403, staleGeneration: 409 },
     );
     now += 60_001 + RUNNER_LEASE_GRACE_MS;
-    await assert.rejects(
-      daemon.repositoryCredential(run.id, 1, "read", grant.token),
-      statusError(409),
-    );
+    assert.notEqual((await gitRead(run.id)).status, 200);
+    assert.equal(hostRequests.length, 2);
     await assert.rejects(
       daemon.uploadArtifact(run.id, artifactChunk(0), grant.token),
       statusError(409),
@@ -395,14 +368,14 @@ export async function probeRunnerCoordinatorData(
     await coordinator.control.setStatus(principal, runnerId, "revoked");
     await assert.rejects(daemon.uploadArtifact(run.id, artifactChunk(0), grant.token));
     observe("every mounted coordinator data route rejects expired leases and revoked peers", true, {
-      leaseStatuses: [409, 409, 409],
+      leaseStatuses: [409, 409],
       revokedPeerDenied: true,
     });
   } finally {
     daemon.close();
     await enrollment.stop(true);
     await coordinator.stop();
-    await githubApi.stop(true);
+    await gitHost.stop(true);
     await objectServer.stop(true);
     await close();
   }

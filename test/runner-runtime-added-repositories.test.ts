@@ -72,12 +72,7 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
       generation: 1,
       issuedAt: now,
       expiresAt: now + 3_600_000,
-      repository: {
-        owner: "acme",
-        repo: "widgets",
-        remoteUrl: "https://github.com/acme/widgets.git",
-        baseSha: origins["acme/widgets"]!.commit,
-      },
+      repository: { id: "acme/widgets", baseSha: origins["acme/widgets"]!.commit },
       profile: { agent: "claude", model: null },
       prompt: "Implement the assigned issue",
       addRepositories: true,
@@ -146,9 +141,6 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
           return { duplicate: false };
         },
         gitRelay: directGitRelay((url) => closed.push(url)),
-        async repositoryCredential() {
-          throw new Error("Reading takes no credential");
-        },
         async addedRepository(_runId, _generation, _token, repository) {
           asked.push(repository);
           if (repository === "acme/refused") throw new Error("Paws refused acme/refused");

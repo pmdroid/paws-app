@@ -72,12 +72,7 @@ async function fixture() {
     expiresAt: Date.now() + 60_000,
     profile: { agent: "claude", model: "fixture-model" },
     account: RUNNER_ACCOUNT,
-    repository: {
-      owner: "acme",
-      repo: "repo",
-      remoteUrl: "https://github.com/acme/repo.git",
-      baseSha,
-    },
+    repository: { id: "acme/repo", baseSha },
     prompt: "Implement the request",
     checkpoint: false,
   };

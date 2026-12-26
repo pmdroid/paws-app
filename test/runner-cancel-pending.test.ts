@@ -25,6 +25,7 @@ import { MINIMUM_RUNNER_VERSION, type RunnerCommand } from "../src/runner-protoc
 import { issueWorkspaceBootstrap, workspaceTokenHash } from "../src/workspace";
 import { jsonValue, seed, withoutForeignKeys } from "./pglite-fixtures";
 import { copyMigratedPglite, tempStore } from "./pglite";
+import { repositoryBinding } from "./repository-binding";
 
 async function runnerWork(db: Db) {
   const [row] = await db.run((q) =>
@@ -99,13 +100,8 @@ test("real cancellation retains ownership through receipt, expiry, live reports 
       observedAtMs: now,
     });
     await bindLinearSessionTask(db, "session", item.delegationId, { actorId: "owner" });
-    const repository = {
-      owner: "fixture",
-      repo: "repository",
-      remoteUrl: "https://github.com/fixture/repository.git",
-      baseSha: "a".repeat(40),
-    };
-    await bindWorkItemRepository(db, item.id, repository);
+    const repository = { id: "fixture/repository", baseSha: "a".repeat(40) };
+    await bindWorkItemRepository(db, item.id, repositoryBinding(repository));
     const command: Extract<RunnerCommand, { type: "run" }> = {
       id: "work-1",
       type: "run",
@@ -257,7 +253,7 @@ test("real cancellation retains ownership through receipt, expiry, live reports 
     await bindLinearSessionTask(db, "session-2", other.delegationId, {
       actorId: "owner",
     });
-    await bindWorkItemRepository(db, other.id, repository);
+    await bindWorkItemRepository(db, other.id, repositoryBinding(repository));
     const undelivered = {
       ...command,
       id: "work-3",

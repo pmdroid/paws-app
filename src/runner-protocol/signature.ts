@@ -139,11 +139,12 @@ export function verifyRunnerCommand(
   }
   if (command.expiresAt <= context.now) return { ok: false, reason: "expired" };
   const target = "repository" in command ? command.repository : undefined;
-  const repository = target
-    ? `${target.owner}/${target.repo}`
-    : command.type === "helper"
+  const repository =
+    command.type === "helper"
       ? command.probe?.repository
-      : undefined;
+      : typeof target === "string"
+        ? target
+        : target?.id;
   if (
     repository &&
     context.allowedRepositories &&

@@ -27,12 +27,7 @@ const command: Extract<RunnerCommand, { type: "run" }> = {
   runId: "run",
   itemId: "item",
   generation: 1,
-  repository: {
-    owner: "fixture",
-    repo: "repo",
-    remoteUrl: "https://github.com/fixture/repo.git",
-    baseSha: "b".repeat(40),
-  },
+  repository: { id: "fixture/repo", baseSha: "b".repeat(40) },
   profile: { agent: "codex", model: null },
   prompt: "Inspect attachment",
   inputFiles: [file],

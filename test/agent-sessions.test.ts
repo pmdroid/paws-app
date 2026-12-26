@@ -46,14 +46,10 @@ import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src
 import { tempHome } from "./helpers";
 import { CURRENT_RUNNER_RELEASE, seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
+import { repositoryBinding } from "./repository-binding";
 
 const sha = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
-const repository = {
-  owner: "fixture",
-  repo: "repository",
-  remoteUrl: "https://github.com/fixture/repository.git",
-  baseSha: "a".repeat(40),
-};
+const repository = { id: "fixture/repository", baseSha: "a".repeat(40) };
 
 async function fixture(root: string) {
   const { db, close } = await tempStore();
@@ -130,7 +126,7 @@ async function fixture(root: string) {
     await bindLinearSessionTask(db, `${name}-session`, item.delegationId, {
       actorId: "owner",
     });
-    await bindWorkItemRepository(db, item.id, repository);
+    await bindWorkItemRepository(db, item.id, repositoryBinding(repository));
     return { itemId: item.id, runId: run.id };
   }
   async function assign(

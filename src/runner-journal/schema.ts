@@ -52,6 +52,7 @@ export const publication = sqliteTable("publication", {
   lease: text("lease"),
   publishedSha: text("published_sha"),
   refused: text("refused"),
+  handOver: text("hand_over"),
 });
 
 export const termination = sqliteTable(

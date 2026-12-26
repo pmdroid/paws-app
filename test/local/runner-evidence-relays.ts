@@ -27,6 +27,7 @@ import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../../
 import { tempStore } from "../pglite";
 import { eq } from "drizzle-orm";
 import { seed } from "../pglite-fixtures";
+import { repositoryBinding } from "../repository-binding";
 
 export async function probeRunnerEvidenceRelays(
   root: string,
@@ -194,13 +195,8 @@ export async function probeRunnerEvidenceRelays(
     await bindLinearSessionTask(db, "relay-session", item.delegationId, {
       actorId: "relay-owner",
     });
-    const repository = {
-      owner: "fixture",
-      repo: "repository",
-      remoteUrl: "https://github.com/fixture/repository.git",
-      baseSha: "a".repeat(40),
-    };
-    await bindWorkItemRepository(db, item.id, repository);
+    const repository = { id: "fixture/repository", baseSha: "a".repeat(40) };
+    await bindWorkItemRepository(db, item.id, repositoryBinding(repository));
     await seed(db, (q) =>
       q.orm
         .insert(q.t.workspaceRepository)
