@@ -79,10 +79,15 @@ export async function atBaseTip(repo: SignedIn, change: Change): Promise<Change>
   return commit === null ? change : { ...change, base: { ...change.base, commit } };
 }
 
-export async function readChange(repo: SignedIn, ref: ChangeRef): Promise<Change | null> {
+export async function readPull(repo: SignedIn, ref: ChangeRef) {
   const response = await repo.send("GET", `/pulls/${ref.number}`);
   if (response.status === 404) return null;
-  return toChange(ref.repository, parsed(response, pullSchema, `pull request #${ref.number}`));
+  const pull = parsed(response, pullSchema, `pull request #${ref.number}`);
+  return { change: toChange(ref.repository, pull), response };
+}
+
+export async function readChange(repo: SignedIn, ref: ChangeRef): Promise<Change | null> {
+  return (await readPull(repo, ref))?.change ?? null;
 }
 
 async function listChanges(repo: SignedIn, repository: string, branch: string): Promise<Change[]> {

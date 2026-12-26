@@ -1,1 +1,1 @@
-export default ["journal", "core", "db", "github", "git", "questions", "closeout-spec"];
+export default ["journal", "core", "db", "plugins", "questions", "closeout-spec"];

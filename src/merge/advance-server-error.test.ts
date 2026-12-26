@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { JOB_KIND } from "../core";
 import { getWorkItem, listJobs, mergeCallInFlight } from "../db";
-import { SquashServerError } from "../github";
+import { MergeCallError } from "./result";
 import { setJournalSink } from "../journal";
-import { mergeHarnessPg, type MergeHarnessPg } from "./advance-harness";
+import { mergeHarnessPg, type MergeHarnessPg } from "../../test/merge/advance-harness";
 import { tempStore } from "../../test/pglite";
 
 let harness: MergeHarnessPg | undefined;
@@ -27,7 +27,7 @@ async function serverErrors(statuses: number[]) {
       ? null
       : { status, body: { message: "Server Error" }, requestId: `req-${left.length}` };
   };
-  const squashLines = () => lines.filter((line) => line.startsWith("merge.squash ENG-300"));
+  const squashLines = () => lines.filter((line) => line.startsWith("merge.squash acme/app#1"));
   return { h, item, squashLines };
 }
 
@@ -38,14 +38,14 @@ describe("GitHub 5xx on the squash merge", () => {
     expect(h.state.sleeps).toEqual([30_000]);
     expect(h.github.merged).toHaveLength(1);
     expect(squashLines()).toHaveLength(1);
-    expect(squashLines()[0]).toContain(`#${item.pull} GitHub HTTP 500, request id req-0`);
+    expect(squashLines()[0]).toContain("GitHub HTTP 500, request id req-0");
     expect(squashLines()[0]).toContain('body {"message":"Server Error"}');
     expect(squashLines()[0]).toMatch(/commit_title \d+ chars, commit_message \d+ chars/);
   });
 
   test("three 500s fall back to the job backoff with the pull request unmerged", async () => {
     const { h, item, squashLines } = await serverErrors([500, 500, 500]);
-    await expect(h.pass(item.id)).rejects.toBeInstanceOf(SquashServerError);
+    await expect(h.pass(item.id)).rejects.toBeInstanceOf(MergeCallError);
     expect(h.state.sleeps).toEqual([30_000, 120_000]);
     expect(squashLines()).toHaveLength(3);
     expect(h.github.merged).toEqual([]);

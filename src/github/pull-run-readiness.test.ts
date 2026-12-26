@@ -6,7 +6,8 @@ import {
   fakeWorkflowReads,
 } from "./fake";
 import type { FakeCheckContext, FakeWorkflows } from "./fake";
-import { readMergeReadiness, waitForMergeReadiness } from "./readiness";
+import { waitForReadiness } from "../../test/merge/wait-for-readiness";
+import { readMergeReadiness } from "./readiness";
 
 const head = "a".repeat(40);
 const path = ".github/workflows/ci.yml";
@@ -16,8 +17,8 @@ const ciYml = {
 };
 const push = fakeWorkflowCheck(name, "push", "SUCCESS");
 function read(checks: FakeCheckContext[], workflows: FakeWorkflows, createdAt = new Date()) {
-  return waitForMergeReadiness({
-    ...{ owner: "acme", repo: "app", prNumber: 7, head, releaseWhilePending: true },
+  return waitForReadiness(readMergeReadiness, {
+    ...{ owner: "acme", repo: "app", prNumber: 7, head, once: true },
     token: async () => "synthetic-token",
     publishedAt: () => Date.now() - 4 * 60 * 60_000,
     client: {

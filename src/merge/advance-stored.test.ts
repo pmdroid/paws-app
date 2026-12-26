@@ -4,7 +4,7 @@ import path from "node:path";
 import { tempStore } from "../../test/pglite";
 import { getItemCandidate } from "../db";
 import { setJournalSink } from "../journal";
-import { mergeHarnessPg, pendingCi, type MergeHarness } from "./advance-harness";
+import { mergeHarnessPg, pendingCi, type MergeHarness } from "../../test/merge/advance-harness";
 
 let harness: MergeHarness | undefined;
 
