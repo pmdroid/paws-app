@@ -3020,6 +3020,9 @@ test("tool property names and malformed notifications cannot repeat a launch key
   );
   const files = await writeScript(root, {
     steps: [
+      { type: "unknown_response", id: { [key]: key } },
+      { type: "terminal", command: "printf", args: ["safe"] },
+      { type: "terminal", command: "printf", args: ["prefix-" + key] },
       { type: "fs_read", path: join(worktree, key) },
       { type: "update", update: { sessionUpdate: "malformed", detail: key } },
       {
@@ -3057,6 +3060,8 @@ test("tool property names and malformed notifications cannot repeat a launch key
     });
     const transcript = await readFile(result.transcriptPath!, "utf8");
     expect(transcript.includes("nested")).toBe(true);
+    const trace = await readResult(files.resultPath);
+    expect(trace.terminals.map((entry) => entry.ok)).toEqual([true, false]);
     expect([transcript, JSON.stringify(events), ...diagnostics].some((s) => s.includes(key))).toBe(
       false,
     );

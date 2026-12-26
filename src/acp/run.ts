@@ -354,6 +354,15 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
       assertRunning();
       if (options.readOnly || options.sandbox)
         throw new Error("This agent session has no terminals");
+      const { command, args, cwd, env } = ctx.params;
+      const inputs = [
+        command,
+        cwd ?? "",
+        ...(args ?? []),
+        ...(env ?? []).flatMap(({ name, value }) => [name, value]),
+      ];
+      if (inputs.some((value) => redaction.contains(value)))
+        throw new Error("A terminal cannot receive the agent sign-in");
       return terminals.create(ctx.params);
     })
     .onRequest(methods.client.terminal.output, (ctx) => terminals.output(ctx.params))
@@ -788,9 +797,8 @@ function endTurnAtPromptResponse(
   const safeMessage = (message: AnyMessage) => {
     if (!message || typeof message !== "object") return message;
     if (!("id" in message)) return redaction.record(message);
-    if ("method" in message || pending.delete(message.id) || typeof message.id !== "string")
-      return message;
-    return { ...message, id: redaction.text(message.id) };
+    if ("method" in message || pending.delete(message.id)) return message;
+    return { ...message, id: null };
   };
   const prompts = new Map<unknown, string | undefined>();
   let ended = false;

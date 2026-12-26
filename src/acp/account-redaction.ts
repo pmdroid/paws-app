@@ -15,6 +15,10 @@ export class AccountRedaction {
     return this.#values.length > 0;
   }
 
+  contains(input: string): boolean {
+    return this.#values.some((value) => input.includes(value));
+  }
+
   text(input: string): string {
     for (const value of this.#values) input = input.replaceAll(value, "[redacted]");
     return input;
