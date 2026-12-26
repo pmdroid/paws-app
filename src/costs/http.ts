@@ -6,7 +6,7 @@ import {
   itemIdsWithLinearIdentifierSteps,
   type Db,
 } from "../db";
-import { RUNNER_CODING_AGENTS } from "../runner-protocol";
+import { RunnerAgentIdSchema } from "../runner-protocol";
 import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
 import { readCosts } from "./service";
 
@@ -45,7 +45,7 @@ function parseQuery(params: URLSearchParams, workspaceId: string, now: number) {
     }
     if (!value.trim() || parsedFilters[filter] !== undefined) return null;
     if (filter === "kind" && !COST_KINDS.some((kind) => kind === value)) return null;
-    if (filter === "agent" && !RUNNER_CODING_AGENTS.some((agent) => agent === value)) return null;
+    if (filter === "agent" && !RunnerAgentIdSchema.safeParse(value).success) return null;
     parsedFilters[filter] = value;
   }
   const { item, ...filters } = parsedFilters;

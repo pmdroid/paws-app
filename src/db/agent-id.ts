@@ -17,10 +17,15 @@ export function requireAgentId(q: Q, id: string, purpose: Purpose = "report") {
   if (problem) throw new Error(problem);
 }
 
-/* Invariant: A plugin agent's own label while its plugin is on. A built-in agent keeps its id. */
+/* Invariant: A plugin agent's own label while its plugin is on. A built-in agent has none. */
+export function pluginAgentLabel(q: Q, id: string) {
+  return legacyAgent(id) ? undefined : q.agentProviders?.()?.get(id);
+}
+
+/* Invariant: A built-in agent keeps its id. */
 export async function agentLabel(store: Db, id: string) {
   return store.run(function* (q) {
     yield* [];
-    return q.agentProviders?.()?.get(id) ?? id;
+    return pluginAgentLabel(q, id) ?? id;
   });
 }

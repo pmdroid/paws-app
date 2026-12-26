@@ -40,7 +40,8 @@ export function queueWaitingFor(
     return {
       kind: "quota",
       agent: verdicts.agent,
-      text: usageLimitLine(verdicts.agent, null),
+      ...(verdicts.agentLabel === undefined ? {} : { agentLabel: verdicts.agentLabel }),
+      text: usageLimitLine(verdicts.agent, null, verdicts.agentLabel),
       ...(until === undefined ? {} : { until }),
     };
   }

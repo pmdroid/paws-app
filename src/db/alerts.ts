@@ -27,6 +27,7 @@ import type { AnyColumn } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { JOB_KIND, LINEAR_PROVIDER } from "../core";
 import type { CloseoutFailedTests } from "./closeout-progress";
+import { pluginAgentLabel } from "./agent-id";
 import { type Q, type Steps } from "./db";
 import { jsonItemId } from "./jobs";
 import { jsonField, jsonText } from "./json-text";
@@ -63,7 +64,7 @@ export function* issueVmSetupFactsSteps(q: Q, workspaceId: string, since: number
 
 export function* agentQuotaStopsSteps(q: Q, workspaceId: string, from: number, now: number) {
   const { runnerExecutionUsage: turn, runner, runnerCommandAccount, agentAccount } = q.t;
-  return yield* q.all(
+  const stops = yield* q.all(
     q.orm
       .select({
         agent: turn.agent,
@@ -85,6 +86,10 @@ export function* agentQuotaStopsSteps(q: Q, workspaceId: string, from: number, n
       )
       .orderBy(desc(turn.endedAt)),
   );
+  return stops.map((stop) => ({
+    ...stop,
+    agentLabel: stop.agent ? pluginAgentLabel(q, stop.agent) : undefined,
+  }));
 }
 
 export function* questionAlertFactsSteps(q: Q, from: number, now: number, infra: string[]) {
@@ -557,6 +562,8 @@ export function* pruneAlertEventsSteps(q: Q, destinations: readonly string[], be
 export type QuotaExhaustionFacts = {
   accounts: {
     agent: string;
+    /* Invariant: Set only for a plugin agent. */
+    agentLabel?: string;
     accountId: string;
     label: string;
     resetsAt: number | null;
@@ -587,7 +594,10 @@ export function* quotaExhaustionFactsSteps(q: Q): Steps<QuotaExhaustionFacts> {
   const accounts = new Map<string, QuotaExhaustionFacts["accounts"][number]>();
   for (const row of rows)
     if (!accounts.has(`${row.agent}:${row.accountId}`))
-      accounts.set(`${row.agent}:${row.accountId}`, row);
+      accounts.set(`${row.agent}:${row.accountId}`, {
+        ...row,
+        agentLabel: pluginAgentLabel(q, row.agent),
+      });
   if (accounts.size === 0) return { accounts: [], paused: [], queued: [] };
   const paused = yield* q.all(
     q.orm

@@ -369,9 +369,8 @@ export function agentQuotaExhausted(
       ]),
     ].sort();
     const name =
-      account.agent === "opencode"
-        ? "OpenCode"
-        : account.agent.replace(/^./, (c) => c.toUpperCase());
+      account.agentLabel ??
+      runnerAgentName(account.agent).replace(/^./, (letter) => letter.toUpperCase());
     const until =
       account.resetsAt === null ? ", reset time unknown" : ` until ${utcWhen(account.resetsAt)}`;
     const more = waiting.length - 5;
@@ -820,6 +819,7 @@ async function setupAndQuotaAlerts(
   for (const [agent, stops] of groups) {
     if (!agent || (agent !== blocked && stops.length < 2)) continue;
     const critical = agent === blocked;
+    const name = (critical ? paused : stops)[0]?.agentLabel ?? agent;
     const accounts = (critical ? paused : stops).map(
       ({ label, resetsAt }) =>
         `${label ?? "Unknown account"}${resetsAt === null ? "" : ` resets ${utcWhen(resetsAt)}`}`,
@@ -828,8 +828,8 @@ async function setupAndQuotaAlerts(
       id: `agent_quota_stops:${agent}`,
       severity: critical ? "critical" : "warning",
       title: critical
-        ? `All ${agent} implementer accounts are paused by quota`
-        : `${agent} stopped repeatedly at its usage limit`,
+        ? `All ${name} implementer accounts are paused by quota`
+        : `${name} stopped repeatedly at its usage limit`,
       detail: [...new Set(accounts)].join(", "),
       since: critical
         ? Math.min(...paused.map((account) => account.since))

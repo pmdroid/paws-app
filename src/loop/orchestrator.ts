@@ -627,6 +627,7 @@ import {
   type RunnerSetupHold,
   holdForRunnerSetupSteps as storeRunnerSetupHoldSteps,
   markRunnerSetupNotifiedSteps,
+  pluginAgentLabel,
   runnerAgentName,
   runnerCapacityWait,
   type TaskMergeSettings,
@@ -17588,7 +17589,9 @@ function* usageLimitSwitchSteps(
   now: number,
 ): Steps<void> {
   if (!sessionId) return;
-  const name = `${next.agent.charAt(0).toUpperCase()}${next.agent.slice(1)}`;
+  const name =
+    pluginAgentLabel(q, next.agent) ??
+    `${next.agent.charAt(0).toUpperCase()}${next.agent.slice(1)}`;
   yield* enqueueOutboxOnceSteps(q, {
     target: OUTBOX_ACTIVITY.target,
     op: OUTBOX_ACTIVITY.op,
@@ -17598,7 +17601,7 @@ function* usageLimitSwitchSteps(
       sessionId,
       itemId,
       kind: "thought",
-      body: `${usageLimitLine(cooled.agent, cooled.until)}; continuing with ${name}${next.model ? ` ${next.model}` : ""}.`,
+      body: `${usageLimitLine(cooled.agent, cooled.until, pluginAgentLabel(q, cooled.agent))}; continuing with ${name}${next.model ? ` ${next.model}` : ""}.`,
     },
     now,
   });

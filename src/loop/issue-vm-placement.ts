@@ -7,6 +7,7 @@ import {
   itemQuestionStatusSteps,
   latestItemIssueVmSteps,
   missingModelOptions,
+  pluginAgentLabel,
   runnerVerdictsMissing,
   runnerVerdictsOnly,
   type ItemRunnerVerdicts,
@@ -165,6 +166,8 @@ export function* itemRunnersSteps(
   );
   const verdicts = runnerVerdictsOnly(outcome);
   if (!verdicts) return runnerVerdictsMissing(outcome)!;
+  const agentLabel = pluginAgentLabel(q, verdicts.agent);
+  if (agentLabel !== undefined) verdicts.agentLabel = agentLabel;
   if (profile.model) {
     const status = yield* itemQuestionStatusSteps(
       q,

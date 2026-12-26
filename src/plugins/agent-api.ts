@@ -43,7 +43,10 @@ export interface AgentProvider {
   models?(): readonly AgentModel[];
   /* Why: Paws adds newer models from models.dev to the list above, so a new model needs no new package. */
   modelsDev?: Readonly<{ provider: string; prefix: string }>;
-  /* Invariant: "sign-in-refused" stops new work on the account. An expired token never does. */
+  /* Invariant: "sign-in-refused" stops new work on the account. An expired token never does.
+   * On an account with extra usage on, a turn counts as "extra usage" only when a reading shows a
+   * spent limit. Without a reader or a reading it stays "included".
+   */
   usage?(credential: AgentCredential): Promise<AgentUsageResult>;
 }
 
