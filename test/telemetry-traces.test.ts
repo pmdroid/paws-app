@@ -9,11 +9,11 @@ import {
   exportItemTraces,
   parseTelemetrySettings,
   saveTelemetrySettings,
-  type ExporterSet,
   type TelemetrySettings,
 } from "../src/telemetry";
 import { insertWorkItemSteps } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
+import { createOpenTelemetryExporter, type ExporterSet } from "../src/plugins";
 
 const MINUTE = 60_000;
 const START = Date.UTC(2026, 10, 25, 8, 0, 0);
@@ -42,11 +42,11 @@ async function setup(traces: Partial<TelemetrySettings["traces"]> = {}) {
   const telemetry = createTelemetry({
     version: "git:abc",
     instanceId: "paws.example.com",
-    exporters: {
+    exporter: createOpenTelemetryExporter({
       "http/protobuf": async () => (await delivery.loading, set),
       "http/json": async () => set,
       grpc: async () => set,
-    },
+    }),
   });
   const off = { enabled: false };
   const settings = parseTelemetrySettings({

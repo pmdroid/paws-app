@@ -115,15 +115,20 @@ export function readRemoteChangedLines(
   });
 }
 
+// Invariant: With `start` the range begins at that commit, wherever `main` is now.
 export function readRemoteCandidateRange(
   source: RepositorySource,
   head: string,
+  start?: string,
 ): Promise<{ head: string; base: string; commits: number }> {
-  if (!COMMIT.test(head)) throw new Error("Invalid candidate head");
+  if (![head, start ?? head].every((sha) => COMMIT.test(sha)))
+    throw new Error("Invalid candidate head");
   return readRepositoryCopy(source, readTimeout(), async (copy) => {
-    const main = await copy.readMain();
-    const base = await copyMergeBase(copy, main, head);
-    return { head, base, commits: await commitCount(copy, main, head) };
+    const from = start ?? (await copy.readMain());
+    const base = await copyMergeBase(copy, from, head);
+    if (start !== undefined && base !== start)
+      throw new Error(`${head.slice(0, 7)} doesn't build on ${start.slice(0, 7)}`);
+    return { head, base, commits: await commitCount(copy, from, head) };
   });
 }
 

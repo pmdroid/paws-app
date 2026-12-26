@@ -33,7 +33,7 @@ import type { IssueVmDriver, IssueVmPhaseObserver } from "./lifecycle";
 import { issueVmSpendLimitSteps, type PricedIssueVmProvider } from "./spend";
 import { exeDevCatalogue, exeDevVmDefinition } from "../plugins";
 import { installedVmDriver, verifyRemoteWake, type InstalledVmDrivers } from "./plugin-driver";
-import { pluginBilling } from "./plugin-billing";
+import { pluginBilling, type BundledVmPlugin } from "./plugin-billing";
 import { createStartQueue } from "./start-queue";
 
 const ENROLLMENT_MS = 10 * 60_000;
@@ -42,6 +42,7 @@ const NAME = /^paws-(?:iv-)?([0-9a-z]{26})$/;
 
 export type CloudIssueVmDriverOptions = {
   installed?: InstalledVmDrivers;
+  bundled?: BundledVmPlugin | null;
   store: Db;
   exeDevVmAdapter: IssueExeDevVmAdapter;
   boatVmAdapter: IssueBoatVmAdapter;
@@ -240,31 +241,37 @@ export function createCloudIssueVmDrivers(
       ),
     ),
   };
-  const { installed } = given;
-  if (installed)
-    for (const plugin of installed.providers) {
-      const id = plugin.definition.name;
-      if (id === "host" || id === "hetzner" || id in drivers) continue;
-      try {
-        const billing = pluginBilling(plugin, store, now);
-        const driver = installedVmDriver(plugin, {
-          startupVmOptions: installed.startupVmOptions,
-          billing,
-          store,
-          now,
-          mintToken,
-          remember,
-          clock: given.clock,
-          onPhase: given.onPhase,
-          reportProviderProgress: true,
-          prepared: options.preparedSnapshots?.(id),
-          runnerVersion: installed.runnerVersion,
-          loadBootstrap: async () => recordingJoins(store, now, await installed.bootstrap(plugin)),
-        });
-        if (driver) drivers[id] = billing.guard(driver);
-      } catch {
-        journal(`Could not initialize the issue VM driver for ${id}.`);
-      }
+  const { installed, bundled } = given;
+  const plugins = [
+    ...(bundled ? [{ plugin: bundled.plugin, shipped: bundled }] : []),
+    ...(installed?.providers ?? []).map((plugin) => ({ plugin, shipped: undefined })),
+  ];
+  for (const { plugin, shipped } of plugins) {
+    const id = plugin.definition.name;
+    if (id === "host" || (id === "hetzner" && !shipped) || id in drivers) continue;
+    try {
+      const billing = pluginBilling(plugin, store, now, shipped);
+      const driver = installedVmDriver(plugin, {
+        startupVmOptions: installed?.startupVmOptions,
+        billing,
+        store,
+        now,
+        mintToken,
+        remember,
+        clock: given.clock,
+        onPhase: given.onPhase,
+        reportProviderProgress: true,
+        prepared: options.preparedSnapshots?.(id),
+        runnerVersion: installed?.runnerVersion,
+        loadBootstrap: async () => {
+          if (!installed) throw new Error(`No runner bootstrap for ${id}.`);
+          return recordingJoins(store, now, await installed.bootstrap(plugin));
+        },
+      });
+      if (driver) drivers[id] = billing.guard(driver);
+    } catch {
+      journal(`Could not initialize the issue VM driver for ${id}.`);
     }
+  }
   return drivers;
 }

@@ -888,7 +888,7 @@ function issuePage(
         ${untrustedFeedbackSection(snapshot.untrustedFeedback, snapshot.generatedAt)}
         <div id="issue-visual-review">${visualReviewSection(snapshot, item, engineUrl, run?.itemId)}</div>
         ${!titleLink || item.state === "merged" || item.state === "completed" || (snapshot.followUps?.length ?? 0) ? resultsSection(snapshot, item, { pull: !outcome }) : ""}
-        ${history}${direct}${steer ? "" : session}${workFilesSlot(snapshot)}${renderIssueRelations(item.id, item.relations)}`,
+        ${localChangeSlot(snapshot, item)}${history}${direct}${steer ? "" : session}${workFilesSlot(snapshot)}${renderIssueRelations(item.id, item.relations)}`,
       rail: issueRail(snapshot, {
         run,
         linear,
@@ -955,6 +955,7 @@ function issuePage(
     ${verdict ? "" : verification}
     ${verdict || !run ? "" : evidenceSlot(snapshot, run.id)}
     ${sessionSection(snapshot.session)}
+    ${localChangeSlot(snapshot, item)}
     ${workFilesSlot(snapshot)}
     ${renderIssueRelations(item.id, item.relations)}
     ${historySection(snapshot, item, run, closeout, transcriptHref)}
@@ -963,6 +964,13 @@ function issuePage(
     </div>
     ${issueProperties(snapshot, item, run, linear, time)}
   </article>`;
+}
+
+// Why: Only finished work without a pull request can have a change of a folder of this computer.
+function localChangeSlot(snapshot: IssueDetailResponse, item: StatusItem): string {
+  if (!snapshot.session?.pawsOnly || !snapshot.costItemId || item.state !== "completed" || item.pr)
+    return "";
+  return `<div id="issue-local-change" data-item="${esc(snapshot.costItemId)}" hidden></div>`;
 }
 
 function workFilesSlot(snapshot: IssueDetailResponse): string {
@@ -1080,7 +1088,7 @@ function issueVmLayout(
 ) {
   return {
     ...slots,
-    main: `${asks}${mcpStartRequestSlot(item)}${hostDiskFullNotice(item)}${usageWaitLine(item)}${queueNotice(item, snapshot.generatedAt)}${slots.main}
+    main: `${asks}${mcpStartRequestSlot(item)}${hostDiskFullNotice(item)}${usageWaitLine(item)}${queueNotice(item, snapshot.generatedAt)}${slots.main}${localChangeSlot(snapshot, item)}
         ${deadDeliveriesSection(snapshot, item.id)}${untrustedFeedbackSection(snapshot.untrustedFeedback, snapshot.generatedAt)}${sessionSection(snapshot.session)}${workFilesSlot(snapshot)}`,
   };
 }

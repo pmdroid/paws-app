@@ -1,6 +1,6 @@
 # Run Paws on your own, without GitHub or Linear
 
-A standalone Paws runs on one Linux computer for one person. It needs no Paws account, no GitHub App and no Linear workspace: you open the dashboard, sign one coding agent in, and Paws answers questions, writes plans and makes files. It can also change code in a copy of a [folder on the computer](#work-on-a-folder-of-this-computer). Each piece of work runs in an issue VM on the same computer. Results, files and transcripts stay in Paws's own folder.
+A standalone Paws runs on one Linux computer for one person. It needs no Paws account, no GitHub App and no Linear workspace: you open the dashboard, sign one coding agent in, and Paws answers questions, writes plans and makes files. It can also change code in a copy of a [folder on the computer](#work-on-a-folder-of-this-computer), and add the finished change to the folder as a new branch once you accept it. Each piece of work runs in an issue VM on the same computer. Results, files and transcripts stay in Paws's own folder.
 
 [What a standalone Paws can't do yet](#what-a-standalone-paws-cant-do-yet) lists the limits. To check a whole installation step by step, use the [checklist](#check-the-installation) at the end.
 
@@ -124,7 +124,7 @@ You can have 2 issue VMs at once, so a third piece of work waits until one is fr
 
 ## Work on a folder of this computer
 
-Paws can work on a Git repository that is on the same computer. It makes its own copy of one branch and never writes to your folder.
+Paws can work on a Git repository that is on the same computer. It makes its own copy of one branch and works there. It writes to your folder only when you accept a change, and then it adds one new branch.
 
 1. Commit two files to the branch: `.agents/paws.yaml`, with at least the line `version: 1`, and a [Closeout policy](closeout-policy.md) in `.agents/closeout.yaml`. Work on code waits until the branch has both.
 2. Open **New work**. Under **Folders on this computer**, enter the folder's full path. Paws takes the branch that is checked out, unless you name another one. Select **Add folder**.
@@ -133,12 +133,12 @@ Paws can work on a Git repository that is on the same computer. It makes its own
 What you can rely on:
 
 - **Only committed work is copied.** Changed, staged and new files stay out until you commit them. Paws reads new commits of the branch each time work starts.
-- **Your folder stays as it is.** Paws changes no file, branch or setting in it, and starts none of the programs that its Git settings and hooks name.
+- **What you have stays as it is.** Paws changes none of your files, branches and settings, and starts none of the programs that the folder's Git settings and hooks name.
 - **The path stays in Paws.** Runners, agents, transcripts and logs see the folder's name, never where it is.
 
 Commits that Paws makes there have the author `Paws <paws@paws.invalid>`.
 
-**Remove** takes a folder off the list. No new work can start on it, and work that already uses it goes on with Paws' copy.
+**Remove** takes a folder off the list. No new work can start on it, and work that already uses it goes on with Paws' copy. Accept finished changes before you remove a folder. Later you can add the same folder again and then accept them.
 
 Paws refuses a folder that it can't copy safely and says why. It checks this again before each use, and the folder works again once you remove the cause:
 
@@ -153,11 +153,38 @@ Paws refuses a folder that it can't copy safely and says why. It checks this aga
 | A folder of another user                                 | Run Paws as the user that owns the folder                                            |
 | A damaged or very large repository                       | Repair it with a new clone. Paws reads at most 2 million files and folders in `.git` |
 
-If Paws runs in a container, it sees only folders that are mounted there. Mount the folder read-only, and enter its path inside the container.
+If Paws runs in a container, it sees only folders that are mounted there. Enter the folder's path inside the container. Paws can work on a folder that is mounted read-only, but to accept a change it must be able to write there, as the user that owns the folder.
+
+### Review and accept a change
+
+When work on a folder is finished and its final checks passed, its page shows **Change to** the folder: the commits, the files and the changed lines. Characters that you couldn't see otherwise are written out, like `[U+202E]`.
+
+- **Accept as a new branch** adds one branch to your folder, at exactly the last commit that the page shows. Your open branch, your files and work that isn't committed stay as they are. Look at the branch with `git log <branch>`, and merge it like any other branch.
+- **Ask for more work** starts new work that goes on from this change. You then review both together. The first change can still be accepted on its own.
+
+Work that waits for this work starts once you accept the change, usually within a minute.
+
+Paws writes nothing and says why when:
+
+| Paws says that                         | What helps                                                                                                                    |
+| -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| Your branch has new commits            | Ask for more work. The agent brings the new commits in, and the final checks run again                                        |
+| The name is taken, or Git can't use it | Choose another name. A branch `labels` and a branch `labels/new` can't exist together                                         |
+| The page showed an older state         | Read the change again, then accept it                                                                                         |
+| A lock file is there                   | Wait until the other Git program is done. If none is running, delete the file that Paws names. Paws never deletes a lock file |
+| It can't write to the folder           | Let the user that runs Paws write in `.git`                                                                                   |
+| The folder can't be used any more      | Remove the cause, as in the table above                                                                                       |
+
+Accepting twice is safe. If Paws or the computer stops while it writes, Paws finds out after the restart whether the branch is there.
+
+Good to know:
+
+- Paws brings the commits into the folder before it adds the branch. If the last step is refused, they stay there unused, and Git cleans them up by itself after some time.
+- Paws checks the folder right before it writes. A program that runs as you could still swap the folder in that moment. Don't use a folder that programs you don't trust can change.
 
 ## What a standalone Paws can't do yet
 
-- Finish a change to code. The agent's commits stay in Paws' copy of the folder: Paws can't check them or give them back to your folder yet, so this work stops with a question.
+- Change a branch that you already have. An accepted change always becomes a new branch, and you merge it yourself.
 - Connect GitHub or Linear while it is open without sign-in.
 - Serve more than one person, or a browser on another computer at another address. There are no invites.
 - Receive webhooks, or answer scripts and `curl`: only your own browser gets in.
@@ -213,4 +240,11 @@ Use this list on a clean computer, before you rely on an installation or after a
    Also check that no answer, plan, file or transcript shows it.
 
 10. **Check that Paws never tried GitHub or Linear.** Run `sudo nft list table inet paws_offline` again. The two counters under `output` count this computer, Paws and its runner included, and must be the same as after step 5. The one under `forward` counts the VMs, where an agent may try GitHub by itself.
-11. **Remove the block:** `sudo nft delete table inet paws_offline`.
+11. **Accept a change to a folder.** Do this with a repository that you know, with a second clone as a backup.
+    1. Commit the two files that [Work on a folder](#work-on-a-folder-of-this-computer) asks for. Then change one file without committing it, and add a new file.
+    2. In the folder, run `git status --porcelain=v2 --branch > ~/before.txt; git for-each-ref > ~/refs-before.txt`.
+    3. Set **Each member** to 1 at once. Add the folder under **New work**, and start two small code changes on it. The second waits for its turn. On its page, under **Edit relationships**, enter the key of the first under **Blockers** and select **Save relationships**.
+    4. When the first is finished, read its change on its page, and select **Accept as a new branch**.
+    5. In the folder, run `git status --porcelain=v2 --branch | diff ~/before.txt -` and `git for-each-ref | diff ~/refs-before.txt -`. The first prints nothing. The second prints only the new branch, at the commit that the page shows. The second work starts within a minute.
+    6. Make a commit on your branch while the second work runs. Accepting its change is then refused, and nothing in the folder changes. Select **Ask for more work**, and accept the result.
+12. **Remove the block:** `sudo nft delete table inet paws_offline`.

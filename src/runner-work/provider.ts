@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
 import { AGENT_PACKAGES } from "../agent-catalog";
-import { experimentalSettings } from "../config";
 import {
   createPluginRegistry,
   type createAgentProviderRegistry,
@@ -19,7 +18,6 @@ import {
 } from "../runner-protocol";
 
 export type ProviderPilot = {
-  home: string;
   // Security: Only the host can bind a loaded provider to its verified package digest.
   approved?: ReadonlyMap<AgentProvider, NonNullable<RunnerPluginAgentTarget["implementation"]>>;
   // Security: Supplied only after the release supporting credential delivery is required.
@@ -71,12 +69,13 @@ export function programTargets(
   names: readonly string[],
   agentImplementations: boolean,
 ) {
-  const enabled = pilot && experimentalSettings(pilot.home).pluginSystem;
-  const registry = enabled ? pilot.forWorkspace(workspace) : undefined;
+  const registry = pilot?.forWorkspace(workspace);
   const programs = names.flatMap((name) => {
     if (!pilot || (!agentImplementations && legacyAgent(name))) return [];
     const provider = registry?.resolve(name);
     if (provider?.runnerIntegrationId !== "plugin") return [];
+    // Invariant: An agent that can't launch must not keep the other agents from their updates.
+    if (!legacyAgent(name) && !providerProgramPin(provider).program) return [];
     const target = targetFor(pilot, provider);
     return target.agent === name ? [target] : [];
   });
@@ -100,9 +99,9 @@ export function resolveProviderLaunch(
   pilot: ProviderPilot | undefined,
   command: Extract<RunnerCommand, { type: "run" }>,
   snapshot: unknown,
+  delivered = false,
 ) {
-  if (!pilot || !experimentalSettings(pilot.home).pluginSystem)
-    throw new Error("Plugin agent launch is disabled.");
+  if (!pilot) throw new Error("This Paws has no installed agents.");
   const providerId = command.profile.agent;
   const provider = pilot.forWorkspace(command.workspaceId)?.resolve(providerId);
   const saved = snapshot as {
@@ -123,6 +122,16 @@ export function resolveProviderLaunch(
     provider.definition.configuration?.secretSlots?.length
   )
     throw new Error("Provider or saved settings unavailable.");
+  // Invariant: A turn that a runner already has keeps the version it started with after an update.
+  const started = delivered ? command.provider : undefined;
+  if (
+    started?.providerId === providerId &&
+    [provider.definition, settings].some(
+      ({ implementationVersion }) => implementationVersion !== started.implementationVersion,
+    ) &&
+    started.implementation?.package === pilot.approved?.get(provider)?.package
+  )
+    return started;
   validatePluginInput(createPluginRegistry([provider]), settings);
   if (provider.program && !provider.program.program.restoresSessions) {
     delete command.resumeSessionId;

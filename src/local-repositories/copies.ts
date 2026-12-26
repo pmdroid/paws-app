@@ -35,13 +35,18 @@ type Folder = Pick<LocalRepository, "id" | "path"> & { branch: string | null };
 
 export type FolderCopies = ReturnType<typeof createFolderCopies>;
 
-class CopyGitError extends Error {
-  constructor(
-    command: string,
-    readonly tooLarge = false,
-  ) {
-    super(`Git couldn't use the copy of a registered folder (${command}).`);
+export class CopyGitError extends Error {
+  readonly exit: number | null;
+  readonly tooLarge: boolean;
+  // Invariant: Git read the objects and found them wrong. A full disk or a stopped Git isn't this.
+  readonly damage: boolean;
+  constructor(command: string, failure: Readonly<{ code?: unknown; stderr?: unknown }>) {
+    const { code, stderr } = failure;
+    super(`Git couldn't use the copy of a registered folder (${command} ${String(code)}).`);
     this.name = "CopyGitError";
+    this.exit = typeof code === "number" ? code : null;
+    this.tooLarge = code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER";
+    this.damage = /\bfsck error\b/.test(String(stderr));
   }
 }
 
@@ -90,11 +95,8 @@ export function createFolderCopies(options: { root: string; uid?: number }) {
       return (await running).stdout;
     } catch (error) {
       more.signal?.throwIfAborted();
-      const { code } = error as { code?: unknown };
-      throw new CopyGitError(
-        `${args[0]} ${String(code)}`,
-        code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER",
-      );
+      const command = args.find((arg, at) => arg !== "-c" && args[at - 1] !== "-c");
+      throw new CopyGitError(String(command), error as { code?: unknown; stderr?: unknown });
     }
   }
 
@@ -105,7 +107,8 @@ export function createFolderCopies(options: { root: string; uid?: number }) {
     })
       .then((out) => out.trim())
       .catch((error: unknown) => {
-        if (error instanceof CopyGitError) return "";
+        // Why: A Git that was stopped or never ran says nothing about the commit.
+        if (error instanceof CopyGitError && error.exit !== null) return "";
         throw error;
       });
     return COMMIT.test(sha) ? sha : null;
@@ -128,8 +131,10 @@ export function createFolderCopies(options: { root: string; uid?: number }) {
         ["uploadpack.allowFilter", "true"],
         ["uploadpack.allowAnySHA1InWant", "true"],
         ["uploadpack.hideRefs", "refs/paws"],
+        // Why: A new VM fetches the checkpoint of a stopped run by its name, as it does from a host.
+        ["uploadpack.hideRefs", "!refs/paws/checkpoints"],
       ] as const)
-        await git(id, ["config", key, value]);
+        await git(id, ["config", "--add", key, value]);
     } catch (error) {
       await rm(dir, { recursive: true, force: true });
       throw error;
@@ -278,24 +283,31 @@ export function createFolderCopies(options: { root: string; uid?: number }) {
     throw new Error("The registered folder kept changing while Paws read it.");
   }
 
+  // Invariant: One thing at a time on a folder, so a reader never meets a half-written branch.
+  function inTurn<T>(id: LocalRepositoryId, work: () => Promise<T>): Promise<T> {
+    const next = (queues.get(id) ?? Promise.resolve()).then(work);
+    const settled = next
+      .catch(() => undefined)
+      .then(() => {
+        if (queues.get(id) === settled) queues.delete(id);
+      });
+    queues.set(id, settled);
+    return next;
+  }
+
   return {
     path: copyPath,
     exists: (id: RepositoryId) => existsSync(copyPath(id)),
     git,
     commitAt,
+    inTurn,
+    look,
     /* Security: Checks the folder again, then brings the branch's new commits into the copy. */
     read(folder: Folder, signal?: AbortSignal): Promise<FolderCheck> {
-      const before = queues.get(folder.id) ?? Promise.resolve();
-      const next = before.then(async () => {
+      const next = inTurn(folder.id, async () => {
         signal?.throwIfAborted();
         return read(folder, signal);
       });
-      const settled = next
-        .catch(() => undefined)
-        .then(() => {
-          if (queues.get(folder.id) === settled) queues.delete(folder.id);
-        });
-      queues.set(folder.id, settled);
       return unlessAborted(next, signal);
     },
     async discard(id: LocalRepositoryId): Promise<void> {

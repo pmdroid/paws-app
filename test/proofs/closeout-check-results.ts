@@ -12,7 +12,7 @@ export default {
   summary: "Trusted main opts the implementer into Closeout notifications and back out to polling.",
   files: { [configPath]: config("notify") },
   secondIssue: true,
-  readRepositoryConfig: readMirrorRepositoryConfig,
+  readRepositoryConfig: (mirror) => readMirrorRepositoryConfig(mirror),
   remoteExecution: (db) => ({
     agentForSession: () => runAgent,
     agentForItem: () =>

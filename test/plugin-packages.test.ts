@@ -160,6 +160,10 @@ describe("plugin packages", () => {
     expect((await paws("build", incomplete)).text).toContain(
       "Missing: costs.export, costs.extension.",
     );
+    write(incomplete, "half", ", monitoring: { open() {} }", "exporter");
+    expect((await paws("build", incomplete)).text).toContain("Missing: monitoring.check.");
+    write(incomplete, "half", "", "exporter");
+    expect((await paws("build", incomplete)).text).toContain("Missing: costs or monitoring.");
 
     const outside = sample();
     edit(outside, "package.json", (value) => {

@@ -193,6 +193,16 @@ export type HetznerVmConfig = {
   location: string;
   firewallId?: number;
   installationId: string;
+  placement?: boolean;
+  // Security: Never take this price or its ceiling from repository YAML.
+  quote?: Readonly<{
+    location: string;
+    serverType: string;
+    serverHourlyUsdMicros: number;
+    primaryIpv4HourlyUsdMicros: number;
+    hourlyCeilingUsdMicros: number;
+    expiresAt: number;
+  }>;
 };
 
 // Security: Private host data, never a repository setting.
@@ -264,7 +274,10 @@ function vmState(status: string): Exclude<ProviderVmState, "missing"> {
 
 export function createHetznerVmPlugin(
   suppliedConfig: Readonly<HetznerVmConfig>,
-  options: HetznerTransportOptions & { firewallClaims?: HetznerFirewallClaims },
+  options: HetznerTransportOptions & {
+    firewallClaims?: HetznerFirewallClaims;
+    keyReadable?: () => boolean;
+  },
   bootConfig?: HetznerFirstBootConfig,
 ) {
   const config = { ...suppliedConfig };
@@ -675,6 +688,19 @@ export function createHetznerVmPlugin(
     });
   }
 
+  function verifyInbound(name: string) {
+    return within("firewall", async (http) => {
+      const server = await byName(http, name, "firewall");
+      if (server === null)
+        throw new HetznerVmError("firewall", "missing", "Hetzner VM is missing.");
+      const firewallId = config.firewallId ?? (await firewall(http));
+      if (!protectedServer(server, firewallId)) {
+        throw new HetznerVmError("firewall", "firewall", "Hetzner firewall is not applied.");
+      }
+      if (config.firewallId !== undefined) await firewall(http);
+    });
+  }
+
   const adapter = {
     inventoryOwnedAllocation,
     deleteOwnedAllocation,
@@ -759,22 +785,13 @@ export function createHetznerVmPlugin(
         await powerOn(http, server, "wake");
       });
     },
-    closeInbound(name: string) {
-      return within("firewall", async (http) => {
-        const server = await byName(http, name, "firewall");
-        if (server === null)
-          throw new HetznerVmError("firewall", "missing", "Hetzner VM is missing.");
-        const firewallId = config.firewallId ?? (await firewall(http));
-        if (!protectedServer(server, firewallId)) {
-          throw new HetznerVmError("firewall", "firewall", "Hetzner firewall is not applied.");
-        }
-        if (config.firewallId !== undefined) await firewall(http);
-      });
-    },
+    closeInbound: verifyInbound,
+    verifyInbound,
   } satisfies VmAdapter & {
     inventoryOwnedAllocation: typeof inventoryOwnedAllocation;
     deleteOwnedAllocation: typeof deleteOwnedAllocation;
     closeInbound(name: string): Promise<void>;
+    verifyInbound(name: string): Promise<void>;
     createFirstBoot(
       name: string,
       spec: HetznerVmCreateSpec,
@@ -821,8 +838,38 @@ export function createHetznerVmPlugin(
     }
   }
 
+  const { quote } = config;
+  const hourlyMicros = quote
+    ? quote.serverHourlyUsdMicros + quote.primaryIpv4HourlyUsdMicros
+    : null;
+
   const plugin = {
-    catalogue: hetznerCatalogue(config.size),
+    catalogue: hetznerCatalogue(config.size, hourlyMicros),
+    canPlace: () =>
+      config.placement === true &&
+      quote !== undefined &&
+      hourlyMicros !== null &&
+      (options.keyReadable?.() ?? true) &&
+      quote.expiresAt > now() &&
+      quote.location === config.location &&
+      quote.serverType === config.serverType &&
+      quote.hourlyCeilingUsdMicros >= hourlyMicros,
+    billing: {
+      installationId: config.installationId,
+      allocation: { serverType: config.serverType, location: config.location },
+      async listOwned(name: string) {
+        const ids = await inventoryOwnedAllocation(name);
+        // Invariant: A missing server proves nothing about its IPs, so billing stays open.
+        return ids && [ids.serverId, ids.ipv4Id, ids.ipv6Id];
+      },
+      async deleteOwned(
+        name: string,
+        [serverId = "", ipv4Id = "", ipv6Id = ""]: readonly string[],
+      ) {
+        const gone = await deleteOwnedAllocation(name, { serverId, ipv4Id, ipv6Id });
+        return [gone.serverId, gone.ipv4Id, gone.ipv6Id];
+      },
+    },
     definition: hetznerVmDefinition,
     secret: hetznerVmDefinition.vm.secret,
     capabilities: {

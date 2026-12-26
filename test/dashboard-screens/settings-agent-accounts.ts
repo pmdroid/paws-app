@@ -1,4 +1,5 @@
 import type { Page } from "@playwright/test";
+import { bundledAgents, sampleAgent } from "../installed-agents-fixture";
 import { statusApi, type Screen } from "./screen";
 
 const now = "2026-10-07T20:15:00.000Z";
@@ -61,11 +62,17 @@ const sample = account("A7", "sample-agent", "Aisha · Key", {
   auth: "api_key",
   usage: { limits: [], observedAt: minutesAgo(40), unavailable: "Billed per use" },
 });
-const api = (accounts: object[], canManage = true) => ({
+const api = (
+  accounts: object[],
+  canManage = true,
+  agents: readonly object[] = bundledAgents,
+  admin = canManage,
+) => ({
   ...statusApi(),
+  "/api/agents": { admin, agents },
   "/api/runners/agent-accounts": {
     canManage,
-    admin: canManage,
+    admin,
     googleNotice: { text: "Google may keep prompts.", url: "https://ai.google.dev/terms" },
     accounts,
   },
@@ -88,29 +95,23 @@ export default [
   {
     ...screen,
     name: "settings-agent-accounts-plugin-missing",
-    api: {
-      ...screen.api,
-      "/api/runners/agent-accounts": {
-        ...api([claude, codex, sample])["/api/runners/agent-accounts"],
-        plugins: [{ id: "sample-agent", label: "sample-agent", installed: false }],
-      },
-    },
+    widths: [1440, 390],
+    api: api([claude, sample], true, bundledAgents.slice(1)),
   },
   {
     ...screen,
     name: "settings-agent-accounts-plugin",
     widths: [1440, 390],
     act: manage("Aisha · Key"),
-    api: {
-      ...screen.api,
-      "/api/runners/agent-accounts": {
-        ...api([claude, codex, sample])["/api/runners/agent-accounts"],
-        plugins: [
-          { id: "sample-agent", label: "Sample agent", installed: true, keyVendor: "Sample" },
-        ],
-      },
-    },
+    api: api([claude, codex, sample], true, [...bundledAgents, sampleAgent]),
   },
+  ...[true, false].map((admin) => ({
+    ...screen,
+    name: `settings-agent-accounts-none${admin ? "" : "-member"}`,
+    widths: [1440, 390],
+    ready: "[data-no-agent]",
+    api: api([], true, [], admin),
+  })),
   { ...screen, name: "settings-agent-accounts-manage", act: manage("Aisha · Max") },
   {
     ...screen,

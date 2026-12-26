@@ -1,5 +1,4 @@
 import { afterEach, expect, test } from "bun:test";
-import { createHash } from "node:crypto";
 import {
   chmodSync,
   existsSync,
@@ -7,7 +6,6 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
-  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -17,7 +15,7 @@ import { publishRunnerAnswer } from "../src/runner-answers";
 import { publishRunnerJob, runnerAgentCredentials } from "../src/runner-execution";
 import { RunnerCommandSchema, RunnerPluginAgentTargetSchema } from "../src/runner-protocol";
 import { executeRunnerCommand, runRunnerWorker } from "../src/runner-worker";
-import { launchOf, packaged, withReview } from "./agent-package";
+import { installPackage, launchOf, packaged, withReview } from "./agent-package";
 import { serverIdentity } from "./local/runner-daemon";
 import { RUNNER_ACCOUNT } from "./runner-account-home";
 import { waitFor } from "./wait-for";
@@ -80,7 +78,6 @@ test("a package cannot name a variable, a folder, a hook or a skill", () => {
     expect(agentAccessProfile(agent)).toBeUndefined();
 });
 
-const fakeAgent = new URL("../src/acp/testing/fake-agent.ts", import.meta.url).pathname;
 const reviewTool = (root: string) => `#!${process.execPath}
 require("node:fs").writeFileSync("${root}/review.json", JSON.stringify({
   argv: process.argv.slice(2),
@@ -88,39 +85,6 @@ require("node:fs").writeFileSync("${root}/review.json", JSON.stringify({
 }));
 process.stdout.write(require("node:fs").readFileSync("${root}/events.txt", "utf8"));
 `;
-function install(root: string, target: ReturnType<typeof packaged>, review = false) {
-  const { agent, id, version } = target;
-  const folder = join(root, "opt/plugin-agents", agent);
-  const source = "#!/usr/bin/env node\n";
-  mkdirSync(join(folder, version), { recursive: true });
-  mkdirSync(join(root, "opt/plugin-bin"), { recursive: true });
-  writeFileSync(join(folder, version, "acp.js"), source);
-  symlinkSync("acp.js", join(folder, version, ".paws-program"));
-  symlinkSync(version, join(folder, "current"));
-  writeFileSync(
-    join(root, "opt/plugin-bin", agent),
-    `#!/bin/sh\nexec ${process.execPath} ${fakeAgent} ${root}/trace.json ${root}/script.json\n`,
-    { mode: 0o755 },
-  );
-  const sum = (text: string) => createHash("sha256").update(text).digest("hex");
-  if (review) {
-    const launcher = join(root, "opt/plugin-review-bin", agent);
-    mkdirSync(join(root, "opt/plugin-review-bin"));
-    writeFileSync(launcher, reviewTool(root), { mode: 0o755 });
-    writeFileSync(join(folder, version, "review"), reviewTool(root), { mode: 0o755 });
-    symlinkSync("review", join(folder, version, ".paws-review"));
-  }
-  const start = {
-    adapter: sum(source),
-    ...(review ? { review: sum(reviewTool(root)) } : {}),
-  };
-  const request = { id, version, status: "installed", start };
-  writeFileSync(
-    join(root, "status.json"),
-    JSON.stringify({ format: 1, agents: { [agent]: { request } } }),
-  );
-}
-
 const EXECUTION = "01J0000000000000000000TRN0";
 const linux = process.platform === "linux" && process.getuid?.() !== 0;
 
@@ -166,7 +130,7 @@ async function turn(
   }
   const { review } = options;
   const target = review ? withReview(packaged(agent, options.args)) : packaged(agent, options.args);
-  install(root, target, review?.tool);
+  installPackage(root, target, review?.tool ? reviewTool(root) : undefined);
   if (review) writeFileSync(join(root, "events.txt"), review.events);
   writeFileSync(
     join(root, "script.json"),

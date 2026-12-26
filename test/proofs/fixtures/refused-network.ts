@@ -17,15 +17,17 @@ export function refuseNetwork(root: string, answer: (url: URL) => Response | nul
   writeFileSync(
     git,
     `#!/bin/sh
+remote=
 for word in "$@"; do
-  case "$word" in
-    clone|fetch|pull|push|ls-remote)
-      printf 'git %s\\n' "$*" >> '${log}'
-      echo 'fatal: this computer has no network' >&2
-      exit 128 ;;
+  case "$remote$word" in
+    clone|fetch|pull|push|ls-remote) remote=remote: ;;
+    remote:'${root}'/*) exec /usr/bin/git "$@" ;;
   esac
 done
-exec /usr/bin/git "$@"
+[ -z "$remote" ] && exec /usr/bin/git "$@"
+printf 'git %s\\n' "$*" >> '${log}'
+echo 'fatal: this computer has no network' >&2
+exit 128
 `,
   );
   chmodSync(git, 0o755);

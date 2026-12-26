@@ -354,8 +354,8 @@ test("a VM plugin with a declared key appears without enabling placement", async
   });
 });
 
-test("trusted agent registrations follow the live plugin gate in nested database steps", async () => {
-  await withPluginHome(true, async (env) => {
+test("trusted agent registrations work without the plugin switch, also in nested database steps", async () => {
+  await withPluginHome(false, async (env) => {
     const provider = createFakeAgentProvider();
     provider.definition = {
       ...provider.definition,
@@ -409,11 +409,9 @@ test("trusted agent registrations follow the live plugin gate in nested database
       ]);
       expect(enabled.agents.at(-1)).toMatchObject({ label: "Sample agent", version: "0.2.0" });
       expect(enabled.selected).toBeNull();
-      await writeExperimentalSettings(env.PAWS_HOME, { pluginSystem: false });
-      expect(await labels()).toEqual([]);
-      const disabled = await catalogue();
-      expect(disabled.agents.map((p) => p.id)).toEqual(["claude", "codex", "opencode"]);
-      expect(disabled.revision).not.toBe(enabled.revision);
+      await writeExperimentalSettings(env.PAWS_HOME, { pluginSystem: true });
+      expect((await labels()).length).toBe(3);
+      expect(await catalogue()).toEqual(enabled);
     } finally {
       await paws.stop();
     }

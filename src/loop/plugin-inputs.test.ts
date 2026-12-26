@@ -9,6 +9,7 @@ import {
   definePlugin,
   resolvePluginInputs,
   checkPluginInputs,
+  type PluginDefinition,
 } from "../plugins";
 
 const definition = definePlugin({
@@ -189,6 +190,77 @@ test("admin revision races, trusted main admission and live credential checks", 
   }
 }, 60000);
 
+const agent = definePlugin({
+  kind: "agent-provider",
+  name: "sample",
+  apiVersion: 1,
+  implementationVersion: "1.0.0",
+  needs: [],
+  configuration: { schemaVersion: 1, repoOverrideKeys: ["mode"] },
+  configSchema: {
+    type: "object",
+    properties: { mode: { type: "string" }, restricted: { type: "string" } },
+    required: ["mode"],
+  },
+});
+const agentId = "agent-provider:sample";
+
+test("without the switch an installed agent keeps its settings and every other plugin stays off", async () => {
+  const { db, close } = await tempStore();
+  const home = "/fake/settings-agents-only";
+  let enabled = true;
+  const snapshot = await useSettingsStore(home, {
+    async read() {
+      return { experimental: { plugin_system: enabled } };
+    },
+    async update() {
+      throw new Error("unused");
+    },
+  });
+  const settings = (installed = [...installations, { definition: agent }], agentsOnly = false) =>
+    pluginSettings(db, home, async () => "team", {
+      installations: installed,
+      agentsOnly,
+      granted: async () => true,
+    });
+  try {
+    const host = settings();
+    await host.update("admin", 0, { [id]: { count: 2 }, [agentId]: { mode: "saved" } });
+    const both = await host.prepare(undefined, "sample");
+    expect(both?.map((i) => i.pluginId)).toEqual([id, agentId]);
+    const file = await readMirrorRepositoryConfig(
+      "sample",
+      createFakeGitReader({
+        ".agents/paws.yaml": `version: 1\nplugins:\n  ${id}:\n    limit: 1\n  agent-provider:gone:\n    mode: x\n  ${agentId}:\n    mode: updated\n`,
+      }),
+    );
+    // Why: Turning the switch on needs a restart, so a Paws that started without it runs agents only.
+    expect((await settings(undefined, true).prepare(file, "sample"))?.length).toBe(1);
+    enabled = false;
+    await snapshot.refresh();
+    const only = await host.prepare(file, "sample");
+    expect(only).toMatchObject([{ pluginId: agentId, values: { mode: "updated" } }]);
+    await host.launch("task", only);
+    await expect(host.launch("task", both)).rejects.toThrow("disabled");
+    expect(await host.prepare(file, "claude")).toBeUndefined();
+    const wrong = await readMirrorRepositoryConfig(
+      "sample",
+      createFakeGitReader({
+        ".agents/paws.yaml": `version: 1\nplugins:\n  ${agentId}:\n    unknown: x\n`,
+      }),
+    );
+    // Why: A wrong setting of an agent that isn't chosen must not stop the work of the chosen one.
+    for (const chosen of [null, "claude"])
+      expect(await host.prepare(wrong, chosen)).toBeUndefined();
+    await expect(host.prepare(wrong, "sample")).rejects.toThrow("unknown setting");
+    expect(await settings(installations).prepare(file, null)).toBeUndefined();
+    await expect(host.read("admin")).rejects.toThrow("unavailable");
+  } finally {
+    snapshot.release();
+    await close();
+  }
+});
+
 test("an unrelated agent cannot hold admission or invalidate a saved run", async () => {
   const { db, close } = await tempStore();
   const home = "/fake/settings-agent-selection";
@@ -200,23 +272,26 @@ test("an unrelated agent cannot hold admission or invalidate a saved run", async
       throw new Error("unused");
     },
   });
-  const agent = definePlugin({
-    kind: "agent-provider",
-    name: "sample",
-    apiVersion: 1,
-    implementationVersion: "1.0.0",
-    needs: [],
-    configuration: { schemaVersion: 1, repoOverrideKeys: ["mode"] },
-    configSchema: {
-      type: "object",
-      properties: { mode: { type: "string" }, restricted: { type: "string" } },
-      required: ["mode"],
-    },
-  });
-  const agentId = "agent-provider:sample";
-  const settings = (installed: boolean) =>
+  const settings = (
+    installed: boolean,
+    implementationVersion = "1.0.0",
+    change: Partial<PluginDefinition> = {},
+  ) =>
     pluginSettings(db, home, async () => "team", {
-      installations: [...installations, ...(installed ? [{ definition: agent }] : [])],
+      installations: [
+        ...installations,
+        ...(installed
+          ? [
+              {
+                definition: {
+                  ...agent,
+                  implementationVersion,
+                  ...change,
+                },
+              },
+            ]
+          : []),
+      ],
       granted: async () => true,
     });
   const file = (key: string) =>
@@ -247,7 +322,40 @@ test("an unrelated agent cannot hold admission or invalidate a saved run", async
     const removed = settings(false);
     expect(await removed.prepare(undefined, "claude")).toEqual(builtin);
     await removed.launch("task", builtin);
-    await expect(removed.launch("task", selected)).rejects.toThrow("new attempt");
+    // Why: A run reads its settings back from the database, so only what was saved can count.
+    const stored = JSON.parse(JSON.stringify(selected)) as NonNullable<typeof selected>;
+    for (const chosen of [undefined, "sample"])
+      for (const working of [false, true])
+        await expect(removed.launch("task", stored, chosen, working)).rejects.toThrow(
+          "new attempt",
+        );
+    expect(await host.launch("task", stored, "sample")).toBe(stored);
+    const updated = settings(true, "2.0.0");
+    expect(await updated.launch("task", stored, "sample")).toMatchObject([
+      selected![0]!,
+      {
+        pluginId: agentId,
+        implementationVersion: "2.0.0",
+        values: { mode: "updated" },
+        provenanceByKey: { mode: "trusted-main" },
+        mainCommit: allowed.mainCommit,
+      },
+    ]);
+    expect(await updated.launch("task", stored, "sample", true)).toBe(stored);
+    // Why: Another agent that was chosen earlier no longer matters. Any other changed plugin needs a new attempt.
+    for (const changed of [updated, removed])
+      expect(await changed.launch("task", stored, "claude")).toBe(stored);
+    await expect(updated.launch("task", stored)).rejects.toThrow("new attempt");
+    for (const change of [
+      { configSchema: { ...agent.configSchema, required: ["mode", "region"] } },
+      { configuration: undefined },
+    ]) {
+      const strict = settings(true, "3.0.0", change);
+      await expect(strict.launch("task", stored, "sample")).rejects.toThrow(
+        "can't use its saved settings",
+      );
+      expect(await strict.launch("task", stored, "sample", true)).toBe(stored);
+    }
     await expect(removed.prepare(allowed, null)).rejects.toThrow("Unknown plugin");
   } finally {
     snapshot.release();

@@ -7,9 +7,9 @@ import {
   type MetricData,
   type MetricProducer,
 } from "@opentelemetry/sdk-metrics";
-import type { MetricMinuteRow } from "../db";
-import { BUCKET_BOUNDS_MS } from "../metrics";
-import type { TelemetrySettings } from "./settings";
+import type { MetricMinute, MonitoringConnection } from "../../api";
+
+type Settings = MonitoringConnection["metrics"];
 
 const MINUTE_MS = 60_000;
 type Kind = "sum" | "histogram" | "gauge";
@@ -29,14 +29,14 @@ type Series = {
 
 export type MinuteTotals = Map<string, Series>;
 
-function kindOf(row: MetricMinuteRow): Kind | null {
+function kindOf(row: MetricMinute, bounds: readonly number[]): Kind | null {
   const values = [row.minute, row.count, row.sum, row.max, ...(row.buckets ?? []), row.gauge ?? 0];
   if (!values.every(Number.isFinite) || !row.name || typeof row.labels !== "object") return null;
-  if (row.buckets) return row.buckets.length === BUCKET_BOUNDS_MS.length + 1 ? "histogram" : null;
+  if (row.buckets) return row.buckets.length === bounds.length + 1 ? "histogram" : null;
   return row.gauge === null ? "sum" : "gauge";
 }
 
-function add(into: Map<string, Series>, row: MetricMinuteRow, kind: Kind) {
+function add(into: Map<string, Series>, row: MetricMinute, kind: Kind) {
   const labels = Object.fromEntries(
     Object.entries(row.labels).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
   );
@@ -71,7 +71,7 @@ function add(into: Map<string, Series>, row: MetricMinuteRow, kind: Kind) {
 
 const hr = (ms: number): HrTime => [Math.floor(ms / 1000), (ms % 1000) * 1_000_000];
 
-function metricOf(series: Series, settings: TelemetrySettings["metrics"], cumulative: boolean) {
+function metricOf(series: Series, settings: Settings, cumulative: boolean) {
   const average = series.kind === "histogram" && settings.durations === "average";
   if (average && series.count <= 0) return null;
   const point = {
@@ -101,7 +101,7 @@ function metricOf(series: Series, settings: TelemetrySettings["metrics"], cumula
       dataPoints: [{ ...point, value: average ? series.sum / series.count : series.gauge }],
     } satisfies MetricData;
   const { count, sum, max } = series;
-  const buckets = { boundaries: [...BUCKET_BOUNDS_MS], counts: [...series.buckets] };
+  const buckets = { boundaries: [...settings.bucketBoundsMs], counts: [...series.buckets] };
   return {
     ...base,
     dataPointType: DataPointType.HISTOGRAM,
@@ -110,7 +110,7 @@ function metricOf(series: Series, settings: TelemetrySettings["metrics"], cumula
 }
 
 export function createMinuteProducer(
-  settings: TelemetrySettings["metrics"],
+  settings: Settings,
   resource: Resource,
   scope: { name: string; version: string },
   totals: MinuteTotals,
@@ -141,10 +141,10 @@ export function createMinuteProducer(
   };
   return {
     producer,
-    add(rows: readonly MetricMinuteRow[]) {
+    add(rows: readonly MetricMinute[]) {
       for (const row of rows)
         try {
-          const kind = kindOf(row);
+          const kind = kindOf(row, settings.bucketBoundsMs);
           if (!kind) continue;
           const running =
             kind === "sum" || (kind === "histogram" && settings.durations === "histogram");

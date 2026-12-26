@@ -8,7 +8,9 @@ import {
   type Db,
 } from "../db";
 import { createCopyCommits, createLocalAccess } from "./access";
+import { createLocalAcceptance } from "./acceptance";
 import { createFolderCopies } from "./copies";
+import { createReturnedChanges } from "./returned";
 import type { FolderCheck, FolderRefusal, LocalRepository } from "./types";
 
 const MAX_NAME = 100;
@@ -98,6 +100,8 @@ export function createLocalRepositories(options: {
     register,
     access: createLocalAccess(copies),
     commits: createCopyCommits(copies),
+    returned: createReturnedChanges(copies),
+    ...createLocalAcceptance({ store, copies, now }),
     /* Security: Checks the folder again and brings its new commits into the copy. After the owner
      * removed the folder, Paws no longer opens it, and the copy it has goes on.
      */

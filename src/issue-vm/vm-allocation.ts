@@ -15,27 +15,15 @@ import {
 import { issueVmSpendSteps } from "./spend";
 
 const MICRO = 1_000_000;
-const VALID_KEY = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const PROVIDER_ID = /^[1-9][0-9]{0,18}$/;
-
-// Security: Never take this spending limit from repository YAML.
-export type HetznerAllocationQuote = {
-  currency: "USD";
-  location: string;
-  serverType: string;
-  serverHourlyUsdMicros: number;
-  primaryIpv4HourlyUsdMicros: number;
-  hourlyCeilingUsdMicros: number;
-  expiresAt: number;
-};
 
 type Claim = { vmId: string; generation: number; now: number; provider?: string };
 type Request = Claim & {
   installationId: string;
   serverType: string;
   location: string;
-  quote: HetznerAllocationQuote;
-  /* Invariant: False once an admin saved other Hetzner settings than this process runs with. */
+  rate: number;
+  /* Invariant: False once an admin saved other provider settings than this process runs with. */
   settingsCurrent?: (q: Q) => Steps<boolean>;
 };
 
@@ -52,50 +40,16 @@ type ReservationResult =
         | "already_reserved";
     };
 
-function approvedRate(input: Request) {
-  const { quote, now } = input;
-  if (
-    !VALID_KEY.test(input.installationId) ||
-    !VALID_KEY.test(input.serverType) ||
-    !VALID_KEY.test(input.location) ||
-    quote.currency !== "USD" ||
-    quote.serverType !== input.serverType ||
-    quote.location !== input.location ||
-    !Number.isSafeInteger(now) ||
-    !Number.isSafeInteger(quote.expiresAt) ||
-    quote.expiresAt <= now ||
-    ![
-      quote.serverHourlyUsdMicros,
-      quote.primaryIpv4HourlyUsdMicros,
-      quote.hourlyCeilingUsdMicros,
-    ].every((price) => Number.isSafeInteger(price) && price > 0)
-  )
-    return null;
-  const total = quote.serverHourlyUsdMicros + quote.primaryIpv4HourlyUsdMicros;
-  return Number.isSafeInteger(total) && total <= quote.hourlyCeilingUsdMicros ? total : null;
-}
-
-/* Invariant: Reserve the fixed server + IPv4 price before the provider request. Duplicate calls
+/* Invariant: Reserve the fixed price before the provider request. Duplicate calls
  * never authorize another create. An uncertain create holds the slot until reconciliation proves
  * exact cleanup. This avoids accidentally paying for multiple resources under a one-VM canary.
  */
-export async function reserveHetznerIssueVmAllocation(
-  store: Db,
-  input: Request,
-): Promise<ReservationResult> {
-  return reserveIssueVmAllocation(store, {
-    ...input,
-    provider: "hetzner",
-    rate: approvedRate(input),
-  });
-}
-
 export async function reserveIssueVmAllocation(
   store: Db,
-  input: Omit<Request, "quote"> & { provider: string; rate: number | null },
+  input: Request & { provider: string },
 ): Promise<ReservationResult> {
   const { rate } = input;
-  if (rate === null || !Number.isSafeInteger(rate) || rate <= 0 || !Number.isSafeInteger(input.now))
+  if (!Number.isSafeInteger(rate) || rate <= 0 || !Number.isSafeInteger(input.now))
     return { ok: false, reason: "invalid_quote" };
   return store.transaction(function* (q) {
     const vm = yield* lockIssueVmSteps(q, input.vmId);

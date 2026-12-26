@@ -192,6 +192,7 @@ import {
   HANG_ASK_AFTER,
   checkpointRef,
   checkpointStart,
+  isLocalRepository,
   isReadOnlyTaskMode,
   isResponseTaskMode,
   PawsShutdown,
@@ -1510,7 +1511,7 @@ export function createRemoteAgentRunner(options: {
             }
             if (!tip)
               throw new Error(
-                `Paws could not restore the saved work at ${wip.slice(0, 7)} from ${branch}: GitHub does not hold it`,
+                `Paws could not restore the saved work at ${wip.slice(0, 7)} from ${branch}: ${isLocalRepository(repository.owner) ? "Paws' copy of the folder" : "GitHub"} does not hold it`,
               );
             if (await github.contains(tip, wip, signal)) {
               await recordCandidate(wip, branch);
@@ -1703,13 +1704,16 @@ export function createRemoteAgentRunner(options: {
               journal(`item ${itemId} pushed ${start.head} to GitHub before the run`);
               return pending;
             }
+            const keeper = isLocalRepository(scoped.repository.owner)
+              ? "Paws' copy of the folder"
+              : "GitHub";
             journal(
-              `item ${itemId} starts from ${start.start} because ${start.head} is not on GitHub and its push failed: ${start.error}`,
+              `item ${itemId} starts from ${start.start} because ${start.head} is not on ${keeper} and its push failed: ${start.error}`,
             );
             if (!repeated)
               await emit({
                 type: "progress",
-                text: `Commit ${start.head.slice(0, 8)} never reached GitHub, so this run continues from ${start.start.slice(0, 8)} and the agent redoes the rest.\n`,
+                text: `Commit ${start.head.slice(0, 8)} never reached ${keeper}, so this run continues from ${start.start.slice(0, 8)} and the agent redoes the rest.\n`,
               });
             return lostCommits;
           };
@@ -1801,27 +1805,34 @@ export function createRemoteAgentRunner(options: {
                 );
               const checkpointBase = (await store.run((q) => getWorkItemSteps(q, itemId)))
                 ?.checkpoint?.baseSha;
-              const upstreamMain = taskScope
-                ? undefined
-                : github
-                  ? ((await github.ref("refs/heads/main", signal).catch((caughtError1) => {
-                      journalCaught(caughtError1, "runner-backend.forItem.mainRef", itemId);
-                      return null;
-                    })) ?? undefined)
-                  : await git([
-                      "--git-dir",
-                      mirror!,
-                      "rev-parse",
-                      "--verify",
-                      "--quiet",
-                      "refs/paws/upstream-main^{commit}",
-                    ]).then(
-                      (sha) => sha.trim() || undefined,
-                      (caughtError1) => {
-                        journalCaught(caughtError1, "runner-backend.forItem.git", itemId);
-                        return undefined;
-                      },
-                    );
+              /* Why: The owner can commit while the work runs. The work of a folder keeps the
+               * commit it started from, and its final checks read their rules there. Work that
+               * goes on from an earlier change gets the newest commit, because the owner may have
+               * asked for it to bring the change up to date.
+               */
+              const upstreamMain =
+                taskScope ||
+                (isLocalRepository(scoped.repository!.owner) && !scoped.item.continuesBranch)
+                  ? undefined
+                  : github
+                    ? ((await github.ref("refs/heads/main", signal).catch((caughtError1) => {
+                        journalCaught(caughtError1, "runner-backend.forItem.mainRef", itemId);
+                        return null;
+                      })) ?? undefined)
+                    : await git([
+                        "--git-dir",
+                        mirror!,
+                        "rev-parse",
+                        "--verify",
+                        "--quiet",
+                        "refs/paws/upstream-main^{commit}",
+                      ]).then(
+                        (sha) => sha.trim() || undefined,
+                        (caughtError1) => {
+                          journalCaught(caughtError1, "runner-backend.forItem.git", itemId);
+                          return undefined;
+                        },
+                      );
               const fetchedMain =
                 upstreamMain && checkpointBase && (await descends(upstreamMain, checkpointBase))
                   ? undefined

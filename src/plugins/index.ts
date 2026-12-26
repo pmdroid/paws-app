@@ -266,6 +266,12 @@ export { agentSignIn } from "./agent-provider";
 export { createFakeAgentProvider } from "./fake-agent-provider";
 export { createFakeExporter, type FakeExporter } from "./fake-exporter";
 export { parquetExporter } from "./builtins/parquet";
+export {
+  createOpenTelemetryExporter,
+  type ExporterConfig,
+  type ExporterLoaders,
+  type ExporterSet,
+} from "./builtins/opentelemetry";
 export type * from "./exporter-api";
 
 const agentSessions = { claude: claudeSession, codex: codexSession, opencode: opencodeSession };

@@ -19,6 +19,9 @@ export const WORK_ROUTES: RouteEntry[] = [
   }),
   api("PUT DELETE", "/api/work/templates/:id", "canonical", "PAS-4459"),
   api("GET POST", "/api/work/files", "canonical", "PAS-4227", { sample: "/api/work/files" }),
+  api("GET POST", "/api/work/local-change", "canonical", "PAS-4654", {
+    sample: "/api/work/local-change",
+  }),
   api("GET HEAD DELETE", "/api/work/files/:id", "canonical", "PAS-4227", {
     via: "/api/work/files",
     sample: "/api/work/files/01JWXRKF11E000000000000000",

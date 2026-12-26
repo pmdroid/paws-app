@@ -18,7 +18,6 @@ import { git } from "../src/acp";
 import { createAccountManagement } from "../src/account-management";
 import { createAgentAuth } from "../src/agent-auth";
 import { AGENT_PACKAGES } from "../src/agent-catalog";
-import { writeExperimentalSettings } from "../src/config";
 import {
   beginImplementRun,
   bindAgentAccount,
@@ -26,6 +25,7 @@ import {
   bindWorkItemRepository,
   consumeWorkspaceBootstrap,
   insertQueuedItem,
+  insertRunnerExecutionUsageSteps,
   postgresDb,
   putWorkspaceUser,
   recordLinearInstallation,
@@ -51,6 +51,7 @@ import {
   runnerAgentCredentials,
   runnerSignInsLeft,
 } from "../src/runner-execution";
+import { bindingReadinessSteps, createRunnerPlacement } from "../src/runner-placement";
 import { createRunnerKey, initializeRunnerAuthority } from "../src/runner-identity";
 import {
   agentCredentialContext,
@@ -75,6 +76,7 @@ const linux = process.platform === "linux" && process.getuid!() !== 0;
 const fakeAgent = new URL("../src/acp/testing/fake-agent.ts", import.meta.url).pathname;
 const AGENT = "sample-agent";
 const EXECUTION = "01J00000000000000000000003";
+const LIMITED = "01J00000000000000000000004";
 const SAVED = {
   "api key": "sample-key-private",
   "device sign-in": "access-private",
@@ -91,12 +93,17 @@ test("a plugin stop recognises its own limit and retains the reset time", () => 
   expect(pluginStopMessage(message, ["different"])).toBe(message);
 });
 
-for (const scenario of ["api key", "device sign-in", "pasted token", "installed program"] as const)
+for (const [kind, program] of [
+  ["api key", false],
+  ["device sign-in", false],
+  ["pasted token", false],
+  ["api key", true],
+  ["device sign-in", true],
+  ["pasted token", true],
+] as const)
   test.skipIf(!linux)(
-    `a run on a plugin agent uses the ${scenario} its member saved, and nothing shows it`,
+    `a run on a plugin agent${program ? "'s installed program" : ""} uses the ${kind} its member saved, and nothing shows it`,
     async () => {
-      const program = scenario === "installed program";
-      const kind = program ? "api key" : scenario;
       const root = mkdtempSync(join(tmpdir(), "paws-member-run-"));
       const store = await tempStore();
       const logged: string[] = [];
@@ -249,13 +256,11 @@ for (const scenario of ["api key", "device sign-in", "pasted token", "installed 
         eventKey: Buffer.alloc(32, 7),
         now,
         providerPilot: {
-          home: root,
           credentials: { refresh: (id) => agentAuth.refresh(id) },
           forWorkspace: () => installed,
         },
       });
       try {
-        await writeExperimentalSettings(root, { pluginSystem: true });
         const userId = await putWorkspaceUser(db, {
           id: "ada",
           linearUserId: "ada",
@@ -412,24 +417,24 @@ for (const scenario of ["api key", "device sign-in", "pasted token", "installed 
           ),
         );
         const installedPrograms: RunnerInstalledAgent[] = [];
+        const beat = (agents: RunnerInstalledAgent[], bindings: (typeof held)[] = []) =>
+          work.heartbeat(
+            "box",
+            1,
+            {},
+            undefined,
+            undefined,
+            undefined,
+            agents,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            { protocol: 3, bindings },
+            undefined,
+            true,
+          );
         if (program) {
-          const beat = (agents: RunnerInstalledAgent[]) =>
-            work.heartbeat(
-              "box",
-              1,
-              {},
-              undefined,
-              undefined,
-              undefined,
-              agents,
-              undefined,
-              undefined,
-              undefined,
-              undefined,
-              { protocol: 3, bindings: [] },
-              undefined,
-              true,
-            );
           const reply = await beat([]);
           const current = reply.agents?.find((t) => t.agent === AGENT);
           expect(current).toEqual({
@@ -533,13 +538,38 @@ for (const scenario of ["api key", "device sign-in", "pasted token", "installed 
               JSON.stringify({ state: "signed-in", version, expiresAt: time + 1, failures: 0 }),
             ),
           );
-          const [waiting] = await work.commands("box", { providerLaunch: true });
-          expect(waiting?.payload).toBe(delivery!.payload);
-          expect(waiting?.credential).toBeUndefined();
-          expect(verifyRunnerCommand(waiting!, verifier).ok).toBe(true);
+          const poll = () =>
+            work.commands("box", { providerLaunch: true, pluginPrograms: program });
+          const [waiting] = await poll();
+          // Why: An installed program needs its access up front, so its command waits for the renewal.
+          if (program) expect(waiting).toBeUndefined();
+          else {
+            expect(waiting?.payload).toBe(delivery!.payload);
+            expect(waiting?.credential).toBeUndefined();
+            expect(verifyRunnerCommand(waiting!, verifier).ok).toBe(true);
+          }
           const renewed = await work.refreshCredential("box", { accountId, commandId: command.id });
           expect(renewed).toMatchObject({ state: "ready", version: version + 1 });
-          expect(await work.commands("box", { providerLaunch: true })).toEqual([]);
+          if (!program) expect(await poll()).toEqual([]);
+        }
+        if (program) {
+          provider.definition = { ...provider.definition, implementationVersion: "0.3.0" };
+          const next = provider.program!;
+          for (const pin of next.packages) if (pin.version === next.version) pin.version = "1.1.0";
+          next.version = "1.1.0";
+          const wanted = (await beat(installedPrograms, [held])).agents?.find(
+            (t) => t.agent === AGENT,
+          );
+          const updated = { ...installedPrograms[0]!, version: "1.1.0", target: wanted!.id };
+          expect(updated.target).not.toBe(installedPrograms[0]!.target);
+          await beat([updated], [held]);
+          // Why: The running turn finishes on the version it started with and can still renew its sign-in.
+          expect(
+            await work.refreshCredential("box", { accountId, commandId: command.id }),
+          ).toMatchObject({ state: "ready" });
+          expect(
+            await work.commands("box", { providerLaunch: true, pluginPrograms: true }),
+          ).toEqual([]);
         }
 
         const home = join(root, "home");
@@ -564,70 +594,70 @@ for (const scenario of ["api key", "device sign-in", "pasted token", "installed 
         expect(received).not.toContain("refresh-private");
         const digest = createHash("sha256").update(received).digest("hex");
         const marker = join(root, "ready");
-
-        writeFileSync(
-          script,
-          JSON.stringify({
-            sessionId: "session-1",
-            steps: [
-              { type: "provider_rotation", marker, before: digest, after: digest },
-              { type: "end" },
-            ],
-          }),
-        );
-        publishRunnerJob(
-          spool,
-          { executionId: EXECUTION, command: checked.command },
-          { repositoryBundle },
-        );
-        let finished = false;
+        const turn = checked.command;
         let touched = false;
-        const answered = new Set<string>();
-        const events = join(results.root, EXECUTION, "events.jsonl");
-        const running = runRunnerWorker({
-          executionId: EXECUTION,
-          spool,
-          results,
-          home,
-          workRoot: join(root, "work"),
-          ...(program
-            ? {
-                pluginInstallation: {
-                  base: join(root, "opt"),
-                  status: join(root, "status/status.json"),
-                },
-              }
-            : {
-                providerIntegration: {
-                  provider: capability,
-                  auth,
-                  command: process.execPath,
-                  args: [fakeAgent, trace, script],
-                },
-              }),
-        }).finally(() => (finished = true));
-        await waitFor(
-          () => {
-            if (existsSync(events))
-              for (const line of readFileSync(events, "utf8").split("\n").slice(0, -1)) {
-                const event = withoutJournalTime(JSON.parse(line));
-                if (event.type === "closeout_policy" && !answered.has(event.requestId)) {
-                  publishRunnerAnswer(spool, EXECUTION, {
-                    requestId: event.requestId,
-                    answer: "{}",
-                  });
-                  answered.add(event.requestId);
+        const logs: string[] = [];
+        async function runTurn(executionId: string, steps: unknown[]) {
+          writeFileSync(script, JSON.stringify({ sessionId: "session-1", steps }));
+          publishRunnerJob(spool, { executionId, command: turn }, { repositoryBundle });
+          let finished = false;
+          const answered = new Set<string>();
+          const events = join(results.root, executionId, "events.jsonl");
+          const running = runRunnerWorker({
+            executionId,
+            spool,
+            results,
+            home,
+            workRoot: join(root, "work", executionId),
+            ...(program
+              ? {
+                  pluginInstallation: {
+                    base: join(root, "opt"),
+                    status: join(root, "status/status.json"),
+                  },
                 }
+              : {
+                  providerIntegration: {
+                    provider: capability,
+                    auth,
+                    command: process.execPath,
+                    args: [fakeAgent, trace, script],
+                  },
+                }),
+          }).finally(() => (finished = true));
+          await waitFor(
+            () => {
+              if (existsSync(events))
+                for (const line of readFileSync(events, "utf8").split("\n").slice(0, -1)) {
+                  const event = withoutJournalTime(JSON.parse(line));
+                  if (event.type === "closeout_policy" && !answered.has(event.requestId)) {
+                    publishRunnerAnswer(spool, executionId, {
+                      requestId: event.requestId,
+                      answer: "{}",
+                    });
+                    answered.add(event.requestId);
+                  }
+                }
+              if (!touched && existsSync(marker)) {
+                credentials.writeProvider(account, policy, files, time);
+                touched = true;
               }
-            if (!touched && existsSync(marker)) {
-              credentials.writeProvider(account, policy, files, time);
-              touched = true;
-            }
-            return finished;
-          },
-          { timeoutMs: 15_000 },
-        );
-        const result = await running;
+              return finished;
+            },
+            { timeoutMs: 15_000 },
+          );
+          const result = await running;
+          logs.push(
+            JSON.stringify(result),
+            readFileSync(trace, "utf8"),
+            readFileSync(events, "utf8"),
+          );
+          return result;
+        }
+        const result = await runTurn(EXECUTION, [
+          { type: "provider_rotation", marker, before: digest, after: digest },
+          { type: "end" },
+        ]);
         expect(touched).toBe(true);
         expect(result.run).toMatchObject({ stopReason: "end_turn" });
         expect(
@@ -635,6 +665,50 @@ for (const scenario of ["api key", "device sign-in", "pasted token", "installed 
             (method: string) => method === "session/prompt",
           ),
         ).toHaveLength(1);
+        if (program) {
+          const { run: failed } = await runTurn(LIMITED, [
+            { type: "turn_error", message: "Monthly allowance gone, resets in 2 hours" },
+          ]);
+          const placement = createRunnerPlacement({ store: db, now });
+          await db.transaction(function* (q) {
+            yield* insertRunnerExecutionUsageSteps(q, {
+              commandId: turn.id,
+              runnerId: "box",
+              ownerUserId: userId,
+              itemId: item.id,
+              runId: run.id,
+              agent: AGENT,
+              model: null,
+              role: "implementer",
+              purpose: "work",
+              startedAt: time,
+              placementReason: null,
+            });
+            const finish = yield* placement.finishedSteps(q, {
+              commandId: turn.id,
+              runnerId: "box",
+              profile: turn.profile,
+              result: {
+                ...failed,
+                handedOver: undefined,
+                executionId: LIMITED,
+                commandId: turn.id,
+              },
+              finishedAt: time,
+            });
+            expect(finish).toMatchObject({ retryable: true });
+          });
+          // Why: The phrase comes from the plugin. It pauses the account until the reset the agent named.
+          const ready = await db.run((q) =>
+            bindingReadinessSteps(q, {
+              bindingId: binding.id,
+              now: time + 1,
+              runnerCapacity: false,
+            }),
+          );
+          expect(ready).toMatchObject({ ready: false, reason: "exhausted" });
+          expect(ready.ready || ready.until).toBeGreaterThanOrEqual(time + 7_200_000);
+        }
         // Why: Doctor and the session page show only what these tables hold.
         const tables = await db.run(function* (q) {
           const rows: Record<string, unknown[]> = {};
@@ -650,9 +724,7 @@ for (const scenario of ["api key", "device sign-in", "pasted token", "installed 
             logged.join(),
             JSON.stringify(delivery),
             JSON.stringify(tables),
-            JSON.stringify(result),
-            readFileSync(trace, "utf8"),
-            readFileSync(events, "utf8"),
+            ...logs,
           ].join("\n"),
         ).not.toMatch(SECRETS);
         credentials.removeProvider(account, capability);

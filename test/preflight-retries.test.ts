@@ -445,7 +445,7 @@ async function runPreflight(fault: {
     async reviewRequirements(...args) {
       if (fault.policy !== undefined && remaining > 0) {
         remaining -= 1;
-        return { ok: false, message: fault.policy };
+        return { ok: false, message: fault.policy, unread: true };
       }
       return reviewRequirements(...args);
     },

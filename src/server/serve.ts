@@ -2,7 +2,7 @@ import { manageHelpers, hasHelperKeySteps } from "../helper-models";
 import { repositoryIdOf } from "../core";
 import { issueWebhookInstance, type IssueIntake } from "../issue-intake";
 import { handleIssueSourceRequest, ISSUE_SOURCES_PATH, type IssueSources } from "../issue-sources";
-import type { AgentProvider } from "../plugins";
+import type { AgentProvider, Exporter } from "../plugins";
 import { handleInstalledAgentsRequest } from "./installed-agents";
 import { ISSUE_VM_DEBUG_PATH, type IssueVmDebug } from "./issue-vm-debug";
 import { routeApp } from "./connected-app";
@@ -196,8 +196,10 @@ import {
 } from "../workspace";
 import { createNotebookHttp } from "../notebook";
 import {
+  handleLocalChangeRequest,
   handleLocalRepositoriesRequest,
   isLocalRepositoriesPath,
+  LOCAL_CHANGE_PATH,
   type LocalRepositories,
 } from "../local-repositories";
 import {
@@ -250,7 +252,7 @@ export type ServerOptions = {
   runnerHostEnrollment?: (request: Request) => Promise<Response>;
   agentAccounts?: (request: Request, principal: WorkspacePrincipal) => Promise<Response | null>;
   /* Invariant: Registers and removes the Git folders of the computer that runs Paws. */
-  localRepositories?: Pick<LocalRepositories, "register" | "remove">;
+  localRepositories?: Pick<LocalRepositories, "register" | "remove" | "accept" | "change">;
   runnerModels?: (request: Request, principal: WorkspacePrincipal) => Promise<Response>;
   installedAgents?: () => readonly AgentProvider[];
   runnerControl?: (
@@ -272,6 +274,7 @@ export type ServerOptions = {
   deployLag?: DeployLagCheck;
   costs?: ReturnType<typeof createCostsHandler>;
   costExportStorage?: CostExportStorage | null;
+  costExporter?: Exporter | null;
   executionControls?: (
     request: Request,
     principal: WorkspacePrincipal,
@@ -578,6 +581,7 @@ export function startServer(options: ServerOptions = {}): TlsServer {
           ...(options.doctor ? { doctor: options.doctor } : {}),
           ...(options.costs ? { costs: options.costs } : {}),
           costExportStorage: options.costExportStorage,
+          costExporter: options.costExporter,
           ...(options.deployLag ? { deployLag: options.deployLag } : {}),
           ...(options.probeCollection ? { probeCollection: options.probeCollection } : {}),
           ...(options.executionControls ? { executionControls: options.executionControls } : {}),
@@ -717,6 +721,7 @@ type Secrets = {
   deployLag?: ServerOptions["deployLag"];
   costs?: ServerOptions["costs"];
   costExportStorage?: ServerOptions["costExportStorage"];
+  costExporter?: ServerOptions["costExporter"];
   executionControls?: ServerOptions["executionControls"];
   readRepositoryAccess?: ServerOptions["readRepositoryAccess"];
   mcpWrites?: McpWorkControl | null;
@@ -1017,6 +1022,12 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         const response = await secrets.runnerControl(request, access.principal, sessionIds);
         if (response !== null) return response;
       }
+      if (path === LOCAL_CHANGE_PATH)
+        return handleLocalChangeRequest(request, {
+          folders: secrets.localRepositories,
+          principal: access.principal,
+          session: access.session,
+        });
       if (isLocalRepositoriesPath(path))
         return handleLocalRepositoriesRequest(request, {
           folders: secrets.localRepositories,
@@ -1267,7 +1278,8 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       principal,
       csrfToken,
       workspace?.origin,
-      secrets.costExportStorage,
+      secrets.costExportStorage ?? null,
+      secrets.costExporter ?? null,
     );
   if (path === MODEL_PRICES_PATH && secrets.store)
     return handleModelPricesRequest(

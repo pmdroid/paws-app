@@ -703,3 +703,31 @@
     margin-inline-start: 0;
   }
 }
+
+/* The change to a folder of this computer that waits for its owner. */
+.local-change > :is(p, form, ol, div) {
+  margin-top: var(--s-2);
+}
+.local-change > form {
+  margin-top: var(--s-4);
+}
+.local-change .field > :is(input, textarea) {
+  width: 100%;
+}
+.local-change :is(code, .local-change-commits span, .local-change-file span) {
+  overflow-wrap: anywhere;
+}
+.local-change-commits > li,
+.local-change-file {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-2);
+}
+.local-change-commits > li > code {
+  flex-shrink: 0;
+  color: var(--g7);
+}
+.local-change-file > .issue-meta {
+  margin-left: auto;
+  white-space: nowrap;
+}
