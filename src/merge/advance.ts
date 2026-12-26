@@ -76,7 +76,7 @@ import {
   requireBaseQueue,
 } from "./base-queue";
 import { recordLaneMerge } from "./batch";
-import { cancelled, mergeOnHost, readLaneFacts } from "./host";
+import { cancelled, hostOutage, mergeOnHost, readLaneFacts } from "./host";
 import { mainMoved as checkQueueBehind } from "./queue-conflicts";
 import {
   MergeCallError,
@@ -797,7 +797,8 @@ async function githubQueuePolicy(
   const repository = queueName(published.repository);
   const mainPolicy = await caps.policyDigests(item, published.worktree);
   if (mainPolicy && "ok" in mainPolicy) {
-    if (watch?.queued && (await leaveGitHubQueue(published)) === "merged") return undefined;
+    if (watch?.queued && (await leaveGitHubQueue(published, caps.now)) === "merged")
+      return undefined;
     return {
       ...(await holdForMainPolicy(merge.store, item, caps, repository, mainPolicy, {
         head: published.head,
@@ -817,7 +818,7 @@ async function githubQueuePolicy(
         head: published.head,
       });
   if (!broken && configError === undefined) return undefined;
-  if (watch?.queued && (await leaveGitHubQueue(published)) === "merged") return undefined;
+  if (watch?.queued && (await leaveGitHubQueue(published, caps.now)) === "merged") return undefined;
   if (configError !== undefined)
     return {
       ...(await holdForRepositoryConfig(merge, configError, { head: published.head })),
@@ -827,11 +828,13 @@ async function githubQueuePolicy(
   return returnForPolicy(merge, broken, await (caps.policyFixAttempts ?? caps.ciFixAttempts)(item));
 }
 
-async function leaveGitHubQueue({ host, change, signal }: MergePublication) {
+async function leaveGitHubQueue(published: MergePublication, now: () => number) {
+  const { host, change, signal } = published;
   const left = await host.mergeQueue?.leave(change, { signal });
   if (!left) return "not_queued";
-  if (!left.known) throw new Error(left.reason);
-  return left.value.state;
+  if (left.known) return left.value.state;
+  const { reason: message, retryAt } = left;
+  throw (await hostOutage({ ...published, now }, { message, retryAt })) ?? new Error(message);
 }
 
 async function holdForMainPolicy(

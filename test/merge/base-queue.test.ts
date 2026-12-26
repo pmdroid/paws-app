@@ -67,6 +67,18 @@ test("rules that can't be read are asked again the next time", async () => {
     outcome: "ready",
     state: changeState({ rules: unread }),
   }));
-  expect([await ask(1), await ask(1)]).toEqual([false, false]);
-  expect(reads()).toBe(2);
+  expect(await ask(1)).toBe(false);
+  const before = reads();
+  expect(await ask(1)).toBe(false);
+  expect(reads()).toBeGreaterThan(before);
+});
+
+test("one failed read of the rules doesn't hide the queue", async () => {
+  let failed = 0;
+  const { ask } = asking(() =>
+    failed++ === 0
+      ? { outcome: "ready", state: changeState({ rules: unread }) }
+      : onto("main", true),
+  );
+  expect(await ask(1)).toBe(true);
 });

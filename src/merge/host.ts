@@ -49,14 +49,33 @@ export function reviewOf({ review }: Pick<ChangeState, "review">): PullReview {
   return review.known ? review.value : "unreadable";
 }
 
-export async function readReview(
-  { host, change, signal }: Pick<StateLane, "host" | "change" | "signal">,
+type HostCall = Pick<StateLane, "host" | "change" | "signal">;
+
+/* Why: One failed read of another part must not hide the part that the caller needs. */
+export async function readPart<T>(
+  { host, change, signal }: HostCall,
   head: string,
-): Promise<PullReview> {
-  let read = await host.state(change, head, { signal });
-  if (read.outcome === "head_moved") read = await host.state(change, read.head, { signal });
-  if (read.outcome !== "ready") return "unreadable";
-  return read.state.change.state === "open" ? reviewOf(read.state) : "none";
+  part: (state: ChangeState) => T | null,
+): Promise<T | "head_moved" | null> {
+  let at = head;
+  let moved = false;
+  for (let read = 0; read < STATE_READS; read++) {
+    const answer = await host.state(change, at, { signal });
+    moved = answer.outcome === "head_moved";
+    if (answer.outcome === "head_moved") at = answer.head;
+    const found = answer.outcome === "ready" ? part(answer.state) : null;
+    if (found !== null) return found;
+  }
+  return moved ? "head_moved" : null;
+}
+
+export async function readReview(call: HostCall, head: string): Promise<PullReview> {
+  const review = await readPart(call, head, ({ change, review }) => {
+    if (change.state !== "open") return "none";
+    return review.known ? review.value : null;
+  });
+  // Why: The merge reads a moving head and its review again, so this one doesn't wait for a review.
+  return review === "head_moved" ? "none" : (review ?? "unreadable");
 }
 
 function noAnswerOf(read: ChangeStateResult): NoAnswer {
@@ -113,15 +132,37 @@ export async function readState(lane: StateLane, head: string): Promise<LaneRead
 async function readAnswered(lane: StateLane, head: string): Promise<LaneRead> {
   const read = await readState(lane, head);
   if (!read.noAnswer) return read;
-  const wait = (retryAt: number | undefined) =>
-    retryAt === undefined ? undefined : Math.max(0, retryAt - lane.now());
-  const { message, retryAt } = read.noAnswer;
-  if (retryAt !== undefined) throw new HostReadError(message, wait(retryAt));
-  if (read.state) return read;
-  const change = await lane.host.changes.read(lane.change, { signal: lane.signal });
-  if (change.state === "unavailable") throw new HostReadError(message, wait(change.retryAt));
+  const { state, noAnswer } = read;
+  if (state?.missingRuns.known && !state.rules.known && noAnswer.retryAt === undefined)
+    return {
+      state,
+      readiness: askAgain("Waiting for GitHub to show the merge rules.", lane.now()),
+    };
+  const unanswered = state ? retryLater(noAnswer, lane.now()) : await hostOutage(lane, noAnswer);
+  if (unanswered) throw unanswered;
   return read;
 }
+
+function retryLater({ message, retryAt }: NoAnswer, now: number): HostReadError | null {
+  return retryAt === undefined ? null : new HostReadError(message, Math.max(0, retryAt - now));
+}
+
+export async function hostOutage(
+  lane: HostCall & Pick<StateLane, "now">,
+  { message, retryAt }: NoAnswer,
+): Promise<HostReadError | null> {
+  const known = retryLater({ message, retryAt }, lane.now());
+  if (known) return known;
+  const change = await lane.host.changes.read(lane.change, { signal: lane.signal });
+  if (change.state !== "unavailable") return null;
+  return retryLater({ message, retryAt: change.retryAt }, lane.now()) ?? new HostReadError(message);
+}
+
+const askAgain = (message: string, now: number): Readiness => ({
+  outcome: "pending",
+  message,
+  recheckAt: now + MERGES_UNKNOWN_RECHECK_MS,
+});
 
 export async function withLogs(
   lane: StateLane,
@@ -240,11 +281,7 @@ function refusal(
     return {
       outcome: "blocked",
       message,
-      readiness: {
-        outcome: "pending",
-        message,
-        recheckAt: now + MERGES_UNKNOWN_RECHECK_MS,
-      },
+      readiness: askAgain(message, now),
     };
   switch (decision.why) {
     case "conflict":
@@ -259,7 +296,9 @@ function refusal(
       return {
         outcome: "blocked",
         message,
-        ...(state.review.known ? {} : { review: "unreadable" as const }),
+        ...(state.review.known
+          ? { readiness: askAgain("Waiting for GitHub to show whether the branch is behind.", now) }
+          : { review: "unreadable" as const }),
       };
     case "closed":
       return { outcome: "blocked", message };
@@ -302,10 +341,10 @@ async function sendMerge(
     const sent = await lane.host.merge({ ready, ...commit });
     if (sent.outcome !== "unknown")
       return attempt === 0 || sent.outcome === "merged" ? sent : unconfirmed;
-    if (await lane.isCancelled()) return unconfirmed;
     /* Why: A host that names a time to ask again didn't take this merge. */
     if (sent.retryAt !== undefined)
       throw new MergeCallError(sent.message, Math.max(0, sent.retryAt - lane.now()));
+    if (await lane.isCancelled()) return unconfirmed;
     if (delay === null) {
       if (await notMerged(lane)) throw new MergeCallError(sent.message);
       return unconfirmed;
@@ -389,7 +428,11 @@ export async function mergeOnHost(
     /* Why: One GitHub API can still show the old main when the other shows the new one. */
     if (checked.onMain && sent.base !== checked.ready.base) return result(mainMoved(sent.base));
     await lane.sleep(BASE_MODIFIED_RETRY_MS);
-    checked = await check();
+    checked = await check().catch((error: unknown) => {
+      if (!(error instanceof HostReadError)) throw error;
+      /* Why: The host refused the merge call, so no merge can be in flight. */
+      throw new MergeCallError(error.message, error.retryAfterMs);
+    });
     if ("stopped" in checked) return checked.stopped;
   }
 }

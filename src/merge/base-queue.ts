@@ -1,4 +1,5 @@
 import type { Db } from "../db";
+import { readPart } from "./host";
 import type { QueueCache } from "./host-queue";
 import type { MergePull } from "./orders";
 import type { SerialMergeResult } from "./result";
@@ -43,18 +44,17 @@ export async function baseHasMergeQueue(
   published: Pick<MergePull, "host" | "change" | "head" | "repository" | "pull" | "signal">,
   now: number,
 ): Promise<boolean> {
-  const { host, change, head, signal } = published;
   const cache = cacheFor(store);
   if (cache.has(pullKey(published))) return true;
   const key = branchKey(published, PAWS_BASE_BRANCH);
   const cached = fresh(cache, key, now);
   if (cached !== undefined) return cached;
-  let read = await host.state(change, head, { signal });
-  if (read.outcome === "head_moved") read = await host.state(change, read.head, { signal });
-  if (read.outcome !== "ready" || !read.state.rules.known) return false;
-  const found = read.state.rules.value.queue;
-  cache.set(branchKey(published, read.state.change.base.branch), { found, at: now });
-  return found;
+  const read = await readPart(published, published.head, ({ rules, change }) =>
+    rules.known ? { found: rules.value.queue, branch: change.base.branch } : null,
+  );
+  if (read === null || read === "head_moved") return false;
+  cache.set(branchKey(published, read.branch), { found: read.found, at: now });
+  return read.found;
 }
 
 export function baseQueueCache(

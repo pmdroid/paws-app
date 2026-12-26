@@ -241,6 +241,50 @@ describe("a host that asks Paws to wait", () => {
     expect(error).toMatchObject({ retryAfterMs: undefined });
   });
 
+  test("a part that only the new host reads waits a minute, and merges nothing", async () => {
+    const parts: Partial<ChangeState>[] = [{ behindBase: unread }, { rules: unread }];
+    for (const state of parts) {
+      const { merge, sent, markers } = scripted({ states: [state] });
+      const result = await merge();
+      expect(result).toMatchObject({ merged: false, readiness: { outcome: "pending" } });
+      expect(result.readiness?.recheckAt).toBeGreaterThan(START);
+      expect([sent, markers]).toEqual([[], []]);
+    }
+  });
+
+  test("checks that can't be read stay a failed read, also when the rules can't be read", async () => {
+    const { lane } = scripted({
+      states: [{ checks: unread, missingRuns: unread, rules: unread }],
+    });
+    expect(await readLaneFacts(lane)).toMatchObject({ readiness: { outcome: "blocked" } });
+  });
+
+  test("a failed read after the host refused the merge leaves no merge in flight", async () => {
+    const { merge, markers } = scripted({
+      states: [{}, { ...lost, retryAt: START + 600_000 }],
+      merges: [{ outcome: "base_moved", base: BASE }],
+    });
+    const error = await merge().catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(MergeCallError);
+    expect(error).toMatchObject({ retryAfterMs: 570_000 });
+    expect(markers).toEqual([HEAD]);
+  });
+
+  test("a failed read after a lost answer still counts as a merge in flight", async () => {
+    const { merge } = scripted({
+      states: [{}, { ...lost, retryAt: START + 600_000 }],
+      merges: [lost],
+    });
+    const error = await merge().catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(HostReadError);
+  });
+
+  test("a stopped merge that the host refused by a rate limit isn't in flight", async () => {
+    const { lane, merge, sent } = scripted({ merges: [{ ...lost, retryAt: START + 600_000 }] });
+    lane.isCancelled = async () => sent.length > 0;
+    expect(await merge().catch((caught: unknown) => caught)).toBeInstanceOf(MergeCallError);
+  });
+
   test("a change that the host refuses to show stays a failure for a person", async () => {
     const { lane } = scripted({
       states: [lost],
