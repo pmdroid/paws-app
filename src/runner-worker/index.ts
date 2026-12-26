@@ -2636,7 +2636,7 @@ export async function executeRunnerCommand(
       try {
         if (!turn.sessionId) throw new Error("The agent reported no session to save");
         const sessionId = turn.sessionId;
-        redaction.remember(agentKeys(agentEnv.HOME ?? home, [binding.agent]) ?? []);
+        redaction.refresh?.();
         await bounded("snapshot", async (signal) =>
           snapshotAgentSession(
             { ...options, home, signal },
@@ -2909,8 +2909,8 @@ export async function executeRunnerCommand(
       if (values) redaction.remember(values);
       else {
         // Security: Preserve the fixed launcher's own validation error but never ignore an unreadable native store.
-        nativeAccountValues(home, binding.agent);
-        if (keysHome !== home) nativeAccountValues(keysHome, binding.agent);
+        redaction.remember(nativeAccountValues(home, binding.agent));
+        if (keysHome !== home) redaction.remember(nativeAccountValues(keysHome, binding.agent));
       }
     };
     redaction.refresh = rememberAccount;

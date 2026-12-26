@@ -3097,31 +3097,13 @@ test("a key matching a protocol field preserves the ACP response envelope", asyn
   expect(result.errorMessage).toContain("provider refused");
 });
 
-test("account values split across ACP message and thought chunks stay out of transcripts and live output", async () => {
+async function accountStream(key: string, steps: FakeScript["steps"]) {
   const { home, root, pawsRoot, worktree } = await layoutRepo();
-  const key = "synthetic-test-account-value";
   await writeFile(
     join(pawsRoot, "api-key.json"),
     JSON.stringify({ kind: "api_key", agent: "claude", key }),
   );
-  const update = (text: string, thought = false): FakeScript["steps"][number] => ({
-    type: "update",
-    update: {
-      sessionUpdate: thought ? "agent_thought_chunk" : "agent_message_chunk",
-      content: { type: "text", text },
-    },
-  });
-  const files = await writeScript(root, {
-    steps: [
-      update("Answer: synthetic-"),
-      update("Reason: synthe", true),
-      update("test-account-"),
-      update("tic-test-account-value", true),
-      update("value and syn"),
-      update("tax matters"),
-      { type: "end" },
-    ],
-  });
+  const files = await writeScript(root, { steps });
   const events: AcpEvent[] = [];
   const result = await runAgent({
     role: "implementer",
@@ -3138,6 +3120,27 @@ test("account values split across ACP message and thought chunks stay out of tra
     onEvent: (event) => void events.push(event),
   });
   const transcript = await readFile(result.transcriptPath!, "utf8");
+  return { events, transcript };
+}
+
+test("account values split across ACP message and thought chunks stay out of transcripts and live output", async () => {
+  const key = "synthetic-test-account-value";
+  const update = (text: string, thought = false): FakeScript["steps"][number] => ({
+    type: "update",
+    update: {
+      sessionUpdate: thought ? "agent_thought_chunk" : "agent_message_chunk",
+      content: { type: "text", text },
+    },
+  });
+  const { events, transcript } = await accountStream(key, [
+    update("Answer: synthetic-"),
+    update("Reason: synthe", true),
+    update("test-account-"),
+    update("tic-test-account-value", true),
+    update("value and syn"),
+    update("tax matters"),
+    { type: "end" },
+  ]);
   const lines = transcript
     .trim()
     .split("\n")
@@ -3157,4 +3160,41 @@ test("account values split across ACP message and thought chunks stay out of tra
     expect(text("agent_thought_chunk")).toBe("Reason: [redacted]");
     expect(JSON.stringify(source)).not.toContain("test-account-");
   }
+});
+
+test("a tool resets the answer and an interrupted turn withholds its last account fragment", async () => {
+  const key = "synthetic-account-value";
+  const message = (text: string): FakeScript["steps"][number] => ({
+    type: "update",
+    update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } },
+  });
+  const tool: FakeScript["steps"][number] = {
+    type: "update",
+    update: { sessionUpdate: "tool_call", toolCallId: "read", title: "Inspect" },
+  };
+  const { events, transcript } = await accountStream(key, [
+    message("checking files"),
+    tool,
+    message("Done "),
+    message(key.slice(0, -1)),
+    { type: "turn_error", message: "interrupted", data: {} },
+  ]);
+  expect(transcript).not.toContain(key.slice(0, -1));
+  expect(JSON.stringify(events)).not.toContain(key.slice(0, -1));
+  const boundary = events.findIndex(
+    (event) => event.type === "session_update" && event.update.sessionUpdate === "tool_call",
+  );
+  expect(boundary).toBeGreaterThan(0);
+  expect(
+    events
+      .slice(boundary + 1)
+      .flatMap((event) =>
+        event.type === "session_update" &&
+        event.update.sessionUpdate === "agent_message_chunk" &&
+        event.update.content.type === "text"
+          ? [event.update.content.text]
+          : [],
+      )
+      .join(""),
+  ).toBe("Done ");
 });

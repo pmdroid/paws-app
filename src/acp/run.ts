@@ -274,7 +274,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
   ]);
   let bridge: AskTeamBridge | undefined;
   let emitQueue: Promise<void> = Promise.resolve();
-  const { emit, finish: finishChunks } = accountChunks(redaction, (raw) => {
+  const emit = accountChunks(redaction, (raw) => {
     const event = { ...redaction.record(raw, true), type: raw.type } as typeof raw;
     const emitted = emitQueue.then(async () => {
       const record = { t: new Date().toISOString(), event };
@@ -747,7 +747,6 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
       }
     }
     await bridge?.close();
-    await reported(finishChunks());
     await emitQueue;
     options.signal?.removeEventListener("abort", onAbort);
     if (killTimer) clearTimeout(killTimer);

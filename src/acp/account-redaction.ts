@@ -103,16 +103,31 @@ export class AccountRedaction {
 }
 
 export function accountChunks(keys: AccountRedaction, send: AcpEventListener) {
-  const pending = new Map<string, { text: string; event: (text: string) => AcpEvent }>();
+  const pending = new Map<
+    string,
+    { text: string; hidden: number; event: (text: string) => AcpEvent }
+  >();
   const finish = () => {
     const entries = [...pending.values()];
     pending.clear();
-    return Promise.all(entries.map(({ event, text }) => send(event(text)))).then(() => {});
+    return Promise.all(
+      entries.map(({ event, text, hidden }) => {
+        if (text.length > hidden) return send(event(text.slice(hidden)));
+      }),
+    ).then(() => {});
   };
   const emit: AcpEventListener = (raw) => {
-    if (raw.type === "prompt_complete" && pending.size) return finish().then(() => send(raw));
+    if (raw.type === "prompt_complete" && pending.size) {
+      if (raw.stopReason === "end_turn") return finish().then(() => send(raw));
+      pending.clear();
+    }
     if (raw.type !== "session_update") return send(raw);
     const { update } = raw;
+    if (update.sessionUpdate === "tool_call") {
+      // Invariant: A helper starts a new answer after a tool call. Keep the old suffix only for matching.
+      const prior = pending.get("agent_message_chunk");
+      if (prior) prior.hidden = prior.text.length;
+    }
     if (
       update.sessionUpdate !== "agent_message_chunk" &&
       update.sessionUpdate !== "agent_thought_chunk"
@@ -126,12 +141,20 @@ export function accountChunks(keys: AccountRedaction, send: AcpEventListener) {
       ...raw,
       update: { ...update, content: { ...content, text } },
     });
-    const combined = (pending.get(sessionUpdate)?.text ?? "") + content.text;
+    const prior = pending.get(sessionUpdate);
+    const combined = (prior?.text ?? "") + content.text;
     const clean = keys.text(combined);
     const cut = clean.length - keys.incomplete(clean);
+    const hidden =
+      prior?.hidden && clean.startsWith(prior.text.slice(0, prior.hidden)) ? prior.hidden : 0;
     if (cut === clean.length) pending.delete(sessionUpdate);
-    else pending.set(sessionUpdate, { text: clean.slice(cut), event });
-    if (cut || !combined.length) return send(event(clean.slice(0, cut)));
+    else
+      pending.set(sessionUpdate, {
+        text: clean.slice(cut),
+        hidden: Math.max(0, hidden - cut),
+        event,
+      });
+    if (cut > hidden || !combined.length) return send(event(clean.slice(hidden, cut)));
   };
-  return { emit, finish };
+  return emit;
 }
