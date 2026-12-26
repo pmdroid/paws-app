@@ -188,17 +188,20 @@ export function createPluginPackages(options: {
       }));
     },
 
-    async movedInUse(): Promise<MovedPluginInUse[]> {
+    /* Invariant: `inUse` needs its package to go on. `available` is what a new Paws can add from the fixed list. */
+    async moved(): Promise<{ inUse: MovedPluginInUse[]; available: MovedPluginInUse[] }> {
       const keys = savedVmKeys();
       return store.run(function* (q) {
         const installed = new Set((yield* pluginPackagesSteps(q)).map((row) => row.package));
-        const found: MovedPluginInUse[] = [];
+        const inUse: MovedPluginInUse[] = [];
+        const available: MovedPluginInUse[] = [];
         for (const { kind, id, label, package: name, release } of moved) {
           const ships = bundled.some((entry) => entry.kind === kind && entry.id === id);
           if (installed.has(name) || (ships && release === null)) continue;
           const keyed = kind === "vm-provider" && keys.includes(id);
-          if (!keyed && !(yield* pluginInUseSteps(q, kind, id))) continue;
-          found.push({
+          const used = keyed || (yield* pluginInUseSteps(q, kind, id));
+          if (!used && (ships || release === null)) continue;
+          (used ? inUse : available).push({
             kind,
             id,
             label,
@@ -207,7 +210,7 @@ export function createPluginPackages(options: {
             bundled: ships,
           });
         }
-        return found;
+        return { inUse, available };
       });
     },
 
