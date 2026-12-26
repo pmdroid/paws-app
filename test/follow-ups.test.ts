@@ -1,3 +1,4 @@
+import { setWorkDependenciesSteps } from "../src/intake";
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import {
@@ -101,6 +102,11 @@ const drafts: SubIssueDraft[] = [
 const visibleTo = (db: Db, actor: StartActor) =>
   workspaceSessionIds(db, actor.workspaceId, actor.userId, "client");
 
+const clearBlockers = (db: Db, key: string) =>
+  db.transaction((q) =>
+    setWorkDependenciesSteps(q, { ...ADA, repositories: ["acme/widgets"], key, dependsOn: [] }),
+  );
+
 test("plans retain remote and native blockers and original keys after a partial filing", async () => {
   const db = await openStore();
   const origin = await startedOrigin(db);
@@ -119,6 +125,10 @@ test("plans retain remote and native blockers and original keys after a partial 
   const last = saved.items[1]!;
   expect((await db.run((q) => workStartSteps(q, last.id)))?.idempotencyKey).toBe("plan:partial:3");
   expect(await save()).toMatchObject({ ok: true, created: false, items: saved.items });
+  expect(await clearBlockers(db, last.identifier)).toEqual({
+    ok: false,
+    reason: "managed_relation",
+  });
   const blockers = await db.run((q) => listItemBlockerNodesSteps(q, last));
   expect(blockers).toHaveLength(2);
   expect(blockers).toContainEqual({ kind: "item", ref: saved.items[0]!.id });
@@ -139,6 +149,10 @@ test("a plan on native work saves its steps as proposed child work items in orde
   if (!saved.ok) throw new Error(saved.refusal.message);
   expect(saved.created).toBe(true);
   expect(saved.items.map((item) => item.title)).toEqual(["Add the sort key", "Sort the list"]);
+  expect(await clearBlockers(db, saved.items[1]!.identifier)).toEqual({
+    ok: false,
+    reason: "managed_relation",
+  });
   const [first, second] = saved.items.map((item) => item.id);
   const children = await db.run((q) => listWorkGroupChildrenSteps(q, origin.id));
   expect(children.map((child) => child.id)).toEqual([first!, second!]);
