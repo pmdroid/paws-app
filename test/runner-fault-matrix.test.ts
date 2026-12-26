@@ -1237,8 +1237,11 @@ async function runRemoteFault(fault: Fault) {
             live.set(command.id, { command, at: Date.now(), stuck: true });
             continue;
           }
-          if (fault === "sealed-refused")
-            await git(["--git-dir", origin, "update-ref", `refs/heads/${branchName}`, main]);
+          if (fault === "sealed-refused") {
+            const elsewhere = ["commit-tree", `${main}^{tree}`, "-p", main, "-m", "Moved"];
+            const moved = await git(["--git-dir", origin, ...elsewhere]);
+            await git(["--git-dir", origin, "update-ref", `refs/heads/${branchName}`, moved]);
+          }
           await db.run((q) =>
             q.exec(
               q.orm
