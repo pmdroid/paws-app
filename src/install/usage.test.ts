@@ -115,3 +115,26 @@ while read -r input; do :; done
     }
   },
 );
+
+test("a rate reader reaps a child that ignores termination", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "codex-ignores-term-"));
+  const program = join(folder, "fake");
+  try {
+    writeFileSync(
+      program,
+      `#!/bin/sh
+trap '' TERM
+read -r first
+echo "$$" > "$CODEX_HOME/pid"
+echo '{"id":2,"result":"done"}'
+while read -r input; do :; done
+`,
+      { mode: 0o700 },
+    );
+    expect(await readCodexRateLimits({ CODEX_HOME: folder }, program)).toBe("done");
+    const pid = Number(readFileSync(join(folder, "pid"), "utf8"));
+    expect(() => process.kill(pid, 0)).toThrow(/ESRCH|no such process/i);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+}, 20000);

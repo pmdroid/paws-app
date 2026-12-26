@@ -8,10 +8,14 @@ export class AgentExitUnconfirmed extends Error {
 export async function finishAgentCommand(
   child: Pick<Bun.Subprocess, "exitCode" | "signalCode" | "kill" | "exited">,
 ) {
-  const force = setTimeout(() => child.kill("SIGKILL"), 1000);
+  const grace = Promise.withResolvers<null>();
+  const force = setTimeout(() => grace.resolve(null), 1000);
   try {
     if (child.exitCode === null && !child.signalCode) child.kill("SIGTERM");
-    await child.exited;
+    if ((await Promise.race([child.exited, grace.promise])) === null) {
+      child.kill("SIGKILL");
+      await child.exited;
+    }
   } catch {
     throw new AgentExitUnconfirmed();
   } finally {

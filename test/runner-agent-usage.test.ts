@@ -1,9 +1,10 @@
+import { serverIdentity } from "./local/runner-daemon";
 import { AgentExitUnconfirmed } from "../src/process";
 import { expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { RunnerJob } from "../src/runner-execution";
+import { runnerAgentCredentials, type RunnerJob } from "../src/runner-execution";
 import { executeRunnerCommand } from "../src/runner-worker";
 import { RUNNER_ACCOUNT, signInRunnerAccount } from "./runner-account-home";
 
@@ -17,6 +18,9 @@ async function loginCheck(agent: "claude" | "codex", authenticated: boolean, rat
     writeFileSync(script, JSON.stringify({ model: "fixture-model", steps: [{ type: "hang" }] }));
     const job: RunnerJob = {
       executionId: "01J00000000000000000000003",
+      ...(rateLimits instanceof AgentExitUnconfirmed
+        ? { credentials: { certificate: (await serverIdentity(join(root, "keys"))).cert } }
+        : {}),
       command: {
         id: "check",
         runnerId: "runner",
@@ -49,6 +53,14 @@ async function loginCheck(agent: "claude" | "codex", authenticated: boolean, rat
         if (rateLimits instanceof Error) throw rateLimits;
         return rateLimits;
       },
+    }).catch((error) => {
+      if (error instanceof AgentExitUnconfirmed) {
+        expect(existsSync(join(outputDirectory, "credentials.json"))).toBe(false);
+        expect(!!runnerAgentCredentials(home).readReturned?.(RUNNER_ACCOUNT, job.executionId)).toBe(
+          false,
+        );
+      }
+      throw error;
     });
     return { result, reads, accountHome };
   } finally {
@@ -107,7 +119,7 @@ test("a signed-out or unreadable Claude check reports no usage and still finishe
 }, 20_000);
 
 test("missing exit confirmation cannot be treated as missing rate limits", async () => {
-  await expect(loginCheck("codex", true, new AgentExitUnconfirmed())).rejects.toBeInstanceOf(
+  await expect(loginCheck("claude", true, new AgentExitUnconfirmed())).rejects.toBeInstanceOf(
     AgentExitUnconfirmed,
   );
 }, 20000);
