@@ -270,7 +270,12 @@ import {
   setGauge,
 } from "./metrics";
 import { doctorChecks, realProbe, withSourceChecks } from "./doctor";
-import type { IssueProviderInstance, IssueSource, PluginInstallation } from "./plugins";
+import type {
+  CodeHostPlugin,
+  IssueProviderInstance,
+  IssueSource,
+  PluginInstallation,
+} from "./plugins";
 import {
   createPluginPackages,
   handlePluginPackages,
@@ -299,23 +304,24 @@ import {
 } from "./alerts";
 import { runInstallCli } from "./installer";
 import {
-  createGitHubTokenProvider,
-  createGitHubInstallationCheck,
+  createCodeHostContext,
   createWorkspaceGitHubActivation,
   type ActiveGitHubApp,
-  type GitHubTokenProvider as AuthTokenProvider,
 } from "./auth";
+import {
+  activeCodeHost,
+  createGitHubAccess,
+  createGitHubCodeHost,
+  createGitHubInstallationCheck,
+  createGitHubSetupCalls,
+  gitHubDelivery,
+} from "./code-host";
 import { useGitTempDirectory, usePublicationRepositories } from "./git";
 import {
   createGitHubRepositoryAccess,
   checkRepositoryWriteAccess,
   checkRepositoryReadAccess,
-  createFetchGitHubClient,
   createRunnerReleaseLookup,
-  repositoriesRequiringUpToDate,
-  listAppRepositories,
-  createGitHubApp,
-  revokeInstallationToken,
   githubHttpsUrl,
   createGitHubGitReader,
   createGitHubSnapshotReader,
@@ -324,8 +330,6 @@ import {
   parseGitHubRemote,
   readRef,
   readCommit,
-  type GitHubBinding,
-  type GitHubTokenProvider,
   cachedRepositoryPermission,
   readCollaboratorPermission,
 } from "./github";
@@ -485,6 +489,8 @@ import {
 } from "./runner-placement";
 import { releaseVersionFromPath } from "./runner-protocol";
 import {
+  codeHostChecks,
+  createGitHubSetupPages,
   connectedAppRoutes,
   createHootIntegration,
   hootChecks,
@@ -654,6 +660,8 @@ export type StartOptions = {
     "experimental" | "allowed"
   >;
   issueProviders?: readonly IssueProviderInstance[];
+  /* Invariant: The code hosts to use. An empty list is Paws without a code host. */
+  codeHosts?: readonly CodeHostPlugin[];
   issueSources?: readonly IssueSource[];
   verifyStages?: OrchestratorOptions["verifyStages"];
   linearPlugin?: boolean;
@@ -1221,8 +1229,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     );
   }, SETTINGS_REFRESH_MS);
   settingsTimer.unref?.();
+  let repositorySweep: ReturnType<typeof setInterval> | undefined;
   const releaseSettings = () => {
     clearInterval(settingsTimer);
+    clearInterval(repositorySweep);
     savedSettings.release();
   };
   try {
@@ -1247,12 +1257,39 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         })
       : null;
   const appActivation = createWorkspaceGitHubActivation(store, runtime.env.home, envSource);
-  const resolveApp = (repository: string) => appActivation.resolve(repository);
-  const repositoryReadCheck = createGitHubInstallationCheck({
+  const hostContext = createCodeHostContext({
+    db: store,
     home: runtime.env.home,
     env: envSource,
-    resolve: resolveApp,
   });
+  const setupPages = createGitHubSetupPages({
+    store,
+    home: runtime.env.home,
+    env: envSource,
+    github: createGitHubSetupCalls(),
+    repositories: (connection, call) => codeHost!.host(hostContext, connection).repositories(call),
+    workspace: async () => {
+      if (!workspace) throw new Error("Paws has no workspace to connect.");
+      return workspace.access;
+    },
+  });
+  const codeHost = activeCodeHost(
+    options?.codeHosts ?? [createGitHubCodeHost({ setup: setupPages.connect })],
+  );
+  repositorySweep = setInterval(
+    () =>
+      void setupPages
+        .sweep()
+        .catch((error: unknown) => journalCaught(error, "index.repositorySweep", null)),
+    60_000,
+  );
+  repositorySweep.unref();
+  const resolveApp = async (repository: string) => {
+    if (!codeHost) throw new Error("No code host is connected.");
+    return appActivation.resolve(repository);
+  };
+  const gitHub = createGitHubAccess(resolveApp);
+  const repositoryCheck = createGitHubInstallationCheck({ resolve: resolveApp });
   const githubAppClient = () => {
     try {
       const { clientId, clientSecret } = appActivation.template();
@@ -1265,15 +1302,13 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const snapshotReader = createGitHubSnapshotReader({
     locate: (name) => {
       const repository = repositoryBinding(name);
-      const binding =
-        repository && githubBinding(authProvider(runtime, repository, "read", resolveApp));
-      return binding ? { ...binding, owner: repository.owner, repo: repository.repo } : null;
+      return repository && { ...gitHub.binding(repository, "read"), ...repository };
     },
   });
   const gitHubAccess = createGitHubRepositoryAccess({
-    account: (repository, access) => authProvider(runtime, repository, access, resolveApp),
+    account: (repository, access) => gitHub.provider(repository, access),
   });
-  repositoryAccess ??= runnerRepositoryAccess(runtime, resolveApp);
+  repositoryAccess ??= cacheRepositoryCredentials(gitHub.runners);
   repositoryAccess &&= {
     ...repositoryAccess,
     granted: repositoryGrant({ store, reader: snapshotReader }),
@@ -1283,10 +1318,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const githubGitReader = createGitHubGitReader({
     locate: async (path) => {
       const repository = await repositoryAtPath(store, paths.home, path);
-      if (!repository) return null;
-      const { owner, repo } = repository;
-      const binding = githubBinding(authProvider(runtime, repository, "read", resolveApp));
-      return binding ? { ...binding, owner, repo } : null;
+      return repository && { ...gitHub.binding(repository, "read"), ...repository };
     },
     blobs: githubBlobCache(store),
   });
@@ -1297,7 +1329,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       githubGitReader,
     );
   };
-  const commentFilter = pullCommentFilter(runtime, paths.home, resolveApp, readRepositoryConfig);
+  const commentFilter = pullCommentFilter(runtime, gitHub, resolveApp, readRepositoryConfig);
   const issueVmRepositoryFile = createRepositoryVmReader(githubGitReader, (error) =>
     journalCaught(error, "index.issueVmRepositoryFile", null),
   );
@@ -1331,17 +1363,25 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     .map(repositoryBinding)
     .filter((value): value is RepositoryBinding => value !== null);
   const listCatalog = async () => {
-    const client = createFetchGitHubClient();
+    if (!codeHost) return [];
     const lists = await Promise.all(
-      (await appActivation.installations()).map((app) =>
-        listAppRepositories({
-          client,
-          appId: app.appId,
-          installationId: app.installationId!,
-          privateKeyPem: app.privateKeyPem,
-          signal: abort.signal,
-        }),
-      ),
+      (await hostContext.connections.list()).map(async (connection) => {
+        const answer = await codeHost
+          .host(hostContext, connection)
+          .repositories({ signal: abort.signal });
+        if (answer.state !== "ready") throw new Error(answer.message);
+        return answer.value.map((found) => {
+          const [owner, repo] = found.id.split("/") as [string, string];
+          const remoteUrl = githubHttpsUrl(owner, repo);
+          return {
+            owner,
+            repo,
+            remoteUrl,
+            defaultBranch: found.defaultBranch,
+            private: found.private,
+          };
+        });
+      }),
     );
     return lists.flat();
   };
@@ -1371,9 +1411,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     secretsDir: paths.secretsDir,
     locate: (name) => {
       const binding = repositoryBinding(name);
-      const provider = binding && authProvider(runtime, binding, "read", resolveApp);
-      const github = githubBinding(provider);
-      if (!binding || !provider || !github?.tokenProvider) return null;
+      if (!binding) return null;
+      const provider = gitHub.provider(binding, "read");
+      const github = gitHub.binding(binding, "read");
       return {
         repository: binding,
         github: { client: github.client, tokenProvider: github.tokenProvider },
@@ -1875,7 +1915,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         ? await store.run((q) => getWorkItemRepositorySteps(q, item.id))
         : chosen;
     if (!selected) throw new Error("Attribution repository is missing");
-    const bot = await authProvider(runtime, selected, "read", resolveApp)?.botIdentity?.();
+    const bot = await gitHub.provider(selected, "read").botIdentity();
     if (!bot) throw new Error("Attribution App bot authority is unavailable");
     const policy = options?.commitPolicyForItem
       ? await options.commitPolicyForItem(item)
@@ -2250,21 +2290,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     requiredAgents: () =>
       Object.values(resolveAgentProfiles(loadSettings(paths.home))).map((profile) => profile.agent),
   });
-  const githubRead = (repository: { owner: string; repo: string }) => () => {
-    const binding = githubBinding(
-      authProvider(
-        runtime,
-        { ...repository, remoteUrl: githubHttpsUrl(repository.owner, repository.repo) },
-        "read",
-        resolveApp,
-      ),
-    );
-    if (!binding)
-      throw new Error(
-        `The GitHub App installation does not cover ${repository.owner}/${repository.repo}.`,
-      );
-    return { ...binding, ...repository };
-  };
+  const githubRead = (repository: { owner: string; repo: string }) => () => ({
+    ...gitHub.binding(repository, "read"),
+    ...repository,
+  });
   const githubCommits = (repository: { owner: string; repo: string }): GitHubCommits => {
     const read = githubRead(repository);
     return {
@@ -2473,8 +2502,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   let jobLoop: JobLoop | null = null;
   const releases = createRunnerReleaseLookup((name) => {
     const binding = repositoryBinding(name);
-    const github = binding && githubBinding(authProvider(runtime, binding, "read", resolveApp));
-    return binding && github ? { ...binding, ...github } : null;
+    return binding && { ...binding, ...gitHub.binding(binding, "read") };
   });
   const deployed = (mergeSha: string) => runningDeployIncludes(deployLag, mergeSha);
   const {
@@ -2628,7 +2656,12 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           ...(await hootChecks(store, hootConfig)),
           ...movedChecks,
         ];
-        return realProbe(envSource, store, githubGitReader).then(
+        const codeHostHealth = (chosen: readonly string[]) =>
+          codeHostChecks(codeHost && { plugin: codeHost, context: hostContext }, {
+            workspaceId: scope?.workspaceId ?? null,
+            repositories: chosen,
+          });
+        return realProbe(envSource, store, githubGitReader, codeHostHealth).then(
           async (probe) => [
             ...withSourceChecks(
               [
@@ -2761,7 +2794,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       executionControls: async (...args) =>
         executionControls?.handle(...args) ??
         Response.json({ error: "Execution controls are starting." }, { status: 503 }),
-      readRepositoryAccess: (repository, signal) => repositoryReadCheck(repository, "read", signal),
+      readRepositoryAccess: (repository, signal) => repositoryCheck(repository, "read", signal),
       mcpControls: () => executionControls,
       ...(tls ? { tls } : {}),
       ...(proxy ? { proxy } : {}),
@@ -2790,20 +2823,45 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           }),
       port: env.port,
       linearWebhookSecret: () => linearWebhookSecret(store, paths.home, envSource),
-      githubWebhook: {
-        issues: githubIssues?.receive,
-        accept: async (delivery) => {
-          if (delivery.event === "release")
-            void reconciler
-              ?.recheckBlocked(abort.signal)
-              .catch((error) => journalCaught(error, "index.githubWebhook.release", null));
-          const moved = mainCommitRepository(delivery.event, delivery.body);
-          if (moved) await store.transaction((q) => liftStartupPausesSteps(q, moved, "main moved"));
-          return acceptGitHubDelivery(store, delivery, Date.now(), commentFilter, (itemId, body) =>
-            orchestrator ? orchestrator.followUpRunningAgent(itemId, body) : false,
-          );
-        },
-      },
+      ...(codeHost
+        ? {
+            codeHost: {
+              plugin: codeHost,
+              context: hostContext,
+              check: repositoryCheck,
+              inbox: {
+                ...(githubIssues
+                  ? {
+                      issues: (raw, request) =>
+                        githubIssues.receive(gitHubDelivery(raw).body, request),
+                    }
+                  : {}),
+                repositoriesChanged: async (id) => {
+                  for (const connection of await hostContext.connections.list())
+                    if (connection.id === id) await setupPages.repositoriesChanged(connection);
+                },
+                accept: async (raw) => {
+                  const delivery = gitHubDelivery(raw);
+                  if (delivery.event === "release")
+                    void reconciler
+                      ?.recheckBlocked(abort.signal)
+                      .catch((error) => journalCaught(error, "index.githubWebhook.release", null));
+                  const moved = mainCommitRepository(delivery.event, delivery.body);
+                  if (moved)
+                    await store.transaction((q) => liftStartupPausesSteps(q, moved, "main moved"));
+                  return acceptGitHubDelivery(
+                    store,
+                    delivery,
+                    Date.now(),
+                    commentFilter,
+                    (itemId, body) =>
+                      orchestrator ? orchestrator.followUpRunningAgent(itemId, body) : false,
+                  );
+                },
+              },
+            },
+          }
+        : {}),
       webhooks: webhooks || env.githubWebhookSecret !== null,
       db: store,
       store,
@@ -2922,14 +2980,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         riskGate: riskGateOn(runtime.publicUrl)
           ? { on: true }
           : { on: false, reason: RISK_GATE_NEEDS_PUBLIC_URL },
-        upToDateRules: (signal: AbortSignal) =>
-          repositoriesRequiringUpToDate({
-            repositories,
-            client: createFetchGitHubClient(),
-            signal,
-            token: async (candidate) =>
-              (await authProvider(runtime, candidate, "read", resolveApp)?.token()) ?? null,
-          }),
+        upToDateRules: (signal: AbortSignal) => gitHub.requiringUpToDate(repositories, signal),
       },
     });
   } catch (error) {
@@ -3092,7 +3143,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         JOB_KIND.ciHistory,
         itemCiJob(store, (repository) => {
           const selected = repositoryBinding(repository);
-          return selected && githubBinding(authProvider(runtime, selected, "read", resolveApp));
+          return selected && gitHub.binding(selected, "read");
         }),
       );
       created.jobs.register(ISSUE_VM_SWEEP_JOB, () => issueVmSweep());
@@ -3128,7 +3179,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
               : null,
           )
         : Promise.resolve(null);
-      const githubClient = createFetchGitHubClient();
       const attached = attachOrchestrator({
         verifyStages: vmPlugins.experimental ? options?.verifyStages : undefined,
         pluginHost:
@@ -3360,7 +3410,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         ) => publicationGate.publicationReady(...args),
         githubInstallation: createGitHubIntegration({
           runtime,
-          env: envSource,
           resolveApp,
           repositoryForItem: (item) =>
             store.run(function* (q) {
@@ -3527,8 +3576,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         },
         repositories,
         repositoryAccess: async (candidate, signal, access) => {
-          const provider = authProvider(runtime, candidate, access, resolveApp);
-          if (!provider) return false;
+          const provider = gitHub.provider(candidate, access);
           return (access === "read" ? checkRepositoryReadAccess : checkRepositoryWriteAccess)({
             ...candidate,
             token: await provider.token(),
@@ -3538,15 +3586,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         },
         repositoryToken: async (_item, candidate, signal, access) => {
           signal.throwIfAborted();
-          const provider = authProvider(runtime, candidate, access, resolveApp);
-          if (!provider)
-            throw new Error("The GitHub App installation does not cover this repository.");
-          const token = await provider.token();
+          const token = await gitHub.provider(candidate, access).token();
           signal.throwIfAborted();
           return token;
         },
-        githubForRepository: (selected) =>
-          githubBinding(authProvider(runtime, selected, "write", resolveApp), githubClient),
+        githubForRepository: (selected) => gitHub.binding(selected, "write"),
         githubMirrors: false,
         caps: {
           maxAwakeMs: runtime.maxAwakeMs,
@@ -3768,6 +3812,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         now: Date.now(),
       });
       const workspaceApp = (workspaceId: string) => async () => {
+        if (!codeHost) throw new Error("No code host is connected.");
         const connection = await store.run((q) => githubConnectionSteps(q, workspaceId));
         if (!connection?.secret_id) throw new Error("Connect the workspace GitHub App first.");
         return appActivation.connection(connection.secret_id, connection.generation);
@@ -3778,14 +3823,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           pawsRoot: paths.home,
           github: (repository, workspaceId, signal) =>
             createGitHubGitReader({
-              locate: () => {
-                const binding = githubBinding(
-                  authProvider(runtime, repository, "read", workspaceApp(workspaceId)),
-                );
-                return binding
-                  ? { ...binding, owner: repository.owner, repo: repository.repo }
-                  : null;
-              },
+              locate: () => ({
+                ...gitHub.binding(repository, "read", workspaceApp(workspaceId)),
+                ...repository,
+              }),
               blobs: githubBlobCache(store),
               signal,
             }),
@@ -4083,7 +4124,7 @@ export function unavailableRemoteExecution(): NonNullable<OrchestratorOptions["r
  */
 function pullCommentFilter(
   runtime: RuntimeConfig,
-  home: string,
+  gitHub: ReturnType<typeof createGitHubAccess>,
   resolveApp: (repository: string) => Promise<ActiveGitHubApp>,
   readRepositoryConfig: RepositoryConfigReader,
 ): PullCommentFilter {
@@ -4093,9 +4134,12 @@ function pullCommentFilter(
     repositoryPermission: (repository, login) =>
       permissions(repository, login, async () => {
         const binding = repositoryBinding(repository);
-        const github = binding && githubBinding(authProvider(runtime, binding, "read", resolveApp));
-        if (!binding || !github) return "unknown";
-        return readCollaboratorPermission({ ...github, ...binding, login });
+        if (!binding) return "unknown";
+        return readCollaboratorPermission({
+          ...gitHub.binding(binding, "read"),
+          ...binding,
+          login,
+        });
       }),
     async appId(repository) {
       try {
@@ -4109,9 +4153,9 @@ function pullCommentFilter(
       if (!logins.has(key)) {
         logins.set(key, null);
         const binding = repositoryBinding(repository);
-        const provider = binding ? authProvider(runtime, binding, "read", resolveApp) : null;
+        const provider = binding ? gitHub.provider(binding, "read") : null;
         provider
-          ?.botIdentity?.()
+          ?.botIdentity()
           .then((identity) => logins.set(key, identity.login))
           .catch(() => logins.delete(key));
       }
@@ -4163,126 +4207,9 @@ function repositoryBinding(value: string | null): RepositoryBinding | null {
   }
 }
 
-function githubBinding(auth: AuthTokenProvider | null, client?: GitHubBinding["client"]) {
-  if (auth === null) return null;
-  return {
-    appId: "",
-    installationId: "",
-    privateKeyPem: "",
-    client: client ?? createFetchGitHubClient(),
-    tokenProvider: gitHostToken(auth),
-  };
-}
-
-export function runnerRepositoryAccess(
-  runtime: RuntimeConfig,
-  resolveApp?: (repository: string) => Promise<ActiveGitHubApp>,
-): RunnerRepositoryAccessOptions | undefined {
-  return cacheRepositoryCredentials({
-    github: {
-      async mintInstallationToken(input) {
-        const before = await resolveApp?.(input.repository);
-        if (!before || before.installationId !== input.installationId)
-          throw new Error("GitHub integration unavailable.");
-        const token = await createGitHubApp({
-          client: createFetchGitHubClient(),
-          appId: before.appId,
-          privateKeyPem: before.privateKeyPem,
-        }).mintInstallationToken(input);
-        if (JSON.stringify(await resolveApp?.(input.repository)) !== JSON.stringify(before))
-          throw new Error("GitHub integration replaced.");
-        return token;
-      },
-    },
-    installationForRepository: async (repository) => {
-      try {
-        return (await resolveApp?.(repository))?.installationId ?? null;
-      } catch (caughtError13) {
-        journalCaught(caughtError13, "index.installationForRepository.resolveApp", null);
-        return null;
-      }
-    },
-    revokeToken: (token) => revokeInstallationToken(createFetchGitHubClient(), token),
-    async checkpointBot(repository) {
-      const [owner, repo] = repository.split("/") as [string, string];
-      const provider = authProvider(
-        runtime,
-        { owner, repo, remoteUrl: `https://github.com/${repository}.git` },
-        "read",
-        resolveApp,
-      );
-      if (!provider?.botIdentity) throw new Error("GitHub App bot authority is unavailable.");
-      return provider.botIdentity();
-    },
-  });
-}
-
-export function authProvider(
-  runtime: RuntimeConfig,
-  repository: RepositoryBinding,
-  access: "read" | "write" = "write",
-  resolveApp?: (repository: string) => Promise<ActiveGitHubApp>,
-): AuthTokenProvider | null {
-  if (resolveApp) {
-    const name = `${repository.owner}/${repository.repo}`;
-    const provider = async () => {
-      const active = await resolveApp(name);
-      return {
-        active,
-        provider: createGitHubTokenProvider({
-          auth: "app",
-          repo: name,
-          access,
-          appId: active.appId,
-          installationId: active.installationId,
-          privateKeyPem: active.privateKeyPem,
-        }),
-      };
-    };
-    const perform = async <T>(operation: (current: AuthTokenProvider) => Promise<T>) => {
-      const before = await provider();
-      const result = await operation(before.provider);
-      if (JSON.stringify(await resolveApp(name)) !== JSON.stringify(before.active))
-        throw new Error("GitHub integration replaced.");
-      return result;
-    };
-    return {
-      source: "app",
-      token: (purpose) => perform((current) => current.token(purpose)),
-      signIn: (purpose) => perform((current) => current.signIn(purpose)),
-      user: () => perform((current) => current.user()),
-      botIdentity: () => perform((current) => current.botIdentity!()),
-    };
-  }
-  const env = runtime.env;
-  let privateKeyPem: string | null = null;
-  if (env.githubAppPrivateKeyPath !== null) {
-    try {
-      privateKeyPem = readSecretFile(env.githubAppPrivateKeyPath, false);
-    } catch (caughtError14) {
-      journalCaught(caughtError14, "index.authProvider.readSecretFile", null);
-      return null;
-    }
-  }
-  try {
-    return createGitHubTokenProvider({
-      access,
-      repo: `${repository.owner}/${repository.repo}`,
-      appId: env.githubAppId,
-      installationId: env.githubAppInstallationId,
-      privateKeyPem,
-      client: createFetchGitHubClient(),
-    });
-  } catch (caughtError15) {
-    journalCaught(caughtError15, "index.authProvider.createGitHubTokenProvider", null);
-    return null;
-  }
-}
-
 export function createGitHubIntegration(input: {
   runtime: RuntimeConfig;
-  env: EnvSource;
-  resolveApp?: (repository: string) => Promise<ActiveGitHubApp>;
+  resolveApp: (repository: string) => Promise<ActiveGitHubApp>;
   repositoryForItem: (item: WorkItemRecord) => Promise<RepositoryBinding | null>;
   authorizeItem?: (
     item: WorkItemRecord,
@@ -4295,11 +4222,7 @@ export function createGitHubIntegration(input: {
   administratorsForItem?: (q: Q, item: WorkItemRecord) => Steps<readonly string[]>;
   accessForItem?: (item: WorkItemRecord) => Promise<"read" | "write">;
 }): GitHubIntegration {
-  const installation = createGitHubInstallationCheck({
-    home: input.runtime.env.home,
-    env: input.env,
-    ...(input.resolveApp ? { resolve: input.resolveApp } : {}),
-  });
+  const installation = createGitHubInstallationCheck({ resolve: input.resolveApp });
   return {
     recoveryUrl: dashboardUrl(
       input.runtime.publicUrl ?? "http://127.0.0.1:8787",
@@ -4591,13 +4514,6 @@ if (import.meta.main || compiled()) {
    * exists.
    */
   console.log(`paws ready · ${origin}\ndashboard ${dashboardUrl(origin)}`);
-}
-
-export function gitHostToken(provider: AuthTokenProvider): GitHubTokenProvider {
-  return {
-    mode: provider.source,
-    tokenFor: (purpose) => provider.token(purpose),
-  };
 }
 
 function acceptedIssueChange(event: AcceptedLinearEvent): {

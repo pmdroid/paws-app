@@ -2,7 +2,7 @@ import type { AppBotIdentity } from "../core";
 import { createAppTokenProvider, createFetchGitHubClient, gitHubAppBot } from "../github";
 import type { GitHubClient, TokenPurpose, TokenSignIn } from "../github";
 
-export type GitHubAuthSource = "app";
+type GitHubAuthSource = "app";
 
 export type GitHubFetch = (input: string, init?: RequestInit) => Promise<Response>;
 
@@ -14,10 +14,10 @@ export type GitHubTokenProvider = {
   signIn(purpose: TokenPurpose): Promise<TokenSignIn>;
   user(): Promise<{ login: string; id: number }>;
   readonly source: GitHubAuthSource;
-  botIdentity?(): Promise<AppBotIdentity>;
+  botIdentity(): Promise<AppBotIdentity>;
 };
 
-export type GitHubTokenProviderConfig = {
+type GitHubTokenProviderConfig = {
   auth?: GitHubAuthSource | null;
   repo?: string | null;
   access?: "read" | "write";

@@ -22,20 +22,18 @@ import {
   isWorkspaceAdmin,
   requestWorkspaceSessionSteps,
   validWorkspaceCsrf,
-  type RequestedWorkspaceSession,
 } from "../workspace";
 import { journalCaught } from "../journal";
-import { discoverGitHubInstallation } from "./github-connect-status";
+import type { GitHubSetupCalls } from "./github-setup-calls";
 import {
   createGitHubStatusCache,
   everyLimited,
   type GitHubStatus,
   type GitHubStatusCache,
 } from "./github-status-cache";
-import { randomBytes, randomUUID } from "node:crypto";
+import { createPrivateKey, randomBytes, randomUUID } from "node:crypto";
 import {
   createWorkspaceGitHubActivation,
-  createGitHubInstallationCheck,
   githubAppAuthorization,
   hash,
   newGitHubOAuthSecret,
@@ -54,13 +52,7 @@ import {
   savedGitHubWebhookSecrets,
 } from "../config";
 import { refreshStoredSecrets, saveSecret, storedSecrets } from "../credentials";
-import {
-  GitHubHttpError,
-  createFetchGitHubClient,
-  signAppJwt,
-  INSTALLATION_PERMISSIONS,
-} from "../github";
-import { GITHUB_APP_EVENTS } from "../doctor";
+import { GITHUB_APP_EVENTS, GitHubHttpError, INSTALLATION_PERMISSIONS } from "../github";
 import { readWorkspaceJson } from "../workspace";
 import { dashboardUrl } from "../dashboard-links";
 
@@ -81,6 +73,7 @@ export function createHostedGitHubConnect(options: {
   home: string;
   env: Record<string, string | undefined>;
   origin: string;
+  github: GitHubSetupCalls;
   fetch?: typeof fetch;
   now?: () => number;
   cache?: GitHubStatusCache;
@@ -92,14 +85,10 @@ export function createHostedGitHubConnect(options: {
   if (new URL(origin).protocol !== "https:")
     throw new Error("Hosted GitHub connect requires HTTPS.");
   const activation = createWorkspaceGitHubActivation(store, options.home, options.env);
-  return async (
-    request: Request,
-    signedInAs?: RequestedWorkspaceSession | null,
-  ): Promise<Response | null> => {
+  return async (request: Request): Promise<Response | null> => {
     const url = new URL(request.url);
     if (![START, CALLBACK, APP, ROTATE].includes(url.pathname)) return null;
-    const access =
-      signedInAs ?? (await store.run((q) => requestWorkspaceSessionSteps(q, request, now())));
+    const access = await store.run((q) => requestWorkspaceSessionSteps(q, request, now()));
     const selected = url.searchParams.get("workspaceId") ?? request.headers.get("x-paws-workspace");
     function* permittedSteps(q: Q) {
       const current = yield* holdWorkspaceSessionSteps(q, request, now());
@@ -156,19 +145,11 @@ export function createHostedGitHubConnect(options: {
       if (!app?.privateKeyPem) return reply({ error: "Set up the GitHub App first." }, 409);
       if (storedSecrets() === null)
         return reply({ error: "The database secret store is unavailable." }, 503);
-      const client = createFetchGitHubClient((target, init) =>
-        (options.fetch ?? fetch)(String(target), { ...init, signal: AbortSignal.timeout(30000) }),
-      );
+      const signingApp = { ...app, privateKeyPem: app.privateKeyPem };
       const send = async (secret: string) => {
         try {
-          const token = signAppJwt(app.appId, app.privateKeyPem!);
-          const sent = {
-            method: "PATCH" as const,
-            path: "/app/hook/config",
-            token,
-            body: { secret },
-          };
-          return (await client.request(sent)).status === 200;
+          const signal = AbortSignal.timeout(30000);
+          return await options.github.saveWebhookSecret(signingApp, secret, signal);
         } catch (caught) {
           journalCaught(caught, "github-connect.rotateWebhookSecret.send", null);
           return false;
@@ -288,23 +269,17 @@ export function createHostedGitHubConnect(options: {
           400,
         );
       }
-      let token: string;
       try {
-        token = signAppJwt(input.appId!, input.privateKeyPem!);
+        createPrivateKey(input.privateKeyPem!);
       } catch {
         return reply({ error: "The private key must be a valid RSA PEM private key." }, 400);
       }
-      const client = createFetchGitHubClient((target, init) =>
-        (options.fetch ?? fetch)(String(target), {
-          ...init,
-          signal: AbortSignal.any([request.signal, AbortSignal.timeout(30000)]),
-        }),
-      );
       try {
-        const response = await client.request({ method: "GET", path: "/app", token });
-        if (response.status !== 200) throw new GitHubHttpError(response);
-        const app = response.body as { id?: number; client_id?: string; message?: string };
-        if (String(app.id) !== input.appId || app.client_id !== input.clientId)
+        const app = await options.github.registration(
+          { appId: input.appId!, privateKeyPem: input.privateKeyPem! },
+          AbortSignal.any([request.signal, AbortSignal.timeout(30000)]),
+        );
+        if (app.appId !== input.appId || app.clientId !== input.clientId)
           return reply(
             { error: "The App ID and OAuth client ID must belong to the same GitHub App." },
             400,
@@ -386,12 +361,7 @@ export function createHostedGitHubConnect(options: {
       if (cached) return reply(cached);
       try {
         const signal = AbortSignal.any([request.signal, AbortSignal.timeout(30000)]);
-        const discovered = await discoverGitHubInstallation(
-          app,
-          repositories,
-          signal,
-          options.fetch,
-        );
+        const discovered = await options.github.discover(app, repositories, signal);
         const expected = repositories.map((name) => name.toLowerCase()).sort();
         const approved: unknown = connection ? JSON.parse(connection.repositories) : null;
         let connected = Boolean(
@@ -405,12 +375,7 @@ export function createHostedGitHubConnect(options: {
           ) === JSON.stringify(expected),
         );
         if (connected) {
-          const check = createGitHubInstallationCheck({
-            home: options.home,
-            env: options.env,
-            fetch: options.fetch,
-            resolve: (repository) => activation.resolve(repository),
-          });
+          const check = options.github.check((repository) => activation.resolve(repository));
           connected = await everyLimited(repositories, 8, (repository) =>
             check(repository, "write", signal),
           );
@@ -523,11 +488,10 @@ export function createHostedGitHubConnect(options: {
           );
         }
         try {
-          const discovered = await discoverGitHubInstallation(
+          const discovered = await options.github.discover(
             discoveredApp,
             repositories,
             AbortSignal.any([request.signal, AbortSignal.timeout(30000)]),
-            options.fetch,
           );
           if (!(await permitted())) return await denied();
           if (
@@ -545,11 +509,7 @@ export function createHostedGitHubConnect(options: {
             );
           installationId = discovered.installationId;
         } catch (caughtError5) {
-          journalCaught(
-            caughtError5,
-            "github-connect.createHostedGitHubConnect.discoverGitHubInstallation",
-            null,
-          );
+          journalCaught(caughtError5, "github-connect.createHostedGitHubConnect.discover", null);
           if (!(await permitted())) return denied();
           return Response.json(
             {
