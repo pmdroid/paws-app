@@ -1,3 +1,4 @@
+import { itemAgentSteps, itemAgentWaitSteps, unsupportedProviderCommand } from "./workspace-agent";
 import { vmRetryQuestionSteps } from "./vm-retry";
 import {
   activitySession,
@@ -5425,6 +5426,12 @@ export class Orchestrator {
     if (!(await this.checkRunProfiles(item, run.id))) return;
     item = (await this.store.run((q) => getWorkItemSteps(q, item.id)))!;
     const profile = (await this.profileSnapshot(run.id)).implementer;
+    // Why: Classification can select a response mode after scheduler admission.
+    const reason = unsupportedProviderCommand(profile.agent, mode);
+    if (reason) {
+      await this.askUnchangingError(item, reason);
+      return;
+    }
     const live = await this.beginLive(item.id, run.id);
     if (pawsOnlySession(item)) await this.deliverPendingSessionMessages(item.id);
     const controller = live.controller;
@@ -12341,6 +12348,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     item: WorkItemRecord,
     config: ReturnType<typeof loadSettings>,
   ): Steps<AgentProfiles | undefined> {
+    if (yield* itemAgentWaitSteps(q, item.id)) return undefined;
     const { recoveryAgent } = yield* pendingRestartHandoffSteps(q, item.id);
     const current = item.currentRunId ? yield* getRunSteps(q, item.currentRunId) : null;
     const saved =
@@ -12711,6 +12719,11 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     };
     const thoughts: string[] = [];
     const requested = resolveAgentProfiles(config);
+    const workspaceChoice = yield* itemAgentSteps(q, itemId);
+    if (workspaceChoice) {
+      if (!workspaceChoice.profile) throw new Error(workspaceChoice.reason);
+      requested.implementer = workspaceChoice.profile;
+    }
     const roles = ["implementer", "reviewer"] as const;
     const matches = (a: AgentProfile, b: AgentProfile) =>
       a.agent === b.agent && a.model === b.model;
@@ -15716,8 +15729,10 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       const saved = await this.readProfileSnapshot(run.id);
       if (!saved) continue;
       if (applies && !applies(saved)) continue;
+      const chosen = await this.store.run((q) => itemAgentSteps(q, run.itemId));
+      if (chosen?.reason) continue;
       const selection: ProfileSelection & Pick<ProfileSnapshot, "sources"> =
-        saved.repositoryConfig || this.options.readRepositoryConfig
+        chosen || saved.repositoryConfig || this.options.readRepositoryConfig
           ? await this.selectRunProfiles(run.itemId, config, saved.repositoryConfig, saved, true)
           : await this.resolveProfileModels(run.itemId, resolveAgentProfiles(config), saved);
       if (saved.sources?.implementer === "override") {
@@ -15812,10 +15827,20 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const saved = await this.readProfileSnapshot(runId);
     if (saved) return this.withReviewerModels(runId, saved);
     const profiles = resolveAgentProfiles(loadSettings(this.options.pawsRoot));
-    const run = this.options.modelCatalogs
-      ? await this.store.run((q) => getRunSteps(q, runId))
-      : null;
-    const selection = run ? await this.resolveProfileModels(run.itemId, profiles) : { profiles };
+    const run = await this.store.run((q) => getRunSteps(q, runId));
+    if (run) {
+      const chosen = await this.store.run((q) => itemAgentSteps(q, run.itemId));
+      if (chosen) {
+        if (!chosen.profile) throw new Error(chosen.reason);
+        if (chosen.profile.agent !== run.agent || !isImplementer(run.agent))
+          throw new Error("The saved coding agent profile is missing for " + run.agent);
+        profiles.implementer = chosen.profile;
+      }
+    }
+    const selection =
+      run && this.options.modelCatalogs
+        ? await this.resolveProfileModels(run.itemId, profiles)
+        : { profiles };
     const now = this.now();
     const snapshot: ProfileSnapshot = {
       ...selection,
@@ -15922,6 +15947,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         !(check.minChangedLines !== undefined && check.minChangedLines > 0),
     );
     if (!requirements.length) return;
+    const reason = unsupportedProviderCommand(profiles.implementer.agent, "probe");
+    if (reason) throw new Error(reason);
     const identities: AgentIdentity[] = [];
     for (const role of ["implementer", "reviewer"] as const) {
       const profile = profiles[role];

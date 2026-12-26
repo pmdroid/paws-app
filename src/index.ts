@@ -1056,15 +1056,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       { definition: pluginModule.boatVmDefinition },
       { definition: pluginModule.hetznerVmDefinition },
     ]);
-    const installations = [
-      ...(options?.pluginInstallations ?? []),
-      ...installedPlugins.vmProviders.map(({ definition }) => ({ definition })),
-      ...(githubSignIn ? [{ definition: pluginModule.githubIssuesDefinition }] : []),
-    ];
-    const experimental = experimentalSettings(paths.home).pluginSystem
-      ? pluginModule.createPluginRegistry(installations)
-      : null;
-    if (experimental && agentProviders) {
+    if (experimentalSettings(paths.home).pluginSystem && agentProviders) {
       agentPlugins = pluginModule.createAgentProviderRegistry({
         ...agentProviders,
         integrations: AGENT_PACKAGES,
@@ -1073,6 +1065,20 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       });
       agentLabels = agentPlugins.labels();
     }
+    const installations = [
+      ...(options?.pluginInstallations ?? []),
+      ...(agentPlugins?.list().flatMap(({ name }) => {
+        const provider = agentPlugins!.resolve(name);
+        return providerProgramPin(provider).program === null
+          ? []
+          : [{ definition: provider.definition }];
+      }) ?? []),
+      ...installedPlugins.vmProviders.map(({ definition }) => ({ definition })),
+      ...(githubSignIn ? [{ definition: pluginModule.githubIssuesDefinition }] : []),
+    ];
+    const experimental = experimentalSettings(paths.home).pluginSystem
+      ? pluginModule.createPluginRegistry(installations)
+      : null;
     const hetznerUi = await openHetznerUiSetup(
       store,
       envSource,
