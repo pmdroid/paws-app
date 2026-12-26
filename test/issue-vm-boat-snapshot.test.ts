@@ -100,6 +100,7 @@ function setup(boatOptions: FakeBoatOptions = {}) {
   const creates = () => boat.calls.filter((call) => call.operation === "createVm");
   return {
     boat,
+    adapter,
     bootstrap,
     snapshots,
     open,
@@ -290,3 +291,21 @@ test("stopping Paws deletes the build VM and the next start builds again at once
   await w.run();
   expect(await w.snapshots.prepared.find()).not.toBeNull();
 });
+
+test.each(["source", "trial"])(
+  "a stop while Boat allocates the %s still removes the returned VM",
+  async (phase) => {
+    const stop = new AbortController();
+    const w = setup();
+    const create = w.adapter.createRunnerVm;
+    w.adapter.createRunnerVm = async (name, size, request) => {
+      const vm = await create(name, size, request);
+      if (name.endsWith("-check") === (phase === "trial")) stop.abort();
+      return vm;
+    };
+    await w.run(stop.signal);
+    expect(stop.signal.aborted).toBe(true);
+    expect(w.boat.sandboxes.size).toBe(0);
+    expect(await w.snapshots.prepared.find()).toBeNull();
+  },
+);

@@ -1,3 +1,4 @@
+import { ChooseAgent, workspaceAgentChoiceSteps, chooseWorkspaceAgentSteps, type Db } from "../db";
 import { journalCaught } from "../journal";
 import { createHash, timingSafeEqual } from "node:crypto";
 import {
@@ -28,6 +29,7 @@ import { reviewerRunnerWarnings, type RunnerReadiness } from "./reviewer-runners
 import { checkAgentDefaults, type AgentFleet } from "./agent-fleet";
 
 export type AgentSettingsOptions = {
+  workspaceChoice?: { store: Db; workspaceId: string; userId: string };
   trustedOrigin?: string;
   home: string;
   csrfToken: string;
@@ -115,12 +117,16 @@ export async function handleAgentSettingsRequest(
     return json({ error: "Agent settings are only available on the local Paws origin" }, 403);
   if (options.role !== undefined && !isWorkspaceAdmin(options.role))
     return json({ error: "Only workspace admins can view and change agent settings." }, 403);
+  const scope = options.workspaceChoice;
   if (request.method === "GET" && url.pathname === SETTINGS_PATH) {
     try {
       const config = loadSettings(options.home);
       const env = config.deploymentDefaults.env ?? {};
       return json({
         ...agentSettingsView(readAgentSettings(config), env),
+        workspaceChoice: scope
+          ? await scope.store.run((q) => workspaceAgentChoiceSteps(q, scope.workspaceId))
+          : undefined,
         merge: ciFixSettingsView(readMergeSettings(config).ciFixAttempts, env),
         queue: readQueueSettings(config),
         revision: settingsRevision(options.home),
@@ -139,6 +145,30 @@ export async function handleAgentSettingsRequest(
   } catch (caughtError2) {
     journalCaught(caughtError2, "handler.handleAgentSettingsRequest.readJson", null);
     return json({ error: "Expected a JSON body of at most 128 KiB" }, 400);
+  }
+  // Why: Older queue forms echo the whole GET view. Only a separate choice request can change the agent.
+  if (
+    isRecord(body) &&
+    isRecord(body.queue) &&
+    isRecord(body.workspaceChoice) &&
+    Array.isArray(body.workspaceChoice.agents) &&
+    !Object.hasOwn(body.workspaceChoice, "agent")
+  )
+    delete body.workspaceChoice;
+  if (isRecord(body) && Object.hasOwn(body, "workspaceChoice")) {
+    if (!scope) return json({ error: "Workspace required" }, 403);
+    const parsed = ChooseAgent.safeParse(body.workspaceChoice);
+    if (Object.keys(body).length !== 1 || !parsed.success)
+      return json({ error: "Invalid agent choice" }, 400);
+    const status = await scope.store.transaction((q) =>
+      chooseWorkspaceAgentSteps(q, scope, parsed.data, Date.now()),
+    );
+    return json(
+      status === 200
+        ? { ok: true }
+        : { error: status === 409 ? "Agent settings changed" : "Agent unavailable" },
+      status,
+    );
   }
   const deployment = readSettingsDefaults(options.home) ?? loadDeploymentDefaults();
   let settings;
@@ -279,6 +309,9 @@ export async function handleAgentSettingsRequest(
   }
   return json({
     ...agentSettingsView(settings, deployment.env ?? {}),
+    workspaceChoice: scope
+      ? await scope.store.run((q) => workspaceAgentChoiceSteps(q, scope.workspaceId))
+      : undefined,
     merge: ciFixSettingsView(deployment.ciFixAttempts, deployment.env ?? {}),
     queue: savedQueue,
     revision: settingsRevision(options.home),

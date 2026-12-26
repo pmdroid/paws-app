@@ -1,4 +1,11 @@
 import { createHash, timingSafeEqual } from "node:crypto";
+import { appResponse, appState } from "./app-state";
+import {
+  loadHootIntegration as parseHootConfig,
+  createHootApp,
+  type HootConfig,
+  type ConnectedApp,
+} from "../plugins";
 import { openSecret } from "../credentials";
 import {
   hootItemState,
@@ -23,7 +30,6 @@ import {
   LINK_EXCHANGE,
   LINK_REVOKE,
   LINK_START,
-  type HootConfig,
   type HootIssueActor,
 } from "./hoot-links";
 import { createHootWork, HOOT_WORK_PATH, hootWorkId, hootWorkInput } from "./hoot-work";
@@ -32,7 +38,6 @@ export const HOOT_CONNECTION_PATH = "/api/integrations/hoot/v1/connection";
 export const HOOT_LINK_CURRENT_PATH = "/api/integrations/hoot/v1/links/current";
 export const HOOT_ISSUES_PATH = "/api/integrations/hoot/v1/issues";
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const hex = /^[0-9a-f]{64}$/;
 const fail = (status: number, error: string) => jsonResponse({ error }, status);
 const unavailable = () => fail(503, "Paws could not verify or complete the request.");
 const browserPath = (path: string) => path.startsWith(`${LINK_APPROVE}/`);
@@ -40,103 +45,8 @@ const servicePath = (path: string) =>
   path === LINK_START || path === LINK_EXCHANGE || path === LINK_REVOKE;
 
 export const APP_CALLBACK_PATH = "/auth/paws/callback";
-
-function httpsUrl(value: string | undefined, path: string) {
-  try {
-    const url = new URL(value ?? "");
-    return url.protocol === "https:" &&
-      url.pathname === path &&
-      !url.search &&
-      !url.hash &&
-      !url.username &&
-      !url.password
-      ? url
-      : null;
-  } catch {
-    return null;
-  }
-}
-
-const workspaceIdPattern = /^[A-Za-z0-9_-]{1,64}$/;
-
-export function loadHootIntegration(env: Record<string, string | undefined>): HootConfig | null {
-  const {
-    PAWS_HOOT_TOKEN_SHA256,
-    PAWS_HOOT_ORGANIZATION_ID: organizationId,
-    PAWS_HOOT_TEAM_ID: teamId,
-    PAWS_HOOT_PROJECT_ID: projectId,
-    PAWS_HOOT_CALLBACK_URL,
-    PAWS_HOOT_LINEAR_CLIENT_ID: clientId,
-    PAWS_HOOT_WORKSPACE_ID: workspaceId,
-    PAWS_HOOT_CREATES: creates,
-  } = env;
-  if (
-    !PAWS_HOOT_TOKEN_SHA256 &&
-    !organizationId &&
-    !teamId &&
-    !projectId &&
-    !PAWS_HOOT_CALLBACK_URL &&
-    !clientId &&
-    !workspaceId &&
-    !creates
-  )
-    return null;
-  const callback = httpsUrl(PAWS_HOOT_CALLBACK_URL, APP_CALLBACK_PATH);
-  const origin = httpsUrl(env.PAWS_PUBLIC_URL, "/")?.origin;
-  if (creates !== undefined && creates !== "linear_issue" && creates !== "paws_work")
-    throw new Error("Set PAWS_HOOT_CREATES to paws_work.");
-  if (!organizationId && !teamId && !projectId && !clientId) {
-    if (
-      !PAWS_HOOT_TOKEN_SHA256 ||
-      !hex.test(PAWS_HOOT_TOKEN_SHA256) ||
-      !workspaceId ||
-      !workspaceIdPattern.test(workspaceId) ||
-      creates === "linear_issue" ||
-      !callback ||
-      !origin
-    )
-      throw new Error(
-        "Configure the Hoot verifier, Paws workspace ID, and exact HTTPS callback/origin together.",
-      );
-    return {
-      digest: Buffer.from(PAWS_HOOT_TOKEN_SHA256, "hex"),
-      linear: null,
-      workspaceId,
-      creates: "paws_work",
-      callback: callback.href,
-      origin,
-    };
-  }
-  if (workspaceId)
-    throw new Error(
-      "PAWS_HOOT_WORKSPACE_ID is only for a Hoot setup with no Linear values. With Linear, Hoot uses the workspace of the Linear organization.",
-    );
-  if (
-    !PAWS_HOOT_TOKEN_SHA256 ||
-    !hex.test(PAWS_HOOT_TOKEN_SHA256) ||
-    !organizationId ||
-    !uuid.test(organizationId) ||
-    !teamId ||
-    !uuid.test(teamId) ||
-    !projectId ||
-    !uuid.test(projectId) ||
-    !callback ||
-    !origin ||
-    !clientId ||
-    !/^[A-Za-z0-9_-]{8,200}$/.test(clientId)
-  )
-    throw new Error(
-      "Configure the Hoot verifier, Linear organization, team, project and client ID, and exact HTTPS callback/origin together.",
-    );
-  return {
-    digest: Buffer.from(PAWS_HOOT_TOKEN_SHA256, "hex"),
-    linear: { scope: { organizationId, teamId, projectId }, clientId },
-    workspaceId: null,
-    creates: creates === "paws_work" ? creates : null,
-    callback: callback.href,
-    origin,
-  };
-}
+export const loadHootIntegration = (env: Record<string, string | undefined>) =>
+  parseHootConfig(env, APP_CALLBACK_PATH);
 
 // Security: Old service bearers bind these exact fields. Dropping one would widen their scope.
 function scopedTokenDigest(config: HootConfig, token: string) {
@@ -214,6 +124,8 @@ export async function hootChecks(store: Db, config: HootConfig | null) {
 
 export function createHootIntegration(options: {
   config: HootConfig;
+  secretsDir?: string;
+  app?: { app: ConnectedApp; current(): Promise<boolean> } | undefined;
   tracker: LinearProjectIssues | null;
   store: Db;
   enabled: () => Promise<boolean>;
@@ -224,6 +136,7 @@ export function createHootIntegration(options: {
   ) => Promise<HootIssueActor | null>;
 }) {
   const { config, tracker, store } = options;
+  const bundled = createHootApp();
   const scope = config.linear?.scope ?? null;
   const links = createHootLinks({ config, store, member: options.member });
   const work = createHootWork({
@@ -278,6 +191,11 @@ export function createHootIntegration(options: {
     if (location.protocol !== "https:") return fail(400, "This integration requires HTTPS.");
     const browser = browserPath(path);
     if (!browser) {
+      if (
+        location.origin !== config.origin ||
+        (request.headers.has("origin") && request.headers.get("origin") !== config.origin)
+      )
+        return fail(400, "Invalid integration origin.");
       const token = /^Bearer ([0-9a-f]{64})$/.exec(request.headers.get("authorization") ?? "")?.[1];
       if (!token || !timingSafeEqual(config.digest, scopedTokenDigest(config, token)))
         return fail(401, "A Paws integration credential is required.");
@@ -294,52 +212,95 @@ export function createHootIntegration(options: {
     active++;
     try {
       const signal = AbortSignal.any([request.signal, AbortSignal.timeout(15_000)]);
+      const installed = async () => !options.app || (await options.app.current());
+      if (!(await installed())) return fail(404, "Not found.");
       if (!(await options.enabled())) return unavailable();
       if (browser) return await links.browser(request, location, signal);
       if (servicePath(path)) return await links.service(request, path, signal);
-      if (path === HOOT_LINK_CURRENT_PATH) {
-        if (request.method !== "GET") return fail(405, "Method not allowed.");
-        const grant = await links.current(request, signal);
-        if (!grant) return fail(401, "A linked Paws account is required.");
-        return (await grant.isCurrent())
-          ? jsonResponse({ valid: true })
-          : fail(401, "Link Hoot to Paws again.");
-      }
-      if (path === HOOT_CONNECTION_PATH && request.method === "GET") {
-        return jsonResponse({ ok: true, creates: config.creates });
-      }
-      if (path === HOOT_WORK_PATH && request.method === "POST") {
-        const linked = await links.current(request, signal);
-        if (!linked) return fail(401, "A linked Paws account is required.");
-        const raw = await readBoundedJson(request, 64 * 1024, 5_000).catch(() => null);
-        const input = hootWorkInput(raw);
-        if (!input)
-          return fail(
-            400,
-            "Send request_id, title, description and an optional repository as JSON.",
-          );
-        const limited = overBudget();
-        if (limited) return limited;
-        if (!(await linked.isCurrent())) return fail(401, "Link Hoot to Paws again.");
-        return await work.start(linked.actor, input);
-      }
       const workId = path.startsWith(`${HOOT_WORK_PATH}/`)
         ? path.slice(HOOT_WORK_PATH.length + 1)
         : "";
-      if (hootWorkId(workId))
-        return request.method === "GET"
-          ? await work.status(workId)
-          : fail(405, "Method not allowed.");
+      const { method } = request;
+      if (
+        path === HOOT_LINK_CURRENT_PATH ||
+        path === HOOT_CONNECTION_PATH ||
+        path === HOOT_WORK_PATH ||
+        hootWorkId(workId)
+      ) {
+        if (method !== "GET" && method !== "POST") return fail(405, "Method not allowed.");
+        const starting = path === HOOT_WORK_PATH && method === "POST";
+        const grant =
+          starting || path === HOOT_LINK_CURRENT_PATH ? await links.current(request, signal) : null;
+        if ((starting || (path === HOOT_LINK_CURRENT_PATH && method === "GET")) && !grant)
+          return fail(401, "A linked Paws account is required.");
+        const body = starting
+          ? await readBoundedJson(request, 64 * 1024, 5000).catch(() => null)
+          : null;
+        const input = starting ? hootWorkInput(body) : null;
+        if (starting) {
+          if (!input)
+            return fail(
+              400,
+              "Send request_id, title, description and an optional repository as JSON.",
+            );
+          const limited = overBudget();
+          if (limited) return limited;
+        }
+        const app = options.app?.app ?? bundled;
+        let open = true;
+        let used = false;
+        const member = async () =>
+          open &&
+          !signal.aborted &&
+          !!grant &&
+          (await installed()) &&
+          (await grant.isCurrent()) &&
+          open &&
+          !signal.aborted;
+        try {
+          const response = app.handle(
+            { method, path: path.slice("/api/integrations/hoot/v1".length), body },
+            {
+              member,
+              async start() {
+                if (used || !input || !grant)
+                  return fail(403, "A linked Paws account is required.");
+                used = true;
+                if (!(await member())) return fail(401, "Link Hoot to Paws again.");
+                return work.start(grant.actor, input);
+              },
+              async status(id) {
+                return open &&
+                  method === "GET" &&
+                  id === workId &&
+                  hootWorkId(workId) &&
+                  (await installed()) &&
+                  open &&
+                  !signal.aborted
+                  ? work.status(workId)
+                  : fail(404, "Not found.");
+              },
+              ...appState(
+                store,
+                options.secretsDir,
+                "app.state:" +
+                  createHash("sha256")
+                    .update(JSON.stringify(["hoot", budgetKey, grant?.actor.userId]))
+                    .digest("hex"),
+                member,
+              ),
+            },
+          );
+          return await appResponse(signal, response);
+        } finally {
+          open = false;
+        }
+      }
       if (statusRead) {
         if (!scope || !tracker) return fail(404, "Issue not found in the approved project.");
         return await respond(await tracker.status(scope, key, signal));
       }
-      if (
-        path === HOOT_CONNECTION_PATH ||
-        path === HOOT_ISSUES_PATH ||
-        path === HOOT_WORK_PATH ||
-        isHootIssueIdentifier(key)
-      )
+      if (path === HOOT_ISSUES_PATH || isHootIssueIdentifier(key))
         return fail(405, "Method not allowed.");
       return fail(404, "Not found.");
     } catch {

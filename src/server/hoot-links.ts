@@ -1,3 +1,4 @@
+import type { HootConfig } from "../plugins";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import {
   pruneHootStatesSteps,
@@ -32,16 +33,6 @@ const hash = (value: string) => createHash("sha256").update(value).digest("hex")
 const workRequestKey = (value: string) => hash(`paws_work:${value}`);
 const s256 = (value: string) => createHash("sha256").update(value).digest("base64url");
 const noStore = { "cache-control": "no-store", "referrer-policy": "no-referrer" };
-
-export type HootConfig = {
-  appId?: string;
-  digest: Buffer;
-  linear: { scope: LinearProjectScope; clientId: string } | null;
-  workspaceId: string | null;
-  creates: "paws_work" | null;
-  callback: string;
-  origin: string;
-};
 
 export type HootIssueActor = { workspaceId: string; userId: string; linearUserId: string };
 export type HootActor = { workspaceId: string; userId: string; linearUserId: string | null };

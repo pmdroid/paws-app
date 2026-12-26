@@ -1,6 +1,16 @@
 import { createHash, randomUUID } from "node:crypto";
 import { lookup } from "node:dns/promises";
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  mkdirSync,
+  openSync,
+  readSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { checkServerIdentity, type PeerCertificate } from "node:tls";
 import { spawnArgv } from "../closeout-spec";
@@ -83,10 +93,23 @@ async function download(
   return bytes;
 }
 
-function stored(path: string, sha256: string): Buffer | null {
+function stored(path: string, sha256: string, limit: number): Buffer | null {
   try {
-    const bytes = readFileSync(path);
-    if (digest(bytes) === sha256) return bytes;
+    const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+      // Security: Bound reads from the shared cache even when another turn replaces or grows a file.
+      const file = fstatSync(fd);
+      if (!file.isFile() || file.size > limit) return null;
+      const bytes = Buffer.alloc(file.size);
+      for (let offset = 0; offset < bytes.length;) {
+        const count = readSync(fd, bytes, offset, bytes.length - offset, null);
+        if (!count) return null;
+        offset += count;
+      }
+      if (digest(bytes) === sha256) return bytes;
+    } finally {
+      closeSync(fd);
+    }
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT")
       journalCaught(error, "runner-worker.tool.stored", null);
@@ -107,7 +130,7 @@ export async function runTool(
   const limits = input.limits ?? RUNNER_TOOL_LIMITS;
   mkdirSync(input.store, { recursive: true, mode: 0o700 });
   const kept = join(input.store, tool.sha256);
-  let program = stored(kept, tool.sha256);
+  let program = stored(kept, tool.sha256, limits.toolBytes);
   if (!program) {
     program = await download(tool, input, limits.toolBytes, signal);
     const pending = `${kept}.${randomUUID()}`;
@@ -121,7 +144,7 @@ export async function runTool(
   // Security: Other work on this runner can write to the store, so the checked bytes run from this execution's own folder.
   const executable = join(input.temporary, tool.name);
   writeFileSync(executable, program, { flag: "wx", mode: 0o700 });
-  const home = join(input.temporary, "home");
+  const home = join(input.temporary, ".home");
   mkdirSync(home, { mode: 0o700 });
   const started = performance.now();
   const ran = await spawnArgv(
