@@ -52,7 +52,7 @@ export async function followUpsFor(
         const item = yield* getWorkItemSteps(q, row.sourceRef);
         return item && { item, start: yield* workStartSteps(q, item.id) };
       });
-      if (found) native.set(row.sourceRef, found);
+      if (found && visible(found.item)) native.set(row.sourceRef, found);
     }
   const linked = (row: (typeof rows)[number]) =>
     row.sourceKind === ITEM_DEPENDENCY
@@ -62,9 +62,7 @@ export async function followUpsFor(
         : undefined;
   const shown = rows.flatMap((row) => {
     const item = linked(row);
-    return item !== undefined && (row.sourceKind === ITEM_DEPENDENCY || visible(item))
-      ? [item]
-      : [];
+    return item !== undefined && visible(item) ? [item] : [];
   });
   const pulls = await pullFactsFor(store, shown, pawsHome);
   const seen = new Set<string>();
@@ -75,8 +73,7 @@ export async function followUpsFor(
     seen.add(key);
     if (row.sourceKind === ITEM_DEPENDENCY) {
       const found = native.get(row.sourceRef);
-      if (found)
-        followUps.push(nativeFollowUp(found, pulls.get(found.item.id), visible(found.item)));
+      if (found) followUps.push(nativeFollowUp(found, pulls.get(found.item.id)));
       continue;
     }
     const item = linked(row);
@@ -121,11 +118,7 @@ export async function followUpsFor(
 type NativeFollowUp = { item: WorkItemRecord; start: WorkStartRecord | null };
 
 /* Invariant: A follow-up kept in Paws. Until someone starts it, it is proposed: it has no page yet, and the row carries what the Start and Dismiss buttons send. */
-function nativeFollowUp(
-  found: NativeFollowUp,
-  pull: PullFacts | undefined,
-  linkable: boolean,
-): StatusFollowUp {
+function nativeFollowUp(found: NativeFollowUp, pull: PullFacts | undefined): StatusFollowUp {
   const { item, start } = found;
   const identifier = publicId(item);
   const title = item.title?.trim() || identifier;
@@ -142,7 +135,7 @@ function nativeFollowUp(
     title,
     started: !dismissed,
     ...(dismissed ? { dismissed: true } : { state: itemState(item.state) }),
-    ...(linkable && !dismissed ? { path: dashboardIssuePath(identifier) } : {}),
+    ...(!dismissed ? { path: dashboardIssuePath(identifier) } : {}),
     ...pullFor(pull),
   };
 }

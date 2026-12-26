@@ -217,6 +217,10 @@ describe("follow-ups on the issue page", () => {
         }),
       );
     const origin = await detail(db, "ENG-1");
+    expect((await detail(db, "ENG-1", ["s1"])).followUps.slice(2)).toEqual([]);
+    expect((await detail(db, "ENG-1", ["s1", "item:W-1"])).followUps.slice(2)).toEqual([
+      expect.objectContaining({ title: "Step W-1" }),
+    ]);
     expect(origin.followUps.slice(2)).toEqual([
       {
         identifier: "W-1",
