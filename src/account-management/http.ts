@@ -2,12 +2,14 @@ import { SUPPORTED_AGENTS } from "../core";
 import { z } from "zod";
 import {
   AgentAccountError,
+  AGENT_ACCOUNT_NAMES,
+  type AgentAccountOverview,
   agentCredentialCiphertextSteps,
   bindToOwnerRunnersSteps,
   getAgentAccountSteps,
   agentAccountOverviewSteps,
+  lockUsageAccountSteps,
   createAgentAccountSteps,
-  AGENT_ACCOUNT_NAMES,
   ownerHasAgentAccountSteps,
   orderAgentAccountsSteps,
   setAgentAccountEnabledSteps,
@@ -29,14 +31,13 @@ import {
 import {
   legacyAgent,
   RunnerAgentIdSchema,
-  ClaudeOAuthTokenSchema,
-  claudeTokenHealth,
   type RunnerAgentSignIn,
   type RunnerCodingAgent,
 } from "../runner-protocol";
 import { agentSignIn, type AgentProvider } from "../plugins";
 import {
   googlePlan,
+  legacySignInMethod,
   accountProvider,
   guardedProvider,
   runnerAgentSignInRefusal,
@@ -50,15 +51,19 @@ import { PastedKey, saveApiKeySteps, workspaceKeys, workspacePayer } from "./wor
 const CENTRAL =
   /^\/api\/runners\/agent-accounts(?:\/(order)|\/([A-Za-z0-9][A-Za-z0-9_-]{0,127})(?:\/(extra-usage|enabled|sign-in|credential|device|token|api-key|google-sign-in|google-terms))?)?$/;
 
-const agent = z.union([
-  z.enum(SUPPORTED_AGENTS),
-  RunnerAgentIdSchema.refine((id) => !legacyAgent(id)),
-]);
+const builtins = z.enum(SUPPORTED_AGENTS);
+const retired = (id: string) =>
+  legacyAgent(id) && !builtins.safeParse(id).success ? AGENT_ACCOUNT_NAMES[id] : undefined;
+const TokenHealth = z.object({
+  health: z.enum(["healthy", "expiring"]),
+  expiresAt: z.int().nonnegative(),
+});
+const Agent = z.union([builtins, RunnerAgentIdSchema.refine((id) => !legacyAgent(id))]);
 const PLUGIN_ACTIONS = new Set(["api-key", "credential", "device", "enabled", "token"]);
 type PluginSignIns = { keyVendor?: string; signIn?: "device" | "token"; tokenHelp?: string };
 const Rename = z.strictObject({ label: z.string().trim().min(1).max(80) });
-const Create = Rename.extend({ agent });
-const Order = z.strictObject({ agent, ids: z.array(z.string().min(1).max(128)).max(64) });
+const Create = Rename.extend({ agent: Agent });
+const Order = z.strictObject({ agent: Agent, ids: z.array(z.string().min(1).max(128)).max(64) });
 const ExtraUsage = z.strictObject({ extraUsage: z.boolean() });
 const Enabled = z.strictObject({ enabled: z.boolean() });
 
@@ -134,7 +139,7 @@ export function createAccountManagement(
     const userId = principal.userId;
     const agentName = (id: string) =>
       legacyAgent(id)
-        ? Promise.resolve(AGENT_ACCOUNT_NAMES[id])
+        ? Promise.resolve(resolve(id).label)
         : store.run(function* (q) {
             yield* [];
             return q.agentProviders?.()?.get(id);
@@ -177,8 +182,9 @@ export function createAccountManagement(
           if (action && !PLUGIN_ACTIONS.has(action))
             throw new AgentAccountError("removed", "This agent doesn't support that sign-in.");
         }
-        if (account.agent === "grok" && (action || method !== "DELETE"))
-          throw new AgentAccountError("removed", "Grok is no longer supported");
+        const removed = retired(account.agent);
+        if (removed && (action || method !== "DELETE"))
+          throw new AgentAccountError("removed", `${removed} is no longer supported`);
       };
       if (action === "google-terms" && method === "POST") {
         if (!isWorkspaceAdmin(principal.role))
@@ -203,67 +209,80 @@ export function createAccountManagement(
           agentAccountOverviewSteps(q, workspaceId, now(), userId),
         );
         const metadata = await store.transaction(function* (q) {
-          const result = [];
-          for (const account of accounts) {
-            if (account.agent === "grok") {
-              result.push(account);
-              continue;
+          function* details(account: AgentAccountOverview) {
+            const { agent, id } = account;
+            const unavailable = () => ({
+              ...account,
+              usage: { limits: [], observedAt: now(), unavailable: "Agent not installed" },
+            });
+            const installed = () => legacyAgent(agent) || q.agentProviders?.()?.has(agent);
+            if (!installed()) return unavailable();
+            if (retired(agent) || !account.credential || !options.secretsDir || !account.enabled)
+              return account;
+            const stored = yield* readAgentCredentialSteps(q, options.secretsDir, id, true);
+            const live = yield* lockUsageAccountSteps(q, id);
+            if (
+              !stored?.blob ||
+              stored.agent !== agent ||
+              live?.agent !== agent ||
+              live.ownerUserId !== userId ||
+              live.workspaceId !== workspaceId
+            )
+              return account;
+            const files: { path: string; data: string }[] = JSON.parse(stored.blob);
+            const auth = agentCredentialAuth(files);
+            // Security: A plugin may have been switched off while waiting for the credential.
+            if (!installed()) return unavailable();
+            let provider: AgentProvider;
+            try {
+              provider = resolve(agent);
+              if (provider.definition.name !== agent) return unavailable();
+            } catch {
+              return unavailable();
             }
-            const stored =
-              options.secretsDir && account.credential
-                ? yield* readAgentCredentialSteps(q, options.secretsDir, account.id, true)
-                : null;
-            const files: { path: string; data: string }[] = stored?.blob
-              ? JSON.parse(stored.blob)
-              : [];
-            const auth = stored?.blob ? agentCredentialAuth(files) : null;
-            if (auth) yield* setAgentAccountAuthSteps(q, account.id, auth);
+            const methods = provider.signIns.filter((m) => m.billing === auth);
+            const methodId =
+              live.signInMethod ??
+              (legacyAgent(agent)
+                ? legacySignInMethod(agent, files)
+                : methods.length === 1
+                  ? methods[0]?.id
+                  : undefined);
+            const signIn = methods.find((m) => m.id === methodId);
+            if (!signIn) return live.signInMethod ? unavailable() : account;
+            if (live.auth !== auth) {
+              yield* setAgentAccountAuthSteps(q, id, auth);
+              if (!installed()) return unavailable();
+            }
             if (auth === "api_key") {
-              result.push({
+              return {
                 ...account,
                 auth,
                 usage: { limits: [], observedAt: now(), unavailable: "Billed per use" },
-              });
-              continue;
+              };
             }
-            if (!legacyAgent(account.agent)) {
-              result.push(account);
-              continue;
-            }
-            if (account.signInMethod) {
-              let email: string | null = null;
-              try {
-                const signIn = agentSignIn(
-                  resolve(account.agent),
-                  "subscription",
-                  account.signInMethod,
-                );
-                if (signIn.kind === "browser")
-                  email = signIn.accountName?.({ files, expiresAt: 0 }) ?? null;
-              } catch {
-                email = null;
+            const credential = { files, expiresAt: 0 };
+            try {
+              if (
+                signIn.kind === "browser" &&
+                account.signInMethod === signIn.id &&
+                legacyAgent(agent)
+              ) {
+                const email = signIn.accountName?.(credential);
+                return email ? { ...account, email } : account;
               }
-              result.push(email ? { ...account, email } : account);
-              continue;
+              if (signIn.kind !== "token" || !signIn.tokenHealth) return account;
+              const token = signIn.tokenHealth(credential, now());
+              if (!token) return account;
+              const { health, expiresAt } = TokenHealth.parse(token);
+              return { ...account, health, credential: { ...account.credential, expiresAt } };
+            } catch {
+              // Security: Plugin errors may contain a credential. Keep the saved sign-in intact.
+              return account;
             }
-            const file = files.find(
-              (entry: { path: string }) => entry.path === ".claude/paws-oauth.json",
-            );
-            const token = file
-              ? ClaudeOAuthTokenSchema.parse(
-                  JSON.parse(Buffer.from(file.data, "base64").toString("utf8")),
-                )
-              : null;
-            result.push({
-              ...account,
-              ...(token
-                ? {
-                    health: claudeTokenHealth(token.expiresAt, now()),
-                    credential: { ...account.credential, expiresAt: token.expiresAt },
-                  }
-                : {}),
-            });
           }
+          const result = [];
+          for (const account of accounts) result.push(yield* details(account));
           const installed = q.agentProviders?.();
           const ids = new Set(
             [...(installed?.keys() ?? []), ...accounts.map((a) => a.agent)].filter(
@@ -455,7 +474,6 @@ export function createAccountManagement(
         if (refused) return refused;
         const account = await store.run((q) => getAgentAccountSteps(q, workspaceId, accountId!));
         const codingAgent = account.agent;
-        if (codingAgent === "grok") return json({ error: "Grok is no longer supported" }, 400);
         const signIn = agentSignIn(resolve(codingAgent), "api_key");
         if (signIn.kind !== "api-key")
           return json({ error: "API key sign-in is unavailable." }, 503);
