@@ -327,7 +327,7 @@ import {
   usePublicationRepositories,
 } from "./git";
 import { startHost, createLagWatchdog, createProcessMetrics } from "./host";
-import { providerProgramPin, recoverRunnerWorkStall } from "./runner-work";
+import { agentRequestFile, providerProgramPin, recoverRunnerWorkStall } from "./runner-work";
 import {
   checkRedelegation,
   createInboxStore,
@@ -2073,6 +2073,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       store,
       plugin,
       bootstrap: () => issueVmBootstrap(id),
+      agents: () => {
+        const names = agentPlugins?.list().map((agent) => agent.name) ?? [];
+        return agentRequestFile({ forWorkspace: () => agentPlugins }, names);
+      },
       readToken: () => readVmProviderToken(paths.home, id),
       enabled: () =>
         issueVmProviders().includes(id) &&

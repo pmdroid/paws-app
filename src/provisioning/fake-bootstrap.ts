@@ -18,6 +18,7 @@ export type FakeBootstrapCall =
   | { step: "enroll"; vm: string }
   | { step: "startRunner"; vm: string }
   | { step: "resetIdentity"; vm: string }
+  | { step: "installAgents"; vm: string }
   | { step: "sealImage"; vm: string }
   | { step: "checkImage"; vm: string };
 
@@ -35,6 +36,7 @@ export type FakeBootstrap = RunnerBootstrap & {
   readonly staged: Map<string, string>;
   readonly tokens: string[];
   readonly installed: Set<string>;
+  readonly agentRequests: string[];
   fail(
     step: FakeBootstrapCall["step"],
     message: string,
@@ -53,6 +55,7 @@ const STEP: Record<FakeBootstrapCall["step"], BootstrapStep> = {
   enroll: "enroll",
   startRunner: "start",
   resetIdentity: "reset",
+  installAgents: "image",
   sealImage: "image",
   checkImage: "image",
 };
@@ -62,6 +65,7 @@ export function createFakeBootstrap(options: FakeBootstrapOptions = {}): FakeBoo
   const staged = new Map<string, string>();
   const tokens: string[] = [];
   const installed = new Set<string>();
+  const agentRequests: string[] = [];
   const running = new Map<string, number>();
   type Failure = { step: FakeBootstrapCall["step"]; message: string; times: number };
   const failures: (Failure & { join?: TailnetJoinFailure | undefined })[] = [];
@@ -93,6 +97,7 @@ export function createFakeBootstrap(options: FakeBootstrapOptions = {}): FakeBoo
     staged,
     tokens,
     installed,
+    agentRequests,
 
     fail(step, message, times = 1, join) {
       failures.push({ step, message, times, join });
@@ -172,6 +177,11 @@ export function createFakeBootstrap(options: FakeBootstrapOptions = {}): FakeBoo
     async resetIdentity(vm) {
       record("resetIdentity", vm);
       enrolled.delete(vm);
+    },
+
+    async installAgents(vm, requests) {
+      record("installAgents", vm);
+      agentRequests.push(requests);
     },
 
     async sealImage(vm) {

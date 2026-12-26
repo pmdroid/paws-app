@@ -118,6 +118,7 @@ export type RunnerBootstrap = {
   enroll(vm: string): Promise<EnrolledRunner>;
   startRunner(vm: string, mode?: "issue-vm"): Promise<void>;
   resetIdentity(vm: string): Promise<void>;
+  installAgents(vm: string, requests: string, budgetMs: number, check?: () => void): Promise<void>;
   sealImage(vm: string): Promise<void>;
   checkImage(vm: string): Promise<void>;
 };
@@ -195,6 +196,7 @@ export function createRunnerBootstrap(options: RunnerBootstrapOptions): RunnerBo
     script: string,
     budgetMs: number,
     secret?: string,
+    check?: () => void,
   ): Promise<VmExecResult> {
     const ended = (what: string, log: string) => {
       const detail = logTail(log, secret);
@@ -207,6 +209,7 @@ export function createRunnerBootstrap(options: RunnerBootstrapOptions): RunnerBo
       throw failure(step, vm, `could not start ${name}`, started);
     while (true) {
       await clock.sleep(interval);
+      check?.();
       const polled = await exec(step, vm, pollCommand(name));
       if (polled.exitCode !== 0) throw failure(step, vm, `could not read ${name}`, polled);
       const newline = polled.stdout.indexOf("\n");
@@ -488,6 +491,26 @@ export function createRunnerBootstrap(options: RunnerBootstrapOptions): RunnerBo
         throw failure("reset", vm, "could not remove the runner identity", result);
     },
 
+    async installAgents(vm, requests, budgetMs, check) {
+      await checkInstalled(vm);
+      for (let at = 0; at < requests.length; at += AGENT_REQUEST_PART) {
+        const part = requests.slice(at, at + AGENT_REQUEST_PART);
+        const staged = await exec("image", vm, stageAgentsCommand(part, at === 0));
+        if (staged.exitCode !== 0) throw failure("image", vm, "could not stage the agents", staged);
+      }
+      const installed = await detached(
+        "image",
+        "agents-install",
+        vm,
+        INSTALL_AGENTS_COMMAND,
+        budgetMs,
+        undefined,
+        check,
+      );
+      if (installed.exitCode !== 0)
+        throw failure("image", vm, "could not install the agents", installed);
+    },
+
     async sealImage(vm) {
       await checkInstalled(vm);
       if (pinned.tailscale !== null) await installTailscale("image", vm, pinned.tailscale);
@@ -650,6 +673,7 @@ type DetachedStep =
   | "tailnet-join"
   | "tailnet-reach"
   | "enroll"
+  | "agents-install"
   | "image-check"
   | "runner-start"
   | "runner-reset";
@@ -728,6 +752,35 @@ const START_INSTALL_COMMAND = [
   `sudo systemctl reset-failed ${BOOTSTRAP_UNIT} 2>/dev/null || true`,
   `sudo systemd-run --unit=${BOOTSTRAP_UNIT} --description='Paws runner bootstrap' --property=RemainAfterExit=yes /bin/sh ${BOOTSTRAP_STAGE_DIR}/run.sh`,
 ].join("; ");
+
+// Why: Providers limit one command to 64 KiB, and the request file may hold almost as much.
+const AGENT_REQUEST_PART = 32 * 1024;
+const AGENT_REQUESTS_FILE = `${BOOTSTRAP_STAGE_DIR}/agent-requests.json`;
+
+function stageAgentsCommand(part: string, first: boolean): string {
+  const write = `umask 077; cat ${first ? ">" : ">>"} ${AGENT_REQUESTS_FILE}`;
+  return `printf '%s' ${shellQuote(part)} | sudo sh -c ${shellQuote(write)}`;
+}
+
+/* Why: The runner's own installer checks and installs the agents, as it does after a heartbeat.
+ * The request file stays in the image, because without it the installer removes them again.
+ */
+const INSTALL_AGENTS_COMMAND = [
+  "set -eu",
+  `state=${RUNNER_STATE_DIR}`,
+  'install -d -o paws-runner -g paws-runner -m 0700 "$state"',
+  `install -o paws-runner -g paws-runner -m 0600 ${AGENT_REQUESTS_FILE} "$state/agent-requests.next"`,
+  'mv -f "$state/agent-requests.next" "$state/agent-requests.json"',
+  "systemctl start paws-runner-agents.service",
+  `/usr/bin/python3 -I - "$state/agent-requests.json" /var/lib/paws-runner-agents/status.json <<'EOF'`,
+  "import json, sys",
+  "wanted, status = (json.load(open(path)) for path in sys.argv[1:])",
+  'for request in wanted["requests"]:',
+  '    done = (status["agents"].get(request["agent"]) or {}).get("request") or {}',
+  '    if done.get("id") != request["id"] or done.get("status") != "installed":',
+  "        sys.exit(f\"{request['agent']} {request['version']}: {done.get('error') or 'it is not installed'}\")",
+  "EOF",
+].join("\n");
 
 // Security: VMs made from the image must not share a tailnet node key or see a staged secret.
 const SEAL_IMAGE_COMMAND = `sudo sh -c ${shellQuote(

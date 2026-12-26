@@ -1,4 +1,18 @@
-import { and, asc, eq, exists, gte, inArray, isNull, lt, ne, or, sql, type SQL } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  exists,
+  gte,
+  inArray,
+  isNull,
+  lt,
+  ne,
+  or,
+  sql,
+  type SQL,
+} from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { type Db, type Q, type Steps } from "./db";
 import { jsonField, jsonFromText, jsonText } from "./json-text";
@@ -368,6 +382,18 @@ export function* syncCursorSteps(q: Q, name: string): Steps<number | null> {
   const c = q.t.syncCursor;
   const row = yield* q.one(q.orm.select({ cursorMs: c.cursorMs }).from(c).where(eq(c.name, name)));
   return row?.cursorMs ?? null;
+}
+
+export function* syncCursorNamesSteps(q: Q, prefix: string) {
+  const c = q.t.syncCursor;
+  const rows = yield* q.all(
+    q.orm
+      .select({ name: c.name })
+      .from(c)
+      .where(sql`starts_with(${c.name}, ${prefix})`)
+      .orderBy(desc(c.cursorMs)),
+  );
+  return rows.map((row) => row.name);
 }
 
 export async function syncCursor(store: Db, name: string): Promise<number | null> {
