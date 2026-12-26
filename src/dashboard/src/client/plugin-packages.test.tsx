@@ -26,6 +26,7 @@ const tracker = {
   installedAt: 1,
   state: "running" as const,
   problem: null,
+  bundledCopy: null,
 };
 let window: Window;
 let root: HTMLElement;
@@ -42,7 +43,7 @@ beforeEach(() => {
   root = document.body.appendChild(document.createElement("div"));
   listing = {
     canInstall: true,
-    bundled: [{ id: "linear", kind: "issue-provider", label: "Linear" }],
+    bundled: [{ id: "linear", kind: "issue-provider", label: "Linear", version: null }],
     plugins: [],
     moved: [],
     available: [],
@@ -84,8 +85,8 @@ async function open() {
   mountPluginPackages(root, "https://paws.example.test");
   await shows("Included with Paws");
 }
-async function check(version: string, needs: string[]) {
-  const { package: name, id, kind, label } = tracker;
+async function check(version: string, needs: string[], plugin: object = {}) {
+  const { package: name, id, kind, label } = { ...tracker, ...plugin };
   answers.push(() =>
     Response.json({ preview: { package: name, version, id, kind, label, needs } }),
   );
@@ -97,7 +98,7 @@ async function check(version: string, needs: string[]) {
 }
 
 test("a bundled connected app shows its plugin kind", async () => {
-  listing.bundled.push({ id: "hoot", kind: "connected-app", label: "Hoot" });
+  listing.bundled.push({ id: "hoot", kind: "connected-app", label: "Hoot", version: null });
   await open();
   expect(text()).toContain("Connected app");
 });
@@ -149,6 +150,49 @@ test("an update names both versions and what is new", async () => {
   expect(text()).toContain("Version 1.0.0 → 2.0.0");
   expect(text()).toContain("New in this version: files.");
   expect(button("Update plugin")).toBeDefined();
+});
+
+test("a package for an agent that ships with Paws says which copy work uses", async () => {
+  const agent = { ...tracker, kind: "agent-provider" as const, bundledCopy: "1.0.0" };
+  const problem = "The plugin failed to start.";
+  listing.plugins = [
+    {
+      ...agent,
+      id: "claude",
+      package: "@pmdroid/paws-plugin-claude",
+      label: "Claude",
+      version: "3.0.0",
+    },
+    {
+      ...agent,
+      id: "codex",
+      package: "@pmdroid/paws-plugin-codex",
+      label: "Codex",
+      state: "failed",
+      problem,
+    },
+  ];
+  listing.bundled.push({
+    id: "opencode",
+    kind: "agent-provider",
+    label: "OpenCode",
+    version: "1.0.0",
+  });
+  await open();
+  const own = "Work uses the copy that ships with Paws, version 1.0.0.";
+  expect(text()).toContain(`@pmdroid/paws-plugin-claude · version 3.0.0. ${own}`);
+  expect(text()).toContain("Not in use yet");
+  expect(text()).toContain(`${problem} ${own}`);
+  expect(text()).toContain("Coding agent · version 1.0.0");
+  const unused = "Work stays on the copy that ships with Paws for now.";
+  for (const id of ["opencode", "codex"]) {
+    await check("3.1.0", [], { package: `@pmdroid/paws-plugin-${id}`, id, kind: "agent-provider" });
+    expect(text()).toContain(unused);
+    button("Cancel").click();
+    await settleReactWork();
+  }
+  await check("1.0.0", [], { id: "acme", kind: "agent-provider" });
+  expect(text()).not.toContain(unused);
 });
 
 test("a failed start shows its reason and the version that runs instead", async () => {

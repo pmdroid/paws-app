@@ -15,6 +15,8 @@ You need to be an admin, and this Paws must have exactly one workspace.
 
 A tracker then appears under **Workspace › Integrations**, where you connect it. A coding agent appears under **Workspace › Agents**, where an admin chooses it. The agent chosen before stays until then. If an agent has settings of its own, turn on **Workspace › Experimental › Plugin system**, restart Paws and set them under **Workspace › Plugins**. Paws keeps using them when you turn that off again. A cloud VM provider can be installed, but not chosen for work yet.
 
+Claude, Codex and OpenCode ship with Paws. Only our own packages, `@pmdroid/paws-plugin-claude`, `-codex` and `-opencode`, may take their place. For now, work stays on the copy that ships with Paws even when one of them is installed, and the Plugins page shows which version is in use. Another plugin can still choose a similar label, so check the package name before you install it.
+
 ## Update a plugin
 
 Paws never updates a plugin by itself. Select **Update** next to the plugin, enter the new version and restart Paws. The old version stays until the new one has started. If the new one fails, the old one runs and the page shows the reason. An agent that is working finishes its turn on the old version, and its next turn uses the new one. If the new version can't use the saved settings, the work stops and says so.

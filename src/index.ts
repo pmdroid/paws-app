@@ -290,6 +290,7 @@ import {
   createPluginPackages,
   handlePluginPackages,
   installedPluginChecks,
+  keepBundledAgents,
   movedPluginChecks,
   pluginSetup,
   runPluginCli,
@@ -891,7 +892,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     throw error;
   });
   const { createBoat } = await import("./plugins");
-  const { boat: installedBoat, ...installedPlugins } = takeInstalledBoat(startedPlugins);
+  const bundledAgents =
+    options?.bundledAgents ?? (await import("./plugins")).builtinAgentProviders();
+  const { boat: installedBoat, ...installedPlugins } = takeInstalledBoat(
+    keepBundledAgents(startedPlugins, bundledAgents),
+  );
   const agentProviders = installedPlugins.agentProviders.length
     ? {
         experimental: () => [
@@ -908,8 +913,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   let agentPlugins: ReturnType<typeof import("./plugins").createAgentProviderRegistry> | undefined;
   const pluginAgent = (agent: string) => agentPlugins?.find(agent);
   const vmCatalogues = buildIssueVmProviders(installedPlugins.vmProviders);
-  const bundledAgents =
-    options?.bundledAgents ?? (await import("./plugins")).builtinAgentProviders();
   const installedAgents = () => [
     ...bundledAgents,
     ...(agentPlugins?.list().map(({ name }) => agentPlugins!.resolve(name)) ?? []),

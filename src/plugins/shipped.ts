@@ -50,6 +50,27 @@ export const MOVED_PLUGINS: readonly MovedPlugin[] = [
     package: "@pmdroid/paws-plugin-jira",
     release: null,
   },
+  {
+    kind: "agent-provider",
+    id: "claude",
+    label: "Claude",
+    package: "@pmdroid/paws-plugin-claude",
+    release: null,
+  },
+  {
+    kind: "agent-provider",
+    id: "codex",
+    label: "Codex",
+    package: "@pmdroid/paws-plugin-codex",
+    release: null,
+  },
+  {
+    kind: "agent-provider",
+    id: "opencode",
+    label: "OpenCode",
+    package: "@pmdroid/paws-plugin-opencode",
+    release: null,
+  },
 ];
 
 /* Why: What people can recognise as a plugin and that still ships with Paws. The built-in stages always run, so they aren't listed. */
