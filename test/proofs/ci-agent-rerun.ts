@@ -7,7 +7,7 @@ import {
   listJobs,
   listWorkItems,
 } from "../../src/db";
-import { createFakeCiRuns, fakeMergeReadiness } from "../../src/github";
+import { createFakeCiRuns, fakeMergeReadiness } from "../../packages/plugin-github/src/github";
 import { acceptGitHubDelivery, itemCiJob } from "../../src/loop";
 import { gitHubHost } from "../ci-host";
 import close from "./unchanged-pull-close";

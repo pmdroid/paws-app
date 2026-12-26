@@ -4,7 +4,11 @@ import { type Proof } from "./harness";
 const rebasePrompts: string[] = [];
 
 export default {
-  covers: ["src/merge/advance.ts", "src/merge/merge-denied.ts", "src/github/merge.ts"],
+  covers: [
+    "src/merge/advance.ts",
+    "src/merge/merge-denied.ts",
+    "packages/plugin-github/src/github/merge.ts",
+  ],
   summary:
     "GitHub refuses the squash merge with 405 because the pull request has merge conflicts; Paws sends the item back to its agent to rebase, with one merge-conflict thought and no question.",
   agent: (input) => {

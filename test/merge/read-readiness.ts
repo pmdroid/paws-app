@@ -1,7 +1,7 @@
 import type { GitHubResponse } from "../../src/git";
-import type { FakeCheckContext, GitHubClient } from "../../src/github";
-import { fakeMergeReadiness } from "../../src/github";
-import { gitHubRepository } from "../../src/code-host";
+import type { FakeCheckContext, GitHubClient } from "../../packages/plugin-github/src/github";
+import { fakeMergeReadiness } from "../../packages/plugin-github/src/github";
+import { gitHubRepository } from "../../packages/plugin-github/src/host";
 import { readState, withLogs } from "../../src/merge/host";
 import type { Readiness } from "../../src/merge/readiness";
 import type { StateLane } from "../../src/merge/result";

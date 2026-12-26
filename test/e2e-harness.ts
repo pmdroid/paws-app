@@ -36,7 +36,7 @@ import {
   fakeRequiredChecks,
   type createFakeGitHub,
   type GitHubClient,
-} from "../src/github";
+} from "../packages/plugin-github/src/github";
 
 const exec = promisify(execFile);
 const baseGitExec = defaultGitExec();

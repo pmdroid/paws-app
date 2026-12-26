@@ -38,7 +38,7 @@ import {
   type FakeWorkflows,
   type GitHubBinding,
   type GitHubClient,
-} from "../../src/github";
+} from "../../packages/plugin-github/src/github";
 import {
   advanceMerge,
   type MainPolicyUnreadable,
@@ -48,13 +48,17 @@ import {
 } from "../../src/merge/advance";
 import type { CodeHost } from "../../src/plugins";
 import type { RiskApproval } from "../../src/merge/mergeable";
-import { gitHubRepository } from "../../src/code-host";
+import { gitHubRepository } from "../../packages/plugin-github/src/host";
 import { mergePublication, mergePull } from "../../src/loop/merge-host";
 import { returnQueuedConflicts } from "../../src/merge/queue-conflicts";
 import type { MergeAsk } from "../../src/merge/returns";
 import type { MergeStep } from "../../src/merge/step";
 
-export { createFakeMergeQueue, fakeWorkflowCheck, type FakeWorkflows } from "../../src/github";
+export {
+  createFakeMergeQueue,
+  fakeWorkflowCheck,
+  type FakeWorkflows,
+} from "../../packages/plugin-github/src/github";
 
 const exec = promisify(execFile);
 

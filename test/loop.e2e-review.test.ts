@@ -6,7 +6,7 @@ import type { FakeScript } from "../src/acp/testing/script";
 import { createCloseoutGate } from "../src/closeout";
 import { systemClock } from "../src/core";
 import { JobLoop, OutboxDispatcher, listJobs, listWorkItems, type Db } from "../src/db";
-import { createFakeGitHub } from "../src/github";
+import { createFakeGitHub } from "../packages/plugin-github/src/github";
 import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
 import { attachOrchestrator } from "../src/loop";
 import {

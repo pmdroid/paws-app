@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, expect, test } from "bun:test";
 import { git, worktreePath } from "../src/acp";
-import { boundGitHubHost } from "../src/code-host";
+import { boundGitHubHost } from "../packages/plugin-github/src/host";
 import {
   FakeClock,
   IDENTITY_REJECTION,
@@ -20,7 +20,7 @@ import {
   recordItemPullRequest,
 } from "../src/db";
 import { createFakeRepositoryAccess } from "../src/git";
-import { createFakeGitHub, type GitHubClient } from "../src/github";
+import { createFakeGitHub, type GitHubClient } from "../packages/plugin-github/src/github";
 import { createFakeTracker } from "../src/linear";
 import { Orchestrator } from "../src/loop";
 import { KEEP_FOREIGN_COMMITS } from "../src/loop/attribution-return";

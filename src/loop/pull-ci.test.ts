@@ -36,11 +36,11 @@ import {
   type FakeReviewThread,
   type GitHubBinding,
   type GitHubClient,
-} from "../github";
+} from "../../packages/plugin-github/src/github";
 import { advanceMerge, type MergeCapabilities, type MergeStep } from "../merge";
 import { askSteps as rawAsk, findOpenQuestion } from "../questions";
 import { acceptGitHubDelivery, enqueueVerifiedMerge } from "./merge-jobs";
-import { gitHubRepository } from "../code-host";
+import { gitHubRepository } from "../../packages/plugin-github/src/host";
 import { mergePublication, mergePull } from "./merge-host";
 import { CI_REVIEW_WAIT_SOURCE } from "./pull-ci";
 import { handlePullComments, type PullCommentFilter } from "./pull-comments";

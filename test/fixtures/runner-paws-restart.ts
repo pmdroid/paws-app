@@ -33,7 +33,7 @@ import {
 } from "../../src/db";
 import { JOB_KIND } from "../../src/core";
 import { createFakeTracker } from "../../src/linear";
-import { createFakeGitHub } from "../../src/github";
+import { createFakeGitHub } from "../../packages/plugin-github/src/github";
 import { createRemoteAgentRunner } from "../../src/runner-backend";
 import { createRunnerControl } from "../../src/runner-control";
 import { createRunnerHealth } from "../../src/runner-health";

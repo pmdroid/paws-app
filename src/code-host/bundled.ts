@@ -1,4 +1,4 @@
-import { gitHub } from "./github-package";
+import { gitHub } from "../../packages/plugin-github/src";
 
 export type BundledCodeHost = typeof gitHub;
 

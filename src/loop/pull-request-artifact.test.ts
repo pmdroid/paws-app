@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { formatStoredPullRequestCloseout } from "../closeout";
-import { boundGitHubHost } from "../code-host";
+import { boundGitHubHost } from "../../packages/plugin-github/src/host";
 import { publishedPullRequestBody } from "../core";
 import {
   createFakePullRequestArtifactAttachments,
@@ -8,7 +8,7 @@ import {
   fakePull,
   publishPullRequestArtifact,
   type GitHubBinding,
-} from "../github";
+} from "../../packages/plugin-github/src/github";
 import {
   closeoutEvidence,
   publishCloseoutArtifact,
