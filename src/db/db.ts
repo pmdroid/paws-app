@@ -16,6 +16,11 @@ type AgentProviders = () => ReadonlyMap<string, string> | undefined;
 export type Q = {
   readonly agentProviders?: AgentProviders;
   readonly vmProviders?: readonly VmProviderCatalogue[];
+  readonly signInPolicy?: (
+    agent: string,
+    id: string | null,
+    billing: "api_key" | "subscription",
+  ) => { renewable: boolean; quotaRecheckMs?: number } | undefined;
   readonly orm: PgOrm;
   readonly t: typeof pgSchema;
   all<R>(query: PromiseLike<R[]>): Steps<R[]>;
@@ -41,15 +46,10 @@ export function afterCommit(q: Q, hook: () => void): void {
   else hooks.push(hook);
 }
 
-function queries(
-  handle: unknown,
-  hooks: (() => void)[],
-  agentProviders?: AgentProviders,
-  vmProviders?: Q["vmProviders"],
-): Q {
+type ProviderContext = Pick<Q, "agentProviders" | "vmProviders" | "signInPolicy">;
+function queries(handle: unknown, hooks: (() => void)[], providers: ProviderContext): Q {
   const q: Q = {
-    agentProviders,
-    vmProviders,
+    ...providers,
     orm: handle as PgOrm,
     t: pgSchema,
     *all<R>(query: PromiseLike<R[]>) {
@@ -73,16 +73,13 @@ async function drivePg<T>(
   pg: PgOrm,
   body: Body<T>,
   hooks: (() => void)[],
-  agentProviders?: AgentProviders,
-  vmProviders?: Q["vmProviders"],
+  providers: ProviderContext,
 ): Promise<T> {
-  const steps = body(queries(pg, hooks, agentProviders, vmProviders));
+  const steps = body(queries(pg, hooks, providers));
   const perform = async (step: Step): Promise<unknown> => {
     if (step.kind === "transaction") {
       const inner: (() => void)[] = [];
-      const value = await pg.transaction((tx) =>
-        drivePg(tx, step.body, inner, agentProviders, vmProviders),
-      );
+      const value = await pg.transaction((tx) => drivePg(tx, step.body, inner, providers));
       hooks.push(...inner);
       return value;
     }
@@ -122,15 +119,14 @@ export function postgresDb(
   pg: PgOrm,
   agentProviders?: AgentProviders,
   vmProviders?: Q["vmProviders"],
+  signInPolicy?: Q["signInPolicy"],
 ): Db {
+  const providers = { agentProviders, vmProviders, signInPolicy };
   return {
     orm: pg,
-    run: (body) =>
-      committed((hooks) => drivePg(pg, body, hooks, agentProviders, vmProviders), true),
+    run: (body) => committed((hooks) => drivePg(pg, body, hooks, providers), true),
     transaction: (body) =>
-      committed((hooks) =>
-        pg.transaction((tx) => drivePg(tx, body, hooks, agentProviders, vmProviders)),
-      ),
+      committed((hooks) => pg.transaction((tx) => drivePg(tx, body, hooks, providers))),
   };
 }
 
