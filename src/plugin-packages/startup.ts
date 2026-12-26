@@ -13,9 +13,11 @@ import {
   isBoatVmPlugin,
   MOVED_PLUGINS,
   SHIPPED_PLUGIN_IDS,
+  parquetExporter,
   type AgentProvider,
   type BoatVmPlugin,
   type ConnectedApp,
+  type Exporter,
   type IssueSource,
   type VmPluginHost,
   type VmProviderPlugin,
@@ -40,6 +42,7 @@ export type InstalledPlugins = Readonly<{
   /* Why: The version of each agent that Paws brings itself. Work uses it, also when a package of the same agent is installed. */
   bundledAgents?: ReadonlyMap<string, string>;
   vmProviders: readonly VmProviderPlugin[];
+  exporters: readonly Exporter[];
   starts: ReadonlyMap<string, readonly PluginStart[]>;
 }>;
 
@@ -67,9 +70,18 @@ export async function startInstalledPlugins(options: {
   const issueSources: IssueSource[] = [];
   const agentProviders: AgentProvider[] = [];
   const vmProviders: VmProviderPlugin[] = [];
+  const exporters: Exporter[] = [];
   const starts = new Map<string, PluginStart[]>();
   const connectedApps: NonNullable<InstalledPlugins["connectedApps"]>[number][] = [];
-  const result = { off, connectedApps, issueSources, agentProviders, vmProviders, starts };
+  const result = {
+    off,
+    connectedApps,
+    issueSources,
+    agentProviders,
+    vmProviders,
+    exporters,
+    starts,
+  };
   if (off) {
     journal("installed plugins are off: PAWS_PLUGINS=off");
     return result;
@@ -138,7 +150,11 @@ export async function startInstalledPlugins(options: {
         });
       else if (kind === "agent-provider") agentProviders.push(plugin as AgentProvider);
       else if (kind === "vm-provider") vmProviders.push(plugin as VmProviderPlugin);
-      else throw new PluginPackageError("Paws can't run plugins of this kind yet.");
+      else if (kind === "exporter") {
+        if (!(plugin as Exporter).costs)
+          throw new PluginPackageError("Paws can only run cost exports from a package yet.");
+        exporters.push(plugin as Exporter);
+      } else throw new PluginPackageError("Paws can't run plugins of this kind yet.");
       tried.push({ version, problem: null });
       journal(`plugin started: ${name}@${version}`);
       await store.run((q) => deleteOlderPluginPackagesSteps(q, name, installedAt));
@@ -191,6 +207,18 @@ export function bundledCopy(installed: InstalledPlugins, name: string): string |
   return (agent && installed.bundledAgents?.get(agent.id)) ?? null;
 }
 
+/* Invariant: An installed cost export takes the bundled copy's place, the last one installed first. Null once Paws ships none and none runs. */
+export function costExporter(
+  { exporters }: Pick<InstalledPlugins, "exporters">,
+  bundled: Exporter | null = parquetExporter,
+): Exporter | null {
+  if (exporters.length > 1)
+    journal(
+      `More than one cost export is installed. Paws uses "${exporters[0]!.definition.name}", the last one installed.`,
+    );
+  return exporters[0] ?? bundled;
+}
+
 export type PluginState = "running" | "waiting_for_restart" | "failed" | "off";
 
 export function pluginState(
@@ -227,10 +255,10 @@ export function pluginSetup(
 export function movedPluginChecks(moved: readonly MovedPluginInUse[]) {
   return moved
     .filter(({ bundled }) => !bundled)
-    .map(({ label, package: name, version }) => ({
+    .map(({ kind, label, package: name, version }) => ({
       name: `Plugin ${label}`,
       ok: false,
-      detail: `${label} no longer ships with Paws, but this Paws uses it. Its work waits. An admin has to install ${name}${version === null ? "" : ` ${version}`} under Workspace › Plugins and restart Paws.`,
+      detail: `${label} no longer ships with Paws, but this Paws uses it. ${kind === "exporter" ? "The export has stopped." : "Its work waits."} An admin has to install ${name}${version === null ? "" : ` ${version}`} under Workspace › Plugins and restart Paws.`,
     }));
 }
 

@@ -88,7 +88,8 @@ export function* onlyWorkspaceSteps(q: Q) {
 
 export function* pluginInUseSteps(q: Q, kind: string, pluginId: string) {
   const { issueSourceInstall: s, issueVm: v, agentAccount: a } = q.t;
-  if (kind === "connected-app") return false;
+  // Why: Exports are switched on in settings files, so the database can't tell.
+  if (kind === "connected-app" || kind === "exporter") return false;
   if (kind === "issue-provider")
     return (
       (yield* q.one(

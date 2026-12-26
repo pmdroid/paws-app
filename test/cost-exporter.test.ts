@@ -85,8 +85,8 @@ async function runDaily(
     loop,
     context.home,
     context.storage,
-    () => time,
     exporter,
+    () => time,
     timeoutMs,
   );
   const [job] = await listJobs(context.db);

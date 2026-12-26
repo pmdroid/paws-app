@@ -59,7 +59,7 @@ export { createHostIssueVmDriver } from "./host";
 export { issueVmProviderVmId, pluginVmId } from "./cloud";
 export type { HostIssueVmDriverOptions } from "./host";
 export { createFirstBootIssueVmDriver } from "./first-boot";
-export { createHetznerIssueVmRuntime, loadHetznerIssueVmConfig } from "./hetzner-runtime";
+export { loadHetznerIssueVmConfig } from "./hetzner-runtime";
 export { issueVmName } from "./driver";
 export type { IssueVmDriverOptions } from "./driver";
 export { createIssueVmReplacer, requestIssueVmReplacementSteps } from "./replace";

@@ -23,6 +23,13 @@ export type MovedPlugin = Readonly<{
 /* Security: Built-ins that have their own package. Only that package may replace the bundled copy. An entry stays here after Paws stops shipping its copy. */
 export const MOVED_PLUGINS: readonly MovedPlugin[] = [
   {
+    kind: "exporter",
+    id: "parquet",
+    label: "Cost export",
+    package: "@pmdroid/paws-plugin-cost-export",
+    release: null,
+  },
+  {
     kind: "code-host",
     id: "github",
     label: "GitHub",
@@ -90,4 +97,5 @@ export const BUNDLED_PLUGINS: readonly {
   { id: "exe-dev", kind: "vm-provider", label: "exe.dev" },
   { id: "boat", kind: "vm-provider", label: "Boat" },
   { id: "hetzner", kind: "vm-provider", label: "Hetzner" },
+  { id: "parquet", kind: "exporter", label: "Cost export" },
 ];

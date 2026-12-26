@@ -4,6 +4,7 @@ export { createPluginPackages } from "./install";
 export {
   installedPluginChecks,
   keepBundledAgents,
+  costExporter,
   movedPluginChecks,
   pluginSetup,
   pluginState,
