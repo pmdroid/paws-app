@@ -681,9 +681,8 @@ test.skipIf(process.getuid?.() === 0)(
 test("unknown credential profiles, package overrides and mixed-path deliveries fail before writing", () => {
   const root = agentHome();
   const store = runnerAgentCredentials(root);
-  expect(() => store.write(a, "unknown" as "claude", [])).toThrow(
-    "Unknown runner credential profile",
-  );
+  for (const id of ["unknown", "grok"])
+    expect(() => store.write(a, id as "claude", [])).toThrow("Unknown runner credential profile");
   const token = {
     path: ".claude/paws-oauth.json",
     data: Buffer.from("synthetic").toString("base64"),
@@ -751,7 +750,10 @@ test("Claude setup tokens, keys and rotating state stay in their own account", (
     { claudeAiOauth: { accessToken: "synthetic-access" } },
     { oauthAccount: { emailAddress: "person@example.test" } },
   ]);
+  expect(() => store.write(a, "claude", [oauth])).toThrow("unsafe");
   store.write(b, "claude", [oauth, stored]);
+  for (const file of [key, stored])
+    expect(() => store.write(b, "claude", [file])).toThrow("unsafe");
   expect(() => readFileSync(join(hb, stored.path))).toThrow();
   returnRunnerAgentCredentials(hb, "claude", other, () => {
     throw new Error("setup token must never be returned");

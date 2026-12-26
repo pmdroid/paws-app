@@ -26,7 +26,7 @@ export const claudeCredentials = Object.freeze({
 
 // Security: A package can select only its own reserved ID. External providers use the separate access-only file.
 export function runnerCredentialProfile(agent: string) {
-  if (!legacyAgent(agent)) throw new Error("Unknown runner credential profile");
+  if (!legacyAgent(agent) || agent === "grok") throw new Error("Unknown runner credential profile");
   const files = RUNNER_AGENT_CREDENTIAL_FILES[agent];
   const profile = agent === claudeCredentials.id ? claudeCredentials : undefined;
   return {

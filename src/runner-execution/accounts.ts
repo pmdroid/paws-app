@@ -355,7 +355,7 @@ export function runnerAgentCredentials(
   removeProvider(account: RunnerAccount, provider: ProviderCapability): void;
 } {
   const files = (account: RunnerAccount, agent: RunnerCodingAgent) =>
-    runnerCredentialProfile(agent).files.map((path) => ({
+    RUNNER_AGENT_CREDENTIAL_FILES[agent].map((path) => ({
       path,
       target: join(runnerAccountHome(agentHome, account), path),
     }));
@@ -409,13 +409,15 @@ export function runnerAgentCredentials(
       markRunnerAccountSignedIn(home, account, agent, owners);
       const busy = activeExecutions(home).length > 0;
       const oauth = profile && paths.has(profile.oauth);
-      if (
-        profile &&
-        !oauth &&
-        ((paths.has(profile.stored) && withCredentialPath(join(home, profile.key), present)) ||
-          (paths.has(profile.key) && withCredentialPath(join(home, profile.stored), present)))
-      )
-        throw new RunnerAccountHomeError("Agent sign-in is unsafe");
+      if (profile) {
+        const modes = [profile.oauth, profile.key, profile.stored];
+        const incoming = modes.find((path) => paths.has(path));
+        if (
+          incoming &&
+          modes.some((path) => path !== incoming && withCredentialPath(join(home, path), present))
+        )
+          throw new RunnerAccountHomeError("Agent sign-in is unsafe");
+      }
       for (const file of written) {
         if (oauth && (file.path === profile.stored || file.path === profile.key)) continue;
         const target = join(home, file.path);
