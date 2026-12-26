@@ -27,6 +27,7 @@ export const AREAS: Record<string, readonly string[]> = {
   jira: ["issue-source-jira"],
   vm: [
     "hetzner-*",
+    "issue-vm-base-disk",
     "issue-vm-dispatch",
     "issue-vm-hetzner-runtime",
     "issue-vm-provider-*",

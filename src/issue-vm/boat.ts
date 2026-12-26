@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { journal } from "../journal";
 import {
   ACCOUNT_HOMES_TMPFS_COMMAND,
+  enableIssueSwap,
   hasBoatCode,
   isBootstrapError,
   isProvisioningError,
@@ -357,6 +358,7 @@ export function createBoatIssueVms(options: BoatIssueVmOptions): BoatIssueVms {
         const reason = error instanceof Error ? error.message : String(error);
         throw new WakeCheckError(`${name} ${check}: ${reason.slice(0, 300)}`);
       }
+      await enableIssueSwap(name, (command) => adapter.exec(name, command, { timeoutMs: 10000 }));
     },
 
     async remove(name, reporter) {

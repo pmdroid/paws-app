@@ -1,4 +1,6 @@
+import contextlib
 import importlib.util
+import io
 import json
 import pathlib
 import sys
@@ -142,6 +144,31 @@ class Rules(unittest.TestCase):
         self.assertIn('iifname "pawsvm*" ip daddr 10.199.0.1 tcp dport 443 dnat ip to 100.90.1.3', ruleset)
         self.assertIn('iifname "pawsvm*" ip daddr 10.199.0.2 tcp dport 443 dnat ip to 100.90.1.2', ruleset)
         self.assertEqual(self.network.relay_hosts(self.network.paws_endpoints(config)), {"api.example.ts.net": "10.199.0.1", "paws.example.ts.net": "10.199.0.2"})
+
+    def test_the_relay_carries_the_enrollment_and_runner_addresses_and_never_the_dashboard(self):
+        config = pathlib.Path(tempfile.mkdtemp()) / "config.json"
+        config.write_text(json.dumps({"controlPlaneUrl": "https://join.example.lan:8789", "runnerApiUrl": "https://join.example.lan:8788"}))
+        relay = self.network.paws_relay(config, lambda host, port, *rest: [(2, 1, 6, "", ("198.51.200.7", port))])
+        self.assertEqual(relay, [("10.199.0.1", "198.51.200.7", 8788), ("10.199.0.1", "198.51.200.7", 8789)])
+        ruleset, _ = self.network.render([1], LINKS, ROUTES, relay)
+        self.assertNotIn("8787", ruleset)
+        reached = [line.strip() for line in ruleset.split("chain input {")[1].split("}")[0].splitlines() if "accept" in line and "policy" not in line]
+        self.assertEqual(reached, [
+            'iifname "pawsvm*" ct state established,related accept',
+            'iifname "pawsvm*" ip daddr 198.51.200.7 tcp dport 8788 accept',
+            'iifname "pawsvm*" ip daddr 198.51.200.7 tcp dport 8789 accept',
+        ])
+
+    def test_a_loopback_address_gets_no_relay_and_is_named(self):
+        config = pathlib.Path(tempfile.mkdtemp()) / "config.json"
+        config.write_text(json.dumps({"controlPlaneUrl": "https://both.example.lan:8789", "runnerApiUrl": "https://box.example.lan:8788"}))
+        found = {"both.example.lan": ("127.0.1.1", "198.51.200.7"), "box.example.lan": ("127.0.1.1",)}
+        output = io.StringIO()
+        with contextlib.redirect_stderr(output):
+            relay = self.network.paws_relay(config, lambda host, port, *rest: [(2, 1, 6, "", (address, port)) for address in found[host]])
+        self.assertEqual(relay, [("10.199.0.1", "198.51.200.7", 8789)])
+        self.assertIn("box.example.lan:8788", output.getvalue())
+        self.assertNotIn("both.example.lan", output.getvalue())
 
     def test_every_default_route_device_is_an_uplink(self):
         ruleset, outward = self.network.render([1], LINKS, [*ROUTES, {"dst": "default", "dev": "wlan0", "metric": 600}, {"dst": "default", "dev": "pawsvm2"}])

@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   BOOTSTRAP_EXEC_TIMEOUT_MS,
+  ISSUE_SWAP_COMMAND,
   BOOTSTRAP_UNIT,
   BootstrapError,
   createExeDev,
@@ -561,6 +562,7 @@ test("issue VM startup prepares private sign-in storage before enabling the serv
       );
       return { exitCode: result.exitCode, stderr: result.stderr.toString() };
     });
+    exe.scriptExec(VM, ISSUE_SWAP_COMMAND, () => ({ exitCode: 1, stderr: "no zram" }));
     const setupStore =
       /^sudo install -d -m 0700 -o paws-runner -g paws-runner \/run\/paws-runner\/credentials && /;
     exe.scriptExec(VM, setupStore, (command) => {
@@ -593,10 +595,12 @@ test("issue VM startup prepares private sign-in storage before enabling the serv
     expect(commands(exe)).toEqual([
       setupMarker,
       expect.stringMatching(setupMount),
+      ISSUE_SWAP_COMMAND,
       expect.stringMatching(setupStore),
       START_RUNNER,
       setupMarker,
       expect.stringMatching(setupMount),
+      ISSUE_SWAP_COMMAND,
       expect.stringMatching(setupStore),
       START_RUNNER,
       setupMarker,
@@ -1239,5 +1243,24 @@ test("sealing an image removes staged secrets and the tailnet identity, and refu
     expect(existsSync(node)).toBe(true);
   } finally {
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("swap skips an active device or an unsupported kernel and never activates a file", () => {
+  const body = ISSUE_SWAP_COMMAND.slice("sudo sh -c '".length, -1).replaceAll(`'\\''`, "'");
+  expect(body).not.toContain("fstab");
+  expect(body).not.toContain("paws-swap");
+  expect(body).toContain("device=/dev/zram$id");
+  expect(body.match(/^swapon .*$/gm)).toEqual(['swapon "$device"']);
+  for (const active of ["existing", ""]) {
+    const result = Bun.spawnSync([
+      "sh",
+      "-c",
+      `swapon(){ echo "${active}"; }
+modprobe(){ echo unsupported; return 1; }
+${body.replace("/sys/class/zram-control", "/absent-control")}`,
+    ]);
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout.toString().trim()).toBe(active ? "" : "unsupported");
   }
 });

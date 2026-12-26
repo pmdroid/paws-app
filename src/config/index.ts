@@ -137,7 +137,7 @@ export type { ItemLimitSettings, StoredItemLimits } from "./item-limits";
 export { DEFAULT_QUEUE_START_TIMEOUT_HOURS, parseQueueSettings, readQueueSettings } from "./queue";
 export type { QueueSettings } from "./queue";
 
-export { loadRunnerControl, loadRunnerRoles, loadRunnerUrl } from "./runner-control";
+export { loadRunnerControl, loadRunnerRoles } from "./runner-control";
 
 export {
   savedVmProviderKeys,

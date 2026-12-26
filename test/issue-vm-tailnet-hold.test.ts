@@ -69,6 +69,7 @@ async function world() {
         workspaceId: "ws",
         memberUserId: "owner",
         itemId,
+        repository: { kind: "none" },
         providers: ["boat"],
         now: Date.now(),
       }),

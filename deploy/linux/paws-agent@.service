@@ -2,6 +2,7 @@
 Description=Paws agent execution %i
 
 [Service]
+OOMPolicy=continue
 Type=exec
 User=paws-agent
 Group=paws-agent
