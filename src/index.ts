@@ -2357,7 +2357,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   });
   const findingGrouping = await createFindingGrouping({
     store,
-    ...(linearConnection ? { issues: linearConnection.findingIssues } : {}),
     secretsDir: paths.secretsDir,
     sources: async (workspaceId) =>
       workspaceGroupingSources(store, workspaceId, await linearClientId()),

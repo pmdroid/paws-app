@@ -28,7 +28,7 @@ const data: FindingGroupsResponse = {
       title: "Use constant-time comparisons",
       summary: "Compare secrets without leaking timing",
       scope: "src/auth and src/linear",
-      suggestedIssue: "PAS-20",
+      suggestedIssue: "PAWS-20",
       memberIds: [1],
       createdAt: 1,
       runId: "run",
@@ -78,8 +78,8 @@ test("Groups renders the shared fix, scope, severity, members, explicit actions 
   for (const value of [
     "src/auth and src/linear",
     "src/auth.ts:12-14",
-    "File as one issue",
-    "Add to PAS-20",
+    "Save as follow-up",
+    "Add to PAWS-20",
     "Dismiss group",
   ])
     expect(html).toContain(value);
@@ -112,6 +112,10 @@ test("run now is admin-only, remote views are read-only and actions disable whil
   expect(remote).toContain("src/auth and src/linear");
   expect(remote).not.toContain("data-group-action");
   expect(remote).not.toContain("data-group-dismiss");
+  const member = renderFindingGroups({ ...data, canChange: false }, opened);
+  expect(member).toContain("src/auth.ts:12-14");
+  expect(member).not.toContain("data-group-action");
+  expect(member).not.toContain("data-group-dismiss");
   expect(renderFindingGroups(data, { ...opened, busy: true })).toContain(
     'data-group-action="file" data-group-id="group" disabled',
   );
@@ -120,10 +124,20 @@ test("run now is admin-only, remote views are read-only and actions disable whil
   );
 });
 
+test("groups with no Paws suggestion offer only a new follow-up or dismissal", () => {
+  const group = { ...data.groups[0]!, suggestedIssue: null };
+  const html = renderFindingGroups({ ...data, groups: [group] }, opened);
+  expect(html).toContain("Save as follow-up");
+  expect(html).not.toContain('data-group-action="add"');
+  expect(html).toContain("Dismiss group");
+});
+
 test("a group that is no longer open says what became of it", () => {
   const closed = (patch: object) =>
     renderFindingGroups({ ...data, groups: [{ ...data.groups[0]!, ...patch }] }, opened);
-  expect(closed({ status: "filed", filedIssue: "PAS-31" })).toContain("Filed as PAS-31");
+  const previouslyFiled = closed({ status: "filed", filedIssue: "PAS-31" });
+  expect(previouslyFiled).toContain("Filed as PAS-31");
+  expect(previouslyFiled).not.toContain("data-group-action");
   expect(closed({ status: "added", filedIssue: "PAS-20" })).toContain("Added to PAS-20");
   const dismissed = closed({ status: "dismissed", statusReason: "Tracked elsewhere." });
   expect(dismissed).toContain('<span class="findings-outcome">Dismissed</span>');
