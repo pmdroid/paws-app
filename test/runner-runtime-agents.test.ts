@@ -13,7 +13,6 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { agentProgramReady, openRunnerAgents } from "../src/runner-runtime";
-import { writeExperimentalSettings } from "../src/config";
 import { createFakeAgentProvider } from "../src/plugins";
 import { programTargets } from "../src/runner-work/provider";
 import {
@@ -345,12 +344,10 @@ test("the runner reports only old inventory until Paws requests implementation r
 test.each(["claude", "codex", "opencode"])(
   "only an approved %s package reaches a capable runner",
   async (agent) => {
-    const { root: home } = host();
-    await writeExperimentalSettings(home, { pluginSystem: true });
     const provider = createFakeAgentProvider(agent, "plugin");
     const approval = { ...implementation, package: `@pmdroid/paws-plugin-${agent}` };
     const approved = new Map([[provider, approval]]);
-    const pilot = { home, approved, forWorkspace: () => ({ resolve: () => provider }) };
+    const pilot = { approved, forWorkspace: () => ({ resolve: () => provider }) };
     const targets = (enabled = true) => programTargets(pilot, "workspace", [agent], enabled);
     provider.program = { ...plugin, agent };
     expect(targets(false).merge([])).toEqual([]);

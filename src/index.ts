@@ -897,29 +897,27 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     : options?.agentProviders;
   let agentLabels: ReadonlyMap<string, string> | undefined;
   let agentPlugins: ReturnType<typeof import("./plugins").createAgentProviderRegistry> | undefined;
-  const pluginAgent = (agent: string) =>
-    experimentalSettings(paths.home).pluginSystem ? agentPlugins?.find(agent) : undefined;
+  const pluginAgent = (agent: string) => agentPlugins?.find(agent);
   const vmCatalogues = buildIssueVmProviders(installedPlugins.vmProviders);
   const bundledAgents =
     options?.bundledAgents ?? (await import("./plugins")).builtinAgentProviders();
   const providersStore = postgresDb(
     database.store.orm,
-    agentProviders
-      ? () => (experimentalSettings(paths.home).pluginSystem ? agentLabels : undefined)
-      : undefined,
+    agentProviders ? () => agentLabels : undefined,
     vmCatalogues,
     createSignInPolicy(pluginAgent),
-    () => {
-      const enabled = experimentalSettings(paths.home).pluginSystem ? agentPlugins : undefined;
-      return [...bundledAgents, ...(enabled?.list().map(({ name }) => enabled.resolve(name)) ?? [])]
+    () =>
+      [
+        ...bundledAgents,
+        ...(agentPlugins?.list().map(({ name }) => agentPlugins!.resolve(name)) ?? []),
+      ]
         .map((provider) => ({
           id: provider.definition.name,
           label: provider.label,
           version: provider.definition.implementationVersion,
           ...providerProgramPin(provider),
         }))
-        .sort((a, b) => a.id.localeCompare(b.id));
-    },
+        .sort((a, b) => a.id.localeCompare(b.id)),
   );
   const store = observeDb(providersStore, (ms, site) => {
     recordDuration("db.transaction", {}, ms);
@@ -1064,7 +1062,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       { definition: pluginModule.boatVmDefinition },
       { definition: pluginModule.hetznerVmDefinition },
     ]);
-    if (experimentalSettings(paths.home).pluginSystem && agentProviders) {
+    if (agentProviders) {
       agentPlugins = pluginModule.createAgentProviderRegistry({
         ...agentProviders,
         integrations: AGENT_PACKAGES,
@@ -2009,7 +2007,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     ...(agentPlugins
       ? {
           providerPilot: {
-            home: paths.home,
             forWorkspace: () => agentPlugins,
             credentials: { refresh: (id: string) => agentAuth.refresh(id) },
           },
@@ -3190,8 +3187,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       const attached = attachOrchestrator({
         verifyStages: vmPlugins.experimental ? options?.verifyStages : undefined,
         pluginHost:
-          vmPlugins.experimental && vmPlugins.installations.length
+          vmPlugins.experimental || agentPlugins
             ? {
+                agentsOnly: vmPlugins.experimental === null,
                 installations: vmPlugins.installations.filter(
                   ({ definition }) => definition.configuration,
                 ),

@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
 import { AGENT_PACKAGES } from "../agent-catalog";
-import { experimentalSettings } from "../config";
 import {
   createPluginRegistry,
   type createAgentProviderRegistry,
@@ -19,7 +18,6 @@ import {
 } from "../runner-protocol";
 
 export type ProviderPilot = {
-  home: string;
   // Security: Only the host can bind a loaded provider to its verified package digest.
   approved?: ReadonlyMap<AgentProvider, NonNullable<RunnerPluginAgentTarget["implementation"]>>;
   // Security: Supplied only after the release supporting credential delivery is required.
@@ -71,8 +69,7 @@ export function programTargets(
   names: readonly string[],
   agentImplementations: boolean,
 ) {
-  const enabled = pilot && experimentalSettings(pilot.home).pluginSystem;
-  const registry = enabled ? pilot.forWorkspace(workspace) : undefined;
+  const registry = pilot?.forWorkspace(workspace);
   const programs = names.flatMap((name) => {
     if (!pilot || (!agentImplementations && legacyAgent(name))) return [];
     const provider = registry?.resolve(name);
@@ -101,8 +98,7 @@ export function resolveProviderLaunch(
   command: Extract<RunnerCommand, { type: "run" }>,
   snapshot: unknown,
 ) {
-  if (!pilot || !experimentalSettings(pilot.home).pluginSystem)
-    throw new Error("Plugin agent launch is disabled.");
+  if (!pilot) throw new Error("This Paws has no installed agents.");
   const providerId = command.profile.agent;
   const provider = pilot.forWorkspace(command.workspaceId)?.resolve(providerId);
   const saved = snapshot as {
