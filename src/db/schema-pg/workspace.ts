@@ -13,6 +13,19 @@ import { jsonb } from "./types";
 import { sql } from "drizzle-orm";
 import { linearSession } from "./linear";
 
+/* Invariant: One row for the whole Paws, not one per workspace. A trigger refuses a change from connected back to local and a delete. No row means that Paws was never opened. */
+export const workspaceMode = pgTable(
+  "workspace_mode",
+  {
+    id: integer().primaryKey().default(1),
+    mode: text().$type<"local" | "connected">().notNull(),
+  },
+  () => [
+    check("workspace_mode_one_row", sql`id = 1`),
+    check("workspace_mode_value", sql`mode IN ('local','connected')`),
+  ],
+);
+
 export const workspace = pgTable(
   "workspace",
   {
@@ -34,11 +47,20 @@ export const workspaceUser = pgTable(
     githubId: bigint("github_id", { mode: "number" }),
     name: text().notNull(),
     email: text().notNull(),
+    /* Invariant: 1 for the one owner of a local Paws, who has no outside sign-in. */
+    localOwner: integer("local_owner").notNull().default(0),
   },
   (table) => [
     unique().on(table.linearUserId),
     uniqueIndex("workspace_user_github_id").on(table.githubId),
-    check("workspace_user_sign_in", sql`linear_user_id IS NOT NULL OR github_id IS NOT NULL`),
+    uniqueIndex("workspace_user_one_local_owner")
+      .on(table.localOwner)
+      .where(sql`local_owner = 1`),
+    check("workspace_user_local_owner", sql`local_owner IN (0,1)`),
+    check(
+      "workspace_user_sign_in",
+      sql`linear_user_id IS NOT NULL OR github_id IS NOT NULL OR local_owner = 1`,
+    ),
     check("workspace_user_github_id_positive", sql`github_id > 0`),
   ],
 );
@@ -67,7 +89,7 @@ export const workspaceMember = pgTable(
       name: "workspace_member_workspace_id_user_id_pk",
     }),
     check("workspace_member_check_1", sql`role IN ('owner','admin','member','observer')`),
-    check("workspace_member_check_2", sql`source IN ('linear','manual','invite')`),
+    check("workspace_member_check_2", sql`source IN ('linear','manual','invite','local')`),
     check("workspace_member_check_3", sql`active IN (0,1)`),
     check("workspace_member_check_4", sql`manual_role IN ('owner','admin','member','observer')`),
     check(

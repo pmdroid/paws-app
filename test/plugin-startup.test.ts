@@ -9,6 +9,7 @@ import { startPaws } from "../src/index";
 import { createFakeAgentProvider, definePlugin, PLUGIN_API_VERSION } from "../src/plugins";
 import { MINIMUM_RUNNER_VERSION } from "../src/runner-protocol";
 import { migratedHome, withHomeStore } from "./helpers";
+import { localEnv, openLocalPaws, type LocalServer } from "./local-paws";
 import { seedSettings } from "./saved-settings";
 
 const plugin = definePlugin({
@@ -23,7 +24,7 @@ const invalid = { definition: plugin, config: { unexpected: true } } as const;
 
 async function withPluginHome(
   flag: boolean | undefined,
-  work: (env: { PAWS_HOME: string; PAWS_PORT: string; PAWS_HOST: string }) => Promise<void>,
+  work: (env: Record<string, string> & { PAWS_HOME: string }) => Promise<void>,
 ) {
   const home = await migratedHome();
   try {
@@ -31,14 +32,14 @@ async function withPluginHome(
       await withHomeStore(home, (db) =>
         seedSettings(db, `[experimental]\nplugin_system = ${flag}\n`),
       );
-    await work({ PAWS_HOME: home, PAWS_PORT: "0", PAWS_HOST: "127.0.0.1" });
+    await work({ ...localEnv(home), PAWS_HOME: home });
   } finally {
     rmSync(home, { force: true, recursive: true });
   }
 }
 
-async function doctor(server: Bun.Server<undefined>) {
-  const response = await fetch(new URL("/api/settings/doctor", server.url));
+async function doctor(server: LocalServer) {
+  const response = await (await openLocalPaws(server)).request("/api/settings/doctor");
   expect(response.status).toBe(200);
   const body = (await response.json()) as {
     checks: Array<{ name: string; ok: boolean; detail: string }>;
@@ -46,8 +47,8 @@ async function doctor(server: Bun.Server<undefined>) {
   return body.checks.find((check) => check.name === "Experimental plugins");
 }
 
-async function vmCatalogue(server: Bun.Server<undefined>) {
-  const response = await fetch(new URL("/api/settings/vm-providers", server.url));
+async function vmCatalogue(server: LocalServer) {
+  const response = await (await openLocalPaws(server)).request("/api/settings/vm-providers");
   expect(response.status).toBe(200);
   return response.json();
 }
@@ -57,19 +58,19 @@ const vmProviders = [
     id: "exe-dev",
     canPlace: true,
     status: { set: false },
-    configuration: { scope: "installation", canEdit: false },
+    configuration: { scope: "installation", canEdit: true },
   },
   {
     id: "boat",
     canPlace: true,
     status: { set: false },
-    configuration: { scope: "workspace", canEdit: false },
+    configuration: { scope: "workspace", canEdit: true },
   },
   {
     id: "hetzner",
     canPlace: false,
     status: { set: false, off: true },
-    configuration: { scope: "installation", canEdit: false, values: { apiToken: null } },
+    configuration: { scope: "installation", canEdit: true, values: { apiToken: null } },
   },
 ];
 
@@ -167,7 +168,7 @@ test.each([4, undefined])(
         },
       });
       const source = { ...env, PAWS_HETZNER_ISSUE_VM };
-      const expectInstalledWithoutKey = async (server: Bun.Server<undefined>) => {
+      const expectInstalledWithoutKey = async (server: LocalServer) => {
         expect(await vmCatalogue(server)).toMatchObject({
           plugins: [
             vmProviders[0],
@@ -176,7 +177,7 @@ test.each([4, undefined])(
               id: "hetzner",
               canPlace: false,
               status: { set: false, off: true },
-              configuration: { scope: "installation", canEdit: false, values: { apiToken: null } },
+              configuration: { scope: "installation", canEdit: true, values: { apiToken: null } },
             },
           ],
         });
