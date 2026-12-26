@@ -243,17 +243,15 @@ test("a starter losing access to a private origin stops seeing its follow-up que
     const parent = await item(db, "parent", "user-1", "private");
     const child = await item(db, "child", "user-2", null);
     await seed(db, (q) =>
-      q.orm
-        .insert(q.t.itemFiledIssue)
-        .values({
-          itemId: parent.itemId,
-          sourceKind: "item",
-          sourceRef: child.itemId,
-          identifier: "child",
-          title: "Private step",
-          started: true,
-          filedAt: NOW,
-        }),
+      q.orm.insert(q.t.itemFiledIssue).values({
+        itemId: parent.itemId,
+        sourceKind: "item",
+        sourceRef: child.itemId,
+        identifier: "child",
+        title: "Private step",
+        started: true,
+        filedAt: NOW,
+      }),
     );
     await db.transaction((q) =>
       askSteps(q, child, "agent", "Which colour?", { options: ["Red", "Blue"], now: NOW + 1 }),

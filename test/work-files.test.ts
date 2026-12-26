@@ -330,17 +330,15 @@ describe("files route", () => {
     const parent = await start(db, storage);
     const child = await start(db, storage, [{ name: "step.txt", bytes: text("private") }]);
     await seed(db, (q) =>
-      q.orm
-        .insert(q.t.itemFiledIssue)
-        .values({
-          itemId: parent,
-          sourceKind: "item",
-          sourceRef: child,
-          identifier: child,
-          title: "Step",
-          started: true,
-          filedAt: 1,
-        }),
+      q.orm.insert(q.t.itemFiledIssue).values({
+        itemId: parent,
+        sourceKind: "item",
+        sourceRef: child,
+        identifier: child,
+        title: "Step",
+        started: true,
+        filedAt: 1,
+      }),
     );
     const [file] = await listWorkItemFiles(db, child, "input");
     for (const url of [filesUrl(child), "http://paws.test/api/work/files/" + file!.id]) {
