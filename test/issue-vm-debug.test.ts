@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { createHootIssueTracker, type LinearClient } from "../src/linear";
+import { createLinearProjectIssues, type LinearClient } from "../src/linear";
 import {
   createIssueVmDebug,
   ISSUE_VM_DEBUG_PATH,
@@ -42,7 +42,7 @@ test("debug preflight uses an authenticated, exact scoped Linear read and report
   const calls: unknown[] = [];
   const fixture = await startDashboardFixture({
     issueVmDebug: (store) => {
-      const tracker = createHootIssueTracker({
+      const tracker = createLinearProjectIssues({
         query: async (query: string, variables: unknown) => {
           if (!/^\s*query\b/.test(query)) throw new Error("debug must never mutate Linear");
           calls.push(variables);

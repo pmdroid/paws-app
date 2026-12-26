@@ -48,6 +48,7 @@ import {
 } from "./oauth";
 import { isRecord, readString } from "./read";
 import { linearConnectionChangedEvent } from "./source-events";
+import { createLinearProjectIssues } from "./hoot-issues";
 import { createLinearTracker } from "./tracker";
 import { parseAgentEvent } from "./webhook";
 import {
@@ -195,6 +196,7 @@ export type LinearSourceInstall = {
   instance: string;
   organizationId: string | null;
   connection(): Promise<IssueProviderConnection>;
+  projectIssues: ReturnType<typeof createLinearProjectIssues>;
   startSession(
     target: LinearSessionTarget,
     url: string,
@@ -790,6 +792,7 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
         return organizationId;
       },
       connection: () => connection(context),
+      projectIssues: createLinearProjectIssues(client),
       async startSession(target, url, signal, authorize, receive) {
         await organization();
         const app = installationOf(await state.get(INSTALLATION));
