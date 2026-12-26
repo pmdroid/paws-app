@@ -12,6 +12,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { createCodexProvider } from "../plugins";
+import { accessCredentialExpiry, rotatingRunnerCredential } from "../runner-protocol";
 import { onTmpfs } from "../runner-execution";
 import { refreshAgentCredential } from "./credential-refresh";
 
@@ -101,4 +103,94 @@ test("a failed Claude refresh leaves no temporary home and cannot return a linke
     expect(home).not.toBe("");
     expect(existsSync(home)).toBe(false);
   }
+});
+
+const jwt = (claims: object) =>
+  `e30.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.test`;
+const device = (iat: number, refresh: string) => ({
+  path: ".codex/auth.json",
+  data: encode(
+    JSON.stringify({
+      tokens: {
+        id_token: jwt({}),
+        access_token: jwt({ iat, exp: iat + 3600 }),
+        refresh_token: refresh,
+      },
+    }),
+  ),
+});
+
+test("Codex renews a device lease in memory and only access reaches the agent", async () => {
+  const before = device(100, "synthetic-old");
+  const access = jwt({ iat: 4000, exp: 7600 });
+  let requests = 0;
+  const issuer = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(req) {
+      const body = await req.json();
+      if (
+        new URL(req.url).pathname !== "/oauth/token" ||
+        !body ||
+        typeof body !== "object" ||
+        !("refresh_token" in body) ||
+        body.refresh_token !== "synthetic-old"
+      )
+        return new Response(null, { status: 400 });
+      requests++;
+      return Response.json({ access_token: access, refresh_token: "synthetic-new" });
+    },
+  });
+  try {
+    const [provider] = createCodexProvider(issuer.url.origin, () => 4000000).signIns;
+    const result = await refreshAgentCredential(
+      "/missing",
+      "codex",
+      [before],
+      () => {
+        throw new Error("unexpected subprocess");
+      },
+      () => provider,
+    );
+    expect(requests).toBe(1);
+    expect(rotatingRunnerCredential(result)?.access).toBe(access);
+    expect(JSON.parse(Buffer.from(result[0]!.data, "base64").toString()).tokens.refresh_token).toBe(
+      "synthetic-new",
+    );
+    const ready = [...provider.runnerFiles({ files: result, expiresAt: 7600000 })];
+    expect(rotatingRunnerCredential(ready)).toBeNull();
+    expect(accessCredentialExpiry(ready)).toBe(7600000);
+    expect(Buffer.from(ready[0]!.data, "base64").toString()).not.toContain("synthetic");
+  } finally {
+    await issuer.stop(true);
+  }
+});
+
+test("Codex refuses stale, mixed and malformed renewals without exposing credentials", async () => {
+  const before = device(100, "synthetic");
+  const key = { path: ".paws/api-key.json", data: encode("synthetic-key") };
+  const refresh = (input: (typeof before)[], output?: (typeof before)[]) =>
+    refreshAgentCredential("/missing", "codex", input, undefined, () => ({
+      ...createCodexProvider().signIns[0],
+      async refresh() {
+        if (!output) throw new Error("synthetic-secret");
+        return { files: output, expiresAt: 7600000 };
+      },
+    }));
+  await expect(refresh([before])).rejects.toThrow(/^Codex device sign-in refresh failed$/);
+  await expect(refresh([before, key])).rejects.toThrow("unsafe");
+  await expect(refresh([key])).rejects.toThrow("Invalid Codex device sign-in");
+  await expect(refresh([device(100, "")])).rejects.toThrow("Invalid Codex device sign-in");
+  await expect(refresh([before], [device(99, "synthetic")])).rejects.toThrow("not renewed");
+  await expect(refresh([before], [{ ...before, path }])).rejects.toThrow("unsafe");
+  await expect(refresh([before], [device(101, "synthetic"), key])).rejects.toThrow("unsafe");
+  expect(() => accessCredentialExpiry([{ ...before, data: encode("synthetic-secret") }])).toThrow(
+    /^Invalid Codex sign-in$/,
+  );
+  const invalid = {
+    tokens: { refresh_token: "", access_token: `e30.${encode("synthetic-secret")}.test` },
+  };
+  expect(() =>
+    accessCredentialExpiry([{ ...before, data: encode(JSON.stringify(invalid)) }]),
+  ).toThrow(/^Missing access token expiry$/);
 });

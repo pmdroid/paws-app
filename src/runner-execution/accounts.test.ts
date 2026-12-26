@@ -815,3 +815,94 @@ test("return and sleep cleanup refuse redirected directories", () => {
   expect(() => runnerSignInsLeft(root)).toThrow();
   expect(readFileSync(staged, "utf8")).toBe("other");
 });
+
+test("only the reserved Codex package gets the runner's fixed sign-in paths", () => {
+  const pin = {
+    kind: "package",
+    package: "@pmdroid/paws-plugin-codex",
+    sha256: "0".repeat(64),
+    version: "1.0.0",
+  };
+  const capability = {
+    providerId: "codex",
+    implementation: pin,
+    implementationVersion: pin.version,
+    runnerIntegrationId: "plugin",
+  };
+  expect(ProviderCapabilitySchema.safeParse(capability).success).toBe(true);
+  for (const extra of [
+    { package: "other" },
+    { profile: "claude" },
+    { path: ".codex/auth.json" },
+    { env: "OPENAI_API_KEY" },
+  ])
+    expect(
+      ProviderCapabilitySchema.safeParse({ ...capability, implementation: { ...pin, ...extra } })
+        .success,
+    ).toBe(false);
+
+  const root = agentHome();
+  const store = runnerAgentCredentials(root);
+  for (const path of [
+    "../.codex/auth.json",
+    ".claude/.credentials.json",
+    ".paws/agent-credential.json",
+  ])
+    expect(() => store.write(a, "codex", [{ path, data: "" }])).toThrow("unsafe");
+  expect(readdirSync(root)).toEqual([]);
+});
+
+test("Codex device and API key accounts stay separate through rotation and interrupted return", () => {
+  const root = agentHome();
+  const store = runnerAgentCredentials(root);
+  const device = (access: string) => ({
+    path: ".codex/auth.json",
+    data: Buffer.from(
+      JSON.stringify({ tokens: { access_token: access, refresh_token: "" } }),
+    ).toString("base64"),
+  });
+  const key = {
+    path: ".paws/api-key.json",
+    data: Buffer.from(
+      JSON.stringify({ kind: "api_key", agent: "codex", key: "synthetic" }),
+    ).toString("base64"),
+  };
+  const initial = device("old");
+  const renewed = device("new");
+  expect(() => store.write(a, "codex", [initial, key])).toThrow("unsafe");
+  expect(readdirSync(root)).toEqual([]);
+  store.write(a, "codex", [initial]);
+  store.write(b, "codex", [key]);
+  const home = runnerAccountHome(root, a);
+  const otherHome = runnerAccountHome(root, b);
+  expect(() => store.write(a, "codex", [key], true)).toThrow("unsafe");
+  expect(() => store.write(b, "codex", [initial], true)).toThrow("unsafe");
+  hold(home, other, root, live());
+  store.write(a, "codex", [renewed], true);
+  store.write(a, "codex", [initial]);
+  expect(readFileSync(join(home, initial.path)).toString("base64")).toBe(renewed.data);
+  releaseRunnerAccountHome(home, other);
+  mkdirSync(join(home, ".paws"), { mode: 0o700 });
+  writeFileSync(join(home, key.path), Buffer.from(key.data, "base64"));
+  expect(() =>
+    returnRunnerAgentCredentials(home, "codex", execution, () => {
+      throw new Error("unexpected publish");
+    }),
+  ).toThrow("unsafe");
+  rmSync(join(home, key.path));
+
+  expect(() =>
+    returnRunnerAgentCredentials(home, "codex", execution, () => {
+      throw new Error("return interrupted");
+    }),
+  ).toThrow("return interrupted");
+  const restarted = runnerAgentCredentials(root);
+  expect(readFileSync(join(home, initial.path)).toString("base64")).toBe(renewed.data);
+  returnRunnerAgentCredentials(home, "codex", execution, (files) =>
+    expect(files).toEqual([renewed]),
+  );
+  expect(runnerSignInsLeft(root)).toEqual([`${b.bindingId}/${key.path}`]);
+  expect(readFileSync(join(otherHome, key.path)).toString("base64")).toBe(key.data);
+  restarted.remove(b, "codex");
+  expect(runnerSignInsLeft(root)).toEqual([]);
+});
