@@ -33,10 +33,10 @@ import {
   type Steps,
   type WorkItemRecord,
 } from "../db";
-import type { LeaveMergeQueueResult } from "../github";
 import { isPawsStop } from "../linear";
 import { findOpenQuestionSteps } from "../questions";
 import { publicToolText } from "./activity";
+import type { LeftMergeQueue } from "./pull-reviews";
 
 export type LinearCommentActor = { id: string; teamId: string | null };
 
@@ -84,7 +84,7 @@ export type LinearCommentCapabilities = {
   now(): number;
   policy: LinearCommentPolicy;
   busy(item: WorkItemRecord): Promise<boolean>;
-  leaveMergeQueue(item: WorkItemRecord, pullNumber: number): Promise<LeaveMergeQueueResult>;
+  leaveMergeQueue(item: WorkItemRecord, pullNumber: number): Promise<LeftMergeQueue>;
   flush(): Promise<void>;
   conversations?(): Promise<LinearConversations | null>;
   resumeSession?(sessionId: string): Promise<void>;
