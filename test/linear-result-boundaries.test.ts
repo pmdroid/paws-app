@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
+import { eq } from "drizzle-orm";
 import {
   getTaskMode,
   getTaskModeGenerationSteps,
@@ -17,8 +18,10 @@ import {
   listOutbox,
   openPawsStore,
 } from "../src/db";
+import { addWorkItemFile } from "../src/work-files";
 import { tempHome } from "./helpers";
 import { copyMigratedPglite, tempStore } from "./pglite";
+import { seed } from "./pglite-fixtures";
 
 test("only a newer accepted turn can change a non-code task outcome and code stays selected", async () => {
   const { db, close } = await tempStore();
@@ -121,5 +124,39 @@ test("artifact completion requires uploaded deliverables and survives database r
     expect(await listOutbox(restored, "session")).toHaveLength(2);
   } finally {
     await reopened.close();
+  }
+});
+
+test("file work with no Linear issue completes only once the agent published a file", async () => {
+  const { db, close } = await tempStore();
+  try {
+    const item = await insertQueuedItem(db, { id: "PAWS-1" });
+    await seed(db, (q) =>
+      q.orm
+        .update(q.t.workItem)
+        .set({ linearIssueId: null, sessionKey: null })
+        .where(eq(q.t.workItem.id, item.id)),
+    );
+    await beginImplementRun(db, item.id, 1);
+    await saveTaskMode(db, item.id, "artifact");
+    const storage = { root: tempHome(), objects: () => null, secrets: async () => false };
+    const add = (direction: "input" | "output") =>
+      addWorkItemFile(db, storage, {
+        itemId: item.id,
+        direction,
+        source: direction === "input" ? "person" : "agent",
+        filename: "shelves.csv",
+        bytes: new TextEncoder().encode("shelf,widgets\n"),
+      });
+    const complete = () => db.transaction((q) => completeArtifactTaskSteps(q, item.id, "Done", 3));
+    await expect(complete()).rejects.toThrow("published a file");
+    expect((await add("input")).ok).toBe(true);
+    await expect(complete()).rejects.toThrow("published a file");
+    expect((await getWorkItem(db, item.id))?.state).toBe("running");
+    expect((await add("output")).ok).toBe(true);
+    await complete();
+    expect((await getWorkItem(db, item.id))?.state).toBe("completed");
+  } finally {
+    await close();
   }
 });

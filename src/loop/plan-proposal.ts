@@ -9,14 +9,20 @@ import {
 } from "../core";
 import type { QuestionOption } from "../questions";
 
+const TITLE_RULE =
+  "Start each title with a capitalized imperative verb and keep it to one line of at most 255 characters.";
+const PLAN_BLOCK_RULE = [
+  "End your final message with exactly one fenced json block in this shape, after a short summary of the plan:",
+  '```json\n{"subIssues":[{"title":"...","problem":"...","evidence":"...","change":["decided: ..."],"hardCases":"...","acceptance":["..."],"leaveAlone":"...","sizeBudget":200,"blockedBy":[]}]}\n```',
+].join("\n\n");
+
 const PLAN_RULES = [
   "Read the repository first, including its Closeout policy in .agents/closeout.yaml when it exists, so every sub-issue is small enough for one pull request and names how Closeout proves it done.",
-  "Start each title with a capitalized imperative verb and keep it to one line of at most 255 characters.",
+  TITLE_RULE,
   "For each sub-issue, give the problem, supporting evidence, the change as a list of lines with at least one starting with decided:, hard cases, acceptance criteria, what to leave alone, and a size budget as an integer from 1 to 1000 changed lines.",
   "The acceptance criteria name the Closeout checks the change must pass and any visual proof (screenshots of which screens) it needs.",
   "Order the sub-issues so each one only depends on earlier ones, and list in blockedBy the zero-based positions of the earlier sub-issues that must merge first.",
-  "End your final message with exactly one fenced json block in this shape, after a short summary of the plan:",
-  '```json\n{"subIssues":[{"title":"...","problem":"...","evidence":"...","change":["decided: ..."],"hardCases":"...","acceptance":["..."],"leaveAlone":"...","sizeBudget":200,"blockedBy":[]}]}\n```',
+  PLAN_BLOCK_RULE,
 ];
 
 export const PLAN_PROMPT = [
@@ -24,10 +30,24 @@ export const PLAN_PROMPT = [
   ...PLAN_RULES,
 ].join("\n\n");
 
-export const PAWS_PLAN_PROMPT = [
+const PAWS_REPOSITORY_PLAN_PROMPT = [
   "Plan the requested work as a list of pieces of work, each small enough for one pull request. Do not change any files; this turn is read-only. The plan is shown on this Paws session as your answer; nothing is filed from it.",
   ...PLAN_RULES,
 ].join("\n\n");
+
+const PAWS_OPEN_PLAN_PROMPT = [
+  "Plan the requested work as a list of pieces of work, each small enough to finish and check on its own. Do not change any files; this turn is read-only. The plan is shown on this Paws session as your answer; nothing is filed from it.",
+  "Read the request and every file attached to it first. Say in the summary what you assumed where they leave something open.",
+  TITLE_RULE,
+  "For each piece of work, give the problem, supporting evidence, the change as a list of lines with at least one starting with decided:, hard cases, acceptance criteria, what to leave alone, and a size budget as an integer from 1 to 1000 changed lines, estimated from the size of the result.",
+  "The acceptance criteria say how a person can check that the piece of work is done.",
+  "Order the pieces of work so each one only depends on earlier ones, and list in blockedBy the zero-based positions of the earlier ones that must be done first.",
+  PLAN_BLOCK_RULE,
+].join("\n\n");
+
+export function pawsPlanPrompt(repository: boolean): string {
+  return repository ? PAWS_REPOSITORY_PLAN_PROMPT : PAWS_OPEN_PLAN_PROMPT;
+}
 
 export type PlanResult = { summary: string; drafts: SubIssueDraft[]; project?: PlanProject };
 
