@@ -3860,12 +3860,7 @@ function toolAnswerText(text: string): string {
   }
   return end === text.length ? text : text.slice(0, end);
 }
-export {
-  PUBLICATION_RECOVERY_JOB,
-  publicationRecoveryHandler,
-  type PublishReceipt,
-  type RunScope,
-} from "./publication-recovery";
+export { publishBundleHandler, type PublishReceipt, type RunScope } from "./publish-bundle";
 
 function routeFields(
   route: NonNullable<RunAgentOptions["closeoutRoute"]>,

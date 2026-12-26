@@ -48,6 +48,7 @@ import {
   type RunnerAgentCredentialStore,
   type RunnerCodingAgent,
 } from "../runner-protocol";
+import { runnerCredentialProfile } from "./credential-profiles";
 import { ExecutionIdSchema } from "./jobs";
 import { listExecutionProcesses, startTime } from "./processes";
 import { SETGID, clearInheritedSetgid, sharedDirectoryAllowed } from "./shared";
@@ -397,6 +398,8 @@ export function runnerAgentCredentials(
         if (!onTmpfs(existsSync(root) ? root : agentHome))
           throw new RunnerAccountHomeError("OpenCode requires a tmpfs account root");
       }
+      // Security: Reject the entire delivery before it can replace any existing file.
+      runnerCredentialProfile(agent).validate(written);
       const home = openRunnerAccountHome(agentHome, account, agent, { signIn: true, owners });
       if (tmpfs && !onTmpfs(dirname(home)))
         throw new RunnerAccountHomeError("Agent sign-ins on an issue VM need a tmpfs account root");
@@ -404,10 +407,8 @@ export function runnerAgentCredentials(
       const busy = activeExecutions(home).length > 0;
       const oauth =
         agent === "claude" && written.some((file) => file.path === ".claude/paws-oauth.json");
-      const allowed = new Set(RUNNER_AGENT_CREDENTIAL_FILES[agent]);
       for (const file of written) {
         if (oauth && file.path === ".claude/.credentials.json") continue;
-        if (!allowed.has(file.path)) throw new RunnerAccountHomeError("Agent sign-in is unsafe");
         const target = join(home, file.path);
         let folder = home;
         for (const part of relative(home, dirname(target)).split(sep).filter(Boolean))
@@ -421,6 +422,8 @@ export function runnerAgentCredentials(
         writeSharedFile(target, Buffer.from(file.data, "base64"), owners, 0o660);
       }
     },
+    validate: (agent, payload) => runnerCredentialProfile(agent).validate(payload),
+    hasHome: (account) => present(runnerAccountHome(agentHome, account)),
     busy: (account) => activeExecutions(runnerAccountHome(agentHome, account)).length > 0,
     readReturned: (account, executionId) =>
       readCredentialFile(returnedPath(account, executionId), RETURN_LIMIT),

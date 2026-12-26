@@ -6,7 +6,7 @@ import { checkGitHubSignature, handleGitHubWebhook } from "../src/github";
 import { startPaws } from "../src/index";
 import { setJournalSink } from "../src/journal";
 import { migratedHome } from "./helpers";
-import { localEnv } from "./local-paws";
+import { localEnv, ownPage } from "./local-paws";
 import { githubDeliveryRows } from "./pglite-fixtures";
 
 const secret = "synthetic-github-webhook-secret";
@@ -110,8 +110,9 @@ test("the running GitHub endpoint persists verified deliveries and deduplicates 
   const payloadParses = () => parse.mock.calls.filter(([value]) => value === payload).length;
   try {
     const send = () => {
-      const delivery = request(payload);
-      return fetch(`http://127.0.0.1:${paws.server.port}/webhooks/github`, {
+      const origin = `http://127.0.0.1:${paws.server.port}`;
+      const delivery = request(payload, ownPage(origin));
+      return fetch(`${origin}/webhooks/github`, {
         method: "POST",
         body: payload,
         headers: delivery.headers,

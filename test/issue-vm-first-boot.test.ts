@@ -16,7 +16,13 @@ import { workspaceId, workspaceTokenHash } from "../src/workspace";
 import { tempStore } from "./pglite";
 import { NOW, workspaceWithRunners } from "./runner-slot-fixture";
 
-test("protected first boot waits for a runner check-in, then deletion needs verified absence", async () => {
+test("protected first boot waits for a runner check-in, then deletion needs verified absence", () =>
+  checkBoot("fixed"));
+test("first boot uses the quoted custom size instead of a smaller unpriced listing", () =>
+  checkBoot("custom"));
+test("first boot refuses an unverifiable quote before allocation", () => checkBoot("missing"));
+
+async function checkBoot(mode: "fixed" | "custom" | "missing") {
   const { db, close } = await tempStore();
   try {
     const { queue, workspace, userId } = await workspaceWithRunners(db);
@@ -43,9 +49,21 @@ test("protected first boot waits for a runner check-in, then deletion needs veri
     const calls: string[] = [];
     let phase: "stopped" | "running" | "missing" = "stopped";
     let clock = NOW;
+    const chosen = { cpu: 6, memoryGb: 12, diskGb: 95, hourlyUsd: 0.125, stoppedHourlyUsd: 0 };
     const driver = createFirstBootIssueVmDriver({
       store: db,
-      size: { vcpus: 4, memoryGb: 8, diskGb: 80 },
+      size:
+        mode === "fixed"
+          ? { vcpus: 4, memoryGb: 8, diskGb: 80 }
+          : {
+              billedWhile: "awake",
+              pricesCheckedOn: null,
+              sizes: () => [
+                { cpu: 4, memoryGb: 8, diskGb: 80, hourlyUsd: null, stoppedHourlyUsd: 0 },
+              ],
+              smallest: () => chosen,
+              price: ({ diskGb }) => (mode === "missing" || diskGb !== 95 ? null : chosen),
+            },
       canCreate: () => true,
       runnerVersion,
       now: () => clock,
@@ -105,16 +123,23 @@ test("protected first boot waits for a runner check-in, then deletion needs veri
       },
     });
     const call = { generation: 1, signal: new AbortController().signal };
+    if (mode === "missing") {
+      await expect(driver.create(vmId, call)).rejects.toThrow("Cannot confirm the price");
+      expect(calls).toEqual([]);
+      return;
+    }
     await driver.create(vmId, call);
     expect(calls).toEqual(["allocate protected", "boot", "runner checked in", "status=running"]);
     const vm = await db.run((q) => issueVmByIdSteps(q, vmId));
     expect(vm?.runnerId).toBe(runnerId);
+    if (mode === "custom")
+      expect(vm?.provisionedSize).toEqual({ vcpus: 6, memoryGb: 12, diskGb: 95 });
     await driver.delete(vmId, call);
     expect(calls.slice(-3)).toEqual(["delete requested", "status=stopped", "status=missing"]);
   } finally {
     await close();
   }
-});
+}
 
 test("disabled admission after restart does not strand a failed powered-off server", async () => {
   const { db, close } = await tempStore();

@@ -1,5 +1,7 @@
 export {
   authorizeRepositoryCommand,
+  authorizeRepositoryCommandSteps,
+  currentRepositoryCommandSteps,
   deliverRepositoryCommands,
   enqueueRepositoryCommand,
   issueRepositoryCommandGrant,

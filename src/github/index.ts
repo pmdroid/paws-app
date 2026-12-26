@@ -23,10 +23,12 @@ export type {
 } from "./fake";
 export {
   branchHasMergeQueue,
+  enqueuePullRequest,
   githubQueueLine,
   githubQueueMerge,
   hasMergeQueue,
   leaveGitHubMergeQueue,
+  readMergeQueueEntry,
 } from "./merge-queue";
 export type {
   GitHubQueueMergeInput,
@@ -68,7 +70,9 @@ export {
 export { addPullRequestLabels, removePullRequestLabels } from "./pull-labels";
 export { createFakePullRequestArtifacts, publishPullRequestArtifact } from "./pull-artifacts";
 export type { PublishPullRequestArtifactInput } from "./pull-artifacts";
+export { parseCodeowners, pathOwners, readCodeowners } from "./codeowners";
 export {
+  attachmentProblem,
   createFakePullRequestArtifactAttachments,
   uploadPullRequestArtifactAttachment,
 } from "./pull-artifact-attachments";
@@ -91,6 +95,7 @@ export type { PullReview } from "./review";
 export { readReviewThreads } from "./review-threads";
 export {
   cachedRepositoryPermission,
+  readCollaboratorAccess,
   readCollaboratorPermission,
   type RepositoryPermission,
 } from "./collaborator-permission";
@@ -104,7 +109,12 @@ export {
   resolveReviewThread,
 } from "./review-replies";
 export type { ReviewThread } from "./review-threads";
-export { listMergedPullsSince, readMergedPull, readPullComments } from "./pull-comments";
+export {
+  listMergedPullsSince,
+  readMergedPull,
+  readMergedPullsSince,
+  readPullComments,
+} from "./pull-comments";
 export { readRecentPullFeedback } from "./pull-comments";
 export type { MergedPull } from "./pull-comments";
 export type { PullFacts, PullFactsRead, RebaseResult, SerialMergeInput } from "./merge";

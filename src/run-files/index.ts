@@ -23,7 +23,7 @@ export {
   type RunFileChunk,
   type RunFileState,
 } from "./store";
-export { createRunFileHttp, type RunFileAccess } from "./http";
+export { createRunFileHttp, runFileToken, type RunFileAccess } from "./http";
 export {
   createSealedRunnerFiles,
   RUNNER_FILE_RETENTION_MS,
