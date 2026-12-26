@@ -199,6 +199,8 @@ export type RunnerAgentCredentialStore = {
   busy(account: RunnerAccount): boolean;
   readReturned?(account: RunnerAccount, executionId: string): Buffer | null;
   dropReturned?(account: RunnerAccount, executionId: string): void;
+  leased?(account: RunnerAccount, agent: RunnerCodingAgent): boolean;
+  clearSignIn?(account: RunnerAccount, agent: RunnerCodingAgent): void;
   remove(account: RunnerAccount, agent: RunnerCodingAgent): void;
 };
 
