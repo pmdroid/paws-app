@@ -66,7 +66,6 @@ export const parquetExporter: Exporter = {
     apiVersion: PLUGIN_API_VERSION,
     implementationVersion: "0.1.0",
     needs: [],
-    configSchema: false,
   },
   costs: { extension: "parquet", export: writeParquet },
 };

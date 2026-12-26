@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { JsonValue, PluginDefinition } from "./api";
+import { pluginSettingsOf, runSettingsOf } from "./settings";
 
 type Values = Readonly<Record<string, JsonValue>>;
 type Source = "default" | "workspace" | "trusted-main";
@@ -45,7 +46,7 @@ function safe(value: unknown, slots: Set<string>, seen = new Set<object>()): val
 }
 
 export function safeStageConfig(value: unknown, definition: PluginDefinition): value is JsonValue {
-  return safe(value, new Set(definition.configuration?.secretSlots?.map((slot) => slot.id)));
+  return safe(value, new Set(pluginSettingsOf(definition)?.secrets?.map((slot) => slot.id)));
 }
 
 function freeze<T>(value: T): T {
@@ -81,19 +82,23 @@ export function resolvePluginInputs(
   if (repository && (repository.source !== "trusted-main" || !repository.commit))
     throw new PluginConfigError("Plugin overrides require trusted main");
   const known = new Set<string>();
+  const own = new Set<string>();
   const settings: PluginInputs[] = [];
   for (const { kind, name } of registry.list()) {
     const definition = registry.resolveInstalled(kind, name)!;
-    const spec = definition.configuration;
-    if (!spec) continue;
+    const spec = runSettingsOf(definition);
     const pluginId = kind + ":" + name;
+    if (!spec) {
+      // Why: Values saved before a VM plugin moved to its own settings page must not stop work.
+      if (kind === "vm-provider" && definition.settings) own.add(pluginId);
+      continue;
+    }
     known.add(pluginId);
     if (!Number.isSafeInteger(spec.schemaVersion) || spec.schemaVersion < 1)
       throw new PluginConfigError(pluginId + " invalid schema version");
-    const schema = definition.configSchema;
-    const keys = typeof schema === "object" ? schema.properties : null;
-    const allowed = spec.repoOverrideKeys;
-    const slots = new Set(spec.secretSlots?.map((s) => s.id));
+    const keys = spec.schema.properties;
+    const allowed = spec.repoOverrideKeys ?? [];
+    const slots = new Set(spec.secrets?.map((s) => s.id));
     const values: Record<string, JsonValue> = {};
     const provenanceByKey: Record<string, Source> = {};
     function merge(source: Source, input: unknown) {
@@ -137,7 +142,10 @@ export function resolvePluginInputs(
     };
     settings.push(freeze({ ...inputs, digest: digest(inputs) }));
   }
-  for (const id of [...Object.keys(workspace), ...Object.keys(repository?.values ?? {})])
+  for (const id of [
+    ...Object.keys(workspace).filter((key) => !own.has(key)),
+    ...Object.keys(repository?.values ?? {}),
+  ])
     if (!known.has(id)) throw new PluginConfigError("Unknown plugin namespace");
   return settings;
 }
@@ -146,10 +154,11 @@ export function validatePluginInput(registry: Registry, input: PluginInputs) {
   const { digest: saved, ...data } = input;
   const entry = registry.list().find(({ kind, name }) => kind + ":" + name === input.pluginId);
   const plugin = entry && registry.resolveInstalled(entry.kind, entry.name);
+  const settings = plugin && runSettingsOf(plugin);
   if (
-    !plugin?.configuration ||
+    !settings ||
     plugin.implementationVersion !== input.implementationVersion ||
-    plugin.configuration.schemaVersion !== input.schemaVersion ||
+    settings.schemaVersion !== input.schemaVersion ||
     saved !== digest(data) ||
     !registry.validateConfig(input.pluginId, input.values)
   )
@@ -164,7 +173,7 @@ export async function checkPluginInputs(
 ) {
   for (const input of inputs) {
     const plugin = validatePluginInput(registry, input);
-    for (const slot of plugin.configuration!.secretSlots ?? [])
+    for (const slot of runSettingsOf(plugin)?.secrets ?? [])
       if (!(await grant?.(input.pluginId, slot.id, slot.credentialKind)))
         throw new PluginConfigError(input.pluginId + " credential grant unavailable");
     freeze(input);
