@@ -6,6 +6,7 @@ import {
   type IssueDetailResponse,
 } from "../contract";
 import { journalCaught } from "../journal";
+import { loadAgents, pastAgentName } from "./agents";
 import { accountState, type CentralAccount } from "./agent-account-settings";
 import { esc } from "./format";
 import { createRunnerPresence } from "./runner-presence";
@@ -44,17 +45,15 @@ async function audit() {
 }
 
 async function accountSummary() {
-  const { accounts } = await read<{ accounts: CentralAccount[] }>("/api/runners/agent-accounts");
-  const names: Record<string, string> = {
-    claude: "Claude Code",
-    codex: "Codex",
-    opencode: "OpenCode",
-  };
+  const [{ accounts }] = await Promise.all([
+    read<{ accounts: CentralAccount[] }>("/api/runners/agent-accounts"),
+    loadAgents(location.href),
+  ]);
   return (
     accounts
       .map((account) => {
         const [state, label] = accountState(account);
-        return `<div class="ws-account"><div><b>${esc(names[account.agent] ?? account.agent)}</b><small>${esc(account.label)}</small></div><span data-state="${state}">${esc(label)}</span></div>`;
+        return `<div class="ws-account"><div><b>${esc(pastAgentName(account.agent))}</b><small>${esc(account.label)}</small></div><span data-state="${state}">${esc(label)}</span></div>`;
       })
       .join("") || "<p>No accounts connected.</p>"
   );

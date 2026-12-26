@@ -9,11 +9,18 @@ const PAST_NAMES: ReadonlyMap<string, string> = new Map([
   ["codex", "Codex"],
   ["grok", "Grok"],
   ["opencode", "OpenCode"],
+  // Why: Saved links to a filtered issue list still carry this older name.
+  ["Claude Code", "Claude"],
 ]);
+
+let lastLoaded: readonly InstalledAgent[] = [];
 
 export function agentName(agents: readonly InstalledAgent[], id: string): string {
   return agents.find((agent) => agent.id === id)?.label ?? PAST_NAMES.get(id) ?? id;
 }
+
+/* Why: Lists of past work show many agents and have no installed list of their own. */
+export const pastAgentName = (id: string): string => agentName(lastLoaded, id);
 
 export function addAgentNotice(admin: boolean): string {
   return `<p class="settings-empty" data-no-agent>No coding agent is installed. ${
@@ -29,7 +36,9 @@ export async function loadAgents(engine: string): Promise<InstalledAgentsRespons
     const response = await fetch(new URL(AGENTS_API_PATH, engine), { cache: "no-store" });
     if (!response.ok) throw new Error(`The installed agents answered ${response.status}.`);
     const listed = (await response.json()) as InstalledAgentsResponse;
-    return Array.isArray(listed?.agents) ? listed : null;
+    if (!Array.isArray(listed?.agents)) return null;
+    lastLoaded = listed.agents;
+    return listed;
   } catch (error) {
     journalCaught(error, "agents.loadAgents", null);
     return null;
@@ -55,6 +64,11 @@ export async function refreshAgents(
     await apply(listed.agents, !changed);
 }
 
+export function installedName(agents: readonly InstalledAgent[] | null, id: string): string {
+  const missing = agents && !agents.some((agent) => agent.id === id) ? " (not installed)" : "";
+  return agentName(agents ?? [], id) + missing;
+}
+
 /* Invariant: A saved agent stays selected when it was removed, so saving a form never changes it. */
 export function agentOptions(
   agents: readonly InstalledAgent[] | null,
@@ -64,9 +78,9 @@ export function agentOptions(
   const offered = (agents ?? []).filter((agent) => agent.supports[feature]).map(({ id }) => id);
   const ids = !selected || offered.includes(selected) ? offered : [selected, ...offered];
   return ids
-    .map((id) => {
-      const missing = agents && !agents.some((agent) => agent.id === id) ? " (not installed)" : "";
-      return `<option value="${esc(id)}"${id === selected ? " selected" : ""}>${esc(agentName(agents ?? [], id) + missing)}</option>`;
-    })
+    .map(
+      (id) =>
+        `<option value="${esc(id)}"${id === selected ? " selected" : ""}>${esc(installedName(agents, id))}</option>`,
+    )
     .join("");
 }

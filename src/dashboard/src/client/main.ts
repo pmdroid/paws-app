@@ -38,6 +38,7 @@ import { createLocalChange } from "./local-change";
 import { createWorkFiles } from "./work-files";
 import { createIssueRelations } from "./issue-relations-submit";
 import { readCsrfToken } from "./csrf";
+import { loadAgents } from "./agents";
 import { createBulkArchive } from "./bulk-archive";
 import {
   issueFilterFromSearch,
@@ -310,6 +311,9 @@ async function boot(): Promise<void> {
   booted = true;
   phase = "loading";
   void runnerPresence.refresh();
+  void loadAgents(currentEngine()).then((listed) => {
+    if (listed) paint();
+  });
   if (followIssueRedirect()) return;
   paint();
   await reload();
