@@ -1,5 +1,10 @@
 import type { SubIssueDraft } from "../core";
 import {
+  delegatedLinearUserIdSteps,
+  itemOwnerScopeRowSteps,
+  workspaceLinearMemberSteps,
+  workspaceMemberSteps,
+  workspaceMemberUsable,
   enqueueFollowUpIssuesSteps,
   type SaveFindingGroup,
   sourceIssueOfItemSteps,
@@ -24,7 +29,7 @@ import { saveWorkSteps, startWorkSteps, type StartActor, type StartRefusal } fro
 export type FollowUpKind = "plan" | "finding" | "left_for_later";
 
 export type SaveFollowUpsInput = {
-  /* Invariant: The work item that produced the follow-ups. It must have been started in Paws. */
+  answeredBy?: string | null;
   originItemId: string;
   kind: FollowUpKind;
   key: string;
@@ -64,8 +69,11 @@ function* saveDraftItemsSteps(q: Q, input: DraftItemsInput) {
   for (const [index, draft] of input.drafts.entries()) {
     const saved = yield* saveWorkSteps(q, {
       actor: input.actor,
-      title: draft.title,
-      brief: draft.description,
+      title: draft.title.slice(0, 200),
+      brief:
+        draft.title.length > 200
+          ? draft.title + "\n\n" + draft.description
+          : draft.description || draft.title,
       acceptanceCriteria: acceptance(draft.acceptanceCriteria),
       repository: input.repository,
       mode: "code",
@@ -73,7 +81,10 @@ function* saveDraftItemsSteps(q: Q, input: DraftItemsInput) {
       // Why: A step later in the plan is saved later, so the group lists the steps in plan order.
       now: input.now + index,
     });
-    if (!saved.ok) return saved;
+    if (!saved.ok) {
+      if (items.length) throw new Error(saved.refusal.message);
+      return saved;
+    }
     created ||= saved.created;
     items.push(saved.item);
     starts.push(saved.start);
@@ -128,16 +139,44 @@ function* groupDraftItemsSteps(
 const savedFollowUps = (items: readonly WorkItemRecord[]): SavedFollowUp[] =>
   items.map((item) => ({ id: item.id, identifier: item.key, title: item.title }));
 
+function* followUpActorSteps(
+  q: Q,
+  origin: WorkItemRecord,
+  answeredBy?: string | null,
+): Steps<StartActor | null> {
+  const start = yield* workStartSteps(q, origin.id);
+  const workspaceId =
+    start?.workspaceId ?? (yield* itemOwnerScopeRowSteps(q, origin.id))?.workspaceId;
+  if (!workspaceId) return null;
+  const delegator = start ? null : yield* delegatedLinearUserIdSteps(q, origin.id);
+  const candidates = [
+    answeredBy,
+    start ? "paws:" + (start.startedBy ?? start.proposedBy) : delegator,
+  ];
+  for (const id of candidates) {
+    if (!id) continue;
+    const member = id.startsWith("paws:")
+      ? yield* workspaceMemberSteps(q, workspaceId, id.slice(5))
+      : yield* workspaceLinearMemberSteps(q, workspaceId, id);
+    if (workspaceMemberUsable(member)) return { workspaceId, userId: member.userId };
+  }
+  return null;
+}
+
 export function* saveFollowUpsSteps(q: Q, input: SaveFollowUpsInput): Steps<SaveFollowUpsResult> {
   const origin = yield* getWorkItemSteps(q, input.originItemId);
-  const started = origin && (yield* workStartSteps(q, origin.id));
-  if (!origin || !started) return refuse("Paws keeps follow-ups only for work it started itself.");
-  const proposer = started.startedBy ?? started.proposedBy;
-  const actor = input.actor ?? { workspaceId: started.workspaceId, userId: proposer };
-  if (actor.workspaceId !== started.workspaceId)
-    return refuse("Paws has no such work in this workspace.");
+  if (!origin) return refuse("Paws has no such work.");
+  const started = yield* workStartSteps(q, origin.id);
+  const actor = input.actor ?? (yield* followUpActorSteps(q, origin, input.answeredBy));
+  if (
+    !actor ||
+    (started
+      ? actor.workspaceId !== started.workspaceId
+      : input.kind === "finding" || !!input.actor)
+  )
+    return refuse("No workspace member could take these steps.");
   const bound = yield* getWorkItemRepositorySteps(q, origin.id);
-  const repository = bound ? `${bound.owner}/${bound.repo}` : started.repository;
+  const repository = bound ? `${bound.owner}/${bound.repo}` : (started?.repository ?? null);
   const saved = yield* saveDraftItemsSteps(q, {
     key: input.key,
     drafts: input.drafts,
@@ -155,7 +194,7 @@ export function* saveFollowUpsSteps(q: Q, input: SaveFollowUpsInput): Steps<Save
     runId: input.runId ?? null,
     now: input.now,
   });
-  if (saved.created)
+  if (saved.created && input.kind === "finding")
     yield* enqueueFollowUpIssuesSteps(
       q,
       origin.id,

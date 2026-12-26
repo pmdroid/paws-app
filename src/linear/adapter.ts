@@ -38,6 +38,7 @@ export interface TrackerAdapter extends Partial<ReturnType<typeof createLinearAg
     identifier: string,
     options?: TrackerRequestOptions,
   ): Promise<BriefIssueRead | null>;
+  existingIssueIds?(ids: readonly string[], options?: TrackerRequestOptions): Promise<Set<string>>;
   readIssueClosures?(
     ids: readonly string[],
     options?: TrackerRequestOptions,

@@ -30,7 +30,7 @@ async function fileFollowUps(
 ): Promise<void> {
   const { itemId, instance, externalId, update, signal } = input;
   const { key, from, repository, drafts, itemIds } = update;
-  if (!provider.fileFollowUps) return;
+  if (from === "plan" || from === "left_for_later" || !provider.fileFollowUps) return;
   const split = from === "split";
   // Invariant: Someone started or dismissed all of it before the source got it.
   if ((await store.run((q) => unfiledFollowUpsSteps(q, itemIds, split))).length === 0) return;

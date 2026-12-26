@@ -14,6 +14,7 @@ import {
   notInArray,
   or,
 } from "drizzle-orm";
+import { LINEAR_PROVIDER } from "../core";
 import type { Q, Steps } from "./db";
 import { ITEM_DEPENDENCY } from "./task-blocks";
 import { itemVisibleSql } from "./visible-items";
@@ -44,6 +45,11 @@ function* visibleWork(q: Q, input: Reader) {
   const pawsOnly = and(
     isNull(workItem.linearIssueId),
     isNull(workItem.sessionKey),
+    or(
+      isNull(workItem.issueProvider),
+      ne(workItem.issueProvider, LINEAR_PROVIDER),
+      itemVisibleSql(workItem, input.sessionIds),
+    ),
     or(
       itemVisibleSql(workItem, input.sessionIds),
       notExists(
