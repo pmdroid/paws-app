@@ -17,6 +17,29 @@ export type SaveFindingGroup = (
   },
 ) => Steps<string>;
 
+// Security: A public finding can share a follow-up with a private finding.
+export function* hiddenFindingLinksSteps(
+  q: Q,
+  keys: readonly (string | null)[],
+  sessions: readonly string[] | undefined,
+): Steps<Set<string>> {
+  const requested = [...new Set(keys.filter((key) => key !== null))];
+  if (!sessions || !requested.length) return new Set();
+  const { workItem } = q.t;
+  const targets = yield* q.all(
+    q.orm
+      .select({ id: workItem.id, key: workItem.pawsKey })
+      .from(workItem)
+      .where(inArray(workItem.pawsKey, requested)),
+  );
+  const visible = new Set(sessions);
+  return new Set(
+    targets.flatMap(({ id, key }) =>
+      key && !visible.has(nativeItemVisibilityKey(id)) ? [key] : [],
+    ),
+  );
+}
+
 export type FindingGroup = {
   id: string;
   workspaceId: string;

@@ -2,6 +2,7 @@ import {
   workspaceMemberUsable,
   auditWorkspaceAccessSteps,
   findingHasGroupAction,
+  hiddenFindingLinksSteps,
   getReviewFindingSteps,
   listReviewFindingsSteps,
   reviewFindingItemsSteps,
@@ -87,13 +88,20 @@ function* visibleSteps(
     rows.map((row) => row.id),
   );
   const keys = options.sessionIds;
+  const hidden = yield* hiddenFindingLinksSteps(
+    q,
+    rows.map((row) => row.filedIssue),
+    keys,
+  );
   return rows.flatMap((row) => {
     const open = (items.get(row.id) ?? []).filter(
       (item) =>
         keys === undefined ||
         itemVisibleWith({ id: item.itemId, sessionKey: item.sessionKey }, keys),
     );
-    return open.length === 0 ? [] : [{ row, items: open }];
+    if (!open.length) return [];
+    const shown = row.filedIssue && hidden.has(row.filedIssue) ? { ...row, filedIssue: null } : row;
+    return [{ row: shown, items: open }];
   });
 }
 

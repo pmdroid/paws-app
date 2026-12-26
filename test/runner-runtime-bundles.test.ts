@@ -17,7 +17,7 @@ import { tempHome } from "./helpers";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 import { createFakeRunnerAuthority, fakeRunnerCsr } from "./runner-authority-fixture";
-import type { acceptedBundles } from "./run-bundle-fake";
+import { directGitRelay, type acceptedBundles } from "./run-bundle-fake";
 import { waitFor } from "./wait-for";
 
 const linuxUser =
@@ -222,6 +222,7 @@ async function fixture(faults: Fault[] = []) {
           log.push("result");
           return { duplicate: false };
         },
+        gitRelay: directGitRelay(),
         async repositoryCredential(_runId, _generation, access) {
           await gate();
           const expiresAt = Date.now() + 3_600_000;

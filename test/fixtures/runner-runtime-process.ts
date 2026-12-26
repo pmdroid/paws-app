@@ -26,9 +26,11 @@ export async function runtimeProcess(options: Options) {
         const target =
           group === "daemon"
             ? options.daemon
-            : group === "agents"
-              ? options.agents
-              : options.broker;
+            : group === "gitRelay"
+              ? options.daemon.gitRelay
+              : group === "agents"
+                ? options.agents
+                : options.broker;
         if (method === "broker.start") workers.add(String(args[0]));
         const value =
           group === "networkGit"
@@ -183,6 +185,13 @@ if (import.meta.main) {
               get(_target, name: string) {
                 if (!methods.includes(name)) return undefined;
                 if (name === "status") return () => paired;
+                if (name === "gitRelay")
+                  return {
+                    open: async (target: unknown) => ({
+                      ...((await rpc("gitRelay.open", target)) as { url: string }),
+                      close: async () => {},
+                    }),
+                  };
                 if (name === "pendingCommands") return () => commands;
                 return async (...args: unknown[]) => {
                   const result = await rpc(`daemon.${name}`, ...args);

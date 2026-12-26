@@ -106,7 +106,8 @@ async function fixture(snapshotFilter?: string) {
   const repositories = createRunnerRepositories({
     root: join(root, "cache"),
     home,
-    credential: async (_, access) => `synthetic-${access}`,
+    readUrl: async (read) => read.repository.remoteUrl,
+    writeToken: async () => "synthetic-write",
     ...(snapshotFilter ? { snapshotFilter } : {}),
     async networkGit(input) {
       if (input.operation === "clone")

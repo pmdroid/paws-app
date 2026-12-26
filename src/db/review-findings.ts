@@ -371,6 +371,7 @@ type ReviewFindingFiling = { key: string; issue: string; by: string | null; now:
 export function* markReviewFindingFiledSteps(
   q: Q,
   input: ReviewFindingFiling,
+  expectedStatus?: ReviewFindingStatus,
 ): Steps<ReviewFindingRecord | null> {
   const { reviewFinding } = q.t;
   const changed = yield* q.all(
@@ -383,7 +384,12 @@ export function* markReviewFindingFiledSteps(
         statusAt: input.now,
         statusReason: null,
       })
-      .where(eq(reviewFinding.dedupeKey, input.key))
+      .where(
+        and(
+          eq(reviewFinding.dedupeKey, input.key),
+          expectedStatus ? eq(reviewFinding.status, expectedStatus) : undefined,
+        ),
+      )
       .returning({ id: reviewFinding.id }),
   );
   return changed.length > 0 ? yield* getReviewFindingByKeySteps(q, input.key) : null;

@@ -16,7 +16,7 @@ import { runnerRepositoryBundlePath } from "../runner-execution";
 import type { RunnerCommand } from "../runner-protocol";
 import { openRunnerHealthRuntime } from ".";
 
-const TOKEN = "ghs_probeWriteSecret0123456789abcdef";
+const RELAY = "http://127.0.0.1:4100/fixture";
 const env = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
 const git = (...args: string[]) => execFileSync("git", args, { encoding: "utf8", env }).trim();
 
@@ -56,6 +56,7 @@ test.skipIf(process.getuid!() === 0)(
       probe: { repository: "acme/web", path: ".agents/probes/no-raw-sql.ts" },
     };
     const fetched: string[] = [];
+    const closed: string[] = [];
     const spool = {
       root: join(root, "spool"),
       runnerUid: process.getuid!(),
@@ -81,15 +82,15 @@ test.skipIf(process.getuid!() === 0)(
         async helperLease() {
           return { expiresAt: command.expiresAt };
         },
-        async helperProbeCredential(id) {
-          expect(id).toBe(command.id);
-          return {
-            token: TOKEN,
-            expiresAt: Date.now() + 600_000,
-            remoteUrl: "https://github.com/acme/web.git",
-            branch: null,
-            repository: "acme/web",
-          };
+        gitRelay: {
+          async open(target) {
+            expect(target).toEqual({
+              kind: "helper",
+              commandId: command.id,
+              repository: "acme/web",
+            });
+            return { url: RELAY, close: async () => void closed.push(RELAY) };
+          },
         },
         async acknowledgeCommand() {},
         async postHelperResult() {
@@ -103,7 +104,7 @@ test.skipIf(process.getuid!() === 0)(
         },
       },
       async networkGit(input) {
-        expect(input.token).toBe(TOKEN);
+        expect(input.token).toBeNull();
         fetched.push(`${input.operation} ${input.remoteUrl} ${input.refspec}`);
         git("--git-dir", input.dest!, "fetch", "-q", origin, input.refspec!);
       },
@@ -123,13 +124,12 @@ test.skipIf(process.getuid!() === 0)(
     try {
       await runtime.tick();
       const executionId = runtime.status().active!.executionId;
-      expect(fetched).toEqual([
-        "fetch https://github.com/acme/web.git +refs/heads/main:refs/heads/main",
-      ]);
+      expect(fetched).toEqual([`fetch ${RELAY} +refs/heads/main:refs/heads/main`]);
       const bundle = runnerRepositoryBundlePath(spool, executionId);
       expect(git("bundle", "list-heads", bundle)).toBe(`${main} refs/heads/main`);
-      expect(readFileSync(bundle).includes(TOKEN)).toBe(false);
+      expect(readFileSync(bundle).includes(RELAY)).toBe(false);
       expect(existsSync(join(root, "repositories", executionId))).toBe(false);
+      expect(closed).toEqual([RELAY]);
     } finally {
       await runtime.stop();
       rmSync(root, { recursive: true, force: true });

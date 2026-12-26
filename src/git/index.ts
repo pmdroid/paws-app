@@ -21,6 +21,7 @@ export {
 export {
   PUBLICATION_STAGING_FAILURE,
   publicationRemote,
+  relayAccess,
   usePublicationRepositories,
 } from "./publication";
 export { gitTempDirectory, useGitTempDirectory } from "./temp";

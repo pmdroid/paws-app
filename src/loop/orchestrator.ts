@@ -10101,7 +10101,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       return {
         generation: sessionKey ? yield* getLinearSessionGenerationSteps(q, sessionKey) : 0,
         runs: yield* listRunsSteps(q, item.id),
-        filed: yield* itemFiledIssuesSteps(q, item.id),
+        filed: yield* itemFiledIssuesSteps(q, item.id, "source"),
       };
     });
     const sessionDone = (await readSessionDone(this.store)).sessionDone;

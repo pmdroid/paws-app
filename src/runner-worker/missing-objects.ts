@@ -20,8 +20,7 @@ export async function fillMissingObjects(input: {
   worktree: string;
   head: string;
   bases: string[];
-  remoteUrl: string;
-  token: string | undefined;
+  remoteUrl: string | undefined;
   env: Record<string, string>;
   signal?: AbortSignal;
   fetch?: (objects: string[]) => Promise<void>;
@@ -45,11 +44,11 @@ export async function fillMissingObjects(input: {
   const fetch =
     input.fetch ??
     (async (objects: string[]) => {
-      if (!input.token) throw new Error("no GitHub read token");
+      if (!input.remoteUrl) throw new Error("no address to read from");
       await runGitHubGit({
         operation: "fetch",
         remoteUrl: input.remoteUrl,
-        token: input.token,
+        token: null,
         cwd: input.worktree,
         dest: ".",
         objects,

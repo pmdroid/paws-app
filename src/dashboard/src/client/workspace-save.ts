@@ -54,6 +54,8 @@ function createBar(region: HTMLElement, prefix: string) {
   };
   const count = () => {
     const current = fields();
+    for (const field of parent.querySelectorAll<HTMLElement>("[data-saved-value]"))
+      if (current.has(field.id)) original.set(field.id, field.dataset.savedValue!);
     changes.clear();
     for (const [key, value] of current) if (original.get(key) !== value) changes.set(key, value);
     for (const key of original.keys()) if (!current.has(key)) changes.set(key, "");
@@ -113,6 +115,7 @@ function createBar(region: HTMLElement, prefix: string) {
       return;
     }
     state = { ...next };
+    if (next.error && parent.querySelector("[data-saved-value]")) return count();
     if (!changes.size && !next.busy) original = fields();
     paint();
   };
