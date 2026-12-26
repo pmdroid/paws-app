@@ -645,17 +645,14 @@ test.each(["retry", "unsupported", "closed", "cancelled", "completed"])(
     expect(await splitLimit(db, null, parent.record, settings)).toBe(settings.maxSubIssues);
     const provider = createFakeIssueProvider({ instance: "fake" });
     provider.addIssue({ externalId: "parent", key: "FAKE-1", title: "Parent" });
-    if (mode === "unsupported") delete provider.fileFollowUps;
-    else {
-      const file = provider.fileFollowUps!;
-      let first = true;
-      provider.fileFollowUps = async (request) => {
-        const issues = await file(request);
-        if (!first) return issues;
-        first = false;
-        return issues.slice(1);
-      };
-    }
+    let calls = 0;
+    if (mode !== "unsupported")
+      Object.assign(provider, {
+        async fileFollowUps() {
+          calls++;
+          return [];
+        },
+      });
     const wire = await wireSources(db, {
       issueProviders: [{ instance: "fake", definition: fakeIssueProviderDefinition, provider }],
     });
@@ -684,7 +681,8 @@ test.each(["retry", "unsupported", "closed", "cancelled", "completed"])(
       expect(children).toHaveLength(2);
       const status = () => provider.statuses.filter((x) => x.externalId === "parent");
       await flush();
-      expect(provider.filed.size).toBe(0);
+      expect(calls).toBe(0);
+      expect([...provider.issues.keys()]).toEqual(["parent"]);
       const replies = await db.run((q) =>
         sessionActivitySteps(q, { itemId: parent.record.id, sessionIds: [] }),
       );

@@ -2,8 +2,6 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import {
   definePlugin,
   PLUGIN_API_VERSION,
-  type FiledFollowUp,
-  type IssueFollowUps,
   type IssueLifecycleEvent,
   type IssueProvider,
   type IssueProviderActor,
@@ -88,7 +86,6 @@ export type FakeIssueProvider = IssueProvider & {
   blockers: Map<string, IssueDependency[]>;
   overviews: Map<string, string>;
   repositorySuggestions: Map<string, { repository: string; confidence: number }[]>;
-  filed: Map<string, { request: IssueFollowUps; issues: FiledFollowUp[] }>;
   users: Map<string, ResolvedIssueActor>;
   statuses: { externalId: string; status: IssueProviderStatus }[];
   sessionLinks: { externalId: string; url: string; title: string }[];
@@ -200,7 +197,6 @@ export function createFakeIssueProvider(
     blockers: new Map(),
     overviews: new Map(),
     repositorySuggestions: new Map(),
-    filed: new Map(),
     users: new Map(),
     statuses: [],
     sessionLinks: [],
@@ -345,19 +341,6 @@ export function createFakeIssueProvider(
       return (provider.repositorySuggestions.get(externalId) ?? []).filter(({ repository }) =>
         repositories.includes(repository),
       );
-    },
-    async fileFollowUps(request) {
-      fail("fileFollowUps");
-      const known = provider.filed.get(request.key);
-      if (known) return known.issues;
-      const issues = request.drafts.map((draft, index) => {
-        const n = provider.filed.size * 100 + index + 1;
-        const issue = { externalId: `filed-${n}`, key: `FILED-${n}`, title: draft.title };
-        provider.addIssue({ ...issue, description: draft.description });
-        return { externalId: issue.externalId, key: issue.key, url: null };
-      });
-      provider.filed.set(request.key, { request, issues });
-      return issues;
     },
     async resolveActor(actor: IssueProviderActor) {
       fail("resolveActor");
