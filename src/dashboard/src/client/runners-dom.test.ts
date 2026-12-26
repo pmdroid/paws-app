@@ -176,7 +176,7 @@ test("Add a machine shows the server's refusal instead of a command", async () =
   await submit();
   expect(root.querySelector("#runner-enroll-command")?.textContent).toContain("tok_en-123");
   expect(root.querySelector("#runner-enroll-command")?.textContent).toContain(
-    "PAWS_RUNNER_DOCKER_ACCESS=deny",
+    "sudo sh install.sh --runner --no-docker-access",
   );
   refused = true;
   await submit();
