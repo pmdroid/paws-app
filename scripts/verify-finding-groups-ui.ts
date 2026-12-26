@@ -7,6 +7,7 @@ import {
   type FindingGroupsResponse,
 } from "../src/dashboard";
 import { fixtureProvider, fullStatusFixture } from "../src/dashboard/test/fixtures";
+import { localSessionResponse } from "../test/local-session";
 
 const output = process.argv[2] ?? "/tmp/pas892-evidence";
 await mkdir(output, { recursive: true });
@@ -103,7 +104,7 @@ const server = Bun.serve({
   port: 0,
   async fetch(request) {
     const path = new URL(request.url).pathname;
-    if (path === "/api/auth/session") return new Response(null, { status: 404 });
+    if (path === "/api/auth/session") return localSessionResponse("fixture-csrf");
     if (path === "/api/findings") return Response.json(findings);
     if (path === "/api/finding-groups") {
       if (request.method === "GET") {

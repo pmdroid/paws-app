@@ -43,6 +43,27 @@ Work started in Paws runs, pushes, opens its pull request and merges with no Lin
 
 Sign-in with GitHub asks GitHub only who the person is. Paws keeps that account's GitHub no-reply address, never a private one, and credits it on work the person starts in Paws ([credit link](github-app.md#credit-link)). Work from Linear still credits only the separate, optional credit link. Linking a Linear account to a member who signs in with GitHub is not available yet.
 
+## Open Paws on your own computer
+
+A new Paws can open for one owner on the computer it runs on, with no sign-in, HTTPS certificate or GitHub App:
+
+```sh
+PAWS_SIGN_IN=local bun run paws
+```
+
+Open `http://127.0.0.1:8787`. Paws creates the workspace and its owner at that first start and remembers the choice, so later starts work without the setting.
+
+- Only this computer can reach it. The setting can't be combined with `PAWS_PUBLIC_DASHBOARD=1`.
+- It can't connect Linear or GitHub yet, so it can't work on a GitHub repository. If a Linear or GitHub App credential is set or saved, Paws refuses to start and names it.
+- A Paws that already has a workspace, an invite, an installation or a saved Linear or GitHub credential can't open this way. Use a new `PAWS_HOME` or an empty database.
+
+A Paws where people sign in never opens without sign-in. If its sign-in settings go missing, every page answers 503 until `PAWS_PUBLIC_DASHBOARD=1` and those settings are back. Without `PAWS_SIGN_IN=local` or the public dashboard, a new Paws answers 503 as well.
+
+Earlier versions also opened on `127.0.0.1` with neither setting. After the update, such a Paws answers 503 and says what to set. Its data stays:
+
+- If it never had a workspace or a Linear or GitHub credential, start it once with `PAWS_SIGN_IN=local`.
+- Otherwise set up the public dashboard with sign-in. `PAWS_PUBLIC_URL` can be an HTTPS address that only your network reaches.
+
 ## Admission
 
 There is one admission mode: automatic. No admin approves a new member. When a person signs in with Linear, Paws reads their current Linear membership and creates their Paws membership as `member`; a Linear workspace admin becomes `admin`. A role an admin set by hand survives later syncs.

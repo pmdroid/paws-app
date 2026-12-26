@@ -58,7 +58,7 @@ PAWS_RUNNER_CA_PATH=/etc/paws/runner-ca.crt
 - The listener serves the same certificate as the runner listener. It must cover the hosts of both URLs, or Paws refuses to start and names the host and the variable.
 - `PAWS_RUNNER_CA_PATH` is the CA certificate to trust when a private CA signed that certificate. Paws puts it in a runner's settings as `serverCa`, where it replaces the system's CAs for both addresses. Leave it unset with a certificate from a public CA.
 
-With these set, runner control works without `PAWS_PUBLIC_DASHBOARD`. A `SIGHUP` reloads the certificate on both runner addresses. A paired runner refuses to start when its config names other addresses than the ones it joined with, so enroll existing hosts again after switching.
+With these set, runner control works without `PAWS_PUBLIC_DASHBOARD`. A new Paws then opens with `PAWS_SIGN_IN=local` ([Open Paws on your own computer](workspace-access.md#open-paws-on-your-own-computer)). A `SIGHUP` reloads the certificate on both runner addresses. A paired runner refuses to start when its config names other addresses than the ones it joined with, so enroll existing hosts again after switching.
 
 Paws stores transcripts locally by default in `~/.paws/runner-transcripts` with owner-only directory and file permissions. With a custom `PAWS_HOME`, it uses that home's `runner-transcripts` directory. With runner HTTPS and GitHub App access configured, Paws sends agent work to enrolled hosts and keeps their transcripts on the Paws machine.
 

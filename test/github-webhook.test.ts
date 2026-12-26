@@ -6,6 +6,7 @@ import { checkGitHubSignature, handleGitHubWebhook } from "../src/github";
 import { startPaws } from "../src/index";
 import { setJournalSink } from "../src/journal";
 import { migratedHome } from "./helpers";
+import { localEnv } from "./local-paws";
 import { githubDeliveryRows } from "./pglite-fixtures";
 
 const secret = "synthetic-github-webhook-secret";
@@ -102,7 +103,7 @@ test("GitHub webhook does not acknowledge a verified event until its inbox accep
 
 test("the running GitHub endpoint persists verified deliveries and deduplicates them across restart", async () => {
   const home = await migratedHome();
-  const env = { PAWS_HOME: home, PAWS_PORT: "0", GITHUB_WEBHOOK_SECRET: secret };
+  const env = { ...localEnv(home), GITHUB_WEBHOOK_SECRET: secret };
   let paws = await startPaws(env);
   const payload = JSON.stringify({ action: "opened", pull_request: { number: 1 } });
   const parse = spyOn(JSON, "parse");
