@@ -5,8 +5,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash, createHmac } from "node:crypto";
 import {
-  beginGitHubAttribution,
-  consumeGitHubAttributionRequest,
   deleteWorkspaceSession,
   githubAttribution,
   openPawsStore,
@@ -464,10 +462,6 @@ test("the Settings link returns to Settings, and a forged return_path changes no
     await f.close();
   }
 });
-
-function binding(f: Awaited<ReturnType<typeof fixture>>) {
-  return { workspaceId: "workspace", userId: "alice", sessionHash: f.alice.session.tokenHash };
-}
 
 const GRANT = {
   access_token: "ghu_fixtureUserToken",
