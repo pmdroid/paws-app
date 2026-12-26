@@ -105,6 +105,8 @@ type PresetRow = { name: string; preset: AgentPreset };
 
 type SettingsView = {
   pendingAgent?: string;
+  // Why: An unsaved pick counts against the choice that was shown when it was made, not a later one.
+  pickedOn?: Choice | undefined;
   presetEdits?: boolean;
   presetRows?: PresetRow[];
   data: AgentSettings | null;
@@ -597,19 +599,17 @@ export function createAgentSettings(
         return null;
       });
       if (!fresh || !data || root !== shown || view.data !== data || view.busy) return;
-      const shownChoice = data.workspaceChoice;
-      const saved = shownChoice?.selected?.agent;
-      if (view.pendingAgent === saved) view.pendingAgent = undefined;
+      const { pendingAgent, pickedOn } = view;
+      const picked =
+        pendingAgent && pendingAgent !== pickedOn?.selected?.agent ? pickedOn : undefined;
+      if (!picked) view.pendingAgent = undefined;
       view.agents = agents;
-      data.workspaceChoice = fresh.workspaceChoice;
+      const choice = fresh.workspaceChoice;
       // Invariant: An unsaved choice never overwrites a newer saved one. The old revision makes the server refuse it.
-      if (
-        view.pendingAgent &&
-        shownChoice &&
-        fresh.workspaceChoice &&
-        fresh.workspaceChoice.selected?.agent !== saved
-      )
-        data.workspaceChoice = { ...fresh.workspaceChoice, revision: shownChoice.revision };
+      data.workspaceChoice =
+        picked && choice && choice.selected?.agent !== picked.selected?.agent
+          ? { ...choice, revision: picked.revision }
+          : choice;
       paintDraft();
     });
   };
@@ -762,7 +762,10 @@ export function createAgentSettings(
       return;
     draft();
     const name = target.name;
-    if (name === "workspace-implementer") view.pendingAgent = target.value;
+    if (name === "workspace-implementer") {
+      view.pendingAgent = target.value;
+      view.pickedOn = view.data?.workspaceChoice;
+    }
     if (name.startsWith("preset-")) view.presetEdits = true;
     if (name.endsWith("-agent") || name.endsWith("-model")) {
       const key = name.replace(/-(agent|model)$/, "");

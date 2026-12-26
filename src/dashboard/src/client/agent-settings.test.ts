@@ -867,9 +867,9 @@ test("a later visit never lets an older choice overwrite a newer saved implement
       let saved = false;
       globalThis.fetch = (async (url, init) => {
         if (String(url).endsWith("/api/agents"))
-          return choice.revision === "one"
-            ? Response.json({ admin: true, agents: [] })
-            : installedAgents();
+          return choice.revision === "two"
+            ? installedAgents()
+            : Response.json({ admin: true, agents: [] });
         if (String(url).endsWith("/models")) return Response.json({ catalogs: [] });
         const body = init?.body ? JSON.parse(String(init.body)) : {};
         if (body.workspaceChoice) {
@@ -899,14 +899,17 @@ test("a later visit never lets an older choice overwrite a newer saved implement
       choice = { agents, selected: selected("sample-agent"), revision: "two" };
       const second = visit();
       await waitFor(() => select(second)?.options.length === 3);
-      expect(select(second)?.value).toBe(picks.length === 1 ? "codex" : "sample-agent");
-      second
+      choice = { ...choice, agents: agents.slice(1), revision: "three" };
+      const third = visit();
+      await waitFor(() => select(third)?.options.length === 2);
+      expect(select(third)?.value).toBe(picks.length === 1 ? "codex" : "sample-agent");
+      third
         .querySelector("form")!
         .dispatchEvent(
           new win.Event("submit", { bubbles: true, cancelable: true }) as unknown as Event,
         );
-      await waitFor(() => saved || second.textContent?.includes("Check the current choice"));
-      await waitFor(() => select(second)?.value === "sample-agent");
+      await waitFor(() => saved || third.textContent?.includes("Check the current choice"));
+      await waitFor(() => select(third)?.value === "sample-agent");
       expect(saves).toEqual([...sent]);
       controller.mount(document.querySelector<HTMLElement>("#settings")!, null);
     });
