@@ -409,6 +409,7 @@ test("an aborted adapter turn persists its agent failure reason", async () => {
 async function failedTurn(
   ended: Record<string, unknown>,
   setup: (home: string) => void = () => {},
+  duringTurn?: () => void,
 ): Promise<string | undefined> {
   const root = mkdtempSync(join(tmpdir(), "paws-worker-failed-"));
   const lines: string[] = [];
@@ -429,6 +430,7 @@ async function failedTurn(
       home,
       resultsGid: process.getgid!(),
       async runAgent() {
+        duringTurn?.();
         return {
           role: "implementer",
           stopReason: "error",
@@ -443,6 +445,9 @@ async function failedTurn(
     expect(lines.filter((line) => line.includes("agent turn failed"))).toEqual([
       expect.stringContaining(result.run.errorMessage!),
     ]);
+    expect(
+      JSON.parse(readFileSync(join(outputDirectory, "result.json"), "utf8")).run.errorMessage,
+    ).toBe(result.run.errorMessage);
     return result.run.errorMessage;
   } finally {
     restore();
@@ -775,4 +780,22 @@ test("a direct worker job with a plugin ID cannot use a built-in account or laun
   } finally {
     rmSync(outputDirectory, { recursive: true, force: true });
   }
+});
+
+test("the worker redacts both the launch key and its replacement from agent failures", async () => {
+  const first = "synthetic-first-key";
+  const next = "synthetic-next-key";
+  let path = "";
+  const deliver = (key: string) =>
+    writeFileSync(path, JSON.stringify({ kind: "api_key", agent: "claude", key }));
+  const reason = await failedTurn(
+    { errorMessage: `provider failed with ${first} then ${next}`, exitCode: 1 },
+    (home) => {
+      mkdirSync(join(home, ".paws"), { recursive: true });
+      path = join(home, ".paws/api-key.json");
+      deliver(first);
+    },
+    () => deliver(next),
+  );
+  expect(reason).toContain("provider failed with [redacted] then [redacted]");
 });

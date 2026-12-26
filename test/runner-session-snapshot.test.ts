@@ -299,3 +299,20 @@ test.skipIf(!linux)(
     }
   },
 );
+
+test("the session snapshot redacts a sign-in even if a read chunk ends in the middle of it", async () => {
+  const { home, execute, writeSession, bundle } = await fixture();
+  const key = "synthetic-hyphenated-account-key";
+  mkdirSync(join(home, ".paws"), { recursive: true });
+  writeFileSync(
+    join(home, ".paws/api-key.json"),
+    JSON.stringify({ kind: "api_key", agent: "claude", key }),
+  );
+  const prefix = "x".repeat(196_608 - 13) + " ";
+  const result = await execute([...writeSession(prefix + key + " tail"), { type: "end" }]);
+  expect(result.run.stopReason).toBe("end_turn");
+  const [entry] = bundle();
+  const text = Buffer.from(entry!.data, "base64").toString();
+  expect(text.slice(prefix.length)).toBe("[redacted] tail");
+  expect(text.slice(0, prefix.length) === prefix).toBe(true);
+});

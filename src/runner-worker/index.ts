@@ -100,6 +100,7 @@ import {
   runAgent,
   runWithShellRecovery,
   accountHomeEnv,
+  AccountRedaction,
   accountAgentEnv,
   minimalAgentEnv,
   reconstructAcpPrompt,
@@ -1074,11 +1075,15 @@ function resumedSession(directory: string): string | undefined {
 export function reviewCommandEnv(
   agent: "claude" | "codex",
   env: NodeJS.ProcessEnv,
+  redaction?: AccountRedaction,
 ): NodeJS.ProcessEnv {
-  return env.HOME ? { ...env, ...accountAgentEnv(agent, env.HOME) } : env;
+  const account = env.HOME ? accountAgentEnv(agent, env.HOME) : {};
+  redaction?.remember(Object.values(account));
+  return { ...env, ...account };
 }
 
 async function reviewCommandTurn(input: {
+  redaction: AccountRedaction;
   agent: "claude" | "codex";
   model: string;
   effort?: string;
@@ -1096,25 +1101,31 @@ async function reviewCommandTurn(input: {
 }): Promise<RunAgentResult> {
   let env: NodeJS.ProcessEnv;
   try {
-    env = reviewCommandEnv(input.agent, input.env);
+    env = reviewCommandEnv(input.agent, input.env, input.redaction);
   } catch (error) {
     journalCaught(error, "runner-worker.reviewCommandTurn.token", null);
     return {
       role: "reviewer",
       stopReason: "error",
-      errorMessage: `The account's Claude setup token file .claude/paws-oauth.json is unreadable: ${error instanceof Error ? error.message : String(error)}`,
+      errorMessage: error instanceof Error ? error.message : "The agent sign-in is unreadable",
       timedOut: false,
       cancelled: false,
       authRequired: true,
       agentExited: true,
     };
   }
+  const runner = createReviewCommandRunner({
+    env,
+    timeoutMs: input.timeoutMs,
+    ...(input.signal ? { signal: input.signal } : {}),
+  });
   const outcome = await runReviewCommand(
-    createReviewCommandRunner({
-      env,
-      timeoutMs: input.timeoutMs,
-      ...(input.signal ? { signal: input.signal } : {}),
-    }),
+    {
+      async run(request) {
+        // Security: The parser may shorten a line in the middle of a credential.
+        return input.redaction.record(await runner.run(request));
+      },
+    },
     {
       agent: input.agent,
       model: input.model,
@@ -1395,12 +1406,15 @@ export async function executeRunnerCommand(
   let githubRead: GitHubReadConfig | undefined;
   let checkout: string | undefined;
   let runTemp: string | undefined;
-  const readRedactor = () =>
+  const redaction = new AccountRedaction();
+  const sessionRedactor = () =>
     command.type === "run" && command.githubRead
-      ? (text: string) => redactGitHubTokens(text, githubRead?.tokens())
-      : undefined;
+      ? (text: string) => redactGitHubTokens(redaction.bytes(text), githubRead?.tokens())
+      : redaction.active
+        ? (text: string) => redaction.bytes(text)
+        : undefined;
   function emit(event: RunnerWorkerEvent): void {
-    const stamped = { ...event, t: new Date().toISOString() };
+    const stamped = redaction.record({ ...event, t: new Date().toISOString() });
     const line = `${command.type === "run" && command.githubRead ? redactedJson(stamped, githubRead?.tokens()) : JSON.stringify(stamped)}\n`;
     const length = Buffer.byteLength(line);
     if (event.type === "acp" && journalSize + length > ACTIVITY_JOURNAL_LIMIT) {
@@ -1426,7 +1440,7 @@ export async function executeRunnerCommand(
     });
     if (!parsed.success || parsed.data.type !== "closeout") return;
     if (parsed.data.progress.type !== "output") return emit(parsed.data);
-    const snapshot = redactedJson(parsed.data, githubRead?.tokens());
+    const snapshot = redactedJson(redaction.record(parsed.data), githubRead?.tokens());
     replaceOutputFile(options, "closeout-output.json", snapshot);
     emit({ type: "closeout_output", sha256: createHash("sha256").update(snapshot).digest("hex") });
   }
@@ -1446,10 +1460,13 @@ export async function executeRunnerCommand(
     name: string,
     error: unknown,
     ended?: string,
-    secrets: readonly string[] = [],
+    secrets: readonly string[] | null = [],
   ) => {
+    // Security: Without the original keys, even a short failure detail may reveal them.
+    if (secrets === null) return `Run failed during ${name}: the agent sign-in is unreadable.`;
+    redaction.remember(secrets);
     const message = redactGitHubTokens(
-      error instanceof Error ? error.message : String(error),
+      redaction.text(error instanceof Error ? error.message : String(error)),
       githubRead?.tokens(),
     );
     const cause = describeRunnerFailure(new Error(message), githubRead?.tokens() ?? [], true);
@@ -1463,7 +1480,8 @@ export async function executeRunnerCommand(
             : error.name
           : "";
       const errorClass =
-        redactAgentText(nameFromError, exact).replace(/\s+/g, " ").trim() || "Error";
+        redactAgentText(redaction.text(nameFromError), exact).replace(/\s+/g, " ").trim() ||
+        "Error";
       const detail = `${errorClass}: ${redacted}`;
       writeJournal(`runner failure unclassified ${detail.replace(/\s+/g, " ")}`);
       return `Run failed during ${name}: ${detail}`.slice(
@@ -1488,10 +1506,13 @@ export async function executeRunnerCommand(
       .filter(Boolean)
       .join(" ")}`;
   };
-  const agentKeys = (keysHome: string) =>
-    ["claude", "codex", "opencode"].flatMap((name) =>
-      Object.values(accountAgentEnv(name, keysHome)),
-    );
+  const agentKeys = (keysHome: string, agents = ["claude", "codex", "opencode"]) => {
+    try {
+      return agents.flatMap((name) => Object.values(accountAgentEnv(name, keysHome)));
+    } catch {
+      return null;
+    }
+  };
   let skillsRoot: string | undefined;
   let preview: Promise<LivePreview | null> | undefined;
   const previewStart = new AbortController();
@@ -2109,6 +2130,7 @@ export async function executeRunnerCommand(
         : {}),
       ...(command.type === "run" && command.hooks?.length ? { workspaceHooks: command.hooks } : {}),
       env: agentEnv,
+      accountRedaction: redaction,
       ...(command.type === "run" && command.githubRead
         ? { serializeTranscript: (record: unknown) => redactedJson(record, githubRead?.tokens()) }
         : {}),
@@ -2510,6 +2532,7 @@ export async function executeRunnerCommand(
                     : `Running Claude /code-review ${base.slice(0, 7)}..${command.repository.baseSha.slice(0, 7)}.`,
               });
               return reviewCommandTurn({
+                redaction,
                 agent: agentName,
                 model: command.profile.model!,
                 ...(command.profile.effort !== undefined ? { effort: command.profile.effort } : {}),
@@ -2618,7 +2641,7 @@ export async function executeRunnerCommand(
               turn: runCommand!.generation,
             },
             emit,
-            readRedactor(),
+            sessionRedactor(),
           ),
         );
         if (!existsSync(join(options.outputDirectory, SESSION_METADATA_FILE)))
@@ -2872,6 +2895,7 @@ export async function executeRunnerCommand(
       await options.answer(requestId, options.signal ?? new AbortController().signal);
     }
     enterPhase("agent");
+    redaction.remember(agentKeys(agentEnv.HOME ?? home, [binding.agent]) ?? []);
     const turn: RunAgentResult = options.preserveStalled
       ? {
           role: "implementer",
@@ -2895,7 +2919,11 @@ export async function executeRunnerCommand(
         : (runCommand || task) && (options.followUp || runCommand?.closeoutCheckResults)
           ? await runWithFollowUps(current, options.followUp ?? noFollowUp, runner).finally(endTurn)
           : await runner(current).finally(endTurn);
-    const { usage: promptUsage, ...initialRun } = turn;
+    const { usage: promptUsage, ...initialRun } = {
+      ...redaction.record(turn, true),
+      role: turn.role,
+      stopReason: turn.stopReason,
+    };
     let run = initialRun;
     if (
       temporary &&
@@ -3242,7 +3270,7 @@ export async function executeRunnerCommand(
           turn: command.generation,
         },
         emit,
-        readRedactor(),
+        sessionRedactor(),
       );
     const serialized = JSON.stringify(
       command.type === "helper"
@@ -3260,8 +3288,12 @@ export async function executeRunnerCommand(
               .parse(reportedRun),
           }
         : result,
+      (_, value: unknown) => (typeof value === "string" ? redaction.text(value) : value),
     );
-    const redacted = readRedactor()?.(serialized) ?? serialized;
+    const redacted =
+      command.type === "run" && command.githubRead
+        ? redactGitHubTokens(serialized, githubRead?.tokens())
+        : serialized;
     if (Buffer.byteLength(redacted) > 1_048_576)
       throw new Error("Runner result exceeds size limit");
     returnCredentials();
