@@ -16,7 +16,7 @@ Connect providers in **Workspace › Runner VMs**. The Experimental Plugins swit
 
 ## Choose the provider
 
-Select a provider for issue VMs in **Workspace › Issue VMs**. Existing member VMs keep their original provider until deletion.
+Select a provider for issue VMs in **Workspace › Issue VMs**.
 
 ## boat
 
@@ -30,7 +30,7 @@ Paws asks Boat for a sandbox with `boat-only` inbound and an empty inbound allow
 
 Each item can run in its own issue VM. Paws tries a VM host with a free slot first. By default, it then tries exe.dev, Boat and Hetzner Cloud in order. It skips disabled providers, providers without credentials and providers on hold.
 
-Under **Workspace › Issue VMs › Cloud providers**, admins can use **Move up** and **Move down** to change the placement order. Changes apply immediately to new issue VMs and appear in the audit history. Members can view the order. Existing VMs keep their provider, and the order for creating member VMs stays the same.
+Under **Workspace › Issue VMs › Cloud providers**, admins can use **Move up** and **Move down** to change the placement order. Changes apply immediately to new issue VMs and appear in the audit history. Members can view the order. Existing VMs keep their provider.
 
 Paws picks the smallest catalog size that fits the repository's `vm.resources` in `.agents/paws.yaml`. For exe.dev issue VMs, exe.dev uses the team's default pool when one is configured. Workspace › Issue VMs controls the monthly spend limit.
 

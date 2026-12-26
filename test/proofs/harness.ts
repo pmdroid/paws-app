@@ -40,11 +40,11 @@ import {
   type AcceptedLinearEvent,
   type FakeTracker,
 } from "../../src/linear";
+import { defaultGitExec } from "../../src/git";
 import {
   createFakeGitHub,
   createFakeMergeQueue,
   createGitHubGitReader,
-  defaultGitExec,
   fakeMergeReadiness,
   fakeRequiredChecks,
   type FakeGitHub,

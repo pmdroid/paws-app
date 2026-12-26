@@ -9,7 +9,6 @@ import { journalCaught } from "../journal";
 import { readCsrfToken } from "./csrf";
 import { ago, clock, esc } from "./format";
 import { routeHref } from "./route";
-import type { Runner } from "./runners";
 import { settingsFacts, settingsStatus } from "./settings-markup";
 import { paintSaveBar } from "./settings-save-bar";
 import { renderMarkup } from "./theme";
@@ -56,12 +55,6 @@ const FACT: Record<string, string> = {
   join: "Last join",
 };
 const LEVEL: Record<Fact["level"], Tone> = { ok: "ok", warn: "attention", error: "bad" };
-const VM_STEP: Record<string, string> = {
-  create: "being created",
-  install: "installing",
-  enroll: "joining Paws",
-  health: "being checked",
-};
 const hourlyUsd = new Intl.NumberFormat("en-US", {
   style: "currency",
   currency: "USD",
@@ -82,7 +75,6 @@ export function createRunnerVmKeys(providersOnly = false) {
   let root: HTMLElement | undefined;
   let engine = "";
   let status: VmProviderStatus | null = null;
-  let fleet: Runner[] = [];
   let prices: RunnerPrice[] | null = null;
   let pricesError = "";
   let spend: Spend = {};
@@ -131,45 +123,8 @@ export function createRunnerVmKeys(providersOnly = false) {
     return settingsStatus(tone, `${word}${checked}`);
   };
 
-  const vmsOf = (id: string) =>
-    (entryOf(id).vms ?? []).map((vm) => {
-      if (plugin(id)?.installed === false)
-        return {
-          failed: true,
-          html: `<span class="mono">${esc(vm.providerVmId ?? vm.vmName)}</span>`,
-        };
-      const runner = fleet.find((item) => item.id === vm.runnerId);
-      const step = vm.step === "ready" && runner ? runner.status : vm.step;
-      const state = step === "active" ? "ready" : (VM_STEP[step] ?? step);
-      if (vm.failure)
-        return {
-          failed: true,
-          html: settingsStatus("bad", `${runner?.name ?? vm.vmName} ${state}: ${vm.failure}`),
-        };
-      const name = runner
-        ? `<a class="mono" href="${esc(routeHref({ view: "runners", id: runner.id }))}">${esc(runner.name)}</a>`
-        : `<span class="mono">${esc(vm.vmName)}</span>`;
-      return { failed: false, html: `<span>${name} ${esc(state)}</span>` };
-    });
-
-  const healthLine = (id: string) => {
-    const [first, ...others] = vmsOf(id);
-    const only =
-      first && !first.failed && others.length === 0
-        ? `<div data-design-primitive><span aria-hidden="true">·</span>${first.html}</div>`
-        : "";
-    return `<div class="settings-provider-line"><span data-provider-state>${health(id)}</span>${only}</div>`;
-  };
-
-  const runners = (id: string) => {
-    const entry = entryOf(id);
-    if (!entry.set && !entry.vms?.length) return "";
-    if (entry.vms === undefined) return hint("Runners could not be listed.");
-    const vms = vmsOf(id);
-    if (vms.length === 0) return hint(`No runners on ${esc(title(id))}.`);
-    if (vms.length === 1 && !vms[0]!.failed) return "";
-    return `<div data-design-primitive><ul class="settings-provider-runners" aria-label="Runners on ${esc(title(id))}">${vms.map(({ html }) => `<li>${html}</li>`).join("")}</ul></div>`;
-  };
+  const healthLine = (id: string) =>
+    `<div class="settings-provider-line"><span data-provider-state>${health(id)}</span></div>`;
 
   const size = (id: string) => {
     if (!canSwitch(id)) return "";
@@ -294,7 +249,7 @@ export function createRunnerVmKeys(providersOnly = false) {
           : `Cloud runner VMs on ${title(id)}.${credential(id) ? " Default is on once a key is saved." : ""}`;
     return `<div role="group" aria-label="${esc(title(id))}" data-vm-provider="${esc(id)}">${settingsRow(
       { label: title(id), hint: rowHint },
-      `${healthLine(id)}${alert}${definition ? runners(id) : ""}${note}${readOnly}${actions(id)}${size(id)}${message}${panelOf(id)}`,
+      `${healthLine(id)}${alert}${note}${readOnly}${actions(id)}${size(id)}${message}${panelOf(id)}`,
     )}</div>`;
   };
 
@@ -403,7 +358,6 @@ export function createRunnerVmKeys(providersOnly = false) {
       }
     };
     await Promise.all([
-      optional("/api/runners").then((list) => (fleet = list.runners ?? [])),
       optional("/api/settings/issue-vm/spend").then((next) => (spend = next)),
       call("/api/settings/vm-providers").then(
         (next) => (status = next),

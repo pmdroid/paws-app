@@ -2,6 +2,8 @@ import type { GitHubClient } from "../types";
 
 export type TokenPurpose = "push" | "pr" | "merge" | "ci_rerun" | "ci_read";
 
+export type TokenSignIn = Readonly<{ token: string; expiresAt: number }>;
+
 export type GitHubAuthMode = "app" | "token";
 
 /* Invariant: Supplies a token for one push, pull request, or merge. Implementations must not

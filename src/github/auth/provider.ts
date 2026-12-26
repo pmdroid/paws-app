@@ -1,6 +1,6 @@
 import { createGitHubApp, mintInstallationToken, type TokenAccess } from "../token";
 import { GitHubTokenError, type GitHubClient } from "../types";
-import type { GitHubTokenProvider, TokenPurpose } from "./types";
+import type { GitHubTokenProvider, TokenPurpose, TokenSignIn } from "./types";
 
 export type AppTokenProviderOptions = {
   access?: "read" | "write";
@@ -19,7 +19,9 @@ function actionsAccess(purpose: TokenPurpose): TokenAccess | undefined {
   return undefined;
 }
 
-export function createAppTokenProvider(options: AppTokenProviderOptions): GitHubTokenProvider {
+export function createAppTokenProvider(
+  options: AppTokenProviderOptions,
+): GitHubTokenProvider & { signIn(purpose: TokenPurpose): Promise<TokenSignIn> } {
   const app = createGitHubApp({
     client: options.client,
     appId: options.appId,
@@ -27,17 +29,18 @@ export function createAppTokenProvider(options: AppTokenProviderOptions): GitHub
     ...(options.now ? { now: options.now } : {}),
   });
   const repository = `${options.owner}/${options.repo}`;
+  const signIn = (purpose: TokenPurpose) => {
+    const access = actionsAccess(purpose) ?? options.access;
+    return app.mintInstallationToken({
+      installationId: options.installationId,
+      repository,
+      ...(access ? { access } : {}),
+    });
+  };
   return {
     mode: "app",
-    async tokenFor(purpose): Promise<string> {
-      const access = actionsAccess(purpose) ?? options.access;
-      const minted = await app.mintInstallationToken({
-        installationId: options.installationId,
-        repository,
-        ...(access ? { access } : {}),
-      });
-      return minted.token;
-    },
+    signIn,
+    tokenFor: async (purpose) => (await signIn(purpose)).token,
   };
 }
 

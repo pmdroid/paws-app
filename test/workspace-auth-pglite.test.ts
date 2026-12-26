@@ -237,18 +237,6 @@ describePglite((open) => {
           createdAt: 0,
         }),
       (q) =>
-        q.orm.insert(q.t.memberVm).values({
-          id: "vm",
-          workspaceId: "w",
-          userId: "bo",
-          vmName: "bo-vm",
-          step: "ready",
-          runnerId: "box",
-          stepStartedAt: 0,
-          createdAt: 0,
-          updatedAt: 0,
-        }),
-      (q) =>
         q.orm.insert(q.t.workspaceAccessAudit).values([
           {
             workspaceId: "w",
@@ -305,15 +293,6 @@ describePglite((open) => {
 
     const input = { workspaceId: "w", actorId: "ada", userId: "bo", revoked: true, now: 20 };
     await db.transaction((q) => recordWorkspaceRevocationSteps(q, input));
-    const vm = () =>
-      db.run((q) =>
-        q.one(
-          q.orm
-            .select({ runnerId: q.t.memberVm.runnerId, updatedAt: q.t.memberVm.updatedAt })
-            .from(q.t.memberVm),
-        ),
-      );
-    expect(await vm()).toEqual({ runnerId: null, updatedAt: 20 });
     const bo = await db.run((q) => workspaceMemberSteps(q, "w", "bo"));
     expect([bo?.revokedAt, bo?.revokedBy]).toEqual([20, "ada"]);
 
@@ -322,6 +301,5 @@ describePglite((open) => {
     );
     const restored = await db.run((q) => workspaceMemberSteps(q, "w", "bo"));
     expect([restored?.revokedAt, restored?.revokedBy]).toEqual([null, null]);
-    expect(await vm()).toEqual({ runnerId: null, updatedAt: 20 });
   });
 });

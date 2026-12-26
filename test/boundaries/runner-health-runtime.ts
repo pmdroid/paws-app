@@ -1,6 +1,5 @@
 export default [
   "acp",
-  "github",
   "runner-journal",
   "journal",
   "runner-answers",
@@ -9,4 +8,5 @@ export default [
   "runner-execution",
   "runner-protocol",
   "core",
+  "git",
 ];

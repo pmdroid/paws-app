@@ -84,7 +84,7 @@ export async function changeWorkspaceRevocation(
 }
 
 export function* recordWorkspaceRevocationSteps(q: Q, input: RevocationChange): Steps<void> {
-  const { memberVm, runner, runnerCertificate, workspaceMember: m, workspaceSession } = q.t;
+  const { runner, runnerCertificate, workspaceMember: m, workspaceSession } = q.t;
   yield* q.exec(
     q.orm
       .update(m)
@@ -128,12 +128,6 @@ export function* recordWorkspaceRevocationSteps(q: Q, input: RevocationChange): 
           ),
         ),
       ),
-  );
-  yield* q.exec(
-    q.orm
-      .update(memberVm)
-      .set({ runnerId: null, updatedAt: input.now })
-      .where(inArray(memberVm.runnerId, q.orm.select({ id: runner.id }).from(runner).where(owned))),
   );
 }
 

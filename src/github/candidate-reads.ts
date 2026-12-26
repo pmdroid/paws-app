@@ -9,7 +9,7 @@ import {
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { promisify } from "node:util";
-import { runGitHubGit } from "./auth";
+import { runGitHubGit, gitEnv } from "../git";
 import { acquireOperationToken } from "./auth/provider";
 import { githubHttpsUrl } from "./branch";
 import { repoApiPath } from "./client";
@@ -20,7 +20,6 @@ import {
   repositoryGet,
   type RepositoryGet,
 } from "./compare";
-import { gitEnv } from "./git";
 import type { GitHubGitRepository } from "./git-reader";
 
 export async function validateGitHubCandidateAttribution(

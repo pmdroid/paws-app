@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { parseIssueDetailResponse } from "../contract";
 import { fullStatusFixture, issueResource } from "../../test/fixtures";
 import { runSetupSection } from "./render";
-import { runnerDetailMarkup, runnerRowMarkup, runnerSkillsMarkup, type Runner } from "./runners";
+import { runnerDetailMarkup, runnerSkillsMarkup, vmHostRowMarkup, type Runner } from "./runners";
 import { renderSkillSettings, skillRolloutMarkup, type SkillListing } from "./skills";
 import { themedMarkup } from "./theme";
 
@@ -115,7 +115,16 @@ describe("runner page skills", () => {
     });
     expect(detail).toContain('<h3 id="runner-01JRUNNER0000000000000000A-skills">Skills</h3>');
     expect(detail).toContain('<span class="muted">1 of 4 up to date</span>');
-    expect(runnerRowMarkup(runner, { now, serverVersion: "1.2.0" })).toContain(
+    const host = {
+      id: runner.id,
+      name: runner.name,
+      status: runner.status,
+      online: true,
+      slots: { used: 0, total: 2 },
+      vm: { vcpus: 2, memoryGb: 4, diskGb: 30 },
+      addedBy: null,
+    };
+    expect(vmHostRowMarkup(host, { now, serverVersion: "1.2.0" }, runner)).toContain(
       '<span class="runner-note bad">Skill install failed</span>',
     );
     const { skills: _, ...older } = runner;
