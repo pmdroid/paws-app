@@ -104,6 +104,7 @@ import {
   runWithShellRecovery,
   accountHomeEnv,
   AccountRedaction,
+  agentAccessProfile,
   nativeAccountValues,
   accountAgentEnv,
   minimalAgentEnv,
@@ -3510,6 +3511,9 @@ function installedProgram(
   const { program, settingsSnapshotId: _settings, ...identity } = provider;
   if (!program || program.agent !== provider.providerId || !agentProgramReady(program, host))
     return;
+  // Security: A package for a built-in agent starts with that agent's fixed arguments only.
+  const access = agentAccessProfile(program.agent);
+  if (access && !Bun.deepEquals([...access.args], program.program.args)) return;
   const command = join(host?.base ?? RUNNER_AGENTS_BASE, "plugin-bin", program.agent);
   return { provider: identity, command, args: program.program.args, auth: undefined };
 }
@@ -3552,7 +3556,9 @@ export async function runRunnerWorker(options: {
         : undefined;
   let signInError: string | undefined;
   if (provider) {
-    if (
+    if (!installed && provider.runnerIntegrationId === "plugin")
+      signInError = `The installed ${provider.providerId} program is not ready, or asks for more than Paws allows.`;
+    else if (
       !installed ||
       !sameProvider(provider, installed.provider) ||
       !isAbsolute(installed.command) ||

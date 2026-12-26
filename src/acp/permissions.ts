@@ -1,6 +1,7 @@
 import { journalCaught } from "../journal";
 import { realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
+import { AGENT_PRIVATE_FOLDERS } from "./access-profiles";
 
 export interface GuardContext {
   hostAccess?: boolean;
@@ -240,8 +241,10 @@ function sensitiveReason(candidate: string, home: string): string | undefined {
     [join(home, ".ssh"), "path is under ~/.ssh"],
     [join(home, ".config", "gh"), "path is under gh config"],
     [join(home, ".aws"), "path is under ~/.aws"],
-    [join(home, ".claude"), "path is an agent credential directory"],
-    [join(home, ".codex"), "path is an agent credential directory"],
+    ...AGENT_PRIVATE_FOLDERS.map((folder): [string, string] => [
+      join(home, folder),
+      "path is an agent credential directory",
+    ]),
     [join(home, ".gnupg"), "path is a keychain"],
     [join(home, ".local", "share", "keyrings"), "path is a keychain"],
     [join(home, "Library", "Keychains"), "path is a keychain"],

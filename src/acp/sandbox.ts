@@ -18,11 +18,7 @@ import {
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { AgentProfile } from "../config";
-
-const SESSION_DIRECTORIES: Partial<Record<AgentProfile["agent"], string>> = {
-  claude: ".claude/projects",
-  codex: ".codex/sessions",
-};
+import { agentAccessProfile } from "./access-profiles";
 
 const OPENCODE_CREDENTIAL = ".paws/opencode-credential.json";
 const GOOGLE_AI_PLAN_CREDENTIAL = ".paws/opencode-google-ai-plan.json";
@@ -64,6 +60,8 @@ export function sandboxedLaunch(input: {
   openCodeHome?: string;
   codexTurnHome?: string;
 }) {
+  const access = agentAccessProfile(input.agent);
+  if (!access) throw new Error(`${input.agent} can't run in a sandboxed helper turn`);
   const scratch = plainDirectory(input.scratch, "");
   const writable = input.writable ? [plainDirectory(input.cwd, input.writable)] : [];
   const env: Record<string, string> = Object.fromEntries(
@@ -88,11 +86,11 @@ export function sandboxedLaunch(input: {
   ];
   let command = [input.command, ...input.args];
   let cwd = input.cwd;
-  if (input.agent === "opencode" && input.openCodeHome) {
+  if (access.sessions === null && input.openCodeHome) {
     const data = plainDirectory(input.openCodeHome, "");
     properties.push(`ReadWritePaths=${data}`);
     env.OPENCODE_DB = join(data, ".local/share/opencode/opencode.db");
-  } else if (input.agent === "opencode") {
+  } else if (access.sessions === null) {
     const data = plainDirectory(scratch, "opencode");
     plainDirectory(input.home, ".config/opencode");
     properties.push(`TemporaryFileSystem=${data}:mode=0700`);
@@ -116,9 +114,7 @@ export function sandboxedLaunch(input: {
     ];
     cwd = scratch;
   } else {
-    const session = SESSION_DIRECTORIES[input.agent];
-    if (!session) throw new Error(`${input.agent} can't run in a sandboxed helper turn`);
-    const sessions = plainDirectory(input.home, session);
+    const sessions = plainDirectory(input.home, access.sessions);
     properties.push(`BindPaths=${plainDirectory(scratch, "sessions")}:${sessions}`);
   }
   let marker: string | undefined;
