@@ -1424,7 +1424,7 @@ type CompleteMergedInput = {
   itemId: string;
   now: number;
   announce?: (q: Q, item: WorkItemRecord) => Steps<void>;
-  /* Invariant: Keeps the parts the pull request left for later when the item has no Linear issue to file them under, in the merge's transaction. It must save nothing twice for the same item. */
+  // Invariant: Remaining work is saved once in the merge transaction, regardless of its source.
   keepLeftForLater?: (q: Q, item: WorkItemRecord, drafts: SubIssueDraft[]) => Steps<void>;
 };
 
