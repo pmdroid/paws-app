@@ -293,7 +293,6 @@ describe("plugin import boundary", () => {
 
 const LINEAR_IMPORTERS = [
   "finding-groups/index.ts",
-  "finding-issues/route.ts",
   "index.ts",
   "intake/dependencies.ts",
   "intake/intake.ts",

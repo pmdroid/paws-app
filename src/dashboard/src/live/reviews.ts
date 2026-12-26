@@ -124,7 +124,7 @@ export async function itemReviews(
   const mark = (finding: StatusReviewFinding): StatusReviewFinding => {
     const key = keyOf(finding);
     const issue = key === null ? undefined : filed.get(key);
-    return issue
+    return issue && issue.itemId === itemId
       ? { ...finding, filed: { identifier: issue.identifier, url: issue.url } }
       : finding;
   };
