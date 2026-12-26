@@ -361,6 +361,7 @@ export function createAgentAuth(options: {
   };
 }
 export { createAccountUsage } from "./account-usage";
+export { createSignInPolicy } from "./sign-in-policy";
 export {
   checkApiKey,
   fakeApiKeyProvider,
