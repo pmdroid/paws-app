@@ -1,15 +1,15 @@
 import { ok } from "node:assert/strict";
 import { expect, test } from "bun:test";
-import { createFakeGitReader } from "../closeout-spec/policy";
-import { createRepositoryVmReader } from "../repository-config";
-import { waitFor } from "../../test/wait-for";
+import { createFakeGitReader } from "../src/closeout-spec";
+import { createRepositoryVmReader } from "../src/repository-config";
+import { waitFor } from "./wait-for";
 import {
   DEFAULT_ISSUE_VM,
   ISSUE_VM_CATALOG,
   limitTestGrowth,
   resolveIssueVm,
   requireIssueVmSize,
-} from "./resources";
+} from "../src/issue-vm/resources";
 
 const need = { cpus: 4, memoryGb: 10 };
 const empty = { packages: [] };
