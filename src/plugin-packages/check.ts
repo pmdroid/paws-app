@@ -3,8 +3,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
+  runCodeHostContract,
   runIssueProviderContract,
   runVmProviderContract,
+  type CodeHostFixture,
+  type CodeHostPlugin,
   type IssueProviderContractCheck,
   type IssueProviderContractFixture,
   type IssueSource,
@@ -29,6 +32,10 @@ async function runContract(path: string, plugin: LoadedPlugin) {
   if (plugin.definition.kind === "vm-provider") {
     const contract = module.default as Contract<VmProviderPlugin, VmProviderContract>;
     return runVmProviderContract(await contract(plugin as VmProviderPlugin));
+  }
+  if (plugin.definition.kind === "code-host") {
+    const contract = module.default as Contract<CodeHostPlugin, CodeHostFixture>;
+    return runCodeHostContract(await contract(plugin as CodeHostPlugin));
   }
   throw new PluginPackageError("Paws has no contract for this kind of plugin yet.");
 }

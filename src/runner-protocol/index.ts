@@ -37,6 +37,7 @@ export {
   RunnerRepositoryBranchSchema,
   RunnerRepositoryCommandResultSchema,
   RunnerRepositoryNameSchema,
+  RunnerRepositoryIdSchema,
   PullRequestLabelsSchema,
   RUNNER_HELPER_REPOSITORIES,
   type RunnerRepositoryCommand,
@@ -65,6 +66,8 @@ export {
   HostToolNameSchema,
   type HostToolDefinitions,
 } from "./host-tools";
+
+export { GIT_READ_BODY_LIMIT, isGitReadPath, type GitReadTarget } from "./git-read";
 
 export {
   GITHUB_READ_CONFIRM_MS,
@@ -203,6 +206,7 @@ export {
 } from "./skills";
 
 export {
+  agentInventory,
   RUNNER_CODING_AGENTS,
   RunnerPluginAgentTargetSchema,
   type RunnerPluginAgentTarget,

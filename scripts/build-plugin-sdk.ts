@@ -12,11 +12,13 @@ const TYPES = [
   "api",
   "agent-api",
   "vm-api",
+  "code-host-api",
   "key-check",
   "usage-response",
   "issue-provider-contract",
   "session-mirror-contract",
   "vm-provider-contract",
+  "code-host-contract",
 ];
 mkdirSync(output, { recursive: true });
 const scratch = mkdtempSync(join(tmpdir(), "paws-plugin-sdk-"));
@@ -31,6 +33,13 @@ try {
   const stages = 'export type * from "./stage-api";\n';
   if (!text.includes(stages)) throw new Error("api.ts no longer exports the stage types.");
   writeFileSync(api, text.replace(stages, ""));
+  // Why: The rest of Paws' core isn't part of the package, so the code host takes these types from a copy.
+  cpSync(join(root, "src/core/repository-access.ts"), join(sources, "repository-access.ts"));
+  const hosts = join(sources, "code-host-api.ts");
+  const hostTypes = readFileSync(hosts, "utf8");
+  if (!hostTypes.includes('from "../core";'))
+    throw new Error("code-host-api.ts left the core types.");
+  writeFileSync(hosts, hostTypes.replaceAll('from "../core";', 'from "./repository-access";'));
   const emitted = Bun.spawnSync(
     [
       join(root, "node_modules/.bin/tsc"),

@@ -11,7 +11,8 @@ import {
   recordSessionActionSteps,
   workspaceMemberSteps,
   workspaceMemberUsable,
-  workspaceReachesItemSteps,
+  pawsWorkInWorkspaceSteps,
+  followUpAccessibleSteps,
   insertRunnerFollowUpSteps,
   insertRunnerQuestionAnswerSteps,
   insertRunnerResultSteps,
@@ -342,10 +343,8 @@ export function createRunnerResults(options: {
             item.state !== "running" ||
             item.cancelRequested ||
             !workspaceMemberUsable(member) ||
-            !(yield* workspaceReachesItemSteps(q, item, {
-              workspaceId: queued.workspaceId,
-              sessionIds: [],
-            }))
+            !(yield* pawsWorkInWorkspaceSteps(q, item.id, queued.workspaceId)) ||
+            !(yield* followUpAccessibleSteps(q, item.id, queued))
           )
             return false;
         }

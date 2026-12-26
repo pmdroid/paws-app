@@ -1,27 +1,23 @@
-import { agentCredentialCiphertextSteps } from "./agent-account-credentials";
-import { and, eq, inArray, isNull, like, sql } from "drizzle-orm";
+import {
+  agentCredentialCiphertextSteps,
+  agentCredentialSecretJoin,
+} from "./agent-account-credentials";
+import { and, eq, isNull, like, ne, sql } from "drizzle-orm";
+import { agentIdProblem } from "./agent-id";
 import { AgentAccountError } from "./agent-accounts";
 import { readSettingSteps, updateSettingSteps } from "./settings";
 import type { Q, Steps } from "./db";
 const key = (id: string) => `agent-auth:${id}`;
-/* Invariant: A plugin agent counts only while its plugin is installed and on. */
-const signInAgents = (q: Q) => ["codex", "opencode", ...(q.agentProviders?.()?.keys() ?? [])];
 export function* deviceAccountSteps(q: Q, workspaceId: string, id: string): Steps<string> {
   const a = q.t.agentAccount;
   const row = yield* q.one(
     q.orm
       .select({ agent: a.agent })
       .from(a)
-      .where(
-        and(
-          eq(a.id, id),
-          eq(a.workspaceId, workspaceId),
-          inArray(a.agent, signInAgents(q)),
-          isNull(a.removedAt),
-        ),
-      ),
+      .where(and(eq(a.id, id), eq(a.workspaceId, workspaceId), isNull(a.removedAt))),
   );
-  if (!row) throw new AgentAccountError("not_found", "Device sign-in account is unavailable");
+  if (!row || agentIdProblem(q, row.agent, "active"))
+    throw new AgentAccountError("not_found", "Device sign-in account is unavailable");
   return row.agent;
 }
 export function* readAgentAuthSteps(q: Q, id: string) {
@@ -49,13 +45,26 @@ export function* claimAgentAuthSteps(
 export function* listAgentAuthSteps(q: Q) {
   const s = q.t.setting;
   const a = q.t.agentAccount;
-  return yield* q.all(
+  const rows = yield* q.all(
     q.orm
       .select({ id: a.id, agent: a.agent, value: s.value, signInMethod: a.signInMethod })
       .from(a)
       .innerJoin(s, eq(s.key, sql`'agent-auth:' || ${a.id}`))
-      .where(and(inArray(a.agent, signInAgents(q)), isNull(a.removedAt))),
+      .where(isNull(a.removedAt)),
   );
+  return rows.filter((row) => !agentIdProblem(q, row.agent, "active"));
+}
+export function* accountsWithoutMethodSteps(q: Q) {
+  const { agentAccount: a, agentAccountCredential: c, secret: s } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .select({ id: a.id, agent: a.agent, auth: a.auth, owner: a.ownerUserId })
+      .from(a)
+      .innerJoin(c, eq(c.accountId, a.id))
+      .innerJoin(s, agentCredentialSecretJoin(q))
+      .where(and(isNull(a.signInMethod), isNull(a.removedAt), ne(s.ciphertext, ""))),
+  );
+  return rows.filter((row) => !agentIdProblem(q, row.agent, "active"));
 }
 export function* listDeviceAgentAuthSteps(q: Q) {
   const s = q.t.setting;
@@ -83,7 +92,12 @@ export function* agentAuthFailureSteps(q: Q, id: string) {
     ? { ...state, updatedAt: credential.updatedAt }
     : null;
 }
-export function* googleSignInAccountSteps(q: Q, workspaceId: string, id: string) {
+export function* googleSignInAccountSteps(
+  q: Q,
+  workspaceId: string,
+  id: string,
+  provider: string | undefined,
+) {
   const a = q.t.agentAccount;
   const row = yield* q.one(
     q.orm
@@ -93,19 +107,21 @@ export function* googleSignInAccountSteps(q: Q, workspaceId: string, id: string)
         and(
           eq(a.id, id),
           eq(a.workspaceId, workspaceId),
-          eq(a.agent, "opencode"),
+          eq(a.agent, provider ?? ""),
           isNull(a.removedAt),
         ),
       ),
   );
-  if (!row) throw new AgentAccountError("not_found", "Only OpenCode accounts use a Google AI plan");
+  if (!row)
+    throw new AgentAccountError("not_found", "This account does not support a Google AI plan");
   return row;
 }
 export function* acceptGoogleTermsSteps(
   q: Q,
   input: { workspaceId: string; accountId: string; userId: string; now: number },
+  provider: string | undefined,
 ) {
-  yield* googleSignInAccountSteps(q, input.workspaceId, input.accountId);
+  yield* googleSignInAccountSteps(q, input.workspaceId, input.accountId, provider);
   const a = q.t.agentAccount;
   yield* q.exec(
     q.orm

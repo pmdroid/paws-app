@@ -33,6 +33,10 @@ export const RunnerRepositoryNameSchema = z.string().refine((name) => {
   return rest.length === 0 && owner.safeParse(first).success && repo.safeParse(second).success;
 });
 const ownerRepository = RunnerRepositoryNameSchema;
+export const RunnerRepositoryIdSchema = z.union([
+  RunnerRepositoryNameSchema,
+  z.string().regex(/^local:[0-9A-HJKMNP-TV-Z]{26}$/),
+]);
 
 export const RunnerCheckoutExclusionsSchema = z
   .array(
