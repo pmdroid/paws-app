@@ -2559,6 +2559,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         ? {
             hootIntegration: createHootIntegration({
               config: hootConfig,
+              secretsDir: paths.secretsDir,
+              app: installedPlugins.connectedApps?.find(
+                (entry) => entry.id === "hoot" && entry.package === "@pmdroid/paws-plugin-hoot",
+              ),
               tracker: linearConnection?.hootIssues ?? null,
               store,
               enabled: async () =>

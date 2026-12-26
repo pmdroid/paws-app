@@ -1,0 +1,11 @@
+{
+  "name": "@pmdroid/paws-plugin-hoot",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Start Paws work from Hoot",
+  "type": "module",
+  "paws": {
+    "label": "Hoot",
+    "entry": "src/index.ts"
+  }
+}
