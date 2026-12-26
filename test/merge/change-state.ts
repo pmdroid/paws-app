@@ -54,7 +54,9 @@ export function stubHost(parts: Partial<CodeHost>): CodeHost {
     get(target, name) {
       if (name in target) return Reflect.get(target, name) as unknown;
       if (
-        ["checkLogs", "checkRuns", "mergeQueue", "updateBranch", "threads"].includes(String(name))
+        ["review", "checkLogs", "checkRuns", "mergeQueue", "updateBranch", "threads"].includes(
+          String(name),
+        )
       )
         return undefined;
       throw new Error(`The test's code host has no ${String(name)}.`);
