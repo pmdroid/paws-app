@@ -18,3 +18,14 @@ export function signInRunnerAccount(
   markRunnerAccountSignedIn(accountHome, account, agent);
   return accountHome;
 }
+
+export function codexSignIn(at: number, id = "first") {
+  return JSON.stringify({
+    tokens: {
+      account_id: id,
+      access_token: "example-access-" + at,
+      refresh_token: "example-replacement-" + at,
+    },
+    last_refresh: new Date(at * 1000).toISOString(),
+  });
+}
