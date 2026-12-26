@@ -4,7 +4,6 @@ import { join } from "node:path";
 import { readSecretFile, writeSecretFile } from "../src/credentials";
 import { loadSettings, writeExperimentalSettings } from "../src/config";
 import { updateSettingSteps, workspaceAgentChoiceSteps, localOwnerSteps } from "../src/db";
-import { HETZNER_UI_SETUP } from "../src/issue-vm/hetzner-ui-setup";
 import { startPaws } from "../src/index";
 import {
   createPluginRegistry,
@@ -209,7 +208,7 @@ test("Hetzner settings saved in the dashboard load without operator configuratio
   await withPluginHome(false, async (env) => {
     await withHomeStore(env.PAWS_HOME, (db) =>
       db.transaction((q) =>
-        updateSettingSteps(q, HETZNER_UI_SETUP, () =>
+        updateSettingSteps(q, "vm-provider.hetzner.setup", () =>
           JSON.stringify({
             installationId: "paws-0123456789abcdef",
             serverType: "cpx31",

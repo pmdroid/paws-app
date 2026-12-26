@@ -1,18 +1,11 @@
 import {
   createIssueVmBootstrap,
   canCreateIssueVmSteps,
-  hetznerEndpoints,
-  HetznerSetupRefused,
-  openHetznerUiSetup,
+  createVmPluginHost,
+  startSetupVms,
 } from "./issue-vm";
 import { mcpConnectionLive } from "./mcp-oauth";
-import {
-  vmProviderKeyName,
-  vmProviderSettings,
-  verifyVmWorkspaceAdmin,
-  VmConfigurationRefused,
-  type VmPluginSettings,
-} from "./settings";
+import { vmProviderKeyName, vmProviderSettings, setupVmSettings } from "./settings";
 import { workspaceWebhookDeliverer } from "./workspace-webhooks";
 import { costExportEnabled, registerCostExport } from "./cost-export";
 import { registerInfraCosts } from "./infra-costs";
@@ -65,7 +58,6 @@ import {
   exeDevTokenReader,
   tailscaleAuthKeyReader,
   latestRunnerRelease,
-  runnerPackageSha256,
   type ExeDev,
   type ExeDevBootstrap,
   type VmProvider,
@@ -75,9 +67,6 @@ import {
   envelopeSubkey,
   moveCredentialGrants,
   loadSecretKey,
-  readSecretFile,
-  saveSecret,
-  secretFileExists,
   storeSecretKeys,
   useDatabaseSecrets,
   completeSecretStart,
@@ -130,7 +119,6 @@ import {
   readSettingSections,
   ignoredAgentDefaults,
   savedVmProviderKeys,
-  vmProviderTokenPath,
   vmProviderInfo,
   readVmProviderToken,
   experimentalSettings,
@@ -183,7 +171,6 @@ import {
   countLinearRequest,
   linearBudgetStore,
   UnknownDatabaseError,
-  claimSettingSteps,
   preserveAgentChoicesSteps,
   readSettingSteps,
   updateSettingSteps,
@@ -876,23 +863,31 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const placeOnRunner = runnerDispatch !== null;
   const recordDbCall = observeDbCalls({ log: journal });
   const snapshotJobs = new Map<string, NonNullable<ReturnType<typeof createVmSnapshots>>>();
+  const vmHost = createVmPluginHost({
+    store: database.store,
+    home: paths.home,
+    source: envSource,
+    publicUrl: runnerAddress?.enrollment?.url ?? runtime.publicUrl,
+    serverCa: runnerCa,
+    runnerAddress,
+    runnerVersion: installedRunnerVersion(),
+    vmId: async (provider, name) =>
+      snapshotJobs.get(provider)?.vmId(name) ?? (await pluginVmId(database.store, provider, name)),
+  });
   const startedPlugins = await startInstalledPlugins({
     store: database.store,
     folder: paths.tmpDir,
     off: pluginsOff,
     integrations: AGENT_PACKAGES,
-    vmHost: (provider) => ({
-      readKey: async () => readVmProviderToken(paths.home, provider),
-      vmId: async (name) =>
-        snapshotJobs.get(provider)?.vmId(name) ??
-        (await pluginVmId(database.store, provider, name)),
-    }),
-  }).catch(async (error: unknown) => {
-    await database.close().catch(() => undefined);
-    throw error;
-  });
+    vmHost,
+  })
+    .then((started) => startSetupVms(started, vmHost))
+    .catch(async (error: unknown) => {
+      await database.close().catch(() => undefined);
+      throw error;
+    });
   const { createBoat } = await import("./plugins");
-  const { boat: installedBoat, ...installedPlugins } = takeInstalledBoat(startedPlugins);
+  const { boat: installedBoat, setupVms, ...installedPlugins } = takeInstalledBoat(startedPlugins);
   const agentProviders = installedPlugins.agentProviders.length
     ? {
         experimental: () => [
@@ -1073,7 +1068,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     const registry = pluginModule.createPluginRegistry([
       { definition: pluginModule.exeDevVmDefinition },
       { definition: pluginModule.boatVmDefinition },
-      { definition: pluginModule.hetznerVmDefinition },
+      ...setupVms.map(({ definition }) => ({ definition })),
     ]);
     if (agentProviders) {
       agentPlugins = pluginModule.createAgentProviderRegistry({
@@ -1098,112 +1093,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     const experimental = experimentalSettings(paths.home).pluginSystem
       ? pluginModule.createPluginRegistry(installations)
       : null;
-    const hetznerUi = await openHetznerUiSetup(
-      store,
-      envSource,
-      hetznerEndpoints(runnerAddress?.enrollment?.url ?? runtime.publicUrl, runnerAddress),
-    );
-    const hetznerConfig = hetznerUi.config;
-    const hetznerTokenPath = vmProviderTokenPath(paths.home, "hetzner");
-    const readHetznerToken = () => readSecretFile(hetznerTokenPath, false)?.trim() || null;
-    const hetznerTokenReadable = () => {
-      try {
-        return readHetznerToken() !== null;
-      } catch {
-        return false;
-      }
-    };
-    /* Invariant: This persistent, installation-scoped claim is never expired. If a firewall POST
-     * was ambiguous, a later create must recover the matching provider row.
-     */
-    const firewallClaimKey = `hetzner.firewall.claim.${hetznerConfig?.installationId}`;
-    const createHetzner = (config: NonNullable<typeof hetznerConfig>) =>
-      pluginModule.createHetznerVmPlugin(
-        config,
-        {
-          readToken: readHetznerToken,
-          keyReadable: hetznerTokenReadable,
-          firewallClaims: {
-            read: () => store.run((q) => readSettingSteps(q, firewallClaimKey)),
-            claim: (value) =>
-              store.transaction((q) => claimSettingSteps(q, firewallClaimKey, value, Date.now())),
-          },
-        },
-        {
-          runnerVersion: config.runnerVersion,
-          runnerSha256: config.runnerSha256,
-          controlPlaneUrl: config.controlPlaneUrl,
-          runnerApiUrl: config.runnerApiUrl,
-          serverCa: config.serverCaFile ? readFileSync(config.serverCaFile, "utf8") : runnerCa,
-        },
-      );
-    let hetznerProblem = hetznerUi.problem;
-    let hetzner: ReturnType<typeof createHetzner> | null = null;
-    if (hetznerConfig && hetznerUi.legacy) hetzner = createHetzner(hetznerConfig);
-    else if (hetznerConfig)
-      try {
-        hetzner = createHetzner(hetznerConfig);
-      } catch (caughtError) {
-        // Why: Settings saved in the dashboard must never stop Paws from starting.
-        journalCaught(caughtError, "index.startPaws.createHetzner", null);
-        hetznerProblem = "Paws could not load the saved Hetzner settings. Save them again.";
-      }
-    const admin = verifyVmWorkspaceAdmin(store);
-    const hetznerSettings: VmPluginSettings = hetznerUi.legacy
-      ? {
-          description: pluginModule.hetznerVmTokenSettings,
-          canEdit: async (actor) => !secretFileExists(hetznerTokenPath) && (await admin(actor)),
-          values: async () => ({}),
-          save: async (actor, { apiToken }) => {
-            if (typeof apiToken !== "string" || !(await admin(actor)))
-              throw new Error("Hetzner initial setup is not permitted.");
-            // Security: Preserve the allocation account through cleanup; never rotate from UI.
-            await saveSecret(hetznerTokenPath, apiToken, true);
-          },
-        }
-      : {
-          description: pluginModule.hetznerVmSettings,
-          canEdit: admin,
-          values: () => hetznerUi.values(),
-          save: async (actor, values) => {
-            if (!(await admin(actor))) throw new Error("Hetzner setup is not permitted.");
-            try {
-              await hetznerUi.save(values, {
-                readToken: () => {
-                  try {
-                    return readHetznerToken();
-                  } catch {
-                    return null;
-                  }
-                },
-                saveToken: async (token) => void (await saveSecret(hetznerTokenPath, token)),
-                inspect: (token, serverType, location) =>
-                  pluginModule.inspectHetznerServerType(
-                    { readToken: () => token, timeoutMs: 20_000 },
-                    serverType,
-                    location,
-                  ),
-                runnerVersion: async () =>
-                  installedRunnerVersion() ?? (await latestRunnerRelease()),
-                runnerSha256: (version, architecture) => runnerPackageSha256(version, architecture),
-              });
-            } catch (error) {
-              if (error instanceof HetznerSetupRefused)
-                throw new VmConfigurationRefused(error.message, { cause: error });
-              throw error;
-            }
-          },
-        };
     return {
       ...registry,
       experimental,
       installations,
-      hetzner,
-      hetznerConfig,
-      hetznerTokenReadable,
-      hetznerUi,
-      hetznerProblem,
-      hetznerSettings: () => hetznerSettings,
       createExeDevVmPlugin: pluginModule.createExeDevVmPlugin,
       createBoatVmPlugin: pluginModule.createBoatVmPlugin,
     };
@@ -2202,10 +2095,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       bootstrap: (plugin) => issueVmBootstrap(plugin.definition.name),
       runnerVersion: installedRunnerVersion() ?? undefined,
     },
-    bundled: vmPlugins.hetzner && {
-      plugin: vmPlugins.hetzner,
-      settingsCurrent: vmPlugins.hetznerUi.settingsCurrent,
-    },
+    setupVms,
     preparedSnapshots: (id) => snapshotJobs.get(id)?.prepared,
     onPhase: reportIssueVmPhaseSteps,
   });
@@ -2217,7 +2107,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             (id) =>
               id === "host" || vmProviderInfo(id) || experimentalSettings(paths.home).pluginSystem,
           ),
-          ...(vmPlugins.hetzner?.canPlace() ? (["hetzner"] as const) : []),
+          ...setupVms.filter((vm) => vm.canPlace()).map(({ definition }) => definition.name),
         ];
   const exeDevProvider: VmProvider = {
     id: "exe-dev",
@@ -2457,7 +2347,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   type StopGroups = Parameters<typeof stopPawsComponents>[0]["groups"];
   const issueVmSweep = createIssueVmSweep(store, {
     drivers: issueVmDrivers,
-    canPlaceHetzner: () => vmPlugins.hetzner?.canPlace() ?? false,
+    canPlace: (provider) =>
+      setupVms.find(({ definition }) => definition.name === provider)?.canPlace(),
     onPhase: reportIssueVmPhaseSteps,
   });
   const issueVmStage = { name: "issue VM lifecycle", stop: issueVmSweep.stop };
@@ -2768,28 +2659,19 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           const secret = vm?.secret ?? plugin?.secret;
           if (!secret) continue;
           const label = vm?.label ?? id;
-          if (id === "hetzner") {
+          const own = setupVms.find(({ definition }) => definition.name === id);
+          if (own) {
+            const { setup } = own;
             entries.push({
               id,
               label,
-              configuration: vmPlugins.hetznerSettings(),
-              canPlace: vmPlugins.hetzner?.canPlace() === true,
+              configuration: setupVmSettings(store, paths.home, own),
+              canPlace: own.canPlace(),
               operatorStatus: {
-                set: vmPlugins.hetzner !== null && vmPlugins.hetznerTokenReadable(),
-                off: vmPlugins.hetzner?.canPlace() !== true,
+                set: setup.ready && vmHost(id).setup?.keyReadable() === true,
+                off: !own.canPlace(),
               },
-              note: vmPlugins.hetznerUi.legacy
-                ? vmPlugins.hetzner
-                  ? vmPlugins.hetznerTokenReadable()
-                    ? "Token configured."
-                    : "Save the first token below."
-                  : "Configured by the operator in PAWS_HETZNER_ISSUE_VM."
-                : (vmPlugins.hetznerProblem ??
-                  (vmPlugins.hetzner?.canPlace()
-                    ? `New issue VMs use ${vmPlugins.hetznerConfig!.serverType} in ${vmPlugins.hetznerConfig!.location}. Restart Paws after changing the settings.`
-                    : vmPlugins.hetznerConfig
-                      ? "Turn on Allow new Hetzner issue VMs, save, and restart Paws to start using Hetzner."
-                      : "Enter a Hetzner Cloud token, location, server type and prices, then restart Paws.")),
+              note: setup.note(),
             });
             continue;
           }
@@ -3330,7 +3212,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                   memberUserId: scope.ownerUserId,
                   itemId,
                   providers: issueVmProviders(),
-                  hetznerSize: vmPlugins.hetznerConfig?.size,
+                  ownSizes: Object.fromEntries(
+                    setupVms.flatMap(({ definition, setup }) =>
+                      setup.size ? [[definition.name, setup.size]] : [],
+                    ),
+                  ),
                   now,
                   probeAgent: opts?.probeAgent,
                   ...(opts?.create === undefined ? {} : { create: opts.create }),

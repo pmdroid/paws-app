@@ -1,4 +1,4 @@
-import { saveVmPluginOptions, readVmPluginOptions } from "../config";
+import { saveVmPluginOptions, readVmPluginOptions, vmProviderTokenPath } from "../config";
 import {
   saveIssueVmSpendSettingsSteps,
   issueVmSpendSettingsSteps,
@@ -6,7 +6,8 @@ import {
   workspaceMemberUsable,
   type Db,
 } from "../db";
-import type { VmSettingsDescription } from "../plugins";
+import { secretFileExists } from "../credentials";
+import type { SetupVmPlugin, VmSettingsDescription } from "../plugins";
 import type { WorkspacePrincipal } from "../workspace";
 
 export type VmSettingValue = string | boolean;
@@ -29,6 +30,27 @@ export function verifyVmWorkspaceAdmin(store: Db) {
   return async ({ workspaceId, userId }: VmConfigurationActor) => {
     const member = await store.run((q) => workspaceMemberSteps(q, workspaceId, userId));
     return member !== null && workspaceMemberUsable(member) && member.role === "admin";
+  };
+}
+
+/* Security: The plugin checks and keeps the settings, but only a workspace admin reaches its form. */
+export function setupVmSettings(
+  store: Db,
+  home: string,
+  { definition, setup }: SetupVmPlugin,
+): VmPluginSettings {
+  const admin = verifyVmWorkspaceAdmin(store);
+  return {
+    description: setup.description,
+    canEdit: async (actor) =>
+      !(setup.firstKeyOnly && secretFileExists(vmProviderTokenPath(home, definition.name))) &&
+      (await admin(actor)),
+    values: () => setup.values(),
+    async save(actor, values) {
+      if (!(await admin(actor))) throw new Error("This VM provider setup is not permitted.");
+      const refused = await setup.save(values);
+      if (refused !== null) throw new VmConfigurationRefused(refused);
+    },
   };
 }
 

@@ -128,7 +128,8 @@ type IssueVmDispatchInput = {
   itemId: string;
   memberUserId: string;
   providers: readonly IssueVmProvider[];
-  hetznerSize?: NonNullable<IssueVm["provisionedSize"]>;
+  // Why: The one server type of a provider that keeps its own settings.
+  ownSizes?: Readonly<Record<string, NonNullable<IssueVm["provisionedSize"]>>>;
   now: number;
   repository: IssueVmRepository;
   create?: boolean;
@@ -222,7 +223,7 @@ function cloudChoices(
   return providers.flatMap(({ id, catalogue, firstBoot, allocationLedger }) => {
     // Invariant: Hetzner uses only the separately admitted operator-owned allocation.
     if (id === "hetzner") {
-      const size = input.hetznerSize;
+      const size = input.ownSizes?.[id];
       return size && !spec.packages.length
         ? [{ id, sizes: [size], fits: !!smallestIssueVmSize([size], spec) }]
         : [];
@@ -505,13 +506,12 @@ function* followIssueVmItemsSteps(
   q: Q,
   now: number,
   onPhase?: IssueVmPhaseObserver,
-  canPlaceHetzner?: () => boolean,
+  canPlace?: (provider: string) => boolean | undefined,
 ) {
   for (const { vm, itemState } of yield* liveIssueVmItemsSteps(q)) {
     if (onPhase) yield* onPhase(q, vm.itemId, now);
-    const drainHetzner =
-      vm.provider === "hetzner" && canPlaceHetzner?.() === false && itemState === "queued";
-    if (drainHetzner || !ISSUE_VM_KEEP_ITEM_STATES.includes(itemState)) {
+    const drain = itemState === "queued" && canPlace?.(vm.provider) === false;
+    if (drain || !ISSUE_VM_KEEP_ITEM_STATES.includes(itemState)) {
       if (yield* requestIssueVmAsleepSteps(q, { itemId: vm.itemId }))
         journal(`issue_vm_sleep_requested vm=${vm.id} item=${vm.itemId} state=${itemState}`);
     } else if (itemState !== "queued" && vm.want === "asleep")
@@ -552,7 +552,8 @@ export function createIssueVmSweep(
     drivers: IssueVmDrivers;
     now?: () => number;
     onPhase?: IssueVmPhaseObserver;
-    canPlaceHetzner?: () => boolean;
+    // Why: Answers only for providers that keep their own settings. Their queued VMs stop when it says no.
+    canPlace?: (provider: string) => boolean | undefined;
   },
 ) {
   const now = options.now ?? Date.now;
@@ -564,7 +565,7 @@ export function createIssueVmSweep(
     if (stopping) return;
     await deleter.claim();
     await store.transaction((q) =>
-      followIssueVmItemsSteps(q, now(), options.onPhase, options.canPlaceHetzner),
+      followIssueVmItemsSteps(q, now(), options.onPhase, options.canPlace),
     );
     if (stopping) return;
     await Promise.all([lifecycle.sweep(), deleter.sweep()]);
