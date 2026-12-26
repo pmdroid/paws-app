@@ -194,6 +194,8 @@ export type RunnerAgentCredentialStore = {
     files: RunnerAgentCredentialFiles,
     replace?: boolean,
   ): void;
+  validate?(agent: RunnerCodingAgent, files: RunnerAgentCredentialFiles): void;
+  hasHome?(account: RunnerAccount): boolean;
   busy(account: RunnerAccount): boolean;
   readReturned?(account: RunnerAccount, executionId: string): Buffer | null;
   dropReturned?(account: RunnerAccount, executionId: string): void;
