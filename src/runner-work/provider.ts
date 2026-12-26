@@ -8,6 +8,7 @@ import {
   type AgentProvider,
 } from "../plugins";
 import {
+  RunnerAgentTargetsSchema,
   RunnerPluginAgentTargetSchema,
   ProviderLaunchRefSchema,
   type RunnerCommand,
@@ -93,6 +94,21 @@ export function programTargets(
       return [...targets.filter((t) => !programs.some((p) => p.agent === t.agent)), ...programs];
     },
   };
+}
+
+/* Invariant: The same bytes per agent as the file a runner writes from a heartbeat. The installer
+ * refuses a known request ID whose content changed.
+ */
+export function agentRequestFile(pilot: ProviderPilot, names: readonly string[]): string | null {
+  const targets = programTargets(pilot, "", names.toSorted(), pilot.approved !== undefined);
+  const parsed = RunnerAgentTargetsSchema.safeParse(targets.merge([]));
+  if (!parsed.success || parsed.data.length === 0) return null;
+  const requests = parsed.data.map((target) => {
+    if (!("program" in target)) return target;
+    const { package: name, command } = target.program;
+    return { ...target, program: { package: name, command } };
+  });
+  return JSON.stringify({ format: 1, requests });
 }
 
 export function resolveProviderLaunch(

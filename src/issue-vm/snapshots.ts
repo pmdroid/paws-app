@@ -8,6 +8,7 @@ import {
   issueVmSpendSettingsSteps,
   recentIssueVmWorkspacesSteps,
   setSyncCursorSteps,
+  syncCursorNamesSteps,
   syncCursorSteps,
   type Db,
 } from "../db";
@@ -26,7 +27,7 @@ const HOUR = 3_600_000;
 const USED_WITHIN_MS = 14 * 24 * HOUR;
 const RETRY_MS = 6 * HOUR;
 const PLAN_RETRY_MS = 7 * 24 * HOUR;
-const BUILD_MS = 20 * 60_000;
+const BUILD_MS = 30 * 60_000;
 const SAVE_MS = 20 * 60_000;
 const CHECK_MS = 10 * 60_000;
 const SAVE_POLL_MS = 5_000;
@@ -42,6 +43,7 @@ type SnapshotOptions = {
   startupVmOptions?: unknown;
   plugin: VmProviderPlugin;
   bootstrap: () => Promise<RunnerBootstrap>;
+  agents?: () => string | null;
   readToken: VmTokenReader;
   enabled: () => boolean;
   controlPlaneUrl: string | null;
@@ -79,7 +81,7 @@ export function createVmSnapshots(options: SnapshotOptions) {
 
   const idKey = (vm: string) =>
     `${provider}-snapshot-vm:${prefix}${vm.endsWith("-check") ? "trial" : "source"}`;
-  const name = async (values: ImageOptions = {}) => {
+  const names = async (values: ImageOptions = {}) => {
     const { runnerVersion, installKey } = await options.bootstrap();
     const version = (runnerVersion ?? "0").replaceAll(".", "-");
     // Invariant: Keep existing Boat names. A different provider configuration must never reuse this image.
@@ -88,7 +90,9 @@ export function createVmSnapshots(options: SnapshotOptions) {
       .sort()
       .map((key) => [key, values[key]]);
     const key = fields.length ? digest(JSON.stringify([installKey, fields])) : installKey;
-    return `${prefix}${version}-${key.slice(0, 8)}`;
+    const base = `${prefix}${version}-${key.slice(0, 8)}`;
+    const agents = options.agents?.() ?? null;
+    return { base, agents, name: agents ? `${base}-${digest(agents).slice(0, 8)}` : base };
   };
 
   const vms = async (values: ImageOptions) => {
@@ -146,6 +150,7 @@ export function createVmSnapshots(options: SnapshotOptions) {
     snapshot: string,
     source: string,
     values: ImageOptions,
+    agents: string | null,
     signal: AbortSignal,
   ): Promise<void> {
     const trial = `${source}-check`;
@@ -163,6 +168,7 @@ export function createVmSnapshots(options: SnapshotOptions) {
           budgetMs: BUILD_MS,
           // Why: The installer only redacts this value; no enrollment exists for it.
           token: workspaceSecret(),
+          agents,
         });
         await api.saveSnapshot(source, snapshot);
         await saved(snapshot, signal);
@@ -248,19 +254,27 @@ export function createVmSnapshots(options: SnapshotOptions) {
       if (await options.readToken()) await restore("unused", false);
       return;
     }
-    const snapshot = await name(values);
-    const state = await store.run(function* (q) {
-      return {
-        ready: yield* syncCursorSteps(q, readyCursor(snapshot)),
-        hold: yield* syncCursorSteps(q, holdCursor(snapshot)),
-      };
-    });
+    const read = (snapshot: string) =>
+      store.run(function* (q) {
+        return {
+          ready: yield* syncCursorSteps(q, readyCursor(snapshot)),
+          hold: yield* syncCursorSteps(q, holdCursor(snapshot)),
+        };
+      });
+    const { base, ...full } = await names(values);
+    let { name: snapshot, agents } = full;
+    let state = await read(snapshot);
+    // Why: An agent that can't be installed must not leave new VMs without any snapshot.
+    if (agents && (state.hold ?? 0) > clock.now() && !(await prepared.find(values))) {
+      [snapshot, agents] = [base, null];
+      state = await read(base);
+    }
     const source = `paws-image-${digest(`${snapshot}:${state.hold ?? 0}`).slice(0, 16)}`;
     if (!(await restore(source, state.ready === null))) return;
     if (state.ready !== null || (state.hold ?? 0) > clock.now()) return;
     const began = clock.now();
     try {
-      await build(snapshot, source, values, signal);
+      await build(snapshot, source, values, agents, signal);
     } catch (error) {
       const wait = signal.aborted ? 0 : api.isPlanRefusal(error) ? PLAN_RETRY_MS : RETRY_MS;
       await hold(snapshot, wait);
@@ -276,9 +290,11 @@ export function createVmSnapshots(options: SnapshotOptions) {
     async find(values) {
       if (!options.enabled()) return null;
       try {
-        const snapshot = await name(values);
-        const ready = await store.run((q) => syncCursorSteps(q, readyCursor(snapshot)));
-        return ready === null ? null : snapshot;
+        const { base, name } = await names(values);
+        const ready = await store.run((q) => syncCursorNamesSteps(q, readyCursor(base)));
+        const usable = ready.map((cursor) => cursor.slice(readyCursor("").length));
+        // Why: An older list of agents still saves time. The runner installs what is missing.
+        return usable.find((entry) => entry === name) ?? usable[0] ?? null;
       } catch {
         journal(`${provider}_snapshot_find_failed`);
         return null;
