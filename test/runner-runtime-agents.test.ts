@@ -1,5 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import {
+  chmodSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -10,7 +12,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { openRunnerAgents } from "../src/runner-runtime";
+import { agentProgramReady, openRunnerAgents } from "../src/runner-runtime";
 import { writeExperimentalSettings } from "../src/config";
 import { createFakeAgentProvider } from "../src/plugins";
 import { programTargets } from "../src/runner-work/provider";
@@ -44,8 +46,30 @@ function host() {
   };
   const status = (agents: unknown) =>
     writeFileSync(join(root, "status.json"), JSON.stringify({ format: 1, agents }));
-  const open = () =>
+  const program = (agent: string, version: string, id: string, revision = version) => {
+    const folder = join(base, "plugin-agents", agent);
+    const start = {} as Record<"adapter" | "review", string>;
+    mkdirSync(join(folder, revision), { recursive: true });
+    for (const [role, bin, link] of [
+      ["adapter", "plugin-bin", ".paws-program"],
+      ["review", "plugin-review-bin", ".paws-review"],
+    ] as const) {
+      const source = `#!/usr/bin/env node\n// ${agent} ${role}\n`;
+      writeFileSync(join(folder, revision, `${role}.js`), source);
+      symlinkSync(`${role}.js`, join(folder, revision, link));
+      start[role] = createHash("sha256").update(source).digest("hex");
+      mkdirSync(join(base, bin), { recursive: true });
+      writeFileSync(join(base, bin, agent), "", { mode: 0o755 });
+    }
+    symlinkSync(revision, join(folder, "current"));
+    return {
+      root: join(folder, revision),
+      receipt: { request: { id, version, status: "installed", start } },
+    };
+  };
+  const open = (now?: () => number) =>
     openRunnerAgents({
+      ...(now ? { now } : {}),
       base,
       requests: join(state, "agent-requests.json"),
       status: join(root, "status.json"),
@@ -55,7 +79,7 @@ function host() {
       format: number;
       requests: unknown[];
     };
-  return { root, base, state, install, point, status, open, requests };
+  return { root, base, state, install, point, status, program, open, requests };
 }
 
 const update: RunnerAgentTarget = {
@@ -253,8 +277,8 @@ test("a plugin agent's package and command reach the installer, and its first in
   expect(agents.installed()).toContainEqual(pending);
   runner.status({ [agent]: { request: { id, version, status: "installed" } } });
   expect(agents.installed()).toContainEqual(pending);
-  mkdirSync(join(runner.base, "plugin-bin"));
-  writeFileSync(join(runner.base, "plugin-bin", plugin.agent), "", { mode: 0o755 });
+  rmSync(folder, { recursive: true });
+  runner.status({ [agent]: runner.program(agent, version, id).receipt });
   expect(agents.installed()).toContainEqual({ agent, version, status: "current", target: id });
 });
 
@@ -352,3 +376,88 @@ test.each(["claude", "codex", "opencode"])(
     expect(() => targets()).toThrow();
   },
 );
+
+test("a program whose files are gone or changed is not ready, asks for a repair and leaves others ready", () => {
+  const runner = host();
+  runner.install("codex", "1.0.0");
+  runner.point("codex", "1.0.0");
+  let time = 0;
+  const agents = runner.open(() => time);
+  const other = { ...plugin, id: "01KOTHER", agent: "other-agent" };
+  agents.apply([plugin, other]);
+  const healthy = runner.program(other.agent, other.version, other.id);
+  const path = join(runner.state, "agent-requests.json");
+  const paths = { base: runner.base, status: join(runner.root, "status.json") };
+  const damage: Record<string, (root: string) => void> = {
+    "a missing start file": (root) => rmSync(join(root, "adapter.js")),
+    "a changed start file": (root) => writeFileSync(join(root, "adapter.js"), "#!changed"),
+    "a changed review tool": (root) => writeFileSync(join(root, "review.js"), "#!changed"),
+    "a missing launcher": () => rmSync(join(runner.base, "plugin-bin", plugin.agent)),
+    "a launcher that cannot run": () =>
+      chmodSync(join(runner.base, "plugin-bin", plugin.agent), 0o644),
+    "a deleted version folder": (root) => rmSync(root, { recursive: true }),
+    "a start file outside the folder": (root) => {
+      rmSync(join(root, ".paws-program"));
+      symlinkSync("/etc/hostname", join(root, ".paws-program"));
+    },
+  };
+  for (const [what, harm] of Object.entries(damage)) {
+    rmSync(join(runner.base, "plugin-agents", plugin.agent), { recursive: true, force: true });
+    rmSync(join(runner.base, "plugin-bin", plugin.agent), { force: true });
+    const installed = runner.program(plugin.agent, plugin.version, plugin.id);
+    runner.status({ [plugin.agent]: installed.receipt, [other.agent]: healthy.receipt });
+    const state = (agent: string) => agents.installed()?.find((row) => row.agent === agent);
+    expect(state(plugin.agent)?.status).toBe("current");
+    writeFileSync(path, "marker");
+    time += 60_000;
+    agents.apply([plugin, other]);
+    expect(readFileSync(path, "utf8")).toBe("marker");
+
+    harm(installed.root);
+    expect([what, state(plugin.agent)?.status]).toEqual([what, "installing"]);
+    expect(agentProgramReady(plugin, paths)).toBe(false);
+    expect(state(other.agent)?.status).toBe("current");
+    expect(state("codex")?.status).toBe("current");
+    agents.apply([plugin, other]);
+    expect(runner.requests().requests).toHaveLength(2);
+    writeFileSync(path, "marker");
+    time += 59_999;
+    agents.apply([plugin, other]);
+    expect(readFileSync(path, "utf8")).toBe("marker");
+  }
+});
+
+test("an interrupted install and a receipt from another request are not ready", () => {
+  const runner = host();
+  const { receipt } = runner.program(plugin.agent, plugin.version, plugin.id);
+  const ready = (request: object) => {
+    runner.status({ [plugin.agent]: { request: { ...receipt.request, ...request } } });
+    return agentProgramReady(plugin, {
+      base: runner.base,
+      status: join(runner.root, "status.json"),
+    });
+  };
+  expect(ready({})).toBe(true);
+  expect(ready({ status: "installing" })).toBe(false);
+  expect(ready({ id: "another" })).toBe(false);
+  expect(ready({ version: "9.0.0" })).toBe(false);
+  expect(ready({ start: null })).toBe(false);
+});
+
+test("a ready package is reported before the built-in of the same agent, and old Paws sees the built-in", () => {
+  const runner = host();
+  runner.install("claude", "2.0.0");
+  runner.point("claude", "2.0.0");
+  const agents = runner.open();
+  const target = { ...plugin, agent: "claude", implementation };
+  agents.apply([target]);
+  const row = { agent: "claude", version: plugin.version, target: plugin.id, implementation };
+  const builtin = { agent: "claude", version: "2.0.0", status: "current" } as const;
+  expect(agents.installed(true)).toEqual([builtin, { ...row, status: "installing" }]);
+  const { version } = implementation;
+  runner.status({ claude: runner.program("claude", plugin.version, plugin.id, version).receipt });
+  expect(agents.installed(true)).toEqual([{ ...row, status: "current" }, builtin]);
+  expect(agentInventory(agents.installed(true)!, false)).toEqual([builtin]);
+  rmSync(join(runner.base, "agents", "claude", "2.0.0"), { recursive: true });
+  expect(agents.installed(true)).toEqual([{ ...row, status: "current" }]);
+});

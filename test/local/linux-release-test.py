@@ -1018,7 +1018,8 @@ class AgentInstallation(unittest.TestCase):
         self.installed_one()
         self.registry.publish("@acme/acp-helper", "1.1.0", {}, {"index.js": (b"module.exports = 2;", 0o644)})
         status = self.process([self.request("codex", "2.0.0", "codex-update", native="2.0.0"), self.plugin_request("plugin-1")])
-        self.assertEqual(status["agents"]["acme-agent"], {"current": "1.0.0", "request": {"id": "plugin-1", "version": "1.0.0", "status": "installed"}})
+        start = {"adapter": hashlib.sha256(node_agent("acme-acp", "1.0.0")).hexdigest()}
+        self.assertEqual(status["agents"]["acme-agent"], {"current": "1.0.0", "request": {"id": "plugin-1", "version": "1.0.0", "status": "installed", "start": start}})
         self.assertEqual(self.current("codex"), "2.0.0")
         self.assertEqual(os.readlink(self.base / "plugin-agents/acme-agent/current"), "1.0.0")
         self.assertFalse(self.marker.exists())
@@ -1035,6 +1036,37 @@ class AgentInstallation(unittest.TestCase):
         self.assertNotIn("acme-agent", status["agents"])
         self.assertEqual(self.current("codex"), "2.0.0")
         self.assertEqual(self.current("claude"), "1.0.0")
+
+    def test_a_damaged_plugin_program_is_installed_again_once_no_turn_holds_it(self):
+        request = self.paired_request()
+        first = self.process([request])["agents"]["codex"]["request"]
+        self.assertEqual(set(first["start"]), {"adapter", "review"})
+        root = self.base / "plugin-agents/codex/1.0.0"
+        self.registry.requests.clear()
+        self.assertEqual(self.process([request])["agents"]["codex"]["request"], first)
+        self.assertEqual(self.registry.requests, [])
+        launcher = self.base / "plugin-bin/codex"
+        for name, damage in {
+            "missing start file": lambda: (root / ".paws-program").resolve().unlink(),
+            "changed review tool": lambda: (root / ".paws-review").resolve().write_text("#!changed"),
+            "missing record": lambda: (root / ".paws-start.json").unlink(),
+            "missing launcher": launcher.unlink,
+            "deleted folder": lambda: shutil.rmtree(root),
+        }.items():
+            with self.subTest(name):
+                damage()
+                self.assertEqual(self.process([request])["agents"]["codex"]["request"], first)
+                self.assertEqual(self.installer.recorded_start(root, True), first["start"])
+                self.assertTrue(launcher.is_file())
+                self.assertEqual([path.name for path in root.parent.glob(".install-*")], [])
+        process, _ = self.session("../plugin-bin/codex")
+        (root / ".paws-review").resolve().write_text("#!changed")
+        def sleep(_):
+            state = json.loads((self.work / "status/status.json").read_text())["agents"]["codex"]["request"]
+            self.assertEqual((state["status"], state["sessions"]), ("waiting", 1))
+            self.assertTrue(root.is_dir())
+            self.finish(process)
+        self.assertEqual(self.process([request], sleep)["agents"]["codex"]["request"], first)
 
     def test_interrupted_withdrawal_and_malformed_lock(self):
         self.publish_plugin("1.0.0", {"dist/acp.js": (node_agent("acme-acp", "1.0.0"), 0o644)})

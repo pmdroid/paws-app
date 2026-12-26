@@ -98,6 +98,7 @@ import {
 } from "./hand-over";
 import { openRunnerRuntimeInventory } from "./runtimes";
 export {
+  agentProgramReady,
   openRunnerAgents,
   RUNNER_AGENT_REQUESTS,
   RUNNER_AGENT_STATUS,

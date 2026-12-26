@@ -229,6 +229,7 @@ export type RunnerDaemonOptions = {
   sampleHost?: () => RunnerHostStatus;
   sampleFilesystems?: () => RunnerFilesystem[];
   accountBindings?: () => RunnerAccountCapability["bindings"];
+  programReady?: (program: RunnerInstalledAgent) => boolean;
   agentCredentials?: RunnerAgentCredentialStore;
   refreshAgentCredential?: (
     agent: "claude" | "codex",
@@ -1102,6 +1103,12 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
     const accountBindings = new Set(
       providerBindings.filter((b) => !b.provider).map((binding) => binding.bindingId),
     );
+    // Why: A program can go missing after the last heartbeat, so look again before taking a turn.
+    const ready = !response.commands.length
+      ? []
+      : installedPrograms.filter(
+          (row) => !row.target || row.status !== "current" || options.programReady?.(row) !== false,
+        );
     const rejected: RunnerCommandRejection[] = [];
     const deniedRepositories = new Set<string>();
     for (const envelope of response.commands) {
@@ -1115,7 +1122,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
             allowedRepositories: options.allowedRepositories,
             accountBindings,
             providerBindings,
-            installedPrograms,
+            installedPrograms: ready,
             claimCommand,
           });
           if (

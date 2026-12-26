@@ -21,6 +21,7 @@ import {
   runnerAgentCredentials,
 } from "../runner-execution";
 import { runRunnerWorker } from "../runner-worker";
+import { agentProgramReady } from "../runner-runtime";
 import { heartbeatHealthFailure, helperSandboxFailure } from "../runner-health-runtime";
 import { describeRunnerFailure, RunnerCliFailure, journalRunnerFailure } from "../runner-failure";
 import { runPairedDaemon } from "./daemon";
@@ -398,6 +399,7 @@ export async function runRunnerCli(
           runnerUid: ids.runnerUid,
           agentGid: ids.agentGid,
         }),
+      programReady: (program) => agentProgramReady(program),
       refreshAgentCredential: (agent, files) =>
         refreshAgentCredential(ISSUE_VM_CREDENTIALS, agent, files),
       agentCredentials: runnerAgentCredentials(
