@@ -371,6 +371,20 @@ test("a lock that Git holds for a moment is waited for", async () => {
   expect(await accepting).toMatchObject({ outcome: "accepted" });
 });
 
+test("a lock that Git holds for a moment isn't one that was left behind", async () => {
+  const work = await finished();
+  const accepted = await work.accept();
+  for (const lock of ["master.lock", `${NEW}.lock`].map((name) => work.inGit("refs/heads", name))) {
+    writeFileSync(lock, "");
+    const answers = Promise.all([
+      work.accept(),
+      folders.change(actor.workspaceId, work.itemId).then((change) => change?.lockFile),
+    ]);
+    setTimeout(() => rmSync(lock), 600);
+    expect(await answers).toEqual([accepted, null]);
+  }
+});
+
 test("a name is written the same way whoever typed it", async () => {
   const work = await finished();
   const newBranch = "paws/cafe\u0301";
@@ -604,6 +618,8 @@ async function races(rounds: number) {
   const alone = performance.now();
   expect(await work.accept()).toMatchObject({ outcome: "accepted" });
   let took = performance.now() - alone;
+  let step = 1.1;
+  let last: boolean | null = null;
   for (let round = 0; round < rounds; round += 1) {
     const newBranch = `race/${round}`;
     const itemId = await finishedItem(work.id, work.base, work.head);
@@ -637,13 +653,15 @@ async function races(rounds: number) {
       seen.accepted += 1;
     }
     await work.git("update-ref", "refs/heads/master", work.base);
-    // Why: How long Paws takes changes with the load of the machine. The owner comes later after coming first, and earlier after coming too late, so both keep happening.
-    took *= own ? 1.1 : 0.9;
+    // Why: How long Paws takes changes with the load of the machine, at times many times over. The owner comes later after coming first, and earlier after coming too late. The step grows while the same side keeps coming first, so both keep happening, and is small again after that, so the two stay close.
+    step = own === last ? Math.min(step * 1.2, 2) : 1.1;
+    took *= own ? step : 1 / step;
+    last = own;
   }
   return seen;
 }
 
-// Why: 40 rounds try each of the 20 moments twice. More of them at once take the processors from the tests beside them, which then reach their own limits. PAWS_FOLDER_RACES=200 runs the long check.
+// Why: Two rows of 20 rounds each go once from early to late. More of them at once take the processors from the tests beside them, which then reach their own limits. PAWS_FOLDER_RACES=200 runs the long check.
 test("races against a moving source leave no half result", async () => {
   const rounds = Number(process.env.PAWS_FOLDER_RACES ?? 40);
   const seen = await Promise.all([rounds / 2, rounds / 2].map(races));
