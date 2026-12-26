@@ -6,6 +6,7 @@ import {
   ITEM_DEPENDENCY,
   itemDependencyCycleSteps,
   itemVisibleWith,
+  followUpAccessibleSteps,
   keyedWorkItemsSteps,
   listDependencyBlockerItemsSteps,
   listItemBlockerNodesSteps,
@@ -58,6 +59,9 @@ export function* setWorkDependenciesSteps(
   const visible = (item: KeyedWorkItem | undefined): item is KeyedWorkItem =>
     item !== undefined && item.repository !== null && readable.has(item.repository);
   const found = yield* keyedWorkItemsSteps(q, input.workspaceId, [input.key, ...wanted]);
+  for (const item of found.values())
+    if (!(yield* followUpAccessibleSteps(q, item.itemId, input)))
+      return { ok: false, reason: "not_found" };
   const target = found.get(input.key);
   if (!visible(target) || (target.startedBy ?? target.proposedBy) !== input.userId)
     return { ok: false, reason: "not_found" };

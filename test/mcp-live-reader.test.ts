@@ -1,6 +1,13 @@
+import { memberSessionIds } from "../src/session-controls";
+import { saveWork, startWork } from "../src/work-start";
 import { afterEach, expect, test } from "bun:test";
 import {
   bindWorkItemRepository,
+  recordItemFiledIssueSteps,
+  workspaceReachesItemSteps,
+  workspaceSessionIds,
+  proposalVisibleSteps,
+  followUpAccessibleSteps,
   createAgentAccount,
   enqueueOutbox,
   insertQueuedItem,
@@ -281,4 +288,64 @@ test("capacity excludes ownerless workspace API keys even when no personal accou
     }),
   );
   expect((await reader(db).capacity(scope())).accounts).toEqual([]);
+});
+
+test("private Linear follow-ups follow live team access, including nested and started work", async () => {
+  const db = await workspace();
+  const actor = { workspaceId: "ws", userId: "other" };
+  const read = reader(db);
+  async function follow(parent: string) {
+    const saved = await saveWork(db, {
+      actor,
+      mode: "code",
+      title: "Private " + parent,
+      brief: "Private steps",
+      repository: "acme/app",
+      idempotencyKey: "plan:" + parent,
+      now: NOW,
+    });
+    if (!saved.ok) throw new Error(saved.refusal.message);
+    await db.transaction((q) =>
+      recordItemFiledIssueSteps(q, {
+        itemId: parent,
+        sourceRef: saved.item.id,
+        sourceKind: "item",
+        identifier: saved.item.key,
+        title: saved.item.title,
+        url: null,
+        started: false,
+        runId: null,
+        filedAt: NOW,
+      }),
+    );
+    return saved.item;
+  }
+  const child = await follow("PAS-3");
+  const grandchild = await follow(child.id);
+  async function check(userId: string, allowed: boolean) {
+    const principal = { workspaceId: "ws", userId };
+    const sessionIds = await workspaceSessionIds(db, "ws", userId, CLIENT);
+    const list = await ids(read, scope({ userId }));
+    for (const item of [child, grandchild]) {
+      expect(sessionIds.includes("item:" + item.id)).toBe(allowed);
+      expect((await memberSessionIds(db, item, principal)).includes("item:" + item.id)).toBe(
+        allowed,
+      );
+      expect(
+        await db.run((q) => workspaceReachesItemSteps(q, item, { workspaceId: "ws", sessionIds })),
+      ).toBe(allowed);
+      expect(await db.run((q) => followUpAccessibleSteps(q, item.id, principal))).toBe(allowed);
+      expect(await db.run((q) => proposalVisibleSteps(q, item.id, sessionIds))).toBe(allowed);
+      expect(list.includes(item.key)).toBe(allowed);
+      expect((await read.getWork(scope({ userId }), item.key)) !== null).toBe(allowed);
+    }
+  }
+  await check("other", true);
+  await check("member", false);
+  const started = await startWork(db, { actor, itemId: child.id, now: NOW + 1 });
+  expect(started.ok).toBe(true);
+  await check("other", true);
+  await check("member", false);
+  await member(db, "other", ["team-a"]);
+  await check("other", false);
 });
