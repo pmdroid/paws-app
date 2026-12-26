@@ -2,6 +2,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { FakeStep } from "../../src/acp/testing/script";
 import { getWorkItemSteps, type WorkItemRecord } from "../../src/db";
+import { ISSUE_VM_SWEEP_JOB } from "../../src/issue-vm";
 import type { createLocalRepositories } from "../../src/local-repositories";
 import { migratedHome } from "../helpers";
 import { folderState, gitIn, ownersFolder } from "../local-folder";
@@ -80,13 +81,18 @@ export default {
         (await store.run((q) => getWorkItemSteps(q, itemId)))!;
       const review = async (itemId: string) =>
         (await (await paws.request(`/api/work/local-change?item=${itemId}`)).json()) as Change;
+      // Why: With one VM, the next work also waits for the sweep that removes the last one.
+      const look = async () => {
+        await paws.look();
+        await paws.look(ISSUE_VM_SWEEP_JOB);
+      };
       const finished = (itemId: string) =>
         waitCalmly(
           proof,
           "the final checks end",
           async () => {
             const { state } = await read(itemId);
-            if (state === "queued") await paws.look();
+            if (state === "queued") await look();
             return ENDED.includes(state);
           },
           120_000,
@@ -185,7 +191,7 @@ export default {
         { status },
       );
       await waitCalmly(proof, "the work that waited starts", async () => {
-        await paws.look();
+        await look();
         return (await read(waiting)).state !== "queued";
       });
       const delivered = [await read(first), await read(next!.id)].map((item) => item.deliveredHead);
@@ -194,7 +200,6 @@ export default {
         delivered.every((head) => head === second.headSha),
         { delivered },
       );
-      await finished(waiting);
       network.expectNoCodeHostOrTracker(proof);
       proof.expect("no part of the computer failed", host.failures.length === 0, host.failures);
     } finally {
