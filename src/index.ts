@@ -174,6 +174,7 @@ import {
   linearBudgetStore,
   UnknownDatabaseError,
   claimSettingSteps,
+  preserveAgentChoicesSteps,
   readSettingSteps,
   updateSettingSteps,
   convertConfigSettingsSteps,
@@ -814,6 +815,12 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   );
   let runtime = await importLegacyGitHubApp(paths.home, envSource)
     .then(() => loadSecretRuntime(envSource, paths))
+    .then(async (loaded) => {
+      // Invariant: Capture existing workspaces before local mode can create the first one.
+      const previous = startup.settings.env.defaults.profiles.implementer;
+      await database.store.transaction((q) => preserveAgentChoicesSteps(q, previous, Date.now()));
+      return loaded;
+    })
     .catch(async (error: unknown) => {
       await database.close().catch(() => undefined);
       throw error;
@@ -876,6 +883,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const pluginAgent = (agent: string) =>
     experimentalSettings(paths.home).pluginSystem ? agentPlugins?.find(agent) : undefined;
   const vmCatalogues = buildIssueVmProviders(installedPlugins.vmProviders);
+  const bundledAgents = (await import("./plugins")).builtinAgentProviders();
   const providersStore = postgresDb(
     database.store.orm,
     agentProviders
@@ -883,6 +891,16 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       : undefined,
     vmCatalogues,
     createSignInPolicy(pluginAgent),
+    () => {
+      const enabled = experimentalSettings(paths.home).pluginSystem ? agentPlugins : undefined;
+      return [...bundledAgents, ...(enabled?.list().map(({ name }) => enabled.resolve(name)) ?? [])]
+        .map(({ definition, label }) => ({
+          id: definition.name,
+          label,
+          version: definition.implementationVersion,
+        }))
+        .sort((a, b) => a.id.localeCompare(b.id));
+    },
   );
   const store = observeDb(providersStore, (ms, site) => {
     recordDuration("db.transaction", {}, ms);
