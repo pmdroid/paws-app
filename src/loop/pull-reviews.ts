@@ -26,7 +26,6 @@ import {
   type Db,
 } from "../db";
 import type { StoredReviewFinding } from "../closeout";
-import type { LeaveMergeQueueResult, ReviewThread } from "../github";
 import { feedbackSeenSteps } from "./feedback-seen";
 import { feedbackNoticeSteps } from "./fix-round-notice";
 import { askSteps, restartSteps } from "./operations";
@@ -46,6 +45,12 @@ import {
 import { REVIEW_FIX_INSTRUCTION } from "./review-instructions";
 import { holdForReviewChecks, type ReviewChecks } from "./review-checks";
 import { replyListSection, replyTargets } from "./review-replies";
+import {
+  knownThreads,
+  THREADS_NOT_AVAILABLE,
+  type OpenThreads,
+  type ReviewThread,
+} from "./review-threads";
 import { worktreeBranch } from "./sources";
 
 export const PULL_REVIEW_POLL_MS = 15_000;
@@ -141,12 +146,15 @@ export function* itemForBranchSteps(
   return null;
 }
 
+/* Why: What the code host said about taking a change out of its merge queue. */
+export type LeftMergeQueue = "left" | "not_queued" | "merged" | "closed";
+
 export type PullReviewCapabilities = {
   now(): number;
   busy(item: WorkItemRecord): Promise<boolean>;
-  leaveMergeQueue(item: WorkItemRecord, pullNumber: number): Promise<LeaveMergeQueueResult>;
+  leaveMergeQueue(item: WorkItemRecord, pullNumber: number): Promise<LeftMergeQueue>;
   pullHead(item: WorkItemRecord, pullNumber: number): Promise<string | null>;
-  threads(item: WorkItemRecord, pullNumber: number): Promise<ReviewThread[]>;
+  threads(item: WorkItemRecord, pullNumber: number): Promise<OpenThreads>;
   pullConflict?(item: WorkItemRecord, pullNumber: number): Promise<PullConflict | null>;
   fixRoundLimit(q: Q, item: WorkItemRecord, ci?: boolean): Steps<number>;
   closeoutFindings(item: WorkItemRecord): Promise<readonly StoredReviewFinding[]>;
@@ -198,6 +206,7 @@ export async function handlePullReview(
   if (item.state !== "merge_queue" || (await caps.busy(item))) return "wait";
   if (await holdForReviewChecks(item, review.pullNumber, review.receivedAt, caps)) return "wait";
   const threads = await caps.threads(item, review.pullNumber);
+  const known = knownThreads(threads);
   const findings = await caps.closeoutFindings(item);
   const head = await pullCiHead(store, item, review.pullNumber, caps.pullHead);
   if (head === "unreadable") return "wait";
@@ -230,7 +239,7 @@ export async function handlePullReview(
       const jobKey = `review:${current.id}:${review.reviewId}`;
       const targets = replyTargets({
         pullNumber: review.pullNumber,
-        threads,
+        threads: known,
         reviews: [review],
         comments,
       });
@@ -240,7 +249,7 @@ export async function handlePullReview(
           digest,
           closeoutFindingsNote(
             findings,
-            threads.map((thread) => ({
+            known.map((thread) => ({
               path: thread.path,
               line: thread.line,
               author: thread.comments[0]?.author ?? null,
@@ -329,7 +338,7 @@ export async function handlePullReview(
     );
     const targets = replyTargets({
       pullNumber: review.pullNumber,
-      threads,
+      threads: known,
       reviews: [review],
       comments,
     });
@@ -382,10 +391,11 @@ function pullFeedbackRow(sessionId: string, input: PullFeedback): NewOutbox {
   };
 }
 
-export function reviewDigest(review: PullReviewRecord, threads: readonly ReviewThread[]): string {
+export function reviewDigest(review: PullReviewRecord, threads: OpenThreads): string {
   const lines = [`${reviewer(review)} requested changes on pull request #${review.pullNumber}.`];
   if (review.body.trim() !== "") lines.push("", "Review:", clip(review.body.trim()));
-  if (threads.length > 0) {
+  if (threads === "not_available") lines.push("", THREADS_NOT_AVAILABLE);
+  else if (threads.length > 0) {
     lines.push("", "Unresolved review threads:");
     threads.forEach((thread, index) => lines.push(threadLines(thread, index + 1)));
   }

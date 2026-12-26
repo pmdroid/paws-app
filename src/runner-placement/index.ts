@@ -30,6 +30,8 @@ export type EligibleRunnerReason =
   | "offline"
   | "paused"
   | "revoked"
+  | "agent-removed"
+  | "program-unavailable"
   | "agent-not-signed-in"
   | "sign-ins-on-disk"
   | "auth-expired"
@@ -58,6 +60,7 @@ export type EligibleRunner = {
   reason: EligibleRunnerReason;
   upgradingTo?: string;
   diskFull?: string;
+  missingAgent?: string;
 };
 export type RepositoryRefusal = {
   runnerId: string;

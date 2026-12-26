@@ -28,6 +28,7 @@ import {
   runnerHasCapacitySteps,
   runnerIdentitySteps,
   runnerOccupancySteps,
+  runnerAgentPinSteps,
   runnerPlacementPolicySteps,
   runnerSlotsHeldBetweenCommandsSteps,
   schedulerRunnerSlotsSteps,
@@ -217,7 +218,14 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
     ]);
   }
   function* policySteps(q: Q, id: string, agent?: string) {
-    return JSON.stringify(yield* runnerPlacementPolicySteps(q, id, agent));
+    const policy = yield* runnerPlacementPolicySteps(q, id, agent);
+    const pin =
+      agent && policy.runner
+        ? yield* runnerAgentPinSteps(q, policy.runner.workspaceId, id, agent)
+        : null;
+    if (agent && !pin)
+      throw new PlacementRaceError("Agent unavailable before assignment: " + agent);
+    return JSON.stringify([policy, pin]);
   }
   function* scopeSteps(q: Q, input: PlacementRequest) {
     const item = input.itemId ? yield* getWorkItemSteps(q, input.itemId) : null;

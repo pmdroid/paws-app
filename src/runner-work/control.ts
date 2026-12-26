@@ -1,3 +1,4 @@
+import { workAdmissionSteps, currentWorkAdmissionSteps } from "./admission";
 import { providerCredentialSteps } from "./provider-credential";
 import { programTargets, resolveProviderLaunch, type ProviderPilot } from "./provider";
 import { legacySignInMethod, runnerAccessFiles } from "../agent-auth";
@@ -549,13 +550,17 @@ export function createRunnerWork(options: {
     });
     if (command.type !== "run" || !command.provider)
       yield* q.transaction((savepoint) => recordCommandAccountSteps(savepoint, command, now()));
+    const admission = yield* workAdmissionSteps(q, command, now());
+    if (admission === null)
+      throw new RunnerWorkFencedError("The selected coding agent or sign-in changed.");
     yield* insertRunnerCommandSteps(q, {
       id: command.id,
       runnerId: command.runnerId,
       runId: "runId" in command ? command.runId : null,
       generation: "generation" in command ? command.generation : null,
       kind: command.type === "checks" ? "check" : command.type,
-      envelope,
+      // Invariant: The control plane stores the pin separately from the signed runner payload.
+      envelope: admission ? { ...envelope, admission } : envelope,
       expiresAt: command.expiresAt,
     });
     return envelope;
@@ -881,7 +886,9 @@ export function createRunnerWork(options: {
           });
           for (const row of rows) {
             ordinal = row.ordinal;
-            const envelope = JSON.parse(row.envelope) as SignedRunnerCommand;
+            const { admission: _, ...envelope } = JSON.parse(
+              row.envelope,
+            ) as SignedRunnerCommand & { admission?: string };
             const payload = JSON.parse(
               Buffer.from(envelope.payload, "base64url").toString("utf8"),
             ) as RunnerCommand;
@@ -898,6 +905,7 @@ export function createRunnerWork(options: {
             ) {
               try {
                 yield* liveSteps(q, runnerId, row.runId!, row.generation!, now());
+                if (!(yield* currentWorkAdmissionSteps(q, payload, runnerId, now()))) continue;
               } catch (caughtError1) {
                 journalCaught(caughtError1, "control.commands.live", null);
                 continue;
@@ -980,6 +988,7 @@ export function createRunnerWork(options: {
       const { secretsDir } = options;
       if (!secretsDir || envelopes.length === 0) return Promise.resolve(envelopes);
       const delivery = new Map<string, { version: number; sealed: string }>();
+      const waiting = new Set<string>();
       for (const { payload } of envelopes) {
         const command = JSON.parse(Buffer.from(payload, "base64url").toString()) as RunnerCommand;
         if (command.type !== "run" || !command.provider || !command.account) continue;
@@ -992,6 +1001,9 @@ export function createRunnerWork(options: {
         ).catch(() => null);
         if (result?.state === "ready")
           delivery.set(payload, { version: result.version, sealed: result.sealed });
+        // Why: A bound integration renews expiring access during command preparation. Plugin programs require sealed access up front.
+        if (result?.state === "wait" && command.provider.runnerIntegrationId !== "plugin")
+          waiting.add(payload);
       }
       return store.transaction(function* (q) {
         const pem = yield* currentRunnerCertificatePemSteps(q, runnerId, now());
@@ -1005,8 +1017,18 @@ export function createRunnerWork(options: {
           const command = JSON.parse(
             Buffer.from(envelope.payload, "base64url").toString("utf8"),
           ) as RunnerCommand;
+          if (!(yield* currentWorkAdmissionSteps(q, command, runnerId, now()))) continue;
           if (command.type === "run" && command.provider) {
             const credential = delivery.get(envelope.payload);
+            if (q.workspaceAgents) {
+              if (!credential && !waiting.has(envelope.payload)) continue;
+              try {
+                yield* providerSteps(q, command);
+              } catch (error) {
+                journalCaught(error, "runner-work.provider-changed", command.itemId);
+                continue;
+              }
+            }
             sent.push({ ...envelope, credential });
             continue;
           }
@@ -1022,7 +1044,7 @@ export function createRunnerWork(options: {
             (yield* readAgentAuthSteps(q, named.account.accountId));
           if (central && !pem) throw new RunnerWorkFencedError();
           if (!named || !pem || stored?.agent !== named.agent || stored.blob === null) {
-            sent.push(envelope);
+            if (!q.workspaceAgents || !named || !("runId" in command)) sent.push(envelope);
             continue;
           }
           const at = stored?.version ?? 0;
@@ -1050,6 +1072,7 @@ export function createRunnerWork(options: {
               continue;
             sealed = sealForRunner(pem, blob, context);
           } catch (error) {
+            if (q.workspaceAgents && "runId" in command) continue;
             const accountId = named.account.accountId;
             const last = unsealableJournaledAt.get(accountId);
             if (last === undefined || now() - last >= UNSEALABLE_JOURNAL_EVERY_MS) {

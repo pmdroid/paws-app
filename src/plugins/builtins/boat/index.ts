@@ -202,6 +202,14 @@ export function createBoatVmPlugin(client: BoatTransport, isMissing: (error: unk
   } satisfies BoatVmBootstrap;
 
   const plugin = {
+    async checkKey() {
+      const vms = await client.listVms();
+      const stopped = vms.filter((vm) => vm.state !== "running").length;
+      return {
+        state: "working" as const,
+        inventory: `${vms.length} ${vms.length === 1 ? "sandbox" : "sandboxes"}, ${stopped} not running`,
+      };
+    },
     catalogue: boatCatalogue,
     runnerBootstrap: bootstrap,
     definition: boatVmDefinition,
