@@ -1,3 +1,4 @@
+import { agentCommandDeadline } from "../process";
 export type AgentLimit = { window: string; usedPercent: number; resetsAt: number | null };
 
 type Window = { utilization?: unknown; usedPercent?: unknown; resetsAt?: unknown };
@@ -84,7 +85,7 @@ async function readJsonLines(
     stdout: "pipe",
     stderr: "ignore",
   });
-  const timer = setTimeout(() => child.kill(), timeoutMs);
+  const finish = agentCommandDeadline(child, timeoutMs);
   try {
     void child.stdin.write(input);
     await child.stdin.flush();
@@ -97,15 +98,19 @@ async function readJsonLines(
       while ((end = buffer.indexOf("\n")) >= 0) {
         const line = buffer.slice(0, end);
         buffer = buffer.slice(end + 1);
-        const message = record(JSON.parse(line));
+        let message;
+        try {
+          message = record(JSON.parse(line));
+        } catch {
+          throw new Error("Invalid usage response");
+        }
         const picked = message && pick(message);
         if (picked !== undefined) return picked;
       }
     }
     return null;
   } finally {
-    clearTimeout(timer);
-    child.kill();
+    await finish();
   }
 }
 

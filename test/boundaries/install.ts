@@ -1,1 +1,1 @@
-export default ["journal", "acp"];
+export default ["process", "journal", "acp"];

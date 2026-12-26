@@ -1,3 +1,4 @@
+import { AgentExitUnconfirmed } from "../../process";
 import { journalCaught } from "../../journal";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -41,6 +42,7 @@ export async function runReviewCommand(
 ): Promise<ReviewCommandOutcome> {
   const blank = blankProducer(options);
   let schemaDir: string;
+  let unconfirmed = false;
   try {
     assertCommit(options.base, "base");
     assertCommit(options.head, "head");
@@ -55,10 +57,17 @@ export async function runReviewCommand(
     await writeFile(schemaPath, schema);
     return await runCommand({ runner, options, schemaPath, schema });
   } catch (error) {
+    if (error instanceof AgentExitUnconfirmed) {
+      unconfirmed = true;
+      throw error;
+    }
     journalCaught(error, "reviewer.runReviewCommand.run", null);
     return { ok: false, producer: blank, reason: messageOf(error) };
   } finally {
-    await rm(schemaDir, { recursive: true, force: true });
+    await rm(schemaDir, { recursive: true, force: true }).catch((error) => {
+      // Security: A cleanup failure must not mask the command still holding the account.
+      if (!unconfirmed) throw error;
+    });
   }
 }
 
