@@ -44,6 +44,17 @@ test("a new workspace with no machine sees one next step", async () => {
   expect(next?.querySelectorAll("a")).toHaveLength(1);
 });
 
+test("a local workspace is not asked to connect Linear or GitHub", async () => {
+  const { checklist } = await overview(
+    Response.json({ ...admin, linear: false, github: false, local: true }),
+  );
+  const titles = [...(checklist?.querySelectorAll(".setup-step-title") ?? [])].map(
+    (title) => title.textContent,
+  );
+  expect(titles).toEqual(["Set up issue VMs", "Add your agent account", "Start your first work"]);
+  expect(checklist?.textContent).toContain("It needs no repository.");
+});
+
 test("each unfinished step has its own action and only the current one is primary", async () => {
   const { checklist } = await overview(
     Response.json({ ...admin, github: false, workspace: "Acme" }),

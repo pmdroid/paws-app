@@ -53,6 +53,8 @@ PAWS_SIGN_IN=local bun run paws
 
 Open `http://127.0.0.1:8787`. Paws creates the workspace and its owner at that first start and remembers the choice, so later starts work without the setting.
 
+An empty Paws opens on **New work**. Ask a question, or have Paws make a file or write a plan: none of these needs a repository. Changing code does, so Paws refuses that until it has one. You can save a draft right away. To run it, add an agent account in **Settings › Agent accounts** and a machine in **Workspace › Issue VMs**. A VM host can join without a GitHub App or a public address ([private enrollment address](runner-enrollment.md#a-private-enrollment-address)). Doctor shows Linear and GitHub as not connected, and that is not a failure.
+
 - Only this computer can reach it. The setting can't be combined with `PAWS_PUBLIC_DASHBOARD=1`.
 - It can't connect Linear or GitHub yet, so it can't work on a GitHub repository. If a Linear or GitHub App credential is set or saved, Paws refuses to start and names it.
 - A Paws that already has a workspace, an invite, an installation or a saved Linear or GitHub credential can't open this way. Use a new `PAWS_HOME` or an empty database.
