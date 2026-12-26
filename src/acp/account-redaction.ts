@@ -4,6 +4,7 @@ import type { RunAgentResult, AcpEventListener, AcpEvent } from "./types";
 export class AccountRedaction {
   #values: string[] = [];
   #prefixes = new Map<string, Uint32Array>();
+  resetOnTool = false;
   beforeText?: (text: string) => string;
   refresh?: () => void;
 
@@ -112,7 +113,7 @@ export function accountChunks(keys: AccountRedaction, send: AcpEventListener) {
     pending.clear();
     return Promise.all(
       entries.map(({ event, text, hidden }) => {
-        if (text.length > hidden) return send(event(text.slice(hidden)));
+        if (text.length > hidden) return send(event(text.length >= 4 ? "*" : text.slice(hidden)));
       }),
     ).then(() => {});
   };
@@ -123,7 +124,7 @@ export function accountChunks(keys: AccountRedaction, send: AcpEventListener) {
     }
     if (raw.type !== "session_update") return send(raw);
     const { update } = raw;
-    if (update.sessionUpdate === "tool_call") {
+    if (keys.resetOnTool && update.sessionUpdate === "tool_call") {
       // Invariant: A helper starts a new answer after a tool call. Keep the old suffix only for matching.
       const prior = pending.get("agent_message_chunk");
       if (prior) prior.hidden = prior.text.length;

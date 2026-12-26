@@ -1406,6 +1406,7 @@ export async function executeRunnerCommand(
   let checkout: string | undefined;
   let runTemp: string | undefined;
   const redaction = new AccountRedaction();
+  redaction.resetOnTool = !!talk;
   // Security: A short account value must not obscure a longer GitHub token prefix.
   if (command.type === "run" && command.githubRead)
     redaction.beforeText = (text) => redactGitHubTokens(text, githubRead?.tokens());

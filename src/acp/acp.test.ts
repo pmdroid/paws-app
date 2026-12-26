@@ -5,6 +5,7 @@ import { afterEach, expect, spyOn, test } from "bun:test";
 import { git } from "./git";
 import { setJournalSink } from "../journal";
 import * as gitCommands from "./git";
+import { AccountRedaction } from "./account-redaction";
 import { minimalAgentEnv } from "./env";
 import { executeItem } from "./executor";
 import { runAgent, withTimeout } from "./run";
@@ -3097,7 +3098,13 @@ test("a key matching a protocol field preserves the ACP response envelope", asyn
   expect(result.errorMessage).toContain("provider refused");
 });
 
-async function accountStream(key: string, steps: FakeScript["steps"]) {
+const streamTool: FakeStep = {
+  type: "update",
+  update: { sessionUpdate: "tool_call", toolCallId: "read", title: "Inspect" },
+};
+async function accountStream(key: string, steps: FakeScript["steps"], resetOnTool = false) {
+  const accountRedaction = new AccountRedaction();
+  accountRedaction.resetOnTool = resetOnTool;
   const { home, root, pawsRoot, worktree } = await layoutRepo();
   await writeFile(
     join(pawsRoot, "api-key.json"),
@@ -3110,6 +3117,7 @@ async function accountStream(key: string, steps: FakeScript["steps"]) {
     profile: { agent: "claude", model: null },
     itemId: "ENG-1",
     runId: "chunked-account",
+    accountRedaction,
     prompt: "reply",
     worktreePath: worktree,
     pawsRoot,
@@ -3138,7 +3146,9 @@ test("account values split across ACP message and thought chunks stay out of tra
     update("test-account-"),
     update("tic-test-account-value", true),
     update("value and syn"),
+    streamTool,
     update("tax matters"),
+    update(key.slice(0, -1), true),
     { type: "end" },
   ]);
   const lines = transcript
@@ -3157,7 +3167,7 @@ test("account values split across ACP message and thought chunks stay out of tra
         )
         .join("");
     expect(text("agent_message_chunk")).toBe("Answer: [redacted] and syntax matters");
-    expect(text("agent_thought_chunk")).toBe("Reason: [redacted]");
+    expect(text("agent_thought_chunk")).toBe("Reason: [redacted]*");
     expect(JSON.stringify(source)).not.toContain("test-account-");
   }
 });
@@ -3168,17 +3178,17 @@ test("a tool resets the answer and an interrupted turn withholds its last accoun
     type: "update",
     update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } },
   });
-  const tool: FakeScript["steps"][number] = {
-    type: "update",
-    update: { sessionUpdate: "tool_call", toolCallId: "read", title: "Inspect" },
-  };
-  const { events, transcript } = await accountStream(key, [
-    message("checking files"),
-    tool,
-    message("Done "),
-    message(key.slice(0, -1)),
-    { type: "turn_error", message: "interrupted", data: {} },
-  ]);
+  const { events, transcript } = await accountStream(
+    key,
+    [
+      message("checking files"),
+      streamTool,
+      message("Done "),
+      message(key.slice(0, -1)),
+      { type: "turn_error", message: "interrupted", data: {} },
+    ],
+    true,
+  );
   expect(transcript).not.toContain(key.slice(0, -1));
   expect(JSON.stringify(events)).not.toContain(key.slice(0, -1));
   const boundary = events.findIndex(
