@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { getLinkedPullSteps, getWorkItemSteps } from "../db";
-import { GitHubTokenError, type GitHubClient } from "../github";
+import type { Change, HostAnswer } from "../plugins";
 import { createFakeTracker } from "../linear";
 import { findOpenQuestion } from "../questions";
 import { NEW_BRANCH_OPTION, takeLinkedPull } from "./linked-pull";
@@ -15,13 +15,42 @@ afterEach(async () => {
 });
 
 type Pull = {
-  state?: string;
+  state?: Change["state"];
   title?: string;
   ref?: string;
   sha?: string;
   fork?: boolean;
-  status?: number;
+  fails?: boolean;
 };
+
+const ready = <T>(value: T): HostAnswer<T> => ({ state: "ready", value });
+
+function changesOf(pulls: Record<number, Pull>) {
+  const change = (number: number): Change => ({
+    ref: { repository: "acme/paws", number },
+    url: `https://fake.example/acme/paws/changes/${number}`,
+    title: pulls[number]!.title ?? "Fix",
+    body: "",
+    state: pulls[number]!.state ?? "open",
+    author: null,
+    head: { branch: pulls[number]!.ref ?? "feature", commit: pulls[number]!.sha ?? "abc123" },
+    base: { branch: "main", commit: "0".repeat(40) },
+    mergeCommit: null,
+    createdAt: 1,
+  });
+  return {
+    async read({ number }: Change["ref"]): Promise<HostAnswer<Change | null>> {
+      if (pulls[number]?.fails) return { state: "unavailable", message: "The host is down." };
+      return ready(pulls[number] ? change(number) : null);
+    },
+    async find(_repository: string, branch: string) {
+      const own = Object.keys(pulls)
+        .map(Number)
+        .filter((number) => !pulls[number]!.fork);
+      return ready(own.map(change).filter(({ head }) => head.branch === branch));
+    },
+  };
+}
 
 async function fixture(
   enabled: boolean,
@@ -44,18 +73,6 @@ async function fixture(
       return { repository: name!, pullRequestNumber: Number(number) };
     }),
   );
-  const client: GitHubClient = {
-    async request({ path }) {
-      const pull = pulls[Number(/\/pulls\/(\d+)$/.exec(path)?.[1])];
-      if (!pull) return { status: 404, body: null };
-      const { ref = "feature", sha = "abc123", fork, status = 200, ...rest } = pull;
-      const full_name = fork ? "someone/paws" : "acme/paws";
-      return {
-        status,
-        body: { state: "open", title: "Fix", ...rest, head: { ref, sha, repo: { full_name } } },
-      };
-    },
-  };
   const posts: string[] = [];
   const run = async () =>
     takeLinkedPull({
@@ -64,17 +81,12 @@ async function fixture(
       repository,
       enabled: async () => enabled,
       tracker,
-      github: {
-        client,
-        tokenProvider: {
-          mode: "app",
-          async tokenFor(purpose) {
-            if (purpose === "push" && !push)
-              throw new GitHubTokenError("denied", { status: 403, body: null });
-            return "token";
-          },
-        },
+      changes: changesOf(pulls),
+      canPush: async () => {
+        if (!push) throw new Error("denied");
+        return true;
       },
+      signal: new AbortController().signal,
       post: async (body) => void posts.push(body),
       now: 10,
     });
@@ -91,7 +103,7 @@ test("one open pull request in the item's repository is recorded with its branch
 
 test("a linked pull request from a fork, closed, elsewhere or unpushable is ignored with a reason", async () => {
   const links = ["acme/paws#12", "acme/paws#13", "acme/docs#4", "acme/paws#14"];
-  const pulls = { 12: { fork: true }, 13: { state: "closed" }, 14: { status: 502 } };
+  const pulls = { 12: { fork: true }, 13: { state: "closed" as const }, 14: { fails: true } };
   const f = await fixture(true, links, pulls);
   expect(await f.run()).toBe(true);
   expect((await f.linked())?.number).toBeNull();

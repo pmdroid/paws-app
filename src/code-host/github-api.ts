@@ -9,6 +9,7 @@ import {
   repoApiPath,
   splitRepository,
   TreeTooLargeError,
+  type GitHubBinding,
   type GitHubClient,
   type GitHubResponse,
   type GitHubTokenProvider,
@@ -82,7 +83,7 @@ export function gitHubAccount(
       privateKeyPem,
     };
   };
-  const provider = async (repository: { owner: string; repo: string }, access?: "read") =>
+  const provider = async (repository: Repository, access?: "read") =>
     createAppTokenProvider({
       ...(await app()),
       owner: repository.owner,
@@ -91,16 +92,44 @@ export function gitHubAccount(
       ...(access ? { access } : {}),
     });
   return {
-    app,
+    ...signedInAccount({ app, provider }),
     provider,
-    bot: async (repository: { owner: string; repo: string }) => {
+    bot: async (repository: Repository) => {
       const { appId, privateKeyPem } = await app();
       const token = await (await provider(repository, "read")).tokenFor("pr");
       return gitHubAppBot({ client, appId, privateKeyPem, token });
     },
-    async signIn(repository: RepositoryId, { signal }: HostCall = {}): Promise<SignedIn> {
+  };
+}
+
+// Why: Paws' own sign-in may hold no app data, so only the calls that need the app ask for it.
+export function boundGitHubAccount(binding: GitHubBinding): GitHubAccount {
+  return signedInAccount({
+    app: async () => binding,
+    provider: async (repository) =>
+      binding.tokenProvider ?? createAppTokenProvider({ ...binding, ...repository }),
+  });
+}
+
+type Repository = { owner: string; repo: string };
+
+export type GitHubAccount = {
+  app(): Promise<Omit<GitHubBinding, "tokenProvider">>;
+  provider(repository: Repository): Promise<GitHubTokenProvider>;
+  signIn(repository: RepositoryId, call?: HostCall): Promise<SignedIn>;
+};
+
+function signedInAccount({
+  app,
+  provider,
+}: Pick<GitHubAccount, "app" | "provider">): GitHubAccount {
+  return {
+    app,
+    provider,
+    async signIn(repository, { signal } = {}) {
       signal?.throwIfAborted();
       const { owner, repo } = splitRepository(repository);
+      const { client } = await app();
       const token = await (await provider({ owner, repo })).tokenFor("merge");
       const send: SignedIn["send"] = (method, suffix, body, as = token) =>
         client.request({
@@ -136,8 +165,6 @@ export function gitHubAccount(
     },
   };
 }
-export type GitHubAccount = ReturnType<typeof gitHubAccount>;
-
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /* Why: GitHub would never take it, so nobody should try it again. */

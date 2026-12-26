@@ -565,9 +565,10 @@ for (const movedHead of [false, true]) {
       expect(await titleWrites()).toEqual([
         "ENG-31: publishing",
         "ENG-31: waiting to merge",
-        ...(movedHead ? ["ENG-31: waiting for GitHub CI", "ENG-31: waiting to merge"] : []),
+        ...(movedHead ? ["ENG-31: waiting for GitHub CI", "ENG-31: waiting for GitHub CI"] : []),
         "ENG-31: merged",
       ]);
+      expect(github.opened).toHaveLength(1);
       expect(
         (await listJobs(db))
           .filter((job) => job.queue === JOB_KIND.merge)
@@ -795,28 +796,6 @@ test.each(["pending", "merged"] as const)(
           privateKeyPem: PRIVATE_KEY,
           client: {
             async request(req) {
-              const openPulls = github.opened
-                .map((pull, index) => ({ ...pull, number: index + 1 }))
-                .filter((pull) => !github.merged.some((merged) => merged.number === pull.number));
-              if (
-                req.method === "POST" &&
-                req.path.endsWith("/pulls") &&
-                openPulls.some((pull) => pull.head === (req.body as { head: string }).head)
-              )
-                return { status: 422, body: { message: "A pull request already exists" } };
-              if (req.method === "GET" && req.path.includes("/pulls?"))
-                return { status: 200, body: openPulls };
-              if (req.method === "PATCH" && req.path.includes("/pulls/")) {
-                const number = Number(req.path.split("/").at(-1));
-                return {
-                  status: 200,
-                  body: {
-                    number,
-                    html_url: `https://github.com/pmdroid/paws-demo/pull/${number}`,
-                    body: (req.body as { body: string }).body,
-                  },
-                };
-              }
               if (req.method === "PUT" && req.path.endsWith("/merge"))
                 titles.push((req.body as { commit_title?: string }).commit_title ?? "");
               if (req.path === "/graphql" && github.opened.length > 0 && !ciReady) {

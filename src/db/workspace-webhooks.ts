@@ -7,7 +7,9 @@ import { getWorkItemSteps } from "./items";
 import { isActionableWait, RISK_WAIT_REASON, type WaitShape } from "./waits";
 import { readSettingSteps, updateSettingSteps } from "./settings";
 import { ownerWorkspaceSteps } from "./item-workspace";
-import { MAX_WORK_ITEM_PROJECT_LENGTH, isIssueKey } from "../core";
+import { filedIssueOriginsSteps } from "./item-filed-issues";
+import { ITEM_DEPENDENCY } from "./task-blocks";
+import { LINEAR_PROVIDER, MAX_WORK_ITEM_PROJECT_LENGTH, isIssueKey } from "../core";
 import type { Q, Steps } from "./db";
 
 export const WEBHOOK_EVENT_TYPES = [
@@ -187,11 +189,34 @@ export type WebhookItemScopeInput = {
   projectId: string | null;
 };
 
+// Security: A workspace subscription cannot prove membership in a follow-up’s source team.
+function* restrictedOriginSteps(q: Q, itemId: string): Steps<boolean> {
+  const seen = new Set<string>();
+  const pending = [itemId];
+  for (const id of pending) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    for (const link of yield* filedIssueOriginsSteps(q, ITEM_DEPENDENCY, id)) {
+      const parent = yield* getWorkItemSteps(q, link.itemId);
+      if (
+        !parent ||
+        parent.sessionKey ||
+        parent.linearIssueId ||
+        parent.issue?.provider === LINEAR_PROVIDER
+      )
+        return true;
+      pending.push(parent.id);
+    }
+  }
+  return false;
+}
+
 export function* webhookItemScopeSteps(
   q: Q,
   item: WebhookItemScopeInput,
 ): Steps<{ workspaceId: string; mapped: boolean } | null> {
   if (item.linearIssueId === null) {
+    if (yield* restrictedOriginSteps(q, item.id)) return null;
     const workspaceId = yield* ownerWorkspaceSteps(q, item.id);
     if (workspaceId === null) return null;
     return { workspaceId, mapped: item.projectId !== null };

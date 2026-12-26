@@ -104,84 +104,11 @@ export class GitHubHttpError extends Error {
 
 export class SquashServerError extends GitHubHttpError {}
 
-export class NothingToPublishError extends Error {
-  constructor(
-    readonly branch: string,
-    readonly reason: string,
-  ) {
-    super(`${branch} has no commits ahead of main`);
-    this.name = "NothingToPublishError";
-  }
-}
-
-export class ClosedPullAtHeadError extends NothingToPublishError {
-  constructor(
-    branch: string,
-    readonly pullNumber: number,
-  ) {
-    super(branch, `PR #${pullNumber} was closed without merging at this head`);
-    this.message = `${branch}: PR #${pullNumber} was closed without merging at this head`;
-    this.name = "ClosedPullAtHeadError";
-  }
-}
-
-export class ForeignPullError extends Error {
-  constructor(
-    readonly branch: string,
-    readonly pullNumber: number,
-    readonly url: string | null = null,
-  ) {
-    super(
-      `Branch ${branch} already has open pull request #${pullNumber}${url ? ` (${url})` : ""}, which belongs to other work. Paws did not push to the branch or change the pull request.`,
-    );
-    this.name = "ForeignPullError";
-  }
-}
-
-export class MergedPullAtHeadError extends Error {
-  constructor(
-    readonly pullNumber: number,
-    readonly mergeSha: string | null,
-    readonly url: string | null = null,
-  ) {
-    super(`PR #${pullNumber} was already merged at this head`);
-    this.name = "MergedPullAtHeadError";
-  }
-}
-
-export class PullRequestWithheldError extends Error {
-  constructor(readonly pullNumber: number | null = null) {
-    super("Paws withheld the pull request text because access to a Connections read changed");
-    this.name = "PullRequestWithheldError";
-  }
-}
-
-export async function assertPullRequestPublishable(
-  input: { publishable?: () => Promise<boolean> },
-  pullNumber: number | null = null,
-): Promise<void> {
-  if (input.publishable && !(await input.publishable().catch(() => false)))
-    throw new PullRequestWithheldError(pullNumber);
-}
-
 export type OpenedPull = {
   number: number;
   url: string | null;
   body: string;
-  evidence?: string;
-  memberRefused?: { login: string; status: number };
 };
-
-export type PullRequestMember = { login: string; token: string };
-
-export type PublishResult =
-  | {
-      published: true;
-      branch: string;
-      head: string;
-      pull: OpenedPull;
-    }
-  | { published: false; reason: string };
 
 export type SerialMergeResult = {
   merged: boolean;

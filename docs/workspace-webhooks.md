@@ -2,6 +2,7 @@
 
 In **Workspace → Webhooks**, use **Connect Hoot** to send selected work events from all projects in
 the workspace, including issues without a Linear project. See [One-time receiver setup](#one-time-receiver-setup).
+Paws keeps follow-ups of Linear issues out of workspace webhooks because receivers cannot verify team access.
 Existing subscriptions keep their scope, event selections, and delivery history under
 **Subscriptions**.
 

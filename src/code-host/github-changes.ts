@@ -110,14 +110,18 @@ async function openChange(repo: SignedIn, input: OpenChange): Promise<OpenChange
   };
   const { changes, open } = await existing();
   if (open) return { outcome: "found", change: open };
-  const used = changes.find((change) => change.state !== "open" && change.head.commit === head);
+  const atHead = changes.filter(
+    (change) =>
+      change.state !== "open" && change.base.branch === base && change.head.commit === head,
+  );
+  const used = atHead.find((change) => change.state === "merged") ?? atHead[0];
   if (used && used.state !== "open") return { outcome: "taken", why: used.state, change: used.ref };
 
   const body = { title: input.title, head: branch, base, body: input.body };
   let created = await repo.send("POST", "/pulls", body, member?.token);
   let refused: { memberRefused?: string } = {};
   if (member && [401, 403, 404].includes(created.status)) {
-    const memberRefused = `GitHub refused @${member.login}'s token (status ${created.status}).`;
+    const memberRefused = `GitHub refused ${member.login}'s token (${created.status}).`;
     refused = { memberRefused };
     created = await repo.send("POST", "/pulls", body);
   }
@@ -130,7 +134,9 @@ async function openChange(repo: SignedIn, input: OpenChange): Promise<OpenChange
       : { outcome: "refused", message };
   }
   const change = toChange(repository, parsed(created, pullSchema, "the new pull request"));
-  return { outcome: "opened", change: await atBaseTip(repo, change), ...refused };
+  // Why: The change exists now. An error here would lose it, and the next try would find a change that nobody knows.
+  const opened = await atBaseTip(repo, change).catch(() => change);
+  return { outcome: "opened", change: opened, ...refused };
 }
 
 async function listComments(repo: SignedIn, { number }: ChangeRef): Promise<ChangeComment[]> {
