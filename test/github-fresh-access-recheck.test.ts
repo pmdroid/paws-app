@@ -11,7 +11,7 @@ import {
 import { createGitHubIntegration } from "../src/index";
 import { cacheLinearMemberships } from "../src/linear";
 import { FakeGitHubIntegration, GitHubInstallationCheck, notTeamMemberDenial } from "../src/loop";
-import { noApp } from "./github-host";
+import { notInstalled } from "./github-host";
 import { tempStore } from "./pglite";
 
 const DNS = "getaddrinfo ENOTFOUND api.github.com";
@@ -41,7 +41,7 @@ async function scene() {
   );
   const host = createGitHubIntegration({
     runtime: loadRuntime(env),
-    resolveApp: noApp,
+    installed: notInstalled,
     repositoryForItem: async () => ({
       owner: "acme",
       repo: "widgets",

@@ -1,5 +1,5 @@
 import {
-  hetznerAllocationIntervalsSteps,
+  vmAllocationIntervalsSteps,
   issueVmAwakeIntervalsSteps,
   issueVmSpendSettingsSteps,
   type IssueVm,
@@ -63,7 +63,7 @@ export function* issueVmSpendSteps(q: Q, { workspaceId, at }: { workspaceId: str
     if (price === null) incomplete = true;
     else spentUsd += ((end - start) / HOUR) * price;
   }
-  const allocations = yield* hetznerAllocationIntervalsSteps(q, { workspaceId, from, to: until });
+  const allocations = yield* vmAllocationIntervalsSteps(q, { workspaceId, from, to: until });
   for (const allocation of allocations) {
     if (allocation.cleanup === "not_allocated") continue;
     const start = Math.max(allocation.startedAt, from);

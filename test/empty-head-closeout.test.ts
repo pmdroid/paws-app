@@ -33,6 +33,7 @@ import { seed as seedRows } from "./pglite-fixtures";
 import { cloneRunner, runnerCheckout } from "./helpers";
 import { pgliteDb } from "./pglite";
 import { waitFor } from "./wait-for";
+import { forGitHub } from "./github-repository";
 
 const exec = promisify(execFile);
 const fakeAgent = new URL("../src/acp/testing/fake-agent.ts", import.meta.url).pathname;
@@ -147,12 +148,12 @@ async function scenario(commits: boolean, routed?: object) {
     tracker,
     publicUrl: "https://paws.example",
     repositories: [{ ...repository, remoteUrl: bare }],
-    githubForRepository: () => ({
+    githubForRepository: forGitHub(() => ({
       appId: "1",
       installationId: "2",
       privateKeyPem: privateKey as string,
       client: githubClient(bare, github, [], repository),
-    }),
+    })),
     launch,
     remoteExecution: { agentForItem: () => runner, agentForSession: () => runAgent },
     closeoutGate: (options) => {

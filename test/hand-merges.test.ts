@@ -1,3 +1,4 @@
+import type { GitHubResponse } from "../src/git";
 import { afterEach, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -11,11 +12,11 @@ import {
   getWorkItem,
   listOutbox,
 } from "../src/db";
-import type { GitHubResponse } from "../src/github";
 import { Orchestrator } from "../src/loop";
 import { mergeHarnessPg } from "./merge/advance-harness";
 import { findOpenQuestion, getQuestion } from "../src/questions";
 import { tempStore } from "./pglite";
+import { forGitHub } from "./github-repository";
 
 const cleanups: (() => Promise<void>)[] = [];
 
@@ -35,7 +36,7 @@ async function handMergeSetup(pulls: Record<number, () => GitHubResponse>) {
     jobs,
     outbox: new OutboxDispatcher(h.db, h.clock),
     pawsRoot: root,
-    githubForRepository: () => ({
+    githubForRepository: forGitHub(() => ({
       appId: "1",
       installationId: "2",
       privateKeyPem: "unused",
@@ -44,7 +45,7 @@ async function handMergeSetup(pulls: Record<number, () => GitHubResponse>) {
         request: async ({ path }) =>
           pulls[Number(path.split("/").pop())]?.() ?? { status: 404, body: {} },
       },
-    }),
+    })),
   });
   cleanups.push(() => orchestrator.shutdown());
   h.state.mergeDenial = async () => ({

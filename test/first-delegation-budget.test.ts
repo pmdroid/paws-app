@@ -43,6 +43,7 @@ import { emptyReview, githubClient, repoLayout } from "./e2e-harness";
 import { workspaceAdmission } from "./fake-workspace";
 import { tempStore } from "./pglite";
 import { waitFor } from "./wait-for";
+import { forGitHub } from "./github-repository";
 
 const fakeAgent = new URL("../src/acp/testing/fake-agent.ts", import.meta.url).pathname;
 const { privateKey } = generateKeyPairSync("rsa", {
@@ -402,12 +403,12 @@ async function firstDelegation(
     pawsRoot: layout.pawsRoot,
     home: layout.home,
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
-    githubForRepository: () => ({
+    githubForRepository: forGitHub(() => ({
       appId: "1",
       installationId: "2",
       privateKeyPem: privateKey as string,
       client: githubClient(layout.bare, github),
-    }),
+    })),
     launch,
     linearTaskModes: true,
     linearAccess: gate,

@@ -6,7 +6,7 @@ import {
   type FakeCheckContext,
   type GitHubClient,
 } from "../../src/github";
-import { boundRepositoryHost } from "../../src/loop/merge-host";
+import { gitHubRepository } from "../../src/code-host";
 import { githubQueueLine, mergeThroughHostQueue } from "../../src/merge/host-queue";
 import type { StateLane } from "../../src/merge/result";
 import type { ChangeState, CodeHost, HostMergeQueue, QueueEntry } from "../../src/plugins";
@@ -66,13 +66,16 @@ function onGitHub(
     remoteUrl: "https://github.com/acme/platform",
   };
   const lane = laneOn(
-    boundRepositoryHost(repository, {
-      appId: "",
-      installationId: "",
-      privateKeyPem: "",
-      client,
-      tokenProvider: { mode: "token", tokenFor: async () => "synthetic-token" },
-    }),
+    gitHubRepository(
+      {
+        appId: "",
+        installationId: "",
+        privateKeyPem: "",
+        client,
+        tokenProvider: { mode: "token", tokenFor: async () => "synthetic-token" },
+      },
+      repository,
+    ).host,
   );
   const pass = (queued: boolean, beforeEnqueue = async () => {}) =>
     mergeThroughHostQueue(lane, HEAD, { queued, beforeEnqueue });

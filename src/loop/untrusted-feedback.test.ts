@@ -1,3 +1,4 @@
+import type { RepositoryPermission } from "../core";
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import {
@@ -10,7 +11,6 @@ import {
   listOutbox,
   type Db,
 } from "../db";
-import type { RepositoryPermission } from "../github";
 import { createFakeTracker } from "../linear";
 import { deliverLinearOutbox } from "./dispatch";
 import { acceptGitHubDelivery } from "./merge-jobs";

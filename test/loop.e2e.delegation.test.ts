@@ -70,6 +70,7 @@ import {
 } from "./loop-e2e-support";
 import type { DemoSeed } from "./loop-e2e-support";
 import { waitFor as waitUntil } from "./wait-for";
+import { forGitHub } from "./github-repository";
 
 test.each([false, true, "cap"] as const)(
   "Closeout repairs publish live progress to Linear and the dashboard, stopped: %s",
@@ -408,12 +409,12 @@ test("a first run starts with main fetched, and a retried run with the main that
     caps: { maxAwakeMs: 3 * 60 * 60 * 1000 },
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
     publicationGitExec,
-    githubForRepository: () => ({
+    githubForRepository: forGitHub(() => ({
       appId: "1",
       installationId: "2",
       privateKeyPem: PRIVATE_KEY,
       client,
-    }),
+    })),
     launch(input) {
       const launch = input.purpose === "implement" ? ++launches : 0;
       if (launch > 0) {
@@ -705,11 +706,11 @@ test("a bound two-item delegation asks, verifies and merges in its repository af
     files: artifactFiles,
     secretsDir: path.join(layout.pawsRoot, "secrets"),
     publicationGitExec,
-    githubForRepository(selected) {
+    githubForRepository: forGitHub((selected) => {
       selectedRepositories.push(selected);
       expect(selected).toEqual(repository);
       return { appId: "1", installationId: "2", privateKeyPem: PRIVATE_KEY, client };
-    },
+    }),
     launch,
   });
 
@@ -922,13 +923,13 @@ test("the demo delegation merges three pull requests with gh auth", async () => 
     home: layout.home,
     tracker,
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
-    githubForRepository: () => ({
+    githubForRepository: forGitHub(() => ({
       appId: "",
       installationId: "",
       privateKeyPem: "",
       client,
       tokenProvider,
-    }),
+    })),
     launch,
   });
 
@@ -1178,12 +1179,12 @@ test.each([false, true])(
       secretsDir: path.join(layout.pawsRoot, "secrets"),
       repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
       publicationGitExec,
-      githubForRepository: () => ({
+      githubForRepository: forGitHub(() => ({
         appId: "1",
         installationId: "2",
         privateKeyPem: PRIVATE_KEY,
         client: githubClient(layout.bare, github),
-      }),
+      })),
     });
     try {
       await orchestrator.onLinearEvent(linearEvent("created", null, null, "artifact-gap"));
@@ -1480,12 +1481,12 @@ for (const recovery of [
         launch,
         repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
         publicationGitExec,
-        githubForRepository: () => ({
+        githubForRepository: forGitHub(() => ({
           appId: "1",
           installationId: "2",
           privateKeyPem: PRIVATE_KEY,
           client,
-        }),
+        })),
       });
       return { jobs, orchestrator };
     };

@@ -5,7 +5,6 @@ import { rm } from "node:fs/promises";
 import path from "node:path";
 import { acquireOperationToken } from "./auth/provider";
 import type { GitHubTokenProvider } from "./auth/types";
-import { branchForIssue, githubHttpsUrl } from "./branch";
 import {
   defaultGitExec,
   git,
@@ -19,14 +18,15 @@ import {
   BranchMovedError,
   GitCommandError,
   type GitExec,
+  UPSTREAM_MAIN_REF,
 } from "../git";
 import { repositoryGet } from "./compare";
 import { comparedOverlap, mainOverlap } from "./overlap";
 import { pushDenial, pushWithLease } from "./push";
 import { compareOnGitHub, readMainOnGitHub, sameRangePatchesOnGitHub } from "./merge-reads";
 import { readBranchTip } from "./pull-head";
-import { isTransient, sleep as pause } from "../core";
-import { UPSTREAM_MAIN_REF, type GitHubClient } from "./types";
+import { isTransient, sleep as pause, branchForIssue, githubHttpsUrl } from "../core";
+import { type GitHubClient } from "./types";
 
 /* Why: What stopped the Git work of a merge. */
 export type StoppedMerge = {

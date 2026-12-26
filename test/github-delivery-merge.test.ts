@@ -1,3 +1,4 @@
+import type { GitHubResponse } from "../src/git";
 import { generateKeyPairSync } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import path from "node:path";
@@ -5,7 +6,7 @@ import { expect, test } from "bun:test";
 import type { FakeScript } from "../src/acp/testing/script";
 import { JOB_KIND, systemClock } from "../src/core";
 import { enqueueJob, getJob, JobLoop, OutboxDispatcher, listJobs } from "../src/db";
-import { createFakeGitHub, fakeMergeReadiness, type GitHubResponse } from "../src/github";
+import { createFakeGitHub, fakeMergeReadiness } from "../src/github";
 import { createFakeTracker } from "../src/linear";
 import { acceptGitHubDelivery, attachOrchestrator } from "../src/loop";
 import {
@@ -19,6 +20,7 @@ import {
 } from "./e2e-harness";
 import { workspaceAdmission } from "./fake-workspace";
 import { tempStore } from "./pglite";
+import { forGitHub } from "./github-repository";
 
 const fakeAgent = new URL("../src/acp/testing/fake-agent.ts", import.meta.url).pathname;
 const { privateKey } = generateKeyPairSync("rsa", {
@@ -82,7 +84,7 @@ test("a green check_suite delivery for the pull request's head merges it before 
     ciReadDebounceMs: 0,
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
     publicationGitExec: unownedGitExec,
-    githubForRepository: () => ({
+    githubForRepository: forGitHub(() => ({
       appId: "1",
       installationId: "2",
       privateKeyPem: privateKey as string,
@@ -97,7 +99,7 @@ test("a green check_suite delivery for the pull request's head merges it before 
           return { status: 200, body };
         },
       },
-    }),
+    })),
     launch(input) {
       sequence += 1;
       const scriptPath = path.join(layout.root, `delivery-${sequence}.json`);

@@ -306,3 +306,6 @@ export {
   type WorkItemProject,
 } from "./work-scope";
 export type { VmCapacity, VmRate, VmSize, VmCatalogue, VmProviderCatalogue } from "./vm-catalogue";
+export { branchForIssue, squashCommitMessage } from "./branch-names";
+export { cachedRepositoryPermission, type RepositoryPermission } from "./repository-permission";
+export { githubHttpsUrl, parseGitHubRemote } from "./repository-url";

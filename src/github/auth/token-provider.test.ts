@@ -1,3 +1,4 @@
+import { parseGitHubRemote } from "../../core";
 import { generateKeyPairSync } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -8,7 +9,6 @@ import {
   INSTALLATION_PERMISSIONS,
   createAppTokenProvider,
   openPullRequest,
-  parseGitHubRemote,
   pushBranch,
   type GitHubClient,
 } from "../index";

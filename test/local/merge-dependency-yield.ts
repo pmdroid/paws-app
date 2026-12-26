@@ -16,6 +16,7 @@ import { Orchestrator } from "../../src/loop";
 import { createAdmission } from "../../src/scheduler";
 import { seed } from "../pglite-fixtures";
 import { tempStore } from "../pglite";
+import { forGitHub } from "../github-repository";
 
 export async function probeMergeDependencyYield(
   root: string,
@@ -72,7 +73,7 @@ export async function probeMergeDependencyYield(
       repositories: [
         { owner: "owner", repo: "repo", remoteUrl: "https://example.invalid/repo.git" },
       ],
-      githubForRepository: () => ({
+      githubForRepository: forGitHub(() => ({
         appId: "",
         installationId: "",
         privateKeyPem: "",
@@ -82,7 +83,7 @@ export async function probeMergeDependencyYield(
             throw new Error("Workspace publication must be held");
           },
         },
-      }),
+      })),
     });
     try {
       await enqueueJob(db, {

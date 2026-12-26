@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import type { StoredReviewFinding } from "../closeout";
-import { JOB_KIND } from "../core";
+import { JOB_KIND, type RepositoryPermission } from "../core";
 import {
   applyWorkItemEvent,
   beginImplementRun,
@@ -27,7 +27,6 @@ import {
   readReviewThreads,
   type FakeReviewThread,
   type GitHubClient,
-  type RepositoryPermission,
 } from "../github";
 import { advanceMerge, type MergeCapabilities } from "../merge";
 import { findOpenQuestion } from "../questions";

@@ -28,7 +28,7 @@ import {
   type JobLoop,
 } from "../src/db";
 import type { Orchestrator } from "../src/loop";
-import { defaultGitExec, type GitExec } from "../src/git";
+import { defaultGitExec, type GitExec, type GitHubResponse } from "../src/git";
 import {
   INSTALLATION_PERMISSIONS,
   fakeMergeReadiness,
@@ -36,7 +36,6 @@ import {
   fakeRequiredChecks,
   type createFakeGitHub,
   type GitHubClient,
-  type GitHubResponse,
 } from "../src/github";
 
 const exec = promisify(execFile);

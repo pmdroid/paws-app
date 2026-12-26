@@ -1,6 +1,6 @@
+import { githubHttpsUrl } from "../core";
 import { join, relative } from "node:path";
 import { getWorkItem, getWorkItemRepository, listWorkItems, type Db } from "../db";
-import { githubHttpsUrl } from "../github";
 import { itemPathId } from "./sources";
 
 export async function repositoryAtPath(store: Db, home: string, path: string) {

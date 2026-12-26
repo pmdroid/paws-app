@@ -2,8 +2,8 @@ import { journalCaught } from "../journal";
 import { z } from "zod";
 import { repoApiPath } from "./client";
 import { compareChangedPaths, type RepositoryGet } from "./compare";
-import { git, gitEnv, type GitExec } from "../git";
-import { UPSTREAM_MAIN_REF, type GitHubClient, type GitHubResponse } from "./types";
+import { git, gitEnv, type GitExec, UPSTREAM_MAIN_REF, type GitHubResponse } from "../git";
+import { type GitHubClient } from "./types";
 
 export type MainOverlap = { base: string; shared: string[] };
 

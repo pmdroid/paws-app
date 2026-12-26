@@ -1,8 +1,9 @@
+import { GitHubHttpError } from "../git";
 import { memberGitHubCommit, type MemberGitHubIdentity } from "../core";
 import { acquireOperationToken } from "./auth/provider";
 import type { GitHubTokenProvider } from "./auth/types";
 import { repoApiPath } from "./client";
-import { GitHubHttpError, type GitHubClient } from "./types";
+import { type GitHubClient } from "./types";
 
 type HeadRead = {
   client: GitHubClient;

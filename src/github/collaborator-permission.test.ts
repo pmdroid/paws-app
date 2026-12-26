@@ -1,5 +1,6 @@
+import { cachedRepositoryPermission } from "../core";
 import { expect, test } from "bun:test";
-import { cachedRepositoryPermission, readCollaboratorPermission } from "./collaborator-permission";
+import { readCollaboratorPermission } from "./collaborator-permission";
 import type { GitHubClient } from "./types";
 
 const tokenProvider = { mode: "app" as const, tokenFor: async () => "token" };

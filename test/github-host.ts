@@ -31,6 +31,8 @@ export const noApp = async (): Promise<never> => {
   throw new Error("No GitHub App is scripted");
 };
 
+export const notInstalled = createGitHubInstallationCheck({ resolve: noApp });
+
 function secretContext(secrets: Secrets): CodeHostContext {
   const read = async () => (typeof secrets === "function" ? secrets() : [secrets ?? []].flat());
   const none = async () => {

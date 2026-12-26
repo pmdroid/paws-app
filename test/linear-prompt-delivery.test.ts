@@ -36,6 +36,7 @@ import { findOpenQuestion } from "../src/questions";
 import { tempHome } from "./helpers";
 import { tempStore } from "./pglite";
 import { waitFor } from "./wait-for";
+import { forGitHub } from "./github-repository";
 
 const scope = { organizationId: "org", oauthClientId: "client", appUserId: "app" };
 
@@ -94,7 +95,7 @@ async function fixture(
     linearTaskModes: true,
     linearAccess: gate,
     ...(options.authorize ? { authorizeLinearEvent: async () => options.authorize!() } : {}),
-    githubForRepository: () => ({
+    githubForRepository: forGitHub(() => ({
       appId: "1",
       installationId: "2",
       privateKeyPem: "unused",
@@ -105,7 +106,7 @@ async function fixture(
         },
       },
       tokenProvider: { mode: "app" as const, tokenFor: async () => "token" },
-    }),
+    })),
   });
   let clock = 1_000_000;
   const inbox = createInboxStore(db);

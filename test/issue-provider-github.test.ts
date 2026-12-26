@@ -2,6 +2,7 @@ import { checkSourceFollowUps, sourceCases } from "./source-follow-ups";
 import { followUpMember } from "./follow-up-member";
 import { test, expect } from "bun:test";
 import { generateKeyPairSync, createHmac } from "node:crypto";
+import { createGitHubIssueCalls } from "../src/code-host";
 import { checkGitHubSignature } from "../src/github";
 import {
   createGitHubIssuesProvider,
@@ -29,6 +30,7 @@ import { seed } from "./pglite-fixtures";
 import { postGitHubWebhook } from "./github-host";
 
 const secret = "synthetic-webhook-key";
+const fakeTokens = { mode: "app" as const, tokenFor: async () => "fake" };
 const repository = "demo/tools";
 const repo = { id: 55, full_name: repository };
 const sender = { id: 42, type: "User", login: "alex" };
@@ -288,19 +290,16 @@ test("a replay with a new delivery header starts once, with the bound repository
         appId: "9",
         installationId: "8",
         privateKeyPem: "",
-        tokenProvider: {
-          mode: "app",
-          async tokenFor() {
-            return "fake";
-          },
-        },
+      },
+      github: createGitHubIssueCalls({
+        tokenProvider: fakeTokens,
         client: {
           request(input) {
             if (input.method === "PUT") throw new Error("Unexpected replacement");
             return options.request({ ...input, method: input.method });
           },
         },
-      },
+      }),
       webhookSecret: secret,
       access: options.binding,
     });
@@ -447,7 +446,7 @@ test("routing pins the signing App, rejects changed installations and rechecks q
       permissions: { issues: "write" },
     };
     let second = false;
-    const routes = createGitHubIssueRoutes(db, intake, async (ws, r) =>
+    const account = async (ws: string, r: string) =>
       (ws === workspaceId && (r === repository || r === "demo/api")) ||
       (second && ws === "other" && r === "demo/api")
         ? {
@@ -455,31 +454,25 @@ test("routing pins the signing App, rejects changed installations and rechecks q
               appId: "9",
               installationId: "8",
               privateKeyPem: privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
-              tokenProvider: {
-                mode: "app",
-                async tokenFor() {
-                  return "fake";
-                },
-              },
-              client: {
-                async request({ path: url }) {
-                  if (url === "/repos/demo/api")
-                    return {
-                      status: 200,
-                      body: { id: 56, full_name: "demo/api", has_issues: true },
-                    };
-                  if (url === root + "/installation" || url === "/repos/demo/api/installation")
-                    return { status: 200, body: installation };
-                  if (url === root) return { status: 200, body: { ...repo, has_issues: true } };
-                  throw new Error("Unexpected request");
-                },
-              },
             },
             generation: 0,
             webhookSecret: secret,
           }
-        : null,
-    );
+        : null;
+    const github = createGitHubIssueCalls({
+      tokenProvider: fakeTokens,
+      client: {
+        async request({ path: url }) {
+          if (url === "/repos/demo/api")
+            return { status: 200, body: { id: 56, full_name: "demo/api", has_issues: true } };
+          if (url === root + "/installation" || url === "/repos/demo/api/installation")
+            return { status: 200, body: installation };
+          if (url === root) return { status: 200, body: { ...repo, has_issues: true } };
+          throw new Error("Unexpected request");
+        },
+      },
+    });
+    const routes = createGitHubIssueRoutes(db, intake, account, github);
     expect(await routes.enabled(workspaceId)).toEqual([]);
     expect(await routes.toggle("other", repository, true)).toBe(false);
     expect(await routes.toggle(workspaceId, "demo/other", true)).toBe(false);
@@ -548,20 +541,23 @@ test("routing pins the signing App, rejects changed installations and rechecks q
     expect(await routes.toggle("other", "demo/api", true)).toBe(true);
     const another = await wireSources(db, { issueSources: [createFakeIssueSource()] });
     try {
-      const ambiguous = createGitHubIssueRoutes(db, another.intake, async () => ({
-        generation: 0,
-        webhookSecret: secret,
-        app: {
-          appId: "9",
-          installationId: "8",
-          privateKeyPem: "",
-          client: {
-            async request() {
-              throw new Error("No API request expected");
-            },
+      const silent = createGitHubIssueCalls({
+        client: {
+          async request() {
+            throw new Error("No API request expected");
           },
         },
-      }));
+      });
+      const ambiguous = createGitHubIssueRoutes(
+        db,
+        another.intake,
+        async () => ({
+          generation: 0,
+          webhookSecret: secret,
+          app: { appId: "9", installationId: "8", privateKeyPem: "" },
+        }),
+        silent,
+      );
       await ambiguous.start(async () => ({}));
       expect(another.intake.instances()).toHaveLength(0);
       const result = await ambiguous.receive(

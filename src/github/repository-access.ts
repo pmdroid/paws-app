@@ -1,4 +1,4 @@
-import { GitHubHttpError } from "./types";
+import { GitHubHttpError } from "../git";
 import type { FetchLike } from "./client";
 import { defaultRecorder, type MetricsRecorder } from "../metrics";
 import { githubCallerFor, observeGitHubCall, observeGitHubRemaining } from "./call-metrics";

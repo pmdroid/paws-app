@@ -1,3 +1,4 @@
+import type { GitHubResponse } from "../git";
 import { describe, expect, test } from "bun:test";
 import {
   overlappingPaths,
@@ -5,7 +6,7 @@ import {
   readUpToDateRule,
   repositoriesRequiringUpToDate,
 } from "./overlap";
-import type { GitHubClient, GitHubResponse } from "./types";
+import type { GitHubClient } from "./types";
 
 describe("overlap between main and a pull request", () => {
   test("without package roots only the same file overlaps", () => {

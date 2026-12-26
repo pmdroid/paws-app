@@ -1,3 +1,4 @@
+import type { GitHubResponse } from "../src/git";
 import { generateKeyPairSync } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import path from "node:path";
@@ -7,7 +8,7 @@ import * as closeoutCommands from "../src/closeout-spec/run/exec";
 import { JOB_KIND, systemClock } from "../src/core";
 import { and, eq, inArray } from "drizzle-orm";
 import { JobLoop, OutboxDispatcher, listJobs } from "../src/db";
-import { createFakeGitHub, type GitHubResponse } from "../src/github";
+import { createFakeGitHub } from "../src/github";
 import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
 import { attachOrchestrator } from "../src/loop";
 import {
@@ -21,6 +22,7 @@ import {
 } from "./e2e-harness";
 import { workspaceAdmission } from "./fake-workspace";
 import { tempStore } from "./pglite";
+import { forGitHub } from "./github-repository";
 
 const fakeAgent = new URL("../src/acp/testing/fake-agent.ts", import.meta.url).pathname;
 const { privateKey } = generateKeyPairSync("rsa", {
@@ -160,7 +162,7 @@ async function runWithFault(
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
     publicationGitExec: unownedGitExec,
     retryBaseMs: 10,
-    githubForRepository: () => ({
+    githubForRepository: forGitHub(() => ({
       appId: "1",
       installationId: "2",
       privateKeyPem: PRIVATE_KEY,
@@ -184,7 +186,7 @@ async function runWithFault(
           return client.request(req);
         },
       },
-    }),
+    })),
     launch(input) {
       if (input.purpose === "review" && inject(phase === "reviewer launch")) throw thrown[fault]();
       sequence += 1;

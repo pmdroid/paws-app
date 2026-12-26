@@ -1,3 +1,4 @@
+import { GitHubTokenError, type GitHubResponse } from "../git";
 import { isTransient } from "../core";
 import { defaultRecorder, type MetricsRecorder } from "../metrics";
 import type { GitHubApp, InstallationToken, MintTokenInput } from "./app";
@@ -9,9 +10,7 @@ import {
   INSTALLATION_PERMISSIONS,
   MAX_TOKEN_TTL_MS,
   TOKEN_TTL_SKEW_MS,
-  GitHubTokenError,
   type GitHubClient,
-  type GitHubResponse,
 } from "./types";
 
 const ALLOWED_PERMISSIONS = new Set([
