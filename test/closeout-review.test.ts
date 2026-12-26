@@ -199,13 +199,16 @@ describe("runReviewCommand runs the agent's review command", () => {
       [
         ok(codexEvents("thread-1", "Review comment:\n- [P2] Dropped caller — src/a.ts:1")),
         ok(
-          jsonl({
-            type: "item.completed",
-            item: {
-              type: "agent_message",
-              text: JSON.stringify([finding("P2", "Dropped caller.")]),
+          jsonl(
+            {
+              type: "item.completed",
+              item: {
+                type: "agent_message",
+                text: JSON.stringify([finding("P2", "Dropped caller.")]),
+              },
             },
-          }),
+            { type: "turn.completed" },
+          ),
         ),
       ],
       (call) => {
@@ -314,7 +317,12 @@ describe("runReviewCommand runs the agent's review command", () => {
 
   test("fails without a re-ask when the unparsable reply reported no session", async () => {
     const runner = createFakeReviewCommandRunner([
-      ok(jsonl({ type: "item.completed", item: { type: "agent_message", text: "Looks good." } })),
+      ok(
+        jsonl(
+          { type: "item.completed", item: { type: "agent_message", text: "Looks good." } },
+          { type: "turn.completed" },
+        ),
+      ),
     ]);
     const outcome = await review(runner, "codex", "m");
     expect(runner.calls).toHaveLength(1);
@@ -365,6 +373,29 @@ describe("runReviewCommand runs the agent's review command", () => {
     expect(runner.calls).toHaveLength(1);
     expect(outcome.ok).toBe(false);
     expect(outcome.ok ? "" : outcome.reason).toContain("error_max_turns");
+  });
+
+  test("output that is empty, cut off or not from the agent never counts as no findings", async () => {
+    const codex = codexEvents("thread-1", "[]").split("\n");
+    const claude = claudeEvents("session-1", "m", { result: "[]" }).split("\n");
+    for (const [agent, lines] of [
+      ["codex", codex],
+      ["claude", claude],
+    ] as const) {
+      expect(
+        (await review(createFakeReviewCommandRunner([ok(lines.join("\n"))]), agent, "m")).ok,
+      ).toBe(true);
+      for (const stdout of [
+        "",
+        "[]",
+        '{"type":"unknown","result":"[]"}',
+        lines.slice(0, -1).join("\n"),
+        lines.join("\n").slice(0, -5),
+      ]) {
+        const outcome = await review(createFakeReviewCommandRunner([ok(stdout)]), agent, "m");
+        expect(outcome.ok ? "" : outcome.reason).toContain("ended before its review was complete");
+      }
+    }
   });
 
   test("a runner that throws fails with its message and a blank producer", async () => {
@@ -419,12 +450,12 @@ describe("review command argv", () => {
     }
   });
 
-  test("Claude's /code-review runs at medium when the effort is absent or unknown", () => {
-    for (const effort of [undefined, "minimal", "HIGH", "ultra"]) {
-      expect(review("claude", effort).at(-1)).toBe(
-        `/code-review medium --max-findings 5 ${base}..${head}`,
-      );
-    }
+  test("Claude's /code-review runs at medium without an effort and refuses an unknown one", () => {
+    expect(review("claude", undefined).at(-1)).toBe(
+      `/code-review medium --max-findings 5 ${base}..${head}`,
+    );
+    for (const effort of ["minimal", "HIGH", "ultra"])
+      expect(() => review("claude", effort)).toThrow(`does not offer the effort ${effort}`);
   });
 
   test("Claude's re-ask resumes with the prompt alone, not a second review", () => {

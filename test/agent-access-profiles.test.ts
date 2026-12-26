@@ -17,7 +17,7 @@ import { publishRunnerAnswer } from "../src/runner-answers";
 import { publishRunnerJob, runnerAgentCredentials } from "../src/runner-execution";
 import { RunnerCommandSchema, RunnerPluginAgentTargetSchema } from "../src/runner-protocol";
 import { executeRunnerCommand, runRunnerWorker } from "../src/runner-worker";
-import { launchOf, packaged } from "./agent-package";
+import { launchOf, packaged, withReview } from "./agent-package";
 import { serverIdentity } from "./local/runner-daemon";
 import { RUNNER_ACCOUNT } from "./runner-account-home";
 import { waitFor } from "./wait-for";
@@ -81,7 +81,14 @@ test("a package cannot name a variable, a folder, a hook or a skill", () => {
 });
 
 const fakeAgent = new URL("../src/acp/testing/fake-agent.ts", import.meta.url).pathname;
-function install(root: string, target: ReturnType<typeof packaged>) {
+const reviewTool = (root: string) => `#!${process.execPath}
+require("node:fs").writeFileSync("${root}/review.json", JSON.stringify({
+  argv: process.argv.slice(2),
+  key: process.env.OPENAI_API_KEY ?? process.env.ANTHROPIC_API_KEY,
+}));
+process.stdout.write(require("node:fs").readFileSync("${root}/events.txt", "utf8"));
+`;
+function install(root: string, target: ReturnType<typeof packaged>, review = false) {
   const { agent, id, version } = target;
   const folder = join(root, "opt/plugin-agents", agent);
   const source = "#!/usr/bin/env node\n";
@@ -95,7 +102,18 @@ function install(root: string, target: ReturnType<typeof packaged>) {
     `#!/bin/sh\nexec ${process.execPath} ${fakeAgent} ${root}/trace.json ${root}/script.json\n`,
     { mode: 0o755 },
   );
-  const start = { adapter: createHash("sha256").update(source).digest("hex") };
+  const sum = (text: string) => createHash("sha256").update(text).digest("hex");
+  if (review) {
+    const launcher = join(root, "opt/plugin-review-bin", agent);
+    mkdirSync(join(root, "opt/plugin-review-bin"));
+    writeFileSync(launcher, reviewTool(root), { mode: 0o755 });
+    writeFileSync(join(folder, version, "review"), reviewTool(root), { mode: 0o755 });
+    symlinkSync("review", join(folder, version, ".paws-review"));
+  }
+  const start = {
+    adapter: sum(source),
+    ...(review ? { review: sum(reviewTool(root)) } : {}),
+  };
   const request = { id, version, status: "installed", start };
   writeFileSync(
     join(root, "status.json"),
@@ -108,7 +126,12 @@ const linux = process.platform === "linux" && process.getuid?.() !== 0;
 
 async function turn(
   agent: (typeof agents)[number][0],
-  options: { args: readonly string[]; package: boolean; signedIn?: boolean },
+  options: {
+    args: readonly string[];
+    package: boolean;
+    signedIn?: boolean;
+    review?: { events: string; tool: boolean };
+  },
 ) {
   const root = directory();
   const uid = process.getuid!();
@@ -129,6 +152,9 @@ async function turn(
   await git(["-C", source, "add", "."]);
   const author = ["-c", "user.name=Test", "-c", "user.email=test@example.com"];
   await git(["-C", source, ...author, "commit", "-m", "initial"]);
+  const base = (await git(["-C", source, "rev-parse", "HEAD"])).trim();
+  writeFileSync(join(source, "original.txt"), "changed");
+  await git(["-C", source, ...author, "commit", "-am", "change"]);
   const baseSha = (await git(["-C", source, "rev-parse", "HEAD"])).trim();
   const repositoryBundle = join(root, "source.bundle");
   await git(["-C", source, "bundle", "create", repositoryBundle, "--all"]);
@@ -138,8 +164,10 @@ async function turn(
     mkdirSync(join(skills, folder), { recursive: true });
     writeFileSync(join(skills, folder, "SKILL.md"), "Deploy");
   }
-  const target = packaged(agent, options.args);
-  install(root, target);
+  const { review } = options;
+  const target = review ? withReview(packaged(agent, options.args)) : packaged(agent, options.args);
+  install(root, target, review?.tool);
+  if (review) writeFileSync(join(root, "events.txt"), review.events);
   writeFileSync(
     join(root, "script.json"),
     JSON.stringify({
@@ -169,7 +197,7 @@ async function turn(
   const now = Date.now();
   const command = RunnerCommandSchema.parse({
     id: "work-1",
-    type: "run",
+    type: review ? "review" : "run",
     runnerId: "box",
     workspaceId: "ws",
     runId: "01J0000000000000000000RUN3",
@@ -179,27 +207,32 @@ async function turn(
     expiresAt: now + 60_000,
     repository: { id: "fixture/repository", baseSha },
     account: RUNNER_ACCOUNT,
-    profile: { agent, model: null },
-    hooks: [
-      {
-        id: "format",
-        event: "after_edit",
-        matcher: null,
-        command: "true",
-        timeoutSeconds: 5,
-        skill: null,
-        agents: ["claude", "codex"],
-      },
-    ],
-    checkpoint: false,
-    ...(options.package
+    profile: { agent, model: review ? "review-model" : null },
+    ...(review ? { agentPackage: target, reviewCommand: { base } } : {}),
+    ...(review
+      ? {}
+      : {
+          hooks: [
+            {
+              id: "format",
+              event: "after_edit",
+              matcher: null,
+              command: "true",
+              timeoutSeconds: 5,
+              skill: null,
+              agents: ["claude", "codex"],
+            },
+          ],
+          checkpoint: false,
+        }),
+    ...(options.package && !review
       ? {
           provider: launchOf(target),
         }
       : {}),
     prompt: "Implement the issue",
   });
-  if (command.type !== "run") throw new Error("Expected a run");
+  if (command.type !== "run" && command.type !== "review") throw new Error("Expected agent work");
   const credentials = { certificate: (await serverIdentity(join(root, "keys"))).cert };
   const job = {
     executionId: EXECUTION,
@@ -253,7 +286,15 @@ async function turn(
     return existsSync(path) ? readFileSync(path, "utf8").replaceAll(root, "ROOT") : "";
   };
   const trace = read("trace.json");
-  return { ...run.run, trace: trace && JSON.parse(trace), codex: read("codex.txt") };
+  const reviewed = read("review.json");
+  return {
+    ...run.run,
+    base,
+    head: baseSha,
+    trace: trace && JSON.parse(trace),
+    codex: read("codex.txt"),
+    reviewed: reviewed && JSON.parse(reviewed),
+  };
 }
 
 test.skipIf(!linux).each(agents)(
@@ -296,5 +337,62 @@ test.skipIf(!linux).each(agents)(
       expect(refused.agentExited).toBe(false);
       expect(refused.trace).toBe("");
     }
+  },
+);
+
+const reviews = {
+  codex: [
+    { type: "thread.started", thread_id: "thread-1" },
+    { type: "item.completed", item: { type: "agent_message", text: "[]" } },
+    {
+      type: "turn.completed",
+      usage: {
+        input_tokens: 10,
+        cached_input_tokens: 4,
+        output_tokens: 5,
+        reasoning_output_tokens: 0,
+      },
+    },
+  ],
+  claude: [
+    { type: "system", subtype: "init", session_id: "session-1", model: "review-model" },
+    {
+      type: "result",
+      is_error: false,
+      result: "[]",
+      usage: {
+        input_tokens: 6,
+        cache_read_input_tokens: 4,
+        cache_creation_input_tokens: 0,
+        output_tokens: 5,
+      },
+    },
+  ],
+};
+test.skipIf(!linux).each(["claude", "codex"] as const)(
+  "a review by a %s package runs only the package's own review tool",
+  async (agent) => {
+    const lines = reviews[agent].map((event) => JSON.stringify(event));
+    const start = (events: string[], tool = true) =>
+      turn(agent, {
+        args: [],
+        package: true,
+        review: { events: events.map((line) => `${line}\n`).join(""), tool },
+      });
+    const [done, cut, missing] = await Promise.all([
+      start(lines),
+      start(lines.slice(0, -1)),
+      start(lines, false),
+    ]);
+    expect(done.errorMessage).toBeUndefined();
+    expect(done.stopReason).toBe("end_turn");
+    expect(done.usage?.tokens).toMatchObject({ input: 6, cachedRead: 4, output: 5, total: 15 });
+    expect(done.reviewed.key).toBe("sk-own");
+    expect(done.reviewed.argv.join(" ")).toContain(done.base);
+    expect(done.trace).toBe("");
+    expect(cut.stopReason).toBe("error");
+    expect(cut.errorMessage).toContain("ended before its review was complete");
+    expect(missing.errorMessage).toContain("has no review tool for this machine");
+    expect(missing.reviewed).toBe("");
   },
 );

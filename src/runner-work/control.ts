@@ -913,6 +913,9 @@ export function createRunnerWork(options: {
             }
             const profile = "profile" in payload ? payload.profile : undefined;
             const agent = profile?.agent ?? ("agent" in payload ? payload.agent : null);
+            // Why: An older runner refuses a command that names a package.
+            if ("agentPackage" in payload && payload.agentPackage && !supports.agentImplementations)
+              continue;
             if (payload.type === "run" && payload.provider) {
               if (
                 !supports.providerLaunch ||

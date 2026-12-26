@@ -165,6 +165,8 @@ async function invoke(
     };
   }
   if (reply.error) return { ok: false, ...receipt, reason: `${name} failed: ${reply.error}` };
+  if (!reply.finished)
+    return { ok: false, ...receipt, reason: `${name} ended before its review was complete` };
   return { ok: true, reply, receipt };
 }
 

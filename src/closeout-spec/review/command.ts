@@ -42,6 +42,8 @@ export type ReviewCommandReply = {
   provider?: string;
   text: string;
   error?: string;
+  // Why: Codex sends messages before its turn is over, so only this event proves the last one is the answer.
+  finished?: true;
   usage?: ReviewCommandUsage;
 };
 
@@ -56,7 +58,12 @@ const CLAUDE_REVIEW_LEVELS = new Set(["low", "medium", "high", "xhigh", "max"]);
 const CLAUDE_REVIEW_MAX_FINDINGS = 5;
 
 function claudeReviewLevel(effort: string | undefined): string {
-  return effort !== undefined && CLAUDE_REVIEW_LEVELS.has(effort) ? effort : "medium";
+  if (effort === undefined) return "medium";
+  if (!CLAUDE_REVIEW_LEVELS.has(effort))
+    throw new Error(
+      `Claude's review does not offer the effort ${effort}. Choose ${[...CLAUDE_REVIEW_LEVELS].join(", ")}.`,
+    );
+  return effort;
 }
 
 function codexEffortArgs(effort: string | undefined): string[] {
@@ -282,6 +289,7 @@ export function parseReviewEvents(agent: ReviewCommandAgent, stdout: string): Re
     const provider = stringField(event, "model_provider") ?? stringField(event, "provider");
     if (provider) reply.provider = provider;
     if (event.type === (agent === "codex" ? "turn.completed" : "result")) {
+      reply.finished = true;
       const usage = readReviewUsage(agent, event);
       if (usage) reply.usage = usage;
     }
