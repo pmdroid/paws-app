@@ -48,7 +48,7 @@ export function trustedPipeline(file: RepositoryConfig) {
 }
 
 const probeChecks = new WeakMap<RepositoryConfig, () => ReturnType<typeof readMainPolicy>>();
-/** What is wrong with the file's probes. The Closeout policy reader finds that, with the files they name. */
+// Invariant: Only the Closeout policy reader judges probes, because it also reads the files they name.
 export async function probesError(file: RepositoryConfig): Promise<string | undefined> {
   const policy = await probeChecks.get(file)?.();
   if (!policy || !("ok" in policy)) return undefined;

@@ -11894,7 +11894,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     });
   }
 
-  /** Why the settings on main can't be used, or null when they can. */
   private async settingsError(
     repository: string,
     file: RepositoryConfig,

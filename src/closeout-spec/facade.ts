@@ -955,7 +955,6 @@ export type PolicyUnreadable = PolicyReadError & {
   path: string;
   main: string;
   commit: string | null;
-  /** The fault is in the `probes` of `.agents/paws.yaml`. */
   probes?: boolean;
 };
 
