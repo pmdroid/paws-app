@@ -1,4 +1,3 @@
-import type { RunnerPluginAgentTarget } from "../runner-protocol";
 import type { PluginDefinition, JsonValue, PluginSettingsSpec } from "./api";
 
 export type AgentCredentialFile = Readonly<{ path: string; data: string }>;
@@ -12,7 +11,21 @@ export interface AgentProvider {
   definition: Omit<PluginDefinition, "kind"> & Readonly<{ kind: "agent-provider" }>;
   label: string;
   settings: PluginSettingsSpec;
-  program?: RunnerPluginAgentTarget;
+  program?: {
+    id: string;
+    agent: string;
+    version: string;
+    integrity: string;
+    nativeVersion: null;
+    packages: { name: string; version: string; integrity: string }[];
+    program: {
+      package: string;
+      command: string;
+      args: string[];
+      limitPhrases: string[];
+      restoresSessions: boolean;
+    };
+  };
   runnerIntegrationId: string;
   signIns: readonly AgentSignIn[];
   defaultSignIn: Readonly<{ subscription?: string; api_key?: string }>;
