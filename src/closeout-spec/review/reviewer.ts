@@ -26,6 +26,8 @@ export type ReviewCommandOptions = {
   head: string;
   cwd: string;
   instructions?: string;
+  refresh?(): void;
+  redact?(text: string): string;
 };
 
 export type ReviewCommandOutcome = { usage?: ReviewCommandUsage } & (
@@ -126,7 +128,11 @@ async function invoke(
   earlier?: ReviewCommandReply,
 ): Promise<Invocation> {
   const result = await input.runner.run({ argv, cwd: input.options.cwd });
+  input.options.refresh?.();
+  const clean = input.options.redact ?? ((text: string) => text);
   const parsed = parseReviewEvents(input.options.agent, result.stdout);
+  if (clean(parsed.session) !== parsed.session) parsed.session = "";
+  if (parsed.error) parsed.error = clean(parsed.error);
   const reply: ReviewCommandReply = {
     ...parsed,
     session: parsed.session || earlier?.session || "",
@@ -141,7 +147,7 @@ async function invoke(
   const name = argv.slice(0, 3).join(" ");
   if (result.timedOut) return { ok: false, ...receipt, reason: `${name} timed out` };
   if (result.exitCode !== 0) {
-    const detail = reply.error ?? lastLine(result.stderr) ?? lastLine(result.stdout);
+    const detail = reply.error ?? lastLine(clean(result.stderr)) ?? lastLine(clean(result.stdout));
     const status = result.exitCode === null ? "did not start" : `exited ${result.exitCode}`;
     return {
       ok: false,

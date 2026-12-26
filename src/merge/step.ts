@@ -1,7 +1,8 @@
 import type { TaskMergeSettings } from "../db";
-import type { PullFacts, PullFactsRead, RebaseResult, SerialMergeResult } from "../github";
 import type { RebaseBudget } from "./budget";
 import { closeoutAccepted, mergeable, type MergeBlock, type MergeFacts } from "./mergeable";
+import type { Readiness } from "./readiness";
+import type { PullFacts, PullFactsRead, RebaseResult, SerialMergeResult } from "./result";
 import { UNREADABLE_REVIEW, type MergeWait } from "./wait";
 
 export type LaneActions = {
@@ -49,8 +50,13 @@ export async function laneTurn(actions: LaneActions): Promise<LaneTurn> {
      * again on the fresh read and release like any other turn that finds S not mergeable.
      */
     const recheck = result.readiness;
-    if (recheck && (recheck.outcome === "ci_failed" || recheck.outcome === "pending")) {
-      const fresh: PullFacts = { ...pull, readiness: recheck };
+    const judged = recheck?.outcome === "ci_failed" || recheck?.outcome === "pending";
+    if (judged || result.review !== undefined) {
+      const fresh: PullFacts = {
+        ...pull,
+        readiness: recheck ?? pull.readiness,
+        review: result.review ?? pull.review,
+      };
       const again = mergeable(await actions.facts(fresh));
       if (!again.ok && again.block !== "behind_main")
         return { kind: "blocked", block: again.block, pull: fresh };
@@ -159,6 +165,10 @@ function carriedMessage(
   return `Main changed ${listed}, which this pull request changes too. ${updated}`;
 }
 
+function recheckOf({ pullRunDueAt, recheckAt = pullRunDueAt }: Readiness): { recheckAt?: number } {
+  return recheckAt === undefined ? {} : { recheckAt };
+}
+
 function blocked(facts: SerialMergeFacts, block: LaneBlock, pull: PullFacts): SerialMergeStep {
   const candidate = { base: pull.base, head: pull.head };
   switch (block) {
@@ -196,9 +206,7 @@ function blocked(facts: SerialMergeFacts, block: LaneBlock, pull: PullFacts): Se
         ...(pull.readiness.outcome === "pending" && pull.readiness.checks
           ? { checks: pull.readiness.checks }
           : {}),
-        ...(pull.readiness.pullRunDueAt === undefined
-          ? {}
-          : { recheckAt: pull.readiness.pullRunDueAt }),
+        ...recheckOf(pull.readiness),
         ...(pull.readiness.pullRunMissing ? { ask: true as const } : {}),
         ...candidate,
       };

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import type { PullFacts, Readiness, RebaseResult, SerialMergeResult } from "../github";
+import type { PullFacts, RebaseResult, SerialMergeResult } from "./result";
+import type { Readiness } from "./readiness";
 import { mergeable, type MergeFacts } from "./mergeable";
 import { laneTurn, serialMergeStep, type LaneTurn, type SerialMergeFacts } from "./step";
 

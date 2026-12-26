@@ -15,6 +15,7 @@ import { render } from "../client/render";
 import { parseRoute } from "../client/route";
 import { createLiveStatusProvider } from "./provider";
 import { tempStore } from "../../../../test/pglite";
+import { seed } from "../../../../test/pglite-fixtures";
 
 const NOW = 1_700_000_000_000;
 
@@ -267,6 +268,104 @@ describe("the split proposal on the parent issue", () => {
     const hidden = await detail(db, "ENG-2", ["s2"]);
     expect(hidden.splitParent).toEqual({ identifier: "ENG-1", position: 0 });
     expect((await detail(db, "ENG-1")).splitParent).toBeUndefined();
+  });
+
+  test("Paws and imported Linear parts link to their own split without exposing a private parent", async () => {
+    const db = await proposed();
+    await insertQueuedItem(db, { id: "W-1", sessionKey: "s3", now: NOW + 2 });
+    await seed(
+      db,
+      (q) =>
+        q.orm.insert(q.t.workspace).values(
+          ["ws", "other"].map((id) => ({
+            id,
+            linearOrganizationId: id,
+            name: id,
+            createdAt: NOW,
+          })),
+        ),
+      (q) =>
+        q.orm.insert(q.t.workspaceUser).values({
+          id: "ada",
+          linearUserId: "linear-ada",
+          name: "Ada",
+          email: "ada@example.test",
+        }),
+      (q) =>
+        q.orm
+          .update(q.t.issueSplit)
+          .set({ workspaceId: "ws" })
+          .where(eq(q.t.issueSplit.id, "split-1")),
+      (q) =>
+        q.orm
+          .update(q.t.workItem)
+          .set({
+            sessionKey: null,
+            linearIssueId: null,
+            linearIdentifier: null,
+            pawsKey: "W-1",
+          })
+          .where(eq(q.t.workItem.id, "W-1")),
+      (q) =>
+        q.orm
+          .update(q.t.workItem)
+          .set({
+            sessionKey: null,
+            linearIssueId: null,
+            linearIdentifier: null,
+            issueProvider: "linear",
+            issueInstance: "linear",
+            issueExternalId: "lin-item-ENG-2",
+            issueKey: "ENG-2",
+          })
+          .where(eq(q.t.workItem.id, "ENG-2")),
+      (q) =>
+        q.orm.insert(q.t.workStart).values(
+          ["ENG-2", "W-1"].map((itemId) => ({
+            itemId,
+            workspaceId: "ws",
+            idempotencyKey: itemId,
+            mode: "code",
+            proposedBy: "ada",
+            proposedAt: NOW,
+          })),
+        ),
+    );
+    await db.run(function* (q) {
+      yield* decideIssueSplitSteps(q, "split-1", "approved", "ann");
+      yield* recordSplitFiledSteps(
+        q,
+        "split-1",
+        [
+          { id: "lin-item-ENG-2", identifier: "ENG-2", url: null },
+          { id: "W-1", identifier: "W-1", url: "/dashboard/issues/W-1" },
+        ],
+        NOW + 3,
+      );
+    });
+    expect((await detail(db, "ENG-1")).split?.children[0]?.path).toBe("/dashboard/issues/ENG-2");
+    for (const [position, id] of ["ENG-2", "W-1"].entries()) {
+      expect((await detail(db, id)).splitParent).toMatchObject({
+        identifier: "ENG-1",
+        path: "/dashboard/issues/ENG-1",
+        position,
+        split: { id: "split-1" },
+      });
+      expect((await detail(db, id, ["item:" + id])).splitParent).toEqual({
+        identifier: "ENG-1",
+        position,
+      });
+    }
+    await db.run((q) =>
+      q.exec(
+        q.orm
+          .update(q.t.workStart)
+          .set({ workspaceId: "other" })
+          .where(eq(q.t.workStart.itemId, "ENG-2")),
+      ),
+    );
+    expect((await detail(db, "ENG-2")).splitParent).toBeUndefined();
+    expect((await detail(db, "ENG-1")).split?.children[0]?.path).toBeUndefined();
   });
 
   test("an item without a split has no split", async () => {

@@ -330,7 +330,7 @@ function fixtureGitHub(input: {
           body: { data: { repository: { pullRequest: { reviewDecision: ci.review } } } },
         };
       const { head } = (request.body as { variables: { head: string } }).variables;
-      const body = fakeMergeReadiness(head);
+      const body = fakeMergeReadiness(head, await git("-C", input.origin, "rev-parse", "main"));
       if (input.noCi || ci.dirty) {
         body.data.repository.object.statusCheckRollup.contexts.nodes = [];
       }

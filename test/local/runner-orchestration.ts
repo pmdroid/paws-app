@@ -472,8 +472,14 @@ export async function probeRunnerOrchestration(
               client: {
                 async request(request: { method: string; path: string; body?: unknown }) {
                   if (request.path === "/graphql") {
-                    const { head } = (request.body as { variables: { head: string } }).variables;
-                    return { status: 200, body: fakeMergeReadiness(head) };
+                    const { query, variables } = request.body as {
+                      query: string;
+                      variables: { head: string };
+                    };
+                    if (query.includes("query MergeQueueExists"))
+                      return { status: 200, body: { data: { repository: { mergeQueue: null } } } };
+                    const main = (await tipOf("main")) ?? undefined;
+                    return { status: 200, body: fakeMergeReadiness(variables.head, main) };
                   }
                   const required = fakeRequiredChecks(request);
                   if (required) return required;
@@ -494,6 +500,13 @@ export async function probeRunnerOrchestration(
                       ? { status: 200, body: { object: { type: "commit", sha } } }
                       : { status: 404, body: { message: "Not Found" } };
                   }
+                  const range = /\/compare\/([0-9a-f]{40})\.\.\.([0-9a-f]{40})\?/.exec(
+                    request.path,
+                  );
+                  if (request.method === "GET" && range) {
+                    const base = await git(["-C", origin, "merge-base", range[1]!, range[2]!]);
+                    return { status: 200, body: { merge_base_commit: { sha: base } } };
+                  }
                   if (request.method === "PUT" && request.path.endsWith("/merge")) {
                     const { sha } = request.body as { sha: string };
                     await git(["-C", source, "fetch", origin, sha]);
@@ -505,6 +518,10 @@ export async function probeRunnerOrchestration(
                       body: { merged: true, sha: await git(["-C", source, "rev-parse", "HEAD"]) },
                     };
                   }
+                  if (request.path.includes("/check-runs?"))
+                    return { status: 200, body: { total_count: 0, check_runs: [] } };
+                  if (request.path.endsWith("/protection/required_status_checks"))
+                    return { status: 404, body: { message: "Branch not protected" } };
                   throw new Error(
                     `Unexpected fixture GitHub request ${request.method} ${request.path}`,
                   );

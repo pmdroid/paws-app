@@ -3,6 +3,7 @@ import { asc, eq } from "drizzle-orm";
 import { FakeClock } from "../src/core";
 import {
   getWorkItem,
+  linkFollowUpIssueSteps,
   sessionActivitySteps,
   ISSUE_SOURCE_TARGET,
   OutboxDispatcher,
@@ -166,9 +167,28 @@ test("a source gets no new issues for work left after a merge", async () => {
   for (const id of ids) expect((await getWorkItem(store.db, id))?.issue).toBeNull();
 });
 
-test("delegating a filed issue starts the work Paws already keeps for it", async () => {
+test("a finding stays in Paws and never sends a draft to its source", async () => {
   const { ids } = await followUps("finding");
   await deliver();
+  expect(provider.filed.size).toBe(0);
+  for (const id of ids) expect((await getWorkItem(store.db, id))?.issue).toBeNull();
+});
+
+async function previouslyFiled(ids: string[]) {
+  for (const [i, id] of ids.entries()) {
+    const issue = {
+      provider: "fake-issues",
+      externalId: "filed-" + (i + 1),
+      key: "FILED-" + (i + 1),
+    };
+    provider.addIssue({ ...issue, title: "Add the key" });
+    await store.db.transaction((q) => linkFollowUpIssueSteps(q, id, "fake", issue));
+  }
+}
+
+test("delegating a filed issue starts the work Paws already keeps for it", async () => {
+  const { ids } = await followUps("finding");
+  await previouslyFiled(ids);
   await delegate("filed-1");
   expect((await items()).length).toBe(3);
   expect((await getWorkItem(store.db, ids[0]!))?.state).toBe("queued");
@@ -179,14 +199,14 @@ test("an issue delegated before Paws links it keeps its own work", async () => {
   const { ids } = await followUps("finding");
   provider.addIssue({ externalId: "filed-1", key: "FILED-1", title: "Add the key" });
   await delegate("filed-1");
-  await deliver();
+  await previouslyFiled(ids);
   expect((await getWorkItem(store.db, ids[0]!))?.issue).toBeNull();
   expect((await getWorkItem(store.db, ids[1]!))?.issue?.key).toBe("FILED-2");
 });
 
 test("closing a filed issue closes the work that waits in Paws", async () => {
   const { ids } = await followUps("finding");
-  await deliver();
+  await previouslyFiled(ids);
   provider.record({ externalId: "filed-1", event: "issue_closed", outcome: "cancelled" });
   await wired.intake.pollOnce("fake");
   await wired.intake.drain();

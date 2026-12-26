@@ -284,7 +284,6 @@ test("a pre-existing finding on native work is kept as a follow-up in Paws, once
   const handle = createFindingIssueRoute({
     db,
     reviews: async () => [review],
-    file: undefined,
     now: () => 4_000,
   });
   const post = async () =>

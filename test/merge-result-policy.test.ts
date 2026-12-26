@@ -3,11 +3,7 @@ import { mergeResultPolicyError, POLICY_SCHEMA_SUMMARY } from "../src/closeout-s
 import { JOB_KIND } from "../src/core";
 import { getWorkItem, listJobs } from "../src/db";
 import { createFakeMergeQueue } from "../src/github";
-import {
-  mergeHarnessPg,
-  type HarnessItem,
-  type MergeHarnessPg,
-} from "../src/merge/advance-harness";
+import { mergeHarnessPg, type HarnessItem, type MergeHarnessPg } from "./merge/advance-harness";
 import { tempStore } from "./pglite";
 
 let harness: MergeHarnessPg | undefined;

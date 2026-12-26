@@ -3,7 +3,7 @@ import { JOB_KIND } from "../src/core";
 import { emitJobReady, getWorkItem, listJobs, mergeCallInFlight } from "../src/db";
 import { questionEffects } from "../src/loop";
 import { answerSteps, findOpenQuestion } from "../src/questions";
-import { mergeHarnessPg, pendingCi, type MergeHarnessPg } from "../src/merge/advance-harness";
+import { mergeHarnessPg, pendingCi, type MergeHarnessPg } from "./merge/advance-harness";
 import { tempStore } from "./pglite";
 import { RETRY_MERGE } from "../src/merge";
 
@@ -57,7 +57,7 @@ async function agentJobs(h: MergeHarnessPg) {
 }
 
 describe("a merge GitHub refuses", () => {
-  test("asks with GitHub's status, reason and Retry merge instead of failing", async () => {
+  test("asks with GitHub's reason and Retry merge instead of failing", async () => {
     const h = (harness = await mergeHarnessPg(await tempStore()));
     const item = await h.addItem("ACME-1");
     refuse(h);
@@ -66,7 +66,6 @@ describe("a merge GitHub refuses", () => {
     expect(await mergeCallInFlight(h.db, item.id)).toBe(false);
     const question = (await findOpenQuestion(h.db, `ses-${item.id}`))!;
     expect(question.options).toEqual([RETRY_MERGE]);
-    expect(question.body).toContain("status 405");
     expect(question.body).toContain("Repository rule violations found");
     expect(question.body).toContain(REFUSED);
     expect(question.body).toContain(`https://github.com/acme/app/pull/${item.pull}`);
@@ -106,7 +105,6 @@ describe("a merge GitHub refuses", () => {
     await reply(h, item.id, RETRY_MERGE);
     const failed = await h.pass(item.id, await mergeJob(h, item.id));
     expect(failed).toMatchObject({ kind: "failed", reason: "merge" });
-    expect((failed as { message: string }).message).toContain("status 405");
     expect((failed as { message: string }).message).toContain(REFUSED);
     expect(h.github.merged).toEqual([]);
   });
@@ -117,17 +115,14 @@ describe("a merge GitHub refuses", () => {
     }));
     const item = await h.addItem("ACME-5");
     let refusals = 0;
-    h.state.mergeDenial = async () => (
-      refusals++,
-      {
-        status: 405,
-        body: { message: "Head branch was modified. Review and try the merge again." },
-      }
-    );
-    h.state.onPullRead = async () => {
-      h.state.onPullRead = async () => {};
+    h.state.mergeDenial = async () => {
+      refusals++;
       await h.moveMain("other.txt", "merged first\n");
       h.state.mergeState = "behind";
+      return {
+        status: 405,
+        body: { message: "Head branch was modified. Review and try the merge again." },
+      };
     };
     expect(await h.pass(item.id)).toMatchObject({ kind: "wait", reason: "ci" });
     expect(refusals).toBe(1);

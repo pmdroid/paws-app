@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { createIssueClosureReads } from "./issue-closures";
+import { createIssueClosureReads, existingIssueIds } from "./issue-closures";
 
 test("closure reads ask in chunks of 100 and keep closed or archived issues only", async () => {
   const asked: string[][] = [];
@@ -57,4 +57,26 @@ test("closure reads ask in chunks of 100 and keep closed or archived issues only
     },
   ]);
   expect(asked.map((chunk) => chunk.length)).toEqual([100, 2]);
+});
+
+test("filing checks keep every existing issue but only a completed state satisfies a prerequisite", async () => {
+  const nodes = [
+    { id: "done", state: { type: "completed" } },
+    { id: "archive", archivedAt: "2026-10-25T00:00:00Z" },
+    { id: "canceled", state: { type: "canceled" } },
+    { id: "open", state: { type: "started" } },
+  ];
+  const read = existingIssueIds({
+    async query() {
+      return { issues: { nodes } };
+    },
+  });
+  expect(await read(["done", "archive", "canceled", "open", "absent"])).toEqual(
+    new Map([
+      ["done", { completed: true }],
+      ["archive", { completed: false }],
+      ["canceled", { completed: false }],
+      ["open", { completed: false }],
+    ]),
+  );
 });

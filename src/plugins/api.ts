@@ -23,7 +23,12 @@ export type PluginDefinition = Readonly<{
   implementationVersion: string;
   needs: readonly string[];
   vm?: import("./vm-api").VmLifecyclePolicy &
-    Readonly<{ label: string; secret: { name: string; label: string }; member?: boolean }>;
+    Readonly<{
+      label: string;
+      secret: { name: string; label: string; help?: string };
+      member?: boolean;
+      settings?: PluginSettingsSpec;
+    }>;
   configuration?: Readonly<{
     schemaVersion: number;
     defaults?: Readonly<Record<string, JsonValue>>;
@@ -38,12 +43,14 @@ export function definePlugin<const T extends PluginDefinition>(definition: T): T
 }
 
 export type VmCreateSpec = Readonly<{
+  options?: Readonly<Record<string, string | boolean>>;
   cpu?: number;
   memoryGb?: number;
   diskGb?: number;
   image?: string;
   standalone?: true;
   snapshot?: string;
+  ttlSeconds?: number;
   // Security: Host-generated first-boot data; never taken from repository settings.
   startupData?: string;
   runnerImage?: string;

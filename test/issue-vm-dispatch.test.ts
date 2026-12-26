@@ -3,7 +3,14 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { runAgent } from "../src/acp";
 import { startInstalledPlugins } from "../src/plugin-packages";
-import { boatTokenPath, exeDevTokenPath, vmProviderTokenPath } from "../src/config";
+import {
+  readSettingSections,
+  saveVmPluginOptions,
+  useSettingsStore,
+  boatTokenPath,
+  exeDevTokenPath,
+  vmProviderTokenPath,
+} from "../src/config";
 import { writeSecretFile } from "../src/credentials";
 import { tempHome } from "./helpers";
 import { fakeBoatAdapter } from "./fake-boat-plugin";
@@ -62,7 +69,7 @@ import type { RepositoryVm } from "../src/repository-config";
 import { workspaceDispatchPg } from "./fake-workspace";
 import { insertWorkItem, seed, withoutForeignKeys } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
-import { seedSettings } from "./saved-settings";
+import { sectionSettings, seedSettings } from "./saved-settings";
 
 const GIB = 1024 ** 3;
 const closers: (() => Promise<void>)[] = [];
@@ -1175,6 +1182,12 @@ test("an intake VM accounts for each candidate's test needs within Boat limits",
 });
 
 async function installFake(db: Db, folder: string, small = false) {
+  const settings = {
+    scope: "workspace",
+    restartRequired: false,
+    fields: [{ id: "zone", type: "text", label: "Zone", required: true, pattern: "^zone-[0-9]+$" }],
+  } as const;
+
   const code = `
     import { fakeVmProvider } from "${import.meta.resolve("./fake-vm-provider")}";
     import { boatCatalogue } from "${import.meta.resolve("../src/plugins")}";
@@ -1182,6 +1195,7 @@ async function installFake(db: Db, folder: string, small = false) {
       const { plugin } = fakeVmProvider();
       return {
         ...plugin,
+        definition: { ...plugin.definition, vm: { label: "Test",secret:plugin.secret,settings:${JSON.stringify(small ? settings : null)} ?? undefined } },
         catalogue: !${small} ? boatCatalogue : {
           ...boatCatalogue,
           sizes: () => boatCatalogue.sizes().slice(0,1),
@@ -1229,6 +1243,16 @@ test("a packaged VM provider runs a fake turn, sleeps, wakes and deletes only af
   closers.push(async () => rmSync(home, { recursive: true, force: true }));
   const original = await world();
   const providers = await installFake(original, home, true);
+  const plugin = providers[0]!;
+  const settings = plugin.definition.vm!.settings!;
+  const saved = await useSettingsStore(home, sectionSettings(original));
+  closers.push(async () => saved.release());
+  const create = plugin.adapter.create;
+  const configurations: unknown[] = [];
+  plugin.adapter.create = async (name, spec, ...rest) => {
+    configurations.push(spec.options);
+    return create(name, spec, ...rest);
+  };
   const db = postgresDb(original.orm, undefined, buildIssueVmProviders(providers));
   await member(db);
   const bootstrap = createFakeBootstrap();
@@ -1258,10 +1282,13 @@ test("a packaged VM provider runs a fake turn, sleeps, wakes and deletes only af
   expect(await tickCandidates(db, fake, [small.source])).toEqual([]);
   const [vm] = await vms(db);
   expect(vm).toMatchObject({ provider: "fake", spec: { vcpus: 2, memoryGb: 4 } });
+  await saveVmPluginOptions(home, "fake", settings, { zone: "zone-1" }, "ws");
+  await saveVmPluginOptions(home, "fake", settings, { zone: "zone-2" }, "other");
   const name = issueVmName(vm!.id);
   bootstrap.installed.add(name);
   await sweep();
   expect((await vms(db))[0]).toMatchObject({ state: "awake", providerVmId: name });
+  expect(configurations).toEqual([{ zone: "zone-1" }]);
   expect(await tick(original, { boat: drivers.boat })).toEqual([]);
   expect(await listItemHolds(original)).toEqual(hold("The plugin for this VM is missing"));
   const [itemId] = await tick(db, fake);
@@ -1391,4 +1418,56 @@ test("a provider billed until deletion keeps its cleanup driver but cannot take 
   await adapter.create("paws-paid", {}, "create");
   await drivers.fake!.delete("paid", { generation: 1, signal: new AbortController().signal });
   expect(await adapter.status("paws-paid")).toBe("missing");
+});
+
+test("first boot receives only options from the workspace that claimed the VM", async () => {
+  const home = tempHome();
+  closers.push(async () => rmSync(home, { recursive: true, force: true }));
+  const original = await world();
+  const [provider] = await installFake(original, home, true);
+  const settings = provider!.definition.vm!.settings!;
+  const saved = await useSettingsStore(home, sectionSettings(original));
+  closers.push(async () => saved.release());
+  await saveVmPluginOptions(home, "fake", settings, { zone: "zone-3" }, "ws");
+  await saveVmPluginOptions(home, "fake", settings, { zone: "zone-4" }, "other");
+  const configurations: unknown[] = [];
+  const plugin: VmProviderPlugin = {
+    ...provider!,
+    definition: {
+      ...provider!.definition,
+      vm: { ...provider!.definition.vm!, settings: { ...settings, restartRequired: true } },
+    },
+    runnerBootstrap: {
+      kind: "first-boot",
+      plan: () => ({ image: "fixture", startPoweredOff: true }),
+      render: () => "fixture startup data",
+    },
+    adapter: {
+      ...provider!.adapter,
+      async createFirstBoot(_name, spec, _operation, receipt) {
+        await receipt.beforeAllocate();
+        configurations.push({ zoneSettings: spec.options, startupData: spec.startupData });
+        throw Object.assign(new Error("fixture quota refusal"), { status: 402 });
+      },
+    },
+  };
+  const providers = [plugin];
+  const db = postgresDb(original.orm, undefined, buildIssueVmProviders(providers));
+  await member(db);
+  const setup = cloud();
+  const drivers = createIssueVmDrivers(db, undefined, {
+    ...setup,
+    installed: {
+      providers,
+      bootstrap: setup.bootstrap,
+      runnerVersion: "3.4.5",
+      startupVmOptions: readSettingSections(home).vm_options,
+    },
+  });
+  await saveVmPluginOptions(home, "fake", settings, { zone: "zone-5" }, "ws");
+  await tick(db, { fake: drivers.fake }, repository(2, 4));
+  await createIssueVmSweep(db, { drivers })();
+  expect(configurations).toEqual([
+    { zoneSettings: { zone: "zone-3" }, startupData: "fixture startup data" },
+  ]);
 });

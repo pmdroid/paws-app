@@ -73,6 +73,8 @@ export interface CodeHost extends RepositoryAccess {
   merge(input: MergeChange, call?: HostCall): Promise<MergeChangeResult>;
 
   /* Invariant: Optional from here on. A host leaves out what it doesn't have. */
+  /* Why: A waiting merge asks for the review often. Without this part, Paws reads the whole state for it. */
+  review?(change: ChangeRef, call?: HostCall): Promise<ChangeState["review"]>;
   checkLogs?(repository: RepositoryId, run: CheckRun, call?: HostCall): Promise<HostAnswer<string>>;
   checkRuns?: HostCheckRuns;
   mergeQueue?: HostMergeQueue;
@@ -260,7 +262,7 @@ export type ChangeState = Readonly<{
   missingRuns: Known<readonly string[]>;
   /* Invariant: The checks on the base commit, read together with the others. */
   baseChecks: Known<readonly HostCheck[]>;
-  /* Invariant: When this commit reached the host. Null when the host doesn't say. */
+  /* Invariant: When this commit reached the host. Null when the host doesn't say. A host may leave it out once CI has started. */
   headPushedAt: number | null;
   review: Known<"approved" | "none" | "required" | "changes_requested">;
   merges: Known<"clean" | "conflict">;
@@ -303,8 +305,10 @@ export type MergeChangeResult =
       why: "queue_required" | "checks" | "behind" | "not_allowed" | "other";
       message: string;
     }>
-  /* Invariant: After `unknown` the request may have worked. Paws reads the change again before it tries once more. */
-  | Readonly<{ outcome: "unknown"; message: string }>;
+  /* Invariant: After `unknown` the request may have worked. Paws reads the change again before it tries once more.
+   * `retryAt` says that the host didn't take the request, and when to send it again.
+   */
+  | Readonly<{ outcome: "unknown"; message: string; retryAt?: number }>;
 
 /* Why: The steps tell a broken runner from broken code. */
 export type HostJob = Readonly<{

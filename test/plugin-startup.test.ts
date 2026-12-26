@@ -6,7 +6,12 @@ import { loadSettings, writeExperimentalSettings } from "../src/config";
 import { updateSettingSteps, workspaceAgentChoiceSteps, localOwnerSteps } from "../src/db";
 import { HETZNER_UI_SETUP } from "../src/issue-vm/hetzner-ui-setup";
 import { startPaws } from "../src/index";
-import { createFakeAgentProvider, definePlugin, PLUGIN_API_VERSION } from "../src/plugins";
+import {
+  createPluginRegistry,
+  createFakeAgentProvider,
+  definePlugin,
+  PLUGIN_API_VERSION,
+} from "../src/plugins";
 import { MINIMUM_RUNNER_VERSION } from "../src/runner-protocol";
 import { migratedHome, withHomeStore } from "./helpers";
 import { localEnv, openLocalPaws, type LocalServer } from "./local-paws";
@@ -276,7 +281,23 @@ test("a VM plugin with a declared key appears without enabling placement", async
   await withPluginHome(true, async (env) => {
     const definition = {
       ...plugin,
-      vm: { label: "Fixture Cloud", secret: { name: plugin.name, label: "Fixture key" } },
+      vm: {
+        label: "Fixture Cloud",
+        secret: { name: plugin.name, label: "Fixture key" },
+        settings: {
+          scope: "workspace",
+          restartRequired: false,
+          fields: [
+            {
+              id: "zone",
+              label: "Zone",
+              type: "text",
+              pattern: "^zone-[0-9]+$",
+              choices: [{ value: "zone-1", label: "One" }],
+            },
+          ],
+        } as const,
+      },
     };
     const paws = await startPaws(env, { pluginInstallations: [{ definition, config: {} }] });
     try {
@@ -288,9 +309,45 @@ test("a VM plugin with a declared key appears without enabling placement", async
             label: "Fixture Cloud",
             canPlace: false,
             credential: { key: plugin.name },
+            configuration: { scope: "workspace", canEdit: true, values: { zone: null } },
           },
         ],
       });
+      const { request } = await openLocalPaws(paws.server);
+      const save = (provider: string, configuration: unknown) =>
+        request("/api/settings/vm-providers", {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ provider, configuration }),
+        });
+      expect((await save(plugin.name, { zone: "bad" })).status).toBe(400);
+      expect((await save(plugin.name, { zone: "zone-1" })).status).toBe(200);
+      expect((await save("boat", { snapshot: "bsh_123", prepareSnapshot: false })).status).toBe(
+        200,
+      );
+      expect((await save("exe-dev", { exeDevStandalone: true })).status).toBe(200);
+      expect(await vmCatalogue(paws.server)).toMatchObject({
+        plugins: [
+          { configuration: { values: { exeDevStandalone: true, exeDevImage: false } } },
+          { configuration: { values: { snapshot: "bsh_123", prepareSnapshot: false } } },
+          { id: "hetzner" },
+          { configuration: { values: { zone: "zone-1" } } },
+        ],
+      });
+      expect((await save(plugin.name, { zone: "zone-2" })).status).toBe(400);
+      expect((await save(plugin.name, { zone: "" })).status).toBe(200);
+      expect(await vmCatalogue(paws.server)).toMatchObject({
+        plugins: [
+          {},
+          {},
+          {},
+          {
+            configuration: { values: { zone: null } },
+          },
+        ],
+      });
+      await writeExperimentalSettings(env.PAWS_HOME, { pluginSystem: false });
+      expect((await save(plugin.name, { zone: "zone-2" })).status).toBe(404);
     } finally {
       await paws.stop();
     }
@@ -299,10 +356,31 @@ test("a VM plugin with a declared key appears without enabling placement", async
 
 test("trusted agent registrations follow the live plugin gate in nested database steps", async () => {
   await withPluginHome(true, async (env) => {
+    const provider = createFakeAgentProvider();
+    provider.definition = {
+      ...provider.definition,
+      configSchema: { type: "object", properties: {} },
+      configuration: { schemaVersion: 1, repoOverrideKeys: [] },
+    };
+    const unsupported = createFakeAgentProvider("requires-slots");
+    unsupported.definition = {
+      ...unsupported.definition,
+      configSchema: { type: "object", properties: {} },
+      configuration: {
+        schemaVersion: 1,
+        repoOverrideKeys: [],
+        secretSlots: [{ id: "example", credentialKind: "example" }],
+      },
+    };
     const paws = await startPaws(env, {
       agentProviders: {
-        allowed: new Set(["sample-agent"]),
-        experimental: () => [createFakeAgentProvider(), createFakeAgentProvider("not-allowed")],
+        allowed: new Set(["sample-agent", "requires-slots", "no-config"]),
+        experimental: () => [
+          provider,
+          unsupported,
+          createFakeAgentProvider("no-config"),
+          createFakeAgentProvider("not-allowed"),
+        ],
       },
     });
     try {
@@ -317,7 +395,11 @@ test("trusted agent registrations follow the live plugin gate in nested database
       expect(owner).not.toBeNull();
       const catalogue = () =>
         paws.store.run((q) => workspaceAgentChoiceSteps(q, owner!.workspaceId));
-      expect(await labels()).toEqual([["sample-agent", "Sample agent"]]);
+      expect(await labels()).toEqual([
+        ["sample-agent", "Sample agent"],
+        ["requires-slots", "Sample agent"],
+        ["no-config", "Sample agent"],
+      ]);
       const enabled = await catalogue();
       expect(enabled.agents.map((p) => p.id)).toEqual([
         "claude",
@@ -336,4 +418,19 @@ test("trusted agent registrations follow the live plugin gate in nested database
       await paws.stop();
     }
   });
+});
+
+test("VM forms reject password fields, duplicate IDs and malformed patterns at registration", () => {
+  const field = { id: "group", label: "Group", type: "text" } as const;
+  const vm = { label: "Fixture", secret: { name: plugin.name, label: "Token" } };
+  for (const fields of [
+    [{ ...field, type: "password" as const }],
+    [field, field],
+    [{ ...field, pattern: "[" }],
+  ]) {
+    const settings = { scope: "workspace", restartRequired: false, fields } as const;
+    expect(() =>
+      createPluginRegistry([{ definition: { ...plugin, vm: { ...vm, settings } } }]),
+    ).toThrow("Invalid VM settings");
+  }
 });
