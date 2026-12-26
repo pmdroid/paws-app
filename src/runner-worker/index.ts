@@ -1208,6 +1208,7 @@ function refuseSignIn(
   executionId: string,
   command: Exclude<RunnerJob["command"], { type: "checks" }>,
   errorMessage?: string,
+  authRequired = true,
 ): RunnerWorkerResult {
   const agent = command.type === "login_check" ? command.agent : command.profile.agent;
   const result: RunnerWorkerResult = {
@@ -1219,7 +1220,7 @@ function refuseSignIn(
       errorMessage: errorMessage ?? `No signed-in ${agent} account on this runner`,
       cancelled: false,
       timedOut: false,
-      authRequired: true,
+      authRequired,
       agentExited: false,
     },
   };
@@ -3589,8 +3590,10 @@ export async function runRunnerWorker(options: {
   const plugin = provider?.runnerIntegrationId === "plugin";
   const installed = plugin || !provider ? program : options.providerIntegration;
   const missingSignIn = `No sign-in for ${binding?.agent} account ${binding?.account.accountId}: sign in under Settings › Agent accounts in Paws`;
+  // Why: An update can replace the program between placing a turn and starting it. That is no missing sign-in, so Paws starts the turn again.
+  const programMissing = (packaged || plugin) && !program;
   let signInError: string | undefined;
-  if ((packaged || plugin) && !program)
+  if (programMissing)
     signInError = `The installed ${packaged?.agent ?? provider?.providerId} program is not ready, or asks for more than Paws allows.`;
   else if (provider) {
     const { program: _program, settingsSnapshotId: _settings, ...identity } = provider;
@@ -3623,6 +3626,7 @@ export async function runRunnerWorker(options: {
       job.executionId,
       job.command,
       signInError,
+      !programMissing,
     );
   return executeRunnerCommand({
     job,
