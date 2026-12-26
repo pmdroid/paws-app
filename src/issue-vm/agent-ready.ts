@@ -49,8 +49,11 @@ function* meterWaitSteps(q: Q, vm: IssueVm, at: number) {
   return true;
 }
 
+export class IssueVmAgentError extends Error {}
+
 /* Invariant: A new VM counts as started only once its runner reports the item's agent. A reason why
  * it can't be installed fails the VM at the start deadline, and the item then gets another VM.
+ * A VM that is no longer wanted awake still finishes this, because nothing repairs its agent later.
  */
 export async function waitForIssueVmAgent(
   store: Db,
@@ -71,7 +74,7 @@ export async function waitForIssueVmAgent(
       const row = yield* issueVmByIdSteps(q, vm.id);
       return { found: row, agent: row && (yield* issueVmAgentSteps(q, row)) };
     });
-    if (!found || !agent || found.generation !== vm.generation || found.want !== "awake") return;
+    if (!found || !agent || found.generation !== vm.generation) return;
     if (agent.ready)
       return journal(
         `issue_vm_agent_ready vm=${vm.id} agent=${JSON.stringify(agent.name)} ms=${now() - startedAt}`,
@@ -79,12 +82,13 @@ export async function waitForIssueVmAgent(
     failure = agent.error ?? failure;
     if (!metered && found.runnerId !== null)
       metered = await store.transaction((q) => meterWaitSteps(q, vm, now()));
-    if (now() + POLL_MS >= deadlineAt)
-      throw new Error(
-        found.runnerId === null
-          ? "The VM did not enroll a runner before its deadline"
-          : `${agent.name} was not installed on the VM before its deadline${failure ? `: ${failure}` : ""}`,
+    if (now() + POLL_MS >= deadlineAt || (failure !== null && found.want !== "awake")) {
+      if (found.runnerId === null)
+        throw new Error("The VM did not enroll a runner before its deadline");
+      throw new IssueVmAgentError(
+        `${agent.name} was not installed on the VM${failure ? `: ${failure}` : " before its deadline"}`,
       );
+    }
     await wait(POLL_MS, signal);
   }
 }

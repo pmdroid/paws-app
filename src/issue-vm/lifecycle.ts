@@ -46,7 +46,7 @@ import {
   setIssueVmStateSteps,
 } from "./records";
 
-import { issueVmAgentSteps, waitForIssueVmAgent } from "./agent-ready";
+import { IssueVmAgentError, issueVmAgentSteps, waitForIssueVmAgent } from "./agent-ready";
 import { WakeCheckError } from "./wake-error";
 import { DEFAULT_ISSUE_VM, IssueVmTooLargeError } from "./resources";
 
@@ -444,7 +444,11 @@ export function createIssueVmLifecycle(
       }
       const set: IssueVmMove =
         op === "create" || (op === "wake" && error instanceof WakeCheckError)
-          ? { state: "failed", operation: null, deadlineAt: null }
+          ? {
+              state: "failed",
+              operation: error instanceof IssueVmAgentError ? "create" : null,
+              deadlineAt: null,
+            }
           : { state: "unknown" };
       const hold = op === "create" ? createHold(error) : undefined;
       await stopped(begun, set, errorText(error), hold);

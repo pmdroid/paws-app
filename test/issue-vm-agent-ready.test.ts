@@ -12,6 +12,7 @@ import {
   postgresDb,
   recordRunnerAgentsSteps,
   setIssueVmRunnerSteps,
+  setIssueVmWantSteps,
 } from "../src/db";
 import { setJournalSink } from "../src/journal";
 import { createFakeAgentProvider } from "../src/plugins";
@@ -130,10 +131,14 @@ async function world(packaged = false) {
     const rows = await db.run((q) => q.all(q.orm.select().from(q.t.issueVmAwake)));
     return rows.map((one) => (one.endedAt ?? clock.t) - one.startedAt);
   };
+  const sleep = async () => {
+    const { id } = await vm();
+    await db.transaction((q) => setIssueVmWantSteps(q, { id, want: "asleep" }));
+  };
   const replace = () =>
     createIssueVmReplacer(db, { drivers: { host: driver }, now: () => clock.t }).sweep();
   return {
-    ...{ vm, report, open, lifecycle, start, phase, place, paid, replace, clock, lines },
+    ...{ vm, report, open, lifecycle, start, phase, place, paid, sleep, replace, clock, lines },
     target: program!.id,
   };
 }
@@ -186,6 +191,20 @@ test("an agent that can't be installed fails the VM at its start limit with the 
     failure: expect.stringContaining("the registry didn't answer"),
   });
   expect((await w.paid())[0]).toBeGreaterThan(14 * 60_000);
+  expect(await w.replace()).toMatchObject([{ outcome: "not_needed", oldDeleted: true }]);
+});
+
+test.each([
+  ["sleeps once its agent is installed", installed, "asleep"],
+  ["fails when its agent can't be installed", failed, "failed"],
+])("a new VM that has to sleep meanwhile %s", async (_, outcome, state) => {
+  const w = await world();
+  await w.start(async (poll) => {
+    if (poll === 1) await w.sleep();
+    if (poll === 3) await w.report([outcome(w.target)]);
+  });
+  expect(await w.vm()).toMatchObject({ state, want: "asleep" });
+  expect(w.clock.t - NOW).toBe(6_000);
 });
 
 test.each([

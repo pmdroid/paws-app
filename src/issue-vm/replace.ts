@@ -81,6 +81,7 @@ export function createIssueVmReplacer(
 ): IssueVmReplacer {
   const now = options.now ?? Date.now;
 
+  /* Invariant: Only a VM that worked before gets a copy. One that failed without its agent keeps the operation "create", and its item is placed again with the agent, host and provider that fit now. */
   function replace(failed: IssueVm) {
     const at = now();
     return store.transaction(function* (q): Steps<IssueVmReplacement> {
@@ -91,7 +92,7 @@ export function createIssueVmReplacer(
         ENDED_ITEM_STATES.includes(item.state) ||
         latest?.id !== failed.id ||
         (failed.failure !== issueVmStopFailure("create") &&
-          !(yield* issueVmWasAwakeSteps(q, failed.id)))
+          (failed.operation === "create" || !(yield* issueVmWasAwakeSteps(q, failed.id))))
       )
         return { failed: failed.id, outcome: "not_needed" };
       const admission = yield* issueVmAdmissionSteps(q, {
