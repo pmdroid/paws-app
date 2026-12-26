@@ -42,7 +42,7 @@ export async function refreshAgents(
   engine: string,
   root: EventTarget,
   known: readonly InstalledAgent[] | null | undefined,
-  apply: (agents: InstalledAgent[], repaint: boolean) => void,
+  apply: (agents: InstalledAgent[], repaint: boolean) => void | Promise<void>,
 ): Promise<void> {
   let changed = false;
   const change = () => {
@@ -52,7 +52,7 @@ export async function refreshAgents(
   const listed = await loadAgents(engine);
   for (const name of ["input", "change"]) root.removeEventListener(name, change);
   if (listed && JSON.stringify(listed.agents) !== JSON.stringify(known))
-    apply(listed.agents, !changed);
+    await apply(listed.agents, !changed);
 }
 
 /* Invariant: A saved agent stays selected when it was removed, so saving a form never changes it. */

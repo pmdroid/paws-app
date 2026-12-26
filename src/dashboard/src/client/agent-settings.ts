@@ -485,6 +485,13 @@ export function createAgentSettings(
     view.saved = false;
     view.error = null;
   };
+  const paintDraft = () => {
+    const { saved, error } = view;
+    draft();
+    view.saved = saved;
+    view.error = error;
+    paint();
+  };
   const scheduleCatalog = (delay: number) => {
     clearTimeout(catalogTimer);
     catalogTimer = setTimeout(() => void loadCatalog(), delay);
@@ -523,14 +530,8 @@ export function createAgentSettings(
     if (
       !view.busy &&
       before !== JSON.stringify({ catalogs: view.catalogs, error: view.catalogError })
-    ) {
-      const saved = view.saved,
-        error = view.error;
-      draft();
-      view.saved = saved;
-      view.error = error;
-      paint();
-    }
+    )
+      paintDraft();
     scheduleCatalog(view.catalogError ? 10_000 : CATALOG_TTL_MS);
   };
   const request = async (busy: string, operation: () => Promise<void>, revealFailure = false) => {
@@ -587,6 +588,20 @@ export function createAgentSettings(
       }));
       view.saved = false;
     });
+  const refresh = (shown: HTMLElement) => {
+    const { data } = view;
+    return refreshAgents(engine!, shown, view.agents, async (agents) => {
+      // Why: The implementer's choices come with the settings, so both change together.
+      const fresh = await settingsRequest<AgentSettings>(engine!, "GET").catch((error) => {
+        journalCaught(error, "agent-settings.createAgentSettings.refresh", null);
+        return null;
+      });
+      if (!fresh || !data || root !== shown || view.data !== data || view.busy) return;
+      view.agents = agents;
+      data.workspaceChoice = fresh.workspaceChoice;
+      paintDraft();
+    });
+  };
   const click = (event: Event) => {
     const button = (event.target as Element).closest<HTMLButtonElement>("[data-settings]");
     if (!button || view.busy || !engine) return;
@@ -805,13 +820,7 @@ export function createAgentSettings(
         if (!view.data && !view.busy && !view.denied) void load();
         else {
           paint();
-          const started = generation;
-          if (view.data)
-            void refreshAgents(engine, next, view.agents, (agents, repaint) => {
-              if (root !== next || started !== generation) return;
-              view.agents = agents;
-              if (repaint) paint();
-            });
+          if (view.data) void refresh(next);
         }
         void loadCatalog();
       }

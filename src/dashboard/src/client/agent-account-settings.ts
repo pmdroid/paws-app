@@ -810,8 +810,9 @@ export function createAgentAccountSettings(): {
       } else if (!view.accounts && !view.busy) void run("Loading agent accounts…");
       else {
         paint();
+        const known = view.error === UNREADABLE_AGENTS ? null : view.agents;
         if (view.accounts)
-          void refreshAgents(engine, next, view.agents, (listed, repaint) => {
+          void refreshAgents(engine, next, known, (listed, repaint) => {
             if (root !== next || engine !== nextEngine) return;
             view.agents = listed;
             if (view.error === UNREADABLE_AGENTS) view.error = null;

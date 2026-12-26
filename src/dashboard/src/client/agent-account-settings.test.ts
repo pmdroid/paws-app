@@ -971,6 +971,11 @@ test("a later visit keeps a choice made while the agents load, and clears an old
   agents = bundledAgents;
   const root = await mount(settings);
   expect(root.querySelector('[role="alert"]')).toBeNull();
+  agents = null;
+  await click(root, "A2", "disable");
+  expect(root.querySelector('[role="alert"]')).not.toBeNull();
+  agents = bundledAgents;
+  expect((await mount(settings)).querySelector('[role="alert"]')).toBeNull();
   const answer = globalThis.fetch;
   const held = Promise.withResolvers<void>();
   globalThis.fetch = (async (url: string, init?: RequestInit) => {
@@ -980,11 +985,11 @@ test("a later visit keeps a choice made while the agents load, and clears an old
   agents = [...bundledAgents, sampleAgent];
   const again = await mount(settings);
   const pick = again.querySelector<HTMLSelectElement>('select[name="agent"]')!;
-  pick.value = "codex";
+  pick.value = "opencode";
   pick.dispatchEvent(new window.Event("change", { bubbles: true }) as unknown as Event);
   held.resolve();
   await settle();
-  expect(again.querySelector<HTMLSelectElement>('select[name="agent"]')!.value).toBe("codex");
+  expect(again.querySelector<HTMLSelectElement>('select[name="agent"]')!.value).toBe("opencode");
   expect((await mount(settings)).textContent).toContain(sampleAgent.label);
 });
 

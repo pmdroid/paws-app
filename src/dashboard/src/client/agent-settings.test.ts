@@ -812,6 +812,42 @@ test("workspace settings use installed agents and preserve missing names", () =>
   expect(renderChoice([{ ...choices[0]!, label: "<img>" }], null)).toContain("&lt;img&gt;");
 });
 
+test("a later visit offers an added agent as implementer and keeps unsaved changes", async () => {
+  await withSettingsDom(async (win) => {
+    const { createAgentSettings } = await import("./agent-settings");
+    const data = withPreset({ agent: "claude", model: null }, { agent: "codex", model: null });
+    let agents: { id: string; label: string; version: string }[] = [];
+    globalThis.fetch = (async (url) => {
+      if (String(url).endsWith("/api/agents"))
+        return agents.length ? installedAgents() : Response.json({ admin: true, agents: [] });
+      return Response.json(
+        String(url).endsWith("/models")
+          ? { catalogs: [] }
+          : { ...data, workspaceChoice: { agents, selected: null, revision: "one", reason: null } },
+      );
+    }) as typeof fetch;
+    const controller = createAgentSettings(() => {});
+    const visit = () => {
+      win.document.body.innerHTML = '<div id="settings"></div>';
+      const root = document.querySelector<HTMLElement>("#settings")!;
+      controller.mount(root, "http://localhost:8787");
+      return root;
+    };
+    const first = visit();
+    await waitFor(() => first.textContent?.includes("New work waits until"));
+    first.querySelector<HTMLInputElement>('[name="preset-0-name"]')!.value = "Unsaved name";
+    first.dispatchEvent(new win.Event("change") as unknown as Event);
+    agents = [{ id: "sample-agent", label: "Sample agent", version: "1.0.0" }];
+    const second = visit();
+    await waitFor(() => second.querySelector("#workspace-implementer"));
+    expect(second.querySelector("#workspace-implementer")?.textContent).toContain("Sample agent");
+    expect(second.querySelector<HTMLInputElement>('[name="preset-0-name"]')?.value).toBe(
+      "Unsaved name",
+    );
+    controller.mount(document.querySelector<HTMLElement>("#settings")!, null);
+  });
+});
+
 test("an unreadable agent list is named, and a later visit reads it again", async () => {
   await withSettingsDom(async (win) => {
     const { createAgentSettings } = await import("./agent-settings");
