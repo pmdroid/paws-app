@@ -2,7 +2,7 @@ import { vmContract } from "./vm-provider-contract";
 import { boatVmSettings } from "../src/plugins/builtins/boat";
 import { bundledKeyCheck } from "../src/vm-provider-checks";
 import { expect, test } from "bun:test";
-import { createPluginRegistry } from "../src/plugins";
+import { createPluginRegistry, vmCapabilityProblem } from "../src/plugins";
 import { createBoatVmPlugin } from "../src/plugins/builtins/boat";
 import {
   BOAT_ENDPOINT,
@@ -40,6 +40,26 @@ function fixture(respond: (request: RequestLog) => Response) {
   );
   return { ids, requests, client, plugin, vm: plugin.adapter };
 }
+
+test("Boat exposes snapshot operations and distinguishes a plan refusal from other errors", async () => {
+  const { plugin, client } = lifecycleFixture();
+  expect(vmCapabilityProblem({ ...plugin, snapshots: undefined })).toContain(
+    "snapshots.saveSnapshot",
+  );
+  const calls: string[] = [];
+  client.saveSnapshot = async (vm, snapshot) => void calls.push(vm, snapshot);
+  client.snapshotState = async () => "ready";
+  client.listSnapshots = async (prefix) => [{ name: prefix + "one", createdAt: 12 }];
+  client.deleteSnapshot = async (snapshot) => void calls.push(snapshot);
+  await plugin.snapshots.saveSnapshot("source", "one");
+  expect(await plugin.snapshots.snapshotState("one")).toBe("ready");
+  expect(await plugin.snapshots.listSnapshots("p-")).toEqual([{ name: "p-one", createdAt: 12 }]);
+  await plugin.snapshots.deleteSnapshot("old");
+  expect(calls).toEqual(["source", "one", "old"]);
+  expect(plugin.snapshots.isPlanRefusal({ detail: "plan_required: unavailable" })).toBe(true);
+  expect(plugin.snapshots.isPlanRefusal({ detail: "please plan_required" })).toBe(false);
+  expect(plugin.snapshots.isPlanRefusal(new Error("plan_required"))).toBe(false);
+});
 
 test("boat registers independently and sends snapshot, sleep/wake, exec, network and delete requests", async () => {
   const { ids, requests, plugin, vm } = lifecycleFixture();

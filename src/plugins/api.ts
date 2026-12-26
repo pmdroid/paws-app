@@ -50,6 +50,7 @@ export type VmCreateSpec = Readonly<{
   image?: string;
   standalone?: true;
   snapshot?: string;
+  ttlSeconds?: number;
   // Security: Host-generated first-boot data; never taken from repository settings.
   startupData?: string;
   runnerImage?: string;
