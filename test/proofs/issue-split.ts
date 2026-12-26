@@ -1,4 +1,6 @@
-import { ACME, type Proof } from "./harness";
+import { followUpMember } from "../follow-up-member";
+import { listWorkItemsSteps, listItemBlockerNodesSteps, workStartSteps } from "../../src/db";
+import type { Proof } from "./harness";
 
 const part = (title: string) => ({
   title,
@@ -28,7 +30,7 @@ export default {
     "src/db/issue-splits.ts",
   ],
   summary:
-    "The agent corrects a split with missing hard cases in the same turn. After approval in Linear, Paws files and delegates both children and stops work on the parent.",
+    "The agent corrects a split with missing hard cases in the same turn. After approval in Linear, Paws starts both children in the parent group and stops work on the parent.",
   agent: (input) =>
     input.purpose === "implement"
       ? [
@@ -52,15 +54,22 @@ export default {
         results[1]?.ok === true,
       results,
     );
+    await followUpMember(proof.store, "acme-user", proof.origin, "widgets");
     await proof.answerInLinear("Split into 2 sub-issues");
-    const sessions = proof.linear.issueSessions;
-    await proof.waitFor("both sub-issues are started", async () => sessions.length >= 2, 150_000);
-    const filed = proof.linear.subIssues.get(ACME.issueId) ?? [];
-    const request = proof.linear.subIssueRequests.at(-1);
-    const draft = request?.drafts[0];
+    const parts = async () =>
+      (await proof.store.run(listWorkItemsSteps)).filter((row) => !row.linearIssueId);
+    await proof.waitFor(
+      "both parts start in Paws",
+      async () => (await parts()).length === 2,
+      150_000,
+    );
+    const children = await parts();
+    const one = children.find((row) => row.title === first.title)!;
+    const two = children.find((row) => row.title === second.title)!;
+    const draft = one.brief?.issue;
     proof.expect(
-      "filing reads the corrected description and separate acceptance criteria from storage",
-      JSON.stringify(draft?.description.match(/^## .+$/gm)) ===
+      "the saved child reads the corrected description and separate acceptance criteria from storage",
+      JSON.stringify(draft?.description?.match(/^## .+$/gm)) ===
         JSON.stringify([
           "## Problem",
           "## Evidence",
@@ -68,18 +77,22 @@ export default {
           "## Hard cases",
           "## Leave alone",
         ]) &&
-        draft?.description.includes("Include empty shelves.") === true &&
+        draft?.description?.includes("Include empty shelves.") === true &&
         draft.description.endsWith("- Size budget: under 500 changed lines.") &&
-        draft.acceptanceCriteria[0] === "bun run check passes",
+        draft.acceptanceCriteria?.includes("bun run check passes") === true,
       draft,
     );
+    const blockers = await proof.store.run((q) => listItemBlockerNodesSteps(q, { id: two.id }));
+    const started = await Promise.all(
+      children.map((c) => proof.store.run((q) => workStartSteps(q, c.id))),
+    );
     proof.expect(
-      "both sub-issues are filed under the parent, block it, chain, and are delegated",
-      filed.length === 2 &&
-        filed[1]!.blockedBy[0] === filed[0]!.id &&
-        request?.blocksParent === true &&
-        request.delegate === true,
-      { filed, request },
+      "Paws starts the chain without filing or delegating issues",
+      started.every((start) => !!start?.startedAt) &&
+        blockers.some((b) => b.ref === one.id) &&
+        !proof.linear.subIssueRequests.length &&
+        !proof.linear.issueSessions.length,
+      { blockers },
     );
     const state = await proof.itemState();
     proof.expect("the parent stops its own work", state === "completed", { state });

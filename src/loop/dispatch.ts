@@ -13,16 +13,11 @@ import type {
 import type { OutboxRow, OutboxDeliveryContext } from "../db";
 import {
   askedQuestionOpenSteps,
-  delegatedLinearUserIdSteps,
-  enqueueOutboxOnceSteps,
-  ensureLinearSessionSteps,
-  latestOpenIssueSessionSteps,
   getEvidenceSteps,
   getWorkItemSteps,
   getPlanProposalSteps,
   getIssueSplitSteps,
   inheritPersonMergeSteps,
-  recordSplitFiledSteps,
   prepareLinearActivitySteps,
   setEvidenceAssetUrlSteps,
   listOutboxSteps,
@@ -48,6 +43,7 @@ import {
   CLOSEOUT_KEEPALIVE_PREFIX,
 } from "./activity-policy";
 import { evidenceFileUrl, inlineEvidenceImage, PULL_REQUEST_PROOF_LIMIT } from "./artifacts";
+import { startSplitSteps } from "./issue-split";
 import { keepLeftForLaterSteps } from "./left-for-later";
 import { proofParagraph } from "./pull-request-response";
 import { planDecision } from "./plan-proposal";
@@ -55,7 +51,6 @@ import { savePlanStepsInPaws } from "./plan-steps";
 import {
   parseRemainingParts,
   remainingPartDrafts,
-  type FiledSubIssue,
   type ActionDetails,
   type ActivityKind,
   type SelectOption,
@@ -204,7 +199,7 @@ export async function deliverLinearOutbox(
   }
   if (message.op === "linear.split") {
     if (!store) throw new Error("Split filing needs the database");
-    return fileSplit(payload, tracker, store, options);
+    return fileSplit(payload, tracker, store, options, fence);
   }
   if (message.op === "linear.remaining_issues") {
     const itemId = readString(payload, "itemId");
@@ -297,7 +292,10 @@ export async function deliverLinearOutbox(
     }
     if (
       publicUrl &&
-      (key.startsWith("reply:remaining:") || key.startsWith("plan-filed:")) &&
+      (key.startsWith("split-filed:") ||
+        key.startsWith("merged:split:") ||
+        key.startsWith("reply:remaining:") ||
+        key.startsWith("plan-filed:")) &&
       typeof shown.body === "string"
     )
       shown.body = shown.body.replaceAll(
@@ -340,74 +338,49 @@ export async function deliverLinearOutbox(
 
 const FINAL_RESPONSE = /^(pull-request-ready:|merged:|closed:|command:stop:)/;
 
-async function startSubIssues(
-  filed: readonly FiledSubIssue[],
-  itemId: string | null,
-  tracker: TrackerAdapter,
-  store: Db,
-  options?: TrackerRequestOptions,
-): Promise<void> {
-  if (!tracker.createSessionOnIssue) throw new Error("Linear issue sessions are unavailable");
-  const creatorId = itemId ? await store.run((q) => delegatedLinearUserIdSteps(q, itemId)) : null;
-  for (const issue of filed) {
-    if (await store.run((q) => latestOpenIssueSessionSteps(q, issue.id))) continue;
-    const session = await tracker.createSessionOnIssue({ issueId: issue.id }, options);
-    await store.transaction((q) =>
-      ensureLinearSessionSteps(q, { sessionId: session.id, issueId: issue.id, creatorId }),
-    );
-  }
-}
-
 async function fileSplit(
   payload: Record<string, unknown>,
   tracker: TrackerAdapter,
   store: Db,
   options?: TrackerRequestOptions,
-): Promise<void> {
-  if (!tracker.createSubIssues) throw new Error("Linear sub-issue creation is unavailable");
+  fence?: OutboxDeliveryContext["isCurrentSteps"],
+) {
   const splitId = readString(payload, "splitId");
-  const sessionId = readString(payload, "sessionId");
   const split = splitId ? await store.run((q) => getIssueSplitSteps(q, splitId)) : null;
-  if (!split || !sessionId) throw new Error("Split filing is missing its proposal");
-  const key = `split:${split.id}`;
-  await store.transaction((q) =>
-    inheritPersonMergeSteps(
-      q,
-      { id: split.itemId, linearIssueId: split.parentIssueId, sessionKey: sessionId },
-      split.drafts.map((_, index) => subIssueId(key, index)),
-      Date.now(),
-    ),
-  );
-  const filed = await tracker.createSubIssues(
-    {
-      key,
-      parentIssueId: split.parentIssueId,
-      drafts: split.drafts,
-      repository: split.repository,
-      delegate: true,
-      blocksParent: true,
-    },
-    options,
-  );
-  await store.transaction((q) => recordSplitFiledSteps(q, split.id, filed, Date.now()));
-  await startSubIssues(filed, split.itemId, tracker, store, options);
-  const links = filed.map((issue) =>
-    issue.url ? `[${issue.identifier}](<${issue.url}>)` : issue.identifier,
-  );
-  await store.transaction((q) =>
-    enqueueOutboxOnceSteps(q, {
-      target: "linear",
-      op: "activity",
-      orderingKey: sessionId,
-      idempotencyKey: `split-filed:${split.id}`,
-      payload: {
-        sessionId,
-        itemId: split.itemId,
-        kind: "response",
-        body: `Split ${split.parentIdentifier} into ${links.join(", ")}. They block ${split.parentIdentifier} and are delegated to Paws; ${split.parentIdentifier} is Done when every one of them merges.`,
-      },
-    }),
-  );
+  if (!split || split.itemId !== readString(payload, "itemId"))
+    throw new Error("Missing split proposal");
+  if (split.filedAt !== null) return;
+  const parent = await tracker.loadEpic(split.parentIssueId);
+  const ids = split.drafts.map((_, i) => subIssueId("split:" + split.id, i));
+  if (!tracker.existingIssueIds) throw new Error("Cannot verify previously filed split parts");
+  const filed = await tracker.existingIssueIds(ids, options);
+  const earlier = ids.map((id) => {
+    const sub = parent.subIssues.find((child) => child.linearIssueId === id);
+    if (!sub && !filed.has(id)) return null;
+    return { id, identifier: sub?.identifier ?? id, url: sub?.url ?? null };
+  });
+  if (options?.isCurrent && !(await options.isCurrent())) throw new Error("Split was superseded");
+  await store.transaction(function* (q) {
+    const item = yield* getWorkItemSteps(q, split.itemId, true);
+    if (fence && !(yield* fence(q))) throw new Error("Split was superseded");
+    if (yield* outboxKeyExistsSteps(q, `split-filed:${split.id}`)) return;
+    if (
+      !item ||
+      item.sessionKey !== readString(payload, "sessionId") ||
+      item.linearIssueId !== split.parentIssueId ||
+      item.state !== "completed" ||
+      item.cancelRequested
+    )
+      throw new Error("Split parent changed");
+    if (earlier.some(Boolean))
+      yield* inheritPersonMergeSteps(
+        q,
+        item,
+        earlier.flatMap((s) => (s ? [s.id] : [])),
+        Date.now(),
+      );
+    yield* startSplitSteps(q, split, item, Date.now(), earlier);
+  });
 }
 
 function remainingIssuesRequest(message: OutboxRow, payload: Record<string, unknown>) {

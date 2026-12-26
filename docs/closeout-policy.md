@@ -205,7 +205,7 @@ merge:
 
 An invalid value in `merge` invalidates the whole file. The error names the key. A missing or invalid file means the defaults above.
 
-The optional `splits` section decides whether an agent may propose splitting a too-big issue or native work item into sub-issues. For Linear work Paws files the sub-issues as Linear children that block the issue and delegates them; for native work Paws creates child work items in the parent's group, links their dependencies, and starts them.
+The optional `splits` section lets an agent propose smaller parts of a large task. Paws keeps the parts in the parent's group, links their dependencies and starts them in Paws. For a tracker issue, Paws replies with links and keeps the issue in progress until every part merges. If neither the approver nor the delegator is a workspace member, Paws replies with the steps as text and starts nothing.
 
 ```yaml
 splits:
@@ -220,6 +220,6 @@ splits:
 
 An invalid value in `splits` invalidates the whole file, like `merge`.
 
-Once a split is filed, the parent's issue page shows how many sub-issues merged, each sub-issue's implementation, verification and merge progress, and which merge a waiting sub-issue needs. Open questions from sub-issues you can see are listed above them, and a reply there goes to that sub-issue's question. The parent shows as waiting, not done, until every sub-issue merges. Each sub-issue's own page links back to its parent, shows its description from the split, and names the sub-issues it depends on or that depend on it; when you can't open the parent, it shows only the parent's identifier.
+Once a split starts, the parent's issue page shows how many sub-issues merged, each sub-issue's implementation, verification and merge progress, and which merge a waiting sub-issue needs. Open questions from sub-issues you can see are listed above them, and a reply there goes to that sub-issue's question. The parent shows as waiting, not done, until every sub-issue merges. Each sub-issue's own page links back to its parent, shows its description from the split, and names the sub-issues it depends on or that depend on it; when you can't open the parent, it shows only the parent's identifier.
 
 For the implementer, a matching route comes first. Repository profiles take precedence over service environment defaults and built-in defaults, in that order. If an implementer or reviewer profile is unusable on the repository’s runners, Paws explains the fallback in the Linear session. Paws saves the effective profiles and the trusted `main` commit with the run.

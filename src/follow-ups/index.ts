@@ -2,6 +2,7 @@ export { createFollowUpRoute, type FollowUpAccess, type FollowUpRouteOptions } f
 export {
   saveAndStartSplitChildrenSteps,
   saveFindingGroupSteps,
+  followUpActorSteps,
   saveFollowUpsSteps,
   type FollowUpKind,
   type SavedFollowUp,
