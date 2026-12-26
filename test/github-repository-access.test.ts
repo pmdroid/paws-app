@@ -1,5 +1,8 @@
 import { expect, test } from "bun:test";
-import { checkRepositoryReadAccess, checkRepositoryWriteAccess } from "../src/github";
+import {
+  checkRepositoryReadAccess,
+  checkRepositoryWriteAccess,
+} from "../packages/plugin-github/src/github";
 
 function check(response: Response | Error, app = false, read = false) {
   return (read ? checkRepositoryReadAccess : checkRepositoryWriteAccess)({

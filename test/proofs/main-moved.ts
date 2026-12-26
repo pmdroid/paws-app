@@ -11,7 +11,7 @@ export default {
     "src/loop/pull-ci.ts",
     "src/loop/repository-git.ts",
     "src/git/**",
-    "src/github/**",
+    "packages/plugin-github/src/github/**",
   ],
   summary:
     "Main moves after Closeout accepts and before the merge; the merge lane rebases the pull request onto the new main, and the item merges with both commits on origin main.",

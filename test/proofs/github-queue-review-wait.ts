@@ -5,7 +5,11 @@ import defaultOrder from "./github-queue-default-order";
 import { type Proof } from "./harness";
 
 export default {
-  covers: ["src/merge/orders.ts", "src/merge/wait.ts", "src/github/merge-queue.ts"],
+  covers: [
+    "src/merge/orders.ts",
+    "src/merge/wait.ts",
+    "packages/plugin-github/src/github/merge-queue.ts",
+  ],
   summary:
     "GitHub refuses to add the accepted pull request to its merge queue until a code owner reviews it: the item waits in the merge queue instead of failing, and the review event gets it queued and merged.",
   mergeQueue: true,

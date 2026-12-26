@@ -34,7 +34,7 @@ import {
   type FakeCloseoutGate,
 } from "../src/closeout";
 import { createEvidenceStore } from "../src/evidence";
-import { createFakeGitHub } from "../src/github";
+import { createFakeGitHub } from "../packages/plugin-github/src/github";
 import {
   createFakeTracker,
   createLinearFileTransfer,

@@ -16,7 +16,7 @@ import {
   syncItemDependencies,
 } from "../src/intake";
 import { createFakeTracker, createFakeLinearIssueLifecycle } from "../src/linear";
-import { createFakeRunnerReleases } from "../src/github";
+import { createFakeRunnerReleases } from "../packages/plugin-github/src/github";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 

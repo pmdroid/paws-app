@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "paws": "bun src/index.ts",
-    "lint": "oxlint && oxlint -c .oxlintrc.promises.json --type-aware src",
+    "lint": "oxlint && oxlint -c .oxlintrc.promises.json --type-aware src packages",
     "fmt": "oxfmt",
     "fmt:check": "oxfmt --check",
     "typecheck": "tsc --noEmit && tsc -p src/dashboard/tsconfig.client.json --noEmit",

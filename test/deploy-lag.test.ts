@@ -6,7 +6,7 @@ import {
   runningRevisionContains,
 } from "../src/alerts";
 import { registerInstanceSteps, type Db } from "../src/db";
-import { githubSourceRepository, type GitHubClient } from "../src/github";
+import { githubSourceRepository, type GitHubClient } from "../packages/plugin-github/src/github";
 import { seed, withoutForeignKeys } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 

@@ -5,7 +5,7 @@ export default {
   ...mainMoved,
   covers: [
     "src/merge/advance.ts",
-    "src/github/merge.ts",
+    "packages/plugin-github/src/github/merge.ts",
     "src/git/repository-copy.ts",
     "src/git/repository-reader.ts",
     "src/closeout-spec/facade.ts",

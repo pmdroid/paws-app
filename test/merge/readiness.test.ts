@@ -8,7 +8,7 @@ import {
   fakeWorkflowReads,
   type FakeCheckContext,
   type FakeWorkflows,
-} from "../../src/github";
+} from "../../packages/plugin-github/src/github";
 import type { CiCheckState } from "../../src/merge/readiness";
 import {
   head,

@@ -5,7 +5,7 @@ import {
   CI_RERUN_PERMISSION_MISSING,
   rerunFailedCi,
   type GitHubClient,
-} from "../github";
+} from "../../packages/plugin-github/src/github";
 import { rerunItemCi } from "../merge";
 import { tempStore } from "../../test/pglite";
 

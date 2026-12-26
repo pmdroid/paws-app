@@ -37,10 +37,10 @@ function agent(input: LaunchInput): FakeStep[] {
 export default {
   ...fixRound,
   covers: [
-    "src/github/push.ts",
+    "packages/plugin-github/src/github/push.ts",
     "src/git/publication.ts",
-    "src/github/publication.ts",
-    "src/github/pull-head.ts",
+    "packages/plugin-github/src/github/publication.ts",
+    "packages/plugin-github/src/github/pull-head.ts",
     "src/loop/branch-arrivals.ts",
     "src/loop/orchestrator.ts",
   ],

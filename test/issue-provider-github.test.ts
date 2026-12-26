@@ -2,8 +2,8 @@ import { checkSourceFollowUps, sourceCases } from "./source-follow-ups";
 import { followUpMember } from "./follow-up-member";
 import { test, expect } from "bun:test";
 import { generateKeyPairSync, createHmac } from "node:crypto";
-import { createGitHubIssueCalls } from "../src/code-host";
-import { checkGitHubSignature } from "../src/github";
+import { createGitHubIssueCalls } from "../packages/plugin-github/src/host";
+import { checkGitHubSignature } from "../packages/plugin-github/src/github";
 import {
   createGitHubIssuesProvider,
   createFakeIssueSource,

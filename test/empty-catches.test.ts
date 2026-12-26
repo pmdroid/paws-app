@@ -57,8 +57,8 @@ test("rejects empty and comment-only catch blocks, including promise handlers", 
   expect(emptyCatches("example.ts", "const SCRIPT = String.raw`try {} catch {}`;")).toHaveLength(1);
 });
 
-test("src contains no empty catches", () => {
-  const root = new URL("../src/", import.meta.url).pathname;
+test.each(["src", "packages"])("%s contains no empty catches", (folder) => {
+  const root = new URL(`../${folder}/`, import.meta.url).pathname;
   const violations: string[] = [];
   for (const file of readdirSync(root, { recursive: true })) {
     if (typeof file !== "string" || !/\.[cm]?[jt]sx?$/.test(file)) continue;

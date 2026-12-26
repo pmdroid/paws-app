@@ -3,7 +3,11 @@ import { setJournalSink } from "../../src/journal";
 import { type Proof } from "./harness";
 
 export default {
-  covers: ["src/github/merge.ts", "src/merge/advance.ts", "src/loop/merge-jobs.ts"],
+  covers: [
+    "packages/plugin-github/src/github/merge.ts",
+    "src/merge/advance.ts",
+    "src/loop/merge-jobs.ts",
+  ],
   summary:
     "GitHub answers the squash merge with HTTP 500 once; Paws journals it and merges 30 s later.",
   noCi: true,

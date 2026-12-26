@@ -13,7 +13,7 @@ import {
   getTaskMode,
   getWorkItem,
 } from "../src/db";
-import type { GitHubBinding } from "../src/github";
+import type { GitHubBinding } from "../packages/plugin-github/src/github";
 import {
   acknowledgeNewSession,
   createFakeTracker,

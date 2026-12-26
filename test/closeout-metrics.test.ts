@@ -22,7 +22,7 @@ import {
   releaseTestPermit,
   takeTestPermit,
 } from "../src/db";
-import { createFakeGitHub } from "../src/github";
+import { createFakeGitHub } from "../packages/plugin-github/src/github";
 import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
 import { attachOrchestrator, type AgentLaunch } from "../src/loop";
 import { defaultRecorder } from "../src/metrics";

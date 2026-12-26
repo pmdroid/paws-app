@@ -4,6 +4,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { parseSync, Visitor } from "oxc-parser";
 
 const SRC = new URL("../src/", import.meta.url).pathname;
+const PACKAGES = new URL("../packages/", import.meta.url).pathname;
 const TEST_HELPERS = new URL("./", import.meta.url).pathname;
 const BOUNDARIES = new URL("./boundaries/", import.meta.url).pathname;
 
@@ -51,6 +52,7 @@ describe("module boundaries", () => {
         if (!spec.startsWith(".")) continue;
         const resolved = resolve(dirname(file), spec);
         if (file.endsWith(".test.ts") && resolved.startsWith(TEST_HELPERS)) continue;
+        if (resolved.startsWith(PACKAGES)) continue;
         const target = moduleOf(resolved);
         if (target === importer) continue;
         const rel = relative(SRC, resolved);
@@ -158,7 +160,12 @@ function isWithin(root: string, path: string): boolean {
   return rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
 }
 
-function pluginImportViolations(unit: string, file: string, source: string): string[] {
+function pluginImportViolations(
+  unit: string,
+  file: string,
+  source: string,
+  interfaces: readonly string[] = [join(PLUGINS, "api")],
+): string[] {
   const parsed = parseSync(file, source);
   const violations = parsed.errors.map(
     ({ message }) => `[${PLUGIN_RULE}] ${relative(SRC, file)} could not be parsed: ${message}`,
@@ -172,8 +179,7 @@ function pluginImportViolations(unit: string, file: string, source: string): str
     if (spec.startsWith("./") || spec.startsWith("../") || spec === "." || spec === "..") {
       if (
         isWithin(unit, target) ||
-        target === join(PLUGINS, "api") ||
-        target === join(PLUGINS, "api.ts")
+        interfaces.some((path) => target === path || target === `${path}.ts`)
       )
         return;
     } else if (!isAbsolute(spec) && !spec.startsWith("file:") && !spec.startsWith("#")) return;
@@ -288,6 +294,131 @@ describe("plugin import boundary", () => {
       }
     }
     expect(violations).toEqual([]);
+  });
+});
+
+const GITHUB = join(PACKAGES, "plugin-github");
+const GITHUB_REGISTRATION = "code-host/bundled.ts";
+const GITHUB_EXCEPTIONS = [
+  // Why: Sign-in with GitHub has no plugin interface yet. PAS-4608 gives it one and removes this entry.
+  "auth/hosted-app.ts",
+];
+
+/* Why: Every relative path in the file counts, so a dynamic import and a require are found too. */
+function gitHubReferences(file: string, source: string): number {
+  const paths = [...source.matchAll(/["'`](\.[^"'`\n]+)["'`]/g)].filter(([, path]) =>
+    isWithin(GITHUB, resolve(dirname(file), path!)),
+  );
+  const names = source.matchAll(
+    /(?:from|import|require)\s*\(?\s*["'`]@pmdroid\/paws-plugin-github\b/g,
+  );
+  return paths.length + [...names].length;
+}
+
+function gitHubImportViolations(
+  sources: readonly { file: string; source: string }[],
+  exceptions: readonly string[] = GITHUB_EXCEPTIONS,
+): string[] {
+  const found = new Map(
+    sources.map(({ file, source }) => [relative(SRC, file), gitHubReferences(file, source)]),
+  );
+  const violations = [...found]
+    .filter(([file, count]) => {
+      if (file === GITHUB_REGISTRATION) return count !== 1;
+      return count > 0 && !exceptions.includes(file);
+    })
+    .map(([file, count]) =>
+      file === GITHUB_REGISTRATION
+        ? `${file} must import packages/plugin-github once, not ${count} times`
+        : `${file} must not import packages/plugin-github; ask the active code host`,
+    );
+  for (const file of exceptions)
+    if (!found.get(file))
+      violations.push(`${file} no longer imports GitHub; remove it from GITHUB_EXCEPTIONS`);
+  return violations;
+}
+
+describe("GitHub package", () => {
+  const core = () =>
+    walk(SRC)
+      .filter((file) => /\.[cm]?tsx?$/.test(file) && !/\.test\.tsx?$/.test(file))
+      .map((file) => ({ file, source: readFileSync(file, "utf8") }));
+
+  test("only the line that registers it and sign-in import it", () => {
+    expect(GITHUB_EXCEPTIONS).toHaveLength(1);
+    expect(gitHubImportViolations(core())).toEqual([]);
+  });
+
+  test("a trial import in the core fails, however it is written", () => {
+    const file = join(SRC, "merge", "example.ts");
+    for (const source of [
+      'import { gitHub } from "../../packages/plugin-github/src";',
+      'import type { Pull } from "../../packages/plugin-github/src/github";',
+      'export * from "../../packages/plugin-github/src/host/github";',
+      'const loaded = await import("../../packages/plugin-github/src/index.ts");',
+      'type Host = import("../../packages/plugin-github/src").gitHub;',
+      'const loaded = require("../../packages/plugin-github");',
+      'import { gitHub } from "@pmdroid/paws-plugin-github/src";',
+    ])
+      expect(gitHubImportViolations([...core(), { file, source }]), source).toEqual([
+        "merge/example.ts must not import packages/plugin-github; ask the active code host",
+      ]);
+    expect(gitHubReferences(file, 'import { gitHub } from "../code-host/github";')).toBe(0);
+  });
+
+  test("names a second registration and a stale exception", () => {
+    const line = 'import { gitHub } from "../../packages/plugin-github/src";\n';
+    expect(
+      gitHubImportViolations(
+        [{ file: join(SRC, GITHUB_REGISTRATION), source: line.repeat(2) }],
+        ["auth/gone.ts"],
+      ),
+    ).toEqual([
+      "code-host/bundled.ts must import packages/plugin-github once, not 2 times",
+      "auth/gone.ts no longer imports GitHub; remove it from GITHUB_EXCEPTIONS",
+    ]);
+  });
+
+  // Why: The runner's archive holds src and not packages, so an import from there would stop it from starting.
+  test("the runner needs none of the packages", async () => {
+    const loaded: string[] = [];
+    await Bun.build({
+      entrypoints: ["runner-cli/main.ts", "acp/ask-team-mcp.ts", "process/process-anchor.ts"].map(
+        (file) => join(SRC, file),
+      ),
+      target: "bun",
+      packages: "external",
+      plugins: [
+        {
+          name: "record",
+          setup(builder) {
+            builder.onLoad({ filter: /\.ts$/ }, async ({ path }) => {
+              loaded.push(path);
+              return { loader: "ts", contents: await Bun.file(path).text() };
+            });
+          },
+        },
+      ],
+    });
+    expect(loaded).toContain(join(SRC, "runner-cli", "main.ts"));
+    expect(loaded.length).toBeGreaterThan(100);
+    expect(loaded.filter((path) => isWithin(PACKAGES, path))).toEqual([]);
+  });
+
+  test("it imports only the plugin interface and its own files", () => {
+    const interfaces = [join(PLUGINS, "api"), join(PLUGINS, "bundled-host")];
+    const own = walk(join(GITHUB, "src")).filter((file) => !file.endsWith(".test.ts"));
+    expect(own.length).toBeGreaterThan(0);
+    expect(
+      own.flatMap((file) =>
+        pluginImportViolations(GITHUB, file, readFileSync(file, "utf8"), interfaces),
+      ),
+    ).toEqual([]);
+    const file = join(GITHUB, "src", "example.ts");
+    for (const target of ["core", "journal", "git", "plugins", "db"])
+      expect(
+        pluginImportViolations(GITHUB, file, `import "../../../src/${target}";`, interfaces),
+      ).toHaveLength(1);
   });
 });
 

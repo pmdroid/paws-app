@@ -4,7 +4,7 @@ import { ACME, type Proof } from "./harness";
 const turns = new Map<string, number>();
 
 export default {
-  covers: ["src/loop/nothing-to-publish.ts", "src/github/stopped.ts"],
+  covers: ["src/loop/nothing-to-publish.ts", "packages/plugin-github/src/github/stopped.ts"],
   summary:
     "A CI fix turn on an open pull request ends with the same head and says no change is needed; Paws asks instead of merging, and closing the pull request completes the item and deletes the branch.",
   ciPending: true,

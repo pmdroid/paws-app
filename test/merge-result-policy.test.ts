@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mergeResultPolicyError, POLICY_SCHEMA_SUMMARY } from "../src/closeout-spec";
 import { JOB_KIND } from "../src/core";
 import { getWorkItem, listJobs } from "../src/db";
-import { createFakeMergeQueue } from "../src/github";
+import { createFakeMergeQueue } from "../packages/plugin-github/src/github";
 import { mergeHarnessPg, type HarnessItem, type MergeHarnessPg } from "./merge/advance-harness";
 import { tempStore } from "./pglite";
 

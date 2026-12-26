@@ -20,7 +20,7 @@ import {
   recordRebaseReturn,
   syncSteps,
 } from "../db";
-import { type GitHubClient } from "../github";
+import { type GitHubClient } from "../../packages/plugin-github/src/github";
 import { HostReadError, MergeCallError, REBASE_CONFLICT_INSTRUCTION } from "../merge";
 import { findOpenQuestion } from "../questions";
 import { Orchestrator } from "./orchestrator";

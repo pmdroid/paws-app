@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { createFakeCloseoutGate } from "../src/closeout";
-import { createFakeGitHub } from "../src/github";
+import { createFakeGitHub } from "../packages/plugin-github/src/github";
 
 describe("fakes", () => {
   test("closeout and github record calls", async () => {

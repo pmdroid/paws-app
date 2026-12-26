@@ -5,8 +5,8 @@ import {
   fakeRequiredChecks,
   type FakeCheckContext,
   type GitHubClient,
-} from "../../src/github";
-import { gitHubRepository } from "../../src/code-host";
+} from "../../packages/plugin-github/src/github";
+import { gitHubRepository } from "../../packages/plugin-github/src/host";
 import { githubQueueLine, mergeThroughHostQueue } from "../../src/merge/host-queue";
 import type { StateLane } from "../../src/merge/result";
 import type { ChangeState, CodeHost, HostMergeQueue, QueueEntry } from "../../src/plugins";

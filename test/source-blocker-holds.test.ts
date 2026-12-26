@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { recordConfirmedRemoteMerge, type Db } from "../src/db";
-import { createFakeRunnerReleases } from "../src/github";
+import { createFakeRunnerReleases } from "../packages/plugin-github/src/github";
 import { blockingIssuesSteps, itemReadiness } from "../src/intake";
 import {
   createFakeIssueProvider,

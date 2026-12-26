@@ -1,4 +1,4 @@
-import { createFakeReviewThreads } from "../../src/github";
+import { createFakeReviewThreads } from "../../packages/plugin-github/src/github";
 import { acceptGitHubDelivery } from "../../src/loop";
 import { githubUserId, reviewer } from "../linked-reviewers";
 import { type Proof } from "./harness";
@@ -11,7 +11,7 @@ const untrusted = ["Visitor reply.", "Visitor opening comment.", "Visitor-only t
 export default {
   ...mainMoved,
   covers: [
-    "src/github/review-threads.ts",
+    "packages/plugin-github/src/github/review-threads.ts",
     "src/loop/orchestrator.ts",
     "src/loop/review-replies.ts",
   ],

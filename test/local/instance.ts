@@ -18,7 +18,7 @@ import {
   fakeMergeReadiness,
   fakeRequiredChecks,
   type GitHubClient,
-} from "../../src/github";
+} from "../../packages/plugin-github/src/github";
 import { startPaws } from "../../src/index";
 import { attachOrchestrator, type AgentLaunch } from "../../src/loop";
 import { handleStatusRequest, parseIssueListResponse } from "../../src/dashboard";

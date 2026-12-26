@@ -11,7 +11,7 @@ import {
   environmentApp,
 } from "./github-host";
 import { isTransient } from "../src/core";
-import { INSTALLATION_PERMISSIONS } from "../src/github";
+import { INSTALLATION_PERMISSIONS } from "../packages/plugin-github/src/github";
 
 const roots: string[] = [];
 const key = generateKeyPairSync("rsa", {

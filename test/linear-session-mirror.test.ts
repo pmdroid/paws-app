@@ -36,7 +36,7 @@ import {
 } from "../src/linear";
 import type { ProgressUpdate } from "../src/core";
 import type { LinearSessionDetail } from "../src/config";
-import type { PullCi } from "../src/github";
+import type { PullCi } from "../packages/plugin-github/src/github";
 import { attachOrchestrator } from "../src/loop";
 import { finishOpenedSessions } from "../src/loop/session-done";
 import {

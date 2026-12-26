@@ -4,7 +4,7 @@ import {
   createFakeGitReader,
   useGitReader,
 } from "../src/closeout-spec";
-import { createFakeMergeQueue } from "../src/github";
+import { createFakeMergeQueue } from "../packages/plugin-github/src/github";
 import { mergeHarnessPg, type MergeHarnessPg } from "./merge/advance-harness";
 import { tempStore } from "./pglite";
 

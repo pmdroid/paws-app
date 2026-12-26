@@ -3,7 +3,11 @@ import { type Proof } from "./harness";
 
 export default {
   ...fixRound,
-  covers: ["src/loop/orchestrator.ts", "src/loop/publication.ts", "src/github/push.ts"],
+  covers: [
+    "src/loop/orchestrator.ts",
+    "src/loop/publication.ts",
+    "packages/plugin-github/src/github/push.ts",
+  ],
   summary:
     "With mirrors off, the first candidate is pushed before verification and fails its check. The fix turn amends that commit; guarded publication replaces the branch with a force-with-lease push, and the rewritten candidate passes verification and merges without creating repos.",
   forbidRepos: true,

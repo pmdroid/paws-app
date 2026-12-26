@@ -21,7 +21,7 @@ import {
   setJournalSink,
   standaloneTeamId,
 } from "../../src/db";
-import { createFakeGitHub } from "../../src/github";
+import { createFakeGitHub } from "../../packages/plugin-github/src/github";
 import { createRemoteAgentRunner } from "../../src/runner-backend";
 import { createRunnerControl } from "../../src/runner-control";
 import { createRunnerHealth } from "../../src/runner-health";

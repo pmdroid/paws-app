@@ -2,7 +2,10 @@ import { join } from "node:path";
 import { ACME, type Proof } from "./harness";
 
 export default {
-  covers: ["src/github/readiness.ts", "src/github/fake.ts"],
+  covers: [
+    "packages/plugin-github/src/github/readiness.ts",
+    "packages/plugin-github/src/github/fake.ts",
+  ],
   summary: "An accepted head pushed six minutes ago merges in a repository with no CI.",
   noCi: true,
   agent: (input) =>

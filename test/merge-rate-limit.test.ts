@@ -6,7 +6,7 @@ import { and, eq } from "drizzle-orm";
 import type { FakeScript } from "../src/acp/testing/script";
 import { JOB_KIND, systemClock } from "../src/core";
 import { JobLoop, OutboxDispatcher, listJobs, type Db } from "../src/db";
-import { createFakeGitHub, createFetchGitHubClient } from "../src/github";
+import { createFakeGitHub, createFetchGitHubClient } from "../packages/plugin-github/src/github";
 import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
 import { attachOrchestrator } from "../src/loop";
 import { emptyReview, githubClient, repoLayout, stateOfPg, writeOk } from "./e2e-harness";

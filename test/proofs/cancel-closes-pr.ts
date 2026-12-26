@@ -15,7 +15,7 @@ export default {
     "src/db/command-delivery.ts",
     "src/db/closeout-progress.ts",
     "src/db/items.ts",
-    "src/github/stopped.ts",
+    "packages/plugin-github/src/github/stopped.ts",
     "src/linear/administration.ts",
     "src/loop/linear-administration.ts",
     "src/loop/orchestrator.ts",

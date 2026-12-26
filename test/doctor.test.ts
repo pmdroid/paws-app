@@ -518,7 +518,7 @@ test("missing App credentials are one actionable line that names the GitHub App 
   expect(text).not.toContain("login github");
 });
 
-test("Doctor shows the code host's own rows, and none reads as not connected", () => {
+test("Doctor shows the code host's own rows, and names the plugin that is missing without one", () => {
   const ready = probe(true);
   const broken = { name: "github-app-push", ok: false, detail: "no push access", fix: "Allow it." };
   ready.facts = { ...ready.facts, codeHost: [broken] };
@@ -532,7 +532,13 @@ test("Doctor shows the code host's own rows, and none reads as not connected", (
   const checks = doctorChecks(ready);
   expect(checks.every((item) => item.ok)).toBe(true);
   expect(checks.filter((item) => item.name.startsWith("github"))).toEqual([
-    { name: "github", ok: true, note: true, detail: "not connected" },
+    {
+      name: "github",
+      ok: true,
+      note: true,
+      detail:
+        "this Paws has no GitHub plugin (@pmdroid/paws-plugin-github), so it can't deliver code to GitHub",
+    },
   ]);
 });
 

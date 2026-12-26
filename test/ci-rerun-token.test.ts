@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
 import type { ActiveGitHubApp } from "../src/auth";
 import { createGitHubAccess } from "./github-host";
-import { createFetchGitHubClient, rerunFailedCi } from "../src/github";
+import { createFetchGitHubClient, rerunFailedCi } from "../packages/plugin-github/src/github";
 
 const key = generateKeyPairSync("rsa", { modulusLength: 2048 })
   .privateKey.export({ type: "pkcs8", format: "pem" })

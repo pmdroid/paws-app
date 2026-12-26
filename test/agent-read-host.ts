@@ -1,4 +1,4 @@
-import type { GitHubApp } from "../src/github";
+import type { GitHubApp } from "../packages/plugin-github/src/github";
 import type { CodeHost } from "../src/plugins";
 
 type TokenFor = NonNullable<CodeHost["agentReadToken"]>;

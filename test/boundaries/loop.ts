@@ -18,7 +18,6 @@ export default [
   "acp",
   "closeout",
   "closeout-spec",
-  "github",
   "git",
   "merge",
   "questions",

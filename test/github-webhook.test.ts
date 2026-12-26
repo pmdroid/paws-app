@@ -2,7 +2,7 @@ import { expect, spyOn, test } from "bun:test";
 import { createHmac } from "node:crypto";
 import { readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { checkGitHubSignature } from "../src/github";
+import { checkGitHubSignature } from "../packages/plugin-github/src/github";
 import { startPaws } from "../src/index";
 import { setJournalSink } from "../src/journal";
 import { migratedHome } from "./helpers";
