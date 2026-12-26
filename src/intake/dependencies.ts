@@ -344,7 +344,9 @@ function blockerMerged(
       : ((yield* getConfirmedRemoteMergeSteps(q, blocker.id))?.mergeSha ?? null);
     return (
       isBlockerSatisfied({ ...blocker, mergeSha }) ||
-      (blocker.state === "completed" && states.get(id) === "completed")
+      (blocker.delivery === "merge" &&
+        blocker.state === "completed" &&
+        states.get(id) === "completed")
     );
   };
 }

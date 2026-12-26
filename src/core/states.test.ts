@@ -24,8 +24,15 @@ describe("isBlockerSatisfied", () => {
     for (const mode of [...TASK_MODES, null] as (TaskMode | null)[])
       for (const mergeSha of [null, "", "merge-sha"]) {
         test(`${state} ${mode} blocker with merge SHA ${mergeSha}`, () => {
-          expect(isBlockerSatisfied({ state, mode, mergeSha })).toBe(
+          const blocker = { state, mode, mergeSha, deliveredHead: null };
+          expect(isBlockerSatisfied({ ...blocker, delivery: "merge" })).toBe(
             satisfied.has(`${state}:${mode}`) && (state !== "merged" || !!mergeSha),
+          );
+          expect(
+            isBlockerSatisfied({ ...blocker, delivery: "local_branch", deliveredHead: "head" }),
+          ).toBe(
+            state === "completed" ||
+              (satisfied.has(`${state}:${mode}`) && (state !== "merged" || !!mergeSha)),
           );
         });
       }

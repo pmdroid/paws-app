@@ -81,6 +81,7 @@ export function* listHandMergeCandidatesSteps(
         and(
           inArray(workItem.state, ["awaiting_input", "paused"]),
           eq(workItem.cancelRequested, 0),
+          eq(workItem.delivery, "merge"),
           or(
             inArray(workItem.id, q.orm.select({ id: pr.itemId }).from(pr)),
             inArray(

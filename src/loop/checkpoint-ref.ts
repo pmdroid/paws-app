@@ -19,6 +19,7 @@ export async function deleteEndedCheckpointRef(input: {
   const target = await input.store.run(function* (q) {
     const item = yield* getWorkItemSteps(q, input.itemId);
     if (!item?.branchName || !isTerminalWorkItemState(item.state)) return "kept" as const;
+    if (item.delivery === "local_branch") return "kept" as const;
     if (yield* branchHeldByOtherItemSteps(q, item.branchName, item.id)) return "kept" as const;
     for (const row of yield* branchRunnerWorkSteps(q, item.branchName))
       if (row.endedAt === null || (yield* runTeardownOwnerSteps(q, row.runId)))

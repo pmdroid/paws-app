@@ -60,6 +60,7 @@ import {
   OUTBOX_ACTIVITY,
   transition,
   type Checkpoint,
+  type Delivery,
   type RestartReason,
   type WorkItemEvent,
   type WorkItemEventKind,
@@ -124,6 +125,8 @@ export type WorkItemRecord = {
   /* Invariant: A saved proposal's rank before start; null and normal are the same rank. */
   proposedPriority?: ProposedPriority | null;
   acceptedHead: string | null;
+  delivery: Delivery;
+  deliveredHead: string | null;
   agentMs: number;
   implementMs: number;
   fixMs: number;
@@ -337,7 +340,8 @@ export function* applyWorkItemEventSteps(
   if (
     isTerminalWorkItemState(next.state) &&
     !isTerminalWorkItemState(current.state) &&
-    next.branchName
+    next.branchName &&
+    next.delivery === "merge"
   ) {
     const endedAt = record.now ?? Date.now();
     yield* q.exec(
@@ -2014,6 +2018,8 @@ function mapItem({
     projectId: row.projectId ?? null,
     proposedPriority: (row.proposedPriority as ProposedPriority | null) ?? null,
     acceptedHead: row.acceptedHead ?? null,
+    delivery: row.delivery,
+    deliveredHead: row.deliveredHead,
     agentMs: row.agentMs ?? 0,
     implementMs: row.implementMs ?? 0,
     fixMs: row.fixMs ?? 0,
