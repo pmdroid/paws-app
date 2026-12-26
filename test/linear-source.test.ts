@@ -9,7 +9,6 @@ import {
   beginImplementRun,
   copyLinearStateToPluginSteps,
   effectiveLinearPluginPathSteps,
-  issueSourceInstallSteps,
   getWorkItemSteps,
   standaloneWorkspaceSteps,
   applyWorkItemEventSteps,
@@ -951,10 +950,7 @@ describe("Linear source in the source host", () => {
       });
       const response = installUrl
         ? await wiring.intakeWebhooks!.handleWebhook(installUrl.split("/").at(-1)!, request)
-        : await wiring.linearPath!.route(
-            request,
-            async () => new Response("old path", { status: 401 }),
-          );
+        : await wiring.linearPath!.route(request);
       await wiring.intake.drain();
       return response.status;
     };
@@ -1193,19 +1189,6 @@ describe("Linear source in the source host", () => {
         expect(
           linear.queries.find((entry) => entry.query.includes("mutation StartLinearSession")),
         ).toMatchObject({ token: "access-1", variables: { input: { [kind + "Id"]: id } } });
-        await store.db.run((q) =>
-          setLinearPluginPathSteps(q, {
-            workspaceId: "workspace",
-            mode: "watch",
-            changedBy: "ada",
-            now: Date.now(),
-          }),
-        );
-        expect(await wired.linearSessionStarterFor("workspace", builtin)).toBe(builtin);
-        await expect(start!({ kind, id }, "https://paws.example/dashboard/")).rejects.toThrow();
-        expect(
-          linear.queries.filter((entry) => entry.query.includes("mutation StartLinearSession")),
-        ).toHaveLength(1);
       } finally {
         await wired.host.stop();
         await wired.intake.stop();
@@ -1984,7 +1967,7 @@ describe("Linear source in the source host", () => {
     }
   });
 
-  test("an installation that never chose a default moves to the plugin once, with fresh state", async () => {
+  test("every workspace moves to the plugin at the first start, with fresh state, and stays there", async () => {
     const store = await tempStore();
     const home = tempHome();
     const secretsDir = join(home, "secrets");
@@ -2035,26 +2018,27 @@ describe("Linear source in the source host", () => {
       });
       await setSyncCursor(store.db, "linear", 700);
       await boot(1_000);
-      expect(await catchUp()).toEqual([{ value: { v: "700" } }]);
+      expect(await catchUp()).toEqual([{ value: { v: "700" } }, { value: { v: "700" } }]);
       expect(await effective("workspace")).toMatchObject({
         mode: "plugin",
         override: null,
         default: { mode: "plugin", changedAt: 1_000 },
       });
-      expect((await effective("stays")).mode).toBe("builtin");
-      const install = await store.db.run((q) => issueSourceInstallSteps(q, "stays", "linear"));
-      expect(install).toBeNull();
+      expect(await effective("stays")).toMatchObject({ mode: "plugin", override: null });
 
       await setSyncCursor(store.db, "linear", 900);
       await boot(2_000);
-      expect(await catchUp()).toEqual([{ value: { v: "700" } }]);
+      expect(await catchUp()).toEqual([{ value: { v: "700" } }, { value: { v: "700" } }]);
       expect((await effective("workspace")).default.changedAt).toBe(1_000);
 
       await store.db.transaction((q) =>
         setLinearPathDefaultSteps(q, { mode: "builtin", changedBy: "ada", now: 3_000 }),
       );
       await boot(4_000);
-      expect((await effective("workspace")).mode).toBe("builtin");
+      expect(await effective("workspace")).toMatchObject({
+        mode: "plugin",
+        default: { mode: "plugin", changedAt: 4_000 },
+      });
     } finally {
       await store.close();
       rmSync(home, { recursive: true, force: true });

@@ -35,13 +35,9 @@ import {
   WORKSPACE_COOKIE,
 } from "../../src/workspace";
 import { runtimeLinear, runtimeNativeFetch } from "./workspace-runtime-linear";
-import { probeExecutionRuntime } from "../local/execution-runtime";
 
 const mode = process.argv[2]!;
 const enabled = mode === "enabled" || mode === "remote";
-const realNow = Date.now;
-let executionClockOffset = 0;
-if (mode === "enabled") Date.now = () => realNow() + executionClockOffset;
 const source: EnvSource = { ...process.env, PAWS_PORT: "0", PAWS_HOST: "127.0.0.1" };
 if (mode === "remote") source.PAWS_EXECUTION = "remote";
 if (mode === "enabled") {
@@ -628,18 +624,6 @@ try {
         signerPreserved: true,
         revokedRunnerDenied: true,
       });
-      if (mode === "enabled")
-        await probeExecutionRuntime({
-          store: paws.store,
-          workspaceId: workspace.id,
-          secret: source.LINEAR_WEBHOOK_SECRET!,
-          catchUp: () => paws.catchUp(),
-          post: (body, eventHeaders) => call(browserPort, "/webhooks/linear", body, eventHeaders),
-          advance(ms) {
-            executionClockOffset += ms;
-          },
-          observe,
-        });
     }
   }
 } finally {

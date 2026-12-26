@@ -11,7 +11,7 @@ import {
   type JobLoopLiveness,
   type Q,
 } from "../src/db";
-import { createLinearPathRouter, type LinearUsage } from "../src/linear";
+import { createLinearWebhookRoute, type LinearUsage } from "../src/linear";
 import { RUNNER_ONLINE_MS } from "../src/runner-placement";
 import { RUNNER_LEASE_GRACE_MS } from "../src/runner-protocol";
 import { startServer, type HealthReport } from "../src/server";
@@ -384,18 +384,14 @@ describe("server health", () => {
       webhookTimestamp: NOW,
       agentSession: { id: "session-1", issue: { id: "issue-1", identifier: "PAS-1" } },
     });
-    const router = createLinearPathRouter({
-      webhookSecret: async () => "test-linear",
+    const route = createLinearWebhookRoute({
+      webhookSecrets: async () => ["test-linear"],
+      workspaceFor: async () => "ws-1",
       now: () => NOW,
       plugin: async () => Response.json({ ok: true }),
-      store: {
-        modeFor: async () => ({ workspaceId: "ws-1", mode: "plugin" }),
-        claim: async (input) => input.path,
-        record: async () => {},
-        setCursor: (name, cursorMs) => setSyncCursor(db, name, cursorMs),
-      },
+      setCursor: (name, cursorMs) => setSyncCursor(db, name, cursorMs),
     });
-    const delivered = await router.route(
+    const delivered = await route(
       new Request("http://127.0.0.1/webhooks/linear", {
         method: "POST",
         headers: {
@@ -404,7 +400,6 @@ describe("server health", () => {
         },
         body,
       }),
-      async () => new Response(null, { status: 500 }),
     );
     expect(delivered.status).toBe(200);
     const { body: report } = await probe(db);

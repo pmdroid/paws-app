@@ -189,21 +189,17 @@ try {
     const waited = !stopped;
     readiness.resolve();
     await stopping;
-    const { member, sessions, handled } = await withHomeStore(paws.paths.home, async (db) => ({
+    const { member, sessions } = await withHomeStore(paws.paths.home, async (db) => ({
       member: await workspaceMember(db, workspace.id, userId),
       sessions: (await db.run((q) => q.all(q.orm.select().from(q.t.workspaceSession)))).length,
-      handled: (await db.run((q) =>
-        q.one(q.orm.select({ handled: q.t.inboxEvent.handled }).from(q.t.inboxEvent)),
-      ))!,
     }));
     observe(
-      "shutdown joins an accepted permission change awaiting installation before closing workspace access",
-      accepted.status === 200 &&
+      "shutdown joins a permission change awaiting installation before closing workspace access",
+      accepted.status === 503 &&
         waited &&
         runtimeLinear.reads === 1 &&
         member?.active === false &&
         sessions === 0 &&
-        handled.handled === 1 &&
         failures.length === 0,
       {
         status: accepted.status,
@@ -211,7 +207,6 @@ try {
         reads: runtimeLinear.reads,
         memberActive: member?.active,
         sessions,
-        handled: handled.handled,
         unhandled: failures,
       },
     );
@@ -241,15 +236,12 @@ try {
     const beforeReady = { signedStatus, unsignedStatus, protectedStatus };
     readiness.resolve();
     await requests;
-    const persisted = (await paws.store.run((q) => q.all(q.orm.select().from(q.t.inboxEvent))))
-      .length;
     observe(
-      "pending installation keeps signed webhooks live and protected APIs closed",
-      beforeReady.signedStatus === 200 &&
+      "pending installation asks Linear to resend signed webhooks and keeps protected APIs closed",
+      beforeReady.signedStatus === 503 &&
         beforeReady.unsignedStatus === 401 &&
-        beforeReady.protectedStatus === 503 &&
-        persisted === 1,
-      { beforeReady, persisted },
+        beforeReady.protectedStatus === 503,
+      { beforeReady },
     );
   }
   const status = await read("/api/issues");
@@ -362,7 +354,7 @@ try {
       bad.status === 401 &&
         before === priorReads &&
         runtimeLinear.reads === priorReads + 1 &&
-        good.status === 200 &&
+        good.status === 503 &&
         member?.active === false &&
         remaining === 0,
       {
