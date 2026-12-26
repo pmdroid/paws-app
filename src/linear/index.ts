@@ -251,15 +251,13 @@ export type { FindingIssueAdapter, FindingIssueTitle } from "./finding-group-iss
 export { followUpSessionOwner } from "./session-owner";
 
 export {
-  createHootIssueTracker,
-  createHootLinearUser,
-  HootLinearReconnect,
-  hootUserIssueId,
-  type HootIssueScope,
+  createLinearProjectIssues,
+  type LinearProjectScope,
   type HootIssueActor,
-  type HootLinearToken,
 } from "./hoot-issues";
-export type HootIssueTracker = ReturnType<typeof import("./hoot-issues").createHootIssueTracker>;
+export type LinearProjectIssues = ReturnType<
+  typeof import("./hoot-issues").createLinearProjectIssues
+>;
 export {
   createLinearInstallAuth,
   createLinearSource,
