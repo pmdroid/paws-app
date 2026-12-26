@@ -26,11 +26,12 @@ import {
   type MovedPlugin,
 } from "../src/plugins";
 import { workspaceId } from "../src/workspace";
+import { refreshCloseoutPolicySummary } from "../src/loop";
 import { archive, type Entry } from "./packaged-plugin";
 import { tempStore } from "./pglite";
 import { seed, withoutForeignKeys } from "./pglite-fixtures";
 import { vmAllocationChecks } from "../src/issue-vm";
-import { NOW, workspaceWithRunners } from "./runner-slot-fixture";
+import { NOW, REPOSITORY, workspaceWithRunners } from "./runner-slot-fixture";
 
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -284,15 +285,15 @@ test("a check installs like other plugins, and stays while open work needs it", 
   const refused = () =>
     expect(packages.remove(actor, NAME)).rejects.toThrow("Open work still needs this check.");
   await bindWorkItemRepository(db, id, {
-    owner: "Acme",
-    repo: "Widgets",
-    remoteUrl: "https://github.test/Acme/Widgets",
+    owner: "Pmdroid",
+    repo: "Paws-App",
+    remoteUrl: "https://github.test/Pmdroid/Paws-App",
   });
   const summary = (stages: string[], readAt: number) =>
     db.run((q) =>
       saveCloseoutPolicySummarySteps(q, {
         workspaceId: actor.workspaceId,
-        repository: "acme/widgets",
+        repository: REPOSITORY,
         commit: "a",
         readAt,
         summary: { ok: true, commit: "a", rerun: null, checks: [], stages },
@@ -300,7 +301,29 @@ test("a check installs like other plugins, and stays while open work needs it", 
     );
   await summary(["other", "acme-check"], NOW);
   await refused();
-  await summary(["other"], NOW + 1);
+  const later = NOW + 7 * 60 * 60_000;
+  const refresh = (now: number) =>
+    refreshCloseoutPolicySummary({
+      store: db,
+      pawsRoot: "/unused",
+      github: () => {
+        throw new Error("GitHub is down");
+      },
+      signal: new AbortController().signal,
+      now,
+      resolveRepository: () => ({ owner: "pmdroid", repo: "paws-app", remoteUrl: "" }),
+    });
+  expect(await refresh(NOW + 1)).toBe(false);
+  // Why: An unreadable policy must not free a plugin that open work still needs.
+  expect(await refresh(later)).toBe(true);
+  await refused();
+  await summary(["other"], later + 1);
+  expect(await refresh(later + 2)).toBe(false);
+  await seed(db, (q) =>
+    q.orm.update(q.t.closeoutPolicySummary).set({ summary: { ok: true, commit: "a", checks: [] } }),
+  );
+  // Why: An older Paws saved no stage names, so its summary is read again at once.
+  expect(await refresh(later + 2)).toBe(true);
   expect(await packages.remove(actor, NAME)).toBe(true);
 
   await install();

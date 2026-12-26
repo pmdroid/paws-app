@@ -52,7 +52,9 @@ test("verify registration pins trusted inputs and refuses invalid configuration,
     const work = closeoutStages([{ plugin: { ...plugin, phase: "work" } }], host);
     await expect(usable(work, name)).rejects.toThrow("isn't installed");
     expect(() => verifyRegistrations([entry], [entry])).toThrow("Two verify stages are named");
-    await expect(usable(stages, name, { count: "bad" })).rejects.toThrow("invalid startup config");
+    await expect(usable(stages, name, { count: "bad" })).rejects.toThrow(
+      "doesn't accept this check's settings",
+    );
     const candidate = {
       base: attempt.base,
       head: attempt.head,
@@ -143,6 +145,9 @@ test("a check whose plugin can't run says which plugin it needs and why", async 
     expect(
       await hold(closeoutStages([{ plugin: stage(["storeEvidence"], pass) }], host)),
     ).toMatchObject({ hold: expect.stringContaining("saves evidence") });
+    expect(await closeoutStages(stages, host).resolve(name, { count: "two" }, "shelves")).toEqual({
+      hold: "shelves needs the verify-widgets plugin, which doesn't accept this check's settings. Correct them on main.",
+    });
   } finally {
     await close();
   }

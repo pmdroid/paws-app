@@ -66,21 +66,32 @@ export function resolvePipeline(
   );
 }
 
+export function changedStage(
+  home: string,
+  pipeline: Pipeline | undefined,
+  registrations: readonly VerifyRegistration[] = [],
+): string | undefined {
+  if (!pipeline?.length || !experimentalSettings(home).pluginSystem) return;
+  // Why: Closeout holds the work while a stage is missing. Its plugin can come back in the same version.
+  return pipeline.find((pinned) =>
+    registrations.some(
+      ({ plugin: { definition } }) =>
+        definition.name === pinned.stageId &&
+        definition.implementationVersion !== pinned.implementationVersion,
+    ),
+  )?.stageId;
+}
+
 export function checkPipeline(
   home: string,
   pipeline: Pipeline | undefined,
   registrations: readonly VerifyRegistration[] = [],
 ) {
   if (!pipeline?.length || !experimentalSettings(home).pluginSystem) return;
-  for (const pinned of pipeline) {
-    const stage = registrations.find(
-      ({ plugin }) => plugin.definition.name === pinned.stageId,
-    )?.plugin;
-    // Why: Closeout holds the work while a stage is missing. Its plugin can come back in the same version.
-    if (stage && stage.definition.implementationVersion !== pinned.implementationVersion)
-      throw new PluginConfigError(
-        `The ${pinned.stageId} plugin changed during this attempt. Start a new attempt.`,
-      );
-  }
+  const changed = changedStage(home, pipeline, registrations);
+  if (changed)
+    throw new PluginConfigError(
+      `The ${changed} plugin changed during this attempt. Retry to start a new attempt.`,
+    );
   return pipeline;
 }

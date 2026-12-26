@@ -42,7 +42,7 @@ import {
   localRepositoryNamesSteps,
   repositoryNameSteps,
 } from "../db";
-import { resolvePipeline, checkPipeline, type Pipeline } from "./pipeline";
+import { resolvePipeline, changedStage, checkPipeline, type Pipeline } from "./pipeline";
 import { pluginSettings, type PluginHost } from "./plugin-inputs";
 import { hostPart } from "../code-host";
 import {
@@ -6486,7 +6486,12 @@ export class Orchestrator {
         fromCiFix?.since,
         options.heldCheck,
         options.reverifyJobId,
-      ).catch((error: unknown) => this.askForeignCommits(item, error));
+      ).catch(async (error: unknown) => {
+        if (!(error instanceof PluginConfigError)) return this.askForeignCommits(item, error);
+        await assertOwned();
+        await this.fail(item, "plugin_configuration", error.message);
+        return null;
+      });
       if (result === null) return;
       await assertOwned();
       const owner = this.options.remoteExecution
@@ -12479,11 +12484,27 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     return true;
   }
 
+  private async pipelineOutdated(item: WorkItemRecord): Promise<boolean> {
+    const runId = item.currentRunId;
+    if (!runId) return false;
+    const saved = (await this.readProfileSnapshot(runId))?.pipeline;
+    return (
+      changedStage(this.options.pawsRoot, saved, this.options.verifyStages) !== undefined &&
+      // Invariant: A runner that still works on the run keeps it, so two runs never share a branch.
+      !(await this.store.run((q) =>
+        runnerHoldsRunWorkSteps(q, runId, this.now(), item.cancelRequested),
+      ))
+    );
+  }
+
   private async ensureRun(item: WorkItemRecord, fresh = false): Promise<{ id: string }> {
     if (!fresh && item.currentRunId)
       fresh =
         (await this.readProfileSnapshot(item.currentRunId))?.routeExceeded?.runId ===
         item.currentRunId;
+    // Why: A run keeps the plugin versions it started with, so changed ones need another run.
+    const outdated = !fresh && (await this.pipelineOutdated(item));
+    fresh ||= outdated;
     if (item.currentRunId !== null && !fresh) {
       const existing = await this.store.run((q) => getRunSteps(q, item.currentRunId!));
       if (existing && (existing.status === "active" || existing.status === "ended")) {
@@ -12579,7 +12600,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const sessionId = this.questionSession(item);
     const implementer = selection.profiles.implementer;
     const created = await this.store.transaction(function* (q) {
-      if (cooled && previousRunId) yield* markRunSteps(q, previousRunId, "ended", now);
+      if ((cooled || outdated) && previousRunId)
+        yield* markRunSteps(q, previousRunId, "ended", now);
       const run = yield* insertRunSteps(q, {
         itemId: item.id,
         now,

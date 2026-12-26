@@ -70,7 +70,11 @@ export function* staleCloseoutPolicySteps(q: Q, now: number) {
     const names = yield* listWorkspaceRepositoryNamesSteps(q, workspaceId);
     const summaries = yield* closeoutPolicySummariesSteps(q, workspaceId);
     for (const repository of names) {
-      const readAt = summaries.get(repository.toLowerCase())?.readAt ?? -Infinity;
+      const saved = summaries.get(repository.toLowerCase());
+      // Why: A summary saved by an older Paws doesn't name the stages that the policy uses.
+      const summary = saved?.summary as { ok: boolean; stages?: unknown } | undefined;
+      const complete = saved && (!summary?.ok || summary.stages !== undefined);
+      const readAt = complete ? saved.readAt : -Infinity;
       if (readAt < cutoff && (!oldest || readAt < oldest.readAt))
         oldest = { workspaceId, repository, readAt };
     }

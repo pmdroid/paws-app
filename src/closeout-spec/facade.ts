@@ -546,7 +546,7 @@ export type PolicySummary =
       /* Why: The stages that the policy names, so that a plugin still in use isn't removed. */
       stages: string[];
     }
-  | { ok: false; commit?: string; message: string };
+  | { ok: false; commit?: string; message: string; stages?: string[] };
 
 const NOT_FETCHED_MESSAGE = "Paws hasn't fetched this repository yet";
 

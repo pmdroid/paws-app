@@ -90,7 +90,12 @@ export function closeoutStages(
         return hold(`which needs ${lacking.join(" and ")}. Paws can't give a check that yet.`);
       if (needs.includes("storeEvidence") && !host.evidence)
         return hold("which saves evidence. Paws can't store that without a public address.");
-      const invoke = installStage(entry.plugin, config);
+      let invoke: ReturnType<typeof installStage>;
+      try {
+        invoke = installStage(entry.plugin, config);
+      } catch {
+        return hold("which doesn't accept this check's settings. Correct them on main.");
+      }
       const repository = host.repository;
       if (!repository) throw new Error("Missing verifier repository");
       signal.throwIfAborted();

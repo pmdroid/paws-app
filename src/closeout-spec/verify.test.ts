@@ -110,7 +110,11 @@ test("a check that can't run blocks with its reason, also when its plugin goes a
         message: decision.items[0]!.message,
       };
     };
-    const held = { decision: "blocked", state: "unsupported", message: hold.hold };
+    const held = {
+      decision: "blocked" as const,
+      state: "unsupported" as const,
+      message: hold.hold,
+    };
     expect(await check()).toEqual(held);
     version = "1";
     leaves = true;
