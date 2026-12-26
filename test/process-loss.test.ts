@@ -271,7 +271,7 @@ test("a web replaced after acknowledging and a killed run owner lose no accepted
   await seed(db, (q) =>
     q.orm
       .update(q.t.workItem)
-      .set({ state: "completed", sessionKey: null })
+      .set({ state: "completed", sessionKey: null, linearIssueId: null, linearIdentifier: null })
       .where(eq(q.t.workItem.id, "acme-2")),
   );
   await bindWorkItemRepository(db, "acme-1", {
