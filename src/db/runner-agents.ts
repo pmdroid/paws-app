@@ -2,6 +2,7 @@ import { legacyAgent } from "../runner-protocol";
 import { requireAgentId } from "./agent-id";
 import { and, eq, exists, inArray, ne, isNull, sql } from "drizzle-orm";
 import { type ApprovedAgentPackage, type Q, type Db, type Steps } from "./db";
+import { workspaceAgent } from "./workspace-agents";
 import { auditWorkspaceAccessSteps } from "./workspace";
 import { agentCatalogSummarySteps, readAgentVersionSteps } from "./agent-versions";
 
@@ -353,6 +354,41 @@ export function* runnerAgentPackageStateSteps(
       ),
   );
   return failed ? "failed" : "waiting";
+}
+
+const ISSUE_VM_AGENT_RETRY_MS = 2 * 60_000;
+const ISSUE_VM_AGENT_HOLD_MS = 30_000;
+
+/* Invariant: The failed report of the agent that a new issue VM waits for, during the time Paws
+ * leaves that agent out of its replies. The installer runs a request once and notices a missing
+ * one only when it starts, so the agent stays out long enough for that. A VM past its creation is
+ * never touched, because leaving an agent out also removes the version that is there.
+ */
+export function* heldIssueVmAgentSteps(q: Q, runnerId: string, at: number) {
+  const { runnerAgent: a, issueVm: v } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .select({ report: a, vm: v })
+      .from(a)
+      .innerJoin(v, and(eq(v.runnerId, a.runnerId), eq(v.state, "creating")))
+      .where(and(eq(a.runnerId, runnerId), eq(a.status, "failed"))),
+  );
+  const row = rows.find(
+    ({ report, vm }) =>
+      report.agent === vm.spec?.probeAgent &&
+      report.targetId === workspaceAgent(q, vm.workspaceId, report.agent)?.program?.id,
+  )?.report;
+  if (!row) return null;
+  const age = (at - row.reportedAt) % (ISSUE_VM_AGENT_RETRY_MS + ISSUE_VM_AGENT_HOLD_MS);
+  if (age < ISSUE_VM_AGENT_RETRY_MS) return null;
+  const { agent, version, error, targetId } = row;
+  return {
+    agent,
+    status: "failed" as const,
+    version,
+    ...(error !== null && { error }),
+    ...(targetId !== null && { target: targetId }),
+  };
 }
 
 const AGENT_UPDATE_STALL_MS = 2 * 60 * 60 * 1000;

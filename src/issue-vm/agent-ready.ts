@@ -37,7 +37,9 @@ export function* issueVmAgentSteps(q: Q, vm: Pick<IssueVm, "workspaceId" | "runn
       (report?.status === "current" && report.version === program.version) ||
       (packaged !== undefined && report?.status === "failed"),
     error,
-    line: error ? redactAgentText(`could not install ${name}: ${error}`) : `installing ${name}`,
+    line: error
+      ? redactAgentText(`could not install ${name}, trying again: ${error}`)
+      : `installing ${name}`,
   };
 }
 
@@ -51,8 +53,8 @@ function* meterWaitSteps(q: Q, vm: IssueVm, at: number) {
 
 export class IssueVmAgentError extends Error {}
 
-/* Invariant: A new VM counts as started only once its runner reports the item's agent. A reason why
- * it can't be installed fails the VM at the start deadline, and the item then gets another VM.
+/* Invariant: A new VM counts as started only once its runner reports the item's agent. A download
+ * that fails is tried again on that VM until the start deadline, and its reason fails the VM then.
  * A VM that is no longer wanted awake still finishes this, because nothing repairs its agent later.
  */
 export async function waitForIssueVmAgent(
