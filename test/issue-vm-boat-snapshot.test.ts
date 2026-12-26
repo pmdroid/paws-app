@@ -100,6 +100,9 @@ function setup(boatOptions: FakeBoatOptions = {}) {
   const creates = () => boat.calls.filter((call) => call.operation === "createVm");
   return {
     boat,
+    plugin,
+    current,
+    clock,
     adapter,
     bootstrap,
     snapshots,
@@ -339,4 +342,48 @@ test("turning off preparation during a restart still removes the recorded build 
   await w.open().run(new AbortController().signal);
   expect(w.boat.sandboxes.size).toBe(0);
   expect(w.creates()).toHaveLength(before);
+});
+
+test("a provider builds and checks with the selected options and never crosses zones", async () => {
+  const w = setup();
+  const settings = {
+    scope: "installation",
+    restartRequired: true,
+    fields: [{ id: "zone", type: "text", label: "Zone", required: true }],
+  } as const;
+  const plugin = {
+    ...w.plugin,
+    definition: { ...w.plugin.definition, vm: { ...w.plugin.definition.vm!, settings } },
+  };
+  const seen: unknown[] = [];
+  const create = plugin.adapter.create;
+  plugin.adapter.create = async (name, spec, key, reporter) => {
+    seen.push(spec.options);
+    return create(name, spec, key, reporter);
+  };
+  const job = (options: Record<string, string>) =>
+    createVmSnapshots({
+      store: db,
+      plugin,
+      bootstrap: w.current,
+      clock: w.clock,
+      startupVmOptions: { installation: { boat: options } },
+      enabled: () => true,
+      readToken: () => "fake",
+      controlPlaneUrl: "https://one.example",
+    })!;
+  const signal = new AbortController().signal;
+  await job({}).run(signal);
+  expect(seen).toEqual([]);
+  const first = job({ zone: "east", undeclared: "ignored" });
+  await first.run(signal);
+  expect(seen).toEqual([{ zone: "east" }, { zone: "east" }]);
+  const east = await first.prepared.find({ zone: "east" });
+  expect(east).not.toBeNull();
+  expect(await first.prepared.find({ zone: "west" })).toBeNull();
+  const second = job({ zone: "west" });
+  await second.run(signal);
+  const west = await second.prepared.find({ zone: "west" });
+  expect(west).not.toBeNull();
+  expect(west).not.toBe(east);
 });

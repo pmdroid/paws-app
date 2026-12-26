@@ -5,6 +5,7 @@ import { afterEach, expect, spyOn, test } from "bun:test";
 import { git } from "./git";
 import { setJournalSink } from "../journal";
 import * as gitCommands from "./git";
+import { AccountRedaction } from "./account-redaction";
 import { minimalAgentEnv } from "./env";
 import { executeItem } from "./executor";
 import { runAgent, withTimeout } from "./run";
@@ -3095,4 +3096,115 @@ test("a key matching a protocol field preserves the ACP response envelope", asyn
   });
   expect(result.stopReason).toBe("error");
   expect(result.errorMessage).toContain("provider refused");
+});
+
+const streamTool: FakeStep = {
+  type: "update",
+  update: { sessionUpdate: "tool_call", toolCallId: "read", title: "Inspect" },
+};
+async function accountStream(key: string, steps: FakeScript["steps"], resetOnTool = false) {
+  const accountRedaction = new AccountRedaction();
+  accountRedaction.resetOnTool = resetOnTool;
+  const { home, root, pawsRoot, worktree } = await layoutRepo();
+  await writeFile(
+    join(pawsRoot, "api-key.json"),
+    JSON.stringify({ kind: "api_key", agent: "claude", key }),
+  );
+  const files = await writeScript(root, { steps });
+  const events: AcpEvent[] = [];
+  const result = await runAgent({
+    role: "implementer",
+    profile: { agent: "claude", model: null },
+    itemId: "ENG-1",
+    runId: "chunked-account",
+    accountRedaction,
+    prompt: "reply",
+    worktreePath: worktree,
+    pawsRoot,
+    checkpoint: false,
+    env: { HOME: home, PATH: process.env.PATH },
+    command: process.execPath,
+    args: fakeAgentArgs(files),
+    onEvent: (event) => void events.push(event),
+  });
+  const transcript = await readFile(result.transcriptPath!, "utf8");
+  return { events, transcript };
+}
+
+test("account values split across ACP message and thought chunks stay out of transcripts and live output", async () => {
+  const key = "synthetic-test-account-value";
+  const update = (text: string, thought = false): FakeScript["steps"][number] => ({
+    type: "update",
+    update: {
+      sessionUpdate: thought ? "agent_thought_chunk" : "agent_message_chunk",
+      content: { type: "text", text },
+    },
+  });
+  const { events, transcript } = await accountStream(key, [
+    update("Answer: synthetic-"),
+    update("Reason: synthe", true),
+    update("test-account-"),
+    update("tic-test-account-value", true),
+    update("value and syn"),
+    streamTool,
+    update("tax matters"),
+    update(key.slice(0, -1), true),
+    { type: "end" },
+  ]);
+  const lines = transcript
+    .trim()
+    .split("\n")
+    .map((line) => (JSON.parse(line) as { event: AcpEvent }).event);
+  for (const source of [events, lines]) {
+    const text = (name: "agent_message_chunk" | "agent_thought_chunk") =>
+      source
+        .flatMap((event) =>
+          event.type === "session_update" &&
+          event.update.sessionUpdate === name &&
+          event.update.content.type === "text"
+            ? [event.update.content.text]
+            : [],
+        )
+        .join("");
+    expect(text("agent_message_chunk")).toBe("Answer: [redacted] and syntax matters");
+    expect(text("agent_thought_chunk")).toBe("Reason: [redacted]*");
+    expect(JSON.stringify(source)).not.toContain("test-account-");
+  }
+});
+
+test("a tool resets the answer and an interrupted turn withholds its last account fragment", async () => {
+  const key = "synthetic-account-value";
+  const message = (text: string): FakeScript["steps"][number] => ({
+    type: "update",
+    update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } },
+  });
+  const { events, transcript } = await accountStream(
+    key,
+    [
+      message("checking files"),
+      streamTool,
+      message("Done "),
+      message(key.slice(0, -1)),
+      { type: "turn_error", message: "interrupted", data: {} },
+    ],
+    true,
+  );
+  expect(transcript).not.toContain(key.slice(0, -1));
+  expect(JSON.stringify(events)).not.toContain(key.slice(0, -1));
+  const boundary = events.findIndex(
+    (event) => event.type === "session_update" && event.update.sessionUpdate === "tool_call",
+  );
+  expect(boundary).toBeGreaterThan(0);
+  expect(
+    events
+      .slice(boundary + 1)
+      .flatMap((event) =>
+        event.type === "session_update" &&
+        event.update.sessionUpdate === "agent_message_chunk" &&
+        event.update.content.type === "text"
+          ? [event.update.content.text]
+          : [],
+      )
+      .join(""),
+  ).toBe("Done ");
 });

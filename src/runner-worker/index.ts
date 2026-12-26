@@ -102,6 +102,7 @@ import {
   runWithShellRecovery,
   accountHomeEnv,
   AccountRedaction,
+  nativeAccountValues,
   accountAgentEnv,
   minimalAgentEnv,
   reconstructAcpPrompt,
@@ -157,6 +158,7 @@ import {
   RUNNER_PRESERVE_STALLED_ID,
   runnerCheckpointRequestId,
   runnerCheckpointPublishedId,
+  RUNNER_CODE_ADDRESS_ID,
   runnerGitHubReadId,
   runnerGitHubReadFailedId,
   GITHUB_READ_TOKENS_PER_TURN,
@@ -281,6 +283,7 @@ export interface RunnerWorkerOptions {
   checkpointPublished?: (sequence: number) => string | null;
   checkpointIntervalMs?: number;
   livePreviewSystem?: LivePreviewSystem;
+  codeAddress?: () => string | undefined;
   githubRead?: GitHubReadSource;
   githubReadFailures?: () => readonly GitHubReadFailure[];
   githubReadConfirmMs?: number;
@@ -1405,6 +1408,7 @@ export async function executeRunnerCommand(
   let checkout: string | undefined;
   let runTemp: string | undefined;
   const redaction = new AccountRedaction();
+  redaction.resetOnTool = !!talk;
   // Security: A short account value must not obscure a longer GitHub token prefix.
   if (command.type === "run" && command.githubRead)
     redaction.beforeText = (text) => redactGitHubTokens(text, githubRead?.tokens());
@@ -1509,7 +1513,12 @@ export async function executeRunnerCommand(
   };
   const agentKeys = (keysHome: string, agents = ["claude", "codex", "opencode"]) => {
     try {
-      return agents.flatMap((name) => Object.values(accountAgentEnv(name, keysHome)));
+      if (!binding) return [];
+      return [
+        ...agents.flatMap((name) => Object.values(accountAgentEnv(name, keysHome))),
+        ...nativeAccountValues(home, binding.agent),
+        ...(keysHome === home ? [] : nativeAccountValues(keysHome, binding.agent)),
+      ];
     } catch {
       return null;
     }
@@ -2630,7 +2639,7 @@ export async function executeRunnerCommand(
       try {
         if (!turn.sessionId) throw new Error("The agent reported no session to save");
         const sessionId = turn.sessionId;
-        redaction.remember(agentKeys(agentEnv.HOME ?? home, [binding.agent]) ?? []);
+        redaction.refresh?.();
         await bounded("snapshot", async (signal) =>
           snapshotAgentSession(
             { ...options, home, signal },
@@ -2736,8 +2745,7 @@ export async function executeRunnerCommand(
               worktree,
               head: saved.sha,
               bases,
-              remoteUrl: run.repository.remoteUrl,
-              token: githubRead?.tokens().at(-1),
+              remoteUrl: options.codeAddress?.(),
               env,
               signal: options.signal,
             });
@@ -2897,8 +2905,16 @@ export async function executeRunnerCommand(
       await options.answer(requestId, options.signal ?? new AbortController().signal);
     }
     enterPhase("agent");
-    const rememberAccount = () =>
-      redaction.remember(agentKeys(agentEnv.HOME ?? home, [binding.agent]) ?? []);
+    const rememberAccount = () => {
+      const keysHome = agentEnv.HOME ?? home;
+      const values = agentKeys(keysHome, [binding.agent]);
+      if (values) redaction.remember(values);
+      else {
+        // Security: Preserve the fixed launcher's own validation error but never ignore an unreadable native store.
+        redaction.remember(nativeAccountValues(home, binding.agent));
+        if (keysHome !== home) redaction.remember(nativeAccountValues(keysHome, binding.agent));
+      }
+    };
     redaction.refresh = rememberAccount;
     rememberAccount();
     const turn: RunAgentResult = options.preserveStalled
@@ -3173,8 +3189,7 @@ export async function executeRunnerCommand(
             worktree,
             head: sha,
             bases: excluded,
-            remoteUrl: command.repository.remoteUrl,
-            token: githubRead?.tokens().at(-1),
+            remoteUrl: options.codeAddress?.(),
             env,
             signal: options.signal,
           });
@@ -3587,6 +3602,8 @@ export async function runRunnerWorker(options: {
               await delay(250, undefined, { signal });
             }
           },
+          codeAddress: () =>
+            readRunnerAnswer(spool, options.executionId, RUNNER_CODE_ADDRESS_ID)?.answer,
           githubRead(sequence: number) {
             const published = readRunnerAnswer(
               spool,

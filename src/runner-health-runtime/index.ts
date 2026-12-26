@@ -100,8 +100,7 @@ export async function openRunnerHealthRuntime(options: {
         RunnerDaemon,
         | "pollHelperCommands"
         | "helperLease"
-        | "helperRepositoryCredential"
-        | "helperProbeCredential"
+        | "gitRelay"
         | "postHelperResult"
         | "carriesCredential"
         | "credentialRecipient"
@@ -258,14 +257,13 @@ export async function openRunnerHealthRuntime(options: {
       posting = undefined;
     });
   }
+  async function openRelay({ command }: Entry, repository: string) {
+    if (!options.daemon.gitRelay) throw new Error("Runner helper repositories are unavailable");
+    return options.daemon.gitRelay.open({ kind: "helper", commandId: command.id, repository });
+  }
   async function snapshot(entry: Entry, repository: string) {
-    if (!options.daemon.helperRepositoryCredential)
-      throw new Error("Runner helper repositories are unavailable");
+    const relay = await openRelay(entry, repository);
     const signal = AbortSignal.timeout(HELPER_REPOSITORY_MS);
-    const credential = await options.daemon.helperRepositoryCredential(
-      entry.command.id,
-      repository,
-    );
     const [owner, repo] = repository.split("/") as [string, string];
     const workspace = join(options.root, "repositories", entry.id, owner, repo);
     const env = {
@@ -279,17 +277,16 @@ export async function openRunnerHealthRuntime(options: {
       const prepared = await prepareRepositorySnapshot({
         owner,
         repo,
-        remoteUrl: credential.remoteUrl,
+        remoteUrl: relay.url,
         workspace,
-        commit: credential.commit,
         maxArchiveBytes: 536_870_912,
         signal,
         env,
         async networkGit(args) {
           await (options.networkGit ?? runGitHubGit)({
             operation: "clone",
-            remoteUrl: credential.remoteUrl,
-            token: credential.token,
+            remoteUrl: relay.url,
+            token: null,
             cwd: options.root,
             dest: args.at(-1)!,
             env,
@@ -311,13 +308,18 @@ export async function openRunnerHealthRuntime(options: {
     } catch (error) {
       await removeSnapshot(workspace);
       throw error;
+    } finally {
+      await relay.close();
     }
   }
   async function probeBundle(entry: Entry) {
-    if (!options.daemon.helperProbeCredential)
-      throw new Error("Runner helper repositories are unavailable");
+    const { command } = entry;
+    const repository =
+      command.type === "helper" && command.purpose === "probe_write"
+        ? command.probe?.repository
+        : undefined;
+    if (!repository) throw new Error("Runner helper takes no repository.");
     const signal = AbortSignal.timeout(HELPER_REPOSITORY_MS);
-    const credential = await options.daemon.helperProbeCredential(entry.command.id);
     const directory = join(options.root, "repositories", entry.id);
     const mirror = join(directory, "probe.git");
     const bundle = join(directory, "probe.bundle");
@@ -330,16 +332,21 @@ export async function openRunnerHealthRuntime(options: {
     };
     mkdirSync(directory, { recursive: true, mode: 0o700 });
     await git(["init", "-q", "--bare", mirror], { env, signal });
-    await (options.networkGit ?? runGitHubGit)({
-      operation: "fetch",
-      remoteUrl: credential.remoteUrl,
-      token: credential.token,
-      cwd: options.root,
-      dest: mirror,
-      refspec: "+refs/heads/main:refs/heads/main",
-      env,
-      signal,
-    });
+    const relay = await openRelay(entry, repository);
+    try {
+      await (options.networkGit ?? runGitHubGit)({
+        operation: "fetch",
+        remoteUrl: relay.url,
+        token: null,
+        cwd: options.root,
+        dest: mirror,
+        refspec: "+refs/heads/main:refs/heads/main",
+        env,
+        signal,
+      });
+    } finally {
+      await relay.close();
+    }
     await git(["--git-dir", mirror, "bundle", "create", "-q", bundle, "refs/heads/main"], {
       env,
       signal,
@@ -688,7 +695,7 @@ export async function openRunnerHealthRuntime(options: {
         check(entry);
         setPhase(id, "running");
         options.onHealth?.(null);
-        if (entry.repositories && options.daemon.helperRepositoryCredential)
+        if (entry.repositories && options.daemon.gitRelay)
           entry.repositories.timer = setInterval(() => adding(entry), 250);
         await options.daemon
           .acknowledgeCommand(command.id)

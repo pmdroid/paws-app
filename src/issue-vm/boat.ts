@@ -36,7 +36,7 @@ import { BoatIssueVmError, WakeCheckError } from "./wake-error";
 export type IssueBoatVmAdapter = ReturnType<typeof createBoatVmPlugin>["adapter"];
 
 export type PreparedSnapshots = {
-  find(): Promise<string | null>;
+  find(options?: Readonly<Record<string, string | boolean>>): Promise<string | null>;
   reject(snapshot: string, reason: string): Promise<void>;
 };
 
@@ -95,6 +95,7 @@ const SYSTEM_CLOCK: BootstrapClock = {
 
 type RemoteVmOptions = Omit<BoatIssueVmOptions, "adapter"> & {
   provider: string;
+  imageOptions?: Readonly<Record<string, string | boolean>>;
   adapter: VmProviderPlugin["adapter"];
   strategy: Extract<VmRunnerBootstrap, { kind: "remote-exec" }>;
   sleep: boolean;
@@ -200,6 +201,7 @@ export function createRemoteVmLifecycle(options: RemoteVmOptions) {
         name,
         {
           ...size,
+          ...(options.imageOptions ? { options: { ...options.imageOptions } } : {}),
           ...(request.from ? { snapshot: request.from } : {}),
           ...(request.ttlSeconds === undefined ? {} : { ttlSeconds: request.ttlSeconds }),
         },

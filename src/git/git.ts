@@ -140,7 +140,12 @@ export async function git(
 
 export function redact(token: string, text: string): string {
   const scrubbed = token.length === 0 ? text : text.split(token).join("[redacted]");
-  return scrubbed.replace(/\b(gh[pousr]_|github_pat_)[A-Za-z0-9_]+/g, "[redacted]");
+  return (
+    scrubbed
+      .replace(/\b(gh[pousr]_|github_pat_)[A-Za-z0-9_]+/g, "[redacted]")
+      // Security: Whoever knows a runner's relay address can read the run's repository through it.
+      .replace(/http:\/\/(?:paws:[^@\s]+@)?127\.0\.0\.1:\d+\/git\b/g, "Paws")
+  );
 }
 
 export function isMissingWorkingFolder(error: unknown): boolean {

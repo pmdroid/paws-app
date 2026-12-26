@@ -1,4 +1,4 @@
-import { AccountRedaction } from "./account-redaction";
+import { AccountRedaction, accountChunks } from "./account-redaction";
 import { journal, journalCaught } from "../journal";
 import { appendFile, lstat, mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -274,7 +274,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
   ]);
   let bridge: AskTeamBridge | undefined;
   let emitQueue: Promise<void> = Promise.resolve();
-  const emit: AcpEventListener = (raw) => {
+  const emit = accountChunks(redaction, (raw) => {
     const event = { ...redaction.record(raw, true), type: raw.type } as typeof raw;
     const emitted = emitQueue.then(async () => {
       const record = { t: new Date().toISOString(), event };
@@ -288,7 +288,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
       journalCaught(redaction.caught(caughtError4), "run.runAgent", options.itemId);
     });
     return emitted;
-  };
+  });
   const reported = (sent: void | Promise<void>) =>
     Promise.resolve(sent).catch((caughtError) => {
       journalCaught(redaction.caught(caughtError), "run.runAgent.reported", options.itemId);

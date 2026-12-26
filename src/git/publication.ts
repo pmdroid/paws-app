@@ -47,6 +47,15 @@ export function publicationRemote(url: string): void {
   }
 }
 
+const RUNNER_RELAY = /^http:\/\/127\.0\.0\.1:\d+\/git$/;
+const RELAY_ADDRESS = /^http:\/\/paws:([\w-]{43})@(127\.0\.0\.1:\d+\/git)$/;
+
+// Security: Every user of a machine sees Git's arguments, so a relay's secret never goes there.
+export function relayAccess(address: string): { remoteUrl: string; token: string } | null {
+  const [, token, rest] = RELAY_ADDRESS.exec(address) ?? [];
+  return token && rest ? { remoteUrl: `http://${rest}`, token } : null;
+}
+
 export const PUBLICATION_STAGING_FAILURE = "Paws could not stage the candidate for publication";
 
 class PublicationStagingError extends GitCommandError {
@@ -348,13 +357,17 @@ export function publicationExec(
     const command = args[operation]!;
     const remote = args.slice(operation + 1).find((arg) => !arg.startsWith("-"));
     if (!remote) throw new Error("publication needs an explicit remote");
-    publicationRemote(remote);
+    const relay = command !== "push" && RUNNER_RELAY.test(remote);
+    if (!relay) publicationRemote(remote);
     const objects = args.slice(args.indexOf(remote, operation) + 1);
     const byId =
       command === "fetch" &&
       objects.length > 0 &&
       objects.every((arg) => /^[a-f0-9]{40,64}$/.test(arg));
-    const call = { gitExec, credential, args, options, command, remote, operation, objects: byId };
+    const call = {
+      ...{ gitExec, credential, args, options, command, remote, operation, relay },
+      objects: byId,
+    };
     const persistent =
       (command === "push" || (command === "fetch" && !byId)) && persistentRepository(root, remote);
     if (!persistent) return publish(call);
@@ -392,6 +405,7 @@ async function publish(
     remote: string;
     operation: number;
     objects: boolean;
+    relay: boolean;
   },
   persistent?: { repository: string; stale: boolean },
 ): Promise<{ stdout: string; stderr: string }> {
@@ -446,6 +460,7 @@ async function publish(
       signal: options.signal,
       env: {
         ...env,
+        ...(call.relay ? { GIT_ALLOW_PROTOCOL: "http" } : {}),
         ...(path.isAbsolute(remote) ? {} : { PAWS_GITHUB_TOKEN: options.env.PAWS_GITHUB_TOKEN }),
       },
     });
