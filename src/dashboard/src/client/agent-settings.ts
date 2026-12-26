@@ -185,8 +185,13 @@ function defaultSource(view: SettingsView, role: DefaultRole): string {
 
 type Choice = NonNullable<AgentSettings["workspaceChoice"]>;
 
+function configurationProblem(choice: Choice) {
+  return choice.reason?.startsWith("The installed plugin") ? choice.reason : null;
+}
+
 function implementation(choice: Choice): [string, ...string[]] {
   const { selected, agents } = choice;
+  if (configurationProblem(choice)) return [selected?.agent ?? "Coding agent", "Unavailable"];
   if (!selected) return [agents.length ? "Choose a coding agent" : "Add a coding agent"];
   const provider = agents.find(({ id }) => id === selected.agent);
   if (!provider) return [selected.agent, "Not installed"];
@@ -199,29 +204,33 @@ function implementation(choice: Choice): [string, ...string[]] {
 
 function workspaceImplementer(choice: Choice, pending?: string) {
   const { selected, agents } = choice;
+  const problem = configurationProblem(choice);
   const current = pending ?? selected?.agent;
   const installed = agents.some(({ id }) => id === current);
   const empty = installed
     ? ""
-    : `<option value="" disabled selected>${current ? esc(current) + " (not installed)" : "Choose a coding agent"}</option>`;
+    : `<option value="" disabled selected>${current ? esc(current) + (problem ? " (unavailable)" : " (not installed)") : "Choose a coding agent"}</option>`;
   const options = agents
     .map(
       ({ id, label }) =>
         `<option value="${esc(id)}"${id === current ? " selected" : ""}>${esc(label)}</option>`,
     )
     .join("");
-  const prompt = !agents.length
-    ? contextLink("Add a coding agent", { view: "workspace", page: "plugins" })
-    : "";
+  const prompt =
+    !agents.length && !problem
+      ? contextLink("Add a coding agent", { view: "workspace", page: "plugins" })
+      : "";
   const select =
     agents.length || current
       ? `<select id="workspace-implementer" name="workspace-implementer" aria-describedby="workspace-implementer-hint" ${agents.length ? "" : "disabled"}>${empty}${options}</select>`
       : "";
-  const hint = !agents.length
-    ? "New work waits until a coding agent is installed."
-    : !installed && current
-      ? "Waiting work still needs this agent. Choose a replacement for new work."
-      : "New work uses this agent unless the repository chooses another.";
+  const hint =
+    problem ??
+    (!agents.length
+      ? "New work waits until a coding agent is installed."
+      : !installed && current
+        ? "Waiting work still needs this agent. Choose a replacement for new work."
+        : "New work uses this agent unless the repository chooses another.");
   return `<div data-default="implementer">${settingsRow({ label: "Implementer", controlId: select ? "workspace-implementer" : undefined, hint }, select + prompt)}</div>`;
 }
 
@@ -692,6 +701,7 @@ export function createAgentSettings(
           ...settings,
           workspaceChoice: settings.workspaceChoice ?? view.data?.workspaceChoice,
         };
+        view.pendingAgent = undefined;
         view.presetEdits = false;
         view.presetRows = Object.entries(settings.presets ?? {}).map(([name, preset]) => ({
           name,

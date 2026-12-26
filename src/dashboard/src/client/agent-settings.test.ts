@@ -765,7 +765,11 @@ const choices = [
 ];
 
 test("workspace settings use installed agents and preserve missing names", () => {
-  const renderChoice = (agents: typeof choices, agent: string | null) =>
+  const renderChoice = (
+    agents: typeof choices,
+    agent: string | null,
+    reason: string | null = null,
+  ) =>
     renderAgentSettings(
       view({
         ...settings(),
@@ -773,10 +777,18 @@ test("workspace settings use installed agents and preserve missing names", () =>
           agents,
           selected: agent ? { agent, model: null } : null,
           revision: "one",
-          reason: null,
+          reason,
         },
       }),
     );
+  const invalid = renderChoice(
+    [],
+    "sample-agent",
+    "The installed plugin cannot launch <sample-agent> with its current configuration",
+  );
+  expect(invalid).toContain("sample-agent (unavailable)");
+  expect(invalid).toContain("cannot launch &lt;sample-agent&gt;");
+  expect(invalid).not.toContain("Add a coding agent");
   const none = renderChoice([], null);
   expect(none).toContain("Add a coding agent");
   expect(none).toContain("/workspace/plugins");
