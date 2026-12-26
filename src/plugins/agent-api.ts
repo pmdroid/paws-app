@@ -27,7 +27,7 @@ export interface AgentProvider {
     review?: Partial<Record<"linux-x64" | "linux-arm64", ReviewProgram>>;
     packages: { name: string; version: string; integrity: string }[];
     program: {
-      package: string;
+      package: string | Record<"linux-x64" | "linux-arm64", string>;
       command: string | Record<"linux-x64" | "linux-arm64", string>;
       args: string[];
       limitPhrases: string[];
