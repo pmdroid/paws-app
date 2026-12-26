@@ -25,9 +25,9 @@ import {
   type TaskMergeSettings,
   syncSteps,
 } from "../db";
+import { defaultGitExec } from "../git";
 import {
   createFakeGitHub,
-  defaultGitExec,
   fakeMergeReadiness,
   fakeRequiredChecks,
   fakeWorkflowReads,

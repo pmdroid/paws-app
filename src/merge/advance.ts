@@ -35,6 +35,7 @@ import {
   recordItemCandidateSteps,
   wakeMergesBehindSteps,
 } from "../db";
+import type { GitExec } from "../git";
 import {
   adoptRunnerRebase,
   leaveGitHubMergeQueue,
@@ -44,7 +45,6 @@ import {
   SquashServerError,
   githubRateLimitResetAt,
   updateBranchOnGitHub,
-  type GitExec,
   type GitHubBinding,
   classifyCiFailure,
   failedRunJobs,

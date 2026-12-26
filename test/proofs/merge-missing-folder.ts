@@ -8,7 +8,7 @@ const FAILURE = "working folder /paws/missing-mirror is missing";
 let failures = 0;
 
 export default {
-  covers: ["src/github/git.ts", "src/loop/orchestrator.ts"],
+  covers: ["src/git/git.ts", "src/loop/orchestrator.ts"],
   summary:
     "A merge attempt fails three times because its git working folder is missing; Paws retries the merge job without asking, and the item merges.",
   noCi: true,

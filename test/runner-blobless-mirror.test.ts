@@ -12,7 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { git } from "../src/acp";
-import { runGitHubGit } from "../src/github";
+import { runGitHubGit } from "../src/git";
 import type { RunnerJob } from "../src/runner-execution";
 import { createRunnerRepositories } from "../src/runner-repositories";
 

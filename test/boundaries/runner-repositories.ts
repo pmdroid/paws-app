@@ -1,1 +1,1 @@
-export default ["journal", "github", "runner-protocol", "core"];
+export default ["journal", "github", "git", "runner-protocol", "core"];

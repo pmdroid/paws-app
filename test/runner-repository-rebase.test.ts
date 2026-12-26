@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { validateCandidateAttribution } from "../src/acp";
 import { appBotCommitIdentity, commitIdentityEnv, type GitCommitPolicy } from "../src/core";
-import { runGitHubGit } from "../src/github";
+import { runGitHubGit } from "../src/git";
 import type { RunnerCommand, RunnerRepositoryCommand } from "../src/runner-protocol";
 import { createRunnerRepositories } from "../src/runner-repositories";
 import { openRunnerRuntime } from "../src/runner-runtime";
@@ -104,7 +104,7 @@ function fixture(options: { conflict?: boolean; shape?: "three" | "single" } = {
     bot,
     title: TITLE,
   };
-  const calls: { operation: string; token: string; lease?: string }[] = [];
+  const calls: { operation: string; token: string | null; lease?: string }[] = [];
   const networkGit = async (input: Parameters<typeof runGitHubGit>[0]) => {
     calls.push({
       operation: input.operation,

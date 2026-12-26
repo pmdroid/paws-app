@@ -4,7 +4,7 @@ import { acquireOperationToken } from "./auth/provider";
 import { repoApiPath } from "./client";
 import { diffBytes } from "./candidate-reads";
 import { repositoryGet, type RepositoryGet } from "./compare";
-import { gitEnv } from "./git";
+import { gitEnv } from "../git";
 import type { GitHubGitRepository } from "./git-reader";
 import { readBranchTip } from "./pull-head";
 

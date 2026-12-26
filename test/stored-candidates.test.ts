@@ -1,13 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
 import { getItemCandidate, recordItemCandidate } from "../src/db";
 import { CHECKPOINT_COMMIT_MESSAGE } from "../src/core";
-import {
-  BranchMovedError,
-  pushBranch,
-  readBranchTip,
-  readRef,
-  type GitHubClient,
-} from "../src/github";
+import { BranchMovedError } from "../src/git";
+import { pushBranch, readBranchTip, readRef, type GitHubClient } from "../src/github";
 import {
   ensureStoredStartOnGitHub,
   RemoteStartUnverified,

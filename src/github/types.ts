@@ -62,11 +62,6 @@ export type CiCheck = {
   logSource: "actions" | "summary" | null;
 };
 
-export type GitExec = (
-  args: string[],
-  options: { cwd: string; env: NodeJS.ProcessEnv; signal?: AbortSignal },
-) => Promise<{ stdout: string; stderr: string }>;
-
 export class GitHubTokenError extends Error {
   readonly body?: unknown;
   readonly status?: number;
@@ -108,16 +103,6 @@ export class GitHubHttpError extends Error {
 }
 
 export class SquashServerError extends GitHubHttpError {}
-
-export class BranchMovedError extends Error {
-  constructor(
-    readonly branch: string,
-    readonly tip: string | null,
-  ) {
-    super(`${branch} moved to ${tip ? tip.slice(0, 7) : "nothing"} on GitHub`);
-    this.name = "BranchMovedError";
-  }
-}
 
 export class NothingToPublishError extends Error {
   constructor(
@@ -177,17 +162,6 @@ export async function assertPullRequestPublishable(
 ): Promise<void> {
   if (input.publishable && !(await input.publishable().catch(() => false)))
     throw new PullRequestWithheldError(pullNumber);
-}
-
-export class GitCommandError extends Error {
-  readonly args: string[];
-  readonly stderr: string;
-  constructor(args: string[], stderr: string, message = `git ${args.join(" ")} failed`) {
-    super(message);
-    this.name = "GitCommandError";
-    this.args = args;
-    this.stderr = stderr;
-  }
 }
 
 export type OpenedPull = {

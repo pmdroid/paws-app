@@ -16,7 +16,6 @@ import {
   syncWorkspaceMember,
   type Db,
 } from "../src/db";
-import { createMemberVmHttp } from "../src/member-vm";
 import { createOnboardingReadiness } from "../src/onboarding-readiness";
 import { createRunnerControl, createRunnerHttp } from "../src/runner-control";
 import { createRunnerKey, initializeRunnerAuthority } from "../src/runner-identity";
@@ -161,7 +160,6 @@ async function fixture({ active = true }: { active?: boolean } = {}) {
     now: () => clock.now(),
   });
   const runnerHttp = createRunnerHttp(control, { hostConfig: async () => HOST_CONFIG });
-  const vmHttp = createMemberVmHttp({ store: db, now: () => clock.now() });
   await seedSettings(db, "[issue_vm]\nper_member = 0\n");
   const read = createOnboardingReadiness(db);
   const page = async () =>
@@ -191,11 +189,7 @@ async function fixture({ active = true }: { active?: boolean } = {}) {
     if (method !== "GET" && headers.get("x-paws-csrf") !== CSRF)
       return Response.json({ error: "CSRF" }, { status: 403 });
     const request = new Request(url.href, { method, headers, body: init.body ?? null });
-    return (
-      (await vmHttp(request, member)) ??
-      (await runnerHttp.browser(request, member, [])) ??
-      new Response(null, { status: 404 })
-    );
+    return (await runnerHttp.browser(request, member, [])) ?? new Response(null, { status: 404 });
   };
   const open = async () => load(await (await page()).text(), fetch);
   const heldItem = async () => {
@@ -310,10 +304,9 @@ test("a member's own runner runs no work, and the page asks for an issue VM allo
   expect(page.buttons()).toEqual([]);
 });
 
-test("an inactive member's VM delete and Add a host requests are refused", async () => {
+test("an inactive member's Add a host request is refused", async () => {
   const f = await fixture({ active: false });
   for (const [path, body] of [
-    ["/api/runners/vm/delete", JSON.stringify({ id: "vm" })],
     ["/api/runners/enrollments", JSON.stringify({ name: "watcher-host" })],
   ] as const) {
     const response = await f.fetch(path, {

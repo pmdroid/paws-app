@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { pushBranch } from "./pulls";
-import { BranchMovedError, GitCommandError, type GitExec } from "./types";
+import { BranchMovedError, GitCommandError, type GitExec } from "../git";
 
 const HEAD = "a".repeat(40);
 const OLDER = "b".repeat(40);
