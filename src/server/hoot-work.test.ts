@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ConnectedApp } from "../plugins";
 import { connectedAppRoutes } from "./connected-app";
+import { packagedHoot } from "../../test/packaged-hoot";
 import { createHash } from "node:crypto";
 import {
   syncWorkspaceMember,
@@ -52,12 +53,14 @@ const state = "s".repeat(43);
 const proof = "p".repeat(43);
 const code_challenge = sha(proof, "base64url");
 
+let packaged: ConnectedApp;
 let store: Awaited<ReturnType<typeof tempStore>>;
 let ada: Awaited<ReturnType<typeof issueWorkspaceSession>>;
 let elsewhere: Awaited<ReturnType<typeof issueWorkspaceSession>>;
 let linearAda: Awaited<ReturnType<typeof issueWorkspaceSession>>;
 
 beforeAll(async () => {
+  packaged = await packagedHoot();
   store = await tempStore();
   const member = (workspace: string, userId: string) => ({
     workspaceId: workspace,
@@ -126,9 +129,14 @@ afterAll(async () => {
   await store?.close();
 });
 
-function route(config = loadHootIntegration(env)!) {
+function route(
+  config = loadHootIntegration(env)!,
+  app: ConnectedApp | null = packaged,
+  current = async () => true,
+) {
   return createHootIntegration({
     config,
+    ...(app ? { app: { app, current } } : {}),
     tracker: null,
     store: store.db,
     enabled: async () => true,
@@ -538,4 +546,65 @@ test("a connected app can start and read only its own marked work with a current
     });
     await rm(secrets, { recursive: true, force: true });
   }
+});
+
+test("a link and a work item from bundled Hoot survive the switch to the package", async () => {
+  const bundled = route(undefined, null);
+  const renewed = await issueWorkspaceSession(store.db, {
+    workspaceId,
+    userId: "ada",
+    now: Date.now(),
+  });
+  const { grant } = await link(bundled, renewed);
+  expect(grant).toHaveLength(43);
+  const created = await bundled(service(HOOT_WORK_PATH, work("e".repeat(64)), grant!));
+  expect(created.status).toBe(200);
+  const { item_id } = (await created.json()) as { item_id: string };
+  const paths: string[] = [];
+  const installed = route(undefined, {
+    ...packaged,
+    async handle(req, host) {
+      paths.push(req.path);
+      return packaged.handle(req, host);
+    },
+  });
+  expect((await installed(service(HOOT_LINK_CURRENT_PATH, undefined, grant!))).status).toBe(200);
+  expect((await installed(service(HOOT_WORK_PATH + "/" + item_id))).status).toBe(200);
+  const resumed = await installed(service(HOOT_WORK_PATH, work("e".repeat(64)), grant!));
+  expect(await resumed.json()).toMatchObject({ item_id });
+  expect(paths).toEqual(["/links/current", "/work/" + item_id, "/work"]);
+  const removed = route(undefined, packaged, async () => false);
+  expect((await removed(service(HOOT_CONNECTION_PATH))).status).toBe(404);
+  const foreign = service(HOOT_CONNECTION_PATH);
+  foreign.headers.set("origin", "https://elsewhere.test");
+  expect((await installed(foreign)).status).toBe(400);
+
+  const limited = route(undefined, {
+    ...packaged,
+    async handle() {
+      return Response.json({});
+    },
+  });
+  const post = (description: string) =>
+    limited(service(HOOT_WORK_PATH, work(undefined, { description }), grant!));
+  expect((await post("x".repeat(65536))).status).toBe(400);
+  for (let n = 0; n < 12; n++) expect((await post("First request")).status).toBe(200);
+  expect((await post("Blocked request")).status).toBe(429);
+
+  const entered = Promise.withResolvers<Parameters<ConnectedApp["handle"]>[1]>();
+  const stalled = route(undefined, {
+    ...packaged,
+    handle(_request, host) {
+      entered.resolve(host);
+      return new Promise<Response>(() => {});
+    },
+  });
+  const controller = new AbortController();
+  const req = service(HOOT_WORK_PATH, work("a".repeat(64)), grant!);
+  const pending = stalled(new Request(req, { signal: controller.signal }));
+  const host = await entered.promise;
+  controller.abort();
+  expect((await pending).status).toBe(503);
+  expect(await host.member()).toBe(false);
+  expect((await host.start({})).status).toBe(401);
 });
