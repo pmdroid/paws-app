@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { clearSyncCursorSteps, saveIssueVmSpendSettingsSteps, type Db } from "../src/db";
 import {
   createBoatIssueVms,
-  createBoatSnapshots,
+  createVmSnapshots,
   createStartQueue,
   recordIssueVmSteps,
 } from "../src/issue-vm";
@@ -12,7 +12,7 @@ import {
   ProvisioningError,
   type FakeBoatOptions,
 } from "../src/provisioning";
-import { fakeBoatAdapter } from "./fake-boat-plugin";
+import { fakeBoatPlugin } from "./fake-boat-plugin";
 import { tempStore } from "./pglite";
 import { NOW, workspaceWithRunners } from "./runner-slot-fixture";
 
@@ -54,7 +54,8 @@ function setup(boatOptions: FakeBoatOptions = {}) {
   };
   const state = { enabled: true, installKey: "a".repeat(64), version: "1.2.3" };
   const boat = createFakeBoat({ now: clock.now, ...boatOptions });
-  const adapter = fakeBoatAdapter(boat);
+  const plugin = fakeBoatPlugin(boat);
+  const { adapter } = plugin;
   const bootstrap = createFakeBootstrap();
   const current = async () => ({
     ...bootstrap,
@@ -62,16 +63,15 @@ function setup(boatOptions: FakeBoatOptions = {}) {
     installKey: state.installKey,
   });
   const open = (controlPlaneUrl = "https://paws.example.com") =>
-    createBoatSnapshots({
+    createVmSnapshots({
       store: db,
-      boat,
-      adapter,
+      plugin,
       bootstrap: current,
       readToken: () => "boat_fake-key",
       enabled: () => state.enabled,
       controlPlaneUrl,
       clock,
-    });
+    })!;
   const snapshots = open();
   const ids = new Map<string, string>();
   const vms = createBoatIssueVms({
@@ -297,8 +297,8 @@ test.each(["source", "trial"])(
   async (phase) => {
     const stop = new AbortController();
     const w = setup();
-    const create = w.adapter.createRunnerVm;
-    w.adapter.createRunnerVm = async (name, size, request) => {
+    const create = w.adapter.create;
+    w.adapter.create = async (name, size, request) => {
       const vm = await create(name, size, request);
       if (name.endsWith("-check") === (phase === "trial")) stop.abort();
       return vm;
@@ -309,3 +309,34 @@ test.each(["source", "trial"])(
     expect(await w.snapshots.prepared.find()).toBeNull();
   },
 );
+
+test("a failed seal blocks saving and holds the build for six hours", async () => {
+  const w = setup();
+  w.bootstrap.fail("sealImage", "could not clear image");
+  await w.run();
+  expect(w.boat.calls.some((call) => call.operation === "saveSnapshot")).toBe(false);
+  expect(w.boat.sandboxes.size).toBe(0);
+  w.advance(6 * HOUR - 1);
+  await w.run();
+  expect(w.creates()).toHaveLength(1);
+  w.advance(1);
+  await w.run();
+  expect(await w.snapshots.prepared.find()).not.toBeNull();
+});
+
+test("turning off preparation during a restart still removes the recorded build VM", async () => {
+  const w = setup();
+  const remove = w.adapter.delete;
+  w.adapter.delete = async () => {
+    throw new Error("interrupted");
+  };
+  await w.run();
+  const before = w.creates().length;
+  expect(before).toBeGreaterThan(0);
+  expect(w.boat.sandboxes.size).toBeGreaterThan(0);
+  w.state.enabled = false;
+  w.adapter.delete = remove;
+  await w.open().run(new AbortController().signal);
+  expect(w.boat.sandboxes.size).toBe(0);
+  expect(w.creates()).toHaveLength(before);
+});

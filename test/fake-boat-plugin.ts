@@ -1,7 +1,7 @@
 import { createBoatVmPlugin } from "../src/plugins";
 import { isProvisioningError, type FakeBoat } from "../src/provisioning";
 
-export function fakeBoatAdapter(
+export function fakeBoatPlugin(
   boat: FakeBoat,
   verifyInboundPolicy: (name: string, requireEnforced: boolean) => Promise<void> = async () => {},
 ) {
@@ -15,5 +15,9 @@ export function fakeBoatAdapter(
       verifyInboundPolicy: (name, required) => verifyInboundPolicy(name, required),
     },
     (error) => isProvisioningError(error) && error.code === "missing",
-  ).adapter;
+  );
+}
+
+export function fakeBoatAdapter(...args: Parameters<typeof fakeBoatPlugin>) {
+  return fakeBoatPlugin(...args).adapter;
 }

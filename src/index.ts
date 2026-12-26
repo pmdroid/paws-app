@@ -458,7 +458,7 @@ import {
   issueVmProviderVmId,
   BOAT_SNAPSHOT_EVERY_MS,
   BOAT_SNAPSHOT_JOB,
-  createBoatSnapshots,
+  createVmSnapshots,
   createIssueVmSweep,
   ISSUE_VM_ADVANCE_JOB,
   ISSUE_VM_SWEEP_EVERY_MS,
@@ -2079,7 +2079,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const tailscaleAuthKey = tailscaleAuthKeyReader(paths.home);
   const exeDevClient = createExeDev({ readToken: exeDevToken });
   const providerVmId = async (name: string) =>
-    boatSnapshots.vmId(name) ?? (await issueVmProviderVmId(store, name));
+    boatSnapshots?.vmId(name) ?? (await issueVmProviderVmId(store, name));
   const boatClient = createBoat({
     readToken: () => readVmProviderToken(paths.home, "boat"),
     lookup: providerVmId,
@@ -2132,10 +2132,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           vmPlugins.hetznerUi.settingsCurrent,
         )
       : null;
-  const boatSnapshots = createBoatSnapshots({
+  const boatSnapshots = createVmSnapshots({
     store,
-    boat: boatClient,
-    adapter: boatAdapter,
+    plugin: boatVm,
     bootstrap: () => issueVmBootstrap("boat"),
     readToken: () => readVmProviderToken(paths.home, "boat"),
     enabled: () =>
@@ -2155,7 +2154,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       bootstrap: (plugin) => issueVmBootstrap(plugin.definition.name),
       runnerVersion: installedRunnerVersion() ?? undefined,
     },
-    preparedBoatSnapshots: boatSnapshots.prepared,
+    preparedSnapshots: (id) => (id === "boat" ? boatSnapshots?.prepared : undefined),
     onPhase: reportIssueVmPhaseSteps,
   });
   if (hetznerRuntime && !options?.issueVmDrivers) issueVmDrivers.hetzner = hetznerRuntime.driver;
@@ -3138,7 +3137,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       );
       created.jobs.register(ISSUE_VM_SWEEP_JOB, () => issueVmSweep());
       created.jobs.register(BOAT_SNAPSHOT_JOB, (_job, context) =>
-        whileJobSlotReleased(() => boatSnapshots.run(context.signal)),
+        whileJobSlotReleased(async () => boatSnapshots?.run(context.signal)),
       );
       await enqueueJobOnce(store, {
         queue: BOAT_SNAPSHOT_JOB,
