@@ -603,7 +603,7 @@ async function races(rounds: number) {
   const seen = { accepted: 0, moved: 0 };
   const alone = performance.now();
   expect(await work.accept()).toMatchObject({ outcome: "accepted" });
-  const took = performance.now() - alone;
+  let took = performance.now() - alone;
   for (let round = 0; round < rounds; round += 1) {
     const newBranch = `race/${round}`;
     const itemId = await finishedItem(work.id, work.base, work.head);
@@ -637,6 +637,8 @@ async function races(rounds: number) {
       seen.accepted += 1;
     }
     await work.git("update-ref", "refs/heads/master", work.base);
+    // Why: How long Paws takes changes with the load of the machine. The owner comes later after coming first, and earlier after coming too late, so both keep happening.
+    took *= own ? 1.1 : 0.9;
   }
   return seen;
 }
