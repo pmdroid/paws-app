@@ -26,6 +26,7 @@ export { BoatIssueVmError, WakeCheckError } from "./wake-error";
 export { createBoatIssueVms } from "./boat";
 export { BOAT_SNAPSHOT_EVERY_MS, BOAT_SNAPSHOT_JOB, createBoatSnapshots } from "./boat-snapshot";
 export type { BoatIssueVm, BoatIssueVmCreate, BoatIssueVmOptions, BoatIssueVms } from "./boat";
+export { issueVmDriverProblem } from "./plugin-driver";
 export { createIssueVmBootstrap } from "./bootstrap";
 export type { IssueVmBootstrapSource } from "./bootstrap";
 export { createExeDevIssueVms } from "./exe-dev";

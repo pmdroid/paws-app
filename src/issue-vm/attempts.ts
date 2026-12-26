@@ -32,7 +32,7 @@ export function* itemIssueVmAttemptsSteps(q: Q, itemId: string): Steps<IssueVmAt
     name:
       row.provider === "host" || row.providerVmAt === null
         ? null
-        : issueVmName(row.id, row.provider),
+        : issueVmName(row.id, row.provider, q.vmProviders),
     requestedAt: row.createdAt,
     createdAt: row.providerVmAt,
     packagesAt: row.packagesAt,

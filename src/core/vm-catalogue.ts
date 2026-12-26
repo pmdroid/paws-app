@@ -14,6 +14,9 @@ export interface VmCatalogue {
 export type VmProviderCatalogue = Readonly<{
   id: string;
   label: string;
+  namePrefix?: string;
+  recheckWake?: boolean;
+  reuseSleeping?: boolean;
   allocationLedger?: true;
   catalogue: VmCatalogue;
 }>;
