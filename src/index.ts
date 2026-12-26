@@ -467,6 +467,7 @@ import {
   issueVmPlacementSteps,
   itemIssueVmRepositorySteps,
   buildIssueVmProviders,
+  issueVmDriverProblem,
   type IssueVmDrivers,
 } from "./issue-vm";
 import {
@@ -2179,11 +2180,17 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       issueVmSettings(loadSettings(paths.home).issueVm).boatPrepareSnapshot,
     controlPlaneUrl: runtime.publicUrl ?? runnerAddress?.enrollment?.url ?? null,
   });
+  const installedVms = vmPlugins.experimental ? installedPlugins.vmProviders : [];
   const issueVmDrivers = createIssueVmDrivers(store, options?.issueVmDrivers, {
     exeDevVmAdapter,
     boatVmAdapter: boatAdapter,
     readToken: (provider) => readVmProviderToken(paths.home, provider),
     bootstrap: (provider) => issueVmBootstrap(provider),
+    installed: {
+      providers: installedVms,
+      bootstrap: (plugin) => issueVmBootstrap(plugin.definition.name),
+      runnerVersion: installedRunnerVersion() ?? undefined,
+    },
     preparedBoatSnapshots: boatSnapshots.prepared,
     onPhase: reportIssueVmPhaseSteps,
   });
@@ -2192,7 +2199,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     options?.issueVmDrivers
       ? (Object.keys(issueVmDrivers) as IssueVmProvider[])
       : [
-          ...enabledIssueVmProviders(issueVmDrivers, paths.home, vmSizeSettings()),
+          ...enabledIssueVmProviders(issueVmDrivers, paths.home, vmSizeSettings()).filter(
+            (id) =>
+              id === "host" || vmProviderInfo(id) || experimentalSettings(paths.home).pluginSystem,
+          ),
           ...(hetznerRuntime?.placement() ? (["hetzner"] as const) : []),
         ];
   const exeDevProvider: VmProvider = {
@@ -2209,7 +2219,14 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   };
   const issueVmBootstrap = createIssueVmBootstrap({
     tailscaleAuthKey,
-    providers: [boatProvider],
+    providers: [
+      boatProvider,
+      ...installedVms.flatMap(({ definition, adapter }) =>
+        typeof adapter.exec === "function"
+          ? [{ id: definition.name, execVm: adapter.exec.bind(adapter) }]
+          : [],
+      ),
+    ],
     guardBootstrap: (id, name, action) =>
       id === "boat" ? boatAdapter.bootstrap.withBootstrapFirewall(name, action) : action(),
     exeDev: exeDevProvider,
@@ -2723,7 +2740,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
               help: "Connect an exe.dev account for runner VMs.",
             },
             canCheck: true,
-            canPlace: true,
+            canPlace: !issueVmDrivers["exe-dev"]?.placementProblem,
+            note: issueVmDrivers["exe-dev"]?.placementProblem,
             configuration: vmPlugins.settings.exeDev,
           },
           {
@@ -2762,6 +2780,18 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           },
         ] as const;
         const extra = experimentalSettings(paths.home).pluginSystem ? vmPlugins.experimental : null;
+        const pluginPlacement = (id: string) => {
+          const plugin = installedVms.find((p) => p.definition.name === id);
+          if (!plugin) return { canPlace: false };
+          if (Object.hasOwn(issueVmDrivers, id)) {
+            const note = issueVmDrivers[id]?.placementProblem;
+            return { canPlace: !note, note };
+          }
+          return {
+            canPlace: false,
+            note: issueVmDriverProblem(plugin) ?? "The plugin could not start its VM driver.",
+          };
+        };
         return [
           ...entries
             .filter(({ id }) => vmPlugins.resolveInstalled("vm-provider", id))
@@ -2770,7 +2800,16 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             .filter(
               ({ id }) => !vmProviderInfo(id) && !extra?.resolveInstalled("vm-provider", id)?.vm,
             )
-            .map(({ id, label }) => ({ id, label, canPlace: false })),
+            .map(({ id, label }) => ({
+              id,
+              label,
+              ...pluginPlacement(id),
+              credential: {
+                key: id,
+                label: installedVms.find((p) => p.definition.name === id)!.secret.label,
+                help: "Connect this VM provider.",
+              },
+            })),
           ...(extra?.list() ?? []).flatMap(({ name, kind }) => {
             if (kind !== "vm-provider" || vmProviderInfo(name)) return [];
             const vm = extra?.resolveInstalled(kind, name)?.vm;
@@ -2779,7 +2818,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                   {
                     id: name,
                     label: vm.label,
-                    canPlace: false,
+                    ...pluginPlacement(name),
                     credential: {
                       key: vm.secret.name,
                       label: vm.secret.label,
