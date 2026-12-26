@@ -117,6 +117,8 @@ export * from "./linear-delegation";
 export * from "./session-cleanup";
 export * from "./linear-delivery";
 export * from "./workspace";
+export * from "./workspace-mode";
+export * from "./local-workspace";
 export * from "./workspace-auth";
 export * from "./workspace-invites";
 export * from "./workspace-scope";

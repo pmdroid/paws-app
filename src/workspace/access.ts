@@ -35,7 +35,9 @@ import { beginWorkspaceOAuth, completeWorkspaceOAuth } from "./oauth";
 import { onboardingPage, type OnboardingReadinessReader } from "./onboarding-page";
 import { createRateLimiter, ONBOARDING_RATE_LIMITS, type RateLimiter } from "./rate-limit";
 import { handleWorkspaceAdministration, readWorkspaceJson } from "./administration";
+import type { WorkspaceMode } from "./mode";
 import {
+  clearLocalWorkspaceSessionCookie,
   clearWorkspaceSessionCookie,
   issueWorkspaceSession,
   WorkspaceAccessRevoked,
@@ -65,6 +67,8 @@ export type WorkspaceAccessOptions = {
   onboardingReadiness?: OnboardingReadinessReader;
   publicUrl: string;
   clientId: string | (() => Promise<string>);
+  /* Invariant: Set for a local Paws: one owner and no sign-in. Only `startLocalWorkspaceAccess` sets it. */
+  local?: boolean;
   /* Invariant: Null when Paws runs without Linear: people then sign in with GitHub after an invite. */
   installedOrganization: { id: string; name: string } | null;
   memberships?: LinearMembershipReads;
@@ -112,7 +116,8 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
   const memberships = options.memberships;
   if (installed !== null && memberships === undefined)
     throw new Error("Linear sign-in requires Linear membership reads.");
-  const signIn = installed === null ? "github" : "linear";
+  const local = options.local === true;
+  const signIn = local ? null : installed === null ? "github" : "linear";
   const now = options.now ?? Date.now;
   const { store } = options;
   const clientId = async () =>
@@ -772,7 +777,8 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
         user: member ? { name: member.name, email: member.email } : null,
         csrfToken: access.session.csrfToken,
         workspaces: await userWorkspaces(access.principal.userId),
-        setup: { repositories, complete: repositories > 0 },
+        setup: { repositories, complete: local || repositories > 0 },
+        mode: (local ? "local" : "connected") satisfies WorkspaceMode,
         signIn,
       });
     }
@@ -792,7 +798,14 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
       await store.run((q) => auditWorkspaceAccessSteps(q, ended));
       return Response.json(
         { ok: true },
-        { headers: { "cache-control": "no-store", "set-cookie": clearWorkspaceSessionCookie() } },
+        {
+          headers: {
+            "cache-control": "no-store",
+            "set-cookie": local
+              ? clearLocalWorkspaceSessionCookie()
+              : clearWorkspaceSessionCookie(),
+          },
+        },
       );
     }
     return json({ error: "Method not allowed" }, 405);
@@ -818,7 +831,7 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
         const access = await authenticate(request);
         if (access?.principal.role !== "admin")
           throw new Error("Workspace team access is unavailable.");
-        if (signIn === "github") {
+        if (installed === null) {
           // Invariant: Without Linear the workspace has one team, and every connected repository is in it.
           const standaloneId = access.principal.workspaceId;
           const workspace = await options.store.run((q) => getWorkspaceSteps(q, standaloneId));
@@ -832,6 +845,7 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
     origin,
     /* Invariant: Null when Paws runs without Linear. */
     organizationId: installed?.id ?? null,
+    mode: (local ? "local" : "connected") satisfies WorkspaceMode as WorkspaceMode,
     signIn,
     clientId,
     refreshMemberships: () => track(refreshMemberships),

@@ -61,6 +61,7 @@ describe("role components", () => {
       PAWS_DATABASE_URL: database.url,
       PAWS_SECRET_KEY: key,
       PAWS_STORAGE: "shared",
+      PAWS_SIGN_IN: "local",
     });
     const proc = Bun.spawn(["bun", "src/index.ts"], {
       cwd: ROOT,

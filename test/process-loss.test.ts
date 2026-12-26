@@ -21,7 +21,9 @@ import {
 } from "../src/db";
 import { worktreeBranch } from "../src/loop";
 import { requireSharedObjects, type SharedObjects } from "../src/shared-storage";
+import { issueWorkspaceSession, WORKSPACE_COOKIE } from "../src/workspace";
 import { startFakeS3 } from "./fake-s3";
+import { githubSignIn } from "./github-sign-in";
 import { tempHome } from "./helpers";
 import { pgliteServer } from "./pglite";
 import { seed } from "./pglite-fixtures";
@@ -56,6 +58,10 @@ async function spawnPaws(role: "web" | "worker", shared: Record<string, string>)
     PAWS_STORAGE: "shared",
     PAWS_SECRET_KEY: KEY,
     PAWS_WEBHOOKS: "1",
+    PAWS_SIGN_IN: "github",
+    PAWS_PUBLIC_DASHBOARD: "1",
+    PAWS_PUBLIC_URL: "https://paws.test",
+    PAWS_PUBLIC_TLS: "proxy",
     LINEAR_WEBHOOK_SECRET: LINEAR_SECRET,
     GITHUB_WEBHOOK_SECRET: GITHUB_SECRET,
   });
@@ -152,7 +158,7 @@ async function linearArtifact(db: Db, objects: SharedObjects, artifactId: string
     db,
     {
       id: artifactId,
-      itemId: "acme-1",
+      itemId: "acme-2",
       runId: "run-1",
       path: "screenshot.png",
       displayName: "screenshot.png",
@@ -261,6 +267,13 @@ test("a web replaced after acknowledging and a killed run owner lose no accepted
       .set({ issueInstance: "linear" })
       .where(eq(q.t.workItem.id, "acme-1")),
   );
+  await insertQueuedItem(db, { id: "acme-2", sessionKey: "acme-finished", now });
+  await seed(db, (q) =>
+    q.orm
+      .update(q.t.workItem)
+      .set({ state: "completed", sessionKey: null })
+      .where(eq(q.t.workItem.id, "acme-2")),
+  );
   await bindWorkItemRepository(db, "acme-1", {
     owner: "acme",
     repo: "app",
@@ -294,9 +307,6 @@ test("a web replaced after acknowledging and a killed run owner lose no accepted
   await claimRun(db, run.id, owner.instance);
   await stopInstance(db, placeholder.id, Date.now());
   const web = await spawnPaws("web", shared);
-  const read = await fetch(`${web.url}/api/linear/artifacts/${artifactId}`);
-  const served = sha256(new Uint8Array(await read.arrayBuffer()));
-
   await waitFor(async () => (await jobsOf(db, JOB_KIND.ciHistory))[0]?.status === "done", {
     what: "a worker to finish the CI history job web queued",
     observe: async () => JSON.stringify(await jobsOf(db, JOB_KIND.ciHistory)),
@@ -327,6 +337,25 @@ test("a web replaced after acknowledging and a killed run owner lose no accepted
     observe: async () => JSON.stringify(await jobsOf(db, JOB_KIND.resume)),
     timeoutMs: 60_000,
   });
+  // Why: Sign-in comes last, because GitHub work in a workspace needs an App that the workspace connected.
+  const { principal } = await githubSignIn(db, keys);
+  await seed(db, (q) =>
+    q.orm.insert(q.t.workStart).values({
+      itemId: "acme-2",
+      workspaceId: principal.workspaceId,
+      idempotencyKey: "acme-start",
+      mode: "code",
+      proposedBy: principal.userId,
+      proposedAt: now,
+      startedBy: principal.userId,
+      startedAt: now,
+    }),
+  );
+  const { token } = await issueWorkspaceSession(db, { ...principal, now: Date.now() });
+  const read = await fetch(`${web.url}/api/linear/artifacts/${artifactId}`, {
+    headers: { host: "paws.test", cookie: `${WORKSPACE_COOKIE}=${token}` },
+  });
+  const served = sha256(new Uint8Array(await read.arrayBuffer()));
   const deliveries = await db.run((q) =>
     q.all(q.orm.select({ id: q.t.githubDelivery.deliveryId }).from(q.t.githubDelivery)),
   );

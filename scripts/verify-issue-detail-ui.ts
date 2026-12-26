@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { handleStatusRequest } from "../src/dashboard";
 import { fixtureProvider, fullStatusFixture, issueResource } from "../src/dashboard/test/fixtures";
 import closeout from "../test/dashboard-screens/issue-closeout";
+import { localSessionResponse } from "../test/local-session";
 
 const out = process.argv[2];
 if (!out) throw new Error("Provide an output directory");
@@ -47,7 +48,7 @@ const server = Bun.serve({
   port: 0,
   async fetch(req) {
     const path = new URL(req.url).pathname;
-    if (path === "/api/auth/session") return new Response(null, { status: 404 });
+    if (path === "/api/auth/session") return localSessionResponse("test-only");
     if (path === "/api/runners")
       return Response.json({ setupRequired: false, workspaceReady: true, runners: [] });
     if (path === "/api/issues/" + id) return Response.json(detail);

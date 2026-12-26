@@ -29,7 +29,7 @@ PAWS_TLS_CERT_PATH=/etc/paws/tls.crt \
 bun run paws
 ```
 
-`PAWS_PUBLIC_URL` must be an `https:` origin with no path, or Paws refuses to start. `PAWS_SIGN_IN=github` without `PAWS_PUBLIC_DASHBOARD=1` stops startup too. With `github`, Paws starts without Linear credentials and offers no Linear sign-in. Behind a proxy that ends HTTPS, use `PAWS_PUBLIC_TLS=proxy` instead of the TLS paths ([Behind a proxy](workspace-access.md#behind-a-proxy)). Local-address use without the public dashboard is unchanged.
+`PAWS_PUBLIC_URL` must be an `https:` origin with no path, or Paws refuses to start. `PAWS_SIGN_IN=github` without `PAWS_PUBLIC_DASHBOARD=1` stops startup too. With `github`, Paws starts without Linear credentials and offers no Linear sign-in. Behind a proxy that ends HTTPS, use `PAWS_PUBLIC_TLS=proxy` instead of the TLS paths ([Behind a proxy](workspace-access.md#behind-a-proxy)). To try Paws on your own computer without a GitHub App, [open it for one owner](workspace-access.md#open-paws-on-your-own-computer) instead.
 
 With `PAWS_SIGN_IN=github` in the env file, `bun run paws install secrets` leaves Linear out and prints the sign-in callback URL to add to the App ([`paws install secrets`](configuration.md#paws-install-secrets)).
 

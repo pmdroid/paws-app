@@ -27,7 +27,7 @@ export type ItemAdmission = {
   };
 };
 
-/* Invariant: Whether the workspace lets work start. With Linear connected, starts also need Linear's issue lifecycle, as before. With no Linear, people must sign in with GitHub. With neither, or with no workspace set up, every start is held. */
+/* Invariant: Whether the workspace lets work start. With Linear connected, starts also need Linear's issue lifecycle, as before. With no Linear, people must sign in with GitHub, or Paws must be local. With neither, or with no workspace set up, every start is held. */
 export function workspaceAdmitsStarts(input: {
   workspace: boolean;
   githubSignIn: boolean;
