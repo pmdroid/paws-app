@@ -404,6 +404,9 @@ export function* answerSplitSteps(q: Q, question: StoredQuestion, now: number): 
     if (
       approved &&
       split.status === "approved" &&
+      // Invariant: Only native approvals can be retried here. Queued tracker splits must reconcile existing parts first.
+      nativeSplitItem(item) &&
+      !item.issue &&
       item.state !== "cancelled" &&
       item.state !== "failed"
     ) {

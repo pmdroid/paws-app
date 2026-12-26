@@ -20,6 +20,7 @@ import {
   putWorkspaceUserSteps,
   recordConfirmedRemoteMerge,
   recordSplitFiledSteps,
+  decideIssueSplitSteps,
   requireLinearTaskDelegationSteps,
   saveItemDependenciesSteps,
   syncWorkspaceMemberSteps,
@@ -318,6 +319,20 @@ test("a Linear split with an unresolved delegator does not inherit the sole work
     answerSplitSteps(q, { ...question, answer: "approve", answeredBy: "former" }, 20),
   );
   expect(await db.run((q) => listWorkGroupChildrenSteps(q, "next"))).toEqual([]);
+  await db.transaction((q) =>
+    syncWorkspaceMemberSteps(q, {
+      workspaceId: "ws",
+      userId: "ann",
+      role: "member",
+      active: true,
+      teamIds: ["pas"],
+      now: 30,
+    }),
+  );
+  await db.transaction((q) =>
+    answerSplitSteps(q, { ...question, answer: "approve", answeredBy: "former" }, 31),
+  );
+  expect(await db.run((q) => listWorkGroupChildrenSteps(q, "next"))).toEqual([]);
   expect(
     (await db.run((q) => listOutboxSteps(q, "session-next"))).some((row) =>
       JSON.stringify(row.payload).includes("No workspace member"),
@@ -375,10 +390,12 @@ test("the parent is Done with links once every sub-issue merged", async () => {
 });
 
 test("a queued split keeps an earlier issue and starts only the remaining part once", async () => {
-  const { db, item, tracker } = await workspace({ approvalsBeforeAuto: 0 });
+  const { db, item, tracker } = await workspace();
   const parent = await item("before");
   expect((await parent.propose(["One", "Two"])).isError).toBeUndefined();
   const [split] = await splitOf(db, "before");
+  const question = (await db.run((q) => getQuestionSteps(q, split!.questionId!)))!;
+  await db.transaction((q) => decideIssueSplitSteps(q, split!.id, "approved", "ann"));
   const key = "split:" + split!.id;
   const earlier = subIssueId(key, 0);
   tracker.epics.set("issue-before", {
@@ -396,6 +413,10 @@ test("a queued split keeps an earlier issue and starts only the remaining part o
     payload: { splitId: split!.id, itemId: "before", sessionId: "session-before" },
     now: 20,
   });
+  await db.transaction((q) =>
+    answerSplitSteps(q, { ...question, answer: "approve", answeredBy: "ann" }, 21),
+  );
+  expect(await db.run((q) => listWorkGroupChildrenSteps(q, "before"))).toEqual([]);
   const row = (await db.run((q) => listOutboxSteps(q, "session-before"))).find(
     (r) => r.op === "linear.split",
   )!;
