@@ -1,4 +1,5 @@
 import {
+  CODE_NEEDS_REPOSITORY,
   isTerminalWorkItemState,
   PROPOSED_PRIORITIES,
   TASK_MODES,
@@ -14,12 +15,14 @@ import {
   applyWorkItemEventSteps,
   approveProposedWorkSteps,
   bindWorkItemRepositorySteps,
+  connectedRepositoriesSteps,
   connectedRepositorySteps,
   getWorkItemSteps,
   insertProposedWorkSteps,
   markWorkStartedSteps,
   reviseProposedWorkSteps,
   saveTaskModeSteps,
+  storedWorkspaceModeSteps,
   workspaceMemberSteps,
   claimProposedWorkSteps,
   mcpStartRequestSteps,
@@ -110,12 +113,23 @@ export function* actorRefusalSteps(q: Q, actor: StartActor): Steps<StartRefusal 
   return eligibility.allowed ? null : { reason: "actor", message: eligibility.reason };
 }
 
+/* Why: A connected Paws asks for the repository after the start. A local one with no repository has none to offer, so its code work could never go on. */
+export function* codeWorkRefusalSteps(q: Q, workspaceId: string): Steps<string | null> {
+  if ((yield* storedWorkspaceModeSteps(q)) !== "local") return null;
+  const repositories = yield* connectedRepositoriesSteps(q, workspaceId);
+  return repositories.length === 0 ? CODE_NEEDS_REPOSITORY : null;
+}
+
 function* repositoryCheckSteps(
   q: Q,
   workspaceId: string,
   repository: string | null,
+  mode: TaskMode,
 ): Steps<{ ok: true; binding: RepositoryBinding | null } | { ok: false; refusal: StartRefusal }> {
-  if (repository === null) return { ok: true, binding: null };
+  if (repository === null) {
+    const refusal = mode === "code" ? yield* codeWorkRefusalSteps(q, workspaceId) : null;
+    return refusal === null ? { ok: true, binding: null } : refuse("repository", refusal);
+  }
   const binding = yield* connectedRepositorySteps(q, workspaceId, repository);
   return binding === null
     ? refuse("repository", `${repository} is not a repository this workspace has connected.`)
@@ -177,7 +191,7 @@ export function* saveWorkSteps(q: Q, input: SaveWorkInput): Steps<SaveWorkResult
     if (item) return { ok: true, created: false, item, start: existing };
   }
   const repository = input.repository ?? null;
-  const checked = yield* repositoryCheckSteps(q, input.actor.workspaceId, repository);
+  const checked = yield* repositoryCheckSteps(q, input.actor.workspaceId, repository, input.mode);
   if (!checked.ok) return checked;
   const now = input.now ?? Date.now();
   const itemId = ulid(now);
@@ -317,7 +331,12 @@ export function* startWorkSteps(q: Q, input: StartWorkInput): Steps<StartWorkRes
   const { start } = saved;
   if (input.expectedVersion !== undefined && input.expectedVersion !== start.version)
     return refuse("changed", "The work changed after you looked at it. Check it again first.");
-  const checked = yield* repositoryCheckSteps(q, input.actor.workspaceId, start.repository);
+  const checked = yield* repositoryCheckSteps(
+    q,
+    input.actor.workspaceId,
+    start.repository,
+    start.mode,
+  );
   if (!checked.ok) return checked;
   const now = input.now ?? Date.now();
   if (start.needsApproval && start.approvedVersion !== start.version) {
@@ -441,8 +460,16 @@ export function* reviseWorkSteps(q: Q, input: ReviseWorkInput): Steps<StartWorkR
   const invalid = invalidSave(next);
   if (invalid) return { ok: false, refusal: invalid };
   let repository = saved.start.repository;
-  if (input.repository !== undefined && input.repository !== saved.start.repository) {
-    const checked = yield* repositoryCheckSteps(q, input.actor.workspaceId, input.repository);
+  if (
+    next.repository !== saved.start.repository ||
+    (next.repository === null && next.mode !== saved.start.mode)
+  ) {
+    const checked = yield* repositoryCheckSteps(
+      q,
+      input.actor.workspaceId,
+      next.repository,
+      next.mode,
+    );
     if (!checked.ok) return checked;
     repository = checked.binding ? `${checked.binding.owner}/${checked.binding.repo}` : null;
   }

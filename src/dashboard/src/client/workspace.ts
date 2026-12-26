@@ -216,7 +216,7 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
   if (local) {
     renderMarkup(
       root,
-      `<div id="account-settings" data-settings-page="account"></div><section data-settings-page="integrations">${settingsSection("Service connections")}<p class="settings-empty">This Paws runs on this computer for one owner, so it can't connect Linear or GitHub.</p></section>`,
+      `<div id="account-settings" data-settings-page="account"></div><section data-settings-page="integrations">${settingsSection("Service connections")}<p class="settings-empty">This Paws runs on this computer for one owner, so it can't connect Linear or GitHub yet.</p></section>`,
     );
     initializeIssueViewPreference(root.querySelector<HTMLElement>("#account-settings")!);
     showWorkspaceSettingsPage(page());

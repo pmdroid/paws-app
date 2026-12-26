@@ -14,7 +14,9 @@ import {
   lockWorkTemplateMemberSteps,
   proposalVisibleSteps,
   proposedWorkSteps,
+  storedWorkspaceModeSteps,
   updateWorkTemplateSteps,
+  viewerSetupFactsSteps,
   workspaceMemberSteps,
   workspaceMemberNamesSteps,
   workStartForKeySteps,
@@ -36,6 +38,7 @@ import { journalCaught } from "../journal";
 import { createBodyReader, jsonResponse, readBoundedJson } from "../webhook-body";
 import { canAct, validWorkspaceCsrf, type WorkspacePrincipal } from "../workspace";
 import {
+  codeWorkRefusalSteps,
   dismissWork,
   reviseWork,
   saveAndStartWork,
@@ -72,7 +75,15 @@ export type WorkFormOptions = {
   reason: string | null;
   repositories: string[];
   modes: readonly TaskMode[];
+  /* Invariant: Only on a local Paws. `codeRefusal` says why code work can't be offered, `missing` what the work still needs to run, and `empty` whether nothing was ever saved or started. */
+  local?: {
+    codeRefusal: string | null;
+    missing: readonly WorkRunNeed[];
+    empty: boolean;
+  };
 };
+
+export type WorkRunNeed = "agent" | "machine";
 
 export type StartedWork = { itemId: string; key: string; created: boolean };
 
@@ -111,6 +122,8 @@ export type WorkRequestOptions = {
   sessionIds?: readonly string[];
   /* Invariant: Without it the form takes no files. */
   files?: WorkFormFiles;
+  /* Invariant: Whether the person has a machine that can run their work. */
+  machineReady?: (q: Q, member: Member) => Steps<boolean>;
   now?: () => number;
 };
 
@@ -130,7 +143,9 @@ export async function handleWorkRequest(
   const { store, principal } = options;
   if (principal === undefined) return jsonResponse({ error: "Sign in to Paws." }, 401);
   if (request.method === "GET")
-    return jsonResponse(await store.run((q) => workFormOptionsSteps(q, principal)));
+    return jsonResponse(
+      await store.run((q) => workFormOptionsSteps(q, principal, options.machineReady)),
+    );
   if (request.method !== "POST")
     return new Response(null, { status: 405, headers: { allow: "GET, POST" } });
   if (!csrfAllowed(request, options)) return deniedWrite();
@@ -676,11 +691,26 @@ function* startAllowedSteps(q: Q, principal: WorkspacePrincipal): Steps<string |
   return eligibility.allowed ? null : eligibility.reason;
 }
 
-function* workFormOptionsSteps(q: Q, principal: WorkspacePrincipal): Steps<WorkFormOptions> {
+function* workFormOptionsSteps(
+  q: Q,
+  principal: WorkspacePrincipal,
+  machineReady: WorkRequestOptions["machineReady"],
+): Steps<WorkFormOptions> {
   const reason = yield* startAllowedSteps(q, principal);
   if (reason !== null) return { canStart: false, reason, repositories: [], modes: TASK_MODES };
   const repositories = yield* connectedRepositoriesSteps(q, principal.workspaceId);
-  return { canStart: true, reason: null, repositories, modes: TASK_MODES };
+  const offered = { canStart: true, reason: null, repositories };
+  if ((yield* storedWorkspaceModeSteps(q)) !== "local") return { ...offered, modes: TASK_MODES };
+  const { workspaceId, userId } = principal;
+  const codeRefusal = yield* codeWorkRefusalSteps(q, workspaceId);
+  const facts = yield* viewerSetupFactsSteps(q, workspaceId, userId, true);
+  const missing: WorkRunNeed[] = facts.agent ? [] : ["agent"];
+  if (machineReady && !(yield* machineReady(q, { workspaceId, userId }))) missing.push("machine");
+  return {
+    ...offered,
+    modes: codeRefusal === null ? TASK_MODES : TASK_MODES.filter((mode) => mode !== "code"),
+    local: { codeRefusal, missing, empty: !facts.delegated },
+  };
 }
 
 type WorkInput = {

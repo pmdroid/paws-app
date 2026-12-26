@@ -90,6 +90,17 @@ export default [
     ready: "[data-setup-checklist]",
   },
   {
+    name: "setup-overview-local",
+    path: "/",
+    widths: [1440, 390],
+    api: {
+      ...api,
+      "/api/overview": overview,
+      "/api/setup": { ...setup, linear: false, local: true },
+    },
+    ready: "[data-setup-checklist]",
+  },
+  {
     name: "setup-overview-no-plugins",
     path: "/",
     widths: [1440, 390],
