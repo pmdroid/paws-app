@@ -13,7 +13,7 @@ const review = (platform: keyof typeof platforms, folder: string) => {
   };
 };
 
-export const program = {
+const program = {
   id: "codex",
   agent: "codex",
   version: adapter.version,
@@ -24,7 +24,7 @@ export const program = {
     package: adapter.name,
     command: "dist/index.js",
     args: [],
-    limitPhrases: ["usage limit exceeded"],
+    limitPhrases: [],
     restoresSessions: true,
   },
   review: {

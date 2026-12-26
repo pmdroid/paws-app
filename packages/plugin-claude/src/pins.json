@@ -1,0 +1,24 @@
+{
+  "adapter": {
+    "name": "@agentclientprotocol/claude-agent-acp",
+    "version": "0.118.1",
+    "integrity": "sha512-n7NQAQufMt8U+TGohmFpx+0/fc4SOXblDUxc+PoDphCwYKKgjw+pdiHk5tpHmldLFnaUwhAOT5uXBFS3NnCDRA=="
+  },
+  "native": {
+    "name": "@anthropic-ai/claude-agent-sdk",
+    "version": "0.3.347",
+    "integrity": "sha512-EaFgkFe2yIOnDzmDGwBe0CCRvssdMRg2z674/R1H/iHED3yjXQ16rnIR3IX/ReyhRnIGTzHWkJDdwweiuuIAAw=="
+  },
+  "platforms": {
+    "linux-x64": {
+      "name": "@anthropic-ai/claude-agent-sdk-linux-x64",
+      "version": "0.3.347",
+      "integrity": "sha512-t+CTiMVVGnQm0nxAN5Pql87Gq5HaUvlnBGCAYlbfuD9wVyn3/nPnvidKNhfmBXTupkJzzseqYrxxW/W8Jir6Rg=="
+    },
+    "linux-arm64": {
+      "name": "@anthropic-ai/claude-agent-sdk-linux-arm64",
+      "version": "0.3.347",
+      "integrity": "sha512-1xZVJoc3OcPhxAIoO3Ku2p9k5NLxuYaldQwjeWsXPskQG8QS7vQ8Ue5wQv49GaifSTot7LD0I1VCps609m6b8Q=="
+    }
+  }
+}
