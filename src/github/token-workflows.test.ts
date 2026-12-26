@@ -1,8 +1,9 @@
+import { GitHubTokenError } from "../git";
 import { generateKeyPairSync } from "node:crypto";
 import { expect, test } from "bun:test";
 import { createMetricsRecorder } from "../metrics";
 import { mintInstallationToken } from "./token";
-import { GitHubTokenError, INSTALLATION_PERMISSIONS, type GitHubClient } from "./types";
+import { INSTALLATION_PERMISSIONS, type GitHubClient } from "./types";
 
 const PRIVATE_KEY = generateKeyPairSync("rsa", {
   modulusLength: 2048,

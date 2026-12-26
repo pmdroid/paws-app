@@ -1,13 +1,14 @@
 import { createHash } from "node:crypto";
 import { githubConnectionSteps, githubIssueMemberSteps, type Db } from "../db";
-import { acquireOperationToken, checkGitHubSignature, type GitHubBinding } from "../github";
 import type { IssueIntake } from "../issue-intake";
 import { createGitHubIssuesProvider, type GitHubIssuesOptions } from "../plugins";
+import type { GitHubIssueApp, GitHubIssueCalls } from "./github-issue-calls";
 
 type RepositoryInstall = Pick<GitHubIssuesOptions, "repository" | "repositoryId" | "labels"> & {
   workspaceId: string;
   generation: number;
-  app: GitHubBinding;
+  app: GitHubIssueApp;
+  github: GitHubIssueCalls;
   webhookSecret: string;
   verifyInstallation?: () => Promise<boolean>;
   since?: number;
@@ -15,9 +16,7 @@ type RepositoryInstall = Pick<GitHubIssuesOptions, "repository" | "repositoryId"
 };
 
 export function registerGitHubIssues(store: Db, intake: IssueIntake, install: RepositoryInstall) {
-  const { workspaceId, repository, repositoryId, app, webhookSecret } = install;
-  if (app.tokenProvider && app.tokenProvider.mode !== "app")
-    throw new Error("GitHub Issues requires an App installation");
+  const { workspaceId, repository, repositoryId, app, github, webhookSecret } = install;
   const instance =
     "github-issues-" +
     createHash("sha256")
@@ -33,7 +32,6 @@ export function registerGitHubIssues(store: Db, intake: IssueIntake, install: Re
       )
       .digest("hex")
       .slice(0, 32);
-  const [owner = "", repo = ""] = repository.split("/");
   async function binding() {
     const connection = await store.run((q) => githubConnectionSteps(q, workspaceId));
     if (
@@ -62,12 +60,8 @@ export function registerGitHubIssues(store: Db, intake: IssueIntake, install: Re
     installationId: Number(app.installationId),
     binding,
     // Security: An unrelated App's webhook secret cannot authenticate this installation.
-    verify: (body, signature) =>
-      checkGitHubSignature({ signature, secret: webhookSecret, body }).ok,
-    async request(input) {
-      const token = await acquireOperationToken({ ...app, owner, repo }, "pr");
-      return app.client.request({ ...input, token });
-    },
+    verify: (body, signature) => github.signed(body, signature, webhookSecret),
+    request: (input) => github.request(app, repository, input),
   });
   intake.register(entry, {
     repository,

@@ -29,6 +29,7 @@ import { answerSteps, findOpenQuestion } from "../src/questions";
 import { githubClient, repoLayout } from "./e2e-harness";
 import { createGitRemote } from "./git-remote";
 import { tempStore } from "./pglite";
+import { forGitHub } from "./github-repository";
 
 const { privateKey } = generateKeyPairSync("rsa", {
   modulusLength: 2048,
@@ -65,12 +66,12 @@ async function fixture(client?: GitHubClient) {
     pawsRoot: layout.pawsRoot,
     tracker: createFakeTracker(),
     repositories: [repository],
-    githubForRepository: () => ({
+    githubForRepository: forGitHub(() => ({
       appId: "1",
       installationId: "2",
       privateKeyPem: privateKey as string,
       client: client ?? githubClient(layout.bare, createFakeGitHub()),
-    }),
+    })),
     commitPolicyForItem: async () => policy,
   });
   cleanups.push(() => orchestrator.shutdown());
@@ -257,7 +258,7 @@ async function storedFixture(
       ConstructorParameters<typeof Orchestrator>[0]["remoteExecution"]
     >,
     githubMirrors: false,
-    githubForRepository: () => binding,
+    githubForRepository: forGitHub(() => binding),
     codeHostForRepository: () => boundGitHubHost(binding, access),
     commitPolicyForItem: async () => policy,
   });

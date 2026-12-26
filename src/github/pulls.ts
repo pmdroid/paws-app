@@ -1,7 +1,7 @@
 import { acquireOperationToken } from "./auth/provider";
 import type { GitHubCredentialInput } from "./auth/types";
-import { publishedPullRequestBody } from "../core";
-import { branchForIssue, ciBranchForIssue, githubHttpsUrl } from "./branch";
+import { publishedPullRequestBody, branchForIssue, githubHttpsUrl } from "../core";
+import { ciBranchForIssue } from "./branch";
 import { repoApiPath } from "./client";
 import {
   defaultGitExec,

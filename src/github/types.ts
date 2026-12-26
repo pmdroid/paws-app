@@ -1,3 +1,5 @@
+import type { GitHubResponse } from "../git";
+
 export const MAX_TOKEN_TTL_MS = 60 * 60 * 1000;
 export const TOKEN_TTL_SKEW_MS = 30 * 1000;
 
@@ -24,18 +26,7 @@ export const ACTIONS_RERUN_PERMISSIONS = {
   metadata: "read",
 } as const;
 
-export const UPSTREAM_MAIN_REF = "refs/paws/upstream-main";
-
 export type GitHubMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
-
-export type GitHubResponse = {
-  status: number;
-  body: unknown;
-  link?: string;
-  retryAfterMs?: number;
-  rateLimitResetAt?: number;
-  requestId?: string;
-};
 
 export interface GitHubClient {
   request(input: {
@@ -60,46 +51,6 @@ export type CiCheck = {
   logTail: string | null;
   logSource: "actions" | "summary" | null;
 };
-
-export class GitHubTokenError extends Error {
-  readonly body?: unknown;
-  readonly status?: number;
-  readonly retryAfterMs?: number;
-  constructor(message: string, response?: GitHubResponse) {
-    super(message);
-    this.name = "GitHubTokenError";
-    this.body = response?.body;
-    this.status = response?.status;
-    this.retryAfterMs = response?.retryAfterMs;
-  }
-}
-
-export class GitHubNetworkError extends Error {
-  override readonly name = "GitHubNetworkError";
-  constructor(cause: unknown) {
-    super(cause instanceof Error ? cause.message : String(cause), { cause });
-  }
-}
-
-export class GitHubHttpError extends Error {
-  override readonly name = "GitHubHttpError";
-  readonly status: number;
-  readonly body: unknown;
-  readonly retryAfterMs?: number;
-  readonly rateLimitResetAt?: number;
-  readonly requestId?: string;
-  constructor(response: GitHubResponse, message?: string) {
-    const detail = (response.body as { message?: unknown } | null)?.message;
-    super(
-      message ?? `GitHub HTTP ${response.status}${typeof detail === "string" ? `: ${detail}` : ""}`,
-    );
-    this.status = response.status;
-    this.body = response.body;
-    this.retryAfterMs = response.retryAfterMs;
-    this.rateLimitResetAt = response.rateLimitResetAt;
-    this.requestId = response.requestId;
-  }
-}
 
 export type OpenedPull = {
   number: number;

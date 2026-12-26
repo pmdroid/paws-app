@@ -1,6 +1,7 @@
+import { GitHubHttpError } from "../git";
 import type { GitHubTokenProvider } from "./auth/types";
 import { repoApiPath } from "./client";
-import { GitHubHttpError, type GitHubClient } from "./types";
+import { type GitHubClient } from "./types";
 
 export const COMPARE_FILE_LIMIT = 300;
 

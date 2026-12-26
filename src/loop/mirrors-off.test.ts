@@ -28,6 +28,7 @@ import { policyOutageNote } from "./policy-outage";
 import { workspaceAdmission } from "../../test/fake-workspace";
 import { tempStore } from "../../test/pglite";
 import { waitFor } from "../../test/wait-for";
+import { forGitHub } from "../../test/github-repository";
 
 const NOW = 1_700_000_000_000;
 const REPOSITORY = { owner: "acme", repo: "app", remoteUrl: "https://github.com/acme/app.git" };
@@ -107,7 +108,7 @@ async function mirrorsOff() {
     home: join(root, "home"),
     repositories: [REPOSITORY],
     githubMirrors: false,
-    githubForRepository: () => binding,
+    githubForRepository: forGitHub(() => binding),
     codeHostForRepository: () => boundGitHubHost(binding, github.access),
     remoteExecution: {
       agentForSession() {

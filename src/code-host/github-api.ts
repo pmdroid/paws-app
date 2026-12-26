@@ -1,17 +1,19 @@
+import {
+  GitHubHttpError,
+  GitHubTokenError,
+  githubRateLimitResetAt,
+  type GitHubResponse,
+} from "../git";
 import { z } from "zod";
 import {
   createAppTokenProvider,
   failedAnswer,
   gitHubAppBot,
-  GitHubHttpError,
-  GitHubTokenError,
-  githubRateLimitResetAt,
   repoApiPath,
   splitRepository,
   TreeTooLargeError,
   type GitHubBinding,
   type GitHubClient,
-  type GitHubResponse,
   type GitHubTokenProvider,
 } from "../github";
 import { journalCaught } from "../journal";

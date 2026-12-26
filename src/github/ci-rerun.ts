@@ -1,9 +1,10 @@
+import { GitHubTokenError } from "../git";
 import { z } from "zod";
 import { journalCaught } from "../journal";
 import { acquireOperationToken, type GitHubTokenProvider } from "./auth";
 import { repoApiPath } from "./client";
 import { latestPerName } from "./readiness";
-import { GitHubTokenError, type GitHubClient } from "./types";
+import { type GitHubClient } from "./types";
 
 export const CI_ALREADY_RERUN = "CI was already re-run for this commit";
 export const CI_RERUN_PERMISSION_MISSING =

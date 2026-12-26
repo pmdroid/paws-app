@@ -50,6 +50,7 @@ import { githubClient } from "../e2e-harness";
 import { workspaceAdmission } from "../fake-workspace";
 import { runtimeProcess } from "./runner-runtime-process";
 import { waitFor } from "../wait-for";
+import { forGitHub } from "../github-repository";
 
 setJournalSink(() => {});
 process.umask(0o022);
@@ -171,13 +172,13 @@ spyOn(loop, "attachOrchestrator").mockImplementation((options) => {
     outboxWaitMs: 50,
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl }],
     repositoryToken: async () => "fixture",
-    githubForRepository: () => ({
+    githubForRepository: forGitHub(() => ({
       appId: "",
       installationId: "",
       privateKeyPem: "",
       tokenProvider: { mode: "token", tokenFor: async () => "fixture" },
       client: githubClient(origin, github),
-    }),
+    })),
     remoteExecution: {
       agentForItem: backend.forItem,
       agentForSession() {

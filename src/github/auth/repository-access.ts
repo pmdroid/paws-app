@@ -1,15 +1,18 @@
 import {
+  githubRateLimitResetAt,
+  GitHubHttpError,
+  GitHubTokenError,
+  gitHubReadFault,
+} from "../../git";
+import {
   appCommitBot,
   retryAfterMs,
   type AppBotIdentity,
   type HostAnswer,
   type RepositoryAccess,
+  githubHttpsUrl,
 } from "../../core";
-import { githubHttpsUrl } from "../branch";
-import { githubRateLimitResetAt } from "../client";
 import { splitRepository } from "../token";
-import { GitHubHttpError, GitHubTokenError } from "../types";
-import { gitHubReadFault } from "../workspace-fault";
 import type { TokenPurpose, TokenSignIn } from "./types";
 
 export type GitHubAccount = {

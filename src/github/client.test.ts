@@ -1,7 +1,7 @@
+import { githubRateLimitResetAt, GitHubHttpError } from "../git";
 import { expect, test } from "bun:test";
 import { isTransient, transientRetryDelayMs } from "../core";
-import { createFetchGitHubClient, githubRateLimitResetAt } from "./client";
-import { GitHubHttpError } from "./types";
+import { createFetchGitHubClient } from "./client";
 
 const request = { method: "GET" as const, path: "/test", token: "fake-token" };
 

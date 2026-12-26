@@ -1,8 +1,9 @@
+import { GitHubHttpError, type GitHubResponse } from "../git";
 import { createHash } from "node:crypto";
 import { acquireOperationToken } from "./auth/provider";
 import type { GitHubCredentialInput } from "./auth/types";
 import { repoApiPath } from "./client";
-import { GitHubHttpError, type GitHubClient, type GitHubResponse } from "./types";
+import { type GitHubClient } from "./types";
 
 export const EVIDENCE_REF = "refs/paws/evidence";
 

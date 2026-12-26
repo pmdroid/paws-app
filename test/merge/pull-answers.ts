@@ -1,4 +1,4 @@
-import type { GitHubResponse } from "../../src/github";
+import type { GitHubResponse } from "../../src/git";
 
 type Pull = {
   owner: string;

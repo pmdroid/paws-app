@@ -1,3 +1,4 @@
+import type { GitHubResponse } from "../src/git";
 import { generateKeyPairSync } from "node:crypto";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
@@ -22,7 +23,6 @@ import {
   type GitHubBinding,
   type GitHubClient,
   type GitHubDelivery,
-  type GitHubResponse,
 } from "../src/github";
 import { setJournalSink } from "../src/journal";
 import { acceptGitHubDelivery, itemCiJob } from "../src/loop";

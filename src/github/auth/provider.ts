@@ -1,5 +1,6 @@
+import { GitHubTokenError } from "../../git";
 import { createGitHubApp, mintInstallationToken, type TokenAccess } from "../token";
-import { GitHubTokenError, type GitHubClient } from "../types";
+import { type GitHubClient } from "../types";
 import type { GitHubTokenProvider, TokenPurpose, TokenSignIn } from "./types";
 
 export type AppTokenProviderOptions = {

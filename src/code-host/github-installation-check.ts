@@ -1,11 +1,7 @@
+import { GitHubTokenError } from "../git";
 import { journalCaught } from "../journal";
 import { isTransient } from "../core";
-import {
-  createFetchGitHubClient,
-  GitHubTokenError,
-  mintInstallationToken,
-  signAppJwt,
-} from "../github";
+import { createFetchGitHubClient, mintInstallationToken, signAppJwt } from "../github";
 import type { InstalledApp } from "./github-installation";
 import type { GitHubFetch } from "./github-provider";
 

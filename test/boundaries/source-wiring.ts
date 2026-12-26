@@ -5,7 +5,6 @@ export default [
   "credentials",
   "dashboard-links",
   "db",
-  "github",
   "intake",
   "issue-intake",
   "issue-sources",

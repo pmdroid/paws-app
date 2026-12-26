@@ -1,3 +1,4 @@
+import type { GitHubResponse } from "../git";
 import type {
   GitHubApp,
   InstallationToken,
@@ -8,7 +9,6 @@ import type {
   PullRequestRef,
   PullRequests,
 } from "./app";
-import type { GitHubResponse } from "./types";
 
 export type FakeGitHub = GitHubApp &
   PullRequests & {
