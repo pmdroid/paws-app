@@ -52,17 +52,27 @@ export function pluginSettings(
       if (!values || Object.getPrototypeOf(values) !== Object.prototype)
         throw new PluginConfigError("Invalid plugin settings");
       const copy = structuredClone(values);
-      resolvePluginInputs(registry(), copy);
+      const installed = registry();
+      resolvePluginInputs(installed, copy, undefined, "settings");
       const key = await storageKey();
       const previous = await readSetting(store, key);
-      const next = { revision: expectedRevision + 1, values: copy };
+      // Invariant: A save cannot erase or edit a removed agent's configuration.
+      const kept = Object.fromEntries(
+        Object.entries(parse(previous).values).filter(
+          ([id]) =>
+            id.startsWith("agent-provider:") &&
+            !installed.resolveInstalled("agent-provider", id.slice("agent-provider:".length))
+              ?.configuration,
+        ),
+      );
+      const next = { revision: expectedRevision + 1, values: { ...kept, ...copy } };
       admin(role);
       if (
         parse(previous).revision !== expectedRevision ||
         !(await replaceSetting(store, key, previous, JSON.stringify(next)))
       )
         throw new PluginConfigError("Plugin settings revision conflict");
-      return next;
+      return { revision: next.revision, values: copy };
     },
     async prepare(file?: RepositoryConfig, agent?: string | null) {
       if (!enabled()) return;

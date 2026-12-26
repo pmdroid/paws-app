@@ -76,6 +76,7 @@ export function resolvePluginInputs(
   registry: Registry,
   workspace: Record<string, unknown>,
   repository?: { source: string; commit: string; values: Record<string, unknown> },
+  mode: "run" | "settings" = "run",
 ): PluginInputs[] {
   if (repository && (repository.source !== "trusted-main" || !repository.commit))
     throw new PluginConfigError("Plugin overrides require trusted main");
@@ -110,8 +111,17 @@ export function resolvePluginInputs(
     }
     merge("default", spec.defaults);
     merge("workspace", workspace[pluginId]);
-    if (!registry.validateConfig(pluginId, values))
+    if (!registry.validateConfig(pluginId, values)) {
+      // Why: An admin needs the settings form before supplying the first required value.
+      if (
+        mode === "settings" &&
+        kind === "agent-provider" &&
+        !Object.hasOwn(workspace, pluginId) &&
+        !Object.hasOwn(repository?.values ?? {}, pluginId)
+      )
+        continue;
       throw new PluginConfigError(pluginId + " invalid workspace configuration");
+    }
     merge("trusted-main", repository?.values[pluginId]);
     if (!registry.validateConfig(pluginId, values))
       throw new PluginConfigError(pluginId + " invalid resolved configuration");
