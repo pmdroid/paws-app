@@ -391,4 +391,5 @@ test("a Claude review with a corrupt token file names the file and reports that 
   expect(ran).toBeUndefined();
   expect(result.run).toMatchObject({ stopReason: "error", authRequired: true });
   expect(result.run.errorMessage).toContain(".claude/paws-oauth.json is unreadable");
+  expect(result.run.errorMessage).toBe("The account's .claude/paws-oauth.json is unreadable");
 }, 20_000);

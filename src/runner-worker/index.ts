@@ -1102,7 +1102,7 @@ async function reviewCommandTurn(input: {
     return {
       role: "reviewer",
       stopReason: "error",
-      errorMessage: `The account's Claude setup token file .claude/paws-oauth.json is unreadable: ${error instanceof Error ? error.message : String(error)}`,
+      errorMessage: error instanceof Error ? error.message : "The agent sign-in is unreadable",
       timedOut: false,
       cancelled: false,
       authRequired: true,
@@ -1446,8 +1446,10 @@ export async function executeRunnerCommand(
     name: string,
     error: unknown,
     ended?: string,
-    secrets: readonly string[] = [],
+    secrets: readonly string[] | null = [],
   ) => {
+    // Security: Without the original keys, even a short failure detail may reveal them.
+    if (secrets === null) return `Run failed during ${name}: the agent sign-in is unreadable.`;
     const message = redactGitHubTokens(
       error instanceof Error ? error.message : String(error),
       githubRead?.tokens(),
@@ -1488,10 +1490,15 @@ export async function executeRunnerCommand(
       .filter(Boolean)
       .join(" ")}`;
   };
-  const agentKeys = (keysHome: string) =>
-    ["claude", "codex", "opencode"].flatMap((name) =>
-      Object.values(accountAgentEnv(name, keysHome)),
-    );
+  const agentKeys = (keysHome: string) => {
+    try {
+      return ["claude", "codex", "opencode"].flatMap((name) =>
+        Object.values(accountAgentEnv(name, keysHome)),
+      );
+    } catch {
+      return null;
+    }
+  };
   let skillsRoot: string | undefined;
   let preview: Promise<LivePreview | null> | undefined;
   const previewStart = new AbortController();
