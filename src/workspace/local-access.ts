@@ -103,7 +103,7 @@ export function refuseLocalRequest(
       upgrade: headers.has("upgrade"),
       target: isIssueSourceCallback(request)
         ? "callback"
-        : pathname === "/api" || pathname.startsWith("/api/")
+        : pathname.split("/")[1] === "api"
           ? "api"
           : "page",
     },
