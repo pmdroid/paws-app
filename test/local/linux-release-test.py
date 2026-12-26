@@ -1164,6 +1164,50 @@ class AgentInstallation(unittest.TestCase):
                 self.process([])
                 self.assertEqual(self.current("codex"), "1.0.0")
 
+    def test_our_own_package_lists_only_the_agent_and_its_builds(self):
+        self.installed_one()
+        target = self.paired_request()
+        helper = target["packages"].pop()
+        self.assertEqual(helper["name"], "@acme/acp-helper")
+        result = self.process([target])["agents"]["codex"]["request"]
+        self.assertEqual(result["status"], "installed", result)
+        self.process([])
+        changed = {**target, "id": "changed", "packages": [*target["packages"], {**helper, "integrity": "sha512-" + "A" * 86 + "=="}]}
+        self.assertIn("does not carry the integrity", self.process([changed])["agents"]["codex"]["request"]["error"])
+        two = {**target, "id": "two", "packages": [*target["packages"], helper, {**helper, "version": "1.1.0"}]}
+        self.assertIn("one version per pinned name", self.process([two])["agents"]["codex"]["request"]["error"])
+
+    def test_platform_builds_published_under_one_name_follow_their_carrier(self):
+        pin = lambda name, version: {"name": name, "version": version, "integrity": "sha512-" + "A" * 86 + "=="}
+        packages = [pin("@acme/acp", "3.0.0"), pin("@acme/cli", "1.2.0"), pin("@acme/cli", "1.2.0-linux-x64"), pin("@acme/cli", "1.2.0-linux-arm64")]
+        self.assertEqual(self.installer.native_pins(packages, "@acme/acp"), {"@acme/cli": "1.2.0"})
+
+    def test_an_adapter_in_a_package_per_platform(self):
+        self.installed_one()
+        names = {p: "@acme/cli-" + p for p in ("linux-x64", "linux-arm64")}
+        for name in names.values():
+            self.registry.publish(name, "1.0.0", {}, {"bin/cli.js": (node_agent(name, "1.0.0"), 0o755)})
+            self.addCleanup(lambda n=name: self.registry.packuments.pop(n, None))
+        pins = {p: {"name": n, "version": "1.0.0", "integrity": self.registry.packuments[n]["versions"]["1.0.0"]["dist"]["integrity"]} for p, n in names.items()}
+        target = {**self.paired_request(), "agent": "opencode", "integrity": pins["linux-x64"]["integrity"], "packages": list(pins.values()), "program": {"package": names, "command": "bin/cli.js"}}
+        target["implementation"]["package"] = "@pmdroid/paws-plugin-opencode"
+        del target["review"]
+        for arch in ("x64", "arm64"):
+            with self.subTest(arch=arch), mock.patch.object(self.installer.release, "ARCHITECTURE", (arch,)):
+                result = self.process([target])["agents"]["opencode"]["request"]
+                self.assertEqual(result["status"], "installed", result)
+                self.assertEqual(result["programs"]["adapter"]["integrity"], pins["linux-" + arch]["integrity"])
+                process, answer = self.session("../plugin-bin/opencode")
+                self.assertEqual(answer["result"]["name"], names["linux-" + arch])
+                self.finish(process)
+                self.assertEqual(self.process([target])["agents"]["opencode"]["request"]["status"], "installed")
+                self.process([])
+        unpinned = {**target, "id": "unpinned", "packages": [pins["linux-arm64" if ARCH == "x64" else "linux-x64"]]}
+        self.assertIn("sent no integrity", self.process([unpinned])["agents"]["opencode"]["request"]["error"])
+        for wrong in ({**target, "agent": "acme-agent"}, {**target, "program": {"package": {"linux-x64": names["linux-x64"]}, "command": "bin/cli.js"}}):
+            with self.assertRaises(ValueError):
+                release.parse_agent_requests(json.dumps({"format": 1, "requests": [wrong]}))
+
     def test_missing_native_program_and_invalid_role(self):
         target = self.paired_request()
         del target["review"]["linux-" + ARCH]

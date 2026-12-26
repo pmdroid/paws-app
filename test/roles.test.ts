@@ -12,7 +12,6 @@ import {
 } from "../src/db";
 import { asc, eq, isNotNull, ne } from "drizzle-orm";
 import { pgliteServer, tempStore } from "./pglite";
-import { createInboxStore, createIntakePollSource, startCatchUpPoller } from "../src/linear";
 import { seed } from "./pglite-fixtures";
 import { tempHome } from "./helpers";
 
@@ -254,44 +253,6 @@ describe("roles", () => {
       await server.close();
     }
   }, 40_000);
-  test("two instances' catch-up pollers share one due time and poll once per interval", async () => {
-    const { first, second, close } = await sharedDatabase();
-    let clock = 1_700_000_000_000;
-    let requests = 0;
-    const source = createIntakePollSource(
-      {
-        async query() {
-          requests += 1;
-          return {
-            viewer: { id: "acme-app" },
-            issues: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } },
-            comments: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } },
-            agentActivities: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } },
-          };
-        },
-      },
-      { teamId: "acme-team" },
-    );
-    const [web, worker] = [first, second].map((db) =>
-      startCatchUpPoller({
-        source,
-        store: createInboxStore(db),
-        onEvent: () => {},
-        timer: false,
-        now: () => clock,
-      }),
-    );
-    await web!.pollDue();
-    const afterFirst = requests;
-    await worker!.pollDue();
-    expect(afterFirst).toBeGreaterThan(0);
-    expect(requests).toBe(afterFirst);
-    clock += 60_000;
-    await worker!.pollDue();
-    expect(requests).toBeGreaterThan(afterFirst);
-    await Promise.all([web!.stop(), worker!.stop()]);
-    await close();
-  });
 
   test("a second worker leaves a refresh that already ran for its next interval", async () => {
     const server = await pgliteServer();

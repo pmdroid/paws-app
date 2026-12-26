@@ -22,10 +22,7 @@ import {
   createFakeTracker,
   createLinearFileTransfer,
   createLinearTracker,
-  createInboxStore,
-  startCatchUpPoller,
   type AcceptedLinearEvent,
-  type PolledActivity,
 } from "../src/linear";
 import { type AgentLaunch } from "../src/loop";
 import { elicitationBody, findOpenQuestion, getQuestion } from "../src/questions";
@@ -412,119 +409,6 @@ test("ask_team while the session waits on another question queues the agent's qu
     await f.close();
   }
 });
-
-test.each([null, "", " \n "])(
-  "a polled activity with body %j cannot block a later question reply",
-  async (body) => {
-    const steps: FakeStep[] = [{ type: "ask_team", question: "Which screenshot?" }];
-    const f = await setup(
-      "answer",
-      undefined,
-      false,
-      "ok",
-      undefined,
-      undefined,
-      false,
-      false,
-      [],
-      steps,
-    );
-    const ready = Promise.withResolvers<void>();
-    const release = Promise.withResolvers<void>();
-    const sleeping = Promise.withResolvers<void>();
-    let running: Promise<unknown> | undefined;
-    let poller: ReturnType<typeof startCatchUpPoller> | undefined;
-    const waitFor = async (condition: () => boolean | Promise<boolean>) => {
-      const deadline = Date.now() + 10_000;
-      while (Date.now() < deadline && !(await condition())) await Bun.sleep(5);
-      expect(await condition()).toBe(true);
-    };
-    try {
-      await f.orchestrator.onLinearEvent(event());
-      const itemId = (await getLinearSession(f.db, "session"))!.activeItemId!;
-      f.tracker.listSessionActivities = async () => {
-        ready.resolve();
-        await release.promise;
-        return [];
-      };
-      running = f.jobs.tick();
-      await ready.promise;
-      expect(f.orchestrator.agentAlive((await getWorkItem(f.db, itemId))!.currentRunId!)).toBe(
-        true,
-      );
-      expect(await findOpenQuestion(f.db, "session")).toBeNull();
-      const store = createInboxStore(f.db);
-      await store.commit({
-        ...event(),
-        source: "poll",
-        action: "prompted",
-        dedupeKey: "activity:agent-progress",
-        activityId: "agent-progress",
-        actorId: "app",
-        body,
-        payload: JSON.stringify({ actorId: "app", activityCreatedAtMs: Date.now() }),
-      });
-      let reply: PolledActivity | undefined;
-      poller = startCatchUpPoller({
-        store,
-        source: {
-          async poll() {
-            return {
-              sessions: [],
-              issues: [],
-              comments: [],
-              activities: reply ? [reply] : [],
-              budget: null,
-              queried: true,
-              caughtUp: true,
-            };
-          },
-        },
-        onEvent: (incoming) => f.orchestrator.onLinearEvent(incoming),
-        sleeper: { wait: () => sleeping.promise, wake: () => sleeping.resolve() },
-      });
-      await waitFor(async () => (await store.listUnhandled()).length === 0);
-      expect(await countRows(f.db, "linearTurn")).toBe(0);
-      release.resolve();
-      await waitFor(async () => (await findOpenQuestion(f.db, "session")) !== null);
-      const question = (await findOpenQuestion(f.db, "session"))!;
-      expect((await getWorkItem(f.db, itemId))?.state).toBe("awaiting_input");
-      steps.length = 0;
-      const answeredAt = Math.max(Date.now(), question.createdAt + 1);
-      reply = {
-        id: "human-answer",
-        sessionId: "session",
-        issueId: "parent",
-        actorId: "human",
-        activityCreatedAtMs: answeredAt,
-        updatedAtMs: answeredAt,
-        signal: null,
-        body: "Capture a fresh demo-dashboard.png",
-      };
-      const answering = poller.pollNow();
-      let answered = false;
-      void answering.then(() => {
-        answered = true;
-      });
-      await waitFor(() => answered);
-      await answering;
-      await running;
-      expect((await getQuestion(f.db, question.id))?.answer).toBe(reply.body);
-      expect(await store.listUnhandled()).toHaveLength(0);
-      await f.jobs.tick();
-      expect((await getWorkItem(f.db, itemId))?.state).toBe("completed");
-      expect(f.tracker.progress.filter((update) => update.kind === "response")).toHaveLength(1);
-      expect(f.launches).toEqual(["classify", "answer", "classify", "answer"]);
-    } finally {
-      release.resolve();
-      await f.orchestrator.shutdown();
-      await running;
-      await poller?.stop();
-      await f.close();
-    }
-  },
-  15_000,
-);
 
 test("clarified parent code requests recover the ordered child queue and every child's guidance", async () => {
   const databasePath = join(tempHome(), "clarification");

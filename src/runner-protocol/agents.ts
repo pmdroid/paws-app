@@ -61,11 +61,16 @@ const reviewTool = RunnerAgentTargetSchema.pick({ version: true, integrity: true
     ),
   );
 
+const packageName = RunnerAgentTargetSchema.shape.packages.element.shape.name;
 /* Security: Everything here is data. `command` is a file inside `package`, never a shell line,
  * and the installer refuses one that leaves the package or is a shell script.
+ * Invariant: Runners up to 0.1.149 refuse a `package` per platform and every target sent with it.
  */
 const RunnerPluginProgramSchema = z.strictObject({
-  package: RunnerAgentTargetSchema.shape.packages.element.shape.name,
+  package: z.union([
+    packageName,
+    z.strictObject({ "linux-x64": packageName, "linux-arm64": packageName }),
+  ]),
   command: z.union([command, z.strictObject({ "linux-x64": command, "linux-arm64": command })]),
   args: z
     .array(
@@ -102,19 +107,22 @@ const pluginTarget = RunnerAgentTargetSchema.extend({
     .strictObject({ "linux-x64": reviewTool.optional(), "linux-arm64": reviewTool.optional() })
     .refine((tools) => !!(tools["linux-x64"] || tools["linux-arm64"]))
     .optional(),
-}).refine((target) =>
-  target.packages.some(
-    (pin) =>
-      pin.name === target.program.package &&
-      pin.version === target.version &&
-      pin.integrity === target.integrity,
-  ),
-);
+}).refine((target) => {
+  const pinned = (name: string) =>
+    target.packages.find((pin) => pin.name === name && pin.version === target.version)?.integrity;
+  const { package: names } = target.program;
+  if (typeof names === "string") return pinned(names) === target.integrity;
+  // Invariant: With a package per platform, the target carries the integrity of the x64 one.
+  return pinned(names["linux-x64"]) === target.integrity && !!pinned(names["linux-arm64"]);
+});
 
 export const RunnerPluginAgentTargetSchema = pluginTarget.refine(
   (t) =>
     validAgentPackage(t.agent, t.implementation) &&
-    (t.implementation || (!t.review && typeof t.program.command === "string")),
+    (t.implementation ||
+      (!t.review &&
+        typeof t.program.command === "string" &&
+        typeof t.program.package === "string")),
 );
 
 /* Invariant: Each agent reports at most two inventory rows and the heartbeat takes 16, so the

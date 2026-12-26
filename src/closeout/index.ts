@@ -5,7 +5,7 @@ export type { CloseoutDecision, CloseoutGate, CloseoutRunInput, CloseoutVerdict 
 export type { CloseoutGateOptions } from "./gate";
 export type { VerdictRecorder } from "./report";
 export { writeVerdictReport } from "./report";
-export type { CodexReviewer, ReviewRequest, ReviewResult } from "./reviewer";
+export type { Reviewer, ReviewRequest, ReviewResult } from "./reviewer";
 export {
   evaluateCandidate,
   evidencePath,

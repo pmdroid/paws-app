@@ -256,6 +256,36 @@ test("an approved agent forwards only pinned review tools and platform files", (
     expect(() => agents.apply([{ ...target, review }])).toThrow();
 });
 
+test("only an approved agent names a pinned package for each platform", () => {
+  const runner = host();
+  const agents = runner.open();
+  const { version, integrity } = plugin;
+  const arm = `sha512-${"E".repeat(86)}==`;
+  const names = { "linux-x64": "@acme/cli-x64", "linux-arm64": "@acme/cli-arm64" };
+  const target = {
+    ...plugin,
+    agent: "opencode",
+    implementation: { ...implementation, package: "@pmdroid/paws-plugin-opencode" },
+    packages: [
+      { name: names["linux-x64"], version, integrity },
+      { name: names["linux-arm64"], version, integrity: arm },
+    ],
+    program: { ...plugin.program, package: names, command: "bin/cli" },
+  };
+  agents.apply([target]);
+  expect(runner.requests().requests).toEqual([
+    { ...target, program: { package: names, command: "bin/cli" } },
+  ]);
+  const { implementation: _, ...foreign } = target;
+  for (const wrong of [
+    { ...foreign, agent: "acme-agent" },
+    { ...target, packages: target.packages.slice(0, 1) },
+    { ...target, integrity: arm },
+    { ...target, program: { ...target.program, package: { "linux-x64": names["linux-x64"] } } },
+  ])
+    expect(() => agents.apply([wrong])).toThrow();
+});
+
 test("a plugin agent's package and command reach the installer, and its first install is reported", () => {
   const runner = host();
   runner.install("claude", "2.0.0");

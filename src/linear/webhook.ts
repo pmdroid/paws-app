@@ -1,5 +1,4 @@
 import { journalCaught } from "../journal";
-import { createBodyReader } from "../webhook-body";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import {
   activityKey,
@@ -10,12 +9,8 @@ import {
   type LinearEventAction,
 } from "./events";
 import { webhookCommentEvent } from "./comments";
-import { claimDelivery, flightsFor, isPawsStop } from "./event-dispatch";
-import type { InboxStore } from "./inbox";
-import type { IntakeQueue } from "./intake-queue";
+import { isPawsStop } from "./event-dispatch";
 import { isRecord, readNumber, readString } from "./read";
-
-const readBody = createBodyReader({ slots: 16 });
 
 export const TIMESTAMP_WINDOW_MS = 60_000;
 
@@ -37,26 +32,9 @@ type SignatureInput = {
   rawBody: string | Uint8Array;
 };
 
-export type LinearWebhookDeps = {
-  store: InboxStore;
-  onEvent?: (event: AcceptedLinearEvent) => void | boolean | Promise<void | boolean>;
-  intake?: IntakeQueue;
-  now?: () => number;
-};
-
 export const WEBHOOK_CURSOR = "linear:webhook";
 
-export const WEBHOOK_MISSED_CURSOR = "linear:webhook-missed";
-
 export const WEBHOOK_SESSION_CURSOR = "linear:webhook-session";
-
-export function lastVerifiedWebhookMs(store: InboxStore): Promise<number | null> {
-  return store.getCursor(WEBHOOK_CURSOR);
-}
-
-export function lastVerifiedSessionWebhookMs(store: InboxStore): Promise<number | null> {
-  return store.getCursor(WEBHOOK_SESSION_CURSOR);
-}
 
 function checkLinearHmac(input: SignatureInput): SignatureCheck {
   if (input.signature === null || input.signature.length === 0) {
@@ -96,86 +74,6 @@ export function verifyLinearDelivery(input: {
     readTimestamp(Buffer.from(input.rawBody).toString("utf8")),
     input.now,
   );
-}
-
-/* Why: Verify, dedupe, commit, then 200. The follow-up (first activity, intake) is not awaited, so the ack stays inside Linear's 5 second budget. With an intake queue, `created` and `prompted` events post their first activity at once and wait for the queue's worker. */
-export async function handleLinearWebhook(
-  request: Request,
-  secretSource: string | null | (() => Promise<string | null>),
-  deps: LinearWebhookDeps | undefined = undefined,
-): Promise<Response> {
-  const signature = request.headers.get("linear-signature");
-  if (signature === null || signature.length === 0) {
-    return reject("missing_signature");
-  }
-  if (!/^[0-9a-f]{64}$/i.test(signature)) {
-    return reject("bad_signature");
-  }
-  const secret = typeof secretSource === "function" ? await secretSource() : secretSource;
-  if (secret === null || secret.length === 0) {
-    return reject("missing_secret");
-  }
-  const bytes = await readBody(request, 1024 * 1024);
-  if (bytes instanceof Response) return bytes;
-  const verified = checkLinearHmac({ signature, secret, rawBody: bytes });
-  if (!verified.ok) return reject(verified.reason);
-  const deliveryId = request.headers.get("linear-delivery");
-  const rawBody = bytes.toString("utf8");
-  const timestampMs = readTimestamp(rawBody);
-  const check = checkLinearTimestamp(timestampMs, deps?.now?.() ?? Date.now());
-  if (!check.ok) return reject(check.reason);
-  if (deliveryId === null || deliveryId.length === 0) return reject("missing_delivery");
-  const event = parseAgentEvent(rawBody, deliveryId, timestampMs ?? Date.now());
-  if (event === null) return reject("bad_payload");
-  if (deps?.store === undefined) {
-    return Response.json({ ok: false, reason: "not_persisted" }, { status: 500 });
-  }
-  await deps.store.setCursor(WEBHOOK_CURSOR, deps.now?.() ?? Date.now());
-  if (event.action !== "other")
-    await deps.store.setCursor(WEBHOOK_SESSION_CURSOR, deps.now?.() ?? Date.now());
-  const committed = await deps.store.commit(event);
-  if (deps.intake?.accepts(event)) {
-    if (committed.inserted) deps.intake.arrive(event);
-    else if (!committed.handled) deps.intake.wake();
-  } else if (committed.inserted || !committed.handled) await schedule(deps, event);
-  return Response.json({ ok: true, duplicate: !committed.inserted });
-}
-
-async function schedule(deps: LinearWebhookDeps, event: AcceptedLinearEvent): Promise<void> {
-  const onEvent = deps.onEvent;
-  if (onEvent === undefined) return;
-  const pending = flightsFor(deps.store);
-  if (pending.has(event.dedupeKey)) return;
-  pending.add(event.dedupeKey);
-  const store = deps.store;
-  const lease = await claimDelivery(
-    store,
-    event.dedupeKey,
-    `webhook:${crypto.randomUUID()}`,
-    () => deps.now?.() ?? Date.now(),
-    "webhook.schedule",
-  );
-  if (lease === null) {
-    pending.delete(event.dedupeKey);
-    return;
-  }
-  void (async () => {
-    try {
-      await onEvent(event);
-      await store.markHandled(event.dedupeKey);
-    } catch (error) {
-      journalCaught(error, "webhook.schedule.then", null);
-    } finally {
-      await lease.release();
-    }
-  })().finally(() => {
-    pending.delete(event.dedupeKey);
-  });
-}
-
-function reject(reason: string): Response {
-  const status = reason === "bad_payload" ? 400 : 401;
-  return Response.json({ ok: false, reason }, { status });
 }
 
 function readTimestamp(rawBody: string): number | null {

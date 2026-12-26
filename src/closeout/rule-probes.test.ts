@@ -15,7 +15,7 @@ import {
   type TurnPass,
   type CloseoutProgress,
 } from "../closeout-spec";
-import type { CodexReviewer } from "./reviewer";
+import type { Reviewer } from "./reviewer";
 import { evaluateCandidate, runCloseoutGate } from "./run";
 
 const exec = promisify(execFile);
@@ -469,7 +469,7 @@ function candidate() {
   return { session: "impl-session", model: "claude", provider: "anthropic" };
 }
 
-function noReviewer(): CodexReviewer {
+function noReviewer(): Reviewer {
   return {
     async review() {
       throw new Error("reviewer should not be called");

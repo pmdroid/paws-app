@@ -233,7 +233,6 @@ test("reconnecting after a dead refresh job stores the new credential and Linear
   };
   const linear = await openLinear({
     db,
-    store: db,
     secretsDir,
     env,
     isAuthorized: async () => authorized,
@@ -241,9 +240,7 @@ test("reconnecting after a dead refresh job stores the new credential and Linear
     wrapAuth: (old) =>
       linearCredentialAuth({ db, secretsDir, secrets, env, fetch, now: Date.now }, old),
   });
-  const running = await linear.start();
-  cleanup.push(() => running.stop());
-  await running.pollDue();
+  await expect(linear.issueLifecycle!.inspect("issue")).rejects.toThrow();
   expect(queries).toEqual([]);
 
   const next = { ...stale, accessToken: "fake-new-access", refreshToken: "fake-new-refresh" };
@@ -257,8 +254,8 @@ test("reconnecting after a dead refresh job stores the new credential and Linear
   expect(waiting).toEqual([]);
 
   authorized = true;
-  await running.catchUp();
-  expect(queries.some((body) => body.includes("IntakePoll"))).toBe(true);
+  await linear.issueLifecycle!.inspect("issue").catch(() => null);
+  expect(queries).not.toEqual([]);
   expect(await signedIn(db, secretsDir)).toMatchObject({
     accessToken: "fake-rotated-access",
     refreshToken: "fake-rotated-refresh",

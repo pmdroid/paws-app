@@ -23,7 +23,7 @@ export {
   teamRepositoryDenial,
 } from "./repository-access";
 export {
-  createAcpCodexReviewer,
+  createAcpReviewer,
   createReviewCommandReviewer,
   implementPrompt,
   parseFindings,
@@ -70,8 +70,6 @@ export {
   type LinearSnapshotBackfill,
   type LinearArtifactObjects,
 } from "./artifacts";
-
-export { refreshLinearNotificationContext } from "./linear-notification-context";
 
 export { acceptCloseout, acceptGitHubDelivery, enqueueVerifiedMerge } from "./merge-jobs";
 export { itemCiJob } from "./item-ci";
