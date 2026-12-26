@@ -14,6 +14,7 @@ import {
   getLinearSessionGeneration,
   getWorkItem,
   insertQueuedItem,
+  itemFiledIssuesSteps,
   JobLoop,
   listOutbox,
   OutboxDispatcher,
@@ -29,10 +30,13 @@ import {
   createFakeLinearAccessReads,
   createFakeLinearIssueLifecycle,
   createFakeTracker,
+  subIssueId,
   createLinearClient,
   createLinearTracker,
 } from "../src/linear";
-import { attachOrchestrator, LinearTaskAccess } from "../src/loop";
+import { followUpMember } from "./follow-up-member";
+import { seed } from "./pglite-fixtures";
+import { attachOrchestrator, deliverLinearOutbox, LinearTaskAccess } from "../src/loop";
 import { tempHome } from "./helpers";
 import { tempStore } from "./pglite";
 
@@ -277,6 +281,20 @@ async function mergeWithRemaining(f: Awaited<ReturnType<typeof fixture>>) {
     confirmedAt: 3,
   });
   expect((await completeMergedItem(f.db, { itemId: f.item.id, now: 4 }))?.state).toBe("merged");
+  await enqueueOutboxOnce(f.db, {
+    target: "linear",
+    op: "linear.remaining_issues",
+    orderingKey: "session",
+    idempotencyKey: "remaining:" + f.item.id,
+    payload: {
+      itemId: f.item.id,
+      issueId: f.item.linearIssueId,
+      identifier: f.item.key,
+      pullUrl: "https://github.com/acme/app/pull/7",
+      parts: [part(2), part(3)],
+    },
+    now: 5,
+  });
 }
 
 async function keyRemainingByIssue(f: Awaited<ReturnType<typeof fixture>>) {
@@ -300,14 +318,8 @@ async function remainingRows(db: Db) {
   );
 }
 
-test("a merge with two remaining parts files both sub-issues after the Merged activity", async () => {
+test("a merge with two remaining parts replies with both steps after the Merged activity", async () => {
   const f = await fixture();
-  const postedBeforeFiling: string[] = [];
-  const createSubIssues = f.tracker.createSubIssues.bind(f.tracker);
-  f.tracker.createSubIssues = async (request, options) => {
-    postedBeforeFiling.push(...f.tracker.progress.map((update) => update.body));
-    return await createSubIssues(request, options);
-  };
   try {
     await mergeWithRemaining(f);
     const queued = (await remainingRows(f.db)).map((row) => [row.op, row.orderingKey]);
@@ -322,10 +334,13 @@ test("a merge with two remaining parts files both sub-issues after the Merged ac
     await f.outbox.idle();
     await f.outbox.tick();
     await f.outbox.idle();
-    expect(postedBeforeFiling).toHaveLength(1);
-    expect(postedBeforeFiling[0]).toStartWith("Merged #7");
-    expect((f.tracker.subIssues.get(f.item.linearIssueId!) ?? []).length).toBe(2);
-    expect(await outboxStatuses(f.db)).toEqual(["sent", "sent"]);
+    await f.outbox.tick();
+    await f.outbox.idle();
+    expect(f.tracker.progress[0]?.body).toStartWith("Merged #7");
+    expect(f.tracker.progress[1]?.body).toContain("Part 2");
+    expect(f.tracker.progress[1]?.body).toContain("Part 3");
+    expect(f.tracker.subIssueRequests).toEqual([]);
+    expect(await outboxStatuses(f.db)).toEqual(["sent", "sent", "sent"]);
   } finally {
     await f.close();
   }
@@ -340,7 +355,39 @@ test("a remaining-issues row keyed by the issue id resolves its session from the
     await f.outbox.idle();
     await f.outbox.tick();
     await f.outbox.idle();
-    expect((f.tracker.subIssues.get(f.item.linearIssueId!) ?? []).length).toBe(2);
+    await f.outbox.tick();
+    await f.outbox.idle();
+    expect(f.tracker.subIssueRequests).toEqual([]);
+    expect(f.tracker.progress.find((p) => p.body.includes("Part 2"))?.sessionId).toBe("session");
+  } finally {
+    await f.close();
+  }
+});
+
+test("a remaining row skips the part already filed before the update", async () => {
+  const f = await fixture();
+  try {
+    await mergeWithRemaining(f);
+    await seed(f.db, (q) =>
+      q.orm
+        .insert(q.t.workspace)
+        .values({ id: "workspace", linearOrganizationId: "org", name: "Acme", createdAt: 1 }),
+    );
+    await followUpMember(f.db, "human");
+    const row = (await listOutbox(f.db)).find((m) => m.op === "linear.remaining_issues")!;
+    const moved = subIssueId("remaining:" + f.item.id, 0);
+    f.tracker.existingIssueIds = async (ids) => new Set(ids.filter((id) => id === moved));
+    for (let i = 0; i < 3; i++) {
+      await f.outbox.tick();
+      await f.outbox.idle();
+    }
+    expect(f.tracker.progress.at(-1)?.body).toContain("Part 3");
+    expect(f.tracker.progress.at(-1)?.body).not.toContain("Part 2");
+    f.tracker.existingIssueIds = async () => new Set();
+    await deliverLinearOutbox(row, f.tracker, async () => {}, undefined, f.db);
+    const links = await f.db.run((q) => itemFiledIssuesSteps(q, f.item.id));
+    expect(links.map((link) => link.title)).toEqual(["Part 3"]);
+    expect(f.tracker.subIssueRequests).toEqual([]);
   } finally {
     await f.close();
   }
