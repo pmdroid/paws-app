@@ -15,7 +15,8 @@ afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 function git(...args: string[]): string {
   const identity = ["-c", "user.name=F", "-c", "user.email=f@x.invalid"];
-  const run = Bun.spawnSync(["git", ...identity, ...args], { cwd: root });
+  const env = { PATH: process.env.PATH, HOME: root, GIT_CONFIG_NOSYSTEM: "1" };
+  const run = Bun.spawnSync(["git", ...identity, ...args], { cwd: root, env });
   if (run.exitCode !== 0) throw new Error(run.stderr.toString());
   return run.stdout.toString().trim();
 }
