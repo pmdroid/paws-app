@@ -61,3 +61,65 @@ test("a verification receipt requires the same canonical configuration and match
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("a check that can't run blocks with its reason, also when its plugin goes away during Closeout", async () => {
+  const root = await mkdtemp(join(tmpdir(), "verify-hold-"));
+  try {
+    const hold = { hold: "browser needs the flow plugin, which isn't installed." };
+    let version: string | null = null;
+    let leaves = false;
+    let runs = 0;
+    const registry: VerifyStages = {
+      async resolve(_, __, checkId) {
+        expect(checkId).toBe("browser");
+        if (version === null) return hold;
+        return {
+          displayName: "Flow",
+          implementationVersion: version,
+          inputDigests: { scenario: "none" },
+          async run() {
+            runs++;
+            if (leaves) version = null;
+            return { kind: "pass", evidence: [] };
+          },
+        };
+      },
+    };
+    const policy = {
+      source: "repo" as const,
+      entryPath: "policy",
+      digest: "same",
+      files: [],
+      setup: [],
+      items: [
+        { id: "browser", stageId: "flow", kind: "verify", gate: "beforePR", config: {} },
+      ] satisfies ResolvedVerify[],
+    };
+    const check = async () => {
+      const decision = evaluate(policy, [], {
+        base: "base",
+        head: "head",
+        task: "task",
+        gate: "beforePR",
+        candidate: { session: "s", model: "m", provider: "p" },
+      });
+      await verifyItems(decision, policy, registry, root, true);
+      return {
+        decision: decision.decision,
+        state: decision.items[0]!.state,
+        message: decision.items[0]!.message,
+      };
+    };
+    const held = { decision: "blocked", state: "unsupported", message: hold.hold };
+    expect(await check()).toEqual(held);
+    version = "1";
+    leaves = true;
+    expect(await check()).toEqual(held);
+    leaves = false;
+    version = "2";
+    expect((await check()).state).toBe("passed");
+    expect(runs).toBe(2);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

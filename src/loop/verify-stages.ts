@@ -8,7 +8,14 @@ import {
   type Db,
   type WorkItemRecord,
 } from "../db";
-import type { StageNeed, StagePlugin, VerifyInput } from "../plugins";
+import {
+  checksStage,
+  missingStageNeeds,
+  reviewStage,
+  type StageNeed,
+  type StagePlugin,
+  type VerifyInput,
+} from "../plugins";
 import type { EvidenceSink } from "./artifacts";
 import { worktreeBranch } from "./sources";
 import { installStage, type StageHost } from "./stage-context";
@@ -22,7 +29,29 @@ export type VerifyRegistration = {
   capabilities?(input: Attempt, checkId: string): Pick<StageHost, "candidate" | "isolatedVerifier">;
 };
 
+export const BUILTIN_VERIFY_STAGES: readonly VerifyRegistration[] = [
+  { plugin: checksStage },
+  { plugin: reviewStage },
+];
+
+/* Invariant: One stage has one name, so a check can't run another plugin's code. */
+export function verifyRegistrations(
+  ...groups: readonly (readonly VerifyRegistration[])[]
+): VerifyRegistration[] {
+  const all = groups.flat();
+  const names = new Set<string>();
+  for (const { plugin } of all) {
+    const { name } = plugin.definition;
+    if (names.has(name)) throw new Error(`Two verify stages are named ${name}`);
+    names.add(name);
+  }
+  return all;
+}
+
 type Verification = Pick<StageHost, "assertCurrent" | "reportProgress"> & {
+  pluginsOn: boolean;
+  /* Why: The reason that a stage isn't registered, as the end of a sentence about its plugin. */
+  missing?(stageId: string): Promise<string>;
   pipeline?: VerifyStages["pipeline"];
   signal?: AbortSignal;
   store: Db;
@@ -44,11 +73,23 @@ export function closeoutStages(
   const signal = host.signal ?? new AbortController().signal;
   return {
     pipeline: host.pipeline,
-    async resolve(stageId, config) {
-      const matches = registrations.filter((entry) => entry.plugin.definition.name === stageId);
-      const entry = matches[0];
-      if (matches.length !== 1 || !entry || entry.plugin.phase !== "verify")
-        throw new Error("Expected one registered verify stage");
+    async resolve(stageId, config, checkId) {
+      const hold = (reason: string) => ({
+        hold: `${checkId} needs the ${stageId} plugin, ${reason}`,
+      });
+      const entry = registrations.find(({ plugin }) => plugin.definition.name === stageId);
+      if (!entry || entry.plugin.phase !== "verify")
+        return hold((await host.missing?.(stageId)) ?? "which isn't installed.");
+      if (!host.pluginsOn)
+        return hold(
+          "which is turned off. An admin can turn on Plugin system under Workspace › Experimental.",
+        );
+      const { needs } = entry.plugin.definition;
+      const lacking = entry.capabilities ? [] : missingStageNeeds(needs);
+      if (lacking.length)
+        return hold(`which needs ${lacking.join(" and ")}. Paws can't give a check that yet.`);
+      if (needs.includes("storeEvidence") && !host.evidence)
+        return hold("which saves evidence. Paws can't store that without a public address.");
       const invoke = installStage(entry.plugin, config);
       const repository = host.repository;
       if (!repository) throw new Error("Missing verifier repository");

@@ -1147,6 +1147,8 @@ export type OrchestratorOptions = {
   linearSessionDetail?: () => LinearSessionDetail;
   pluginHost?: PluginHost;
   verifyStages?: readonly VerifyRegistration[];
+  /* Why: Says why a stage that a check names isn't registered. */
+  missingStage?: (stageId: string) => Promise<string>;
   closeoutGate?: (options: CloseoutGateOptions) => CloseoutGate;
   reviewRequirements?: typeof reviewRequirements;
   ciRecheckWait?: { pollMs: number; maxWaitMs: number };
@@ -7382,20 +7384,20 @@ export class Orchestrator {
           )
         : undefined;
     const gate = (this.options.closeoutGate ?? createCloseoutGate)({
-      verifyStages:
-        this.options.verifyStages &&
-        closeoutStages(this.options.verifyStages, {
-          pipeline,
-          store: this.store,
-          evidence: this.options.evidence?.store,
-          item,
-          base,
-          head,
-          assertCurrent,
-          signal: deps.signal,
-          repository: repository ? repositoryIdOf(repository) : undefined,
-          reportProgress: async (note) => report(note),
-        }),
+      verifyStages: closeoutStages(this.options.verifyStages ?? [], {
+        pluginsOn: experimentalSettings(this.options.pawsRoot).pluginSystem,
+        missing: this.options.missingStage,
+        pipeline,
+        store: this.store,
+        evidence: this.options.evidence?.store,
+        item,
+        base,
+        head,
+        assertCurrent,
+        signal: deps.signal,
+        repository: repository ? repositoryIdOf(repository) : undefined,
+        reportProgress: async (note) => report(note),
+      }),
       checkoutExclusions,
       candidate,
       published: () => publishedEvidence(this.store, item.id),

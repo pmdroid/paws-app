@@ -15,7 +15,7 @@ The [Closeout policy](closeout-policy.md) of each repository, `.agents/closeout.
 
 ### Add verification stages
 
-With the experimental plugin system enabled, you can add installed verification stages to `.agents/paws.yaml`. For example, if your installation provides a stage named `verify-widgets` that accepts a count, use the following configuration.
+With **Workspace › Experimental › Plugin system** on, you can add checks from [installed plugins](plugins.md) to `.agents/paws.yaml`. For example, for a plugin with the ID `verify-widgets` that accepts a count, use the following configuration.
 
 ```yaml
 version: 1
@@ -27,7 +27,7 @@ pipeline:
 
 Paws takes the list from the trusted main branch and saves the stage versions and settings for each attempt. A change on the candidate branch cannot change its own checks. Closeout keeps every existing requirement and runs the added checks in list order. You cannot remove, replace or reorder existing checks here.
 
-An unknown stage or invalid settings hold new work until you correct the file on main. Keep credentials and commands out of `with`. If a stage version changes, start a new attempt. Omit `pipeline` to use the existing checks alone.
+A check whose plugin isn't running or invalid settings hold new work until you install the plugin or correct the file on main. If the plugin goes away later, the work waits at Closeout and says which plugin it needs. Keep credentials and commands out of `with`. If you update the plugin while work is open, that work needs a new attempt. While the plugin system is off, Paws ignores `pipeline`. Omit `pipeline` to use the existing checks alone.
 
 ## Environment variables
 

@@ -21,6 +21,8 @@ import {
   type Exporter,
   type IssueSource,
   type RepositoryTracker,
+  type StageNeed,
+  type StagePlugin,
   type VmPluginHost,
   type VmProviderPlugin,
 } from "../plugins";
@@ -31,12 +33,19 @@ import {
 } from "../runner-protocol";
 import type { MovedPluginInUse } from "./install";
 import { loadPluginPackage, type LoadedPlugin } from "./load";
-import { PluginPackageError, replacesBundled, verifyPluginPackage } from "./manifest";
+import {
+  PluginPackageError,
+  replacesBundled,
+  requireStageNeeds,
+  verifyPluginPackage,
+  type PluginManifest,
+} from "./manifest";
 
 const LOAD_TIMEOUT_MS = 10_000;
 
 export type PluginStart = Readonly<{ version: string; problem: string | null }>;
 type AgentPackagePin = NonNullable<RunnerPluginAgentTarget["implementation"]>;
+type InstalledStage = Readonly<{ plugin: StagePlugin<StageNeed>; displayName: string }>;
 export type InstalledPlugins = Readonly<{
   off: boolean;
   connectedApps?: readonly {
@@ -54,6 +63,7 @@ export type InstalledPlugins = Readonly<{
   agentPackages?: ReadonlyMap<AgentProvider, AgentPackagePin>;
   vmProviders: readonly VmProviderPlugin[];
   exporters: readonly Exporter[];
+  stages: readonly InstalledStage[];
   starts: ReadonlyMap<string, readonly PluginStart[]>;
 }>;
 
@@ -85,6 +95,7 @@ export async function startInstalledPlugins(options: {
   const agentPackages = new Map<AgentProvider, AgentPackagePin>();
   const vmProviders: VmProviderPlugin[] = [];
   const exporters: Exporter[] = [];
+  const stages: InstalledStage[] = [];
   const starts = new Map<string, PluginStart[]>();
   const connectedApps: NonNullable<InstalledPlugins["connectedApps"]>[number][] = [];
   const result: { -readonly [K in keyof InstalledPlugins]: InstalledPlugins[K] } = {
@@ -95,6 +106,7 @@ export async function startInstalledPlugins(options: {
     agentPackages,
     vmProviders,
     exporters,
+    stages,
     starts,
   };
   if (off) {
@@ -146,7 +158,7 @@ export async function startInstalledPlugins(options: {
   const rows = (await store.run(pluginPackagesSteps)).toSorted(
     (a, b) => b.installedAt - a.installedAt,
   );
-  for (const { package: name, version, installedAt, pluginId, sha256 } of rows) {
+  for (const { package: name, version, installedAt, pluginId, sha256, manifest } of rows) {
     const tried = starts.get(name) ?? [];
     if (tried.some(({ problem }) => problem === null)) continue;
     starts.set(name, tried);
@@ -185,7 +197,15 @@ export async function startInstalledPlugins(options: {
       else if (kind === "agent-provider") agentProviders.push(plugin as AgentProvider);
       else if (kind === "vm-provider") vmProviders.push(plugin as VmProviderPlugin);
       else if (kind === "exporter") exporters.push(plugin as Exporter);
-      else throw new PluginPackageError("Paws can't run plugins of this kind yet.");
+      else if (kind === "stage") {
+        const stage = plugin as StagePlugin<StageNeed>;
+        if (stage.phase !== "verify")
+          throw new PluginPackageError("Paws only runs plugins that check finished work.");
+        requireStageNeeds(stage.definition.needs);
+        if (stages.some((other) => other.plugin.definition.name === pluginId))
+          throw new PluginPackageError("Another installed plugin has the same ID.");
+        stages.push({ plugin: stage, displayName: (manifest as PluginManifest).label });
+      } else throw new PluginPackageError("Paws can't run plugins of this kind yet.");
       tried.push({ version, problem: null });
       journal(`plugin started: ${name}@${version}`);
       await store.run((q) => deleteOlderPluginPackagesSteps(q, name, installedAt));
@@ -284,6 +304,30 @@ export function pluginState(
   const start = installed.starts.get(name)?.find((entry) => entry.version === version);
   if (!start) return { state: "waiting_for_restart", problem: null };
   return { state: start.problem === null ? "running" : "failed", problem: start.problem };
+}
+
+/* Why: Tells the work that waits for a check why the check's plugin doesn't run. */
+export function missingStage(
+  installed: InstalledPlugins,
+  stored: readonly Readonly<{
+    kind: string;
+    pluginId: string;
+    package: string;
+    version: string;
+    installedAt: number;
+  }>[],
+  stageId: string,
+): string {
+  const [newest] = stored
+    .filter(({ kind, pluginId }) => kind === "stage" && pluginId === stageId)
+    .toSorted((a, b) => b.installedAt - a.installedAt);
+  if (!newest)
+    return "which isn't installed. An admin can install it under Workspace › Plugins and restart Paws.";
+  const { state, problem } = pluginState(installed, newest.package, newest.version);
+  if (state === "off")
+    return "which is turned off, because Paws was started with PAWS_PLUGINS=off.";
+  if (state === "failed") return `which didn't start: ${problem}`;
+  return "which is installed but runs only after Paws restarts.";
 }
 
 export type PluginSetup = "ready" | "restart" | "missing";

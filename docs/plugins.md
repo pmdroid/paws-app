@@ -1,6 +1,6 @@
 # Plugins
 
-A plugin adds a tracker, a coding agent, a cloud VM provider or an export to Paws. Some ship with Paws, such as Linear, Jira, Claude and Codex. An admin can install more from npm.
+A plugin adds a tracker, a coding agent, a cloud VM provider, an export or a check to Paws. Some ship with Paws, such as Linear, Jira, Claude and Codex. An admin can install more from npm.
 
 A plugin runs inside Paws and can do anything Paws can, including reading its secrets. Paws checks that the download matches npm's checksum, but not what the code does. Only install plugins you trust.
 
@@ -15,6 +15,8 @@ You need to be an admin, and this Paws must have exactly one workspace.
 
 A tracker then appears under **Workspace › Integrations**, where you connect it. GitHub Issues runs in place of the one that ships with Paws, keeps the repositories that you switched on and needs [GitHub](github-app.md). A coding agent appears under **Workspace › Agents**, where an admin chooses it. The agent chosen before stays until then. If an agent has settings of its own, turn on **Workspace › Experimental › Plugin system**, restart Paws and set them under **Workspace › Plugins**. Paws keeps using them when you turn that off again. A cloud VM provider can be installed, but not chosen for work yet. A cost or monitoring export runs on its own after the restart, in place of the one that ships with Paws. If you install more than one of a kind, the last one installed runs. Its settings stay on the **Costs** or **Telemetry** page.
 
+A check verifies finished work. It runs once a repository [names it in its Closeout policy](closeout-policy.md#use-a-check-from-a-plugin) and **Workspace › Experimental › Plugin system** is on. For now, Paws can't install a check that runs commands, reads CI results or starts a reviewer. The Plugins page says so when you select **Check package**.
+
 Claude, Codex and OpenCode ship with Paws. Only our own packages, `@pmdroid/paws-plugin-claude`, `-codex` and `-opencode`, may take their place. For now, work stays on the copy that ships with Paws even when one of them is installed, and the Plugins page shows which version is in use. Another plugin can still choose a similar label, so check the package name before you install it.
 
 ## Update a plugin
@@ -23,7 +25,7 @@ Paws never updates a plugin by itself. Select **Update** next to the plugin, ent
 
 ## Remove a plugin
 
-Select **Remove**, then restart Paws. Paws refuses while the plugin is in use: disconnect a tracker, remove an agent's accounts, or wait until a provider's VMs are deleted. An export can always be removed. Its settings stay stored, and the one that ships with Paws runs again.
+Select **Remove**, then restart Paws. Paws refuses while the plugin is in use: disconnect a tracker, remove an agent's accounts, or wait until a provider's VMs are deleted. A check stays while open work needs it, so finish or cancel that work first. An export can always be removed. Its settings stay stored, and the one that ships with Paws runs again.
 
 ## When a plugin keeps Paws from starting
 

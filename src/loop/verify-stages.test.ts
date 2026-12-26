@@ -8,7 +8,14 @@ import {
 } from "../db";
 import { tempStore } from "../../test/pglite";
 import { attempt, stage } from "../../test/stage-fixture";
-import { closeoutStages } from "./verify-stages";
+import { BUILTIN_VERIFY_STAGES, closeoutStages, verifyRegistrations } from "./verify-stages";
+
+type Stages = ReturnType<typeof closeoutStages>;
+async function usable(stages: Stages, name: string, config: { count?: number | string } = {}) {
+  const found = await stages.resolve(name, config, "shelves");
+  if ("hold" in found) throw new Error(found.hold);
+  return found;
+}
 
 test("verify registration pins trusted inputs and refuses invalid configuration, missing capabilities and stale owners", async () => {
   const { db, close } = await tempStore();
@@ -16,6 +23,7 @@ test("verify registration pins trusted inputs and refuses invalid configuration,
     const row = await insertQueuedItem(db, { id: attempt.itemId, branchName: attempt.branch });
     const { item, run } = await beginImplementRun(db, row.id, 1);
     const host = {
+      pluginsOn: true,
       store: db,
       item,
       repository: attempt.repository,
@@ -41,21 +49,17 @@ test("verify registration pins trusted inputs and refuses invalid configuration,
     };
     const name = plugin.definition.name;
     const stages = closeoutStages([entry], host);
-    await expect(stages.resolve("unknown", {})).rejects.toThrow("registered verify stage");
-    await expect(closeoutStages([entry, entry], host).resolve(name, {})).rejects.toThrow(
-      "registered verify stage",
-    );
-    await expect(
-      closeoutStages([{ plugin: { ...plugin, phase: "work" } }], host).resolve(name, {}),
-    ).rejects.toThrow("registered verify stage");
-    await expect(stages.resolve(name, { count: "bad" })).rejects.toThrow("invalid startup config");
+    const work = closeoutStages([{ plugin: { ...plugin, phase: "work" } }], host);
+    await expect(usable(work, name)).rejects.toThrow("isn't installed");
+    expect(() => verifyRegistrations([entry], [entry])).toThrow("Two verify stages are named");
+    await expect(usable(stages, name, { count: "bad" })).rejects.toThrow("invalid startup config");
     const candidate = {
       base: attempt.base,
       head: attempt.head,
       policyDigest: attempt.policyDigest,
       itemId: "widget-check",
     };
-    const resolved = await stages.resolve(name, { count: 7 });
+    const resolved = await usable(stages, name, { count: 7 });
     expect(resolved.displayName).toBe("Widget audit");
     expect(resolved.inputDigests.scenario).toBe(scenario);
     expect((await resolved.run(candidate)).kind).toBe("pass");
@@ -63,19 +67,14 @@ test("verify registration pins trusted inputs and refuses invalid configuration,
       "Obsolete verifier candidate",
     );
     scenario = "2".repeat(64);
-    expect((await stages.resolve(name, { count: 7 })).inputDigests).not.toEqual(
+    expect((await usable(stages, name, { count: 7 })).inputDigests).not.toEqual(
       resolved.inputDigests,
     );
-    const missing = await closeoutStages(
-      [{ plugin: stage(["storeEvidence"], plugin.run) }],
-      host,
-    ).resolve(name, {});
-    await expect(missing.run(candidate)).rejects.toThrow("cannot use storeEvidence");
     const capture = stage(["storeEvidence"], async (_input, ctx) => ({
       kind: "pass",
       evidence: [await ctx.storeEvidence({ displayName: "Shelf", source: new Blob(["proof"]) })],
     }));
-    const withEvidence = await closeoutStages([{ plugin: capture }], {
+    const withEvidence = closeoutStages([{ plugin: capture }], {
       ...host,
       evidence: {
         async save({ source: _, ...metadata }) {
@@ -90,8 +89,8 @@ test("verify registration pins trusted inputs and refuses invalid configuration,
           return { id: "ev" };
         },
       },
-    }).resolve(name, {});
-    expect(await withEvidence.run(candidate)).toMatchObject({
+    });
+    expect(await (await usable(withEvidence, name)).run(candidate)).toMatchObject({
       kind: "pass",
       evidence: [{ id: "ev" }],
     });
@@ -102,7 +101,48 @@ test("verify registration pins trusted inputs and refuses invalid configuration,
       headCommit: candidate.head,
     });
     await setCurrentRun(db, item.id, null);
-    await expect(stages.resolve(name, {})).rejects.toThrow("Obsolete verification run");
+    await expect(usable(stages, name)).rejects.toThrow("Obsolete verification run");
+  } finally {
+    await close();
+  }
+});
+
+test("a check whose plugin can't run says which plugin it needs and why", async () => {
+  const { db, close } = await tempStore();
+  try {
+    const row = await insertQueuedItem(db, { id: attempt.itemId, branchName: attempt.branch });
+    const { item } = await beginImplementRun(db, row.id, 1);
+    const host = {
+      pluginsOn: true,
+      store: db,
+      item,
+      repository: attempt.repository,
+      base: attempt.base,
+      head: attempt.head,
+      async assertCurrent() {},
+    };
+    const pass = async () => ({ kind: "pass" as const, evidence: [] });
+    const stages = [{ plugin: stage([], pass) }];
+    const name = "verify-widgets";
+    const hold = (found: Stages, id = name) => found.resolve(id, {}, "shelves");
+
+    expect(await hold(closeoutStages(stages, host), "audit")).toEqual({
+      hold: "shelves needs the audit plugin, which isn't installed.",
+    });
+    expect(
+      await hold(
+        closeoutStages([], { ...host, missing: async () => "which didn't start: Broken." }),
+      ),
+    ).toEqual({ hold: "shelves needs the verify-widgets plugin, which didn't start: Broken." });
+    expect(await hold(closeoutStages(stages, { ...host, pluginsOn: false }))).toEqual({
+      hold: "shelves needs the verify-widgets plugin, which is turned off. An admin can turn on Plugin system under Workspace › Experimental.",
+    });
+    expect(await hold(closeoutStages(BUILTIN_VERIFY_STAGES, host), "checks")).toEqual({
+      hold: "shelves needs the checks plugin, which needs readCheckResults and runChecks. Paws can't give a check that yet.",
+    });
+    expect(
+      await hold(closeoutStages([{ plugin: stage(["storeEvidence"], pass) }], host)),
+    ).toMatchObject({ hold: expect.stringContaining("saves evidence") });
   } finally {
     await close();
   }

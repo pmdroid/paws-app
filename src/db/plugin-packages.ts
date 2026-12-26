@@ -1,4 +1,5 @@
-import { and, asc, eq, isNull, like, lt, ne, sql } from "drizzle-orm";
+import { and, asc, eq, isNull, like, lt, ne, notInArray, or, sql } from "drizzle-orm";
+import { TERMINAL_WORK_ITEM_STATES } from "../core";
 import type { Q } from "./db";
 import type { pluginPackage } from "./schema-pg";
 
@@ -121,6 +122,29 @@ export function* pluginInUseSteps(q: Q, kind: string, pluginId: string) {
           .limit(1),
       )) !== undefined
     );
+  if (kind === "stage") {
+    const { workItem: w, runProfile: r, workItemRepository: b, closeoutPolicySummary: c } = q.t;
+    return (
+      (yield* q.one(
+        q.orm
+          .select({ id: w.id })
+          .from(w)
+          .leftJoin(r, eq(r.runId, w.currentRunId))
+          .leftJoin(b, eq(b.itemId, w.id))
+          .leftJoin(c, eq(c.repository, sql`lower(${b.owner} || '/' || ${b.repo})`))
+          .where(
+            and(
+              notInArray(w.state, [...TERMINAL_WORK_ITEM_STATES, "failed"]),
+              or(
+                sql`${r.snapshot}->'pipeline' @> jsonb_build_array(jsonb_build_object('stageId', ${pluginId}::text))`,
+                sql`${c.summary}->'stages' @> jsonb_build_array(${pluginId}::text)`,
+              ),
+            ),
+          )
+          .limit(1),
+      )) !== undefined
+    );
+  }
   return (
     (yield* q.one(
       q.orm

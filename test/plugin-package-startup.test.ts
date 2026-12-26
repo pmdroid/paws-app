@@ -10,6 +10,7 @@ import { builtinAgentProviders } from "../src/plugins";
 import {
   installedPluginChecks,
   keepBundledAgents,
+  missingStage,
   pluginSetup,
   pluginState,
   runPluginCli,
@@ -44,6 +45,15 @@ const tracker = (version: string, before = "", id = "acme-tracker") => `
     },
   });`;
 
+const checkPlugin = (id: string, change = "", needs: string[] = []) => `
+  export default () => ({
+    phase: "verify", run: async () => ({ kind: "pass", evidence: [] }),
+    definition: {
+      kind: "stage", name: "${id}", apiVersion: 1, implementationVersion: "1.0.0",
+      needs: ${JSON.stringify(needs)}, configSchema: { type: "object" },
+    }, ${change}
+  });`;
+
 async function store(
   db: Db,
   code: string,
@@ -53,6 +63,7 @@ async function store(
     id?: string;
     kind?: string;
     apiVersion?: number;
+    needs?: string[];
   } = {},
   installedAt = NOW,
   stored = code,
@@ -219,6 +230,47 @@ test("only GitHub Issues works through GitHub's connection, and only that way", 
   const problem = (plugin: string) => pluginState(installed, plugin, "1.0.0").problem;
   expect(problem(name)).toBe("The plugin doesn't work through GitHub's connection.");
   expect(problem("other")).toBe("Only GitHub Issues can work through GitHub's connection.");
+});
+
+test("a check runs from its package, and work that needs one that doesn't run is told why", async () => {
+  const { db, start } = await fixture();
+  const add = (name: string, code: string, change = {}, at = NOW) =>
+    store(db, code, { package: name, id: name, kind: "stage", ...change }, at);
+  await add("good", checkPlugin("good", "", ["storeEvidence"]), { needs: ["storeEvidence"] });
+  await add("same", checkPlugin("good"), { id: "good" }, NOW - 1);
+  await add("work", checkPlugin("work", 'phase: "work",'));
+  await add("commands", checkPlugin("commands", "", ["runChecks"]), { needs: ["runChecks"] });
+  const installed = await start();
+  expect(installed.stages.map(({ plugin }) => plugin.definition.name)).toEqual(["good"]);
+  expect(installed.stages[0]?.displayName).toBe("Acme");
+  expect(installedPluginChecks(installed).filter(({ ok }) => !ok)).toEqual([
+    {
+      name: "Plugin commands",
+      ok: false,
+      detail: "Version 1.0.0: This plugin needs runChecks. Paws can't give a check that yet.",
+    },
+    {
+      name: "Plugin work",
+      ok: false,
+      detail: "Version 1.0.0: Paws only runs plugins that check finished work.",
+    },
+    {
+      name: "Plugin same",
+      ok: false,
+      detail: "Version 1.0.0: Another installed plugin has the same ID.",
+    },
+  ]);
+
+  await add("later", checkPlugin("later"));
+  const stored = await db.run(pluginPackagesSteps);
+  expect(missingStage(installed, stored, "work")).toBe(
+    "which didn't start: Paws only runs plugins that check finished work.",
+  );
+  expect(missingStage(installed, stored, "later")).toContain("only after Paws restarts");
+  expect(missingStage(installed, stored, "absent")).toContain("isn't installed");
+  const off = await start({ off: true });
+  expect(off.stages).toEqual([]);
+  expect(missingStage(off, stored, "good")).toContain("PAWS_PLUGINS=off");
 });
 
 test("with plugins off, nothing is loaded", async () => {

@@ -37,7 +37,9 @@ export async function saveMirrorPolicySummary(
     const newer = base !== null && base === old?.commit;
     if (old && ((!newer && readAt <= old.readAt) || (older && !refresh))) return;
     const cached = old?.summary as PolicySummary | undefined;
-    const policy = older || cached?.commit === commit ? cached : await policySummary(path, commit);
+    // Why: A summary saved by an older Paws doesn't name the stages.
+    const complete = cached?.commit === commit && (!cached.ok || cached.stages !== undefined);
+    const policy = older || complete ? cached : await policySummary(path, commit);
     const saved = await store.run((q) =>
       saveCloseoutPolicySummarySteps(
         q,
