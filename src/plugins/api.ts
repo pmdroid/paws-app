@@ -186,6 +186,8 @@ export type VmPluginSetupHost = Readonly<{
     latest(): Promise<string | null>;
     sha256(version: string, architecture: "amd64" | "arm64"): Promise<string | null>;
   }>;
+  // Why: For an error that the plugin survives. Paws writes it to its log.
+  report(error: unknown): void;
   keyReadable(): boolean;
   // Invariant: With `first`, refuses to replace a saved key.
   saveKey(key: string, options?: Readonly<{ first?: boolean }>): Promise<void>;

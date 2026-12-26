@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { readVmProviderToken, saveVmProviderToken } from "../config";
 import {
   claimSettingSteps,
@@ -8,7 +9,7 @@ import {
   type Db,
   type Q,
 } from "../db";
-import { journal } from "../journal";
+import { journal, journalCaught } from "../journal";
 import {
   PLUGIN_API_VERSION,
   SETUP_VM_PACKAGES,
@@ -19,6 +20,8 @@ import {
 } from "../plugins";
 import { latestRunnerRelease, runnerPackageSha256 } from "../provisioning";
 import { MINIMUM_RUNNER_VERSION, runnerReleaseAtLeast } from "../runner-protocol";
+import { issueVmDriverProblem } from "./plugin-driver";
+import { supportsVmBilling } from "./resources";
 
 export type VmPluginHostOptions = Pick<VmPluginSetupHost, "publicUrl" | "serverCa"> & {
   store: Db;
@@ -56,6 +59,7 @@ function setupHost(provider: string, options: VmPluginHostOptions): VmPluginSetu
       latest: async () => runnerVersion ?? (await latestRunnerRelease()),
       sha256: (version, architecture) => runnerPackageSha256(version, architecture),
     },
+    report: (error) => journalCaught(error, `issueVm.setup.${provider}`, null),
     keyReadable() {
       try {
         return readVmProviderToken(home, provider, false) !== null;
@@ -92,6 +96,21 @@ export function createVmPluginHost(options: VmPluginHostOptions) {
   });
 }
 
+/* Why: Paws drives, finds and deletes a server by these parts. A copy that differs in one of them would leave the other copy's servers running, and costing money. */
+function canTakeOver(copy: SetupVmPlugin, bundled: SetupVmPlugin) {
+  if (copy.definition.vm?.namePrefix !== bundled.definition.vm?.namePrefix) return false;
+  if (!copy.setup.ready) return !bundled.setup.ready;
+  return (
+    issueVmDriverProblem(copy) === null &&
+    supportsVmBilling(copy.billing) &&
+    copy.catalogue.billedWhile === bundled.catalogue.billedWhile &&
+    // Why: Without a ready bundled copy there is nothing to compare, and only the installed one can delete a server.
+    (!bundled.setup.ready ||
+      (copy.billing?.installationId === bundled.billing?.installationId &&
+        isDeepStrictEqual(copy.billing?.allocation, bundled.billing?.allocation)))
+  );
+}
+
 /* Invariant: Exactly one copy runs for each of these providers. An installed one takes the bundled one's place and gets the same key and settings, so it knows every server that the other made. */
 export async function startSetupVms<T extends { vmProviders: readonly VmProviderPlugin[] }>(
   installed: T,
@@ -100,17 +119,11 @@ export async function startSetupVms<T extends { vmProviders: readonly VmProvider
   const setupVms: SetupVmPlugin[] = [];
   for (const { id, create, complete } of SETUP_VM_PACKAGES) {
     const found = installed.vmProviders.find(({ definition }) => definition.name === id);
-    const usable = found && complete(found) ? found : null;
-    if (usable?.setup.ready) {
-      setupVms.push(usable);
-      continue;
-    }
-    // Why: An installed copy that can't use settings the bundled one understands would leave a paid server without anyone to delete it.
     const bundled = await create({ apiVersion: PLUGIN_API_VERSION, vm: host(id) });
-    const installedStays = usable !== null && !bundled.setup.ready;
-    if (found && !installedStays)
+    const usable = found && complete(found) && canTakeOver(found, bundled) ? found : null;
+    if (found && !usable)
       journal(`The installed ${id} plugin can't run here. Paws uses its own copy.`);
-    setupVms.push(installedStays ? usable : bundled);
+    setupVms.push(usable ?? bundled);
   }
   return {
     ...installed,

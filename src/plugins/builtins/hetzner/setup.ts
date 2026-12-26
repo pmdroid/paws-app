@@ -12,12 +12,13 @@ const MICRO = 1_000_000;
 const cloudKey = z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/);
 const positive = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
-const setupSchema = z.strictObject({
+// Why: A newer copy of this plugin may have saved more. Its servers must stay deletable, so unknown fields are ignored.
+const setupSchema = z.object({
   installationId: cloudKey,
   serverType: cloudKey,
   location: cloudKey,
   firewallId: positive.optional(),
-  size: z.strictObject({ vcpus: positive, memoryGb: positive, diskGb: positive }),
+  size: z.object({ vcpus: positive, memoryGb: positive, diskGb: positive }),
   architecture: z.enum(["amd64", "arm64"]),
   serverHourlyUsdMicros: positive,
   primaryIpv4HourlyUsdMicros: positive,
@@ -142,7 +143,13 @@ function runtimeConfig(
 
 const OPEN_VM =
   "A Hetzner VM is still open. Wait until Paws has deleted it before changing the token, location, server type or firewall.";
-export const UNREADABLE = "Paws could not load the saved Hetzner settings. Save them again.";
+const UNREADABLE = "Paws could not load the saved Hetzner settings.";
+const UNREADABLE_OPEN = `${UNREADABLE} It can't delete the Hetzner VM that is still open, so delete that server in the Hetzner console. It costs money until then.`;
+
+export async function unreadableProblem(host: VmPluginSetupHost) {
+  return (await host.hasOpenVms()) ? UNREADABLE_OPEN : `${UNREADABLE} Save them again.`;
+}
+
 const CHANGED = "Someone else changed the Hetzner settings. Reload the page and try again.";
 
 function sameTarget(
@@ -218,7 +225,7 @@ export async function openHetznerSetup(
           },
     problem: !setup?.placement
       ? stored?.raw && !setup
-        ? UNREADABLE
+        ? await unreadableProblem(host)
         : null
       : typeof endpoints === "string"
         ? endpoints
@@ -288,7 +295,8 @@ export async function openHetznerSetup(
       /* Invariant: Cleanup of an open allocation uses the account, location, shape and firewall it
        * was created with, so none of them change until Paws has deleted that VM.
        */
-      if (moved && (await host.hasOpenVms())) throw new HetznerSetupRefused(OPEN_VM);
+      const openVm = raw !== null && current === null ? UNREADABLE_OPEN : OPEN_VM;
+      if (moved && (await host.hasOpenVms())) throw new HetznerSetupRefused(openVm);
       if (placement && typeof endpoints === "string") throw new HetznerSetupRefused(endpoints);
       let shape =
         current && !moved ? { size: current.size, architecture: current.architecture } : null;
@@ -349,7 +357,7 @@ export async function openHetznerSetup(
           : JSON.stringify({ ...next, placement: false, tokenPending: true });
       const written = await host.replace(SETUP, raw, first, { onlyWithoutVms: moved });
       if (written !== "saved")
-        throw new HetznerSetupRefused(written === "open_vm" ? OPEN_VM : CHANGED);
+        throw new HetznerSetupRefused(written === "open_vm" ? openVm : CHANGED);
       if (changedToken === null) return;
       await deps.saveToken(changedToken);
       if ((await host.replace(SETUP, first, value)) !== "saved")

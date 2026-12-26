@@ -8,7 +8,12 @@ import {
   type HetznerVmConfig,
 } from ".";
 import type { loadHetznerIssueVmConfig } from "./profile";
-import { hetznerEndpoints, HetznerSetupRefused, openHetznerSetup, UNREADABLE } from "./setup";
+import {
+  hetznerEndpoints,
+  HetznerSetupRefused,
+  openHetznerSetup,
+  unreadableProblem,
+} from "./setup";
 
 type Config = NonNullable<ReturnType<typeof loadHetznerIssueVmConfig>>;
 
@@ -73,7 +78,8 @@ export async function createHetznerPackage({ vm }: PluginHost): Promise<SetupVmP
   } catch (error) {
     // Why: Settings saved in the dashboard must never stop Paws from starting. The operator's own must.
     if (legacy) throw error;
-    problem = UNREADABLE;
+    host.report(error);
+    problem = await unreadableProblem(host);
   }
 
   const setup: VmPluginSetup = {
@@ -127,6 +133,7 @@ export function isHetznerVmPlugin(plugin: VmProviderPlugin): plugin is SetupVmPl
   const { definition, setup, billing, adapter, runnerBootstrap, canPlace } = plugin;
   return (
     definition.name === "hetzner" &&
+    Array.isArray(setup?.description?.fields) &&
     [setup?.note, setup?.values, setup?.save, canPlace].every(
       (part) => typeof part === "function",
     ) &&

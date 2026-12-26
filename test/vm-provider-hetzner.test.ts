@@ -965,7 +965,11 @@ const savedSetup = JSON.stringify({
 });
 
 /* Why: Everything a running Paws uses, with a fake Hetzner behind the global fetch. */
-async function switching(fail: FixtureOptions = {}, saved: string | null = savedSetup) {
+async function switching(
+  fail: FixtureOptions = {},
+  saved: string | null = savedSetup,
+  operatorProfile?: string,
+) {
   const { db, close } = await tempStore();
   closers.push(close);
   const home = mkdtempSync(join(tmpdir(), "paws-hetzner-switch-"));
@@ -1011,7 +1015,8 @@ async function switching(fail: FixtureOptions = {}, saved: string | null = saved
   const spy = spyOn(globalThis, "fetch").mockImplementation(api.fetch as typeof fetch);
   closers.push(() => spy.mockRestore());
 
-  const host = hetznerHost(db, { home, runnerVersion });
+  const source = { PAWS_HETZNER_ISSUE_VM: operatorProfile };
+  const host = hetznerHost(db, { home, runnerVersion, source });
   await host("hetzner").setup!.saveKey("fixture-only-token");
   const install = async (change: (code: string) => string = asBuilt) => {
     const dist = join(import.meta.dir, "../packages/plugin-hetzner/dist");
@@ -1082,6 +1087,8 @@ async function switching(fail: FixtureOptions = {}, saved: string | null = saved
     row: () => db.run((q) => issueVmByIdSteps(q, vmId)),
     bill: () => db.run((q) => vmAllocationForUpdateSteps(q, vmId)),
     setting: (name: string) => db.run((q) => readSettingSteps(q, name)),
+    save: (text: string) =>
+      db.transaction((q) => updateSettingSteps(q, "vm-provider.hetzner.setup", () => text)),
     release: () => db.transaction((q) => releaseIssueVmSteps(q, { id: vmId, now: Date.now() })),
   };
 }
@@ -1172,18 +1179,125 @@ test("installing the package turns nothing on", async () => {
   }
 });
 
+// Why: `p` is the finished plugin of the built package, before Paws sees it.
+const changed = (statement: string) => (code: string) =>
+  code.replace(
+    /,(\w+) as default\};?\s*$/,
+    `};export default async(host)=>{const p=await $1(host);${statement};return p}`,
+  );
+
 test.each([
-  ["is incomplete", "deleteOwned(", "forgotten("],
-  ["can't read the saved settings", "placement:", "renamed:"],
-])("Paws keeps its own copy when the installed one %s", async (_name, from, to) => {
+  ["can't delete a server", "p.billing={...p.billing,deleteOwned:undefined}"],
+  ["has no installation ID", "p.billing={...p.billing,installationId:undefined}"],
+  ["has another installation ID", 'p.billing={...p.billing,installationId:"other"}'],
+  [
+    "bills another location",
+    'p.billing={...p.billing,allocation:{...p.billing.allocation,location:"ash"}}',
+  ],
+  [
+    "names servers differently",
+    'p.definition={...p.definition,vm:{...p.definition.vm,namePrefix:"other-"}}',
+  ],
+  [
+    "starts a server before it's protected",
+    "p.runnerBootstrap={...p.runnerBootstrap,plan:()=>({startPoweredOff:false})}",
+  ],
+  ["can't write the start-up data", "p.runnerBootstrap={...p.runnerBootstrap,render:undefined}"],
+  ["offers no size", "p.catalogue={...p.catalogue,sizes:()=>[]}"],
+  ["bills only while awake", 'p.catalogue={...p.catalogue,billedWhile:"awake"}'],
+  ["has no form", "p.setup={...p.setup,description:undefined}"],
+  ["can't use the saved settings", "p.setup={...p.setup,ready:false}"],
+])("Paws keeps its own copy when the installed one %s", async (_name, statement) => {
   const w = await switching();
-  await w.install((code) => code.replaceAll(from, to));
+  await w.install(changed(statement));
+  await (await w.start("bundled")).sweep();
   const { plugin, fromPackage, sweep } = await w.start("installed");
   expect(fromPackage).toBe(false);
   expect(plugin.setup.ready).toBe(true);
   expect(plugin.canPlace()).toBe(true);
+  expect(await w.release()).toBe(true);
+  await sweep();
+  await sweep();
+  expect(await w.bill()).toMatchObject({ serverId: "75", cleanup: "deleted" });
+  expect(w.api.count("DELETE", "/servers/75")).toBe(1);
+});
+
+test("the operator's own settings work the same with both copies", async () => {
+  const { serverHourlyUsdMicros, primaryIpv4HourlyUsdMicros, ...rest } = JSON.parse(savedSetup);
+  const profile = JSON.stringify({
+    ...rest,
+    image: "ubuntu-24.04",
+    runnerSha256: { amd64: rest.runnerSha256 },
+    architecture: undefined,
+    controlPlaneUrl: "https://paws.example.com",
+    runnerApiUrl: "https://runner.example.com",
+    quote: {
+      currency: "USD",
+      location: "hel1",
+      serverType: "cpx22",
+      serverHourlyUsdMicros,
+      primaryIpv4HourlyUsdMicros,
+      hourlyCeilingUsdMicros: 50_000,
+      expiresAt: Date.now() + 300_000,
+    },
+  });
+  for (const [from, to] of [
+    ["bundled", "installed"],
+    ["installed", "bundled"],
+  ] as const) {
+    const w = await switching({}, null, profile);
+    await w.install();
+    const before = await w.start(from);
+    await before.sweep();
+    expect(await w.bill()).toMatchObject({ serverId: "75", endedAt: null });
+    const after = await w.start(to);
+    expect(after.fromPackage).toBe(to === "installed");
+    expect(after.plugin.setup).toMatchObject({ firstKeyOnly: true, ready: true });
+    expect(after.plugin.setup.note()).toBe("Token configured.");
+    expect(await w.release()).toBe(true);
+    await after.sweep();
+    await after.sweep();
+    expect(await w.bill()).toMatchObject({ serverId: "75", cleanup: "deleted" });
+  }
+});
+
+test("settings that a newer copy extended still work, so its server can be deleted", async () => {
+  const w = await switching({}, JSON.stringify({ ...JSON.parse(savedSetup), later: true }));
+  const { plugin, sweep } = await w.start("bundled");
+  expect(plugin.setup.ready).toBe(true);
   await sweep();
   expect(await w.bill()).toMatchObject({ serverId: "75", endedAt: null });
+});
+
+test("a server that is still open when its settings can't be read is named, and never forgotten", async () => {
+  const w = await switching();
+  await w.install();
+  await (await w.start("bundled")).sweep();
+  const open = await w.bill();
+  expect(await w.release()).toBe(true);
+  await w.save("not JSON");
+  for (const copy of ["bundled", "installed"] as const) {
+    const { plugin, sweep } = await w.start(copy);
+    expect(plugin.setup.note()).toContain("delete that server in the Hetzner console");
+    await sweep();
+    await sweep();
+    expect(
+      await plugin.setup.save({
+        location: "hel1",
+        serverType: "cpx22",
+        serverHourlyUsd: "0.04",
+        ipv4HourlyUsd: "0.002",
+      }),
+    ).toBe(plugin.setup.note());
+  }
+  expect(await w.bill()).toEqual(open);
+  expect(await w.setting("vm-provider.hetzner.setup")).toBe("not JSON");
+
+  await w.save(savedSetup);
+  const { sweep } = await w.start("installed");
+  await sweep();
+  await sweep();
+  expect(await w.bill()).toMatchObject({ serverId: "75", cleanup: "deleted" });
 });
 
 test("settings that Paws can't read don't stop it, and it creates and forgets nothing", async () => {
